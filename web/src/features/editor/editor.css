@@ -1,0 +1,49 @@
+@import "@xyflow/react/dist/style.css";
+
+.mifal-flow.react-flow {
+  --xy-background-color: transparent;
+  --xy-controls-button-background-color: var(--card);
+  --xy-controls-button-background-color-hover: var(--muted);
+  --xy-controls-button-color: var(--foreground);
+  --xy-controls-button-color-hover: var(--foreground);
+  --xy-controls-button-border-color: var(--border);
+  --xy-minimap-background-color: var(--card);
+  --xy-minimap-mask-background-color: color-mix(in oklch, var(--background) 70%, transparent);
+  --xy-minimap-mask-stroke-color: var(--border);
+  --xy-selection-background-color: color-mix(in oklch, var(--foreground) 6%, transparent);
+  --xy-selection-border: 1px solid color-mix(in oklch, var(--foreground) 35%, transparent);
+  --xy-handle-border-color: var(--card);
+  background: var(--background);
+}
+.mifal-flow .react-flow__controls {
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.06);
+}
+.mifal-flow .react-flow__controls-button {
+  width: 32px;
+  height: 32px;
+  border-bottom: 1px solid var(--border);
+}
+.mifal-flow .react-flow__controls-button svg { fill: currentColor; }
+.mifal-flow .react-flow__minimap {
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  overflow: hidden;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.06);
+}
+@media (pointer: coarse) {
+  .mifal-flow .react-flow__controls-button { width: 44px; height: 44px; }
+}
+.mifal-flow .react-flow__node { transition: none; }
+.mifal-flow .react-flow__edge.selected .react-flow__edge-path { stroke-width: 2.5; }
+.mifal-flow .react-flow__handle { transition: transform 120ms ease, box-shadow 120ms ease; }
+.mifal-flow .react-flow__handle.connectingfrom,
+.mifal-flow .react-flow__handle:hover { transform: translate(50%, -50%) scale(1.25); }
+.mifal-flow .react-flow__handle-left:hover,
+.mifal-flow .react-flow__handle-left.connectingto { transform: translate(-50%, -50%) scale(1.25); }
+.mifal-flow .react-flow__handle.connectingto.valid { box-shadow: 0 0 0 4px color-mix(in oklch, var(--node-start) 30%, transparent); }
+@media (prefers-reduced-motion: reduce) {
+  .mifal-flow .react-flow__handle { transition: none; }
+}

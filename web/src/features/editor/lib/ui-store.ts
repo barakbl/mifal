@@ -1,0 +1,68 @@
+import { create } from 'zustand'
+import type { Position } from '@/lib/api/types'
+
+export interface CanvasApi {
+  fitView: (opts?: { duration?: number }) => void
+  centerOn: (target: { nodeId?: string; edgeId?: string }) => void
+  viewportCenter: () => Position
+}
+
+export interface ContextMenuState {
+  x: number
+  y: number
+  kind: 'node' | 'edge' | 'pane'
+  id?: string
+  /** flow-space position for pane menus */
+  flow?: Position
+}
+
+interface UiState {
+  minimap: boolean
+  validationOpen: boolean
+  /** mobile inspector drawer */
+  inspectorOpen: boolean
+  shortcutsOpen: boolean
+  addSheetOpen: boolean
+  nodeSheetId: string | null
+  connectFrom: string | null
+  contextMenu: ContextMenuState | null
+  /** transient positions while auto-layout animates */
+  layoutOverride: Record<string, Position> | null
+  canvas: CanvasApi | null
+  set: (patch: Partial<Omit<UiState, 'set'>>) => void
+  reset: () => void
+}
+
+function loadMinimap(): boolean {
+  try {
+    return localStorage.getItem('mifal.editor.minimap') !== '0'
+  } catch {
+    return true
+  }
+}
+
+const initial = () => ({
+  minimap: loadMinimap(),
+  validationOpen: false,
+  inspectorOpen: false,
+  shortcutsOpen: false,
+  addSheetOpen: false,
+  nodeSheetId: null,
+  connectFrom: null,
+  contextMenu: null,
+  layoutOverride: null,
+  canvas: null,
+})
+
+export const useEditorUi = create<UiState>((set) => ({
+  ...initial(),
+  set: (patch) => {
+    if ('minimap' in patch) {
+      try {
+        localStorage.setItem('mifal.editor.minimap', patch.minimap ? '1' : '0')
+      } catch { /* storage unavailable */ }
+    }
+    set(patch)
+  },
+  reset: () => set(initial()),
+}))

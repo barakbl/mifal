@@ -1,0 +1,194 @@
+import { describe, expect, it } from 'vitest'
+import { emptyFactory, sampleFactory } from './fixtures'
+import { createEditorStore } from './store'
+import { suggestName } from './ids'
+
+const mk = () => {
+  let t = 1000
+  const clock = { now: () => t, advance: (ms: number) => { t += ms } }
+  return { store: createEditorStore(sampleFactory(), clock.now), clock }
+}
+
+describe('ids', () => {
+  it('suggests unique names', () => {
+    expect(suggestName('Agent', [])).toBe('Agent')
+    expect(suggestName('Agent', ['Agent'])).toBe('Agent 2')
+    expect(suggestName('Agent', ['agent', 'Agent 2'])).toBe('Agent 3')
+  })
+})
+
+describe('editor store', () => {
+  it('adds nodes with unique ids/names and selects them', () => {
+    const { store } = mk()
+    const a = store.getState().addNode('agent', { x: 10, y: 20 })
+    const b = store.getState().addNode('agent', { x: 10, y: 20 })
+    const s = store.getState()
+    expect(a).toMatch(/^n_[a-z0-9]{6}$/)
+    expect(s.factory.nodes.find((n) => n.id === a)!.name).toBe('Agent')
+    expect(s.factory.nodes.find((n) => n.id === b)!.name).toBe('Agent 2')
+    expect(new Set(s.factory.nodes.map((n) => n.name)).size).toBe(s.factory.nodes.length)
+    expect(s.selection.nodes).toEqual([b])
+    expect(s.dirty).toBe(true)
+  })
+
+  it('updates, moves and deletes nodes (removing their edges)', () => {
+    const { store } = mk()
+    store.getState().updateNode('n_plan', { name: 'Plan', agent: 'agent-x.md' })
+    expect(store.getState().factory.nodes[1]).toMatchObject({ name: 'Plan', agent: 'agent-x.md' })
+    store.getState().updateNode('n_plan', { check_id: 5 } as never) // irrelevant key ignored
+    expect('check_id' in store.getState().factory.nodes[1]).toBe(false)
+    store.getState().moveNodes({ n_plan: { x: 1, y: 2 } })
+    expect(store.getState().factory.nodes[1].position).toEqual({ x: 1, y: 2 })
+    store.getState().deleteNodes(['n_code'])
+    const f = store.getState().factory
+    expect(f.nodes.find((n) => n.id === 'n_code')).toBeUndefined()
+    expect(f.edges.map((e) => e.id)).toEqual(['e_1', 'e_4'])
+  })
+
+  it('connects with rules and picks a free outcome by default', () => {
+    const { store } = mk()
+    const e2 = store.getState().factory.edges.find((e) => e.id === 'e_2')!
+    expect(store.getState().connect('n_plan', 'done', e2.target).ok).toBe(false) // same edge twice
+    expect(store.getState().connect('n_plan', 'done', 'n_end').ok).toBe(true) // parallel fan-out
+    store.getState().deleteEdges(['e_5'])
+    const r = store.getState().connect('n_tests', undefined, 'n_plan')
+    expect(r.ok).toBe(true)
+    const e = store.getState().factory.edges.find((x) => x.id === r.edgeId)!
+    expect(e.outcome).toBe('fail')
+    expect(store.getState().selection.edges).toEqual([r.edgeId])
+    expect(store.getState().connect('n_end', 'done', 'n_plan').ok).toBe(false)
+  })
+
+  it('updates edges, validating outcome changes', () => {
+    const { store } = mk()
+    expect(store.getState().updateEdge('e_5', { outcome: 'done' }).ok).toBe(false) // checks emit pass / fail only
+    expect(store.getState().updateEdge('e_5', { label: 'x', max_retries: 5 }).ok).toBe(true)
+    expect(store.getState().factory.edges.find((e) => e.id === 'e_5')).toMatchObject({ label: 'x', max_retries: 5 })
+    store.getState().deleteEdges(['e_4'])
+    expect(store.getState().updateEdge('e_5', { outcome: 'pass' }).ok).toBe(true)
+    expect(store.getState().reconnect('e_5', { target: 'n_end' }).ok).toBe(true)
+  })
+
+  it('deletes the selection', () => {
+    const { store } = mk()
+    store.getState().setSelection({ nodes: ['n_code'], edges: ['e_1'] })
+    store.getState().deleteSelection()
+    const f = store.getState().factory
+    expect(f.nodes).toHaveLength(4)
+    expect(f.edges.map((e) => e.id)).toEqual(['e_4'])
+    expect(store.getState().selection).toEqual({ nodes: [], edges: [] })
+  })
+
+  it('duplicates and pastes', () => {
+    const { store } = mk()
+    store.getState().setSelection({ nodes: ['n_code', 'n_tests'], edges: [] })
+    const payload = store.getState().copySelection()!
+    const r = store.getState().duplicateSelection()!
+    expect(r.nodeIds).toHaveLength(2)
+    expect(store.getState().selection.nodes).toEqual(r.nodeIds)
+    store.getState().paste(payload, { x: 64, y: 64 })
+    expect(store.getState().factory.nodes).toHaveLength(9)
+  })
+
+  describe('history', () => {
+    it('undoes and redoes discrete mutations and tracks dirty vs saved', () => {
+      const { store } = mk()
+      expect(store.getState().canUndo()).toBe(false)
+      store.getState().addNode('end', { x: 0, y: 0 })
+      store.getState().deleteNodes(['n_end'])
+      expect(store.getState().past).toHaveLength(2)
+      expect(store.getState().undo()).toBe(true)
+      expect(store.getState().factory.nodes.some((n) => n.id === 'n_end')).toBe(true)
+      expect(store.getState().undo()).toBe(true)
+      expect(store.getState().factory).toEqual(sampleFactory())
+      expect(store.getState().dirty).toBe(false)
+      expect(store.getState().undo()).toBe(false)
+      expect(store.getState().redo()).toBe(true)
+      expect(store.getState().dirty).toBe(true)
+      store.getState().redo()
+      expect(store.getState().redo()).toBe(false)
+    })
+
+    it('a new edit clears the redo stack', () => {
+      const { store } = mk()
+      store.getState().addNode('end', { x: 0, y: 0 })
+      store.getState().undo()
+      expect(store.getState().canRedo()).toBe(true)
+      store.getState().addNode('agent', { x: 0, y: 0 })
+      expect(store.getState().canRedo()).toBe(false)
+    })
+
+    it('coalesces a drag into one entry until endGesture', () => {
+      const { store } = mk()
+      for (let i = 1; i <= 20; i++) store.getState().moveNodes({ n_plan: { x: i, y: i } })
+      expect(store.getState().past).toHaveLength(1)
+      store.getState().endGesture()
+      store.getState().moveNodes({ n_plan: { x: 100, y: 100 } })
+      expect(store.getState().past).toHaveLength(2)
+      store.getState().undo()
+      expect(store.getState().factory.nodes[1].position).toEqual({ x: 20, y: 20 })
+      store.getState().undo()
+      expect(store.getState().factory.nodes[1].position).toEqual({ x: 320, y: 0 })
+    })
+
+    it('coalesces keystroke bursts within the window, splits after a pause', () => {
+      const { store, clock } = mk()
+      for (const v of ['P', 'Pl', 'Pla', 'Plan']) {
+        store.getState().updateNode('n_plan', { name: v }, { coalesce: true })
+        clock.advance(200)
+      }
+      expect(store.getState().past).toHaveLength(1)
+      clock.advance(2000)
+      store.getState().updateNode('n_plan', { name: 'Plan B' }, { coalesce: true })
+      expect(store.getState().past).toHaveLength(2)
+      store.getState().undo()
+      expect(store.getState().factory.nodes[1].name).toBe('Plan')
+      store.getState().undo()
+      expect(store.getState().factory.nodes[1].name).toBe('Planner')
+    })
+
+    it('different fields do not coalesce together', () => {
+      const { store } = mk()
+      store.getState().updateNode('n_plan', { name: 'A' }, { coalesce: true })
+      store.getState().updateNode('n_code', { name: 'B' }, { coalesce: true })
+      expect(store.getState().past).toHaveLength(2)
+    })
+
+    it('prunes selection after undo of an add', () => {
+      const { store } = mk()
+      store.getState().addNode('agent', { x: 0, y: 0 })
+      expect(store.getState().selection.nodes).toHaveLength(1)
+      store.getState().undo()
+      expect(store.getState().selection.nodes).toHaveLength(0)
+    })
+
+    it('caps history', () => {
+      const { store } = mk()
+      for (let i = 0; i < 130; i++) store.getState().addNode('end', { x: i, y: 0 })
+      expect(store.getState().past.length).toBe(100)
+    })
+  })
+
+  describe('lifecycle', () => {
+    it('markSaved resets dirty; replaceFactory keeps baseline and clears history', () => {
+      const { store } = mk()
+      store.getState().addNode('end', { x: 0, y: 0 })
+      store.getState().markSaved()
+      expect(store.getState().dirty).toBe(false)
+      store.getState().replaceFactory(sampleFactory())
+      expect(store.getState().dirty).toBe(true)
+      expect(store.getState().past).toHaveLength(0)
+    })
+    it('applyPositions is one undo step', () => {
+      const { store } = mk()
+      store.getState().applyPositions({ n_plan: { x: 16, y: 16 }, n_code: { x: 32, y: 32 } })
+      expect(store.getState().past).toHaveLength(1)
+    })
+    it('updateMeta coalesces', () => {
+      const store = createEditorStore(emptyFactory())
+      store.getState().updateMeta({ description: 'a' })
+      store.getState().updateMeta({ description: 'ab' })
+      expect(store.getState().past).toHaveLength(1)
+    })
+  })
+})

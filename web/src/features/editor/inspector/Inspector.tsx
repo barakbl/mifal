@@ -1,0 +1,442 @@
+import { useId, type ReactNode } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { AlertTriangle, ArrowRight, Cable, Copy, CopyPlus, Loader2, Trash2 } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
+import { api, qk } from '@/lib/api/client'
+import { NODE_OUTCOMES, type FactoryEdge, type FactoryNode, type Outcome } from '@/lib/api/types'
+import { cn } from '@/lib/utils'
+import { useEditorActions } from '../actions'
+import { useEditor, useEditorStoreApi } from '../lib/context'
+import { NODE_META, OUTCOME_COLOR } from '../lib/node-meta'
+import { useAgents, useChecks, useIssues } from '../lib/queries'
+import { canConnect, freeOutcomes } from '../model/connection'
+import { countIssues } from '../model/validation'
+import { Combobox } from './Combobox'
+import { MarkdownPreview } from './MarkdownPreview'
+
+export function Field({ label, htmlFor, hint, error, children }: {
+  label: string
+  htmlFor?: string
+  hint?: ReactNode
+  error?: ReactNode
+  children: ReactNode
+}) {
+  return (
+    <div className="grid gap-1.5">
+      <label htmlFor={htmlFor} className="text-xs font-medium text-muted-foreground">{label}</label>
+      {children}
+      {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
+    </div>
+  )
+}
+
+const inputCls = 'h-10 md:h-8'
+
+/** Body of the inspector: used by the desktop side panel and the mobile drawer. */
+export function InspectorBody() {
+  const selection = useEditor((s) => s.selection)
+  const factory = useEditor((s) => s.factory)
+  const total = selection.nodes.length + selection.edges.length
+  if (total === 0) return <FactoryInfo />
+  if (total > 1) return <MultiSelection />
+  if (selection.nodes.length === 1) {
+    const node = factory.nodes.find((n) => n.id === selection.nodes[0])
+    return node ? <NodeInspector key={node.id} node={node} /> : <FactoryInfo />
+  }
+  const edge = factory.edges.find((e) => e.id === selection.edges[0])
+  return edge ? <EdgeInspector key={edge.id} edge={edge} /> : <FactoryInfo />
+}
+
+function SectionTitle({ children }: { children: ReactNode }) {
+  return <h3 className="text-xs font-medium text-muted-foreground">{children}</h3>
+}
+
+function Header({ icon, title, subtitle, children }: { icon: ReactNode; title: string; subtitle?: string; children?: ReactNode }) {
+  return (
+    <header className="flex items-center gap-3">
+      {icon}
+      <div className="min-w-0 flex-1">
+        <h2 className="truncate text-sm font-semibold">{title}</h2>
+        {subtitle && <p className="truncate font-mono text-[11px] text-muted-foreground">{subtitle}</p>}
+      </div>
+      {children}
+    </header>
+  )
+}
+
+/* ---------------- nothing selected ---------------- */
+
+function FactoryInfo() {
+  const store = useEditorStoreApi()
+  const factory = useEditor((s) => s.factory)
+  const { issues } = useIssues()
+  const c = countIssues(issues)
+  const count = (t: string) => factory.nodes.filter((n) => n.type === t).length
+  return (
+    <div className="grid grid-cols-1 gap-5">
+      <Header
+        icon={<span className="grid size-8 place-items-center rounded-lg bg-muted text-muted-foreground"><Cable className="size-4" /></span>}
+        title="Factory"
+        subtitle="Select a node or connection to edit it"
+      />
+      <Field label="Name" htmlFor="insp-factory-name" hint="Use Save as… to create a copy under another name.">
+        <Input id="insp-factory-name" data-testid="inspector-factory-name" value={factory.name} readOnly className={cn(inputCls, 'font-mono text-[13px]')} />
+      </Field>
+      <Field label="Description" htmlFor="insp-factory-desc">
+        <Textarea
+          id="insp-factory-desc"
+          data-testid="inspector-description"
+          value={factory.description}
+          placeholder="What does this factory do?"
+          rows={3}
+          onChange={(e) => store.getState().updateMeta({ description: e.target.value })}
+        />
+      </Field>
+      <section className="grid grid-cols-1 gap-2">
+        <SectionTitle>Overview</SectionTitle>
+        <dl className="grid grid-cols-2 gap-2 text-sm">
+          {([['Nodes', factory.nodes.length], ['Connections', factory.edges.length], ['Agents', count('agent')], ['Checks', count('check')]] as const).map(([k, v]) => (
+            <div key={k} className="rounded-lg border bg-card px-3 py-2">
+              <dt className="text-xs text-muted-foreground">{k}</dt>
+              <dd className="text-base font-semibold tabular-nums">{v}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="text-xs text-muted-foreground">
+          {c.errors + c.warnings === 0 ? 'No problems found.' : `${c.errors} error${c.errors === 1 ? '' : 's'} and ${c.warnings} warning${c.warnings === 1 ? '' : 's'}.`}
+        </p>
+      </section>
+    </div>
+  )
+}
+
+/* ---------------- multi ---------------- */
+
+function MultiSelection() {
+  const sel = useEditor((s) => s.selection)
+  const actions = useEditorActions()
+  const label = `${sel.nodes.length ? `${sel.nodes.length} node${sel.nodes.length === 1 ? '' : 's'}` : ''}${sel.nodes.length && sel.edges.length ? ' and ' : ''}${sel.edges.length ? `${sel.edges.length} connection${sel.edges.length === 1 ? '' : 's'}` : ''}`
+  return (
+    <div className="grid grid-cols-1 gap-4">
+      <Header icon={<span className="grid size-8 place-items-center rounded-lg bg-muted text-sm font-semibold">{sel.nodes.length + sel.edges.length}</span>} title={`${label} selected`} />
+      <div className="grid grid-cols-1 gap-2">
+        <Button variant="outline" className="h-10 justify-start md:h-8" onClick={() => actions.duplicate()} disabled={!sel.nodes.length}><CopyPlus /> Duplicate</Button>
+        <Button variant="outline" className="h-10 justify-start md:h-8" onClick={() => void actions.copy()} disabled={!sel.nodes.length}><Copy /> Copy</Button>
+        <Button variant="destructive" className="h-10 justify-start md:h-8" onClick={() => actions.deleteSelection()}><Trash2 /> Delete</Button>
+      </div>
+    </div>
+  )
+}
+
+/* ---------------- node ---------------- */
+
+function NodeInspector({ node }: { node: FactoryNode }) {
+  const store = useEditorStoreApi()
+  const actions = useEditorActions()
+  const meta = NODE_META[node.type]
+  const { index } = useIssues()
+  const nameIssue = index.nodes.get(node.id)?.find((i) => i.code === 'empty-name' || i.code === 'duplicate-name')
+  const nid = useId()
+  const patch = (p: Parameters<ReturnType<typeof store.getState>['updateNode']>[1]) =>
+    store.getState().updateNode(node.id, p, { coalesce: true })
+
+  return (
+    <div className="grid grid-cols-1 gap-5">
+      <Header
+        icon={<span className={cn('grid size-8 place-items-center rounded-lg', meta.tile)}><meta.icon className="size-4" /></span>}
+        title={`${meta.label} node`}
+        subtitle={node.id}
+      >
+        <Button variant="ghost" size="icon" aria-label="Delete node" className="size-10 text-muted-foreground hover:text-destructive md:size-8" onClick={() => actions.deleteNode(node.id)}>
+          <Trash2 />
+        </Button>
+      </Header>
+
+      <Field label="Name" htmlFor={`${nid}-name`} error={nameIssue?.message}>
+        <Input
+          id={`${nid}-name`}
+          data-testid="inspector-name"
+          value={node.name}
+          aria-invalid={!!nameIssue}
+          onChange={(e) => patch({ name: e.target.value })}
+          className={inputCls}
+          autoComplete="off"
+        />
+      </Field>
+
+      {node.type === 'start' && (
+        <Field label="Trigger label" htmlFor={`${nid}-trigger`} hint="Issues carrying this GitHub label enter the factory.">
+          <Input id={`${nid}-trigger`} data-testid="inspector-trigger-label" value={node.trigger_label} onChange={(e) => patch({ trigger_label: e.target.value })} className={cn(inputCls, 'font-mono text-[13px]')} autoComplete="off" spellCheck={false} />
+        </Field>
+      )}
+      {node.type === 'end' && (
+        <Field label="Final label" htmlFor={`${nid}-final`} hint="Applied to the issue when it reaches this node.">
+          <Input id={`${nid}-final`} data-testid="inspector-final-label" value={node.final_label ?? ''} placeholder="mifal:done" onChange={(e) => patch({ final_label: e.target.value || null })} className={cn(inputCls, 'font-mono text-[13px]')} autoComplete="off" spellCheck={false} />
+        </Field>
+      )}
+      {node.type === 'agent' && <AgentFields node={node} patch={patch} idPrefix={nid} />}
+      {node.type === 'check' && <CheckFields node={node} patch={patch} />}
+      {node.type === 'join' && <JoinInputs node={node} />}
+
+      {node.type !== 'end' && <Connections node={node} />}
+    </div>
+  )
+}
+
+function AgentFields({ node, patch, idPrefix }: { node: Extract<FactoryNode, { type: 'agent' }>; patch: (p: { agent?: string | null; model?: string | null }) => void; idPrefix: string }) {
+  const agents = useAgents()
+  const options = (agents.data ?? []).map((a) => ({ value: a.file, label: a.name, description: a.description || a.file }))
+  const selected = agents.data?.find((a) => a.file === node.agent)
+  const detail = useQuery({
+    queryKey: qk.agent(node.agent ?? ''),
+    queryFn: () => api.getAgent(node.agent!),
+    enabled: !!node.agent,
+    staleTime: 30_000,
+    retry: false,
+  })
+  const unknown = !!node.agent && !!agents.data && !selected
+  return (
+    <>
+      <Field label="Agent" error={unknown ? `${node.agent} was not found in .mifal/agents.` : undefined}>
+        <Combobox
+          testId="inspector-agent-select"
+          value={node.agent}
+          options={options}
+          loading={agents.isLoading}
+          placeholder="Choose an agent…"
+          searchPlaceholder="Search agents…"
+          emptyText={agents.isError ? 'Could not load agents.' : 'No agents found in .mifal/agents.'}
+          fallbackLabel={node.agent ?? undefined}
+          invalid={!node.agent || unknown}
+          onChange={(file) => patch({ agent: file })}
+        />
+      </Field>
+      <Field label="Model override" htmlFor={`${idPrefix}-model`} hint={selected?.model ? `Leave empty to use ${selected.model}.` : 'Leave empty to use the agent’s default model.'}>
+        <Input id={`${idPrefix}-model`} data-testid="inspector-model" value={node.model ?? ''} placeholder={selected?.model ?? 'default'} onChange={(e) => patch({ model: e.target.value || null })} className={cn(inputCls, 'font-mono text-[13px]')} autoComplete="off" spellCheck={false} />
+      </Field>
+      {node.agent && (
+        <section className="grid gap-1.5" aria-label="Prompt preview">
+          <SectionTitle>Prompt</SectionTitle>
+          <div className="max-h-64 overflow-auto rounded-lg border bg-card p-3" data-testid="agent-preview">
+            {detail.isLoading ? <PreviewLoading /> : detail.isError ? <p className="text-xs text-muted-foreground">Could not load this agent’s prompt.</p> : <MarkdownPreview source={detail.data!.content} />}
+          </div>
+        </section>
+      )}
+    </>
+  )
+}
+
+function PreviewLoading() {
+  return <p className="flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="size-3.5 animate-spin" /> Loading…</p>
+}
+
+function CheckFields({ node, patch }: { node: Extract<FactoryNode, { type: 'check' }>; patch: (p: { check_id?: number | null }) => void }) {
+  const checks = useChecks()
+  const options = (checks.data ?? []).map((c) => ({
+    value: String(c.id), label: c.path, description: c.missing ? 'File missing on disk' : `Check #${c.id}`, warn: c.missing, mono: true,
+  }))
+  const selected = checks.data?.find((c) => c.id === node.check_id)
+  const detail = useQuery({
+    queryKey: qk.check(node.check_id ?? -1),
+    queryFn: () => api.getCheck(node.check_id!),
+    enabled: node.check_id != null,
+    staleTime: 30_000,
+    retry: false,
+  })
+  const missing = !!selected?.missing || (detail.isSuccess && detail.data.content == null) || (!!checks.data && node.check_id != null && !selected)
+  return (
+    <>
+      <Field label="Check script">
+        <Combobox
+          testId="inspector-check-select"
+          value={node.check_id == null ? null : String(node.check_id)}
+          options={options}
+          loading={checks.isLoading}
+          placeholder="Choose a check…"
+          searchPlaceholder="Search checks…"
+          emptyText={checks.isError ? 'Could not load checks.' : 'No scripts found in .mifal/checks.'}
+          fallbackLabel={node.check_id != null ? `#${node.check_id}` : undefined}
+          invalid={node.check_id == null || missing}
+          onChange={(id) => patch({ check_id: Number(id) })}
+        />
+      </Field>
+      {missing && node.check_id != null && (
+        <p role="alert" data-testid="check-missing-warning" className="flex items-start gap-2 rounded-lg border border-node-check/40 bg-node-check/10 p-2.5 text-xs">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-node-check" />
+          <span>The script for this check is missing on disk. Restore the file or pick another check before saving.</span>
+        </p>
+      )}
+      {node.check_id != null && !missing && (
+        <section className="grid gap-1.5" aria-label="Script preview">
+          <SectionTitle>Script</SectionTitle>
+          <pre data-testid="check-preview" className="max-h-64 overflow-auto rounded-lg border bg-muted/50 p-3 font-mono text-[11.5px] leading-snug">
+            {detail.isLoading ? 'Loading…' : detail.isError ? 'Could not load this script.' : detail.data!.content}
+          </pre>
+        </section>
+      )}
+    </>
+  )
+}
+
+function JoinInputs({ node }: { node: FactoryNode }) {
+  const factory = useEditor((s) => s.factory)
+  const store = useEditorStoreApi()
+  const inputs = factory.edges.filter((e) => e.target === node.id)
+  return (
+    <section className="grid grid-cols-1 gap-2" aria-label="Waits for">
+      <SectionTitle>Waits for</SectionTitle>
+      <p className="text-xs text-muted-foreground">
+        Continues once every branch below has finished: <span className="font-mono">pass</span> if all approved,{' '}
+        <span className="font-mono">fail</span> if any requested changes.
+      </p>
+      {inputs.length === 0 ? (
+        <p className="rounded-lg border border-dashed px-2.5 py-2 text-sm text-muted-foreground">No incoming branches yet.</p>
+      ) : (
+        <ul className="grid gap-1.5">
+          {inputs.map((e) => {
+            const src = factory.nodes.find((n) => n.id === e.source)
+            return (
+              <li key={e.id} className="flex items-center gap-2 rounded-lg border bg-card px-2.5 py-1.5 text-sm">
+                {src && (() => { const I = NODE_META[src.type].icon; return <I className={cn('size-3.5 shrink-0', NODE_META[src.type].text)} aria-hidden /> })()}
+                <button type="button" className="min-w-0 flex-1 truncate rounded text-left outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring" onClick={() => store.getState().selectEdge(e.id)}>
+                  {src?.name ?? 'Unknown'}
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+function Connections({ node }: { node: FactoryNode }) {
+  const factory = useEditor((s) => s.factory)
+  const actions = useEditorActions()
+  const store = useEditorStoreApi()
+  const free = freeOutcomes(factory, node.id)
+  const outcomes = NODE_OUTCOMES[node.type]
+  return (
+    <section className="grid grid-cols-1 gap-2" aria-label="Connections">
+      <SectionTitle>Next steps</SectionTitle>
+      <ul className="grid gap-1.5">
+        {outcomes.flatMap((o) => {
+          const edges = factory.edges.filter((x) => x.source === node.id && x.outcome === o)
+          const parallel = edges.length > 1
+          const row = (e: (typeof edges)[number] | undefined, i: number) => {
+            const target = e && factory.nodes.find((n) => n.id === e.target)
+            return (
+              <li key={`${o}-${e?.id ?? 'none'}`} className="flex items-center gap-2 rounded-lg border bg-card px-2.5 py-1.5 text-sm">
+                <span className="size-2 shrink-0 rounded-full" style={{ background: OUTCOME_COLOR[o] }} aria-hidden />
+                <span className="font-mono text-xs">{o}</span>
+                <ArrowRight className="size-3.5 text-muted-foreground" aria-hidden />
+                {target ? (
+                  <button type="button" className="min-w-0 flex-1 truncate rounded text-left outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring" onClick={() => e && store.getState().selectEdge(e.id)}>
+                    {target.name}
+                  </button>
+                ) : (
+                  <span className="flex-1 text-muted-foreground">Not connected</span>
+                )}
+                {parallel && i === 0 && (
+                  <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground" title="These branches run at the same time">
+                    {edges.length} in parallel
+                  </span>
+                )}
+              </li>
+            )
+          }
+          return edges.length ? edges.map(row) : [row(undefined, 0)]
+        })}
+      </ul>
+      <Button
+        data-testid="connect-to-button"
+        variant="outline"
+        className="h-10 justify-center md:h-8"
+        disabled={free.length === 0}
+        onClick={() => actions.openConnect(node.id)}
+      >
+        <Cable /> Connect to…
+      </Button>
+    </section>
+  )
+}
+
+/* ---------------- edge ---------------- */
+
+function EdgeInspector({ edge }: { edge: FactoryEdge }) {
+  const store = useEditorStoreApi()
+  const factory = useEditor((s) => s.factory)
+  const actions = useEditorActions()
+  const id = useId()
+  const src = factory.nodes.find((n) => n.id === edge.source)
+  const tgt = factory.nodes.find((n) => n.id === edge.target)
+  const options: Outcome[] = src ? NODE_OUTCOMES[src.type].filter((o) => o === edge.outcome || canConnect(factory, edge.source, o, edge.target, edge.id).ok) : [edge.outcome]
+  const isLoop = !!src && !!tgt && tgt.position.x <= src.position.x
+  return (
+    <div className="grid grid-cols-1 gap-5">
+      <Header
+        icon={<span className="grid size-8 place-items-center rounded-lg bg-muted"><ArrowRight className="size-4" /></span>}
+        title="Connection"
+        subtitle={edge.id}
+      >
+        <Button variant="ghost" size="icon" aria-label="Delete connection" className="size-10 text-muted-foreground hover:text-destructive md:size-8" onClick={() => actions.deleteSelection()}>
+          <Trash2 />
+        </Button>
+      </Header>
+      <p className="flex items-center gap-2 rounded-lg border bg-card px-3 py-2 text-sm">
+        <span className="min-w-0 truncate font-medium">{src?.name ?? '?'}</span>
+        <ArrowRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+        <span className="min-w-0 truncate font-medium">{tgt?.name ?? '?'}</span>
+      </p>
+
+      <Field label="Outcome">
+        <div role="radiogroup" aria-label="Outcome" data-testid="inspector-outcome" className="flex gap-1.5">
+          {options.map((o) => (
+            <button
+              key={o}
+              type="button"
+              role="radio"
+              aria-checked={edge.outcome === o}
+              data-testid={`inspector-outcome-${o}`}
+              disabled={options.length === 1}
+              onClick={() => store.getState().updateEdge(edge.id, { outcome: o })}
+              className={cn(
+                'flex h-10 flex-1 items-center justify-center gap-2 rounded-lg border px-3 font-mono text-xs outline-none transition-colors md:h-8',
+                'focus-visible:ring-3 focus-visible:ring-ring/50',
+                edge.outcome === o ? 'border-foreground/40 bg-muted font-medium' : 'hover:bg-muted/60',
+                options.length === 1 && 'cursor-default',
+              )}
+            >
+              <span className="size-2 rounded-full" style={{ background: OUTCOME_COLOR[o] }} aria-hidden />
+              {o}
+            </button>
+          ))}
+        </div>
+      </Field>
+
+      <Field label="GitHub label" htmlFor={`${id}-label`} hint="Applied to the issue when this connection is taken.">
+        <Input id={`${id}-label`} data-testid="inspector-edge-label" value={edge.label ?? ''} placeholder="e.g. mifal:fixing" onChange={(e) => store.getState().updateEdge(edge.id, { label: e.target.value || null }, { coalesce: true })} className={cn(inputCls, 'font-mono text-[13px]')} autoComplete="off" spellCheck={false} />
+      </Field>
+      <Field label="Max retries" htmlFor={`${id}-retries`} hint={isLoop ? 'Stop following this loop after this many passes.' : 'Only meaningful on loops, such as a fail connection back to an earlier node.'}>
+        <Input
+          id={`${id}-retries`}
+          data-testid="inspector-edge-retries"
+          type="number"
+          inputMode="numeric"
+          min={0}
+          step={1}
+          value={edge.max_retries ?? ''}
+          placeholder="No limit"
+          onChange={(e) => {
+            const v = e.target.value
+            const n = v === '' ? null : Math.max(0, Math.floor(Number(v)))
+            store.getState().updateEdge(edge.id, { max_retries: n != null && Number.isFinite(n) ? n : null }, { coalesce: true })
+          }}
+          className={inputCls}
+        />
+      </Field>
+    </div>
+  )
+}

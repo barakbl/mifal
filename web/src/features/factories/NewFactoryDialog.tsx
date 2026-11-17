@@ -1,0 +1,180 @@
+import { useEffect, useId, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { FileIcon, LoaderCircleIcon, SparklesIcon } from 'lucide-react'
+import { useNavigate } from 'react-router'
+import { toast } from 'sonner'
+import { create } from 'zustand'
+import { ResponsiveModal } from '@/components/responsive-modal'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { api, qk } from '@/lib/api/client'
+import { FACTORY_NAME_RE, type CreateFactoryRequest } from '@/lib/api/types'
+import { cn } from '@/lib/utils'
+
+type Source = 'template' | 'empty'
+
+interface DialogState {
+  open: boolean
+  source: Source
+  name: string
+  /** when set, the dialog duplicates this factory */
+  copyFrom: string | null
+  show: (init?: { source?: Source; name?: string; copyFrom?: string | null }) => void
+  setOpen: (open: boolean) => void
+}
+
+export const useNewFactoryDialog = create<DialogState>((set) => ({
+  open: false,
+  source: 'template',
+  name: '',
+  copyFrom: null,
+  show: (init) =>
+    set({ open: true, source: init?.source ?? 'template', name: init?.name ?? '', copyFrom: init?.copyFrom ?? null }),
+  setOpen: (open) => set({ open }),
+}))
+
+export const openNewFactory = (init?: { source?: Source; name?: string }) => useNewFactoryDialog.getState().show(init)
+export const openDuplicateFactory = (from: string) =>
+  useNewFactoryDialog.getState().show({ copyFrom: from, name: `${from}-copy`.slice(0, 64) })
+
+export function validateName(name: string, existing: string[]): string | null {
+  if (!name) return null
+  if (!FACTORY_NAME_RE.test(name)) {
+    if (name.length > 64) return 'Name can be at most 64 characters.'
+    if (!/^[a-zA-Z0-9]/.test(name)) return 'Name must start with a letter or number.'
+    return 'Use only letters, numbers, dots, dashes and underscores.'
+  }
+  if (existing.some((n) => n.toLowerCase() === name.toLowerCase())) return `A factory named “${name}” already exists.`
+  return null
+}
+
+const SOURCES: { value: Source; title: string; text: string; icon: typeof FileIcon; testid: string; badge?: string }[] = [
+  {
+    value: 'template', title: 'Template', icon: SparklesIcon, testid: 'new-factory-source-template', badge: 'Recommended',
+    text: 'Plan, code, test and review, with a retry loop already wired up.',
+  },
+  {
+    value: 'empty', title: 'Empty', icon: FileIcon, testid: 'new-factory-source-empty',
+    text: 'A blank canvas. Add a Start node and build the graph yourself.',
+  },
+]
+
+export function NewFactoryDialog() {
+  const { open, setOpen, source: initSource, name: initName, copyFrom } = useNewFactoryDialog()
+  const [name, setName] = useState('')
+  const [source, setSource] = useState<Source>('template')
+  const [touched, setTouched] = useState(false)
+  const qc = useQueryClient()
+  const navigate = useNavigate()
+  const groupId = useId()
+  const { data } = useQuery({ queryKey: qk.factories, queryFn: api.listFactories, enabled: open })
+  const existing = (data ?? []).map((f) => f.name)
+
+  // reset form whenever the dialog is (re)opened
+  useEffect(() => {
+    if (!open) return
+    let n = initName
+    if (!n && initSource === 'template' && !copyFrom) n = ''
+    setName(n)
+    setSource(initSource)
+    setTouched(false)
+  }, [open, initName, initSource, copyFrom])
+
+  const mutation = useMutation({
+    mutationFn: (body: CreateFactoryRequest) => api.createFactory(body),
+    onSuccess: (detail) => {
+      qc.invalidateQueries({ queryKey: qk.factories })
+      toast.success(copyFrom ? `Duplicated as ${detail.name}` : `Created ${detail.name}`)
+      setOpen(false)
+      navigate(`/f/${encodeURIComponent(detail.name)}`)
+    },
+    onError: (e: Error) => toast.error('Could not create factory', { description: e.message }),
+  })
+
+  const error = validateName(name, existing)
+  const canSubmit = name.length > 0 && !error && !mutation.isPending
+  const showError = !!error && (touched || name.length > 0)
+
+  const submit = (e?: React.FormEvent) => {
+    e?.preventDefault()
+    setTouched(true)
+    if (!canSubmit) return
+    mutation.mutate(copyFrom ? { name, source: 'copy', copy_from: copyFrom } : { name, source })
+  }
+
+  const title = copyFrom ? `Duplicate ${copyFrom}` : 'New factory'
+  const description = copyFrom ? 'Choose a name for the copy.' : 'Name it, then pick a starting point.'
+
+  return (
+    <ResponsiveModal open={open} onOpenChange={setOpen} title={title} description={description}>
+      <form onSubmit={submit} className="grid gap-5" noValidate>
+        <div className="grid gap-2">
+          <label htmlFor={`${groupId}-name`} className="text-sm font-medium">Name</label>
+          <Input
+            id={`${groupId}-name`}
+            data-testid="new-factory-name"
+            value={name}
+            autoFocus
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            placeholder="my-factory"
+            aria-invalid={showError || undefined}
+            aria-describedby={`${groupId}-hint`}
+            onChange={(e) => setName(e.target.value.trim())}
+            onBlur={() => setTouched(true)}
+            className="h-10 font-mono text-[15px] md:h-9 md:text-sm"
+          />
+          <p
+            id={`${groupId}-hint`}
+            role={showError ? 'alert' : undefined}
+            className={cn('min-h-4 text-xs', showError ? 'text-destructive' : 'text-muted-foreground')}
+          >
+            {showError ? error : 'Letters, numbers, dots, dashes and underscores.'}
+          </p>
+        </div>
+
+        {!copyFrom && (
+          <div role="radiogroup" aria-label="Start from" className="grid gap-2 sm:grid-cols-2">
+            {SOURCES.map((s) => {
+              const selected = source === s.value
+              return (
+                <button
+                  key={s.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  data-testid={s.testid}
+                  data-selected={selected}
+                  onClick={() => setSource(s.value)}
+                  className={cn(
+                    'group relative flex flex-col items-start gap-1.5 rounded-lg border p-3 text-left transition-colors outline-none max-md:min-h-11',
+                    'hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/40',
+                    selected ? 'border-brand bg-brand/5 ring-1 ring-brand' : 'border-border',
+                  )}
+                >
+                  {/* selection is shown by the brand border, ring and tint; the row wraps rather than squeezing the icon */}
+                  <span className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium">
+                    <s.icon className={cn('size-4 shrink-0', selected ? 'text-brand' : 'text-muted-foreground')} />
+                    {s.title}
+                    {s.badge && <Badge variant="secondary" className="h-4 shrink-0 px-1.5 text-[10px]">{s.badge}</Badge>}
+                  </span>
+                  <span className="text-xs leading-snug text-muted-foreground">{s.text}</span>
+                </button>
+              )
+            })}
+          </div>
+        )}
+
+        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <Button type="button" variant="ghost" className="max-md:h-11" onClick={() => setOpen(false)}>Cancel</Button>
+          <Button type="submit" data-testid="new-factory-submit" disabled={!canSubmit} className="max-md:h-11">
+            {mutation.isPending && <LoaderCircleIcon className="animate-spin" />}
+            {copyFrom ? 'Duplicate' : 'Create factory'}
+          </Button>
+        </div>
+      </form>
+    </ResponsiveModal>
+  )
+}

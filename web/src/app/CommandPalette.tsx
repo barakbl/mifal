@@ -1,0 +1,117 @@
+import { useMemo } from 'react'
+import { defaultFilter } from 'cmdk'
+import { useCommandStore, type Command } from '@/app/commands'
+import {
+  CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandShortcut,
+} from '@/components/ui/command'
+import { Command as CommandRoot } from '@/components/ui/command'
+import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from '@/components/ui/drawer'
+import { Kbd, KbdGroup } from '@/components/ui/kbd'
+import { useHotkey } from '@/hooks/use-hotkey'
+import { useIsMobile } from '@/hooks/use-mobile'
+
+/**
+ * Items use their id as the cmdk value and carry the title as the first keyword. Rank title matches first so
+ * typing a command's name runs that command rather than some fuzzy match (e.g. "New factory" vs "Open factory: x").
+ */
+function filter(value: string, search: string, keywords?: string[]) {
+  const q = search.trim().toLowerCase()
+  const title = (keywords?.[0] ?? '').toLowerCase()
+  if (q && title.startsWith(q)) return 1
+  if (q && title.includes(q)) return 0.95
+  return defaultFilter(value, search, keywords) * 0.9
+}
+
+const GROUP_ORDER = ['Factory', 'Editor', 'Add node', 'Navigate', 'View', 'Help']
+
+function Shortcut({ keys }: { keys: string[] }) {
+  return (
+    <CommandShortcut className="tracking-normal">
+      <KbdGroup>
+        {keys.map((k, i) => (
+          <Kbd key={i}>{k}</Kbd>
+        ))}
+      </KbdGroup>
+    </CommandShortcut>
+  )
+}
+
+function Body({ onRun }: { onRun: (c: Command) => void }) {
+  const commands = useCommandStore((s) => s.commands)
+  const groups = useMemo(() => {
+    const m = new Map<string, Command[]>()
+    for (const c of Object.values(commands)) {
+      if (!m.has(c.group)) m.set(c.group, [])
+      m.get(c.group)!.push(c)
+    }
+    return [...m.entries()].sort(([a], [b]) => {
+      const ia = GROUP_ORDER.indexOf(a), ib = GROUP_ORDER.indexOf(b)
+      return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b)
+    })
+  }, [commands])
+
+  return (
+    <>
+      <CommandInput placeholder="Type a command or search…" aria-label="Search commands" data-testid="command-input" />
+      <CommandList className="max-h-[min(24rem,60dvh)] max-md:max-h-none max-md:flex-1">
+        <CommandEmpty>No matching commands.</CommandEmpty>
+        {groups.map(([group, cmds]) => (
+          <CommandGroup key={group} heading={group}>
+            {cmds.map((c) => {
+              const Icon = c.icon
+              return (
+                <CommandItem
+                  key={c.id}
+                  value={c.id}
+                  keywords={[c.title, group, ...(c.keywords ?? [])]}
+                  disabled={c.disabled}
+                  onSelect={() => onRun(c)}
+                  className="max-md:min-h-11"
+                >
+                  {Icon && <Icon className="text-muted-foreground" />}
+                  <span className="truncate">{c.title}</span>
+                  {c.shortcut && <Shortcut keys={c.shortcut} />}
+                </CommandItem>
+              )
+            })}
+          </CommandGroup>
+        ))}
+      </CommandList>
+    </>
+  )
+}
+
+export function CommandPalette() {
+  const open = useCommandStore((s) => s.open)
+  const setOpen = useCommandStore((s) => s.setOpen)
+  const isMobile = useIsMobile()
+
+  useHotkey('mod+k', () => setOpen(!useCommandStore.getState().open), { allowInInput: true })
+
+  const run = (c: Command) => {
+    setOpen(false)
+    // let the palette close (and restore focus) before the command opens anything else
+    setTimeout(() => c.run(), 0)
+  }
+
+  if (isMobile) {
+    return (
+      <Drawer open={open} onOpenChange={setOpen} showSwipeHandle>
+        <DrawerContent className="h-[calc(100dvh-1.5rem)]! pb-[env(safe-area-inset-bottom)]">
+          <DrawerTitle className="sr-only">Command palette</DrawerTitle>
+          <DrawerDescription className="sr-only">Search for a command to run</DrawerDescription>
+          <CommandRoot filter={filter} className="min-h-0 flex-1 rounded-none! bg-transparent">
+            <Body onRun={run} />
+          </CommandRoot>
+        </DrawerContent>
+      </Drawer>
+    )
+  }
+  return (
+    <CommandDialog open={open} onOpenChange={setOpen} title="Command palette" className="sm:max-w-xl">
+      <CommandRoot filter={filter}>
+        <Body onRun={run} />
+      </CommandRoot>
+    </CommandDialog>
+  )
+}

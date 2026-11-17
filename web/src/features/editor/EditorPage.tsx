@@ -1,4 +1,169 @@
-// Placeholder — owned by the editor agent. Route: /f/:name
+import { useEffect, useState } from 'react'
+import { Link, useParams } from 'react-router'
+import { ReactFlowProvider } from '@xyflow/react'
+import { useQuery } from '@tanstack/react-query'
+import { AlertTriangle, ArrowLeft, FileQuestion, RefreshCw } from 'lucide-react'
+import { Button, buttonVariants } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
+import { TooltipProvider } from '@/components/ui/tooltip'
+import { api, HttpError, qk } from '@/lib/api/client'
+import type { FactoryDetail } from '@/lib/api/types'
+import { cn } from '@/lib/utils'
+import { useEditorCommands } from './commands'
+import { Canvas } from './canvas/Canvas'
+import { useEditorHotkeys } from './hotkeys'
+import { InspectorBody } from './inspector/Inspector'
+import { EditorStoreContext, useEditor } from './lib/context'
+import { useIsMobile } from './lib/hooks'
+import { useEditorUi } from './lib/ui-store'
+import { AddNodeFab, AddNodeSheet, ConnectSheet, InspectorDrawer, NodeActionSheet } from './mobile/MobileSheets'
+import { createEditorStore } from './model/store'
+import { DraftBanner, EditorDialogs } from './panels/Dialogs'
+import { Palette } from './panels/Palette'
+import { ShortcutsDialog } from './panels/ShortcutsDialog'
+import { TopBar } from './panels/TopBar'
+import { ValidationPanel } from './panels/ValidationPanel'
+import { PersistenceProvider } from './persistence'
+
 export default function EditorPage() {
-  return <div className="p-8 text-muted-foreground">Editor coming soon</div>
+  const { name } = useParams<{ name: string }>()
+  if (!name) return <NotFoundState name="" />
+  return <EditorLoader key={name} name={name} />
+}
+
+function EditorLoader({ name }: { name: string }) {
+  const q = useQuery({
+    queryKey: qk.factory(name),
+    queryFn: () => api.getFactory(name),
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+    retry: (count, err) => !(err instanceof HttpError && err.status < 500) && count < 1,
+  })
+  if (q.isPending) return <LoadingState />
+  if (q.isError) {
+    if (q.error instanceof HttpError && q.error.status === 404) return <NotFoundState name={name} />
+    return <ErrorState message={q.error instanceof Error ? q.error.message : 'Unknown error'} onRetry={() => void q.refetch()} />
+  }
+  return <EditorSession name={name} detail={q.data} />
+}
+
+function EditorSession({ name, detail }: { name: string; detail: FactoryDetail }) {
+  const [store] = useState(() => createEditorStore({ ...detail.factory, name }))
+  useEffect(() => {
+    useEditorUi.getState().reset()
+    return () => useEditorUi.getState().reset()
+  }, [])
+  return (
+    <EditorStoreContext.Provider value={store}>
+      <TooltipProvider delay={300}>
+        <ReactFlowProvider>
+          <PersistenceProvider name={name} detail={detail}>
+            <EditorLayout />
+          </PersistenceProvider>
+        </ReactFlowProvider>
+      </TooltipProvider>
+    </EditorStoreContext.Provider>
+  )
+}
+
+function EditorLayout() {
+  useEditorHotkeys()
+  useEditorCommands()
+  const nodeCount = useEditor((s) => s.factory.nodes.length)
+  const isMobile = useIsMobile()
+  return (
+    <div className="flex h-dvh min-h-0 flex-col overflow-hidden bg-background" data-testid="editor-root" data-node-count={nodeCount}>
+      <TopBar />
+      <DraftBanner />
+      <div className="flex min-h-0 flex-1">
+        {!isMobile && <Palette />}
+        <main className="relative min-w-0 flex-1">
+          <Canvas />
+          <ValidationPanel />
+          <AddNodeFab />
+        </main>
+        {!isMobile && (
+          <aside data-testid="inspector" aria-label="Inspector" className="w-72 shrink-0 overflow-y-auto border-l bg-background p-4 lg:w-80">
+            <InspectorBody />
+          </aside>
+        )}
+      </div>
+      <AddNodeSheet />
+      <NodeActionSheet />
+      <ConnectSheet />
+      <InspectorDrawer />
+      <ShortcutsDialog />
+      <EditorDialogs />
+    </div>
+  )
+}
+
+/* ---------------- states ---------------- */
+
+function LoadingState() {
+  return (
+    <div className="flex h-dvh flex-col bg-background" data-testid="editor-loading" aria-busy="true" aria-label="Loading factory">
+      <div className="flex h-14 items-center gap-3 border-b px-3 md:h-12">
+        <Skeleton className="size-8" />
+        <Skeleton className="h-4 w-40" />
+        <div className="flex-1" />
+        <Skeleton className="h-8 w-20" />
+        <Skeleton className="size-8" />
+      </div>
+      <div className="flex min-h-0 flex-1">
+        <div className="hidden w-60 flex-col gap-2 border-r p-3 md:flex">
+          {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-16 w-full rounded-xl" />)}
+        </div>
+        <div className="relative flex-1">
+          <Skeleton className="absolute top-24 left-12 h-24 w-56 rounded-xl" />
+          <Skeleton className="absolute top-48 left-[22rem] h-24 w-56 rounded-xl max-md:left-24" />
+          <Skeleton className="absolute top-24 left-[40rem] hidden h-24 w-56 rounded-xl md:block" />
+        </div>
+        <div className="hidden w-80 flex-col gap-4 border-l p-4 md:flex">
+          <Skeleton className="h-8 w-32" />
+          <Skeleton className="h-8 w-full" />
+          <Skeleton className="h-20 w-full" />
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function StateShell({ icon, title, children }: { icon: React.ReactNode; title: string; children: React.ReactNode }) {
+  return (
+    <div className="grid h-dvh place-items-center bg-background p-6">
+      <div className="max-w-sm text-center">
+        <div className="mx-auto mb-4 grid size-12 place-items-center rounded-2xl bg-muted text-muted-foreground">{icon}</div>
+        <h1 className="text-lg font-semibold">{title}</h1>
+        <div className="mt-1.5 text-sm text-muted-foreground">{children}</div>
+      </div>
+    </div>
+  )
+}
+
+function NotFoundState({ name }: { name: string }) {
+  return (
+    <StateShell icon={<FileQuestion className="size-6" />} title="Factory not found">
+      <div data-testid="editor-not-found">
+        <p>{name ? <>There is no factory named <span className="font-mono text-foreground">{name}</span> in this project.</> : 'This factory does not exist.'}</p>
+        <Link to="/" className={cn(buttonVariants({ variant: 'default' }), 'mt-5 h-10 px-4 md:h-8')}>
+          <ArrowLeft /> Back to factories
+        </Link>
+      </div>
+    </StateShell>
+  )
+}
+
+function ErrorState({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <StateShell icon={<AlertTriangle className="size-6" />} title="Could not load this factory">
+      <div data-testid="editor-error">
+        <p>{message}</p>
+        <div className="mt-5 flex justify-center gap-2">
+          <Button onClick={onRetry} className="h-10 px-4 md:h-8"><RefreshCw /> Try again</Button>
+          <Link to="/" className={cn(buttonVariants({ variant: 'outline' }), 'h-10 px-4 md:h-8')}>Back to factories</Link>
+        </div>
+      </div>
+    </StateShell>
+  )
 }

@@ -1,14 +1,18 @@
 // SHARED CONTRACT — mirrors server/src/mifal/schemas.py. See docs/phase1.md §4–5.
 // Do not change without updating the server and the spec.
 
-export type NodeType = 'start' | 'agent' | 'check' | 'end'
+export type NodeType = 'start' | 'agent' | 'check' | 'join' | 'end'
 export type Outcome = 'done' | 'pass' | 'fail'
 
-/** Outcomes each node type can emit. `end` emits nothing. */
+/**
+ * Outcomes each node type can emit. `end` emits nothing.
+ * Several edges may share one outcome: they run in parallel (fan-out). A `join` waits for all its incoming branches.
+ */
 export const NODE_OUTCOMES: Record<NodeType, Outcome[]> = {
   start: ['done'],
   agent: ['done'],
   check: ['pass', 'fail'],
+  join: ['pass', 'fail'],
   end: [],
 }
 
@@ -37,11 +41,15 @@ export interface CheckNode extends BaseNode {
   /** SQLite id from GET /api/checks; null = not chosen yet (draft) */
   check_id: number | null
 }
+/** Waits for every incoming branch. pass = all approved, fail = any requested changes. */
+export interface JoinNode extends BaseNode {
+  type: 'join'
+}
 export interface EndNode extends BaseNode {
   type: 'end'
   final_label: string | null
 }
-export type FactoryNode = StartNode | AgentNode | CheckNode | EndNode
+export type FactoryNode = StartNode | AgentNode | CheckNode | JoinNode | EndNode
 
 export interface FactoryEdge {
   id: string

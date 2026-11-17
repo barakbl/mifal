@@ -1,0 +1,36 @@
+# Template factory. Positions match the editor's auto-layout (elk layered, 176px between layers).
+# `check: <path>` is resolved to a SQLite `check_id` at creation time.
+# Lint `pass` fans out to four reviewers that run in parallel; the Join waits for all of them:
+# pass = every reviewer approved, fail = at least one requested changes (back to Coder).
+schema_version: 1
+name: default
+description: Plan → code → test → lint → 4 parallel reviews
+nodes:
+  - {id: n_start, type: start, name: Start, position: {x: 0, y: 16}, trigger_label: "mifal:ready"}
+  - {id: n_plan, type: agent, name: Planner, position: {x: 448, y: 16}, agent: agent-planner.md, model: null}
+  - {id: n_code, type: agent, name: Coder, position: {x: 896, y: 16}, agent: agent-coder.md, model: null}
+  - {id: n_tests, type: check, name: Run tests, position: {x: 1344, y: 0}, check: run-tests.sh}
+  - {id: n_lint, type: check, name: Lint, position: {x: 1792, y: 0}, check: lint.sh}
+  - {id: n_rev_code, type: agent, name: Code review, position: {x: 2240, y: -272}, agent: agent-reviewer.md, model: null}
+  - {id: n_rev_ui, type: agent, name: UI review, position: {x: 2240, y: -80}, agent: agent-ui.md, model: null}
+  - {id: n_rev_ux, type: agent, name: UX review, position: {x: 2240, y: 112}, agent: agent-ux.md, model: null}
+  - {id: n_rev_sec, type: agent, name: Security review, position: {x: 2240, y: 304}, agent: agent-security.md, model: null}
+  - {id: n_join, type: join, name: All reviews, position: {x: 2688, y: 0}}
+  - {id: n_end, type: end, name: Done, position: {x: 3136, y: 32}, final_label: "mifal:done"}
+edges:
+  - {id: e_start_plan, source: n_start, target: n_plan, outcome: done, label: null, max_retries: null}
+  - {id: e_plan_code, source: n_plan, target: n_code, outcome: done, label: "mifal:coding", max_retries: null}
+  - {id: e_code_tests, source: n_code, target: n_tests, outcome: done, label: null, max_retries: null}
+  - {id: e_tests_lint, source: n_tests, target: n_lint, outcome: pass, label: null, max_retries: null}
+  - {id: e_tests_code, source: n_tests, target: n_code, outcome: fail, label: "mifal:fixing", max_retries: 3}
+  - {id: e_lint_code, source: n_lint, target: n_code, outcome: fail, label: "mifal:fixing", max_retries: 3}
+  - {id: e_lint_rev_code, source: n_lint, target: n_rev_code, outcome: pass, label: "mifal:reviewing", max_retries: null}
+  - {id: e_lint_rev_ui, source: n_lint, target: n_rev_ui, outcome: pass, label: null, max_retries: null}
+  - {id: e_lint_rev_ux, source: n_lint, target: n_rev_ux, outcome: pass, label: null, max_retries: null}
+  - {id: e_lint_rev_sec, source: n_lint, target: n_rev_sec, outcome: pass, label: null, max_retries: null}
+  - {id: e_rev_code_join, source: n_rev_code, target: n_join, outcome: done, label: null, max_retries: null}
+  - {id: e_rev_ui_join, source: n_rev_ui, target: n_join, outcome: done, label: null, max_retries: null}
+  - {id: e_rev_ux_join, source: n_rev_ux, target: n_join, outcome: done, label: null, max_retries: null}
+  - {id: e_rev_sec_join, source: n_rev_sec, target: n_join, outcome: done, label: null, max_retries: null}
+  - {id: e_join_end, source: n_join, target: n_end, outcome: pass, label: null, max_retries: null}
+  - {id: e_join_code, source: n_join, target: n_code, outcome: fail, label: "mifal:changes-requested", max_retries: 3}
