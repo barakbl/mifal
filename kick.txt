@@ -1,0 +1,45 @@
+mifal -> a factory that build and manage ai factory
+
+main features
+
+* easy install -> an sh script that can be run with curl ... | sh
+* a UI based view for: 
+   -  factory graph create/edit/manage
+   - also ui for see each task and it is state in a kanban like ui
+
+
+the factory is seeting in the directory whene we run it under .mifal dir
+input from the factory is github issues -> labeling the issues show the state of the issue 
+
+each factory change settings saved uder it is own directory: .mifal/factories/v1 .mifal/factories/my_ver
+
+.mifal/config.yaml => configuration opf the system
+in default -> local sqlite db for managing version (so factory now what is the active version of the factory for example)
+
+
+ui:
+typescript+react+vite
+/.mifal/.core/web/*
+
+server:
+fastapi (python)
+.mifal/.core/web/*
+
+
+
+
+factories after we hit save a factory in the wizard:
+
+.mifal/factories/v1
+.mifal/factories/some_factory
+
+
+build in agents
+
+.mifal/agents/agent-{}.md
+
+
+in first run in ui
+no version exist -> an explorer agent will create a skeleton after explorering the code
+
+
