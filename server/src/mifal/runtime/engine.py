@@ -119,6 +119,12 @@ class Runtime:
             return
         self._started = True
         _ = self.ports
+        if self._repo is None and self.ports.git is not None:
+            # cheap local guess so status() names the repo before the first sync confirms it via GitHub
+            try:
+                self._repo = await asyncio.to_thread(self.ports.git.origin_repo)
+            except Exception:  # noqa: BLE001 - best effort; the sync loop resolves it properly
+                self._repo = None
         owner, info = await asyncio.to_thread(acquire_lock, self.paths, self.mode)
         if owner:
             self._lock_info = info
@@ -187,7 +193,7 @@ class Runtime:
             state = "paused" if self.is_paused() else "running"
         return RuntimeStatus(
             state=state, external_owner=self._external.describe() if self._external else None,
-            active_factory=self.active_factory(), repo=self._repo or settings.repo, running=running, queued=queued,
+            active_factory=self.active_factory(), repo=settings.repo or self._repo, running=running, queued=queued,
             max_concurrent=settings.max_concurrent, last_sync_at=get_setting(self.engine, LAST_SYNC_AT),
             sync_error=self._sync_error or self._factory_error, needs_setup=needs,
             poll_interval_override_s=poll_interval_override(),
