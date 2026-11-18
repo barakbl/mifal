@@ -53,7 +53,7 @@ else
   "type": "module",
   "description": "A tiny todo-list library used to smoke-test mifal.",
   "scripts": {
-    "test": "node --test test/",
+    "test": "node --test",
     "lint": "node scripts/lint.mjs"
   }
 }
