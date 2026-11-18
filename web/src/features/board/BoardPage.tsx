@@ -1,0 +1,417 @@
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  DndContext, DragOverlay, KeyboardSensor, MouseSensor, TouchSensor, pointerWithin, rectIntersection, useSensor, useSensors,
+  type Announcements, type CollisionDetection, type DragEndEvent, type DragOverEvent, type DragStartEvent,
+  type KeyboardCoordinateGetter,
+} from '@dnd-kit/core'
+import { RotateCwIcon, TriangleAlertIcon } from 'lucide-react'
+import { useLocation, useNavigate, useSearchParams } from 'react-router'
+import { toast } from 'sonner'
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
+  AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import { SiteHeader } from '@/components/site-header'
+import { Button } from '@/components/ui/button'
+import { useIsMobile } from '@/hooks/use-mobile'
+import type { BoardCard } from '@/lib/api/types'
+import { BoardBanners } from './Banners'
+import { BoardColumnView, DragCtx, type DragState } from './BoardColumn'
+import { BoardSkeleton } from './BoardSkeleton'
+import { BoardToolbar } from './BoardToolbar'
+import { BoardCtx, type BoardCtxValue, type PendingConfirm } from './context'
+import { useBoard, useBoardActions } from './hooks'
+import { IssueCardView } from './IssueCard'
+import { IssuePreviewSheet } from './IssuePreviewSheet'
+import { MobileBoard } from './MobileBoard'
+import { Onboarding } from './Onboarding'
+import {
+  applyBacklogFilter, canDropOn, EMPTY_FILTER, groupCards, isFlowColumn, planDrop, type BacklogFilter, type CardAction,
+} from './lib'
+
+// The run view is owned elsewhere and heavy: load it when a run is opened.
+const RunSheet = lazy(() => import('@/features/runs/RunSheet').then((m) => ({ default: m.RunSheet })))
+
+const RUN_PARAM = /^(explore|\d{1,9})\/(\d{1,6})$/
+
+function parseRun(v: string | null): { ticket: string; seq: number } | null {
+  const m = v ? RUN_PARAM.exec(v) : null
+  return m ? { ticket: m[1], seq: Number(m[2]) } : null
+}
+
+/** Left/right jump between columns, up/down nudge (dnd-kit's default step is a tiny 25px). */
+const keyboardCoordinates: KeyboardCoordinateGetter = (event, { context: { active, droppableRects, droppableContainers, collisionRect }, currentCoordinates }) => {
+  if (!active || !collisionRect) return undefined
+  const code = event.code
+  if (code === 'ArrowUp' || code === 'ArrowDown') {
+    event.preventDefault()
+    return { x: currentCoordinates.x, y: currentCoordinates.y + (code === 'ArrowDown' ? 72 : -72) }
+  }
+  if (code !== 'ArrowLeft' && code !== 'ArrowRight') return undefined
+  event.preventDefault()
+  const cols = droppableContainers
+    .getEnabled()
+    .filter((c) => String(c.id).startsWith('col:'))
+    .map((c) => ({ id: c.id, rect: droppableRects.get(c.id) }))
+    .filter((c): c is { id: typeof c.id; rect: NonNullable<typeof c.rect> } => !!c.rect)
+    .sort((a, b) => a.rect.left - b.rect.left)
+  if (cols.length === 0) return undefined
+  const cx = collisionRect.left + collisionRect.width / 2
+  let cur = cols.findIndex((c) => cx >= c.rect.left && cx <= c.rect.left + c.rect.width)
+  if (cur < 0) cur = 0
+  const next = cols[Math.min(cols.length - 1, Math.max(0, cur + (code === 'ArrowRight' ? 1 : -1)))]
+  return { x: next.rect.left + 8, y: Math.max(next.rect.top + 56, collisionRect.top) }
+}
+
+/**
+ * Edge auto-scroll while dragging: sideways for the board, vertical for the column list under the pointer.
+ * (dnd-kit's built-in autoscroll fights the nested scrollers here, so this is a small explicit loop.)
+ */
+function useEdgeAutoScroll(enabled: boolean) {
+  useEffect(() => {
+    if (!enabled) return
+    let x = -1
+    let y = -1
+    let raf = 0
+    const onMove = (e: PointerEvent | MouseEvent) => { x = e.clientX; y = e.clientY }
+    const onTouch = (e: TouchEvent) => {
+      const t = e.touches[0]
+      if (t) { x = t.clientX; y = t.clientY }
+    }
+    const speed = (dist: number, zone: number) => 4 + 18 * Math.min(1, Math.max(0, (zone - dist) / zone))
+    const tick = () => {
+      if (x >= 0) {
+        const sc = document.querySelector<HTMLElement>('[data-testid="board-scroller"]')
+        if (sc) {
+          const r = sc.getBoundingClientRect()
+          const zone = Math.min(110, r.width * 0.12)
+          if (x < r.left + zone) sc.scrollLeft -= speed(x - r.left, zone)
+          else if (x > r.right - zone) sc.scrollLeft += speed(r.right - x, zone)
+        }
+        const list = document.elementsFromPoint(x, y).find((el) => el.getAttribute('data-autoscroll') === 'y')
+        if (list) {
+          const r = list.getBoundingClientRect()
+          const zone = Math.min(72, r.height * 0.2)
+          if (y < r.top + zone) list.scrollTop -= speed(y - r.top, zone)
+          else if (y > r.bottom - zone) list.scrollTop += speed(r.bottom - y, zone)
+        }
+      }
+      raf = requestAnimationFrame(tick)
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('touchmove', onTouch, { passive: true })
+    raf = requestAnimationFrame(tick)
+    return () => {
+      cancelAnimationFrame(raf)
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('touchmove', onTouch)
+    }
+  }, [enabled])
+}
+
+/** Prefer a hovered card (for ordering) over the column behind it. */
+const collision: CollisionDetection = (args) => {
+  const hits = pointerWithin(args)
+  const found = hits.length ? hits : rectIntersection(args)
+  const cards = found.filter((h) => String(h.id).startsWith('over:') && h.id !== `over:${String(args.active.id).replace('card:', '')}`)
+  return cards.length ? cards : found.filter((h) => String(h.id).startsWith('col:'))
+}
+
+export default function BoardPage() {
+  const { data: board, isPending, isError, error, refetch, isFetching } = useBoard()
+  const actions = useBoardActions()
+  const isMobile = useIsMobile()
+  const navigate = useNavigate()
+  const location = useLocation()
+  const [params] = useSearchParams()
+  const [filter, setFilter] = useState<BacklogFilter>(EMPTY_FILTER)
+  const [confirm, setConfirm] = useState<PendingConfirm | null>(null)
+  const [activeNumber, setActiveNumber] = useState<number | null>(null)
+  const [hint, setHint] = useState<DragState['hint']>(null)
+
+  const columnsById = useMemo(() => new Map((board?.columns ?? []).map((c) => [c.id, c])), [board?.columns])
+  const byColumn = useMemo(() => (board ? groupCards(board) : new Map<string, BoardCard[]>()), [board])
+  const cardsByNumber = useMemo(() => new Map((board?.cards ?? []).map((c) => [c.number, c])), [board?.cards])
+  const boardRef = useRef(board)
+  useEffect(() => { boardRef.current = board }, [board])
+
+  // ---- URL-synced sheets: ?run=<ticket>/<seq> and ?issue=<n> -----------------------------------------------------
+  const runParam = parseRun(params.get('run'))
+  const issueParam = /^\d{1,9}$/.test(params.get('issue') ?? '') ? Number(params.get('issue')) : null
+  const setSheet = useCallback(
+    (key: 'run' | 'issue', value: string | null) => {
+      const next = new URLSearchParams(location.search)
+      next.delete('run')
+      next.delete('issue')
+      if (value) {
+        next.set(key, value)
+        navigate({ search: next.toString().replace(/%2F/gi, '/') }, { state: { sheet: true } }) // pushed: Back closes it
+      } else if ((location.state as { sheet?: boolean } | null)?.sheet) {
+        navigate(-1)
+      } else {
+        navigate({ search: next.toString() }, { replace: true })
+      }
+    },
+    [location.search, location.state, navigate],
+  )
+  const openRun = useCallback((ticket: string, seq: number) => setSheet('run', `${ticket}/${seq}`), [setSheet])
+  const openCard = useCallback(
+    (n: number, run: { ticket: string; seq: number } | null) => (run ? openRun(run.ticket, run.seq) : setSheet('issue', String(n))),
+    [openRun, setSheet],
+  )
+
+  // ---- actions ------------------------------------------------------------------------------------------------------
+  const runAction = useCallback(
+    (action: CardAction, n: number) => {
+      const b = boardRef.current
+      const card = b?.cards.find((c) => c.number === n)
+      if (!b || !card) return
+      const col = b.columns.find((c) => c.id === card.column)
+      switch (action) {
+        case 'send_ready': void actions.sendToReady(n); break
+        case 'move_backlog':
+          if (isFlowColumn(col)) setConfirm({ kind: 'backlog', number: n })
+          else void actions.moveToBacklog(n)
+          break
+        case 'cancel_run': setConfirm({ kind: 'cancel', number: n }); break
+        case 'retry_scratch': void actions.retry(n, 'scratch'); break
+        case 'resume': void actions.retry(n, 'resume'); break
+        case 'open_run': if (card.run) openRun(card.run.ticket, card.run.seq); break
+        case 'open_pr': if (card.run?.pr) window.open(card.run.pr.url, '_blank', 'noopener,noreferrer'); break
+        case 'open_github': window.open(card.url, '_blank', 'noopener,noreferrer'); break
+      }
+    },
+    [actions, openRun],
+  )
+
+  const dnd = !isMobile
+  const ctxValue = useMemo<BoardCtxValue>(
+    () => ({ columns: columnsById, actions, openCard, openRun, confirm: setConfirm, dnd, runAction }),
+    [columnsById, actions, openCard, openRun, dnd, runAction],
+  )
+
+  // ---- drag & drop ------------------------------------------------------------------------------------------------
+  const sensors = useSensors(
+    useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 220, tolerance: 8 } }),
+    useSensor(KeyboardSensor, {
+      keyboardCodes: { start: ['Space'], cancel: ['Escape'], end: ['Space', 'Enter'] },
+      coordinateGetter: keyboardCoordinates,
+    }),
+  )
+  useEdgeAutoScroll(activeNumber != null)
+  const activeCard = activeNumber != null ? (cardsByNumber.get(activeNumber) ?? null) : null
+
+  const resolveOver = useCallback(
+    (overId: string | number | undefined) => {
+      const id = overId == null ? '' : String(overId)
+      if (id.startsWith('over:')) {
+        const card = cardsByNumber.get(Number(id.slice(5)))
+        return card ? { column: columnsById.get(card.column) ?? null, overCard: card } : null
+      }
+      if (id.startsWith('col:')) return { column: columnsById.get(id.slice(4)) ?? null, overCard: null }
+      return null
+    },
+    [cardsByNumber, columnsById],
+  )
+
+  const onDragStart = (e: DragStartEvent) => { setActiveNumber(Number(String(e.active.id).slice(5))) }
+  const onDragOver = (e: DragOverEvent) => {
+    const r = resolveOver(e.over?.id)
+    if (!board || !activeCard || !r?.column) return setHint(null)
+    const plan = planDrop(board, activeCard, r.column, r.overCard)
+    setHint(plan?.type === 'ready' ? { column: r.column.id, before: plan.before } : null)
+  }
+  const endDrag = () => {
+    setActiveNumber(null)
+    setHint(null)
+  }
+  const onDragEnd = (e: DragEndEvent) => {
+    const card = activeCard
+    endDrag()
+    const r = resolveOver(e.over?.id)
+    if (!board || !card || !r?.column) return
+    const plan = planDrop(board, card, r.column, r.overCard)
+    if (!plan) {
+      if (r.column.id !== card.column && !canDropOn(board, card, r.column)) {
+        toast.info(`#${card.number} can’t be moved to ${r.column.title}`)
+      }
+      return
+    }
+    if (plan.type === 'ready') void actions.sendToReady(card.number, plan.before)
+    else if (plan.type === 'retry') void actions.retry(card.number, 'scratch')
+    else if (plan.confirm) setConfirm({ kind: 'backlog', number: card.number })
+    else void actions.moveToBacklog(card.number)
+  }
+
+  const announcements = useMemo<Announcements>(() => {
+    const name = (id: string | number) => `issue ${String(id).replace('card:', '#')}`
+    const where = (id: string | number | undefined) => {
+      const r = resolveOver(id)
+      return r?.column ? r.column.title : null
+    }
+    return {
+      onDragStart: ({ active }) => `Picked up ${name(active.id)}.`,
+      onDragOver: ({ active, over }) => {
+        const w = where(over?.id)
+        return w ? `${name(active.id)} is over ${w}.` : `${name(active.id)} is not over a column.`
+      },
+      onDragEnd: ({ active, over }) => {
+        const w = where(over?.id)
+        return w ? `Dropped ${name(active.id)} on ${w}.` : `${name(active.id)} was dropped outside a column.`
+      },
+      onDragCancel: ({ active }) => `Move of ${name(active.id)} cancelled.`,
+    }
+  }, [resolveOver])
+
+  const reducedMotion = typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  const dragState = useMemo<DragState>(() => ({ board: board ?? null, active: activeCard, hint }), [board, activeCard, hint])
+
+  // ---- sheets ------------------------------------------------------------------------------------------------------
+  const previewCard = issueParam != null ? cardsByNumber.get(issueParam) : undefined
+  const previewCanSend = previewCard ? columnsById.get(previewCard.column)?.kind === 'backlog' : false
+
+  const confirmCard = confirm ? cardsByNumber.get(confirm.number) : undefined
+  const needsFactory = board?.runtime.needs_setup.includes('no_active_factory') ?? false
+
+  return (
+    <div className="min-h-dvh bg-background">
+      <SiteHeader wide />
+      <main
+        className="mx-auto flex h-[calc(100dvh-3.5rem-3.5rem-env(safe-area-inset-bottom))] max-w-none flex-col gap-3 px-4 pt-3 sm:px-6 md:h-[calc(100dvh-3.5rem)]"
+      >
+        {isPending ? (
+          <>
+            <div className="h-8" />
+            <BoardSkeleton />
+          </>
+        ) : isError || !board ? (
+          <div role="alert" className="m-auto flex max-w-sm flex-col items-center py-14 text-center" data-testid="board-error">
+            <div className="mb-4 grid size-11 place-items-center rounded-full bg-destructive/10 text-destructive">
+              <TriangleAlertIcon className="size-5" />
+            </div>
+            <h2 className="text-base font-semibold">Couldn’t load the board</h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {(error as Error)?.message || 'The server did not respond.'} Check that the mifal server is running, then try again.
+            </p>
+            <Button variant="outline" className="mt-5 max-md:h-11" onClick={() => refetch()} disabled={isFetching}>
+              <RotateCwIcon className={isFetching ? 'animate-spin' : ''} /> Retry
+            </Button>
+          </div>
+        ) : (
+          <BoardCtx.Provider value={ctxValue}>
+            <BoardToolbar board={board} />
+            <BoardBanners runtime={board.runtime} />
+            {needsFactory ? (
+              <div className="min-h-0 flex-1 overflow-y-auto"><Onboarding runtime={board.runtime} /></div>
+            ) : isMobile ? (
+              <MobileBoard board={board} byColumn={byColumn} filter={filter} onFilter={setFilter} />
+            ) : (
+              <DndContext
+                sensors={sensors}
+                collisionDetection={collision}
+                onDragStart={onDragStart}
+                onDragOver={onDragOver}
+                onDragEnd={onDragEnd}
+                onDragCancel={endDrag}
+                autoScroll={false}
+                accessibility={{
+                  announcements,
+                  screenReaderInstructions: {
+                    draggable:
+                      'To pick up an issue, press space. Use the arrow keys to move between columns, space to drop it, escape to cancel. Press enter to open it instead. Every move is also in the card’s actions menu.',
+                  },
+                }}
+              >
+                <DragCtx.Provider value={dragState}>
+                  <div
+                    className="-mx-4 min-h-0 flex-1 overflow-x-auto overscroll-x-contain px-4 pb-4 sm:-mx-6 sm:px-6"
+                    data-testid="board-scroller"
+                    tabIndex={-1}
+                  >
+                    <div className="flex h-full min-w-max gap-3">
+                      {board.columns.map((c) => {
+                        const all = byColumn.get(c.id) ?? []
+                        const cards = c.kind === 'backlog' ? applyBacklogFilter(all, filter) : all
+                        return (
+                          <BoardColumnView
+                            key={c.id}
+                            column={c}
+                            cards={cards}
+                            allCards={all}
+                            total={all.length}
+                            columnsById={columnsById}
+                            filter={c.kind === 'backlog' ? filter : undefined}
+                            onFilter={c.kind === 'backlog' ? setFilter : undefined}
+                            className="h-full w-72 shrink-0"
+                          />
+                        )
+                      })}
+                    </div>
+                  </div>
+                </DragCtx.Provider>
+                <DragOverlay dropAnimation={reducedMotion ? null : undefined} zIndex={60}>
+                  {activeCard ? (
+                    <div className="w-72">
+                      <IssueCardView card={activeCard} column={columnsById.get(activeCard.column)} overlay />
+                    </div>
+                  ) : null}
+                </DragOverlay>
+              </DndContext>
+            )}
+
+            <AlertDialog open={confirm !== null} onOpenChange={(o) => !o && setConfirm(null)}>
+              <AlertDialogContent data-testid="cancel-dialog">
+                <AlertDialogHeader>
+                  <AlertDialogTitle>Cancel the run for #{confirm?.number}?</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    {confirm?.kind === 'backlog'
+                      ? `The active run stops and “${confirmCard?.title ?? 'this issue'}” goes back to the Backlog. The work done so far is kept in the run history.`
+                      : `The active run stops and “${confirmCard?.title ?? 'this issue'}” moves to Failed. You can retry it later.`}
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>Keep running</AlertDialogCancel>
+                  <AlertDialogAction
+                    variant="destructive"
+                    data-testid="cancel-confirm"
+                    onClick={() => {
+                      if (!confirm) return
+                      if (confirm.kind === 'backlog') void actions.moveToBacklog(confirm.number)
+                      else void actions.cancelRun(confirm.number)
+                      setConfirm(null)
+                    }}
+                  >
+                    Cancel run
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+
+            {issueParam != null && (
+              <IssuePreviewSheet
+                number={issueParam}
+                open
+                onOpenChange={(o) => !o && setSheet('issue', null)}
+                canSend={previewCanSend}
+                onSend={() => {
+                  void actions.sendToReady(issueParam)
+                  setSheet('issue', null)
+                }}
+                onOpenRun={(t, s) => openRun(t, s)}
+              />
+            )}
+          </BoardCtx.Provider>
+        )}
+      </main>
+
+      {runParam && (
+        <Suspense fallback={null}>
+          <RunSheet ticket={runParam.ticket} seq={runParam.seq} open onOpenChange={(o) => !o && setSheet('run', null)} />
+        </Suspense>
+      )}
+    </div>
+  )
+}

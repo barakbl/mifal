@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, ArrowRight, Cable, Copy, CopyPlus, Loader2, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { api, qk } from '@/lib/api/client'
 import { NODE_OUTCOMES, type FactoryEdge, type FactoryNode, type Outcome } from '@/lib/api/types'
@@ -167,9 +168,12 @@ function NodeInspector({ node }: { node: FactoryNode }) {
       </Field>
 
       {node.type === 'start' && (
-        <Field label="Trigger label" htmlFor={`${nid}-trigger`} hint="Issues carrying this GitHub label enter the factory.">
-          <Input id={`${nid}-trigger`} data-testid="inspector-trigger-label" value={node.trigger_label} onChange={(e) => patch({ trigger_label: e.target.value })} className={cn(inputCls, 'font-mono text-[13px]')} autoComplete="off" spellCheck={false} />
-        </Field>
+        <>
+          <Field label="Trigger label" htmlFor={`${nid}-trigger`} hint="Issues carrying this GitHub label enter the factory.">
+            <Input id={`${nid}-trigger`} data-testid="inspector-trigger-label" value={node.trigger_label} onChange={(e) => patch({ trigger_label: e.target.value })} className={cn(inputCls, 'font-mono text-[13px]')} autoComplete="off" spellCheck={false} />
+          </Field>
+          <FeedbackTargetField node={node} patch={patch} id={`${nid}-feedback`} />
+        </>
       )}
       {node.type === 'end' && (
         <Field label="Final label" htmlFor={`${nid}-final`} hint="Applied to the issue when it reaches this node.">
@@ -185,9 +189,52 @@ function NodeInspector({ node }: { node: FactoryNode }) {
   )
 }
 
+const FEEDBACK_DEFAULT = '__default__'
+
+/** Where a PR "changes requested" review re-enters the graph (StartNode.feedback_target). */
+function FeedbackTargetField({ node, patch, id }: { node: Extract<FactoryNode, { type: 'start' }>; patch: (p: { feedback_target?: string | null }) => void; id: string }) {
+  const factory = useEditor((s) => s.factory)
+  const { index } = useIssues()
+  const candidates = factory.nodes.filter((n) => n.type === 'agent' || n.type === 'check')
+  const current = node.feedback_target ?? null
+  const invalid = (index.nodes.get(node.id) ?? []).find((i) => i.code === 'feedback-target')
+  const items = [
+    { value: FEEDBACK_DEFAULT, label: 'Default (second agent)' },
+    ...candidates.map((n) => ({ value: n.id, label: n.name || 'Unnamed' })),
+    // keep a dangling value visible so the user can see what is wrong
+    ...(current && !candidates.some((n) => n.id === current) ? [{ value: current, label: factory.nodes.find((n) => n.id === current)?.name ?? `Missing node (${current})` }] : []),
+  ]
+  return (
+    <Field
+      label="PR feedback starts at"
+      htmlFor={id}
+      error={invalid?.message}
+      hint="When someone requests changes on a mifal PR, a new run starts at this node with the review comments."
+    >
+      <Select
+        value={current ?? FEEDBACK_DEFAULT}
+        items={items}
+        onValueChange={(v) => patch({ feedback_target: v === FEEDBACK_DEFAULT ? null : (v as string) })}
+      >
+        <SelectTrigger id={id} data-testid="inspector-feedback-target" aria-invalid={!!invalid || undefined} className="h-10 w-full md:h-8">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent alignItemWithTrigger={false}>
+          {items.map((i) => (
+            <SelectItem key={i.value} value={i.value} className="min-h-11 md:min-h-0">{i.label}</SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </Field>
+  )
+}
+
 function AgentFields({ node, patch, idPrefix }: { node: Extract<FactoryNode, { type: 'agent' }>; patch: (p: { agent?: string | null; model?: string | null }) => void; idPrefix: string }) {
   const agents = useAgents()
-  const options = (agents.data ?? []).map((a) => ({ value: a.file, label: a.name, description: a.description || a.file }))
+  // explorer agents only run in the fixed explore pipeline, never in a factory
+  const options = (agents.data ?? [])
+    .filter((a) => a.role !== 'explorer' || a.file === node.agent)
+    .map((a) => ({ value: a.file, label: a.name, description: a.description || a.file, chip: a.role ?? undefined }))
   const selected = agents.data?.find((a) => a.file === node.agent)
   const detail = useQuery({
     queryKey: qk.agent(node.agent ?? ''),

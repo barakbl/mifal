@@ -1,0 +1,68 @@
+import {
+  AlertTriangleIcon, GitBranchIcon, GitCommitHorizontalIcon, GitPullRequestIcon, InfoIcon, MessageSquareIcon, PlayIcon,
+  TagIcon, TimerOffIcon, UploadIcon, FlagIcon, type LucideIcon,
+} from 'lucide-react'
+import { useQuery } from '@tanstack/react-query'
+import { Skeleton } from '@/components/ui/skeleton'
+import { api, qk } from '@/lib/api/client'
+import type { RunEvent, RunEventType } from '@/lib/api/types'
+import { formatRelative } from '@/lib/format-run'
+import { cn } from '@/lib/utils'
+
+const ICON: Record<RunEventType, { icon: LucideIcon; tone: string }> = {
+  'run.created': { icon: FlagIcon, tone: 'text-muted-foreground' },
+  'run.started': { icon: PlayIcon, tone: 'text-status-active' },
+  'run.resumed': { icon: PlayIcon, tone: 'text-status-warn' },
+  'run.finished': { icon: FlagIcon, tone: 'text-status-ok' },
+  'step.started': { icon: PlayIcon, tone: 'text-muted-foreground' },
+  'step.finished': { icon: FlagIcon, tone: 'text-muted-foreground' },
+  'label.added': { icon: TagIcon, tone: 'text-node-join' },
+  'label.removed': { icon: TagIcon, tone: 'text-muted-foreground' },
+  'comment.created': { icon: MessageSquareIcon, tone: 'text-node-agent' },
+  'comment.updated': { icon: MessageSquareIcon, tone: 'text-node-agent' },
+  'pr.opened': { icon: GitPullRequestIcon, tone: 'text-status-ok' },
+  'pr.replied': { icon: GitPullRequestIcon, tone: 'text-node-agent' },
+  'git.commit': { icon: GitCommitHorizontalIcon, tone: 'text-node-check' },
+  'git.push': { icon: UploadIcon, tone: 'text-node-check' },
+  'limit.hit': { icon: TimerOffIcon, tone: 'text-status-fail' },
+  error: { icon: AlertTriangleIcon, tone: 'text-status-fail' },
+  info: { icon: InfoIcon, tone: 'text-muted-foreground' },
+}
+
+function Chips({ e }: { e: RunEvent }) {
+  const label = typeof e.data.label === 'string' ? e.data.label : null
+  const sha = typeof e.data.sha === 'string' ? e.data.sha : null
+  const branch = typeof e.data.branch === 'string' ? e.data.branch : null
+  return (
+    <>
+      {label && <span className="rounded-full bg-node-join/12 px-2 py-0.5 font-mono text-[11px] text-node-join">{label}</span>}
+      {sha && <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]">{sha.slice(0, 7)}</span>}
+      {branch && <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]"><GitBranchIcon className="size-3" />{branch}</span>}
+    </>
+  )
+}
+
+export function ActivityFeed({ ticket, seq }: { ticket: string; seq: number }) {
+  const q = useQuery({ queryKey: qk.runEvents(ticket, seq), queryFn: () => api.getRunEvents(ticket, seq) })
+  if (q.isPending) return <div className="space-y-3" aria-busy="true">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-9 w-full" />)}</div>
+  if (q.isError) return <p className="py-6 text-center text-sm text-muted-foreground">Could not load the activity. <button className="underline" onClick={() => void q.refetch()}>Retry</button></p>
+  if (q.data.length === 0) return <p className="py-8 text-center text-sm text-muted-foreground">No activity yet.</p>
+  return (
+    <ol data-testid="activity-feed" className="relative space-y-0.5">
+      {[...q.data].reverse().map((e, i) => {
+        const m = ICON[e.type] ?? ICON.info
+        const Icon = m.icon
+        return (
+          <li key={`${e.ts}-${i}`} className="group/li relative flex gap-3 pb-3">
+            <span aria-hidden className="absolute top-6 bottom-0 left-[11px] w-px bg-border group-last/li:hidden" />
+            <span className={cn('relative z-[1] mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-muted ring-2 ring-background', m.tone)}><Icon className="size-3.5" aria-hidden /></span>
+            <div className="min-w-0 flex-1">
+              <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] leading-snug"><span className="break-words">{e.message || e.type}</span><Chips e={e} /></p>
+              <p className="mt-0.5 text-[11px] text-muted-foreground"><time dateTime={e.ts} title={new Date(e.ts).toLocaleString()}>{formatRelative(e.ts)}</time> · <span className="font-mono">{e.type}</span></p>
+            </div>
+          </li>
+        )
+      })}
+    </ol>
+  )
+}

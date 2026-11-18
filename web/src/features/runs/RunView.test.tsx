@@ -1,0 +1,194 @@
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { api, HttpError } from '@/lib/api/client'
+import type { RunSummary } from '@/lib/api/types'
+import { buildFailedRun, buildRun, checkResult, diffPatch, events, stepDetail, trace, verdict } from './fixtures'
+import { RunView } from './RunView'
+import { renderWithProviders } from './testUtils'
+
+vi.mock('@/lib/api/client', async (orig) => {
+  const mod = await orig<typeof import('@/lib/api/client')>()
+  return {
+    ...mod,
+    api: {
+      getRun: vi.fn(), listRuns: vi.fn(), getRunEvents: vi.fn(), getStep: vi.fn(), getTrace: vi.fn(), getStepFile: vi.fn(),
+      cancelIssue: vi.fn(), retryIssue: vi.fn(), getBoard: vi.fn(),
+    },
+  }
+})
+vi.mock('@/lib/api/events', () => ({ onTrace: () => () => {} }))
+
+const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
+const summary = (seq: number): RunSummary => ({
+  ticket: '42', seq, kind: 'issue', status: seq === 3 ? 'running' : 'failed', factory_name: 'default', issue: null,
+  created_at: new Date().toISOString(), started_at: null, finished_at: null, duration_ms: null, cost_usd: 0.5, error: null, pr: null, current: [],
+})
+
+function setup(detail = buildRun()) {
+  m.getRun.mockResolvedValue(detail)
+  m.listRuns.mockResolvedValue([summary(3), summary(2), summary(1)])
+  m.getRunEvents.mockResolvedValue(events)
+  m.getStep.mockImplementation(async (_t: string, _s: number, id: string) => {
+    const step = detail.record.steps.find((s) => s.id === id)!
+    if (step.verdict) return stepDetail(step, { verdict })
+    if (step.node_type === 'check') return stepDetail(step, { result: checkResult })
+    if (step.files.diff) return stepDetail(step, { diff_files: [{ path: 'src/api/issues.py', additions: 3, deletions: 1 }] })
+    return stepDetail(step)
+  })
+  m.getTrace.mockResolvedValue({ entries: trace, next_offset: trace.length, done: false })
+  m.getStepFile.mockImplementation(async (_t: string, _s: number, _id: string, name: string) => (name === 'diff.patch' ? diffPatch : 'log text'))
+  const onSelectSeq = vi.fn()
+  renderWithProviders(<RunView ticket="42" seq={2} onSelectSeq={onSelectSeq} />)
+  return { onSelectSeq }
+}
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  window.history.replaceState(null, '', '/')
+})
+
+describe('RunView', () => {
+  it('renders the header, flow strip and steps in order', async () => {
+    setup()
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('Paginate the issues endpoint')
+    expect(screen.getByTestId('current-steps')).toHaveTextContent('Coder')
+    expect(screen.getByText('mifal/issue-42')).toBeInTheDocument()
+    expect(screen.getByText('$1.37')).toBeInTheDocument()
+    const rows = await screen.findAllByTestId('step-row')
+    expect(rows.map((r) => r.getAttribute('data-step'))).toEqual([
+      '01-start', '02-planner', '03-coder', '04-run-tests', '05-coder', '06-run-tests', '07-lint', '08-security-review',
+      '09-architecture-review', '10-test-review', '11-style-review', '12-all-reviews', '13-coder',
+    ])
+    expect(screen.getAllByTestId('flow-chip')).toHaveLength(8)
+    expect(screen.getByTestId('run-picker')).toHaveTextContent('Run 2 of 3')
+  })
+
+  it('shows attempt badges, outcome chips and the parallel bracket', async () => {
+    setup()
+    await screen.findAllByTestId('step-row')
+    expect(screen.getByText('attempt 3/4')).toBeInTheDocument()
+    expect(screen.getAllByText('attempt 1/4')).toHaveLength(1)
+    expect(screen.getAllByTestId('outcome-chip').map((c) => c.textContent)).toContain('fail → Coder (1/3)')
+    const group = screen.getByTestId('parallel-group')
+    expect(group).toHaveTextContent('parallel · 4')
+    expect(within(group).getAllByTestId('step-row')).toHaveLength(4)
+    expect(screen.getByText('3 of 4 approved')).toBeInTheDocument()
+    expect(screen.getAllByText('Approved')).toHaveLength(3)
+    expect(screen.getAllByText('Changes requested')).toHaveLength(1)
+  })
+
+  it('expands the running step by default and toggles rows with the keyboard', async () => {
+    setup()
+    const rows = await screen.findAllByTestId('step-row')
+    const btn = (id: string) => within(rows.find((r) => r.getAttribute('data-step') === id)!).getByTestId('step-toggle')
+    expect(btn('13-coder')).toHaveAttribute('aria-expanded', 'true')
+    expect(btn('03-coder')).toHaveAttribute('aria-expanded', 'false')
+    btn('03-coder').focus()
+    await userEvent.keyboard('{Enter}')
+    expect(btn('03-coder')).toHaveAttribute('aria-expanded', 'true')
+    expect(window.location.hash).toBe('#step-03-coder')
+    // multiple rows stay open
+    expect(btn('13-coder')).toHaveAttribute('aria-expanded', 'true')
+    await userEvent.keyboard(' ')
+    expect(btn('03-coder')).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('opens a deep-linked step from the hash', async () => {
+    window.history.replaceState(null, '', '/#step-09-architecture-review')
+    setup()
+    const row = (await screen.findAllByTestId('step-row')).find((r) => r.getAttribute('data-step') === '09-architecture-review')!
+    expect(within(row).getByTestId('step-toggle')).toHaveAttribute('aria-expanded', 'true')
+    expect(await screen.findByTestId('verdict-view')).toBeInTheDocument()
+  })
+
+  it('shows the verdict of a reviewer step grouped by severity', async () => {
+    setup()
+    const row = (await screen.findAllByTestId('step-row')).find((r) => r.getAttribute('data-step') === '09-architecture-review')!
+    await userEvent.click(within(row).getByTestId('step-toggle'))
+    const view = await screen.findByTestId('verdict-view')
+    expect(within(view).getAllByTestId('finding')).toHaveLength(3)
+    expect(within(view).getByText('Blocking')).toBeInTheDocument()
+    expect(within(view).getByText('src/api/issues.py:88')).toBeInTheDocument()
+  })
+
+  it('shows check results with the details tree', async () => {
+    setup()
+    const row = (await screen.findAllByTestId('step-row')).find((r) => r.getAttribute('data-step') === '04-run-tests')!
+    await userEvent.click(within(row).getByTestId('step-toggle'))
+    const res = await screen.findByTestId('check-result')
+    expect(res).toHaveTextContent('3 tests failing')
+    expect(res).toHaveTextContent('exit 1')
+    expect(within(res).getByTestId('json-tree')).toBeInTheDocument()
+  })
+
+  it('opens the diff tab with a file list', async () => {
+    setup()
+    const row = (await screen.findAllByTestId('step-row')).find((r) => r.getAttribute('data-step') === '03-coder')!
+    await userEvent.click(within(row).getByTestId('step-toggle'))
+    await userEvent.click(await within(row).findByTestId('tab-diff'))
+    const view = await screen.findByTestId('diff-view')
+    expect(view).toHaveTextContent('2 files changed')
+    expect(within(view).getAllByTestId('diff-file')).toHaveLength(2)
+  })
+
+  it('switches to the activity feed', async () => {
+    setup()
+    await screen.findAllByTestId('step-row')
+    await userEvent.click(screen.getByRole('tab', { name: 'Activity' }))
+    const feed = await screen.findByTestId('activity-feed')
+    expect(within(feed).getAllByRole('listitem')).toHaveLength(events.length)
+  })
+
+  it('switches runs through the picker', async () => {
+    const { onSelectSeq } = setup()
+    await userEvent.click(await screen.findByTestId('run-picker'))
+    await userEvent.click(await screen.findByRole('menuitem', { name: /Run 3/ }))
+    expect(onSelectSeq).toHaveBeenCalledWith(3)
+  })
+
+  it('cancels a running run after confirmation', async () => {
+    setup()
+    m.cancelIssue.mockResolvedValue(summary(2))
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancel run' }))
+    await waitFor(() => expect(m.cancelIssue).toHaveBeenCalledWith(42))
+  })
+})
+
+describe('failed runs', () => {
+  it('shows the error banner and retry actions, expanding the failed step', async () => {
+    const { onSelectSeq } = setup(buildFailedRun())
+    const banner = await screen.findByTestId('error-banner')
+    expect(banner).toHaveTextContent('Retries exhausted')
+    expect(banner).toHaveTextContent('limit is 3 retries')
+    const rows = await screen.findAllByTestId('step-row')
+    const failed = rows.find((r) => r.getAttribute('data-step') === '13-coder')!
+    expect(within(failed).getByTestId('step-toggle')).toHaveAttribute('aria-expanded', 'true')
+    m.retryIssue.mockResolvedValue(summary(3))
+    await userEvent.click(screen.getByRole('button', { name: /Resume from failed step/ }))
+    await waitFor(() => expect(m.retryIssue).toHaveBeenCalledWith(42, { mode: 'resume' }))
+    await waitFor(() => expect(onSelectSeq).toHaveBeenCalledWith(3))
+    expect(screen.getByRole('button', { name: /Retry from scratch/ })).toBeInTheDocument()
+  })
+})
+
+describe('states', () => {
+  it('shows a skeleton then a 404 state', async () => {
+    m.getRun.mockRejectedValue(new HttpError(404, 'not found'))
+    m.listRuns.mockResolvedValue([])
+    renderWithProviders(<RunView ticket="42" seq={9} onSelectSeq={() => {}} />)
+    expect(screen.getByTestId('run-skeleton')).toBeInTheDocument()
+    expect(await screen.findByText('Run not found')).toBeInTheDocument()
+  })
+
+  it('shows the queued state', async () => {
+    const d = buildRun({ status: 'queued', started_at: null }, [])
+    m.getRun.mockResolvedValue(d)
+    m.listRuns.mockResolvedValue([summary(2)])
+    m.getBoard.mockResolvedValue({ cards: [{ number: 42, queue_pos: 3, run: { status: 'queued' } }, { number: 7, queue_pos: 1, run: { status: 'queued' } }] })
+    renderWithProviders(<RunView ticket="42" seq={2} onSelectSeq={() => {}} />)
+    expect(await screen.findByText(/Waiting for a free slot · position 2/)).toBeInTheDocument()
+    expect(screen.getByText(/This run is queued/)).toBeInTheDocument()
+  })
+})

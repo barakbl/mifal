@@ -36,6 +36,19 @@ def _write_if_absent(path, text: str, executable: bool = False) -> bool:
     return True
 
 
+GITIGNORE = """\
+# Runs, worktrees, traces and the engine lock: local state, never committed.
+runtime/
+# Installed copy of mifal itself (web build + server source).
+.core/
+# SQLite index/cache; the files are the source of truth.
+mifal.db
+mifal.db-*
+# Unsaved editor drafts.
+factories/*/.draft.yaml
+"""
+
+
 def init_project(project_dir: str | os.PathLike[str] | None = None) -> Project:
     """Idempotently create `.mifal/` layout, DB tables and seeds."""
     project = load_project(project_dir)
@@ -44,6 +57,7 @@ def init_project(project_dir: str | os.PathLike[str] | None = None) -> Project:
         project.agents_dir,
         project.checks_dir,
         project.factories_dir,
+        project.mifal_dir / "context",
     ):
         d.mkdir(parents=True, exist_ok=True)
 
@@ -53,6 +67,8 @@ def init_project(project_dir: str | os.PathLike[str] | None = None) -> Project:
             yaml.safe_dump(default_config(), sort_keys=False),
         )
         project = load_project(project.root)
+
+    _write_if_absent(project.mifal_dir / ".gitignore", GITIGNORE)
 
     for name, text in _seed_files("agents"):
         _write_if_absent(project.agents_dir / name, text)

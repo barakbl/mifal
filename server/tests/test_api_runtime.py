@@ -1,0 +1,457 @@
+"""Phase 2 HTTP API against a stub engine (real run files, real SQLite)."""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from api_helpers import StubRuntime, add_issue, save_default_factory, step, stub_factory, write_run
+from mifal.app import create_app
+from mifal.config import Project
+from mifal.runtime.paths import RuntimePaths
+from mifal.schemas import ActivationError, Factory, RuntimeSettings
+from mifal.store import FactoryStore
+from conftest import minimal_factory
+
+
+@pytest.fixture
+def stub() -> list[StubRuntime]:
+    return []
+
+
+@pytest.fixture
+def api(project: Project, web_dist, stub):
+    with TestClient(create_app(project.root, web_dist=web_dist, runtime_factory=stub_factory(stub))) as c:
+        yield c
+
+
+@pytest.fixture
+def rt(api, stub) -> StubRuntime:
+    return stub[0]
+
+
+@pytest.fixture
+def engine(api):
+    return api.app.state.engine
+
+
+def write_step_files(project: Project, ticket: str, seq: int, step_id: str, **files: str) -> None:
+    d = RuntimePaths(project).step_dir(ticket, seq, step_id)
+    for name, content in files.items():
+        p = d / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(content, encoding="utf-8")
+
+
+# -- lifecycle -----------------------------------------------------------------------------------
+
+
+def test_lifespan_starts_and_stops_runtime(project, web_dist, stub):
+    with TestClient(create_app(project.root, web_dist=web_dist, runtime_factory=stub_factory(stub))):
+        assert stub[0].started and not stub[0].stopped
+    assert stub[0].stopped
+
+
+def test_runtime_disabled_answers_503_but_phase1_works(project, web_dist):
+    with TestClient(create_app(project.root, web_dist=web_dist, start_runtime=False)) as c:
+        assert c.get("/api/health").status_code == 200
+        r = c.get("/api/board")
+        assert r.status_code == 503 and r.json() == {"detail": "the runtime is disabled"}
+        assert c.get("/api/settings").status_code == 200
+        assert c.get("/api/doctor").status_code == 200
+
+
+def test_env_disables_runtime(project, web_dist, monkeypatch):
+    monkeypatch.setenv("MIFAL_RUNTIME", "0")
+    with TestClient(create_app(project.root, web_dist=web_dist)) as c:
+        assert c.app.state.runtime is None
+
+
+# -- board / sync / runtime ---------------------------------------------------------------------
+
+
+def test_board_endpoint(api, rt, project, engine):
+    save_default_factory(project, engine)
+    rt.active = "default"
+    add_issue(engine, 1)
+    body = api.get("/api/board").json()
+    assert body["active_factory"] == "default"
+    assert body["cards"][0]["number"] == 1 and body["cards"][0]["column"] == "backlog"
+    assert body["runtime"]["state"] == "running"
+
+
+def test_sync_and_pause_resume(api, rt):
+    assert api.post("/api/sync").json()["state"] == "running"
+    assert ("sync", None) in rt.calls
+    assert api.post("/api/runtime/pause").json()["state"] == "paused"
+    assert api.get("/api/runtime").json()["state"] == "paused"
+    assert api.post("/api/runtime/resume").json()["state"] == "running"
+
+
+# -- issues ---------------------------------------------------------------------------------------
+
+
+def test_issue_detail_live_from_github(api, rt, engine):
+    from mifal.runtime.ports import GhComment, GhIssueDetail
+
+    rt.ports.github._state.issues.append(
+        GhIssueDetail(number=7, title="Live", body="b", url="u", labels=["x"], comments=[GhComment(id=1, author="a", body="hi")])
+    )
+    body = api.get("/api/issues/7").json()
+    assert body["title"] == "Live" and body["comments"][0]["body"] == "hi" and body["runs"] == []
+
+
+def test_issue_detail_falls_back_to_cache_and_lists_runs(api, rt, project, engine):
+    add_issue(engine, 8, title="Cached", labels=["bug"])
+    write_run(project, engine, "8", 1, status="succeeded")
+    body = api.get("/api/issues/8").json()
+    assert body["title"] == "Cached" and body["labels"] == ["bug"] and body["comments"] == []
+    assert [r["seq"] for r in body["runs"]] == [1]
+
+
+def test_issue_detail_404_and_validation(api):
+    assert api.get("/api/issues/999").status_code == 404
+    assert api.get("/api/issues/0").status_code == 422
+    assert api.get("/api/issues/abc").status_code == 422
+
+
+def test_move_returns_board_and_maps_errors(api, rt, engine):
+    add_issue(engine, 3)
+    r = api.post("/api/issues/3/move", json={"to": "ready", "before": 2})
+    assert r.status_code == 200 and "columns" in r.json()
+    n, req = rt.calls[-1][1]
+    assert n == 3 and req.to == "ready" and req.before == 2
+    rt.errors["move"] = LookupError("issue #3 not found")
+    assert api.post("/api/issues/3/move", json={"to": "backlog"}).status_code == 404
+    rt.errors["move"] = ValueError("already running")
+    r = api.post("/api/issues/3/move", json={"to": "ready"})
+    assert r.status_code == 409 and r.json() == {"detail": "already running"}
+    assert api.post("/api/issues/3/move", json={"to": "nowhere"}).status_code == 422
+
+
+def test_github_errors_become_502(api, rt):
+    from mifal.runtime.ports import GitHubError
+
+    rt.errors["move"] = GitHubError("gh is not logged in")
+    r = api.post("/api/issues/3/move", json={"to": "ready"})
+    assert r.status_code == 502 and r.json() == {"detail": "gh is not logged in"}
+
+
+def test_cancel_and_retry(api, rt):
+    assert api.post("/api/issues/5/cancel").json()["ticket"] == "5"
+    assert api.post("/api/issues/5/retry", json={"mode": "scratch"}).json()["status"] == "queued"
+    assert rt.calls[-1] == ("retry", (5, "scratch"))
+    assert api.post("/api/issues/5/retry", json={"mode": "bogus"}).status_code == 422
+    rt.errors["cancel"] = LookupError("no active run")
+    assert api.post("/api/issues/5/cancel").status_code == 404
+    rt.errors["retry"] = ValueError("not failed")
+    assert api.post("/api/issues/5/retry", json={"mode": "resume"}).status_code == 409
+
+
+def test_explore(api, rt):
+    assert api.post("/api/explore").json()["ticket"] == "explore"
+    rt.errors["explore"] = ValueError("an exploration is already running")
+    r = api.post("/api/explore")
+    assert r.status_code == 409 and "already running" in r.json()["detail"]
+
+
+# -- active factory -------------------------------------------------------------------------------
+
+
+def test_activate_valid_factory(api, rt, project, engine):
+    save_default_factory(project, engine)
+    r = api.put("/api/runtime/active-factory", json={"name": "default"})
+    assert r.status_code == 200 and r.json()["active_factory"] == "default"
+    assert rt.active == "default"
+
+
+def test_activate_unknown_factory_404(api):
+    r = api.put("/api/runtime/active-factory", json={"name": "ghost"})
+    assert r.status_code == 404 and r.json() == {"detail": "factory 'ghost' not found"}
+    assert api.put("/api/runtime/active-factory", json={"name": "bad name!"}).status_code == 422
+
+
+def test_activate_invalid_factory_returns_activation_error(api, rt, project):
+    # minimal_factory: agent without agent file, check without check_id
+    assert api.post("/api/factories", json={"name": "broken", "source": "content", "factory": minimal_factory("broken")}).status_code == 201
+    r = api.put("/api/runtime/active-factory", json={"name": "broken"})
+    assert r.status_code == 422
+    body = ActivationError.model_validate(r.json())
+    codes = {i.code for i in body.issues if i.severity == "error"}
+    assert {"agent-missing", "check-missing"} <= codes
+    assert body.detail.startswith("Factory 'broken' has 4 errors: ")
+    assert rt.active is None
+
+
+def test_activate_checks_agents_exist_on_disk(api, rt, project, engine):
+    factory = save_default_factory(project, engine, "ghosty")
+    nodes = [n.model_copy(update={"agent": "agent-gone.md"}) if n.type == "agent" and n.id == "n_plan" else n for n in factory.nodes]
+    FactoryStore(project).put("ghosty", factory.model_copy(update={"nodes": nodes}))
+    r = api.put("/api/runtime/active-factory", json={"name": "ghosty"})
+    assert r.status_code == 422
+    assert [i["code"] for i in r.json()["issues"] if i["severity"] == "error"] == ["agent-unknown"]
+    assert "has 1 error: " in r.json()["detail"]
+
+
+def test_activate_unparsable_saved_factory(api, project):
+    d = project.factories_dir / "junk"
+    d.mkdir()
+    (d / "factory.yaml").write_text("nodes: [")
+    r = api.put("/api/runtime/active-factory", json={"name": "junk"})
+    assert r.status_code == 422 and r.json()["issues"][0]["code"] == "invalid-file"
+
+
+def test_activation_uses_saved_not_draft(api, rt, project, engine):
+    save_default_factory(project, engine)
+    FactoryStore(project).put_draft("default", Factory(name="default"))  # empty draft is ignored
+    assert api.put("/api/runtime/active-factory", json={"name": "default"}).status_code == 200
+
+
+# -- settings + doctor --------------------------------------------------------------------------------
+
+
+def test_settings_roundtrip_and_event(api, rt):
+    assert api.get("/api/settings").json()["poll_interval_s"] == 30
+    q = api.app.state.bus.subscribe()
+    body = RuntimeSettings(poll_interval_s=10, max_concurrent=2).model_dump()
+    r = api.put("/api/settings", json=body)
+    assert r.status_code == 200 and r.json()["max_concurrent"] == 2
+    assert api.get("/api/settings").json()["poll_interval_s"] == 10
+    assert q.get_nowait() == {"type": "runtime"}
+
+
+def test_settings_validation(api):
+    r = api.put("/api/settings", json={**RuntimeSettings().model_dump(), "poll_interval_s": 1})
+    assert r.status_code == 422 and "poll_interval_s" in r.json()["detail"]
+
+
+def test_doctor_endpoint(api, monkeypatch):
+    monkeypatch.setenv("MIFAL_FAKE", "1")
+    body = api.get("/api/doctor").json()
+    assert {c["id"] for c in body["checks"]} == {"git", "repo", "gh", "gh_auth", "sdk", "claude_auth", "factory"}
+
+
+# -- runs -----------------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def run(api, project, engine):
+    factory = save_default_factory(project, engine)
+    steps = [
+        step(1, "n_start", "Start", "start"),
+        step(2, "n_plan", "Planner", status="succeeded", agent="agent-planner.md"),
+        step(3, "n_code", "Coder", status="running", agent="agent-coder.md"),
+    ]
+    write_run(project, engine, "42", 1, status="running", factory=factory, steps=steps, active=["n_code"])
+    write_run(project, engine, "explore", 1, status="succeeded", kind="explore")
+    return steps
+
+
+def test_list_runs(api, run):
+    assert {(r["ticket"], r["seq"]) for r in api.get("/api/runs").json()} == {("42", 1), ("explore", 1)}
+    assert [r["ticket"] for r in api.get("/api/runs?ticket=42").json()] == ["42"]
+    assert api.get("/api/runs?ticket=../x").status_code == 422
+
+
+def test_run_detail(api, run):
+    body = api.get("/api/runs/42/1").json()
+    assert body["record"]["ticket"] == "42"
+    assert body["factory"]["name"] == "default"
+    assert [c["title"] for c in body["columns"]][-1] == "All reviews · 4"
+    assert body["run_dir"] == ".mifal/runtime/42/runs/1"
+    explore = api.get("/api/runs/explore/1").json()
+    assert explore["factory"] is None and explore["columns"] == []
+
+
+def test_run_not_found_and_bad_params(api, run):
+    assert api.get("/api/runs/42/9").status_code == 404
+    assert api.get("/api/runs/99/1").json() == {"detail": "run 99/1 not found"}
+    assert api.get("/api/runs/42/0").status_code == 422
+    assert api.get("/api/runs/abc/1").status_code == 422
+    assert api.get("/api/runs/42/1/steps/BAD").status_code == 422
+
+
+def test_run_events(api, run, project):
+    assert api.get("/api/runs/42/1/events").json() == []
+    ev = RuntimePaths(project).events("42", 1)
+    ev.write_text(
+        json.dumps({"ts": "t", "type": "run.created", "message": "created", "data": {}}) + "\nnot json\n"
+        + json.dumps({"ts": "t2", "type": "info", "message": "hi", "data": {}}) + "\n"
+    )
+    assert [e["type"] for e in api.get("/api/runs/42/1/events").json()] == ["run.created", "info"]
+    assert api.get("/api/runs/42/7/events").status_code == 404
+
+
+PATCH = """diff --git a/src/a.py b/src/a.py
+index 111..222 100644
+--- a/src/a.py
++++ b/src/a.py
+@@ -1,2 +1,3 @@
+ keep
+-old
++new
++newer
+diff --git a/README.md b/README.md
+new file mode 100644
+--- /dev/null
++++ b/README.md
+@@ -0,0 +1 @@
++hello
+"""
+
+
+def test_step_detail(api, run, project):
+    write_step_files(
+        project, "42", 1, "02-planner",
+        **{"output.md": "# Plan", "diff.patch": PATCH, "trace.jsonl": "{}\n{}\n{}\n"},
+    )
+    body = api.get("/api/runs/42/1/steps/02-planner").json()
+    assert body["step"]["node_name"] == "Planner" and body["output"] == "# Plan"
+    assert body["diff_files"] == [
+        {"path": "src/a.py", "additions": 2, "deletions": 1},
+        {"path": "README.md", "additions": 1, "deletions": 0},
+    ]
+    assert body["trace_lines"] == 3 and body["verdict"] is None and body["result"] is None
+
+
+def test_step_detail_verdict_and_result(api, run, project):
+    write_step_files(
+        project, "42", 1, "02-planner",
+        **{"verdict.json": json.dumps({"verdict": "approve", "summary": "ok", "findings": []}),
+           "result.json": json.dumps({"status": "pass", "summary": "fine", "details": {}, "duration_ms": 5})},
+    )
+    body = api.get("/api/runs/42/1/steps/02-planner").json()
+    assert body["verdict"]["verdict"] == "approve" and body["result"]["status"] == "pass"
+    assert body["diff_files"] is None and body["output"] is None and body["trace_lines"] == 0
+
+
+def test_step_detail_survives_corrupt_files(api, run, project):
+    write_step_files(project, "42", 1, "02-planner", **{"verdict.json": "{nope", "result.json": "[]"})
+    body = api.get("/api/runs/42/1/steps/02-planner").json()
+    assert body["verdict"] is None and body["result"] is None
+
+
+def test_step_not_found(api, run):
+    assert api.get("/api/runs/42/1/steps/09-nope").status_code == 404
+
+
+def trace_line(i: int) -> str:
+    return json.dumps({"seq": i, "ts": "t", "kind": "text", "text": f"line {i}"}) + "\n"
+
+
+def test_trace_paging_and_done(api, run, project):
+    write_step_files(project, "42", 1, "02-planner", **{"trace.jsonl": "".join(trace_line(i) for i in range(5))})
+    first = api.get("/api/runs/42/1/steps/02-planner/trace?offset=0&limit=2").json()
+    assert [e["text"] for e in first["entries"]] == ["line 0", "line 1"]
+    assert first["next_offset"] == 2 and first["done"] is False  # step finished but lines remain
+    rest = api.get("/api/runs/42/1/steps/02-planner/trace?offset=2&limit=100").json()
+    assert rest["next_offset"] == 5 and rest["done"] is True
+
+
+def test_trace_of_running_step_is_not_done(api, run, project):
+    write_step_files(project, "42", 1, "03-coder", **{"trace.jsonl": trace_line(0)})
+    page = api.get("/api/runs/42/1/steps/03-coder/trace").json()
+    assert page["next_offset"] == 1 and page["done"] is False
+    assert api.get("/api/runs/42/1/steps/03-coder/trace?limit=1001").status_code == 422
+    assert api.get("/api/runs/42/1/steps/03-coder/trace?offset=-1").status_code == 422
+    empty = api.get("/api/runs/42/1/steps/02-planner/trace").json()
+    assert empty == {"entries": [], "next_offset": 0, "done": True}
+
+
+# -- files ----------------------------------------------------------------------------------------------
+
+
+def test_serves_whitelisted_files_as_text(api, run, project):
+    write_step_files(project, "42", 1, "02-planner", **{"diff.patch": PATCH, "blobs/3.txt": "big output", "stdout.log": "ünï"})
+    r = api.get("/api/runs/42/1/steps/02-planner/files/diff.patch")
+    assert r.status_code == 200 and r.headers["content-type"] == "text/plain; charset=utf-8" and r.text == PATCH
+    assert api.get("/api/runs/42/1/steps/02-planner/files/blobs/3.txt").text == "big output"
+    assert api.get("/api/runs/42/1/steps/02-planner/files/stdout.log").text == "ünï"
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["trace.jsonl", "step.json", "verdict.json", "nope.md", "blobs/x.txt", "blobs/3.txt.bak", "blobs/", "../../run.json",
+     "../01-start/diff.patch", "..%2F..%2Frun.json", "blobs/../trace.jsonl", "%2e%2e/%2e%2e/run.json", "/etc/passwd"],
+)
+def test_file_whitelist_blocks_everything_else(api, run, project, name):
+    write_step_files(project, "42", 1, "02-planner", **{"trace.jsonl": "{}", "step.json": "{}", "verdict.json": "{}"})
+    assert api.get(f"/api/runs/42/1/steps/02-planner/files/{name}").status_code in (404, 422)
+
+
+def test_file_symlink_escape_blocked(api, run, project, tmp_path):
+    secret = tmp_path / "secret.txt"
+    secret.write_text("top secret")
+    write_step_files(project, "42", 1, "02-planner", **{"output.md": "x"})
+    link = RuntimePaths(project).step_dir("42", 1, "02-planner") / "stderr.log"
+    link.symlink_to(secret)
+    assert api.get("/api/runs/42/1/steps/02-planner/files/stderr.log").status_code == 404
+
+
+def test_file_truncated_over_2mb(api, run, project):
+    size = 2 * 1024 * 1024 + 500
+    write_step_files(project, "42", 1, "02-planner", **{"stdout.log": "a" * size})
+    r = api.get("/api/runs/42/1/steps/02-planner/files/stdout.log")
+    assert r.status_code == 200
+    assert r.text.startswith("a" * 100) and "[truncated: showing the first 2 MB of " in r.text
+    body, note = r.text.split("\n\n[truncated", 1)
+    assert body == "a" * (2 * 1024 * 1024) and f"of {size} bytes" in note
+
+
+# -- SSE ------------------------------------------------------------------------------------------------
+
+
+def test_events_stream_delivers_published_events_and_ends_on_shutdown(api):
+    bus = api.app.state.bus
+    headers: dict[str, str] = {}
+    body: list[str] = []
+
+    def reader() -> None:
+        with api.stream("GET", "/api/events") as resp:
+            headers.update(resp.headers)
+            body.append("".join(resp.iter_text()))
+
+    t = threading.Thread(target=reader)
+    t.start()
+    deadline = time.time() + 5
+    while not bus._subs and time.time() < deadline:
+        time.sleep(0.01)
+    bus.publish({"type": "board"})
+    bus.step("42", 1, "02-planner")
+    time.sleep(0.2)
+    api.portal.call(api.app.state.stopping.set)  # the lifespan does this on shutdown
+    t.join(5)
+    assert not t.is_alive()
+    assert headers["content-type"].startswith("text/event-stream")
+    assert headers["cache-control"] == "no-cache" and headers["x-accel-buffering"] == "no"
+    frames = [f for f in body[0].split("\n\n") if f.startswith("data: ")]
+    assert [json.loads(f[6:])["type"] for f in frames] == ["board", "step"]
+    assert not bus._subs  # unsubscribed
+
+
+def test_event_stream_heartbeat_and_disconnect():
+    import asyncio
+
+    from mifal.api import sse
+    from mifal.runtime.bus import EventBus
+
+    async def main() -> list[str]:
+        bus = EventBus()
+        bus.bind_loop(asyncio.get_running_loop())
+        polls = 0
+
+        async def is_disconnected() -> bool:
+            nonlocal polls
+            polls += 1
+            return polls > 2
+
+        frames = [f async for f in sse.event_stream(bus, is_disconnected, asyncio.Event(), heartbeat_s=0.0)]
+        assert not bus._subs  # unsubscribed once the client left
+        return frames
+
+    frames = asyncio.run(main())
+    assert frames[0] == ": connected\n\n" and ": ping\n\n" in frames

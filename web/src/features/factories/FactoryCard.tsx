@@ -1,4 +1,4 @@
-import { ClockIcon, CopyIcon, ExternalLinkIcon, MoreHorizontalIcon, Trash2Icon, WorkflowIcon } from 'lucide-react'
+import { CircleCheckIcon, ClockIcon, CopyIcon, ExternalLinkIcon, MoreHorizontalIcon, PowerIcon, Trash2Icon, WorkflowIcon } from 'lucide-react'
 import { Link, useNavigate } from 'react-router'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
@@ -7,10 +7,17 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import type { FactorySummary } from '@/lib/api/types'
+import { cn } from '@/lib/utils'
 import { relativeTime } from './format'
 import { openDuplicateFactory } from './NewFactoryDialog'
 
-export function FactoryCard({ factory, onDelete }: { factory: FactorySummary; onDelete: (name: string) => void }) {
+export function FactoryCard({ factory, active = false, activating = false, onDelete, onActivate }: {
+  factory: FactorySummary
+  active?: boolean
+  activating?: boolean
+  onDelete: (name: string) => void
+  onActivate?: (name: string) => void
+}) {
   const navigate = useNavigate()
   const href = `/f/${encodeURIComponent(factory.name)}`
   const copyName = async () => {
@@ -25,7 +32,8 @@ export function FactoryCard({ factory, onDelete }: { factory: FactorySummary; on
     <article
       data-testid="factory-card"
       data-name={factory.name}
-      className="group/card relative flex min-h-36 flex-col gap-3 rounded-xl border bg-card p-4 shadow-[var(--shadow-card)] transition-[box-shadow,border-color] duration-200 hover:border-foreground/20 hover:shadow-[var(--shadow-card-hover)] has-[a:focus-visible]:ring-3 has-[a:focus-visible]:ring-ring/40"
+      data-active={active || undefined}
+      className={cn('group/card relative flex min-h-36 flex-col gap-3 rounded-xl border bg-card p-4 shadow-[var(--shadow-card)] transition-[box-shadow,border-color] duration-200 hover:border-foreground/20 hover:shadow-[var(--shadow-card-hover)] has-[a:focus-visible]:ring-3 has-[a:focus-visible]:ring-ring/40', active && 'border-status-ok/40')}
     >
       <div className="flex items-start gap-2">
         <h3 className="min-w-0 flex-1 truncate font-mono text-[15px] leading-6 font-semibold tracking-tight">
@@ -37,6 +45,14 @@ export function FactoryCard({ factory, onDelete }: { factory: FactorySummary; on
             {factory.name}
           </Link>
         </h3>
+        {active && (
+          <span
+            data-testid="active-badge"
+            className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-status-ok/12 px-2 text-xs font-medium text-status-ok ring-1 ring-inset ring-status-ok/25"
+          >
+            <CircleCheckIcon className="size-3" aria-hidden /> Active
+          </span>
+        )}
         <DropdownMenu>
           <DropdownMenuTrigger
             render={
@@ -55,6 +71,11 @@ export function FactoryCard({ factory, onDelete }: { factory: FactorySummary; on
             <DropdownMenuItem onClick={() => navigate(href)}>
               <ExternalLinkIcon /> Open
             </DropdownMenuItem>
+            {!active && onActivate && (
+              <DropdownMenuItem disabled={activating} onClick={() => onActivate(factory.name)}>
+                <PowerIcon /> Set as active
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem onClick={() => openDuplicateFactory(factory.name)}>
               <CopyIcon /> Duplicate…
             </DropdownMenuItem>

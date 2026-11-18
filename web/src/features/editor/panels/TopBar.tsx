@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import {
   ArrowLeft, CircleAlert, CircleCheck, Copy, Keyboard, LayoutDashboard, Map as MapIcon, MoreHorizontal,
-  Redo2, Save, SaveAll, TriangleAlert, Trash2, Undo2, Undo as RevertIcon,
+  Power, Redo2, Save, SaveAll, TriangleAlert, Trash2, Undo2, Undo as RevertIcon,
 } from 'lucide-react'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { Button, buttonVariants } from '@/components/ui/button'
@@ -15,6 +15,7 @@ import { useEditor } from '../lib/context'
 import { MOD_LABEL, useIsMobile } from '../lib/hooks'
 import { useIssues } from '../lib/queries'
 import { useEditorUi } from '../lib/ui-store'
+import { useEditorActivation } from '../activation'
 import { usePersistence, type SaveStatus } from '../persistence'
 import { countIssues } from '../model/validation'
 
@@ -144,6 +145,7 @@ export function TopBar() {
   const canRedo = useEditor((s) => s.future.length > 0)
   const minimap = useEditorUi((s) => s.minimap)
   const ibtn = 'max-md:size-11'
+  const activation = useEditorActivation()
 
   const undo = (
     <Tip label="Undo" shortcut={`${MOD_LABEL}Z`}>
@@ -174,7 +176,7 @@ export function TopBar() {
   return (
     <header className="flex h-14 shrink-0 items-center gap-1 border-b bg-background px-2 md:h-12 md:gap-1.5 md:px-3" data-testid="editor-topbar">
       <Tip label="Back to factories">
-        <Link to="/" onClick={(e) => { e.preventDefault(); p.go('/') }} aria-label="Back to factories" data-testid="back-button" className={cn(buttonVariants({ variant: 'ghost', size: 'icon' }), ibtn)}>
+        <Link to="/factories" onClick={(e) => { e.preventDefault(); p.go('/factories') }} aria-label="Back to factories" data-testid="back-button" className={cn(buttonVariants({ variant: 'ghost', size: 'icon' }), ibtn)}>
           <ArrowLeft />
         </Link>
       </Tip>
@@ -182,8 +184,22 @@ export function TopBar() {
         <Logo />
       </Link>
       <span aria-hidden className="hidden text-muted-foreground/50 md:inline">/</span>
+      <Link to="/factories" onClick={(e) => { e.preventDefault(); p.go('/factories') }} data-testid="breadcrumb-factories" className="hidden rounded-md px-1 text-[13px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 md:inline">
+        Factories
+      </Link>
+      <span aria-hidden className="hidden text-muted-foreground/50 md:inline">/</span>
       <div className="flex min-w-0 flex-1 items-baseline gap-3 max-md:flex-col max-md:items-start max-md:gap-0 md:flex-none">
-        <h1 data-testid="factory-name" className="max-w-[40vw] truncate font-mono text-[13px] font-medium max-md:max-w-full md:max-w-xs">{p.name}</h1>
+        <div className="flex min-w-0 items-center gap-2">
+          <h1 data-testid="factory-name" className="max-w-[40vw] truncate font-mono text-[13px] font-medium max-md:max-w-full md:max-w-xs">{p.name}</h1>
+          {activation.isActive && (
+            <span
+              data-testid="active-badge"
+              className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-status-ok/12 px-2 text-[11px] font-medium text-status-ok ring-1 ring-inset ring-status-ok/25"
+            >
+              <CircleCheck className="size-3" aria-hidden /> Active
+            </span>
+          )}
+        </div>
         <SaveStatusText className="max-md:text-[11px]" />
       </div>
       <div className="hidden flex-1 md:block" />
@@ -208,6 +224,13 @@ export function TopBar() {
           <MoreHorizontal />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-60 min-w-56">
+          {activation.known && (
+            activation.isActive ? (
+              <DropdownMenuItem disabled className="min-h-11 md:min-h-0"><CircleCheck /> Active factory</DropdownMenuItem>
+            ) : (
+              <DropdownMenuItem data-testid="set-active-menu" className="min-h-11 md:min-h-0" disabled={activation.pending} onClick={activation.request}><Power /> Set as active</DropdownMenuItem>
+            )
+          )}
           {isMobile && (
             <>
               <DropdownMenuItem data-testid="redo-button" className="min-h-11" disabled={!canRedo} onClick={actions.redo}><Redo2 /> Redo</DropdownMenuItem>

@@ -1,0 +1,127 @@
+"""The live status comment on the issue (docs/phase2.md §4): rendering and debounced updates."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from collections.abc import Callable
+
+from ..schemas import RunRecord, StepRecord
+from .ports import GitHub
+
+log = logging.getLogger("mifal.runtime")
+
+EventSink = Callable[..., None]  # (type, message, **data)
+
+
+def marker(ticket: str, seq: int) -> str:
+    return f"<!-- mifal:run {ticket}/{seq} -->"
+
+
+def fmt_duration(ms: int | None) -> str:
+    if ms is None:
+        return "–"
+    s = max(0, round(ms / 1000))
+    h, rem = divmod(s, 3600)
+    m, sec = divmod(rem, 60)
+    if h:
+        return f"{h}h{m:02d}m"
+    if m:
+        return f"{m}m{sec:02d}s"
+    return f"{sec}s"
+
+
+def _step_line(step: StepRecord) -> str:
+    name = step.node_name + (f" (try {step.attempt})" if step.attempt > 1 else "")
+    dur = fmt_duration(step.duration_ms)
+    if step.status == "running":
+        return f"- [ ] **{name}** · running…"
+    if step.status == "succeeded":
+        return f"- [x] {name} · {dur}" + (f" · {step.summary}" if step.summary and step.node_type == "check" else "")
+    if step.status == "failed":
+        why = step.error.message if step.error else step.summary
+        return f"- [ ] ✕ {name} · {dur}" + (f" · {why}" if why else "")
+    return f"- [ ] {name} · {step.status}"
+
+
+def render(record: RunRecord) -> str:
+    lines = [marker(record.ticket, record.seq), f"### 🏭 mifal run {record.seq} · {record.status}", ""]
+    lines += [_step_line(s) for s in sorted(record.steps, key=lambda s: s.index)]
+    totals = [f"${record.cost_usd:.2f}"]
+    if record.duration_ms is not None:
+        totals.insert(0, fmt_duration(record.duration_ms))
+    lines += ["", "**Total:** " + " · ".join(totals)]
+    if record.pr:
+        lines.append(f"**Pull request:** {record.pr.url or '#' + str(record.pr.number)}")
+    if record.error:
+        lines.append(f"**Error:** `{record.error.reason}` — {record.error.message}")
+    return "\n".join(lines) + "\n"
+
+
+class StatusComment:
+    """Creates the comment once and edits it at most every `debounce_s`; `flush` always writes immediately.
+
+    GitHub failures never propagate: they are reported through `on_event` as `error` events.
+    """
+
+    def __init__(
+        self, github: GitHub, number: int, record_ref: Callable[[], RunRecord], on_event: EventSink,
+        debounce_s: float = 5.0, comment_id: int | None = None,
+    ) -> None:
+        self._gh = github
+        self._number = number
+        self._record = record_ref
+        self._emit = on_event
+        self._debounce_s = debounce_s
+        self.comment_id = comment_id
+        self._last = 0.0
+        self._timer: asyncio.Task[None] | None = None
+        self._lock = asyncio.Lock()
+
+    async def create(self) -> int | None:
+        record = self._record()
+        try:
+            self.comment_id = await asyncio.to_thread(self._gh.create_comment, self._number, render(record))
+        except Exception as exc:
+            log.warning("status comment create failed: %s", exc)
+            self._emit("error", f"Could not create the status comment: {exc}")
+            return None
+        self._last = time.monotonic()
+        self._emit("comment.created", f"Created status comment on #{self._number}", comment_id=self.comment_id)
+        return self.comment_id
+
+    async def update(self) -> None:
+        """Debounced update; call after every transition."""
+        if self.comment_id is None:
+            return
+        wait = self._debounce_s - (time.monotonic() - self._last)
+        if wait <= 0:
+            await self.flush()
+        elif self._timer is None or self._timer.done():
+            self._timer = asyncio.create_task(self._later(wait))
+
+    async def _later(self, delay: float) -> None:
+        await asyncio.sleep(delay)
+        await self.flush()
+
+    async def flush(self) -> None:
+        if self.comment_id is None:
+            return
+        current = asyncio.current_task()
+        if self._timer is not None and self._timer is not current:
+            self._timer.cancel()
+        async with self._lock:
+            body = render(self._record())
+            try:
+                await asyncio.to_thread(self._gh.update_comment, self.comment_id, body)
+            except Exception as exc:
+                log.warning("status comment update failed: %s", exc)
+                self._emit("error", f"Could not update the status comment: {exc}")
+            else:
+                self._last = time.monotonic()
+                self._emit("comment.updated", "Updated status comment")
+
+    def close(self) -> None:
+        if self._timer is not None:
+            self._timer.cancel()

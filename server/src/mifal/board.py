@@ -1,0 +1,284 @@
+"""Kanban board computation (docs/phase2.md §11).
+
+One query for issues, one for run rows, and `run.json` only for runs whose card needs live detail.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Protocol
+
+from sqlalchemy import Engine
+from sqlmodel import Session, col, select
+
+from .config import Project
+from .db import IssueRow, RunRow
+from .graph import flow_order, parallel_groups
+from .schemas import (
+    Board,
+    BoardCard,
+    BoardColumn,
+    BranchStatus,
+    CardRun,
+    Factory,
+    PrRef,
+    RunError,
+    RunRecord,
+    RuntimeStatus,
+    StepRecord,
+)
+from .store import FactoryInvalid, FactoryStore, load_factory_file
+
+#: run statuses for which the engine still owns the card
+_LIVE = ("queued", "running", "interrupted")
+#: run statuses that need run.json for the card (current nodes, branches, error message)
+_NEEDS_RECORD = (*_LIVE, "failed", "cancelled")
+
+
+class _RunIndex(Protocol):
+    def load(self, ticket: str, seq: int) -> RunRecord: ...
+
+
+class BoardRuntime(Protocol):
+    """The part of the engine the board reads."""
+
+    index: _RunIndex
+
+    def status(self) -> RuntimeStatus: ...
+
+    def active_factory(self) -> str | None: ...
+
+
+def flow_columns(factory: Factory) -> list[BoardColumn]:
+    """Agent/check node columns in flow order; parallel groups merged into one `group:<join id>` column."""
+    nodes = {n.id: n for n in factory.nodes}
+    groups = parallel_groups(factory)
+    group_of = {nid: (join_id, members) for join_id, members in groups for nid in members}
+    columns: list[BoardColumn] = []
+    emitted: set[str] = set()
+    for nid in flow_order(factory):
+        node = nodes[nid]
+        if node.type not in ("agent", "check"):
+            continue
+        if nid in group_of:
+            join_id, members = group_of[nid]
+            if join_id in emitted:
+                continue
+            emitted.add(join_id)
+            title = f"{nodes[join_id].name.strip() or 'Join'} · {len(members)}"
+            columns.append(BoardColumn(id=f"group:{join_id}", kind="group", title=title, node_ids=list(members)))
+        else:
+            columns.append(
+                BoardColumn(id=f"node:{nid}", kind="node", title=node.name.strip() or "Unnamed", node_ids=[nid], node_type=node.type)
+            )
+    return columns
+
+
+def board_columns(flow: list[BoardColumn]) -> list[BoardColumn]:
+    return [
+        BoardColumn(id="backlog", kind="backlog", title="Backlog"),
+        BoardColumn(id="ready", kind="ready", title="Ready"),
+        *flow,
+        BoardColumn(id="done", kind="done", title="Done"),
+        BoardColumn(id="failed", kind="failed", title="Failed"),
+    ]
+
+
+def _load_active_factory(project: Project, name: str | None) -> Factory | None:
+    """The saved active factory, or None when unset, deleted or unparsable (the board degrades to no flow)."""
+    if not name:
+        return None
+    store = FactoryStore(project)
+    if not store.exists(name):
+        return None
+    try:
+        return load_factory_file(store.file(name))
+    except FactoryInvalid:
+        return None
+
+
+def _parse_iso(ts: str | None) -> datetime | None:
+    if not ts:
+        return None
+    try:
+        dt = datetime.fromisoformat(ts)
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _live_duration_ms(record_started: str | None, fallback: int | None) -> int | None:
+    started = _parse_iso(record_started)
+    if started is None:
+        return fallback
+    return max(0, int((datetime.now(timezone.utc) - started).total_seconds() * 1000))
+
+
+def _latest_step(record: RunRecord, node_id: str) -> StepRecord | None:
+    return max((s for s in record.steps if s.node_id == node_id), key=lambda s: s.index, default=None)
+
+
+@dataclass
+class _Placement:
+    column: str
+    branches_group: tuple[str, list[str]] | None = None  # (group column id, node ids)
+
+
+def _active_column(record: RunRecord, columns: list[BoardColumn]) -> str | None:
+    """Column of the run's active node(s), first in flow order; falls back to the latest step in a column."""
+    column_of = {nid: (i, c.id) for i, c in enumerate(columns) for nid in c.node_ids}
+    hits = [column_of[nid] for nid in record.active if nid in column_of]
+    if not hits:
+        name_cols = {c.title: (i, c.id) for i, c in enumerate(columns) if c.kind == "node"}
+        hits = [name_cols[s.node_name] for s in record.steps if s.node_id in record.active and s.node_name in name_cols]
+    if not hits:
+        for s in sorted(record.steps, key=lambda s: s.index, reverse=True):
+            if s.node_id in column_of:
+                hits = [column_of[s.node_id]]
+                break
+    return min(hits)[1] if hits else None
+
+
+def _branches(record: RunRecord, column: BoardColumn, factory: Factory | None) -> list[BranchStatus]:
+    """Latest wave of a group column: every member node with its step status (pending when not started)."""
+    steps = [s for nid in column.node_ids if (s := _latest_step(record, nid)) is not None]
+    wave = max(steps, key=lambda s: s.index).group if steps else None
+    names = {n.id: n.name for n in factory.nodes} if factory else {}
+    out: list[BranchStatus] = []
+    for nid in column.node_ids:
+        step = _latest_step(record, nid)
+        if step is not None and (wave is None or step.group == wave):
+            out.append(BranchStatus(node_id=nid, name=step.node_name, status=step.status, verdict=step.verdict))
+        else:
+            out.append(BranchStatus(node_id=nid, name=names.get(nid, nid), status="pending"))
+    return out
+
+
+def _card_run(
+    row: RunRow, record: RunRecord | None, column: BoardColumn | None, factory: Factory | None
+) -> CardRun:
+    live = row.status in ("running", "interrupted")
+    if record is None:
+        pr = PrRef(number=row.pr_number, url=row.pr_url or "") if row.pr_number is not None else None
+        error = RunError(reason=row.error_reason, message="") if row.error_reason else None
+        return CardRun(
+            ticket=row.ticket, seq=row.seq, kind=row.kind, status=row.status,  # type: ignore[arg-type]
+            started_at=row.started_at, duration_ms=row.duration_ms, cost_usd=row.cost_usd, error=error, pr=pr,
+        )
+    current_steps = [s for nid in record.active if (s := _latest_step(record, nid)) is not None]
+    attempt = next((f"try {s.attempt}/{s.max_attempts}" for s in current_steps if s.max_attempts), None)
+    return CardRun(
+        ticket=record.ticket,
+        seq=record.seq,
+        kind=record.kind,
+        status=record.status,
+        current=[s.node_name for s in current_steps],
+        started_at=record.started_at,
+        duration_ms=_live_duration_ms(record.started_at, record.duration_ms) if live else record.duration_ms,
+        cost_usd=record.cost_usd,
+        attempt_label=attempt,
+        branches=_branches(record, column, factory) if column is not None and column.kind == "group" else [],
+        error=record.error,
+        pr=record.pr,
+    )
+
+
+def _ready_key(card: BoardCard, ready_since: dict[int, datetime | None]) -> tuple[int, float, float, int]:
+    since = ready_since.get(card.number)
+    return (
+        card.queue_pos is None,
+        card.queue_pos or 0.0,
+        since.timestamp() if since else float("inf"),
+        card.number,
+    )
+
+
+def build_board(project: Project, engine: Engine, runtime: BoardRuntime) -> Board:
+    status = runtime.status()
+    active = runtime.active_factory()
+    factory = _load_active_factory(project, active)
+    columns = board_columns(flow_columns(factory) if factory else [])
+    column_by_id = {c.id: c for c in columns}
+    flow = [c for c in columns if c.kind in ("node", "group")]
+    trigger = next((n.trigger_label for n in factory.nodes if n.type == "start"), None) if factory else None
+
+    with Session(engine) as session:
+        issues = list(session.exec(select(IssueRow)).all())
+        run_rows = list(session.exec(select(RunRow).where(col(RunRow.issue_number).is_not(None))).all())
+
+    latest: dict[int, RunRow] = {}
+    feedback_pending: set[int] = set()
+    for r in run_rows:
+        n = r.issue_number
+        assert n is not None
+        if n not in latest or r.seq > latest[n].seq:
+            latest[n] = r
+        if r.kind == "feedback" and r.status in ("queued", "running"):
+            feedback_pending.add(n)
+
+    cards: list[BoardCard] = []
+    ready_since: dict[int, datetime | None] = {}
+    for issue in issues:
+        row = latest.get(issue.number)
+        if issue.state == "closed" and row is None:
+            continue
+        labels: list[str] = json.loads(issue.labels_json)
+        record: RunRecord | None = None
+        if row is not None and row.status in _NEEDS_RECORD:
+            try:
+                record = runtime.index.load(row.ticket, row.seq)
+            except (FileNotFoundError, ValueError):
+                record = None
+
+        if row is not None and row.status in _LIVE:
+            column_id = "ready" if row.status == "queued" else None
+            if column_id is None and record is not None:
+                column_id = _active_column(record, flow)
+            column_id = column_id or "ready"
+        elif trigger is not None and trigger in labels:
+            column_id = "ready"
+        elif row is not None:
+            column_id = "done" if row.status == "succeeded" else "failed"
+        elif issue.state == "open":
+            column_id = "backlog"
+        else:
+            continue
+
+        ready_since[issue.number] = issue.ready_since
+        cards.append(
+            BoardCard(
+                number=issue.number,
+                title=issue.title,
+                url=issue.url,
+                state=issue.state,  # type: ignore[arg-type]
+                labels=labels,
+                author=issue.author,
+                assignees=json.loads(issue.assignees_json),
+                created_at=issue.created_at,
+                updated_at=issue.updated_at,
+                column=column_id,
+                queue_pos=issue.queue_pos,
+                run=_card_run(row, record, column_by_id[column_id], factory) if row is not None else None,
+                feedback_pending=issue.number in feedback_pending,
+            )
+        )
+
+    ready = sorted((c for c in cards if c.column == "ready"), key=lambda c: _ready_key(c, ready_since))
+    others = sorted((c for c in cards if c.column != "ready"), key=lambda c: c.updated_at, reverse=True)
+    cards = [*ready, *others]
+    counts: dict[str, int] = {}
+    for c in cards:
+        counts[c.column] = counts.get(c.column, 0) + 1
+    for column in columns:
+        column.count = counts.get(column.id, 0)
+
+    return Board(
+        repo=status.repo,
+        active_factory=active if factory else None,
+        columns=columns,
+        cards=cards,
+        runtime=status,
+        synced_at=status.last_sync_at,
+    )

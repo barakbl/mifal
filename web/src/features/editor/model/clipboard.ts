@@ -73,6 +73,13 @@ export function pasteInto(factory: Factory, payload: ClipboardPayload, offset: P
     names.push(name)
     newNodes.push({ ...structuredClone(n), id, name, position: { x: n.position.x + offset.x, y: n.position.y + offset.y } })
   }
+  // a pasted Start keeps its PR-feedback target only when the target was pasted too (ids are remapped)
+  for (let i = 0; i < newNodes.length; i++) {
+    const n = newNodes[i]
+    if (n.type === 'start' && n.feedback_target) {
+      newNodes[i] = { ...n, feedback_target: idMap.get(n.feedback_target) ?? null }
+    }
+  }
   const newEdges: FactoryEdge[] = []
   for (const e of payload.edges) {
     const s = idMap.get(e.source)

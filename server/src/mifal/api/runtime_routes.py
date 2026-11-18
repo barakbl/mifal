@@ -1,0 +1,468 @@
+"""Phase 2 HTTP API: board, issues, runs, runtime control, settings, doctor, SSE (docs/phase2.md §10)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+from typing import Annotated, Protocol
+
+from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import Path as PathParam
+from fastapi.responses import JSONResponse, PlainTextResponse, Response, StreamingResponse
+from pydantic import BaseModel, ValidationError
+from sqlalchemy import Engine
+from sqlmodel import Session
+
+from .. import board as board_mod
+from .. import doctor as doctor_mod
+from .. import graph, settings as settings_mod
+from ..config import Project
+from ..db import IssueRow
+from ..runtime.bus import EventBus
+from ..runtime.paths import (
+    BLOB_RE,
+    DIFF_PATCH,
+    OUTPUT_MD,
+    RESULT_JSON,
+    SERVABLE_STEP_FILES,
+    TRACE_JSONL,
+    VERDICT_JSON,
+    RuntimePaths,
+)
+from ..runtime.ports import GitHub, GitHubError, Ports
+from ..runtime.trace import read_trace
+from ..schemas import (
+    STEP_ID_PATTERN,
+    TICKET_PATTERN,
+    ActivationError,
+    ActiveFactoryRequest,
+    Board,
+    CheckRunResult,
+    DiffFileStat,
+    DoctorReport,
+    Factory,
+    IssueComment,
+    IssueDetail,
+    MoveIssueRequest,
+    RetryRequest,
+    RunDetail,
+    RunEvent,
+    RunRecord,
+    RunSummary,
+    RuntimeSettings,
+    RuntimeStatus,
+    StepDetail,
+    TracePage,
+    ValidationIssue,
+    VerdictOutput,
+)
+from ..store import FactoryInvalid, FactoryNotFound, load_factory_file
+from .sse import SSE_HEADERS, event_stream
+
+MAX_FILE_BYTES = 2 * 1024 * 1024
+MAX_TRACE_LIMIT = 1000
+MAX_ERRORS_IN_DETAIL = 3
+
+
+class RunIndexLike(Protocol):
+    def load(self, ticket: str, seq: int) -> RunRecord: ...
+
+    def list(self, ticket: str | None = None, limit: int = 200) -> list[RunSummary]: ...
+
+
+class RuntimeLike(Protocol):
+    """The engine surface the API calls (`mifal.runtime.engine.Runtime`)."""
+
+    ports: Ports
+    index: RunIndexLike
+
+    async def start(self) -> None: ...
+
+    async def stop(self) -> None: ...
+
+    def status(self) -> RuntimeStatus: ...
+
+    async def sync_now(self) -> RuntimeStatus: ...
+
+    async def pause(self) -> RuntimeStatus: ...
+
+    async def resume(self) -> RuntimeStatus: ...
+
+    def active_factory(self) -> str | None: ...
+
+    def set_active_factory(self, name: str | None) -> None: ...
+
+    async def move_issue(self, number: int, req: MoveIssueRequest) -> None: ...
+
+    async def cancel_issue(self, number: int) -> RunSummary: ...
+
+    async def retry_issue(self, number: int, mode: str) -> RunSummary: ...
+
+    async def start_explore(self) -> RunSummary: ...
+
+
+TicketParam = Annotated[str, PathParam(pattern=TICKET_PATTERN)]
+SeqParam = Annotated[int, PathParam(ge=1)]
+StepParam = Annotated[str, PathParam(pattern=STEP_ID_PATTERN)]
+IssueParam = Annotated[int, PathParam(ge=1)]
+
+router = APIRouter(prefix="/api")
+
+
+# -- dependencies ------------------------------------------------------------------------------
+
+
+def _project(request: Request) -> Project:
+    return request.app.state.project
+
+
+def _engine(request: Request) -> Engine:
+    return request.app.state.engine
+
+
+def _runtime(request: Request) -> RuntimeLike:
+    runtime = request.app.state.runtime
+    if runtime is None:
+        raise HTTPException(503, "the runtime is disabled")
+    return runtime
+
+
+def _bus(request: Request) -> EventBus:
+    return request.app.state.bus
+
+
+def _paths(request: Request) -> RuntimePaths:
+    return RuntimePaths(_project(request))
+
+
+def _load_record(request: Request, ticket: str, seq: int) -> RunRecord:
+    try:
+        return _runtime(request).index.load(ticket, seq)
+    except (FileNotFoundError, ValidationError, ValueError) as exc:
+        raise HTTPException(404, f"run {ticket}/{seq} not found") from exc
+
+
+def _step_dir(request: Request, ticket: str, seq: int, step_id: str) -> tuple[RunRecord, Path]:
+    record = _load_record(request, ticket, seq)
+    if not any(s.id == step_id for s in record.steps):
+        raise HTTPException(404, f"step {step_id} not found in run {ticket}/{seq}")
+    return record, _paths(request).step_dir(ticket, seq, step_id)
+
+
+# -- board + issues ----------------------------------------------------------------------------
+
+
+@router.get("/board")
+def get_board(request: Request) -> Board:
+    return board_mod.build_board(_project(request), _engine(request), _runtime(request))
+
+
+@router.post("/sync")
+async def sync(request: Request) -> RuntimeStatus:
+    return await _runtime(request).sync_now()
+
+
+def _issue_from_github(gh: GitHub, number: int) -> IssueDetail:
+    issue = gh.get_issue(number)
+    return IssueDetail(
+        number=issue.number, title=issue.title, body=issue.body, url=issue.url, state=issue.state,
+        labels=issue.labels, author=issue.author, assignees=issue.assignees,
+        created_at=issue.created_at, updated_at=issue.updated_at,
+        comments=[IssueComment(author=c.author, body=c.body, created_at=c.created_at) for c in issue.comments],
+    )
+
+
+def _issue_from_cache(engine: Engine, number: int) -> IssueDetail | None:
+    with Session(engine) as session:
+        row = session.get(IssueRow, number)
+    if row is None:
+        return None
+    return IssueDetail(
+        number=row.number, title=row.title, body=row.body, url=row.url, state=row.state,  # type: ignore[arg-type]
+        labels=json.loads(row.labels_json), author=row.author, assignees=json.loads(row.assignees_json),
+        created_at=row.created_at, updated_at=row.updated_at,
+    )
+
+
+@router.get("/issues/{number}")
+async def get_issue(number: IssueParam, request: Request) -> IssueDetail:
+    runtime = _runtime(request)
+    detail: IssueDetail | None = None
+    gh = runtime.ports.github
+    if gh is not None:
+        try:
+            detail = await asyncio.to_thread(_issue_from_github, gh, number)
+        except GitHubError:
+            detail = None  # fall back to the cache
+    if detail is None:
+        detail = _issue_from_cache(_engine(request), number)
+    if detail is None:
+        raise HTTPException(404, f"issue #{number} not found")
+    detail.runs = runtime.index.list(ticket=str(number))
+    return detail
+
+
+@router.post("/issues/{number}/move")
+async def move_issue(number: IssueParam, body: MoveIssueRequest, request: Request) -> Board:
+    runtime = _runtime(request)
+    try:
+        await runtime.move_issue(number, body)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc) or f"issue #{number} not found") from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return await asyncio.to_thread(board_mod.build_board, _project(request), _engine(request), runtime)
+
+
+@router.post("/issues/{number}/cancel")
+async def cancel_issue(number: IssueParam, request: Request) -> RunSummary:
+    try:
+        return await _runtime(request).cancel_issue(number)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc) or f"issue #{number} has no active run") from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/issues/{number}/retry")
+async def retry_issue(number: IssueParam, body: RetryRequest, request: Request) -> RunSummary:
+    try:
+        return await _runtime(request).retry_issue(number, body.mode)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc) or f"issue #{number} has no run to retry") from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+# -- runs --------------------------------------------------------------------------------------
+
+
+@router.get("/runs")
+def list_runs(
+    request: Request,
+    ticket: Annotated[str | None, Query(pattern=TICKET_PATTERN)] = None,
+) -> list[RunSummary]:
+    return _runtime(request).index.list(ticket=ticket)
+
+
+@router.get("/runs/{ticket}/{seq}")
+def get_run(ticket: TicketParam, seq: SeqParam, request: Request) -> RunDetail:
+    record = _load_record(request, ticket, seq)
+    paths = _paths(request)
+    factory: Factory | None = None
+    snapshot = paths.run_factory(ticket, seq)
+    if snapshot.is_file():
+        try:
+            factory = load_factory_file(snapshot)
+        except FactoryInvalid:
+            factory = None
+    run_dir = paths.run_dir(ticket, seq).relative_to(_project(request).root)
+    return RunDetail(
+        record=record,
+        factory=factory,
+        columns=board_mod.flow_columns(factory) if factory else [],
+        run_dir=run_dir.as_posix(),
+    )
+
+
+@router.get("/runs/{ticket}/{seq}/events")
+def get_run_events(ticket: TicketParam, seq: SeqParam, request: Request) -> list[RunEvent]:
+    _load_record(request, ticket, seq)
+    path = _paths(request).events(ticket, seq)
+    if not path.is_file():
+        return []
+    events: list[RunEvent] = []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            events.append(RunEvent.model_validate_json(line))
+        except ValidationError:
+            continue  # a partial or corrupt line must not hide the rest of the feed
+    return events
+
+
+def _read_text(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        return None
+
+
+def _read_model[M: BaseModel](path: Path, model: type[M]) -> M | None:
+    text = _read_text(path)
+    if text is None:
+        return None
+    try:
+        return model.model_validate_json(text)
+    except ValidationError:
+        return None
+
+
+def parse_diff_stats(patch: str) -> list[DiffFileStat]:
+    """Per-file +/- counts from a unified diff (`git show` output)."""
+    files: list[DiffFileStat] = []
+    path: str | None = None
+    additions = deletions = 0
+    in_hunk = False
+
+    def flush() -> None:
+        if path is not None:
+            files.append(DiffFileStat(path=path, additions=additions, deletions=deletions))
+
+    for line in patch.splitlines():
+        if line.startswith("diff --git "):
+            flush()
+            additions = deletions = 0
+            in_hunk = False
+            # "diff --git a/<path> b/<path>": the b/ side is the final name
+            path = line.split(" b/", 1)[1] if " b/" in line else line[len("diff --git "):]
+        elif line.startswith("@@"):
+            in_hunk = True
+        elif in_hunk and line.startswith("+"):
+            additions += 1
+        elif in_hunk and line.startswith("-"):
+            deletions += 1
+    flush()
+    return files
+
+
+def _count_lines(path: Path) -> int:
+    try:
+        with path.open("rb") as fh:
+            return sum(1 for _ in fh)
+    except FileNotFoundError:
+        return 0
+
+
+@router.get("/runs/{ticket}/{seq}/steps/{step_id}")
+def get_step(ticket: TicketParam, seq: SeqParam, step_id: StepParam, request: Request) -> StepDetail:
+    record, step_dir = _step_dir(request, ticket, seq, step_id)
+    step = next(s for s in record.steps if s.id == step_id)
+    patch = _read_text(step_dir / DIFF_PATCH)
+    return StepDetail(
+        step=step,
+        output=_read_text(step_dir / OUTPUT_MD),
+        verdict=_read_model(step_dir / VERDICT_JSON, VerdictOutput),
+        result=_read_model(step_dir / RESULT_JSON, CheckRunResult),
+        diff_files=parse_diff_stats(patch) if patch is not None else None,
+        trace_lines=_count_lines(step_dir / TRACE_JSONL),
+    )
+
+
+@router.get("/runs/{ticket}/{seq}/steps/{step_id}/trace")
+def get_trace(
+    ticket: TicketParam,
+    seq: SeqParam,
+    step_id: StepParam,
+    request: Request,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=MAX_TRACE_LIMIT)] = 500,
+) -> TracePage:
+    record, step_dir = _step_dir(request, ticket, seq, step_id)
+    step = next(s for s in record.steps if s.id == step_id)
+    path = step_dir / TRACE_JSONL
+    entries, next_offset = read_trace(path, offset, limit)
+    finished = step.status not in ("running", "pending")
+    return TracePage(entries=entries, next_offset=next_offset, done=finished and next_offset >= _count_lines(path))
+
+
+@router.get("/runs/{ticket}/{seq}/steps/{step_id}/files/{name:path}")
+def get_step_file(ticket: TicketParam, seq: SeqParam, step_id: StepParam, name: str, request: Request) -> Response:
+    _, step_dir = _step_dir(request, ticket, seq, step_id)
+    not_found = HTTPException(404, f"file {name!r} not found")
+    if name not in SERVABLE_STEP_FILES and not BLOB_RE.match(name):
+        raise not_found
+    base = step_dir.resolve()
+    path = (base / name).resolve()
+    if not path.is_relative_to(base) or not path.is_file():
+        raise not_found
+    size = path.stat().st_size
+    with path.open("rb") as fh:
+        data = fh.read(MAX_FILE_BYTES)
+    text = data.decode("utf-8", errors="replace")
+    if size > MAX_FILE_BYTES:
+        text += f"\n\n[truncated: showing the first {MAX_FILE_BYTES // (1024 * 1024)} MB of {size} bytes]\n"
+    return PlainTextResponse(text, media_type="text/plain; charset=utf-8")
+
+
+# -- runtime control ---------------------------------------------------------------------------
+
+
+@router.get("/runtime")
+def get_runtime(request: Request) -> RuntimeStatus:
+    return _runtime(request).status()
+
+
+@router.post("/runtime/pause")
+async def pause_runtime(request: Request) -> RuntimeStatus:
+    return await _runtime(request).pause()
+
+
+@router.post("/runtime/resume")
+async def resume_runtime(request: Request) -> RuntimeStatus:
+    return await _runtime(request).resume()
+
+
+def _activation_error(name: str, issues: list[ValidationIssue]) -> JSONResponse:
+    errors = [i for i in issues if i.severity == "error"]
+    shown = "; ".join(i.message for i in errors[:MAX_ERRORS_IN_DETAIL])
+    more = len(errors) - MAX_ERRORS_IN_DETAIL
+    if more > 0:
+        shown += f"; and {more} more"
+    s = "" if len(errors) == 1 else "s"
+    body = ActivationError(detail=f"Factory {name!r} has {len(errors)} error{s}: {shown}", issues=issues)
+    return JSONResponse(status_code=422, content=body.model_dump(mode="json"))
+
+
+@router.put("/runtime/active-factory", response_model=RuntimeStatus, responses={422: {"model": ActivationError}})
+def set_active_factory(body: ActiveFactoryRequest, request: Request) -> Response:
+    runtime = _runtime(request)
+    try:
+        issues = graph.validate_saved_factory(_project(request), _engine(request), body.name)
+    except FactoryNotFound as exc:
+        raise HTTPException(404, f"factory {body.name!r} not found") from exc
+    except FactoryInvalid as exc:
+        issue = ValidationIssue(severity="error", code="invalid-file", message=str(exc))
+        return _activation_error(body.name, [issue])
+    if any(i.severity == "error" for i in issues):
+        return _activation_error(body.name, issues)
+    runtime.set_active_factory(body.name)
+    return JSONResponse(runtime.status().model_dump(mode="json"))
+
+
+# -- settings, doctor, explore -----------------------------------------------------------------
+
+
+@router.get("/settings")
+def get_settings(request: Request) -> RuntimeSettings:
+    return settings_mod.load_settings(_project(request))
+
+
+@router.put("/settings")
+def put_settings(body: RuntimeSettings, request: Request) -> RuntimeSettings:
+    saved = settings_mod.save_settings(_project(request), body)
+    _bus(request).runtime()
+    return saved
+
+
+@router.get("/doctor")
+def get_doctor(request: Request) -> DoctorReport:
+    return doctor_mod.run(_project(request), request.app.state.runtime, _engine(request))
+
+
+@router.post("/explore")
+async def explore(request: Request) -> RunSummary:
+    try:
+        return await _runtime(request).start_explore()
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+# -- live events -------------------------------------------------------------------------------
+
+
+@router.get("/events")
+async def events(request: Request) -> StreamingResponse:
+    stream = event_stream(_bus(request), request.is_disconnected, request.app.state.stopping)
+    return StreamingResponse(stream, media_type="text/event-stream", headers=SSE_HEADERS)
+

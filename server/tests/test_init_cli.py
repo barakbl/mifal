@@ -49,9 +49,37 @@ def test_seed_agents_have_frontmatter(tmp_path):
     p = init_project(tmp_path)
     ags = {a.file: a for a in list_agents(p)}
     assert {a.name for a in ags.values()} == {
-        "Planner", "Coder", "Code Reviewer", "UI Reviewer", "UX Reviewer", "Security Reviewer",
+        "Planner", "Coder", "Code Reviewer", "UI Reviewer", "UX Reviewer", "Security Reviewer", "Explorer",
     }
     assert all(a.model == "claude-sonnet-5-5" and a.description for a in ags.values())
+
+
+def test_seed_agent_roles(tmp_path):
+    from mifal.agents import parse_frontmatter
+
+    p = init_project(tmp_path)
+    roles = {
+        f.name: parse_frontmatter(f.read_text())["role"] for f in p.agents_dir.glob("agent-*.md")
+    }
+    assert roles == {
+        "agent-planner.md": "planner", "agent-coder.md": "coder", "agent-reviewer.md": "reviewer",
+        "agent-ui.md": "reviewer", "agent-ux.md": "reviewer", "agent-security.md": "reviewer",
+        "agent-explorer.md": "explorer",
+    }
+    for name in ("reviewer", "ui", "ux", "security"):
+        text = (p.agents_dir / f"agent-{name}.md").read_text()
+        assert "request_changes" in text and "blocking" in text and "verdict line" not in text
+
+
+def test_gitignore_and_context_dir(tmp_path):
+    p = init_project(tmp_path)
+    gi = p.mifal_dir / ".gitignore"
+    lines = {ln for ln in gi.read_text().splitlines() if ln and not ln.startswith("#")}
+    assert lines == {"runtime/", ".core/", "mifal.db", "mifal.db-*", "factories/*/.draft.yaml"}
+    assert (p.mifal_dir / "context").is_dir()
+    gi.write_text("mine\n")
+    init_project(tmp_path)
+    assert gi.read_text() == "mine\n"
 
 
 def test_default_template_shape(tmp_path):
@@ -75,6 +103,8 @@ def test_default_template_shape(tmp_path):
     assert {by_id[e.target].name for e in fan_out} == {r.name for r in reviewers}
     assert {e.source for e in f.edges if e.target == join.id} == {r.id for r in reviewers}
     assert {e.outcome for e in f.edges if e.source == join.id} == {"pass", "fail"}
+    start = next(n for n in f.nodes if n.type == "start")
+    assert start.feedback_target == "n_code"
     assert all(isinstance(n.check_id, int) for n in f.nodes if n.type == "check")
     ids = {n.id for n in f.nodes}
     assert all(e.source in ids and e.target in ids for e in f.edges)

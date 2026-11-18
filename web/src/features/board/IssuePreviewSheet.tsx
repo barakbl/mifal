@@ -1,0 +1,130 @@
+import { useQuery } from '@tanstack/react-query'
+import { ArrowRightIcon, ExternalLinkIcon, MessageSquareIcon, RotateCwIcon } from 'lucide-react'
+import { StatusBadge } from '@/components/run-status'
+import { Button, buttonVariants } from '@/components/ui/button'
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
+import { Skeleton } from '@/components/ui/skeleton'
+import { MarkdownPreview } from '@/features/editor/inspector/MarkdownPreview'
+import { api, qk } from '@/lib/api/client'
+import { formatCost, formatDuration, formatRelative } from '@/lib/format-run'
+import { cn } from '@/lib/utils'
+import { Labels } from './IssueCard'
+
+/** Lightweight read-only issue view for cards that have no run yet (Backlog / Ready). */
+export function IssuePreviewSheet({
+  number, open, onOpenChange, canSend, onSend, onOpenRun,
+}: {
+  number: number
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  /** show "Send to Ready" (the card sits in Backlog) */
+  canSend: boolean
+  onSend: () => void
+  onOpenRun: (ticket: string, seq: number) => void
+}) {
+  const { data, isPending, isError, error, refetch, isFetching } = useQuery({
+    queryKey: qk.issue(number),
+    queryFn: () => api.getIssue(number),
+    enabled: open,
+  })
+  return (
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent
+        side="right"
+        data-testid="issue-sheet"
+        className="w-full gap-0 p-0 data-[side=right]:sm:max-w-xl"
+      >
+        <SheetHeader className="gap-1.5 border-b p-4 pr-12 sm:p-5 sm:pr-14">
+          <p className="font-mono text-xs font-medium text-muted-foreground">#{number}{data && <> · {data.state}</>}</p>
+          <SheetTitle className="text-base leading-snug font-semibold break-words" data-testid="issue-sheet-title">
+            {data?.title ?? (isPending ? <Skeleton className="h-5 w-3/4" /> : `Issue #${number}`)}
+          </SheetTitle>
+          <SheetDescription className="sr-only">Issue details, comments and earlier runs</SheetDescription>
+          {data && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-0.5 text-xs text-muted-foreground">
+              <span>{data.author ?? 'unknown'} opened {formatRelative(data.created_at)}</span>
+              {data.assignees.length > 0 && <span>Assigned to {data.assignees.map((a) => `@${a}`).join(', ')}</span>}
+            </div>
+          )}
+          {data && <Labels labels={data.labels} className="pt-1" />}
+        </SheetHeader>
+
+        <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
+          {isPending && (
+            <div className="space-y-3" aria-busy="true" aria-label="Loading issue">
+              <Skeleton className="h-4 w-full" />
+              <Skeleton className="h-4 w-11/12" />
+              <Skeleton className="h-4 w-2/3" />
+            </div>
+          )}
+          {isError && (
+            <div role="alert" className="flex flex-col items-start gap-3 rounded-lg bg-status-fail/8 p-4 text-sm ring-1 ring-status-fail/25 ring-inset">
+              <p>Couldn’t load this issue. <span className="text-muted-foreground">{(error as Error).message}</span></p>
+              <Button size="sm" variant="outline" onClick={() => refetch()} disabled={isFetching}><RotateCwIcon className={cn(isFetching && 'animate-spin')} /> Retry</Button>
+            </div>
+          )}
+          {data && (
+            <div className="flex flex-col gap-6">
+              {data.body.trim() ? <MarkdownPreview source={data.body} /> : <p className="text-sm text-muted-foreground italic">No description provided.</p>}
+
+              {data.runs.length > 0 && (
+                <section aria-labelledby="runs-h">
+                  <h3 id="runs-h" className="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">Earlier runs</h3>
+                  <ul className="divide-y rounded-lg border">
+                    {data.runs.map((r) => (
+                      <li key={`${r.ticket}/${r.seq}`}>
+                        <button
+                          type="button"
+                          onClick={() => onOpenRun(r.ticket, r.seq)}
+                          className="flex min-h-11 w-full items-center gap-3 px-3 py-2 text-left text-sm outline-none hover:bg-muted/60 focus-visible:bg-muted"
+                        >
+                          <span className="font-mono text-xs text-muted-foreground">run {r.seq}</span>
+                          <StatusBadge status={r.status} />
+                          <span className="ml-auto text-xs text-muted-foreground tabular-nums">{formatDuration(r.duration_ms)} · {formatCost(r.cost_usd)}</span>
+                          <ArrowRightIcon className="size-3.5 text-muted-foreground" aria-hidden />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+
+              {data.comments.length > 0 && (
+                <section aria-labelledby="comments-h">
+                  <h3 id="comments-h" className="mb-2 flex items-center gap-1.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+                    <MessageSquareIcon className="size-3.5" /> Comments · {data.comments.length}
+                  </h3>
+                  <ul className="flex flex-col gap-3">
+                    {data.comments.map((c, i) => (
+                      <li key={i} className="rounded-lg border bg-muted/30 p-3">
+                        <p className="mb-1.5 text-xs text-muted-foreground"><span className="font-medium text-foreground/80">{c.author ?? 'unknown'}</span> · {formatRelative(c.created_at)}</p>
+                        <MarkdownPreview source={c.body} />
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-col-reverse gap-2 border-t p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:flex-row sm:justify-end sm:p-4">
+          <a
+            href={data?.url ?? '#'}
+            target="_blank"
+            rel="noreferrer noopener"
+            aria-disabled={!data}
+            className={cn(buttonVariants({ variant: 'outline' }), 'max-md:h-11', !data && 'pointer-events-none opacity-50')}
+          >
+            <ExternalLinkIcon /> Open on GitHub
+          </a>
+          {canSend && (
+            <Button className="max-md:h-11" data-testid="issue-sheet-send" onClick={onSend}>
+              <ArrowRightIcon /> Send to Ready
+            </Button>
+          )}
+        </div>
+      </SheetContent>
+    </Sheet>
+  )
+}

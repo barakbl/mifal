@@ -1,7 +1,9 @@
 """FastAPI application factory: JSON API under /api plus the static SPA."""
 
+import asyncio
 import os
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
 
@@ -14,8 +16,14 @@ from sqlalchemy import Engine
 from sqlmodel import Session
 
 from . import __version__, agents, checks
+from .api.runtime_routes import RuntimeLike
+from .api.runtime_routes import router as runtime_router
+from .api.sse import install_server_exit_hook
 from .config import Project, load_project
 from .db import Check, create_tables, make_engine
+from .runtime.bus import EventBus
+from .runtime.engine import Runtime
+from .runtime.ports import GitHubError
 from .schemas import (
     FACTORY_NAME_PATTERN,
     AgentDetail,
@@ -44,6 +52,7 @@ from .store import (
 
 PROJECT_ENV = "MIFAL_PROJECT"
 WEB_DIST_ENV = "MIFAL_WEB_DIST"
+RUNTIME_ENV = "MIFAL_RUNTIME"  # "0" disables the engine
 CORS_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
 
 NameParam = Annotated[str, PathParam(pattern=FACTORY_NAME_PATTERN)]
@@ -74,10 +83,22 @@ def find_web_dist(project: Project) -> Path | None:
     return None
 
 
+RuntimeFactory = Callable[[Project, Engine, EventBus], RuntimeLike]
+
+
+def default_runtime_factory(project: Project, engine: Engine, bus: EventBus) -> RuntimeLike:
+    return Runtime(project, engine, bus, mode="ui")
+
+
 def create_app(
     project_dir: str | os.PathLike[str] | None = None,
     web_dist: str | os.PathLike[str] | None = None,
+    *,
+    runtime_factory: RuntimeFactory | None = None,
+    start_runtime: bool | None = None,
 ) -> FastAPI:
+    """Build the app. The engine runs inside its lifespan unless `start_runtime` is False
+    (default: unless `MIFAL_RUNTIME=0`); then every runtime endpoint answers 503."""
     project = load_project(project_dir)
     for d in (project.agents_dir, project.checks_dir, project.factories_dir):
         d.mkdir(parents=True, exist_ok=True)
@@ -86,10 +107,34 @@ def create_app(
     store = FactoryStore(project)
     dist = Path(web_dist).resolve() if web_dist else find_web_dist(project)
 
-    app = FastAPI(title="mifal", version=__version__)
+    if start_runtime is None:
+        start_runtime = os.environ.get(RUNTIME_ENV) != "0"
+    make_runtime = runtime_factory or default_runtime_factory
+    bus = EventBus()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        bus.bind_loop(asyncio.get_running_loop())
+        app.state.stopping = asyncio.Event()
+        install_server_exit_hook()
+        runtime = make_runtime(project, engine, bus) if start_runtime else None
+        app.state.runtime = runtime
+        if runtime is not None:
+            await runtime.start()
+        try:
+            yield
+        finally:
+            app.state.stopping.set()  # ends open SSE streams
+            if runtime is not None:
+                await runtime.stop()
+
+    app = FastAPI(title="mifal", version=__version__, lifespan=lifespan)
     app.state.project = project
     app.state.engine = engine
     app.state.web_dist = dist
+    app.state.bus = bus
+    app.state.runtime = None
+    app.state.stopping = asyncio.Event()
 
     app.add_middleware(
         CORSMiddleware,
@@ -105,6 +150,10 @@ def create_app(
             loc = ".".join(str(x) for x in e["loc"] if x not in ("body", "path"))
             parts.append(f"{loc}: {e['msg']}" if loc else str(e["msg"]))
         return JSONResponse(status_code=422, content={"detail": "; ".join(parts)})
+
+    @app.exception_handler(GitHubError)
+    async def _github_error(_: Request, exc: GitHubError) -> JSONResponse:
+        return JSONResponse(status_code=502, content={"detail": str(exc)})
 
     def get_session() -> Iterator[Session]:
         with Session(engine) as session:
@@ -215,6 +264,8 @@ def create_app(
         if row is None:
             raise HTTPException(404, f"check {check_id} not found")
         return checks.to_detail(project, row)
+
+    app.include_router(runtime_router)
 
     @api.api_route("/{rest:path}", methods=["GET", "POST", "PUT", "DELETE", "PATCH"])
     def api_not_found(rest: str) -> Response:

@@ -3,6 +3,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { ActivationDialogs } from '../activation'
 import { formatRelative } from '../lib/hooks'
 import { useIssues } from '../lib/queries'
 import { countIssues } from '../model/validation'
@@ -69,6 +70,7 @@ export function EditorDialogs() {
       </AlertDialog>
 
       <SaveAsDialog />
+      <ActivationDialogs />
     </>
   )
 }

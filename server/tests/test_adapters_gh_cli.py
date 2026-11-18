@@ -1,0 +1,250 @@
+from __future__ import annotations
+
+import json
+import os
+import stat
+import sys
+from pathlib import Path
+
+import pytest
+
+from mifal.github.gh import GhCliGitHub, gh_auth_login, gh_version
+from mifal.runtime.ports import GitHub, GitHubError
+
+FAKE_GH = f"""#!{sys.executable}
+import json, os, sys, time
+d = os.environ["FAKE_GH_DIR"]
+args = sys.argv[1:]
+if args == ["--version"]:
+    print("gh version 9.9.9 (2030-01-01)"); sys.exit(0)
+stdin = "" if sys.stdin.isatty() else sys.stdin.read()
+method = args[args.index("-X") + 1] if "-X" in args else "GET"
+path = next(a for a in args[1:] if not a.startswith("-") and a != method)
+with open(os.path.join(d, "log.jsonl"), "a") as fh:
+    fh.write(json.dumps({{"method": method, "path": path, "args": args, "stdin": stdin}}) + "\\n")
+routes = json.load(open(os.path.join(d, "routes.json")))
+r = routes.get(method + " " + path) or routes.get(path)
+if r is None:
+    sys.stderr.write("gh: Not Found (HTTP 404)\\n"); print(json.dumps({{"message": "Not Found"}})); sys.exit(1)
+time.sleep(r.get("sleep", 0))
+sys.stdout.write(r.get("stdout", ""))
+sys.stderr.write(r.get("stderr", ""))
+sys.exit(r.get("code", 0))
+"""
+
+
+class Harness:
+    def __init__(self, root: Path) -> None:
+        self.dir = root
+        self.gh = root / "gh"
+        self.gh.write_text(FAKE_GH)
+        self.gh.chmod(self.gh.stat().st_mode | stat.S_IEXEC)
+        self.routes: dict[str, dict] = {}
+        os.environ["FAKE_GH_DIR"] = str(root)
+        self.save()
+
+    def route(self, key: str, data=None, **kw) -> None:
+        if data is not None:
+            kw["stdout"] = data if isinstance(data, str) else json.dumps(data)
+        self.routes[key] = kw
+        self.save()
+
+    def save(self) -> None:
+        (self.dir / "routes.json").write_text(json.dumps(self.routes))
+
+    def log(self) -> list[dict]:
+        p = self.dir / "log.jsonl"
+        return [json.loads(line) for line in p.read_text().splitlines()] if p.exists() else []
+
+    def client(self, **kw) -> GhCliGitHub:
+        return GhCliGitHub("acme/widgets", gh=str(self.gh), **kw)
+
+
+@pytest.fixture
+def h(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Harness:
+    monkeypatch.setenv("FAKE_GH_DIR", str(tmp_path))
+    return Harness(tmp_path)
+
+
+def issue(n: int, created: str, **kw):
+    return {"number": n, "title": f"t{n}", "body": None, "state": "open", "html_url": f"u{n}",
+            "user": {"login": "bob"}, "labels": [{"name": "bug"}], "assignees": [{"login": "al"}],
+            "comments": 2, "created_at": created, "updated_at": created, **kw}
+
+
+def test_protocol(h):
+    assert isinstance(h.client(), GitHub)
+
+
+def test_repo_cached(h):
+    h.route("repos/acme/widgets", {"default_branch": "trunk", "html_url": "https://github.com/acme/widgets"})
+    h.route("user", {"login": "me"})
+    c = h.client()
+    info = c.repo()
+    assert (info.owner, info.name, info.default_branch, info.viewer_login) == ("acme", "widgets", "trunk", "me")
+    c.repo()
+    assert len(h.log()) == 2
+
+
+def test_list_open_issues_excludes_prs_sorts_and_paginates(h):
+    page = "repos/acme/widgets/issues?state=open&per_page=100"
+    first = [issue(1, "2026-01-01"), issue(2, "2026-01-03", pull_request={"url": "x"})]
+    second = [issue(3, "2026-01-05"), issue(4, "2026-01-02")]
+    # gh --paginate prints the pages back to back
+    h.route(f"GET {page}", json.dumps(first) + json.dumps(second))
+    got = h.client().list_open_issues()
+    assert [i.number for i in got] == [3, 4, 1]
+    assert got[0].labels == ["bug"] and got[0].assignees == ["al"] and got[0].author == "bob"
+    assert got[0].comments_count == 2 and got[0].url == "u3" and got[0].body == ""
+    assert "--paginate" in h.log()[0]["args"]
+    assert [i.number for i in h.client().list_open_issues(limit=2)] == [3, 4]
+
+
+def test_get_issue_with_comments(h):
+    base = "repos/acme/widgets/issues/7"
+    h.route(f"GET {base}", issue(7, "2026-01-01", comments=2))
+    cm = [{"id": 1, "user": {"login": "a"}, "body": "x", "created_at": "c", "updated_at": "u"},
+          {"id": 2, "user": None, "body": None}]
+    h.route(f"GET {base}/comments?per_page=100&page=1", cm)
+    d = h.client().get_issue(7)
+    assert [c.id for c in d.comments] == [1, 2] and d.comments[1].author is None
+
+
+def test_get_issue_uses_last_pages(h):
+    base = "repos/acme/widgets/issues/7"
+    h.route(f"GET {base}", issue(7, "2026-01-01", comments=230))
+    mk = lambda lo, hi: [{"id": i, "body": str(i)} for i in range(lo, hi)]
+    h.route(f"GET {base}/comments?per_page=100&page=3", mk(201, 231))
+    h.route(f"GET {base}/comments?per_page=100&page=2", mk(101, 201))
+    d = h.client().get_issue(7)
+    assert len(d.comments) == 100 and d.comments[0].id == 131 and d.comments[-1].id == 230
+
+
+def test_get_issue_no_comments_skips_request(h):
+    h.route("GET repos/acme/widgets/issues/7", issue(7, "2026-01-01", comments=0))
+    assert h.client().get_issue(7).comments == []
+    assert len(h.log()) == 1
+
+
+def test_ensure_labels_creates_only_missing(h):
+    h.route("GET repos/acme/widgets/labels?per_page=100", [{"name": "Bug"}, {"name": "mifal:ready"}])
+    h.route("POST repos/acme/widgets/labels", {})
+    h.client().ensure_labels([("mifal:ready", "0e8a16", "r"), ("mifal:done", "#5319e7", "d")])
+    posts = [e for e in h.log() if e["method"] == "POST"]
+    assert len(posts) == 1
+    assert json.loads(posts[0]["stdin"]) == {"name": "mifal:done", "color": "5319e7", "description": "d"}
+    assert "--input" in posts[0]["args"]
+
+
+def test_add_and_remove_labels_encoding_and_404(h):
+    h.route("POST repos/acme/widgets/issues/5/labels", [])
+    c = h.client()
+    c.add_labels(5, ["mifal:in-progress", "needs work"])
+    assert json.loads(h.log()[0]["stdin"]) == {"labels": ["mifal:in-progress", "needs work"]}
+    h.route("DELETE repos/acme/widgets/issues/5/labels/mifal%3Ain-progress", {})
+    h.route("DELETE repos/acme/widgets/issues/5/labels/needs%20work", {})
+    c.remove_labels(5, ["mifal:in-progress", "needs work", "missing/label"])  # last one 404s: ignored
+    deletes = [e["path"] for e in h.log() if e["method"] == "DELETE"]
+    assert deletes == [
+        "repos/acme/widgets/issues/5/labels/mifal%3Ain-progress",
+        "repos/acme/widgets/issues/5/labels/needs%20work",
+        "repos/acme/widgets/issues/5/labels/missing%2Flabel",
+    ]
+
+
+def test_remove_labels_other_errors_propagate(h):
+    h.route("DELETE repos/acme/widgets/issues/5/labels/x", stderr="gh: Forbidden (HTTP 403)\n", code=1)
+    with pytest.raises(GitHubError, match="403"):
+        h.client().remove_labels(5, ["x"])
+
+
+def test_comments(h):
+    h.route("POST repos/acme/widgets/issues/5/comments", {"id": 77})
+    h.route("PATCH repos/acme/widgets/issues/comments/77", {})
+    c = h.client()
+    assert c.create_comment(5, "hi") == 77
+    c.update_comment(77, "yo")
+    assert json.loads(h.log()[1]["stdin"]) == {"body": "yo"}
+
+
+def pr(n: int, head: str, state="open", merged=None, created="2026-01-01"):
+    return {"number": n, "html_url": f"p{n}", "state": state, "merged_at": merged, "title": "T", "body": None,
+            "head": {"ref": head}, "base": {"ref": "main"}, "created_at": created}
+
+
+def test_find_and_create_pr(h):
+    h.route("GET repos/acme/widgets/pulls?state=all&per_page=100&head=acme%3Amifal%2Fissue-1",
+            [pr(3, "mifal/issue-1", "closed", created="2026-01-01"), pr(9, "mifal/issue-1", created="2026-02-01")])
+    h.route("GET repos/acme/widgets/pulls?state=all&per_page=100&head=acme%3Aother", [])
+    c = h.client()
+    assert c.find_pr("mifal/issue-1").number == 9
+    assert c.find_pr("other") is None
+    h.route("POST repos/acme/widgets/pulls", pr(12, "mifal/issue-2"))
+    created = c.create_pr("mifal/issue-2", "main", "T", "B")
+    assert created.number == 12 and created.base == "main" and created.state == "open"
+    assert json.loads(h.log()[-1]["stdin"]) == {"head": "mifal/issue-2", "base": "main", "title": "T", "body": "B"}
+
+
+def test_list_prs_filters_prefix_and_state(h):
+    prs = json.dumps([pr(5, "mifal/issue-5", "closed", merged="2026-01-02"), pr(4, "feature/x"),
+                      pr(3, "mifal/issue-3"), pr(2, "mifal/issue-2", "closed")])
+    for st in ("all", "closed"):
+        h.route(f"GET repos/acme/widgets/pulls?state={st}&per_page=100&sort=created&direction=desc", prs)
+    c = h.client()
+    assert [(p.number, p.state) for p in c.list_prs()] == [(5, "merged"), (3, "open"), (2, "closed")]
+    assert [p.number for p in c.list_prs(state="merged")] == [5]
+    assert [p.number for p in c.list_prs(state="closed")] == [2]
+    assert [p.number for p in c.list_prs(limit=1)] == [5]
+
+
+def test_reviews_and_review_comments(h):
+    h.route("GET repos/acme/widgets/pulls/8/reviews?per_page=100", [
+        {"id": 1, "user": {"login": "r"}, "state": "CHANGES_REQUESTED", "body": "no", "submitted_at": "t"}])
+    h.route("GET repos/acme/widgets/pulls/8/reviews/1/comments?per_page=100", [
+        {"id": 10, "user": {"login": "r"}, "path": "a.py", "line": None, "original_line": 4, "body": "x"},
+        {"id": 11, "path": "b.py", "line": 9, "original_line": 1, "body": "y"}])
+    c = h.client()
+    (rv,) = c.list_reviews(8)
+    assert (rv.id, rv.author, rv.state) == (1, "r", "CHANGES_REQUESTED")
+    cs = c.list_review_comments(8, 1)
+    assert [(x.line, x.path, x.review_id) for x in cs] == [(4, "a.py", 1), (9, "b.py", 1)]
+
+
+@pytest.mark.parametrize(("stderr", "stdout", "expected"), [
+    ("To get started with GitHub CLI, please run:  gh auth login\n", "", "gh is not logged in"),
+    ("gh: Not Found (HTTP 404)\n", '{"message": "Not Found"}', "HTTP 404"),
+    ("gh: API rate limit exceeded (HTTP 403)\n", "", "HTTP 403"),
+    ("gh: boom\n", "", "boom"),
+])
+def test_error_mapping(h, stderr, stdout, expected):
+    h.route("GET repos/acme/widgets/issues/1", stderr=stderr, stdout=stdout, code=1)
+    with pytest.raises(GitHubError, match=expected):
+        h.client().get_issue(1)
+
+
+def test_not_installed(tmp_path):
+    c = GhCliGitHub("acme/widgets", gh=str(tmp_path / "nope"))
+    with pytest.raises(GitHubError, match="not installed"):
+        c.get_issue(1)
+    assert gh_version(str(tmp_path / "nope")) is None
+    assert gh_auth_login(str(tmp_path / "nope"))[0] is False
+
+
+def test_timeout(h):
+    h.route("GET repos/acme/widgets/issues/1", "{}", sleep=5)
+    with pytest.raises(GitHubError, match="timed out"):
+        h.client(timeout_s=0.3).get_issue(1)
+
+
+def test_invalid_repo():
+    with pytest.raises(GitHubError):
+        GhCliGitHub("nonsense")
+
+
+def test_doctor_helpers(h):
+    assert gh_version(str(h.gh)) == "9.9.9"
+    h.route("user", {"login": "me"})
+    assert gh_auth_login(str(h.gh)) == (True, "me", "Logged in as me")
+    h.route("user", stderr="To get started, please run: gh auth login\n", code=1)
+    ok, login, detail = gh_auth_login(str(h.gh))
+    assert (ok, login) == (False, None) and "gh auth login" in detail

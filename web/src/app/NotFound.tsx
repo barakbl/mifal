@@ -12,7 +12,10 @@ export default function NotFound() {
         <FactoryGlyph className="mb-6 max-w-full opacity-80" />
         <h1 className="text-xl font-semibold tracking-tight">Page not found</h1>
         <p className="mt-1.5 text-sm text-muted-foreground">That address doesn’t lead anywhere in mifal.</p>
-        <Link to="/" className={cn(buttonVariants(), 'mt-6 max-md:h-11')}>Back to factories</Link>
+        <div className="mt-6 flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+          <Link to="/factories" className={cn(buttonVariants(), 'max-md:h-11')}>Go home</Link>
+          <Link to="/factories" className={cn(buttonVariants({ variant: 'outline' }), 'max-md:h-11')}>Factories</Link>
+        </div>
       </main>
     </div>
   )

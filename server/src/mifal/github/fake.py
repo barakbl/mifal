@@ -1,0 +1,282 @@
+"""In-memory / file-backed fake GitHub implementing `ports.GitHub` for tests and e2e (docs/phase2.md §15).
+
+With `state_path` the JSON file (`FakeGitHubState`) is the source of truth: it is reloaded whenever it changes on
+disk (browser e2e tests and pytest edit it from outside) and rewritten atomically after every mutation.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import threading
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from ..runtime.ports import (
+    FakeGitHubState,
+    GhComment,
+    GhIssue,
+    GhIssueDetail,
+    GhPr,
+    GhReview,
+    GhReviewComment,
+    GitHubError,
+    LabelSpec,
+    RepoInfo,
+)
+from ..util import atomic_write
+
+_MAX_CALLS = 500
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
+
+
+class FakeGitHub:
+    def __init__(self, state_path: Path | None = None, state: FakeGitHubState | None = None) -> None:
+        self._path = state_path
+        self._state = state or FakeGitHubState()
+        self._tlock = threading.RLock()
+        self._sig: tuple[int, int] | None = None
+        if state_path is not None:
+            if state is not None or not state_path.exists():
+                self._write()
+            else:
+                self._reload()
+
+    # ------------------------------------------------------------------ persistence
+
+    @property
+    def state(self) -> FakeGitHubState:
+        """The freshest state (reloaded from disk when it changed)."""
+        with self._locked():
+            return self._state
+
+    def _signature(self) -> tuple[int, int] | None:
+        assert self._path is not None
+        try:
+            st = self._path.stat()
+        except FileNotFoundError:
+            return None
+        return (st.st_mtime_ns, st.st_size)
+
+    def _reload(self) -> None:
+        assert self._path is not None
+        sig = self._signature()
+        if sig is None:
+            self._write()
+        elif sig != self._sig:
+            self._state = FakeGitHubState.model_validate_json(self._path.read_text(encoding="utf-8"))
+            self._sig = sig
+
+    def _write(self) -> None:
+        assert self._path is not None
+        atomic_write(self._path, self._state.model_dump_json(indent=2))
+        self._sig = self._signature()
+
+    @contextmanager
+    def _locked(self) -> Iterator[None]:
+        """Thread lock + advisory file lock; reloads on entry."""
+        with self._tlock:
+            if self._path is None:
+                yield
+                return
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            lock_path = self._path.with_name(self._path.name + ".lock")
+            with open(lock_path, "a") as fh:
+                fcntl.flock(fh, fcntl.LOCK_EX)
+                try:
+                    self._reload()
+                    yield
+                finally:
+                    fcntl.flock(fh, fcntl.LOCK_UN)
+
+    @contextmanager
+    def _mutate(self, call: str | None = None) -> Iterator[FakeGitHubState]:
+        """Locked read-modify-write; appends `call` to the audit log and persists."""
+        with self._locked():
+            yield self._state
+            if call is not None:
+                self._state.calls.append(call)
+                del self._state.calls[:-_MAX_CALLS]
+            if self._path is not None:
+                self._write()
+
+    # ------------------------------------------------------------------ internals
+
+    @staticmethod
+    def _next_number(s: FakeGitHubState) -> int:
+        return max([i.number for i in s.issues] + [p.number for p in s.prs] + [0]) + 1
+
+    @staticmethod
+    def _issue(s: FakeGitHubState, number: int) -> GhIssueDetail:
+        for i in s.issues:
+            if i.number == number:
+                return i
+        raise GitHubError(f"GitHub returned HTTP 404 for issue #{number}: Not Found")
+
+    @staticmethod
+    def _touch(issue: GhIssueDetail) -> None:
+        issue.updated_at = _now()
+
+    @staticmethod
+    def _url(s: FakeGitHubState, kind: str, number: int) -> str:
+        return f"https://github.com/{s.repo.owner}/{s.repo.name}/{kind}/{number}"
+
+    # ------------------------------------------------------------------ GitHub protocol
+
+    def repo(self) -> RepoInfo:
+        with self._locked():
+            return self._state.repo.model_copy()
+
+    def list_open_issues(self, limit: int = 200) -> list[GhIssue]:
+        with self._locked():
+            opened = [i for i in self._state.issues if i.state == "open"]
+            opened.sort(key=lambda i: (i.created_at, i.number), reverse=True)
+            return [GhIssue(**i.model_dump(exclude={"comments"})) for i in opened[:limit]]
+
+    def get_issue(self, number: int) -> GhIssueDetail:
+        with self._locked():
+            return self._issue(self._state, number).model_copy(deep=True)
+
+    def ensure_labels(self, labels: list[LabelSpec]) -> None:
+        with self._mutate("ensure_labels " + " ".join(name for name, _, _ in labels)) as s:
+            for name, color, _description in labels:
+                s.labels.setdefault(name, color.lstrip("#"))
+
+    def add_labels(self, number: int, labels: list[str]) -> None:
+        with self._mutate(f"add_labels {number} {' '.join(labels)}") as s:
+            issue = self._issue(s, number)
+            for name in labels:
+                if name not in issue.labels:
+                    issue.labels.append(name)
+                s.labels.setdefault(name, "ededed")
+            self._touch(issue)
+
+    def remove_labels(self, number: int, labels: list[str]) -> None:
+        with self._mutate(f"remove_labels {number} {' '.join(labels)}") as s:
+            issue = self._issue(s, number)
+            issue.labels = [name for name in issue.labels if name not in labels]
+            self._touch(issue)
+
+    def create_comment(self, number: int, body: str) -> int:
+        with self._mutate() as s:
+            comment_id = self._append_comment(s, number, body, s.repo.viewer_login)
+            s.calls.append(f"create_comment {number} -> {comment_id}")
+            del s.calls[:-_MAX_CALLS]
+            return comment_id
+
+    def update_comment(self, comment_id: int, body: str) -> None:
+        with self._mutate(f"update_comment {comment_id}") as s:
+            for issue in s.issues:
+                for c in issue.comments:
+                    if c.id == comment_id:
+                        c.body = body
+                        c.updated_at = issue.updated_at = _now()
+                        return
+            raise GitHubError(f"GitHub returned HTTP 404 for comment {comment_id}: Not Found")
+
+    def find_pr(self, head: str) -> GhPr | None:
+        with self._locked():
+            matches = [p for p in self._state.prs if p.head == head]
+            return max(matches, key=lambda p: p.number).model_copy() if matches else None
+
+    def create_pr(self, head: str, base: str, title: str, body: str) -> GhPr:
+        with self._mutate(f"create_pr {head} -> {base}") as s:
+            if any(p.head == head and p.state == "open" for p in s.prs):
+                raise GitHubError(f"GitHub returned HTTP 422 for POST pulls: a pull request for {head} already exists")
+            number = self._next_number(s)
+            pr = GhPr(number=number, url=self._url(s, "pull", number), state="open", head=head, base=base,
+                      title=title, body=body)
+            s.prs.append(pr)
+            return pr.model_copy()
+
+    def list_prs(self, head_prefix: str = "mifal/issue-", state: str = "all", limit: int = 100) -> list[GhPr]:
+        with self._locked():
+            prs = [p for p in self._state.prs if p.head.startswith(head_prefix) and state in ("all", p.state)]
+            prs.sort(key=lambda p: p.number, reverse=True)
+            return [p.model_copy() for p in prs[:limit]]
+
+    def list_reviews(self, pr_number: int) -> list[GhReview]:
+        with self._locked():
+            return [r.model_copy() for r in self._state.reviews.get(str(pr_number), [])]
+
+    def list_review_comments(self, pr_number: int, review_id: int) -> list[GhReviewComment]:
+        with self._locked():
+            return [c.model_copy() for c in self._state.review_comments.get(str(review_id), [])]
+
+    # ------------------------------------------------------------------ test helpers (not in the Protocol)
+
+    def _append_comment(self, s: FakeGitHubState, number: int, body: str, author: str | None) -> int:
+        comment_id = s.next_id
+        s.next_id += 1
+        now = _now()
+        if any(p.number == number for p in s.prs) and not any(i.number == number for i in s.issues):
+            return comment_id  # PR conversation comments are not modelled beyond allocating an id
+        issue = self._issue(s, number)
+        issue.comments.append(GhComment(id=comment_id, author=author, body=body, created_at=now, updated_at=now))
+        issue.comments_count = len(issue.comments)
+        issue.updated_at = now
+        return comment_id
+
+    def add_issue(self, title: str, body: str = "", labels: Sequence[str] = (), number: int | None = None,
+                  author: str = "octocat") -> GhIssueDetail:
+        with self._mutate() as s:
+            n = number if number is not None else self._next_number(s)
+            now = _now()
+            issue = GhIssueDetail(number=n, title=title, body=body, state="open", url=self._url(s, "issues", n),
+                                  author=author, labels=list(labels), created_at=now, updated_at=now)
+            s.issues.append(issue)
+            return issue.model_copy(deep=True)
+
+    def add_comment(self, number: int, body: str, author: str = "octocat") -> int:
+        with self._mutate() as s:
+            return self._append_comment(s, number, body, author)
+
+    def close_issue(self, number: int) -> None:
+        with self._mutate() as s:
+            issue = self._issue(s, number)
+            issue.state = "closed"
+            self._touch(issue)
+
+    def add_review(self, pr_number: int, state: str, author: str = "reviewer", body: str = "",
+                   comments: Sequence[dict[str, Any]] = ()) -> GhReview:
+        with self._mutate() as s:
+            if not any(p.number == pr_number for p in s.prs):
+                raise GitHubError(f"GitHub returned HTTP 404 for pull request #{pr_number}: Not Found")
+            review_id = s.next_id
+            s.next_id += 1
+            review = GhReview(id=review_id, author=author, state=state, body=body, submitted_at=_now())
+            s.reviews.setdefault(str(pr_number), []).append(review)
+            for c in comments:
+                comment_id = s.next_id
+                s.next_id += 1
+                s.review_comments.setdefault(str(review_id), []).append(
+                    GhReviewComment(id=comment_id, review_id=review_id, author=author, path=c.get("path", ""),
+                                    line=c.get("line"), body=c.get("body", "")))
+            return review.model_copy()
+
+    def _set_pr_state(self, number: int, state: str) -> None:
+        with self._mutate() as s:
+            for p in s.prs:
+                if p.number == number:
+                    p.state = state  # type: ignore[assignment]
+                    return
+            raise GitHubError(f"GitHub returned HTTP 404 for pull request #{number}: Not Found")
+
+    def merge_pr(self, number: int) -> None:
+        self._set_pr_state(number, "merged")
+
+    def close_pr(self, number: int) -> None:
+        self._set_pr_state(number, "closed")
+
+    def labels_of(self, number: int) -> list[str]:
+        with self._locked():
+            return list(self._issue(self._state, number).labels)
+
+    def comment_bodies(self, number: int) -> list[str]:
+        with self._locked():
+            return [c.body for c in self._issue(self._state, number).comments]

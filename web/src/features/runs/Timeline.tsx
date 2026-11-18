@@ -1,0 +1,234 @@
+import { memo, useMemo } from 'react'
+import { ChevronRightIcon, ExternalLinkIcon, GitForkIcon } from 'lucide-react'
+import { NODE_META } from '@/features/editor/lib/node-meta'
+import { StatusIcon, STATUS_META } from '@/components/run-status'
+import { Badge } from '@/components/ui/badge'
+import type { PrRef, RunDetail, StepRecord } from '@/lib/api/types'
+import { elapsedMs, formatCost, formatDuration, useNow } from '@/lib/format-run'
+import { cn } from '@/lib/utils'
+import { RoleChip } from './common'
+import { availableTabs, buildTimeline, type AxisTick, type OutcomeChip, type TimelineRow } from './lib/model'
+import { StepDetailPanel } from './StepDetailPanel'
+import { VerdictChip } from './VerdictView'
+
+const TRACK = '@2xl:grid-cols-[minmax(0,1fr)_15rem]'
+
+function barColor(step: StepRecord): string {
+  if (step.status === 'failed' || step.outcome === 'fail') return 'bg-status-fail'
+  if (step.verdict === 'request_changes') return 'bg-status-warn'
+  if (step.status === 'cancelled' || step.status === 'interrupted') return STATUS_META[step.status].solid
+  if (step.status === 'running') return 'bg-status-active'
+  return 'bg-status-ok/80'
+}
+
+function Track({ row, axis }: { row: TimelineRow; axis: AxisTick[] }) {
+  return (
+    <div className="relative h-4 overflow-hidden rounded-sm bg-muted/50" aria-hidden>
+      {axis.map((t) => <span key={t.pct} className="absolute inset-y-0 w-px bg-border/60" style={{ left: `${t.pct}%` }} />)}
+      <span
+        className={cn('absolute inset-y-[3px] rounded-[3px] transition-[width] duration-700 ease-linear motion-reduce:transition-none', barColor(row.step), row.running && 'motion-safe:animate-pulse')}
+        style={{ left: `${row.left}%`, width: `${row.width}%`, minWidth: 3 }}
+      />
+    </div>
+  )
+}
+
+function ThinBar({ row }: { row: TimelineRow }) {
+  return (
+    <div className="relative mt-1.5 h-1 overflow-hidden rounded-full bg-muted/70" aria-hidden>
+      <span className={cn('absolute inset-y-0 rounded-full', barColor(row.step), row.running && 'motion-safe:animate-pulse')} style={{ left: `${row.left}%`, width: `${row.width}%`, minWidth: 3 }} />
+    </div>
+  )
+}
+
+function Chip({ chip }: { chip: OutcomeChip }) {
+  return (
+    <span
+      data-testid="outcome-chip"
+      className={cn(
+        'inline-flex h-[22px] max-w-full items-center truncate rounded-full px-2 text-xs font-medium ring-1 ring-inset',
+        chip.tone === 'pass' && 'bg-status-ok/12 text-status-ok ring-status-ok/25',
+        chip.tone === 'fail' && 'bg-status-fail/12 text-status-fail ring-status-fail/25',
+        chip.tone === 'done' && 'bg-muted text-muted-foreground ring-border',
+      )}
+    >
+      <span className="truncate">{chip.text}</span>
+    </span>
+  )
+}
+
+function summaryText(step: StepRecord): string {
+  if (step.status === 'interrupted') return 'Resumed after restart'
+  if (step.summary) return step.summary
+  if (step.status === 'running') return 'Working…'
+  if (step.error) return step.error.message
+  return ''
+}
+
+interface RowProps {
+  row: TimelineRow
+  now: number | null
+  axis: AxisTick[]
+  expanded: boolean
+  onToggle: (id: string) => void
+  ticket: string
+  seq: number
+  pr: PrRef | null
+}
+
+const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, ticket, seq, pr }: RowProps) {
+  const { step } = row
+  const meta = NODE_META[step.node_type]
+  const Icon = meta.icon
+  const num = String(step.index).padStart(2, '0')
+  const dur = step.status === 'running' ? elapsedMs(step.started_at, null, now ?? 0) : step.duration_ms
+
+  const head = (
+    <>
+      <StatusIcon status={step.status} className="size-4" />
+      <span className="font-mono text-xs text-muted-foreground tabular-nums">{num}</span>
+      <span className={cn('flex size-5 shrink-0 items-center justify-center rounded-md', meta.tile)}><Icon className="size-3" aria-hidden /></span>
+      <span className="min-w-0 truncate text-sm font-medium">{step.node_name}</span>
+    </>
+  )
+
+  // Start / Join / End: compact, instant
+  if (step.node_type === 'start' || step.node_type === 'join' || step.node_type === 'end') {
+    const expandable = !!step.error
+    const note = step.node_type === 'join' ? row.joinText : null
+    return (
+      <li id={`step-${step.id}`} data-testid="step-row" data-step={step.id} data-compact className="scroll-mt-4">
+        <div className={cn('flex min-h-9 flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-dashed bg-card/50 px-3 py-1.5')}>
+          {head}
+          {note && <span className="text-xs text-muted-foreground">{note}</span>}
+          {step.node_type === 'end' && pr && (
+            <a href={pr.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline">
+              PR #{pr.number}<ExternalLinkIcon className="size-3" aria-hidden />
+            </a>
+          )}
+          {step.node_type === 'end' && !pr && step.summary && <span className="min-w-0 truncate text-xs text-muted-foreground">{step.summary}</span>}
+          <span className="ml-auto flex items-center gap-2">
+            {row.chip && <Chip chip={row.chip} />}
+            {step.status === 'running' && <span className="text-xs text-status-active">running</span>}
+          </span>
+        </div>
+        {expandable && step.error && <p role="alert" className="mt-1 rounded-md border border-status-fail/30 bg-status-fail/8 px-3 py-1.5 text-xs">{step.error.message}</p>}
+      </li>
+    )
+  }
+
+  const expandable = availableTabs(step).length > 0 || !!step.error
+  const panelId = `panel-${step.id}`
+  return (
+    <li id={`step-${step.id}`} data-testid="step-row" data-step={step.id} className="scroll-mt-4">
+      <div className={cn('overflow-hidden rounded-lg border bg-card transition-shadow', expanded && 'shadow-sm ring-1 ring-foreground/5', step.status === 'running' && 'border-status-active/40', step.status === 'failed' && 'border-status-fail/40')}>
+        <button
+          type="button"
+          data-testid="step-toggle"
+          aria-expanded={expandable ? expanded : undefined}
+          aria-controls={expandable && expanded ? panelId : undefined}
+          disabled={!expandable}
+          onClick={() => onToggle(step.id)}
+          className={cn('grid w-full gap-x-4 gap-y-0 px-3 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset enabled:hover:bg-muted/40', TRACK)}
+        >
+          <div className="min-w-0 space-y-1">
+            <div className="flex items-center gap-2">
+              {head}
+              {step.max_attempts != null && step.max_attempts > 1 && (
+                <Badge variant="outline" className="h-[18px] px-1.5 font-mono text-[10.5px] font-normal text-muted-foreground">attempt {step.attempt}/{step.max_attempts}</Badge>
+              )}
+              {step.max_attempts == null && step.attempt > 1 && (
+                <Badge variant="outline" className="h-[18px] px-1.5 font-mono text-[10.5px] font-normal text-muted-foreground">attempt {step.attempt}</Badge>
+              )}
+              {step.role && <RoleChip role={step.role} />}
+              <span className="ml-auto flex shrink-0 items-center gap-2">
+                {step.verdict ? <VerdictChip verdict={step.verdict} /> : row.chip ? <Chip chip={row.chip} /> : null}
+                {expandable && <ChevronRightIcon className={cn('size-4 text-muted-foreground transition-transform motion-reduce:transition-none', expanded && 'rotate-90')} aria-hidden />}
+              </span>
+            </div>
+            <div className="flex items-baseline gap-3 pl-6">
+              <span className={cn('min-w-0 flex-1 truncate text-xs', step.status === 'interrupted' ? 'text-status-warn' : 'text-muted-foreground')} title={summaryText(step)}>
+                {summaryText(step) || <span className="opacity-60">&nbsp;</span>}
+              </span>
+              <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">{formatDuration(dur)}</span>
+              {step.cost_usd > 0 && <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">{formatCost(step.cost_usd)}</span>}
+            </div>
+          </div>
+          <div className="hidden self-center @2xl:block"><Track row={row} axis={axis} /></div>
+          <div className="col-span-full @2xl:hidden"><ThinBar row={row} /></div>
+        </button>
+        {expanded && expandable && (
+          <div id={panelId} className="border-t bg-background/40 px-3 py-3">
+            <StepDetailPanel ticket={ticket} seq={seq} step={step} />
+          </div>
+        )}
+      </div>
+    </li>
+  )
+})
+
+interface TimelineProps {
+  detail: RunDetail
+  expanded: Set<string>
+  onToggle: (id: string) => void
+}
+
+export function Timeline({ detail, expanded, onToggle }: TimelineProps) {
+  const r = detail.record
+  const live = r.status === 'running'
+  const now = useNow(live)
+  const tl = useMemo(() => buildTimeline(detail, now), [detail, now])
+
+  // segments: a parallel group is rendered inside one bracket
+  const segments = useMemo(() => {
+    const out: { key: string; rows: TimelineRow[]; group: boolean }[] = []
+    for (const row of tl.rows) {
+      const last = out[out.length - 1]
+      if (row.groupPos !== 'only' && last?.group && row.groupPos !== 'first') last.rows.push(row)
+      else out.push({ key: row.step.id, rows: [row], group: row.groupPos !== 'only' })
+    }
+    return out
+  }, [tl.rows])
+
+  if (r.steps.length === 0) return <p className="py-8 text-center text-sm text-muted-foreground">No steps yet.</p>
+
+  const renderRow = (row: TimelineRow) => (
+    <StepRow
+      key={row.step.id}
+      row={row}
+      now={row.running ? now : null}
+      axis={tl.axis}
+      expanded={expanded.has(row.step.id)}
+      onToggle={onToggle}
+      ticket={r.ticket}
+      seq={r.seq}
+      pr={r.pr}
+    />
+  )
+  return (
+    <div data-testid="timeline">
+      <div className={cn('mb-1.5 hidden gap-x-4 px-3 @2xl:grid', TRACK)} aria-hidden>
+        <span />
+        <div className="relative h-4 text-[10.5px] text-muted-foreground">
+          {tl.axis.map((t, i) => (
+            <span key={t.pct} className={cn('absolute font-mono tabular-nums', i === 0 ? '' : '-translate-x-1/2')} style={{ left: `${t.pct}%` }}>{t.label}</span>
+          ))}
+        </div>
+      </div>
+      <ol className="space-y-1.5">
+        {segments.map((seg) =>
+          seg.group ? (
+            <li key={seg.key} data-testid="parallel-group">
+              <p className="mb-1 flex items-center gap-1 pl-1 text-[10.5px] font-medium tracking-wide text-node-join uppercase">
+                <GitForkIcon className="size-3" aria-hidden /> parallel · {seg.rows.length}
+              </p>
+              <ol className="ml-1 space-y-1.5 rounded-l-md border-l-2 border-node-join/45 pl-2.5">{seg.rows.map(renderRow)}</ol>
+            </li>
+          ) : (
+            renderRow(seg.rows[0])
+          ),
+        )}
+      </ol>
+    </div>
+  )
+}

@@ -1,0 +1,246 @@
+// Pure derivations for the run view: error reasons, timeline rows, outcome chips, Gantt geometry, flow chips.
+import type {
+  BoardColumn, Factory, FactoryEdge, FactoryNode, NodeType, RunDetail, RunError, RunRecord, StepRecord, StepStatus,
+} from '@/lib/api/types'
+
+// ---------------------------------------------------------------- error reasons
+
+const LIMIT_NAMES: Record<string, string> = {
+  agent_timeout: 'Agent time',
+  agent_turns: 'Agent turn',
+  check_timeout: 'Check time',
+  run_cost: 'Run cost',
+  run_duration: 'Run duration',
+}
+
+/** Plain-language title for a run/step error reason. */
+export function reasonTitle(reason: string): string {
+  if (reason.startsWith('limit:')) {
+    const key = reason.slice('limit:'.length)
+    return `${LIMIT_NAMES[key] ?? key.replace(/_/g, ' ')} limit reached`
+  }
+  switch (reason) {
+    case 'retries_exhausted': return 'Retries exhausted'
+    case 'step_error': return 'A step failed'
+    case 'cancelled': return 'Cancelled'
+    case 'no_changes': return 'The agents made no changes'
+    case 'git_error': return 'Git operation failed'
+    case 'github_error': return 'GitHub request failed'
+    case 'interrupted': return 'Interrupted by a restart'
+    case 'invalid_factory': return 'The factory is invalid'
+    case 'no_active_factory': return 'No active factory'
+    default: return reason.replace(/[_:]/g, ' ').replace(/^./, (c) => c.toUpperCase())
+  }
+}
+
+export function describeError(e: RunError): { title: string; message: string; step: string | null } {
+  return { title: reasonTitle(e.reason), message: e.message, step: e.step }
+}
+
+// ---------------------------------------------------------------- step helpers
+
+export const stepHash = (id: string) => `step-${id}`
+export const stepIdFromHash = (hash: string): string | null => {
+  const m = /^#?step-([0-9]{2,3}-[a-z0-9-]+)$/.exec(hash)
+  return m ? m[1] : null
+}
+export const isInstant = (s: StepRecord) => s.node_type === 'start' || s.node_type === 'join' || s.node_type === 'end'
+export const isActiveStatus = (s: StepStatus) => s === 'running'
+export const isRunLive = (status: RunRecord['status']) => status === 'running' || status === 'queued'
+
+/** Tabs available for a step, derived from the files it wrote. */
+export type StepTab = 'output' | 'trace' | 'diff' | 'verdict' | 'result' | 'log' | 'prompt'
+export function availableTabs(step: StepRecord): StepTab[] {
+  const f = step.files
+  const tabs: StepTab[] = []
+  if (f.output) tabs.push('output')
+  if (f.verdict) tabs.push('verdict')
+  if (f.result) tabs.push('result')
+  if (f.trace) tabs.push('trace')
+  if (f.diff) tabs.push('diff')
+  if (f.stdout || f.stderr) tabs.push('log')
+  if (f.prompt) tabs.push('prompt')
+  return tabs
+}
+
+/** The initial tab for a step: the most informative one. */
+export function defaultTab(step: StepRecord, tabs: StepTab[]): StepTab | null {
+  const order: StepTab[] =
+    step.status === 'running' ? ['trace', 'output'] : step.verdict ? ['verdict', 'output'] : step.node_type === 'check' ? ['result', 'log'] : ['output', 'diff']
+  return order.find((t) => tabs.includes(t)) ?? tabs[0] ?? null
+}
+
+// ---------------------------------------------------------------- outcome chips
+
+export interface OutcomeChip {
+  tone: 'pass' | 'fail' | 'done'
+  /** "pass", "fail → Coder (1/3)" */
+  text: string
+}
+
+/** Steps started from `step` (matched on `parents`, which may hold step ids or node ids). */
+function childrenOf(step: StepRecord, steps: StepRecord[]): StepRecord[] {
+  return steps.filter((s) => s.index > step.index && (s.parents.includes(step.id) || s.parents.includes(step.node_id)))
+}
+
+export function outcomeChip(step: StepRecord, steps: StepRecord[], factory: Factory | null): OutcomeChip | null {
+  if (!step.outcome || step.node_type === 'start' || step.node_type === 'end') return null
+  if (step.status === 'running' || step.status === 'pending') return null
+  const tone = step.outcome
+  if (step.outcome === 'done') return null // agents: the summary tells the story
+  const kids = childrenOf(step, steps).filter((k) => k.via_edge)
+  const first = kids[0]
+  let text: string = step.outcome
+  if (first) {
+    text += ` → ${first.node_name}`
+    if (kids.length > 1) text += ` +${kids.length - 1}`
+    const edge: FactoryEdge | undefined = factory?.edges.find((e) => e.id === first.via_edge)
+    if (edge?.max_retries != null) {
+      const n = steps.filter((s) => s.via_edge === edge.id && s.index <= first.index).length
+      text += ` (${n}/${edge.max_retries})`
+    }
+  }
+  return { tone, text }
+}
+
+/** "3 of 4 approved" for a join step. */
+export function joinSummary(step: StepRecord, steps: StepRecord[]): string | null {
+  if (step.node_type !== 'join') return null
+  const parents = steps.filter((s) => step.parents.includes(s.id) || (step.parents.includes(s.node_id) && s.index < step.index))
+  if (parents.length === 0) return null
+  const approved = parents.filter((s) => s.verdict === 'approve' || (s.verdict == null && s.status === 'succeeded')).length
+  return `${approved} of ${parents.length} approved`
+}
+
+// ---------------------------------------------------------------- timeline rows + gantt
+
+export type GroupPos = 'only' | 'first' | 'mid' | 'last'
+export interface TimelineRow {
+  step: StepRecord
+  chip: OutcomeChip | null
+  joinText: string | null
+  groupPos: GroupPos
+  groupSize: number
+  /** percentages of the axis */
+  left: number
+  width: number
+  running: boolean
+}
+export interface AxisTick { pct: number; label: string }
+export interface Timeline { rows: TimelineRow[]; axis: AxisTick[]; totalMs: number }
+
+const TICK_STEPS_S = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200]
+
+export function fmtTick(sec: number): string {
+  if (sec === 0) return '0'
+  if (sec < 60) return `${sec}s`
+  if (sec < 3600) return sec % 60 === 0 ? `${sec / 60}m` : `${Math.floor(sec / 60)}m${sec % 60}s`
+  return sec % 3600 === 0 ? `${sec / 3600}h` : `${Math.floor(sec / 3600)}h${Math.round((sec % 3600) / 60)}m`
+}
+
+export function axisTicks(totalMs: number): AxisTick[] {
+  const totalS = totalMs / 1000
+  const step = TICK_STEPS_S.find((s) => totalS / s <= 6) ?? 7200
+  const ticks: AxisTick[] = []
+  for (let t = 0; t <= totalS; t += step) ticks.push({ pct: (t / totalS) * 100, label: fmtTick(t) })
+  return ticks
+}
+
+const ms = (iso: string | null | undefined) => (iso ? Date.parse(iso) : NaN)
+
+export function runAxisStart(r: RunRecord): number {
+  const candidates = [ms(r.started_at), ...r.steps.map((s) => ms(s.started_at))].filter((n) => !Number.isNaN(n))
+  return candidates.length ? Math.min(...candidates) : ms(r.created_at)
+}
+
+export function buildTimeline(detail: RunDetail, now: number): Timeline {
+  const r = detail.record
+  const t0 = runAxisStart(r)
+  const live = r.status === 'running'
+  const stepEnds = r.steps.map((s) => ms(s.finished_at)).filter((n) => !Number.isNaN(n))
+  const end = r.finished_at ? ms(r.finished_at) : live ? now : stepEnds.length ? Math.max(...stepEnds) : t0
+  const total = Math.max(1000, end - t0)
+  const steps = r.steps
+
+  const rows: TimelineRow[] = steps.map((step, i) => {
+    const g = step.group
+    const prevSame = g != null && steps[i - 1]?.group === g
+    const nextSame = g != null && steps[i + 1]?.group === g
+    let size = 1
+    if (g != null) {
+      let a = i
+      while (a > 0 && steps[a - 1].group === g) a--
+      let b = i
+      while (b < steps.length - 1 && steps[b + 1].group === g) b++
+      size = b - a + 1
+    }
+    const groupPos: GroupPos = size < 2 ? 'only' : !prevSame ? 'first' : nextSame ? 'mid' : 'last'
+    const s0 = Number.isNaN(ms(step.started_at)) ? t0 : ms(step.started_at)
+    const running = step.status === 'running'
+    const s1 = !Number.isNaN(ms(step.finished_at)) ? ms(step.finished_at) : running ? now : s0
+    const left = Math.min(100, Math.max(0, ((s0 - t0) / total) * 100))
+    const width = Math.min(100 - left, Math.max(0.6, ((s1 - s0) / total) * 100))
+    return {
+      step, chip: outcomeChip(step, steps, detail.factory), joinText: joinSummary(step, steps),
+      groupPos, groupSize: size, left, width, running,
+    }
+  })
+  return { rows, axis: axisTicks(total), totalMs: total }
+}
+
+// ---------------------------------------------------------------- default expansion
+
+export function defaultExpanded(r: RunRecord): string[] {
+  const running = r.steps.filter((s) => s.status === 'running')
+  if (running.length) return [running[running.length - 1].id]
+  if (r.status === 'failed' || r.status === 'cancelled') {
+    const byErr = r.error?.step ? r.steps.find((s) => s.id === r.error?.step) : undefined
+    if (byErr) return [byErr.id]
+    const failed = [...r.steps].reverse().find((s) => s.status === 'failed')
+    if (failed) return [failed.id]
+  }
+  return []
+}
+
+// ---------------------------------------------------------------- flow strip
+
+export type ChipState = 'pending' | 'running' | 'done' | 'failed' | 'warn'
+export interface FlowNode { nodeId: string; name: string; type: NodeType; state: ChipState; stepId: string | null }
+export interface FlowColumn { id: string; title: string; group: boolean; nodes: FlowNode[] }
+
+function nodeState(latest: StepRecord | undefined): ChipState {
+  if (!latest) return 'pending'
+  switch (latest.status) {
+    case 'running': return 'running'
+    case 'failed': case 'cancelled': case 'interrupted': return 'failed'
+    case 'succeeded':
+      if (latest.outcome === 'fail') return 'failed'
+      if (latest.verdict === 'request_changes') return 'warn'
+      return 'done'
+    default: return 'pending'
+  }
+}
+
+export function buildFlow(columns: BoardColumn[], steps: StepRecord[], factory: Factory | null): FlowColumn[] {
+  const nodeById = new Map<string, FactoryNode>((factory?.nodes ?? []).map((n) => [n.id, n]))
+  const latest = new Map<string, StepRecord>()
+  for (const s of steps) latest.set(s.node_id, s)
+  return columns
+    .filter((c) => c.kind === 'node' || c.kind === 'group')
+    .map((c) => ({
+      id: c.id,
+      title: c.title,
+      group: c.kind === 'group',
+      nodes: c.node_ids.map((id): FlowNode => {
+        const n = nodeById.get(id)
+        const l = latest.get(id)
+        return {
+          nodeId: id,
+          name: n?.name ?? l?.node_name ?? id,
+          type: n?.type ?? l?.node_type ?? c.node_type ?? 'agent',
+          state: nodeState(l),
+          stepId: l?.id ?? null,
+        }
+      }),
+    }))
+}

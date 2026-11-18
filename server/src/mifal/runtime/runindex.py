@@ -1,0 +1,145 @@
+"""Run files (`run.json`, `events.jsonl`) and their SQLite index (the `runs` table)."""
+
+from __future__ import annotations
+
+import json
+import logging
+from datetime import datetime, timezone
+
+from sqlalchemy import Engine, func
+from sqlmodel import Session, col, delete, select
+
+from ..config import Project
+from ..db import RunRow, utcnow
+from ..schemas import RunEvent, RunRecord, RunSummary
+from ..util import atomic_write, iso
+from .paths import STEP_JSON, RuntimePaths
+
+log = logging.getLogger("mifal.runtime")
+
+
+def now_iso() -> str:
+    return iso(datetime.now(timezone.utc))
+
+
+def save_record(paths: RuntimePaths, record: RunRecord) -> None:
+    atomic_write(paths.run_json(record.ticket, record.seq), record.model_dump_json(indent=1))
+
+
+def save_step(paths: RuntimePaths, record: RunRecord, step_index: int) -> None:
+    step = next(s for s in record.steps if s.index == step_index)
+    atomic_write(paths.step_dir(record.ticket, record.seq, step.id) / STEP_JSON, step.model_dump_json(indent=1))
+
+
+def append_event(paths: RuntimePaths, ticket: str, seq: int, type_: str, message: str, **data: object) -> None:
+    ev = RunEvent(ts=now_iso(), type=type_, message=message, data=data)  # type: ignore[arg-type]
+    path = paths.events(ticket, seq)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(ev.model_dump_json() + "\n")
+
+
+def summarize(record: RunRecord) -> RunSummary:
+    running = sorted((s for s in record.steps if s.status == "running"), key=lambda s: s.index)
+    return RunSummary(
+        ticket=record.ticket, seq=record.seq, kind=record.kind, status=record.status,
+        factory_name=record.factory_name, issue=record.issue, created_at=record.created_at,
+        started_at=record.started_at, finished_at=record.finished_at, duration_ms=record.duration_ms,
+        cost_usd=record.cost_usd, error=record.error, pr=record.pr, current=[s.node_name for s in running],
+    )
+
+
+def _row(record: RunRecord) -> RunRow:
+    return RunRow(
+        ticket=record.ticket, seq=record.seq, kind=record.kind, status=record.status,
+        issue_number=record.issue.number if record.issue else None, factory_name=record.factory_name,
+        created_at=record.created_at, started_at=record.started_at, finished_at=record.finished_at,
+        duration_ms=record.duration_ms, cost_usd=record.cost_usd,
+        error_reason=record.error.reason if record.error else None,
+        pr_number=record.pr.number if record.pr else None, pr_url=record.pr.url if record.pr else None,
+        branch=record.branch, current_json=json.dumps(record.active), updated_at=utcnow(),
+    )
+
+
+class RunIndex:
+    """Files under `runtime/` are the truth; the `runs` table is rebuilt from them."""
+
+    def __init__(self, project: Project, engine: Engine) -> None:
+        self.project = project
+        self.engine = engine
+        self.paths = RuntimePaths(project)
+
+    def upsert(self, record: RunRecord) -> None:
+        new = _row(record)
+        with Session(self.engine) as s:
+            old = s.exec(select(RunRow).where(RunRow.ticket == record.ticket, RunRow.seq == record.seq)).first()
+            if old is not None:
+                new.id = old.id
+                s.merge(new)
+            else:
+                s.add(new)
+            s.commit()
+
+    def reindex(self) -> None:
+        records: list[RunRecord] = []
+        for ticket in self.paths.list_tickets():
+            for seq in self.paths.list_seqs(ticket):
+                try:
+                    records.append(self.load(ticket, seq))
+                except (OSError, ValueError):
+                    log.warning("skipping unreadable run %s/%s", ticket, seq)
+        with Session(self.engine) as s:
+            s.exec(delete(RunRow))  # type: ignore[call-overload]
+            for r in records:
+                s.add(_row(r))
+            s.commit()
+
+    def load(self, ticket: str, seq: int) -> RunRecord:
+        try:
+            return RunRecord.model_validate_json(self.paths.run_json(ticket, seq).read_text(encoding="utf-8"))
+        except ValueError as exc:  # includes pydantic.ValidationError and JSON errors
+            raise ValueError(f"invalid run.json for {ticket}/{seq}: {exc}") from exc
+
+    def _load_rows(self, rows: list[RunRow]) -> list[RunRecord]:
+        out: list[RunRecord] = []
+        for row in rows:
+            try:
+                out.append(self.load(row.ticket, row.seq))
+            except (OSError, ValueError):
+                log.warning("indexed run %s/%s has no readable run.json", row.ticket, row.seq)
+        return out
+
+    def list(self, ticket: str | None = None, limit: int = 200) -> list[RunSummary]:
+        q = select(RunRow).order_by(col(RunRow.created_at).desc(), col(RunRow.seq).desc()).limit(limit)
+        if ticket is not None:
+            q = q.where(RunRow.ticket == ticket)
+        with Session(self.engine) as s:
+            rows = list(s.exec(q).all())
+        return [summarize(r) for r in self._load_rows(rows)]
+
+    def latest_for_issue(self, number: int) -> RunRecord | None:
+        q = select(RunRow).where(RunRow.ticket == str(number)).order_by(col(RunRow.seq).desc()).limit(1)
+        with Session(self.engine) as s:
+            row = s.exec(q).first()
+        return self._load_rows([row])[0] if row else None
+
+    def active(self) -> list[RunRecord]:
+        q = select(RunRow).where(col(RunRow.status).in_(("queued", "running"))).order_by(col(RunRow.id))
+        with Session(self.engine) as s:
+            rows = list(s.exec(q).all())
+        return self._load_rows(rows)
+
+    def counts(self) -> tuple[int, int]:
+        """(running, queued) without reading files."""
+        with Session(self.engine) as s:
+            rows = s.exec(
+                select(RunRow.status, func.count()).where(col(RunRow.status).in_(("queued", "running")))
+                .group_by(RunRow.status)
+            ).all()
+        by = {status: n for status, n in rows}
+        return by.get("running", 0), by.get("queued", 0)
+
+    def last_update(self) -> str | None:
+        with Session(self.engine) as s:
+            value = s.exec(select(func.max(RunRow.updated_at))).one()
+        return str(value) if value else None

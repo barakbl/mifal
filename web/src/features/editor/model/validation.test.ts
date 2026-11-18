@@ -122,4 +122,25 @@ describe('validateFactory', () => {
     expect(countIssues(issues).errors).toBe(1)
     expect(issueIndex(issues).nodes.get('n_tests')).toHaveLength(1)
   })
+
+  describe('feedback-target', () => {
+    const withTarget = (feedback_target: string | null) => {
+      const f = sampleFactory()
+      const start = f.nodes.find((n) => n.type === 'start')!
+      if (start.type === 'start') start.feedback_target = feedback_target
+      return f
+    }
+    it('accepts null, agents and checks', () => {
+      expect(codes(withTarget(null))).not.toContain('feedback-target')
+      expect(codes(withTarget('n_code'))).not.toContain('feedback-target')
+      expect(codes(withTarget('n_tests'))).not.toContain('feedback-target')
+    })
+    it('errors when the target is missing or not an agent/check', () => {
+      const missing = validateFactory(withTarget('n_gone'), { checks }).filter((i) => i.code === 'feedback-target')
+      expect(missing).toHaveLength(1)
+      expect(missing[0]).toMatchObject({ severity: 'error', nodeId: 'n_start' })
+      expect(codes(withTarget('n_end'))).toContain('feedback-target')
+      expect(codes(withTarget('n_start'))).toContain('feedback-target')
+    })
+  })
 })

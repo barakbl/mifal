@@ -1,0 +1,176 @@
+"""Shared fixtures-as-functions for the API/board tests: a stub engine and run-file builders."""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from sqlalchemy import Engine
+from sqlmodel import Session
+
+from mifal.config import Project
+from mifal.db import IssueRow
+from mifal.github.fake import FakeGitHub
+from mifal.runtime.bus import EventBus
+from mifal.runtime.paths import RuntimePaths, step_id
+from mifal.runtime.ports import FakeGitHubState, Ports
+from mifal.runtime.runindex import RunIndex, save_record
+from mifal.schemas import (
+    Factory,
+    IssueRef,
+    MoveIssueRequest,
+    PrRef,
+    RunError,
+    RunRecord,
+    RunSummary,
+    RuntimeStatus,
+    StepRecord,
+)
+from mifal.store import FactoryStore, dump_factory, load_template
+from mifal.checks import scan_checks
+
+
+def iso_ago(seconds: float = 0) -> str:
+    return (datetime.now(timezone.utc) - timedelta(seconds=seconds)).isoformat()
+
+
+class StubRuntime:
+    """Minimal `RuntimeLike`: records calls, answers from canned values. Uses the real RunIndex."""
+
+    def __init__(self, project: Project, engine: Engine, bus: EventBus) -> None:
+        self.project = project
+        self.bus = bus
+        self.index = RunIndex(project, engine)
+        self.ports = Ports(github=FakeGitHub(state=FakeGitHubState()), git=None, agents=None, checks=None, fake=True)  # type: ignore[arg-type]
+        self.active: str | None = None
+        self.paused = False
+        self.started = False
+        self.stopped = False
+        self.calls: list[tuple[str, Any]] = []
+        self.errors: dict[str, Exception] = {}
+
+    async def start(self) -> None:
+        self.started = True
+
+    async def stop(self) -> None:
+        self.stopped = True
+
+    def status(self) -> RuntimeStatus:
+        return RuntimeStatus(
+            state="paused" if self.paused else "running", active_factory=self.active, repo="acme/widgets",
+            last_sync_at="2026-01-01T00:00:00+00:00",
+        )
+
+    def _maybe_raise(self, name: str) -> None:
+        if name in self.errors:
+            raise self.errors[name]
+
+    async def sync_now(self) -> RuntimeStatus:
+        self.calls.append(("sync", None))
+        return self.status()
+
+    async def pause(self) -> RuntimeStatus:
+        self.paused = True
+        return self.status()
+
+    async def resume(self) -> RuntimeStatus:
+        self.paused = False
+        return self.status()
+
+    def active_factory(self) -> str | None:
+        return self.active
+
+    def set_active_factory(self, name: str) -> None:
+        self.calls.append(("set_active_factory", name))
+        self.active = name
+
+    async def move_issue(self, number: int, req: MoveIssueRequest) -> None:
+        self.calls.append(("move", (number, req)))
+        self._maybe_raise("move")
+
+    def _summary(self, ticket: str) -> RunSummary:
+        return RunSummary(
+            ticket=ticket, seq=1, kind="issue", status="queued", factory_name=self.active, issue=None,
+            created_at=iso_ago(), started_at=None, finished_at=None, duration_ms=None, cost_usd=0.0, error=None,
+            pr=None,
+        )
+
+    async def cancel_issue(self, number: int) -> RunSummary:
+        self.calls.append(("cancel", number))
+        self._maybe_raise("cancel")
+        return self._summary(str(number))
+
+    async def retry_issue(self, number: int, mode: str) -> RunSummary:
+        self.calls.append(("retry", (number, mode)))
+        self._maybe_raise("retry")
+        return self._summary(str(number))
+
+    async def start_explore(self) -> RunSummary:
+        self.calls.append(("explore", None))
+        self._maybe_raise("explore")
+        return self._summary("explore")
+
+
+def stub_factory(holder: list[StubRuntime] | None = None):
+    def make(project: Project, engine: Engine, bus: EventBus) -> StubRuntime:
+        rt = StubRuntime(project, engine, bus)
+        if holder is not None:
+            holder.append(rt)
+        return rt
+
+    return make
+
+
+def default_factory_model(project: Project, engine: Engine, name: str = "default") -> Factory:
+    """The seeded default template resolved against this project's checks."""
+    with Session(engine) as session:
+        ids = {c.path: c.id for c in scan_checks(project, session) if c.id}
+    data = load_template(ids)
+    data["name"] = name
+    return Factory.model_validate(data)
+
+
+def save_default_factory(project: Project, engine: Engine, name: str = "default") -> Factory:
+    factory = default_factory_model(project, engine, name)
+    store = FactoryStore(project)
+    store.create(name, factory) if not store.exists(name) else store.put(name, factory)
+    return factory
+
+
+def add_issue(engine: Engine, number: int, *, title: str | None = None, labels: list[str] | None = None,
+              state: str = "open", updated_at: str | None = None, queue_pos: float | None = None,
+              ready_since: datetime | None = None) -> None:
+    with Session(engine) as s:
+        s.merge(IssueRow(
+            number=number, title=title or f"Issue {number}", state=state, url=f"https://github.com/acme/widgets/issues/{number}",
+            labels_json=json.dumps(labels or []), created_at="2026-01-01T00:00:00+00:00",
+            updated_at=updated_at or f"2026-01-01T00:00:{number % 60:02d}+00:00", queue_pos=queue_pos, ready_since=ready_since,
+        ))
+        s.commit()
+
+
+def step(index: int, node_id: str, name: str, ntype: str = "agent", status: str = "succeeded", **kw: Any) -> StepRecord:
+    return StepRecord(id=step_id(index, name), index=index, node_id=node_id, node_type=ntype, node_name=name,  # type: ignore[arg-type]
+                      status=status, **kw)  # type: ignore[arg-type]
+
+
+def write_run(
+    project: Project, engine: Engine, ticket: str, seq: int, *, status: str, steps: list[StepRecord] | None = None,
+    active: list[str] | None = None, kind: str = "issue", factory: Factory | None = None,
+    error: RunError | None = None, pr: PrRef | None = None, started_at: str | None = None,
+    duration_ms: int | None = None, cost_usd: float = 0.0,
+) -> RunRecord:
+    paths = RuntimePaths(project)
+    record = RunRecord(
+        ticket=ticket, seq=seq, kind=kind, status=status,  # type: ignore[arg-type]
+        factory_name=factory.name if factory else None,
+        issue=IssueRef(number=int(ticket), title=f"Issue {ticket}", url="u") if ticket.isdigit() else None,
+        created_at=iso_ago(60), started_at=started_at, duration_ms=duration_ms, cost_usd=cost_usd,
+        steps=steps or [], active=active or [], error=error, pr=pr,
+    )
+    save_record(paths, record)
+    if factory is not None:
+        paths.run_factory(ticket, seq).write_text(dump_factory(factory), encoding="utf-8")
+    RunIndex(project, engine).upsert(record)
+    return record

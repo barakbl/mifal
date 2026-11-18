@@ -146,7 +146,7 @@ function NotFoundState({ name }: { name: string }) {
     <StateShell icon={<FileQuestion className="size-6" />} title="Factory not found">
       <div data-testid="editor-not-found">
         <p>{name ? <>There is no factory named <span className="font-mono text-foreground">{name}</span> in this project.</> : 'This factory does not exist.'}</p>
-        <Link to="/" className={cn(buttonVariants({ variant: 'default' }), 'mt-5 h-10 px-4 md:h-8')}>
+        <Link to="/factories" className={cn(buttonVariants({ variant: 'default' }), 'mt-5 h-10 px-4 md:h-8')}>
           <ArrowLeft /> Back to factories
         </Link>
       </div>
@@ -161,7 +161,7 @@ function ErrorState({ message, onRetry }: { message: string; onRetry: () => void
         <p>{message}</p>
         <div className="mt-5 flex justify-center gap-2">
           <Button onClick={onRetry} className="h-10 px-4 md:h-8"><RefreshCw /> Try again</Button>
-          <Link to="/" className={cn(buttonVariants({ variant: 'outline' }), 'h-10 px-4 md:h-8')}>Back to factories</Link>
+          <Link to="/factories" className={cn(buttonVariants({ variant: 'outline' }), 'h-10 px-4 md:h-8')}>Back to factories</Link>
         </div>
       </div>
     </StateShell>

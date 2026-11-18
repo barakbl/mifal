@@ -1,0 +1,89 @@
+// Realistic Board fixtures for unit tests and visual checks.
+import type { Board, BoardCard, BoardColumn, CardRun, RuntimeStatus } from '@/lib/api/types'
+
+export const NOW = Date.parse('2026-11-18T12:00:00Z')
+const ago = (min: number) => new Date(NOW - min * 60_000).toISOString()
+
+export function column(id: string, title: string, kind: BoardColumn['kind'], node_type: BoardColumn['node_type'] = null, count = 0): BoardColumn {
+  return { id, kind, title, node_ids: [], node_type, count }
+}
+
+export const COLUMNS: BoardColumn[] = [
+  column('backlog', 'Backlog', 'backlog'),
+  column('ready', 'Ready', 'ready'),
+  column('node:planner', 'Planner', 'node', 'agent'),
+  column('node:coder', 'Coder', 'node', 'agent'),
+  column('node:tests', 'Run tests', 'node', 'check'),
+  column('group:reviews', 'All reviews · 4', 'group', 'join'),
+  column('done', 'Done', 'done'),
+  column('failed', 'Failed', 'failed'),
+]
+
+export function card(number: number, column: string, extra: Partial<BoardCard> = {}): BoardCard {
+  return {
+    number,
+    title: `Issue number ${number}`,
+    url: `https://github.com/acme/widgets/issues/${number}`,
+    state: 'open',
+    labels: [],
+    author: 'octocat',
+    assignees: [],
+    created_at: ago(600 - number),
+    updated_at: ago(300 - number),
+    column,
+    queue_pos: null,
+    run: null,
+    feedback_pending: false,
+    ...extra,
+  }
+}
+
+export function run(extra: Partial<CardRun> = {}): CardRun {
+  return {
+    ticket: '1', seq: 1, kind: 'issue', status: 'running', current: ['Coder'], started_at: ago(3), duration_ms: null,
+    cost_usd: 0.42, attempt_label: null, branches: [], error: null, pr: null, ...extra,
+  }
+}
+
+export const RUNTIME: RuntimeStatus = {
+  state: 'running', external_owner: null, active_factory: 'default', repo: 'acme/widgets', running: 1, queued: 1,
+  max_concurrent: 3, last_sync_at: ago(1), sync_error: null, needs_setup: [],
+}
+
+export function makeBoard(over: Partial<Board> = {}): Board {
+  const cards: BoardCard[] = [
+    card(1, 'backlog', { title: 'Add dark mode toggle to the settings page', labels: ['enhancement', 'ui'], assignees: ['dana'] }),
+    card(2, 'backlog', { title: 'Crash when the config file is empty', labels: ['bug', 'mifal:failed'] }),
+    card(3, 'ready', { title: 'Paginate the issues table', queue_pos: 0, run: run({ ticket: '3', status: 'queued', current: [], started_at: null }) }),
+    card(4, 'ready', { title: 'Rename `foo` option to `bar` across the codebase and docs', queue_pos: 1 }),
+    card(5, 'node:coder', { title: 'Retry failed webhook deliveries', run: run({ ticket: '5', attempt_label: 'try 2/3' }) }),
+    card(6, 'group:reviews', {
+      title: 'Support CSV export', run: run({
+        ticket: '6', current: ['Security', 'UX'],
+        branches: [
+          { node_id: 'a', name: 'Code review', status: 'succeeded', verdict: 'approve' },
+          { node_id: 'b', name: 'UI review', status: 'running', verdict: null },
+          { node_id: 'c', name: 'UX review', status: 'succeeded', verdict: 'request_changes' },
+          { node_id: 'd', name: 'Security review', status: 'pending', verdict: null },
+        ],
+      }),
+    }),
+    card(7, 'done', { title: 'Fix typo in README', state: 'closed', run: run({ ticket: '7', status: 'succeeded', current: [], duration_ms: 95_000, pr: { number: 31, url: 'https://github.com/acme/widgets/pull/31' } }) }),
+    card(8, 'failed', {
+      title: 'Migrate to the new logger', run: run({
+        ticket: '8', status: 'failed', current: [], error: { reason: 'limit:run_cost', message: 'Run cost $5.02 exceeded the $5.00 limit', step: '04-coder' },
+      }),
+    }),
+    card(9, 'failed', { title: 'Cancelled by someone', run: run({ ticket: '9', status: 'cancelled', current: [], error: { reason: 'cancelled', message: 'Cancelled', step: null } }) }),
+  ]
+  const columns = COLUMNS.map((c) => ({ ...c, count: cards.filter((x) => x.column === c.id).length }))
+  return { repo: 'acme/widgets', active_factory: 'default', columns, cards, runtime: RUNTIME, synced_at: ago(1), ...over }
+}
+
+/** A big board for performance sanity checks. */
+export function bigBoard(n = 200): Board {
+  const b = makeBoard()
+  const extra = Array.from({ length: n }, (_, i) => card(1000 + i, 'backlog', { title: `Backlog item ${i} with a reasonably long descriptive title`, labels: ['bug', 'ui', 'docs', 'help wanted'] }))
+  const cards = [...b.cards, ...extra]
+  return { ...b, cards, columns: b.columns.map((c) => ({ ...c, count: cards.filter((x) => x.column === c.id).length })) }
+}

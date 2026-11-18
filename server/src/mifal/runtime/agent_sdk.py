@@ -1,0 +1,385 @@
+"""Claude Agent SDK implementation of `ports.AgentRunner` (docs/phase2.md §6)."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import os
+import re
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from claude_agent_sdk import (
+    AssistantMessage,
+    ClaudeAgentOptions,
+    ClaudeSDKClient,
+    CLINotFoundError,
+    HookMatcher,
+    Message,
+    ResultMessage,
+    SystemMessage,
+    TextBlock,
+    ThinkingBlock,
+    ToolResultBlock,
+    ToolUseBlock,
+    UserMessage,
+)
+
+from ..schemas import TokenUsage, TraceEntry
+from .ports import AgentRequest, AgentResult, TraceSink
+from .roles import DENIED_TOOLS
+
+_INTERRUPT_WAIT_S = 5.0
+_PATH_TOOLS = {"Read", "Edit", "Write", "MultiEdit", "Glob", "Grep", "NotebookEdit"}
+_PATH_KEYS = ("file_path", "path", "notebook_path")
+_HOOK_MATCHER = "|".join([*sorted(_PATH_TOOLS), "Bash"])
+_GIT_PUSH_RE = re.compile(r"\bgit\b[^;&|\n]*\bpush\b")
+_GH_RE = re.compile(r"(?<![\w./-])gh\s")
+_MIFAL_WRITE_RE = re.compile(r"(?:\bcd\s+|>>?\s*|\btee\s+(?:-a\s+)?)\S*\.mifal(?:/|\s|$|['\"])")
+_AUTH_HINT_RE = re.compile(r"authenticat|api key|\blog ?in\b|unauthorized|credentials", re.IGNORECASE)
+
+CLI_MISSING_MESSAGE = (
+    "Claude Code CLI not found. Install it (npm install -g @anthropic-ai/claude-code) and run `claude login`."
+)
+AUTH_MESSAGE = "Claude is not authenticated. Run `claude login` (or set ANTHROPIC_API_KEY) and retry."
+
+
+# --------------------------------------------------------------------------------------------
+# PreToolUse guard (pure)
+# --------------------------------------------------------------------------------------------
+
+
+def path_denial(tool_name: str, tool_input: dict[str, Any], cwd: Path) -> str | None:
+    """Reason to deny a file tool call, or None when it stays inside `cwd` and out of `.mifal/`."""
+    root = cwd.resolve()
+    candidates = [str(tool_input[k]) for k in _PATH_KEYS if tool_input.get(k)]
+    pattern = tool_input.get("pattern")
+    if tool_name == "Glob" and isinstance(pattern, str) and (os.path.isabs(pattern) or ".." in Path(pattern).parts):
+        candidates.append(pattern.split("*", 1)[0] or ".")  # the static prefix decides
+    for raw in candidates:
+        p = Path(os.path.expanduser(raw))
+        resolved = (p if p.is_absolute() else root / p).resolve()
+        try:
+            rel = resolved.relative_to(root)
+        except ValueError:
+            return f"{tool_name} path {raw!r} is outside the working directory; only files in the repository are accessible."
+        if ".mifal" in rel.parts:
+            return f"{tool_name} path {raw!r} is inside .mifal/, which is managed by the runtime."
+    return None
+
+
+def bash_denial(command: str) -> str | None:
+    if _GIT_PUSH_RE.search(command):
+        return "git push is not allowed; the runtime pushes the branch."
+    if _GH_RE.search(command):
+        return "The gh CLI is not allowed; the runtime talks to GitHub."
+    if _MIFAL_WRITE_RE.search(command):
+        return ".mifal/ is managed by the runtime; do not cd into it or write to it."
+    return None
+
+
+def tool_denial(tool_name: str, tool_input: dict[str, Any], cwd: Path) -> str | None:
+    if tool_name == "Bash":
+        return bash_denial(str(tool_input.get("command", "")))
+    if tool_name in _PATH_TOOLS:
+        return path_denial(tool_name, tool_input, cwd)
+    return None
+
+
+def make_pre_tool_use_hook(cwd: Path) -> Any:
+    """A `PreToolUse` hook callback that denies tool calls rejected by `tool_denial`."""
+
+    async def hook(input_data: Any, tool_use_id: str | None, context: Any) -> dict[str, Any]:
+        reason = tool_denial(str(input_data.get("tool_name", "")), input_data.get("tool_input") or {}, cwd)
+        if reason is None:
+            return {}
+        return {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": reason,
+            }
+        }
+
+    return hook
+
+
+# --------------------------------------------------------------------------------------------
+# Message mapping (pure)
+# --------------------------------------------------------------------------------------------
+
+
+def flatten_tool_content(content: str | list[dict[str, Any]] | None) -> str:
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    parts: list[str] = []
+    for block in content:
+        if block.get("type") == "text" or "text" in block:
+            parts.append(str(block.get("text", "")))
+        else:
+            parts.append(f"[{block.get('type', 'content')}]")
+    return "\n".join(parts)
+
+
+def tokens_from_usage(usage: dict[str, Any] | None) -> TokenUsage:
+    u = usage or {}
+    return TokenUsage(
+        input=int(u.get("input_tokens") or 0),
+        output=int(u.get("output_tokens") or 0),
+        cache_read=int(u.get("cache_read_input_tokens") or 0),
+        cache_write=int(u.get("cache_creation_input_tokens") or 0),
+    )
+
+
+@dataclass
+class TraceMapper:
+    """Turns SDK messages into `TraceEntry`s, remembering tool names by `tool_use_id`."""
+
+    tool_names: dict[str, str] = field(default_factory=dict)
+
+    def prompt_entry(self, system_prompt: str, prompt: str, model: str, tools: list[str]) -> TraceEntry:
+        return TraceEntry(
+            seq=0, ts="", kind="prompt", text=prompt,
+            data={"system_prompt": system_prompt, "model": model, "tools": tools},
+        )
+
+    def map(self, msg: Message) -> list[TraceEntry]:
+        if isinstance(msg, AssistantMessage):
+            return self._assistant(msg)
+        if isinstance(msg, UserMessage):
+            return self._user(msg)
+        if isinstance(msg, SystemMessage):
+            if msg.subtype == "init":
+                return []  # tools, mcp servers, cwd: noise (the prompt entry carries what matters)
+            return [TraceEntry(seq=0, ts="", kind="system", text=msg.subtype, data=_jsonable(msg.data))]
+        if isinstance(msg, ResultMessage):
+            return [self.result_entry(msg)]
+        return []
+
+    def _assistant(self, msg: AssistantMessage) -> list[TraceEntry]:
+        out: list[TraceEntry] = []
+        for b in msg.content:
+            if isinstance(b, TextBlock):
+                out.append(TraceEntry(seq=0, ts="", kind="text", text=b.text))
+            elif isinstance(b, ThinkingBlock):
+                out.append(TraceEntry(seq=0, ts="", kind="thinking", text=b.thinking))
+            elif isinstance(b, ToolUseBlock):
+                self.tool_names[b.id] = b.name
+                out.append(TraceEntry(
+                    seq=0, ts="", kind="tool_use", tool=b.name, tool_use_id=b.id, input=_jsonable(b.input),
+                ))
+        if msg.error:
+            out.append(TraceEntry(seq=0, ts="", kind="error", text=f"Assistant error: {msg.error}"))
+        return out
+
+    def _user(self, msg: UserMessage) -> list[TraceEntry]:
+        if not isinstance(msg.content, list):
+            return []
+        return [
+            TraceEntry(
+                seq=0, ts="", kind="tool_result", tool=self.tool_names.get(b.tool_use_id),
+                tool_use_id=b.tool_use_id, text=flatten_tool_content(b.content), is_error=bool(b.is_error),
+            )
+            for b in msg.content if isinstance(b, ToolResultBlock)
+        ]
+
+    @staticmethod
+    def result_entry(rm: ResultMessage) -> TraceEntry:
+        return TraceEntry(
+            seq=0, ts="", kind="result", text=rm.subtype,
+            data={
+                "subtype": rm.subtype,
+                "is_error": rm.is_error,
+                "cost_usd": rm.total_cost_usd or 0.0,
+                "usage": tokens_from_usage(rm.usage).model_dump(),
+                "num_turns": rm.num_turns,
+                "duration_ms": rm.duration_ms,
+                "stop_reason": rm.stop_reason,
+                "terminal_reason": rm.terminal_reason,
+                "session_id": rm.session_id,
+            },
+        )
+
+
+def _jsonable(value: Any) -> Any:
+    """Make SDK payloads safe for pydantic/JSON (unknown objects become their repr)."""
+    if isinstance(value, dict):
+        return {str(k): _jsonable(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_jsonable(v) for v in value]
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    return repr(value)
+
+
+def result_from_message(rm: ResultMessage, text: str, model: str | None) -> AgentResult:
+    """Map the final `ResultMessage` to an `AgentResult` (limits and errors included)."""
+    common: dict[str, Any] = {
+        "text": rm.result or text,
+        "cost_usd": rm.total_cost_usd or 0.0,
+        "tokens": tokens_from_usage(rm.usage),
+        "num_turns": rm.num_turns,
+        "session_id": rm.session_id,
+        "duration_ms": rm.duration_ms,
+        "model": model,
+    }
+    structured = rm.structured_output if isinstance(rm.structured_output, dict) else None
+    if rm.subtype == "error_max_turns":
+        return AgentResult(status="limit", limit="agent_turns", structured=structured, **common)
+    if rm.subtype == "error_max_budget_usd":
+        return AgentResult(status="limit", limit="run_cost", structured=structured, **common)
+    if rm.is_error or rm.subtype.startswith("error"):
+        return AgentResult(status="error", error=_result_error(rm), structured=structured, **common)
+    return AgentResult(status="ok", structured=structured, **common)
+
+
+def _result_error(rm: ResultMessage) -> str:
+    detail = "; ".join(rm.errors or []) or (rm.result or "")
+    if rm.subtype == "error_max_structured_output_retries":
+        return "The agent could not produce valid structured output."
+    if _AUTH_HINT_RE.search(detail):
+        return AUTH_MESSAGE
+    detail = detail.strip() or rm.subtype
+    if rm.api_error_status:
+        detail = f"{detail} (HTTP {rm.api_error_status})"
+    return f"Agent failed: {detail}"[:600]
+
+
+def exception_message(exc: BaseException) -> str:
+    if isinstance(exc, CLINotFoundError):
+        return CLI_MISSING_MESSAGE
+    text = str(exc).strip() or type(exc).__name__
+    if _AUTH_HINT_RE.search(text):
+        return AUTH_MESSAGE
+    return f"Agent runtime error: {text}"[:600]
+
+
+def build_options(req: AgentRequest) -> ClaudeAgentOptions:
+    return ClaudeAgentOptions(
+        system_prompt=req.system_prompt,
+        cwd=str(req.cwd),
+        model=req.model,
+        allowed_tools=list(req.tools),
+        disallowed_tools=list(DENIED_TOOLS),
+        permission_mode="dontAsk",
+        max_turns=req.max_turns,
+        max_budget_usd=req.max_budget_usd,
+        setting_sources=["project"],
+        env=dict(req.env),
+        hooks={"PreToolUse": [HookMatcher(matcher=_HOOK_MATCHER, hooks=[make_pre_tool_use_hook(req.cwd)])]},
+        output_format={"type": "json_schema", "schema": req.output_schema} if req.output_schema else None,
+    )
+
+
+# --------------------------------------------------------------------------------------------
+# Runner
+# --------------------------------------------------------------------------------------------
+
+
+@dataclass
+class _State:
+    last_text: str = ""
+    model: str | None = None
+
+
+class SdkAgentRunner:
+    """Runs one agent step through `ClaudeSDKClient`; never raises except `CancelledError`."""
+
+    async def run(self, req: AgentRequest, on_trace: TraceSink) -> AgentResult:
+        started = time.monotonic()
+        mapper = TraceMapper()
+        on_trace(mapper.prompt_entry(req.system_prompt, req.prompt, req.model, req.tools))
+        client = ClaudeSDKClient(build_options(req))
+        state = _State()
+        driver = asyncio.create_task(self._drive(client, req, mapper, on_trace, state))
+        try:
+            done, _ = await asyncio.wait({driver}, timeout=req.timeout_s)
+            if not done:
+                return await self._on_timeout(client, driver, req, state, on_trace, started)
+            return self._finish(driver.result(), state, req, on_trace, started)
+        except asyncio.CancelledError:
+            await self._interrupt(client)
+            driver.cancel()
+            with contextlib.suppress(BaseException):
+                await asyncio.shield(driver)
+            raise
+        except Exception as e:  # SDK or CLI failure
+            return self._fail(exception_message(e), on_trace, started, state)
+
+    async def _drive(
+        self, client: ClaudeSDKClient, req: AgentRequest, mapper: TraceMapper, on_trace: TraceSink, state: _State
+    ) -> ResultMessage | None:
+        """Connect, query and stream in one task (the SDK's task groups must open and close in the same task)."""
+        try:
+            await client.connect()
+            await client.query(req.prompt)
+            async for msg in client.receive_response():
+                if isinstance(msg, AssistantMessage):
+                    state.model = msg.model or state.model
+                    texts = [b.text for b in msg.content if isinstance(b, TextBlock)]
+                    if texts:
+                        state.last_text = "\n".join(texts)
+                for entry in mapper.map(msg):
+                    on_trace(entry)
+                if isinstance(msg, ResultMessage):
+                    return msg
+            return None
+        finally:
+            with contextlib.suppress(BaseException):
+                await asyncio.shield(client.disconnect())
+
+    async def _on_timeout(
+        self, client: ClaudeSDKClient, driver: asyncio.Task[ResultMessage | None], req: AgentRequest,
+        state: _State, on_trace: TraceSink, started: float,
+    ) -> AgentResult:
+        await self._interrupt(client)
+        done, _ = await asyncio.wait({driver}, timeout=_INTERRUPT_WAIT_S)  # the aborted turn reports its cost
+        rm: ResultMessage | None = None
+        if done:
+            with contextlib.suppress(Exception):
+                rm = driver.result()
+        else:
+            driver.cancel()
+            with contextlib.suppress(BaseException):
+                await driver
+        msg = f"Agent step timed out after {req.timeout_s}s"
+        on_trace(TraceEntry(seq=0, ts="", kind="limit", text=msg, data={"limit": "agent_timeout"}))
+        base = result_from_message(rm, state.last_text, state.model) if rm is not None else AgentResult(
+            status="ok", text=state.last_text, model=state.model,
+        )
+        base.status, base.limit, base.error, base.structured = "limit", "agent_timeout", msg, None
+        base.duration_ms = base.duration_ms or int((time.monotonic() - started) * 1000)
+        return base
+
+    def _finish(
+        self, rm: ResultMessage | None, state: _State, req: AgentRequest, on_trace: TraceSink, started: float
+    ) -> AgentResult:
+        if rm is None:
+            return self._fail("The Claude process ended without a result.", on_trace, started, state)
+        result = result_from_message(rm, state.last_text, state.model)
+        if result.status == "limit":
+            what = "turn limit" if result.limit == "agent_turns" else "cost budget"
+            on_trace(TraceEntry(seq=0, ts="", kind="limit", text=f"Agent hit its {what}", data={"limit": result.limit}))
+            result.error = f"Agent hit its {what}"
+        elif result.status == "error":
+            on_trace(TraceEntry(seq=0, ts="", kind="error", text=result.error))
+        result.duration_ms = result.duration_ms or int((time.monotonic() - started) * 1000)
+        return result
+
+    def _fail(self, message: str, on_trace: TraceSink, started: float, state: _State) -> AgentResult:
+        on_trace(TraceEntry(seq=0, ts="", kind="error", text=message))
+        return AgentResult(
+            status="error", error=message, text=state.last_text, model=state.model,
+            duration_ms=int((time.monotonic() - started) * 1000),
+        )
+
+    @staticmethod
+    async def _interrupt(client: ClaudeSDKClient) -> None:
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(asyncio.shield(client.interrupt()), timeout=_INTERRUPT_WAIT_S)
+
+

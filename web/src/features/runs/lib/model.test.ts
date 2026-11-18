@@ -1,0 +1,132 @@
+import { describe, expect, it } from 'vitest'
+import { buildFailedRun, buildRun, at } from '../fixtures'
+import {
+  availableTabs, axisTicks, buildFlow, buildTimeline, defaultExpanded, defaultTab, describeError, outcomeChip, reasonTitle,
+  stepHash, stepIdFromHash,
+} from './model'
+
+const run = buildRun()
+const steps = run.record.steps
+const byId = (id: string) => steps.find((s) => s.id === id)!
+
+describe('reasonTitle', () => {
+  it.each([
+    ['retries_exhausted', 'Retries exhausted'],
+    ['limit:run_cost', 'Run cost limit reached'],
+    ['limit:agent_timeout', 'Agent time limit reached'],
+    ['limit:something_new', 'something new limit reached'],
+    ['no_changes', 'The agents made no changes'],
+    ['cancelled', 'Cancelled'],
+    ['weird_thing', 'Weird thing'],
+  ])('%s -> %s', (reason, title) => expect(reasonTitle(reason)).toBe(title))
+
+  it('describeError keeps message and step', () => {
+    expect(describeError({ reason: 'git_error', message: 'push rejected', step: '13-end' })).toEqual({ title: 'Git operation failed', message: 'push rejected', step: '13-end' })
+  })
+})
+
+describe('step hash', () => {
+  it('round-trips', () => {
+    expect(stepHash('04-coder')).toBe('step-04-coder')
+    expect(stepIdFromHash('#step-04-coder')).toBe('04-coder')
+    expect(stepIdFromHash('#nope')).toBeNull()
+  })
+})
+
+describe('outcomeChip', () => {
+  it('shows the failing edge with a retry counter', () => {
+    const chip = outcomeChip(byId('04-run-tests'), steps, run.factory)
+    expect(chip).toEqual({ tone: 'fail', text: 'fail → Coder (1/3)' })
+  })
+  it('shows pass → next node', () => {
+    expect(outcomeChip(byId('06-run-tests'), steps, run.factory)).toEqual({ tone: 'pass', text: 'pass → Lint' })
+  })
+  it('join fail points back to the coder', () => {
+    expect(outcomeChip(byId('12-all-reviews'), steps, run.factory)?.text).toBe('fail → Coder (1/3)')
+  })
+  it('has no chip for agents, running steps or start', () => {
+    expect(outcomeChip(byId('03-coder'), steps, run.factory)).toBeNull()
+    expect(outcomeChip(byId('13-coder'), steps, run.factory)).toBeNull()
+    expect(outcomeChip(byId('01-start'), steps, run.factory)).toBeNull()
+  })
+})
+
+describe('buildTimeline', () => {
+  const now = Date.parse(at(380))
+  const tl = buildTimeline(run, now)
+  it('keeps step order', () => {
+    expect(tl.rows.map((r) => r.step.index)).toEqual(steps.map((s) => s.index))
+  })
+  it('marks the four parallel reviewers as one group', () => {
+    const g = tl.rows.filter((r) => r.groupPos !== 'only')
+    expect(g.map((r) => r.step.node_id)).toEqual(['r-sec', 'r-arch', 'r-test', 'r-style'])
+    expect(g.map((r) => r.groupPos)).toEqual(['first', 'mid', 'mid', 'last'])
+    expect(g.every((r) => r.groupSize === 4)).toBe(true)
+  })
+  it('positions overlapping bars on the same axis', () => {
+    const [a, b] = tl.rows.filter((r) => r.groupPos !== 'only')
+    expect(a.left).toBeCloseTo(b.left, 0)
+    expect(a.left + a.width).toBeGreaterThan(b.left)
+    for (const r of tl.rows) {
+      expect(r.left).toBeGreaterThanOrEqual(0)
+      expect(r.left + r.width).toBeLessThanOrEqual(100.0001)
+    }
+  })
+  it('grows the running bar as time passes', () => {
+    const w1 = buildTimeline(run, Date.parse(at(380))).rows.at(-1)!
+    const w2 = buildTimeline(run, Date.parse(at(420))).rows.at(-1)!
+    expect(w1.running).toBe(true)
+    expect(w2.width * buildTimeline(run, Date.parse(at(420))).totalMs).toBeGreaterThan(w1.width * tl.totalMs)
+  })
+  it('summarises the join', () => {
+    expect(tl.rows.find((r) => r.step.node_type === 'join')?.joinText).toBe('3 of 4 approved')
+  })
+  it('axis ticks start at 0 and are monotonic', () => {
+    expect(tl.axis[0]).toEqual({ pct: 0, label: '0' })
+    expect(axisTicks(400_000).length).toBeLessThanOrEqual(8)
+  })
+})
+
+describe('defaultExpanded', () => {
+  it('expands the running step', () => expect(defaultExpanded(run.record)).toEqual(['13-coder']))
+  it('expands the failed step on failed runs', () => expect(defaultExpanded(buildFailedRun().record)).toEqual(['13-coder']))
+  it('expands nothing for a clean finished run', () => {
+    expect(defaultExpanded(buildRun({ status: 'succeeded' }, steps.map((s) => ({ ...s, status: 'succeeded' as const }))).record)).toEqual([])
+  })
+})
+
+describe('tabs', () => {
+  it('lists only tabs whose files exist', () => {
+    expect(availableTabs(byId('04-run-tests'))).toEqual(['result', 'log'])
+    expect(availableTabs(byId('08-security-review'))).toEqual(['output', 'verdict', 'trace', 'prompt'])
+    expect(availableTabs(byId('01-start'))).toEqual([])
+  })
+  it('picks a sensible default', () => {
+    const t = (id: string) => defaultTab(byId(id), availableTabs(byId(id)))
+    expect(t('13-coder')).toBe('trace')
+    expect(t('08-security-review')).toBe('verdict')
+    expect(t('04-run-tests')).toBe('result')
+    expect(t('03-coder')).toBe('output')
+  })
+})
+
+describe('buildFlow', () => {
+  const flow = buildFlow(run.columns, steps, run.factory)
+  it('drops board-only columns and keeps order', () => {
+    expect(flow.map((c) => c.title)).toEqual(['Planner', 'Coder', 'Run tests', 'Lint', 'All reviews · 4'])
+  })
+  it('uses the latest step of each node for its state', () => {
+    const st = (n: string) => flow.flatMap((c) => c.nodes).find((x) => x.nodeId === n)!.state
+    expect(st('coder')).toBe('running')
+    expect(st('tests')).toBe('done')
+    expect(st('r-arch')).toBe('warn')
+    expect(st('r-sec')).toBe('done')
+    expect(flow[4].group).toBe(true)
+    expect(flow[4].nodes).toHaveLength(4)
+  })
+  it('marks pending nodes and failures', () => {
+    const early = buildFlow(run.columns, steps.slice(0, 4), run.factory)
+    expect(early.flatMap((c) => c.nodes).find((n) => n.nodeId === 'lint')!.state).toBe('pending')
+    expect(early.flatMap((c) => c.nodes).find((n) => n.nodeId === 'tests')!.state).toBe('failed')
+  })
+})

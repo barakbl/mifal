@@ -268,7 +268,7 @@ test.describe('editor (desktop)', () => {
     await page.getByTestId('back-button').click()
     await expect(page.getByTestId('leave-dialog')).toBeVisible()
     await page.getByTestId('leave-confirm').click()
-    await expect(page).toHaveURL(/\/$/)
+    await expect(page).toHaveURL(/\/factories$/)
     await expect(page.getByTestId('new-factory-button')).toBeVisible()
     await deleteFactory(request, name)
   })

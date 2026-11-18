@@ -6,7 +6,7 @@ schema_version: 1
 name: default
 description: Plan → code → test → lint → 4 parallel reviews
 nodes:
-  - {id: n_start, type: start, name: Start, position: {x: 0, y: 16}, trigger_label: "mifal:ready"}
+  - {id: n_start, type: start, name: Start, position: {x: 0, y: 16}, trigger_label: "mifal:ready", feedback_target: n_code}
   - {id: n_plan, type: agent, name: Planner, position: {x: 448, y: 16}, agent: agent-planner.md, model: null}
   - {id: n_code, type: agent, name: Coder, position: {x: 896, y: 16}, agent: agent-coder.md, model: null}
   - {id: n_tests, type: check, name: Run tests, position: {x: 1344, y: 0}, check: run-tests.sh}

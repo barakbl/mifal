@@ -292,7 +292,7 @@ export function PersistenceProvider({ name, detail, children }: { name: string; 
       qc.removeQueries({ queryKey: qk.factory(name) })
       toast.success(`Deleted ${name}`)
       bypassGuard.current = true
-      navigate('/')
+      navigate('/factories')
     } catch (e) {
       toast.error(`Could not delete: ${e instanceof Error ? e.message : 'unknown error'}`)
     }

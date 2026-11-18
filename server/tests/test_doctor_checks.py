@@ -1,0 +1,146 @@
+from __future__ import annotations
+
+import subprocess
+
+import pytest
+
+from api_helpers import StubRuntime, save_default_factory
+from mifal import doctor
+from mifal.config import Project
+from mifal.db import create_tables, make_engine
+from mifal.runtime.bus import EventBus
+from mifal.settings import save_settings
+from mifal.schemas import RuntimeSettings
+
+
+@pytest.fixture
+def engine(project: Project):
+    eng = make_engine(project.db_path)
+    create_tables(eng)
+    return eng
+
+
+@pytest.fixture
+def clean_env(monkeypatch):
+    for var in ("MIFAL_FAKE", "MIFAL_FAKE_GITHUB", "MIFAL_FAKE_AGENT", *doctor._CLAUDE_ENV_AUTH, *doctor._CLAUDE_ENV_PROVIDERS):
+        monkeypatch.delenv(var, raising=False)
+
+
+def by_id(report):
+    return {c.id: c for c in report.checks}
+
+
+def git_init(project: Project) -> None:
+    subprocess.run(["git", "init", "-q"], cwd=project.root, check=True)
+
+
+def test_fake_env_reports_fakes_ok(project, engine, clean_env, monkeypatch):
+    monkeypatch.setenv("MIFAL_FAKE", "1")
+    git_init(project)
+    rt = StubRuntime(project, engine, EventBus())
+    save_default_factory(project, engine)
+    rt.active = "default"
+    report = doctor.run(project, rt, engine)
+    checks = by_id(report)
+    assert [c.id for c in report.checks] == ["git", "repo", "gh", "gh_auth", "sdk", "claude_auth", "factory"]
+    for cid in ("repo", "gh", "gh_auth", "sdk", "claude_auth"):
+        assert checks[cid].status == "ok" and "ok (fake)" in checks[cid].detail
+    assert checks["git"].status == "ok" and checks["factory"].status == "ok"
+    assert report.ok
+
+
+def test_not_a_git_repo_and_no_factory(project, engine, clean_env, monkeypatch):
+    monkeypatch.setenv("MIFAL_FAKE", "1")
+    monkeypatch.setattr(doctor, "_check_git", lambda p: [doctor._check("git", "Git", "error", "not a repo", "git init")])
+    report = doctor.run(project, None, engine)
+    c = by_id(report)
+    assert c["git"].fix == "git init" and c["factory"].status == "error" and c["factory"].fix
+    assert not report.ok
+
+
+def test_git_check_detects_non_repo(project, clean_env):
+    # tmp project dirs live outside any repository
+    [check] = doctor._check_git(project)
+    assert check.status == "error" and check.fix == "git init"
+    git_init(project)
+    [check] = doctor._check_git(project)
+    assert check.status == "ok"
+
+
+def test_repo_from_settings_origin_or_missing(project, clean_env):
+    git_init(project)
+    missing = doctor._check_repo(project)
+    assert missing.status == "error" and "git remote add origin" in missing.fix
+    subprocess.run(["git", "remote", "add", "origin", "git@github.com:acme/thing.git"], cwd=project.root, check=True)
+    origin = doctor._check_repo(project)
+    assert origin.status == "ok" and "acme/thing" in origin.detail
+    save_settings(project, RuntimeSettings(repo="o/n"))
+    assert "o/n" in doctor._check_repo(project).detail
+
+
+def test_gh_missing_and_auth_states(clean_env, monkeypatch):
+    monkeypatch.setattr(doctor, "gh_version", lambda: None)
+    gh, auth = doctor._check_gh()
+    assert gh.status == auth.status == "error" and "brew install gh" in gh.fix
+    monkeypatch.setattr(doctor, "gh_version", lambda: "2.50.0")
+    monkeypatch.setattr(doctor, "gh_auth_login", lambda: (False, None, "gh is not logged in: run `gh auth login`"))
+    gh, auth = doctor._check_gh()
+    assert gh.status == "ok" and auth.status == "error" and auth.fix == "gh auth login"
+    monkeypatch.setattr(doctor, "gh_auth_login", lambda: (True, "octo", "Logged in as octo"))
+    assert doctor._check_gh()[1].status == "ok"
+
+
+def test_sdk_check(clean_env, monkeypatch):
+    check, cli = doctor._check_sdk()
+    assert check.id == "sdk" and check.status in ("ok", "error")
+    monkeypatch.setattr(doctor, "find_claude_cli", lambda: None)
+    check, cli = doctor._check_sdk()
+    assert check.status == "error" and cli is None and "npm install" in check.fix
+
+
+def test_claude_auth_via_env(clean_env, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    assert doctor._check_claude_auth("/nonexistent").status == "ok"
+
+
+def test_claude_auth_via_cli_status(clean_env, monkeypatch):
+    def fake_run(out):
+        return lambda *a, **k: subprocess.CompletedProcess(a[0], 0, stdout=out, stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run('{"loggedIn": true, "authMethod": "claude.ai"}'))
+    assert doctor._check_claude_auth("/bin/claude").status == "ok"
+    monkeypatch.setattr(subprocess, "run", fake_run('{"loggedIn": false}'))
+    bad = doctor._check_claude_auth("/bin/claude")
+    assert bad.status == "error" and "claude auth login" in bad.fix
+    monkeypatch.setattr(subprocess, "run", fake_run("garbage"))
+    assert doctor._check_claude_auth("/bin/claude").status == "warn"
+    assert doctor._check_claude_auth(None).status == "warn"
+
+    def boom(*a, **k):
+        raise subprocess.TimeoutExpired("claude", 15)
+
+    monkeypatch.setattr(subprocess, "run", boom)
+    assert doctor._check_claude_auth("/bin/claude").status == "warn"
+
+
+def test_factory_check_states(project, engine):
+    assert doctor._check_factory(project, engine, None).status == "error"
+    assert "no longer exists" in doctor._check_factory(project, engine, "ghost").detail
+    d = project.factories_dir / "junk"
+    d.mkdir()
+    (d / "factory.yaml").write_text("nodes: [")
+    assert doctor._check_factory(project, engine, "junk").status == "error"
+    save_default_factory(project, engine, "good")
+    assert doctor._check_factory(project, engine, "good").status == "ok"
+    from mifal.store import FactoryStore
+    from mifal.schemas import Factory
+
+    FactoryStore(project).create("empty", Factory(name="empty"))
+    bad = doctor._check_factory(project, engine, "empty")
+    assert bad.status == "error" and "1 error" in bad.detail
+
+
+def test_run_without_engine_argument_opens_its_own(project, clean_env, monkeypatch):
+    monkeypatch.setenv("MIFAL_FAKE", "1")
+    report = doctor.run(project, None)
+    assert len(report.checks) == 7

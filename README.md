@@ -28,6 +28,38 @@ uv run --project /path/to/project/.mifal/.core/server mifal ui --project /path/t
 The script builds the UI, copies it and the server source into `<project>/.mifal/.core/`, and runs
 `mifal init` (seeds agents, checks and a `default` template factory). It is idempotent.
 
+## Runtime
+
+The runtime watches the GitHub issues of the project's repo, runs the **active factory** on each Ready issue in
+its own git worktree with real Claude agents and check scripts, and opens a PR. Design: `docs/phase2.md`.
+
+```bash
+scripts/install-local.sh ~/dev/my-project     # copies mifal into <project>/.mifal and writes the launcher
+cd ~/dev/my-project
+.mifal/mifal ui                                # board, factories, settings at http://127.0.0.1:8765
+.mifal/mifal run --once                        # headless: process the queue, then exit
+```
+
+Needs `git`, an authenticated `gh` (`gh auth login`) and Claude credentials for the Agent SDK.
+
+- **Get issues onto the board.** Open the UI; the first time, choose **Explore this repo** (recommended) or
+  **Use the default template**. Then drag an issue from Backlog to Ready (or add the `mifal:ready` label on
+  GitHub). The board follows the run live; click a card for the timeline, traces, diffs and verdicts.
+- **Explore.** A read-only explorer agent inspects the repo and writes `.mifal/context/repo.md`, check scripts
+  `checks/<repo>-test.sh` (and lint/typecheck), tailored agents `agents/agent-<role>-<repo>.md`, and a new factory
+  `<repo>` saved as a draft. It is never activated for you: review it in the editor, save, then activate.
+- **What gets written.** `.mifal/runtime/` (runs, worktrees, traces; git-ignored), `.mifal/context/`,
+  `.mifal/checks/`, `.mifal/agents/`, `.mifal/factories/`. `mifal init` also writes `.mifal/.gitignore`
+  (`runtime/`, `.core/`, `mifal.db*`, factory drafts). Commit the rest to share factories with your team.
+- **Dev fake mode.** `scripts/dev.sh --fake` boots the API + web against `.sandbox-fake/`: a sample git repo with
+  a bare origin, a fake GitHub with ten issues and scripted fake agents. No network, no cost; it is the same
+  setup the Playwright e2e uses. `MIFAL_PROJECT=<dir> scripts/dev.sh` points the normal dev server at another
+  project (default `.sandbox/`).
+- **Live smoke test.** `scripts/make-playground.sh [owner]` creates the private repo `<owner>/mifal-playground`
+  (default owner `barakbl`) with a small Node app, installs mifal into `~/dev/mifal-playground` and files three
+  issues. `scripts/smoke-live.sh [clone] [issue]` labels one issue ready, runs `mifal run --once` and prints the
+  run folder and PR URL (exit code is non-zero on failure). It uses real Claude calls and costs money.
+
 ## Layout
 
 ```

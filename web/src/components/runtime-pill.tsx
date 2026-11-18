@@ -1,0 +1,174 @@
+import { useState } from 'react'
+import {
+  CircleDotDashedIcon, FactoryIcon, GitBranchIcon, LoaderCircleIcon, PauseIcon, PlayIcon,
+  RefreshCwIcon, SettingsIcon, TriangleAlertIcon, type LucideIcon,
+} from 'lucide-react'
+import { Link, useNavigate } from 'react-router'
+import { Button, buttonVariants } from '@/components/ui/button'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Skeleton } from '@/components/ui/skeleton'
+import { usePauseResume, useRuntime, useSyncNow } from '@/hooks/use-runtime'
+import { useLiveStatus } from '@/lib/api/events'
+import { formatRelative, useNow } from '@/lib/format-run'
+import type { RuntimeStatus } from '@/lib/api/types'
+import { cn } from '@/lib/utils'
+
+export type PillKind = 'running' | 'idle' | 'paused' | 'external' | 'setup' | 'stopped'
+
+export interface PillModel {
+  kind: PillKind
+  label: string
+  /** short label for narrow screens */
+  short: string
+  tone: string
+  dot: string
+}
+
+/** Pure mapping from runtime status to the pill's look (unit-tested). */
+export function pillModel(s: RuntimeStatus): PillModel {
+  const needsSetup = s.needs_setup.length > 0
+  if (needsSetup) return { kind: 'setup', label: 'Setup needed', short: 'Setup', tone: 'text-status-fail bg-status-fail/10 ring-status-fail/25', dot: 'bg-status-fail' }
+  if (s.state === 'external') return { kind: 'external', label: 'Runtime in another process', short: 'External', tone: 'text-status-active bg-status-active/10 ring-status-active/25', dot: 'bg-status-active' }
+  if (s.state === 'paused') return { kind: 'paused', label: 'Paused', short: 'Paused', tone: 'text-status-warn bg-status-warn/12 ring-status-warn/30', dot: 'bg-status-warn' }
+  if (s.state === 'stopped') return { kind: 'stopped', label: 'Stopped', short: 'Stopped', tone: 'text-muted-foreground bg-muted ring-border', dot: 'bg-muted-foreground/50' }
+  const active = s.running
+  return {
+    kind: active > 0 ? 'running' : 'idle',
+    label: active > 0 ? `Running · ${active} active` : 'Running',
+    short: active > 0 ? `${active} active` : 'Running',
+    tone: 'text-status-ok bg-status-ok/10 ring-status-ok/25',
+    dot: 'bg-status-ok',
+  }
+}
+
+const KIND_ICON: Partial<Record<PillKind, LucideIcon>> = {
+  paused: PauseIcon, external: CircleDotDashedIcon, setup: TriangleAlertIcon,
+}
+
+function Row({ icon: Icon, label, children }: { icon: LucideIcon; label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex items-start gap-2.5 px-0.5 py-1">
+      <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+      <div className="min-w-0 flex-1">
+        <div className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">{label}</div>
+        <div className="text-sm break-words">{children}</div>
+      </div>
+    </div>
+  )
+}
+
+function PillBody({ status, onNavigate }: { status: RuntimeStatus; onNavigate: () => void }) {
+  const now = useNow(true, 15_000)
+  const sync = useSyncNow()
+  const pause = usePauseResume()
+  const paused = status.state === 'paused'
+  const external = status.state === 'external'
+  return (
+    <div className="flex flex-col gap-1" data-testid="runtime-popover">
+      <Row icon={FactoryIcon} label="Active factory">
+        {status.active_factory ? (
+          <Link to={`/f/${encodeURIComponent(status.active_factory)}`} onClick={onNavigate} className="inline-flex items-center gap-1 font-mono font-medium underline-offset-4 hover:underline">
+            {status.active_factory}
+          </Link>
+        ) : (
+          <span className="text-muted-foreground">None selected</span>
+        )}
+      </Row>
+      <Row icon={GitBranchIcon} label="Repository">
+        {status.repo ? <span className="font-mono">{status.repo}</span> : <span className="text-muted-foreground">Not detected</span>}
+      </Row>
+      <Row icon={RefreshCwIcon} label="Last sync">
+        <span data-testid="runtime-last-sync">{status.last_sync_at ? formatRelative(status.last_sync_at, now) : 'Never'}</span>
+        {status.sync_error && (
+          <p role="alert" className="mt-1 rounded-md bg-status-fail/10 px-2 py-1 text-xs text-status-fail">{status.sync_error}</p>
+        )}
+      </Row>
+      {external && (
+        <p className="rounded-md bg-muted px-2.5 py-2 text-xs text-muted-foreground">
+          {status.external_owner ? `Owned by ${status.external_owner}. ` : ''}Runs and cancellations are handed to that process.
+        </p>
+      )}
+      <div className="mt-1 grid grid-cols-2 gap-1.5">
+        <Button variant="outline" data-testid="runtime-sync" disabled={sync.isPending} onClick={() => sync.mutate()}>
+          {sync.isPending ? <LoaderCircleIcon className="animate-spin" /> : <RefreshCwIcon />} Sync now
+        </Button>
+        <Button
+          variant="outline"
+          data-testid="runtime-toggle"
+          disabled={pause.isPending || external || status.state === 'stopped'}
+          onClick={() => pause.mutate(!paused)}
+        >
+          {paused ? <PlayIcon /> : <PauseIcon />} {paused ? 'Resume' : 'Pause'}
+        </Button>
+      </div>
+      <Link to="/settings" onClick={onNavigate} className={cn(buttonVariants({ variant: 'ghost' }), 'justify-start text-muted-foreground')}>
+        <SettingsIcon /> Runtime settings
+      </Link>
+    </div>
+  )
+}
+
+/** Header pill showing runtime state; a popover has details and quick actions. */
+export function RuntimePill({ className }: { className?: string }) {
+  const { data, isPending, isError } = useRuntime()
+  const connected = useLiveStatus((s) => s.connected)
+  const navigate = useNavigate()
+  const [open, setOpen] = useState(false)
+
+  if (isPending) return <Skeleton className={cn('h-8 w-28 rounded-full max-md:h-11 max-md:w-11', className)} aria-label="Loading runtime status" />
+  if (isError || !data) {
+    return (
+      <span className={cn('inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-xs text-muted-foreground ring-1 ring-border ring-inset', className)}>
+        <span aria-hidden className="size-2 rounded-full bg-muted-foreground/40" /> Offline
+      </span>
+    )
+  }
+  const m = pillModel(data)
+  const Icon = KIND_ICON[m.kind]
+  const setupOnlyFactory = data.needs_setup.length > 0 && data.needs_setup.every((n) => n === 'no_active_factory')
+  const pulse = m.kind === 'running'
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        data-testid="runtime-pill"
+        data-state-kind={m.kind}
+        aria-label={`Runtime: ${m.label}`}
+        onClick={
+          m.kind === 'setup'
+            ? (e) => {
+                // Setup needs attention: go straight to the place that fixes it.
+                e.preventDefault()
+                navigate(setupOnlyFactory ? '/' : '/settings')
+              }
+            : undefined
+        }
+        render={
+          <button
+            type="button"
+            className={cn(
+              'inline-flex h-8 items-center gap-2 rounded-full px-3 text-xs font-medium ring-1 ring-inset outline-none transition-[background-color,box-shadow] focus-visible:ring-3 focus-visible:ring-ring/50 max-md:h-11 max-md:min-w-11 max-md:justify-center max-md:px-3',
+              m.tone,
+              className,
+            )}
+          />
+        }
+      >
+        {Icon ? (
+          <Icon className="size-3.5" aria-hidden />
+        ) : (
+          <span aria-hidden className="relative inline-flex size-2">
+            <span className={cn('size-2 rounded-full', m.dot)} />
+            {pulse && connected && <span className={cn('absolute inset-0 rounded-full opacity-60 motion-safe:animate-ping', m.dot)} />}
+          </span>
+        )}
+        <span className="max-sm:hidden">{m.label}</span>
+        <span className="hidden max-sm:inline max-[420px]:sr-only">{m.short}</span>
+      </PopoverTrigger>
+      {m.kind !== 'setup' && (
+        <PopoverContent align="end" className="w-80 max-w-[calc(100vw-1.5rem)] gap-1 p-3">
+          <PillBody status={data} onNavigate={() => setOpen(false)} />
+        </PopoverContent>
+      )}
+    </Popover>
+  )
+}

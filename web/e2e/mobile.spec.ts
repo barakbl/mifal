@@ -17,7 +17,7 @@ test.describe('editor (mobile)', () => {
     // a maximum-length name must not stretch the card grid past the screen
     const long = `long-${'x'.repeat(50)}-${Date.now().toString(36)}`.slice(0, 64)
     expect((await request.post('/api/factories', { data: { name: long, source: 'empty' } })).status()).toBe(201)
-    await page.goto('/')
+    await page.goto('/factories')
     await expect(page.getByTestId('new-factory-button')).toBeVisible()
     expect(await noHorizontalScroll(page)).toBe(true)
     const vw = page.viewportSize()!.width

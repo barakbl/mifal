@@ -1,0 +1,48 @@
+import { Link, useLocation } from 'react-router'
+import { NAV_ITEMS, isNavActive } from '@/components/app-nav'
+import { cn } from '@/lib/utils'
+
+/** Routes that bring their own mobile chrome (the editor) and so hide the tab bar. */
+export function hasOwnMobileChrome(pathname: string) {
+  return pathname.startsWith('/f/')
+}
+
+/** Fixed bottom tab bar (below md). Safe-area aware; pages reserve room via `TAB_BAR_PAD`. */
+export function MobileTabBar() {
+  const { pathname } = useLocation()
+  if (hasOwnMobileChrome(pathname)) return null
+  return (
+    <nav
+      aria-label="Primary"
+      data-testid="mobile-tab-bar"
+      className="fixed inset-x-0 bottom-0 z-40 border-t bg-background/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-md supports-[backdrop-filter]:bg-background/80 md:hidden"
+    >
+      <ul className="mx-auto grid h-14 max-w-md grid-cols-3">
+        {NAV_ITEMS.map((item) => {
+          const active = isNavActive(item, pathname)
+          const Icon = item.icon
+          return (
+            <li key={item.to} className="contents">
+              <Link
+                to={item.to}
+                aria-current={active ? 'page' : undefined}
+                data-testid={`tab-${item.label.toLowerCase()}`}
+                className={cn(
+                  'relative flex min-h-11 flex-col items-center justify-center gap-0.5 text-[11px] font-medium outline-none transition-colors focus-visible:bg-muted',
+                  active ? 'text-foreground' : 'text-muted-foreground active:bg-muted',
+                )}
+              >
+                {active && <span aria-hidden className="absolute inset-x-6 top-0 h-0.5 rounded-b-full bg-brand" />}
+                <Icon className={cn('size-5', active && 'text-brand')} />
+                {item.label}
+              </Link>
+            </li>
+          )
+        })}
+      </ul>
+    </nav>
+  )
+}
+
+/** Bottom padding that keeps content clear of the tab bar on mobile. */
+export const TAB_BAR_PAD = 'max-md:pb-[calc(3.5rem+env(safe-area-inset-bottom))]'

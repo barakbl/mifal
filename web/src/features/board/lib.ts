@@ -1,0 +1,213 @@
+// Pure board logic: grouping, filtering, drag rules, optimistic updates. No React.
+import type { Board, BoardCard, BoardColumn } from '@/lib/api/types'
+
+export const BACKLOG = 'backlog'
+export const READY = 'ready'
+export const DONE = 'done'
+export const FAILED = 'failed'
+
+/** True for columns that hold in-flow work (a node or a parallel group). */
+export function isFlowColumn(col: Pick<BoardColumn, 'kind'> | undefined): boolean {
+  return col?.kind === 'node' || col?.kind === 'group'
+}
+
+const REASONS: Record<string, string> = {
+  retries_exhausted: 'Retries exhausted',
+  step_error: 'A step failed',
+  cancelled: 'Cancelled',
+  no_changes: 'No changes to deliver',
+  git_error: 'Git error',
+  github_error: 'GitHub error',
+  interrupted: 'Interrupted',
+  invalid_factory: 'Factory is invalid',
+  no_active_factory: 'No active factory',
+  'limit:agent_timeout': 'Agent timed out',
+  'limit:agent_turns': 'Turn limit reached',
+  'limit:check_timeout': 'Check timed out',
+  'limit:run_cost': 'Cost limit reached',
+  'limit:run_duration': 'Time limit reached',
+}
+
+/** "limit:run_cost" → "Cost limit reached"; unknown reasons are humanised. */
+export function failReason(reason: string | null | undefined): string {
+  if (!reason) return 'Failed'
+  const known = REASONS[reason]
+  if (known) return known
+  const text = reason.replace(/^limit:/, '').replace(/[_:-]+/g, ' ').trim()
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : 'Failed'
+}
+
+export function isMifalLabel(label: string): boolean {
+  return label.toLowerCase().startsWith('mifal:')
+}
+
+const ts = (iso: string | null | undefined) => (iso ? Date.parse(iso) || 0 : 0)
+
+/** Sort order inside a column: Ready by queue position; everything else most recently active first. */
+export function sortCards(cards: BoardCard[], column: BoardColumn['kind']): BoardCard[] {
+  const out = [...cards]
+  if (column === 'ready') {
+    out.sort((a, b) => (a.queue_pos ?? Infinity) - (b.queue_pos ?? Infinity) || a.number - b.number)
+  } else {
+    out.sort((a, b) => ts(b.updated_at) - ts(a.updated_at) || b.number - a.number)
+  }
+  return out
+}
+
+export function groupCards(board: Board): Map<string, BoardCard[]> {
+  const byCol = new Map<string, BoardCard[]>()
+  for (const c of board.columns) byCol.set(c.id, [])
+  for (const card of board.cards) {
+    const list = byCol.get(card.column)
+    if (list) list.push(card)
+  }
+  for (const c of board.columns) byCol.set(c.id, sortCards(byCol.get(c.id) ?? [], c.kind))
+  return byCol
+}
+
+export interface BacklogFilter {
+  query: string
+  labels: string[]
+  assignees: string[]
+}
+export const EMPTY_FILTER: BacklogFilter = { query: '', labels: [], assignees: [] }
+
+export function filterActiveCount(f: BacklogFilter): number {
+  return f.labels.length + f.assignees.length
+}
+
+export function applyBacklogFilter(cards: BoardCard[], f: BacklogFilter): BoardCard[] {
+  const q = f.query.trim().toLowerCase().replace(/^#/, '')
+  if (!q && !f.labels.length && !f.assignees.length) return cards
+  return cards.filter((c) => {
+    if (q && !c.title.toLowerCase().includes(q) && !String(c.number).includes(q)) return false
+    if (f.labels.length && !f.labels.some((l) => c.labels.includes(l))) return false
+    if (f.assignees.length && !f.assignees.some((a) => c.assignees.includes(a))) return false
+    return true
+  })
+}
+
+/** Distinct non-mifal labels and assignees present among the cards (for the filter popover). */
+export function filterOptions(cards: BoardCard[]): { labels: string[]; assignees: string[] } {
+  const labels = new Set<string>()
+  const assignees = new Set<string>()
+  for (const c of cards) {
+    for (const l of c.labels) if (!isMifalLabel(l)) labels.add(l)
+    for (const a of c.assignees) assignees.add(a)
+  }
+  return { labels: [...labels].sort(), assignees: [...assignees].sort() }
+}
+
+// ---- actions ----------------------------------------------------------------------------
+
+export type CardAction =
+  | 'send_ready' | 'move_backlog' | 'cancel_run' | 'retry_scratch' | 'resume' | 'open_github' | 'open_run' | 'open_pr'
+
+/** Actions that make sense for a card in its current state (menu + keyboard). */
+export function availableActions(card: BoardCard, column: BoardColumn | undefined): CardAction[] {
+  const out: CardAction[] = []
+  const kind = column?.kind
+  if (kind === 'backlog') out.push('send_ready')
+  if (kind === 'ready') out.push('move_backlog')
+  if (isFlowColumn(column)) {
+    if (card.run && (card.run.status === 'running' || card.run.status === 'queued')) out.push('cancel_run')
+    out.push('move_backlog')
+  }
+  if (kind === 'failed') {
+    out.push('retry_scratch')
+    if (card.run?.status === 'failed' && card.run.error?.step) out.push('resume')
+  }
+  if (card.run) out.push('open_run')
+  if (card.run?.pr) out.push('open_pr')
+  out.push('open_github')
+  return out
+}
+
+// ---- drag & drop rules -------------------------------------------------------------------
+
+export type DropPlan =
+  | { type: 'ready'; before: number | null; reorder: boolean }
+  | { type: 'backlog'; confirm: boolean }
+  | { type: 'retry' }
+
+/**
+ * What dropping `card` onto `target` does. `overCard` is the card hovered inside the target (insert position
+ * for Ready). Returns null when the drop is not allowed (or a no-op).
+ */
+export function planDrop(
+  board: Board,
+  card: BoardCard,
+  target: BoardColumn,
+  overCard: BoardCard | null,
+): DropPlan | null {
+  const from = board.columns.find((c) => c.id === card.column)
+  if (!from) return null
+  if (target.kind === 'ready') {
+    if (from.kind === 'failed') return { type: 'retry' }
+    if (from.kind !== 'backlog' && from.kind !== 'ready') return null
+    const full = sortCards(board.cards.filter((c) => c.column === READY), 'ready')
+    const others = full.filter((c) => c.number !== card.number)
+    let before: number | null = null
+    if (overCard && overCard.number !== card.number) {
+      const idx = others.findIndex((c) => c.number === overCard.number)
+      if (idx >= 0) {
+        const goingDown =
+          from.kind === 'ready' &&
+          full.findIndex((c) => c.number === card.number) < full.findIndex((c) => c.number === overCard.number)
+        // dropping on a card below the dragged one lands after it (standard sortable semantics)
+        before = goingDown ? (others[idx + 1]?.number ?? null) : overCard.number
+      }
+    }
+    if (from.kind === 'ready') {
+      const at = full.findIndex((c) => c.number === card.number)
+      const next = full[at + 1]?.number ?? null
+      if (before === next) return null // same position
+    }
+    return { type: 'ready', before, reorder: from.kind === 'ready' }
+  }
+  if (target.kind === 'backlog') {
+    if (from.kind === 'ready') return { type: 'backlog', confirm: false }
+    if (isFlowColumn(from)) return { type: 'backlog', confirm: true }
+    return null
+  }
+  return null
+}
+
+/** Can the card be dropped onto the `target` column at all? (drives the drop affordance) */
+export function canDropOn(board: Board, card: BoardCard, target: BoardColumn): boolean {
+  const from = board.columns.find((c) => c.id === card.column)
+  if (!from) return false
+  if (target.kind === 'ready') return from.kind === 'backlog' || from.kind === 'ready' || from.kind === 'failed'
+  if (target.kind === 'backlog') return from.kind === 'ready' || isFlowColumn(from)
+  return false
+}
+
+// ---- optimistic updates --------------------------------------------------------------------
+
+function recount(columns: BoardColumn[], cards: BoardCard[]): BoardColumn[] {
+  const n = new Map<string, number>()
+  for (const c of cards) n.set(c.column, (n.get(c.column) ?? 0) + 1)
+  return columns.map((c) => ({ ...c, count: n.get(c.id) ?? 0 }))
+}
+
+/** Move a card to Ready before `before` (null = end) in the cached board. */
+export function optimisticReady(board: Board, number: number, before: number | null): Board {
+  const moving = board.cards.find((c) => c.number === number)
+  if (!moving) return board
+  const ready = sortCards(board.cards.filter((c) => c.column === READY && c.number !== number), 'ready')
+  const at = before == null ? -1 : ready.findIndex((c) => c.number === before)
+  if (at < 0) ready.push(moving)
+  else ready.splice(at, 0, moving)
+  const pos = new Map(ready.map((c, i) => [c.number, i]))
+  const cards = board.cards.map((c) => {
+    if (c.number === number) return { ...c, column: READY, run: null, queue_pos: pos.get(c.number) ?? null }
+    if (pos.has(c.number)) return { ...c, queue_pos: pos.get(c.number) ?? null }
+    return c
+  })
+  return { ...board, cards, columns: recount(board.columns, cards) }
+}
+
+export function optimisticBacklog(board: Board, number: number): Board {
+  const cards = board.cards.map((c) => (c.number === number ? { ...c, column: BACKLOG, run: null, queue_pos: null } : c))
+  return { ...board, cards, columns: recount(board.columns, cards) }
+}

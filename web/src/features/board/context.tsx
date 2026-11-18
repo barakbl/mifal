@@ -1,0 +1,34 @@
+import { createContext, useContext } from 'react'
+import type { BoardColumn } from '@/lib/api/types'
+import type { BoardActions } from './hooks'
+import type { CardAction } from './lib'
+
+export interface PendingConfirm {
+  kind: 'cancel' | 'backlog'
+  number: number
+}
+
+export interface BoardCtxValue {
+  columns: Map<string, BoardColumn>
+  actions: BoardActions
+  /** open the run sheet / issue preview for a card */
+  openCard: (number: number, run: { ticket: string; seq: number } | null) => void
+  openRun: (ticket: string, seq: number) => void
+  confirm: (c: PendingConfirm) => void
+  /** drag and drop is only wired up on desktop-class pointers */
+  dnd: boolean
+  runAction: (action: CardAction, number: number) => void
+}
+
+export const BoardCtx = createContext<BoardCtxValue | null>(null)
+
+export function useBoardCtx(): BoardCtxValue {
+  const v = useContext(BoardCtx)
+  if (!v) throw new Error('BoardCtx missing')
+  return v
+}
+
+/** Same as `useBoardCtx` but returns null outside the board (used by components that also render in tests). */
+export function useBoardCtxOptional(): BoardCtxValue | null {
+  return useContext(BoardCtx)
+}

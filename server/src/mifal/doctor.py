@@ -1,0 +1,214 @@
+"""Health check ("doctor"): is this machine ready to run factories? (docs/phase2.md §10, §13)
+
+Never makes paid calls. Every subprocess has a timeout. Under `MIFAL_FAKE=1` (or the finer-grained
+`MIFAL_FAKE_GITHUB` / `MIFAL_FAKE_AGENT`) the faked parts report "ok (fake)".
+"""
+
+from __future__ import annotations
+
+import importlib.metadata
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Literal, Protocol
+
+from sqlalchemy import Engine
+
+from .config import Project
+from .db import create_tables, make_engine
+from .github.gh import gh_auth_login, gh_version
+from .graph import validate_saved_factory
+from .schemas import DoctorCheck, DoctorReport
+from .settings import ACTIVE_FACTORY, get_setting, load_settings
+from .store import FactoryInvalid, FactoryNotFound
+from .vcs.git import GitCli, git_version
+
+Status = Literal["ok", "warn", "error"]
+
+#: env vars that mean Claude can authenticate without a stored login
+_CLAUDE_ENV_AUTH = ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN")
+_CLAUDE_ENV_PROVIDERS = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY")
+_CLI_FALLBACKS = (
+    "~/.npm-global/bin/claude", "/usr/local/bin/claude", "~/.local/bin/claude",
+    "~/node_modules/.bin/claude", "~/.yarn/bin/claude", "~/.claude/local/claude",
+)
+_SUBPROCESS_TIMEOUT_S = 15
+
+
+class DoctorRuntime(Protocol):
+    """What the doctor reads from the engine (None = engine disabled)."""
+
+    def active_factory(self) -> str | None: ...
+
+
+def _fake_github() -> bool:
+    return bool(os.environ.get("MIFAL_FAKE") or os.environ.get("MIFAL_FAKE_GITHUB"))
+
+
+def _fake_agent() -> bool:
+    return bool(os.environ.get("MIFAL_FAKE") or os.environ.get("MIFAL_FAKE_AGENT"))
+
+
+def _check(id: str, label: str, status: Status, detail: str, fix: str | None = None) -> DoctorCheck:
+    return DoctorCheck(id=id, label=label, status=status, detail=detail, fix=fix)
+
+
+def _check_git(project: Project) -> list[DoctorCheck]:
+    version = git_version()
+    if version is None:
+        return [_check("git", "Git", "error", "git is not installed or not on PATH.", "brew install git")]
+    try:
+        inside = subprocess.run(
+            ["git", "rev-parse", "--is-inside-work-tree"], cwd=project.root, capture_output=True, text=True,
+            timeout=_SUBPROCESS_TIMEOUT_S,
+        ).stdout.strip() == "true"
+    except (OSError, subprocess.TimeoutExpired):
+        inside = False
+    if not inside:
+        return [_check("git", "Git", "error", f"git {version} is installed, but {project.root} is not a git repository.", "git init")]
+    return [_check("git", "Git", "ok", f"git {version}; project is a git repository.")]
+
+
+def _check_repo(project: Project) -> DoctorCheck:
+    configured = load_settings(project).repo
+    if configured:
+        return _check("repo", "GitHub repository", "ok", f"{configured} (from settings).")
+    origin = GitCli(project.root).origin_repo() if shutil.which("git") else None
+    if origin:
+        return _check("repo", "GitHub repository", "ok", f"{origin} (from the origin remote).")
+    if _fake_github():
+        return _check("repo", "GitHub repository", "ok", "ok (fake)")
+    return _check(
+        "repo", "GitHub repository", "error",
+        "No GitHub remote named origin and no repository set in settings.",
+        "git remote add origin git@github.com:OWNER/NAME.git",
+    )
+
+
+def _check_gh() -> list[DoctorCheck]:
+    if _fake_github():
+        return [
+            _check("gh", "GitHub CLI", "ok", "ok (fake)"),
+            _check("gh_auth", "GitHub login", "ok", "ok (fake)"),
+        ]
+    version = gh_version()
+    if version is None:
+        return [
+            _check("gh", "GitHub CLI", "error", "The GitHub CLI (gh) is not installed.", "brew install gh"),
+            _check("gh_auth", "GitHub login", "error", "Needs the GitHub CLI (gh).", "brew install gh && gh auth login"),
+        ]
+    ok, _login, detail = gh_auth_login()
+    return [
+        _check("gh", "GitHub CLI", "ok", f"gh {version}"),
+        _check("gh_auth", "GitHub login", "ok" if ok else "error", detail, None if ok else "gh auth login"),
+    ]
+
+
+def find_claude_cli() -> str | None:
+    """Where the Claude Agent SDK will find its CLI: the bundled binary first, then PATH and common locations."""
+    spec = importlib.util.find_spec("claude_agent_sdk")
+    if spec is None or not spec.origin:
+        return None
+    bundled = Path(spec.origin).parent / "_bundled" / ("claude.exe" if os.name == "nt" else "claude")
+    if bundled.is_file():
+        return str(bundled)
+    found = shutil.which("claude")
+    if found:
+        return found
+    for candidate in _CLI_FALLBACKS:
+        p = Path(candidate).expanduser()
+        if p.is_file():
+            return str(p)
+    return None
+
+
+def _check_sdk() -> tuple[DoctorCheck, str | None]:
+    if _fake_agent():
+        return _check("sdk", "Claude Agent SDK", "ok", "ok (fake)"), None
+    if importlib.util.find_spec("claude_agent_sdk") is None:
+        return _check("sdk", "Claude Agent SDK", "error", "claude_agent_sdk is not importable.", "pip install claude-agent-sdk"), None
+    try:
+        version = importlib.metadata.version("claude-agent-sdk")
+    except importlib.metadata.PackageNotFoundError:
+        version = "unknown version"
+    cli = find_claude_cli()
+    if cli is None:
+        return (
+            _check("sdk", "Claude Agent SDK", "error", f"claude-agent-sdk {version} is installed, but no Claude CLI was found.",
+                   "npm install -g @anthropic-ai/claude-code"),
+            None,
+        )
+    return _check("sdk", "Claude Agent SDK", "ok", f"claude-agent-sdk {version}; Claude CLI at {cli}."), cli
+
+
+def _check_claude_auth(cli: str | None) -> DoctorCheck:
+    label = "Claude login"
+    if _fake_agent():
+        return _check("claude_auth", label, "ok", "ok (fake)")
+    for var in _CLAUDE_ENV_AUTH:
+        if os.environ.get(var):
+            return _check("claude_auth", label, "ok", f"Using {var} from the environment.")
+    for var in _CLAUDE_ENV_PROVIDERS:
+        if os.environ.get(var):
+            return _check("claude_auth", label, "ok", f"Using a cloud provider ({var}).")
+    fix = "claude auth login (or set ANTHROPIC_API_KEY)"
+    if cli is None:
+        return _check("claude_auth", label, "warn", "Cannot check: no Claude CLI found.", fix)
+    try:
+        proc = subprocess.run([cli, "auth", "status"], capture_output=True, text=True, timeout=_SUBPROCESS_TIMEOUT_S)
+    except (OSError, subprocess.TimeoutExpired):
+        return _check("claude_auth", label, "warn", "Could not determine the Claude login status.", fix)
+    try:
+        info = json.loads(proc.stdout)
+    except ValueError:
+        return _check("claude_auth", label, "warn", "Could not determine the Claude login status.", fix)
+    if isinstance(info, dict) and info.get("loggedIn") is True:
+        method = info.get("authMethod") or "unknown method"
+        return _check("claude_auth", label, "ok", f"Logged in to Claude ({method}).")
+    if isinstance(info, dict) and info.get("loggedIn") is False:
+        return _check("claude_auth", label, "error", "Not logged in to Claude.", fix)
+    return _check("claude_auth", label, "warn", "Could not determine the Claude login status.", fix)
+
+
+def _check_factory(project: Project, engine: Engine, active: str | None) -> DoctorCheck:
+    label = "Active factory"
+    if not active:
+        return _check("factory", label, "error", "No factory is active, so no issue will run.",
+                      "Open Factories and click Activate on one (or use the default template).")
+    try:
+        issues = validate_saved_factory(project, engine, active)
+    except FactoryNotFound:
+        return _check("factory", label, "error", f"The active factory {active!r} no longer exists.", "Activate another factory.")
+    except FactoryInvalid as exc:
+        return _check("factory", label, "error", str(exc), "Fix or recreate the factory file.")
+    errors = [i for i in issues if i.severity == "error"]
+    if errors:
+        s = "" if len(errors) == 1 else "s"
+        return _check("factory", label, "error", f"{active!r} has {len(errors)} error{s}: {errors[0].message}",
+                      "Open the factory in the editor and fix the errors.")
+    return _check("factory", label, "ok", f"{active!r} is valid.")
+
+
+def run(project: Project, runtime: DoctorRuntime | None, engine: Engine | None = None) -> DoctorReport:
+    """Run every check. `runtime=None` (engine not running here) reads the persisted active factory."""
+    own_engine = engine is None
+    db = engine or make_engine(project.db_path)
+    if own_engine:
+        create_tables(db)
+    try:
+        sdk, cli = _check_sdk()
+        checks = [
+            *_check_git(project),
+            _check_repo(project),
+            *_check_gh(),
+            sdk,
+            _check_claude_auth(cli),
+            _check_factory(project, db, runtime.active_factory() if runtime else get_setting(db, ACTIVE_FACTORY)),
+        ]
+    finally:
+        if own_engine:
+            db.dispose()
+    return DoctorReport(checks=checks, ok=all(c.status != "error" for c in checks))

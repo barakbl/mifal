@@ -11,6 +11,8 @@ export interface ComboOption {
   description?: string
   warn?: boolean
   mono?: boolean
+  /** subtle chip after the label, e.g. an agent role */
+  chip?: string
 }
 
 interface Props {
@@ -75,7 +77,10 @@ export function Combobox({
                 className="min-h-11 items-start py-2 md:min-h-0"
               >
                 <span className="min-w-0 flex-1">
-                  <span className={cn('block truncate', o.mono && 'font-mono text-[13px]', o.warn && 'text-node-check')}>{o.label}</span>
+                  <span className="flex items-center gap-1.5">
+                    <span className={cn('truncate', o.mono && 'font-mono text-[13px]', o.warn && 'text-node-check')}>{o.label}</span>
+                    {o.chip && <span className="shrink-0 rounded-md bg-muted px-1.5 py-px text-[10.5px] font-medium text-muted-foreground">{o.chip}</span>}
+                  </span>
                   {o.description && <span className="block truncate text-xs text-muted-foreground">{o.description}</span>}
                 </span>
                 {o.value === value && <Check className="mt-0.5 size-4" aria-hidden />}

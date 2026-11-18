@@ -1,0 +1,58 @@
+"""Assemble the adapters the engine talks to (docs/phase2.md §15)."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from ..config import Project
+from ..schemas import RuntimeSettings
+from .paths import RuntimePaths
+from .ports import AgentRunner, Git, GitHub, Ports
+
+FAKE_ENV = "MIFAL_FAKE"
+FAKE_GITHUB_ENV = "MIFAL_FAKE_GITHUB"
+FAKE_AGENT_ENV = "MIFAL_FAKE_AGENT"
+
+
+def build_ports(project: Project, settings: RuntimeSettings) -> Ports:
+    fake_all = os.environ.get(FAKE_ENV) == "1"
+    fake_github = os.environ.get(FAKE_GITHUB_ENV)
+    fake_agent = os.environ.get(FAKE_AGENT_ENV)
+
+    git: Git | None = None
+    if (project.root / ".git").exists():
+        from ..vcs.git import GitCli
+
+        git = GitCli(project.root)
+
+    github: GitHub | None
+    if fake_all or fake_github:
+        from ..github.fake import FakeGitHub
+
+        github = FakeGitHub(Path(fake_github) if fake_github else RuntimePaths(project).fake_github_state)
+    else:
+        repo = settings.repo or (git.origin_repo() if git else None)
+        if repo:
+            from ..github.gh import GhCliGitHub
+
+            github = GhCliGitHub(repo, cwd=project.root)
+        else:
+            github = None
+
+    agents: AgentRunner
+    if fake_all or fake_agent:
+        from .agent_fake import FakeAgentRunner
+
+        agents = FakeAgentRunner(Path(fake_agent) if fake_agent else None)
+    else:
+        from .agent_sdk import SdkAgentRunner
+
+        agents = SdkAgentRunner()
+
+    from .checks_runner import ScriptCheckRunner
+
+    return Ports(
+        github=github, git=git, agents=agents, checks=ScriptCheckRunner(),
+        fake=bool(fake_all or fake_github or fake_agent),
+    )

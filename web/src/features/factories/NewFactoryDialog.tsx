@@ -1,18 +1,18 @@
 import { useEffect, useId, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { FileIcon, LoaderCircleIcon, SparklesIcon } from 'lucide-react'
-import { useNavigate } from 'react-router'
+import { CompassIcon, FileIcon, LoaderCircleIcon, SparklesIcon } from 'lucide-react'
+import { Link, useNavigate } from 'react-router'
 import { toast } from 'sonner'
 import { create } from 'zustand'
 import { ResponsiveModal } from '@/components/responsive-modal'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { api, qk } from '@/lib/api/client'
+import { api, HttpError, qk } from '@/lib/api/client'
 import { FACTORY_NAME_RE, type CreateFactoryRequest } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 
-type Source = 'template' | 'empty'
+type Source = 'template' | 'empty' | 'explore'
 
 interface DialogState {
   open: boolean
@@ -55,6 +55,10 @@ const SOURCES: { value: Source; title: string; text: string; icon: typeof FileIc
     text: 'Plan, code, test and review, with a retry loop already wired up.',
   },
   {
+    value: 'explore', title: 'Explore this repo', icon: CompassIcon, testid: 'new-factory-source-explore',
+    text: 'An agent reads your code and drafts a tailored factory, checks and agent prompts. You review the draft before anything runs.',
+  },
+  {
     value: 'empty', title: 'Empty', icon: FileIcon, testid: 'new-factory-source-empty',
     text: 'A blank canvas. Add a Start node and build the graph yourself.',
   },
@@ -65,6 +69,8 @@ export function NewFactoryDialog() {
   const [name, setName] = useState('')
   const [source, setSource] = useState<Source>('template')
   const [touched, setTouched] = useState(false)
+  /** seq of the explore run that is already in progress (409) */
+  const [runningExplore, setRunningExplore] = useState<{ seq: number | null } | null>(null)
   const qc = useQueryClient()
   const navigate = useNavigate()
   const groupId = useId()
@@ -79,6 +85,7 @@ export function NewFactoryDialog() {
     setName(n)
     setSource(initSource)
     setTouched(false)
+    setRunningExplore(null)
   }, [open, initName, initSource, copyFrom])
 
   const mutation = useMutation({
@@ -92,23 +99,56 @@ export function NewFactoryDialog() {
     onError: (e: Error) => toast.error('Could not create factory', { description: e.message }),
   })
 
+  const explore = useMutation({
+    mutationFn: () => api.explore(),
+    onSuccess: (run) => {
+      qc.invalidateQueries({ queryKey: qk.runtime })
+      qc.invalidateQueries({ queryKey: qk.board })
+      qc.invalidateQueries({ queryKey: qk.runs('explore') })
+      toast.success('Exploring the repo', { description: 'The draft factory appears when the run finishes.' })
+      setOpen(false)
+      navigate(`/runs/explore/${run.seq}`)
+    },
+    onError: async (e: Error) => {
+      if (e instanceof HttpError && e.status === 409) {
+        let seq: number | null = null
+        try {
+          const runs = await api.listRuns('explore')
+          seq = (runs.find((r) => r.status === 'running' || r.status === 'queued') ?? runs[0])?.seq ?? null
+        } catch { /* link falls back to the plain message */ }
+        setRunningExplore({ seq })
+      } else toast.error('Could not start exploring', { description: e.message })
+    },
+  })
+
+  const exploring = source === 'explore' && !copyFrom
   const error = validateName(name, existing)
-  const canSubmit = name.length > 0 && !error && !mutation.isPending
+  const canSubmit = exploring ? !explore.isPending : name.length > 0 && !error && !mutation.isPending
   const showError = !!error && (touched || name.length > 0)
 
   const submit = (e?: React.FormEvent) => {
     e?.preventDefault()
     setTouched(true)
     if (!canSubmit) return
-    mutation.mutate(copyFrom ? { name, source: 'copy', copy_from: copyFrom } : { name, source })
+    if (exploring) {
+      setRunningExplore(null)
+      explore.mutate()
+      return
+    }
+    mutation.mutate(copyFrom ? { name, source: 'copy', copy_from: copyFrom } : { name, source: source === 'empty' ? 'empty' : 'template' })
   }
 
   const title = copyFrom ? `Duplicate ${copyFrom}` : 'New factory'
-  const description = copyFrom ? 'Choose a name for the copy.' : 'Name it, then pick a starting point.'
+  const description = copyFrom
+    ? 'Choose a name for the copy.'
+    : exploring
+      ? 'Pick a starting point. The explorer names the factory after your repo.'
+      : 'Name it, then pick a starting point.'
 
   return (
     <ResponsiveModal open={open} onOpenChange={setOpen} title={title} description={description}>
       <form onSubmit={submit} className="grid gap-5" noValidate>
+        {!exploring && (
         <div className="grid gap-2">
           <label htmlFor={`${groupId}-name`} className="text-sm font-medium">Name</label>
           <Input
@@ -134,9 +174,10 @@ export function NewFactoryDialog() {
             {showError ? error : 'Letters, numbers, dots, dashes and underscores.'}
           </p>
         </div>
+        )}
 
         {!copyFrom && (
-          <div role="radiogroup" aria-label="Start from" className="grid gap-2 sm:grid-cols-2">
+          <div role="radiogroup" aria-label="Start from" className="grid gap-2">
             {SOURCES.map((s) => {
               const selected = source === s.value
               return (
@@ -167,11 +208,26 @@ export function NewFactoryDialog() {
           </div>
         )}
 
+        {exploring && runningExplore && (
+          <p role="alert" data-testid="explore-running" className="rounded-lg border border-status-warn/40 bg-status-warn/10 p-3 text-sm">
+            An explore run is already in progress.{' '}
+            {runningExplore.seq != null && (
+              <Link
+                to={`/runs/explore/${runningExplore.seq}`}
+                onClick={() => setOpen(false)}
+                className="font-medium underline underline-offset-2"
+              >
+                View it
+              </Link>
+            )}
+          </p>
+        )}
+
         <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
           <Button type="button" variant="ghost" className="max-md:h-11" onClick={() => setOpen(false)}>Cancel</Button>
           <Button type="submit" data-testid="new-factory-submit" disabled={!canSubmit} className="max-md:h-11">
-            {mutation.isPending && <LoaderCircleIcon className="animate-spin" />}
-            {copyFrom ? 'Duplicate' : 'Create factory'}
+            {(mutation.isPending || explore.isPending) && <LoaderCircleIcon className="animate-spin" />}
+            {copyFrom ? 'Duplicate' : exploring ? 'Explore repo' : 'Create factory'}
           </Button>
         </div>
       </form>

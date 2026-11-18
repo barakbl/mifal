@@ -24,6 +24,8 @@ export type NodePatch = Partial<{
   model: string | null
   check_id: number | null
   final_label: string | null
+  /** start node only: where PR-feedback runs begin (null = default) */
+  feedback_target: string | null
 }>
 
 export type EdgePatch = Partial<Pick<FactoryEdge, 'label' | 'max_retries' | 'outcome'>>
@@ -191,12 +193,12 @@ export function createEditorStore(initial: Factory, now: () => number = Date.now
         const cur = f.nodes.find((n) => n.id === id)
         if (!cur) return
         const changed = Object.entries(patch).some(
-          ([k, v]) => k in cur && JSON.stringify((cur as unknown as Record<string, unknown>)[k]) !== JSON.stringify(v),
+          ([k, v]) => (k in cur || (k === 'feedback_target' && cur.type === 'start')) && JSON.stringify((cur as unknown as Record<string, unknown>)[k]) !== JSON.stringify(v),
         )
         if (!changed) return
         const next = mapNode(id, (n) => {
           const out = { ...n } as Record<string, unknown>
-          for (const [k, v] of Object.entries(patch)) if (k in n) out[k] = v
+          for (const [k, v] of Object.entries(patch)) if (k in n || (k === 'feedback_target' && n.type === 'start')) out[k] = v
           return out as unknown as FactoryNode
         })
         commit(next, opts?.coalesce ? { key: `text:${id}:${Object.keys(patch).join(',')}`, windowMs: TEXT_COALESCE_MS } : {})

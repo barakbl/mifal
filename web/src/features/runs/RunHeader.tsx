@@ -1,0 +1,227 @@
+import { useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  ChevronDownIcon, CircleAlertIcon, ClockIcon, CoinsIcon, ExternalLinkIcon, FolderIcon, GitBranchIcon, GitPullRequestIcon,
+  PlayIcon, RotateCcwIcon, SquareIcon, StepForwardIcon, TimerIcon,
+} from 'lucide-react'
+import { toast } from 'sonner'
+import { StatusBadge, StatusDot } from '@/components/run-status'
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
+  AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import { Badge } from '@/components/ui/badge'
+import { Button, buttonVariants } from '@/components/ui/button'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { api, qk } from '@/lib/api/client'
+import type { RunDetail, RunSummary } from '@/lib/api/types'
+import { elapsedMs, formatCost, formatDuration, formatRelative, formatTokens, useNow } from '@/lib/format-run'
+import { cn } from '@/lib/utils'
+import { copyText, CopyButton, Tip } from './common'
+import { describeError } from './lib/model'
+
+const KIND_LABEL = { issue: null, feedback: 'PR feedback', explore: 'Explore' } as const
+
+function Stat({ icon: Icon, children, label }: { icon: typeof ClockIcon; children: React.ReactNode; label: string }) {
+  return (
+    <span className="inline-flex items-center gap-1.5 text-sm text-muted-foreground" aria-label={label}>
+      <Icon className="size-3.5" aria-hidden />
+      <span className="font-mono text-foreground/90 tabular-nums">{children}</span>
+    </span>
+  )
+}
+
+export function RunPicker({ runs, current, onSelect }: { runs: RunSummary[]; current: number; onSelect: (seq: number) => void }) {
+  const sorted = [...runs].sort((a, b) => b.seq - a.seq)
+  const total = sorted.length
+  if (total <= 1) return <span className="text-sm text-muted-foreground">Run {current}</span>
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        data-testid="run-picker"
+        render={<Button variant="outline" size="sm" aria-label={`Run ${current} of ${total}, switch run`} />}
+      >
+        Run {current} of {total}
+        <ChevronDownIcon />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-72 min-w-72">
+        {sorted.map((r) => (
+          <DropdownMenuItem key={r.seq} onClick={() => onSelect(r.seq)} aria-current={r.seq === current ? 'true' : undefined} className={cn('gap-2', r.seq === current && 'bg-muted')}>
+            <StatusDot status={r.status} />
+            <span className="font-medium">Run {r.seq}</span>
+            {r.kind === 'feedback' && <span className="text-xs text-muted-foreground">feedback</span>}
+            <span className="ml-auto text-xs text-muted-foreground">{formatRelative(r.created_at)} · {formatCost(r.cost_usd)}</span>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+export function RunHeader({
+  detail, runs, onSelectSeq, onGotoStep,
+}: { detail: RunDetail; runs: RunSummary[]; onSelectSeq: (seq: number) => void; onGotoStep: (id: string) => void }) {
+  const r = detail.record
+  const qc = useQueryClient()
+  const live = r.status === 'running'
+  const now = useNow(live)
+  const [confirmCancel, setConfirmCancel] = useState(false)
+  const isIssue = r.kind !== 'explore' && /^\d+$/.test(r.ticket)
+  const issueNo = isIssue ? Number(r.ticket) : null
+
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: qk.run(r.ticket, r.seq) })
+    void qc.invalidateQueries({ queryKey: qk.runs(r.ticket) })
+    void qc.invalidateQueries({ queryKey: qk.board })
+  }
+  const cancel = useMutation({
+    mutationFn: () => api.cancelIssue(issueNo!),
+    onSuccess: () => { toast.success('Cancelling the run…'); refresh() },
+    onError: (e) => toast.error(e instanceof Error ? e.message : 'Could not cancel the run'),
+  })
+  const retry = useMutation({
+    mutationFn: (mode: 'scratch' | 'resume') => api.retryIssue(issueNo!, { mode }),
+    onSuccess: (run) => { toast.success(`Run ${run.seq} queued`); refresh(); onSelectSeq(run.seq) },
+    onError: (e) => toast.error(e instanceof Error ? e.message : 'Could not retry the run'),
+  })
+
+  const board = useQuery({ queryKey: qk.board, queryFn: api.getBoard, enabled: r.status === 'queued' })
+  let position: number | null = null
+  if (r.status === 'queued' && board.data && issueNo != null) {
+    const mine = board.data.cards.find((c) => c.number === issueNo)
+    if (mine?.queue_pos != null) {
+      const qp = mine.queue_pos
+      position = 1 + board.data.cards.filter((c) => c.run?.status === 'queued' && c.queue_pos != null && c.queue_pos < qp).length
+    }
+  }
+
+  const title = r.kind === 'explore' ? 'Explore repository' : (r.issue?.title ?? `Ticket ${r.ticket}`)
+  const running = r.steps.filter((s) => s.status === 'running')
+  const elapsed = live ? elapsedMs(r.started_at, null, now) : (r.duration_ms ?? elapsedMs(r.started_at, r.finished_at))
+  const t = r.tokens
+  const totalTokens = t.input + t.output
+  const kind = KIND_LABEL[r.kind]
+  const err = r.error ? describeError(r.error) : null
+  const terminal = r.status === 'failed' || r.status === 'cancelled' || r.status === 'interrupted'
+
+  return (
+    <header className="space-y-3" data-testid="run-header">
+      <div className="space-y-1.5">
+        <h1 className="text-lg leading-snug font-semibold tracking-tight break-words sm:text-xl">
+          {isIssue && (
+            r.issue?.url
+              ? <a href={r.issue.url} target="_blank" rel="noreferrer" className="mr-2 font-mono text-base font-medium text-muted-foreground hover:text-foreground hover:underline">#{r.ticket}</a>
+              : <span className="mr-2 font-mono text-base font-medium text-muted-foreground">#{r.ticket}</span>
+          )}
+          {title}
+        </h1>
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2">
+          <StatusBadge status={r.status} />
+          {kind && <Badge variant="outline" className="h-6">{kind}</Badge>}
+          {live && running.length > 0 && (
+            <span data-testid="current-steps" className="inline-flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground">
+              <PlayIcon className="size-3.5 shrink-0 text-status-active" aria-hidden />
+              <span className="truncate">{running.map((s) => s.node_name).join(', ')}</span>
+            </span>
+          )}
+          {r.status === 'queued' && (
+            <span className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
+              <ClockIcon className="size-3.5" aria-hidden />
+              {position != null ? `Waiting for a free slot · position ${position}` : 'Queued'}
+            </span>
+          )}
+          <RunPicker runs={runs} current={r.seq} onSelect={onSelectSeq} />
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
+        <Stat icon={TimerIcon} label="Elapsed">{formatDuration(elapsed)}</Stat>
+        <Stat icon={CoinsIcon} label="Cost">{formatCost(r.cost_usd)}</Stat>
+        <Tip label={
+          <span className="grid grid-cols-[auto_auto] gap-x-3 font-mono">
+            <span>input</span><span className="text-right">{t.input.toLocaleString()}</span>
+            <span>output</span><span className="text-right">{t.output.toLocaleString()}</span>
+            <span>cache read</span><span className="text-right">{t.cache_read.toLocaleString()}</span>
+            <span>cache write</span><span className="text-right">{t.cache_write.toLocaleString()}</span>
+          </span>
+        }>
+          <span tabIndex={0} className="inline-flex cursor-default items-center gap-1.5 rounded text-sm text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50" aria-label={`Tokens: ${t.input} input, ${t.output} output`}>
+            <span className="font-mono text-foreground/90 tabular-nums">{formatTokens(totalTokens)}</span> tokens
+          </span>
+        </Tip>
+        {r.branch && (
+          <span className="inline-flex min-w-0 items-center gap-1 text-sm text-muted-foreground">
+            <GitBranchIcon className="size-3.5 shrink-0" aria-hidden />
+            <code className="truncate font-mono text-xs text-foreground/90" title={r.branch}>{r.branch}</code>
+            <CopyButton text={r.branch} label="Copy branch name" />
+          </span>
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        {r.issue?.url && (
+          <a href={r.issue.url} target="_blank" rel="noreferrer" className={buttonVariants({ variant: 'outline', size: 'sm' })}>
+            Issue on GitHub<ExternalLinkIcon />
+          </a>
+        )}
+        {r.pr && (
+          <a href={r.pr.url} target="_blank" rel="noreferrer" className={buttonVariants({ variant: 'outline', size: 'sm' })}>
+            <GitPullRequestIcon />PR #{r.pr.number}<ExternalLinkIcon />
+          </a>
+        )}
+        <Button variant="outline" size="sm" onClick={() => void copyText(detail.run_dir, 'Run folder path copied')}>
+          <FolderIcon />Copy run folder path
+        </Button>
+        <span className="mx-1 hidden h-5 w-px bg-border sm:block" aria-hidden />
+        {(r.status === 'running' || r.status === 'queued') && isIssue && (
+          <Button variant="destructive" size="sm" onClick={() => setConfirmCancel(true)} disabled={cancel.isPending}>
+            <SquareIcon />Cancel
+          </Button>
+        )}
+        {terminal && isIssue && (
+          <>
+            <Button size="sm" variant="outline" onClick={() => retry.mutate('scratch')} disabled={retry.isPending}>
+              <RotateCcwIcon />Retry from scratch
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => retry.mutate('resume')} disabled={retry.isPending}>
+              <StepForwardIcon />Resume from failed step
+            </Button>
+          </>
+        )}
+        {r.status === 'succeeded' && r.pr && (
+          <a href={r.pr.url} target="_blank" rel="noreferrer" className={buttonVariants({ size: 'sm' })}>
+            <GitPullRequestIcon />Open PR
+          </a>
+        )}
+      </div>
+
+      {err && (r.status === 'failed' || r.status === 'cancelled') && (
+        <div role="alert" data-testid="error-banner" className="flex gap-3 rounded-lg border border-status-fail/35 bg-status-fail/8 px-3 py-2.5">
+          <CircleAlertIcon className="mt-0.5 size-4 shrink-0 text-status-fail" aria-hidden />
+          <div className="min-w-0 flex-1 space-y-0.5 text-sm">
+            <p className="font-semibold text-status-fail">{err.title}</p>
+            {err.message && <p className="break-words text-foreground/90">{err.message}</p>}
+            {err.step && (
+              <button type="button" onClick={() => onGotoStep(err.step!)} className="text-xs font-medium text-status-fail underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring/50">
+                Failing step: {err.step}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      <AlertDialog open={confirmCancel} onOpenChange={setConfirmCancel}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Cancel this run?</AlertDialogTitle>
+            <AlertDialogDescription>Running agents are interrupted and the issue moves to Failed. You can retry it afterwards.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep running</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" onClick={() => cancel.mutate()}>Cancel run</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </header>
+  )
+}

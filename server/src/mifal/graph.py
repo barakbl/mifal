@@ -1,0 +1,267 @@
+"""Factory graph analysis: validation, flow ordering and parallel groups.
+
+`validate_factory` ports `web/src/features/editor/model/validation.ts` (same rule codes) and adds the
+runtime-only rules needed before a factory may be activated (docs/phase2.md §2).
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from collections.abc import Collection, Iterable
+
+from sqlalchemy import Engine
+from sqlmodel import Session
+
+from . import agents as agents_mod
+from . import checks as checks_mod
+from .config import Project
+from .schemas import (
+    NODE_OUTCOMES,
+    CheckSummary,
+    Factory,
+    FactoryNode,
+    ValidationIssue,
+)
+from .store import FactoryNotFound, FactoryStore, load_factory_file
+
+
+def _label(node: FactoryNode) -> str:
+    return node.name.strip() or "Unnamed"
+
+
+def _adjacency(factory: Factory) -> dict[str, list[str]]:
+    adj: dict[str, list[str]] = defaultdict(list)
+    for e in factory.edges:
+        adj[e.source].append(e.target)
+    return adj
+
+
+def reachable_from(factory: Factory, start_ids: Iterable[str]) -> set[str]:
+    """Nodes reachable from `start_ids` following any edge (cycles are fine)."""
+    adj = _adjacency(factory)
+    seen: set[str] = set()
+    stack = list(start_ids)
+    while stack:
+        nid = stack.pop()
+        if nid in seen:
+            continue
+        seen.add(nid)
+        stack.extend(t for t in adj.get(nid, []) if t not in seen)
+    return seen
+
+
+def validate_factory(
+    factory: Factory,
+    checks: Collection[CheckSummary] | None = None,
+    agents: Collection[str] | None = None,
+) -> list[ValidationIssue]:
+    """All editor rules plus: agent files exist, `feedback_target` is an agent/check node.
+
+    `checks` / `agents` = the registered checks and agent file names; when omitted, existence is not verified.
+    """
+    issues: list[ValidationIssue] = []
+    node_by_id = {n.id: n for n in factory.nodes}
+
+    def push(severity: str, code: str, message: str, node_id: str | None = None, edge_id: str | None = None) -> None:
+        issues.append(
+            ValidationIssue(severity=severity, code=code, message=message, node_id=node_id, edge_id=edge_id)  # type: ignore[arg-type]
+        )
+
+    # 1. exactly one start
+    starts = [n for n in factory.nodes if n.type == "start"]
+    if not starts:
+        push("error", "no-start", "Add a Start node: every factory needs exactly one.")
+    elif len(starts) > 1:
+        for s in starts:
+            push("error", "multiple-start", f"A factory can only have one Start node (found {len(starts)}).", s.id)
+
+    # 2. reachability + end presence (warnings)
+    if starts:
+        reach = reachable_from(factory, [s.id for s in starts])
+        for n in factory.nodes:
+            if n.id not in reach:
+                push("warning", "unreachable", f'"{n.name or "Unnamed"}" is not reachable from Start.', n.id)
+    if factory.nodes and not any(n.type == "end" for n in factory.nodes):
+        push("warning", "no-end", "No End node: issues will never finish.")
+
+    # 3. names unique + non-empty
+    by_name: dict[str, list[FactoryNode]] = defaultdict(list)
+    for n in factory.nodes:
+        trimmed = n.name.strip()
+        if not trimmed:
+            push("error", "empty-name", "Node name cannot be empty.", n.id)
+            continue
+        by_name[trimmed.lower()].append(n)
+    for group in by_name.values():
+        if len(group) > 1:
+            for n in group:
+                push("error", "duplicate-name", f'Name "{n.name.strip()}" is used by {len(group)} nodes. Names must be unique.', n.id)
+
+    # 4. required fields (+ runtime: agent files and checks must exist)
+    check_by_id = {c.id: c for c in checks} if checks is not None else None
+    agent_set = set(agents) if agents is not None else None
+    for n in factory.nodes:
+        label = _label(n)
+        if n.type == "agent":
+            if not n.agent:
+                push("error", "agent-missing", f'"{label}" has no agent selected.', n.id)
+            elif agent_set is not None and n.agent not in agent_set:
+                push("error", "agent-unknown", f'"{label}" uses agent file "{n.agent}", which does not exist.', n.id)
+        elif n.type == "check":
+            if n.check_id is None:
+                push("error", "check-missing", f'"{label}" has no check script selected.', n.id)
+            elif check_by_id is not None:
+                c = check_by_id.get(n.check_id)
+                if c is None:
+                    push("error", "check-unknown", f'"{label}" points to a check that does not exist.', n.id)
+                elif c.missing:
+                    push("error", "check-file-missing", f'"{label}" uses a check script whose file is missing.', n.id)
+
+    # 5. runtime: feedback target must be an agent or check node
+    for n in starts:
+        target = n.feedback_target  # type: ignore[union-attr]
+        if target is not None:
+            t = node_by_id.get(target)
+            if t is None or t.type not in ("agent", "check"):
+                push("error", "feedback-target", f'"{_label(n)}": feedback target must be an agent or check node.', n.id)
+
+    # 6 + 7. edges: valid outcomes, duplicate edges, end has no outputs, dangling
+    seen_edges: set[tuple[str, str, str]] = set()
+    for e in factory.edges:
+        src = node_by_id.get(e.source)
+        tgt = node_by_id.get(e.target)
+        if src is None or tgt is None:
+            push("error", "dangling-edge", "Connection points to a node that no longer exists.", edge_id=e.id)
+            continue
+        if src.type == "end":
+            push("error", "end-output", f'End node "{src.name}" cannot have outgoing connections.', src.id, e.id)
+            continue
+        valid = NODE_OUTCOMES[src.type]
+        if e.outcome not in valid:
+            push("error", "bad-outcome", f'"{src.name}" cannot emit "{e.outcome}" (valid: {", ".join(valid)}).', edge_id=e.id)
+        # several edges per outcome = parallel fan-out (allowed); the same source/outcome/target twice is a mistake
+        key = (e.source, e.outcome, e.target)
+        if key in seen_edges:
+            push("error", "duplicate-edge", f'"{src.name}" has two "{e.outcome}" connections to "{tgt.name}".', src.id, e.id)
+        else:
+            seen_edges.add(key)
+
+    # 8. required outgoing edges
+    for n in factory.nodes:
+        outs = {e.outcome for e in factory.edges if e.source == n.id}
+        label = _label(n)
+        if n.type == "join":
+            inputs = {e.source for e in factory.edges if e.target == n.id}
+            if len(inputs) < 2:
+                s = "" if len(inputs) == 1 else "es"
+                push("warning", "join-inputs", f'"{label}" joins {len(inputs)} branch{s}; connect at least two parallel branches.', n.id)
+        if n.type in ("check", "join"):
+            for o in ("pass", "fail"):
+                if o not in outs:
+                    push("error", "missing-edge", f'"{label}" needs a "{o}" connection.', n.id)
+        elif n.type in ("agent", "start") and "done" not in outs:
+            push("error", "missing-edge", f'"{label}" needs a "done" connection.', n.id)
+
+    return issues
+
+
+def validate_saved_factory(project: Project, engine: Engine, name: str) -> list[ValidationIssue]:
+    """Validate the saved `factory.yaml` (not the draft) of `name` against the registered checks and agents.
+
+    Raises `FactoryNotFound` / `FactoryInvalid` (from `store`) when the file is missing or unparsable.
+    """
+    store = FactoryStore(project)
+    if not store.exists(name):
+        raise FactoryNotFound(name)
+    factory = load_factory_file(store.file(name))
+    with Session(engine) as session:
+        registered = [checks_mod.to_summary(c) for c in checks_mod.scan_checks(project, session)]
+    agent_files = {a.file for a in agents_mod.list_agents(project)}
+    return validate_factory(factory, registered, agent_files)
+
+
+# ---------------------------------------------------------------------------------------------
+# flow order + parallel groups
+# ---------------------------------------------------------------------------------------------
+
+
+def flow_order(factory: Factory) -> list[str]:
+    """Node ids reachable from Start in flow order.
+
+    Layers are the longest path from Start ignoring back edges (found by DFS from Start in edge order);
+    nodes within a layer are ordered by y position. Unreachable nodes are not part of the flow.
+    """
+    start = next((n for n in factory.nodes if n.type == "start"), None)
+    if start is None:
+        return []
+    node_by_id = {n.id: n for n in factory.nodes}
+    out: dict[str, list[str]] = defaultdict(list)
+    for e in factory.edges:
+        if e.source in node_by_id and e.target in node_by_id:
+            out[e.source].append(e.target)
+
+    # iterative DFS: collect forward edges, reverse post-order = topological order of the DAG
+    state: dict[str, int] = {}  # 1 = on stack, 2 = done
+    forward: dict[str, list[str]] = defaultdict(list)
+    post: list[str] = []
+    stack: list[tuple[str, int]] = [(start.id, 0)]
+    state[start.id] = 1
+    while stack:
+        nid, i = stack.pop()
+        targets = out.get(nid, [])
+        if i < len(targets):
+            stack.append((nid, i + 1))
+            t = targets[i]
+            if state.get(t) == 1:
+                continue  # back edge
+            forward[nid].append(t)
+            if t not in state:
+                state[t] = 1
+                stack.append((t, 0))
+        else:
+            state[nid] = 2
+            post.append(nid)
+
+    layer = {nid: 0 for nid in post}
+    for nid in reversed(post):
+        for t in forward.get(nid, []):
+            layer[t] = max(layer[t], layer[nid] + 1)
+    order = {nid: i for i, nid in enumerate(n.id for n in factory.nodes)}
+    return sorted(post, key=lambda nid: (layer[nid], node_by_id[nid].position.y, order[nid]))
+
+
+def parallel_groups(factory: Factory) -> list[tuple[str, list[str]]]:
+    """`(join_id, node_ids)` for nodes started by the same fan-out whose done edges all lead to the same join.
+
+    A fan-out is one source node emitting one outcome along two or more edges. Node ids are ordered by y.
+    """
+    node_by_id = {n.id: n for n in factory.nodes}
+    fan: dict[tuple[str, str], list[str]] = defaultdict(list)
+    for e in factory.edges:
+        fan[(e.source, e.outcome)].append(e.target)
+    done_targets: dict[str, set[str]] = defaultdict(set)
+    for e in factory.edges:
+        if e.outcome == "done":
+            done_targets[e.source].add(e.target)
+
+    groups: list[tuple[str, list[str]]] = []
+    claimed: set[str] = set()
+    for targets in fan.values():
+        if len(targets) < 2:
+            continue
+        by_join: dict[str, list[str]] = defaultdict(list)
+        for t in dict.fromkeys(targets):
+            node = node_by_id.get(t)
+            outs = done_targets.get(t, set())
+            if node is None or node.type != "agent" or len(outs) != 1 or t in claimed:
+                continue
+            join_id = next(iter(outs))
+            join = node_by_id.get(join_id)
+            if join is not None and join.type == "join":
+                by_join[join_id].append(t)
+        for join_id, members in by_join.items():
+            if len(members) >= 2:
+                members.sort(key=lambda nid: node_by_id[nid].position.y)
+                claimed.update(members)
+                groups.append((join_id, members))
+    return groups

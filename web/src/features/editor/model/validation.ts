@@ -104,6 +104,18 @@ export function validateFactory(factory: Factory, ctx: ValidationContext = {}): 
     }
   }
 
+  // 4b. PR-feedback entry point must be an existing agent/check node
+  for (const s of starts) {
+    const target = s.feedback_target
+    if (!target) continue
+    const t = nodeById.get(target)
+    if (!t) {
+      push({ severity: 'error', code: 'feedback-target', nodeId: s.id, message: `"${s.name.trim() || 'Start'}": the PR feedback node no longer exists. Pick another one.` })
+    } else if (t.type !== 'agent' && t.type !== 'check') {
+      push({ severity: 'error', code: 'feedback-target', nodeId: s.id, message: `"${s.name.trim() || 'Start'}": PR feedback must start at an agent or check node, not "${t.name}".` })
+    }
+  }
+
   // 6 + 7. edges: valid outcomes, duplicate edges, end has no outputs, dangling
   const seenOutcome = new Set<string>()
   for (const e of factory.edges) {

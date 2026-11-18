@@ -1,0 +1,218 @@
+from __future__ import annotations
+
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from mifal.runtime.ports import Git, GitError
+from mifal.vcs.git import GitCli, git_version, parse_github_remote
+
+pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git not installed")
+
+ENV_ARGS = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main"]
+
+
+def sh(cwd: Path, *args: str) -> str:
+    return subprocess.run(["git", *ENV_ARGS, *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> tuple[GitCli, Path, Path]:
+    """(GitCli, project clone, bare origin) with origin/main fetched."""
+    bare = tmp_path / "origin.git"
+    seed = tmp_path / "seed"
+    seed.mkdir()
+    sh(seed, "init", "-q")
+    (seed / "README.md").write_text("hello\n")
+    sh(seed, "add", "-A")
+    sh(seed, "commit", "-qm", "init")
+    sh(tmp_path, "clone", "-q", "--bare", str(seed), str(bare))
+    project = tmp_path / "project"
+    sh(tmp_path, "clone", "-q", str(bare), str(project))
+    return GitCli(project), project, bare
+
+
+def wt_path(project: Path) -> Path:
+    return project / ".mifal" / "runtime" / "7" / "worktree"
+
+
+def test_protocol_and_version(repo):
+    assert isinstance(repo[0], Git)
+    assert git_version()
+    assert git_version("definitely-not-git") is None
+
+
+@pytest.mark.parametrize(("url", "expected"), [
+    ("https://github.com/o/r", "o/r"),
+    ("https://github.com/o/r.git", "o/r"),
+    ("https://user:tok@github.com/o/r.git\n", "o/r"),
+    ("git@github.com:o/r.git", "o/r"),
+    ("git@github.com:o/r", "o/r"),
+    ("ssh://git@github.com/o/r.git", "o/r"),
+    ("ssh://git@github.com/o/r", "o/r"),
+    ("https://github.com/o/my.repo.git", "o/my.repo"),
+    ("https://gitlab.com/o/r.git", None),
+    ("git@bitbucket.org:o/r.git", None),
+    ("/local/path/repo.git", None),
+    ("", None),
+])
+def test_parse_github_remote(url, expected):
+    assert parse_github_remote(url) == expected
+
+
+def test_origin_repo(repo, tmp_path):
+    git, project, _ = repo
+    assert git.origin_repo() is None  # local path remote
+    sh(project, "remote", "set-url", "origin", "git@github.com:acme/widgets.git")
+    assert git.origin_repo() == "acme/widgets"
+    sh(project, "remote", "remove", "origin")
+    assert git.origin_repo() is None
+
+
+def test_fetch_rev_parse_remote_branch_exists(repo):
+    git, project, _ = repo
+    git.fetch("main")
+    assert git.rev_parse("origin/main") == sh(project, "rev-parse", "HEAD")
+    assert git.remote_branch_exists("main")
+    assert not git.remote_branch_exists("nope")
+    with pytest.raises(GitError, match="rev-parse"):
+        git.rev_parse("does-not-exist")
+
+
+def test_worktree_new_branch_reuse_and_exclude(repo):
+    git, project, _ = repo
+    path = wt_path(project)
+    git.ensure_worktree(path, "mifal/issue-7", "origin/main")
+    assert (path / "README.md").exists()
+    assert sh(path, "rev-parse", "--abbrev-ref", "HEAD") == "mifal/issue-7"
+    (path / "wip.txt").write_text("keep me")
+    git.ensure_worktree(path, "mifal/issue-7", "origin/main")  # reuse: untouched
+    assert (path / "wip.txt").exists()
+    assert sh(project, "status", "--porcelain") == ""
+    git.ensure_worktree(wt_path(project).parent.parent / "8" / "worktree", "mifal/issue-8", "origin/main")
+    exclude = (project / ".git" / "info" / "exclude").read_text()
+    assert exclude.splitlines().count("/.mifal/runtime/") == 1
+
+
+def test_worktree_existing_local_branch(repo):
+    git, project, _ = repo
+    sh(project, "branch", "mifal/issue-7", "origin/main")
+    path = wt_path(project)
+    git.ensure_worktree(path, "mifal/issue-7", "origin/main")
+    assert sh(path, "rev-parse", "--abbrev-ref", "HEAD") == "mifal/issue-7"
+
+
+def test_worktree_remote_only_branch(repo, tmp_path):
+    git, project, bare = repo
+    other = tmp_path / "other"
+    sh(tmp_path, "clone", "-q", str(bare), str(other))
+    sh(other, "checkout", "-q", "-b", "mifal/issue-7")
+    (other / "feature.txt").write_text("remote work\n")
+    sh(other, "add", "-A")
+    sh(other, "commit", "-qm", "remote work")
+    sh(other, "push", "-q", "origin", "mifal/issue-7")
+    git.fetch("mifal/issue-7")
+    path = wt_path(project)
+    git.ensure_worktree(path, "mifal/issue-7", "origin/main")
+    assert (path / "feature.txt").read_text() == "remote work\n"
+    assert sh(project, "branch", "--list", "mifal/issue-7")
+
+
+def test_worktree_reset_recreates_from_base(repo):
+    git, project, _ = repo
+    path = wt_path(project)
+    git.ensure_worktree(path, "mifal/issue-7", "origin/main")
+    (path / "x.txt").write_text("x")
+    assert git.commit_all(path, "work")
+    git.push(path, "mifal/issue-7", force_with_lease=False)  # remote-tracking ref now exists
+    git.ensure_worktree(path, "mifal/issue-7", "origin/main", reset=True)
+    assert not (path / "x.txt").exists()
+    assert git.rev_parse("HEAD", cwd=path) == git.rev_parse("origin/main")
+
+
+def test_worktree_stale_registration_pruned(repo):
+    git, project, _ = repo
+    path = wt_path(project)
+    git.ensure_worktree(path, "mifal/issue-7", "origin/main")
+    shutil.rmtree(path)  # directory gone, registration remains
+    git.ensure_worktree(path, "mifal/issue-7", "origin/main")
+    assert (path / "README.md").exists()
+
+
+def test_worktree_leftover_directory_errors_when_not_empty(repo):
+    git, project, _ = repo
+    path = wt_path(project)
+    path.mkdir(parents=True)
+    (path / "junk").write_text("x")
+    with pytest.raises(GitError, match="not a worktree"):
+        git.ensure_worktree(path, "mifal/issue-7", "origin/main")
+
+
+def test_remove_worktree(repo):
+    git, project, _ = repo
+    path = wt_path(project)
+    git.ensure_worktree(path, "mifal/issue-7", "origin/main")
+    (path / "dirty.txt").write_text("x")
+    git.remove_worktree(path, delete_branch="mifal/issue-7")
+    assert not path.exists()
+    assert sh(project, "branch", "--list", "mifal/issue-7") == ""
+    git.remove_worktree(path, delete_branch="mifal/issue-7")  # idempotent
+
+
+def test_commit_patch_stat_diff_push(repo):
+    git, project, bare = repo
+    path = wt_path(project)
+    git.ensure_worktree(path, "mifal/issue-7", "origin/main")
+    base = git.rev_parse("origin/main")
+    assert git.commit_all(path, "nothing") is None
+    assert not git.has_diff(path, base)
+
+    (path / "a.txt").write_text("1\n2\n3\n")
+    (path / "README.md").write_text("changed\n")
+    (path / "bin.dat").write_bytes(bytes(range(256)) * 4)
+    sha = git.commit_all(path, "mifal(#7): coder (step 03)")
+    assert sha == git.rev_parse("HEAD", cwd=path)
+    assert git.commit_all(path, "again") is None
+    assert git.has_diff(path, base)
+
+    patch = git.show_patch(path, sha)
+    assert patch.startswith("diff --git") and "+3" in patch
+    stat = dict((p, (a, d)) for p, a, d in git.diff_stat(path, base))
+    assert stat == {"a.txt": (3, 0), "README.md": (1, 1), "bin.dat": (0, 0)}
+
+    git.push(path, "mifal/issue-7")
+    assert sh(bare, "rev-parse", "mifal/issue-7") == sha
+    (path / "a.txt").write_text("again\n")
+    sha2 = git.commit_all(path, "more")
+    git.push(path, "mifal/issue-7")
+    assert sh(bare, "rev-parse", "mifal/issue-7") == sha2
+
+
+def test_has_diff_false_when_changes_cancel_out(repo):
+    git, project, _ = repo
+    path = wt_path(project)
+    git.ensure_worktree(path, "mifal/issue-7", "origin/main")
+    base = git.rev_parse("origin/main")
+    (path / "t.txt").write_text("x")
+    git.commit_all(path, "add")
+    (path / "t.txt").unlink()
+    git.commit_all(path, "remove")
+    assert not git.has_diff(path, base)
+
+
+def test_commit_uses_fallback_identity_without_config(repo, tmp_path, monkeypatch):
+    git, project, _ = repo
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(home / "none"))
+    for key in ("user.name", "user.email"):
+        subprocess.run(["git", "config", "--local", "--unset", key], cwd=project, capture_output=True)
+    path = wt_path(project)
+    git.ensure_worktree(path, "mifal/issue-7", "origin/main")
+    (path / "n.txt").write_text("n")
+    sha = git.commit_all(path, "msg")
+    assert sh(path, "log", "-1", "--format=%an <%ae>", sha) == "mifal <mifal@users.noreply.github.com>"

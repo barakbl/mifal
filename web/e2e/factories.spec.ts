@@ -3,14 +3,14 @@ import { createFactory, uniqueName, deleteFactory } from './helpers'
 
 test.describe('factories page', () => {
   test('lists factories including the seeded default', async ({ page }) => {
-    await page.goto('/')
+    await page.goto('/factories')
     await expect(page.getByTestId('new-factory-button')).toBeVisible()
     await expect(page.locator('[data-testid="factory-card"][data-name="default"]')).toBeVisible()
   })
 
   test('create from template navigates to the editor', async ({ page, request }) => {
     const name = uniqueName('tpl')
-    await page.goto('/')
+    await page.goto('/factories')
     await page.getByTestId('new-factory-button').click()
     await page.getByTestId('new-factory-name').fill(name)
     await page.getByTestId('new-factory-source-template').click()
@@ -23,7 +23,7 @@ test.describe('factories page', () => {
 
   test('create empty factory', async ({ page, request }) => {
     const name = uniqueName('empty')
-    await page.goto('/')
+    await page.goto('/factories')
     await page.getByTestId('new-factory-button').click()
     await page.getByTestId('new-factory-name').fill(name)
     await page.getByTestId('new-factory-source-empty').click()
@@ -35,7 +35,7 @@ test.describe('factories page', () => {
   })
 
   test('shows a validation error for an invalid or taken name', async ({ page }) => {
-    await page.goto('/')
+    await page.goto('/factories')
     await page.getByTestId('new-factory-button').click()
     await page.getByTestId('new-factory-name').fill('bad name!')
     await expect(page.getByRole('dialog')).toContainText(/letters|invalid|characters/i)
@@ -47,7 +47,7 @@ test.describe('factories page', () => {
 
   test('duplicate and delete with confirm', async ({ page, request }) => {
     const name = await createFactory(request)
-    await page.goto('/')
+    await page.goto('/factories')
     const card = page.locator(`[data-testid="factory-card"][data-name="${name}"]`)
     await expect(card).toBeVisible()
 
@@ -61,7 +61,7 @@ test.describe('factories page', () => {
     const src = await (await request.get(`/api/factories/${name}`)).json()
     expect(dup.factory.nodes).toEqual(src.factory.nodes)
 
-    await page.goto('/')
+    await page.goto('/factories')
     const card2 = page.locator(`[data-testid="factory-card"][data-name="${name}"]`)
     await card2.getByTestId('factory-card-menu').click()
     await page.getByRole('menuitem', { name: /delete/i }).click()
@@ -74,7 +74,7 @@ test.describe('factories page', () => {
   })
 
   test('command palette opens with ⌘K and runs a command', async ({ page, request }) => {
-    await page.goto('/')
+    await page.goto('/factories')
     await expect(page.getByTestId('new-factory-button')).toBeVisible()
     await page.keyboard.press('ControlOrMeta+k')
     const input = page.getByTestId('command-input')
@@ -98,7 +98,7 @@ test.describe('factories page', () => {
   test('unknown routes show a 404 page with a way back', async ({ page }) => {
     await page.goto('/nope/nothing-here')
     await expect(page.getByRole('heading', { name: /not found/i })).toBeVisible()
-    await page.getByRole('link', { name: /back to factories/i }).click()
+    await page.getByRole('link', { name: 'Go home' }).click()
     await expect(page.getByTestId('new-factory-button')).toBeVisible()
   })
 

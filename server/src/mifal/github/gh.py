@@ -1,0 +1,331 @@
+"""GitHub access through the `gh` CLI (`gh api …`), implementing `ports.GitHub` (docs/phase2.md §4)."""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote
+
+from ..runtime.ports import (
+    GhComment,
+    GhIssue,
+    GhIssueDetail,
+    GhPr,
+    GhReview,
+    GhReviewComment,
+    GitHubError,
+    LabelSpec,
+    RepoInfo,
+)
+
+_PER_PAGE = 100
+_NOT_LOGGED_IN = re.compile(r"not logged in|gh auth login|authentication required|no oauth token", re.I)
+_HTTP_STATUS = re.compile(r"HTTP (\d{3})")
+
+
+class _NotFound(GitHubError):
+    """HTTP 404 from the API (callers may choose to ignore it)."""
+
+
+def _parse_stream(text: str) -> list[Any]:
+    """Parse one or more concatenated JSON values (what `gh api --paginate` prints)."""
+    dec = json.JSONDecoder()
+    out: list[Any] = []
+    i, n = 0, len(text)
+    while i < n:
+        while i < n and text[i].isspace():
+            i += 1
+        if i >= n:
+            break
+        value, i = dec.raw_decode(text, i)
+        out.append(value)
+    return out
+
+
+def _login(user: Any) -> str | None:
+    return user.get("login") if isinstance(user, dict) else None
+
+
+def _tail(text: str, limit: int = 300) -> str:
+    text = text.strip()
+    return text if len(text) <= limit else "…" + text[-limit:]
+
+
+class GhCliGitHub:
+    """`ports.GitHub` over `gh api`. `repo` is `owner/name`."""
+
+    def __init__(self, repo: str, cwd: Path | None = None, gh: str = "gh", timeout_s: float = 60) -> None:
+        if "/" not in repo:
+            raise GitHubError(f"Invalid repository {repo!r}: expected owner/name")
+        self._repo = repo
+        self._owner = repo.split("/", 1)[0]
+        self._cwd = cwd
+        self._gh = gh
+        self._timeout = timeout_s
+        self._info: RepoInfo | None = None
+
+    # ------------------------------------------------------------------ transport
+
+    def _run(self, method: str, path: str, body: Any = None, paginate: bool = False) -> Any:
+        cmd = [self._gh, "api", "-X", method, path]
+        if paginate:
+            cmd.append("--paginate")
+        if body is not None:
+            cmd += ["--input", "-"]
+        try:
+            proc = subprocess.run(
+                cmd,
+                input=json.dumps(body) if body is not None else None,
+                capture_output=True,
+                text=True,
+                timeout=self._timeout,
+                cwd=self._cwd,
+            )
+        except FileNotFoundError as e:
+            raise GitHubError("GitHub CLI (gh) is not installed") from e
+        except subprocess.TimeoutExpired as e:
+            raise GitHubError(f"GitHub request timed out after {self._timeout:g}s ({method} {path})") from e
+        if proc.returncode != 0:
+            raise self._error(method, path, proc.stdout, proc.stderr)
+        text = proc.stdout.strip()
+        if not text:
+            return None
+        try:
+            values = _parse_stream(text)
+        except ValueError as e:
+            raise GitHubError(f"Unexpected response from gh ({method} {path})") from e
+        if paginate:
+            merged: list[Any] = []
+            for v in values:
+                if isinstance(v, list):
+                    merged.extend(v)
+                else:
+                    merged.append(v)
+            return merged
+        return values[0]
+
+    @staticmethod
+    def _error(method: str, path: str, stdout: str, stderr: str) -> GitHubError:
+        detail = stderr.strip() or stdout.strip()
+        message = ""
+        try:  # gh prints the API error body on stdout as JSON
+            payload = json.loads(stdout)
+            if isinstance(payload, dict):
+                message = str(payload.get("message", ""))
+        except ValueError:
+            pass
+        if _NOT_LOGGED_IN.search(detail):
+            return GitHubError("gh is not logged in: run `gh auth login`")
+        m = _HTTP_STATUS.search(detail)
+        status = int(m.group(1)) if m else None
+        text = message or _tail(detail) or "request failed"
+        if status == 404:
+            return _NotFound(f"GitHub returned HTTP 404 for {method} {path}: {text}")
+        if status is not None:
+            return GitHubError(f"GitHub returned HTTP {status} for {method} {path}: {text}")
+        if "rate limit" in detail.lower():
+            return GitHubError(f"GitHub rate limit exceeded: {text}")
+        return GitHubError(f"gh api {method} {path} failed: {text}")
+
+    def _get(self, path: str, paginate: bool = False) -> Any:
+        return self._run("GET", path, paginate=paginate)
+
+    def _repo_path(self, suffix: str) -> str:
+        return f"repos/{self._repo}/{suffix}"
+
+    # ------------------------------------------------------------------ mapping
+
+    @staticmethod
+    def _issue(d: dict[str, Any]) -> GhIssue:
+        return GhIssue(
+            number=d["number"],
+            title=d.get("title") or "",
+            body=d.get("body") or "",
+            state="closed" if d.get("state") == "closed" else "open",
+            url=d.get("html_url") or "",
+            author=_login(d.get("user")),
+            labels=[lb["name"] if isinstance(lb, dict) else str(lb) for lb in d.get("labels") or []],
+            assignees=[a["login"] for a in d.get("assignees") or [] if isinstance(a, dict) and "login" in a],
+            comments_count=d.get("comments") or 0,
+            created_at=d.get("created_at") or "",
+            updated_at=d.get("updated_at") or "",
+        )
+
+    @staticmethod
+    def _comment(d: dict[str, Any]) -> GhComment:
+        return GhComment(
+            id=d["id"],
+            author=_login(d.get("user")),
+            body=d.get("body") or "",
+            created_at=d.get("created_at") or "",
+            updated_at=d.get("updated_at") or "",
+        )
+
+    @staticmethod
+    def _pr(d: dict[str, Any]) -> GhPr:
+        state = "merged" if d.get("merged_at") else ("closed" if d.get("state") == "closed" else "open")
+        return GhPr(
+            number=d["number"],
+            url=d.get("html_url") or "",
+            state=state,
+            head=(d.get("head") or {}).get("ref", ""),
+            base=(d.get("base") or {}).get("ref", ""),
+            title=d.get("title") or "",
+            body=d.get("body") or "",
+        )
+
+    # ------------------------------------------------------------------ GitHub protocol
+
+    def repo(self) -> RepoInfo:
+        if self._info is None:
+            data = self._get(f"repos/{self._repo}")
+            user = self._get("user")
+            owner, name = self._repo.split("/", 1)
+            self._info = RepoInfo(
+                owner=owner,
+                name=name,
+                default_branch=data.get("default_branch") or "main",
+                viewer_login=user.get("login") if isinstance(user, dict) else None,
+                url=data.get("html_url") or f"https://github.com/{self._repo}",
+            )
+        return self._info
+
+    def list_open_issues(self, limit: int = 200) -> list[GhIssue]:
+        raw = self._get(self._repo_path(f"issues?state=open&per_page={_PER_PAGE}"), paginate=True)
+        issues = [self._issue(d) for d in raw if isinstance(d, dict) and "pull_request" not in d]
+        issues.sort(key=lambda i: i.created_at, reverse=True)
+        return issues[:limit]
+
+    def get_issue(self, number: int) -> GhIssueDetail:
+        issue = self._issue(self._get(self._repo_path(f"issues/{number}")))
+        comments = self._latest_comments(number, issue.comments_count)
+        return GhIssueDetail(**issue.model_dump(), comments=comments)
+
+    def _latest_comments(self, number: int, count: int) -> list[GhComment]:
+        if count <= 0:
+            return []
+        base = self._repo_path(f"issues/{number}/comments?per_page={_PER_PAGE}")
+        last_page = (count + _PER_PAGE - 1) // _PER_PAGE
+        raw: list[dict[str, Any]] = self._get(f"{base}&page={last_page}") or []
+        if len(raw) < _PER_PAGE and last_page > 1:
+            previous = self._get(f"{base}&page={last_page - 1}") or []
+            raw = previous + raw
+        return [self._comment(d) for d in raw[-_PER_PAGE:]]
+
+    def ensure_labels(self, labels: list[LabelSpec]) -> None:
+        existing = {d["name"].lower() for d in self._get(self._repo_path(f"labels?per_page={_PER_PAGE}"), paginate=True)}
+        for name, color, description in labels:
+            if name.lower() in existing:
+                continue
+            body = {"name": name, "color": color.lstrip("#"), "description": description}
+            self._run("POST", self._repo_path("labels"), body)
+            existing.add(name.lower())
+
+    def add_labels(self, number: int, labels: list[str]) -> None:
+        if labels:
+            self._run("POST", self._repo_path(f"issues/{number}/labels"), {"labels": labels})
+
+    def remove_labels(self, number: int, labels: list[str]) -> None:
+        for name in labels:
+            try:
+                self._run("DELETE", self._repo_path(f"issues/{number}/labels/{quote(name, safe='')}"))
+            except _NotFound:
+                continue
+
+    def create_comment(self, number: int, body: str) -> int:
+        data = self._run("POST", self._repo_path(f"issues/{number}/comments"), {"body": body})
+        return int(data["id"])
+
+    def update_comment(self, comment_id: int, body: str) -> None:
+        self._run("PATCH", self._repo_path(f"issues/comments/{comment_id}"), {"body": body})
+
+    def find_pr(self, head: str) -> GhPr | None:
+        raw = self._get(self._repo_path(f"pulls?state=all&per_page={_PER_PAGE}&head={quote(f'{self._owner}:{head}', safe='')}"))
+        prs = [d for d in raw or [] if (d.get("head") or {}).get("ref") == head]
+        if not prs:
+            return None
+        prs.sort(key=lambda d: (d.get("created_at") or "", d["number"]), reverse=True)
+        return self._pr(prs[0])
+
+    def create_pr(self, head: str, base: str, title: str, body: str) -> GhPr:
+        data = self._run("POST", self._repo_path("pulls"), {"head": head, "base": base, "title": title, "body": body})
+        return self._pr(data)
+
+    def list_prs(self, head_prefix: str = "mifal/issue-", state: str = "all", limit: int = 100) -> list[GhPr]:
+        api_state = "closed" if state == "merged" else state
+        raw = self._get(self._repo_path(f"pulls?state={api_state}&per_page={_PER_PAGE}&sort=created&direction=desc"), paginate=True)
+        prs = [
+            self._pr(d)
+            for d in raw
+            if isinstance(d, dict) and (d.get("head") or {}).get("ref", "").startswith(head_prefix)
+        ]
+        if state in ("open", "closed", "merged"):
+            prs = [p for p in prs if p.state == state]
+        return prs[:limit]
+
+    def list_reviews(self, pr_number: int) -> list[GhReview]:
+        raw = self._get(self._repo_path(f"pulls/{pr_number}/reviews?per_page={_PER_PAGE}"), paginate=True)
+        return [
+            GhReview(
+                id=d["id"],
+                author=_login(d.get("user")),
+                state=d.get("state") or "",
+                body=d.get("body") or "",
+                submitted_at=d.get("submitted_at") or "",
+            )
+            for d in raw
+        ]
+
+    def list_review_comments(self, pr_number: int, review_id: int) -> list[GhReviewComment]:
+        raw = self._get(
+            self._repo_path(f"pulls/{pr_number}/reviews/{review_id}/comments?per_page={_PER_PAGE}"), paginate=True
+        )
+        return [
+            GhReviewComment(
+                id=d["id"],
+                review_id=review_id,
+                author=_login(d.get("user")),
+                path=d.get("path") or "",
+                line=d.get("line") if d.get("line") is not None else d.get("original_line"),
+                body=d.get("body") or "",
+            )
+            for d in raw
+        ]
+
+
+# ------------------------------------------------------------------ doctor helpers
+
+
+def gh_version(gh: str = "gh") -> str | None:
+    """The installed gh version (e.g. "2.95.0"), or None when gh is missing."""
+    try:
+        proc = subprocess.run([gh, "--version"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0:
+        return None
+    m = re.search(r"gh version (\S+)", proc.stdout)
+    return m.group(1) if m else (proc.stdout.strip().splitlines() or [None])[0]
+
+
+def gh_auth_login(gh: str = "gh") -> tuple[bool, str | None, str]:
+    """(authenticated, login, detail) via `gh api user`."""
+    try:
+        proc = subprocess.run([gh, "api", "user"], capture_output=True, text=True, timeout=20)
+    except FileNotFoundError:
+        return False, None, "GitHub CLI (gh) is not installed"
+    except subprocess.TimeoutExpired:
+        return False, None, "gh api user timed out"
+    if proc.returncode != 0:
+        detail = _tail(proc.stderr or proc.stdout)
+        if _NOT_LOGGED_IN.search(detail):
+            return False, None, "gh is not logged in: run `gh auth login`"
+        return False, None, detail or "gh api user failed"
+    try:
+        login = json.loads(proc.stdout).get("login")
+    except (ValueError, AttributeError):
+        return False, None, "Unexpected response from gh api user"
+    return True, login, f"Logged in as {login}"

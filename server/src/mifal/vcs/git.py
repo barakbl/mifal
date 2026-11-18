@@ -1,0 +1,181 @@
+"""Git operations on the project's repository, implementing `ports.Git` (docs/phase2.md §5)."""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+from ..runtime.ports import GitError
+
+_EXCLUDE_LINE = "/.mifal/runtime/"
+_MIFAL_IDENTITY = ["-c", "user.name=mifal", "-c", "user.email=mifal@users.noreply.github.com"]
+_REMOTE_PATTERNS = (
+    re.compile(r"^https?://(?:[^@/]+@)?github\.com/([^/]+)/([^/]+?)(?:\.git)?/?$"),
+    re.compile(r"^git@github\.com:([^/]+)/([^/]+?)(?:\.git)?/?$"),
+    re.compile(r"^ssh://(?:[^@/]+@)?github\.com(?::\d+)?/([^/]+)/([^/]+?)(?:\.git)?/?$"),
+)
+
+
+def parse_github_remote(url: str) -> str | None:
+    """`owner/name` for a github.com remote URL (https, scp-style ssh, ssh://), else None."""
+    url = url.strip()
+    for pattern in _REMOTE_PATTERNS:
+        m = pattern.match(url)
+        if m:
+            return f"{m.group(1)}/{m.group(2)}"
+    return None
+
+
+def git_version(git: str = "git") -> str | None:
+    """The installed git version (e.g. "2.50.1"), or None when git is missing."""
+    try:
+        proc = subprocess.run([git, "--version"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0:
+        return None
+    m = re.search(r"git version (\S+)", proc.stdout)
+    return m.group(1) if m else None
+
+
+class GitCli:
+    """`ports.Git` over the git executable. `root` is the project root (the main checkout)."""
+
+    def __init__(self, root: Path, git: str = "git", timeout_s: float = 300) -> None:
+        self._root = root
+        self._git = git
+        self._timeout = timeout_s
+
+    # ------------------------------------------------------------------ transport
+
+    def _run(self, args: list[str], cwd: Path | None = None, check: bool = True,
+             identity: bool = False) -> subprocess.CompletedProcess[str]:
+        cmd = [self._git, *(_MIFAL_IDENTITY if identity and not self._has_identity(cwd) else []), *args]
+        try:
+            proc = subprocess.run(cmd, cwd=cwd or self._root, capture_output=True, text=True, timeout=self._timeout,
+                                  env=self._env())
+        except FileNotFoundError as e:
+            raise GitError("git is not installed") from e
+        except subprocess.TimeoutExpired as e:
+            raise GitError(f"`git {' '.join(args)}` timed out after {self._timeout:g}s") from e
+        if check and proc.returncode != 0:
+            tail = "\n".join(proc.stderr.strip().splitlines()[-8:]) or proc.stdout.strip()[-400:]
+            raise GitError(f"`git {' '.join(args)}` failed ({proc.returncode}): {tail}")
+        return proc
+
+    @staticmethod
+    def _env() -> dict[str, str]:
+        return {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+
+    def _has_identity(self, cwd: Path | None) -> bool:
+        for key in ("user.name", "user.email"):
+            if not self._run(["config", "--get", key], cwd=cwd, check=False).stdout.strip():
+                return False
+        return True
+
+    def _out(self, args: list[str], cwd: Path | None = None) -> str:
+        return self._run(args, cwd=cwd).stdout
+
+    # ------------------------------------------------------------------ Git protocol
+
+    def origin_repo(self) -> str | None:
+        proc = self._run(["remote", "get-url", "origin"], check=False)
+        return parse_github_remote(proc.stdout) if proc.returncode == 0 else None
+
+    def fetch(self, branch: str) -> None:
+        self._run(["fetch", "origin", branch])
+
+    def rev_parse(self, ref: str, cwd: Path | None = None) -> str:
+        return self._out(["rev-parse", "--verify", f"{ref}^{{commit}}"], cwd=cwd).strip()
+
+    def remote_branch_exists(self, branch: str) -> bool:
+        return bool(self._out(["ls-remote", "--heads", "origin", branch]).strip())
+
+    def _local_branch_exists(self, branch: str) -> bool:
+        return self._run(["show-ref", "--verify", "--quiet", f"refs/heads/{branch}"], check=False).returncode == 0
+
+    def _remote_tracking_exists(self, branch: str) -> bool:
+        return self._run(["show-ref", "--verify", "--quiet", f"refs/remotes/origin/{branch}"],
+                         check=False).returncode == 0
+
+    def _worktree_branch(self, path: Path) -> str | None:
+        """Branch checked out in a valid worktree at `path`, else None."""
+        if not (path / ".git").exists():
+            return None
+        proc = self._run(["rev-parse", "--abbrev-ref", "HEAD"], cwd=path, check=False)
+        return proc.stdout.strip() if proc.returncode == 0 else None
+
+    def _ensure_excluded(self) -> None:
+        common = Path(self._out(["rev-parse", "--path-format=absolute", "--git-common-dir"]).strip())
+        exclude = common / "info" / "exclude"
+        existing = exclude.read_text(encoding="utf-8") if exclude.exists() else ""
+        if _EXCLUDE_LINE in existing.splitlines():
+            return
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        prefix = "" if not existing or existing.endswith("\n") else "\n"
+        exclude.write_text(f"{existing}{prefix}{_EXCLUDE_LINE}\n", encoding="utf-8")
+
+    def ensure_worktree(self, path: Path, branch: str, base_ref: str, reset: bool = False) -> None:
+        path = path.absolute()
+        self._ensure_excluded()
+        if reset:
+            self.remove_worktree(path, delete_branch=branch)
+        elif self._worktree_branch(path) == branch:
+            return
+        self._run(["worktree", "prune"])
+        if path.exists():
+            if any(path.iterdir()):
+                raise GitError(f"Cannot create worktree: {path} exists and is not a worktree on {branch}")
+            path.rmdir()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if self._local_branch_exists(branch):
+            self._run(["worktree", "add", str(path), branch])
+        elif not reset and self._remote_tracking_exists(branch):
+            self._run(["worktree", "add", "-b", branch, str(path), f"origin/{branch}"])
+        else:
+            self._run(["worktree", "add", "-b", branch, str(path), base_ref])
+
+    def remove_worktree(self, path: Path, delete_branch: str | None = None) -> None:
+        path = path.absolute()
+        self._run(["worktree", "remove", "--force", str(path)], check=False)
+        if path.exists() and not (path / ".git").exists():
+            # Not a registered worktree (leftover directory): drop it so it can be recreated.
+            shutil.rmtree(path, ignore_errors=True)
+        self._run(["worktree", "prune"])
+        if delete_branch and self._local_branch_exists(delete_branch):
+            self._run(["branch", "-D", delete_branch])
+
+    def commit_all(self, worktree: Path, message: str) -> str | None:
+        self._run(["add", "-A"], cwd=worktree)
+        if self._run(["diff", "--cached", "--quiet"], cwd=worktree, check=False).returncode == 0:
+            return None
+        self._run(["commit", "-m", message], cwd=worktree, identity=True)
+        return self.rev_parse("HEAD", cwd=worktree)
+
+    def show_patch(self, worktree: Path, sha: str) -> str:
+        return self._out(["show", "--format=", "--patch", sha], cwd=worktree)
+
+    def diff_stat(self, worktree: Path, base: str, head: str = "HEAD") -> list[tuple[str, int, int]]:
+        out = self._out(["diff", "--numstat", f"{base}..{head}"], cwd=worktree)
+        stats: list[tuple[str, int, int]] = []
+        for line in out.splitlines():
+            parts = line.split("\t", 2)
+            if len(parts) != 3:
+                continue
+            added, deleted, name = parts
+            stats.append((name, int(added) if added.isdigit() else 0, int(deleted) if deleted.isdigit() else 0))
+        return stats
+
+    def has_diff(self, worktree: Path, base: str) -> bool:
+        if self.rev_parse("HEAD", cwd=worktree) == self.rev_parse(base, cwd=worktree):
+            return False
+        return self._run(["diff", "--quiet", base, "HEAD"], cwd=worktree, check=False).returncode != 0
+
+    def push(self, worktree: Path, branch: str, force_with_lease: bool = True) -> None:
+        args = ["push", "-u", "origin", branch]
+        if force_with_lease:
+            args.insert(1, "--force-with-lease")
+        self._run(args, cwd=worktree)

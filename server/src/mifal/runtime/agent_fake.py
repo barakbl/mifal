@@ -1,0 +1,299 @@
+"""Scripted stand-in for the Claude agent, used by tests and the e2e server (docs/phase2.md §6, §15).
+
+Script format (YAML)::
+
+    defaults: {delay_s: 0.2, cost_usd: 0.01, turns: 3}
+    responses:                     # first matching rule wins; every match key is optional
+      - match: {issue: 7, node: "Code review", attempt: 1, role: reviewer, ticket: "7"}
+        structured: {verdict: request_changes, summary: "...", findings: [...]}
+      - match: {role: coder}
+        text: "Implemented the change."
+        edits: [{path: "MIFAL_FAKE.md", append: "- {ticket} attempt {attempt}\\n"}]   # or {path, content}
+        tool_calls: [{tool: Edit, input: {file_path: "MIFAL_FAKE.md"}, output: "ok"}]
+      - match: {issue: 9, node: Coder}
+        error: "simulated failure"
+      - match: {node: Planner, issue: 11}
+        limit: agent_timeout
+
+`node` matches the node name or the agent file. Rules without a matching `text`/`structured` fall back to a
+role-based default (plan, coder summary, approving verdict, repository exploration).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from ..schemas import DetectedCommand, ExplorerOutput, Finding, TokenUsage, TraceEntry, VerdictOutput
+from .ports import AgentRequest, AgentResult, TraceSink
+from .roles import render_verdict_md
+
+_DEFAULTS: dict[str, Any] = {"delay_s": 0.2, "cost_usd": 0.01, "turns": 3}
+_ISSUE_RE = re.compile(r"^# Issue #\d+: (.+)$", re.MULTILINE)
+_LIMITS = {"agent_timeout", "agent_turns", "run_cost"}
+
+
+class FakeScriptError(ValueError):
+    pass
+
+
+@dataclass
+class _Plan:
+    """The resolved response for one request."""
+
+    text: str
+    structured: dict[str, Any] | None
+    edits: list[dict[str, Any]]
+    tool_calls: list[dict[str, Any]]
+    delay_s: float
+    cost_usd: float
+    turns: int
+    error: str | None
+    limit: str | None
+
+
+class FakeAgentRunner:
+    def __init__(self, script_path: Path | None = None) -> None:
+        self._defaults = dict(_DEFAULTS)
+        self._rules: list[dict[str, Any]] = []
+        if script_path is not None:
+            data = yaml.safe_load(script_path.read_text(encoding="utf-8")) or {}
+            if not isinstance(data, dict):
+                raise FakeScriptError(f"{script_path}: script must be a mapping")
+            self._defaults.update(data.get("defaults") or {})
+            self._rules = [r for r in data.get("responses") or [] if isinstance(r, dict)]
+
+    async def run(self, req: AgentRequest, on_trace: TraceSink) -> AgentResult:
+        plan = self._plan(req)
+        entries: list[TraceEntry] = []
+        for n, call in enumerate(plan.tool_calls, 1):
+            entries += _tool_entries(f"fake-tool-{n}", str(call.get("tool", "Tool")), call.get("input") or {},
+                                     str(call.get("output", "")))
+        edit_error: str | None = None
+        try:
+            for n, edit in enumerate(plan.edits, 1):
+                _apply_edit(req.cwd, edit)
+                entries += _tool_entries(f"fake-edit-{n}", "Edit" if "append" in edit else "Write",
+                                         {"file_path": edit["path"]}, f"Updated {edit['path']}")
+        except (OSError, KeyError, FakeScriptError) as e:
+            edit_error = f"Fake edit failed: {e}"
+        final_text = plan.text
+
+        on_trace(TraceEntry(seq=0, ts="", kind="prompt", text=req.prompt,
+                            data={"system_prompt": req.system_prompt, "model": req.model, "tools": req.tools}))
+        pause = plan.delay_s / (len(entries) + 2)
+        for entry in entries:
+            await asyncio.sleep(pause)
+            on_trace(entry)
+        await asyncio.sleep(pause)
+        if final_text:
+            on_trace(TraceEntry(seq=0, ts="", kind="text", text=final_text))
+        await asyncio.sleep(pause)
+
+        usage = TokenUsage(input=plan.turns * 1200, output=plan.turns * 300)
+        common: dict[str, Any] = {
+            "cost_usd": plan.cost_usd, "tokens": usage, "num_turns": plan.turns, "session_id": "fake-session",
+            "duration_ms": int(plan.delay_s * 1000), "model": req.model, "text": final_text,
+        }
+        failure = plan.error or edit_error
+        if failure:
+            on_trace(TraceEntry(seq=0, ts="", kind="error", text=failure))
+            return AgentResult(status="error", error=failure, **common)
+        if plan.limit:
+            on_trace(TraceEntry(seq=0, ts="", kind="limit", text=f"Simulated limit: {plan.limit}",
+                                data={"limit": plan.limit}))
+            return AgentResult(status="limit", limit=plan.limit, error=f"Simulated limit: {plan.limit}", **common)
+        on_trace(TraceEntry(seq=0, ts="", kind="result", text="success", data={
+            "subtype": "success", "is_error": False, "cost_usd": plan.cost_usd, "usage": usage.model_dump(),
+            "num_turns": plan.turns, "stop_reason": "end_turn", "terminal_reason": "completed",
+        }))
+        return AgentResult(status="ok", structured=plan.structured, **common)
+
+    # ---- resolution ----
+
+    def _plan(self, req: AgentRequest) -> _Plan:
+        rule = next((r for r in self._rules if _matches(r.get("match") or {}, req)), {})
+        merged = {**self._defaults, **{k: v for k, v in rule.items() if k != "match"}}
+        limit = merged.get("limit")
+        if limit is not None and limit not in _LIMITS:
+            raise FakeScriptError(f"unknown limit {limit!r}; expected one of {sorted(_LIMITS)}")
+        structured = merged.get("structured")
+        text = merged.get("text")
+        base = _role_default(req)
+        if structured is None and req.output_schema is not None:
+            structured = base.structured or generate_from_schema(req.output_schema)
+        if text is None:
+            text = _structured_text(structured) if structured is not None else base.text
+        edits = merged["edits"] if "edits" in merged else base.edits
+        tool_calls = merged["tool_calls"] if "tool_calls" in merged else base.tool_calls
+        subst = {"{ticket}": req.ticket, "{attempt}": str(req.attempt), "{node}": req.node_name}
+        return _Plan(
+            text=_fill(str(text), subst), structured=structured,
+            edits=[{k: _fill(v, subst) if isinstance(v, str) else v for k, v in e.items()} for e in edits],
+            tool_calls=tool_calls, delay_s=float(merged["delay_s"]), cost_usd=float(merged["cost_usd"]),
+            turns=int(merged["turns"]), error=merged.get("error"), limit=limit,
+        )
+
+
+def _matches(match: dict[str, Any], req: AgentRequest) -> bool:
+    for key, want in match.items():
+        if key == "issue":
+            if req.ticket != str(want):
+                return False
+        elif key == "ticket":
+            if req.ticket != str(want):
+                return False
+        elif key == "node":
+            if want not in (req.node_name, req.agent_file):
+                return False
+        elif key == "role":
+            if req.role != want:
+                return False
+        elif key == "attempt":
+            if req.attempt != int(want):
+                return False
+        else:
+            raise FakeScriptError(f"unknown match key {key!r}")
+    return True
+
+
+def _fill(text: str, subst: dict[str, str]) -> str:
+    for k, v in subst.items():
+        text = text.replace(k, v)
+    return text
+
+
+def _apply_edit(cwd: Path, edit: dict[str, Any]) -> None:
+    root = cwd.resolve()
+    target = (root / str(edit["path"])).resolve()
+    if root != target and root not in target.parents:
+        raise FakeScriptError(f"path {edit['path']!r} is outside the working directory")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if "append" in edit:
+        with open(target, "a", encoding="utf-8") as fh:
+            fh.write(str(edit["append"]))
+    elif "content" in edit:
+        target.write_text(str(edit["content"]), encoding="utf-8")
+    else:
+        raise FakeScriptError("edit needs 'content' or 'append'")
+
+
+def _tool_entries(tool_id: str, tool: str, tool_input: dict[str, Any], output: str) -> list[TraceEntry]:
+    return [
+        TraceEntry(seq=0, ts="", kind="tool_use", tool=tool, tool_use_id=tool_id, input=tool_input),
+        TraceEntry(seq=0, ts="", kind="tool_result", tool=tool, tool_use_id=tool_id, text=output, is_error=False),
+    ]
+
+
+def _structured_text(structured: dict[str, Any]) -> str:
+    try:
+        return render_verdict_md(VerdictOutput.model_validate(structured))
+    except ValueError:
+        return json.dumps(structured, indent=2)
+
+
+# --------------------------------------------------------------------------------------------
+# Role defaults (the built-in script)
+# --------------------------------------------------------------------------------------------
+
+
+@dataclass
+class _Base:
+    text: str = ""
+    structured: dict[str, Any] | None = None
+    edits: list[dict[str, Any]] | None = None
+    tool_calls: list[dict[str, Any]] | None = None
+
+    def __post_init__(self) -> None:
+        self.edits = self.edits or []
+        self.tool_calls = self.tool_calls or []
+
+
+def _role_default(req: AgentRequest) -> _Base:
+    m = _ISSUE_RE.search(req.prompt)
+    title = m.group(1).strip() if m else "the requested change"
+    if req.role == "planner":
+        return _Base(
+            text=(
+                f"## Goal\n\nDeliver: {title}.\n\n## Approach\n\nMake the smallest change that satisfies the "
+                "issue, following existing conventions.\n\n## Steps\n\n1. Locate the code the issue touches.\n"
+                "2. Implement the change.\n3. Add or update tests.\n\n## Tests\n\nRun the project's test "
+                "suite.\n\n## Open questions\n\nNone.\n"
+            ),
+            tool_calls=[
+                {"tool": "Glob", "input": {"pattern": "**/*"}, "output": "README.md\nsrc/"},
+                {"tool": "Read", "input": {"file_path": "README.md"}, "output": "# Project\n"},
+            ],
+        )
+    if req.role == "coder":
+        return _Base(
+            text=f"Implemented the change for {title}.\n\nTouched `MIFAL_FAKE.md`; nothing else needed.",
+            edits=[{"path": "MIFAL_FAKE.md", "append": "- {ticket} {node} attempt {attempt}\n"}],
+            tool_calls=[
+                {"tool": "Read", "input": {"file_path": "README.md"}, "output": "# Project\n"},
+                {"tool": "Bash", "input": {"command": "git status --short"}, "output": ""},
+            ],
+        )
+    if req.role == "reviewer":
+        verdict = VerdictOutput(
+            verdict="approve", summary="Looks good.",
+            findings=[Finding(severity="nice_to_have", summary="Consider adding a short note to the docs.")],
+        )
+        return _Base(text="", structured=verdict.model_dump(mode="json", exclude_none=True),
+                     tool_calls=[{"tool": "Bash", "input": {"command": "git diff HEAD~1"}, "output": "diff --git"}])
+    return _Base(text="", structured=_explorer_output(req.cwd).model_dump(mode="json"),
+                 tool_calls=[{"tool": "Glob", "input": {"pattern": "*"}, "output": "README.md"}])
+
+
+def _explorer_output(cwd: Path) -> ExplorerOutput:
+    commands: dict[str, DetectedCommand] = {}
+    stack: list[str] = []
+    pkg = cwd / "package.json"
+    if pkg.is_file():
+        stack.append("Node.js")
+        try:
+            scripts = json.loads(pkg.read_text(encoding="utf-8")).get("scripts", {})
+        except (OSError, ValueError):
+            scripts = {}
+        for key in ("test", "lint", "typecheck", "build"):
+            if isinstance(scripts, dict) and key in scripts:
+                commands[key] = DetectedCommand(
+                    command="npm test" if key == "test" else f"npm run {key}", confidence="high"
+                )
+    if (cwd / "pyproject.toml").is_file():
+        stack.append("Python")
+        commands.setdefault("test", DetectedCommand(command="pytest -q", confidence="medium"))
+        commands.setdefault("lint", DetectedCommand(command="ruff check .", confidence="low"))
+    name = cwd.name
+    return ExplorerOutput(
+        summary_md=f"# {name}\n\nA {' / '.join(stack) or 'software'} repository.\n",
+        stack=stack,
+        commands=commands,  # type: ignore[arg-type]
+        conventions_md="Follow the existing code style.\n",
+        role_notes={"coder": "Run the tests before finishing."},
+    )
+
+
+def generate_from_schema(schema: dict[str, Any]) -> Any:
+    """A minimal value that validates against `schema` (required properties only)."""
+    if "enum" in schema:
+        return schema["enum"][0]
+    if "const" in schema:
+        return schema["const"]
+    for key in ("anyOf", "oneOf"):
+        if key in schema:
+            options = [s for s in schema[key] if s.get("type") != "null"] or schema[key]
+            return generate_from_schema(options[0])
+    kind = schema.get("type")
+    if isinstance(kind, list):
+        kind = next((k for k in kind if k != "null"), "null")
+    if kind == "object":
+        props = schema.get("properties", {})
+        return {k: generate_from_schema(props[k]) for k in schema.get("required", []) if k in props}
+    return {"string": "", "integer": 0, "number": 0, "boolean": False, "array": [], "null": None}.get(kind)

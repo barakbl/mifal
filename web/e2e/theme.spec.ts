@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 
 test('theme follows the system, toggles, and persists across reload', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'dark' })
-  await page.goto('/')
+  await page.goto('/factories')
   const html = page.locator('html')
   await expect(html).toHaveClass(/dark/)
 

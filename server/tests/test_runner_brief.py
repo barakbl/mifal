@@ -1,0 +1,137 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from mifal.config import Project
+from mifal.runtime import brief as brief_mod
+from mifal.runtime.brief import BriefContext, FeedbackBrief, build_brief
+from mifal.runtime.paths import RuntimePaths
+from mifal.runtime.ports import GhComment, GhIssueDetail, GhReviewComment
+from mifal.schemas import (
+    AgentNode, CheckRunResult, Factory, Finding, RunRecord, StepRecord, VerdictOutput,
+)
+
+
+def step(index: int, name: str, ntype: str, **kw) -> StepRecord:
+    sid = f"{index:02d}-{name.lower()}"
+    base = dict(id=sid, index=index, node_id=name.lower(), node_type=ntype, node_name=name, status="succeeded",
+                summary=f"{name} done")
+    base.update(kw)
+    return StepRecord.model_validate(base)
+
+
+def make_ctx(project: Project, tmp_path: Path, **kw) -> BriefContext:
+    run_dir = tmp_path / "run"
+    steps = [
+        step(1, "Planner", "agent", role="planner"),
+        step(2, "Coder", "agent", role="coder", node_id="coder"),
+        step(3, "Tests", "check"),
+        step(4, "Review", "agent", role="reviewer", verdict="request_changes"),
+        step(5, "Coder", "agent", role="coder", node_id="coder", attempt=2),
+    ]
+    for s in steps[:1]:
+        d = run_dir / "steps" / s.id
+        d.mkdir(parents=True)
+        (d / "output.md").write_text("## Goal\n\nThe plan.\n")
+    d = run_dir / "steps" / steps[1].id
+    d.mkdir(parents=True)
+    (d / "output.md").write_text("old coder summary")
+    d = run_dir / "steps" / steps[2].id
+    d.mkdir(parents=True)
+    (d / "result.json").write_text(CheckRunResult(
+        status="fail", summary="3 tests failing", details={"failed": ["a", "b", "c"]}).model_dump_json())
+    d = run_dir / "steps" / steps[3].id
+    d.mkdir(parents=True)
+    (d / "verdict.json").write_text(VerdictOutput(verdict="request_changes", summary="Nope", findings=[
+        Finding(severity="blocking", summary="Crash on None", file="a.py", line=3)]).model_dump_json())
+    run = RunRecord(ticket="7", seq=1, kind="issue", created_at="t", steps=steps, base_sha="abc123")
+    issue = GhIssueDetail(number=7, title="Add thing", body="Please add the thing.", comments=[
+        GhComment(id=i, author="bob", body=f"comment {i}", created_at="2026-01-01") for i in range(25)])
+    node = AgentNode.model_validate({"id": "coder", "type": "agent", "name": "Coder", "position": {"x": 0, "y": 0}})
+    base = dict(project=project, run=run, run_dir=run_dir, factory=None, node=node, step=steps[4], role="coder",
+                agent_body="You are the coder.", issue=issue, worktree=tmp_path / "wt", reason=None, findings=[],
+                feedback=None)
+    base.update(kw)
+    return BriefContext(**base)
+
+
+def test_realistic_brief(project: Project, tmp_path: Path) -> None:
+    RuntimePaths(project).context_repo_md.parent.mkdir(parents=True, exist_ok=True)
+    RuntimePaths(project).context_repo_md.write_text("# Repo\nPython project.")
+    findings = [
+        Finding(severity="nice_to_have", summary="Docs", reviewer="UX"),
+        Finding(severity="blocking", summary="Crash on None", file="a.py", line=3, fix="Guard it", reviewer="Review"),
+    ]
+    ctx = make_ctx(project, tmp_path, reason="Tests failed: 3 tests failing", findings=findings)
+    ctx.step.max_attempts = 4
+    b = build_brief(ctx)
+    p = b.prompt
+    order = [p.index(x) for x in ("# Issue #7: Add thing", "## Repository context", "## Progress so far",
+                                   "## Requested changes", "## Your step")]
+    assert order == sorted(order)
+    assert "comment 24" in p and "comment 5" in p and "comment 4\n" not in p  # latest 20 only
+    assert "Python project." in p
+    assert "### 01 Planner" in p and "The plan." in p and "output.md" in p
+    assert "### 03 Tests" in p and "Status: **fail**" in p and "3 tests failing" in p and '"failed"' in p
+    assert "### 04 Review" in p and "Crash on None" in p
+    assert "### 02 Coder" in p and "old coder summary" in p
+    assert "### 05" not in p  # the current step is not progress
+    assert p.index("**blocking** (Review) `a.py:3`: Crash on None\n   Fix: Guard it") < p.index("**nice_to_have**")
+    assert "1. **blocking**" in p and "2. **nice_to_have**" in p
+    assert "attempt 2 of 4" in p and "Tests failed: 3 tests failing" in p
+    assert "PR review feedback" not in p
+    assert b.system_prompt.startswith("You are the coder.")
+    assert "## Runtime rules" in b.system_prompt and "runtime commits your changes" in b.system_prompt
+
+
+def test_reviewer_brief_mentions_diff_and_verdict(project: Project, tmp_path: Path) -> None:
+    ctx = make_ctx(project, tmp_path, role="reviewer")
+    b = build_brief(ctx)
+    assert "git diff abc123" in b.prompt
+    assert "structured verdict" in b.system_prompt and "nice_to_have" in b.system_prompt
+    assert "critical/high to blocking" in b.system_prompt
+
+
+def test_feedback_section(project: Project, tmp_path: Path) -> None:
+    fb = FeedbackBrief(review_body="Please fix naming.", reviewer="alice", comments=[
+        GhReviewComment(id=1, path="src/a.py", line=12, body="rename this"),
+        GhReviewComment(id=2, path="README.md", body="typo")])
+    p = build_brief(make_ctx(project, tmp_path, feedback=fb)).prompt
+    assert "## PR review feedback" in p and "alice" in p and "Please fix naming." in p
+    assert "- `src/a.py:12` — rename this" in p and "- `README.md` — typo" in p
+
+
+def test_explore_run_has_no_issue(project: Project, tmp_path: Path) -> None:
+    ctx = make_ctx(project, tmp_path, issue=None, role="explorer")
+    ctx.run.steps = [ctx.step]
+    b = build_brief(ctx)
+    assert "# Issue" not in b.prompt and "Progress so far" not in b.prompt
+    assert b.prompt.startswith("## Your step") and "structured exploration" in b.prompt
+
+
+def test_missing_files_fall_back_to_summary(project: Project, tmp_path: Path) -> None:
+    ctx = make_ctx(project, tmp_path)
+    for f in (ctx.run_dir / "steps").rglob("*.*"):
+        f.unlink()
+    p = build_brief(ctx).prompt
+    assert "Planner done" in p and "Tests done" in p
+
+
+def test_plan_cap_and_overall_truncation(project: Project, tmp_path: Path) -> None:
+    ctx = make_ctx(project, tmp_path)
+    (ctx.run_dir / "steps" / "01-planner" / "output.md").write_text("P" * 50_000)
+    (ctx.run_dir / "steps" / "02-coder" / "output.md").write_text("C" * 50_000)
+    p = build_brief(ctx).prompt
+    assert 12_000 <= p.count("P") <= 12_300 and 4_000 <= p.count("C") <= 4_300
+    assert "(truncated" in p
+
+    RuntimePaths(project).context_repo_md.parent.mkdir(parents=True, exist_ok=True)
+    RuntimePaths(project).context_repo_md.write_text("R" * 20_000)
+    ctx.issue.body = "B" * 50_000  # type: ignore[union-attr]
+    for c in ctx.issue.comments:  # type: ignore[union-attr]
+        c.body = "x" * 10_000
+    p2 = build_brief(ctx).prompt
+    assert len(p2.encode()) <= brief_mod.MAX_PROMPT_BYTES + 200
+    assert "details omitted" in p2  # oldest progress shortened first
+    assert p2.rstrip().endswith("then summarise what you did.")

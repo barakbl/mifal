@@ -1,0 +1,74 @@
+import { GitBranchIcon, LoaderCircleIcon, RefreshCwIcon, WorkflowIcon } from 'lucide-react'
+import { Link } from 'react-router'
+import { Button } from '@/components/ui/button'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { useSyncNow } from '@/hooks/use-runtime'
+import { useLiveStatus } from '@/lib/api/events'
+import type { Board } from '@/lib/api/types'
+import { formatRelative, useNow } from '@/lib/format-run'
+import { cn } from '@/lib/utils'
+
+function LiveIndicator() {
+  const connected = useLiveStatus((s) => s.connected)
+  return (
+    <span
+      data-testid="live-indicator"
+      data-connected={connected}
+      role="status"
+      className={cn('inline-flex items-center gap-1.5 text-xs', connected ? 'text-muted-foreground' : 'text-status-warn')}
+    >
+      <span aria-hidden className={cn('size-1.5 rounded-full', connected ? 'bg-status-ok' : 'bg-status-warn motion-safe:animate-pulse')} />
+      <span className="max-sm:sr-only">{connected ? 'Live' : 'Reconnecting…'}</span>
+    </span>
+  )
+}
+
+export function BoardToolbar({ board }: { board: Board }) {
+  const sync = useSyncNow()
+  const now = useNow(true, 15_000)
+  const factory = board.active_factory
+  return (
+    <div className="flex items-center gap-2 sm:gap-3" data-testid="board-toolbar">
+      <h1 className="flex min-w-0 items-center gap-1.5 font-mono text-sm font-semibold tracking-tight">
+        <GitBranchIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+        <span className="truncate" data-testid="board-repo">{board.repo ?? 'No repository'}</span>
+      </h1>
+      {factory && (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Link
+                to={`/f/${encodeURIComponent(factory)}`}
+                data-testid="active-factory-chip"
+                className="inline-flex h-6 max-w-40 shrink-0 items-center gap-1 rounded-full bg-muted px-2 text-xs font-medium text-foreground/80 ring-1 ring-border outline-none ring-inset hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring max-sm:max-w-28"
+              />
+            }
+          >
+            <WorkflowIcon className="size-3 shrink-0" aria-hidden />
+            <span className="truncate">{factory}</span>
+          </TooltipTrigger>
+          <TooltipContent>Active factory: open in the editor</TooltipContent>
+        </Tooltip>
+      )}
+      <div className="flex-1" />
+      <LiveIndicator />
+      {board.synced_at && (
+        <span className="hidden text-xs text-muted-foreground tabular-nums md:inline" data-testid="synced-at">
+          Synced {formatRelative(board.synced_at, now)}
+        </span>
+      )}
+      <Button
+        variant="outline"
+        size="sm"
+        data-testid="board-sync"
+        aria-label="Sync with GitHub"
+        disabled={sync.isPending}
+        onClick={() => sync.mutate()}
+        className="h-8 max-md:size-11 max-md:px-0"
+      >
+        {sync.isPending ? <LoaderCircleIcon className="animate-spin" /> : <RefreshCwIcon />}
+        <span className="max-md:sr-only">Sync</span>
+      </Button>
+    </div>
+  )
+}

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useNavigate } from 'react-router'
 import { PlusIcon, RotateCwIcon, SearchIcon, TriangleAlertIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { FactoryGlyph } from '@/components/factory-glyph'
@@ -12,7 +13,9 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api, qk } from '@/lib/api/client'
+import { cn } from '@/lib/utils'
 import { FactoryCard } from './FactoryCard'
+import { ActivationIssuesDialog, useActivateFactory, useRuntimeStatus } from './activation'
 import { openNewFactory } from './NewFactoryDialog'
 
 const SEARCH_THRESHOLD = 6
@@ -59,6 +62,10 @@ function EmptyState() {
 
 export default function FactoriesPage() {
   const qc = useQueryClient()
+  const navigate = useNavigate()
+  const runtime = useRuntimeStatus()
+  const { activate, pending: activating } = useActivateFactory()
+  const activeName = runtime.data?.active_factory ?? null
   const [query, setQuery] = useState('')
   const [toDelete, setToDelete] = useState<string | null>(null)
   const { data, isPending, isError, error, refetch, isFetching } = useQuery({
@@ -82,7 +89,10 @@ export default function FactoriesPage() {
 
   const count = data?.length ?? 0
   const q = query.trim().toLowerCase()
-  const shown = (data ?? []).filter((f) => !q || f.name.toLowerCase().includes(q) || f.description.toLowerCase().includes(q))
+  const shown = (data ?? [])
+    .filter((f) => !q || f.name.toLowerCase().includes(q) || f.description.toLowerCase().includes(q))
+    // the active factory first; the rest keep the server's order (sort is stable)
+    .sort((a, b) => Number(b.name === activeName) - Number(a.name === activeName))
 
   return (
     <div className="min-h-dvh">
@@ -95,6 +105,21 @@ export default function FactoriesPage() {
               {data && <span className="ml-2 text-lg font-normal text-muted-foreground tabular-nums">{count}</span>}
             </h1>
             <p className="mt-1 text-sm text-muted-foreground">Graphs that turn an issue into shipped work.</p>
+            {runtime.data && (
+              <p data-testid="active-factory-line" className="mt-2 flex items-center gap-2 text-sm">
+                <span
+                  aria-hidden
+                  className={cn('size-2 shrink-0 rounded-full', activeName ? 'bg-status-ok' : 'bg-status-warn')}
+                />
+                {activeName ? (
+                  <span>
+                    Active factory: <strong className="font-mono font-semibold">{activeName}</strong>
+                  </span>
+                ) : (
+                  <span className="text-muted-foreground">No active factory: issues won’t run.</span>
+                )}
+              </p>
+            )}
           </div>
           <div className="flex items-center gap-2 max-sm:w-full">
             {count > SEARCH_THRESHOLD && (
@@ -140,11 +165,20 @@ export default function FactoriesPage() {
         ) : (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {shown.map((f) => (
-              <FactoryCard key={f.name} factory={f} onDelete={setToDelete} />
+              <FactoryCard
+                key={f.name}
+                factory={f}
+                active={f.name === activeName}
+                activating={activating !== null}
+                onDelete={setToDelete}
+                onActivate={(n) => void activate(n)}
+              />
             ))}
           </div>
         )}
       </main>
+
+      <ActivationIssuesDialog onOpenEditor={(n) => navigate(`/f/${encodeURIComponent(n)}`)} />
 
       <AlertDialog open={toDelete !== null} onOpenChange={(o) => !o && setToDelete(null)}>
         <AlertDialogContent>

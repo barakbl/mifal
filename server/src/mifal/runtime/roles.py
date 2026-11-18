@@ -1,0 +1,138 @@
+"""Agent roles: default tools, limits, output schemas and verdict helpers (docs/phase2.md §6)."""
+
+from __future__ import annotations
+
+import copy
+import re
+from typing import Any
+
+from ..agents import AgentMeta
+from ..schemas import (
+    AgentNode,
+    AgentRole,
+    ExplorerOutput,
+    Factory,
+    Finding,
+    JoinNode,
+    RuntimeLimits,
+    VerdictOutput,
+)
+
+READ_ONLY_TOOLS: list[str] = [
+    "Read", "Grep", "Glob",
+    "Bash(git log:*)", "Bash(git diff:*)", "Bash(git show:*)", "Bash(git status:*)", "Bash(ls:*)",
+]
+WRITE_TOOLS: list[str] = ["Read", "Edit", "Write", "Glob", "Grep", "Bash", "NotebookEdit"]
+DENIED_TOOLS: list[str] = [
+    "Bash(git push:*)", "Bash(gh:*)", "Bash(curl:*)", "Bash(wget:*)", "WebFetch", "WebSearch",
+]
+
+_MD_MARKER_RE = re.compile(r"^(?:(?:#{1,6}|[-*+>]|\d+\.)\s+)+")
+_SEVERITY_ORDER: dict[str, int] = {"blocking": 0, "should_fix": 1, "nice_to_have": 2}
+_SEVERITY_TITLE: dict[str, str] = {
+    "blocking": "Blocking", "should_fix": "Should fix", "nice_to_have": "Nice to have",
+}
+
+
+def resolve_role(node: AgentNode, factory: Factory | None, meta: AgentMeta | None) -> AgentRole:
+    """`meta.role`, else reviewer when the node's `done` edge leads to a join, else coder."""
+    if meta is not None and meta.role is not None:
+        return meta.role
+    if factory is not None:
+        join_ids = {n.id for n in factory.nodes if isinstance(n, JoinNode)}
+        if any(e.source == node.id and e.outcome == "done" and e.target in join_ids for e in factory.edges):
+            return "reviewer"
+    return "coder"
+
+
+def tools_for(role: AgentRole, meta: AgentMeta | None) -> list[str]:
+    if meta is not None and meta.tools:
+        return list(meta.tools)
+    return list(WRITE_TOOLS if is_write_role(role) else READ_ONLY_TOOLS)
+
+
+def is_write_role(role: AgentRole) -> bool:
+    return role == "coder"
+
+
+def step_limits(meta: AgentMeta | None, limits: RuntimeLimits) -> tuple[int, int]:
+    """(max_turns, timeout_s) with the agent's frontmatter overriding the run's limits."""
+    max_turns = meta.max_turns if meta is not None and meta.max_turns else limits.agent_max_turns
+    timeout_s = meta.timeout_s if meta is not None and meta.timeout_s else limits.agent_timeout_s
+    return max_turns, timeout_s
+
+
+# --------------------------------------------------------------------------------------------
+# JSON schemas for structured output
+# --------------------------------------------------------------------------------------------
+
+
+def _simplify(node: Any, defs: dict[str, Any]) -> Any:
+    """Inline `$ref`s, drop titles/defaults, and expand enum-keyed dicts into explicit optional properties."""
+    if isinstance(node, list):
+        return [_simplify(n, defs) for n in node]
+    if not isinstance(node, dict):
+        return node
+    if "$ref" in node:
+        return _simplify(copy.deepcopy(defs[node["$ref"].rsplit("/", 1)[-1]]), defs)
+    out = {k: _simplify(v, defs) for k, v in node.items() if k not in ("title", "default", "$defs")}
+    names = out.get("propertyNames")
+    if isinstance(names, dict) and "enum" in names and isinstance(out.get("additionalProperties"), dict):
+        value_schema = out.pop("additionalProperties")
+        out.pop("propertyNames")
+        out["properties"] = {k: copy.deepcopy(value_schema) for k in names["enum"]}
+        out["additionalProperties"] = False
+    return out
+
+
+def _schema_of(model: type[VerdictOutput] | type[ExplorerOutput]) -> dict[str, Any]:
+    raw = model.model_json_schema()
+    return _simplify(raw, raw.get("$defs", {}))
+
+
+VERDICT_SCHEMA: dict[str, Any] = _schema_of(VerdictOutput)
+EXPLORER_SCHEMA: dict[str, Any] = _schema_of(ExplorerOutput)
+
+
+# --------------------------------------------------------------------------------------------
+# Verdict helpers
+# --------------------------------------------------------------------------------------------
+
+
+def _finding_location(f: Finding) -> str:
+    if not f.file:
+        return ""
+    return f"{f.file}:{f.line}" if f.line else f.file
+
+
+def render_verdict_md(v: VerdictOutput, reviewer: str | None = None) -> str:
+    title = f"{reviewer}: " if reviewer else ""
+    head = "Approved" if v.verdict == "approve" else "Changes requested"
+    lines = [f"## {title}{head}", "", v.summary.strip()]
+    for sev in _SEVERITY_ORDER:
+        group = [f for f in v.findings if f.severity == sev]
+        if not group:
+            continue
+        lines += ["", f"### {_SEVERITY_TITLE[sev]} ({len(group)})", ""]
+        for f in group:
+            loc = _finding_location(f)
+            lines.append(f"- {f'`{loc}` ' if loc else ''}{f.summary.strip()}")
+            if f.fix:
+                lines.append(f"  - Fix: {f.fix.strip()}")
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def merge_findings(items: list[tuple[str, VerdictOutput]]) -> list[Finding]:
+    """All findings with `reviewer` set, blocking first, otherwise in the given order."""
+    merged = [f.model_copy(update={"reviewer": name}) for name, v in items for f in v.findings]
+    merged.sort(key=lambda f: _SEVERITY_ORDER[f.severity])
+    return merged
+
+
+def first_line_summary(text: str, max_len: int = 140) -> str:
+    """First meaningful line of markdown, stripped of heading/list markers and truncated with an ellipsis."""
+    for raw in text.splitlines():
+        line = _MD_MARKER_RE.sub("", raw.strip())
+        if line:
+            return line if len(line) <= max_len else line[: max_len - 1].rstrip() + "…"
+    return ""

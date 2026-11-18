@@ -17,6 +17,22 @@ describe('ids', () => {
   })
 })
 
+describe('editor store: feedback_target', () => {
+  it('sets and clears feedback_target on the start node, undoably', () => {
+    const { store } = mk()
+    store.getState().updateNode('n_start', { feedback_target: 'n_code' })
+    const start = () => store.getState().factory.nodes.find((n) => n.id === 'n_start')
+    expect(start()).toMatchObject({ feedback_target: 'n_code' })
+    store.getState().updateNode('n_start', { feedback_target: null })
+    expect(start()).toMatchObject({ feedback_target: null })
+    store.getState().undo()
+    expect(start()).toMatchObject({ feedback_target: 'n_code' })
+    // not a field of agent nodes
+    store.getState().updateNode('n_code', { feedback_target: 'n_plan' })
+    expect(store.getState().factory.nodes.find((n) => n.id === 'n_code')).not.toHaveProperty('feedback_target')
+  })
+})
+
 describe('editor store', () => {
   it('adds nodes with unique ids/names and selects them', () => {
     const { store } = mk()

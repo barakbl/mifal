@@ -1,0 +1,297 @@
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  ArrowDownIcon, BrainIcon, ChevronRightIcon, CircleAlertIcon, FilePlusIcon, FileTextIcon, FolderSearchIcon, GaugeIcon,
+  LoaderCircleIcon, PencilIcon, ScrollTextIcon, SearchIcon, TerminalIcon, TimerOffIcon, WrenchIcon, type LucideIcon,
+} from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Skeleton } from '@/components/ui/skeleton'
+import { api } from '@/lib/api/client'
+import type { TraceEntry } from '@/lib/api/types'
+import { formatCost, formatTokens } from '@/lib/format-run'
+import { cn } from '@/lib/utils'
+import { MarkdownPreview } from '@/features/editor/inspector/MarkdownPreview'
+import { CodeBlock } from './common'
+import { useTrace } from './hooks'
+import {
+  filterCounts, filterItems, formatBytes, groupTrace, relTime, resultStats, toolKind, toolPreview,
+  type ToolKind, type TraceFilter, type TraceItem,
+} from './lib/trace'
+
+const TOOL_ICON: Record<ToolKind, LucideIcon> = {
+  read: FileTextIcon, edit: PencilIcon, write: FilePlusIcon, bash: TerminalIcon, grep: SearchIcon, glob: FolderSearchIcon, other: WrenchIcon,
+}
+const PAGE_SIZE = 200
+
+interface Ctx { ticket: string; seq: number; step: string; start: string | null }
+
+function Rail({ icon: Icon, tone, children, ts, ctx }: { icon: LucideIcon; tone?: string; children: React.ReactNode; ts: string; ctx: Ctx }) {
+  return (
+    <li className="group/li relative flex gap-2.5 pb-2.5 pl-0.5 last:pb-0">
+      <span className="absolute top-5 bottom-0 left-[11px] w-px bg-border group-last/li:hidden" aria-hidden />
+      <span className={cn('relative z-[1] mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-muted ring-2 ring-background', tone ?? 'text-muted-foreground')}>
+        <Icon className="size-3" aria-hidden />
+      </span>
+      <div className="min-w-0 flex-1">{children}</div>
+      <time dateTime={ts} className="shrink-0 pt-1 font-mono text-[10.5px] text-muted-foreground/70 tabular-nums">{relTime(ts, ctx.start)}</time>
+    </li>
+  )
+}
+
+function Collapsible({ title, defaultOpen = false, children, className, titleClass }: { title: React.ReactNode; defaultOpen?: boolean; children: React.ReactNode; className?: string; titleClass?: string }) {
+  const [open, setOpen] = useState(defaultOpen)
+  return (
+    <div className={className}>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className={cn('flex max-w-full items-center gap-1 rounded text-left text-xs outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50', titleClass ?? 'text-muted-foreground')}
+      >
+        <ChevronRightIcon className={cn('size-3 shrink-0 transition-transform motion-reduce:transition-none', open && 'rotate-90')} />
+        {title}
+      </button>
+      {open && <div className="mt-1.5">{children}</div>}
+    </div>
+  )
+}
+
+function ToolResultBody({ result, ctx }: { result: TraceEntry; ctx: Ctx }) {
+  const [full, setFull] = useState<string | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const loadFull = async () => {
+    if (!result.blob) return
+    setLoading(true)
+    setErr(null)
+    try { setFull(await api.getStepFile(ctx.ticket, ctx.seq, ctx.step, result.blob)) } catch { setErr('Could not load the full output') } finally { setLoading(false) }
+  }
+  const text = full ?? result.text ?? ''
+  return (
+    <div className="space-y-1.5">
+      {text ? <CodeBlock className={cn(result.is_error && 'bg-status-fail/8 ring-status-fail/20')}>{text}</CodeBlock> : <p className="text-xs text-muted-foreground italic">No output</p>}
+      {result.truncated && full == null && (
+        <div className="flex items-center gap-2">
+          <Button variant="outline" size="xs" onClick={() => void loadFull()} disabled={loading || !result.blob}>
+            {loading && <LoaderCircleIcon className="animate-spin" />}
+            Show full output ({formatBytes(result.bytes)})
+          </Button>
+          {err && <span className="text-xs text-status-fail">{err}</span>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function ToolCall({ use, result, ctx, running }: { use: TraceEntry; result: TraceEntry | null; ctx: Ctx; running: boolean }) {
+  const kind = toolKind(use.tool)
+  const Icon = TOOL_ICON[kind]
+  const isErr = result?.is_error === true
+  const [open, setOpen] = useState(isErr)
+  const pending = !result && running
+  const preview = toolPreview(use.tool, use.input)
+  return (
+    <Rail icon={Icon} ts={use.ts} ctx={ctx} tone={isErr ? 'bg-status-fail/15 text-status-fail' : 'text-foreground/70'}>
+      <div data-testid="trace-tool" className={cn('rounded-lg border bg-card', isErr && 'border-status-fail/40')}>
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((o) => !o)}
+          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring/50"
+        >
+          <span className="shrink-0 text-xs font-semibold">{use.tool ?? 'tool'}</span>
+          <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground" title={preview}>{preview}</span>
+          {pending && <LoaderCircleIcon className="size-3.5 shrink-0 animate-spin text-status-active motion-reduce:animate-none" aria-label="Running" />}
+          {isErr && <span className="shrink-0 text-[10.5px] font-medium text-status-fail">error</span>}
+          <ChevronRightIcon className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none', open && 'rotate-90')} />
+        </button>
+        {open && (
+          <div className="space-y-2.5 border-t px-2.5 py-2">
+            {use.input && (
+              <div className="space-y-1">
+                <p className="text-[10.5px] font-medium tracking-wide text-muted-foreground uppercase">Input</p>
+                <CodeBlock maxHeight="max-h-60">{JSON.stringify(use.input, null, 2)}</CodeBlock>
+              </div>
+            )}
+            {result && (
+              <div className="space-y-1">
+                <p className={cn('text-[10.5px] font-medium tracking-wide uppercase', isErr ? 'text-status-fail' : 'text-muted-foreground')}>{isErr ? 'Error output' : 'Output'}</p>
+                <ToolResultBody result={result} ctx={ctx} />
+              </div>
+            )}
+            {!result && !pending && <p className="text-xs text-muted-foreground">No result recorded.</p>}
+          </div>
+        )}
+      </div>
+    </Rail>
+  )
+}
+
+function EntryRow({ e, ctx }: { e: TraceEntry; ctx: Ctx }) {
+  switch (e.kind) {
+    case 'prompt':
+      return (
+        <Rail icon={ScrollTextIcon} ts={e.ts} ctx={ctx}>
+          <Collapsible title={<>Prompt{e.bytes != null ? ` (${formatBytes(e.bytes)})` : e.text ? ` (${formatBytes(e.text.length)})` : ''}</>} titleClass="text-muted-foreground font-medium">
+            <CodeBlock maxHeight="max-h-72">{e.text ?? ''}</CodeBlock>
+          </Collapsible>
+        </Rail>
+      )
+    case 'text':
+      return (
+        <Rail icon={BrainIcon} ts={e.ts} ctx={ctx} tone="bg-node-agent/12 text-node-agent">
+          <div className="rounded-lg border bg-card px-3 py-2"><MarkdownPreview source={e.text ?? ''} /></div>
+        </Rail>
+      )
+    case 'thinking':
+      return (
+        <Rail icon={BrainIcon} ts={e.ts} ctx={ctx}>
+          <Collapsible title={<span className="italic">Thinking…</span>} defaultOpen={(e.text?.length ?? 0) < 160}>
+            <p className="text-xs leading-relaxed whitespace-pre-wrap text-muted-foreground italic">{e.text}</p>
+          </Collapsible>
+        </Rail>
+      )
+    case 'tool_result': // orphan
+      return (
+        <Rail icon={WrenchIcon} ts={e.ts} ctx={ctx} tone={e.is_error ? 'text-status-fail' : undefined}>
+          <Collapsible title={`${e.tool ?? 'Tool'} result`} defaultOpen={e.is_error === true}><ToolResultBody result={e} ctx={ctx} /></Collapsible>
+        </Rail>
+      )
+    case 'result': {
+      const s = resultStats(e)
+      return (
+        <Rail icon={GaugeIcon} ts={e.ts} ctx={ctx} tone="bg-status-ok/15 text-status-ok">
+          <div data-testid="trace-result" className="flex flex-wrap gap-x-5 gap-y-1 rounded-lg border bg-card px-3 py-2 text-xs">
+            <span className="font-semibold">Finished</span>
+            {s.cost != null && <span><span className="text-muted-foreground">cost </span><span className="font-mono">{formatCost(s.cost)}</span></span>}
+            {(s.input != null || s.output != null) && <span><span className="text-muted-foreground">tokens </span><span className="font-mono">{formatTokens(s.input)} in · {formatTokens(s.output)} out</span></span>}
+            {s.turns != null && <span><span className="text-muted-foreground">turns </span><span className="font-mono">{s.turns}</span></span>}
+            {s.stop && <span><span className="text-muted-foreground">stop </span><span className="font-mono">{s.stop}</span></span>}
+          </div>
+        </Rail>
+      )
+    }
+    case 'error':
+    case 'limit': {
+      const lim = e.kind === 'limit'
+      return (
+        <Rail icon={lim ? TimerOffIcon : CircleAlertIcon} ts={e.ts} ctx={ctx} tone="bg-status-fail/15 text-status-fail">
+          <div role="alert" className="rounded-lg border border-status-fail/40 bg-status-fail/8 px-3 py-2 text-xs">
+            <span className="font-semibold text-status-fail">{lim ? 'Limit reached' : 'Error'}</span>
+            {e.text && <p className="mt-0.5 break-words whitespace-pre-wrap">{e.text}</p>}
+          </div>
+        </Rail>
+      )
+    }
+    default:
+      return (
+        <Rail icon={WrenchIcon} ts={e.ts} ctx={ctx}>
+          <p className="pt-0.5 text-xs text-muted-foreground">{e.text ?? (e.data?.subtype as string | undefined) ?? 'system'}</p>
+        </Rail>
+      )
+  }
+}
+
+const ItemRow = memo(function ItemRow({ item, ctx, running }: { item: TraceItem; ctx: Ctx; running: boolean }) {
+  return item.type === 'tool'
+    ? <ToolCall use={item.use} result={item.result} ctx={ctx} running={running} />
+    : <EntryRow e={item.entry} ctx={ctx} />
+})
+
+const FILTERS: { id: TraceFilter; label: string }[] = [
+  { id: 'all', label: 'All' }, { id: 'messages', label: 'Messages' }, { id: 'tools', label: 'Tools' }, { id: 'errors', label: 'Errors' },
+]
+
+export function TraceList({ items, ctx, running, live }: { items: TraceItem[]; ctx: Ctx; running: boolean; live: boolean }) {
+  const [limit, setLimit] = useState(PAGE_SIZE)
+  const scroller = useRef<HTMLDivElement>(null)
+  const [stick, setStick] = useState(true)
+  const hidden = Math.max(0, items.length - limit)
+  // always render the tail; earlier entries come on demand
+  const shown = hidden ? items.slice(hidden) : items
+
+  const onScroll = useCallback(() => {
+    const el = scroller.current
+    if (!el) return
+    setStick(el.scrollHeight - el.scrollTop - el.clientHeight < 48)
+  }, [])
+
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (live && stick && el) el.scrollTop = el.scrollHeight
+  }, [items.length, live, stick])
+
+  const jump = () => {
+    const el = scroller.current
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'auto' })
+    setStick(true)
+  }
+
+  return (
+    <div className="relative">
+      <div ref={scroller} onScroll={onScroll} data-testid="trace-scroller" tabIndex={0} aria-label="Trace entries" className="max-h-[min(70vh,640px)] overflow-y-auto rounded-lg border bg-background p-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring/50">
+        {hidden > 0 && (
+          <div className="pb-2.5 text-center">
+            <Button variant="outline" size="xs" onClick={() => setLimit((l) => l + PAGE_SIZE)}>Show {Math.min(PAGE_SIZE, hidden)} earlier of {hidden}</Button>
+          </div>
+        )}
+        <ol>
+          {shown.map((it) => (
+            <ItemRow key={it.type === 'tool' ? it.use.seq : it.entry.seq} item={it} ctx={ctx} running={running} />
+          ))}
+        </ol>
+        {live && <p className="flex items-center gap-1.5 pt-2 pl-1 text-xs text-muted-foreground"><LoaderCircleIcon className="size-3 animate-spin motion-reduce:animate-none" aria-hidden />Working…</p>}
+      </div>
+      {live && !stick && (
+        <Button size="sm" onClick={jump} className="absolute bottom-3 left-1/2 -translate-x-1/2 shadow-md">
+          <ArrowDownIcon /> Jump to latest
+        </Button>
+      )}
+    </div>
+  )
+}
+
+export function TraceView({ ticket, seq, step, running, start, lineHint }: { ticket: string; seq: number; step: string; running: boolean; start: string | null; lineHint: number }) {
+  const { entries, loading, error, reload } = useTrace(ticket, seq, step, running, lineHint)
+  const [filter, setFilter] = useState<TraceFilter>('all')
+  const [query, setQuery] = useState('')
+  const all = useMemo(() => groupTrace(entries), [entries])
+  const counts = useMemo(() => filterCounts(all), [all])
+  const items = useMemo(() => filterItems(all, filter, query), [all, filter, query])
+  const ctx = useMemo(() => ({ ticket, seq, step, start }), [ticket, seq, step, start])
+  const filtering = filter !== 'all' || query.trim() !== ''
+
+  if (loading && entries.length === 0) return <div className="space-y-2" aria-busy="true" aria-label="Loading trace"><Skeleton className="h-8 w-full" /><Skeleton className="h-24 w-full" /></div>
+  if (error && entries.length === 0) return <p className="text-sm text-status-fail">Could not load the trace. <button className="underline" onClick={reload}>Retry</button></p>
+  if (entries.length === 0) return <p className="py-6 text-center text-sm text-muted-foreground">{running ? 'No trace yet. Waiting for the agent…' : 'No trace yet'}</p>
+
+  return (
+    <div className="space-y-2.5" data-testid="trace-view">
+      <div className="flex flex-wrap items-center gap-2">
+        <div role="group" aria-label="Filter trace" className="inline-flex rounded-lg bg-muted p-0.5">
+          {FILTERS.map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              aria-pressed={filter === f.id}
+              onClick={() => setFilter(f.id)}
+              className={cn('inline-flex h-6 items-center gap-1 rounded-md px-2 text-xs font-medium text-foreground/60 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50', filter === f.id && 'bg-background text-foreground shadow-sm')}
+            >
+              {f.label}
+              <span className={cn('font-mono text-[10px] tabular-nums', f.id === 'errors' && counts.errors > 0 ? 'text-status-fail' : 'text-muted-foreground')}>{counts[f.id]}</span>
+            </button>
+          ))}
+        </div>
+        <div className="relative min-w-40 flex-1">
+          <SearchIcon className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
+          <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search trace" aria-label="Search trace" className="h-7 pl-7 text-xs" />
+        </div>
+      </div>
+      {items.length === 0 ? (
+        <p className="py-6 text-center text-sm text-muted-foreground">{filtering ? 'No entries match.' : 'No trace yet'}</p>
+      ) : (
+        <TraceList items={items} ctx={ctx} running={running} live={running && !filtering} />
+      )}
+    </div>
+  )
+}

@@ -1,0 +1,111 @@
+import { describe, expect, it } from 'vitest'
+import { card, makeBoard, run } from './fixtures'
+import {
+  applyBacklogFilter, availableActions, canDropOn, EMPTY_FILTER, failReason, filterOptions, groupCards, optimisticBacklog,
+  optimisticReady, planDrop,
+} from './lib'
+
+const board = makeBoard()
+const col = (id: string) => board.columns.find((c) => c.id === id)!
+const byNum = (n: number) => board.cards.find((c) => c.number === n)!
+
+describe('failReason', () => {
+  it('maps known reasons to plain words', () => {
+    expect(failReason('retries_exhausted')).toBe('Retries exhausted')
+    expect(failReason('limit:run_cost')).toBe('Cost limit reached')
+    expect(failReason('limit:agent_timeout')).toBe('Agent timed out')
+  })
+  it('humanises unknown reasons and handles empty', () => {
+    expect(failReason('limit:something_new')).toBe('Something new')
+    expect(failReason('weird_reason')).toBe('Weird reason')
+    expect(failReason(null)).toBe('Failed')
+  })
+})
+
+describe('groupCards', () => {
+  it('orders Ready by queue position and others by recency', () => {
+    const g = groupCards(board)
+    expect(g.get('ready')!.map((c) => c.number)).toEqual([3, 4])
+    expect(g.get('backlog')!.map((c) => c.number)).toEqual([2, 1]) // newer update first
+  })
+})
+
+describe('backlog filter', () => {
+  const backlog = board.cards.filter((c) => c.column === 'backlog')
+  it('matches title and number', () => {
+    expect(applyBacklogFilter(backlog, { ...EMPTY_FILTER, query: 'dark mode' }).map((c) => c.number)).toEqual([1])
+    expect(applyBacklogFilter(backlog, { ...EMPTY_FILTER, query: '#2' }).map((c) => c.number)).toEqual([2])
+  })
+  it('filters by label and assignee, and options skip mifal labels', () => {
+    expect(applyBacklogFilter(backlog, { ...EMPTY_FILTER, labels: ['bug'] }).map((c) => c.number)).toEqual([2])
+    expect(applyBacklogFilter(backlog, { ...EMPTY_FILTER, assignees: ['dana'] }).map((c) => c.number)).toEqual([1])
+    expect(filterOptions(backlog)).toEqual({ labels: ['bug', 'enhancement', 'ui'], assignees: ['dana'] })
+  })
+})
+
+describe('availableActions', () => {
+  it('offers only valid actions per state', () => {
+    expect(availableActions(byNum(1), col('backlog'))).toEqual(['send_ready', 'open_github'])
+    expect(availableActions(byNum(4), col('ready'))).toEqual(['move_backlog', 'open_github'])
+    expect(availableActions(byNum(5), col('node:coder'))).toEqual(['cancel_run', 'move_backlog', 'open_run', 'open_github'])
+    expect(availableActions(byNum(7), col('done'))).toEqual(['open_run', 'open_pr', 'open_github'])
+    expect(availableActions(byNum(8), col('failed'))).toContain('resume')
+    expect(availableActions(byNum(9), col('failed'))).not.toContain('resume') // cancelled: nothing to resume
+  })
+})
+
+describe('planDrop / canDropOn', () => {
+  it('backlog → ready appends, or goes before the hovered card', () => {
+    expect(planDrop(board, byNum(1), col('ready'), null)).toEqual({ type: 'ready', before: null, reorder: false })
+    expect(planDrop(board, byNum(1), col('ready'), byNum(3))).toEqual({ type: 'ready', before: 3, reorder: false })
+  })
+  it('reorders inside Ready with sortable semantics', () => {
+    // 3 dropped on 4 (below it) lands after 4 = last
+    expect(planDrop(board, byNum(3), col('ready'), byNum(4))).toEqual({ type: 'ready', before: null, reorder: true })
+    // 4 dropped on 3 (above) goes before 3
+    expect(planDrop(board, byNum(4), col('ready'), byNum(3))).toEqual({ type: 'ready', before: 3, reorder: true })
+    // no-op drops
+    expect(planDrop(board, byNum(4), col('ready'), byNum(4))).toBeNull()
+    expect(planDrop(board, byNum(4), col('ready'), null)).toBeNull()
+  })
+  it('in-flow → backlog needs confirmation; ready → backlog does not', () => {
+    expect(planDrop(board, byNum(5), col('backlog'), null)).toEqual({ type: 'backlog', confirm: true })
+    expect(planDrop(board, byNum(6), col('backlog'), null)).toEqual({ type: 'backlog', confirm: true })
+    expect(planDrop(board, byNum(4), col('backlog'), null)).toEqual({ type: 'backlog', confirm: false })
+  })
+  it('failed → ready is a retry; everything else is refused', () => {
+    expect(planDrop(board, byNum(8), col('ready'), null)).toEqual({ type: 'retry' })
+    expect(planDrop(board, byNum(7), col('ready'), null)).toBeNull()
+    expect(planDrop(board, byNum(1), col('done'), null)).toBeNull()
+    expect(planDrop(board, byNum(5), col('node:tests'), null)).toBeNull()
+    expect(canDropOn(board, byNum(1), col('done'))).toBe(false)
+    expect(canDropOn(board, byNum(1), col('ready'))).toBe(true)
+    expect(canDropOn(board, byNum(5), col('backlog'))).toBe(true)
+  })
+})
+
+describe('optimistic updates', () => {
+  it('moves into Ready at the right position and recounts', () => {
+    const b = optimisticReady(board, 1, 4)
+    const ready = groupCards(b).get('ready')!.map((c) => c.number)
+    expect(ready).toEqual([3, 1, 4])
+    expect(b.columns.find((c) => c.id === 'ready')!.count).toBe(3)
+    expect(b.columns.find((c) => c.id === 'backlog')!.count).toBe(1)
+  })
+  it('moves a run card back to Backlog without its run', () => {
+    const b = optimisticBacklog(board, 5)
+    const c = b.cards.find((x) => x.number === 5)!
+    expect(c.column).toBe('backlog')
+    expect(c.run).toBeNull()
+  })
+  it('does not mutate the input', () => {
+    const before = JSON.stringify(board)
+    optimisticReady(board, 1, null)
+    expect(JSON.stringify(board)).toBe(before)
+  })
+  it('copes with a card id that is gone', () => {
+    expect(optimisticReady(board, 999, null)).toBe(board)
+    const failed = card(50, 'failed', { run: run({ status: 'failed' }) })
+    expect(failed.run?.status).toBe('failed')
+  })
+})

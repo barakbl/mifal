@@ -1,0 +1,222 @@
+import { memo, type CSSProperties, type HTMLAttributes, type Ref } from 'react'
+import { CheckIcon, ExternalLinkIcon, GitPullRequestIcon, MessageSquareReplyIcon, RotateCcwIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
+import { StatusDot } from '@/components/run-status'
+import { Button, buttonVariants } from '@/components/ui/button'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import type { BoardCard, BoardColumn, BranchStatus } from '@/lib/api/types'
+import { elapsedMs, formatCost, formatDuration, formatRelative, useNow } from '@/lib/format-run'
+import { cn } from '@/lib/utils'
+import { CardMenu } from './CardMenu'
+import { useBoardCtx } from './context'
+import { failReason, isMifalLabel } from './lib'
+
+const MAX_LABELS = 3
+
+function Elapsed({ startedAt }: { startedAt: string | null }) {
+  const now = useNow(true)
+  return <span className="tabular-nums">{formatDuration(elapsedMs(startedAt, null, now))}</span>
+}
+
+function Avatar({ login }: { login: string | null }) {
+  const initial = (login ?? '?').charAt(0).toUpperCase()
+  return (
+    <span
+      title={login ?? 'Unknown author'}
+      aria-label={login ? `Author ${login}` : 'Unknown author'}
+      role="img"
+      className="grid size-5 shrink-0 place-items-center rounded-full bg-muted text-[10px] font-semibold text-muted-foreground ring-1 ring-border"
+    >
+      {initial}
+    </span>
+  )
+}
+
+export function Labels({ labels, className }: { labels: string[]; className?: string }) {
+  if (labels.length === 0) return null
+  // mifal labels first: they are the useful signal on a board of mifal work
+  const sorted = [...labels].sort((a, b) => Number(isMifalLabel(b)) - Number(isMifalLabel(a)))
+  const shown = sorted.slice(0, MAX_LABELS)
+  const hidden = sorted.slice(MAX_LABELS)
+  return (
+    <ul className={cn('flex min-w-0 flex-wrap gap-1', className)} aria-label="Labels">
+      {shown.map((l) => (
+        <li
+          key={l}
+          title={l}
+          className={cn(
+            'max-w-full truncate rounded-full px-1.5 py-px text-[11px] leading-4 font-medium',
+            isMifalLabel(l) ? 'bg-brand/10 text-brand ring-1 ring-brand/20 ring-inset' : 'bg-muted text-muted-foreground',
+          )}
+        >
+          {l}
+        </li>
+      ))}
+      {hidden.length > 0 && (
+        <li title={hidden.join(', ')} className="rounded-full bg-muted px-1.5 py-px text-[11px] leading-4 text-muted-foreground">
+          +{hidden.length}
+        </li>
+      )}
+    </ul>
+  )
+}
+
+const BRANCH_STYLE = (b: BranchStatus): { glyph: React.ReactNode; tone: string; text: string } => {
+  if (b.status === 'succeeded') {
+    return b.verdict === 'request_changes'
+      ? { glyph: <TriangleAlertIcon className="size-3" />, tone: 'text-status-warn', text: 'requested changes' }
+      : { glyph: <CheckIcon className="size-3" />, tone: 'text-status-ok', text: 'approved' }
+  }
+  if (b.status === 'running') return { glyph: <StatusDot status="running" />, tone: 'text-status-active', text: 'running' }
+  if (b.status === 'failed') return { glyph: <XIcon className="size-3" />, tone: 'text-status-fail', text: 'failed' }
+  if (b.status === 'cancelled' || b.status === 'interrupted') return { glyph: <XIcon className="size-3" />, tone: 'text-muted-foreground', text: b.status }
+  return { glyph: <span aria-hidden className="size-1 rounded-full bg-current" />, tone: 'text-muted-foreground', text: 'waiting' }
+}
+
+/** `code ✓  ui ●  ux ✓  sec ·` */
+function Branches({ branches }: { branches: BranchStatus[] }) {
+  if (branches.length === 0) return null
+  return (
+    <ul className="flex flex-wrap gap-x-2.5 gap-y-1" aria-label="Parallel branches">
+      {branches.map((b) => {
+        const s = BRANCH_STYLE(b)
+        const short = b.name.split(/\s+/)[0].slice(0, 8).toLowerCase()
+        return (
+          <Tooltip key={b.node_id}>
+            <TooltipTrigger
+              render={<li tabIndex={-1} className={cn('inline-flex items-center gap-1 text-xs', s.tone)} aria-label={`${b.name}: ${s.text}`} />}
+            >
+              <span className="text-foreground/80">{short}</span>
+              <span className="grid size-3 place-items-center">{s.glyph}</span>
+            </TooltipTrigger>
+            <TooltipContent>{b.name} · {s.text}</TooltipContent>
+          </Tooltip>
+        )
+      })}
+    </ul>
+  )
+}
+
+interface IssueCardViewProps {
+  card: BoardCard
+  column: BoardColumn | undefined
+  /** drag affordances */
+  dragging?: boolean
+  overlay?: boolean
+  dragRef?: Ref<HTMLDivElement>
+  dragProps?: HTMLAttributes<HTMLButtonElement>
+  style?: CSSProperties
+}
+
+/** Presentational card (used in columns and in the drag overlay). */
+export const IssueCardView = memo(function IssueCardView({ card, column, dragging, overlay, dragRef, dragProps, style }: IssueCardViewProps) {
+  const ctx = useBoardCtx()
+  const run = card.run
+  const running = run?.status === 'running'
+  const isFailed = column?.kind === 'failed'
+  const isDone = column?.kind === 'done'
+  const feedback = run?.kind === 'feedback' || card.feedback_pending
+  const open = () => ctx.openCard(card.number, run && run.kind !== 'explore' ? { ticket: run.ticket, seq: run.seq } : null)
+
+  return (
+    <div
+      ref={dragRef}
+      style={style}
+      data-testid={overlay ? `drag-overlay-${card.number}` : `card-${card.number}`}
+      data-column={card.column}
+      data-dragging={dragging || undefined}
+      className={cn(
+        'group/card relative rounded-lg border bg-card shadow-[var(--shadow-card)] transition-[box-shadow,border-color,opacity] duration-150 [content-visibility:auto] [contain-intrinsic-size:auto_96px] hover:border-foreground/20 hover:shadow-[var(--shadow-card-hover)] has-[button:focus-visible]:border-ring has-[button:focus-visible]:ring-3 has-[button:focus-visible]:ring-ring/40',
+        running && 'border-status-active/30',
+        dragging && 'opacity-40',
+        overlay && 'rotate-2 cursor-grabbing shadow-xl ring-1 ring-foreground/10 [content-visibility:visible]',
+      )}
+    >
+      <button
+        type="button"
+        onClick={open}
+        aria-label={`Open #${card.number}: ${card.title}`}
+        {...dragProps}
+        className={cn(
+          'flex w-full min-w-0 flex-col gap-2 rounded-lg p-3 pr-10 text-left outline-none md:touch-manipulation',
+          ctx.dnd && 'md:cursor-grab md:active:cursor-grabbing',
+        )}
+      >
+        <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <span className="font-mono font-medium">#{card.number}</span>
+          {feedback && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-status-warn/12 px-1.5 py-px text-[11px] font-medium text-status-warn ring-1 ring-status-warn/25 ring-inset">
+              <MessageSquareReplyIcon className="size-3" aria-hidden /> PR feedback
+            </span>
+          )}
+          {run?.attempt_label && (
+            <span className="rounded-full bg-status-warn/12 px-1.5 py-px text-[11px] font-medium text-status-warn ring-1 ring-status-warn/25 ring-inset">
+              {run.attempt_label}
+            </span>
+          )}
+        </span>
+        <span className="line-clamp-2 text-[13px] leading-[1.35] font-medium break-words text-card-foreground">{card.title}</span>
+        <Labels labels={card.labels} />
+
+        {run && running && (
+          <span className="flex items-center gap-2 text-xs text-muted-foreground">
+            <StatusDot status="running" />
+            <span className="min-w-0 flex-1 truncate text-foreground/80">{run.current.length ? run.current.join(' · ') : 'Starting…'}</span>
+            <Elapsed startedAt={run.started_at} />
+            <span className="tabular-nums">{formatCost(run.cost_usd)}</span>
+          </span>
+        )}
+        {run && run.status === 'queued' && (
+          <span className="flex items-center gap-2 text-xs text-muted-foreground">
+            <StatusDot status="queued" /> Queued
+          </span>
+        )}
+        {column?.kind === 'group' && run && <Branches branches={run.branches} />}
+
+        {isFailed && run && (
+          <span className="flex items-start gap-1.5 rounded-md bg-status-fail/8 px-2 py-1.5 text-xs text-status-fail" title={run.error?.message}>
+            <TriangleAlertIcon className="mt-px size-3.5 shrink-0" aria-hidden />
+            <span className="min-w-0 break-words">{failReason(run.error?.reason ?? (run.status === 'cancelled' ? 'cancelled' : null))}</span>
+          </span>
+        )}
+        {isDone && run && (
+          <span className="flex items-center gap-2 text-xs text-muted-foreground">
+            <span className="text-status-ok">Done</span>
+            <span aria-hidden>·</span>
+            <span className="tabular-nums">{formatDuration(run.duration_ms)}</span>
+            <span aria-hidden>·</span>
+            <span className="tabular-nums">{formatCost(run.cost_usd)}</span>
+          </span>
+        )}
+
+        <span className="flex items-center gap-2 text-[11px] text-muted-foreground">
+          <Avatar login={card.author} />
+          <span className="min-w-0 flex-1 truncate">{card.author ?? 'unknown'}</span>
+          <time dateTime={card.updated_at} title={new Date(card.updated_at).toLocaleString()}>{formatRelative(card.updated_at)}</time>
+        </span>
+      </button>
+
+      {!overlay && <CardMenu card={card} column={column} className="absolute top-1.5 right-1.5" />}
+
+      {!overlay && (isDone && run?.pr || isFailed) && (
+        <div className="flex items-center gap-2 px-3 pb-3 max-md:pb-3.5">
+          {isDone && run?.pr && (
+            <a
+              href={run.pr.url}
+              target="_blank"
+              rel="noreferrer noopener"
+              data-testid={`pr-link-${card.number}`}
+              className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'max-md:h-9')}
+            >
+              <GitPullRequestIcon /> PR #{run.pr.number} <ExternalLinkIcon className="size-3 text-muted-foreground" />
+            </a>
+          )}
+          {isFailed && (
+            <Button variant="outline" size="sm" className="max-md:h-9" data-testid={`retry-${card.number}`} onClick={() => ctx.actions.retry(card.number, 'scratch')}>
+              <RotateCcwIcon /> Retry
+            </Button>
+          )}
+        </div>
+      )}
+    </div>
+  )
+})

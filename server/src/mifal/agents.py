@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 import yaml
 
 from .config import Project
-from .schemas import AgentDetail, AgentSummary
+from .schemas import AgentDetail, AgentRole, AgentSummary
 
 _FRONTMATTER_RE = re.compile(r"\A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.DOTALL)
 
@@ -48,6 +49,7 @@ def _summary(file: str, text: str) -> AgentSummary:
         name=_str_or_none(fm.get("name")) or name_from_filename(file),
         description=_str_or_none(fm.get("description")) or "",
         model=_str_or_none(fm.get("model")),
+        role=_str_or_none(fm.get("role")),
     )
 
 
@@ -85,3 +87,56 @@ def get_agent(project: Project, file: str) -> AgentDetail | None:
         return None
     text = path.read_text(encoding="utf-8", errors="replace")
     return AgentDetail(**_summary(path.name, text).model_dump(), content=text)
+
+
+def strip_frontmatter(text: str) -> str:
+    """The markdown body without its leading `---` frontmatter block."""
+    m = _FRONTMATTER_RE.match(text)
+    return text[m.end():] if m else text
+
+
+@dataclass
+class AgentMeta:
+    """What the runtime needs from an agent file (docs/phase2.md §6)."""
+
+    file: str
+    name: str
+    role: AgentRole | None
+    tools: list[str] | None
+    max_turns: int | None
+    timeout_s: int | None
+    model: str | None
+    body: str  # markdown without frontmatter
+
+
+def _positive_int(v: Any) -> int | None:
+    return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else None
+
+
+def _tools(v: Any) -> list[str] | None:
+    if isinstance(v, str):
+        v = [t.strip() for t in v.split(",")]
+    if not isinstance(v, list):
+        return None
+    tools = [str(t).strip() for t in v if str(t).strip()]
+    return tools or None
+
+
+def load_agent_meta(project: Project, file: str) -> AgentMeta | None:
+    """Parse `.mifal/agents/<file>`; None when the file does not exist. Invalid frontmatter values are ignored."""
+    path = safe_agent_path(project, file)
+    if not path.is_file():
+        return None
+    text = path.read_text(encoding="utf-8", errors="replace")
+    fm = parse_frontmatter(text)
+    role = _str_or_none(fm.get("role"))
+    return AgentMeta(
+        file=path.name,
+        name=_str_or_none(fm.get("name")) or name_from_filename(path.name),
+        role=role if role in get_args(AgentRole) else None,  # type: ignore[arg-type]
+        tools=_tools(fm.get("tools")),
+        max_turns=_positive_int(fm.get("max_turns")),
+        timeout_s=_positive_int(fm.get("timeout_s")),
+        model=_str_or_none(fm.get("model")),
+        body=strip_frontmatter(text).strip(),
+    )
