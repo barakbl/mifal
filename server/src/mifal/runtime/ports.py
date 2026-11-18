@@ -1,0 +1,290 @@
+"""Adapter contracts between the engine and the outside world (docs/phase2.md §4–7, §16).
+
+Real implementations:      mifal.github.gh.GhCliGitHub, mifal.vcs.git.GitCli,
+                           mifal.runtime.agent_sdk.SdkAgentRunner, mifal.runtime.checks_runner.ScriptCheckRunner
+Fakes for tests / e2e:     mifal.github.fake.FakeGitHub, mifal.runtime.agent_fake.FakeAgentRunner
+The engine builds them with mifal.runtime.build.build_ports(project).
+
+GitHub and Git are synchronous (subprocess based); the engine calls them via asyncio.to_thread.
+AgentRunner and CheckRunner are async and must honour cancellation (asyncio.CancelledError).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Literal, Protocol, runtime_checkable
+
+from pydantic import BaseModel, Field
+
+from ..schemas import AgentRole, CheckRunResult, TokenUsage, TraceEntry
+
+
+# --------------------------------------------------------------------------------------------
+# GitHub
+# --------------------------------------------------------------------------------------------
+
+
+class GitHubError(RuntimeError):
+    """Any failure talking to GitHub (gh missing, not authenticated, API error)."""
+
+
+class RepoInfo(BaseModel):
+    owner: str
+    name: str
+    default_branch: str = "main"
+    viewer_login: str | None = None
+    url: str = ""
+
+    @property
+    def full_name(self) -> str:
+        return f"{self.owner}/{self.name}"
+
+
+class GhComment(BaseModel):
+    id: int
+    author: str | None = None
+    body: str = ""
+    created_at: str = ""
+    updated_at: str = ""
+
+
+class GhIssue(BaseModel):
+    number: int
+    title: str
+    body: str = ""
+    state: Literal["open", "closed"] = "open"
+    url: str = ""
+    author: str | None = None
+    labels: list[str] = Field(default_factory=list)
+    assignees: list[str] = Field(default_factory=list)
+    comments_count: int = 0
+    created_at: str = ""
+    updated_at: str = ""
+
+
+class GhIssueDetail(GhIssue):
+    comments: list[GhComment] = Field(default_factory=list)  # oldest first
+
+
+class GhPr(BaseModel):
+    number: int
+    url: str = ""
+    state: Literal["open", "closed", "merged"] = "open"
+    head: str  # branch name
+    base: str
+    title: str = ""
+    body: str = ""
+
+
+class GhReview(BaseModel):
+    id: int
+    author: str | None = None
+    state: str  # APPROVED | CHANGES_REQUESTED | COMMENTED | DISMISSED | PENDING
+    body: str = ""
+    submitted_at: str = ""
+
+
+class GhReviewComment(BaseModel):
+    id: int
+    review_id: int | None = None
+    author: str | None = None
+    path: str = ""
+    line: int | None = None
+    body: str = ""
+
+
+LabelSpec = tuple[str, str, str]  # (name, color hex without '#', description)
+
+
+@runtime_checkable
+class GitHub(Protocol):
+    def repo(self) -> RepoInfo: ...
+
+    def list_open_issues(self, limit: int = 200) -> list[GhIssue]:
+        """Open issues only (pull requests excluded), newest first."""
+        ...
+
+    def get_issue(self, number: int) -> GhIssueDetail: ...
+
+    def ensure_labels(self, labels: list[LabelSpec]) -> None:
+        """Create missing labels (existing ones are left untouched)."""
+        ...
+
+    def add_labels(self, number: int, labels: list[str]) -> None: ...
+
+    def remove_labels(self, number: int, labels: list[str]) -> None:
+        """Removing a label the issue does not have is not an error."""
+        ...
+
+    def create_comment(self, number: int, body: str) -> int:
+        """Comment on an issue or PR; returns the comment id."""
+        ...
+
+    def update_comment(self, comment_id: int, body: str) -> None: ...
+
+    def find_pr(self, head: str) -> GhPr | None:
+        """Most recent PR (any state) whose head branch is `head`."""
+        ...
+
+    def create_pr(self, head: str, base: str, title: str, body: str) -> GhPr: ...
+
+    def list_prs(self, head_prefix: str = "mifal/issue-", state: str = "all", limit: int = 100) -> list[GhPr]: ...
+
+    def list_reviews(self, pr_number: int) -> list[GhReview]: ...
+
+    def list_review_comments(self, pr_number: int, review_id: int) -> list[GhReviewComment]: ...
+
+
+class FakeGitHubState(BaseModel):
+    """JSON file behind FakeGitHub (MIFAL_FAKE_GITHUB). Tests seed and inspect it."""
+
+    repo: RepoInfo = Field(
+        default_factory=lambda: RepoInfo(owner="acme", name="widgets", default_branch="main",
+                                         viewer_login="mifal-bot", url="https://github.com/acme/widgets")
+    )
+    issues: list[GhIssueDetail] = Field(default_factory=list)
+    labels: dict[str, str] = Field(default_factory=dict)  # name -> color
+    prs: list[GhPr] = Field(default_factory=list)
+    reviews: dict[str, list[GhReview]] = Field(default_factory=dict)  # str(pr number) -> reviews
+    review_comments: dict[str, list[GhReviewComment]] = Field(default_factory=dict)  # str(review id)
+    next_id: int = 1000  # comment / review / PR id allocator
+    calls: list[str] = Field(default_factory=list)  # audit log, e.g. "add_labels 7 mifal:in-progress"
+
+
+# --------------------------------------------------------------------------------------------
+# Git
+# --------------------------------------------------------------------------------------------
+
+
+class GitError(RuntimeError):
+    pass
+
+
+@runtime_checkable
+class Git(Protocol):
+    """Operations on the project's repository (root = project root)."""
+
+    def origin_repo(self) -> str | None:
+        """`owner/name` parsed from `git remote get-url origin` (https or ssh), None if absent."""
+        ...
+
+    def fetch(self, branch: str) -> None: ...
+
+    def rev_parse(self, ref: str, cwd: Path | None = None) -> str: ...
+
+    def remote_branch_exists(self, branch: str) -> bool: ...
+
+    def ensure_worktree(self, path: Path, branch: str, base_ref: str, reset: bool = False) -> None:
+        """Create (or reuse) a worktree at `path` on `branch`.
+
+        New branch: created from `base_ref` (e.g. "origin/main"). Existing local branch: reused, or, when it only
+        exists remotely, tracked. `reset=True` deletes the worktree + local branch first and recreates from base.
+        """
+        ...
+
+    def remove_worktree(self, path: Path, delete_branch: str | None = None) -> None: ...
+
+    def commit_all(self, worktree: Path, message: str) -> str | None:
+        """`git add -A` + commit; returns the new sha or None when there was nothing to commit."""
+        ...
+
+    def show_patch(self, worktree: Path, sha: str) -> str:
+        """Patch of one commit (`git show --format= <sha>`)."""
+        ...
+
+    def diff_stat(self, worktree: Path, base: str, head: str = "HEAD") -> list[tuple[str, int, int]]:
+        """[(path, additions, deletions)] for `base..head`."""
+        ...
+
+    def has_diff(self, worktree: Path, base: str) -> bool:
+        """True if HEAD differs from `base` (committed changes)."""
+        ...
+
+    def push(self, worktree: Path, branch: str, force_with_lease: bool = True) -> None: ...
+
+
+# --------------------------------------------------------------------------------------------
+# Agents
+# --------------------------------------------------------------------------------------------
+
+
+@dataclass
+class AgentRequest:
+    step_dir: Path  # trace.jsonl / blobs live here (the runner writes them through `on_trace`)
+    cwd: Path
+    role: AgentRole
+    agent_file: str | None  # e.g. "agent-coder.md" (None for built-ins like the explorer)
+    node_name: str
+    system_prompt: str
+    prompt: str
+    model: str
+    tools: list[str]
+    max_turns: int
+    timeout_s: int
+    max_budget_usd: float | None
+    output_schema: dict[str, Any] | None = None  # JSON schema → structured output required
+    env: dict[str, str] = field(default_factory=dict)
+    #: matching context for the fake runner
+    ticket: str = ""
+    attempt: int = 1
+
+
+@dataclass
+class AgentResult:
+    status: Literal["ok", "error", "limit", "cancelled"]
+    text: str = ""
+    structured: dict[str, Any] | None = None
+    limit: str | None = None  # "agent_timeout" | "agent_turns" | "run_cost"
+    error: str | None = None
+    cost_usd: float = 0.0
+    tokens: TokenUsage = field(default_factory=TokenUsage)
+    num_turns: int | None = None
+    session_id: str | None = None
+    duration_ms: int = 0
+    model: str | None = None
+
+
+#: called for every trace entry, in order. The sink (runtime.trace.TraceWriter) assigns `seq`/`ts` if unset,
+#: redacts and truncates; runners may build entries with seq=0.
+TraceSink = Callable[[TraceEntry], None]
+
+
+@runtime_checkable
+class AgentRunner(Protocol):
+    async def run(self, req: AgentRequest, on_trace: TraceSink) -> AgentResult:
+        """Run one agent step to completion. Must not raise for agent/tool failures (return status="error");
+        on asyncio cancellation, interrupt the agent and re-raise CancelledError."""
+        ...
+
+
+# --------------------------------------------------------------------------------------------
+# Checks
+# --------------------------------------------------------------------------------------------
+
+
+@dataclass
+class CheckRequest:
+    script: Path  # absolute path to .mifal/checks/<path>
+    cwd: Path
+    step_dir: Path  # stdout.log / stderr.log are written here
+    timeout_s: int
+    env: dict[str, str] = field(default_factory=dict)
+
+
+@runtime_checkable
+class CheckRunner(Protocol):
+    async def run(self, req: CheckRequest) -> CheckRunResult:
+        """Never raises for script failures: crash / invalid JSON / timeout → status "fail" with `error` set
+        (`error` starts with "timeout" on timeout). Re-raises CancelledError after killing the process group."""
+        ...
+
+
+@dataclass
+class Ports:
+    github: GitHub | None  # None when no repo could be resolved (board still works from cache)
+    git: Git | None
+    agents: AgentRunner
+    checks: CheckRunner
+    fake: bool = False

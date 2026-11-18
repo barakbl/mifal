@@ -1,0 +1,332 @@
+# mifal: phase 2, the runtime
+
+Phase 1 delivered the factory graph editor. Phase 2 makes factories **do the work**: the runtime watches GitHub
+issues, runs the active factory on each Ready issue in its own git worktree with real Claude agents and check
+scripts, opens a PR, and records everything (timings, cost, traces) under `.mifal/runtime/`. A kanban board
+shows every issue's progress live; clicking a card opens a detailed, easy-to-follow run view.
+
+Decisions were settled in a grilling session (2026-11-18); this document is the contract for the build.
+**Shared contract code** (do not change without updating both sides and this doc):
+
+| Side | File | What |
+|---|---|---|
+| server | `server/src/mifal/schemas.py` (section "phase 2") | API + file models (pydantic) |
+| server | `server/src/mifal/db.py` | SQLite tables (index/cache only; files are the truth) |
+| server | `server/src/mifal/runtime/ports.py` | Adapter protocols + data classes (GitHub, Git, AgentRunner, CheckRunner) |
+| server | `server/src/mifal/runtime/paths.py` | Every runtime file path |
+| server | `server/src/mifal/runtime/bus.py` | In-process event bus feeding SSE |
+| web | `web/src/lib/api/types.ts` (section "phase 2") | Mirrors schemas.py |
+| web | `web/src/lib/api/client.ts` | Typed fetch functions + query keys |
+
+---
+
+## 1. Scope
+
+**In:** GitHub sync (poll), board, label lifecycle, run engine (graph walker with fan-out/join/retries), Claude
+Agent SDK agent runner with role-based tools and limits, check runner, git worktrees, commits per step, PR creation,
+live status comment, run files + JSONL traces with redaction, run view, crash recovery, pause/cancel/retry/resume,
+active factory, runtime settings page + health check ("doctor"), PR-review feedback re-runs, explorer agent
+(first-run + on demand), `mifal run` headless CLI, fakes for tests, live smoke script + private playground repo.
+
+**Out (later):** webhooks, multiple repos per project, cost dashboards across runs, auto-merge, `curl | sh` installer.
+
+## 2. Concepts
+
+- **Ticket**: what a run belongs to. For issues it is the issue number as a string (`"42"`); explorer runs use
+  the ticket `"explore"`. Runs are numbered per ticket: `seq` 1, 2, …. A run is addressed as `<ticket>/<seq>`.
+- **Run kinds**: `issue` (normal), `feedback` (re-run triggered by a PR "changes requested" review), `explore`.
+- **Step**: one execution of one node inside a run. Steps are numbered in start order (`01`, `02`, …); a node that
+  runs again (retry loop) gets a new step with `attempt` + 1. Start, Join and End are steps too (Start/Join are
+  instant; End is the "deliver" step: commit, push, PR).
+- **Active factory**: exactly one factory runs issues. Stored in SQLite `settings.active_factory`. Activation
+  requires the saved `factory.yaml` (not the draft) to pass server-side validation (same rules as the editor).
+  Each run snapshots the factory YAML into its run folder at creation; later edits never affect it.
+
+## 3. Files
+
+```
+<project>/.mifal/
+  .gitignore                 # written by init: runtime/  .core/  mifal.db*  factories/*/.draft.yaml
+  context/repo.md            # explorer output; included in every agent brief when present
+  runtime/
+    .lock                    # {"pid", "host", "mode": "ui"|"headless", "started_at"} while an engine owns the project
+    requests/<uuid>.json     # control requests from a non-owning process (cancel/retry/explore), consumed by the owner
+    <ticket>/
+      issue.json             # last GitHub snapshot (GhIssueDetail) for issue tickets
+      worktree/              # git worktree on branch mifal/issue-<n> (issue tickets only)
+      runs/<seq>/
+        run.json             # RunRecord: rewritten atomically on every state change
+        factory.yaml         # snapshot
+        events.jsonl         # RunEvent per line, append-only
+        cancel               # presence = cancel requested (written by any process)
+        steps/<NN>-<slug>/   # slug = node name slugified, e.g. 04-coder, 07-security-review
+          step.json          # StepRecord (also embedded in run.json)
+          prompt.md          # agents: the exact system + user prompt sent
+          trace.jsonl        # agents: TraceEntry per line, appended live
+          blobs/<n>.txt      # tool outputs > 32 KB referenced from trace entries
+          output.md          # agents: final text (reviewers: rendered verdict + findings)
+          verdict.json       # reviewers: VerdictOutput
+          diff.patch         # write-capable agents: the commit this step produced (git show)
+          result.json        # checks: CheckRunResult
+          stdout.log / stderr.log   # checks
+```
+
+All JSON is written with `util.atomic_write`. `run.json` embeds the full `StepRecord` list so the board and the
+run view need one read. `paths.py` is the only place these paths are built.
+
+**Redaction** (applied to everything written under `runtime/`: prompts, traces, outputs, logs): regexes for GitHub
+tokens (`gh[pousr]_…`, `github_pat_…`), Anthropic keys (`sk-ant-…`), generic `sk-…`, AWS `AKIA…`, Slack `xox?-…`,
+`Bearer <token>`, PEM private-key blocks, plus the literal values of environment variables whose name matches
+`TOKEN|SECRET|KEY|PASSWORD|PASSWD|CREDENTIAL|AUTH` (value length ≥ 8). Replacement: `«redacted»`.
+
+**Truncation**: a tool result over 32 KB is written to `blobs/<n>.txt` (redacted) and the trace entry keeps the
+first 2 KB with `truncated: true, blob: "blobs/<n>.txt", bytes: <full size>`.
+
+## 4. GitHub
+
+- All access goes through the `gh` CLI (`gh api …`, JSON output); the repo is `settings.repo` or derived from
+  `git remote get-url origin`. `viewer_login` from `gh api user`.
+- **Sync loop** (every `poll_interval_s`, default 30; and `POST /api/sync`): list open issues (PRs excluded, newest
+  200) → upsert `issues` table (+ `issue.json` for tickets that have runs) → enqueue issues carrying the active
+  factory's trigger label that have no queued/running run → list open PRs with head `mifal/issue-*` and their
+  reviews → enqueue `feedback` runs for new `CHANGES_REQUESTED` reviews (dedupe in `pr_reviews`) → detect merged
+  or closed mifal PRs → remove their worktrees. Sync errors are kept in `RuntimeStatus.sync_error` (shown in UI).
+- **Labels** (ensured to exist with colours on first sync):
+
+  | Label | Meaning | Colour |
+  |---|---|---|
+  | `mifal:ready` (Start `trigger_label`) | queued for the factory | `0e8a16` |
+  | `mifal:in-progress` | a run is active | `1d76db` |
+  | edge labels (`mifal:coding`, `mifal:fixing`, `mifal:reviewing`, `mifal:changes-requested`, …) | progress, set when the edge is traversed; replaces the previous edge label | `c5def5` |
+  | `mifal:done` (End `final_label`) | PR opened | `5319e7` |
+  | `mifal:failed` | run failed or was cancelled | `d93f0b` |
+
+  Run start: remove trigger label, add `mifal:in-progress`. End: remove in-progress + edge labels, add final label.
+  Failure/cancel: remove in-progress + edge labels, add `mifal:failed`. Retry: remove `mifal:failed`.
+- **Status comment**: one comment per run, created at run start and edited (debounced to ≥ 5 s) as steps finish.
+  First line is the marker `<!-- mifal:run <ticket>/<seq> -->`. Content: title "🏭 mifal run <seq> · <status>",
+  a step checklist (`- [x] Planner · 1m04s`, running step bold with "running…", failed step ✕ with reason),
+  total time and cost, PR link when done, error reason + last error line when failed.
+- **PR**: at End, the runtime pushes `mifal/issue-<n>` (`--force-with-lease`) and opens a PR (base = base branch)
+  titled `<issue title> (#<n>)` with body: `Closes #<n>`, the plan (Planner output, truncated), check results,
+  a review summary table (reviewer → verdict → blocking count), the step timeline, and a footer link-less note
+  "Generated by mifal". Feedback runs push to the same branch and reply on the PR with a summary of what changed.
+
+## 5. Engine
+
+One engine (`mifal.runtime.engine.Runtime`) is hosted either by `mifal ui` (FastAPI lifespan) or by
+`mifal run` (headless, `--once` processes the queue until empty then exits). It acquires `runtime/.lock`; if a
+live process holds it, the server runs in **observer** mode (`RuntimeStatus.state = "external"`): read APIs work,
+label moves go straight to GitHub, and cancel/retry/explore are written as `runtime/requests/*.json` (cancel also
+writes the run's `cancel` file) which the owning engine consumes within a poll tick. Stale locks (dead pid on the
+same host) are taken over.
+
+**Scheduler**: at most `max_concurrent` (default 3) runs in flight; queued runs start in Ready-column order
+(`issues.queue_pos` ascending, then `ready_since`). Feedback and explore runs queue ahead of new issues. Pause stops
+new runs from starting; running steps finish (and their runs keep going until the next step boundary, where they
+wait). Pause state persists in `settings.runtime_paused`.
+
+**Graph walk** (`executor.py`), per run, asyncio:
+1. Activation = `(node_id, via_edge, parents, group)`. The run starts with the Start node (issue runs) or the Start
+   node's `feedback_target` (feedback runs; default: the second agent node in flow order, or the only one).
+2. Executing a node yields a step with `outcome`. For every outgoing edge whose `outcome` matches: if
+   `max_retries` is set, increment `retries[edge.id]`; if it exceeds `max_retries` the run fails with
+   `retries_exhausted` ("Run tests failed 4 times; limit is 3 retries"). Otherwise apply the edge's label and
+   activate the target. Several matching edges = **parallel**: all targets start concurrently and share a `group`.
+3. **Join** collects arriving branches in `joins[join_id]`; it fires when one branch per incoming edge has arrived,
+   then resets (so retry loops work). Outcome `pass` iff every arrived step has `verdict == "approve"` (agents
+   without a verdict count as approve; a failed step counts as reject). On `fail`, the merged findings (blocking
+   first, each tagged with its reviewer) go into the next agent's brief.
+4. **Agent** outcome is always `done`. An agent error or limit fails the run (`step_error` / `limit:<name>`).
+   **Check** outcome is the script's `status`; a crash, invalid JSON or timeout → outcome `fail` with the reason
+   in `summary` (so the fail edge handles it).
+5. **End** = deliver: commit leftovers, require a diff vs `base_sha` (else fail `no_changes`), push, PR (or reply
+   for feedback runs), labels, final status comment. Run → `succeeded`.
+6. After every transition the run's `frontier`, `joins`, `retries` and steps are persisted in `run.json`, so a
+   crashed run resumes exactly: on engine start, runs with status `running` get their running steps marked
+   `interrupted`, those activations are re-queued, and the run continues (status `running`, event `run.resumed`).
+7. Cancel (API or `cancel` file): interrupt agents (SDK `interrupt()`), kill check process groups, mark running
+   steps `cancelled`, run `cancelled` with error reason `cancelled`, labels → failed.
+
+**Worktree + commits**: issue runs use `.mifal/runtime/<n>/worktree` on branch `mifal/issue-<n>` created from
+`origin/<base>` after `git fetch`. After every write-capable agent step the runtime commits all changes
+(`mifal(#<n>): <node name> (step NN)`); `diff.patch` = `git show --format= <commit>`; no changes → no commit and
+no diff file. Coder agents may commit themselves; push is always the runtime's job. Retry **from scratch**
+recreates the branch from base (force-push at End); **resume** reuses the worktree and copies the finished steps
+of the failed run up to (excluding) the failed step, then continues from the failed step's activation.
+
+**Limits** (config, per agent overridable in its frontmatter): agent step 20 min / 60 turns; check 10 min; run
+$5 cost and 2 h wall clock. The per-step SDK `max_budget_usd` = remaining run budget. Limit hits produce
+`error.reason = "limit:agent_timeout" | "limit:agent_turns" | "limit:check_timeout" | "limit:run_cost" | "limit:run_duration"`.
+
+## 6. Agents
+
+`SdkAgentRunner` (`runtime/agent_sdk.py`) uses `claude_agent_sdk.ClaudeSDKClient` with `ClaudeAgentOptions`:
+`cwd` = worktree (explorer: project root), `system_prompt` = agent markdown body + runtime rules,
+`model` = node model → agent frontmatter `model` → `settings.default_model`, `allowed_tools` by role,
+`permission_mode="dontAsk"` (anything not allowed is denied, never prompts), `disallowed_tools` =
+`Bash(git push:*)`, `Bash(gh:*)`, `Bash(curl:*)`… for every role, a `PreToolUse` hook that denies file tools whose
+path resolves outside the worktree or into `.mifal/`, `max_turns`, `max_budget_usd`, `setting_sources=["project"]`
+(the repo's CLAUDE.md applies), `output_format={"type": "json_schema", "schema": VERDICT_SCHEMA}` for reviewer
+steps. Messages are mapped to `TraceEntry` lines as they stream (text, thinking, tool_use, tool_result, result).
+`ResultMessage` gives `total_cost_usd`, `usage`, `num_turns`, `session_id`, `structured_output`.
+
+**Roles** (agent frontmatter `role:`; default: `reviewer` when the node's done edge leads to a join, else `coder`):
+
+| Role | Tools | Output |
+|---|---|---|
+| `planner` | Read, Grep, Glob, read-only git Bash (`git log/diff/show/status`) | plan markdown |
+| `coder` | Read, Edit, Write, Glob, Grep, Bash | summary markdown; runtime commits changes |
+| `reviewer` | same as planner | `VerdictOutput` via structured output (one repair retry if missing) |
+| `explorer` | same as planner | `ExplorerOutput` via structured output |
+
+Frontmatter may also set `tools: [...]` (replaces the role default), `max_turns`, `timeout_s`.
+
+**Brief** (`runtime/brief.py`, the user prompt): issue title/body/latest 20 comments; `.mifal/context/repo.md` if
+present; "Progress so far": the latest output of each earlier node (plan in full up to 12 KB, check results as
+status + summary + details tail, reviewer findings merged, blocking first), each with the path of its full file;
+feedback runs add the PR review body and review comments (`path:line — body`); finally "Your step": node name,
+attempt `n of max`, why it runs ("Run tests failed: 3 tests failing"), and the role's output instructions.
+
+`FakeAgentRunner` (`runtime/agent_fake.py`), enabled by env `MIFAL_FAKE_AGENT=<yaml path>` (or `MIFAL_FAKE=1` for the
+built-in default script): scripted responses matched by `issue`, `node` (name or agent file), `role`, `attempt`;
+each response: `text`, `structured`, `edits` (`[{path, content}|{path, append}]` applied in cwd), `delay_s`,
+`cost_usd`, `turns`, `error`, `tool_calls` (fake trace entries). Default: planner → a short plan, coder → appends
+a line to `MIFAL_FAKE.md`, reviewer → approve, explorer → a plausible ExplorerOutput.
+
+## 7. Checks
+
+`CheckRunner` executes `.mifal/checks/<path>` (absolute path of the main project) with `cwd` = worktree, in its own
+process group, env `MIFAL_PROJECT`, `MIFAL_TICKET`, `MIFAL_RUN_DIR`, `MIFAL_STEP_DIR`, `MIFAL_WORKTREE`. stdout and
+stderr go to the step's log files (redacted copies); the **last** JSON object on stdout must match `CheckResult`.
+The result (+ `exit_code`, `duration_ms`) is written to `result.json` and the `check_runs` table.
+
+## 8. PR feedback runs
+
+A new `CHANGES_REQUESTED` review on an open mifal PR (author ≠ `viewer_login`) queues a `feedback` run for its
+issue (respects Pause and concurrency). It reuses the worktree (recreated from the remote branch if missing),
+starts at `feedback_target`, follows the normal graph, and at End pushes to the same branch and replies on the PR.
+The board shows a "PR feedback" badge on the card while queued/running.
+
+## 9. Explorer
+
+Explore runs (ticket `explore`) are a fixed two-step pipeline, not a factory: **01 Explore** (agent
+`agent-explorer.md`, role `explorer`, cwd = project root, read-only) → **02 Materialize** (deterministic,
+`explorer.materialize`). Output (`ExplorerOutput`): repo summary markdown, stack, detected commands (test, lint,
+typecheck, build: command + confidence), conventions, per-role notes, suggested reviewers. Materialize writes
+`.mifal/context/repo.md`, check scripts `checks/<slug>-test.sh` etc. (JSON-emitting wrappers around the detected
+commands, only for commands found), tailored agent copies `agents/agent-<role>-<slug>.md` (base agent + "##
+Repository notes"), and a new factory `<slug>` (copy of the default template wired to the new checks and agents,
+reviewers limited to the suggested ones) saved **as a draft only** (`factory.yaml` = template, `.draft.yaml` =
+tailored) — never activated. `<slug>` = repo name slug (suffix `-2`, `-3` if taken). The run's `explore` field
+lists the factory name and every file written. UI: first open with no active factory shows a setup screen
+("Explore this repo" recommended / "Use the default template"); also "New factory → Explore repo".
+
+## 10. HTTP API (additions)
+
+| Method & path | Body | Returns |
+|---|---|---|
+| `GET /api/board` | | `Board` |
+| `POST /api/sync` | | `RuntimeStatus` (after the sync finishes) |
+| `GET /api/issues/{n}` | | `IssueDetail` (live from GitHub, cached fallback) |
+| `POST /api/issues/{n}/move` | `MoveIssueRequest` | `Board` — `to: "ready"` adds the trigger label (and orders before `before`), `"backlog"` removes it and cancels any active run |
+| `POST /api/issues/{n}/cancel` | | `RunSummary` |
+| `POST /api/issues/{n}/retry` | `RetryRequest` | `RunSummary` of the new queued run |
+| `GET /api/runs?ticket=` | | `RunSummary[]` newest first |
+| `GET /api/runs/{ticket}/{seq}` | | `RunDetail` |
+| `GET /api/runs/{ticket}/{seq}/events` | | `RunEvent[]` |
+| `GET /api/runs/{ticket}/{seq}/steps/{step_id}` | | `StepDetail` |
+| `GET /api/runs/{ticket}/{seq}/steps/{step_id}/trace?offset=&limit=` | | `TracePage` (limit ≤ 1000) |
+| `GET /api/runs/{ticket}/{seq}/steps/{step_id}/files/{name}` | | `text/plain` (diff.patch, stdout.log, stderr.log, prompt.md, blobs/<n>.txt), ≤ 2 MB |
+| `GET /api/runtime` | | `RuntimeStatus` |
+| `POST /api/runtime/pause` · `/resume` | | `RuntimeStatus` |
+| `PUT /api/runtime/active-factory` | `ActiveFactoryRequest` | `RuntimeStatus`; `422` with `ActivationError` if invalid |
+| `GET /api/settings` · `PUT /api/settings` | `RuntimeSettings` | `RuntimeSettings` (persisted in `config.yaml` under `runtime:`) |
+| `GET /api/doctor` | | `DoctorReport` (git, repo/remote, gh installed, gh auth, Claude Agent SDK importable, Claude auth, active factory valid) |
+| `POST /api/explore` | | `RunSummary` |
+| `GET /api/events` | | `text/event-stream` of `ServerEvent` (`event: message`, `data: <json>`); heartbeat comment every 15 s |
+
+`ticket` path params match `^(explore|[0-9]{1,9})$`; `step_id` matches `^[0-9]{2,3}-[a-z0-9-]{1,48}$`. File
+names are whitelisted. Errors keep the phase-1 shape `{"detail": "…"}`.
+
+**ServerEvent** types: `board` (anything on the board changed), `run` (`ticket`, `seq`), `step` (`ticket`, `seq`,
+`step`), `trace` (`ticket`, `seq`, `step`, `offset` = new line count), `runtime` (status changed). The web client
+invalidates the matching TanStack queries; trace views fetch new lines from their current offset.
+
+## 11. Board
+
+Computed on the server (`mifal/board.py`) from the active factory:
+
+- Columns: `backlog`, `ready`, then one column per agent/check node in **flow order** (longest path from Start,
+  ignoring back edges), with **parallel groups** (nodes started by the same fan-out that all lead to the same join)
+  merged into one `group` column titled `<join name> · <n>` (e.g. "All reviews · 4"); then `done`, `failed`.
+  Start, Join and End are not columns. With no active factory only backlog/ready/done/failed exist.
+- Card placement: queued run or trigger label → `ready`; running → the column of its active node(s) (first in flow
+  order); succeeded latest run → `done`; failed/cancelled latest run → `failed`; otherwise open issue → `backlog`.
+  Closed issues appear only if they have runs (done/failed).
+- Card `run` summary: status, current node names, elapsed, cost, `attempt_label` ("try 2/3" when on a retry
+  edge), `branches` (for group columns: every node with ✓/●/✕/pending + verdict), error reason, PR link.
+
+**UI** (`/`): horizontal columns (desktop) with sticky headers and counts; Backlog has search + label/assignee
+filters; drag & drop (`@dnd-kit`): Backlog ⇄ Ready, reorder within Ready, any in-flow card → Backlog (confirm:
+"Cancel the run?"), Failed → Ready (= retry from scratch). Every drag action also exists in the card's menu (and
+keyboard). Mobile: a scrollable row of column chips with counts + one column at a time (swipe). Live via SSE.
+Header: Board · Factories · Settings nav (mobile: bottom tab bar) and a runtime pill (● Running · 2 active /
+❚❚ Paused / ◐ External / ⚠ Setup needed) whose popover shows the active factory, repo, last sync, Sync now,
+Pause/Resume.
+
+## 12. Run view
+
+Card click opens a right-side sheet (`?run=<ticket>/<seq>` in the board URL; full-screen on mobile) with an
+"Open full page" link to `/runs/<ticket>/<seq>`. Same component in both:
+
+- **Header**: `#42 Title`, status badge, current step, live elapsed, cost, tokens, PR/issue links, run picker
+  (run 1 ▾), actions (Cancel / Retry from scratch / Resume from failed step).
+- **Flow strip**: the factory's columns as chips (Start → … → Done) coloured by state (done ✓, running ●, failed ✕,
+  pending), parallel groups stacked; click → scrolls to that node's latest step.
+- **Timeline**: one row per step: status icon, `NN Name`, attempt badge, duration, a bar positioned on the run's
+  time axis (parallel steps overlap visibly), cost, one-line summary (e.g. "fail → Coder (1/3)", "approve · 2 should-fix").
+  Expanding a row shows tabs: **Output** (markdown), **Trace** (live timeline: text, thinking, tool calls with
+  per-tool icons, collapsible inputs/outputs, errors highlighted, filters All/Tools/Messages/Errors, "load full
+  output" for truncated blobs), **Diff** (file list + unified diff), **Verdict** (findings grouped by severity),
+  **Result** / **Log** (checks: status, summary, details tree, stdout/stderr), **Prompt** (the brief).
+- **Activity** tab at run level: `events.jsonl` (labels, comments, PR, errors) as a feed.
+
+## 13. Settings (`/settings`)
+
+Sections: Repository (detected repo, base branch override), Runtime (poll interval, max concurrent, default model),
+Limits (the five limits), Health (DoctorReport rows: ✓/⚠/✕, detail, copyable fix command, Re-check). Save button
+with dirty state; validation inline.
+
+## 14. Tests
+
+- **pytest**: FakeGitHub + FakeAgentRunner + a real temporary git repo with a bare `origin` remote drive full runs:
+  happy path to PR, test-fail retry loop, retries exhausted, join fail → coder → pass, cancel, crash recovery
+  (kill mid-step, restart engine, resume), limits, feedback run, explorer materialize, redaction, board columns.
+- **Playwright**: the e2e server runs with `MIFAL_FAKE=1`, `MIFAL_FAKE_GITHUB=<state.json>` seeded with issues and a
+  git repo + bare origin created in global setup. Specs: board (columns, drag to Ready → run progresses to Done,
+  mobile tabs), run view (timeline, trace, diff, verdict), settings/doctor, onboarding (explore → draft factory).
+- **Live smoke**: `scripts/smoke-live.sh` runs one real issue end-to-end against the private repo
+  `barakbl/mifal-playground` (created by `scripts/make-playground.sh`). Manual only.
+
+## 15. Fakes (env)
+
+| Env | Effect |
+|---|---|
+| `MIFAL_FAKE=1` | fake GitHub (state in `.mifal/runtime/fake-github.json` unless `MIFAL_FAKE_GITHUB` set) + default fake agent script |
+| `MIFAL_FAKE_GITHUB=<path>` | FakeGitHub persisted at that JSON file (`FakeGitHubState`) |
+| `MIFAL_FAKE_AGENT=<path>` | FakeAgentRunner with that YAML script |
+| `MIFAL_POLL_INTERVAL_S` | overrides `poll_interval_s` (tests use 1) |
+
+## 16. Build ownership (swarm)
+
+| Agent | Owns |
+|---|---|
+| S1 adapters | `mifal/github/` (gh CLI client, FakeGitHub), `mifal/vcs/` (git CLI) |
+| S2 engine | `mifal/runtime/{engine,executor,scheduler,runindex,labels,status_comment,deliver,recovery,requests,build}.py` |
+| S3 agents/checks | `mifal/runtime/{agent_sdk,agent_fake,checks_runner,trace,redact,brief,roles}.py`, `mifal/agents.py` frontmatter |
+| S4 API | `mifal/app.py`, `mifal/api/`, `mifal/board.py`, `mifal/graph.py`, `mifal/settings.py`, `mifal/doctor.py`, `mifal/cli.py` |
+| S5 explorer/seeds | `mifal/explorer.py`, `seeds/`, `initialize.py`, `scripts/` |
+| W1 shell/board | `web/src/App.tsx`, header/nav, `features/board/`, `lib/api/events.ts`, e2e infra + board specs |
+| W2 run view | `web/src/features/runs/` + runs specs |
+| W3 settings/factories | `features/settings/`, factories active state, explore entry, editor `feedback_target` + settings specs |

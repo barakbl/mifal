@@ -38,7 +38,7 @@ def minimal_factory(name: str = "x", description: str = "d") -> dict:
         "description": description,
         "nodes": [
             {"id": "n1", "type": "start", "name": "Start", "position": {"x": 0, "y": 0},
-             "trigger_label": "mifal:ready"},
+             "trigger_label": "mifal:ready", "feedback_target": None},
             {"id": "n2", "type": "agent", "name": "A", "position": {"x": 260, "y": 0},
              "agent": None, "model": None},
             {"id": "n3", "type": "check", "name": "C", "position": {"x": 520, "y": 0},

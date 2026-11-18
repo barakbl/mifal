@@ -38,6 +38,8 @@ class _BaseNode(BaseModel):
 class StartNode(_BaseNode):
     type: Literal["start"]
     trigger_label: str = "mifal:ready"
+    #: node id where PR-feedback runs start (phase 2); None = second agent in flow order
+    feedback_target: str | None = None
 
 
 class AgentNode(_BaseNode):
@@ -143,6 +145,7 @@ class AgentSummary(BaseModel):
     name: str
     description: str
     model: str | None = None
+    role: str | None = None  # phase 2: frontmatter `role` (planner|coder|reviewer|explorer)
 
 
 class AgentDetail(AgentSummary):
@@ -165,3 +168,442 @@ class CheckResult(BaseModel):
     status: Literal["pass", "fail"]
     summary: str
     details: dict[str, object] = Field(default_factory=dict)
+
+
+# =====================================================================================
+# Phase 2: runtime. Mirrors the "phase 2" section of web/src/lib/api/types.ts.
+# See docs/phase2.md. Timestamps are ISO 8601 UTC strings.
+# =====================================================================================
+
+RunStatus = Literal["queued", "running", "succeeded", "failed", "cancelled", "interrupted"]
+StepStatus = Literal["pending", "running", "succeeded", "failed", "cancelled", "interrupted", "skipped"]
+RunKind = Literal["issue", "feedback", "explore"]
+Verdict = Literal["approve", "request_changes"]
+FindingSeverity = Literal["blocking", "should_fix", "nice_to_have"]
+AgentRole = Literal["planner", "coder", "reviewer", "explorer"]
+RuntimeState = Literal["running", "paused", "external", "stopped"]
+
+TICKET_PATTERN = r"^(explore|[0-9]{1,9})$"
+STEP_ID_PATTERN = r"^[0-9]{2,3}-[a-z0-9-]{1,48}$"
+
+#: error.reason values (open set; these are the ones the runtime emits)
+ERROR_REASONS = (
+    "retries_exhausted", "step_error", "cancelled", "no_changes", "git_error", "github_error",
+    "interrupted", "invalid_factory", "no_active_factory",
+    "limit:agent_timeout", "limit:agent_turns", "limit:check_timeout", "limit:run_cost",
+    "limit:run_duration",
+)
+
+
+class TokenUsage(BaseModel):
+    input: int = 0
+    output: int = 0
+    cache_read: int = 0
+    cache_write: int = 0
+
+
+class RunError(BaseModel):
+    reason: str
+    message: str
+    step: str | None = None  # step id, e.g. "04-coder"
+
+
+class IssueRef(BaseModel):
+    number: int
+    title: str
+    url: str
+
+
+class PrRef(BaseModel):
+    number: int
+    url: str
+
+
+class RunRef(BaseModel):
+    ticket: str
+    seq: int
+    from_step: str | None = None  # resume: the failed step id that was re-run
+
+
+class FeedbackRef(BaseModel):
+    pr_number: int
+    review_id: int
+    reviewer: str
+    submitted_at: str
+
+
+class Finding(BaseModel):
+    severity: FindingSeverity
+    summary: str
+    file: str | None = None
+    line: int | None = None
+    fix: str | None = None
+    reviewer: str | None = None  # node name; filled in when the join merges findings
+
+
+class VerdictOutput(BaseModel):
+    """Structured output every reviewer step must produce."""
+
+    verdict: Verdict
+    summary: str
+    findings: list[Finding] = Field(default_factory=list)
+
+
+class DetectedCommand(BaseModel):
+    command: str
+    confidence: Literal["high", "medium", "low"]
+
+
+class ExplorerOutput(BaseModel):
+    """Structured output of the explorer agent (docs/phase2.md §9)."""
+
+    summary_md: str  # becomes .mifal/context/repo.md
+    stack: list[str] = Field(default_factory=list)
+    commands: dict[Literal["test", "lint", "typecheck", "build"], DetectedCommand] = Field(
+        default_factory=dict
+    )
+    conventions_md: str = ""
+    role_notes: dict[Literal["planner", "coder", "reviewer"], str] = Field(default_factory=dict)
+    reviewers: list[Literal["code", "ui", "ux", "security"]] = Field(
+        default_factory=lambda: ["code", "ui", "ux", "security"]
+    )
+
+
+class ExploreResult(BaseModel):
+    factory_name: str
+    files: list[str]  # paths relative to the project root
+
+
+class RuntimeLimits(BaseModel):
+    agent_timeout_s: int = Field(1200, ge=30, le=86400)
+    agent_max_turns: int = Field(60, ge=1, le=1000)
+    check_timeout_s: int = Field(600, ge=5, le=86400)
+    run_max_cost_usd: float = Field(5.0, gt=0, le=1000)
+    run_max_duration_s: int = Field(7200, ge=60, le=7 * 86400)
+
+
+class RuntimeSettings(BaseModel):
+    """`runtime:` section of .mifal/config.yaml."""
+
+    repo: str | None = Field(None, pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")  # None = from origin
+    base_branch: str | None = None  # None = repo default branch
+    poll_interval_s: int = Field(30, ge=5, le=3600)
+    max_concurrent: int = Field(3, ge=1, le=10)
+    default_model: str = "claude-sonnet-5-5"
+    limits: RuntimeLimits = Field(default_factory=RuntimeLimits)
+
+
+class StepFiles(BaseModel):
+    """File names present in the step folder (None = not produced)."""
+
+    prompt: str | None = None
+    trace: str | None = None
+    output: str | None = None
+    verdict: str | None = None
+    diff: str | None = None
+    result: str | None = None
+    stdout: str | None = None
+    stderr: str | None = None
+
+
+class StepRecord(BaseModel):
+    schema_version: Literal[1] = 1
+    id: str  # "04-coder"
+    index: int  # 1-based start order
+    node_id: str
+    node_type: NodeType
+    node_name: str
+    agent: str | None = None
+    check_id: int | None = None
+    check_path: str | None = None
+    role: AgentRole | None = None
+    model: str | None = None
+    status: StepStatus = "pending"
+    outcome: Outcome | None = None
+    attempt: int = 1
+    max_attempts: int | None = None  # 1 + max_retries of the loop edge that brought us here
+    via_edge: str | None = None
+    parents: list[str] = Field(default_factory=list)  # step ids
+    group: str | None = None  # parallel group id shared by siblings of one fan-out
+    started_at: str | None = None
+    finished_at: str | None = None
+    duration_ms: int | None = None
+    cost_usd: float = 0.0
+    tokens: TokenUsage = Field(default_factory=TokenUsage)
+    num_turns: int | None = None
+    summary: str = ""  # one line for the timeline
+    verdict: Verdict | None = None
+    commit: str | None = None  # sha committed after this step (write-capable agents)
+    check_run_id: int | None = None
+    error: RunError | None = None
+    files: StepFiles = Field(default_factory=StepFiles)
+
+
+class Activation(BaseModel):
+    node_id: str
+    via_edge: str | None = None
+    parents: list[str] = Field(default_factory=list)
+    group: str | None = None
+
+
+class JoinState(BaseModel):
+    arrived: list[str] = Field(default_factory=list)  # step ids
+
+
+class RunRecord(BaseModel):
+    """`.mifal/runtime/<ticket>/runs/<seq>/run.json`."""
+
+    schema_version: Literal[1] = 1
+    ticket: str
+    seq: int
+    kind: RunKind
+    status: RunStatus = "queued"
+    factory_name: str | None = None  # None for explore runs
+    issue: IssueRef | None = None
+    branch: str | None = None
+    base_branch: str | None = None
+    base_sha: str | None = None
+    worktree: str | None = None  # relative to the project root
+    created_at: str
+    started_at: str | None = None
+    finished_at: str | None = None
+    duration_ms: int | None = None
+    cost_usd: float = 0.0
+    tokens: TokenUsage = Field(default_factory=TokenUsage)
+    steps: list[StepRecord] = Field(default_factory=list)
+    active: list[str] = Field(default_factory=list)  # node ids running now
+    frontier: list[Activation] = Field(default_factory=list)  # activations not yet started
+    joins: dict[str, JoinState] = Field(default_factory=dict)
+    retries: dict[str, int] = Field(default_factory=dict)  # edge id -> times taken
+    labels: list[str] = Field(default_factory=list)  # mifal labels this run applied and still holds
+    error: RunError | None = None
+    pr: PrRef | None = None
+    status_comment_id: int | None = None
+    resume_of: RunRef | None = None
+    feedback: FeedbackRef | None = None
+    explore: ExploreResult | None = None
+    limits: RuntimeLimits = Field(default_factory=RuntimeLimits)
+
+
+class RunEvent(BaseModel):
+    """One line of events.jsonl."""
+
+    ts: str
+    type: Literal[
+        "run.created", "run.started", "run.resumed", "run.finished", "step.started", "step.finished",
+        "label.added", "label.removed", "comment.created", "comment.updated", "pr.opened",
+        "pr.replied", "git.commit", "git.push", "limit.hit", "error", "info",
+    ]
+    message: str
+    data: dict[str, object] = Field(default_factory=dict)
+
+
+TraceKind = Literal[
+    "prompt", "text", "thinking", "tool_use", "tool_result", "system", "result", "error", "limit"
+]
+
+
+class TraceEntry(BaseModel):
+    """One line of trace.jsonl."""
+
+    seq: int  # 0-based line number
+    ts: str
+    kind: TraceKind
+    text: str | None = None
+    tool: str | None = None  # tool_use / tool_result: tool name
+    tool_use_id: str | None = None
+    input: dict[str, object] | None = None  # tool_use
+    is_error: bool | None = None  # tool_result
+    truncated: bool = False
+    blob: str | None = None  # "blobs/3.txt" when truncated
+    bytes: int | None = None  # full size when truncated
+    data: dict[str, object] | None = None  # result: cost/tokens/turns; system: subtype etc.
+
+
+class CheckRunResult(CheckResult):
+    exit_code: int | None = None
+    duration_ms: int = 0
+    error: str | None = None  # crash / invalid JSON / timeout explanation
+
+
+class RunSummary(BaseModel):
+    ticket: str
+    seq: int
+    kind: RunKind
+    status: RunStatus
+    factory_name: str | None
+    issue: IssueRef | None
+    created_at: str
+    started_at: str | None
+    finished_at: str | None
+    duration_ms: int | None
+    cost_usd: float
+    error: RunError | None
+    pr: PrRef | None
+    current: list[str] = Field(default_factory=list)  # node names running now
+
+
+class BoardColumn(BaseModel):
+    id: str  # "backlog" | "ready" | "node:<id>" | "group:<join id>" | "done" | "failed"
+    kind: Literal["backlog", "ready", "node", "group", "done", "failed"]
+    title: str
+    node_ids: list[str] = Field(default_factory=list)
+    node_type: NodeType | None = None  # node columns
+    count: int = 0
+
+
+class BranchStatus(BaseModel):
+    node_id: str
+    name: str
+    status: StepStatus
+    verdict: Verdict | None = None
+
+
+class CardRun(BaseModel):
+    ticket: str
+    seq: int
+    kind: RunKind
+    status: RunStatus
+    current: list[str] = Field(default_factory=list)  # node names
+    started_at: str | None = None
+    duration_ms: int | None = None
+    cost_usd: float = 0.0
+    attempt_label: str | None = None  # "try 2/3"
+    branches: list[BranchStatus] = Field(default_factory=list)
+    error: RunError | None = None
+    pr: PrRef | None = None
+
+
+class BoardCard(BaseModel):
+    number: int
+    title: str
+    url: str
+    state: Literal["open", "closed"]
+    labels: list[str]
+    author: str | None
+    assignees: list[str]
+    created_at: str
+    updated_at: str
+    column: str  # BoardColumn.id
+    queue_pos: float | None = None
+    run: CardRun | None = None
+    feedback_pending: bool = False
+
+
+class RuntimeStatus(BaseModel):
+    state: RuntimeState
+    external_owner: str | None = None  # "mifal run · pid 123 · host"
+    active_factory: str | None
+    repo: str | None
+    running: int = 0
+    queued: int = 0
+    max_concurrent: int = 3
+    last_sync_at: str | None = None
+    sync_error: str | None = None
+    #: blockers shown as "Setup needed": "no_active_factory" | "no_repo" | "gh_missing" | "gh_auth" | "git_missing"
+    needs_setup: list[str] = Field(default_factory=list)
+
+
+class Board(BaseModel):
+    repo: str | None
+    active_factory: str | None
+    columns: list[BoardColumn]
+    cards: list[BoardCard]
+    runtime: RuntimeStatus
+    synced_at: str | None = None
+
+
+class IssueComment(BaseModel):
+    author: str | None
+    body: str
+    created_at: str
+
+
+class IssueDetail(BaseModel):
+    number: int
+    title: str
+    body: str
+    url: str
+    state: Literal["open", "closed"]
+    labels: list[str]
+    author: str | None
+    assignees: list[str]
+    created_at: str
+    updated_at: str
+    comments: list[IssueComment] = Field(default_factory=list)
+    runs: list[RunSummary] = Field(default_factory=list)
+
+
+class RunDetail(BaseModel):
+    record: RunRecord
+    factory: Factory | None  # snapshot (None for explore runs)
+    columns: list[BoardColumn]  # flow strip layout (node/group columns only)
+    run_dir: str  # relative to the project root, for "copy path"
+
+
+class DiffFileStat(BaseModel):
+    path: str
+    additions: int
+    deletions: int
+
+
+class StepDetail(BaseModel):
+    step: StepRecord
+    output: str | None = None  # output.md
+    verdict: VerdictOutput | None = None
+    result: CheckRunResult | None = None
+    diff_files: list[DiffFileStat] | None = None
+    trace_lines: int = 0
+
+
+class TracePage(BaseModel):
+    entries: list[TraceEntry]
+    next_offset: int
+    done: bool  # step finished and no more lines
+
+
+class MoveIssueRequest(BaseModel):
+    to: Literal["backlog", "ready"]
+    before: int | None = None  # ready: place before this issue number (None = end)
+
+
+class RetryRequest(BaseModel):
+    mode: Literal["scratch", "resume"]
+
+
+class ActiveFactoryRequest(BaseModel):
+    name: FactoryName
+
+
+class ValidationIssue(BaseModel):
+    severity: Literal["error", "warning"]
+    code: str
+    message: str
+    node_id: str | None = None
+    edge_id: str | None = None
+
+
+class ActivationError(BaseModel):
+    detail: str
+    issues: list[ValidationIssue]
+
+
+class DoctorCheck(BaseModel):
+    id: str  # "git" | "repo" | "gh" | "gh_auth" | "sdk" | "claude_auth" | "factory"
+    label: str
+    status: Literal["ok", "warn", "error"]
+    detail: str
+    fix: str | None = None  # a command or short instruction
+
+
+class DoctorReport(BaseModel):
+    checks: list[DoctorCheck]
+    ok: bool
+
+
+class ServerEvent(BaseModel):
+    type: Literal["board", "run", "step", "trace", "runtime"]
+    ticket: str | None = None
+    seq: int | None = None
+    step: str | None = None
+    offset: int | None = None

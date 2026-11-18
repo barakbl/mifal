@@ -101,6 +101,12 @@
     --node-check: oklch(0.66 0.15 70);
     --node-join: oklch(0.56 0.12 200);
     --node-end: oklch(0.52 0.02 260);
+    /* run/step status (phase 2) */
+    --status-ok: oklch(0.58 0.15 150);
+    --status-active: oklch(0.58 0.17 250);
+    --status-fail: oklch(0.58 0.2 27);
+    --status-warn: oklch(0.7 0.15 75);
+    --status-idle: oklch(0.6 0.02 260);
 
     --edge-pass: oklch(0.55 0.15 155);
     --edge-fail: oklch(0.58 0.21 27);
@@ -153,6 +159,11 @@
     --node-check: oklch(0.8 0.14 75);
     --node-join: oklch(0.76 0.12 200);
     --node-end: oklch(0.72 0.02 260);
+    --status-ok: oklch(0.76 0.15 150);
+    --status-active: oklch(0.74 0.14 250);
+    --status-fail: oklch(0.72 0.17 25);
+    --status-warn: oklch(0.82 0.14 80);
+    --status-idle: oklch(0.7 0.02 260);
 
     --edge-pass: oklch(0.74 0.15 155);
     --edge-fail: oklch(0.7 0.19 22);
@@ -168,6 +179,11 @@
   --color-node-check: var(--node-check);
   --color-node-join: var(--node-join);
   --color-node-end: var(--node-end);
+  --color-status-ok: var(--status-ok);
+  --color-status-active: var(--status-active);
+  --color-status-fail: var(--status-fail);
+  --color-status-warn: var(--status-warn);
+  --color-status-idle: var(--status-idle);
   --font-mono: 'JetBrains Mono Variable', ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
