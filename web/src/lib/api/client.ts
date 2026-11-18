@@ -1,8 +1,9 @@
-// SHARED CONTRACT — thin typed fetch client. Query keys: see `qk` below.
+// SHARED CONTRACT — thin typed fetch client. Query keys: see `qk` below. Phase 3: repo-scoped calls take `repo` first.
 import type {
-  AgentDetail, AgentSummary, Board, CheckDetail, CheckSummary, CreateFactoryRequest, DoctorReport,
-  Factory, FactoryDetail, FactorySummary, IssueDetail, MoveIssueRequest, RetryRequest, RunDetail, RunEvent,
-  RunSummary, RuntimeSettings, RuntimeStatus, StepDetail, TracePage,
+  AddRepoRequest, AddRepoResult, AgentDetail, AgentSummary, Board, CheckDetail, CheckSummary, CreateFactoryRequest,
+  DoctorReport, Factory, FactoryDetail, FactorySummary, GlobalSettings, IssueDetail, MoveIssueRequest, PathCompletion,
+  PathInspection, RepoList, RepoSettings, RepoSettingsView, RepoSummary, RetryRequest, RunDetail, RunEvent, RunSummary,
+  RuntimeStatus, StepDetail, TracePage, UpdateRepoRequest,
 } from './types'
 
 export class HttpError extends Error {
@@ -37,71 +38,107 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
 
 const enc = encodeURIComponent
 
-export const api = {
-  listFactories: () => req<FactorySummary[]>('GET', '/api/factories'),
-  getFactory: (name: string) => req<FactoryDetail>('GET', `/api/factories/${enc(name)}`),
-  createFactory: (body: CreateFactoryRequest) => req<FactoryDetail>('POST', '/api/factories', body),
-  saveFactory: (name: string, factory: Factory) => req<FactoryDetail>('PUT', `/api/factories/${enc(name)}`, factory),
-  deleteFactory: (name: string) => req<void>('DELETE', `/api/factories/${enc(name)}`),
-  saveDraft: (name: string, factory: Factory) =>
-    req<{ draft_updated_at: string }>('PUT', `/api/factories/${enc(name)}/draft`, factory),
-  discardDraft: (name: string) => req<void>('DELETE', `/api/factories/${enc(name)}/draft`),
-  listAgents: () => req<AgentSummary[]>('GET', '/api/agents'),
-  getAgent: (file: string) => req<AgentDetail>('GET', `/api/agents/${enc(file)}`),
-  listChecks: () => req<CheckSummary[]>('GET', '/api/checks'),
-  getCheck: (id: number) => req<CheckDetail>('GET', `/api/checks/${id}`),
+/** `/api/repos/<repo>` + path: every phase-1/2 endpoint lives under its repo (docs/multirepo.md §6). */
+const r = (repo: string, path: string) => `/api/repos/${enc(repo)}${path}`
 
-  // ---- phase 2: runtime (docs/phase2.md §10)
-  getBoard: () => req<Board>('GET', '/api/board'),
-  sync: () => req<RuntimeStatus>('POST', '/api/sync'),
-  getIssue: (n: number) => req<IssueDetail>('GET', `/api/issues/${n}`),
-  moveIssue: (n: number, body: MoveIssueRequest) => req<Board>('POST', `/api/issues/${n}/move`, body),
-  cancelIssue: (n: number) => req<RunSummary>('POST', `/api/issues/${n}/cancel`),
-  retryIssue: (n: number, body: RetryRequest) => req<RunSummary>('POST', `/api/issues/${n}/retry`, body),
-  listRuns: (ticket?: string) =>
-    req<RunSummary[]>('GET', ticket ? `/api/runs?ticket=${enc(ticket)}` : '/api/runs'),
-  getRun: (ticket: string, seq: number) => req<RunDetail>('GET', `/api/runs/${enc(ticket)}/${seq}`),
-  getRunEvents: (ticket: string, seq: number) => req<RunEvent[]>('GET', `/api/runs/${enc(ticket)}/${seq}/events`),
-  getStep: (ticket: string, seq: number, step: string) =>
-    req<StepDetail>('GET', `/api/runs/${enc(ticket)}/${seq}/steps/${enc(step)}`),
-  getTrace: (ticket: string, seq: number, step: string, offset = 0, limit = 500) =>
-    req<TracePage>('GET', `/api/runs/${enc(ticket)}/${seq}/steps/${enc(step)}/trace?offset=${offset}&limit=${limit}`),
+export const api = {
+  // ---- global (phase 3)
+  listRepos: () => req<RepoList>('GET', '/api/repos'),
+  getRepo: (repo: string) => req<RepoSummary>('GET', r(repo, '')),
+  addRepo: (body: AddRepoRequest) => req<AddRepoResult>('POST', '/api/repos', body),
+  updateRepo: (repo: string, body: UpdateRepoRequest) => req<RepoSummary>('PATCH', r(repo, ''), body),
+  removeRepo: (repo: string) => req<void>('DELETE', r(repo, '')),
+  setLastRepo: (id: string) => req<void>('PUT', '/api/last-repo', { id }),
+  completePath: (prefix: string) => req<PathCompletion>('GET', `/api/fs/complete?prefix=${enc(prefix)}`),
+  inspectPath: (path: string) => req<PathInspection>('GET', `/api/fs/inspect?path=${enc(path)}`),
+  getGlobalSettings: () => req<GlobalSettings>('GET', '/api/settings'),
+  saveGlobalSettings: (body: GlobalSettings) => req<GlobalSettings>('PUT', '/api/settings', body),
+  /** machine checks only (git, gh, gh auth, sdk, claude auth) */
+  getMachineDoctor: () => req<DoctorReport>('GET', '/api/doctor'),
+
+  // ---- per repo: factories, agents, checks (phase 1)
+  listFactories: (repo: string) => req<FactorySummary[]>('GET', r(repo, '/factories')),
+  getFactory: (repo: string, name: string) => req<FactoryDetail>('GET', r(repo, `/factories/${enc(name)}`)),
+  createFactory: (repo: string, body: CreateFactoryRequest) => req<FactoryDetail>('POST', r(repo, '/factories'), body),
+  saveFactory: (repo: string, name: string, factory: Factory) =>
+    req<FactoryDetail>('PUT', r(repo, `/factories/${enc(name)}`), factory),
+  deleteFactory: (repo: string, name: string) => req<void>('DELETE', r(repo, `/factories/${enc(name)}`)),
+  saveDraft: (repo: string, name: string, factory: Factory) =>
+    req<{ draft_updated_at: string }>('PUT', r(repo, `/factories/${enc(name)}/draft`), factory),
+  discardDraft: (repo: string, name: string) => req<void>('DELETE', r(repo, `/factories/${enc(name)}/draft`)),
+  listAgents: (repo: string) => req<AgentSummary[]>('GET', r(repo, '/agents')),
+  getAgent: (repo: string, file: string) => req<AgentDetail>('GET', r(repo, `/agents/${enc(file)}`)),
+  listChecks: (repo: string) => req<CheckSummary[]>('GET', r(repo, '/checks')),
+  getCheck: (repo: string, id: number) => req<CheckDetail>('GET', r(repo, `/checks/${id}`)),
+
+  // ---- per repo: runtime (phase 2, docs/phase2.md §10)
+  getBoard: (repo: string) => req<Board>('GET', r(repo, '/board')),
+  sync: (repo: string) => req<RuntimeStatus>('POST', r(repo, '/sync')),
+  getIssue: (repo: string, n: number) => req<IssueDetail>('GET', r(repo, `/issues/${n}`)),
+  moveIssue: (repo: string, n: number, body: MoveIssueRequest) => req<Board>('POST', r(repo, `/issues/${n}/move`), body),
+  cancelIssue: (repo: string, n: number) => req<RunSummary>('POST', r(repo, `/issues/${n}/cancel`)),
+  retryIssue: (repo: string, n: number, body: RetryRequest) =>
+    req<RunSummary>('POST', r(repo, `/issues/${n}/retry`), body),
+  listRuns: (repo: string, ticket?: string) =>
+    req<RunSummary[]>('GET', r(repo, ticket ? `/runs?ticket=${enc(ticket)}` : '/runs')),
+  getRun: (repo: string, ticket: string, seq: number) => req<RunDetail>('GET', r(repo, `/runs/${enc(ticket)}/${seq}`)),
+  getRunEvents: (repo: string, ticket: string, seq: number) =>
+    req<RunEvent[]>('GET', r(repo, `/runs/${enc(ticket)}/${seq}/events`)),
+  getStep: (repo: string, ticket: string, seq: number, step: string) =>
+    req<StepDetail>('GET', r(repo, `/runs/${enc(ticket)}/${seq}/steps/${enc(step)}`)),
+  getTrace: (repo: string, ticket: string, seq: number, step: string, offset = 0, limit = 500) =>
+    req<TracePage>('GET', r(repo, `/runs/${enc(ticket)}/${seq}/steps/${enc(step)}/trace?offset=${offset}&limit=${limit}`)),
   /** raw text: diff.patch, stdout.log, stderr.log, prompt.md, output.md, blobs/<n>.txt */
-  getStepFile: async (ticket: string, seq: number, step: string, name: string): Promise<string> => {
-    const res = await fetch(`/api/runs/${enc(ticket)}/${seq}/steps/${enc(step)}/files/${name.split('/').map(enc).join('/')}`)
+  getStepFile: async (repo: string, ticket: string, seq: number, step: string, name: string): Promise<string> => {
+    const res = await fetch(r(repo, `/runs/${enc(ticket)}/${seq}/steps/${enc(step)}/files/${name.split('/').map(enc).join('/')}`))
     if (!res.ok) throw new HttpError(res.status, res.statusText)
     return res.text()
   },
-  getRuntime: () => req<RuntimeStatus>('GET', '/api/runtime'),
-  pauseRuntime: () => req<RuntimeStatus>('POST', '/api/runtime/pause'),
-  resumeRuntime: () => req<RuntimeStatus>('POST', '/api/runtime/resume'),
-  setActiveFactory: (name: string) => req<RuntimeStatus>('PUT', '/api/runtime/active-factory', { name }),
-  getSettings: () => req<RuntimeSettings>('GET', '/api/settings'),
-  saveSettings: (body: RuntimeSettings) => req<RuntimeSettings>('PUT', '/api/settings', body),
-  getDoctor: () => req<DoctorReport>('GET', '/api/doctor'),
-  explore: () => req<RunSummary>('POST', '/api/explore'),
+  getRuntime: (repo: string) => req<RuntimeStatus>('GET', r(repo, '/runtime')),
+  pauseRuntime: (repo: string) => req<RuntimeStatus>('POST', r(repo, '/runtime/pause')),
+  resumeRuntime: (repo: string) => req<RuntimeStatus>('POST', r(repo, '/runtime/resume')),
+  setActiveFactory: (repo: string, name: string) => req<RuntimeStatus>('PUT', r(repo, '/runtime/active-factory'), { name }),
+  getRepoSettings: (repo: string) => req<RepoSettingsView>('GET', r(repo, '/settings')),
+  saveRepoSettings: (repo: string, body: RepoSettings) => req<RepoSettingsView>('PUT', r(repo, '/settings'), body),
+  /** machine + repo checks */
+  getDoctor: (repo: string) => req<DoctorReport>('GET', r(repo, '/doctor')),
+  explore: (repo: string) => req<RunSummary>('POST', r(repo, '/explore')),
 }
 
-/** SSE endpoint (see lib/api/events.ts) */
+/** SSE endpoint for every repo (see lib/api/events.ts) */
 export const EVENTS_URL = '/api/events'
 
+/**
+ * Query keys. Every repo-scoped key starts with `['repo', repo]` so one repo's data can be invalidated (or
+ * dropped) as a prefix. Global keys never start with 'repo'.
+ */
 export const qk = {
-  factories: ['factories'] as const,
-  factory: (name: string) => ['factory', name] as const,
-  agents: ['agents'] as const,
-  agent: (file: string) => ['agent', file] as const,
-  checks: ['checks'] as const,
-  check: (id: number) => ['check', id] as const,
-  // phase 2
-  board: ['board'] as const,
-  runtime: ['runtime'] as const,
-  settings: ['settings'] as const,
-  doctor: ['doctor'] as const,
-  issue: (n: number) => ['issue', n] as const,
-  runs: (ticket?: string) => ['runs', ticket ?? '*'] as const,
-  run: (ticket: string, seq: number) => ['run', ticket, seq] as const,
-  runEvents: (ticket: string, seq: number) => ['run', ticket, seq, 'events'] as const,
-  step: (ticket: string, seq: number, step: string) => ['run', ticket, seq, 'step', step] as const,
-  stepFile: (ticket: string, seq: number, step: string, name: string) =>
-    ['run', ticket, seq, 'step', step, 'file', name] as const,
+  // global
+  repos: ['repos'] as const,
+  globalSettings: ['global-settings'] as const,
+  machineDoctor: ['machine-doctor'] as const,
+  fsComplete: (prefix: string) => ['fs', 'complete', prefix] as const,
+  fsInspect: (path: string) => ['fs', 'inspect', path] as const,
+  // per repo
+  repo: (repo: string) => ['repo', repo] as const,
+  factories: (repo: string) => ['repo', repo, 'factories'] as const,
+  factory: (repo: string, name: string) => ['repo', repo, 'factory', name] as const,
+  agents: (repo: string) => ['repo', repo, 'agents'] as const,
+  agent: (repo: string, file: string) => ['repo', repo, 'agent', file] as const,
+  checks: (repo: string) => ['repo', repo, 'checks'] as const,
+  check: (repo: string, id: number) => ['repo', repo, 'check', id] as const,
+  board: (repo: string) => ['repo', repo, 'board'] as const,
+  runtime: (repo: string) => ['repo', repo, 'runtime'] as const,
+  settings: (repo: string) => ['repo', repo, 'settings'] as const,
+  doctor: (repo: string) => ['repo', repo, 'doctor'] as const,
+  issue: (repo: string, n: number) => ['repo', repo, 'issue', n] as const,
+  /** prefix of every runs list of a repo */
+  runsAll: (repo: string) => ['repo', repo, 'runs'] as const,
+  runs: (repo: string, ticket?: string) => ['repo', repo, 'runs', ticket ?? '*'] as const,
+  run: (repo: string, ticket: string, seq: number) => ['repo', repo, 'run', ticket, seq] as const,
+  runEvents: (repo: string, ticket: string, seq: number) => ['repo', repo, 'run', ticket, seq, 'events'] as const,
+  step: (repo: string, ticket: string, seq: number, step: string) =>
+    ['repo', repo, 'run', ticket, seq, 'step', step] as const,
+  stepFile: (repo: string, ticket: string, seq: number, step: string, name: string) =>
+    ['repo', repo, 'run', ticket, seq, 'step', step, 'file', name] as const,
 }

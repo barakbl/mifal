@@ -109,6 +109,31 @@ class HandledReview(SQLModel, table=True):
     handled_at: datetime = Field(default_factory=utcnow)
 
 
+# ---- phase 3: the global database (~/.mifal/mifal.db, docs/multirepo.md §2) ------------------
+
+
+class RepoRow(SQLModel, table=True):
+    """A registered repo. The GitHub slug is unique case-insensitively (enforced by the hub, not the schema)."""
+
+    __tablename__ = "repos"
+
+    id: str = Field(primary_key=True)  # REPO_ID_PATTERN slug, used in URLs
+    name: str
+    path: str = Field(unique=True, index=True)  # absolute, resolved
+    github: str | None = None  # owner/repo
+    position: int = 0
+    added_at: datetime = Field(default_factory=utcnow)
+
+
+#: tables of a repo's .mifal/mifal.db
+REPO_TABLES = [
+    Check.__table__, CheckRun.__table__, IssueRow.__table__, RunRow.__table__, SettingRow.__table__,
+    HandledReview.__table__,
+]
+#: tables of ~/.mifal/mifal.db (`settings` keys there: global_settings, last_repo)
+HOME_TABLES = [RepoRow.__table__, SettingRow.__table__]
+
+
 def make_engine(db_path) -> Engine:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     return create_engine(
@@ -117,4 +142,10 @@ def make_engine(db_path) -> Engine:
 
 
 def create_tables(engine: Engine) -> None:
-    SQLModel.metadata.create_all(engine)
+    """Per-repo tables (the repo's .mifal/mifal.db)."""
+    SQLModel.metadata.create_all(engine, tables=REPO_TABLES)
+
+
+def create_home_tables(engine: Engine) -> None:
+    """Global tables (~/.mifal/mifal.db)."""
+    SQLModel.metadata.create_all(engine, tables=HOME_TABLES)

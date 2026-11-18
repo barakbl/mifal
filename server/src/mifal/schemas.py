@@ -100,6 +100,8 @@ class FactoryDetail(BaseModel):
     updated_at: str
     draft: Factory | None = None
     draft_updated_at: str | None = None
+    #: phase 3: agent/check files an import kept (target already had them with different content)
+    import_skipped: list[str] = Field(default_factory=list)
 
 
 class _CreateBase(BaseModel):
@@ -124,8 +126,16 @@ class CreateContent(_CreateBase):
     factory: Factory
 
 
+class CreateImport(_CreateBase):
+    """Phase 3: copy a factory (and the agent/check files it uses) from another registered repo."""
+
+    source: Literal["import"]
+    from_repo: Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]{0,39}$")]
+    from_factory: FactoryName
+
+
 CreateFactoryRequest = Annotated[
-    Union[CreateEmpty, CreateTemplate, CreateCopy, CreateContent],
+    Union[CreateEmpty, CreateTemplate, CreateCopy, CreateContent, CreateImport],
     Field(discriminator="source"),
 ]
 
@@ -629,8 +639,170 @@ class DoctorReport(BaseModel):
 
 
 class ServerEvent(BaseModel):
-    type: Literal["board", "run", "step", "trace", "runtime"]
+    type: Literal["board", "run", "step", "trace", "runtime", "repos"]
+    #: phase 3: the repo id the event belongs to (None only for the global `repos` event)
+    repo: str | None = None
     ticket: str | None = None
     seq: int | None = None
     step: str | None = None
     offset: int | None = None
+
+
+# =============================================================================================
+# Phase 3: multi-repo (docs/multirepo.md)
+# =============================================================================================
+
+REPO_ID_PATTERN = r"^[a-z0-9][a-z0-9-]{0,39}$"
+REPO_ID_RE = re.compile(REPO_ID_PATTERN)
+RepoId = Annotated[str, Field(pattern=REPO_ID_PATTERN)]
+GITHUB_SLUG_PATTERN = r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+MODEL_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:\[\]/-]{0,99}$"
+BRANCH_PATTERN = r"^[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}$"
+
+#: phase-2 RuntimeSettings defaults; a migrated `runtime:` key equal to one of these is dropped (inherits)
+PHASE2_DEFAULTS: dict[str, object] = {
+    "poll_interval_s": 30,
+    "max_concurrent": 3,
+    "default_model": "claude-sonnet-5-5",
+    "limits": RuntimeLimits().model_dump(),
+}
+DEFAULT_REPO_MAX_CONCURRENT = 3
+
+
+class GlobalSettings(BaseModel):
+    """Global defaults (`settings.global_settings` in ~/.mifal/mifal.db)."""
+
+    poll_interval_s: int = Field(30, ge=5, le=3600)
+    #: cap on concurrently running runs across every repo
+    max_concurrent_total: int = Field(5, ge=1, le=50)
+    default_model: str = Field("claude-sonnet-5-5", pattern=MODEL_PATTERN)
+    limits: RuntimeLimits = Field(default_factory=RuntimeLimits)
+    #: read by `mifal ui` at start (changing them needs a restart)
+    host: str = Field("127.0.0.1", min_length=1, max_length=255)
+    port: int = Field(8765, ge=1, le=65535)
+
+
+class RuntimeLimitsOverride(BaseModel):
+    """Per-repo limit overrides; None = inherit the global value."""
+
+    agent_timeout_s: int | None = Field(None, ge=30, le=86400)
+    agent_max_turns: int | None = Field(None, ge=1, le=1000)
+    check_timeout_s: int | None = Field(None, ge=5, le=86400)
+    run_max_cost_usd: float | None = Field(None, gt=0, le=1000)
+    run_max_duration_s: int | None = Field(None, ge=60, le=7 * 86400)
+
+
+class RepoSettings(BaseModel):
+    """`runtime:` section of <repo>/.mifal/config.yaml. Every None inherits (global, or the built-in default)."""
+
+    repo: str | None = Field(None, pattern=GITHUB_SLUG_PATTERN)  # None = from origin
+    base_branch: str | None = Field(None, pattern=BRANCH_PATTERN)  # None = repo default branch
+    max_concurrent: int | None = Field(None, ge=1, le=10)  # None = DEFAULT_REPO_MAX_CONCURRENT
+    default_model: str | None = Field(None, pattern=MODEL_PATTERN)
+    limits: RuntimeLimitsOverride = Field(default_factory=RuntimeLimitsOverride)
+
+
+class RepoSettingsView(BaseModel):
+    overrides: RepoSettings
+    #: global ⊕ overrides, exactly what the engine uses (without the MIFAL_POLL_INTERVAL_S test override)
+    effective: RuntimeSettings
+
+
+RepoState = Literal["ok", "missing", "not_git"]
+
+
+class RepoCounts(BaseModel):
+    backlog: int = 0
+    ready: int = 0  # queued (Ready column)
+    running: int = 0
+    failed: int = 0
+    in_review: int = 0  # done with an open PR
+    done: int = 0
+
+
+class RepoSummary(BaseModel):
+    id: str
+    name: str
+    path: str
+    github: str | None  # owner/repo detected at add time (or set via settings `repo`)
+    position: int
+    added_at: str
+    state: RepoState
+    #: human sentence for a non-ok state ("~/dev/bblog no longer exists")
+    state_detail: str | None = None
+    #: None when the repo is not ok or the runtime is disabled
+    runtime: RuntimeStatus | None = None
+    counts: RepoCounts = Field(default_factory=RepoCounts)
+    #: runs currently queued or running (newest first, at most 5)
+    live: list[RunSummary] = Field(default_factory=list)
+
+
+class RepoList(BaseModel):
+    repos: list[RepoSummary]
+    last_repo: str | None = None
+    #: running runs across all repos vs the global cap
+    running_total: int = 0
+    max_concurrent_total: int = 5
+
+
+class RepoConflict(BaseModel):
+    kind: Literal["path", "github"]
+    repo_id: str
+
+
+class PathInspection(BaseModel):
+    """`GET /api/fs/inspect?path=`: what adding this path would do."""
+
+    input: str
+    path: str  # expanded + resolved
+    exists: bool
+    is_dir: bool
+    is_git: bool
+    #: `git rev-parse --show-toplevel` when inside a work tree (may differ from `path`)
+    git_root: str | None = None
+    github: str | None = None
+    suggested_id: str | None = None
+    suggested_name: str | None = None
+    has_mifal: bool = False
+    #: phase-2 per-repo install found (.mifal/.core or the .mifal/mifal launcher): it will be migrated
+    legacy_install: bool = False
+    conflict: RepoConflict | None = None
+    #: why it can't be added as-is (None = addable)
+    error: str | None = None
+
+
+class PathEntry(BaseModel):
+    name: str
+    path: str  # absolute
+    display: str  # with ~ for the home directory
+    is_git: bool
+
+
+class PathCompletion(BaseModel):
+    prefix: str
+    entries: list[PathEntry]
+
+
+class AddRepoRequest(BaseModel):
+    path: str = Field(min_length=1, max_length=4096)
+    id: RepoId | None = None
+    name: str | None = Field(None, min_length=1, max_length=80)
+    explore: bool = True
+
+
+class AddRepoResult(BaseModel):
+    repo: RepoSummary
+    explore_run: RunSummary | None = None
+    #: what migration/seeding did ("Removed the old .mifal/.core install", ...)
+    notes: list[str] = Field(default_factory=list)
+
+
+class UpdateRepoRequest(BaseModel):
+    id: RepoId | None = None  # rename
+    name: str | None = Field(None, min_length=1, max_length=80)
+    path: str | None = Field(None, min_length=1, max_length=4096)  # relocate
+    position: int | None = Field(None, ge=0)
+
+
+class LastRepoRequest(BaseModel):
+    id: RepoId

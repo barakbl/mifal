@@ -86,6 +86,8 @@ export interface FactoryDetail {
   updated_at: string
   draft: Factory | null
   draft_updated_at: string | null
+  /** phase 3: agent/check files an import kept (the target already had them with different content) */
+  import_skipped?: string[]
 }
 
 export type CreateFactoryRequest =
@@ -93,6 +95,8 @@ export type CreateFactoryRequest =
   | { name: string; source: 'template' }
   | { name: string; source: 'copy'; copy_from: string }
   | { name: string; source: 'content'; factory: Factory }
+  /** phase 3: copy a factory (+ the agent/check files it uses) from another registered repo */
+  | { name: string; source: 'import'; from_repo: string; from_factory: string }
 
 export interface AgentSummary {
   file: string // "agent-planner.md"
@@ -472,9 +476,115 @@ export interface DoctorCheck {
 }
 export interface DoctorReport { checks: DoctorCheck[]; ok: boolean }
 
+/** Phase 3: every repo event carries `repo`; `repos` is global (registry / repo state changed). */
 export type ServerEvent =
-  | { type: 'board' }
-  | { type: 'runtime' }
-  | { type: 'run'; ticket: string; seq: number }
-  | { type: 'step'; ticket: string; seq: number; step: string }
-  | { type: 'trace'; ticket: string; seq: number; step: string; offset: number }
+  | { type: 'board'; repo: string }
+  | { type: 'runtime'; repo: string }
+  | { type: 'run'; repo: string; ticket: string; seq: number }
+  | { type: 'step'; repo: string; ticket: string; seq: number; step: string }
+  | { type: 'trace'; repo: string; ticket: string; seq: number; step: string; offset: number }
+  | { type: 'repos' }
+
+// =============================================================================================
+// Phase 3: multi-repo (docs/multirepo.md) — mirrors server/src/mifal/schemas.py
+// =============================================================================================
+
+export const REPO_ID_RE = /^[a-z0-9][a-z0-9-]{0,39}$/
+
+export interface GlobalSettings {
+  poll_interval_s: number
+  /** cap on concurrently running runs across every repo */
+  max_concurrent_total: number
+  default_model: string
+  limits: RuntimeLimits
+  /** read by `mifal ui` at start (restart needed) */
+  host: string
+  port: number
+}
+
+/** null = inherit the global value */
+export interface RuntimeLimitsOverride {
+  agent_timeout_s: number | null
+  agent_max_turns: number | null
+  check_timeout_s: number | null
+  run_max_cost_usd: number | null
+  run_max_duration_s: number | null
+}
+
+/** `runtime:` in <repo>/.mifal/config.yaml; every null inherits */
+export interface RepoSettings {
+  repo: string | null
+  base_branch: string | null
+  /** null = 3 */
+  max_concurrent: number | null
+  default_model: string | null
+  limits: RuntimeLimitsOverride
+}
+
+export interface RepoSettingsView {
+  overrides: RepoSettings
+  /** global ⊕ overrides: what the engine uses */
+  effective: RuntimeSettings
+}
+
+export type RepoState = 'ok' | 'missing' | 'not_git'
+
+export interface RepoCounts {
+  backlog: number
+  ready: number
+  running: number
+  failed: number
+  /** done with an open PR */
+  in_review: number
+  done: number
+}
+
+export interface RepoSummary {
+  id: string
+  name: string
+  path: string
+  github: string | null
+  position: number
+  added_at: string
+  state: RepoState
+  state_detail: string | null
+  /** null when not ok or the runtime is disabled */
+  runtime: RuntimeStatus | null
+  counts: RepoCounts
+  /** queued/running runs, newest first, ≤5 */
+  live: RunSummary[]
+}
+
+export interface RepoList {
+  repos: RepoSummary[]
+  last_repo: string | null
+  running_total: number
+  max_concurrent_total: number
+}
+
+export interface RepoConflict { kind: 'path' | 'github'; repo_id: string }
+
+export interface PathInspection {
+  input: string
+  path: string
+  exists: boolean
+  is_dir: boolean
+  is_git: boolean
+  git_root: string | null
+  github: string | null
+  suggested_id: string | null
+  suggested_name: string | null
+  has_mifal: boolean
+  /** phase-2 per-repo install found: it will be migrated */
+  legacy_install: boolean
+  conflict: RepoConflict | null
+  /** why it can't be added as-is (null = addable) */
+  error: string | null
+}
+
+export interface PathEntry { name: string; path: string; display: string; is_git: boolean }
+export interface PathCompletion { prefix: string; entries: PathEntry[] }
+
+export interface AddRepoRequest { path: string; id?: string | null; name?: string | null; explore: boolean }
+export interface AddRepoResult { repo: RepoSummary; explore_run: RunSummary | null; notes: string[] }
+export interface UpdateRepoRequest { id?: string; name?: string; path?: string; position?: number }

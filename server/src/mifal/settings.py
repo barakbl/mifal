@@ -1,4 +1,7 @@
-"""Runtime settings (`runtime:` in .mifal/config.yaml) and the SQLite key/value store."""
+"""Runtime settings and the SQLite key/value store.
+
+Phase 3 (docs/multirepo.md §3): effective `RuntimeSettings` = `GlobalSettings` (~/.mifal) ⊕ `RepoSettings`
+(`runtime:` in <repo>/.mifal/config.yaml, None = inherit)."""
 
 from __future__ import annotations
 
@@ -13,7 +16,15 @@ from sqlmodel import Session
 
 from .config import Project, load_project
 from .db import SettingRow
-from .schemas import RuntimeSettings
+from .home import load_global_settings
+from .schemas import (
+    DEFAULT_REPO_MAX_CONCURRENT,
+    PHASE2_DEFAULTS,
+    GlobalSettings,
+    RepoSettings,
+    RepoSettingsView,
+    RuntimeSettings,
+)
 from .util import atomic_write
 
 # keys of the `settings` table
@@ -30,31 +41,75 @@ def poll_interval_override() -> int | None:
     return max(1, int(env)) if env and env.isdigit() else None
 
 
-def load_settings(project: Project, *, apply_env: bool = True) -> RuntimeSettings:
-    """Read `runtime:` from config.yaml (fresh from disk). The engine applies env overrides; the settings API does
-    not (`apply_env=False`), so what it returns can always be saved back."""
-    raw = load_project(project.root).config.get("runtime") or {}
+def load_repo_settings(project: Project) -> RepoSettings:
+    """Per-repo overrides: `runtime:` of <repo>/.mifal/config.yaml, fresh from disk (invalid → no overrides)."""
+    raw = load_project(project.root, project.home).config.get("runtime") or {}
     try:
-        s = RuntimeSettings.model_validate(raw if isinstance(raw, dict) else {})
-    except Exception:  # invalid config: fall back to defaults rather than crash the runtime
-        s = RuntimeSettings()
+        return RepoSettings.model_validate(raw if isinstance(raw, dict) else {})
+    except Exception:  # invalid config: inherit everything rather than crash the runtime
+        return RepoSettings()
+
+
+def effective_settings(global_: GlobalSettings, repo: RepoSettings) -> RuntimeSettings:
+    """global ⊕ repo overrides, in the phase-2 `RuntimeSettings` shape the engine uses."""
+    limits = global_.limits.model_copy(
+        update={k: v for k, v in repo.limits.model_dump().items() if v is not None}
+    )
+    return RuntimeSettings(
+        repo=repo.repo,
+        base_branch=repo.base_branch,
+        poll_interval_s=global_.poll_interval_s,
+        max_concurrent=repo.max_concurrent if repo.max_concurrent is not None else DEFAULT_REPO_MAX_CONCURRENT,
+        default_model=repo.default_model or global_.default_model,
+        limits=limits,
+    )
+
+
+def load_settings(project: Project, *, apply_env: bool = True) -> RuntimeSettings:
+    """Effective settings (global ⊕ repo), fresh from disk/DB. The engine applies env overrides; the settings API
+    does not (`apply_env=False`)."""
+    s = effective_settings(load_global_settings(project.home), load_repo_settings(project))
     override = poll_interval_override() if apply_env else None
     if override is not None:
         s = s.model_copy(update={"poll_interval_s": override})
     return s
 
 
-def save_settings(project: Project, settings: RuntimeSettings) -> RuntimeSettings:
-    """Write `runtime:` into config.yaml, preserving every other key."""
+def save_repo_settings(project: Project, settings: RepoSettings) -> RepoSettingsView:
+    """Write `runtime:` (overrides only, None fields omitted) into config.yaml, preserving every other key."""
     path = project.config_path
     data: dict[str, Any] = {}
     if path.is_file():
         loaded = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         if isinstance(loaded, dict):
             data = loaded
-    data["runtime"] = settings.model_dump(mode="json")
+    overrides = settings.model_dump(mode="json", exclude_none=True)
+    if not overrides.get("limits"):
+        overrides.pop("limits", None)
+    if overrides:
+        data["runtime"] = overrides
+    else:
+        data.pop("runtime", None)
     atomic_write(path, yaml.safe_dump(data, sort_keys=False, allow_unicode=True))
-    return load_settings(project, apply_env=False)
+    return repo_settings_view(project)
+
+
+def repo_settings_view(project: Project) -> RepoSettingsView:
+    return RepoSettingsView(overrides=load_repo_settings(project), effective=load_settings(project, apply_env=False))
+
+
+def strip_phase2_defaults(runtime: dict[str, Any]) -> dict[str, Any]:
+    """Migration (docs/multirepo.md §8): drop phase-2 `runtime:` keys equal to the old defaults so they inherit."""
+    out = {k: v for k, v in runtime.items() if k not in PHASE2_DEFAULTS or k == "limits" or v != PHASE2_DEFAULTS[k]}
+    if isinstance(out.get("limits"), dict):
+        defaults = PHASE2_DEFAULTS["limits"]
+        assert isinstance(defaults, dict)
+        limits = {k: v for k, v in out["limits"].items() if defaults.get(k) != v}
+        if limits:
+            out["limits"] = limits
+        else:
+            out.pop("limits")
+    return out
 
 
 def get_setting(engine: Engine, key: str, default: Any = None) -> Any:
@@ -75,3 +130,10 @@ def set_setting(engine: Engine, key: str, value: Any) -> None:
     with Session(engine) as s:
         s.exec(stmt)  # type: ignore[call-overload]
         s.commit()
+
+
+def save_settings(project: Project, settings: RuntimeSettings) -> RuntimeSettings:
+    """PHASE-2 SHIM, removed by the phase-3 build (the API moves to `save_repo_settings`): stores every field as
+    an override."""
+    save_repo_settings(project, RepoSettings.model_validate(settings.model_dump(mode="json")))
+    return load_settings(project, apply_env=False)

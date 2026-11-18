@@ -27,6 +27,9 @@ class Project:
 
     root: Path
     config: dict[str, Any]
+    #: phase 3: the global mifal home (~/.mifal) this repo is registered in; global settings are read from its DB.
+    #: None (unit tests, ad-hoc tools) = built-in GlobalSettings defaults.
+    home: Path | None = None
 
     @property
     def mifal_dir(self) -> Path:
@@ -48,6 +51,7 @@ class Project:
     def factories_dir(self) -> Path:
         return self.mifal_dir / "factories"
 
+    # PHASE 3: core_web_dir, host and port are removed (no per-repo install; host/port are GlobalSettings).
     @property
     def core_web_dir(self) -> Path:
         return self.mifal_dir / ".core" / "web"
@@ -70,8 +74,8 @@ def resolve_project_dir(path: str | os.PathLike[str] | None = None) -> Path:
     return Path(path if path is not None else os.getcwd()).expanduser().resolve()
 
 
-def load_project(path: str | os.PathLike[str] | None = None) -> Project:
-    """Load a project, merging config.yaml over defaults (missing file is fine)."""
+def load_project(path: str | os.PathLike[str] | None = None, home: Path | None = None) -> Project:
+    """Load a project, merging config.yaml over defaults (missing file is fine). `home`: see `Project.home`."""
     root = resolve_project_dir(path)
     cfg = default_config()
     cfg_path = root / ".mifal" / "config.yaml"
@@ -80,4 +84,4 @@ def load_project(path: str | os.PathLike[str] | None = None) -> Project:
         if isinstance(loaded, dict):
             server = {**cfg["server"], **(loaded.get("server") or {})}
             cfg = {**cfg, **loaded, "server": server}
-    return Project(root=root, config=cfg)
+    return Project(root=root, config=cfg, home=home)

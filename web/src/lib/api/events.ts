@@ -1,5 +1,5 @@
 // SHARED CONTRACT — live updates over Server-Sent Events (docs/phase2.md §10).
-// `useServerEvents()` is mounted once (RootLayout). It invalidates TanStack queries and fans trace
+// `useServerEvents()` is mounted once (RootLayout). Phase 3: one stream for every repo; events carry `repo`. It invalidates TanStack queries and fans trace
 // notifications out to subscribers (`onTrace`). Reconnects with backoff; refetches everything on reconnect.
 import { useEffect } from 'react'
 import { useQueryClient, type QueryClient } from '@tanstack/react-query'
@@ -12,7 +12,7 @@ type TraceListener = (e: TraceEvent) => void
 
 const traceListeners = new Set<TraceListener>()
 
-/** Subscribe to `trace` events (new trace lines for a running step). Returns an unsubscribe function. */
+/** Subscribe to `trace` events (new trace lines for a running step; check `e.repo`). Returns an unsubscribe function. */
 export function onTrace(listener: TraceListener): () => void {
   traceListeners.add(listener)
   return () => traceListeners.delete(listener)
@@ -45,23 +45,30 @@ function queue(qc: QueryClient, queryKey: readonly unknown[], exact = false) {
 }
 
 export function applyServerEvent(qc: QueryClient, e: ServerEvent) {
+  if (e.type === 'repos') {
+    queue(qc, qk.repos)
+    return
+  }
+  const repo = e.repo
+  // overview counts, live runs, switcher dots (step/trace events change none of those)
+  if (e.type === 'board' || e.type === 'runtime' || e.type === 'run') queue(qc, qk.repos)
   switch (e.type) {
     case 'board':
-      queue(qc, qk.board)
+      queue(qc, qk.board(repo))
       break
     case 'runtime':
-      queue(qc, qk.runtime)
-      queue(qc, qk.board)
+      queue(qc, qk.runtime(repo))
+      queue(qc, qk.board(repo))
       break
     case 'run':
       // the record and its activity feed; step details and files change only with their own `step` events
-      queue(qc, qk.run(e.ticket, e.seq), true)
-      queue(qc, qk.runEvents(e.ticket, e.seq), true)
-      queue(qc, ['runs'])
+      queue(qc, qk.run(repo, e.ticket, e.seq), true)
+      queue(qc, qk.runEvents(repo, e.ticket, e.seq), true)
+      queue(qc, qk.runsAll(repo))
       break
     case 'step':
-      queue(qc, qk.step(e.ticket, e.seq, e.step)) // prefix: the step detail and its files
-      queue(qc, qk.run(e.ticket, e.seq), true)
+      queue(qc, qk.step(repo, e.ticket, e.seq, e.step)) // prefix: the step detail and its files
+      queue(qc, qk.run(repo, e.ticket, e.seq), true)
       break
     case 'trace':
       for (const l of traceListeners) l(e)

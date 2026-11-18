@@ -1,0 +1,192 @@
+# Phase 3 — Multi-repo
+
+One mifal install manages many local repos. Each repo keeps its own `.mifal/` (factories, agents, checks,
+context, runtime traces, worktrees, SQLite index); mifal's own global data lives in `~/.mifal/`.
+
+Decisions (grilled 2026-11-19) are binding; this file is the contract every builder works against.
+
+## 1. Layout
+
+```
+~/dev/mifal/                  # the install (git clone). Code only, never user data.
+  scripts/install.sh          # builds web/dist, symlinks `mifal` onto PATH (~/.local/bin/mifal)
+~/.mifal/                     # $MIFAL_HOME overrides (dev: <clone>/.sandbox-home, tests: tmp)
+  mifal.db                    # global SQLite: `repos` table + `settings` key/value
+~/dev/bblog/.mifal/           # one per registered repo (unchanged phase-1/2 layout minus .core/ + launcher)
+  config.yaml                 # `runtime:` = per-repo overrides (RepoSettings), committable
+  agents/ checks/ factories/ context/
+  runtime/                    # gitignored: runs, traces, worktrees, .lock, requests
+  mifal.db                    # gitignored per-repo index (issues, runs, settings, pr_reviews, checks)
+```
+
+- The per-repo install mode is **removed**: `scripts/install-local.sh`, `.mifal/.core/`, the `.mifal/mifal`
+  launcher, `mifal init`, `Project.core_web_dir`, `Project.host/port`. The SPA is served from `<clone>/web/dist`
+  (or `$MIFAL_WEB_DIST`).
+- `Project` stays the per-repo handle (root = repo path) and gains `home: Path | None` (the `~/.mifal` dir, used
+  to read global settings; `None` in unit tests → `GlobalSettings()` defaults).
+
+## 2. Global data (`~/.mifal/mifal.db`)
+
+Tables (separate metadata set from the per-repo DB — `db.HOME_TABLES` / `db.REPO_TABLES`):
+
+- `repos` (`db.RepoRow`): `id` (slug PK, `REPO_ID_PATTERN`), `name`, `path` (absolute, resolved, unique),
+  `github` (`owner/repo` or null; unique case-insensitively, enforced in code), `position` (int, list order),
+  `added_at`.
+- `settings` (`db.SettingRow`, same model as the per-repo key/value table): keys `global_settings`
+  (`GlobalSettings` JSON), `last_repo` (repo id).
+
+`mifal.home`: `home_dir()` (`$MIFAL_HOME` or `~/.mifal`), `Home(root)`, `home_engine(home)` (cached per path),
+`load_global_settings(home|None)`, `save_global_settings(home, s)`, `get_last_repo/set_last_repo`.
+
+## 3. Settings: global defaults + per-repo overrides
+
+- `GlobalSettings` (global): `poll_interval_s` (30), `max_concurrent_total` (5, 1–50), `default_model`,
+  `limits: RuntimeLimits`, `host` (127.0.0.1), `port` (8765). Host/port are read by `mifal ui` (restart needed).
+- `RepoSettings` (`runtime:` in `<repo>/.mifal/config.yaml`; every field `None` = inherit): `repo` (GitHub
+  override), `base_branch`, `max_concurrent` (None → 3), `default_model`, `limits: RuntimeLimitsOverride`
+  (each field optional), `paused` is NOT here (engine pause stays in the per-repo DB, as today).
+- `RuntimeSettings` keeps its exact phase-2 shape and becomes the **effective** merge:
+  `settings.load_settings(project)` = global ⊕ repo overrides (+ `MIFAL_POLL_INTERVAL_S`). Engine code that calls
+  `load_settings` is unchanged.
+- `settings.load_repo_settings(project) -> RepoSettings`, `save_repo_settings(project, RepoSettings)`.
+- API: `GET/PUT /api/settings` → `GlobalSettings`; `GET /api/repos/{repo}/settings` → `RepoSettingsView`
+  `{overrides, effective}`; `PUT` takes `RepoSettings`, returns `RepoSettingsView`.
+- Migration: a phase-2 `runtime:` section is read as overrides; on `repo add` keys equal to the old phase-2
+  defaults are dropped so they inherit (see §8).
+
+## 4. The hub (`mifal.hub`)
+
+`Hub` owns every repo in one process (server or `mifal run`):
+
+- `RepoContext`: `id`, `name`, `project`, `engine` (per-repo SQLite), `store` (`FactoryStore`), `bus`
+  (`ScopedBus`), `runtime` (`RuntimeLike | None`).
+- Lifecycle: `await hub.start()` opens every registered repo whose path is OK and starts its runtime (all repos run
+  at once). `await hub.stop()` stops them all. A health loop (every 30 s, and on demand) marks repos whose path
+  vanished or stopped being a git work tree as `missing` (runtime stopped, context dropped) and revives them
+  when the path is back.
+- `hub.get(repo_id)` → `RepoContext`; raises `RepoNotFound` (HTTP 404) or `RepoUnavailable` (HTTP 409,
+  `{"detail", "reason": "repo_missing"}`) for a missing repo.
+- Registry ops: `inspect_path`, `add`, `update` (rename id / display name / relocate path / position), `remove`.
+  Each publishes `{"type": "repos"}`.
+- `hub.summaries()` → `RepoList`; `hub.summary(id)` → `RepoSummary` (counts from the per-repo DB index).
+- `Hub(home, *, mode="ui"|"headless", runtime_factory=None, start_runtime=True, only=None)`; `only` limits a
+  headless run to some repo ids. A repo whose lock is held by another process runs in observer mode (phase 2).
+
+### Global run cap (`mifal.runtime.slots.RunSlots`)
+
+All runtimes share one `RunSlots(total=lambda: global.max_concurrent_total)`. A runtime's scheduler asks
+`slots.acquire(repo_id, wanted)` for up to `min(wanted, repo max_concurrent − running)` and calls
+`slots.release(repo_id)` when a run task ends. Fairness: a repo that asked and got less than it wanted is
+*waiting* (since its first unmet ask); a grant to repo R never takes slots that are needed by repos waiting
+longer than R — so freed slots go round-robin by waiting age, oldest Ready first within each repo (the
+runtime's own priority order). `slots.subscribe(fn)` wakes waiting runtimes on release. Explore runs count too.
+
+## 5. Adding a repo
+
+1. The user types a path; `GET /api/fs/complete?prefix=~/dev/bb` lists matching **directories** (max 50; `~`
+   expanded; dot-dirs only when the typed segment starts with `.`; `is_git` flag per entry).
+2. `GET /api/fs/inspect?path=…` → `PathInspection`: resolved path, `exists`, `is_dir`, `is_git`, `git_root`,
+   `github` (from `git remote get-url origin`, parsed by `vcs.git.parse_github_remote`), `suggested_id`
+   (slug of the folder name, deduped with `-2`, `-3`…), `suggested_name`, `has_mifal`, `legacy_install`
+   (`.mifal/.core` or `.mifal/mifal` present), `conflict` (`{kind: "path"|"github", repo_id}`), `error`
+   (human sentence when it can't be added).
+3. `POST /api/repos` `AddRepoRequest{path, id?, name?, explore=true}` → 201 `AddRepoResult{repo, explore_run,
+   notes}`. Rules: the path must be a git work tree **top level** (else 422 naming `git_root`); duplicate path or
+   GitHub remote → 409 naming the existing repo. No GitHub remote is allowed (the repo shows "Connect GitHub":
+   set `repo` in its settings). Adding seeds `.mifal/` (`initialize.seed_repo`, idempotent), runs legacy
+   migration (§8), starts the runtime, and — when `explore` — starts the explorer run (a real agent run).
+4. `DELETE /api/repos/{id}` unregisters only (files untouched). 409 `{"reason": "runs_active"}` while the repo
+   has queued/running runs; the UI offers "Pause and cancel runs" (pause + cancel each) first.
+5. `PATCH /api/repos/{id}` `UpdateRepoRequest{id?, name?, path?, position?}`: rename (new slug, 409 if taken),
+   display name, relocate (new path must be a git top level whose GitHub remote equals the stored one, or
+   anything when none was stored), reorder.
+
+## 6. HTTP API
+
+Global:
+
+| Method | Path | Body → Response |
+|---|---|---|
+| GET | `/api/health` | `Health` |
+| GET | `/api/repos` | `RepoList{repos: RepoSummary[], last_repo}` |
+| POST | `/api/repos` | `AddRepoRequest` → `AddRepoResult` (201) |
+| GET | `/api/repos/{repo}` | `RepoSummary` |
+| PATCH | `/api/repos/{repo}` | `UpdateRepoRequest` → `RepoSummary` |
+| DELETE | `/api/repos/{repo}` | 204 |
+| PUT | `/api/last-repo` | `{id}` → 204 |
+| GET | `/api/fs/complete?prefix=` | `PathCompletion` |
+| GET | `/api/fs/inspect?path=` | `PathInspection` |
+| GET/PUT | `/api/settings` | `GlobalSettings` |
+| GET | `/api/doctor` | `DoctorReport` (machine checks only: git, gh, gh auth, sdk, claude auth) |
+| GET | `/api/events` | SSE for every repo (§7) |
+
+Per repo — every phase-1/2 endpoint moves under `/api/repos/{repo}` with unchanged bodies:
+`factories…`, `agents…`, `checks…`, `board`, `sync`, `issues/{n}[/move|/cancel|/retry]`, `runs…`,
+`runtime[/pause|/resume|/active-factory]`, `settings` (now `RepoSettingsView`), `doctor` (machine + repo
+checks), `explore`. New: `POST /api/repos/{repo}/factories` accepts `CreateImport{source: "import", name,
+from_repo, from_factory}`: copies the factory, plus every agent/check file it references that the target lacks
+(an existing file with different content is kept, not overwritten), remapping `check_id`s by check path.
+Response: `FactoryDetail` (201); kept-not-overwritten files are listed in `FactoryDetail.import_skipped`
+(always `[]` for other modes). 409 when `name` exists in the target.
+
+Errors: unknown repo 404; missing repo 409 `reason=repo_missing` (registry/summary endpoints still work).
+
+## 7. Live updates
+
+One SSE stream. Every event a runtime emits carries `repo` (the `ScopedBus` adds it). New global event
+`{"type": "repos"}` when the registry or a repo's state changes. The web client invalidates `['repo', id, …]`
+keys for repo events, and the `repos` list (coalesced, ~120 ms) for `board`/`runtime`/`run` events so the overview stays live.
+
+## 8. Migration of phase-2 installs
+
+`hub.add` on a repo with a phase-2 install: delete `.mifal/.core/` and `.mifal/mifal` (generated), drop
+`db_path`/`server` from `config.yaml` (host/port of the first migrated repo seed `GlobalSettings` if they
+differ from defaults and global settings were never saved), drop `runtime:` keys equal to phase-2 defaults,
+remove the `.core/` line from `.mifal/.gitignore`. Runs, traces, factories, DB are kept. `AddRepoResult.notes`
+lists what was done. The developer's `~/dev/mifal-playground` is registered in the real `~/.mifal` at the end.
+
+## 9. CLI
+
+`mifal ui [--host --port --open]` (all repos), `mifal run [--repo ID]… [--once --timeout]` (headless; all repos
+by default), `mifal repo add PATH [--id --name --no-explore]`, `mifal repo list`, `mifal repo remove ID`,
+`mifal repo rename ID NEW`, `mifal doctor [--repo ID]`, `mifal version`. `mifal init` is removed.
+`--home` / `$MIFAL_HOME` everywhere.
+
+## 10. Web
+
+Routes:
+
+| Path | Page |
+|---|---|
+| `/` | Overview: one card per repo (name, owner/repo, path, engine state, counts ready/running/failed/in-review, live runs), "Add repo" card; empty state "Add your first repo" |
+| `/r/:repo` | Board |
+| `/r/:repo/factories` | Factories (+ "Import from another repo…") |
+| `/r/:repo/f/:name` | Editor |
+| `/r/:repo/runs/:ticket/:seq` | Run page |
+| `/r/:repo/settings` | Repo settings (overrides with "inherit" UI, active factory, GitHub connect, doctor, relocate/remove) |
+| `/settings` | Global settings: repos list (add / rename / reorder / remove), global defaults, machine health |
+| legacy `/factories`, `/f/:name`, `/runs/:t/:s` | redirect to the same page in `last_repo`, else `/` |
+
+- `useRepoId()` (throws outside `/r/:repo`), `repoPath(repo, sub?)`, `useCurrentRepo()` (summary from the
+  `repos` query). Visiting `/r/:repo` calls `PUT /api/last-repo`.
+- Every repo-scoped `api.*` function takes `repo` as its first argument; every repo-scoped query key starts with
+  `['repo', repo]` (`qk.board(repo)` …). Global keys: `qk.repos`, `qk.globalSettings`, `qk.machineDoctor`,
+  `qk.fsComplete(prefix)`, `qk.fsInspect(path)`.
+- Repo switcher: combobox at the top-left of the nav (name + owner/repo, filter by name/owner/path, ↑↓ Enter,
+  status dot, "Add repo…" footer). Opens on click and ⌘⇧K; full-screen sheet on mobile. Switching keeps the page
+  kind (board→board, factories→factories, settings→settings; run/editor → board).
+- ⌘K palette gains a "Repos" group (switch to each repo, "Add repo…"); existing commands act on the current repo
+  and are hidden outside a repo.
+- Add repo dialog: path input with live autocomplete (debounced `fs/complete`, ↑↓/Tab), inspection card
+  (git ✓, GitHub owner/repo or "no GitHub remote — connect later", conflicts, legacy install note), editable id +
+  name, "Explore now (~$0.30, real agent run)" checkbox **checked by default**, Add.
+- Missing repos: greyed in overview and switcher, "Missing" badge, actions Relocate… / Remove.
+
+## 11. Dev & tests
+
+- `scripts/dev.sh`: `MIFAL_HOME=<clone>/.sandbox-home`; registers `.sandbox` (or `$MIFAL_PROJECT`).
+  `--fake`: `MIFAL_HOME=<clone>/.sandbox-fake-home`, registers two fake repos (`.sandbox-fake` and
+  `.sandbox-fake-2`, different fake GitHub slugs) so multi-repo is exercised. Dev never touches `~/.mifal`.
+- Tests: fakes only, `MIFAL_HOME` always a tmp dir. Server `client` fixture registers the tmp project as repo
+  id `test`; repo endpoints are reached at `/api/repos/test/…` (`api_helpers.R`).
+- Playwright `prepare.ts` builds a fake home with two repos.

@@ -11,7 +11,31 @@ import threading
 from typing import Any
 
 
-class EventBus:
+class _Helpers:
+    """Typed publish helpers shared by `EventBus` and `ScopedBus`."""
+
+    def publish(self, event: dict[str, Any]) -> None:  # pragma: no cover - overridden
+        raise NotImplementedError
+
+    def board(self) -> None:
+        self.publish({"type": "board"})
+
+    def runtime(self) -> None:
+        self.publish({"type": "runtime"})
+
+    def run(self, ticket: str, seq: int) -> None:
+        self.publish({"type": "run", "ticket": ticket, "seq": seq})
+
+    def step(self, ticket: str, seq: int, step: str) -> None:
+        self.publish({"type": "step", "ticket": ticket, "seq": seq, "step": step})
+
+    def trace(self, ticket: str, seq: int, step: str, offset: int) -> None:
+        self.publish({"type": "trace", "ticket": ticket, "seq": seq, "step": step, "offset": offset})
+
+
+class EventBus(_Helpers):
+    """The process-wide bus. Phase 3: runtimes publish through `scoped(repo_id)`, which tags every event."""
+
     def __init__(self) -> None:
         self._subs: set[asyncio.Queue[dict[str, Any]]] = set()
         self._lock = threading.Lock()
@@ -53,18 +77,35 @@ class EventBus:
         else:
             loop.call_soon_threadsafe(_put)
 
-    # convenience helpers
-    def board(self) -> None:
-        self.publish({"type": "board"})
+    def scoped(self, repo_id: str) -> "ScopedBus":
+        return ScopedBus(self, repo_id)
 
-    def runtime(self) -> None:
-        self.publish({"type": "runtime"})
+    def repos(self) -> None:
+        """The registry or a repo's state changed (global event, no `repo`)."""
+        self.publish({"type": "repos"})
 
-    def run(self, ticket: str, seq: int) -> None:
-        self.publish({"type": "run", "ticket": ticket, "seq": seq})
 
-    def step(self, ticket: str, seq: int, step: str) -> None:
-        self.publish({"type": "step", "ticket": ticket, "seq": seq, "step": step})
+class ScopedBus(_Helpers):
+    """A repo's view of the bus: same helpers, every event gets `"repo": repo_id`. Pass it wherever phase-2 code
+    took an `EventBus` (runtime, executor, sync)."""
 
-    def trace(self, ticket: str, seq: int, step: str, offset: int) -> None:
-        self.publish({"type": "trace", "ticket": ticket, "seq": seq, "step": step, "offset": offset})
+    def __init__(self, parent: EventBus, repo_id: str) -> None:
+        self.parent = parent
+        self.repo_id = repo_id
+
+    def publish(self, event: dict[str, Any]) -> None:
+        self.parent.publish({**event, "repo": self.repo_id})
+
+    def subscribe(self, maxsize: int = 500) -> asyncio.Queue[dict[str, Any]]:
+        """Subscribes to the parent (all repos); filter on `repo` yourself."""
+        return self.parent.subscribe(maxsize)
+
+    def unsubscribe(self, q: asyncio.Queue[dict[str, Any]]) -> None:
+        self.parent.unsubscribe(q)
+
+    def bind_loop(self, loop: asyncio.AbstractEventLoop) -> None:
+        self.parent.bind_loop(loop)
+
+
+#: what runtime code accepts
+Bus = EventBus | ScopedBus
