@@ -47,7 +47,7 @@ def _step_line(step: StepRecord) -> str:
 
 def render(record: RunRecord) -> str:
     lines = [marker(record.ticket, record.seq), f"### 🏭 mifal run {record.seq} · {record.status}", ""]
-    lines += [_step_line(s) for s in sorted(record.steps, key=lambda s: s.index)]
+    lines += [_step_line(s) for s in sorted(record.steps, key=lambda s: s.index) if s.node_type != "start"]
     totals = [f"${record.cost_usd:.2f}"]
     if record.duration_ms is not None:
         totals.insert(0, fmt_duration(record.duration_ms))

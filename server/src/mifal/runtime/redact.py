@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+from functools import lru_cache
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -21,6 +22,9 @@ _PATTERNS = (
     r"\bAKIA[0-9A-Z]{16}\b",
     r"\bxox[abposr]-[A-Za-z0-9-]{10,}",
     r"\bBearer\s+[A-Za-z0-9._~+/=-]{16,}",
+    r"\bAIza[0-9A-Za-z_-]{35}",  # Google API keys
+    r"\bnpm_[A-Za-z0-9]{36}",  # npm tokens
+    r"\bglpat-[A-Za-z0-9_-]{20,}",  # GitLab personal access tokens
 )
 _STATIC_RE = re.compile("|".join(f"(?:{p})" for p in _PATTERNS), re.DOTALL)
 _SECRET_NAME_RE = re.compile(r"TOKEN|SECRET|KEY|PASSWORD|PASSWD|CREDENTIAL|AUTH", re.IGNORECASE)
@@ -60,3 +64,9 @@ class Redactor:
 
     def write_text(self, path: Path, s: str) -> None:
         atomic_write(path, self.text(s))
+
+
+@lru_cache(maxsize=1)
+def default_redactor() -> Redactor:
+    """Process-wide redactor (secret env values captured on first use) for run/step/event files."""
+    return Redactor()

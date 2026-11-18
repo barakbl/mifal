@@ -177,6 +177,12 @@ class FakeGitHub:
                         c.body = body
                         c.updated_at = issue.updated_at = _now()
                         return
+            for comments in s.pr_comments.values():
+                for c in comments:
+                    if c.id == comment_id:
+                        c.body = body
+                        c.updated_at = _now()
+                        return
             raise GitHubError(f"GitHub returned HTTP 404 for comment {comment_id}: Not Found")
 
     def find_pr(self, head: str) -> GhPr | None:
@@ -215,7 +221,10 @@ class FakeGitHub:
         s.next_id += 1
         now = _now()
         if any(p.number == number for p in s.prs) and not any(i.number == number for i in s.issues):
-            return comment_id  # PR conversation comments are not modelled beyond allocating an id
+            s.pr_comments.setdefault(str(number), []).append(
+                GhComment(id=comment_id, author=author, body=body, created_at=now, updated_at=now)
+            )
+            return comment_id
         issue = self._issue(s, number)
         issue.comments.append(GhComment(id=comment_id, author=author, body=body, created_at=now, updated_at=now))
         issue.comments_count = len(issue.comments)
@@ -276,6 +285,10 @@ class FakeGitHub:
     def labels_of(self, number: int) -> list[str]:
         with self._locked():
             return list(self._issue(self._state, number).labels)
+
+    def pr_comment_bodies(self, pr_number: int) -> list[str]:
+        with self._locked():
+            return [c.body for c in self._state.pr_comments.get(str(pr_number), [])]
 
     def comment_bodies(self, number: int) -> list[str]:
         with self._locked():

@@ -22,7 +22,9 @@ from ..schemas import (
     Factory, FeedbackRef, IssueRef, MoveIssueRequest, RunError, RunKind, RunRecord, RunRef, RunSummary,
     RuntimeStatus,
 )
-from ..settings import ACTIVE_FACTORY, LAST_SYNC_AT, RUNTIME_PAUSED, get_setting, load_settings, set_setting
+from ..settings import (
+    ACTIVE_FACTORY, LAST_SYNC_AT, RUNTIME_PAUSED, get_setting, load_settings, poll_interval_override, set_setting,
+)
 from ..store import FactoryInvalid, FactoryStore, dump_factory, load_factory_file
 from ..util import atomic_write, iso
 from .build import build_ports
@@ -30,8 +32,9 @@ from .bus import EventBus
 from .executor import ExecEnv, RunExecutor, initial_frontier
 from .labels import DEFAULT_TRIGGER, FAILED, apply, on_failure, trigger_label
 from .paths import EXPLORE_TICKET, RuntimePaths
+from .redact import default_redactor
 from .ports import GhIssueDetail, Ports
-from .recovery import copy_step_folders, plan_resume, recover_interrupted
+from .recovery import copy_step_folders, mark_stopped, plan_resume, recover_interrupted
 from .requests import ControlRequest, LockInfo, acquire_lock, release_lock, take_requests, write_request
 from .runindex import RunIndex, append_event, now_iso, save_record, summarize
 from .sync import Syncer, apply_issue
@@ -41,6 +44,16 @@ log = logging.getLogger("mifal.runtime")
 SCHEDULER_TICK_S = 1.0
 OBSERVER_POLL_S = 2.0
 _FAR = float("inf")
+
+
+class GitHubNotConfigured(RuntimeError):
+    """No GitHub repository could be determined (no `runtime.repo` setting and no GitHub `origin` remote)."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "No GitHub repository is configured. Set it in Settings → Repository, or add a GitHub `origin` remote "
+            "to this project, then try again."
+        )
 
 
 class FactoryUnavailable(ValueError):
@@ -126,9 +139,15 @@ class Runtime:
             return
         self._started = False
         tasks = [*self._loops, *self._run_tasks.values()]
+        in_flight = list(self._executors.values())  # `_run_done` empties the dict as the tasks finish
         for t in tasks:
             t.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        for executor in in_flight:
+            try:
+                mark_stopped(self.paths, self.index, executor.record)
+            except Exception:  # never block shutdown; recovery handles a run left `running` too
+                log.exception("could not mark run %s/%s interrupted", executor.record.ticket, executor.record.seq)
         self._loops, self._run_tasks, self._executors = [], {}, {}
         if self._lock_info is not None:
             release_lock(self.paths, self._lock_info)
@@ -171,6 +190,7 @@ class Runtime:
             active_factory=self.active_factory(), repo=self._repo or settings.repo, running=running, queued=queued,
             max_concurrent=settings.max_concurrent, last_sync_at=get_setting(self.engine, LAST_SYNC_AT),
             sync_error=self._sync_error or self._factory_error, needs_setup=needs,
+            poll_interval_override_s=poll_interval_override(),
         )
 
     async def pause(self) -> RuntimeStatus:
@@ -249,7 +269,7 @@ class Runtime:
         if factory is not None:
             atomic_write(self.paths.run_factory(ticket, seq), factory_text or dump_factory(factory))
         if issue is not None:
-            atomic_write(self.paths.issue_json(ticket), issue.model_dump_json(indent=1))
+            atomic_write(self.paths.issue_json(ticket), default_redactor().text(issue.model_dump_json(indent=1)))
         if plan is not None:
             copy_step_folders(self.paths, resume, record, plan.copied)  # type: ignore[arg-type]
         save_record(self.paths, record)
@@ -308,7 +328,7 @@ class Runtime:
             self._wake.clear()
 
     def _priority(self, record: RunRecord, rows: dict[int, IssueRow]) -> tuple[Any, ...]:
-        if record.status == "running":  # recovered after a restart
+        if record.status in ("running", "interrupted"):  # recovered after a restart
             return (0, record.created_at)
         if record.kind != "issue":
             return (1, record.created_at)
@@ -439,7 +459,7 @@ class Runtime:
 
     def _active_run(self, number: int) -> RunRecord | None:
         latest = self.index.latest_for_issue(number)
-        return latest if latest is not None and latest.status in ("queued", "running") else None
+        return latest if latest is not None and latest.status in ("queued", "running", "interrupted") else None
 
     async def cancel_issue(self, number: int) -> RunSummary:
         record = self._active_run(number)
@@ -512,7 +532,7 @@ class Runtime:
     async def move_issue(self, number: int, req: MoveIssueRequest) -> None:
         gh = self.ports.github
         if gh is None:
-            raise RuntimeError("No GitHub repository is configured")
+            raise GitHubNotConfigured()
         trigger = self._trigger()
         if req.to == "backlog":
             if self._active_run(number) is not None:

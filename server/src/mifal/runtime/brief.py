@@ -172,7 +172,8 @@ def _progress_entry(ctx: BriefContext, step: StepRecord) -> tuple[str, str]:
 def _progress(ctx: BriefContext) -> list[tuple[str, str]]:
     latest: dict[str, StepRecord] = {}
     for s in sorted(ctx.run.steps, key=lambda s: s.index):
-        if s.index < ctx.step.index and s.status == "succeeded" and s.node_type in ("agent", "check"):
+        finished = s.status == "succeeded" or (s.status == "failed" and s.outcome is not None and s.error is None)
+        if s.index < ctx.step.index and finished and s.node_type in ("agent", "check"):  # incl. failing checks
             latest[s.node_id] = s
     return [_progress_entry(ctx, s) for s in sorted(latest.values(), key=lambda s: s.index)]
 

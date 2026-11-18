@@ -56,7 +56,8 @@ export function availableTabs(step: StepRecord): StepTab[] {
   if (f.output) tabs.push('output')
   if (f.verdict) tabs.push('verdict')
   if (f.result) tabs.push('result')
-  if (f.trace) tabs.push('trace')
+  // a running agent streams its trace before the record lists the file (older runtimes set it only at the end)
+  if (f.trace || (step.status === 'running' && step.node_type === 'agent')) tabs.push('trace')
   if (f.diff) tabs.push('diff')
   if (f.stdout || f.stderr) tabs.push('log')
   if (f.prompt) tabs.push('prompt')
@@ -243,4 +244,24 @@ export function buildFlow(columns: BoardColumn[], steps: StepRecord[], factory: 
         }
       }),
     }))
+}
+
+/** One sentence a newcomer can read first: what this run did, or where it stands. */
+export function outcomeLine(r: RunRecord): string | null {
+  const parts: string[] = []
+  if (r.resume_of) parts.push(`Resumed run ${r.resume_of.seq}${r.resume_of.from_step ? ` from step ${r.resume_of.from_step}` : ''}; earlier steps were reused.`)
+  if (r.kind === 'feedback' && r.feedback) parts.push(`Addressing the review from @${r.feedback.reviewer} on PR #${r.feedback.pr_number}.`)
+  const loops = Object.values(r.retries).reduce((n, x) => n + x, 0)
+  const loopText = loops ? `, ${loops} fix loop${loops === 1 ? '' : 's'}` : ''
+  const steps = r.steps.filter((s) => s.node_type === 'agent' || s.node_type === 'check').length
+  if (r.status === 'succeeded') {
+    const end = [...r.steps].reverse().find((s) => s.node_type === 'end')
+    const what = end?.summary ? end.summary.charAt(0).toUpperCase() + end.summary.slice(1) : 'Finished'
+    parts.push(r.kind === 'explore' ? 'Explored the repository and drafted a factory.' : `${what} after ${steps} step${steps === 1 ? '' : 's'}${loopText}.`)
+  } else if (r.status === 'interrupted') {
+    parts.push('The runtime stopped while this run was in progress; it continues from where it stopped when the runtime starts again.')
+  } else if (r.status === 'running' && loops) {
+    parts.push(`${loops} fix loop${loops === 1 ? '' : 's'} so far.`)
+  }
+  return parts.length ? parts.join(' ') : null
 }

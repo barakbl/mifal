@@ -98,7 +98,6 @@ export const StepDetailPanel = memo(function StepDetailPanel({ ticket, seq, step
               {tabs.map((t) => (
                 <TabsTrigger key={t} value={t} className="flex-none px-2.5 data-active:after:opacity-100" data-testid={`tab-${t}`}>
                   {TAB_LABEL[t]}
-                  {t === 'trace' && d && d.trace_lines > 0 && <span className="font-mono text-[10px] text-muted-foreground">{d.trace_lines}</span>}
                   {t === 'diff' && d?.diff_files && (
                     <span className="font-mono text-[10px]"><span className="text-status-ok">+{d.diff_files.reduce((n, f) => n + f.additions, 0)}</span> <span className="text-status-fail">−{d.diff_files.reduce((n, f) => n + f.deletions, 0)}</span></span>
                   )}

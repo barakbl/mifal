@@ -102,7 +102,12 @@ def test_render_verdict_md() -> None:
 
 
 def test_first_line_summary() -> None:
-    assert roles.first_line_summary("\n\n## Title here\nmore") == "Title here"
+    # body text wins over headings: "## Goal\n\nAdd X" summarises as "Add X", not "Goal"
+    assert roles.first_line_summary("\n\n## Title here\nmore") == "more"
+    assert roles.first_line_summary("## Goal\n\nAdd pagination.\n\n## Steps") == "Add pagination."
+    assert roles.first_line_summary("# Only a heading") == "Only a heading"
+    assert roles.first_line_summary("```\ncode\n```\n\nText after code") == "Text after code"
+    assert roles.first_line_summary("---\n\n| a | b |") == "| a | b |"
     assert roles.first_line_summary("- **bold** item") == "**bold** item"
     assert roles.first_line_summary("") == ""
     out = roles.first_line_summary("x" * 300, 50)

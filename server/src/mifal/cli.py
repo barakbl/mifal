@@ -14,7 +14,7 @@ from typing import Annotated, Any, Optional
 import typer
 
 from . import __version__
-from .app import PROJECT_ENV
+from .app import BIND_HOST_ENV, PROJECT_ENV
 from .config import Project, load_project, resolve_project_dir
 from .db import create_tables, make_engine
 from .initialize import init_project
@@ -64,6 +64,7 @@ def ui(
     bind_host = host or cfg.host
     bind_port = port or cfg.port
     os.environ[PROJECT_ENV] = str(root)
+    os.environ[BIND_HOST_ENV] = bind_host
 
     url = f"http://{'localhost' if bind_host in ('0.0.0.0', '::') else bind_host}:{bind_port}"
     typer.echo(f"mifal serving {root} at {url}")

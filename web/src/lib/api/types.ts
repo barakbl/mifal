@@ -236,6 +236,7 @@ export interface StepRecord {
   num_turns: number | null
   summary: string
   verdict: Verdict | null
+  findings: FindingCounts | null // reviewer steps
   commit: string | null
   check_run_id: number | null
   error: RunError | null
@@ -287,6 +288,22 @@ export interface RunEvent {
   type: RunEventType
   message: string
   data: Record<string, unknown>
+}
+
+/** Per-severity finding counts of a reviewer step. */
+export interface FindingCounts { blocking: number; should_fix: number; nice_to_have: number }
+
+/** `data` of a `result` trace entry: every runner writes exactly these keys. */
+export interface TraceResultData {
+  subtype: string
+  is_error: boolean
+  cost_usd: number
+  usage: TokenUsage
+  num_turns: number | null
+  duration_ms: number | null
+  stop_reason: string | null
+  terminal_reason: string | null
+  session_id: string | null
 }
 
 export type TraceKind = 'prompt' | 'text' | 'thinking' | 'tool_use' | 'tool_result' | 'system' | 'result' | 'error' | 'limit'
@@ -382,6 +399,8 @@ export interface RuntimeStatus {
   max_concurrent: number
   last_sync_at: string | null
   sync_error: string | null
+  /** MIFAL_POLL_INTERVAL_S when set: the engine polls at this interval instead of the saved poll_interval_s */
+  poll_interval_override_s: number | null
   needs_setup: SetupNeed[]
 }
 

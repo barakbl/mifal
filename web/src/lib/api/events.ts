@@ -24,22 +24,44 @@ export const useLiveStatus = create<{ connected: boolean; setConnected: (v: bool
   setConnected: (connected) => set({ connected }),
 }))
 
+/**
+ * Invalidations are coalesced over ~120 ms: a busy run emits several events per transition, and
+ * each `board`/`run` invalidation is a refetch. Query keys are deduplicated by their JSON form.
+ */
+const FLUSH_MS = 120
+const pending = new Map<string, { queryKey: readonly unknown[]; exact: boolean }>()
+let flushTimer: ReturnType<typeof setTimeout> | null = null
+
+function queue(qc: QueryClient, queryKey: readonly unknown[], exact = false) {
+  const id = JSON.stringify([queryKey, exact])
+  if (!pending.has(id)) pending.set(id, { queryKey, exact })
+  if (flushTimer != null) return
+  flushTimer = setTimeout(() => {
+    flushTimer = null
+    const batch = [...pending.values()]
+    pending.clear()
+    for (const { queryKey: key, exact: ex } of batch) void qc.invalidateQueries({ queryKey: key, exact: ex })
+  }, FLUSH_MS)
+}
+
 export function applyServerEvent(qc: QueryClient, e: ServerEvent) {
   switch (e.type) {
     case 'board':
-      void qc.invalidateQueries({ queryKey: qk.board })
+      queue(qc, qk.board)
       break
     case 'runtime':
-      void qc.invalidateQueries({ queryKey: qk.runtime })
-      void qc.invalidateQueries({ queryKey: qk.board })
+      queue(qc, qk.runtime)
+      queue(qc, qk.board)
       break
     case 'run':
-      void qc.invalidateQueries({ queryKey: qk.run(e.ticket, e.seq) })
-      void qc.invalidateQueries({ queryKey: ['runs'] })
+      // the record and its activity feed; step details and files change only with their own `step` events
+      queue(qc, qk.run(e.ticket, e.seq), true)
+      queue(qc, qk.runEvents(e.ticket, e.seq), true)
+      queue(qc, ['runs'])
       break
     case 'step':
-      void qc.invalidateQueries({ queryKey: qk.step(e.ticket, e.seq, e.step) })
-      void qc.invalidateQueries({ queryKey: qk.run(e.ticket, e.seq), exact: true })
+      queue(qc, qk.step(e.ticket, e.seq, e.step)) // prefix: the step detail and its files
+      queue(qc, qk.run(e.ticket, e.seq), true)
       break
     case 'trace':
       for (const l of traceListeners) l(e)

@@ -56,7 +56,8 @@ export function BoardBanners({ runtime }: { runtime: RuntimeStatus }) {
           icon={<TriangleAlertIcon className="size-4" />}
           action={<Link to="/settings" className="text-sm font-medium underline underline-offset-4">Open settings</Link>}
         >
-          <strong className="font-medium">GitHub sync failed.</strong> <span className="break-words text-muted-foreground">{runtime.sync_error}</span>
+          <strong className="font-medium">{runtime.sync_error.startsWith('The active factory') ? 'Factory problem.' : 'GitHub sync failed.'}</strong>{' '}
+          <span className="break-words text-muted-foreground">{runtime.sync_error}</span>
         </Banner>
       )}
       {needs.length > 0 && (

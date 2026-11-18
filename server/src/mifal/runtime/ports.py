@@ -149,6 +149,7 @@ class FakeGitHubState(BaseModel):
     prs: list[GhPr] = Field(default_factory=list)
     reviews: dict[str, list[GhReview]] = Field(default_factory=dict)  # str(pr number) -> reviews
     review_comments: dict[str, list[GhReviewComment]] = Field(default_factory=dict)  # str(review id)
+    pr_comments: dict[str, list[GhComment]] = Field(default_factory=dict)  # str(pr number) -> conversation comments
     next_id: int = 1000  # comment / review / PR id allocator
     calls: list[str] = Field(default_factory=list)  # audit log, e.g. "add_labels 7 mifal:in-progress"
 

@@ -140,7 +140,7 @@ const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, tick
               {step.max_attempts == null && step.attempt > 1 && (
                 <Badge variant="outline" className="h-[18px] px-1.5 font-mono text-[10.5px] font-normal text-muted-foreground">attempt {step.attempt}</Badge>
               )}
-              {step.role && <RoleChip role={step.role} />}
+              {step.role && !step.node_name.toLowerCase().startsWith(step.role) && <RoleChip role={step.role} />}
               <span className="ml-auto flex shrink-0 items-center gap-2">
                 {step.verdict ? <VerdictChip verdict={step.verdict} /> : row.chip ? <Chip chip={row.chip} /> : null}
                 {expandable && <ChevronRightIcon className={cn('size-4 text-muted-foreground transition-transform motion-reduce:transition-none', expanded && 'rotate-90')} aria-hidden />}

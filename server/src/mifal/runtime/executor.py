@@ -27,7 +27,7 @@ from ..agents import AgentMeta, load_agent_meta
 from ..config import Project
 from ..db import Check, CheckRun, IssueRow
 from ..schemas import (
-    Activation, AgentNode, AgentRole, CheckNode, ExplorerOutput, Factory, FactoryEdge, Finding, JoinNode,
+    Activation, AgentNode, AgentRole, CheckNode, ExplorerOutput, Factory, FactoryEdge, Finding, FindingCounts, JoinNode,
     JoinState, Outcome, RunError, RunRecord, RuntimeSettings, StartNode, StepRecord, StepStatus, TokenUsage,
     VerdictOutput,
 )
@@ -155,8 +155,12 @@ def _merge_results(a: AgentResult, b: AgentResult) -> AgentResult:
     )
 
 
+def _finding_counts(v: VerdictOutput) -> FindingCounts:
+    return FindingCounts(**{sev: sum(1 for f in v.findings if f.severity == sev) for sev in ("blocking", "should_fix", "nice_to_have")})
+
+
 def _verdict_summary(v: VerdictOutput) -> str:
-    counts = {sev: sum(1 for f in v.findings if f.severity == sev) for sev in ("blocking", "should_fix", "nice_to_have")}
+    counts = _finding_counts(v).model_dump()
     parts = [v.verdict.replace("_", " ")]
     parts += [f"{n} {sev.replace('_', '-')}" for sev, n in counts.items() if n]
     return " · ".join(parts)
@@ -304,7 +308,7 @@ class RunExecutor:
                 await self._git(git.ensure_worktree, self.worktree, branch, f"origin/{base}", self._wants_reset())
             r.worktree = self.worktree.relative_to(self.env.project.root).as_posix()
             self._load_issue()
-            await self._apply_labels(on_start(trigger_label(self.factory)))
+            await self._apply_labels(on_start(trigger_label(self.factory), final_label(self.factory)))
             self.comment = StatusComment(
                 gh, r.issue.number, lambda: self.record, self._event, self.env.comment_debounce_s
             )
@@ -343,6 +347,7 @@ class RunExecutor:
             if not change:
                 return
             n = r.issue.number
+            present = set(r.labels) | set(self._cached_labels())
             try:
                 if change.remove:
                     await asyncio.to_thread(gh.remove_labels, n, list(change.remove))
@@ -353,10 +358,17 @@ class RunExecutor:
                 return
             r.labels = apply(r.labels, change)
             for name in change.remove:
-                self._event("label.removed", f"Removed label {name}", label=name)
+                if name in present:  # removing a label the issue never had is not news
+                    self._event("label.removed", f"Removed label {name}", label=name)
             for name in change.add:
                 self._event("label.added", f"Added label {name}", label=name)
             self._mirror_labels(change)
+
+    def _cached_labels(self) -> list[str]:
+        assert self.record.issue is not None
+        with Session(self.env.engine) as s:
+            row = s.get(IssueRow, self.record.issue.number)
+            return list(json.loads(row.labels_json)) if row is not None else []
 
     def _mirror_labels(self, change: LabelChange) -> None:
         """Keep the cached issue row in step with GitHub so the board does not wait for the next sync."""
@@ -423,11 +435,13 @@ class RunExecutor:
         state = self.record.joins.setdefault(act.node_id, JoinState())
         state.arrived += [p for p in act.parents if p not in state.arrived]
         by_id = {s.id: s for s in self.record.steps}
+        incoming = self.graph.into[act.node_id]
+        # one arrival per incoming *branch* (source node): a check may reach the join on both pass and fail edges
         covered = {
-            e.id for e in self.graph.into[act.node_id]
+            e.source for e in incoming
             for sid in state.arrived if sid in by_id and by_id[sid].node_id == e.source and by_id[sid].outcome == e.outcome
         }
-        if len(covered) < len(self.graph.into[act.node_id]):
+        if len(covered) < len({e.source for e in incoming}):
             return None
         step = self._begin_step(Activation(node_id=act.node_id, via_edge=act.via_edge, parents=list(state.arrived)))
         state.arrived = []
@@ -619,7 +633,10 @@ class RunExecutor:
         async def once(note: str) -> AgentResult:
             prompt = brief.prompt + note
             self.redactor.write_text(step_dir / PROMPT_MD, brief.system_prompt + PROMPT_SEPARATOR + prompt)
+            # announce the prompt and the live trace before the agent starts, so the run view can follow it
             step.files.prompt = PROMPT_MD
+            step.files.trace = TRACE_JSONL
+            self._save(step)
             req = AgentRequest(
                 step_dir=step_dir, cwd=cwd, role=role, agent_file=step.agent, node_name=step.node_name,
                 system_prompt=brief.system_prompt, prompt=prompt, model=step.model or "", tools=tools_for(role, meta),
@@ -637,8 +654,8 @@ class RunExecutor:
                 parsed = parse(result.structured) if result.status == "ok" else None
         finally:
             writer.close()
-            if writer.lines:
-                step.files.trace = TRACE_JSONL
+            if not writer.lines:
+                step.files.trace = None
         self._account(step, result)
         if result.status == "cancelled":
             if self._abort is not None:
@@ -692,6 +709,7 @@ class RunExecutor:
                     findings=[Finding(severity="blocking", summary="Reviewer did not return a verdict")],
                 )
             step.verdict = verdict.verdict
+            step.findings = _finding_counts(verdict)
             self.redactor.write_text(step_dir / VERDICT_JSON, verdict.model_dump_json(indent=1))
             step.files.verdict = VERDICT_JSON
             self.redactor.write_text(step_dir / OUTPUT_MD, render_verdict_md(verdict))

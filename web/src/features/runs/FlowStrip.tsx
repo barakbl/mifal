@@ -59,6 +59,34 @@ function Endpoint({ label, state }: { label: string; state: ChipState }) {
   )
 }
 
+const GROUP_ORDER: ChipState[] = ['failed', 'running', 'warn', 'pending', 'done']
+
+/** Phones: a parallel group as one chip (worst state wins) with a dot per branch; tapping jumps to the latest. */
+function GroupChip({ column, onSelect }: { column: FlowColumn; onSelect: (stepId: string) => void }) {
+  const states = column.nodes.map((n) => n.state)
+  const state = GROUP_ORDER.find((s) => s !== 'done' && states.includes(s)) ?? (states.every((s) => s === 'done') ? 'done' : 'pending')
+  const target = [...column.nodes].reverse().find((n) => n.stepId)?.stepId ?? null
+  const DOT: Record<ChipState, string> = {
+    pending: 'bg-muted-foreground/30', running: 'bg-status-active', done: 'bg-status-ok', failed: 'bg-status-fail', warn: 'bg-status-warn',
+  }
+  return (
+    <button
+      type="button"
+      data-testid="flow-group-chip"
+      data-state={state}
+      disabled={!target}
+      onClick={() => target && onSelect(target)}
+      aria-label={`${column.title}: ${column.nodes.map((n) => `${n.name} ${STATE_LABEL[n.state]}`).join(', ')}`}
+      className={cn('flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring/50 sm:hidden', STATE_STYLE[state])}
+    >
+      <span className="truncate">{column.title}</span>
+      <span className="flex items-center gap-0.5" aria-hidden>
+        {column.nodes.map((n) => <span key={n.nodeId} className={cn('size-1.5 rounded-full', DOT[n.state])} />)}
+      </span>
+    </button>
+  )
+}
+
 const Arrow = () => <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground/60" aria-hidden />
 
 export const FlowStrip = memo(function FlowStrip({ columns, status, onSelect }: { columns: FlowColumn[]; status: RunRecord['status']; onSelect: (stepId: string) => void }) {
@@ -73,9 +101,12 @@ export const FlowStrip = memo(function FlowStrip({ columns, status, onSelect }: 
           <div key={c.id} className="flex items-center gap-1.5">
             <Arrow />
             {c.group ? (
-              <div className="flex flex-col gap-1 rounded-xl border bg-muted/30 p-1" role="group" aria-label={c.title}>
-                {c.nodes.map((n) => <Chip key={n.nodeId} node={n} onSelect={onSelect} />)}
-              </div>
+              <>
+                <div className="flex flex-col gap-1 rounded-xl border bg-muted/30 p-1 max-sm:hidden" role="group" aria-label={c.title}>
+                  {c.nodes.map((n) => <Chip key={n.nodeId} node={n} onSelect={onSelect} />)}
+                </div>
+                <GroupChip column={c} onSelect={onSelect} />
+              </>
             ) : (
               c.nodes.map((n) => <Chip key={n.nodeId} node={n} onSelect={onSelect} />)
             )}

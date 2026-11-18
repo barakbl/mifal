@@ -30,7 +30,7 @@ from typing import Any
 
 import yaml
 
-from ..schemas import DetectedCommand, ExplorerOutput, Finding, TokenUsage, TraceEntry, VerdictOutput
+from ..schemas import DetectedCommand, ExplorerOutput, Finding, TokenUsage, TraceEntry, TraceResultData, VerdictOutput
 from .ports import AgentRequest, AgentResult, TraceSink
 from .roles import render_verdict_md
 
@@ -109,10 +109,11 @@ class FakeAgentRunner:
             on_trace(TraceEntry(seq=0, ts="", kind="limit", text=f"Simulated limit: {plan.limit}",
                                 data={"limit": plan.limit}))
             return AgentResult(status="limit", limit=plan.limit, error=f"Simulated limit: {plan.limit}", **common)
-        on_trace(TraceEntry(seq=0, ts="", kind="result", text="success", data={
-            "subtype": "success", "is_error": False, "cost_usd": plan.cost_usd, "usage": usage.model_dump(),
-            "num_turns": plan.turns, "stop_reason": "end_turn", "terminal_reason": "completed",
-        }))
+        on_trace(TraceEntry(seq=0, ts="", kind="result", text="success", data=TraceResultData(
+            subtype="success", cost_usd=plan.cost_usd, usage=usage, num_turns=plan.turns,
+            duration_ms=int(plan.delay_s * 1000), stop_reason="end_turn", terminal_reason="completed",
+            session_id="fake-session",
+        ).model_dump()))
         return AgentResult(status="ok", structured=plan.structured, **common)
 
     # ---- resolution ----

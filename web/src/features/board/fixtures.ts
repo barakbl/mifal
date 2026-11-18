@@ -47,7 +47,7 @@ export function run(extra: Partial<CardRun> = {}): CardRun {
 
 export const RUNTIME: RuntimeStatus = {
   state: 'running', external_owner: null, active_factory: 'default', repo: 'acme/widgets', running: 1, queued: 1,
-  max_concurrent: 3, last_sync_at: ago(1), sync_error: null, needs_setup: [],
+  max_concurrent: 3, last_sync_at: ago(1), sync_error: null, poll_interval_override_s: null, needs_setup: [],
 }
 
 export function makeBoard(over: Partial<Board> = {}): Board {

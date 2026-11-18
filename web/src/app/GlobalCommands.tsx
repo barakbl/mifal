@@ -6,7 +6,7 @@ import {
 } from 'lucide-react'
 import { useLocation, useNavigate } from 'react-router'
 import { useTheme } from '@/app/theme'
-import { useRegisterCommands, type Command } from '@/app/commands'
+import { useCommandStore, useRegisterCommands, type Command } from '@/app/commands'
 import { openNewFactory } from '@/features/factories/NewFactoryDialog'
 import { usePauseResume, useRuntime, useSyncNow } from '@/hooks/use-runtime'
 import { api, qk } from '@/lib/api/client'
@@ -20,10 +20,14 @@ export function GlobalCommands() {
   const { resolvedTheme, setTheme } = useTheme()
   const { data } = useQuery({ queryKey: qk.factories, queryFn: api.listFactories })
   const { data: runtime } = useRuntime()
-  // Issue commands read the cached board (selected down to number+title so unrelated updates don't re-register).
+  // Issue commands read the board, fetched only while the palette is open (other pages must not poll the board
+  // just for this); a board already cached by the Board page is reused. Selected down to number+title so unrelated
+  // updates don't re-register the commands.
+  const paletteOpen = useCommandStore((s) => s.open)
   const { data: issues } = useQuery({
     queryKey: qk.board,
     queryFn: api.getBoard,
+    enabled: paletteOpen,
     select: (b) => [...b.cards].sort((x, y) => y.number - x.number).map((c) => `${c.number}\u0000${c.title}`).join('\u0001'),
     staleTime: 30_000,
   })

@@ -3,9 +3,9 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-from sqlmodel import Session, select
+from sqlmodel import Session
 
-from engine_stubs import Harness, ScriptedChecks, reviewer, slow, wait_for
+from engine_stubs import Harness, ScriptedChecks, slow, wait_for
 from mifal.db import IssueRow
 from mifal.runtime.agent_fake import FakeAgentRunner
 from mifal.schemas import MoveIssueRequest
@@ -176,9 +176,11 @@ def test_crash_recovery_resumes_interrupted_step(tmp_path):
         n = h.issue()
         await h.rt.sync_now()
         await wait_for(step_running(h, n, "Coder"))
-        await h.rt.stop()  # "crash": the run stays running on disk
+        await h.rt.stop()  # graceful stop: the run is marked interrupted and resumes on the next start
         rec = h.record(n)
-        assert rec.status == "running" and rec.steps[-1].status == "running"
+        assert rec.status == "interrupted" and rec.steps[-1].status == "interrupted"
+        assert rec.frontier[0].node_id == rec.steps[-1].node_id and rec.steps[-1].duration_ms is not None
+        assert h.rt.index.list(ticket=str(n))[0].status == "interrupted"
 
         h.ports.agents = FakeAgentRunner(None)  # the restarted process is fast
         rt2 = h.make_runtime()

@@ -286,11 +286,20 @@ class RuntimeSettings(BaseModel):
     """`runtime:` section of .mifal/config.yaml."""
 
     repo: str | None = Field(None, pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")  # None = from origin
-    base_branch: str | None = None  # None = repo default branch
+    #: None = repo default branch. A git ref name; never starts with "-" (it reaches `git fetch` as an argument)
+    base_branch: str | None = Field(None, pattern=r"^[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}$")
     poll_interval_s: int = Field(30, ge=5, le=3600)
     max_concurrent: int = Field(3, ge=1, le=10)
-    default_model: str = "claude-sonnet-5-5"
+    default_model: str = Field("claude-sonnet-5-5", pattern=r"^[A-Za-z0-9][A-Za-z0-9._:\[\]/-]{0,99}$")
     limits: RuntimeLimits = Field(default_factory=RuntimeLimits)
+
+
+class FindingCounts(BaseModel):
+    """Per-severity finding counts of a reviewer step (for timeline badges without reading verdict.json)."""
+
+    blocking: int = 0
+    should_fix: int = 0
+    nice_to_have: int = 0
 
 
 class StepFiles(BaseModel):
@@ -333,6 +342,7 @@ class StepRecord(BaseModel):
     num_turns: int | None = None
     summary: str = ""  # one line for the timeline
     verdict: Verdict | None = None
+    findings: FindingCounts | None = None  # reviewer steps
     commit: str | None = None  # sha committed after this step (write-capable agents)
     check_run_id: int | None = None
     error: RunError | None = None
@@ -403,6 +413,20 @@ TraceKind = Literal[
 ]
 
 
+class TraceResultData(BaseModel):
+    """`data` of a `result` trace entry (the agent's final ResultMessage). Every runner writes exactly these keys."""
+
+    subtype: str  # "success" | "error_max_turns" | "error_max_budget_usd" | "error_during_execution" | …
+    is_error: bool = False
+    cost_usd: float = 0.0
+    usage: TokenUsage = Field(default_factory=TokenUsage)
+    num_turns: int | None = None
+    duration_ms: int | None = None
+    stop_reason: str | None = None
+    terminal_reason: str | None = None
+    session_id: str | None = None
+
+
 class TraceEntry(BaseModel):
     """One line of trace.jsonl."""
 
@@ -417,7 +441,8 @@ class TraceEntry(BaseModel):
     truncated: bool = False
     blob: str | None = None  # "blobs/3.txt" when truncated
     bytes: int | None = None  # full size when truncated
-    data: dict[str, object] | None = None  # result: cost/tokens/turns; system: subtype etc.
+    #: result: `TraceResultData`; prompt: {system_prompt, model, tools}; system: SDK payload; limit: {limit}
+    data: dict[str, object] | None = None
 
 
 class CheckRunResult(CheckResult):
@@ -500,6 +525,8 @@ class RuntimeStatus(BaseModel):
     max_concurrent: int = 3
     last_sync_at: str | None = None
     sync_error: str | None = None
+    #: `MIFAL_POLL_INTERVAL_S` when set: the engine polls at this interval instead of `poll_interval_s`
+    poll_interval_override_s: int | None = None
     #: blockers shown as "Setup needed": "no_active_factory" | "no_repo" | "gh_missing" | "gh_auth" | "git_missing"
     needs_setup: list[str] = Field(default_factory=list)
 

@@ -55,8 +55,9 @@ def required_labels(factory: Factory | None) -> list[LabelSpec]:
     return list(specs.values())
 
 
-def on_start(trigger: str) -> LabelChange:
-    return LabelChange(add=(IN_PROGRESS,), remove=(trigger, FAILED))
+def on_start(trigger: str, final: str | None = None) -> LabelChange:
+    """A run starts: in progress; drop the trigger, a previous failure and a previous success (feedback runs)."""
+    return LabelChange(add=(IN_PROGRESS,), remove=tuple(x for x in (trigger, FAILED, final) if x))
 
 
 def on_edge(held: list[str], label: str) -> LabelChange:

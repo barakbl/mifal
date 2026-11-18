@@ -27,7 +27,7 @@ from claude_agent_sdk import (
     UserMessage,
 )
 
-from ..schemas import TokenUsage, TraceEntry
+from ..schemas import TokenUsage, TraceEntry, TraceResultData
 from .ports import AgentRequest, AgentResult, TraceSink
 from .roles import DENIED_TOOLS
 
@@ -189,20 +189,12 @@ class TraceMapper:
 
     @staticmethod
     def result_entry(rm: ResultMessage) -> TraceEntry:
-        return TraceEntry(
-            seq=0, ts="", kind="result", text=rm.subtype,
-            data={
-                "subtype": rm.subtype,
-                "is_error": rm.is_error,
-                "cost_usd": rm.total_cost_usd or 0.0,
-                "usage": tokens_from_usage(rm.usage).model_dump(),
-                "num_turns": rm.num_turns,
-                "duration_ms": rm.duration_ms,
-                "stop_reason": rm.stop_reason,
-                "terminal_reason": rm.terminal_reason,
-                "session_id": rm.session_id,
-            },
+        data = TraceResultData(
+            subtype=rm.subtype, is_error=rm.is_error, cost_usd=rm.total_cost_usd or 0.0,
+            usage=tokens_from_usage(rm.usage), num_turns=rm.num_turns, duration_ms=rm.duration_ms,
+            stop_reason=rm.stop_reason, terminal_reason=rm.terminal_reason, session_id=rm.session_id,
         )
+        return TraceEntry(seq=0, ts="", kind="result", text=rm.subtype, data=data.model_dump())
 
 
 def _jsonable(value: Any) -> Any:
@@ -260,7 +252,8 @@ def exception_message(exc: BaseException) -> str:
 
 def build_options(req: AgentRequest) -> ClaudeAgentOptions:
     return ClaudeAgentOptions(
-        system_prompt=req.system_prompt,
+        # Claude Code's own system prompt (tool use, editing and git conventions) + the agent's instructions
+        system_prompt={"type": "preset", "preset": "claude_code", "append": req.system_prompt},
         cwd=str(req.cwd),
         model=req.model,
         allowed_tools=list(req.tools),

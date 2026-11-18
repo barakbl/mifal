@@ -31,9 +31,13 @@ function Avatar({ login }: { login: string | null }) {
   )
 }
 
-export function Labels({ labels, className }: { labels: string[]; className?: string }) {
+/** Status labels the column already says (queued, running, done, failed): hidden on cards to keep them calm. */
+const STATUS_LABELS = new Set(['mifal:ready', 'mifal:in-progress', 'mifal:done', 'mifal:failed'])
+
+export function Labels({ labels: all, className, showStatus = false }: { labels: string[]; className?: string; showStatus?: boolean }) {
+  const labels = showStatus ? all : all.filter((l) => !STATUS_LABELS.has(l.toLowerCase()))
   if (labels.length === 0) return null
-  // mifal labels first: they are the useful signal on a board of mifal work
+  // mifal progress labels first: they are the useful signal on a board of mifal work
   const sorted = [...labels].sort((a, b) => Number(isMifalLabel(b)) - Number(isMifalLabel(a)))
   const shown = sorted.slice(0, MAX_LABELS)
   const hidden = sorted.slice(MAX_LABELS)
@@ -137,11 +141,12 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
         aria-label={`Open #${card.number}: ${card.title}`}
         {...dragProps}
         className={cn(
-          'flex w-full min-w-0 flex-col gap-2 rounded-lg p-3 pr-10 text-left outline-none md:touch-manipulation',
+          'flex w-full min-w-0 flex-col gap-2 rounded-lg p-3 text-left outline-none md:touch-manipulation',
           ctx.dnd && 'md:cursor-grab md:active:cursor-grabbing',
         )}
       >
-        <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        {/* the first two lines leave room for the absolutely positioned menu button */}
+        <span className="flex min-h-5 items-center gap-1.5 pr-7 text-xs text-muted-foreground max-md:pr-10">
           <span className="font-mono font-medium">#{card.number}</span>
           {feedback && (
             <span className="inline-flex items-center gap-1 rounded-full bg-status-warn/12 px-1.5 py-px text-[11px] font-medium text-status-warn ring-1 ring-status-warn/25 ring-inset">
@@ -154,7 +159,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
             </span>
           )}
         </span>
-        <span className="line-clamp-2 text-[13px] leading-[1.35] font-medium break-words text-card-foreground">{card.title}</span>
+        <span className="line-clamp-2 text-[13px] leading-[1.35] font-medium break-words text-card-foreground max-md:pr-8">{card.title}</span>
         <Labels labels={card.labels} />
 
         {run && running && (

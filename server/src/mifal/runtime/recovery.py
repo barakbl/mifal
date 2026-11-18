@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import logging
 import shutil
+from datetime import datetime
 from dataclasses import dataclass, field
 
 from ..schemas import Activation, Factory, JoinState, RunRecord, StepRecord
-from .executor import FactoryGraph
-from .paths import RuntimePaths
+from .executor import FactoryGraph, initial_frontier
+from .paths import PROMPT_MD, TRACE_JSONL, RuntimePaths
 from .runindex import RunIndex, append_event, now_iso, save_record
 
 log = logging.getLogger("mifal.runtime")
@@ -18,22 +19,56 @@ def activation_of(step: StepRecord) -> Activation:
     return Activation(node_id=step.node_id, via_edge=step.via_edge, parents=list(step.parents), group=step.group)
 
 
-def recover_interrupted(paths: RuntimePaths, index: RunIndex) -> list[RunRecord]:
-    """Runs left `running` by a dead process: mark their running steps interrupted and re-queue the activations.
+def _elapsed_ms(started: str | None, finished: str) -> int | None:
+    try:
+        a, b = datetime.fromisoformat(started or ""), datetime.fromisoformat(finished)
+    except ValueError:
+        return None
+    return max(0, int((b - a).total_seconds() * 1000))
 
-    The runs keep status `running`; the scheduler resumes them from the persisted frontier.
+
+def interrupt_running_steps(paths: RuntimePaths, record: RunRecord) -> int:
+    """Mark the record's running steps `interrupted` and put their activations back on the frontier."""
+    n = 0
+    for step in sorted(record.steps, key=lambda s: s.index, reverse=True):
+        if step.status != "running":
+            continue
+        step.status = "interrupted"
+        step.finished_at = now_iso()
+        step.duration_ms = _elapsed_ms(step.started_at, step.finished_at)
+        step.summary = step.summary or "interrupted"
+        step_dir = paths.step_dir(record.ticket, record.seq, step.id)
+        step.files.trace = TRACE_JSONL if (step_dir / TRACE_JSONL).is_file() else None
+        step.files.prompt = PROMPT_MD if (step_dir / PROMPT_MD).is_file() else None
+        record.frontier.insert(0, activation_of(step))
+        n += 1
+    record.active = []
+    return n
+
+
+def mark_stopped(paths: RuntimePaths, index: RunIndex, record: RunRecord) -> None:
+    """Graceful shutdown: a running run becomes `interrupted` (files tell the truth while no engine runs it)."""
+    if record.status != "running":
+        return
+    interrupt_running_steps(paths, record)
+    record.status = "interrupted"
+    append_event(paths, record.ticket, record.seq, "info", "Run interrupted: the runtime stopped; it resumes on restart")
+    save_record(paths, record)
+    index.upsert(record)
+
+
+def recover_interrupted(paths: RuntimePaths, index: RunIndex) -> list[RunRecord]:
+    """Runs left `running` by a dead process (or `interrupted` by a graceful stop) continue where they were.
+
+    Running steps become `interrupted` and their activations are re-queued; the run goes back to `running` and the
+    scheduler resumes it from the persisted frontier.
     """
     recovered: list[RunRecord] = []
     for record in index.active():
-        if record.status != "running":
+        if record.status not in ("running", "interrupted"):
             continue
-        for step in record.steps:
-            if step.status == "running":
-                step.status = "interrupted"
-                step.finished_at = now_iso()
-                step.summary = step.summary or "interrupted"
-                record.frontier.insert(0, activation_of(step))
-        record.active = []
+        interrupt_running_steps(paths, record)
+        record.status = "running"
         append_event(paths, record.ticket, record.seq, "run.resumed", "Run resumed after the runtime restarted")
         save_record(paths, record)
         index.upsert(record)
@@ -65,31 +100,46 @@ def failed_step(old: RunRecord) -> StepRecord | None:
 
 
 def plan_resume(old: RunRecord, factory: Factory | None) -> ResumePlan:
-    """Which finished steps carry over, what runs next, and the retry/join state as it was before the failed step."""
+    """Which finished steps carry over, what runs next, and the retry state as it was before the failed step.
+
+    The finished steps that started before the failed step are copied. The new frontier is every activation those
+    steps produced that no copied step consumed: the failed step itself, its parallel siblings, and any other branch
+    that was in flight (or not yet started) when the run stopped. Join arrivals are re-queued the same way, so a join
+    fires once every branch is back.
+    """
     failed = failed_step(old)
     if failed is None:
         raise ValueError("nothing to resume")
     copied = sorted((s for s in old.steps if s.index < failed.index and _is_finished(s)), key=lambda s: s.index)
-    copied_ids = {s.id for s in copied}
-    frontier = [activation_of(failed)]
-    if failed.group:  # parallel siblings that did not finish run again with it
-        frontier += [
+    plan = ResumePlan(failed=failed, copied=copied, frontier=[])
+    if factory is None:  # no graph to replay (explore runs): re-run the failed step and its siblings
+        copied_ids = {s.id for s in copied}
+        plan.frontier = [activation_of(failed)] + [
             activation_of(s) for s in sorted(old.steps, key=lambda s: s.index)
-            if s.id != failed.id and s.id not in copied_ids and s.group == failed.group
+            if failed.group and s.id != failed.id and s.id not in copied_ids and s.group == failed.group
         ]
-    plan = ResumePlan(failed=failed, copied=copied, frontier=frontier)
-    if factory is not None:
-        graph = FactoryGraph(factory)
-        for s in copied:
-            if s.node_type == "join":
-                plan.joins[s.node_id] = JoinState()
-            for e in graph.out.get(s.node_id, []):
-                if e.outcome != s.outcome:
-                    continue
-                if e.max_retries is not None:
-                    plan.retries[e.id] = plan.retries.get(e.id, 0) + 1
-                if graph.nodes[e.target].type == "join":
-                    plan.joins.setdefault(e.target, JoinState()).arrived.append(s.id)
+        return plan
+    graph = FactoryGraph(factory)
+    consumed = {(p, s.node_id) for s in copied for p in s.parents}
+    seen: set[tuple[str, str | None, tuple[str, ...]]] = set()
+
+    def push(act: Activation) -> None:
+        key = (act.node_id, act.via_edge, tuple(act.parents))
+        if key not in seen:
+            seen.add(key)
+            plan.frontier.append(act)
+
+    for s in copied:
+        edges = [e for e in graph.out.get(s.node_id, []) if e.outcome == s.outcome]
+        group = f"{s.id}:{s.outcome}" if len(edges) > 1 else None
+        for e in edges:
+            if e.max_retries is not None:
+                plan.retries[e.id] = plan.retries.get(e.id, 0) + 1
+            if (s.id, e.target) not in consumed:
+                push(Activation(node_id=e.target, via_edge=e.id, parents=[s.id], group=group))
+    if not copied:
+        for act in initial_frontier(factory, old.kind):
+            push(act)
     return plan
 
 

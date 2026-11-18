@@ -129,10 +129,32 @@ def merge_findings(items: list[tuple[str, VerdictOutput]]) -> list[Finding]:
     return merged
 
 
+_HEADING_RE = re.compile(r"^#{1,6}\s")
+_FENCE_RE = re.compile(r"^(```|~~~)")
+
+
 def first_line_summary(text: str, max_len: int = 140) -> str:
-    """First meaningful line of markdown, stripped of heading/list markers and truncated with an ellipsis."""
+    """The first meaningful line of markdown for one-line summaries: body text is preferred over headings (a plan
+    that starts with "## Goal" summarises as its first sentence, not "Goal"); list/quote markers are stripped and the
+    result is truncated with an ellipsis."""
+    heading = ""
+    in_fence = False
     for raw in text.splitlines():
-        line = _MD_MARKER_RE.sub("", raw.strip())
-        if line:
-            return line if len(line) <= max_len else line[: max_len - 1].rstrip() + "…"
-    return ""
+        stripped = raw.strip()
+        if _FENCE_RE.match(stripped):
+            in_fence = not in_fence
+            continue
+        if in_fence or not stripped or set(stripped) <= set("-=*_|: "):
+            continue
+        line = _MD_MARKER_RE.sub("", stripped).strip()
+        if not line:
+            continue
+        if _HEADING_RE.match(stripped):
+            heading = heading or line
+            continue
+        return _clip(line, max_len)
+    return _clip(heading, max_len)
+
+
+def _clip(line: str, max_len: int) -> str:
+    return line if len(line) <= max_len else line[: max_len - 1].rstrip() + "…"

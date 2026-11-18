@@ -15,12 +15,16 @@ from ..schemas import FeedbackRef, Factory
 from ..util import atomic_write
 from .labels import required_labels, trigger_label
 from .paths import issue_branch
+from .redact import default_redactor
 from .ports import GhIssue, GhIssueDetail, GitHub, GitError
 
 if TYPE_CHECKING:
     from .engine import Runtime
 
 log = logging.getLogger("mifal.runtime")
+
+#: a run in one of these states still owns its issue (nothing new is queued for it)
+ACTIVE_STATUSES = ("queued", "running", "interrupted")
 
 _BRANCH_RE = re.compile(r"^mifal/issue-(\d+)$")
 
@@ -117,14 +121,14 @@ class Syncer:
                 comments = GhIssueDetail.model_validate_json(path.read_text(encoding="utf-8")).comments
             except (OSError, ValueError):
                 pass
-            atomic_write(path, GhIssueDetail(**issue.model_dump(), comments=comments).model_dump_json(indent=1))
+            atomic_write(path, default_redactor().text(GhIssueDetail(**issue.model_dump(), comments=comments).model_dump_json(indent=1)))
 
     async def _queue_ready(self, gh: GitHub, issues: list[GhIssue], trigger: str) -> None:
         for issue in issues:
             if trigger not in issue.labels:
                 continue
             latest = self.rt.index.latest_for_issue(issue.number)
-            if latest is not None and latest.status in ("queued", "running"):
+            if latest is not None and latest.status in ACTIVE_STATUSES:
                 continue
             detail = await asyncio.to_thread(gh.get_issue, issue.number)
             reset = latest is not None and latest.status in ("failed", "cancelled")
@@ -145,7 +149,7 @@ class Syncer:
             if not new:
                 continue
             latest = self.rt.index.latest_for_issue(number)
-            if latest is not None and latest.status in ("queued", "running"):
+            if latest is not None and latest.status in ACTIVE_STATUSES:
                 continue  # picked up on a later pass, once the active run is done
             newest = max(new, key=lambda r: (r.submitted_at, r.id))
             detail = await asyncio.to_thread(gh.get_issue, number)
@@ -175,7 +179,7 @@ class Syncer:
             number = int(m.group(1))
             worktree = self.rt.paths.worktree(str(number))
             latest = self.rt.index.latest_for_issue(number)
-            if not worktree.exists() or (latest is not None and latest.status in ("queued", "running")):
+            if not worktree.exists() or (latest is not None and latest.status in ACTIVE_STATUSES):
                 continue
             try:
                 await asyncio.to_thread(git.remove_worktree, worktree, issue_branch(number))

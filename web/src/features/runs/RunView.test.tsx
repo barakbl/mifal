@@ -137,7 +137,10 @@ describe('RunView', () => {
     await screen.findAllByTestId('step-row')
     await userEvent.click(screen.getByRole('tab', { name: 'Activity' }))
     const feed = await screen.findByTestId('activity-feed')
-    expect(within(feed).getAllByRole('listitem')).toHaveLength(events.length)
+    const highlights = events.filter((e) => !['step.started', 'step.finished', 'comment.updated'].includes(e.type))
+    expect(within(feed).getAllByRole('listitem')).toHaveLength(highlights.length)
+    await userEvent.click(screen.getByTestId('activity-filter-all'))
+    expect(within(screen.getByTestId('activity-feed')).getAllByRole('listitem')).toHaveLength(events.length)
   })
 
   it('switches runs through the picker', async () => {

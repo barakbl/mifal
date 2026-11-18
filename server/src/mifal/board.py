@@ -29,6 +29,7 @@ from .schemas import (
     RuntimeStatus,
     StepRecord,
 )
+from .runtime.labels import trigger_label
 from .store import FactoryInvalid, FactoryStore, load_factory_file
 
 #: run statuses for which the engine still owns the card
@@ -202,7 +203,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime) -> Boar
     columns = board_columns(flow_columns(factory) if factory else [])
     column_by_id = {c.id: c for c in columns}
     flow = [c for c in columns if c.kind in ("node", "group")]
-    trigger = next((n.trigger_label for n in factory.nodes if n.type == "start"), None) if factory else None
+    trigger = trigger_label(factory)  # the default "mifal:ready" while no factory is active
 
     with Session(engine) as session:
         issues = list(session.exec(select(IssueRow)).all())
@@ -215,7 +216,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime) -> Boar
         assert n is not None
         if n not in latest or r.seq > latest[n].seq:
             latest[n] = r
-        if r.kind == "feedback" and r.status in ("queued", "running"):
+        if r.kind == "feedback" and r.status in ("queued", "running", "interrupted"):
             feedback_pending.add(n)
 
     cards: list[BoardCard] = []
@@ -237,7 +238,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime) -> Boar
             if column_id is None and record is not None:
                 column_id = _active_column(record, flow)
             column_id = column_id or "ready"
-        elif trigger is not None and trigger in labels:
+        elif trigger in labels:
             column_id = "ready"
         elif row is not None:
             column_id = "done" if row.status == "succeeded" else "failed"

@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
+import { useRuntime } from '@/hooks/use-runtime'
 import { api, qk } from '@/lib/api/client'
 import type { RuntimeSettings } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
@@ -153,6 +154,7 @@ function FormBody({ data, detectedRepo }: { data: RuntimeSettings; detectedRepo:
   const repoField = useFieldIds()
   const branchField = useFieldIds()
   const pollField = useFieldIds()
+  const pollOverride = useRuntime().data?.poll_interval_override_s ?? null
   const concField = useFieldIds()
   const modelField = useFieldIds()
   const customField = useFieldIds()
@@ -219,6 +221,11 @@ function FormBody({ data, detectedRepo }: { data: RuntimeSettings; detectedRepo:
           <SectionCard id="runtime" title="Runtime" description="How often mifal looks for work and how much it runs at once.">
             <SettingRow label="Poll interval" htmlFor={pollField.id} descId={pollField.descId} error={err('poll_interval_s')} help={`How often GitHub is checked for new and changed issues. At least ${BOUNDS.poll_interval_s.min} seconds.`}>
               <NumberField id={pollField.id} testId="settings-poll-interval" value={form.poll_interval_s} onChange={(v) => set('poll_interval_s', v)} unit="seconds" invalid={!!err('poll_interval_s')} describedby={describedBy(pollField.descId, true, !!err('poll_interval_s'))} />
+              {pollOverride != null && (
+                <p data-testid="poll-override-note" className="mt-1.5 text-xs text-muted-foreground">
+                  Overridden: the server polls every {pollOverride}s because <code className="font-mono">MIFAL_POLL_INTERVAL_S</code> is set.
+                </p>
+              )}
             </SettingRow>
             <SettingRow label="Max concurrent runs" htmlFor={concField.id} descId={concField.descId} error={err('max_concurrent')} help={`Issues running at the same time (${BOUNDS.max_concurrent.min} to ${BOUNDS.max_concurrent.max}). Each run uses its own worktree and agent sessions.`}>
               <Stepper id={concField.id} testId="settings-max-concurrent" label="Max concurrent runs" value={form.max_concurrent} onChange={(v) => set('max_concurrent', v)} min={BOUNDS.max_concurrent.min} max={BOUNDS.max_concurrent.max} invalid={!!err('max_concurrent')} describedby={describedBy(concField.descId, true, !!err('max_concurrent'))} />

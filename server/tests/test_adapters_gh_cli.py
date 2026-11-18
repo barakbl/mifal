@@ -113,7 +113,8 @@ def test_get_issue_with_comments(h):
 def test_get_issue_uses_last_pages(h):
     base = "repos/acme/widgets/issues/7"
     h.route(f"GET {base}", issue(7, "2026-01-01", comments=230))
-    mk = lambda lo, hi: [{"id": i, "body": str(i)} for i in range(lo, hi)]
+    def mk(lo: int, hi: int) -> list[dict[str, object]]:
+        return [{"id": i, "body": str(i)} for i in range(lo, hi)]
     h.route(f"GET {base}/comments?per_page=100&page=3", mk(201, 231))
     h.route(f"GET {base}/comments?per_page=100&page=2", mk(101, 201))
     d = h.client().get_issue(7)

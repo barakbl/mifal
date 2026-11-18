@@ -18,7 +18,7 @@ import type { RunDetail, RunSummary } from '@/lib/api/types'
 import { elapsedMs, formatCost, formatDuration, formatRelative, formatTokens, useNow } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
 import { copyText, CopyButton, Tip } from './common'
-import { describeError } from './lib/model'
+import { describeError, outcomeLine } from './lib/model'
 
 const KIND_LABEL = { issue: null, feedback: 'PR feedback', explore: 'Explore' } as const
 
@@ -102,7 +102,8 @@ export function RunHeader({
   const totalTokens = t.input + t.output
   const kind = KIND_LABEL[r.kind]
   const err = r.error ? describeError(r.error) : null
-  const terminal = r.status === 'failed' || r.status === 'cancelled' || r.status === 'interrupted'
+  const terminal = r.status === 'failed' || r.status === 'cancelled'
+  const outcome = outcomeLine(r)
 
   return (
     <header className="space-y-3" data-testid="run-header">
@@ -134,6 +135,8 @@ export function RunHeader({
         </div>
       </div>
 
+      {outcome && <p data-testid="run-outcome" className="text-sm text-muted-foreground">{outcome}</p>}
+
       <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
         <Stat icon={TimerIcon} label="Elapsed">{formatDuration(elapsed)}</Stat>
         <Stat icon={CoinsIcon} label="Cost">{formatCost(r.cost_usd)}</Stat>
@@ -159,12 +162,17 @@ export function RunHeader({
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
+        {r.status === 'succeeded' && r.pr && (
+          <a href={r.pr.url} target="_blank" rel="noreferrer" data-testid="open-pr" className={buttonVariants({ size: 'sm' })}>
+            <GitPullRequestIcon />Open PR #{r.pr.number}<ExternalLinkIcon />
+          </a>
+        )}
         {r.issue?.url && (
           <a href={r.issue.url} target="_blank" rel="noreferrer" className={buttonVariants({ variant: 'outline', size: 'sm' })}>
             Issue on GitHub<ExternalLinkIcon />
           </a>
         )}
-        {r.pr && (
+        {r.pr && r.status !== 'succeeded' && (
           <a href={r.pr.url} target="_blank" rel="noreferrer" className={buttonVariants({ variant: 'outline', size: 'sm' })}>
             <GitPullRequestIcon />PR #{r.pr.number}<ExternalLinkIcon />
           </a>
@@ -187,11 +195,6 @@ export function RunHeader({
               <StepForwardIcon />Resume from failed step
             </Button>
           </>
-        )}
-        {r.status === 'succeeded' && r.pr && (
-          <a href={r.pr.url} target="_blank" rel="noreferrer" className={buttonVariants({ size: 'sm' })}>
-            <GitPullRequestIcon />Open PR
-          </a>
         )}
       </div>
 

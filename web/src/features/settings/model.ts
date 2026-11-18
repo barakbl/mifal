@@ -68,11 +68,17 @@ export function isDirty(form: SettingsForm, base: SettingsForm): boolean {
 const num = (v: string) => (v.trim() === '' ? NaN : Number(v))
 const isInt = (n: number) => Number.isInteger(n)
 
+// mirror server/src/mifal/schemas.py RuntimeSettings patterns
+const BRANCH_RE = /^[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}$/
+const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:[\]/-]{0,99}$/
+
 export function validate(form: SettingsForm): FormErrors {
   const e: FormErrors = {}
   const repo = form.repo.trim()
   if (repo && !REPO_RE.test(repo)) e.repo = 'Use the form owner/name, for example acme/website.'
-  if (/\s/.test(form.base_branch.trim())) e.base_branch = 'A branch name cannot contain spaces.'
+  const branch = form.base_branch.trim()
+  if (/\s/.test(branch)) e.base_branch = 'A branch name cannot contain spaces.'
+  else if (branch && !BRANCH_RE.test(branch)) e.base_branch = 'Use letters, digits, “.”, “_”, “-” and “/”; it cannot start with “-” or “.”.'
 
   const intField = (k: keyof typeof BOUNDS & keyof SettingsForm, label: string, unit = '') => {
     const n = num(form[k])
@@ -86,6 +92,7 @@ export function validate(form: SettingsForm): FormErrors {
 
   if (form.model_choice === CUSTOM_MODEL && !form.custom_model.trim()) e.custom_model = 'Enter a model id.'
   else if (/\s/.test(form.custom_model.trim())) e.custom_model = 'A model id cannot contain spaces.'
+  else if (form.model_choice === CUSTOM_MODEL && !MODEL_RE.test(form.custom_model.trim())) e.custom_model = 'Use letters, digits and . _ : - / [ ] (for example claude-sonnet-5-5).'
 
   const scaled = (formKey: keyof SettingsForm, boundKey: keyof typeof BOUNDS, factor: number, range: string) => {
     const n = num(form[formKey])

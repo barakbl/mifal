@@ -110,7 +110,7 @@ def test_hook_output_format(tmp_path: Path) -> None:
 def test_build_options(tmp_path: Path) -> None:
     req = agent_request(tmp_path, tools=["Read", "Grep"], output_schema=VERDICT_SCHEMA, env={"A": "b"})
     o = build_options(req)
-    assert o.system_prompt == "sys" and o.cwd == str(req.cwd) and o.model == "m"
+    assert o.system_prompt == {"type": "preset", "preset": "claude_code", "append": "sys"} and o.cwd == str(req.cwd) and o.model == "m"
     assert o.allowed_tools == ["Read", "Grep"] and o.disallowed_tools == DENIED_TOOLS
     assert o.permission_mode == "dontAsk" and o.max_turns == 5 and o.max_budget_usd == 1.0
     assert o.setting_sources == ["project"] and o.env == {"A": "b"}

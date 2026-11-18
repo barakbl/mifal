@@ -20,6 +20,7 @@ from .. import graph, settings as settings_mod
 from ..config import Project
 from ..db import IssueRow
 from ..runtime.bus import EventBus
+from ..runtime.engine import GitHubNotConfigured
 from ..runtime.paths import (
     BLOB_RE,
     DIFF_PATCH,
@@ -208,6 +209,8 @@ async def move_issue(number: IssueParam, body: MoveIssueRequest, request: Reques
     runtime = _runtime(request)
     try:
         await runtime.move_issue(number, body)
+    except GitHubNotConfigured as exc:
+        raise HTTPException(409, str(exc)) from exc
     except LookupError as exc:
         raise HTTPException(404, str(exc) or f"issue #{number} not found") from exc
     except ValueError as exc:
@@ -435,7 +438,7 @@ def set_active_factory(body: ActiveFactoryRequest, request: Request) -> Response
 
 @router.get("/settings")
 def get_settings(request: Request) -> RuntimeSettings:
-    return settings_mod.load_settings(_project(request))
+    return settings_mod.load_settings(_project(request), apply_env=False)
 
 
 @router.put("/settings")

@@ -2,6 +2,7 @@ import {
   AlertTriangleIcon, GitBranchIcon, GitCommitHorizontalIcon, GitPullRequestIcon, InfoIcon, MessageSquareIcon, PlayIcon,
   TagIcon, TimerOffIcon, UploadIcon, FlagIcon, type LucideIcon,
 } from 'lucide-react'
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api, qk } from '@/lib/api/client'
@@ -42,14 +43,48 @@ function Chips({ e }: { e: RunEvent }) {
   )
 }
 
+/** Step start/finish lines repeat the timeline and status-comment edits are noise: hidden unless "All" is picked. */
+const DETAIL_TYPES = new Set<RunEventType>(['step.started', 'step.finished', 'comment.updated'])
+
+function clock(ts: string): string {
+  const d = new Date(ts)
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+}
+
 export function ActivityFeed({ ticket, seq }: { ticket: string; seq: number }) {
   const q = useQuery({ queryKey: qk.runEvents(ticket, seq), queryFn: () => api.getRunEvents(ticket, seq) })
+  const [all, setAll] = useState(false)
   if (q.isPending) return <div className="space-y-3" aria-busy="true">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-9 w-full" />)}</div>
   if (q.isError) return <p className="py-6 text-center text-sm text-muted-foreground">Could not load the activity. <button className="underline" onClick={() => void q.refetch()}>Retry</button></p>
   if (q.data.length === 0) return <p className="py-8 text-center text-sm text-muted-foreground">No activity yet.</p>
+  const shown = all ? q.data : q.data.filter((e) => !DETAIL_TYPES.has(e.type))
+  const hidden = q.data.length - shown.length
   return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs text-muted-foreground">
+          {all ? `${q.data.length} events, newest first` : 'Labels, comments, commits, pushes, the pull request and errors, newest first'}
+        </p>
+        <div role="group" aria-label="Activity filter" className="inline-flex rounded-lg border bg-muted/40 p-0.5 text-xs">
+          {([['highlights', false], ['all', true]] as const).map(([label, value]) => (
+            <button
+              key={label}
+              type="button"
+              aria-pressed={all === value}
+              data-testid={`activity-filter-${label}`}
+              onClick={() => setAll(value)}
+              className={cn(
+                'rounded-md px-2.5 py-1 font-medium capitalize outline-none focus-visible:ring-2 focus-visible:ring-ring/50 max-md:min-h-9',
+                all === value ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              {label === 'all' ? `All${hidden ? ` · ${q.data.length}` : ''}` : 'Highlights'}
+            </button>
+          ))}
+        </div>
+      </div>
     <ol data-testid="activity-feed" className="relative space-y-0.5">
-      {[...q.data].reverse().map((e, i) => {
+      {[...shown].reverse().map((e, i) => {
         const m = ICON[e.type] ?? ICON.info
         const Icon = m.icon
         return (
@@ -58,11 +93,12 @@ export function ActivityFeed({ ticket, seq }: { ticket: string; seq: number }) {
             <span className={cn('relative z-[1] mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-muted ring-2 ring-background', m.tone)}><Icon className="size-3.5" aria-hidden /></span>
             <div className="min-w-0 flex-1">
               <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] leading-snug"><span className="break-words">{e.message || e.type}</span><Chips e={e} /></p>
-              <p className="mt-0.5 text-[11px] text-muted-foreground"><time dateTime={e.ts} title={new Date(e.ts).toLocaleString()}>{formatRelative(e.ts)}</time> · <span className="font-mono">{e.type}</span></p>
+              <p className="mt-0.5 text-[11px] text-muted-foreground"><time dateTime={e.ts} title={new Date(e.ts).toLocaleString()} className="tabular-nums">{clock(e.ts)}</time> · {formatRelative(e.ts)} · <span className="font-mono">{e.type}</span></p>
             </div>
           </li>
         )
       })}
     </ol>
+    </div>
   )
 }

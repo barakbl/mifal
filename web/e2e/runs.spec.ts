@@ -33,7 +33,7 @@ test.describe('run view', () => {
     await expect.poll(() => sheet.getByTestId('step-row').count(), { timeout: 60_000 }).toBeGreaterThan(2)
 
     // a trace entry on an agent step
-    const agentRow = sheet.getByTestId('step-row').filter({ hasText: /planner/i }).first()
+    const agentRow = sheet.locator('[data-testid="step-row"][data-step$="-planner"]').first()
     await agentRow.getByTestId('step-toggle').click()
     await agentRow.getByTestId('tab-trace').click()
     await expect(agentRow.getByTestId('trace-view')).toBeVisible()
@@ -58,13 +58,14 @@ test.describe('run view', () => {
     await expect(view).toBeVisible()
     await expect(view).toHaveAttribute('data-run-status', /succeeded|failed/, { timeout: 90_000 })
 
-    const coder = view.getByTestId('step-row').filter({ hasText: /coder/i }).first()
+    // match on the step id: other rows mention these names in their outcome chips ("pass → Code review +3")
+    const coder = view.locator('[data-testid="step-row"][data-step$="-coder"]').first()
     await coder.getByTestId('step-toggle').click()
     await coder.getByTestId('tab-diff').click()
     await expect(page.getByTestId('diff-view')).toBeVisible()
     await expect(page.getByTestId('diff-file').first()).toBeVisible()
 
-    const reviewer = view.getByTestId('step-row').filter({ hasText: /review/i }).first()
+    const reviewer = view.locator('[data-testid="step-row"][data-step$="-code-review"]').first()
     await reviewer.getByTestId('step-toggle').click()
     await reviewer.getByTestId('tab-verdict').click()
     await expect(page.getByTestId('verdict-view')).toBeVisible()

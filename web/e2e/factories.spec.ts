@@ -80,6 +80,10 @@ test.describe('factories page', () => {
     const input = page.getByTestId('command-input')
     await expect(input).toBeVisible()
     await input.fill('New factory')
+    // The command list can re-render while typing (issue commands load once the palette opens), so wait for the
+    // exact option to be the active one before pressing Enter.
+    const newOption = page.getByRole('option', { name: /^New factory/ })
+    await expect(newOption).toHaveAttribute('aria-selected', 'true')
     await page.keyboard.press('Enter')
     await expect(page.getByTestId('new-factory-name')).toBeVisible()
     await page.keyboard.press('Escape')
@@ -90,7 +94,7 @@ test.describe('factories page', () => {
     await expect(page.locator(`[data-testid="factory-card"][data-name="${name}"]`)).toBeVisible()
     await page.keyboard.press('ControlOrMeta+k')
     await page.getByTestId('command-input').fill(`Open factory: ${name}`)
-    await page.keyboard.press('Enter')
+    await page.getByRole('option', { name: `Open factory: ${name}`, exact: true }).click()
     await expect(page).toHaveURL(new RegExp(`/f/${name}$`))
     await deleteFactory(request, name)
   })

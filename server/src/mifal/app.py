@@ -2,10 +2,11 @@
 
 import asyncio
 import os
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi import Path as PathParam
@@ -54,6 +55,27 @@ PROJECT_ENV = "MIFAL_PROJECT"
 WEB_DIST_ENV = "MIFAL_WEB_DIST"
 RUNTIME_ENV = "MIFAL_RUNTIME"  # "0" disables the engine
 CORS_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
+BIND_HOST_ENV = "MIFAL_BIND_HOST"  # set by `mifal ui`; enables the Host check below
+ALLOWED_HOSTS_ENV = "MIFAL_ALLOWED_HOSTS"  # extra comma-separated host names (e.g. behind a reverse proxy)
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+_SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+
+
+def allowed_hosts() -> set[str] | None:
+    """Host names the server answers to, or None (no check) when it is bound to every interface on purpose."""
+    bind = os.environ.get(BIND_HOST_ENV)
+    if not bind or bind in ("0.0.0.0", "::"):
+        return None
+    extra = {h.strip().lower() for h in os.environ.get(ALLOWED_HOSTS_ENV, "").split(",") if h.strip()}
+    return LOCAL_HOSTS | {bind.lower()} | extra
+
+
+def _hostname(netloc: str) -> str:
+    """"127.0.0.1:8765" -> "127.0.0.1", "[::1]:8765" -> "::1"."""
+    netloc = netloc.strip().lower()
+    if netloc.startswith("["):
+        return netloc[1:].split("]", 1)[0]
+    return netloc.rsplit(":", 1)[0] if netloc.count(":") == 1 else netloc
 
 NameParam = Annotated[str, PathParam(pattern=FACTORY_NAME_PATTERN)]
 
@@ -142,6 +164,21 @@ def create_app(
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    hosts = allowed_hosts()
+
+    @app.middleware("http")
+    async def _local_only(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+        """Defend the local server against other web pages: DNS rebinding (unknown Host) and cross-site requests
+        that change state (a foreign Origin on POST/PUT/DELETE; browsers send no CORS preflight for bodiless POSTs)."""
+        host = request.headers.get("host", "")
+        if hosts is not None and _hostname(host) not in hosts:
+            return JSONResponse(status_code=400, content={"detail": f"unknown host {host!r}"})
+        origin = request.headers.get("origin")
+        if request.method not in _SAFE_METHODS and origin and origin not in CORS_ORIGINS:
+            if urlsplit(origin).netloc.lower() != host.lower():
+                return JSONResponse(status_code=403, content={"detail": "cross-origin request refused"})
+        return await call_next(request)
 
     @app.exception_handler(RequestValidationError)
     async def _validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:

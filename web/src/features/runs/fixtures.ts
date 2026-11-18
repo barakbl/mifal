@@ -85,7 +85,7 @@ function mkStep(i: number, s: StepSpec): StepRecord {
     attempt: s.attempt ?? 1, max_attempts: s.max ?? null, via_edge: s.via ?? null, parents: s.parents ?? [], group: s.group ?? null,
     started_at: at(s.start), finished_at: s.end == null ? null : at(s.end), duration_ms: s.end == null ? null : (s.end - s.start) * 1000,
     cost_usd: s.cost ?? (isAgent ? 0.12 : 0), tokens: isAgent ? { input: 12400, output: 2100, cache_read: 8000, cache_write: 1500 } : zeroTokens,
-    num_turns: isAgent ? 8 : null, summary: s.summary ?? '', verdict: s.verdict ?? null, commit: null, check_run_id: null, error: null,
+    num_turns: isAgent ? 8 : null, summary: s.summary ?? '', verdict: s.verdict ?? null, findings: null, commit: null, check_run_id: null, error: null,
     files: {
       prompt: isAgent ? 'prompt.md' : null, trace: isAgent ? 'trace.jsonl' : null, output: isAgent ? 'output.md' : null,
       verdict: role === 'reviewer' && !running ? 'verdict.json' : null, diff: s.node === 'coder' && !running ? 'diff.patch' : null,

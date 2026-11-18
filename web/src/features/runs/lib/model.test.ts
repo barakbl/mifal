@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { buildFailedRun, buildRun, at } from '../fixtures'
 import {
   availableTabs, axisTicks, buildFlow, buildTimeline, defaultExpanded, defaultTab, describeError, outcomeChip, reasonTitle,
-  stepHash, stepIdFromHash,
+  outcomeLine, stepHash, stepIdFromHash,
 } from './model'
 
 const run = buildRun()
@@ -128,5 +128,21 @@ describe('buildFlow', () => {
     const early = buildFlow(run.columns, steps.slice(0, 4), run.factory)
     expect(early.flatMap((c) => c.nodes).find((n) => n.nodeId === 'lint')!.state).toBe('pending')
     expect(early.flatMap((c) => c.nodes).find((n) => n.nodeId === 'tests')!.state).toBe('failed')
+  })
+})
+
+describe('QA regressions', () => {
+  it('a running agent step offers its live trace even before the record lists the file', () => {
+    const running = { ...byId(steps.find((x) => x.status === 'running')!.id), files: { ...steps[0].files, trace: null, prompt: null, output: null } }
+    if (running.node_type === 'agent') expect(availableTabs(running)).toContain('trace')
+  })
+
+  it('outcomeLine summarises succeeded, resumed and interrupted runs', () => {
+    const r = run.record
+    const end = { ...r.steps[0], id: '20-done', index: 20, node_type: 'end' as const, status: 'succeeded' as const, summary: 'opened PR #13' }
+    const ok = { ...r, status: 'succeeded' as const, retries: { e_fail: 1 }, steps: [...r.steps, end], resume_of: null }
+    expect(outcomeLine(ok)).toMatch(/^Opened PR #13 after \d+ steps, 1 fix loop\.$/)
+    expect(outcomeLine({ ...ok, resume_of: { ticket: '42', seq: 1, from_step: '07-coder' } })).toMatch(/^Resumed run 1 from step 07-coder/)
+    expect(outcomeLine({ ...r, status: 'interrupted' as const, retries: {} })).toMatch(/runtime stopped/)
   })
 })

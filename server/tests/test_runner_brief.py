@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 from mifal.config import Project
@@ -9,7 +8,7 @@ from mifal.runtime.brief import BriefContext, FeedbackBrief, build_brief
 from mifal.runtime.paths import RuntimePaths
 from mifal.runtime.ports import GhComment, GhIssueDetail, GhReviewComment
 from mifal.schemas import (
-    AgentNode, CheckRunResult, Factory, Finding, RunRecord, StepRecord, VerdictOutput,
+    AgentNode, CheckRunResult, Finding, RunRecord, StepRecord, VerdictOutput,
 )
 
 

@@ -40,7 +40,7 @@ export default defineConfig({
     {
       name: 'mobile',
       use: { ...devices['Pixel 7'] },
-      testMatch: [/mobile\.spec\.ts/, /theme\.spec\.ts/, /factories\.spec\.ts/, /board\.spec\.ts/],
+      testMatch: [/mobile\.spec\.ts/, /theme\.spec\.ts/, /factories\.spec\.ts/, /board\.spec\.ts/, /onboarding\.spec\.ts/],
     },
   ],
 })

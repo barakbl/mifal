@@ -32,6 +32,12 @@ function runningRun(ticket: string, current: string) {
   }
 }
 
+// Route handlers may still be awaiting `route.fetch()` (SSE-driven refetches) when a test ends; without this the
+// context teardown fails with "Target page, context or browser has been closed".
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
 test.beforeAll(async ({ request }) => {
   await setActiveFactory(request, 'default')
 })

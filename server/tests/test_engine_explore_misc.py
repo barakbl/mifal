@@ -2,9 +2,8 @@ from __future__ import annotations
 
 import asyncio
 
-import pytest
 
-from engine_stubs import Harness, ScriptedChecks, make_repo, wait_for
+from engine_stubs import Harness, make_repo
 from mifal.config import load_project
 from mifal.initialize import init_project
 from mifal.runtime import labels, status_comment

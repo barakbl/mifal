@@ -46,7 +46,7 @@ export function IssuePreviewSheet({
               {data.assignees.length > 0 && <span>Assigned to {data.assignees.map((a) => `@${a}`).join(', ')}</span>}
             </div>
           )}
-          {data && <Labels labels={data.labels} className="pt-1" />}
+          {data && <Labels showStatus labels={data.labels} className="pt-1" />}
         </SheetHeader>
 
         <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">

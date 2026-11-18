@@ -14,6 +14,7 @@ from ..db import RunRow, utcnow
 from ..schemas import RunEvent, RunRecord, RunSummary
 from ..util import atomic_write, iso
 from .paths import STEP_JSON, RuntimePaths
+from .redact import default_redactor
 
 log = logging.getLogger("mifal.runtime")
 
@@ -23,12 +24,14 @@ def now_iso() -> str:
 
 
 def save_record(paths: RuntimePaths, record: RunRecord) -> None:
-    atomic_write(paths.run_json(record.ticket, record.seq), record.model_dump_json(indent=1))
+    # summaries and error messages come from agents, checks and GitHub: redact like every other runtime file
+    atomic_write(paths.run_json(record.ticket, record.seq), default_redactor().text(record.model_dump_json(indent=1)))
 
 
 def save_step(paths: RuntimePaths, record: RunRecord, step_index: int) -> None:
     step = next(s for s in record.steps if s.index == step_index)
-    atomic_write(paths.step_dir(record.ticket, record.seq, step.id) / STEP_JSON, step.model_dump_json(indent=1))
+    text = default_redactor().text(step.model_dump_json(indent=1))
+    atomic_write(paths.step_dir(record.ticket, record.seq, step.id) / STEP_JSON, text)
 
 
 def append_event(paths: RuntimePaths, ticket: str, seq: int, type_: str, message: str, **data: object) -> None:
@@ -36,7 +39,7 @@ def append_event(paths: RuntimePaths, ticket: str, seq: int, type_: str, message
     path = paths.events(ticket, seq)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as fh:
-        fh.write(ev.model_dump_json() + "\n")
+        fh.write(default_redactor().text(ev.model_dump_json()) + "\n")
 
 
 def summarize(record: RunRecord) -> RunSummary:
@@ -124,7 +127,8 @@ class RunIndex:
         return self._load_rows([row])[0] if row else None
 
     def active(self) -> list[RunRecord]:
-        q = select(RunRow).where(col(RunRow.status).in_(("queued", "running"))).order_by(col(RunRow.id))
+        """Runs an engine still owns: queued, running, or interrupted by a stopped engine (resumed on restart)."""
+        q = select(RunRow).where(col(RunRow.status).in_(("queued", "running", "interrupted"))).order_by(col(RunRow.id))
         with Session(self.engine) as s:
             rows = list(s.exec(q).all())
         return self._load_rows(rows)

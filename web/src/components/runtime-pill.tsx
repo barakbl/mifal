@@ -57,6 +57,18 @@ function Row({ icon: Icon, label, children }: { icon: LucideIcon; label: string;
   )
 }
 
+const STATE_TITLE: Record<RuntimeStatus['state'], string> = {
+  running: 'Running', paused: 'Paused', external: 'External engine', stopped: 'Stopped',
+}
+
+function stateDetail(s: RuntimeStatus): string {
+  const queued = s.queued ? `, ${s.queued} queued` : ''
+  if (s.state === 'paused') return `new runs wait until you resume${queued}`
+  if (s.state === 'external') return 'another mifal process runs the factory'
+  if (s.state === 'stopped') return 'the engine is not running'
+  return `${s.running} of ${s.max_concurrent} run slots busy${queued}`
+}
+
 function PillBody({ status, onNavigate }: { status: RuntimeStatus; onNavigate: () => void }) {
   const now = useNow(true, 15_000)
   const sync = useSyncNow()
@@ -65,6 +77,10 @@ function PillBody({ status, onNavigate }: { status: RuntimeStatus; onNavigate: (
   const external = status.state === 'external'
   return (
     <div className="flex flex-col gap-1" data-testid="runtime-popover">
+      <p className="px-1 pb-1 text-sm" data-testid="runtime-summary">
+        <span className="font-semibold">{STATE_TITLE[status.state]}</span>
+        <span className="text-muted-foreground"> · {stateDetail(status)}</span>
+      </p>
       <Row icon={FactoryIcon} label="Active factory">
         {status.active_factory ? (
           <Link to={`/f/${encodeURIComponent(status.active_factory)}`} onClick={onNavigate} className="inline-flex items-center gap-1 font-mono font-medium underline-offset-4 hover:underline">

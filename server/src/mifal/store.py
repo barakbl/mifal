@@ -86,20 +86,16 @@ class FactoryStore:
             path = self.file(name)
             try:
                 f = load_factory_file(path)
-            except FactoryInvalid:
-                continue
-            out.append(
-                (
-                    path.stat().st_mtime,
-                    FactorySummary(
-                        name=name,
-                        description=f.description,
-                        node_count=len(f.nodes),
-                        updated_at=mtime_iso(path),
-                        has_draft=self.draft_file(name).is_file(),
-                    ),
+                summary = FactorySummary(
+                    name=name,
+                    description=f.description,
+                    node_count=len(f.nodes),
+                    updated_at=mtime_iso(path),
+                    has_draft=self.draft_file(name).is_file(),
                 )
-            )
+                out.append((path.stat().st_mtime, summary))
+            except (FactoryInvalid, FileNotFoundError):  # unparsable, or deleted while we were listing
+                continue
         out.sort(key=lambda t: (t[0], t[1].name), reverse=True)
         return [s for _, s in out]
 
@@ -142,7 +138,15 @@ class FactoryStore:
     def delete(self, name: str) -> None:
         if not self.exists(name):
             raise FactoryNotFound(name)
-        shutil.rmtree(self.dir(name))
+        for attempt in range(5):  # an in-flight draft autosave may drop a temp file in while we delete
+            try:
+                shutil.rmtree(self.dir(name))
+                return
+            except FileNotFoundError:
+                return
+            except OSError:
+                if attempt == 4:
+                    raise
 
     def put_draft(self, name: str, factory: Factory) -> str:
         if not self.exists(name):
