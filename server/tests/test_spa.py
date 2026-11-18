@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-from fastapi.testclient import TestClient
-
-from mifal.app import create_app, find_web_dist
+from api_helpers import app_client
+from mifal.app import find_web_dist
 
 
 def test_root_serves_index(client):
@@ -11,7 +10,7 @@ def test_root_serves_index(client):
 
 
 def test_spa_fallback_for_client_routes(client):
-    for path in ("/f/default", "/f/some/deep/route", "/anything"):
+    for path in ("/r/test/f/default", "/r/test/f/some/deep/route", "/anything"):
         r = client.get(path)
         assert r.status_code == 200 and "SPA" in r.text
 
@@ -37,29 +36,23 @@ def test_static_traversal_blocked(client, web_dist):
     assert "SECRET" not in r.text
 
 
-def test_friendly_html_without_ui(project, tmp_path, monkeypatch):
+def test_friendly_html_without_ui(project, web_dist, tmp_path, monkeypatch):
     monkeypatch.setenv("MIFAL_WEB_DIST", str(tmp_path / "nowhere"))
-    app = create_app(project.root)
-    app.state.web_dist = None  # repo web/dist may exist on dev machines
-    with TestClient(app) as c:
+    with app_client(project, web_dist) as c:
+        c.app.state.web_dist = None  # repo web/dist may exist on dev machines
         r = c.get("/")
         assert r.status_code == 200 and "text/html" in r.headers["content-type"]
         assert "no built UI" in r.text
-        assert c.get("/f/x").status_code == 200
+        assert c.get("/r/test/f/x").status_code == 200
         assert c.get("/api/health").status_code == 200
 
 
-def test_web_dist_lookup_order(project, tmp_path, monkeypatch):
+def test_web_dist_lookup_order(tmp_path, monkeypatch):
     env_dist = tmp_path / "envdist"
     env_dist.mkdir()
     (env_dist / "index.html").write_text("env")
     monkeypatch.setenv("MIFAL_WEB_DIST", str(env_dist))
-    assert find_web_dist(project) == env_dist.resolve()
-    core = project.core_web_dir
-    core.mkdir(parents=True)
-    (core / "index.html").write_text("core")
-    assert find_web_dist(project) == core.resolve()
-    (core / "index.html").unlink()
+    assert find_web_dist() == env_dist.resolve()
     monkeypatch.delenv("MIFAL_WEB_DIST")
-    found = find_web_dist(project)
+    found = find_web_dist()
     assert found is None or found.name == "dist"

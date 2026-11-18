@@ -4,12 +4,15 @@ import { createBrowserRouter, Outlet, RouterProvider, useLocation } from 'react-
 import { CommandPalette } from '@/app/CommandPalette'
 import { GlobalCommands } from '@/app/GlobalCommands'
 import NotFound from '@/app/NotFound'
+import { LegacyRedirect, RepoLayout } from '@/app/RepoLayout'
 import { ThemeProvider } from '@/app/theme'
 import { MobileTabBar, TAB_BAR_PAD, hasOwnMobileChrome } from '@/components/mobile-tab-bar'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import FactoriesPage from '@/features/factories/FactoriesPage'
 import { NewFactoryDialog } from '@/features/factories/NewFactoryDialog'
+import { AddRepoDialog } from '@/features/repos/AddRepoDialog'
+import { RelocateRepoDialog } from '@/features/repos/RelocateRepoDialog'
 import BoardPage from '@/features/board/BoardPage'
 import { HttpError } from '@/lib/api/client'
 import { useServerEvents } from '@/lib/api/events'
@@ -18,7 +21,9 @@ import { cn } from '@/lib/utils'
 // The editor (React Flow, elkjs, …) is the bulk of the bundle: load it on demand.
 const EditorPage = lazy(() => import('@/features/editor/EditorPage'))
 const RunPage = lazy(() => import('@/features/runs/RunPage'))
-const SettingsPage = lazy(() => import('@/features/settings/SettingsPage'))
+const OverviewPage = lazy(() => import('@/features/overview/OverviewPage'))
+const RepoSettingsPage = lazy(() => import('@/features/settings/RepoSettingsPage'))
+const GlobalSettingsPage = lazy(() => import('@/features/settings/GlobalSettingsPage'))
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -43,6 +48,8 @@ function RootLayout() {
       <GlobalCommands />
       <CommandPalette />
       <NewFactoryDialog />
+      <AddRepoDialog />
+      <RelocateRepoDialog />
     </>
   )
 }
@@ -64,17 +71,33 @@ const router = createBrowserRouter([
   {
     element: <RootLayout />,
     children: [
-      { path: '/', element: <BoardPage /> },
-      { path: '/factories', element: <FactoriesPage /> },
-      { path: '/f/:name', element: <EditorRoute /> },
-      {
-        path: '/runs/:ticket/:seq',
-        element: <Suspense fallback={<PageFallback label="Loading run" />}><RunPage /></Suspense>,
-      },
+      { path: '/', element: <Suspense fallback={<PageFallback label="Loading repos" />}><OverviewPage /></Suspense> },
       {
         path: '/settings',
-        element: <Suspense fallback={<PageFallback label="Loading settings" />}><SettingsPage /></Suspense>,
+        element: <Suspense fallback={<PageFallback label="Loading settings" />}><GlobalSettingsPage /></Suspense>,
       },
+      {
+        path: '/r/:repo',
+        element: <RepoLayout />,
+        children: [
+          { index: true, element: <BoardPage /> },
+          { path: 'factories', element: <FactoriesPage /> },
+          { path: 'f/:name', element: <EditorRoute /> },
+          {
+            path: 'runs/:ticket/:seq',
+            element: <Suspense fallback={<PageFallback label="Loading run" />}><RunPage /></Suspense>,
+          },
+          {
+            path: 'settings',
+            element: <Suspense fallback={<PageFallback label="Loading settings" />}><RepoSettingsPage /></Suspense>,
+          },
+          { path: '*', element: <NotFound /> },
+        ],
+      },
+      // pre-multi-repo URLs: same page in the last-used repo
+      { path: '/factories', element: <LegacyRedirect to={() => '/factories'} /> },
+      { path: '/f/:name', element: <LegacyRedirect to={(p) => `/f/${encodeURIComponent(p.name ?? '')}`} /> },
+      { path: '/runs/:ticket/:seq', element: <LegacyRedirect to={(p) => `/runs/${p.ticket}/${p.seq}`} /> },
       { path: '*', element: <NotFound /> },
     ],
   },

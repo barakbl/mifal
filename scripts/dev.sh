@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Run backend (8765, --reload) + Vite dev server (5173) against a dev project.
+# Run backend (8765, --reload) + Vite dev server (5173) against a dev home (never ~/.mifal).
 #
-#   scripts/dev.sh                    # project = .sandbox (or $MIFAL_PROJECT)
+#   scripts/dev.sh                    # MIFAL_HOME=.sandbox-home, repo = .sandbox (or $MIFAL_PROJECT)
 #   MIFAL_PROJECT=~/dev/foo scripts/dev.sh
-#   scripts/dev.sh --fake             # project = .sandbox-fake: fake GitHub (10 issues) + fake agents,
+#   scripts/dev.sh --fake             # MIFAL_HOME=.sandbox-fake-home, two fake repos (.sandbox-fake,
+#                                     # .sandbox-fake-2): fake GitHub (10 issues each) + fake agents,
 #                                     # no network, no Claude calls
 set -euo pipefail
 . "$(dirname "$0")/_lib.sh"
@@ -13,29 +14,42 @@ FAKE=0
 for arg in "$@"; do
   case "$arg" in
     --fake) FAKE=1 ;;
-    -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
     *) die "unknown argument: $arg (try --help)" ;;
   esac
 done
 
 API_PORT=8765
 if [ "$FAKE" = 1 ]; then
-  SANDBOX="$REPO_ROOT/.sandbox-fake"
+  export MIFAL_HOME="$REPO_ROOT/.sandbox-fake-home"
 else
+  export MIFAL_HOME="$REPO_ROOT/.sandbox-home"
   SANDBOX="${MIFAL_PROJECT:-$REPO_ROOT/.sandbox}"
+  mkdir -p "$SANDBOX"
+  SANDBOX="$(cd "$SANDBOX" && pwd)"
 fi
-mkdir -p "$SANDBOX"
-SANDBOX="$(cd "$SANDBOX" && pwd)"
+mkdir -p "$MIFAL_HOME"
+mifal() { (cd "$REPO_ROOT/server" && uv run mifal "$@"); }
 
-# Create the fake project: a git repo with a tiny sample app, a bare origin, and `mifal init`.
+# Register a repo in $MIFAL_HOME unless it is already there (matched by path).
+register_repo() {
+  local path="$1" id="${2:-}"
+  if mifal repo list | grep -Fq -- "$path"; then return 0; fi
+  log "registering $path"
+  if [ -n "$id" ]; then mifal repo add "$path" --id "$id" --no-explore; else mifal repo add "$path" --no-explore; fi
+}
+
+# Create a fake project: a git repo with a tiny sample app and its own bare origin.
+#   make_fake_project <dir> <origin.git>
 make_fake_project() {
-  local origin="$REPO_ROOT/.sandbox-fake-origin.git"
+  local dir="$1" origin="$2"
   need git
-  log "creating fake project at $SANDBOX"
-  if [ ! -d "$SANDBOX/.git" ]; then
-    git -C "$SANDBOX" init -q -b main
-    printf '# widgets\n\nA tiny sample app used by `scripts/dev.sh --fake`.\n' > "$SANDBOX/README.md"
-    cat > "$SANDBOX/package.json" <<'JSON'
+  log "creating fake project at $dir"
+  mkdir -p "$dir"
+  if [ ! -d "$dir/.git" ]; then
+    git -C "$dir" init -q -b main
+    printf '# widgets\n\nA tiny sample app used by `scripts/dev.sh --fake`.\n' > "$dir/README.md"
+    cat > "$dir/package.json" <<'JSON'
 {
   "name": "widgets",
   "version": "0.1.0",
@@ -45,23 +59,20 @@ make_fake_project() {
   }
 }
 JSON
-    printf 'node_modules/\n' > "$SANDBOX/.gitignore"
-    git -C "$SANDBOX" add -A
-    git -C "$SANDBOX" -c user.name=mifal -c user.email=mifal@example.invalid commit -q -m "Initial commit"
+    printf 'node_modules/\n.mifal/runtime/\n.mifal/mifal.db*\n' > "$dir/.gitignore"
+    git -C "$dir" add -A
+    git -C "$dir" -c user.name=mifal -c user.email=mifal@example.invalid commit -q -m "Initial commit"
   fi
-  if [ ! -d "$origin" ]; then
-    git init -q --bare -b main "$origin"
-  fi
-  git -C "$SANDBOX" remote get-url origin >/dev/null 2>&1 || git -C "$SANDBOX" remote add origin "$origin"
-  git -C "$SANDBOX" push -q -u origin main
-  (cd "$REPO_ROOT/server" && uv run mifal init --project "$SANDBOX")
+  [ -d "$origin" ] || git init -q --bare -b main "$origin"
+  git -C "$dir" remote get-url origin >/dev/null 2>&1 || git -C "$dir" remote add origin "$origin"
+  git -C "$dir" push -q -u origin main
 }
 
 # Seed ~10 realistic issues in the FakeGitHubState shape (runtime/ports.py).
 seed_fake_github() {
-  local state="$1"
+  local state="$1" owner="$2" name="$3"
   mkdir -p "$(dirname "$state")"
-  python3 - "$state" <<'PY'
+  python3 - "$state" "$owner" "$name" <<'PY'
 import json, sys
 
 issues = [
@@ -80,14 +91,16 @@ colors = {"enhancement": "a2eeef", "bug": "d73a4a", "ui": "c2e0c6", "api": "bfd4
           "good first issue": "7057ff", "security": "b60205", "tests": "fbca04", "chore": "ededed",
           "accessibility": "5319e7"}
 authors = ["alice", "bob", "carol", "dave"]
-repo = {"owner": "acme", "name": "widgets", "default_branch": "main", "viewer_login": "mifal-bot",
-        "url": "https://github.com/acme/widgets"}
+owner, name = sys.argv[2], sys.argv[3]
+slug = f"{owner}/{name}"
+repo = {"owner": owner, "name": name, "default_branch": "main", "viewer_login": "mifal-bot",
+        "url": f"https://github.com/{slug}"}
 out = {
     "repo": repo,
     "issues": [
         {
             "number": i, "title": title, "body": body, "state": "open",
-            "url": f"https://github.com/acme/widgets/issues/{i}",
+            "url": f"https://github.com/{slug}/issues/{i}",
             "author": authors[i % len(authors)], "labels": labels, "assignees": [],
             "comments_count": 0,
             "created_at": f"2026-11-{9 + i:02d}T09:{i:02d}:00Z", "updated_at": f"2026-11-{9 + i:02d}T09:{i:02d}:00Z",
@@ -104,14 +117,23 @@ PY
 }
 
 if [ "$FAKE" = 1 ]; then
-  [ -d "$SANDBOX/.mifal" ] || make_fake_project
-  FAKE_STATE="$SANDBOX/.mifal/runtime/fake-github.json"
-  [ -f "$FAKE_STATE" ] || { log "seeding fake GitHub issues"; seed_fake_github "$FAKE_STATE"; }
-  export MIFAL_FAKE=1 MIFAL_FAKE_GITHUB="$FAKE_STATE" MIFAL_POLL_INTERVAL_S=2
-  log "fake mode: no network, no Claude calls (delete $SANDBOX to start over)"
-elif [ ! -d "$SANDBOX/.mifal" ]; then
-  log "initialising sandbox project at $SANDBOX"
-  (cd "$REPO_ROOT/server" && uv run mifal init --project "$SANDBOX")
+  # Fake GitHub state is per repo (<repo>/.mifal/runtime/fake-github.json, the default when MIFAL_FAKE_GITHUB is unset).
+  fake_repo() {
+    local dir="$1" origin="$2" owner="$3" name="$4" id="$5"
+    [ -d "$dir/.git" ] || make_fake_project "$dir" "$origin"
+    dir="$(cd "$dir" && pwd)"
+    local state="$dir/.mifal/runtime/fake-github.json"
+    [ -f "$state" ] || { log "seeding fake GitHub issues for $owner/$name"; seed_fake_github "$state" "$owner" "$name"; }
+    register_repo "$dir" "$id"
+  }
+  fake_repo "$REPO_ROOT/.sandbox-fake" "$REPO_ROOT/.sandbox-fake-origin.git" acme widgets widgets
+  fake_repo "$REPO_ROOT/.sandbox-fake-2" "$REPO_ROOT/.sandbox-fake-2-origin.git" globex gadgets gadgets
+  export MIFAL_FAKE=1 MIFAL_POLL_INTERVAL_S=2
+  PROJECTS="$REPO_ROOT/.sandbox-fake, $REPO_ROOT/.sandbox-fake-2"
+  log "fake mode: no network, no Claude calls (delete .sandbox-fake*, .sandbox-fake-home to start over)"
+else
+  register_repo "$SANDBOX"
+  PROJECTS="$SANDBOX"
 fi
 [ -d "$REPO_ROOT/web/node_modules" ] || (log "installing web deps"; cd "$REPO_ROOT/web" && npm install)
 
@@ -131,12 +153,12 @@ prefix() { local l="$1" c="$2"; while IFS= read -r line; do printf '%s[%s]%s %s\
 
 # Run each service in its own process group (set -m) so we can kill the whole tree.
 set -m
-( cd "$REPO_ROOT/server" && exec uv run mifal ui --project "$SANDBOX" --no-open --port "$API_PORT" --reload 2>&1 ) | prefix api "$C_YELLOW" &
+( cd "$REPO_ROOT/server" && exec uv run mifal ui --no-open --port "$API_PORT" --reload 2>&1 ) | prefix api "$C_YELLOW" &
 PIDS+=($!)
 ( cd "$REPO_ROOT/web" && exec npm run dev 2>&1 ) | prefix web "$C_GREEN" &
 PIDS+=($!)
 set +m
 
-printf '\n  %sWeb (dev):%s  http://localhost:5173\n  %sAPI:%s        http://127.0.0.1:%s/api/health\n  %sProject:%s    %s\n  %sCtrl+C to stop%s\n\n' \
-  "$C_BOLD" "$C_RESET" "$C_BOLD" "$C_RESET" "$API_PORT" "$C_BOLD" "$C_RESET" "$SANDBOX" "$C_DIM" "$C_RESET"
+printf '\n  %sWeb (dev):%s  http://localhost:5173\n  %sAPI:%s        http://127.0.0.1:%s/api/health\n  %sHome:%s       %s\n  %sRepos:%s      %s\n  %sCtrl+C to stop%s\n\n' \
+  "$C_BOLD" "$C_RESET" "$C_BOLD" "$C_RESET" "$API_PORT" "$C_BOLD" "$C_RESET" "$MIFAL_HOME" "$C_BOLD" "$C_RESET" "$PROJECTS" "$C_DIM" "$C_RESET"
 wait

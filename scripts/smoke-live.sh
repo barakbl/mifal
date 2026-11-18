@@ -3,7 +3,7 @@
 #
 #   scripts/smoke-live.sh [clone-dir] [issue-number]
 #
-# Defaults: clone ~/dev/mifal-playground, the oldest open issue without a mifal:* label.
+# Needs the clone registered in mifal (scripts/make-playground.sh does that). Defaults: clone ~/dev/mifal-playground, the oldest open issue without a mifal:* label.
 # Env: SMOKE_TIMEOUT_S (default 1800) caps the run. Costs real money (the run budget is $5).
 # Exits non-zero if the run fails, times out, or no PR appears.
 set -euo pipefail
@@ -14,10 +14,14 @@ ISSUE="${2:-}"
 TIMEOUT_S="${SMOKE_TIMEOUT_S:-1800}"
 
 need gh; need uv; need python3
-[ -x "$CLONE/.mifal/mifal" ] || die "$CLONE has no .mifal/mifal launcher (run scripts/make-playground.sh first)"
+[ -d "$CLONE/.mifal" ] || die "$CLONE has no .mifal folder (run scripts/make-playground.sh first)"
 gh auth status >/dev/null 2>&1 || die "gh is not authenticated"
 cd "$CLONE"
-MIFAL=("$CLONE/.mifal/mifal")
+MIFAL=(uv run --project "$REPO_ROOT/server" mifal)
+CLONE="$(cd "$CLONE" && pwd -P)"
+# Find the repo id registered for this clone (mifal repo list: ID NAME STATE GITHUB PATH).
+REPO_ID="$("${MIFAL[@]}" repo list | awk -v p="$CLONE" 'NR>1 && $NF==p {print $1; exit}')"
+[ -n "$REPO_ID" ] || die "$CLONE is not registered in mifal (run: mifal repo add $CLONE --no-explore)"
 
 # Portable timeout: GNU timeout, gtimeout (brew coreutils), or a python fallback.
 run_with_timeout() {
@@ -37,7 +41,6 @@ PY
 
 # 1. make `default` the active factory (the engine reads settings.active_factory from the DB).
 log "activating factory: default"
-"${MIFAL[@]}" init >/dev/null
 DB="$CLONE/.mifal/mifal.db"
 python3 - "$DB" <<'PY'
 import json, sqlite3, sys
@@ -57,9 +60,9 @@ log "labelling issue #$ISSUE with mifal:ready"
 gh issue edit "$ISSUE" --add-label "mifal:ready" >/dev/null
 
 # 3. run the queue once.
-log "running: mifal run --once (timeout ${TIMEOUT_S}s)"
+log "running: mifal run --repo $REPO_ID --once (timeout ${TIMEOUT_S}s)"
 STATUS=0
-run_with_timeout "$TIMEOUT_S" "${MIFAL[@]}" run --once || STATUS=$?
+run_with_timeout "$TIMEOUT_S" "${MIFAL[@]}" run --repo "$REPO_ID" --once || STATUS=$?
 [ "$STATUS" -ne 124 ] || { err "timed out after ${TIMEOUT_S}s"; }
 
 # 4. report.

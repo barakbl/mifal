@@ -1,4 +1,4 @@
-"""`mifal` command line interface."""
+"""`mifal` command line interface (docs/multirepo.md §9)."""
 
 from __future__ import annotations
 
@@ -14,17 +14,20 @@ from typing import Annotated, Any, Optional
 import typer
 
 from . import __version__
-from .app import BIND_HOST_ENV, PROJECT_ENV
-from .config import Project, load_project, resolve_project_dir
-from .db import create_tables, make_engine
-from .initialize import init_project
+from .app import BIND_HOST_ENV
+from .home import HOME_ENV, Home, load_global_settings, open_home
+from .hub import Hub, RepoConflictError, RepoInvalid, RepoNotFound
+from .schemas import AddRepoRequest, UpdateRepoRequest
 
 app = typer.Typer(help="mifal: a factory that builds and manages AI factories.", no_args_is_help=True)
+repo_app = typer.Typer(help="Register and manage repos.", no_args_is_help=True)
+app.add_typer(repo_app, name="repo")
 
-ProjectOpt = Annotated[
-    Path,
-    typer.Option("--project", "-p", help="Project directory (contains .mifal/)."),
+HomeOpt = Annotated[
+    Optional[Path],
+    typer.Option("--home", help="mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal)."),
 ]
+RepoOpt = Annotated[Optional[list[str]], typer.Option("--repo", "-r", help="Repo id (repeatable; default: all).")]
 
 
 @app.callback()
@@ -38,36 +41,30 @@ def version() -> None:
     typer.echo(__version__)
 
 
-@app.command()
-def init(project: ProjectOpt = Path(".")) -> None:
-    """Create .mifal/ in PROJECT and seed built-in agents, checks and the default factory."""
-    proj = init_project(project)
-    typer.echo(f"Initialized mifal project at {proj.root}")
+def _open_home(home: Path | None) -> Home:
+    return open_home(home)
 
 
 @app.command()
 def ui(
-    project: ProjectOpt = Path("."),
-    host: Annotated[Optional[str], typer.Option(help="Bind host (default: config or 127.0.0.1).")] = None,
-    port: Annotated[Optional[int], typer.Option(help="Bind port (default: config or 8765).")] = None,
+    host: Annotated[Optional[str], typer.Option(help="Bind host (default: global settings, 127.0.0.1).")] = None,
+    port: Annotated[Optional[int], typer.Option(help="Bind port (default: global settings, 8765).")] = None,
     open_browser: Annotated[bool, typer.Option("--open/--no-open", help="Open the browser.")] = False,
     reload: Annotated[bool, typer.Option("--reload", help="Auto-reload on code changes (dev).")] = False,
+    home: HomeOpt = None,
 ) -> None:
-    """Serve the API and the built UI for PROJECT (auto-inits when needed)."""
+    """Serve the API and the built UI for every registered repo."""
     import uvicorn
 
-    root = resolve_project_dir(project)
-    if not (root / ".mifal").is_dir():
-        init_project(root)
-        typer.echo(f"Initialized mifal project at {root}")
-    cfg = load_project(root)
-    bind_host = host or cfg.host
-    bind_port = port or cfg.port
-    os.environ[PROJECT_ENV] = str(root)
+    h = _open_home(home)
+    settings = load_global_settings(h)
+    bind_host = host or settings.host
+    bind_port = port or settings.port
+    os.environ[HOME_ENV] = str(h.root)
     os.environ[BIND_HOST_ENV] = bind_host
 
     url = f"http://{'localhost' if bind_host in ('0.0.0.0', '::') else bind_host}:{bind_port}"
-    typer.echo(f"mifal serving {root} at {url}")
+    typer.echo(f"mifal serving {h.root} at {url}")
     if open_browser:
         threading.Timer(1.0, webbrowser.open, args=(url,)).start()
     uvicorn.run(
@@ -97,31 +94,38 @@ def _format_ms(ms: int | None) -> str:
 
 
 class _ProgressLogger:
-    """Turns bus events into log lines: run started/finished, step finished."""
+    """Turns bus events into log lines (prefixed with the repo id): run started/finished, step finished."""
 
-    def __init__(self, runtime: Any) -> None:
-        self._runtime = runtime
-        self._runs: dict[tuple[str, int], str] = {}
-        self._steps: dict[tuple[str, int, str], str] = {}
+    def __init__(self, hub: Hub) -> None:
+        self._hub = hub
+        self._runs: dict[tuple[str, str, int], str] = {}
+        self._steps: dict[tuple[str, str, int, str], str] = {}
 
     def handle(self, event: dict[str, Any]) -> None:
-        if event.get("type") not in ("run", "step"):
+        if event.get("type") not in ("run", "step") or "ticket" not in event:
+            return
+        repo_id = str(event.get("repo") or "")
+        try:
+            runtime = self._hub.get(repo_id).runtime
+        except (RepoNotFound, RuntimeError):
+            return
+        if runtime is None:
             return
         ticket, seq = str(event["ticket"]), int(event["seq"])
         try:
-            record = self._runtime.index.load(ticket, seq)
+            record = runtime.index.load(ticket, seq)  # type: ignore[attr-defined]
         except (OSError, ValueError):
             return
-        label = f"run {ticket}/{seq}"
+        label = f"{repo_id} run {ticket}/{seq}"
         for s in record.steps:
-            key = (ticket, seq, s.id)
+            key = (repo_id, ticket, seq, s.id)
             if s.status in ("succeeded", "failed", "cancelled", "interrupted") and self._steps.get(key) != s.status:
                 self._steps[key] = s.status
                 tail = f" ({s.summary})" if s.summary else ""
                 _log(f"  {label} step {s.id} {s.status} in {_format_ms(s.duration_ms)}{tail}")
-        previous = self._runs.get((ticket, seq))
-        if record.status != previous:
-            self._runs[(ticket, seq)] = record.status
+        rkey = (repo_id, ticket, seq)
+        if record.status != self._runs.get(rkey):
+            self._runs[rkey] = record.status
             if record.status == "running":
                 _log(f"{label} started")
             elif record.status in ("succeeded", "failed", "cancelled", "interrupted"):
@@ -129,17 +133,22 @@ class _ProgressLogger:
                 _log(f"{label} {record.status} in {_format_ms(record.duration_ms)}, ${record.cost_usd:.2f}{extra}")
 
 
-async def _run_headless(project: Project, once: bool, timeout_s: float) -> int:
-    from .runtime.bus import EventBus
-    from .runtime.engine import Runtime
+async def _run_headless(home: Home, repos: list[str] | None, once: bool, timeout_s: float) -> int:
+    from .hub import Hub
 
-    engine = make_engine(project.db_path)
-    create_tables(engine)
-    bus = EventBus()
-    bus.bind_loop(asyncio.get_running_loop())
-    runtime = Runtime(project, engine, bus, mode="headless")
-    queue = bus.subscribe()
-    progress = _ProgressLogger(runtime)
+    hub = Hub(home, mode="headless", only=set(repos) if repos else None)
+    hub.bus.bind_loop(asyncio.get_running_loop())
+    if repos:
+        unknown = [r for r in repos if r not in hub.ids()]
+        if unknown:
+            typer.echo(f"unknown repo: {', '.join(unknown)} (see `mifal repo list`)", err=True)
+            return 2
+    elif not hub.ids():
+        typer.echo("No repos registered: add one with `mifal repo add PATH`.", err=True)
+        return 2
+
+    queue = hub.bus.subscribe()
+    progress = _ProgressLogger(hub)
 
     async def pump() -> None:
         while True:
@@ -150,20 +159,35 @@ async def _run_headless(project: Project, once: bool, timeout_s: float) -> int:
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop.set)
 
-    await runtime.start()
+    await hub.start()
     try:
-        status = runtime.status()
-        if status.state == "external":
-            typer.echo(f"Another mifal engine is already running for this project ({status.external_owner}).", err=True)
+        active = []
+        for rid in hub.ids() if not repos else repos:
+            state, detail = hub.state(rid)
+            if state != "ok":
+                _log(f"{rid}: skipped ({detail or state})")
+                continue
+            ctx = hub.get(rid)
+            rt = ctx.runtime
+            status = rt.status() if rt else None
+            if rt is None or status is None:
+                continue
+            if status.state == "external":
+                typer.echo(f"{rid}: another mifal engine is already running for this repo ({status.external_owner}).", err=True)
+                continue
+            _log(f"{rid}: engine started for {ctx.project.root} (factory: {status.active_factory or 'none'}, repo: {status.repo or 'unknown'})")
+            if status.active_factory is None:
+                _log(f"{rid}: no active factory is set: activate one in the UI (Factories) before issues can run")
+            active.append((rid, rt))
+        if not active:
+            typer.echo("Nothing to run: no repo is available.", err=True)
             return 1
-        _log(f"mifal engine started for {project.root} (factory: {status.active_factory or 'none'}, repo: {status.repo or 'unknown'})")
-        if status.active_factory is None:
-            _log("no active factory is set: activate one in the UI (Factories) before issues can run")
         pump_task = asyncio.create_task(pump())
         try:
             if once:
-                await runtime.sync_now()  # enqueue what is Ready right now; run_until_idle only drains
-                waiter = asyncio.create_task(runtime.run_until_idle(timeout_s))
+                for _, rt in active:
+                    await rt.sync_now()  # enqueue what is Ready right now; run_until_idle only drains
+                waiter = asyncio.gather(*(rt.run_until_idle(timeout_s) for _, rt in active), return_exceptions=True)
                 stopper = asyncio.create_task(stop.wait())
                 await asyncio.wait({waiter, stopper}, return_when=asyncio.FIRST_COMPLETED)
                 stopper.cancel()
@@ -171,9 +195,7 @@ async def _run_headless(project: Project, once: bool, timeout_s: float) -> int:
                     waiter.cancel()
                     _log("interrupted; stopping (unfinished runs resume next time)")
                     return 130
-                try:
-                    waiter.result()
-                except TimeoutError:
+                if any(isinstance(r, TimeoutError) for r in waiter.result()):
                     typer.echo(f"Timed out after {timeout_s:.0f}s with runs still active.", err=True)
                     return 1
             else:
@@ -182,27 +204,145 @@ async def _run_headless(project: Project, once: bool, timeout_s: float) -> int:
         finally:
             pump_task.cancel()
             await asyncio.gather(pump_task, return_exceptions=True)
-            progress.handle({"type": "board"})
+            while not queue.empty():
+                progress.handle(queue.get_nowait())
     finally:
-        bus.unsubscribe(queue)
-        await runtime.stop()
-        engine.dispose()
+        hub.bus.unsubscribe(queue)
+        await hub.stop()
     _log("idle; done" if once else "stopped")
     return 0
 
 
 @app.command()
 def run(
-    project: ProjectOpt = Path("."),
+    repo: RepoOpt = None,
     once: Annotated[bool, typer.Option("--once", help="Process the queue until empty, then exit.")] = False,
     timeout: Annotated[float, typer.Option(help="With --once: give up waiting after this many seconds.")] = DEFAULT_ONCE_TIMEOUT_S,
+    home: HomeOpt = None,
 ) -> None:
-    """Run the factory engine headless (no UI): sync GitHub, run Ready issues, open PRs."""
-    root = resolve_project_dir(project)
-    if not (root / ".mifal").is_dir():
-        typer.echo(f"{root} is not a mifal project: run `mifal init` first.", err=True)
-        raise typer.Exit(2)
-    code = asyncio.run(_run_headless(load_project(root), once, timeout))
+    """Run the factory engine headless (no UI) for all repos, or --repo ID: sync GitHub, run Ready issues, open PRs."""
+    code = asyncio.run(_run_headless(_open_home(home), repo, once, timeout))
+    if code:
+        raise typer.Exit(code)
+
+
+# -- mifal repo ------------------------------------------------------------------------------------
+
+
+def _print_notes(notes: list[str]) -> None:
+    for note in notes:
+        typer.echo(f"  - {note}")
+
+
+async def _repo_add(home: Home, req: AddRepoRequest) -> int:
+    # Without explore no runtime is needed. With explore the hub needs one to start the run. The hub is not
+    # `start()`ed, so other repos stay closed (`add` opens only the new one); the explore run resumes in the
+    # next `mifal ui` / `mifal run`.
+    hub = Hub(home, mode="headless", start_runtime=req.explore)
+    hub.bus.bind_loop(asyncio.get_running_loop())
+    try:
+        try:
+            result = await hub.add(req)
+        except (RepoConflictError, RepoInvalid) as e:
+            typer.echo(f"Cannot add {req.path}: {e}", err=True)
+            return 1
+        repo = result.repo
+        typer.echo(f"Added repo {repo.id} ({repo.name}) at {repo.path}" + (f" [{repo.github}]" if repo.github else " [no GitHub remote]"))
+        _print_notes(result.notes)
+        if result.explore_run is not None:
+            run_ = result.explore_run
+            typer.echo(f"Explore run {run_.ticket}/{run_.seq} is queued; it continues in the next `mifal ui` or `mifal run --repo {repo.id}`.")
+        return 0
+    finally:
+        await hub.stop()
+
+
+@repo_app.command("add")
+def repo_add(
+    path: Annotated[Path, typer.Argument(help="Path of the git repo (its top level).")],
+    id: Annotated[Optional[str], typer.Option("--id", help="Repo id (default: slug of the folder name).")] = None,
+    name: Annotated[Optional[str], typer.Option("--name", help="Display name.")] = None,
+    explore: Annotated[bool, typer.Option("--explore/--no-explore", help="Queue the explorer agent run (a real agent run).")] = True,
+    home: HomeOpt = None,
+) -> None:
+    """Register a repo (seeds <repo>/.mifal/ and starts exploring it unless --no-explore)."""
+    try:
+        req = AddRepoRequest(path=str(path), id=id, name=name, explore=explore)
+    except ValueError as e:
+        typer.echo(f"Invalid argument: {e}", err=True)
+        raise typer.Exit(2) from e
+    code = asyncio.run(_repo_add(_open_home(home), req))
+    if code:
+        raise typer.Exit(code)
+
+
+@repo_app.command("list")
+def repo_list(home: HomeOpt = None) -> None:
+    """List registered repos."""
+
+    async def go() -> list[Any]:
+        hub = Hub(_open_home(home), mode="headless", start_runtime=False)
+        return list(hub.summaries().repos)
+
+    repos = asyncio.run(go())
+    if not repos:
+        typer.echo("No repos registered: add one with `mifal repo add PATH`.")
+        return
+    rows = [(r.id, r.name, r.state, r.github or "-", r.path) for r in repos]
+    header = ("ID", "NAME", "STATE", "GITHUB", "PATH")
+    widths = [max(len(str(x[i])) for x in [header, *rows]) for i in range(5)]
+    for row in [header, *rows]:
+        typer.echo("  ".join(str(c).ljust(widths[i]) for i, c in enumerate(row)).rstrip())
+
+
+@repo_app.command("remove")
+def repo_remove(repo_id: Annotated[str, typer.Argument(metavar="ID")], home: HomeOpt = None) -> None:
+    """Unregister a repo (its files, including .mifal/, are left untouched)."""
+
+    async def go() -> int:
+        hub = Hub(_open_home(home), mode="headless", start_runtime=False)
+        try:
+            await hub.remove(repo_id)
+        except RepoNotFound:
+            typer.echo(f"No repo {repo_id!r} (see `mifal repo list`).", err=True)
+            return 1
+        except RepoConflictError as e:
+            typer.echo(f"Cannot remove {repo_id}: {e}", err=True)
+            return 1
+        typer.echo(f"Removed repo {repo_id} (files untouched).")
+        return 0
+
+    code = asyncio.run(go())
+    if code:
+        raise typer.Exit(code)
+
+
+@repo_app.command("rename")
+def repo_rename(
+    repo_id: Annotated[str, typer.Argument(metavar="ID")],
+    new_id: Annotated[str, typer.Argument(metavar="NEW")],
+    home: HomeOpt = None,
+) -> None:
+    """Change a repo's id."""
+
+    async def go() -> int:
+        hub = Hub(_open_home(home), mode="headless", start_runtime=False)
+        try:
+            await hub.update(repo_id, UpdateRepoRequest(id=new_id))
+        except RepoNotFound:
+            typer.echo(f"No repo {repo_id!r} (see `mifal repo list`).", err=True)
+            return 1
+        except (RepoConflictError, RepoInvalid) as e:
+            typer.echo(f"Cannot rename {repo_id}: {e}", err=True)
+            return 1
+        typer.echo(f"Renamed repo {repo_id} -> {new_id}.")
+        return 0
+
+    try:
+        code = asyncio.run(go())
+    except ValueError as e:  # invalid slug
+        typer.echo(f"Invalid id: {e}", err=True)
+        raise typer.Exit(2) from e
     if code:
         raise typer.Exit(code)
 
@@ -212,28 +352,51 @@ def run(
 _STATUS_MARK = {"ok": "ok   ", "warn": "WARN ", "error": "ERROR"}
 
 
-@app.command()
-def doctor(project: ProjectOpt = Path(".")) -> None:
-    """Check that this machine and project are ready to run factories."""
-    from . import doctor as doctor_mod
-
-    root = resolve_project_dir(project)
-    if not (root / ".mifal").is_dir():
-        typer.echo(f"{root} is not a mifal project: run `mifal init` first.", err=True)
-        raise typer.Exit(2)
-    loaded = load_project(root)
-    engine = make_engine(loaded.db_path)
-    create_tables(engine)
-    try:
-        report = doctor_mod.run(loaded, None, engine)
-    finally:
-        engine.dispose()
-    width = max(len(c.label) for c in report.checks)
-    for c in report.checks:
+def _print_report(checks: list[Any]) -> None:
+    width = max(len(c.label) for c in checks)
+    for c in checks:
         typer.echo(f"{_STATUS_MARK[c.status]}  {c.label.ljust(width)}  {c.detail}")
         if c.fix and c.status != "ok":
             typer.echo(f"       {' ' * width}  fix: {c.fix}")
-    if not report.ok:
+
+
+@app.command()
+def doctor(
+    repo: Annotated[Optional[str], typer.Option("--repo", "-r", help="Also check this repo.")] = None,
+    home: HomeOpt = None,
+) -> None:
+    """Check that this machine (and with --repo, that repo) is ready to run factories."""
+    from . import doctor as doctor_mod
+
+    h = _open_home(home)
+    machine = doctor_mod.run_machine()
+    checks = list(machine.checks)
+    ok = machine.ok
+    if repo:
+
+        async def repo_checks() -> Any:
+            from .hub import RepoUnavailable
+
+            hub = Hub(h, mode="headless", start_runtime=False)
+            await hub.start()
+            try:
+                ctx = hub.get(repo)
+                return doctor_mod.run(ctx.project, None, ctx.engine)
+            except RepoNotFound:
+                typer.echo(f"No repo {repo!r} (see `mifal repo list`).", err=True)
+                raise typer.Exit(2) from None
+            except RepoUnavailable as e:
+                typer.echo(str(e), err=True)
+                raise typer.Exit(2) from None
+            finally:
+                await hub.stop()
+
+        report = asyncio.run(repo_checks())
+        seen = {c.id for c in checks}
+        checks += [c for c in report.checks if c.id not in seen]
+        ok = ok and report.ok
+    _print_report(checks)
+    if not ok:
         raise typer.Exit(1)
 
 

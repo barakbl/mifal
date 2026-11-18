@@ -8,6 +8,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { api, qk } from '@/lib/api/client'
 import type { RunEvent, RunEventType } from '@/lib/api/types'
 import { formatRelative } from '@/lib/format-run'
+import { useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 
 const ICON: Record<RunEventType, { icon: LucideIcon; tone: string }> = {
@@ -52,7 +53,8 @@ function clock(ts: string): string {
 }
 
 export function ActivityFeed({ ticket, seq }: { ticket: string; seq: number }) {
-  const q = useQuery({ queryKey: qk.runEvents(ticket, seq), queryFn: () => api.getRunEvents(ticket, seq) })
+  const repo = useRepoId()
+  const q = useQuery({ queryKey: qk.runEvents(repo, ticket, seq), queryFn: () => api.getRunEvents(repo, ticket, seq) })
   const [all, setAll] = useState(false)
   if (q.isPending) return <div className="space-y-3" aria-busy="true">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-9 w-full" />)}</div>
   if (q.isError) return <p className="py-6 text-center text-sm text-muted-foreground">Could not load the activity. <button className="underline" onClick={() => void q.refetch()}>Retry</button></p>

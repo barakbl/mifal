@@ -1,42 +1,78 @@
-import { FactoryIcon, KanbanSquareIcon, SettingsIcon, type LucideIcon } from 'lucide-react'
-import { NavLink, useLocation } from 'react-router'
+import { FactoryIcon, KanbanSquareIcon, LayoutGridIcon, SettingsIcon, type LucideIcon } from 'lucide-react'
+import { Link, useLocation } from 'react-router'
+import { repoPath, useOptionalRepoId, useRepos } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 
+export type NavKey = 'overview' | 'board' | 'factories' | 'settings'
+
 export interface NavItem {
+  key: NavKey
   to: string
   label: string
   icon: LucideIcon
-  end?: boolean
-  /** extra path prefixes that count as "inside" this section */
-  also?: string[]
 }
 
-export const NAV_ITEMS: NavItem[] = [
-  { to: '/', label: 'Board', icon: KanbanSquareIcon, end: true, also: ['/runs'] },
-  { to: '/factories', label: 'Factories', icon: FactoryIcon, also: ['/f/'] },
-  { to: '/settings', label: 'Settings', icon: SettingsIcon },
-]
+/** Which nav section a pathname belongs to (run pages count as Board, the editor as Factories); null = none. */
+export function navKeyOf(pathname: string): NavKey | null {
+  if (pathname === '/') return 'overview'
+  if (pathname === '/settings' || pathname.startsWith('/settings/')) return 'settings'
+  const m = /^\/r\/[^/]+(\/.*)?$/.exec(pathname)
+  if (!m) return null
+  const rest = m[1] ?? ''
+  if (rest.startsWith('/factories') || rest.startsWith('/f/')) return 'factories'
+  if (rest.startsWith('/settings')) return 'settings'
+  return 'board'
+}
 
-/** True when `pathname` belongs to the nav section (so the editor highlights "Factories"). */
-export function isNavActive(item: NavItem, pathname: string): boolean {
-  if (item.end ? pathname === item.to : pathname === item.to || pathname.startsWith(item.to + '/')) return true
-  return (item.also ?? []).some((p) => pathname.startsWith(p))
+/** Nav items for the desktop header: repo pages inside a repo, overview + global settings outside. */
+export function repoNavItems(repo: string | null): NavItem[] {
+  if (repo) {
+    return [
+      { key: 'board', to: repoPath(repo), label: 'Board', icon: KanbanSquareIcon },
+      { key: 'factories', to: repoPath(repo, '/factories'), label: 'Factories', icon: FactoryIcon },
+      { key: 'settings', to: repoPath(repo, '/settings'), label: 'Settings', icon: SettingsIcon },
+    ]
+  }
+  return [
+    { key: 'overview', to: '/', label: 'Repos', icon: LayoutGridIcon },
+    { key: 'settings', to: '/settings', label: 'Settings', icon: SettingsIcon },
+  ]
+}
+
+/**
+ * Items for the mobile tab bar: Repos (overview) always; Board/Factories/Settings target the current repo, else the
+ * last-used repo; with neither, only Repos and (global) Settings remain.
+ */
+export function tabBarItems(repo: string | null, lastRepo: string | null): NavItem[] {
+  const target = repo ?? lastRepo
+  const overview: NavItem = { key: 'overview', to: '/', label: 'Repos', icon: LayoutGridIcon }
+  if (!target) return [overview, { key: 'settings', to: '/settings', label: 'Settings', icon: SettingsIcon }]
+  const [board, factories, settings] = repoNavItems(target)
+  return [overview, board, factories, repo ? settings : { ...settings, to: '/settings' }]
+}
+
+/** Last-used repo if it still exists, else null. */
+export function useLastRepo(): string | null {
+  const { data } = useRepos()
+  const id = data?.last_repo ?? null
+  return id && data?.repos.some((r) => r.id === id) ? id : null
 }
 
 /** Primary navigation in the desktop header. */
 export function AppNav({ className }: { className?: string }) {
   const { pathname } = useLocation()
+  const repo = useOptionalRepoId()
+  const section = navKeyOf(pathname)
   return (
     <nav aria-label="Primary" className={cn('flex items-center gap-0.5', className)}>
-      {NAV_ITEMS.map((item) => {
-        const active = isNavActive(item, pathname)
+      {repoNavItems(repo).map((item) => {
+        const active = item.key === section
         return (
-          <NavLink
-            key={item.to}
+          <Link
+            key={item.key}
             to={item.to}
-            end={item.end}
             aria-current={active ? 'page' : undefined}
-            data-testid={`nav-${item.label.toLowerCase()}`}
+            data-testid={`nav-${item.key === 'overview' ? 'repos' : item.key}`}
             className={cn(
               'relative inline-flex h-8 items-center rounded-md px-3 text-sm font-medium outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50',
               active ? 'text-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground',
@@ -44,7 +80,7 @@ export function AppNav({ className }: { className?: string }) {
           >
             {item.label}
             {active && <span aria-hidden className="absolute inset-x-3 -bottom-[11px] h-0.5 rounded-full bg-brand" />}
-          </NavLink>
+          </Link>
         )
       })}
     </nav>

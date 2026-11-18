@@ -1,32 +1,37 @@
 import { Link, useLocation } from 'react-router'
-import { NAV_ITEMS, isNavActive } from '@/components/app-nav'
+import { navKeyOf, tabBarItems, useLastRepo } from '@/components/app-nav'
+import { useOptionalRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 
 /** Routes that bring their own mobile chrome (the editor) and so hide the tab bar. */
 export function hasOwnMobileChrome(pathname: string) {
-  return pathname.startsWith('/f/')
+  return /^\/r\/[^/]+\/f\//.test(pathname)
 }
 
 /** Fixed bottom tab bar (below md). Safe-area aware; pages reserve room via `TAB_BAR_PAD`. */
 export function MobileTabBar() {
   const { pathname } = useLocation()
+  const repo = useOptionalRepoId()
+  const lastRepo = useLastRepo()
   if (hasOwnMobileChrome(pathname)) return null
+  const items = tabBarItems(repo, lastRepo)
+  const section = navKeyOf(pathname)
   return (
     <nav
       aria-label="Primary"
       data-testid="mobile-tab-bar"
       className="fixed inset-x-0 bottom-0 z-40 border-t bg-background/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-md supports-[backdrop-filter]:bg-background/80 md:hidden"
     >
-      <ul className="mx-auto grid h-14 max-w-md grid-cols-3">
-        {NAV_ITEMS.map((item) => {
-          const active = isNavActive(item, pathname)
+      <ul className="mx-auto grid h-14 max-w-md" style={{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }}>
+        {items.map((item) => {
+          const active = item.key === section
           const Icon = item.icon
           return (
-            <li key={item.to} className="contents">
+            <li key={item.key} className="contents">
               <Link
                 to={item.to}
                 aria-current={active ? 'page' : undefined}
-                data-testid={`tab-${item.label.toLowerCase()}`}
+                data-testid={`tab-${item.key === 'overview' ? 'repos' : item.key}`}
                 className={cn(
                   'relative flex min-h-11 flex-col items-center justify-center gap-0.5 text-[11px] font-medium outline-none transition-colors focus-visible:bg-muted',
                   active ? 'text-foreground' : 'text-muted-foreground active:bg-muted',

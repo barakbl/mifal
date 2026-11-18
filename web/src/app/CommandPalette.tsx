@@ -22,7 +22,7 @@ function filter(value: string, search: string, keywords?: string[]) {
   return defaultFilter(value, search, keywords) * 0.9
 }
 
-const GROUP_ORDER = ['Factory', 'Editor', 'Add node', 'Navigate', 'Runtime', 'Issues', 'View', 'Help']
+const GROUP_ORDER = ['Factory', 'Editor', 'Add node', 'Repos', 'Navigate', 'Runtime', 'Issues', 'View', 'Help']
 
 function Shortcut({ keys }: { keys: string[] }) {
   return (

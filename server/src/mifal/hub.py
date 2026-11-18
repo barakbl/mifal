@@ -6,33 +6,56 @@ the phase-3 build. The API layer (`app.py`, `api/*`) and the CLI only talk to re
 
 from __future__ import annotations
 
+import asyncio
+import json
+import logging
+import os
+import re
+import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from sqlalchemy import Engine
+from sqlalchemy import Engine, delete, update
+from sqlmodel import Session, col, select
 
-from .config import Project
-from .home import Home
+from .board import _load_active_factory
+from .config import Project, load_project
+from .db import IssueRow, RepoRow, RunRow, create_tables, make_engine, utcnow
+from .home import Home, get_last_repo, home_engine, load_global_settings
+from .home import set_last_repo as _set_last_repo
+from .initialize import is_legacy_install, migrate_legacy, seed_repo
 from .runtime.bus import EventBus, ScopedBus
+from .runtime.labels import trigger_label
+from .runtime.runindex import RunIndex
 from .runtime.slots import RunSlots
 from .schemas import (
+    REPO_ID_RE,
     AddRepoRequest,
     AddRepoResult,
     PathCompletion,
+    PathEntry,
     PathInspection,
+    RepoConflict,
+    RepoCounts,
     RepoList,
     RepoState,
     RepoSummary,
+    RunSummary,
     UpdateRepoRequest,
 )
+from .settings import ACTIVE_FACTORY, get_setting, load_repo_settings
 from .store import FactoryStore
+from .util import iso
+from .vcs.git import parse_github_remote
 
 if TYPE_CHECKING:
     from .api.runtime_routes import RuntimeLike
 
 HubMode = Literal["ui", "headless"]
 HEALTH_INTERVAL_S = 30.0
+log = logging.getLogger("mifal.hub")
 
 
 class RepoNotFound(LookupError):
@@ -84,21 +107,112 @@ class RepoContext:
 RuntimeFactory = Callable[[RepoContext, RunSlots, HubMode], "RuntimeLike"]
 
 
+def _display(path: str | Path) -> str:
+    p = str(path)
+    home = str(Path.home())
+    return "~" + p[len(home):] if p == home or p.startswith(home + os.sep) else p
+
+
+def _git(path: Path, *args: str) -> str | None:
+    """stdout of `git -C path …`, or None on any failure (not a repo, git missing, timeout)."""
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(path), *args], capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return proc.stdout.strip() if proc.returncode == 0 else None
+
+
 def suggest_repo_id(folder_name: str, taken: set[str]) -> str:
     """Slug of the folder name (REPO_ID_PATTERN, ≤40 chars, "repo" if empty), deduped with -2, -3, …"""
-    raise NotImplementedError
+    base = re.sub(r"[^a-z0-9]+", "-", folder_name.lower()).strip("-")[:36].strip("-") or "repo"
+    if base not in taken:
+        return base
+    n = 2
+    while f"{base}-{n}" in taken:
+        n += 1
+    return f"{base}-{n}"
+
+
+def _inspect(raw: str, rows: list[RepoRow], ignore: str | None = None) -> PathInspection:
+    path = Path(raw.strip()).expanduser()
+    path = (Path.cwd() / path if not path.is_absolute() else path).resolve()
+    exists, is_dir = path.exists(), path.is_dir()
+    out = PathInspection(input=raw, path=str(path), exists=exists, is_dir=is_dir, is_git=False)
+    mifal = path / ".mifal"
+    out.has_mifal = mifal.is_dir()
+    out.legacy_install = is_dir and is_legacy_install(path)
+    out.suggested_name = path.name or str(path)
+    out.suggested_id = suggest_repo_id(path.name, {r.id for r in rows})
+    if not exists:
+        out.error = f"{_display(path)} does not exist"
+        return out
+    if not is_dir:
+        out.error = f"{_display(path)} is not a folder"
+        return out
+    top = _git(path, "rev-parse", "--show-toplevel")
+    root = Path(top).resolve() if top else None
+    out.is_git = root is not None
+    out.git_root = str(root) if root else None
+    if root is not None:
+        origin = _git(root, "remote", "get-url", "origin")
+        out.github = parse_github_remote(origin) if origin else None
+    for r in rows:
+        if r.id == ignore:
+            continue
+        if Path(r.path) == path:
+            out.conflict = RepoConflict(kind="path", repo_id=r.id)
+            break
+        if root == path and out.github and r.github and r.github.lower() == out.github.lower():
+            out.conflict = RepoConflict(kind="github", repo_id=r.id)
+    if out.conflict is not None:
+        what = "This folder is" if out.conflict.kind == "path" else f"{out.github} is"
+        out.error = f"{what} already added as '{out.conflict.repo_id}'"
+    elif root is None:
+        out.error = f"{_display(path)} is not a git repository"
+    elif root != path:
+        out.error = f"{_display(path)} is inside the git repository {_display(root)}; add that folder instead"
+    return out
 
 
 def inspect_path(raw: str, hub: Hub | None = None) -> PathInspection:
     """`GET /api/fs/inspect`. Pure inspection (no writes). `hub` supplies conflicts and taken ids."""
-    raise NotImplementedError
+    return _inspect(raw, hub._rows() if hub is not None else [])
 
 
 def complete_path(prefix: str, limit: int = 50) -> PathCompletion:
     """`GET /api/fs/complete`: directories matching `prefix` (`~` expanded; the last segment is a
     case-insensitive prefix filter; dot-dirs only when that segment starts with "."; sorted git-repos-first then
     by name). A prefix ending in "/" lists that directory. Unreadable/missing → empty list, never an error."""
-    raise NotImplementedError
+    expanded = os.path.expanduser(prefix + "/" if prefix.strip() == "~" else prefix)
+    if not expanded or not os.path.isabs(expanded):
+        return PathCompletion(prefix=prefix, entries=[])
+    if expanded.endswith("/"):
+        parent, frag = Path(expanded), ""
+    else:
+        parent, frag = Path(expanded).parent, Path(expanded).name
+    entries: list[PathEntry] = []
+    try:
+        with os.scandir(parent) as it:
+            for e in it:
+                if not (frag.startswith(".") or not e.name.startswith(".")):
+                    continue
+                if frag and not e.name.lower().startswith(frag.lower()):
+                    continue
+                try:
+                    if not e.is_dir():
+                        continue
+                except OSError:
+                    continue
+                full = Path(parent) / e.name
+                entries.append(
+                    PathEntry(name=e.name, path=str(full), display=_display(full), is_git=(full / ".git").exists())
+                )
+    except OSError:
+        return PathCompletion(prefix=prefix, entries=[])
+    entries.sort(key=lambda x: (not x.is_git, x.name.lower()))
+    return PathCompletion(prefix=prefix, entries=entries[:limit])
 
 
 class Hub:
@@ -120,62 +234,369 @@ class Hub:
         self.runtime_factory = runtime_factory
         self.slots = RunSlots(self._total_slots)
         self._contexts: dict[str, RepoContext] = {}
-        raise NotImplementedError  # (build continues the constructor)
+        self._states: dict[str, tuple[RepoState, str | None]] = {}
+        self._lock = asyncio.Lock()
+        self._health_task: asyncio.Task[None] | None = None
+        self._home_engine = home_engine(home)
 
     def _total_slots(self) -> int:
-        raise NotImplementedError
+        return load_global_settings(self.home).max_concurrent_total
+
+    # ---- registry rows -------------------------------------------------------------------------
+
+    def _rows(self) -> list[RepoRow]:
+        with Session(self._home_engine) as s:
+            rows = list(s.exec(select(RepoRow).order_by(col(RepoRow.position), col(RepoRow.added_at))).all())
+        return [r for r in rows if self.only is None or r.id in self.only]
+
+    def _row(self, repo_id: str) -> RepoRow:
+        row = next((r for r in self._rows() if r.id == repo_id), None)
+        if row is None:
+            raise RepoNotFound(repo_id)
+        return row
+
+    @staticmethod
+    def _probe(path: str) -> tuple[RepoState, str | None]:
+        p = Path(path)
+        if not p.is_dir():
+            return "missing", f"{_display(p)} no longer exists"
+        if not (p / ".git").exists():
+            return "not_git", f"{_display(p)} is no longer a git repository"
+        return "ok", None
+
+    # ---- opening / closing ---------------------------------------------------------------------
+
+    def _open(self, row: RepoRow) -> RepoContext:
+        project = load_project(row.path, home=self.home.root)
+        engine = make_engine(project.db_path)
+        create_tables(engine)
+        ctx = RepoContext(
+            id=row.id, name=row.name, project=project, engine=engine, store=FactoryStore(project),
+            bus=self.bus.scoped(row.id),
+        )
+        if self.start_runtime:
+            if self.runtime_factory is not None:
+                ctx.runtime = self.runtime_factory(ctx, self.slots, self.mode)
+            else:
+                from .runtime.engine import Runtime
+
+                ctx.runtime = Runtime(
+                    ctx.project, ctx.engine, ctx.bus, mode=self.mode, slots=self.slots, repo_id=ctx.id
+                )
+        return ctx
+
+    async def _activate(self, row: RepoRow) -> RepoContext:
+        """Open the repo, register the context and start its runtime (a failing runtime never blocks the hub)."""
+        ctx = self._open(row)
+        self._contexts[row.id] = ctx
+        self._states[row.id] = ("ok", None)
+        if ctx.runtime is not None:
+            try:
+                await ctx.runtime.start()
+            except Exception:
+                log.exception("runtime of repo %s failed to start", row.id)
+        return ctx
+
+    async def _close(self, repo_id: str) -> None:
+        ctx = self._contexts.pop(repo_id, None)
+        if ctx is None:
+            return
+        if ctx.runtime is not None:
+            try:
+                await ctx.runtime.stop()
+            except Exception:
+                log.exception("runtime of repo %s failed to stop", repo_id)
+        ctx.engine.dispose()
+        self.slots.forget(repo_id)
 
     # ---- lifecycle -----------------------------------------------------------------------------
 
     async def start(self) -> None:
         """Open every registered (and `only`-selected) repo that is ok, start its runtime; start the health loop."""
-        raise NotImplementedError
+        async with self._lock:
+            for row in self._rows():
+                state = self._probe(row.path)
+                self._states[row.id] = state
+                if state[0] == "ok":
+                    await self._activate(row)
+        if self._health_task is None:
+            self._health_task = asyncio.create_task(self._health_loop(), name="mifal-hub-health")
+        self.bus.repos()
+
+    async def _health_loop(self) -> None:
+        while True:
+            await asyncio.sleep(HEALTH_INTERVAL_S)
+            try:
+                await self.check_health()
+            except Exception:
+                log.exception("repo health check failed")
 
     async def stop(self) -> None:
         """Stop every runtime (runs become `interrupted` and resume next start) and dispose per-repo engines."""
-        raise NotImplementedError
+        task, self._health_task = self._health_task, None
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        async with self._lock:
+            for repo_id in list(self._contexts):
+                await self._close(repo_id)
 
     async def check_health(self) -> None:
         """Mark vanished repos missing (stop runtime, drop context) and revive ones whose path is back."""
-        raise NotImplementedError
+        changed = False
+        async with self._lock:
+            rows = self._rows()
+            for row in rows:
+                state = self._probe(row.path)
+                if state != self._states.get(row.id, ("ok", None)) or (state[0] == "ok") != (row.id in self._contexts):
+                    changed = True
+                self._states[row.id] = state
+                if state[0] == "ok" and row.id not in self._contexts:
+                    await self._activate(row)
+                elif state[0] != "ok" and row.id in self._contexts:
+                    await self._close(row.id)
+            for gone in set(self._states) - {r.id for r in rows}:
+                self._states.pop(gone, None)
+        if changed:
+            self.bus.repos()
 
     # ---- lookup --------------------------------------------------------------------------------
 
     def ids(self) -> list[str]:
         """Registered ids in `position` order (healthy or not)."""
-        raise NotImplementedError
+        return [r.id for r in self._rows()]
 
     def get(self, repo_id: str) -> RepoContext:
         """The open context; RepoNotFound / RepoUnavailable otherwise."""
-        raise NotImplementedError
+        ctx = self._contexts.get(repo_id)
+        if ctx is not None:
+            return ctx
+        row = self._row(repo_id)
+        _, detail = self.state(repo_id)
+        raise RepoUnavailable(repo_id, detail or f"{_display(row.path)} is unavailable")
 
     def contexts(self) -> list[RepoContext]:
         """Open contexts in `position` order."""
-        raise NotImplementedError
+        return [self._contexts[i] for i in self.ids() if i in self._contexts]
 
     def state(self, repo_id: str) -> tuple[RepoState, str | None]:
-        raise NotImplementedError
+        row = self._row(repo_id)
+        return self._probe(row.path)  # always live: cheap, and valid on a hub that was never started
+
+    def _counts(self, ctx: RepoContext) -> RepoCounts:
+        trigger = trigger_label(_load_active_factory(ctx.project, get_setting(ctx.engine, ACTIVE_FACTORY)))
+        with Session(ctx.engine) as s:
+            issues = list(s.exec(select(IssueRow.number, IssueRow.state, IssueRow.labels_json)).all())
+            run_rows = s.exec(
+                select(RunRow.issue_number, RunRow.seq, RunRow.status, RunRow.pr_number).where(
+                    col(RunRow.issue_number).is_not(None)
+                )
+            ).all()
+        latest: dict[int, tuple[int, str, int | None]] = {}
+        for number, seq, status, pr in run_rows:
+            if number is not None and (number not in latest or seq > latest[number][0]):
+                latest[number] = (seq, status, pr)
+        c = RepoCounts()
+        for number, state, labels_json in issues:
+            run = latest.get(number)
+            if state == "closed" and run is None:
+                continue
+            try:
+                labels = json.loads(labels_json)
+            except ValueError:
+                labels = []
+            status = run[1] if run else None
+            if status == "queued":
+                c.ready += 1
+            elif status in ("running", "interrupted"):
+                c.running += 1
+            elif trigger in labels:
+                c.ready += 1
+            elif run is not None:
+                if status == "succeeded":
+                    if run[2] is not None and state == "open":
+                        c.in_review += 1
+                    else:
+                        c.done += 1
+                else:
+                    c.failed += 1
+            elif state == "open":
+                c.backlog += 1
+        return c
+
+    def _live(self, ctx: RepoContext) -> list[RunSummary]:
+        from .runtime.runindex import summarize
+
+        records = [r for r in RunIndex(ctx.project, ctx.engine).active() if r.status in ("queued", "running")]
+        records.sort(key=lambda r: (r.created_at, r.seq), reverse=True)
+        return [summarize(r) for r in records[:5]]
+
+    def _summary(self, row: RepoRow) -> RepoSummary:
+        state, detail = self.state(row.id)
+        out = RepoSummary(
+            id=row.id, name=row.name, path=row.path, github=row.github, position=row.position,
+            added_at=iso(row.added_at), state=state, state_detail=detail,
+        )
+        ctx = self._contexts.get(row.id)
+        if ctx is None or state != "ok":
+            return out
+        out.github = load_repo_settings(ctx.project).repo or row.github
+        try:
+            out.counts = self._counts(ctx)
+            out.live = self._live(ctx)
+        except Exception:
+            log.exception("could not summarize repo %s", row.id)
+        if ctx.runtime is not None:
+            try:
+                out.runtime = ctx.runtime.status()
+            except Exception:
+                log.exception("could not read the runtime status of repo %s", row.id)
+        return out
 
     def summary(self, repo_id: str) -> RepoSummary:
-        raise NotImplementedError
+        return self._summary(self._row(repo_id))
 
     def summaries(self) -> RepoList:
-        raise NotImplementedError
+        rows = self._rows()
+        last = get_last_repo(self.home)
+        return RepoList(
+            repos=[self._summary(r) for r in rows],
+            last_repo=last if last in {r.id for r in rows} else None,
+            running_total=self.slots.running(),
+            max_concurrent_total=self.slots.total(),
+        )
 
     # ---- registry ------------------------------------------------------------------------------
+
+    def _publish(self) -> None:
+        self.bus.repos()
 
     async def add(self, req: AddRepoRequest) -> AddRepoResult:
         """Validate (git top level, no path/github duplicate), seed `.mifal/`, migrate a phase-2 install, register,
         open + start the runtime, optionally start the explorer. Publishes `repos`."""
-        raise NotImplementedError
+        async with self._lock:
+            rows = self._rows()
+            insp = await asyncio.to_thread(_inspect, req.path, rows)
+            if insp.conflict is not None:
+                raise RepoConflictError(insp.conflict.kind, insp.error or "already added", insp.conflict.repo_id)
+            if insp.error:
+                raise RepoInvalid(insp.error)
+            taken = {r.id for r in rows}
+            repo_id = req.id or insp.suggested_id or "repo"
+            if repo_id in taken:
+                raise RepoConflictError("id", f"The id '{repo_id}' is already used", repo_id)
+            path = Path(insp.path)
+            project = load_project(path, home=self.home.root)
+            notes = await asyncio.to_thread(migrate_legacy, project, self.home)
+            project = load_project(path, home=self.home.root)
+            notes += await asyncio.to_thread(seed_repo, project)
+            row = RepoRow(
+                id=repo_id, name=req.name or insp.suggested_name or repo_id, path=str(path), github=insp.github,
+                position=max((r.position for r in rows), default=-1) + 1, added_at=utcnow(),
+            )
+            with Session(self._home_engine) as s:
+                s.add(row)
+                s.commit()
+                s.refresh(row)
+            if self.only is not None:  # a repo added through this hub is always opened
+                self.only = {*self.only, repo_id}
+            ctx = await self._activate(row)
+            explore_run: RunSummary | None = None
+            if req.explore:
+                if ctx.runtime is None:
+                    notes.append("Skipped the explorer run (the runtime is disabled)")
+                else:
+                    try:
+                        explore_run = await ctx.runtime.start_explore()
+                    except Exception as exc:
+                        log.exception("explorer of repo %s failed to start", repo_id)
+                        notes.append(f"Could not start the explorer run: {exc}")
+        self._publish()
+        return AddRepoResult(repo=self.summary(repo_id), explore_run=explore_run, notes=notes)
 
     async def update(self, repo_id: str, req: UpdateRepoRequest) -> RepoSummary:
         """Rename id / display name / relocate / reorder. Publishes `repos`."""
-        raise NotImplementedError
+        async with self._lock:
+            row = self._row(repo_id)
+            rows = self._rows()
+            new_id, new_path, new_github = row.id, row.path, row.github
+            if req.id is not None and req.id != row.id:
+                if not REPO_ID_RE.match(req.id):
+                    raise RepoInvalid(f"'{req.id}' is not a valid repo id")
+                if any(r.id == req.id for r in rows):
+                    raise RepoConflictError("id", f"The id '{req.id}' is already used", req.id)
+                new_id = req.id
+            if req.path is not None:
+                insp = await asyncio.to_thread(_inspect, req.path, rows, repo_id)
+                if insp.path != row.path:
+                    if insp.conflict is not None:
+                        raise RepoConflictError(insp.conflict.kind, insp.error or "already added", insp.conflict.repo_id)
+                    if insp.error:
+                        raise RepoInvalid(insp.error)
+                    if row.github and (insp.github or "").lower() != row.github.lower():
+                        raise RepoInvalid(
+                            f"{_display(insp.path)} has the GitHub remote {insp.github or 'none'}, expected {row.github}"
+                        )
+                    new_path, new_github = insp.path, row.github or insp.github
+                    if not (Path(new_path) / ".mifal").exists():
+                        await asyncio.to_thread(seed_repo, load_project(new_path, home=self.home.root))
+            reopen = (new_id, new_path) != (row.id, row.path)
+            was_open = repo_id in self._contexts
+            if reopen:
+                await self._close(repo_id)
+            with Session(self._home_engine) as s:
+                if new_id != row.id:
+                    s.exec(update(RepoRow).where(col(RepoRow.id) == row.id).values(id=new_id))  # type: ignore[call-overload]
+                    s.commit()
+                    if get_last_repo(self.home) == row.id:
+                        _set_last_repo(self.home, new_id)
+                current = s.get(RepoRow, new_id)
+                assert current is not None
+                current.path, current.github = new_path, new_github
+                if req.name is not None:
+                    current.name = req.name
+                s.add(current)
+                s.commit()
+                if req.position is not None:
+                    order = [r for r in self._rows() if r.id != new_id]
+                    mine = s.get(RepoRow, new_id)
+                    assert mine is not None
+                    order.insert(min(req.position, len(order)), mine)
+                    for i, r in enumerate(order):
+                        s.exec(update(RepoRow).where(col(RepoRow.id) == r.id).values(position=i))  # type: ignore[call-overload]
+                    s.commit()
+            if reopen:
+                fresh = self._row(new_id)
+                self._states.pop(repo_id, None)
+                state = self._probe(fresh.path)
+                self._states[new_id] = state
+                if was_open and state[0] == "ok":
+                    await self._activate(fresh)
+            elif req.name is not None and repo_id in self._contexts:
+                self._contexts[repo_id].name = req.name
+        self._publish()
+        return self.summary(new_id)
 
     async def remove(self, repo_id: str) -> None:
         """Unregister (files untouched). RepoConflictError("runs_active") while runs are queued/running."""
-        raise NotImplementedError
+        async with self._lock:
+            self._row(repo_id)
+            ctx = self._contexts.get(repo_id)
+            if ctx is not None:
+                running, queued = RunIndex(ctx.project, ctx.engine).counts()
+                if running or queued:
+                    raise RepoConflictError(
+                        "runs_active", f"'{repo_id}' has {running + queued} queued or running runs", repo_id
+                    )
+            await self._close(repo_id)
+            self._states.pop(repo_id, None)
+            with Session(self._home_engine) as s:
+                s.exec(delete(RepoRow).where(col(RepoRow.id) == repo_id))  # type: ignore[call-overload]
+                s.commit()
+            if get_last_repo(self.home) == repo_id:
+                _set_last_repo(self.home, None)
+        self._publish()
 
     def set_last_repo(self, repo_id: str) -> None:
-        raise NotImplementedError
+        self._row(repo_id)
+        _set_last_repo(self.home, repo_id)

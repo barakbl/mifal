@@ -1,4 +1,4 @@
-"""Phase 2 HTTP API: board, issues, runs, runtime control, settings, doctor, SSE (docs/phase2.md §10)."""
+"""Repo-scoped HTTP API: board, issues, runs, runtime control, settings, doctor (docs/multirepo.md §6)."""
 
 from __future__ import annotations
 
@@ -7,9 +7,9 @@ import json
 from pathlib import Path
 from typing import Annotated, Protocol
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi import Path as PathParam
-from fastapi.responses import JSONResponse, PlainTextResponse, Response, StreamingResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel, ValidationError
 from sqlalchemy import Engine
 from sqlmodel import Session
@@ -19,7 +19,7 @@ from .. import doctor as doctor_mod
 from .. import graph, settings as settings_mod
 from ..config import Project
 from ..db import IssueRow
-from ..runtime.bus import EventBus
+from ..runtime.bus import ScopedBus
 from ..runtime.engine import GitHubNotConfigured
 from ..runtime.paths import (
     BLOB_RE,
@@ -51,7 +51,8 @@ from ..schemas import (
     RunEvent,
     RunRecord,
     RunSummary,
-    RuntimeSettings,
+    RepoSettings,
+    RepoSettingsView,
     RuntimeStatus,
     StepDetail,
     TracePage,
@@ -59,7 +60,7 @@ from ..schemas import (
     VerdictOutput,
 )
 from ..store import FactoryInvalid, FactoryNotFound, load_factory_file
-from .sse import SSE_HEADERS, event_stream
+from .deps import ctx_of, resolve_ctx
 
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_TRACE_LIMIT = 1000
@@ -108,29 +109,29 @@ SeqParam = Annotated[int, PathParam(ge=1)]
 StepParam = Annotated[str, PathParam(pattern=STEP_ID_PATTERN)]
 IssueParam = Annotated[int, PathParam(ge=1)]
 
-router = APIRouter(prefix="/api")
+router = APIRouter(prefix="/api/repos/{repo}", dependencies=[Depends(resolve_ctx)])
 
 
 # -- dependencies ------------------------------------------------------------------------------
 
 
 def _project(request: Request) -> Project:
-    return request.app.state.project
+    return ctx_of(request).project
 
 
 def _engine(request: Request) -> Engine:
-    return request.app.state.engine
+    return ctx_of(request).engine
 
 
 def _runtime(request: Request) -> RuntimeLike:
-    runtime = request.app.state.runtime
+    runtime = ctx_of(request).runtime
     if runtime is None:
         raise HTTPException(503, "the runtime is disabled")
     return runtime
 
 
-def _bus(request: Request) -> EventBus:
-    return request.app.state.bus
+def _bus(request: Request) -> ScopedBus:
+    return ctx_of(request).bus
 
 
 def _paths(request: Request) -> RuntimePaths:
@@ -437,20 +438,23 @@ def set_active_factory(body: ActiveFactoryRequest, request: Request) -> Response
 
 
 @router.get("/settings")
-def get_settings(request: Request) -> RuntimeSettings:
-    return settings_mod.load_settings(_project(request), apply_env=False)
+def get_settings(request: Request) -> RepoSettingsView:
+    return settings_mod.repo_settings_view(_project(request))
 
 
 @router.put("/settings")
-def put_settings(body: RuntimeSettings, request: Request) -> RuntimeSettings:
-    saved = settings_mod.save_settings(_project(request), body)
-    _bus(request).runtime()
+def put_settings(body: RepoSettings, request: Request) -> RepoSettingsView:
+    saved = settings_mod.save_repo_settings(_project(request), body)
+    bus = _bus(request)
+    bus.runtime()
+    bus.board()
     return saved
 
 
 @router.get("/doctor")
 def get_doctor(request: Request) -> DoctorReport:
-    return doctor_mod.run(_project(request), request.app.state.runtime, _engine(request))
+    ctx = ctx_of(request)
+    return doctor_mod.run(ctx.project, ctx.runtime, ctx.engine)
 
 
 @router.post("/explore")
@@ -459,13 +463,3 @@ async def explore(request: Request) -> RunSummary:
         return await _runtime(request).start_explore()
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
-
-
-# -- live events -------------------------------------------------------------------------------
-
-
-@router.get("/events")
-async def events(request: Request) -> StreamingResponse:
-    stream = event_stream(_bus(request), request.is_disconnected, request.app.state.stopping)
-    return StreamingResponse(stream, media_type="text/event-stream", headers=SSE_HEADERS)
-

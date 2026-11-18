@@ -2,20 +2,23 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api, qk } from '@/lib/api/client'
 import type { RuntimeStatus } from '@/lib/api/types'
+import { useRepoId } from '@/lib/repo'
 
 /** Runtime status, kept fresh by SSE `runtime` events (and a slow poll as a fallback). */
 export function useRuntime() {
-  return useQuery({ queryKey: qk.runtime, queryFn: api.getRuntime, refetchInterval: 30_000 })
+  const repo = useRepoId()
+  return useQuery({ queryKey: qk.runtime(repo), queryFn: () => api.getRuntime(repo), refetchInterval: 30_000 })
 }
 
 /** "Sync now": runs a GitHub sync and refreshes the board. */
 export function useSyncNow() {
   const qc = useQueryClient()
+  const repo = useRepoId()
   return useMutation({
-    mutationFn: api.sync,
+    mutationFn: () => api.sync(repo),
     onSuccess: (status: RuntimeStatus) => {
-      qc.setQueryData(qk.runtime, status)
-      void qc.invalidateQueries({ queryKey: qk.board })
+      qc.setQueryData(qk.runtime(repo), status)
+      void qc.invalidateQueries({ queryKey: qk.board(repo) })
       if (status.sync_error) toast.error('Sync finished with an error', { description: status.sync_error })
       else toast.success('Synced with GitHub')
     },
@@ -26,11 +29,12 @@ export function useSyncNow() {
 /** Pause / resume the runtime (pausing stops new runs from starting). */
 export function usePauseResume() {
   const qc = useQueryClient()
+  const repo = useRepoId()
   return useMutation({
-    mutationFn: (pause: boolean) => (pause ? api.pauseRuntime() : api.resumeRuntime()),
+    mutationFn: (pause: boolean) => (pause ? api.pauseRuntime(repo) : api.resumeRuntime(repo)),
     onSuccess: (status: RuntimeStatus, pause) => {
-      qc.setQueryData(qk.runtime, status)
-      void qc.invalidateQueries({ queryKey: qk.board })
+      qc.setQueryData(qk.runtime(repo), status)
+      void qc.invalidateQueries({ queryKey: qk.board(repo) })
       toast.success(pause ? 'Runtime paused' : 'Runtime resumed')
     },
     onError: (e: Error) => toast.error('Could not change the runtime', { description: e.message }),

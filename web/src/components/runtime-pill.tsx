@@ -11,6 +11,7 @@ import { usePauseResume, useRuntime, useSyncNow } from '@/hooks/use-runtime'
 import { useLiveStatus } from '@/lib/api/events'
 import { formatRelative, useNow } from '@/lib/format-run'
 import type { RuntimeStatus } from '@/lib/api/types'
+import { repoPath, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 
 export type PillKind = 'running' | 'idle' | 'paused' | 'external' | 'setup' | 'stopped'
@@ -70,6 +71,7 @@ function stateDetail(s: RuntimeStatus): string {
 }
 
 function PillBody({ status, onNavigate }: { status: RuntimeStatus; onNavigate: () => void }) {
+  const repo = useRepoId()
   const now = useNow(true, 15_000)
   const sync = useSyncNow()
   const pause = usePauseResume()
@@ -83,7 +85,7 @@ function PillBody({ status, onNavigate }: { status: RuntimeStatus; onNavigate: (
       </p>
       <Row icon={FactoryIcon} label="Active factory">
         {status.active_factory ? (
-          <Link to={`/f/${encodeURIComponent(status.active_factory)}`} onClick={onNavigate} className="inline-flex items-center gap-1 font-mono font-medium underline-offset-4 hover:underline">
+          <Link to={repoPath(repo, `/f/${encodeURIComponent(status.active_factory)}`)} onClick={onNavigate} className="inline-flex items-center gap-1 font-mono font-medium underline-offset-4 hover:underline">
             {status.active_factory}
           </Link>
         ) : (
@@ -117,7 +119,7 @@ function PillBody({ status, onNavigate }: { status: RuntimeStatus; onNavigate: (
           {paused ? <PlayIcon /> : <PauseIcon />} {paused ? 'Resume' : 'Pause'}
         </Button>
       </div>
-      <Link to="/settings" onClick={onNavigate} className={cn(buttonVariants({ variant: 'ghost' }), 'justify-start text-muted-foreground')}>
+      <Link to={repoPath(repo, '/settings')} onClick={onNavigate} className={cn(buttonVariants({ variant: 'ghost' }), 'justify-start text-muted-foreground')}>
         <SettingsIcon /> Runtime settings
       </Link>
     </div>
@@ -126,6 +128,7 @@ function PillBody({ status, onNavigate }: { status: RuntimeStatus; onNavigate: (
 
 /** Header pill showing runtime state; a popover has details and quick actions. */
 export function RuntimePill({ className }: { className?: string }) {
+  const repo = useRepoId()
   const { data, isPending, isError } = useRuntime()
   const connected = useLiveStatus((s) => s.connected)
   const navigate = useNavigate()
@@ -154,7 +157,7 @@ export function RuntimePill({ className }: { className?: string }) {
             ? (e) => {
                 // Setup needs attention: go straight to the place that fixes it.
                 e.preventDefault()
-                navigate(setupOnlyFactory ? '/' : '/settings')
+                navigate(repoPath(repo, setupOnlyFactory ? '' : '/settings'))
               }
             : undefined
         }

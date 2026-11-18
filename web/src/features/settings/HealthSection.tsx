@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api, qk } from '@/lib/api/client'
 import type { DoctorCheck } from '@/lib/api/types'
+import { useOptionalRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 
 const STATUS = {
@@ -57,8 +58,18 @@ function CheckRow({ check }: { check: DoctorCheck }) {
   )
 }
 
-export function HealthSection() {
-  const q = useQuery({ queryKey: qk.doctor, queryFn: api.getDoctor, staleTime: 30_000 })
+/**
+ * Doctor checks. `repo` picks the scope: a repo id = machine + that repo's checks; `null` = machine checks only
+ * (global settings); omitted = the repo in the URL if any, else machine checks.
+ */
+export function HealthSection({ repo: repoProp }: { repo?: string | null } = {}) {
+  const urlRepo = useOptionalRepoId()
+  const repo = repoProp === undefined ? urlRepo : repoProp
+  const q = useQuery({
+    queryKey: repo ? qk.doctor(repo) : qk.machineDoctor,
+    queryFn: () => (repo ? api.getDoctor(repo) : api.getMachineDoctor()),
+    staleTime: 30_000,
+  })
   const checks = q.data?.checks ?? []
   const problems = checks.filter((c) => c.status !== 'ok').length
   const worstError = checks.some((c) => c.status === 'error')

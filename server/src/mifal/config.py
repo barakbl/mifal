@@ -15,10 +15,8 @@ DEFAULT_DB_PATH = ".mifal/mifal.db"
 
 
 def default_config() -> dict[str, Any]:
-    return {
-        "db_path": DEFAULT_DB_PATH,
-        "server": {"host": DEFAULT_HOST, "port": DEFAULT_PORT},
-    }
+    """Per-repo config defaults. Phase 3: nothing is written by default (host/port are global settings)."""
+    return {}
 
 
 @dataclass(frozen=True)
@@ -51,23 +49,10 @@ class Project:
     def factories_dir(self) -> Path:
         return self.mifal_dir / "factories"
 
-    # PHASE 3: core_web_dir, host and port are removed (no per-repo install; host/port are GlobalSettings).
-    @property
-    def core_web_dir(self) -> Path:
-        return self.mifal_dir / ".core" / "web"
-
     @property
     def db_path(self) -> Path:
         p = Path(str(self.config.get("db_path") or DEFAULT_DB_PATH)).expanduser()
         return p if p.is_absolute() else self.root / p
-
-    @property
-    def host(self) -> str:
-        return str((self.config.get("server") or {}).get("host") or DEFAULT_HOST)
-
-    @property
-    def port(self) -> int:
-        return int((self.config.get("server") or {}).get("port") or DEFAULT_PORT)
 
 
 def resolve_project_dir(path: str | os.PathLike[str] | None = None) -> Path:
@@ -82,6 +67,5 @@ def load_project(path: str | os.PathLike[str] | None = None, home: Path | None =
     if cfg_path.is_file():
         loaded = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
         if isinstance(loaded, dict):
-            server = {**cfg["server"], **(loaded.get("server") or {})}
-            cfg = {**cfg, **loaded, "server": server}
+            cfg = {**cfg, **loaded}
     return Project(root=root, config=cfg, home=home)

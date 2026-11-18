@@ -32,7 +32,7 @@ from ..schemas import (
     VerdictOutput,
 )
 from .brief import Brief, BriefContext, FeedbackBrief, build_brief
-from .bus import EventBus
+from .bus import Bus
 from .deliver import DeliverEnv, RunFailure, deliver
 from .labels import LabelChange, apply, final_label, on_edge, on_failure, on_start, on_success, trigger_label
 from .paths import (
@@ -121,7 +121,7 @@ def initial_frontier(factory: Factory | None, kind: str) -> list[Activation]:
 class ExecEnv:
     project: Project
     engine: Engine
-    bus: EventBus
+    bus: Bus
     ports: Ports
     index: RunIndex
     settings: RuntimeSettings

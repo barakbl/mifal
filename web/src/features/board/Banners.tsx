@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { usePauseResume } from '@/hooks/use-runtime'
 import type { RuntimeStatus, SetupNeed } from '@/lib/api/types'
+import { repoPath, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 
 export const SETUP_COPY: Record<SetupNeed, string> = {
@@ -31,6 +32,7 @@ function Banner({ tone, icon, children, action }: { tone: 'warn' | 'fail'; icon:
 
 /** Paused, sync error and setup banners above the board. `no_active_factory` is handled by onboarding. */
 export function BoardBanners({ runtime }: { runtime: RuntimeStatus }) {
+  const repo = useRepoId()
   const pause = usePauseResume()
   const needs = runtime.needs_setup.filter((n) => n !== 'no_active_factory')
   const paused = runtime.state === 'paused'
@@ -54,7 +56,7 @@ export function BoardBanners({ runtime }: { runtime: RuntimeStatus }) {
         <Banner
           tone="fail"
           icon={<TriangleAlertIcon className="size-4" />}
-          action={<Link to="/settings" className="text-sm font-medium underline underline-offset-4">Open settings</Link>}
+          action={<Link to={repoPath(repo, '/settings')} className="text-sm font-medium underline underline-offset-4">Open settings</Link>}
         >
           <strong className="font-medium">{runtime.sync_error.startsWith('The active factory') ? 'Factory problem.' : 'GitHub sync failed.'}</strong>{' '}
           <span className="break-words text-muted-foreground">{runtime.sync_error}</span>
@@ -64,7 +66,7 @@ export function BoardBanners({ runtime }: { runtime: RuntimeStatus }) {
         <Banner
           tone="fail"
           icon={<TriangleAlertIcon className="size-4" />}
-          action={<Link to="/settings" className="text-sm font-medium underline underline-offset-4">Fix in settings</Link>}
+          action={<Link to={repoPath(repo, '/settings')} className="text-sm font-medium underline underline-offset-4">Fix in settings</Link>}
         >
           <strong className="font-medium">Setup needed.</strong> <span className="text-muted-foreground">{needs.map((n) => SETUP_COPY[n]).join(' ')}</span>
         </Banner>

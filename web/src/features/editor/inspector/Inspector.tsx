@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea'
 import { api, qk } from '@/lib/api/client'
 import { NODE_OUTCOMES, type FactoryEdge, type FactoryNode, type Outcome } from '@/lib/api/types'
+import { useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { useEditorActions } from '../actions'
 import { useEditor, useEditorStoreApi } from '../lib/context'
@@ -230,6 +231,7 @@ function FeedbackTargetField({ node, patch, id }: { node: Extract<FactoryNode, {
 }
 
 function AgentFields({ node, patch, idPrefix }: { node: Extract<FactoryNode, { type: 'agent' }>; patch: (p: { agent?: string | null; model?: string | null }) => void; idPrefix: string }) {
+  const repo = useRepoId()
   const agents = useAgents()
   // explorer agents only run in the fixed explore pipeline, never in a factory
   const options = (agents.data ?? [])
@@ -237,8 +239,8 @@ function AgentFields({ node, patch, idPrefix }: { node: Extract<FactoryNode, { t
     .map((a) => ({ value: a.file, label: a.name, description: a.description || a.file, chip: a.role ?? undefined }))
   const selected = agents.data?.find((a) => a.file === node.agent)
   const detail = useQuery({
-    queryKey: qk.agent(node.agent ?? ''),
-    queryFn: () => api.getAgent(node.agent!),
+    queryKey: qk.agent(repo, node.agent ?? ''),
+    queryFn: () => api.getAgent(repo, node.agent!),
     enabled: !!node.agent,
     staleTime: 30_000,
     retry: false,
@@ -280,14 +282,15 @@ function PreviewLoading() {
 }
 
 function CheckFields({ node, patch }: { node: Extract<FactoryNode, { type: 'check' }>; patch: (p: { check_id?: number | null }) => void }) {
+  const repo = useRepoId()
   const checks = useChecks()
   const options = (checks.data ?? []).map((c) => ({
     value: String(c.id), label: c.path, description: c.missing ? 'File missing on disk' : `Check #${c.id}`, warn: c.missing, mono: true,
   }))
   const selected = checks.data?.find((c) => c.id === node.check_id)
   const detail = useQuery({
-    queryKey: qk.check(node.check_id ?? -1),
-    queryFn: () => api.getCheck(node.check_id!),
+    queryKey: qk.check(repo, node.check_id ?? -1),
+    queryFn: () => api.getCheck(repo, node.check_id!),
     enabled: node.check_id != null,
     staleTime: 30_000,
     retry: false,

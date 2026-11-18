@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import pytest
 
+from api_helpers import R
+
 
 def test_seed_agents_listed(client):
-    r = client.get("/api/agents")
+    r = client.get(f"{R}/agents")
     assert r.status_code == 200
     by_file = {a["file"]: a for a in r.json()}
     assert set(by_file) == {
@@ -16,7 +18,7 @@ def test_seed_agents_listed(client):
 
 
 def test_agent_detail(client):
-    r = client.get("/api/agents/agent-coder.md")
+    r = client.get(f"{R}/agents/agent-coder.md")
     assert r.status_code == 200
     d = r.json()
     assert d["file"] == "agent-coder.md" and d["name"] == "Coder"
@@ -29,7 +31,7 @@ def test_agent_fallback_name_and_no_frontmatter(client, project):
     (project.agents_dir / "agent-broken.md").write_text("---\n: [oops\n---\nbody")
     (project.agents_dir / "agent-partial.md").write_text("---\ndescription: hi\n---\nbody")
     (project.agents_dir / "notes.txt").write_text("ignored")
-    by_file = {a["file"]: a for a in client.get("/api/agents").json()}
+    by_file = {a["file"]: a for a in client.get(f"{R}/agents").json()}
     assert by_file["agent-code-fixer.md"]["name"] == "Code Fixer"
     assert by_file["agent-code-fixer.md"]["model"] is None
     assert by_file["agent-code-fixer.md"]["description"] == ""
@@ -40,7 +42,7 @@ def test_agent_fallback_name_and_no_frontmatter(client, project):
 
 
 def test_agent_404(client):
-    assert client.get("/api/agents/agent-ghost.md").status_code == 404
+    assert client.get(f"{R}/agents/agent-ghost.md").status_code == 404
 
 
 @pytest.mark.parametrize(
@@ -57,7 +59,7 @@ def test_agent_404(client):
     ],
 )
 def test_agent_path_traversal_rejected(client, path):
-    r = client.get(f"/api/agents/{path}")
+    r = client.get(f"{R}/agents/{path}")
     assert r.status_code in (400, 404)
     assert "detail" in r.json()
     assert "mifal" not in r.text.lower() or r.status_code != 200
@@ -66,7 +68,7 @@ def test_agent_path_traversal_rejected(client, path):
 def test_traversal_does_not_leak_file(client, project):
     (project.mifal_dir / "secret.md").write_text("TOP SECRET")
     for p in ("../secret.md", "..%2Fsecret.md"):
-        r = client.get(f"/api/agents/{p}")
+        r = client.get(f"{R}/agents/{p}")
         assert "TOP SECRET" not in r.text
 
 
@@ -74,13 +76,13 @@ def test_agent_symlink_escape_rejected(client, project, tmp_path):
     outside = tmp_path / "outside.md"
     outside.write_text("OUTSIDE")
     (project.agents_dir / "agent-link.md").symlink_to(outside)
-    r = client.get("/api/agents/agent-link.md")
+    r = client.get(f"{R}/agents/agent-link.md")
     assert r.status_code == 400
     assert "OUTSIDE" not in r.text
 
 
 def test_checks_seeded(client):
-    r = client.get("/api/checks")
+    r = client.get(f"{R}/checks")
     assert r.status_code == 200
     items = r.json()
     assert [c["path"] for c in items] == ["lint.sh", "run-tests.sh"] or {
@@ -92,47 +94,47 @@ def test_checks_seeded(client):
 
 
 def test_check_detail(client):
-    items = {c["path"]: c for c in client.get("/api/checks").json()}
-    r = client.get(f"/api/checks/{items['lint.sh']['id']}")
+    items = {c["path"]: c for c in client.get(f"{R}/checks").json()}
+    r = client.get(f"{R}/checks/{items['lint.sh']['id']}")
     assert r.status_code == 200
     d = r.json()
     assert d["content"].startswith("#!/usr/bin/env bash")
     assert d["missing"] is False
-    assert client.get("/api/checks/99999").status_code == 404
-    assert client.get("/api/checks/abc").status_code == 422
+    assert client.get(f"{R}/checks/99999").status_code == 404
+    assert client.get(f"{R}/checks/abc").status_code == 422
 
 
 def test_checks_scan_new_py_and_sh_ignores_others(client, project):
-    before = {c["path"]: c["id"] for c in client.get("/api/checks").json()}
+    before = {c["path"]: c["id"] for c in client.get(f"{R}/checks").json()}
     (project.checks_dir / "types.py").write_text("print('{}')")
     (project.checks_dir / "extra.sh").write_text("echo")
     (project.checks_dir / "README.md").write_text("x")
     (project.checks_dir / ".hidden.sh").write_text("x")
-    after = {c["path"]: c["id"] for c in client.get("/api/checks").json()}
+    after = {c["path"]: c["id"] for c in client.get(f"{R}/checks").json()}
     assert set(after) == set(before) | {"types.py", "extra.sh"}
     for k, v in before.items():
         assert after[k] == v  # ids are stable
     # idempotent
-    assert {c["path"]: c["id"] for c in client.get("/api/checks").json()} == after
+    assert {c["path"]: c["id"] for c in client.get(f"{R}/checks").json()} == after
 
 
 def test_checks_missing_and_reappear(client, project):
-    items = {c["path"]: c for c in client.get("/api/checks").json()}
+    items = {c["path"]: c for c in client.get(f"{R}/checks").json()}
     cid = items["lint.sh"]["id"]
     f = project.checks_dir / "lint.sh"
     content = f.read_text()
     f.unlink()
 
-    items = {c["path"]: c for c in client.get("/api/checks").json()}
+    items = {c["path"]: c for c in client.get(f"{R}/checks").json()}
     assert items["lint.sh"]["missing"] is True  # never deleted
     assert items["lint.sh"]["id"] == cid
-    d = client.get(f"/api/checks/{cid}").json()
+    d = client.get(f"{R}/checks/{cid}").json()
     assert d["missing"] is True and d["content"] is None
 
     f.write_text(content)
-    items = {c["path"]: c for c in client.get("/api/checks").json()}
+    items = {c["path"]: c for c in client.get(f"{R}/checks").json()}
     assert items["lint.sh"]["missing"] is False and items["lint.sh"]["id"] == cid
-    assert client.get(f"/api/checks/{cid}").json()["content"] == content
+    assert client.get(f"{R}/checks/{cid}").json()["content"] == content
 
 
 def test_check_runs_table_exists(project):

@@ -7,58 +7,65 @@ it, and outcomes (`done`, `pass`, `fail`) route the issue to the next step.
 Phase 1 delivers the **factory graph editor** (desktop and mobile) and the minimal FastAPI + SQLite backend
 behind it. Executing agents and checks comes in later phases. Full spec: [`docs/phase1.md`](docs/phase1.md).
 
-## Quick start
+## Install
 
 Requires [uv](https://docs.astral.sh/uv/), Node 20+ and npm.
+
+```sh
+scripts/install.sh            # builds the web UI, syncs the server, writes ~/.local/bin/mifal
+```
+
+The `mifal` command is a thin wrapper that runs the code in this clone (`MIFAL_BIN_DIR` changes the target
+folder; make sure it is on your `PATH`). One install manages many repos: the registry and global settings live in
+`~/.mifal/` (`$MIFAL_HOME` or `--home` override), and each repo keeps its own `<repo>/.mifal/`. The installer never
+touches `~/.mifal`. Upgrading from a phase-2 per-repo install: `mifal repo add <repo>` migrates it (removes
+`.mifal/.core` and the launcher, keeps runs and factories).
+
+## Usage
+
+```sh
+mifal repo add ~/dev/my-project      # register a repo; seeds .mifal/ and queues the explorer (real agent run)
+mifal repo add ~/dev/other --no-explore --id other --name "Other"
+mifal repo list                      # id, name, state, github, path
+mifal repo rename other other-app
+mifal repo remove other-app          # unregisters only; files stay
+mifal ui --open                      # every repo in one UI (host/port from global settings, default 127.0.0.1:8765)
+mifal run                            # headless engine for all repos; --repo ID (repeatable) selects some
+mifal run --repo my-project --once   # process the queue, then exit (progress lines are prefixed with the repo id)
+mifal doctor [--repo ID]             # machine checks (git, gh, Claude), plus the repo's checks with --repo
+mifal version
+```
+
+Needs `git`, an authenticated `gh` (`gh auth login`) and Claude credentials for the Agent SDK. A repo must be a
+git top level; GitHub is detected from `origin` (connect it later in the repo's settings when missing).
+
+## Develop
 
 ```sh
 scripts/dev.sh
 ```
 
-This seeds a sandbox project in `.sandbox/`, then runs the API on `127.0.0.1:8765` (auto-reload) and the Vite
-dev server on <http://localhost:5173> (with `/api` proxied). Ctrl+C stops both.
+Runs the API on `127.0.0.1:8765` (auto-reload) and the Vite dev server on <http://localhost:5173> (with `/api`
+proxied) against a throwaway home, `.sandbox-home/`, with the repo `.sandbox/` registered (`MIFAL_PROJECT=<dir>`
+registers another folder instead). Ctrl+C stops both. Dev never touches `~/.mifal`.
 
-## Install into a project
-
-```sh
-scripts/install-local.sh /path/to/project
-uv run --project /path/to/project/.mifal/.core/server mifal ui --project /path/to/project
-```
-
-The script builds the UI, copies it and the server source into `<project>/.mifal/.core/`, and runs
-`mifal init` (seeds agents, checks and a `default` template factory). It is idempotent.
-
-## Runtime
-
-The runtime watches the GitHub issues of the project's repo, runs the **active factory** on each Ready issue in
-its own git worktree with real Claude agents and check scripts, and opens a PR. Design: `docs/phase2.md`.
-
-```bash
-scripts/install-local.sh ~/dev/my-project     # copies mifal into <project>/.mifal and writes the launcher
-cd ~/dev/my-project
-.mifal/mifal ui                                # board, factories, settings at http://127.0.0.1:8765
-.mifal/mifal run --once                        # headless: process the queue, then exit
-```
-
-Needs `git`, an authenticated `gh` (`gh auth login`) and Claude credentials for the Agent SDK.
-
-- **Get issues onto the board.** Open the UI; the first time, choose **Explore this repo** (recommended) or
-  **Use the default template**. Then drag an issue from Backlog to Ready (or add the `mifal:ready` label on
-  GitHub). The board follows the run live; click a card for the timeline, traces, diffs and verdicts.
-- **Explore.** A read-only explorer agent inspects the repo and writes `.mifal/context/repo.md`, check scripts
-  `checks/<repo>-test.sh` (and lint/typecheck), tailored agents `agents/agent-<role>-<repo>.md`, and a new factory
-  `<repo>` saved as a draft. It is never activated for you: review it in the editor, save, then activate.
-- **What gets written.** `.mifal/runtime/` (runs, worktrees, traces; git-ignored), `.mifal/context/`,
-  `.mifal/checks/`, `.mifal/agents/`, `.mifal/factories/`. `mifal init` also writes `.mifal/.gitignore`
-  (`runtime/`, `.core/`, `mifal.db*`, factory drafts). Commit the rest to share factories with your team.
-- **Dev fake mode.** `scripts/dev.sh --fake` boots the API + web against `.sandbox-fake/`: a sample git repo with
-  a bare origin, a fake GitHub with ten issues and scripted fake agents. No network, no cost; it is the same
-  setup the Playwright e2e uses. `MIFAL_PROJECT=<dir> scripts/dev.sh` points the normal dev server at another
-  project (default `.sandbox/`).
+- **Fake mode.** `scripts/dev.sh --fake` uses `.sandbox-fake-home/` with two sample git repos (`.sandbox-fake/`
+  and `.sandbox-fake-2/`), each with its own bare origin and fake GitHub (ten issues, different slugs) and
+  scripted fake agents. No network, no cost; it is the same setup the Playwright e2e uses.
+- **Runtime.** The engine watches the GitHub issues of each repo, runs the **active factory** on each Ready issue
+  in its own git worktree with real Claude agents and check scripts, and opens a PR. All repos share a global
+  concurrency cap. Design: `docs/phase2.md`, `docs/multirepo.md`.
+- **Get issues onto the board.** Open the UI, pick a repo; the first time, choose **Explore this repo**
+  (recommended) or **Use the default template**. Then drag an issue from Backlog to Ready (or add the
+  `mifal:ready` label on GitHub). Click a card for the timeline, traces, diffs and verdicts.
+- **Explore.** A read-only explorer agent inspects the repo and writes `.mifal/context/repo.md`, check scripts,
+  tailored agents and a new factory saved as a draft. It is never activated for you: review, save, then activate.
+- **What gets written.** `<repo>/.mifal/runtime/` (runs, worktrees, traces; git-ignored), `context/`, `checks/`,
+  `agents/`, `factories/`, `config.yaml`. Commit the rest to share factories with your team.
 - **Live smoke test.** `scripts/make-playground.sh [owner]` creates the private repo `<owner>/mifal-playground`
-  (default owner `barakbl`) with a small Node app, installs mifal into `~/dev/mifal-playground` and files three
-  issues. `scripts/smoke-live.sh [clone] [issue]` labels one issue ready, runs `mifal run --once` and prints the
-  run folder and PR URL (exit code is non-zero on failure). It uses real Claude calls and costs money.
+  with a small Node app, registers `~/dev/mifal-playground` in your real mifal home and files three issues.
+  `scripts/smoke-live.sh [clone] [issue]` labels one issue ready, runs `mifal run --repo <id> --once` and prints
+  the run folder and PR URL. It uses real Claude calls and costs money.
 
 ## Layout
 
@@ -67,11 +74,11 @@ docs/phase1.md     specification
 server/            Python package `mifal` (uv, FastAPI, SQLModel, typer CLI, pytest)
 web/               React + Vite + TypeScript + Tailwind + shadcn/ui + React Flow
 web/e2e/           Playwright end-to-end tests
-scripts/           dev.sh, build.sh, install-local.sh
+scripts/           dev.sh, build.sh, install.sh
 ```
 
-Per project, mifal keeps its state under `<project>/.mifal/` (`config.yaml`, `mifal.db`, `agents/`,
-`checks/`, `factories/<name>/factory.yaml`).
+Per repo, mifal keeps its state under `<repo>/.mifal/` (`config.yaml`, `mifal.db`, `agents/`, `checks/`,
+`factories/<name>/factory.yaml`); the repo registry and global settings live in `~/.mifal/mifal.db`.
 
 ## Testing
 
@@ -82,12 +89,12 @@ cd web && npx playwright install chromium # once
 cd web && npx playwright test              # e2e (desktop-chromium + mobile)
 ```
 
-The e2e run builds the UI and boots an isolated backend on port 8790 against a throwaway project in the
-system temp dir. The HTML report lands in `web/playwright-report/`.
+The e2e run builds the UI and boots an isolated backend on port 8790 against a throwaway home with two
+repos in the system temp dir. The HTML report lands in `web/playwright-report/`.
 
 ## Roadmap
 
-1. **Phase 1** - factory graph editor, FastAPI + SQLite, `mifal init|ui`, local install, tests.
+1. **Phase 1** - factory graph editor, FastAPI + SQLite, `mifal ui`, local install, tests.
 2. **Phase 2** - explorer agent, executing agents and checks, recording `check_runs`.
 3. **Phase 3** - GitHub issue ingestion and label-driven transitions.
 4. **Phase 4** - kanban board, `curl | sh` installer, active-version tracking.

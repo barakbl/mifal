@@ -1,0 +1,214 @@
+import { useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ArrowDownIcon, ArrowUpIcon, ExternalLinkIcon, PencilIcon, PlusIcon, Trash2Icon } from 'lucide-react'
+import { Link } from 'react-router'
+import { toast } from 'sonner'
+import { RepoStatusDot } from '@/components/repo-status'
+import { SiteHeader } from '@/components/site-header'
+import { TAB_BAR_PAD } from '@/components/mobile-tab-bar'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
+import { useAddRepoDialog } from '@/features/repos/AddRepoDialog'
+import { GithubMark } from '@/features/repos/GithubMark'
+import { tildify } from '@/features/repos/lib'
+import { useRelocateRepoDialog } from '@/features/repos/RelocateRepoDialog'
+import { RemoveRepoDialog } from '@/features/repos/RemoveRepoDialog'
+import { RenameRepoDialog } from '@/features/repos/RenameRepoDialog'
+import { api, qk } from '@/lib/api/client'
+import type { GlobalSettings, RepoList, RepoSummary } from '@/lib/api/types'
+import { repoPath, useRepos } from '@/lib/repo'
+import { cn } from '@/lib/utils'
+import { DoctorPanel } from './DoctorPanel'
+import {
+  fromGlobalForm, isDirty, LIMIT_KEYS, SPECS, toGlobalForm, validateGlobal, type FormValues,
+} from './forms'
+import { FormSkeleton, LoadError, PageHeader, SaveBar, SectionCard, SectionNav, useScrollSpy } from './layout'
+import { ModelRow, NumRow, TextRow } from './rows'
+
+const SECTIONS = [
+  { id: 'repos', label: 'Repos' },
+  { id: 'defaults', label: 'Defaults' },
+  { id: 'health', label: 'Machine health' },
+] as const
+
+function StateBadge({ repo }: { repo: RepoSummary }) {
+  if (repo.state === 'ok') {
+    const s = repo.runtime?.state
+    const label = !repo.runtime ? 'Engine off' : s === 'paused' ? 'Paused' : s === 'external' ? 'Observer' : repo.runtime.needs_setup.length ? 'Setup needed' : 'Running'
+    return <Badge variant="secondary" className="h-5" data-testid="repo-state">{label}</Badge>
+  }
+  return <Badge variant="destructive" className="h-5" data-testid="repo-state">{repo.state === 'not_git' ? 'Not a git repo' : 'Missing'}</Badge>
+}
+
+function RepoRow({ repo, index, count, busy, onMove, onRename, onRemove }: {
+  repo: RepoSummary; index: number; count: number; busy: boolean
+  onMove: (index: number, dir: -1 | 1) => void
+  onRename: (r: RepoSummary) => void
+  onRemove: (r: RepoSummary) => void
+}) {
+  const relocate = useRelocateRepoDialog((s) => s.open)
+  const icon = 'max-md:size-11 md:size-8'
+  return (
+    <li data-testid="repo-row" data-repo={repo.id} className="flex flex-col gap-3 px-4 py-3.5 sm:px-5 md:flex-row md:items-center">
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <RepoStatusDot repo={repo} />
+          {repo.state === 'ok' ? (
+            <Link to={repoPath(repo.id)} className="rounded-sm text-sm font-medium outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50">{repo.name}</Link>
+          ) : (
+            <span className="text-sm font-medium text-muted-foreground">{repo.name}</span>
+          )}
+          <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">{repo.id}</code>
+          <StateBadge repo={repo} />
+        </div>
+        <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+          <span className="truncate font-mono" title={repo.path}>{tildify(repo.path)}</span>
+          {repo.github && <span className="inline-flex items-center gap-1"><GithubMark className="size-3" />{repo.github}</span>}
+        </div>
+      </div>
+      <div className="flex shrink-0 items-center gap-0.5 max-md:-mx-1.5">
+        <Button type="button" variant="ghost" size="icon" className={icon} aria-label={`Move ${repo.name} up`} disabled={busy || index === 0} onClick={() => onMove(index, -1)}><ArrowUpIcon /></Button>
+        <Button type="button" variant="ghost" size="icon" className={icon} aria-label={`Move ${repo.name} down`} disabled={busy || index === count - 1} onClick={() => onMove(index, 1)}><ArrowDownIcon /></Button>
+        <Button type="button" variant="ghost" size="icon" className={icon} aria-label={`Rename ${repo.name}`} onClick={() => onRename(repo)}><PencilIcon /></Button>
+        {repo.state !== 'ok' ? (
+          <Button type="button" variant="ghost" size="sm" className="max-md:h-11" onClick={() => relocate(repo.id)}>Relocate…</Button>
+        ) : (
+          <Link to={repoPath(repo.id, '/settings')} aria-label={`${repo.name} settings`} className={cn('inline-grid place-items-center rounded-lg text-sm outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50', icon)}><ExternalLinkIcon className="size-4" /></Link>
+        )}
+        <Button type="button" variant="ghost" size="icon" className={cn(icon, 'text-destructive hover:text-destructive')} aria-label={`Remove ${repo.name}`} onClick={() => onRemove(repo)}><Trash2Icon /></Button>
+      </div>
+    </li>
+  )
+}
+
+function ReposSection({ onRename, onRemove }: { onRename: (r: RepoSummary) => void; onRemove: (r: RepoSummary) => void }) {
+  const q = useRepos()
+  const qc = useQueryClient()
+  const openAdd = useAddRepoDialog((s) => s.open)
+  const repos = q.data?.repos ?? []
+  const move = useMutation({
+    mutationFn: ({ index, dir }: { index: number; dir: -1 | 1 }) => api.updateRepo(repos[index].id, { position: repos[index + dir].position }),
+    onMutate: ({ index, dir }) => {
+      qc.setQueryData<RepoList>(qk.repos, (old) => {
+        if (!old) return old
+        const list = [...old.repos]
+        ;[list[index], list[index + dir]] = [list[index + dir], list[index]]
+        return { ...old, repos: list }
+      })
+    },
+    onError: (e: Error) => toast.error('Could not reorder', { description: e.message }),
+    onSettled: () => { void qc.invalidateQueries({ queryKey: qk.repos }) },
+  })
+  return (
+    <SectionCard
+      id="repos"
+      title="Repos"
+      description="The repos mifal manages, in the order they appear in the switcher."
+      action={<Button type="button" size="sm" className="max-md:h-11" data-testid="settings-add-repo" onClick={openAdd}><PlusIcon /> Add repo</Button>}
+    >
+      {q.isPending ? (
+        <div className="space-y-3 p-4" aria-busy="true" aria-label="Loading repos">{[0, 1].map((i) => <Skeleton key={i} className="h-11" />)}</div>
+      ) : q.isError ? (
+        <p role="alert" className="p-4 text-sm text-destructive">Couldn’t load repos: {(q.error as Error).message}</p>
+      ) : repos.length === 0 ? (
+        <p data-testid="repos-empty" className="p-5 text-sm text-muted-foreground">No repos yet. Add one to get started.</p>
+      ) : (
+        <ul aria-label="Repos" className="divide-y">
+          {repos.map((r, i) => (
+            <RepoRow key={r.id} repo={r} index={i} count={repos.length} busy={move.isPending} onMove={(index, dir) => move.mutate({ index, dir })} onRename={onRename} onRemove={onRemove} />
+          ))}
+        </ul>
+      )}
+    </SectionCard>
+  )
+}
+
+function DefaultsForm({ data, children }: { data: GlobalSettings; children?: React.ReactNode }) {
+  const qc = useQueryClient()
+  const [values, setValues] = useState<FormValues>(() => toGlobalForm(data))
+  const [seen, setSeen] = useState(data)
+  const [showErrors, setShowErrors] = useState(false)
+  const [active, pick] = useScrollSpy(SECTIONS)
+
+  if (seen !== data) {
+    setSeen(data)
+    if (!isDirty(values, toGlobalForm(seen))) setValues(toGlobalForm(data))
+  }
+  const base = toGlobalForm(data)
+  const dirty = isDirty(values, base)
+  const allErrors = validateGlobal(values)
+  const errors = Object.fromEntries(Object.entries(allErrors).filter(([k]) => showErrors || (values[k] ?? '') !== (base[k] ?? '')))
+  const errorCount = Object.keys(allErrors).length
+  const set = (k: string, v: string) => setValues((f) => ({ ...f, [k]: v }))
+
+  const save = useMutation({
+    mutationFn: (body: GlobalSettings) => api.saveGlobalSettings(body),
+    onSuccess: (res) => {
+      qc.setQueryData(qk.globalSettings, res)
+      void qc.invalidateQueries({ queryKey: qk.repos })
+      setSeen(res)
+      setValues(toGlobalForm(res))
+      setShowErrors(false)
+      toast.success('Settings saved', { description: res.host !== data.host || res.port !== data.port ? 'Restart mifal for the new host or port to apply.' : undefined })
+    },
+    onError: (e: Error) => toast.error('Could not save settings', { description: e.message }),
+  })
+
+  const submit = (e?: React.FormEvent) => {
+    e?.preventDefault()
+    if (!dirty || save.isPending) return
+    if (errorCount > 0) { setShowErrors(true); return }
+    save.mutate(fromGlobalForm(values, data))
+  }
+
+  return (
+    <form onSubmit={submit} noValidate className="contents">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 md:grid-cols-[11rem_minmax(0,1fr)] md:gap-10">
+        <SectionNav sections={SECTIONS} active={active} onPick={pick} />
+        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-10">
+          {children}
+          <SectionCard id="defaults" title="Defaults" description="Every repo inherits these unless it overrides them in its own settings.">
+            <NumRow spec={SPECS.poll_interval_s} values={values} set={set} errors={errors} />
+            <NumRow spec={SPECS.max_concurrent_total} values={values} set={set} errors={errors} />
+            <ModelRow values={values} set={set} errors={errors} />
+            {LIMIT_KEYS.map((k) => <NumRow key={k} spec={SPECS[k]} values={values} set={set} errors={errors} />)}
+            <TextRow name="host" label="Host" testId="settings-host" values={values} set={set} errors={errors} help="Address mifal ui listens on. Applies after a restart." />
+            <TextRow name="port" label="Port" testId="settings-port" values={values} set={set} errors={errors} help="Port mifal ui listens on. Applies after a restart." />
+          </SectionCard>
+          <DoctorPanel id="health" title="Machine health" description="What mifal needs on this machine, whatever the repo." queryKey={qk.machineDoctor} queryFn={api.getMachineDoctor} />
+        </div>
+      </div>
+      <SaveBar dirty={dirty} errorCount={errorCount} saving={save.isPending} onDiscard={() => { setValues(base); setShowErrors(false) }} />
+    </form>
+  )
+}
+
+export default function GlobalSettingsPage() {
+  const settings = useQuery({ queryKey: qk.globalSettings, queryFn: api.getGlobalSettings })
+  const [renaming, setRenaming] = useState<RepoSummary | null>(null)
+  const [removing, setRemoving] = useState<RepoSummary | null>(null)
+
+  return (
+    <div className={cn('min-h-dvh', TAB_BAR_PAD)}>
+      <SiteHeader />
+      <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6 sm:py-10">
+        <PageHeader title="Settings" description="Your repos, and the defaults they all inherit." />
+        {settings.isPending ? (
+          <FormSkeleton sections={3} />
+        ) : settings.isError ? (
+          <div className="grid gap-10">
+            <ReposSection onRename={setRenaming} onRemove={setRemoving} />
+            <LoadError title="Couldn’t load settings" error={settings.error as Error} onRetry={() => void settings.refetch()} retrying={settings.isFetching} />
+          </div>
+        ) : (
+          <DefaultsForm data={settings.data}>
+            <ReposSection onRename={setRenaming} onRemove={setRemoving} />
+          </DefaultsForm>
+        )}
+      </main>
+      <RenameRepoDialog repo={renaming} onClose={() => setRenaming(null)} />
+      <RemoveRepoDialog repo={removing} onClose={() => setRemoving(null)} />
+    </div>
+  )
+}

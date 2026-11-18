@@ -10,6 +10,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { api, HttpError, qk } from '@/lib/api/client'
 import type { ActivationError, RunSummary, RuntimeStatus } from '@/lib/api/types'
+import { repoPath, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { useBoardCtxOptional } from './context'
 
@@ -46,10 +47,11 @@ function OptionCard({
 /** Inline progress for the explorer run: watches `runs?ticket=explore` (kept live by SSE `run` events). */
 function ExploreProgress({ run, onOpen, onRetry, retrying }: { run: RunSummary; onOpen: () => void; onRetry: () => void; retrying: boolean }) {
   const navigate = useNavigate()
+  const repo = useRepoId()
   const done = run.status === 'succeeded'
   const detail = useQuery({
-    queryKey: qk.run('explore', run.seq),
-    queryFn: () => api.getRun('explore', run.seq),
+    queryKey: qk.run(repo, 'explore', run.seq),
+    queryFn: () => api.getRun(repo, 'explore', run.seq),
     enabled: done,
   })
   const factoryName = detail.data?.record.explore?.factory_name
@@ -71,7 +73,7 @@ function ExploreProgress({ run, onOpen, onRetry, retrying }: { run: RunSummary; 
         <p className="flex items-center gap-2 font-medium text-status-ok"><CheckCircle2Icon className="size-4" /> Draft factory ready</p>
         <p className="text-muted-foreground">The explorer wrote checks and agents for this repo. Nothing is active until you review and activate it.</p>
         <div className="flex gap-2">
-          <Button size="sm" disabled={!factoryName} data-testid="review-draft" onClick={() => factoryName && navigate(`/f/${encodeURIComponent(factoryName)}`)}>
+          <Button size="sm" disabled={!factoryName} data-testid="review-draft" onClick={() => factoryName && navigate(repoPath(repo, `/f/${encodeURIComponent(factoryName)}`))}>
             Review draft factory <ArrowRightIcon />
           </Button>
           <Button size="sm" variant="ghost" onClick={onOpen}>View run</Button>
@@ -94,28 +96,29 @@ function ExploreProgress({ run, onOpen, onRetry, retrying }: { run: RunSummary; 
 /** First-run screen when no factory is active. */
 export function Onboarding({ runtime }: { runtime: RuntimeStatus }) {
   const qc = useQueryClient()
+  const repo = useRepoId()
   const ctx = useBoardCtxOptional()
   const [activationError, setActivationError] = useState<ActivationError | null>(null)
   const needsRepo = runtime.needs_setup.includes('no_repo')
 
   const explore = useMutation({
-    mutationFn: api.explore,
+    mutationFn: () => api.explore(repo),
     onSuccess: (run) => {
-      qc.setQueryData<RunSummary[]>(qk.runs('explore'), (old = []) => [run, ...old.filter((r) => r.seq !== run.seq)])
-      void qc.invalidateQueries({ queryKey: qk.runs('explore') })
+      qc.setQueryData<RunSummary[]>(qk.runs(repo, 'explore'), (old = []) => [run, ...old.filter((r) => r.seq !== run.seq)])
+      void qc.invalidateQueries({ queryKey: qk.runs(repo, 'explore') })
     },
     onError: (e: Error) => toast.error('Could not start the explorer', { description: e.message }),
   })
-  const runs = useQuery({ queryKey: qk.runs('explore'), queryFn: () => api.listRuns('explore') })
+  const runs = useQuery({ queryKey: qk.runs(repo, 'explore'), queryFn: () => api.listRuns(repo, 'explore') })
   const latest = runs.data?.[0]
   const showProgress = !!latest
 
   const useDefault = useMutation({
-    mutationFn: () => api.setActiveFactory('default'),
+    mutationFn: () => api.setActiveFactory(repo, 'default'),
     onSuccess: (status) => {
       setActivationError(null)
-      qc.setQueryData(qk.runtime, status)
-      void qc.invalidateQueries({ queryKey: qk.board })
+      qc.setQueryData(qk.runtime(repo), status)
+      void qc.invalidateQueries({ queryKey: qk.board(repo) })
       toast.success('Default factory is active')
     },
     onError: (e: Error) => {
@@ -137,7 +140,7 @@ export function Onboarding({ runtime }: { runtime: RuntimeStatus }) {
       {needsRepo && (
         <p className="rounded-lg bg-muted/60 px-4 py-3 text-sm text-muted-foreground ring-1 ring-border ring-inset" data-testid="onboarding-no-repo">
           The board needs a GitHub remote to read issues from. Add an <code className="font-mono text-xs">origin</code> remote (or set the repository by hand) in{' '}
-          <Link to="/settings" className="font-medium text-foreground underline underline-offset-4">Settings</Link>, and the board will fill in.
+          <Link to={repoPath(repo, '/settings')} className="font-medium text-foreground underline underline-offset-4">Settings</Link>, and the board will fill in.
         </p>
       )}
 
@@ -193,7 +196,7 @@ export function Onboarding({ runtime }: { runtime: RuntimeStatus }) {
 
       <p className="text-center text-sm text-muted-foreground">
         Already have one in mind?{' '}
-        <Link to="/factories" className={cn(buttonVariants({ variant: 'link' }), 'h-auto p-0 text-sm')}>Choose another factory</Link>
+        <Link to={repoPath(repo, '/factories')} className={cn(buttonVariants({ variant: 'link' }), 'h-auto p-0 text-sm')}>Choose another factory</Link>
       </p>
     </div>
   )

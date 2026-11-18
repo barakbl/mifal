@@ -3,38 +3,43 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { api, qk } from '@/lib/api/client'
 import { onTrace } from '@/lib/api/events'
 import type { RunDetail, StepDetail, TraceEntry } from '@/lib/api/types'
+import { useRepoId } from '@/lib/repo'
 import { mergeEntries } from './lib/trace'
 
 export function useRun(ticket: string, seq: number, enabled = true) {
+  const repo = useRepoId()
   return useQuery<RunDetail>({
     enabled,
-    queryKey: qk.run(ticket, seq),
-    queryFn: () => api.getRun(ticket, seq),
+    queryKey: qk.run(repo, ticket, seq),
+    queryFn: () => api.getRun(repo, ticket, seq),
     // keep the previous data while refetching the same run (SSE can invalidate several times a second)
     placeholderData: (prev, prevQuery) => {
       const k = prevQuery?.queryKey
-      return k && k[1] === ticket && k[2] === seq ? prev : undefined
+      return k && k[1] === repo && k[3] === ticket && k[4] === seq ? prev : undefined
     },
   })
 }
 
 export function useRunList(ticket: string) {
-  return useQuery({ queryKey: qk.runs(ticket), queryFn: () => api.listRuns(ticket), placeholderData: keepPreviousData })
+  const repo = useRepoId()
+  return useQuery({ queryKey: qk.runs(repo, ticket), queryFn: () => api.listRuns(repo, ticket), placeholderData: keepPreviousData })
 }
 
 export function useStepDetail(ticket: string, seq: number, id: string, enabled = true) {
+  const repo = useRepoId()
   return useQuery<StepDetail>({
-    queryKey: qk.step(ticket, seq, id),
-    queryFn: () => api.getStep(ticket, seq, id),
+    queryKey: qk.step(repo, ticket, seq, id),
+    queryFn: () => api.getStep(repo, ticket, seq, id),
     enabled,
     placeholderData: keepPreviousData,
   })
 }
 
 export function useStepFile(ticket: string, seq: number, id: string, name: string, enabled = true) {
+  const repo = useRepoId()
   return useQuery<string>({
-    queryKey: qk.stepFile(ticket, seq, id, name),
-    queryFn: () => api.getStepFile(ticket, seq, id, name),
+    queryKey: qk.stepFile(repo, ticket, seq, id, name),
+    queryFn: () => api.getStepFile(repo, ticket, seq, id, name),
     enabled,
     staleTime: 60_000,
   })
@@ -52,6 +57,7 @@ export interface TraceState {
 
 /** Loads a step's trace in pages and appends live lines (SSE `trace` events + the step's line count). */
 export function useTrace(ticket: string, seq: number, step: string, live: boolean, lineHint: number): TraceState {
+  const repo = useRepoId()
   const [entries, setEntries] = useState<TraceEntry[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -66,7 +72,7 @@ export function useTrace(ticket: string, seq: number, step: string, live: boolea
     busy.current = true
     try {
       for (let i = 0; i < MAX_PAGES; i++) {
-        const page = await api.getTrace(ticket, seq, step, offset.current, PAGE)
+        const page = await api.getTrace(repo, ticket, seq, step, offset.current, PAGE)
         if (!alive.current) return
         if (page.entries.length) setEntries((cur) => mergeEntries(cur, page.entries))
         const moved = page.next_offset > offset.current
@@ -81,7 +87,7 @@ export function useTrace(ticket: string, seq: number, step: string, live: boolea
       if (alive.current) setLoading(false)
       if (again.current && alive.current) { again.current = false; void pullRef.current() }
     }
-  }, [ticket, seq, step])
+  }, [repo, ticket, seq, step])
   useEffect(() => { pullRef.current = pull }, [pull])
 
   useEffect(() => {
@@ -96,9 +102,9 @@ export function useTrace(ticket: string, seq: number, step: string, live: boolea
   useEffect(() => {
     if (!live) return
     return onTrace((e) => {
-      if (e.ticket === ticket && e.seq === seq && e.step === step && e.offset > offset.current) void pull()
+      if (e.repo === repo && e.ticket === ticket && e.seq === seq && e.step === step && e.offset > offset.current) void pull()
     })
-  }, [live, ticket, seq, step, pull])
+  }, [live, repo, ticket, seq, step, pull])
 
   // the step record reports how many lines exist: catch up if we missed events
   useEffect(() => {

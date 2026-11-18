@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router'
-import { PlusIcon, RotateCwIcon, SearchIcon, TriangleAlertIcon } from 'lucide-react'
+import { DownloadIcon, MoreHorizontalIcon, PlusIcon, RotateCwIcon, SearchIcon, TriangleAlertIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { FactoryGlyph } from '@/components/factory-glyph'
 import { SiteHeader } from '@/components/site-header'
@@ -10,12 +10,17 @@ import {
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api, qk } from '@/lib/api/client'
+import { repoPath, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { FactoryCard } from './FactoryCard'
 import { ActivationIssuesDialog, useActivateFactory, useRuntimeStatus } from './activation'
+import { ImportFactoryDialog, useImportFactoryDialog } from './ImportFactoryDialog'
 import { openNewFactory } from './NewFactoryDialog'
 
 const SEARCH_THRESHOLD = 6
@@ -55,6 +60,9 @@ function EmptyState() {
         <Button size="lg" variant="outline" className="h-10 px-4 max-md:h-11" onClick={() => openNewFactory({ source: 'empty' })}>
           Blank factory
         </Button>
+        <Button size="lg" variant="ghost" className="h-10 px-4 max-md:h-11" onClick={() => useImportFactoryDialog.getState().open()}>
+          <DownloadIcon /> Import from another repo…
+        </Button>
       </div>
     </div>
   )
@@ -63,21 +71,22 @@ function EmptyState() {
 export default function FactoriesPage() {
   const qc = useQueryClient()
   const navigate = useNavigate()
+  const repo = useRepoId()
   const runtime = useRuntimeStatus()
   const { activate, pending: activating } = useActivateFactory()
   const activeName = runtime.data?.active_factory ?? null
   const [query, setQuery] = useState('')
   const [toDelete, setToDelete] = useState<string | null>(null)
   const { data, isPending, isError, error, refetch, isFetching } = useQuery({
-    queryKey: qk.factories,
-    queryFn: api.listFactories,
+    queryKey: qk.factories(repo),
+    queryFn: () => api.listFactories(repo),
   })
 
   const del = useMutation({
-    mutationFn: (name: string) => api.deleteFactory(name),
+    mutationFn: (name: string) => api.deleteFactory(repo, name),
     onSuccess: (_, name) => {
-      qc.invalidateQueries({ queryKey: qk.factories })
-      qc.removeQueries({ queryKey: qk.factory(name) })
+      qc.invalidateQueries({ queryKey: qk.factories(repo) })
+      qc.removeQueries({ queryKey: qk.factory(repo, name) })
       toast.success(`Deleted ${name}`)
       setToDelete(null)
     },
@@ -138,6 +147,26 @@ export default function FactoriesPage() {
             <Button data-testid="new-factory-button" className="h-9 px-3 max-md:h-11" onClick={() => openNewFactory()}>
               <PlusIcon /> New factory
             </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    aria-label="More factory actions"
+                    data-testid="factories-menu"
+                    className="size-9 max-md:size-11"
+                  />
+                }
+              >
+                <MoreHorizontalIcon />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-60 max-md:[&_[data-slot=dropdown-menu-item]]:min-h-11">
+                <DropdownMenuItem data-testid="import-factory-menu-item" onClick={() => useImportFactoryDialog.getState().open()}>
+                  <DownloadIcon /> Import from another repo…
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         </div>
 
@@ -178,7 +207,9 @@ export default function FactoriesPage() {
         )}
       </main>
 
-      <ActivationIssuesDialog onOpenEditor={(n) => navigate(`/f/${encodeURIComponent(n)}`)} />
+      <ActivationIssuesDialog onOpenEditor={(n) => navigate(repoPath(repo, `/f/${encodeURIComponent(n)}`))} />
+
+      <ImportFactoryDialog />
 
       <AlertDialog open={toDelete !== null} onOpenChange={(o) => !o && setToDelete(null)}>
         <AlertDialogContent>

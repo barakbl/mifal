@@ -1,0 +1,170 @@
+import { RotateCcwIcon } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { cn } from '@/lib/utils'
+import { controlCls, describedBy, NumberField, SettingRow, useFieldIds } from './fields'
+import { INHERIT, toDisplay, type FormErrors, type FormValues, type NumSpec } from './forms'
+import { CUSTOM_MODEL, MODEL_PRESETS } from './model'
+
+export function OverrideBadge({ overridden }: { overridden: boolean }) {
+  return (
+    <span
+      data-testid="override-badge"
+      data-overridden={overridden}
+      className={cn(
+        'inline-flex h-5 items-center rounded-full px-2 text-[11px] font-medium ring-1 ring-inset',
+        overridden ? 'bg-brand/10 text-brand ring-brand/25' : 'bg-muted text-muted-foreground ring-border',
+      )}
+    >
+      {overridden ? 'Overridden' : 'Inherited'}
+    </span>
+  )
+}
+
+function ResetButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <Button type="button" variant="ghost" size="sm" data-testid="override-reset" aria-label={`Reset ${label} to inherited`} className="shrink-0 text-muted-foreground max-md:h-11 md:h-9" onClick={onClick}>
+      <RotateCcwIcon /> <span className="max-sm:sr-only">Reset</span>
+    </Button>
+  )
+}
+
+/** A numeric setting. With `inherit` it is an override: blank = inherited (shown as the placeholder). */
+export function NumRow({ spec, values, set, errors, inherit, extraHelp }: {
+  spec: NumSpec
+  values: FormValues
+  set: (k: string, v: string) => void
+  errors: FormErrors
+  /** raw inherited value (override mode) */
+  inherit?: number
+  extraHelp?: React.ReactNode
+}) {
+  const f = useFieldIds()
+  const err = errors[spec.key]
+  const value = values[spec.key] ?? ''
+  const override = inherit !== undefined
+  const overridden = override && value.trim() !== ''
+  const inheritedText = override ? `${toDisplay(spec, inherit)} ${spec.unit}` : null
+  return (
+    <SettingRow
+      label={spec.label}
+      htmlFor={f.id}
+      descId={f.descId}
+      error={err}
+      testId={`row-${spec.testId}`}
+      badge={override && <OverrideBadge overridden={overridden} />}
+      help={<>{spec.help}{override && <> Inherited value: <span className="font-medium text-foreground">{inheritedText}</span>.</>}{extraHelp}</>}
+    >
+      <div className="flex items-center gap-1.5">
+        <div className="min-w-0 flex-1">
+          <NumberField
+            id={f.id}
+            testId={`settings-${spec.testId}`}
+            inputMode={spec.int ? 'numeric' : 'decimal'}
+            value={value}
+            onChange={(v) => set(spec.key, v)}
+            unit={spec.unit}
+            placeholder={override ? toDisplay(spec, inherit) : undefined}
+            invalid={!!err}
+            describedby={describedBy(f.descId, true, !!err)}
+          />
+        </div>
+        {overridden && <ResetButton label={spec.label.toLowerCase()} onClick={() => set(spec.key, '')} />}
+      </div>
+    </SettingRow>
+  )
+}
+
+/** Model select (+ custom id). With `inheritLabel` it is an override and "inherit" is an option. */
+export function ModelRow({ values, set, errors, inheritLabel }: {
+  values: FormValues
+  set: (k: string, v: string) => void
+  errors: FormErrors
+  inheritLabel?: string
+}) {
+  const f = useFieldIds()
+  const c = useFieldIds()
+  const items = [
+    ...(inheritLabel ? [{ value: INHERIT, label: inheritLabel }] : []),
+    ...MODEL_PRESETS.map((m) => ({ value: m.value as string, label: m.label })),
+    { value: CUSTOM_MODEL, label: 'Custom model id…' },
+  ]
+  const err = errors.custom_model
+  const overridden = !!inheritLabel && values.model_choice !== INHERIT
+  return (
+    <SettingRow
+      label="Default model"
+      htmlFor={f.id}
+      descId={f.descId}
+      testId="row-model"
+      badge={!!inheritLabel && <OverrideBadge overridden={overridden} />}
+      help="Used by agents that don’t set their own model, and by nodes without an override."
+    >
+      <div className="flex items-center gap-1.5">
+        <div className="min-w-0 flex-1">
+          <Select value={values.model_choice} items={items} onValueChange={(v) => set('model_choice', v as string)}>
+            <SelectTrigger id={f.id} data-testid="settings-model" aria-describedby={describedBy(f.descId, true, false)} className={cn('w-full', controlCls)}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent alignItemWithTrigger={false}>
+              {items.map((m) => <SelectItem key={m.value} value={m.value} className="min-h-11 md:min-h-0">{m.label}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
+        {overridden && <ResetButton label="model" onClick={() => set('model_choice', INHERIT)} />}
+      </div>
+      {values.model_choice === CUSTOM_MODEL && (
+        <div className="mt-2">
+          <label htmlFor={c.id} className="sr-only">Custom model id</label>
+          <Input
+            id={c.id}
+            data-testid="settings-custom-model"
+            value={values.custom_model}
+            placeholder="model id"
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            aria-invalid={!!err || undefined}
+            aria-describedby={err ? `${c.descId}-err` : undefined}
+            onChange={(e) => set('custom_model', e.target.value)}
+            className={cn(controlCls, 'font-mono text-[13px]')}
+          />
+          <p id={`${c.descId}-err`} role={err ? 'alert' : undefined} className={cn('text-xs text-destructive', err && 'mt-1.5')}>{err}</p>
+        </div>
+      )}
+    </SettingRow>
+  )
+}
+
+export function TextRow({ name, label, help, values, set, errors, placeholder, testId, mono = true }: {
+  name: string
+  label: string
+  help: React.ReactNode
+  values: FormValues
+  set: (k: string, v: string) => void
+  errors: FormErrors
+  placeholder?: string
+  testId: string
+  mono?: boolean
+}) {
+  const f = useFieldIds()
+  const err = errors[name]
+  return (
+    <SettingRow label={label} htmlFor={f.id} descId={f.descId} error={err} help={help}>
+      <Input
+        id={f.id}
+        data-testid={testId}
+        value={values[name] ?? ''}
+        placeholder={placeholder}
+        autoComplete="off"
+        autoCapitalize="none"
+        spellCheck={false}
+        aria-invalid={!!err || undefined}
+        aria-describedby={describedBy(f.descId, true, !!err)}
+        onChange={(e) => set(name, e.target.value)}
+        className={cn(controlCls, mono && 'font-mono text-[13px]')}
+      />
+    </SettingRow>
+  )
+}

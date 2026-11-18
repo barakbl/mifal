@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ThemeProvider } from '@/app/theme'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { api, HttpError } from '@/lib/api/client'
+import { REPOS } from '@/test/repos'
 import FactoriesPage from './FactoriesPage'
 import { NewFactoryDialog, validateName } from './NewFactoryDialog'
 import { relativeTime } from './format'
@@ -16,14 +17,14 @@ vi.mock('@/lib/api/client', async (orig) => {
     ...mod,
     api: {
       listFactories: vi.fn(), createFactory: vi.fn(), deleteFactory: vi.fn(),
-      getRuntime: vi.fn(), setActiveFactory: vi.fn(), explore: vi.fn(), listRuns: vi.fn(),
+      getRuntime: vi.fn(), setActiveFactory: vi.fn(), explore: vi.fn(), listRuns: vi.fn(), listRepos: vi.fn(),
     },
   }
 })
 
 type Fn = ReturnType<typeof vi.fn>
 const mocked = api as unknown as Record<
-  'listFactories' | 'createFactory' | 'deleteFactory' | 'getRuntime' | 'setActiveFactory' | 'explore' | 'listRuns',
+  'listFactories' | 'createFactory' | 'deleteFactory' | 'getRuntime' | 'setActiveFactory' | 'explore' | 'listRuns' | 'listRepos',
   Fn
 >
 const runtime = (active_factory: string | null) => ({
@@ -37,11 +38,11 @@ function renderPage() {
     <ThemeProvider>
       <QueryClientProvider client={qc}>
         <TooltipProvider>
-          <MemoryRouter>
+          <MemoryRouter initialEntries={['/r/test/factories']}>
             <Routes>
-              <Route path="/" element={<><FactoriesPage /><NewFactoryDialog /></>} />
-              <Route path="/f/:name" element={<div>editor-stub</div>} />
-              <Route path="/runs/:ticket/:seq" element={<div>run-stub</div>} />
+              <Route path="/r/:repo/factories" element={<><FactoriesPage /><NewFactoryDialog /></>} />
+              <Route path="/r/:repo/f/:name" element={<div>editor-stub</div>} />
+              <Route path="/r/:repo/runs/:ticket/:seq" element={<div>run-stub</div>} />
             </Routes>
           </MemoryRouter>
         </TooltipProvider>
@@ -57,6 +58,7 @@ const summary = (name: string, extra = {}) => ({
 beforeEach(() => {
   vi.resetAllMocks()
   mocked.getRuntime.mockResolvedValue(runtime(null))
+  mocked.listRepos.mockResolvedValue(REPOS)
 })
 
 describe('FactoriesPage', () => {
@@ -98,7 +100,7 @@ describe('FactoriesPage', () => {
     await userEvent.type(input, 'newone')
     await userEvent.click(screen.getByTestId('new-factory-source-empty'))
     await userEvent.type(input, '{Enter}')
-    await waitFor(() => expect(mocked.createFactory).toHaveBeenCalledWith({ name: 'newone', source: 'empty' }))
+    await waitFor(() => expect(mocked.createFactory).toHaveBeenCalledWith('test', { name: 'newone', source: 'empty' }))
     expect(await screen.findByText('editor-stub')).toBeInTheDocument()
   })
 })
@@ -131,7 +133,7 @@ describe('active factory', () => {
     renderPage()
     await userEvent.click(await screen.findByTestId('factory-card-menu'))
     await userEvent.click(await screen.findByRole('menuitem', { name: /set as active/i }))
-    await waitFor(() => expect(mocked.setActiveFactory).toHaveBeenCalledWith('alpha'))
+    await waitFor(() => expect(mocked.setActiveFactory).toHaveBeenCalledWith('test', 'alpha'))
   })
 
   it('lists validation issues when activation is rejected (422)', async () => {
@@ -182,7 +184,7 @@ describe('explore option', () => {
     await openExplore()
     await userEvent.click(screen.getByTestId('new-factory-submit'))
     const note = await screen.findByTestId('explore-running')
-    expect(within(note).getByRole('link', { name: 'View it' })).toHaveAttribute('href', '/runs/explore/2')
+    expect(within(note).getByRole('link', { name: 'View it' })).toHaveAttribute('href', '/r/test/runs/explore/2')
   })
 })
 

@@ -7,12 +7,10 @@ import json
 from unittest.mock import patch
 
 import pytest
-from fastapi.testclient import TestClient
 from sqlmodel import Session
 
-from api_helpers import StubRuntime, stub_factory
+from api_helpers import R, StubRuntime, app_client, stub_factory
 from engine_stubs import Harness, ScriptedChecks, slow, wait_for
-from mifal.app import create_app
 from mifal.checks import scan_checks
 from mifal.config import Project
 from mifal.runtime.agent_fake import FakeAgentRunner
@@ -224,19 +222,19 @@ def test_run_files_and_issue_snapshot_are_redacted(tmp_path):
 @pytest.fixture
 def api(project: Project, web_dist):
     holder: list[StubRuntime] = []
-    with TestClient(create_app(project.root, web_dist=web_dist, runtime_factory=stub_factory(holder))) as c:
+    with app_client(project, web_dist, runtime_factory=stub_factory(holder)) as c:
         c.holder = holder  # type: ignore[attr-defined]
         yield c
 
 
 def test_settings_api_ignores_the_poll_env_override(api, monkeypatch):
     monkeypatch.setenv("MIFAL_POLL_INTERVAL_S", "1")
-    got = api.get("/api/settings").json()
-    assert got["poll_interval_s"] == 30
-    assert api.put("/api/settings", json=got).status_code == 200  # what GET returns can be saved back
-    r = api.put("/api/settings", json={**got, "base_branch": "--upload-pack=x"})
+    got = api.get(f"{R}/settings").json()
+    assert got["effective"]["poll_interval_s"] == 30
+    assert api.put(f"{R}/settings", json=got["overrides"]).status_code == 200  # what GET returns can be saved back
+    r = api.put(f"{R}/settings", json={"base_branch": "--upload-pack=x"})
     assert r.status_code == 422 and "base_branch" in r.json()["detail"]
-    r = api.put("/api/settings", json={**got, "default_model": "-x"})
+    r = api.put(f"{R}/settings", json={"default_model": "-x"})
     assert r.status_code == 422
     assert RuntimeSettings(base_branch="release/1.2").base_branch == "release/1.2"
 
@@ -252,34 +250,34 @@ def test_runtime_status_reports_the_poll_override(tmp_path, monkeypatch):
 def test_move_without_github_is_a_clean_409(tmp_path, project: Project, web_dist):
     from mifal.runtime.engine import Runtime
 
-    def make(p, engine, bus):
+    def make(ctx, slots, mode):
         ports = Ports(github=None, git=None, agents=FakeAgentRunner(None), checks=None, fake=True)  # type: ignore[arg-type]
-        return Runtime(p, engine, bus, ports=ports)
+        return Runtime(ctx.project, ctx.engine, ctx.bus, ports=ports, slots=slots, repo_id=ctx.id)
 
-    with TestClient(create_app(project.root, web_dist=web_dist, runtime_factory=make)) as c:
-        r = c.post("/api/issues/3/move", json={"to": "ready"})
+    with app_client(project, web_dist, runtime_factory=make) as c:
+        r = c.post(f"{R}/issues/3/move", json={"to": "ready"})
         assert r.status_code == 409 and "No GitHub repository is configured" in r.json()["detail"]
         assert "Settings" in r.json()["detail"]
 
 
 def test_host_and_origin_guard(project: Project, web_dist, monkeypatch):
     monkeypatch.setenv("MIFAL_BIND_HOST", "127.0.0.1")
-    with TestClient(create_app(project.root, web_dist=web_dist, runtime_factory=stub_factory())) as c:
+    with app_client(project, web_dist, runtime_factory=stub_factory()) as c:
         assert c.get("/api/health").status_code == 400  # Host "testserver": a DNS-rebinding page
         local = {"host": "127.0.0.1:8765"}
         assert c.get("/api/health", headers=local).status_code == 200
         assert c.get("/api/health", headers={"host": "[::1]:8765"}).status_code == 200
         evil = {**local, "origin": "https://evil.example"}
-        assert c.post("/api/runtime/pause", headers=evil).status_code == 403
-        assert c.get("/api/runtime", headers=evil).status_code == 200  # reads are harmless (and CORS-blocked)
+        assert c.post(f"{R}/runtime/pause", headers=evil).status_code == 403
+        assert c.get(f"{R}/runtime", headers=evil).status_code == 200  # reads are harmless (and CORS-blocked)
         same = {**local, "origin": "http://127.0.0.1:8765"}
-        assert c.post("/api/runtime/pause", headers=same).status_code == 200
+        assert c.post(f"{R}/runtime/pause", headers=same).status_code == 200
         dev = {**local, "origin": "http://localhost:5173"}
-        assert c.post("/api/runtime/resume", headers=dev).status_code == 200
+        assert c.post(f"{R}/runtime/resume", headers=dev).status_code == 200
     monkeypatch.setenv("MIFAL_BIND_HOST", "0.0.0.0")  # bound to every interface on purpose: no Host check
-    with TestClient(create_app(project.root, web_dist=web_dist, runtime_factory=stub_factory())) as c:
+    with app_client(project, web_dist, runtime_factory=stub_factory()) as c:
         assert c.get("/api/health").status_code == 200
-        assert c.post("/api/runtime/pause", headers={"origin": "https://evil.example"}).status_code == 403
+        assert c.post(f"{R}/runtime/pause", headers={"origin": "https://evil.example"}).status_code == 403
 
 
 def test_set_setting_is_safe_under_concurrent_first_writes(project: Project):

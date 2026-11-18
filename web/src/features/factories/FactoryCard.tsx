@@ -7,6 +7,7 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import type { FactorySummary } from '@/lib/api/types'
+import { repoPath, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { relativeTime } from './format'
 import { openDuplicateFactory } from './NewFactoryDialog'
@@ -19,7 +20,8 @@ export function FactoryCard({ factory, active = false, activating = false, onDel
   onActivate?: (name: string) => void
 }) {
   const navigate = useNavigate()
-  const href = `/f/${encodeURIComponent(factory.name)}`
+  const repo = useRepoId()
+  const href = repoPath(repo, `/f/${encodeURIComponent(factory.name)}`)
   const copyName = async () => {
     try {
       await navigator.clipboard.writeText(factory.name)

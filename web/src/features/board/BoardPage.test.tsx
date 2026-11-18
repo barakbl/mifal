@@ -9,6 +9,7 @@ import { api } from '@/lib/api/client'
 import type { Board } from '@/lib/api/types'
 import BoardPage from './BoardPage'
 import { bigBoard, makeBoard, RUNTIME } from './fixtures'
+import { REPOS } from '@/test/repos'
 
 vi.mock('@/features/runs/RunSheet', () => ({
   RunSheet: ({ ticket, seq }: { ticket: string; seq: number }) => <div data-testid="run-sheet">{ticket}/{seq}</div>,
@@ -20,26 +21,27 @@ vi.mock('@/lib/api/client', async (orig) => {
     api: {
       getBoard: vi.fn(), getRuntime: vi.fn(), moveIssue: vi.fn(), cancelIssue: vi.fn(), retryIssue: vi.fn(), sync: vi.fn(),
       getIssue: vi.fn(), listFactories: vi.fn(), listRuns: vi.fn(), explore: vi.fn(), setActiveFactory: vi.fn(), getRun: vi.fn(),
-      pauseRuntime: vi.fn(), resumeRuntime: vi.fn(),
+      pauseRuntime: vi.fn(), resumeRuntime: vi.fn(), listRepos: vi.fn(),
     },
   }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
-function setup(board: Board, path = '/') {
+function setup(board: Board, path = '') {
   m.getBoard.mockResolvedValue(board)
   m.getRuntime.mockResolvedValue(board.runtime)
   m.listFactories.mockResolvedValue([])
   m.listRuns.mockResolvedValue([])
+  m.listRepos.mockResolvedValue(REPOS)
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <ThemeProvider>
       <QueryClientProvider client={qc}>
         <TooltipProvider>
-          <MemoryRouter initialEntries={[path]}>
+          <MemoryRouter initialEntries={[`/r/test${path}`]}>
             <Routes>
-              <Route path="/" element={<BoardPage />} />
-              <Route path="/f/:name" element={<div>editor-stub</div>} />
+              <Route path="/r/:repo" element={<BoardPage />} />
+              <Route path="/r/:repo/f/:name" element={<div>editor-stub</div>} />
             </Routes>
           </MemoryRouter>
         </TooltipProvider>
@@ -83,7 +85,7 @@ describe('BoardPage', () => {
     m.listFactories.mockResolvedValue([])
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(
-      <ThemeProvider><QueryClientProvider client={qc}><TooltipProvider><MemoryRouter><BoardPage /></MemoryRouter></TooltipProvider></QueryClientProvider></ThemeProvider>,
+      <ThemeProvider><QueryClientProvider client={qc}><TooltipProvider><MemoryRouter initialEntries={['/r/test']}><Routes><Route path="/r/:repo" element={<BoardPage />} /></Routes></MemoryRouter></TooltipProvider></QueryClientProvider></ThemeProvider>,
     )
     expect(await screen.findByTestId('board-error')).toHaveTextContent('boom')
     m.getBoard.mockResolvedValue(makeBoard())
@@ -97,7 +99,7 @@ describe('BoardPage', () => {
     setup(b)
     await userEvent.click(await screen.findByTestId('card-menu-1'))
     await userEvent.click(await screen.findByTestId('action-send_ready'))
-    expect(m.moveIssue).toHaveBeenCalledWith(1, { to: 'ready', before: null })
+    expect(m.moveIssue).toHaveBeenCalledWith('test', 1, { to: 'ready', before: null })
   })
 
   it('rolls back and toasts when the move fails', async () => {
@@ -116,14 +118,14 @@ describe('BoardPage', () => {
     expect(await screen.findByText('Cancel the run for #5?')).toBeInTheDocument()
     expect(m.cancelIssue).not.toHaveBeenCalled()
     await userEvent.click(screen.getByTestId('cancel-confirm'))
-    await waitFor(() => expect(m.cancelIssue).toHaveBeenCalledWith(5))
+    await waitFor(() => expect(m.cancelIssue).toHaveBeenCalledWith('test', 5))
   })
 
   it('Retry button on a failed card retries from scratch', async () => {
     m.retryIssue.mockResolvedValue({})
     setup(makeBoard())
     await userEvent.click(await screen.findByTestId('retry-8'))
-    await waitFor(() => expect(m.retryIssue).toHaveBeenCalledWith(8, { mode: 'scratch' }))
+    await waitFor(() => expect(m.retryIssue).toHaveBeenCalledWith('test', 8, { mode: 'scratch' }))
   })
 
   it('clicking a card with a run opens the run sheet via ?run=', async () => {
@@ -133,7 +135,7 @@ describe('BoardPage', () => {
   })
 
   it('deep link ?run= opens the sheet; ?issue= opens the preview', async () => {
-    setup(makeBoard(), '/?run=7/1')
+    setup(makeBoard(), '?run=7/1')
     expect(await screen.findByTestId('run-sheet')).toHaveTextContent('7/1')
   })
 
@@ -143,7 +145,7 @@ describe('BoardPage', () => {
       labels: ['ui'], author: 'octocat', assignees: [], created_at: '2026-11-18T10:00:00Z', updated_at: '2026-11-18T10:00:00Z',
       comments: [{ author: 'dana', body: 'Sounds good', created_at: '2026-11-18T11:00:00Z' }], runs: [],
     })
-    setup(makeBoard(), '/?issue=1')
+    setup(makeBoard(), '?issue=1')
     await waitFor(() => expect(screen.getByTestId('issue-sheet-title')).toHaveTextContent('Add dark mode toggle'))
     expect(await screen.findByText('Sounds good')).toBeInTheDocument()
     expect(screen.getByTestId('issue-sheet-send')).toBeInTheDocument()
@@ -176,7 +178,7 @@ describe('BoardPage', () => {
     expect(screen.getByText('Recommended')).toBeInTheDocument()
     expect(screen.queryByTestId('column-backlog')).not.toBeInTheDocument()
     await userEvent.click(screen.getByTestId('use-default'))
-    await waitFor(() => expect(m.setActiveFactory).toHaveBeenCalledWith('default'))
+    await waitFor(() => expect(m.setActiveFactory).toHaveBeenCalledWith('test', 'default'))
   })
 
   it('onboarding lists activation issues on 422', async () => {

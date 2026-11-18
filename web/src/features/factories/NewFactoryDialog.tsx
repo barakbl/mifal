@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { api, HttpError, qk } from '@/lib/api/client'
 import { FACTORY_NAME_RE, type CreateFactoryRequest } from '@/lib/api/types'
+import { repoPath, useOptionalRepoId, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 
 type Source = 'template' | 'empty' | 'explore'
@@ -64,7 +65,13 @@ const SOURCES: { value: Source; title: string; text: string; icon: typeof FileIc
   },
 ]
 
+/** Mounted once in RootLayout; only renders inside a repo (its queries and navigation are repo-scoped). */
 export function NewFactoryDialog() {
+  const repo = useOptionalRepoId()
+  return repo ? <NewFactoryDialogInner key={repo} /> : null
+}
+
+function NewFactoryDialogInner() {
   const { open, setOpen, source: initSource, name: initName, copyFrom } = useNewFactoryDialog()
   const [name, setName] = useState('')
   const [source, setSource] = useState<Source>('template')
@@ -73,8 +80,9 @@ export function NewFactoryDialog() {
   const [runningExplore, setRunningExplore] = useState<{ seq: number | null } | null>(null)
   const qc = useQueryClient()
   const navigate = useNavigate()
+  const repo = useRepoId()
   const groupId = useId()
-  const { data } = useQuery({ queryKey: qk.factories, queryFn: api.listFactories, enabled: open })
+  const { data } = useQuery({ queryKey: qk.factories(repo), queryFn: () => api.listFactories(repo), enabled: open })
   const existing = (data ?? []).map((f) => f.name)
 
   // reset form whenever the dialog is (re)opened
@@ -89,31 +97,31 @@ export function NewFactoryDialog() {
   }, [open, initName, initSource, copyFrom])
 
   const mutation = useMutation({
-    mutationFn: (body: CreateFactoryRequest) => api.createFactory(body),
+    mutationFn: (body: CreateFactoryRequest) => api.createFactory(repo, body),
     onSuccess: (detail) => {
-      qc.invalidateQueries({ queryKey: qk.factories })
+      qc.invalidateQueries({ queryKey: qk.factories(repo) })
       toast.success(copyFrom ? `Duplicated as ${detail.name}` : `Created ${detail.name}`)
       setOpen(false)
-      navigate(`/f/${encodeURIComponent(detail.name)}`)
+      navigate(repoPath(repo, `/f/${encodeURIComponent(detail.name)}`))
     },
     onError: (e: Error) => toast.error('Could not create factory', { description: e.message }),
   })
 
   const explore = useMutation({
-    mutationFn: () => api.explore(),
+    mutationFn: () => api.explore(repo),
     onSuccess: (run) => {
-      qc.invalidateQueries({ queryKey: qk.runtime })
-      qc.invalidateQueries({ queryKey: qk.board })
-      qc.invalidateQueries({ queryKey: qk.runs('explore') })
+      qc.invalidateQueries({ queryKey: qk.runtime(repo) })
+      qc.invalidateQueries({ queryKey: qk.board(repo) })
+      qc.invalidateQueries({ queryKey: qk.runs(repo, 'explore') })
       toast.success('Exploring the repo', { description: 'The draft factory appears when the run finishes.' })
       setOpen(false)
-      navigate(`/runs/explore/${run.seq}`)
+      navigate(repoPath(repo, `/runs/explore/${run.seq}`))
     },
     onError: async (e: Error) => {
       if (e instanceof HttpError && e.status === 409) {
         let seq: number | null = null
         try {
-          const runs = await api.listRuns('explore')
+          const runs = await api.listRuns(repo, 'explore')
           seq = (runs.find((r) => r.status === 'running' || r.status === 'queued') ?? runs[0])?.seq ?? null
         } catch { /* link falls back to the plain message */ }
         setRunningExplore({ seq })
@@ -213,7 +221,7 @@ export function NewFactoryDialog() {
             An explore run is already in progress.{' '}
             {runningExplore.seq != null && (
               <Link
-                to={`/runs/explore/${runningExplore.seq}`}
+                to={repoPath(repo, `/runs/explore/${runningExplore.seq}`)}
                 onClick={() => setOpen(false)}
                 className="font-medium underline underline-offset-2"
               >

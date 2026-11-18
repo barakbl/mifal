@@ -2,56 +2,25 @@
 
 import asyncio
 import os
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
-from fastapi import Path as PathParam
+from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
-from sqlalchemy import Engine
-from sqlmodel import Session
 
-from . import __version__, agents, checks
-from .api.runtime_routes import RuntimeLike
+from . import __version__, home as home_mod
+from . import hub as hub_mod
+from .api.global_routes import router as global_router
+from .api.repo_routes import router as repo_router
 from .api.runtime_routes import router as runtime_router
 from .api.sse import install_server_exit_hook
-from .config import Project, load_project
-from .db import Check, create_tables, make_engine
-from .runtime.bus import EventBus
-from .runtime.engine import Runtime
 from .runtime.ports import GitHubError
-from .schemas import (
-    FACTORY_NAME_PATTERN,
-    AgentDetail,
-    AgentSummary,
-    CheckDetail,
-    CheckSummary,
-    CreateContent,
-    CreateCopy,
-    CreateEmpty,
-    CreateFactoryRequest,
-    CreateTemplate,
-    DraftSaved,
-    Factory,
-    FactoryDetail,
-    FactorySummary,
-    Health,
-)
-from .store import (
-    FactoryExists,
-    FactoryInvalid,
-    FactoryNotFound,
-    FactoryStore,
-    load_factory_file,
-    load_template,
-)
 
-PROJECT_ENV = "MIFAL_PROJECT"
+PROJECT_ENV = "MIFAL_PROJECT"  # legacy (phase 2); unused, kept while cli.py still imports it
 WEB_DIST_ENV = "MIFAL_WEB_DIST"
 RUNTIME_ENV = "MIFAL_RUNTIME"  # "0" disables the engine
 CORS_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
@@ -77,8 +46,6 @@ def _hostname(netloc: str) -> str:
         return netloc[1:].split("]", 1)[0]
     return netloc.rsplit(":", 1)[0] if netloc.count(":") == 1 else netloc
 
-NameParam = Annotated[str, PathParam(pattern=FACTORY_NAME_PATTERN)]
-
 _NO_UI_HTML = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>mifal</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -92,9 +59,9 @@ or point <code>MIFAL_WEB_DIST</code> at a built <code>dist</code> directory.</p>
 </body></html>"""
 
 
-def find_web_dist(project: Project) -> Path | None:
-    """`<project>/.mifal/.core/web`, then `$MIFAL_WEB_DIST`, then repo `web/dist`."""
-    candidates: list[Path] = [project.core_web_dir]
+def find_web_dist() -> Path | None:
+    """`$MIFAL_WEB_DIST`, then `<clone>/web/dist`."""
+    candidates: list[Path] = []
     env = os.environ.get(WEB_DIST_ENV)
     if env:
         candidates.append(Path(env).expanduser())
@@ -105,57 +72,40 @@ def find_web_dist(project: Project) -> Path | None:
     return None
 
 
-RuntimeFactory = Callable[[Project, Engine, EventBus], RuntimeLike]
-
-
-def default_runtime_factory(project: Project, engine: Engine, bus: EventBus) -> RuntimeLike:
-    return Runtime(project, engine, bus, mode="ui")
-
-
 def create_app(
-    project_dir: str | os.PathLike[str] | None = None,
+    home: str | os.PathLike[str] | None = None,
     web_dist: str | os.PathLike[str] | None = None,
     *,
-    runtime_factory: RuntimeFactory | None = None,
+    runtime_factory: hub_mod.RuntimeFactory | None = None,
     start_runtime: bool | None = None,
+    hub: hub_mod.Hub | None = None,
 ) -> FastAPI:
-    """Build the app. The engine runs inside its lifespan unless `start_runtime` is False
-    (default: unless `MIFAL_RUNTIME=0`); then every runtime endpoint answers 503."""
-    project = load_project(project_dir)
-    for d in (project.agents_dir, project.checks_dir, project.factories_dir):
-        d.mkdir(parents=True, exist_ok=True)
-    engine: Engine = make_engine(project.db_path)
-    create_tables(engine)
-    store = FactoryStore(project)
-    dist = Path(web_dist).resolve() if web_dist else find_web_dist(project)
-
-    if start_runtime is None:
-        start_runtime = os.environ.get(RUNTIME_ENV) != "0"
-    make_runtime = runtime_factory or default_runtime_factory
-    bus = EventBus()
+    """Build the app around a `Hub` (every registered repo). The hub, and with it every repo's engine, runs inside
+    the lifespan unless `start_runtime` is False (default: unless `MIFAL_RUNTIME=0`); then every runtime endpoint
+    answers 503."""
+    if hub is None:
+        if start_runtime is None:
+            start_runtime = os.environ.get(RUNTIME_ENV) != "0"
+        hub = hub_mod.Hub(
+            home_mod.open_home(home), mode="ui", runtime_factory=runtime_factory, start_runtime=start_runtime
+        )
+    dist = Path(web_dist).resolve() if web_dist else find_web_dist()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        bus.bind_loop(asyncio.get_running_loop())
+        hub.bus.bind_loop(asyncio.get_running_loop())
         app.state.stopping = asyncio.Event()
         install_server_exit_hook()
-        runtime = make_runtime(project, engine, bus) if start_runtime else None
-        app.state.runtime = runtime
-        if runtime is not None:
-            await runtime.start()
+        await hub.start()
         try:
             yield
         finally:
             app.state.stopping.set()  # ends open SSE streams
-            if runtime is not None:
-                await runtime.stop()
+            await hub.stop()
 
     app = FastAPI(title="mifal", version=__version__, lifespan=lifespan)
-    app.state.project = project
-    app.state.engine = engine
+    app.state.hub = hub
     app.state.web_dist = dist
-    app.state.bus = bus
-    app.state.runtime = None
     app.state.stopping = asyncio.Event()
 
     app.add_middleware(
@@ -192,123 +142,35 @@ def create_app(
     async def _github_error(_: Request, exc: GitHubError) -> JSONResponse:
         return JSONResponse(status_code=502, content={"detail": str(exc)})
 
-    def get_session() -> Iterator[Session]:
-        with Session(engine) as session:
-            yield session
+    @app.exception_handler(hub_mod.RepoNotFound)
+    async def _repo_not_found(_: Request, exc: hub_mod.RepoNotFound) -> JSONResponse:
+        return JSONResponse(status_code=404, content={"detail": str(exc)})
 
-    SessionDep = Annotated[Session, Depends(get_session)]
-    api = APIRouter(prefix="/api")
+    @app.exception_handler(hub_mod.RepoUnavailable)
+    async def _repo_unavailable(_: Request, exc: hub_mod.RepoUnavailable) -> JSONResponse:
+        return JSONResponse(status_code=409, content={"detail": str(exc), "reason": exc.reason})
 
-    # -- health ----------------------------------------------------------
-    @api.get("/health")
-    def health() -> Health:
-        return Health(version=__version__)
+    @app.exception_handler(hub_mod.RepoConflictError)
+    async def _repo_conflict(_: Request, exc: hub_mod.RepoConflictError) -> JSONResponse:
+        return JSONResponse(
+            status_code=409, content={"detail": str(exc), "reason": exc.reason, "repo_id": exc.repo_id}
+        )
 
-    # -- factories -------------------------------------------------------
-    @api.get("/factories")
-    def list_factories() -> list[FactorySummary]:
-        return store.list()
+    @app.exception_handler(hub_mod.RepoInvalid)
+    async def _repo_invalid(_: Request, exc: hub_mod.RepoInvalid) -> JSONResponse:
+        return JSONResponse(status_code=422, content={"detail": str(exc)})
 
-    @api.post("/factories", status_code=201)
-    def create_factory(body: CreateFactoryRequest, session: SessionDep) -> FactoryDetail:
-        name = body.name
-        if store.exists(name):
-            raise HTTPException(409, f"factory {name!r} already exists")
-        if isinstance(body, CreateEmpty):
-            factory = Factory(name=name)
-        elif isinstance(body, CreateTemplate):
-            ids = {c.path: c.id for c in checks.scan_checks(project, session) if c.id}
-            data = load_template(ids)
-            data["name"] = name
-            factory = Factory.model_validate(data)
-        elif isinstance(body, CreateCopy):
-            if not store.exists(body.copy_from):
-                raise HTTPException(404, f"factory {body.copy_from!r} not found")
-            try:
-                factory = load_factory_file(store.file(body.copy_from))
-            except FactoryInvalid as exc:
-                raise HTTPException(422, str(exc)) from exc
-        else:
-            assert isinstance(body, CreateContent)
-            factory = body.factory
-        try:
-            return store.create(name, factory.model_copy(update={"name": name}))
-        except FactoryExists as exc:  # lost a race
-            raise HTTPException(409, f"factory {name!r} already exists") from exc
-
-    @api.get("/factories/{name}")
-    def get_factory(name: NameParam) -> FactoryDetail:
-        try:
-            return store.get(name)
-        except FactoryNotFound as exc:
-            raise HTTPException(404, f"factory {name!r} not found") from exc
-        except FactoryInvalid as exc:
-            raise HTTPException(422, str(exc)) from exc
-
-    @api.put("/factories/{name}")
-    def put_factory(name: NameParam, factory: Factory) -> FactoryDetail:
-        if not store.exists(name):
-            raise HTTPException(404, f"factory {name!r} not found")
-        return store.put(name, factory)
-
-    @api.delete("/factories/{name}", status_code=204)
-    def delete_factory(name: NameParam) -> Response:
-        try:
-            store.delete(name)
-        except FactoryNotFound as exc:
-            raise HTTPException(404, f"factory {name!r} not found") from exc
-        return Response(status_code=204)
-
-    @api.put("/factories/{name}/draft")
-    def put_draft(name: NameParam, factory: Factory) -> DraftSaved:
-        try:
-            return DraftSaved(draft_updated_at=store.put_draft(name, factory))
-        except FactoryNotFound as exc:
-            raise HTTPException(404, f"factory {name!r} not found") from exc
-
-    @api.delete("/factories/{name}/draft", status_code=204)
-    def delete_draft(name: NameParam) -> Response:
-        try:
-            store.delete_draft(name)
-        except FactoryNotFound as exc:
-            raise HTTPException(404, f"factory {name!r} not found") from exc
-        return Response(status_code=204)
-
-    # -- agents ----------------------------------------------------------
-    @api.get("/agents")
-    def list_agents() -> list[AgentSummary]:
-        return agents.list_agents(project)
-
-    @api.get("/agents/{file:path}")
-    def get_agent(file: str) -> AgentDetail:
-        try:
-            detail = agents.get_agent(project, file)
-        except agents.InvalidAgentFile as exc:
-            raise HTTPException(400, str(exc)) from exc
-        if detail is None:
-            raise HTTPException(404, f"agent {file!r} not found")
-        return detail
-
-    # -- checks ----------------------------------------------------------
-    @api.get("/checks")
-    def list_checks(session: SessionDep) -> list[CheckSummary]:
-        return [checks.to_summary(c) for c in checks.scan_checks(project, session)]
-
-    @api.get("/checks/{check_id}")
-    def get_check(check_id: int, session: SessionDep) -> CheckDetail:
-        checks.scan_checks(project, session)
-        row = session.get(Check, check_id)
-        if row is None:
-            raise HTTPException(404, f"check {check_id} not found")
-        return checks.to_detail(project, row)
-
+    app.include_router(global_router)
+    app.include_router(repo_router)
     app.include_router(runtime_router)
 
-    @api.api_route("/{rest:path}", methods=["GET", "POST", "PUT", "DELETE", "PATCH"])
+    catch_all = APIRouter(prefix="/api")
+
+    @catch_all.api_route("/{rest:path}", methods=["GET", "POST", "PUT", "DELETE", "PATCH"])
     def api_not_found(rest: str) -> Response:
         raise HTTPException(404, f"no such endpoint: /api/{rest}")
 
-    app.include_router(api)
+    app.include_router(catch_all)
 
     # -- static SPA ------------------------------------------------------
     @app.get("/{path:path}", include_in_schema=False)
@@ -328,5 +190,5 @@ def create_app(
 
 
 def app_factory() -> FastAPI:
-    """Uvicorn entry point (`factory=True`); project dir comes from $MIFAL_PROJECT."""
-    return create_app(os.environ.get(PROJECT_ENV))
+    """Uvicorn entry point (`factory=True`); the home comes from $MIFAL_HOME."""
+    return create_app(home_mod.home_dir())

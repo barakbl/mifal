@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Create (idempotently) the PRIVATE GitHub repo <owner>/mifal-playground with a tiny Node sample app,
-# install mifal into a local clone at ~/dev/mifal-playground, and file 3 seed issues.
+# register it in mifal (REAL ~/.mifal, or $MIFAL_HOME) as a repo at ~/dev/mifal-playground, and file 3 seed issues.
 #
 #   scripts/make-playground.sh [owner]        # default owner: barakbl
 #
 # Safe to re-run: the repo, the clone, the install and each issue (matched by title) are only
-# created when missing. Requires: gh (authenticated), git, node, uv, rsync.
+# created when missing. Run it by hand: it writes to your real mifal home. Requires: gh (authenticated), git, node, uv.
 set -euo pipefail
 . "$(dirname "$0")/_lib.sh"
 
@@ -14,7 +14,7 @@ NAME="mifal-playground"
 SLUG="$OWNER/$NAME"
 CLONE="${MIFAL_PLAYGROUND_DIR:-$HOME/dev/$NAME}"
 
-need gh; need git; need node; need npm; need uv; need rsync
+need gh; need git; need node; need npm; need uv
 gh auth status >/dev/null 2>&1 || die "gh is not authenticated (run: gh auth login)"
 
 # ---- 1. repository (private) ------------------------------------------------------------
@@ -153,15 +153,19 @@ JS
   git push -q -u origin main
 fi
 
-# ---- 4. install mifal into the clone ----------------------------------------------------
-if [ -x "$CLONE/.mifal/mifal" ]; then
-  log "mifal already installed in the clone; refreshing"
+# ---- 4. register the clone in mifal ----------------------------------------------------
+# Seeds <clone>/.mifal (agents, checks, default factory) and registers it in $MIFAL_HOME (default ~/.mifal).
+MIFAL=(uv run --project "$REPO_ROOT/server" mifal)
+if "${MIFAL[@]}" repo list | grep -Fq -- "$CLONE"; then
+  log "repo already registered in mifal"
+else
+  "${MIFAL[@]}" repo add "$CLONE" --id mifal-playground --no-explore
 fi
-"$REPO_ROOT/scripts/install-local.sh" "$CLONE"
+# Commit the shareable .mifal files (config, agents, checks, factories); runtime/ and the DB are git-ignored.
 if ! git -C "$CLONE" ls-files --error-unmatch .mifal/config.yaml >/dev/null 2>&1; then
   git -C "$CLONE" add .mifal
-  git -C "$CLONE" commit -q -m "Install mifal" || true
-  git -C "$CLONE" push -q origin main || warn "could not push the mifal install commit"
+  git -C "$CLONE" commit -q -m "Add mifal config" || true
+  git -C "$CLONE" push -q origin main || warn "could not push the mifal config commit"
 fi
 
 # ---- 5. seed issues (idempotent by title) -----------------------------------------------

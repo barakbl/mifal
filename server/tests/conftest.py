@@ -3,16 +3,27 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
 
-from mifal.app import create_app
+from mifal import home as home_mod
 from mifal.config import Project, load_project
-from mifal.initialize import init_project
+from mifal.initialize import seed_repo
+
+from api_helpers import app_client
+
+
+@pytest.fixture(autouse=True)
+def mifal_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Every test gets its own MIFAL_HOME; the real ~/.mifal is never touched."""
+    home = tmp_path / "mifal-home"
+    monkeypatch.setenv("MIFAL_HOME", str(home))
+    yield home
+    home_mod.dispose_home_engines()
 
 
 @pytest.fixture
 def project(tmp_path: Path) -> Project:
-    init_project(tmp_path / "proj")
+    project = load_project(tmp_path / "proj")
+    seed_repo(project)
     return load_project(tmp_path / "proj")
 
 
@@ -27,7 +38,8 @@ def web_dist(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def client(project: Project, web_dist: Path):
-    with TestClient(create_app(project.root, web_dist=web_dist)) as c:
+    """The API with the tmp project registered as repo `test` (`api_helpers.R`)."""
+    with app_client(project, web_dist) as c:
         yield c
 
 

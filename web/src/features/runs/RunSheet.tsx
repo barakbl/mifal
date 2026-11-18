@@ -5,6 +5,7 @@ import { Link, useSearchParams } from 'react-router'
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { XIcon } from 'lucide-react'
+import { repoPath, useRepoId } from '@/lib/repo'
 import { RunView } from './RunView'
 
 export interface RunSheetProps {
@@ -16,6 +17,7 @@ export interface RunSheetProps {
 
 export function RunSheet({ ticket, seq, open, onOpenChange }: RunSheetProps) {
   const [, setParams] = useSearchParams()
+  const repo = useRepoId()
   const onSelectSeq = useCallback(
     (s: number) => setParams((p) => { const n = new URLSearchParams(p); n.set('run', `${ticket}/${s}`); return n }, { replace: true }),
     [ticket, setParams],
@@ -33,7 +35,7 @@ export function RunSheet({ ticket, seq, open, onOpenChange }: RunSheetProps) {
         <div className="flex h-12 shrink-0 items-center gap-2 border-b px-3 pt-[env(safe-area-inset-top)] sm:px-4">
           <SheetClose render={<Button variant="ghost" size="icon-sm" aria-label="Close run view" />}><XIcon /></SheetClose>
           <span className="flex-1 truncate text-sm text-muted-foreground">{ticket === 'explore' ? 'Explorer' : `Issue #${ticket}`} · Run {seq}</span>
-          <Link to={`/runs/${ticket}/${seq}`} className={buttonVariants({ variant: 'outline', size: 'sm' })} data-testid="open-full-page">
+          <Link to={repoPath(repo, `/runs/${ticket}/${seq}`)} className={buttonVariants({ variant: 'outline', size: 'sm' })} data-testid="open-full-page">
             <MaximizeIcon />Open full page
           </Link>
         </div>

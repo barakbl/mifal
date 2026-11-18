@@ -8,6 +8,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { api, HttpError, qk } from '@/lib/api/client'
 import type { FactoryDetail } from '@/lib/api/types'
+import { repoPath, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { useEditorCommands } from './commands'
 import { Canvas } from './canvas/Canvas'
@@ -32,9 +33,10 @@ export default function EditorPage() {
 }
 
 function EditorLoader({ name }: { name: string }) {
+  const repo = useRepoId()
   const q = useQuery({
-    queryKey: qk.factory(name),
-    queryFn: () => api.getFactory(name),
+    queryKey: qk.factory(repo, name),
+    queryFn: () => api.getFactory(repo, name),
     staleTime: Infinity,
     refetchOnWindowFocus: false,
     retry: (count, err) => !(err instanceof HttpError && err.status < 500) && count < 1,
@@ -142,11 +144,12 @@ function StateShell({ icon, title, children }: { icon: React.ReactNode; title: s
 }
 
 function NotFoundState({ name }: { name: string }) {
+  const repo = useRepoId()
   return (
     <StateShell icon={<FileQuestion className="size-6" />} title="Factory not found">
       <div data-testid="editor-not-found">
         <p>{name ? <>There is no factory named <span className="font-mono text-foreground">{name}</span> in this project.</> : 'This factory does not exist.'}</p>
-        <Link to="/factories" className={cn(buttonVariants({ variant: 'default' }), 'mt-5 h-10 px-4 md:h-8')}>
+        <Link to={repoPath(repo, '/factories')} className={cn(buttonVariants({ variant: 'default' }), 'mt-5 h-10 px-4 md:h-8')}>
           <ArrowLeft /> Back to factories
         </Link>
       </div>
@@ -155,13 +158,14 @@ function NotFoundState({ name }: { name: string }) {
 }
 
 function ErrorState({ message, onRetry }: { message: string; onRetry: () => void }) {
+  const repo = useRepoId()
   return (
     <StateShell icon={<AlertTriangle className="size-6" />} title="Could not load this factory">
       <div data-testid="editor-error">
         <p>{message}</p>
         <div className="mt-5 flex justify-center gap-2">
           <Button onClick={onRetry} className="h-10 px-4 md:h-8"><RefreshCw /> Try again</Button>
-          <Link to="/factories" className={cn(buttonVariants({ variant: 'outline' }), 'h-10 px-4 md:h-8')}>Back to factories</Link>
+          <Link to={repoPath(repo, '/factories')} className={cn(buttonVariants({ variant: 'outline' }), 'h-10 px-4 md:h-8')}>Back to factories</Link>
         </div>
       </div>
     </StateShell>

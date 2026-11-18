@@ -1,0 +1,170 @@
+// Form models for the global defaults and the per-repo overrides (docs/multirepo.md §3).
+// Values are the strings the inputs hold; for overrides an empty string means "inherit" (null).
+import type { GlobalSettings, RepoSettings, RuntimeLimits, RuntimeLimitsOverride } from '@/lib/api/types'
+import { CUSTOM_MODEL, MODEL_PRESETS, REPO_RE } from './model'
+
+export type NumKey =
+  | 'poll_interval_s' | 'max_concurrent_total' | 'max_concurrent'
+  | 'agent_timeout_s' | 'agent_max_turns' | 'check_timeout_s' | 'run_max_cost_usd' | 'run_max_duration_s'
+
+export interface NumSpec {
+  key: NumKey
+  label: string
+  help: string
+  unit: string
+  /** UI value = raw / factor */
+  factor: number
+  /** raw units */
+  min: number
+  max: number
+  int: boolean
+  testId: string
+}
+
+export const SPECS: Record<NumKey, NumSpec> = {
+  poll_interval_s: { key: 'poll_interval_s', label: 'Poll interval', unit: 'seconds', factor: 1, min: 5, max: 3600, int: true, testId: 'poll', help: 'How often GitHub is checked for new and changed issues.' },
+  max_concurrent_total: { key: 'max_concurrent_total', label: 'Max concurrent runs (all repos)', unit: 'runs', factor: 1, min: 1, max: 50, int: true, testId: 'max-total', help: 'Runs in progress at once across every repo. Repos share this cap fairly.' },
+  max_concurrent: { key: 'max_concurrent', label: 'Max concurrent runs', unit: 'runs', factor: 1, min: 1, max: 10, int: true, testId: 'max-concurrent', help: 'Runs at once in this repo, within the global cap.' },
+  agent_timeout_s: { key: 'agent_timeout_s', label: 'Agent step timeout', unit: 'minutes', factor: 60, min: 30, max: 86400, int: true, testId: 'agent-timeout', help: 'The longest a single agent step may take before it is stopped.' },
+  agent_max_turns: { key: 'agent_max_turns', label: 'Agent max turns', unit: 'turns', factor: 1, min: 1, max: 1000, int: true, testId: 'agent-turns', help: 'Conversation turns an agent may take in one step.' },
+  check_timeout_s: { key: 'check_timeout_s', label: 'Check timeout', unit: 'minutes', factor: 60, min: 5, max: 86400, int: true, testId: 'check-timeout', help: 'The longest a check script may run. A timeout counts as a failed check.' },
+  run_max_cost_usd: { key: 'run_max_cost_usd', label: 'Run cost cap', unit: 'USD', factor: 1, min: 0.01, max: 1000, int: false, testId: 'cost-cap', help: 'A run fails once agents have spent this much.' },
+  run_max_duration_s: { key: 'run_max_duration_s', label: 'Run max duration', unit: 'hours', factor: 3600, min: 60, max: 7 * 86400, int: true, testId: 'max-duration', help: 'Wall-clock limit for a whole run, from start to PR.' },
+}
+
+export const LIMIT_KEYS = ['agent_timeout_s', 'agent_max_turns', 'check_timeout_s', 'run_max_cost_usd', 'run_max_duration_s'] as const satisfies readonly (keyof RuntimeLimits)[]
+
+export type FormValues = Record<string, string>
+export type FormErrors = Record<string, string | undefined>
+
+export const INHERIT = '__inherit'
+export const DEFAULT_REPO_CONCURRENCY = 3
+
+const trim2 = (n: number) => String(Number(n.toFixed(2)))
+export const toDisplay = (spec: NumSpec, raw: number) => trim2(raw / spec.factor)
+const fmtBound = (spec: NumSpec, raw: number) => trim2(raw / spec.factor)
+
+/** Error for a numeric field, or undefined. Blank is allowed when `blankOk` (override = inherit). */
+export function numError(spec: NumSpec, s: string, blankOk: boolean): string | undefined {
+  const t = s.trim()
+  if (t === '') return blankOk ? undefined : 'Enter a number.'
+  const n = Number(t)
+  if (!Number.isFinite(n)) return 'Enter a number.'
+  if (spec.int && spec.factor === 1 && !Number.isInteger(n)) return 'Enter a whole number.'
+  const raw = spec.int ? Math.round(n * spec.factor) : n * spec.factor
+  if (raw < spec.min || raw > spec.max) return `Between ${fmtBound(spec, spec.min)} and ${fmtBound(spec, spec.max)} ${spec.unit}.`
+  return undefined
+}
+
+/** API value for a field; an untouched field keeps its original raw value (no unit-conversion drift). */
+export function numValue(spec: NumSpec, s: string, original: number | null | undefined): number | null {
+  const t = s.trim()
+  if (t === '') return null
+  if (original != null && t === toDisplay(spec, original)) return original
+  const raw = Number(t) * spec.factor
+  return spec.int ? Math.round(raw) : raw
+}
+
+const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:[\]/-]{0,99}$/
+const BRANCH_RE = /^[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}$/
+
+export function modelToForm(model: string | null): { model_choice: string; custom_model: string } {
+  if (model == null || model === '') return { model_choice: INHERIT, custom_model: '' }
+  return MODEL_PRESETS.some((m) => m.value === model)
+    ? { model_choice: model, custom_model: '' }
+    : { model_choice: CUSTOM_MODEL, custom_model: model }
+}
+export function modelFromForm(v: FormValues): string | null {
+  if (v.model_choice === INHERIT) return null
+  return v.model_choice === CUSTOM_MODEL ? v.custom_model.trim() : v.model_choice
+}
+function modelError(v: FormValues): string | undefined {
+  if (v.model_choice !== CUSTOM_MODEL) return undefined
+  const m = v.custom_model.trim()
+  if (!m) return 'Enter a model id.'
+  if (!MODEL_RE.test(m)) return 'Use letters, digits and . _ : - / [ ] (for example claude-sonnet-5-5).'
+  return undefined
+}
+
+export function isDirty(a: FormValues, b: FormValues): boolean {
+  return Object.keys({ ...a, ...b }).some((k) => {
+    if (k === 'custom_model' && a.model_choice !== CUSTOM_MODEL && b.model_choice !== CUSTOM_MODEL) return false
+    return (a[k] ?? '').trim() !== (b[k] ?? '').trim()
+  })
+}
+
+/* ---- global defaults ---- */
+
+export function toGlobalForm(g: GlobalSettings): FormValues {
+  const v: FormValues = {
+    poll_interval_s: String(g.poll_interval_s),
+    max_concurrent_total: String(g.max_concurrent_total),
+    host: g.host,
+    port: String(g.port),
+    ...modelToForm(g.default_model),
+  }
+  for (const k of LIMIT_KEYS) v[k] = toDisplay(SPECS[k], g.limits[k])
+  return v
+}
+
+export function validateGlobal(v: FormValues): FormErrors {
+  const e: FormErrors = {}
+  for (const k of ['poll_interval_s', 'max_concurrent_total', ...LIMIT_KEYS] as const) e[k] = numError(SPECS[k], v[k], false)
+  if (v.model_choice === INHERIT) e.custom_model = 'Pick a model.'
+  else e.custom_model = modelError(v)
+  const host = v.host.trim()
+  if (!host || /\s/.test(host)) e.host = 'Enter a host such as 127.0.0.1.'
+  const port = Number(v.port.trim())
+  if (v.port.trim() === '' || !Number.isInteger(port) || port < 1 || port > 65535) e.port = 'A port between 1 and 65535.'
+  return Object.fromEntries(Object.entries(e).filter(([, x]) => x))
+}
+
+export function fromGlobalForm(v: FormValues, base: GlobalSettings): GlobalSettings {
+  const limits = { ...base.limits }
+  for (const k of LIMIT_KEYS) limits[k] = numValue(SPECS[k], v[k], base.limits[k]) ?? base.limits[k]
+  return {
+    poll_interval_s: Number(v.poll_interval_s),
+    max_concurrent_total: Number(v.max_concurrent_total),
+    default_model: modelFromForm(v) ?? base.default_model,
+    limits,
+    host: v.host.trim(),
+    port: Number(v.port),
+  }
+}
+
+/* ---- per-repo overrides ---- */
+
+export function toRepoForm(o: RepoSettings): FormValues {
+  const v: FormValues = {
+    repo: o.repo ?? '',
+    base_branch: o.base_branch ?? '',
+    max_concurrent: o.max_concurrent == null ? '' : String(o.max_concurrent),
+    ...modelToForm(o.default_model),
+  }
+  for (const k of LIMIT_KEYS) v[k] = o.limits[k] == null ? '' : toDisplay(SPECS[k], o.limits[k])
+  return v
+}
+
+export function validateRepo(v: FormValues): FormErrors {
+  const e: FormErrors = {}
+  const repo = v.repo.trim()
+  if (repo && !REPO_RE.test(repo)) e.repo = 'Use the form owner/name, for example acme/website.'
+  const b = v.base_branch.trim()
+  if (/\s/.test(b)) e.base_branch = 'A branch name cannot contain spaces.'
+  else if (b && !BRANCH_RE.test(b)) e.base_branch = 'Use letters, digits, “.”, “_”, “-” and “/”; it cannot start with “-” or “.”.'
+  for (const k of ['max_concurrent', ...LIMIT_KEYS] as const) e[k] = numError(SPECS[k], v[k], true)
+  e.custom_model = modelError(v)
+  return Object.fromEntries(Object.entries(e).filter(([, x]) => x))
+}
+
+export function fromRepoForm(v: FormValues, base: RepoSettings): RepoSettings {
+  const limits = {} as RuntimeLimitsOverride
+  for (const k of LIMIT_KEYS) limits[k] = numValue(SPECS[k], v[k], base.limits[k])
+  return {
+    repo: v.repo.trim() || null,
+    base_branch: v.base_branch.trim() || null,
+    max_concurrent: numValue(SPECS.max_concurrent, v.max_concurrent, base.max_concurrent),
+    default_model: modelFromForm(v),
+    limits,
+  }
+}

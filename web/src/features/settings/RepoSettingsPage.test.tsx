@@ -1,0 +1,136 @@
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { useRelocateRepoDialog } from '@/features/repos/RelocateRepoDialog'
+import { makeList, makeRepo, RUNTIME, renderApp, stubMatchMedia } from '@/features/repos/testUtils'
+import { api } from '@/lib/api/client'
+import type { GlobalSettings, RepoSettings, RepoSettingsView } from '@/lib/api/types'
+import RepoSettingsPage from './RepoSettingsPage'
+
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
+vi.mock('@/lib/api/client', async (orig) => {
+  const mod = await orig<typeof import('@/lib/api/client')>()
+  return {
+    ...mod,
+    api: {
+      listRepos: vi.fn(), getRepoSettings: vi.fn(), saveRepoSettings: vi.fn(), getGlobalSettings: vi.fn(), getDoctor: vi.fn(),
+      getRuntime: vi.fn(), listFactories: vi.fn(), setActiveFactory: vi.fn(), pauseRuntime: vi.fn(), resumeRuntime: vi.fn(),
+      explore: vi.fn(), removeRepo: vi.fn(),
+    },
+  }
+})
+const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
+
+const global: GlobalSettings = {
+  poll_interval_s: 30, max_concurrent_total: 5, default_model: 'claude-sonnet-5-5', host: '127.0.0.1', port: 8765,
+  limits: { agent_timeout_s: 1200, agent_max_turns: 60, check_timeout_s: 600, run_max_cost_usd: 5, run_max_duration_s: 7200 },
+}
+const none = { agent_timeout_s: null, agent_max_turns: null, check_timeout_s: null, run_max_cost_usd: null, run_max_duration_s: null }
+const overrides: RepoSettings = { repo: null, base_branch: null, max_concurrent: null, default_model: null, limits: { ...none, agent_max_turns: 100 } }
+const view = (o: RepoSettings): RepoSettingsView => ({
+  overrides: o,
+  effective: { repo: null, base_branch: null, poll_interval_s: 30, max_concurrent: o.max_concurrent ?? 3, default_model: o.default_model ?? global.default_model, limits: { ...global.limits, ...(o.limits.agent_max_turns ? { agent_max_turns: o.limits.agent_max_turns } : {}) } },
+})
+
+function renderPage() {
+  return renderApp(<RepoSettingsPage />, { path: '/r/widgets/settings', route: '/r/:repo/settings' })
+}
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  stubMatchMedia()
+  useRelocateRepoDialog.setState({ repoId: null })
+  m.listRepos.mockResolvedValue(makeList([makeRepo()]))
+  m.getRepoSettings.mockResolvedValue(view(overrides))
+  m.getGlobalSettings.mockResolvedValue(global)
+  m.getDoctor.mockResolvedValue({ ok: true, checks: [{ id: 'repo', label: 'Repo', status: 'ok', detail: 'fine', fix: null }] })
+  m.getRuntime.mockResolvedValue(RUNTIME)
+  m.listFactories.mockResolvedValue([{ name: 'default' }, { name: 'strict' }])
+})
+
+describe('RepoSettingsPage', () => {
+  it('shows the repo header, inherited values as placeholders and Overridden badges', async () => {
+    renderPage()
+    expect(await screen.findByTestId('repo-id')).toHaveTextContent('widgets')
+    expect(screen.getByTestId('repo-github')).toHaveTextContent('acme/widgets')
+    const turns = await screen.findByLabelText('Agent max turns')
+    expect(turns).toHaveValue('100')
+    expect(within(screen.getByTestId('row-agent-turns')).getByTestId('override-badge')).toHaveTextContent('Overridden')
+    const timeout = screen.getByLabelText('Agent step timeout')
+    expect(timeout).toHaveValue('')
+    expect(timeout).toHaveAttribute('placeholder', '20')
+    expect(within(screen.getByTestId('row-agent-timeout')).getByTestId('override-badge')).toHaveTextContent('Inherited')
+    expect(await screen.findByTestId('detected-repo')).toHaveTextContent('acme/widgets')
+    expect(await screen.findByTestId('doctor-row')).toBeInTheDocument()
+  })
+
+  it('saves only changed overrides, null for inherited ones, and resets to inherit', async () => {
+    m.saveRepoSettings.mockImplementation(async (_r: string, b: RepoSettings) => view(b))
+    renderPage()
+    const timeout = await screen.findByLabelText('Agent step timeout')
+    await userEvent.type(timeout, '45')
+    await userEvent.click(within(screen.getByTestId('row-agent-turns')).getByTestId('override-reset'))
+    expect(screen.getByLabelText('Agent max turns')).toHaveValue('')
+    await userEvent.click(screen.getByTestId('settings-save'))
+    await waitFor(() => expect(m.saveRepoSettings).toHaveBeenCalled())
+    const [repo, body] = m.saveRepoSettings.mock.calls[0] as [string, RepoSettings]
+    expect(repo).toBe('widgets')
+    expect(body).toEqual({
+      repo: null, base_branch: null, max_concurrent: null, default_model: null,
+      limits: { ...none, agent_timeout_s: 2700 },
+    })
+  })
+
+  it('connects GitHub for a repo without a remote', async () => {
+    m.listRepos.mockResolvedValue(makeList([makeRepo({ github: null })]))
+    m.saveRepoSettings.mockImplementation(async (_r: string, b: RepoSettings) => view(b))
+    renderPage()
+    expect(await screen.findByTestId('connect-github')).toBeInTheDocument()
+    await userEvent.type(await screen.findByTestId('settings-repo'), 'acme/site')
+    await userEvent.type(screen.getByTestId('settings-base-branch'), 'develop')
+    await userEvent.click(screen.getByTestId('settings-save'))
+    await waitFor(() => expect(m.saveRepoSettings).toHaveBeenCalled())
+    expect(m.saveRepoSettings.mock.calls[0][1]).toMatchObject({ repo: 'acme/site', base_branch: 'develop' })
+  })
+
+  it('rejects a bad owner/name', async () => {
+    renderPage()
+    await userEvent.type(await screen.findByTestId('settings-repo'), 'nope')
+    expect(await screen.findByText(/owner\/name/, { selector: '[role=alert]' })).toBeInTheDocument()
+    await userEvent.click(screen.getByTestId('settings-save'))
+    expect(m.saveRepoSettings).not.toHaveBeenCalled()
+  })
+
+  it('pauses the engine and runs the explorer', async () => {
+    m.pauseRuntime.mockResolvedValue({ ...RUNTIME, state: 'paused' })
+    m.explore.mockResolvedValue({ ticket: 'explore', seq: 4 })
+    const { router } = renderPage()
+    await userEvent.click(await screen.findByTestId('settings-pause'))
+    await waitFor(() => expect(m.pauseRuntime).toHaveBeenCalledWith('widgets'))
+    await waitFor(() => expect(screen.getByTestId('settings-pause').textContent).toBe('Resume engine'))
+    await userEvent.click(screen.getByTestId('settings-explore'))
+    await waitFor(() => expect(m.explore).toHaveBeenCalledWith('widgets'))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/r/widgets/runs/explore/4'))
+  })
+
+  it('has a danger zone: relocate, and remove (files kept)', async () => {
+    m.removeRepo.mockResolvedValue(undefined)
+    const { router } = renderPage()
+    await userEvent.click(await screen.findByTestId('settings-relocate'))
+    expect(useRelocateRepoDialog.getState().repoId).toBe('widgets')
+    await userEvent.click(screen.getByTestId('settings-remove'))
+    const dialog = await screen.findByTestId('remove-repo-dialog')
+    expect(dialog).toHaveTextContent('files')
+    await userEvent.click(within(dialog).getByTestId('remove-confirm'))
+    await waitFor(() => expect(m.removeRepo).toHaveBeenCalledWith('widgets'))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/'))
+  })
+
+  it('shows only relocate/remove for a missing repo', async () => {
+    m.listRepos.mockResolvedValue(makeList([makeRepo({ state: 'missing', runtime: null })]))
+    renderPage()
+    expect(await screen.findByTestId('repo-missing')).toBeInTheDocument()
+    expect(m.getRepoSettings).not.toHaveBeenCalled()
+  })
+})

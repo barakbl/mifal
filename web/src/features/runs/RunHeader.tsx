@@ -16,6 +16,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { api, qk } from '@/lib/api/client'
 import type { RunDetail, RunSummary } from '@/lib/api/types'
 import { elapsedMs, formatCost, formatDuration, formatRelative, formatTokens, useNow } from '@/lib/format-run'
+import { useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { copyText, CopyButton, Tip } from './common'
 import { describeError, outcomeLine } from './lib/model'
@@ -63,6 +64,7 @@ export function RunHeader({
 }: { detail: RunDetail; runs: RunSummary[]; onSelectSeq: (seq: number) => void; onGotoStep: (id: string) => void }) {
   const r = detail.record
   const qc = useQueryClient()
+  const repo = useRepoId()
   const live = r.status === 'running'
   const now = useNow(live)
   const [confirmCancel, setConfirmCancel] = useState(false)
@@ -70,22 +72,22 @@ export function RunHeader({
   const issueNo = isIssue ? Number(r.ticket) : null
 
   const refresh = () => {
-    void qc.invalidateQueries({ queryKey: qk.run(r.ticket, r.seq) })
-    void qc.invalidateQueries({ queryKey: qk.runs(r.ticket) })
-    void qc.invalidateQueries({ queryKey: qk.board })
+    void qc.invalidateQueries({ queryKey: qk.run(repo, r.ticket, r.seq) })
+    void qc.invalidateQueries({ queryKey: qk.runs(repo, r.ticket) })
+    void qc.invalidateQueries({ queryKey: qk.board(repo) })
   }
   const cancel = useMutation({
-    mutationFn: () => api.cancelIssue(issueNo!),
+    mutationFn: () => api.cancelIssue(repo, issueNo!),
     onSuccess: () => { toast.success('Cancelling the run…'); refresh() },
     onError: (e) => toast.error(e instanceof Error ? e.message : 'Could not cancel the run'),
   })
   const retry = useMutation({
-    mutationFn: (mode: 'scratch' | 'resume') => api.retryIssue(issueNo!, { mode }),
+    mutationFn: (mode: 'scratch' | 'resume') => api.retryIssue(repo, issueNo!, { mode }),
     onSuccess: (run) => { toast.success(`Run ${run.seq} queued`); refresh(); onSelectSeq(run.seq) },
     onError: (e) => toast.error(e instanceof Error ? e.message : 'Could not retry the run'),
   })
 
-  const board = useQuery({ queryKey: qk.board, queryFn: api.getBoard, enabled: r.status === 'queued' })
+  const board = useQuery({ queryKey: qk.board(repo), queryFn: () => api.getBoard(repo), enabled: r.status === 'queued' })
   let position: number | null = null
   if (r.status === 'queued' && board.data && issueNo != null) {
     const mine = board.data.cards.find((c) => c.number === issueNo)

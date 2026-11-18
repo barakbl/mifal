@@ -52,7 +52,7 @@ describe('TraceView', () => {
     setup()
     m.getStepFile.mockResolvedValue('FULL OUTPUT '.repeat(10))
     await userEvent.click(await screen.findByRole('button', { name: /Show full output \(54 KB\)/ }))
-    expect(m.getStepFile).toHaveBeenCalledWith('42', 2, '13-coder', 'blobs/3.txt')
+    expect(m.getStepFile).toHaveBeenCalledWith('test', '42', 2, '13-coder', 'blobs/3.txt')
     expect(await screen.findByText(/FULL OUTPUT/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Show full output/ })).not.toBeInTheDocument()
   })
@@ -81,7 +81,7 @@ describe('TraceView', () => {
 
   it('pages through long traces', async () => {
     const many = Array.from({ length: 700 }, (_, i) => ({ ...trace[2], seq: i, text: `msg ${i}` }))
-    m.getTrace.mockImplementation(async (_t: string, _s: number, _st: string, offset: number, limit: number) => {
+    m.getTrace.mockImplementation(async (_r: string, _t: string, _s: number, _st: string, offset: number, limit: number) => {
       const entries = many.slice(offset, offset + limit)
       return { entries, next_offset: offset + entries.length, done: offset + limit >= many.length }
     })

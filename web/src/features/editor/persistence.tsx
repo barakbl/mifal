@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api, HttpError, qk } from '@/lib/api/client'
 import { FACTORY_NAME_RE, type Factory, type FactoryDetail } from '@/lib/api/types'
+import { repoPath, useRepoId } from '@/lib/repo'
 import { useEditor, useEditorStoreApi } from './lib/context'
 import { useIssues } from './lib/queries'
 import { countIssues } from './model/validation'
@@ -63,6 +64,7 @@ export function PersistenceProvider({ name, detail, children }: { name: string; 
   const store = useEditorStoreApi()
   const qc = useQueryClient()
   const navigate = useNavigate()
+  const repo = useRepoId()
   const dirty = useEditor((s) => s.dirty)
   const rev = useEditor((s) => s.rev)
   const { issues } = useIssues()
@@ -111,13 +113,13 @@ export function PersistenceProvider({ name, detail, children }: { name: string; 
       if (!s.dirty) {
         if (hasServerDraft.current) {
           hasServerDraft.current = false
-          api.discardDraft(name).catch(() => {})
+          api.discardDraft(repo, name).catch(() => {})
         }
         return
       }
       const at = s.rev
       try {
-        await api.saveDraft(name, { ...s.factory, name })
+        await api.saveDraft(repo, name, { ...s.factory, name })
         hasServerDraft.current = true
         setDraftRev(at)
         setDraftAt(Date.now())
@@ -135,7 +137,7 @@ export function PersistenceProvider({ name, detail, children }: { name: string; 
       unsub()
       window.clearTimeout(timer)
     }
-  }, [store, name])
+  }, [store, repo, name])
 
   // ---- best-effort draft flush when the tab goes away ----
   useEffect(() => {
@@ -143,7 +145,7 @@ export function PersistenceProvider({ name, detail, children }: { name: string; 
       const s = store.getState()
       if (!s.dirty || bannerRef.current) return
       try {
-        fetch(`/api/factories/${encodeURIComponent(name)}/draft`, {
+        fetch(`/api/repos/${encodeURIComponent(repo)}/factories/${encodeURIComponent(name)}/draft`, {
           method: 'PUT',
           keepalive: true,
           headers: { 'Content-Type': 'application/json' },
@@ -163,7 +165,7 @@ export function PersistenceProvider({ name, detail, children }: { name: string; 
       window.removeEventListener('pagehide', onPageHide)
       window.removeEventListener('beforeunload', onBeforeUnload)
     }
-  }, [store, name])
+  }, [store, repo, name])
 
   // Fallback guard for in-app link clicks when not under a data router (no useBlocker there).
   useEffect(() => {
@@ -206,13 +208,13 @@ export function PersistenceProvider({ name, detail, children }: { name: string; 
     const snapshot: Factory = { ...store.getState().factory, name }
     setBusy(true)
     try {
-      const res = await api.saveFactory(name, snapshot)
+      const res = await api.saveFactory(repo, name, snapshot)
       store.getState().markSaved(snapshot)
       hasServerDraft.current = false
       setFailed(false)
       setBanner(null)
-      qc.setQueryData(qk.factory(name), res)
-      void qc.invalidateQueries({ queryKey: qk.factories })
+      qc.setQueryData(qk.factory(repo, name), res)
+      void qc.invalidateQueries({ queryKey: qk.factories(repo) })
       toast.success('Saved')
       return true
     } catch (e) {
@@ -222,7 +224,7 @@ export function PersistenceProvider({ name, detail, children }: { name: string; 
     } finally {
       setBusy(false)
     }
-  }, [store, name, qc])
+  }, [store, repo, name, qc])
 
   const save = useCallback(
     async (opts?: { force?: boolean }) => {
@@ -259,44 +261,44 @@ export function PersistenceProvider({ name, detail, children }: { name: string; 
         return { ok: false as const, error: 'Use letters, numbers, dots, dashes or underscores (max 64, starting with a letter or number).' }
       }
       try {
-        await api.createFactory({ name: n, source: 'content', factory: { ...store.getState().factory, name: n } })
-        void qc.invalidateQueries({ queryKey: qk.factories })
+        await api.createFactory(repo, { name: n, source: 'content', factory: { ...store.getState().factory, name: n } })
+        void qc.invalidateQueries({ queryKey: qk.factories(repo) })
         toast.success(`Saved as ${n}`)
         bypassGuard.current = true
-        navigate(`/f/${encodeURIComponent(n)}`)
+        navigate(repoPath(repo, `/f/${encodeURIComponent(n)}`))
         return { ok: true as const }
       } catch (e) {
         if (e instanceof HttpError && e.status === 409) return { ok: false as const, error: `A factory named “${n}” already exists.` }
         return { ok: false as const, error: e instanceof Error ? e.message : 'Could not save.' }
       }
     },
-    [store, qc, navigate],
+    [store, qc, navigate, repo],
   )
 
   const discardChanges = useCallback(async () => {
-    const saved = (qc.getQueryData<FactoryDetail>(qk.factory(name)) ?? detail).factory
+    const saved = (qc.getQueryData<FactoryDetail>(qk.factory(repo, name)) ?? detail).factory
     try {
-      if (hasServerDraft.current || detail.draft) await api.discardDraft(name)
+      if (hasServerDraft.current || detail.draft) await api.discardDraft(repo, name)
     } catch { /* best effort */ }
     hasServerDraft.current = false
     store.getState().load({ ...saved, name })
     setDraftRev(null)
     setBanner(null)
     toast.success('Reverted to the saved version')
-  }, [qc, name, detail, store])
+  }, [qc, repo, name, detail, store])
 
   const deleteFactory = useCallback(async () => {
     try {
-      await api.deleteFactory(name)
-      void qc.invalidateQueries({ queryKey: qk.factories })
-      qc.removeQueries({ queryKey: qk.factory(name) })
+      await api.deleteFactory(repo, name)
+      void qc.invalidateQueries({ queryKey: qk.factories(repo) })
+      qc.removeQueries({ queryKey: qk.factory(repo, name) })
       toast.success(`Deleted ${name}`)
       bypassGuard.current = true
-      navigate('/factories')
+      navigate(repoPath(repo, '/factories'))
     } catch (e) {
       toast.error(`Could not delete: ${e instanceof Error ? e.message : 'unknown error'}`)
     }
-  }, [name, qc, navigate])
+  }, [repo, name, qc, navigate])
 
   const restoreDraft = useCallback(() => {
     if (!detail.draft) return
@@ -307,11 +309,11 @@ export function PersistenceProvider({ name, detail, children }: { name: string; 
 
   const dismissDraft = useCallback(async () => {
     try {
-      await api.discardDraft(name)
+      await api.discardDraft(repo, name)
     } catch { /* ignore */ }
     hasServerDraft.current = false
     setBanner(null)
-  }, [name])
+  }, [repo, name])
 
   const value = useMemo<Persistence>(
     () => ({

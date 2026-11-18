@@ -29,7 +29,7 @@ function setup(detail = buildRun()) {
   m.getRun.mockResolvedValue(detail)
   m.listRuns.mockResolvedValue([summary(3), summary(2), summary(1)])
   m.getRunEvents.mockResolvedValue(events)
-  m.getStep.mockImplementation(async (_t: string, _s: number, id: string) => {
+  m.getStep.mockImplementation(async (_r: string, _t: string, _s: number, id: string) => {
     const step = detail.record.steps.find((s) => s.id === id)!
     if (step.verdict) return stepDetail(step, { verdict })
     if (step.node_type === 'check') return stepDetail(step, { result: checkResult })
@@ -37,7 +37,7 @@ function setup(detail = buildRun()) {
     return stepDetail(step)
   })
   m.getTrace.mockResolvedValue({ entries: trace, next_offset: trace.length, done: false })
-  m.getStepFile.mockImplementation(async (_t: string, _s: number, _id: string, name: string) => (name === 'diff.patch' ? diffPatch : 'log text'))
+  m.getStepFile.mockImplementation(async (_r: string, _t: string, _s: number, _id: string, name: string) => (name === 'diff.patch' ? diffPatch : 'log text'))
   const onSelectSeq = vi.fn()
   renderWithProviders(<RunView ticket="42" seq={2} onSelectSeq={onSelectSeq} />)
   return { onSelectSeq }
@@ -155,7 +155,7 @@ describe('RunView', () => {
     m.cancelIssue.mockResolvedValue(summary(2))
     await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Cancel run' }))
-    await waitFor(() => expect(m.cancelIssue).toHaveBeenCalledWith(42))
+    await waitFor(() => expect(m.cancelIssue).toHaveBeenCalledWith('test', 42))
   })
 })
 
@@ -170,7 +170,7 @@ describe('failed runs', () => {
     expect(within(failed).getByTestId('step-toggle')).toHaveAttribute('aria-expanded', 'true')
     m.retryIssue.mockResolvedValue(summary(3))
     await userEvent.click(screen.getByRole('button', { name: /Resume from failed step/ }))
-    await waitFor(() => expect(m.retryIssue).toHaveBeenCalledWith(42, { mode: 'resume' }))
+    await waitFor(() => expect(m.retryIssue).toHaveBeenCalledWith('test', 42, { mode: 'resume' }))
     await waitFor(() => expect(onSelectSeq).toHaveBeenCalledWith(3))
     expect(screen.getByRole('button', { name: /Retry from scratch/ })).toBeInTheDocument()
   })

@@ -7,6 +7,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { MarkdownPreview } from '@/features/editor/inspector/MarkdownPreview'
 import { api, qk } from '@/lib/api/client'
 import { formatCost, formatDuration, formatRelative } from '@/lib/format-run'
+import { useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { Labels } from './IssueCard'
 
@@ -22,9 +23,10 @@ export function IssuePreviewSheet({
   onSend: () => void
   onOpenRun: (ticket: string, seq: number) => void
 }) {
+  const repo = useRepoId()
   const { data, isPending, isError, error, refetch, isFetching } = useQuery({
-    queryKey: qk.issue(number),
-    queryFn: () => api.getIssue(number),
+    queryKey: qk.issue(repo, number),
+    queryFn: () => api.getIssue(repo, number),
     enabled: open,
   })
   return (

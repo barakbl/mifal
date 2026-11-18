@@ -72,6 +72,13 @@ def _check_git(project: Project) -> list[DoctorCheck]:
     return [_check("git", "Git", "ok", f"git {version}; project is a git repository.")]
 
 
+def _check_git_installed() -> DoctorCheck:
+    version = git_version()
+    if version is None:
+        return _check("git", "Git", "error", "git is not installed or not on PATH.", "brew install git")
+    return _check("git", "Git", "ok", f"git {version}")
+
+
 def _check_repo(project: Project) -> DoctorCheck:
     configured = load_settings(project).repo
     if configured:
@@ -190,6 +197,13 @@ def _check_factory(project: Project, engine: Engine, active: str | None) -> Doct
         return _check("factory", label, "error", f"{active!r} has {len(errors)} error{s}: {errors[0].message}",
                       "Open the factory in the editor and fix the errors.")
     return _check("factory", label, "ok", f"{active!r} is valid.")
+
+
+def run_machine() -> DoctorReport:
+    """Machine-level checks only (git, gh, gh auth, Claude SDK, Claude login): `GET /api/doctor`."""
+    sdk, cli = _check_sdk()
+    checks = [_check_git_installed(), *_check_gh(), sdk, _check_claude_auth(cli)]
+    return DoctorReport(checks=checks, ok=all(c.status != "error" for c in checks))
 
 
 def run(project: Project, runtime: DoctorRuntime | None, engine: Engine | None = None) -> DoctorReport:

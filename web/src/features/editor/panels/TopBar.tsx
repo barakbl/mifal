@@ -9,6 +9,8 @@ import { Button, buttonVariants } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { Logo } from '@/components/logo'
+import { RepoSwitcher } from '@/components/repo-switcher'
+import { repoPath, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { useEditorActions } from '../actions'
 import { useEditor } from '../lib/context'
@@ -138,6 +140,7 @@ export function ValidationPill() {
 }
 
 export function TopBar() {
+  const repo = useRepoId()
   const p = usePersistence()
   const actions = useEditorActions()
   const isMobile = useIsMobile()
@@ -176,15 +179,16 @@ export function TopBar() {
   return (
     <header className="flex h-14 shrink-0 items-center gap-1 border-b bg-background px-2 md:h-12 md:gap-1.5 md:px-3" data-testid="editor-topbar">
       <Tip label="Back to factories">
-        <Link to="/factories" onClick={(e) => { e.preventDefault(); p.go('/factories') }} aria-label="Back to factories" data-testid="back-button" className={cn(buttonVariants({ variant: 'ghost', size: 'icon' }), ibtn)}>
+        <Link to={repoPath(repo, '/factories')} onClick={(e) => { e.preventDefault(); p.go(repoPath(repo, '/factories')) }} aria-label="Back to factories" data-testid="back-button" className={cn(buttonVariants({ variant: 'ghost', size: 'icon' }), ibtn)}>
           <ArrowLeft />
         </Link>
       </Tip>
-      <Link to="/" onClick={(e) => { e.preventDefault(); p.go('/') }} aria-label="mifal home" className="hidden items-center rounded-md px-1 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 md:flex">
+      <Link to="/" onClick={(e) => { e.preventDefault(); p.go('/') }} aria-label="mifal: all repos" className="hidden items-center rounded-md px-1 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 md:flex">
         <Logo />
       </Link>
+      <RepoSwitcher className="hidden h-8 max-w-48 md:inline-flex" />
       <span aria-hidden className="hidden text-muted-foreground/50 md:inline">/</span>
-      <Link to="/factories" onClick={(e) => { e.preventDefault(); p.go('/factories') }} data-testid="breadcrumb-factories" className="hidden rounded-md px-1 text-[13px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 md:inline">
+      <Link to={repoPath(repo, '/factories')} onClick={(e) => { e.preventDefault(); p.go(repoPath(repo, '/factories')) }} data-testid="breadcrumb-factories" className="hidden rounded-md px-1 text-[13px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 md:inline">
         Factories
       </Link>
       <span aria-hidden className="hidden text-muted-foreground/50 md:inline">/</span>

@@ -7,11 +7,13 @@ import { ResponsiveModal } from '@/components/responsive-modal'
 import { Button } from '@/components/ui/button'
 import { api, HttpError, qk } from '@/lib/api/client'
 import type { ActivationError, RuntimeStatus, ValidationIssue } from '@/lib/api/types'
+import { useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 
 /** Live runtime status (the SSE stream keeps this query fresh). */
 export function useRuntimeStatus() {
-  return useQuery<RuntimeStatus>({ queryKey: qk.runtime, queryFn: api.getRuntime, staleTime: 10_000 })
+  const repo = useRepoId()
+  return useQuery<RuntimeStatus>({ queryKey: qk.runtime(repo), queryFn: () => api.getRuntime(repo), staleTime: 10_000 })
 }
 
 interface FailedActivation {
@@ -44,16 +46,17 @@ export function parseActivationError(err: unknown): { detail: string; issues: Va
 /** Activate a factory: toast on success, issues dialog on a 422. Resolves true when activated. */
 export function useActivateFactory() {
   const qc = useQueryClient()
+  const repo = useRepoId()
   const [pending, setPending] = useState<string | null>(null)
   const show = useActivationDialog((s) => s.show)
 
   const activate = async (name: string): Promise<boolean> => {
     setPending(name)
     try {
-      await api.setActiveFactory(name)
+      await api.setActiveFactory(repo, name)
       await Promise.all([
-        qc.invalidateQueries({ queryKey: qk.runtime }),
-        qc.invalidateQueries({ queryKey: qk.board }),
+        qc.invalidateQueries({ queryKey: qk.runtime(repo) }),
+        qc.invalidateQueries({ queryKey: qk.board(repo) }),
       ])
       toast.success(`${name} is now the active factory`, { description: 'Issues with its trigger label will run through it.' })
       return true

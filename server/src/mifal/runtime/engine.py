@@ -28,7 +28,7 @@ from ..settings import (
 from ..store import FactoryInvalid, FactoryStore, dump_factory, load_factory_file
 from ..util import atomic_write, iso
 from .build import build_ports
-from .bus import EventBus
+from .bus import Bus
 from .executor import ExecEnv, RunExecutor, initial_frontier
 from .labels import DEFAULT_TRIGGER, FAILED, apply, on_failure, trigger_label
 from .paths import EXPLORE_TICKET, RuntimePaths
@@ -36,6 +36,7 @@ from .redact import default_redactor
 from .ports import GhIssueDetail, Ports
 from .recovery import copy_step_folders, mark_stopped, plan_resume, recover_interrupted
 from .requests import ControlRequest, LockInfo, acquire_lock, release_lock, take_requests, write_request
+from .slots import RunSlots
 from .runindex import RunIndex, append_event, now_iso, save_record, summarize
 from .sync import Syncer, apply_issue
 
@@ -66,13 +67,17 @@ class FactoryUnavailable(ValueError):
 
 class Runtime:
     def __init__(
-        self, project: Project, engine: Engine, bus: EventBus, *, mode: Literal["ui", "headless"] = "ui",
-        ports: Ports | None = None,
+        self, project: Project, engine: Engine, bus: Bus, *, mode: Literal["ui", "headless"] = "ui",
+        ports: Ports | None = None, slots: RunSlots | None = None, repo_id: str | None = None,
     ) -> None:
         self.project = project
         self.engine = engine
         self.bus = bus
         self.mode = mode
+        #: global run cap shared with the other repos of a hub; standalone runtimes get an unlimited private one
+        self.slots = slots or RunSlots(lambda: 10**6)
+        self.repo_key = repo_id or str(project.root)
+        self._unsubscribe_slots: Any = None
         self.paths = RuntimePaths(project)
         self.index = RunIndex(project, engine)
         self._ports = ports
@@ -118,6 +123,7 @@ class Runtime:
         if self._started:
             return
         self._started = True
+        self._unsubscribe_slots = self.slots.subscribe(self._wake.set)
         _ = self.ports
         if self._repo is None and self.ports.git is not None:
             # cheap local guess so status() names the repo before the first sync confirms it via GitHub
@@ -144,6 +150,9 @@ class Runtime:
         if not self._started:
             return
         self._started = False
+        if self._unsubscribe_slots is not None:
+            self._unsubscribe_slots()
+            self._unsubscribe_slots = None
         tasks = [*self._loops, *self._run_tasks.values()]
         in_flight = list(self._executors.values())  # `_run_done` empties the dict as the tasks finish
         for t in tasks:
@@ -155,6 +164,7 @@ class Runtime:
             except Exception:  # never block shutdown; recovery handles a run left `running` too
                 log.exception("could not mark run %s/%s interrupted", executor.record.ticket, executor.record.seq)
         self._loops, self._run_tasks, self._executors = [], {}, {}
+        self.slots.forget(self.repo_key)
         if self._lock_info is not None:
             release_lock(self.paths, self._lock_info)
             self._lock_info = None
@@ -344,20 +354,27 @@ class Runtime:
         return (2, pos, since, int(record.ticket))
 
     def _schedule(self) -> None:
+        key = self.repo_key
         if self.is_paused():
+            self.slots.acquire(key, 0)  # not waiting for slots while paused
             return
-        slots = load_settings(self.project).max_concurrent - len(self._run_tasks)
-        if slots <= 0:
-            return
+        room = load_settings(self.project).max_concurrent - len(self._run_tasks)
         candidates = [r for r in self.index.active() if (r.ticket, r.seq) not in self._run_tasks]
-        if not candidates:
+        wanted = min(len(candidates), room)
+        if wanted <= 0:
+            self.slots.acquire(key, 0)
+            return
+        granted = self.slots.acquire(key, wanted)
+        if granted <= 0:
             return
         with Session(self.engine) as s:
             rows = {r.number: r for r in s.exec(select(IssueRow)).all()}
-        for record in sorted(candidates, key=lambda r: self._priority(r, rows))[:slots]:
-            self._launch(record)
+        for record in sorted(candidates, key=lambda r: self._priority(r, rows))[:granted]:
+            if not self._launch(record):
+                self.slots.release(key)  # nothing was started, so the slot goes back
 
-    def _launch(self, record: RunRecord) -> None:
+    def _launch(self, record: RunRecord) -> bool:
+        """Start the run's executor; False when it could not start (the caller returns the slot)."""
         key = (record.ticket, record.seq)
         factory: Factory | None = None
         if record.kind != "explore":
@@ -368,7 +385,7 @@ class Runtime:
                 task = asyncio.create_task(self._relabel_failed(record))
                 self._bg.add(task)
                 task.add_done_callback(self._bg.discard)
-                return
+                return False
         env = ExecEnv(
             project=self.project, engine=self.engine, bus=self.bus, ports=self.ports, index=self.index,
             settings=load_settings(self.project), is_paused=self.is_paused,
@@ -381,12 +398,14 @@ class Runtime:
         self._run_tasks[key] = task
         task.add_done_callback(lambda _t, k=key: self._run_done(k))
         self.bus.runtime()
+        return True
 
     async def _supervise(self, executor: RunExecutor) -> None:
         await executor.run()
 
     def _run_done(self, key: tuple[str, int]) -> None:
-        self._run_tasks.pop(key, None)
+        if self._run_tasks.pop(key, None) is not None:
+            self.slots.release(self.repo_key)
         self._executors.pop(key, None)
         self._wake.set()
         self.bus.runtime()

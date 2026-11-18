@@ -6,6 +6,7 @@ import { useSyncNow } from '@/hooks/use-runtime'
 import { useLiveStatus } from '@/lib/api/events'
 import type { Board } from '@/lib/api/types'
 import { formatRelative, useNow } from '@/lib/format-run'
+import { repoPath, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 
 function LiveIndicator() {
@@ -25,6 +26,7 @@ function LiveIndicator() {
 
 export function BoardToolbar({ board }: { board: Board }) {
   const sync = useSyncNow()
+  const repo = useRepoId()
   const now = useNow(true, 15_000)
   const factory = board.active_factory
   return (
@@ -38,7 +40,7 @@ export function BoardToolbar({ board }: { board: Board }) {
           <TooltipTrigger
             render={
               <Link
-                to={`/f/${encodeURIComponent(factory)}`}
+                to={repoPath(repo, `/f/${encodeURIComponent(factory)}`)}
                 data-testid="active-factory-chip"
                 className="inline-flex h-6 max-w-40 shrink-0 items-center gap-1 rounded-full bg-muted px-2 text-xs font-medium text-foreground/80 ring-1 ring-border outline-none ring-inset hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring max-sm:max-w-28"
               />

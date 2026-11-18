@@ -3,20 +3,29 @@
 from __future__ import annotations
 
 import json
+import subprocess
+from contextlib import contextmanager
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import Engine
 from sqlmodel import Session
 
+from fastapi.testclient import TestClient
+
+from mifal.app import create_app
 from mifal.config import Project
+from mifal.hub import RepoContext
 from mifal.db import IssueRow
 from mifal.github.fake import FakeGitHub
-from mifal.runtime.bus import EventBus
 from mifal.runtime.paths import RuntimePaths, step_id
+from mifal.runtime.bus import Bus
 from mifal.runtime.ports import FakeGitHubState, Ports
+from mifal.runtime.slots import RunSlots
 from mifal.runtime.runindex import RunIndex, save_record
 from mifal.schemas import (
+    AddRepoRequest,
     Factory,
     IssueRef,
     MoveIssueRequest,
@@ -31,6 +40,34 @@ from mifal.store import FactoryStore, dump_factory, load_template
 from mifal.checks import scan_checks
 
 
+R = "/api/repos/test"  # the `client` fixture registers the tmp project under this id
+
+
+def git_init(path: Path) -> None:
+    """Make `path` a git work tree top level (idempotent)."""
+    path.mkdir(parents=True, exist_ok=True)
+    if not (path / ".git").exists():
+        subprocess.run(["git", "init", "-q", str(path)], check=True)
+
+
+@contextmanager
+def app_client(
+    project: Project, web_dist: Path, *, repo_id: str = "test", runtime_factory=None, start_runtime: bool | None = None,
+    register: bool = True,
+):
+    """A TestClient on a fresh app (home from $MIFAL_HOME) with `project` registered as `repo_id`."""
+    git_init(project.root)
+    app = create_app(web_dist=web_dist, runtime_factory=runtime_factory, start_runtime=start_runtime)
+    with TestClient(app) as c:
+        if register and repo_id not in app.state.hub.ids():
+            c.portal.call(app.state.hub.add, AddRepoRequest(path=str(project.root), id=repo_id, explore=False))
+        yield c
+
+
+def ctx_of(client: TestClient, repo_id: str = "test") -> RepoContext:
+    return client.app.state.hub.get(repo_id)
+
+
 def iso_ago(seconds: float = 0) -> str:
     return (datetime.now(timezone.utc) - timedelta(seconds=seconds)).isoformat()
 
@@ -38,7 +75,7 @@ def iso_ago(seconds: float = 0) -> str:
 class StubRuntime:
     """Minimal `RuntimeLike`: records calls, answers from canned values. Uses the real RunIndex."""
 
-    def __init__(self, project: Project, engine: Engine, bus: EventBus) -> None:
+    def __init__(self, project: Project, engine: Engine, bus: Bus) -> None:
         self.project = project
         self.bus = bus
         self.index = RunIndex(project, engine)
@@ -113,8 +150,8 @@ class StubRuntime:
 
 
 def stub_factory(holder: list[StubRuntime] | None = None):
-    def make(project: Project, engine: Engine, bus: EventBus) -> StubRuntime:
-        rt = StubRuntime(project, engine, bus)
+    def make(ctx: RepoContext, slots: RunSlots, mode: str) -> StubRuntime:
+        rt = StubRuntime(ctx.project, ctx.engine, ctx.bus)
         if holder is not None:
             holder.append(rt)
         return rt
@@ -174,3 +211,11 @@ def write_run(
         paths.run_factory(ticket, seq).write_text(dump_factory(factory), encoding="utf-8")
     RunIndex(project, engine).upsert(record)
     return record
+
+
+def add_repo_dir(client: TestClient, path: Path, repo_id: str, github: str | None = None) -> None:
+    """Create a git work tree at `path` (optionally with a GitHub `origin`) and register it in the app's hub."""
+    git_init(path)
+    if github:
+        subprocess.run(["git", "-C", str(path), "remote", "add", "origin", f"https://github.com/{github}.git"], check=True)
+    client.portal.call(client.app.state.hub.add, AddRepoRequest(path=str(path), id=repo_id, explore=False))

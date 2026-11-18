@@ -1,0 +1,325 @@
+import { useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { CompassIcon, LoaderCircleIcon, PauseIcon, PlayIcon, TriangleAlertIcon } from 'lucide-react'
+import { Link, useNavigate } from 'react-router'
+import { toast } from 'sonner'
+import { SiteHeader } from '@/components/site-header'
+import { TAB_BAR_PAD } from '@/components/mobile-tab-bar'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { GithubMark } from '@/features/repos/GithubMark'
+import { tildify } from '@/features/repos/lib'
+import { useRelocateRepoDialog } from '@/features/repos/RelocateRepoDialog'
+import { RemoveRepoDialog } from '@/features/repos/RemoveRepoDialog'
+import { api, HttpError, qk } from '@/lib/api/client'
+import type { ActivationError, RepoSettingsView, RepoSummary } from '@/lib/api/types'
+import { repoPath, useRepoId, useRepos } from '@/lib/repo'
+import { cn } from '@/lib/utils'
+import { DoctorPanel } from './DoctorPanel'
+import { controlCls, SettingRow, useFieldIds } from './fields'
+import {
+  DEFAULT_REPO_CONCURRENCY, fromRepoForm, isDirty, LIMIT_KEYS, SPECS, toRepoForm, validateRepo, type FormValues,
+} from './forms'
+import { FormSkeleton, LoadError, PageHeader, SaveBar, SectionCard, SectionNav, useScrollSpy } from './layout'
+import { ModelRow, NumRow, TextRow } from './rows'
+
+const SECTIONS = [
+  { id: 'github', label: 'GitHub' },
+  { id: 'engine', label: 'Engine' },
+  { id: 'limits', label: 'Limits & model' },
+  { id: 'explorer', label: 'Explorer' },
+  { id: 'health', label: 'Health' },
+  { id: 'danger', label: 'Danger zone' },
+] as const
+
+function RepoHeader({ repo }: { repo: RepoSummary }) {
+  return (
+    <PageHeader
+      title={repo.name}
+      description={
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]" data-testid="repo-id">{repo.id}</code>
+          <span className="min-w-0 truncate font-mono text-xs" title={repo.path} data-testid="repo-path">{tildify(repo.path)}</span>
+          {repo.github ? (
+            <span className="inline-flex items-center gap-1.5 text-xs" data-testid="repo-github"><GithubMark className="size-3.5" />{repo.github}</span>
+          ) : (
+            <span className="text-xs">No GitHub remote</span>
+          )}
+        </div>
+      }
+    />
+  )
+}
+
+function ActiveFactoryRow({ repo }: { repo: string }) {
+  const qc = useQueryClient()
+  const f = useFieldIds()
+  const factories = useQuery({ queryKey: qk.factories(repo), queryFn: () => api.listFactories(repo) })
+  const runtime = useQuery({ queryKey: qk.runtime(repo), queryFn: () => api.getRuntime(repo), staleTime: 10_000 })
+  const set = useMutation({
+    mutationFn: (name: string) => api.setActiveFactory(repo, name),
+    onSuccess: (status) => {
+      qc.setQueryData(qk.runtime(repo), status)
+      void qc.invalidateQueries({ queryKey: qk.board(repo) })
+      void qc.invalidateQueries({ queryKey: qk.doctor(repo) })
+      void qc.invalidateQueries({ queryKey: qk.repos })
+      toast.success(`${status.active_factory} is now active`)
+    },
+    onError: (e: Error) => {
+      const body = e instanceof HttpError ? (e.body as Partial<ActivationError> | undefined) : undefined
+      const first = body?.issues?.find((i) => i.severity === 'error')
+      toast.error('Could not activate that factory', { description: first?.message ?? e.message })
+    },
+  })
+  const names = (factories.data ?? []).map((x) => x.name)
+  const items = names.map((n) => ({ value: n, label: n }))
+  const current = runtime.data?.active_factory ?? ''
+  return (
+    <SettingRow
+      label="Active factory"
+      htmlFor={f.id}
+      descId={f.descId}
+      testId="row-active-factory"
+      help={names.length === 0 && factories.isSuccess ? <>No factories yet. <Link className="underline underline-offset-2" to={repoPath(repo, '/factories')}>Create one</Link>.</> : 'The factory that processes this repo’s Ready issues.'}
+    >
+      <Select value={current} items={items} disabled={names.length === 0 || set.isPending} onValueChange={(v) => v && v !== current && set.mutate(v as string)}>
+        <SelectTrigger id={f.id} data-testid="settings-active-factory" className={cn('w-full', controlCls)}>
+          <SelectValue placeholder={factories.isPending ? 'Loading…' : 'Select a factory'} />
+        </SelectTrigger>
+        <SelectContent alignItemWithTrigger={false}>
+          {names.map((n) => <SelectItem key={n} value={n} className="min-h-11 md:min-h-0">{n}</SelectItem>)}
+        </SelectContent>
+      </Select>
+    </SettingRow>
+  )
+}
+
+function PauseRow({ repo }: { repo: string }) {
+  const qc = useQueryClient()
+  const f = useFieldIds()
+  const runtime = useQuery({ queryKey: qk.runtime(repo), queryFn: () => api.getRuntime(repo), staleTime: 10_000 })
+  const state = runtime.data?.state
+  const paused = state === 'paused'
+  const toggle = useMutation({
+    mutationFn: () => (paused ? api.resumeRuntime(repo) : api.pauseRuntime(repo)),
+    onSuccess: (status) => {
+      qc.setQueryData(qk.runtime(repo), status)
+      void qc.invalidateQueries({ queryKey: qk.repos })
+    },
+    onError: (e: Error) => toast.error(paused ? 'Could not resume' : 'Could not pause', { description: e.message }),
+  })
+  const label = !state ? 'Loading…' : paused ? 'Paused: new runs wait until you resume.' : state === 'external' ? 'Another mifal process runs this repo.' : state === 'stopped' ? 'The engine is not running.' : 'Running: picks up Ready issues.'
+  return (
+    <SettingRow label="Engine" htmlFor={f.id} descId={f.descId} testId="row-engine" help={<span data-testid="engine-state">{label}</span>}>
+      <Button
+        id={f.id}
+        type="button"
+        variant="outline"
+        data-testid="settings-pause"
+        className="max-md:h-11"
+        disabled={!state || state === 'external' || state === 'stopped' || toggle.isPending}
+        onClick={() => toggle.mutate()}
+      >
+        {toggle.isPending ? <LoaderCircleIcon className="animate-spin" /> : paused ? <PlayIcon /> : <PauseIcon />}
+        {paused ? 'Resume engine' : 'Pause engine'}
+      </Button>
+    </SettingRow>
+  )
+}
+
+function ExplorerRow({ repo }: { repo: string }) {
+  const qc = useQueryClient()
+  const navigate = useNavigate()
+  const f = useFieldIds()
+  const run = useMutation({
+    mutationFn: () => api.explore(repo),
+    onSuccess: (r) => {
+      void qc.invalidateQueries({ queryKey: qk.board(repo) })
+      void qc.invalidateQueries({ queryKey: qk.runsAll(repo) })
+      void qc.invalidateQueries({ queryKey: qk.repos })
+      toast.success('Exploring the repo', { description: 'The draft factory appears when the run finishes.' })
+      navigate(repoPath(repo, `/runs/explore/${r.seq}`))
+    },
+    onError: (e: Error) => toast.error('Could not start the explorer', { description: e.message }),
+  })
+  return (
+    <SettingRow label="Explorer" htmlFor={f.id} descId={f.descId} testId="row-explorer" help="Runs the explorer agent (real Claude run, ~$0.30) to detect test and lint commands, write context and draft a factory.">
+      <Button id={f.id} type="button" variant="outline" data-testid="settings-explore" className="max-md:h-11" disabled={run.isPending} onClick={() => run.mutate()}>
+        {run.isPending ? <LoaderCircleIcon className="animate-spin" /> : <CompassIcon />} Run explorer
+      </Button>
+    </SettingRow>
+  )
+}
+
+function DangerRow({ title, text, children, testId }: { title: string; text: string; children: React.ReactNode; testId: string }) {
+  return (
+    <div data-testid={testId} className="flex flex-col gap-3 px-4 py-4 sm:px-5 md:flex-row md:items-center">
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-medium">{title}</p>
+        <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{text}</p>
+      </div>
+      {children}
+    </div>
+  )
+}
+
+function Danger({ repo, onRemove }: { repo: RepoSummary; onRemove: () => void }) {
+  const relocate = useRelocateRepoDialog((s) => s.open)
+  return (
+    <SectionCard id="danger" title="Danger zone" description="Move this repo or stop managing it.">
+      <DangerRow testId="danger-relocate" title="Relocate…" text="The repo moved on disk? Point mifal at the new folder. History and settings are kept.">
+        <Button type="button" variant="outline" className="max-md:h-11" data-testid="settings-relocate" onClick={() => relocate(repo.id)}>Relocate…</Button>
+      </DangerRow>
+      <DangerRow testId="danger-remove" title="Remove from mifal" text="Unregisters the repo. Its files, including the .mifal folder, are kept, so you can add it again later.">
+        <Button type="button" variant="destructive" className="max-md:h-11" data-testid="settings-remove" onClick={onRemove}>Remove from mifal</Button>
+      </DangerRow>
+    </SectionCard>
+  )
+}
+
+function OverridesForm({ repo, summary, view, onRemove }: { repo: string; summary: RepoSummary; view: RepoSettingsView; onRemove: () => void }) {
+  const qc = useQueryClient()
+  const global = useQuery({ queryKey: qk.globalSettings, queryFn: api.getGlobalSettings, staleTime: 30_000 })
+  const [values, setValues] = useState<FormValues>(() => toRepoForm(view.overrides))
+  const [seen, setSeen] = useState(view)
+  const [showErrors, setShowErrors] = useState(false)
+  const [active, pick] = useScrollSpy(SECTIONS)
+
+  if (seen !== view) {
+    setSeen(view)
+    if (!isDirty(values, toRepoForm(seen.overrides))) setValues(toRepoForm(view.overrides))
+  }
+  const base = toRepoForm(view.overrides)
+  const dirty = isDirty(values, base)
+  const allErrors = validateRepo(values)
+  const errors = Object.fromEntries(Object.entries(allErrors).filter(([k]) => showErrors || (values[k] ?? '') !== (base[k] ?? '')))
+  const errorCount = Object.keys(allErrors).length
+  const set = (k: string, v: string) => setValues((f) => ({ ...f, [k]: v }))
+
+  const save = useMutation({
+    mutationFn: () => api.saveRepoSettings(repo, fromRepoForm(values, view.overrides)),
+    onSuccess: (res) => {
+      qc.setQueryData(qk.settings(repo), res)
+      setSeen(res)
+      setValues(toRepoForm(res.overrides))
+      setShowErrors(false)
+      void qc.invalidateQueries({ queryKey: qk.runtime(repo) })
+      void qc.invalidateQueries({ queryKey: qk.doctor(repo) })
+      void qc.invalidateQueries({ queryKey: qk.repos })
+      toast.success('Settings saved')
+    },
+    onError: (e: Error) => toast.error('Could not save settings', { description: e.message }),
+  })
+
+  const submit = (e?: React.FormEvent) => {
+    e?.preventDefault()
+    if (!dirty || save.isPending) return
+    if (errorCount > 0) { setShowErrors(true); return }
+    save.mutate()
+  }
+
+  const inheritedLimits = global.data?.limits ?? view.effective.limits
+  const inheritedModel = global.data?.default_model ?? view.effective.default_model
+  const detected = summary.github
+
+  return (
+    <form onSubmit={submit} noValidate className="contents">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 md:grid-cols-[11rem_minmax(0,1fr)] md:gap-10">
+        <SectionNav sections={SECTIONS} active={active} onPick={pick} />
+        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-10">
+          <SectionCard id="github" title="GitHub" description={detected ? 'Which GitHub repository mifal watches, and where PRs are opened.' : 'Connect GitHub so mifal can read issues and open PRs.'}>
+            {!detected && !values.repo.trim() && (
+              <div data-testid="connect-github" className="flex items-start gap-2.5 bg-status-warn/8 px-4 py-3 text-sm sm:px-5">
+                <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-status-warn" aria-hidden />
+                <p>This folder has no GitHub remote. Enter the repository below (owner/name) to connect it.</p>
+              </div>
+            )}
+            <TextRow
+              name="repo"
+              label="Repository"
+              testId="settings-repo"
+              values={values}
+              set={set}
+              errors={errors}
+              placeholder={detected ?? 'owner/name'}
+              help={<>{detected ? <>Detected from the git remote: <span data-testid="detected-repo" className="font-mono text-foreground">{detected}</span>. Set this only to override it.</> : 'Overrides the git remote. Leave empty if there is none.'}</>}
+            />
+            <TextRow name="base_branch" label="Base branch" testId="settings-base-branch" values={values} set={set} errors={errors} placeholder="default branch" help="Branch that PRs are opened against and worktrees start from. Empty uses the repository’s default branch." />
+          </SectionCard>
+
+          <SectionCard id="engine" title="Engine" description="Whether this repo is processing issues, and how much at once.">
+            <ActiveFactoryRow repo={repo} />
+            <PauseRow repo={repo} />
+            <NumRow spec={SPECS.max_concurrent} values={values} set={set} errors={errors} inherit={DEFAULT_REPO_CONCURRENCY} />
+          </SectionCard>
+
+          <SectionCard id="limits" title="Limits & model" description="Leave a field empty to inherit the global default. Set it to override for this repo only.">
+            <ModelRow values={values} set={set} errors={errors} inheritLabel={`Inherit (${inheritedModel})`} />
+            {LIMIT_KEYS.map((k) => <NumRow key={k} spec={SPECS[k]} values={values} set={set} errors={errors} inherit={inheritedLimits[k]} />)}
+          </SectionCard>
+
+          <SectionCard id="explorer" title="Explorer" description="Let an agent read the repo and write context and a draft factory.">
+            <ExplorerRow repo={repo} />
+          </SectionCard>
+
+          <DoctorPanel id="health" title="Health" description="What mifal needs to run this repo." queryKey={qk.doctor(repo)} queryFn={() => api.getDoctor(repo)} />
+
+          <Danger repo={summary} onRemove={onRemove} />
+        </div>
+      </div>
+      <SaveBar dirty={dirty} errorCount={errorCount} saving={save.isPending} onDiscard={() => { setValues(base); setShowErrors(false) }} />
+    </form>
+  )
+}
+
+function MissingRepo({ repo, onRemove }: { repo: RepoSummary; onRemove: () => void }) {
+  const relocate = useRelocateRepoDialog((s) => s.open)
+  return (
+    <div data-testid="repo-missing" className="rounded-2xl border border-dashed bg-card p-6 text-center">
+      <Badge variant="destructive" className="mb-3 h-6 px-2.5">{repo.state === 'not_git' ? 'Not a git repo' : 'Missing'}</Badge>
+      <p className="mx-auto max-w-md text-sm text-muted-foreground">{repo.state_detail ?? 'The folder is gone, so settings are unavailable.'} Relocate it, or remove it from mifal.</p>
+      <div className="mt-5 flex flex-wrap justify-center gap-2">
+        <Button variant="outline" className="max-md:h-11" onClick={() => relocate(repo.id)}>Relocate…</Button>
+        <Button variant="destructive" className="max-md:h-11" onClick={onRemove}>Remove from mifal</Button>
+      </div>
+    </div>
+  )
+}
+
+export default function RepoSettingsPage() {
+  const repoId = useRepoId()
+  const navigate = useNavigate()
+  const repos = useRepos()
+  const summary = repos.data?.repos.find((r) => r.id === repoId)
+  const usable = summary?.state === 'ok'
+  const view = useQuery({ queryKey: qk.settings(repoId), queryFn: () => api.getRepoSettings(repoId), enabled: usable })
+  const [removing, setRemoving] = useState(false)
+
+  let body: React.ReactNode
+  if (repos.isPending) body = <FormSkeleton sections={6} />
+  else if (repos.isError) body = <LoadError title="Couldn’t load this repo" error={repos.error as Error} onRetry={() => void repos.refetch()} retrying={repos.isFetching} />
+  else if (!summary) {
+    body = (
+      <div role="alert" data-testid="repo-unknown" className="rounded-2xl border bg-card px-6 py-14 text-center">
+        <h2 className="text-base font-semibold">Repo not found</h2>
+        <p className="mt-1 text-sm text-muted-foreground">There is no repo with the id “{repoId}”.</p>
+        <Link to="/" className="mt-4 inline-block text-sm font-medium underline underline-offset-2">Back to all repos</Link>
+      </div>
+    )
+  } else if (!usable) body = <MissingRepo repo={summary} onRemove={() => setRemoving(true)} />
+  else if (view.isPending) body = <FormSkeleton sections={6} />
+  else if (view.isError) body = <LoadError title="Couldn’t load settings" error={view.error as Error} onRetry={() => void view.refetch()} retrying={view.isFetching} />
+  else body = <OverridesForm key={repoId} repo={repoId} summary={summary} view={view.data} onRemove={() => setRemoving(true)} />
+
+  return (
+    <div className={cn('min-h-dvh', TAB_BAR_PAD)}>
+      <SiteHeader />
+      <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6 sm:py-10">
+        {summary ? <RepoHeader repo={summary} /> : <PageHeader title="Repo settings" />}
+        {body}
+      </main>
+      <RemoveRepoDialog repo={removing ? (summary ?? null) : null} onClose={() => setRemoving(false)} onRemoved={() => navigate('/')} />
+    </div>
+  )
+}

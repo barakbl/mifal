@@ -7,8 +7,10 @@ import { cn } from '@/lib/utils'
 export const controlCls = 'h-10 md:h-9'
 
 /** One labelled setting: label + help on the left (desktop), control + error on the right. */
-export function SettingRow({ label, help, error, htmlFor, descId, children, testId }: {
+export function SettingRow({ label, help, error, htmlFor, descId, children, testId, badge }: {
   label: string
+  /** shown after the label (e.g. Inherited / Overridden) */
+  badge?: ReactNode
   help?: ReactNode
   error?: string
   htmlFor: string
@@ -20,7 +22,10 @@ export function SettingRow({ label, help, error, htmlFor, descId, children, test
   return (
     <div data-testid={testId} className="grid gap-x-8 gap-y-2 px-4 py-4 sm:px-5 md:grid-cols-[minmax(0,1fr)_minmax(0,19rem)] md:items-start">
       <div className="min-w-0">
-        <label htmlFor={htmlFor} className="text-sm font-medium">{label}</label>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <label htmlFor={htmlFor} className="text-sm font-medium">{label}</label>
+          {badge}
+        </div>
         {help && <p id={`${descId}-help`} className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{help}</p>}
       </div>
       <div className="min-w-0">

@@ -11,6 +11,7 @@ import type { TraceEntry } from '@/lib/api/types'
 import { formatCost, formatTokens } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
 import { MarkdownPreview } from '@/features/editor/inspector/MarkdownPreview'
+import { useRepoId } from '@/lib/repo'
 import { CodeBlock } from './common'
 import { useTrace } from './hooks'
 import {
@@ -57,6 +58,7 @@ function Collapsible({ title, defaultOpen = false, children, className, titleCla
 }
 
 function ToolResultBody({ result, ctx }: { result: TraceEntry; ctx: Ctx }) {
+  const repo = useRepoId()
   const [full, setFull] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [err, setErr] = useState<string | null>(null)
@@ -64,7 +66,7 @@ function ToolResultBody({ result, ctx }: { result: TraceEntry; ctx: Ctx }) {
     if (!result.blob) return
     setLoading(true)
     setErr(null)
-    try { setFull(await api.getStepFile(ctx.ticket, ctx.seq, ctx.step, result.blob)) } catch { setErr('Could not load the full output') } finally { setLoading(false) }
+    try { setFull(await api.getStepFile(repo, ctx.ticket, ctx.seq, ctx.step, result.blob)) } catch { setErr('Could not load the full output') } finally { setLoading(false) }
   }
   const text = full ?? result.text ?? ''
   return (

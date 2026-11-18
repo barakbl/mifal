@@ -1,0 +1,94 @@
+import { screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { useAddRepoDialog } from '@/features/repos/AddRepoDialog'
+import { useRelocateRepoDialog } from '@/features/repos/RelocateRepoDialog'
+import { makeList, makeRepo, renderApp, stubMatchMedia } from '@/features/repos/testUtils'
+import { api } from '@/lib/api/client'
+import type { RunSummary } from '@/lib/api/types'
+import OverviewPage from './OverviewPage'
+
+vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
+vi.mock('@/lib/api/client', async (orig) => {
+  const mod = await orig<typeof import('@/lib/api/client')>()
+  return { ...mod, api: { listRepos: vi.fn(), removeRepo: vi.fn(), pauseRuntime: vi.fn(), cancelIssue: vi.fn() } }
+})
+const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
+
+const live: RunSummary = {
+  ticket: '12', seq: 1, kind: 'issue', status: 'running', factory_name: 'default',
+  issue: { number: 12, title: 'Paginate the table', url: '' }, created_at: '2026-11-19T10:00:00Z',
+  started_at: new Date(Date.now() - 125_000).toISOString(), finished_at: null, duration_ms: null, cost_usd: 0,
+  error: null, pr: null, current: ['Coder'],
+}
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  stubMatchMedia()
+  useAddRepoDialog.setState({ isOpen: false })
+  useRelocateRepoDialog.setState({ repoId: null })
+})
+
+describe('OverviewPage', () => {
+  it('renders a card per repo with counts, live runs and the summary strip', async () => {
+    m.listRepos.mockResolvedValue(makeList([
+      makeRepo({ counts: { backlog: 4, ready: 2, running: 1, failed: 3, in_review: 5, done: 9 }, live: [live] }),
+      makeRepo({ id: 'blog', name: 'Blog', github: null, path: '/Users/me/dev/blog', position: 1 }),
+    ], { running_total: 1, max_concurrent_total: 5 }))
+    renderApp(<OverviewPage />)
+    const cards = await screen.findAllByTestId('repo-card')
+    expect(cards).toHaveLength(2)
+    const first = within(cards[0])
+    expect(first.getByText('Widgets').closest('a')).toHaveAttribute('href', '/r/widgets')
+    expect(first.getByTestId('repo-github')).toHaveTextContent('acme/widgets')
+    expect(first.getByTestId('repo-path')).toHaveTextContent('~/dev/widgets')
+    expect(first.getByTestId('stat-failed')).toHaveTextContent('3')
+    expect(first.getByTestId('stat-in-review')).toHaveTextContent('5')
+    expect(first.getByTestId('engine-pill')).toHaveTextContent('Running')
+    const run = first.getByTestId('live-run')
+    expect(run).toHaveTextContent('#12')
+    expect(run).toHaveTextContent('Paginate the table')
+    expect(run).toHaveAttribute('href', '/r/widgets/runs/12/1')
+    const second = within(cards[1])
+    expect(second.getByText('No GitHub remote')).toBeInTheDocument()
+    expect(second.getByTestId('connect-github')).toHaveAttribute('href', '/r/blog/settings')
+    expect(screen.getByTestId('summary-running')).toHaveTextContent('1 of 5')
+    expect(screen.getByTestId('summary-repos')).toHaveTextContent('2')
+  })
+
+  it('greys out a missing repo and offers Relocate and Remove', async () => {
+    m.listRepos.mockResolvedValue(makeList([makeRepo({ state: 'missing', runtime: null, state_detail: 'Folder not found' })]))
+    renderApp(<OverviewPage />)
+    const card = await screen.findByTestId('repo-card')
+    expect(within(card).getByTestId('missing-badge')).toHaveTextContent('Missing')
+    expect(within(card).queryByRole('link', { name: 'Widgets' })).toBeNull()
+    await userEvent.click(within(card).getByTestId('relocate-btn'))
+    expect(useRelocateRepoDialog.getState().repoId).toBe('widgets')
+    await userEvent.click(within(card).getByTestId('remove-btn'))
+    expect(await screen.findByTestId('remove-repo-dialog')).toHaveTextContent('Remove Widgets')
+  })
+
+  it('opens the add dialog from the add card', async () => {
+    m.listRepos.mockResolvedValue(makeList([makeRepo()]))
+    renderApp(<OverviewPage />)
+    await userEvent.click(await screen.findByTestId('add-repo-card'))
+    expect(useAddRepoDialog.getState().isOpen).toBe(true)
+  })
+
+  it('shows a welcoming hero when there are no repos', async () => {
+    m.listRepos.mockResolvedValue(makeList([]))
+    renderApp(<OverviewPage />)
+    expect(await screen.findByRole('heading', { name: 'Add your first repo' })).toBeInTheDocument()
+    await userEvent.click(screen.getByTestId('hero-add-repo'))
+    expect(useAddRepoDialog.getState().isOpen).toBe(true)
+  })
+
+  it('shows an error state with retry', async () => {
+    m.listRepos.mockRejectedValueOnce(new Error('boom'))
+    renderApp(<OverviewPage />)
+    expect(await screen.findByTestId('overview-error')).toHaveTextContent('boom')
+    m.listRepos.mockResolvedValue(makeList([makeRepo()]))
+    await userEvent.click(screen.getByRole('button', { name: /retry/i }))
+    expect(await screen.findByTestId('repo-card')).toBeInTheDocument()
+  })
+})
