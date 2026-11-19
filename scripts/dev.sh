@@ -6,21 +6,30 @@
 #   scripts/dev.sh --fake             # MIFAL_HOME=.sandbox-fake-home, two fake repos (.sandbox-fake,
 #                                     # .sandbox-fake-2): fake GitHub (10 issues each) + fake agents,
 #                                     # no network, no Claude calls
+#   scripts/dev.sh --home ~/.mifal    # an existing home as-is (registers nothing): your real repos, REAL agents
 set -euo pipefail
 . "$(dirname "$0")/_lib.sh"
 
 need uv; need npm
 FAKE=0
-for arg in "$@"; do
-  case "$arg" in
+HOME_DIR=""
+while [ $# -gt 0 ]; do
+  case "$1" in
     --fake) FAKE=1 ;;
-    -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
-    *) die "unknown argument: $arg (try --help)" ;;
+    --home) [ $# -ge 2 ] || die "--home needs a directory"; HOME_DIR="$2"; shift ;;
+    --home=*) HOME_DIR="${1#--home=}" ;;
+    -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
+    *) die "unknown argument: $1 (try --help)" ;;
   esac
+  shift
 done
+[ -z "$HOME_DIR" ] || [ "$FAKE" = 0 ] || die "--home and --fake can't be combined"
 
 API_PORT=8765
-if [ "$FAKE" = 1 ]; then
+if [ -n "$HOME_DIR" ]; then
+  [ -d "$HOME_DIR" ] || die "no such home: $HOME_DIR"
+  export MIFAL_HOME="$(cd "$HOME_DIR" && pwd -P)"
+elif [ "$FAKE" = 1 ]; then
   export MIFAL_HOME="$REPO_ROOT/.sandbox-fake-home"
 else
   export MIFAL_HOME="$REPO_ROOT/.sandbox-home"
@@ -141,6 +150,9 @@ if [ "$FAKE" = 1 ]; then
   export MIFAL_FAKE=1 MIFAL_POLL_INTERVAL_S=2
   PROJECTS="$REPO_ROOT/.sandbox-fake, $REPO_ROOT/.sandbox-fake-2"
   log "fake mode: no network, no Claude calls (delete .sandbox-fake*, .sandbox-fake-home to start over)"
+elif [ -n "$HOME_DIR" ]; then
+  PROJECTS="(registered in $MIFAL_HOME)"
+  warn "using $MIFAL_HOME as-is: real GitHub + real Claude agents for issues moved to Ready"
 else
   register_repo "$SANDBOX"
   PROJECTS="$SANDBOX"
