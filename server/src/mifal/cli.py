@@ -162,6 +162,7 @@ async def _run_headless(home: Home, repos: list[str] | None, once: bool, timeout
     await hub.start()
     try:
         active = []
+        paused = 0
         for rid in hub.ids() if not repos else repos:
             state, detail = hub.state(rid)
             if state != "ok":
@@ -178,7 +179,15 @@ async def _run_headless(home: Home, repos: list[str] | None, once: bool, timeout
             _log(f"{rid}: engine started for {ctx.project.root} (factory: {status.active_factory or 'none'}, repo: {status.repo or 'unknown'})")
             if status.active_factory is None:
                 _log(f"{rid}: no active factory is set: activate one in the UI (Factories) before issues can run")
+            if once and status.state == "paused":
+                # a paused engine never drains its queue: waiting for it would only hit the timeout
+                _log(f"{rid}: paused; skipped (resume it in the UI or with the runtime controls)")
+                paused += 1
+                continue
             active.append((rid, rt))
+        if not active and paused:
+            _log("every selected repo is paused; done")
+            return 0
         if not active:
             typer.echo("Nothing to run: no repo is available.", err=True)
             return 1

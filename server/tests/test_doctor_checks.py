@@ -9,8 +9,8 @@ from mifal import doctor
 from mifal.config import Project
 from mifal.db import create_tables, make_engine
 from mifal.runtime.bus import EventBus
-from mifal.settings import save_settings
-from mifal.schemas import RuntimeSettings
+from mifal.schemas import RepoSettings
+from mifal.settings import save_repo_settings
 
 
 @pytest.fixture
@@ -74,7 +74,7 @@ def test_repo_from_settings_origin_or_missing(project, clean_env):
     subprocess.run(["git", "remote", "add", "origin", "git@github.com:acme/thing.git"], cwd=project.root, check=True)
     origin = doctor._check_repo(project)
     assert origin.status == "ok" and "acme/thing" in origin.detail
-    save_settings(project, RuntimeSettings(repo="o/n"))
+    save_repo_settings(project, RepoSettings(repo="o/n"))
     assert "o/n" in doctor._check_repo(project).detail
 
 

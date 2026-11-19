@@ -46,6 +46,9 @@ describe('AddRepoDialog', () => {
     await userEvent.type(input, '~/dev/b')
     const options = await screen.findAllByTestId('path-suggestion')
     expect(options).toHaveLength(2)
+    // the folder name, not the shared parent path (which truncates to the same text on every line)
+    expect(options[0]).toHaveTextContent(/^bblog/)
+    expect(options[0].querySelector('[title]')).toHaveAttribute('title', '~/dev/bblog')
     expect(options[0]).toHaveAttribute('aria-selected', 'true')
     await userEvent.keyboard('{ArrowDown}')
     expect(screen.getAllByTestId('path-suggestion')[1]).toHaveAttribute('aria-selected', 'true')
@@ -91,6 +94,19 @@ describe('AddRepoDialog', () => {
     expect(await screen.findByTestId('inspect-conflict')).toHaveTextContent('blog')
     expect(screen.getByRole('link', { name: 'blog' })).toHaveAttribute('href', '/r/blog')
     expect(screen.getByTestId('add-repo-submit')).toBeDisabled()
+    expect(screen.queryByTestId('inspect-error')).toBeNull() // said once, not as an error line too
+  })
+
+  it('closes the suggestions once the path is exactly a suggested folder', async () => {
+    renderApp(<AddRepoDialog />)
+    const input = await screen.findByTestId('add-repo-path')
+    await userEvent.type(input, '~/dev/b')
+    await screen.findAllByTestId('path-suggestion')
+    m.completePath.mockImplementation(async (prefix: string) => ({
+      prefix, entries: [{ name: 'bblog', path: '/Users/me/dev/bblog', display: '~/dev/bblog', is_git: true }],
+    }))
+    await userEvent.type(input, 'blog')
+    await waitFor(() => expect(screen.queryByTestId('path-suggestions')).toBeNull())
   })
 
   it('shows notes for existing and legacy data, a missing GitHub remote, and server errors inline', async () => {

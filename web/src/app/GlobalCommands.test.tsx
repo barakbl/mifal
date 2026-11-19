@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ThemeProvider } from '@/app/theme'
 import { useCommandStore } from '@/app/commands'
 import { api } from '@/lib/api/client'
-import { REPOS } from '@/test/repos'
+import { REPOS, makeRepo } from '@/test/repos'
 import { GlobalCommands } from './GlobalCommands'
 
 vi.mock('@/lib/api/client', async (orig) => {
@@ -55,5 +55,14 @@ describe('GlobalCommands', () => {
     await waitFor(() => expect(ids()).toContain('repos.switch.test'))
     expect(ids()).toContain('repos.switch.other')
     expect(ids().filter((i) => /^(nav\.(board|factories|settings|open)|runtime\.|factory\.|issue\.)/.test(i))).toEqual([])
+  })
+
+  it('in a missing repo: no repo commands and no requests to it (they would only 409)', async () => {
+    m.listRepos.mockResolvedValue({ ...REPOS, repos: [makeRepo({ state: 'missing' }), REPOS.repos[1]] })
+    setup('/r/test')
+    await waitFor(() => expect(ids()).toContain('repos.switch.other'))
+    expect(ids().filter((i) => /^(nav\.(board|factories|settings|open)|runtime\.|factory\.)/.test(i))).toEqual([])
+    expect(m.listFactories).not.toHaveBeenCalled()
+    expect(m.getRuntime).not.toHaveBeenCalled()
   })
 })

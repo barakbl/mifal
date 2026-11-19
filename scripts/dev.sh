@@ -26,15 +26,25 @@ else
   export MIFAL_HOME="$REPO_ROOT/.sandbox-home"
   SANDBOX="${MIFAL_PROJECT:-$REPO_ROOT/.sandbox}"
   mkdir -p "$SANDBOX"
-  SANDBOX="$(cd "$SANDBOX" && pwd)"
+  SANDBOX="$(cd "$SANDBOX" && pwd -P)"
 fi
 mkdir -p "$MIFAL_HOME"
 mifal() { (cd "$REPO_ROOT/server" && uv run mifal "$@"); }
 
+# Whether `mifal repo list` has a repo at exactly this path (the last column; `.sandbox-fake` must not match
+# `.sandbox-fake-2`).
+is_registered() {
+  local path="$1" line
+  while IFS= read -r line; do
+    case "$line" in *"  $path") return 0 ;; esac
+  done < <(mifal repo list)
+  return 1
+}
+
 # Register a repo in $MIFAL_HOME unless it is already there (matched by path).
 register_repo() {
   local path="$1" id="${2:-}"
-  if mifal repo list | grep -Fq -- "$path"; then return 0; fi
+  if is_registered "$path"; then return 0; fi
   log "registering $path"
   if [ -n "$id" ]; then mifal repo add "$path" --id "$id" --no-explore; else mifal repo add "$path" --no-explore; fi
 }
@@ -121,7 +131,7 @@ if [ "$FAKE" = 1 ]; then
   fake_repo() {
     local dir="$1" origin="$2" owner="$3" name="$4" id="$5"
     [ -d "$dir/.git" ] || make_fake_project "$dir" "$origin"
-    dir="$(cd "$dir" && pwd)"
+    dir="$(cd "$dir" && pwd -P)"
     local state="$dir/.mifal/runtime/fake-github.json"
     [ -f "$state" ] || { log "seeding fake GitHub issues for $owner/$name"; seed_fake_github "$state" "$owner" "$name"; }
     register_repo "$dir" "$id"

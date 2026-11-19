@@ -157,6 +157,14 @@ def test_explore(api, rt):
     assert r.status_code == 409 and "already running" in r.json()["detail"]
 
 
+def test_cancel_explore(api, rt):
+    assert api.post(f"{R}/explore/cancel").json()["ticket"] == "explore"
+    assert ("cancel_explore", None) in rt.calls
+    rt.errors["cancel_explore"] = LookupError("No explore run is queued or running")
+    r = api.post(f"{R}/explore/cancel")
+    assert r.status_code == 404 and "No explore run" in r.json()["detail"]
+
+
 # -- active factory -------------------------------------------------------------------------------
 
 
@@ -175,6 +183,7 @@ def test_activate_unknown_factory_404(api):
 
 def test_activate_invalid_factory_returns_activation_error(api, rt, project):
     # minimal_factory: agent without agent file, check without check_id
+    before = rt.active  # `default`, activated when the repo was added
     assert api.post(f"{R}/factories", json={"name": "broken", "source": "content", "factory": minimal_factory("broken")}).status_code == 201
     r = api.put(f"{R}/runtime/active-factory", json={"name": "broken"})
     assert r.status_code == 422
@@ -182,7 +191,7 @@ def test_activate_invalid_factory_returns_activation_error(api, rt, project):
     codes = {i.code for i in body.issues if i.severity == "error"}
     assert {"agent-missing", "check-missing"} <= codes
     assert body.detail.startswith("Factory 'broken' has 4 errors: ")
-    assert rt.active is None
+    assert rt.active == before == "default"  # a refused activation changes nothing
 
 
 def test_activate_checks_agents_exist_on_disk(api, rt, project, engine):

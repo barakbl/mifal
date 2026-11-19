@@ -4,7 +4,6 @@ import { CompassIcon, LoaderCircleIcon, PauseIcon, PlayIcon, TriangleAlertIcon }
 import { Link, useNavigate } from 'react-router'
 import { toast } from 'sonner'
 import { SiteHeader } from '@/components/site-header'
-import { TAB_BAR_PAD } from '@/components/mobile-tab-bar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -313,7 +312,7 @@ export default function RepoSettingsPage() {
   else body = <OverridesForm key={repoId} repo={repoId} summary={summary} view={view.data} onRemove={() => setRemoving(true)} />
 
   return (
-    <div className={cn('min-h-dvh', TAB_BAR_PAD)}>
+    <div className="min-h-dvh">
       <SiteHeader />
       <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6 sm:py-10">
         {summary ? <RepoHeader repo={summary} /> : <PageHeader title="Repo settings" />}

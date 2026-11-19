@@ -38,15 +38,15 @@ function RenameForm({ repo, onClose }: { repo: RepoSummary; onClose: () => void 
   return (
     <form
       noValidate
-      className="grid gap-4"
+      className="grid grid-cols-1 gap-4"
       data-testid="rename-form"
       onSubmit={(e) => { e.preventDefault(); if (changed && valid && !save.isPending) { setServerError(null); save.mutate() } }}
     >
-      <div className="grid gap-1.5">
+      <div className="grid grid-cols-1 gap-1.5">
         <label htmlFor={`${uid}-name`} className="text-sm font-medium">Name</label>
         <Input id={`${uid}-name`} data-testid="rename-name" autoFocus value={name} autoComplete="off" onChange={(e) => setName(e.target.value)} className="h-10 text-[15px] md:h-9 md:text-sm" />
       </div>
-      <div className="grid gap-1.5">
+      <div className="grid grid-cols-1 gap-1.5">
         <label htmlFor={`${uid}-id`} className="text-sm font-medium">Id</label>
         <Input
           id={`${uid}-id`}

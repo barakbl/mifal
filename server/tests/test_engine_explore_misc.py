@@ -5,7 +5,7 @@ import asyncio
 
 from engine_stubs import Harness, make_repo
 from mifal.config import load_project
-from mifal.initialize import init_project
+from mifal.initialize import seed_repo
 from mifal.runtime import labels, status_comment
 from mifal.runtime.build import build_ports
 from mifal.runtime.executor import FactoryGraph, initial_frontier
@@ -50,6 +50,33 @@ def test_explore_agent_failure_fails_run(tmp_path):
         await h.rt.run_until_idle(30)
         rec = h.rt.index.load("explore", 1)
         assert rec.status == "failed" and rec.error.reason == "step_error" and len(rec.steps) == 1
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_cancel_explore_queued_and_running(tmp_path):
+    """Explore runs have no issue number; removing a repo needs a way to cancel them (docs/multirepo.md §5.4)."""
+    from engine_stubs import slow, wait_for
+
+    async def main():
+        h = Harness(tmp_path, responses=[slow("explore", 30, role="explorer") | {"match": {"role": "explorer"}}])
+        await h.rt.start()
+        await h.rt.pause()
+        await h.rt.start_explore()
+        out = await h.rt.cancel_explore()  # queued: ended without an executor
+        assert out.status == "cancelled" and h.rt.index.active() == []
+        try:
+            await h.rt.cancel_explore()
+            raise AssertionError("expected LookupError")
+        except LookupError:
+            pass
+        await h.rt.resume()
+        await h.rt.start_explore()
+        await wait_for(lambda: h.rt.index.load("explore", 2).status == "running", timeout=10)
+        out = await h.rt.cancel_explore()
+        assert out.status == "cancelled" and h.rt.index.active() == []
+        assert h.rt.slots.running() == 0 or not h.rt._run_tasks
         await h.rt.stop()
 
     run(main())
@@ -132,7 +159,7 @@ def test_integration_real_check_runner_and_default_script_paths(tmp_path, monkey
 def test_build_ports(tmp_path, monkeypatch):
     for k in ("MIFAL_FAKE", "MIFAL_FAKE_GITHUB", "MIFAL_FAKE_AGENT"):
         monkeypatch.delenv(k, raising=False)
-    init_project(tmp_path / "plain")
+    seed_repo(load_project(tmp_path / "plain"))
     project = load_project(tmp_path / "plain")
     ports = build_ports(project, RuntimeSettings())
     assert ports.github is None and ports.git is None and not ports.fake
@@ -182,7 +209,7 @@ def test_status_comment_render():
 
 
 def test_graph_helpers(tmp_path):
-    init_project(tmp_path / "g")
+    seed_repo(load_project(tmp_path / "g"))
     project = load_project(tmp_path / "g")
     factory: Factory = FactoryStore(project).get("default").factory
     g = FactoryGraph(factory)

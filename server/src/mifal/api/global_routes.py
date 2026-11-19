@@ -92,9 +92,10 @@ def get_settings(request: Request) -> GlobalSettings:
 
 
 @router.put("/settings")
-def put_settings(body: GlobalSettings, request: Request) -> GlobalSettings:
+async def put_settings(body: GlobalSettings, request: Request) -> GlobalSettings:  # on the loop: notify() wakes asyncio events
     hub = get_hub(request)
     saved = home_mod.save_global_settings(hub.home, body)
+    hub.slots.notify()  # a larger global cap lets waiting repos start now, not on their next tick
     for ctx in hub.contexts():
         ctx.bus.runtime()
     hub.bus.repos()

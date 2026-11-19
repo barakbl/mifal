@@ -1,25 +1,26 @@
 // Run view e2e (issues 7-9 are reserved for this spec). Needs the fake GitHub + fake agent backend
 // (MIFAL_FAKE=1) with an active factory; steps appear live as the fake engine walks the graph.
 import { expect, test, type APIRequestContext } from '@playwright/test'
+import { api, rp } from './helpers'
 
 async function ready(request: APIRequestContext, n: number) {
-  const res = await request.post(`/api/issues/${n}/move`, { data: { to: 'ready' } })
+  const res = await request.post(`${api()}/issues/${n}/move`, { data: { to: 'ready' } })
   expect(res.status(), await res.text()).toBeLessThan(300)
 }
 
 async function waitForRun(request: APIRequestContext, n: number) {
   await expect
-    .poll(async () => (await request.get(`/api/runs?ticket=${n}`)).json().then((r: unknown[]) => r.length), { timeout: 60_000 })
+    .poll(async () => (await request.get(`${api()}/runs?ticket=${n}`)).json().then((r: unknown[]) => r.length), { timeout: 60_000 })
     .toBeGreaterThan(0)
 }
 
 test.describe('run view', () => {
   test('click a card, watch steps appear live in the sheet, open the full page', async ({ page, request }) => {
-    await request.put('/api/runtime/active-factory', { data: { name: 'default' } })
+    await request.put(`${api()}/runtime/active-factory`, { data: { name: 'default' } })
     await ready(request, 7)
     await waitForRun(request, 7)
 
-    await page.goto('/')
+    await page.goto(rp())
     const card = page.getByTestId('card-7')
     await expect(card).toBeVisible({ timeout: 30_000 })
     await card.click()
@@ -41,7 +42,7 @@ test.describe('run view', () => {
     // Esc closes the sheet, deep link reopens it
     await page.keyboard.press('Escape')
     await expect(sheet).toBeHidden()
-    await page.goto('/?run=7/1')
+    await page.goto(rp('?run=7/1'))
     await expect(page.getByTestId('run-sheet')).toBeVisible()
 
     await page.getByTestId('open-full-page').click()
@@ -53,7 +54,7 @@ test.describe('run view', () => {
   test('diff and verdict tabs on a finished run', async ({ page, request }) => {
     await ready(request, 8)
     await waitForRun(request, 8)
-    await page.goto('/runs/8/1')
+    await page.goto(rp('/runs/8/1'))
     const view = page.getByTestId('run-view')
     await expect(view).toBeVisible()
     await expect(view).toHaveAttribute('data-run-status', /succeeded|failed/, { timeout: 90_000 })
@@ -72,12 +73,12 @@ test.describe('run view', () => {
   })
 
   test('unknown run shows the not-found state; hash deep links open a step', async ({ page, request }) => {
-    await page.goto('/runs/9/99')
+    await page.goto(rp('/runs/9/99'))
     await expect(page.getByText('Run not found')).toBeVisible()
 
     await ready(request, 9)
     await waitForRun(request, 9)
-    await page.goto('/runs/9/1#step-01-start')
+    await page.goto(rp('/runs/9/1#step-01-start'))
     await expect(page.getByTestId('run-view')).toBeVisible()
     await expect(page.locator('#step-01-start')).toBeVisible({ timeout: 30_000 })
   })

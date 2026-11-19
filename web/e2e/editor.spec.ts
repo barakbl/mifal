@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { createFactory, openEditor, nodes, nodeCount, expectNodeCount, deleteFactory, uniqueName } from './helpers'
+import { createFactory, openEditor, nodes, nodeCount, expectNodeCount, deleteFactory, uniqueName, api } from './helpers'
 
 /** Status is exposed as data-status; "Draft saved" / "Unsaved changes" must not count as saved. */
 async function expectSaved(page: Page) {
@@ -47,7 +47,7 @@ test.describe('editor (desktop)', () => {
     await expectNodeCount(page, before + 1)
     await expect(page.getByTestId('draft-banner')).toHaveCount(0)
 
-    const body = await (await request.get(`/api/factories/${name}`)).json()
+    const body = await (await request.get(`${api()}/factories/${name}`)).json()
     const agent = body.factory.nodes.find((n: { name: string }) => n.name === 'E2E Agent')
     expect(agent?.type).toBe('agent')
     expect(agent?.agent).toBeTruthy()
@@ -116,7 +116,7 @@ test.describe('editor (desktop)', () => {
     await expectNodeCount(page, before + 1)
     // Wait for the 800ms debounced autosave to hit the server.
     await expect
-      .poll(async () => ((await (await request.get(`/api/factories/${name}`)).json()).draft ? 1 : 0), { timeout: 10_000 })
+      .poll(async () => ((await (await request.get(`${api()}/factories/${name}`)).json()).draft ? 1 : 0), { timeout: 10_000 })
       .toBe(1)
     await expect(page.getByTestId('save-status')).toHaveAttribute('data-status', 'draft')
 
@@ -133,7 +133,7 @@ test.describe('editor (desktop)', () => {
     await page.getByTestId('draft-discard').click()
     await expect(page.getByTestId('draft-banner')).toHaveCount(0)
     await expectNodeCount(page, before)
-    await expect.poll(async () => (await (await request.get(`/api/factories/${name}`)).json()).draft).toBeNull()
+    await expect.poll(async () => (await (await request.get(`${api()}/factories/${name}`)).json()).draft).toBeNull()
     await deleteFactory(request, name)
   })
 
@@ -164,11 +164,11 @@ test.describe('editor (desktop)', () => {
     await expect(page).toHaveURL(new RegExp(`/f/${copy}$`))
     await expectNodeCount(page, before + 1)
     await expectSaved(page)
-    const saved = await (await request.get(`/api/factories/${copy}`)).json()
+    const saved = await (await request.get(`${api()}/factories/${copy}`)).json()
     expect(saved.factory.name).toBe(copy)
     expect(saved.factory.nodes).toHaveLength(before + 1)
     // The original is untouched.
-    const orig = await (await request.get(`/api/factories/${name}`)).json()
+    const orig = await (await request.get(`${api()}/factories/${name}`)).json()
     expect(orig.factory.nodes).toHaveLength(before)
     await deleteFactory(request, name)
     await deleteFactory(request, copy)
@@ -210,10 +210,10 @@ test.describe('editor (desktop)', () => {
 
   test('auto-layout arranges nodes left to right and keeps them in view', async ({ page, request }) => {
     const name = uniqueName('layout')
-    const tpl = await (await request.get('/api/factories/default')).json()
+    const tpl = await (await request.get(`${api()}/factories/default`)).json()
     // Scramble positions: stack everything on one spot.
     const factory = { ...tpl.factory, name, nodes: tpl.factory.nodes.map((n: object, i: number) => ({ ...n, position: { x: (i % 2) * 40, y: i * 30 } })) }
-    expect((await request.post('/api/factories', { data: { name, source: 'content', factory } })).status()).toBe(201)
+    expect((await request.post(`${api()}/factories`, { data: { name, source: 'content', factory } })).status()).toBe(201)
     await openEditor(page, name)
 
     await page.getByTestId('autolayout-button').click()
@@ -223,7 +223,7 @@ test.describe('editor (desktop)', () => {
       await page.getByTestId('save-button').click()
       await expectSaved(page)
     }).toPass()
-    const saved = (await (await request.get(`/api/factories/${name}`)).json()).factory
+    const saved = (await (await request.get(`${api()}/factories/${name}`)).json()).factory
     const x = (id: string) => saved.nodes.find((n: { id: string }) => n.id === id).position.x
     const chain = ['n_start', 'n_plan', 'n_code', 'n_tests', 'n_lint', 'n_rev_code', 'n_join', 'n_end']
     for (let i = 1; i < chain.length; i++) expect(x(chain[i])).toBeGreaterThan(x(chain[i - 1]))

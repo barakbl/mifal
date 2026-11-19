@@ -14,7 +14,8 @@ vi.mock('@/lib/api/client', async (orig) => {
     ...mod,
     api: {
       listRepos: vi.fn(), getGlobalSettings: vi.fn(), saveGlobalSettings: vi.fn(), getMachineDoctor: vi.fn(),
-      updateRepo: vi.fn(), removeRepo: vi.fn(), pauseRuntime: vi.fn(), cancelIssue: vi.fn(),
+      updateRepo: vi.fn(), removeRepo: vi.fn(), pauseRuntime: vi.fn(), cancelIssue: vi.fn(), cancelExplore: vi.fn(),
+      listRuns: vi.fn(),
     },
   }
 })
@@ -70,15 +71,31 @@ describe('GlobalSettingsPage', () => {
     await waitFor(() => expect(m.updateRepo).toHaveBeenCalledWith('a', { name: 'Alpha 2' }))
   })
 
+  it('reorders by list index even when stored positions have gaps', async () => {
+    m.listRepos.mockResolvedValue(makeList([
+      makeRepo({ id: 'a', name: 'Alpha', position: 0 }),
+      makeRepo({ id: 'b', name: 'Beta', position: 4 }),
+      makeRepo({ id: 'c', name: 'Gamma', position: 9 }),
+    ]))
+    m.updateRepo.mockResolvedValue(makeRepo())
+    renderApp(<GlobalSettingsPage />, { path: '/settings', route: '/settings' })
+    await screen.findAllByTestId('repo-row')
+    await userEvent.click(screen.getByRole('button', { name: 'Move Alpha down' }))
+    await waitFor(() => expect(m.updateRepo).toHaveBeenCalledWith('a', { position: 1 }))
+  })
+
   it('removes a repo; with active runs it offers to pause and cancel first', async () => {
-    const live = {
-      ticket: '7', seq: 1, kind: 'issue', status: 'running', factory_name: null, issue: null, created_at: '', started_at: null,
-      finished_at: null, duration_ms: null, cost_usd: 0, error: null, pr: null, current: [],
-    }
-    m.listRepos.mockResolvedValue(makeList([makeRepo({ id: 'a', name: 'Alpha', live: [live as never] })]))
+    const run = (ticket: string, status: string) => ({
+      ticket, seq: 1, kind: ticket === 'explore' ? 'explore' : 'issue', status, factory_name: null, issue: null, created_at: '',
+      started_at: null, finished_at: null, duration_ms: null, cost_usd: 0, error: null, pr: null, current: [],
+    })
+    m.listRepos.mockResolvedValue(makeList([makeRepo({ id: 'a', name: 'Alpha', live: [run('7', 'running') as never] })]))
+    // every live run, not just the summary's newest five, and the explore run (it has no issue number)
+    m.listRuns.mockResolvedValue([run('7', 'running'), run('8', 'queued'), run('explore', 'running'), run('9', 'succeeded')])
     m.removeRepo.mockRejectedValueOnce(new HttpError(409, 'runs active', { detail: 'runs active', reason: 'runs_active' })).mockResolvedValueOnce(undefined)
     m.pauseRuntime.mockResolvedValue({})
     m.cancelIssue.mockResolvedValue({})
+    m.cancelExplore.mockResolvedValue({})
     renderApp(<GlobalSettingsPage />, { path: '/settings', route: '/settings' })
     await userEvent.click(await screen.findByRole('button', { name: 'Remove Alpha' }))
     const dialog = await screen.findByTestId('remove-repo-dialog')
@@ -88,6 +105,19 @@ describe('GlobalSettingsPage', () => {
     await waitFor(() => expect(m.removeRepo).toHaveBeenCalledTimes(2))
     expect(m.pauseRuntime).toHaveBeenCalledWith('a')
     expect(m.cancelIssue).toHaveBeenCalledWith('a', 7)
+    expect(m.cancelIssue).toHaveBeenCalledWith('a', 8)
+    expect(m.cancelIssue).toHaveBeenCalledTimes(2)
+    expect(m.cancelExplore).toHaveBeenCalledWith('a')
+  })
+
+  it('notes when MIFAL_POLL_INTERVAL_S overrides the poll interval', async () => {
+    const runtime = {
+      state: 'running', external_owner: null, active_factory: null, repo: null, running: 0, queued: 0, max_concurrent: 3,
+      last_sync_at: null, sync_error: null, needs_setup: [], poll_interval_override_s: 2,
+    }
+    m.listRepos.mockResolvedValue(makeList([makeRepo({ id: 'a', name: 'Alpha', runtime: runtime as never })]))
+    renderApp(<GlobalSettingsPage />, { path: '/settings', route: '/settings' })
+    expect(await screen.findByTestId('poll-override-note')).toHaveTextContent('every 2s')
   })
 
   it('saves defaults with converted units and untouched fields kept exact', async () => {

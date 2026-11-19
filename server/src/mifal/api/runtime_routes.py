@@ -103,6 +103,8 @@ class RuntimeLike(Protocol):
 
     async def start_explore(self) -> RunSummary: ...
 
+    async def cancel_explore(self) -> RunSummary: ...
+
 
 TicketParam = Annotated[str, PathParam(pattern=TICKET_PATTERN)]
 SeqParam = Annotated[int, PathParam(ge=1)]
@@ -463,3 +465,11 @@ async def explore(request: Request) -> RunSummary:
         return await _runtime(request).start_explore()
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/explore/cancel")
+async def cancel_explore(request: Request) -> RunSummary:
+    try:
+        return await _runtime(request).cancel_explore()
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc

@@ -17,7 +17,7 @@ from mifal.checks import scan_checks
 from mifal.config import load_project
 from mifal.db import make_engine
 from mifal.explorer import EXPLORER_AGENT, explorer_brief, materialize, repo_slug
-from mifal.initialize import init_project
+from mifal.initialize import seed_repo
 from mifal.schemas import DetectedCommand, ExplorerOutput, Factory
 from mifal.store import FactoryStore
 
@@ -48,7 +48,7 @@ def _brief_module():
 def proj(tmp_path):
     root = tmp_path / "widgets"
     root.mkdir()
-    init_project(root)
+    seed_repo(load_project(root))
     return load_project(root)
 
 

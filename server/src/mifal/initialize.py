@@ -5,7 +5,6 @@ Phase 3 has no `mifal init`: `hub.add` calls `seed_repo` (idempotent) and `migra
 
 from __future__ import annotations
 
-import os
 import shutil
 import stat
 from importlib import resources
@@ -15,7 +14,7 @@ import yaml
 from sqlmodel import Session
 
 from .checks import scan_checks
-from .config import DEFAULT_DB_PATH, DEFAULT_HOST, DEFAULT_PORT, Project, load_project
+from .config import DEFAULT_DB_PATH, DEFAULT_HOST, DEFAULT_PORT, Project
 from .db import create_tables, make_engine
 from .home import Home, global_settings_saved, load_global_settings, save_global_settings
 from .schemas import Factory
@@ -92,13 +91,6 @@ def seed_repo(project: Project) -> list[str]:
     finally:
         engine.dispose()
     return notes
-
-
-def init_project(project_dir: str | os.PathLike[str] | None = None) -> Project:
-    """Seed `project_dir` and return it (kept for tests/tools; `mifal init` itself is gone)."""
-    project = load_project(project_dir)
-    seed_repo(project)
-    return load_project(project.root)
 
 
 # ---- phase-2 migration ---------------------------------------------------------------------------
@@ -184,6 +176,10 @@ def _migrate_config(project: Project, home: Home | Path) -> list[str]:
             else:
                 del data["runtime"]
             notes.append("Dropped runtime settings equal to the old defaults (they now inherit the global settings)")
+            if "poll_interval_s" in stripped:
+                notes.append(
+                    f"poll_interval_s ({stripped['poll_interval_s']}) is a global setting now; this repo's value is not used"
+                )
 
     if changed:
         atomic_write(path, yaml.safe_dump(data, sort_keys=False, allow_unicode=True) if data else CONFIG_HEADER)

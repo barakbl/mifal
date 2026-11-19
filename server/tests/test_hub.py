@@ -222,3 +222,241 @@ def test_summary_counts_and_runs_active(tmp_path, home):
         await hub.stop()
 
     asyncio.run(main())
+
+
+# -- QA regressions -------------------------------------------------------------------------------
+
+
+def test_only_hub_checks_conflicts_against_every_repo(tmp_path, home):
+    """`only` narrows what a hub runs, never what counts as taken (a duplicate path was a raw IntegrityError)."""
+    a = mk_repo(tmp_path / "a")
+    add(make_hub(home), a)
+    hub = make_hub(home, only=set())
+    with pytest.raises(RepoConflictError) as e:
+        add(hub, a)
+    assert e.value.reason == "path" and e.value.repo_id == "a"
+    with pytest.raises(RepoConflictError) as e:
+        add(hub, mk_repo(tmp_path / "dup", "https://github.com/o/r"))
+    assert e.value.reason == "github"
+    with pytest.raises(RepoConflictError) as e:
+        add(hub, mk_repo(tmp_path / "x", None), id="a")
+    assert e.value.reason == "id"
+    assert inspect_path(str(a), hub).conflict is not None
+    b = add(hub, mk_repo(tmp_path / "b", None))
+    assert b.repo.position == 1  # after every registered repo, not just the selected ones
+    asyncio.run(hub.update("b", UpdateRepoRequest(position=0)))
+    assert [(r.id, r.position) for r in make_hub(home).summaries().repos] == [("b", 0), ("a", 1)]
+    asyncio.run(hub.update("b", UpdateRepoRequest(id="bee")))
+    assert hub.ids() == ["bee"]  # the renamed repo stays selected
+
+
+def test_registry_changes_from_another_process_are_picked_up(tmp_path, home):
+    """`mifal repo remove/rename` while a server runs: the server's health check closes the stale context."""
+
+    async def main():
+        a = mk_repo(tmp_path / "a")
+        b = mk_repo(tmp_path / "b", None)
+        server = make_hub(home)
+        await server.add(AddRepoRequest(path=str(a), explore=False))
+        await server.add(AddRepoRequest(path=str(b), explore=False))
+        await server.start()
+        cli = make_hub(home)
+        await cli.update("a", UpdateRepoRequest(id="alpha", name="Alpha"))
+        await cli.remove("b")
+        await server.check_health()
+        assert [c.id for c in server.contexts()] == ["alpha"] and server.get("alpha").name == "Alpha"
+        with pytest.raises(RepoNotFound):
+            server.get("a")
+        with pytest.raises(RepoNotFound):
+            server.get("b")
+        await server.stop()
+
+    asyncio.run(main())
+
+
+def test_relocating_a_missing_repo_reopens_it(tmp_path, home):
+    async def main():
+        a = mk_repo(tmp_path / "a")
+        hub = make_hub(home)
+        await hub.add(AddRepoRequest(path=str(a), explore=False))
+        await hub.start()
+        moved = tmp_path / "moved"
+        a.rename(moved)
+        await hub.check_health()
+        with pytest.raises(RepoUnavailable):
+            hub.get("a")
+        await hub.update("a", UpdateRepoRequest(path=str(moved)))
+        assert hub.get("a").project.root == moved.resolve()  # immediately, not after the next health tick
+        await hub.stop()
+
+    asyncio.run(main())
+
+
+def test_broken_repo_never_blocks_the_hub(tmp_path, home):
+    async def main():
+        a = mk_repo(tmp_path / "a")
+        b = mk_repo(tmp_path / "b", None)
+        hub = make_hub(home)
+        await hub.add(AddRepoRequest(path=str(a), explore=False))
+        await hub.add(AddRepoRequest(path=str(b), explore=False))
+        (a / ".mifal" / "config.yaml").write_text("runtime: [unclosed\n")
+        fresh = make_hub(home)
+        await fresh.start()  # must not raise
+        assert [c.id for c in fresh.contexts()] == ["b"]
+        state, detail = fresh.state("a")
+        assert state == "missing" and "could not be opened" in (detail or "")
+        assert fresh.summary("a").state == "missing"
+        (a / ".mifal" / "config.yaml").write_text("{}\n")
+        await fresh.check_health()
+        assert fresh.get("a") and fresh.state("a") == ("ok", None)
+        await fresh.stop()
+
+    asyncio.run(main())
+
+
+def test_add_with_invalid_config_yaml_is_a_clear_error(tmp_path, home):
+    a = mk_repo(tmp_path / "a")
+    (a / ".mifal").mkdir()
+    (a / ".mifal" / "config.yaml").write_text("runtime: [unclosed\n")
+    with pytest.raises(RepoInvalid) as e:
+        add(make_hub(home), a)
+    assert "not valid YAML" in str(e.value)
+
+
+def test_remove_from_unopened_hub_respects_a_live_engine(tmp_path, home):
+    """`mifal repo remove` (a hub that never opened the repo) must still refuse while its engine runs runs."""
+    import json
+    import os
+    import socket
+
+    from mifal.db import RunRow, create_tables, make_engine
+    from sqlmodel import Session
+
+    a = mk_repo(tmp_path / "a")
+    add(make_hub(home), a)
+    engine = make_engine(a / ".mifal" / "mifal.db")
+    create_tables(engine)
+    with Session(engine) as s:
+        s.add(RunRow(ticket="7", seq=1, kind="issue", status="running", issue_number=7))
+        s.commit()
+    engine.dispose()
+    lock = a / ".mifal" / "runtime" / ".lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    cli = make_hub(home)
+    lock.write_text(json.dumps({"pid": os.getpid(), "host": socket.gethostname(), "mode": "ui", "started_at": "x"}))
+    with pytest.raises(RepoConflictError) as e:
+        asyncio.run(cli.remove("a"))
+    assert e.value.reason == "runs_active"
+    # a stale "running" row without a live engine does not block removal (recovery fixes it on the next start)
+    lock.write_text(json.dumps({"pid": 2**22 + 12345, "host": socket.gethostname(), "mode": "ui", "started_at": "x"}))
+    asyncio.run(cli.remove("a"))
+    assert cli.ids() == []
+
+
+def test_positions_stay_contiguous_after_remove(tmp_path, home):
+    """The web reorders with `position` = target list index, so stored positions must equal list indexes."""
+    hub = make_hub(home)
+    for n in ("a", "b", "c"):
+        add(hub, mk_repo(tmp_path / n, None))
+    asyncio.run(hub.remove("b"))
+    assert [(r.id, r.position) for r in hub.summaries().repos] == [("a", 0), ("c", 1)]
+    asyncio.run(hub.update("a", UpdateRepoRequest(position=1)))
+    assert hub.ids() == ["c", "a"]
+
+
+def test_get_refuses_a_vanished_repo_and_reopens_it_on_demand(tmp_path, home):
+    async def main():
+        a = mk_repo(tmp_path / "a")
+        hub = make_hub(home)
+        await hub.add(AddRepoRequest(path=str(a), explore=False))
+        await hub.start()
+        moved = tmp_path / "moved"
+        a.rename(moved)
+        with pytest.raises(RepoUnavailable):  # before any health tick
+            hub.get("a")
+        for _ in range(50):  # the on-demand check closes it
+            await asyncio.sleep(0.02)
+            if not hub.contexts():
+                break
+        assert hub.contexts() == []
+        moved.rename(a)
+        with pytest.raises(RepoUnavailable) as e:
+            hub.get("a")
+        assert "reopened" in str(e.value)
+        for _ in range(50):
+            await asyncio.sleep(0.02)
+            if hub.contexts():
+                break
+        assert hub.get("a").id == "a"
+        await hub.stop()
+
+    asyncio.run(main())
+
+
+def test_rename_keeps_the_runtime_running(tmp_path, home):
+    """Renaming must not stop the repo's engine (that would interrupt real agent runs); events and slots follow."""
+    from api_helpers import StubRuntime
+
+    made: list[StubRuntime] = []
+
+    def factory(ctx, slots, mode):
+        rt = StubRuntime(ctx.project, ctx.engine, ctx.bus)
+        rt.repo_key = ctx.id  # type: ignore[attr-defined]
+        made.append(rt)
+        return rt
+
+    async def main():
+        a = mk_repo(tmp_path / "a")
+        hub = Hub(home, runtime_factory=factory)
+        await hub.add(AddRepoRequest(path=str(a), explore=False))
+        await hub.start()
+        rt = hub.get("a").runtime
+        hub.slots.acquire("a", 1)
+        q = hub.bus.subscribe()
+        await hub.update("a", UpdateRepoRequest(id="alpha"))
+        ctx = hub.get("alpha")
+        assert ctx.runtime is rt and not rt.stopped and rt.repo_key == "alpha"
+        assert hub.slots.held("alpha") == 1 and hub.slots.held("a") == 0
+        ctx.bus.board()
+        events = [q.get_nowait() for _ in range(q.qsize())]
+        assert {"type": "board", "repo": "alpha"} in events
+        # renamed by another process: the server re-keys on its health check, still without a restart
+        await make_hub(home).update("alpha", UpdateRepoRequest(id="beta"))
+        await hub.check_health()
+        assert hub.get("beta").runtime is rt and not rt.stopped and len(made) == 1
+        await hub.stop()
+
+    asyncio.run(main())
+
+
+def test_list_survives_concurrent_renames(tmp_path, home):
+    """`GET /api/repos` runs in a worker thread while PATCH renames land: a row read first and gone a moment later
+    must not turn the whole list into a 404."""
+    hub = make_hub(home)
+    add(hub, mk_repo(tmp_path / "a"))
+    row = hub._all_rows()[0]
+    asyncio.run(hub.update("a", UpdateRepoRequest(id="b")))
+    summary = hub._summary(row)  # the stale row (id "a") is summarized from what was read, no second lookup
+    assert summary.id == "a" and summary.state == "ok"
+
+
+def test_add_activates_the_default_factory_once(tmp_path, home):
+    """A new repo's board is usable right away; an existing choice is never replaced."""
+    from mifal.settings import ACTIVE_FACTORY, get_setting, set_setting
+
+    hub = make_hub(home)
+    res = add(hub, mk_repo(tmp_path / "a"))
+    assert "Activated the 'default' factory" in res.notes
+    ctx = hub.get("a")
+    assert get_setting(ctx.engine, ACTIVE_FACTORY) == "default"
+    b = mk_repo(tmp_path / "b", None)
+    add(make_hub(home), b)
+    asyncio.run(make_hub(home).remove("b"))
+    from mifal.config import load_project
+    from mifal.db import make_engine
+
+    engine = make_engine(load_project(b).db_path)
+    set_setting(engine, ACTIVE_FACTORY, "mine")
+    engine.dispose()
+    res = add(make_hub(home), b)  # re-added: keeps "mine"
+    assert not any("Activated" in n for n in res.notes)

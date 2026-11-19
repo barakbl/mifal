@@ -38,7 +38,13 @@ def test_doctor_repo_checks_the_active_factory(tmp_path):
 
 
 def test_doctor_repo_fails_without_active_factory(tmp_path):
-    add_repo(make_git_repo(tmp_path / "bare"), "bare")
+    from mifal.db import make_engine
+    from mifal.settings import ACTIVE_FACTORY, set_setting
+
+    project = add_repo(make_git_repo(tmp_path / "bare"), "bare")
+    engine = make_engine(project.db_path)  # `repo add` activates the seeded default factory: undo that
+    set_setting(engine, ACTIVE_FACTORY, None)
+    engine.dispose()
     result = runner.invoke(app, ["doctor", "--repo", "bare"])
     assert result.exit_code == 1 and "ERROR" in result.output
 

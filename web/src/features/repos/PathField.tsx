@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import {
   CircleCheckIcon, CircleXIcon, FolderGit2Icon, FolderIcon, InfoIcon, LoaderCircleIcon, TriangleAlertIcon,
@@ -64,6 +64,8 @@ export function PathField({ value, onChange, id, autoFocus, invalid, describedBy
   const [focused, setFocused] = useState(false)
   const [dismissed, setDismissed] = useState(false)
   const [active, setActive] = useState(0)
+  const blurTimer = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(blurTimer.current), [])
 
   const prefix = useDebounced(value, 150)
   const q = useQuery({
@@ -79,7 +81,10 @@ export function PathField({ value, onChange, id, autoFocus, invalid, describedBy
   const entries: PathEntry[] = value.trim() === '' ? [] : (q.data?.entries ?? []).filter(
     (e) => e.display.toLowerCase().startsWith(typed) || e.path.toLowerCase().startsWith(typed),
   )
-  const open = focused && !dismissed && entries.length > 0
+  // nothing left to suggest once the value is exactly one of the folders (with or without the trailing "/")
+  const bare = value.trim().replace(/(.)\/$/, '$1').toLowerCase()
+  const exact = entries.some((e) => (e.display || e.path).toLowerCase() === bare || e.path.toLowerCase() === bare)
+  const open = focused && !dismissed && entries.length > 0 && !exact
   const idx = Math.min(active, Math.max(0, entries.length - 1))
   const current = open ? entries[idx] : undefined
 
@@ -123,7 +128,7 @@ export function PathField({ value, onChange, id, autoFocus, invalid, describedBy
   }
 
   return (
-    <div className="grid gap-1.5">
+    <div className="grid grid-cols-1 gap-1.5">
       <div className="relative">
         <Input
           id={id}
@@ -144,8 +149,10 @@ export function PathField({ value, onChange, id, autoFocus, invalid, describedBy
           placeholder={placeholder}
           onChange={(e) => edit(e.target.value)}
           onKeyDown={onKeyDown}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
+          onFocus={() => { window.clearTimeout(blurTimer.current); setFocused(true) }}
+          // close a beat later: closing on mousedown shifts the layout under the pointer, so a click on a button
+          // below the list (Cancel, Add) would land somewhere else
+          onBlur={() => { blurTimer.current = window.setTimeout(() => setFocused(false), 200) }}
           className="h-10 pr-9 font-mono text-[15px] md:h-9 md:text-[13px]"
         />
         {q.isFetching && value.trim() !== '' && (
@@ -176,7 +183,9 @@ export function PathField({ value, onChange, id, autoFocus, invalid, describedBy
               )}
             >
               {e.is_git ? <FolderGit2Icon aria-hidden className="size-4 shrink-0 text-brand" /> : <FolderIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />}
-              <span className="min-w-0 flex-1 truncate font-mono text-[13px]">{e.display || e.path}</span>
+              {/* the folder name: every suggestion shares the typed parent, so a long path would truncate to the
+                  same prefix on each line */}
+              <span className="min-w-0 flex-1 truncate font-mono text-[13px]" title={e.display || e.path}>{e.name}</span>
               {e.is_git && <span className="shrink-0 rounded-full bg-brand/10 px-1.5 text-[10px] font-medium text-brand">git</span>}
             </li>
           ))}
@@ -236,6 +245,7 @@ export function InspectionCard({ path, state, selfId, onUsePath, onNavigate }: {
     )
   }
   const selfConflict = !!selfId && i.conflict?.repo_id === selfId
+  const conflict = !!i.conflict && !selfConflict
   const ok = isAddable(i, selfId)
   const gitRootOffer = i.git_root && i.git_root !== i.path ? i.git_root : null
   return (
@@ -245,10 +255,10 @@ export function InspectionCard({ path, state, selfId, onUsePath, onNavigate }: {
       aria-live="polite"
       className={cn('rounded-lg border p-3 transition-opacity', ok ? 'bg-muted/40' : 'border-status-fail/30 bg-status-fail/5', pending && 'opacity-60')}
     >
-      <ul className="grid gap-2">
+      <ul className="grid grid-cols-1 gap-2">
         {ok ? (
           <Line tone="ok" icon={CircleCheckIcon} testId="inspect-git">Git work tree <span className="font-mono text-xs text-muted-foreground">{tildify(i.path)}</span></Line>
-        ) : (
+        ) : conflict ? null /* said once, by the conflict line below (with a link to the repo) */ : (
           <Line tone="fail" icon={CircleXIcon} testId="inspect-error">
             {i.error ?? (!i.exists ? 'That folder does not exist.' : !i.is_dir ? 'That path is not a folder.' : 'That folder is not a git repository.')}
           </Line>
@@ -260,7 +270,7 @@ export function InspectionCard({ path, state, selfId, onUsePath, onNavigate }: {
             </Button>
           </li>
         )}
-        {i.conflict && !selfConflict && (
+        {conflict && i.conflict && (
           <Line tone="fail" icon={TriangleAlertIcon} testId="inspect-conflict">
             {i.conflict.kind === 'path' ? 'This folder is already added as ' : 'This GitHub repository is already added as '}
             <Link to={repoPath(i.conflict.repo_id)} onClick={onNavigate} className="font-medium underline underline-offset-2">{i.conflict.repo_id}</Link>.

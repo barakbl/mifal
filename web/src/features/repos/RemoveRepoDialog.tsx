@@ -9,6 +9,8 @@ import {
 import { api, HttpError, qk } from '@/lib/api/client'
 import type { RepoSummary } from '@/lib/api/types'
 
+const LIVE = new Set(['queued', 'running', 'interrupted'])
+
 function isRunsActive(e: unknown): boolean {
   if (!(e instanceof HttpError) || e.status !== 409) return false
   const b = e.body as { reason?: string; detail?: { reason?: string } } | undefined
@@ -17,7 +19,7 @@ function isRunsActive(e: unknown): boolean {
 
 /**
  * Unregister a repo (files untouched). On 409 `runs_active` it offers "Pause and cancel runs": pause the
- * runtime, cancel each live run, then retry the removal.
+ * runtime, cancel each live run (issue runs and the explore run), then retry the removal.
  */
 export function RemoveRepoDialog({ repo, onClose, onRemoved }: {
   repo: RepoSummary | null
@@ -34,12 +36,22 @@ export function RemoveRepoDialog({ repo, onClose, onRemoved }: {
     mutationFn: async (cancelRuns: boolean) => {
       if (!repo) return
       if (cancelRuns) {
-        if (repo.runtime && repo.runtime.state !== 'paused') await api.pauseRuntime(repo.id)
-        // explore runs have no issue number to cancel through
-        const numeric = repo.live.filter((r) => /^\d+$/.test(r.ticket))
-        await Promise.allSettled(numeric.map((r) => api.cancelIssue(repo.id, Number(r.ticket))))
+        // pause first so nothing new starts, then cancel every live run: the full list, not the summary's
+        // `live` (it holds the newest five only), and the explore run through its own endpoint
+        if (repo.runtime?.state !== 'paused') await api.pauseRuntime(repo.id).catch(() => {})
+        const runs = await api.listRuns(repo.id).catch(() => repo.live)
+        const live = runs.filter((r) => LIVE.has(r.status))
+        await Promise.allSettled(
+          live.map((r) => (/^\d+$/.test(r.ticket) ? api.cancelIssue(repo.id, Number(r.ticket)) : api.cancelExplore(repo.id))),
+        )
       }
-      await api.removeRepo(repo.id)
+      try {
+        await api.removeRepo(repo.id)
+      } catch (e) {
+        // a cancelled run can take a moment to wind down (its agent is stopped, its worktree cleaned up)
+        if (cancelRuns && isRunsActive(e)) throw new Error('Runs are still stopping. Wait a moment and try again.')
+        throw e
+      }
     },
     onSuccess: async () => {
       if (!repo) return

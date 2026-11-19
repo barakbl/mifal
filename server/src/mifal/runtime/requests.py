@@ -53,6 +53,11 @@ def _is_alive(info: LockInfo) -> bool:
     return True
 
 
+def lock_is_alive(info: LockInfo) -> bool:
+    """Whether the process holding a lock still runs (a lock on another host always counts as alive)."""
+    return _is_alive(info)
+
+
 def acquire_lock(paths: RuntimePaths, mode: Literal["ui", "headless"]) -> tuple[bool, LockInfo]:
     """Try to become the owner. Returns `(True, own info)` or `(False, info of the live owner)`."""
     mine = LockInfo(pid=os.getpid(), host=socket.gethostname(), mode=mode, started_at=iso(datetime.now(timezone.utc)))

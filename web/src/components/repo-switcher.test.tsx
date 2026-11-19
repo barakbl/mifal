@@ -8,7 +8,7 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { IS_MAC } from '@/hooks/use-hotkey'
 import { api } from '@/lib/api/client'
 import { REPOS, makeRepo } from '@/test/repos'
-import { RepoSwitcher, useRepoSwitcher } from './repo-switcher'
+import { filter, RepoSwitcher, useRepoSwitcher } from './repo-switcher'
 
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
@@ -42,7 +42,7 @@ function setup(path: string) {
 
 beforeEach(() => {
   vi.resetAllMocks()
-  useRepoSwitcher.setState({ open: false })
+  useRepoSwitcher.setState({ open: false, search: '', enterPending: false })
   Element.prototype.scrollIntoView = vi.fn()
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver
   listRepos.mockResolvedValue({
@@ -95,5 +95,53 @@ describe('RepoSwitcher', () => {
     const input = await screen.findByTestId('repo-switcher-input')
     await userEvent.type(input, 'other{Enter}')
     await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/r/other'))
+  })
+})
+
+describe('RepoSwitcher (QA regressions)', () => {
+  it('from the overview, typing a filter and Enter switches to the match (not "All repos")', async () => {
+    setup('/')
+    await userEvent.click(await screen.findByTestId('repo-switcher'))
+    await userEvent.type(await screen.findByTestId('repo-switcher-input'), 'other{Enter}')
+    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/r/other'))
+  })
+
+  it('an Enter typed before the repos arrive switches to the top match once they do', async () => {
+    let resolve: (v: unknown) => void = () => {}
+    listRepos.mockReturnValue(new Promise((r) => { resolve = r }))
+    setup('/')
+    await userEvent.click(await screen.findByTestId('repo-switcher'))
+    expect(await screen.findByTestId('repo-switcher-loading')).toBeInTheDocument()
+    expect(screen.queryByTestId('repo-switcher-all')).toBeNull() // nothing an early Enter could pick
+    await userEvent.type(screen.getByTestId('repo-switcher-input'), 'other{Enter}')
+    expect(screen.getByTestId('where')).toHaveTextContent(/^\/$/)
+    resolve(REPOS)
+    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/r/other'))
+  })
+
+  it('says when nothing matches, keeping the footer actions', async () => {
+    setup('/')
+    await userEvent.click(await screen.findByTestId('repo-switcher'))
+    await userEvent.type(await screen.findByTestId('repo-switcher-input'), 'zzz')
+    expect(await screen.findByTestId('repo-switcher-empty')).toHaveTextContent('No repo matches.')
+    expect(screen.getByTestId('repo-switcher-add')).toBeInTheDocument()
+  })
+})
+
+describe('switcher filter (QA regressions)', () => {
+  const kw = (name: string, id: string, github: string, path: string) => [name, id, github, path]
+  it('ranks the footer items last while a query is typed, so Enter picks the repo', () => {
+    const beta = filter('beta', 'beta', kw('Beta', 'beta', 'globex/gadgets', '/home/me/dev/beta'))
+    expect(beta).toBeGreaterThan(filter('__all__', 'beta'))
+    expect(beta).toBeGreaterThan(filter('__add__', 'beta'))
+    expect(filter('__all__', '')).toBe(1)
+  })
+  it('matches substrings and path segments only, never letters scattered across the keywords', () => {
+    const alpha = kw('Alpha', 'alpha', 'acme/widgets', '/tmp/mifal-e2e-xyz/alpha')
+    expect(filter('alpha', 'gadgets', alpha)).toBe(0)
+    expect(filter('alpha', 'widg', alpha)).toBeGreaterThan(0)
+    expect(filter('alpha', 'mifal-e2e', alpha)).toBeGreaterThan(0)
+    expect(filter('alpha', 'e2e', alpha)).toBe(0)
+    expect(filter('alpha', 'xyz/alp', alpha)).toBeGreaterThan(0)
   })
 })

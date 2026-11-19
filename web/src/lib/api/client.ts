@@ -103,6 +103,8 @@ export const api = {
   /** machine + repo checks */
   getDoctor: (repo: string) => req<DoctorReport>('GET', r(repo, '/doctor')),
   explore: (repo: string) => req<RunSummary>('POST', r(repo, '/explore')),
+  /** cancel the queued/running explore run (404 when there is none) */
+  cancelExplore: (repo: string) => req<RunSummary>('POST', r(repo, '/explore/cancel')),
 }
 
 /** SSE endpoint for every repo (see lib/api/events.ts) */

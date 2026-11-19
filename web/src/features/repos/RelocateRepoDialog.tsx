@@ -45,7 +45,7 @@ function RelocateForm({ repoId, onClose }: { repoId: string; onClose: () => void
     <form
       noValidate
       data-testid="relocate-form"
-      className="grid gap-4"
+      className="grid grid-cols-1 gap-4"
       onSubmit={(e) => {
         e.preventDefault()
         if (!ok || move.isPending) return
@@ -53,7 +53,7 @@ function RelocateForm({ repoId, onClose }: { repoId: string; onClose: () => void
         move.mutate()
       }}
     >
-      <div className="grid gap-1.5">
+      <div className="grid grid-cols-1 gap-1.5">
         <label htmlFor={`${uid}-path`} className="text-sm font-medium">New folder</label>
         <PathField id={`${uid}-path`} testId="relocate-path" value={path} autoFocus onChange={(v) => { setPath(v); setServerError(null) }} />
       </div>

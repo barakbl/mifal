@@ -148,6 +148,11 @@ class StubRuntime:
         self._maybe_raise("explore")
         return self._summary("explore")
 
+    async def cancel_explore(self) -> RunSummary:
+        self.calls.append(("cancel_explore", None))
+        self._maybe_raise("cancel_explore")
+        return self._summary("explore")
+
 
 def stub_factory(holder: list[StubRuntime] | None = None):
     def make(ctx: RepoContext, slots: RunSlots, mode: str) -> StubRuntime:

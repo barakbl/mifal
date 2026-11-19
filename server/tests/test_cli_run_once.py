@@ -97,3 +97,19 @@ def test_run_warns_without_an_active_factory(repos):
     engine.dispose()
     result = runner.invoke(app, ["run", "--once", "--repo", "alpha"])
     assert result.exit_code == 0 and "no active factory" in result.output
+
+
+def test_run_once_skips_a_paused_repo_instead_of_waiting_for_it(repos):
+    from mifal.settings import RUNTIME_PAUSED
+
+    alpha, beta = repos
+    engine = make_engine(beta.db_path)
+    set_setting(engine, RUNTIME_PAUSED, True)
+    engine.dispose()
+    seed_issue(alpha, 7, slug="acme/alpha")
+    seed_issue(beta, 8, slug="acme/beta")
+    result = runner.invoke(app, ["run", "--once", "--timeout", "60"])
+    assert result.exit_code == 0, result.output
+    assert "beta: paused; skipped" in result.output and "alpha run 7/1 succeeded" in result.output
+    only_paused = runner.invoke(app, ["run", "--once", "--repo", "beta", "--timeout", "60"])
+    assert only_paused.exit_code == 0 and "every selected repo is paused" in only_paused.output

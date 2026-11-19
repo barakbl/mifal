@@ -5,7 +5,6 @@ import { StatusDot } from '@/components/run-status'
 import { pillModel } from '@/components/runtime-pill'
 import { RepoStatusDot } from '@/components/repo-status'
 import { SiteHeader } from '@/components/site-header'
-import { TAB_BAR_PAD } from '@/components/mobile-tab-bar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -133,7 +132,7 @@ function RepoCard({ repo, now, onRemove }: { repo: RepoSummary; now: number; onR
             <Stat label="In review" value={repo.counts.in_review} tone="ok" />
           </div>
           {repo.live.length > 0 && (
-            <ul aria-label="Live runs" className="grid gap-0.5 border-t pt-2">
+            <ul aria-label="Live runs" className="grid grid-cols-1 gap-0.5 border-t pt-2">
               {repo.live.map((r) => <LiveRun key={`${r.ticket}/${r.seq}`} repo={repo} run={r} now={now} />)}
             </ul>
           )}
@@ -196,7 +195,7 @@ function Hero() {
 
 function Skeletons() {
   return (
-    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3" aria-busy="true" aria-label="Loading repos">
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3" aria-busy="true" aria-label="Loading repos">
       {[0, 1, 2].map((i) => (
         <div key={i} className="space-y-4 rounded-2xl border bg-card p-5">
           <div className="flex items-center gap-3"><Skeleton className="size-9 rounded-lg" /><div className="flex-1 space-y-2"><Skeleton className="h-4 w-1/2" /><Skeleton className="h-3 w-2/3" /></div></div>
@@ -218,7 +217,7 @@ export default function OverviewPage() {
   const empty = q.isSuccess && repos.length === 0
 
   return (
-    <div className={cn('min-h-dvh', TAB_BAR_PAD)}>
+    <div className="min-h-dvh">
       <SiteHeader />
       <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">
         {!empty && (
@@ -244,14 +243,14 @@ export default function OverviewPage() {
         ) : empty ? (
           <Hero />
         ) : (
-          <div className="grid gap-6">
+          <div className="grid grid-cols-1 gap-6">
             <Summary
               running={q.data.running_total}
               cap={q.data.max_concurrent_total}
               repos={repos.length}
               paused={repos.filter((r) => r.runtime?.state === 'paused').length}
             />
-            <div className="grid items-start gap-4 sm:grid-cols-2 lg:grid-cols-3" data-testid="repo-grid">
+            <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2 lg:grid-cols-3" data-testid="repo-grid">
               {repos.map((r) => <RepoCard key={r.id} repo={r} now={now} onRemove={setRemoving} />)}
               <AddCard />
             </div>

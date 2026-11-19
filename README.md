@@ -4,8 +4,10 @@
 graph (cycles allowed) that a GitHub issue flows through: agents do the work, deterministic checks validate
 it, and outcomes (`done`, `pass`, `fail`) route the issue to the next step.
 
-Phase 1 delivers the **factory graph editor** (desktop and mobile) and the minimal FastAPI + SQLite backend
-behind it. Executing agents and checks comes in later phases. Full spec: [`docs/phase1.md`](docs/phase1.md).
+It ships a factory graph editor (desktop and mobile), an engine that runs factories on your GitHub issues with
+real Claude agents and check scripts, a kanban board, and one UI and engine for every local repo you register.
+Specs: [`docs/phase1.md`](docs/phase1.md) (editor), [`docs/phase2.md`](docs/phase2.md) (runtime),
+[`docs/multirepo.md`](docs/multirepo.md) (multi-repo).
 
 ## Install
 
@@ -24,14 +26,17 @@ touches `~/.mifal`. Upgrading from a phase-2 per-repo install: `mifal repo add <
 ## Usage
 
 ```sh
-mifal repo add ~/dev/my-project      # register a repo; seeds .mifal/ and queues the explorer (real agent run)
+mifal repo add ~/dev/my-project      # register a repo; seeds .mifal/ and queues the explorer (real agent run,
+                                     # it starts with the next `mifal ui` / `mifal run`; a running UI picks the
+                                     # new repo up within 30 s)
 mifal repo add ~/dev/other --no-explore --id other --name "Other"
 mifal repo list                      # id, name, state, github, path
 mifal repo rename other other-app
 mifal repo remove other-app          # unregisters only; files stay
 mifal ui --open                      # every repo in one UI (host/port from global settings, default 127.0.0.1:8765)
 mifal run                            # headless engine for all repos; --repo ID (repeatable) selects some
-mifal run --repo my-project --once   # process the queue, then exit (progress lines are prefixed with the repo id)
+mifal run --repo my-project --once   # process the queue, then exit (progress lines are prefixed with the repo id;
+                                     # paused repos are skipped)
 mifal doctor [--repo ID]             # machine checks (git, gh, Claude), plus the repo's checks with --repo
 mifal version
 ```
@@ -55,9 +60,9 @@ registers another folder instead). Ctrl+C stops both. Dev never touches `~/.mifa
 - **Runtime.** The engine watches the GitHub issues of each repo, runs the **active factory** on each Ready issue
   in its own git worktree with real Claude agents and check scripts, and opens a PR. All repos share a global
   concurrency cap. Design: `docs/phase2.md`, `docs/multirepo.md`.
-- **Get issues onto the board.** Open the UI, pick a repo; the first time, choose **Explore this repo**
-  (recommended) or **Use the default template**. Then drag an issue from Backlog to Ready (or add the
-  `mifal:ready` label on GitHub). Click a card for the timeline, traces, diffs and verdicts.
+- **Get issues onto the board.** Adding a repo activates its seeded `default` factory (plan, code, checks,
+  reviews), so the board works right away; the explorer, when enabled, drafts a tailored factory for you to review
+  and activate. Drag an issue from Backlog to Ready (or add the `mifal:ready` label on GitHub). Click a card for the timeline, traces, diffs and verdicts.
 - **Explore.** A read-only explorer agent inspects the repo and writes `.mifal/context/repo.md`, check scripts,
   tailored agents and a new factory saved as a draft. It is never activated for you: review, save, then activate.
 - **What gets written.** `<repo>/.mifal/runtime/` (runs, worktrees, traces; git-ignored), `context/`, `checks/`,
@@ -70,7 +75,7 @@ registers another folder instead). Ctrl+C stops both. Dev never touches `~/.mifa
 ## Layout
 
 ```
-docs/phase1.md     specification
+docs/              specifications (phase1.md editor, phase2.md runtime, multirepo.md)
 server/            Python package `mifal` (uv, FastAPI, SQLModel, typer CLI, pytest)
 web/               React + Vite + TypeScript + Tailwind + shadcn/ui + React Flow
 web/e2e/           Playwright end-to-end tests
@@ -94,7 +99,6 @@ repos in the system temp dir. The HTML report lands in `web/playwright-report/`.
 
 ## Roadmap
 
-1. **Phase 1** - factory graph editor, FastAPI + SQLite, `mifal ui`, local install, tests.
-2. **Phase 2** - explorer agent, executing agents and checks, recording `check_runs`.
-3. **Phase 3** - GitHub issue ingestion and label-driven transitions.
-4. **Phase 4** - kanban board, `curl | sh` installer, active-version tracking.
+1. **Phase 1** - factory graph editor, FastAPI + SQLite, `mifal ui`, tests.
+2. **Phase 2** - runtime: GitHub issue ingestion, explorer agent, executing agents and checks, kanban board, PRs.
+3. **Phase 3** - multi-repo: one install and UI for every local repo, global settings and run cap, factory import.

@@ -148,9 +148,9 @@ def test_observer_forwards_retry_and_explore(tmp_path):
 
 def test_lock_stale_takeover_and_live_owner(tmp_path):
     from mifal.config import load_project
-    from mifal.initialize import init_project
+    from mifal.initialize import seed_repo
 
-    init_project(tmp_path / "p")
+    seed_repo(load_project(tmp_path / "p"))
     paths = RuntimePaths(load_project(tmp_path / "p"))
     paths.lock.parent.mkdir(parents=True, exist_ok=True)
     paths.lock.write_text(json.dumps({"pid": 2**22 + 12345, "host": socket.gethostname(), "mode": "ui", "started_at": "x"}))

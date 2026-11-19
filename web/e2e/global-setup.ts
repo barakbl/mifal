@@ -4,17 +4,32 @@ import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 
 export const E2E_PORT = 8790
-export const E2E_PROJECT = path.join(os.tmpdir(), 'mifal-e2e-project')
-export const E2E_ORIGIN = `${E2E_PROJECT}-origin.git`
-export const E2E_AGENT = `${E2E_PROJECT}-agent.yaml`
-export const E2E_FAKE_GITHUB = path.join(E2E_PROJECT, '.mifal', 'runtime', 'fake-github.json')
+/** Everything the e2e run owns lives here (wiped by prepare.ts before the server starts). */
+export const E2E_ROOT = path.join(os.tmpdir(), 'mifal-e2e-multi')
+export const E2E_HOME = path.join(E2E_ROOT, 'home')
+export const E2E_AGENT = path.join(E2E_ROOT, 'agent.yaml')
+
+export interface E2ERepo { id: string; name: string; dir: string; origin: string; owner: string; repoName: string; slug: string; fakeGithub: string }
+function repoDef(id: string, owner: string, repoName: string): E2ERepo {
+  const dir = path.join(E2E_ROOT, 'repos', id)
+  return { id, name: id, dir, origin: path.join(E2E_ROOT, 'origins', `${id}.git`), owner, repoName, slug: `${owner}/${repoName}`, fakeGithub: path.join(dir, '.mifal', 'runtime', 'fake-github.json') }
+}
+/** Registered at startup. alpha = acme/widgets (issues 1-16), beta = globex/gadgets (issues 1-8). */
+export const ALPHA = repoDef('alpha', 'acme', 'widgets')
+export const BETA = repoDef('beta', 'globex', 'gadgets')
+/** Git repos that are NOT registered; specs add/rename/remove them. gamma: add-repo test; delta/epsilon: settings tests. */
+export const GAMMA = repoDef('gamma', 'initech', 'gizmos')
+export const DELTA = repoDef('delta', 'umbrella', 'deltas')
+export const EPSILON = repoDef('epsilon', 'hooli', 'epsilons')
+export const E2E_FAKE_GITHUB = ALPHA.fakeGithub
 
 /**
  * The server is shared by every spec and `fullyParallel` is on, so specs must not touch each other's issues.
- * Issue ownership (fake GitHub issues 1-12):
+ * Issue ownership in alpha (fake GitHub issues 1-16):
  *   board.spec.ts            1-6   (desktop project: 1-3, mobile project: 4-6)
- *   runs specs (W2)          7-9
+ *   runs specs               7-9
  *   onboarding / settings    10-12
+ *   isolation / overview     13-16
  * Issue 5's "Code review" step requests changes on attempt 1 (see the agent script below).
  */
 const TITLES: [string, string, string[]][] = [
@@ -30,6 +45,10 @@ const TITLES: [string, string, string[]][] = [
   ['Document the release process', 'Write down how a release is cut.', ['documentation']],
   ['Speed up cold start', 'Startup takes 4s; profile and trim it.', ['performance']],
   ['Upgrade the linter', 'The linter is two majors behind.', ['chore']],
+  ['Add retry to the sync job', 'The sync job gives up after the first failure.', ['enhancement']],
+  ['Show build time in the footer', 'Display when the app was built.', ['ui']],
+  ['Cache the issue list', 'Avoid refetching the list on every navigation.', ['performance']],
+  ['Drop Node 18 support', 'Node 18 is end of life.', ['chore']],
 ]
 
 function git(cwd: string, ...args: string[]) {
@@ -40,51 +59,85 @@ function git(cwd: string, ...args: string[]) {
   })
 }
 
-export function seedFakeGithub() {
+const BETA_TITLES: [string, string, string[]][] = [
+  ['Gadget list is empty after login', 'Fresh sessions render no gadgets until a reload.', ['bug']],
+  ['Add gadget tagging', 'Let users tag gadgets and filter by tag.', ['enhancement']],
+  ['Support bulk delete', 'Select many gadgets and delete them at once.', ['enhancement', 'ui']],
+  ['Typo in the onboarding tour', 'Step 3 says "gagdet".', ['documentation']],
+  ['Throttle the search box', 'Every keystroke triggers a request.', ['performance']],
+  ['Gadget icons are blurry on retina', 'Use SVG icons.', ['ui']],
+  ['Move config to TOML', 'YAML anchors confuse people.', ['chore']],
+  ['Expose a /health endpoint', 'For the load balancer.', ['enhancement']],
+]
+
+function fakeState(r: E2ERepo, titles: [string, string, string[]][]) {
   const t = new Date(Date.now() - 3 * 24 * 3600 * 1000)
-  const issues = TITLES.map(([title, body, labels], i) => {
+  const issues = titles.map(([title, body, labels], i) => {
     const ts = new Date(t.getTime() + i * 3600 * 1000 * 5).toISOString()
     return {
-      number: i + 1, title, body, state: 'open', url: `https://github.com/acme/widgets/issues/${i + 1}`,
+      number: i + 1, title, body, state: 'open', url: `https://github.com/${r.slug}/issues/${i + 1}`,
       author: ['octocat', 'dana', 'sam'][i % 3], labels, assignees: i % 4 === 0 ? ['dana'] : [],
       comments_count: 0, created_at: ts, updated_at: ts, comments: [],
     }
   })
-  const state = {
-    repo: { owner: 'acme', name: 'widgets', default_branch: 'main', viewer_login: 'mifal-bot', url: 'https://github.com/acme/widgets' },
+  return {
+    repo: { owner: r.owner, name: r.repoName, default_branch: 'main', viewer_login: 'mifal-bot', url: `https://github.com/${r.slug}` },
     issues, labels: {}, prs: [], reviews: {}, review_comments: {}, next_id: 1000, calls: [],
   }
-  fs.mkdirSync(path.dirname(E2E_FAKE_GITHUB), { recursive: true })
-  fs.writeFileSync(E2E_FAKE_GITHUB, JSON.stringify(state, null, 2))
+}
+
+/** Per-repo fake GitHub state (`<repo>/.mifal/runtime/fake-github.json`; MIFAL_FAKE_GITHUB must stay unset). */
+export function seedFakeGithub(r: E2ERepo = ALPHA, titles: [string, string, string[]][] = TITLES) {
+  fs.mkdirSync(path.dirname(r.fakeGithub), { recursive: true })
+  fs.writeFileSync(r.fakeGithub, JSON.stringify(fakeState(r, titles), null, 2))
+}
+
+/** A real git repo with its own bare origin whose URL names the repo's GitHub slug. */
+function makeRepo(r: E2ERepo, readme: string, githubRemote = false) {
+  fs.mkdirSync(r.dir, { recursive: true })
+  fs.writeFileSync(path.join(r.dir, 'README.md'), readme)
+  fs.writeFileSync(path.join(r.dir, 'package.json'), JSON.stringify({ name: r.repoName, version: '0.0.0', private: true }, null, 2) + '\n')
+  git(r.dir, 'init', '-b', 'main')
+  git(r.dir, 'add', '-A')
+  git(r.dir, 'commit', '-m', 'Initial commit')
+  git(E2E_ROOT, 'init', '--bare', '-b', 'main', r.origin)
+  git(r.dir, 'remote', 'add', 'origin', r.origin)
+  git(r.dir, 'push', '-u', 'origin', 'main')
+  // GitHub-looking remote for repos that are only inspected, never run (the fake GitHub is per repo)
+  if (githubRemote) git(r.dir, 'remote', 'set-url', 'origin', `https://github.com/${r.slug}.git`)
 }
 
 // Called by e2e/prepare.ts from the webServer command, before the server starts (so wiping is safe).
 export default async function globalSetup() {
-  fs.rmSync(E2E_PROJECT, { recursive: true, force: true })
-  fs.rmSync(E2E_ORIGIN, { recursive: true, force: true })
-  fs.rmSync(E2E_AGENT, { force: true })
-  fs.mkdirSync(E2E_PROJECT, { recursive: true })
+  fs.rmSync(E2E_ROOT, { recursive: true, force: true })
+  fs.mkdirSync(path.join(E2E_ROOT, 'repos'), { recursive: true })
+  fs.mkdirSync(path.join(E2E_ROOT, 'origins'), { recursive: true })
+  fs.mkdirSync(E2E_HOME, { recursive: true })
 
-  // A real git repo with a bare origin, so runs can branch, commit and push.
-  fs.writeFileSync(path.join(E2E_PROJECT, 'README.md'), '# widgets\n\nA tiny demo project for mifal e2e tests.\n')
-  fs.writeFileSync(path.join(E2E_PROJECT, 'package.json'), JSON.stringify({ name: 'widgets', version: '0.0.0', private: true }, null, 2) + '\n')
-  git(E2E_PROJECT, 'init', '-b', 'main')
-  git(E2E_PROJECT, 'add', '-A')
-  git(E2E_PROJECT, 'commit', '-m', 'Initial commit')
-  git(os.tmpdir(), 'init', '--bare', '-b', 'main', E2E_ORIGIN)
-  git(E2E_PROJECT, 'remote', 'add', 'origin', E2E_ORIGIN)
-  git(E2E_PROJECT, 'push', '-u', 'origin', 'main')
+  makeRepo(ALPHA, '# widgets\n\nA tiny demo project for mifal e2e tests.\n')
+  makeRepo(BETA, '# gadgets\n\nThe second demo project.\n')
+  makeRepo(GAMMA, '# gizmos\n\nNot registered until a test adds it.\n', true)
+  makeRepo(DELTA, '# deltas\n', true)
+  makeRepo(EPSILON, '# epsilons\n', true)
+  seedFakeGithub(ALPHA, TITLES)
+  seedFakeGithub(BETA, BETA_TITLES)
+  seedFakeGithub(GAMMA, BETA_TITLES)
+  seedFakeGithub(DELTA, BETA_TITLES)
+  seedFakeGithub(EPSILON, BETA_TITLES)
 
-  try {
-    execFileSync('uv', ['run', 'mifal', 'init', '--project', E2E_PROJECT], {
-      cwd: path.resolve(process.cwd(), '../server'),
-      stdio: 'ignore',
+  const server = path.resolve(process.cwd(), '../server')
+  for (const r of [ALPHA, BETA]) {
+    execFileSync('uv', ['run', 'mifal', 'repo', 'add', r.dir, '--id', r.id, '--no-explore', '--home', E2E_HOME], {
+      cwd: server,
+      stdio: 'inherit',
+      env: { ...process.env, MIFAL_FAKE: '1', MIFAL_HOME: E2E_HOME },
     })
-  } catch {
-    // `mifal ui` seeds on startup as well; init here is best effort.
+    // The origin is a local bare repo (so runs can push), which carries no GitHub slug: name it as an override.
+    fs.appendFileSync(path.join(r.dir, '.mifal', 'config.yaml'), `runtime:\n  repo: ${r.slug}\n`)
+    // The seeded default factory is the active one, so Ready issues are picked up without a setup step.
+    execFileSync('python3', ['-c', `import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute("INSERT OR REPLACE INTO settings(key, value_json) VALUES('active_factory', '\\"default\\"')"); c.commit()`, path.join(r.dir, '.mifal', 'mifal.db')])
   }
 
-  seedFakeGithub()
   fs.writeFileSync(
     E2E_AGENT,
     `defaults: {delay_s: 0.3, cost_usd: 0.01, turns: 3}

@@ -32,7 +32,9 @@ def test_list_and_get_repo(api, project):
     body = api.get("/api/repos").json()
     assert [r["id"] for r in body["repos"]] == ["test"]
     repo = body["repos"][0]
-    assert repo["state"] == "ok" and repo["path"] == str(project.root.resolve()) and repo["github"] is None
+    assert repo["state"] == "ok" and repo["path"] == str(project.root.resolve())
+    # no origin remote: `github` falls back to the repo the engine resolved (the stub's fake GitHub)
+    assert repo["github"] == "acme/widgets"
     assert body["last_repo"] is None
     assert api.get("/api/repos/test").json()["id"] == "test"
 

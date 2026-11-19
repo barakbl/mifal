@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
+import { useState } from 'react'
+import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ThemeProvider } from '@/app/theme'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -20,6 +21,17 @@ function Where() {
   return <p data-testid="where">{useLocation().pathname + useLocation().search}</p>
 }
 
+/** A page with local state, to prove switching repos remounts it. */
+function Counter() {
+  const [n, setN] = useState(0)
+  return (
+    <>
+      <button type="button" onClick={() => setN(n + 1)}>count {n}</button>
+      <Link to="/r/other/counter">to other</Link>
+    </>
+  )
+}
+
 function setup(path: string) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
@@ -34,6 +46,7 @@ function setup(path: string) {
                 <Route index element={<div>board</div>} />
                 <Route path="factories" element={<div>factories</div>} />
                 <Route path="f/:name" element={<div>editor</div>} />
+                <Route path="counter" element={<Counter />} />
               </Route>
               <Route path="/factories" element={<LegacyRedirect to={() => '/factories'} />} />
               <Route path="/f/:name" element={<LegacyRedirect to={(p) => `/f/${p.name}`} />} />
@@ -80,6 +93,35 @@ describe('RepoLayout', () => {
     expect(useRelocateRepoDialog.getState()).toMatchObject({ repoId: 'gone' })
     await userEvent.click(screen.getByTestId('repo-remove'))
     expect(await screen.findByText('global settings')).toBeInTheDocument()
+  })
+})
+
+describe('RepoLayout (QA regressions)', () => {
+  it('remounts the page when the repo changes, so local state never leaks across repos', async () => {
+    setup('/r/test/counter')
+    await userEvent.click(await screen.findByRole('button', { name: 'count 0' }))
+    expect(screen.getByRole('button', { name: 'count 1' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('link', { name: 'to other' }))
+    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/r/other/counter'))
+    expect(screen.getByRole('button', { name: 'count 0' })).toBeInTheDocument()
+  })
+
+  it('explains why a repo could not be opened', async () => {
+    m.listRepos.mockResolvedValue({
+      ...REPOS,
+      repos: [makeRepo({ id: 'bad', state: 'missing', state_detail: '~/dev/bad could not be opened: bad YAML' })],
+    })
+    setup('/r/bad')
+    expect(await screen.findByTestId('repo-missing-detail')).toHaveTextContent('bad YAML')
+  })
+
+  it('does not repeat the plain "no longer exists" detail', async () => {
+    m.listRepos.mockResolvedValue({
+      ...REPOS, repos: [makeRepo({ id: 'gone', state: 'missing', state_detail: '~/dev/gone no longer exists' })],
+    })
+    setup('/r/gone')
+    expect(await screen.findByTestId('repo-missing')).toBeInTheDocument()
+    expect(screen.queryByTestId('repo-missing-detail')).toBeNull()
   })
 })
 

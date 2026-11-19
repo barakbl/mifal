@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
+import yaml
 from sqlalchemy import Engine, delete, update
 from sqlmodel import Session, col, select
 
@@ -28,6 +29,8 @@ from .home import set_last_repo as _set_last_repo
 from .initialize import is_legacy_install, migrate_legacy, seed_repo
 from .runtime.bus import EventBus, ScopedBus
 from .runtime.labels import trigger_label
+from .runtime.paths import RuntimePaths
+from .runtime.requests import lock_is_alive, read_lock
 from .runtime.runindex import RunIndex
 from .runtime.slots import RunSlots
 from .schemas import (
@@ -45,7 +48,7 @@ from .schemas import (
     RunSummary,
     UpdateRepoRequest,
 )
-from .settings import ACTIVE_FACTORY, get_setting, load_repo_settings
+from .settings import ACTIVE_FACTORY, get_setting, load_repo_settings, set_setting
 from .store import FactoryStore
 from .util import iso
 from .vcs.git import parse_github_remote
@@ -55,6 +58,8 @@ if TYPE_CHECKING:
 
 HubMode = Literal["ui", "headless"]
 HEALTH_INTERVAL_S = 30.0
+DEFAULT_FACTORY = "default"  # the factory `seed_repo` creates
+COMPLETE_SCAN_MAX = 5000  # directory entries `complete_path` looks at per call
 log = logging.getLogger("mifal.hub")
 
 
@@ -178,7 +183,7 @@ def _inspect(raw: str, rows: list[RepoRow], ignore: str | None = None) -> PathIn
 
 def inspect_path(raw: str, hub: Hub | None = None) -> PathInspection:
     """`GET /api/fs/inspect`. Pure inspection (no writes). `hub` supplies conflicts and taken ids."""
-    return _inspect(raw, hub._rows() if hub is not None else [])
+    return _inspect(raw, hub._all_rows() if hub is not None else [])
 
 
 def complete_path(prefix: str, limit: int = 50) -> PathCompletion:
@@ -195,7 +200,9 @@ def complete_path(prefix: str, limit: int = 50) -> PathCompletion:
     entries: list[PathEntry] = []
     try:
         with os.scandir(parent) as it:
-            for e in it:
+            for seen, e in enumerate(it):
+                if seen >= COMPLETE_SCAN_MAX:  # a huge folder (node_modules, ~/Library/…): answer fast, not fully
+                    break
                 if not (frag.startswith(".") or not e.name.startswith(".")):
                     continue
                 if frag and not e.name.lower().startswith(frag.lower()):
@@ -237,6 +244,10 @@ class Hub:
         self._states: dict[str, tuple[RepoState, str | None]] = {}
         self._lock = asyncio.Lock()
         self._health_task: asyncio.Task[None] | None = None
+        self._started = False  # start() ran (and stop() did not): the hub opens every healthy repo
+        self._open_errors: dict[str, str] = {}  # repo id -> why opening it failed (retried by the health loop)
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._kick: asyncio.Task[None] | None = None
         self._home_engine = home_engine(home)
 
     def _total_slots(self) -> int:
@@ -244,10 +255,14 @@ class Hub:
 
     # ---- registry rows -------------------------------------------------------------------------
 
-    def _rows(self) -> list[RepoRow]:
+    def _all_rows(self) -> list[RepoRow]:
+        """Every registered repo, ignoring `only` (conflict checks, taken ids and ordering need all of them)."""
         with Session(self._home_engine) as s:
-            rows = list(s.exec(select(RepoRow).order_by(col(RepoRow.position), col(RepoRow.added_at))).all())
-        return [r for r in rows if self.only is None or r.id in self.only]
+            return list(s.exec(select(RepoRow).order_by(col(RepoRow.position), col(RepoRow.added_at))).all())
+
+    def _rows(self) -> list[RepoRow]:
+        """The repos this hub manages (`only`-selected)."""
+        return [r for r in self._all_rows() if self.only is None or r.id in self.only]
 
     def _row(self, repo_id: str) -> RepoRow:
         row = next((r for r in self._rows() if r.id == repo_id), None)
@@ -285,9 +300,17 @@ class Hub:
                 )
         return ctx
 
-    async def _activate(self, row: RepoRow) -> RepoContext:
-        """Open the repo, register the context and start its runtime (a failing runtime never blocks the hub)."""
-        ctx = self._open(row)
+    async def _activate(self, row: RepoRow) -> RepoContext | None:
+        """Open the repo, register the context and start its runtime. Neither a repo that cannot be opened (a broken
+        `.mifal/config.yaml`, an unreadable DB) nor a failing runtime ever blocks the hub: the former is reported as
+        the repo's state and retried by the health loop."""
+        try:
+            ctx = self._open(row)
+        except Exception as exc:
+            log.exception("repo %s could not be opened", row.id)
+            self._open_errors[row.id] = f"{_display(row.path)} could not be opened: {exc}"
+            return None
+        self._open_errors.pop(row.id, None)
         self._contexts[row.id] = ctx
         self._states[row.id] = ("ok", None)
         if ctx.runtime is not None:
@@ -313,11 +336,13 @@ class Hub:
 
     async def start(self) -> None:
         """Open every registered (and `only`-selected) repo that is ok, start its runtime; start the health loop."""
+        self._loop = asyncio.get_running_loop()
         async with self._lock:
+            self._started = True
             for row in self._rows():
                 state = self._probe(row.path)
                 self._states[row.id] = state
-                if state[0] == "ok":
+                if state[0] == "ok" and row.id not in self._contexts:  # `add` before `start` already opened it
                     await self._activate(row)
         if self._health_task is None:
             self._health_task = asyncio.create_task(self._health_loop(), name="mifal-hub-health")
@@ -333,11 +358,14 @@ class Hub:
 
     async def stop(self) -> None:
         """Stop every runtime (runs become `interrupted` and resume next start) and dispose per-repo engines."""
-        task, self._health_task = self._health_task, None
-        if task is not None:
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+        self._started = False
+        for task in (self._health_task, self._kick):
+            if task is not None:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+        self._health_task = self._kick = None
         async with self._lock:
+            self._started = False
             for repo_id in list(self._contexts):
                 await self._close(repo_id)
 
@@ -346,17 +374,40 @@ class Hub:
         changed = False
         async with self._lock:
             rows = self._rows()
-            for row in rows:
-                state = self._probe(row.path)
-                if state != self._states.get(row.id, ("ok", None)) or (state[0] == "ok") != (row.id in self._contexts):
+            by_id = {r.id: r for r in rows}
+            # the registry can change under a running server (`mifal repo remove/rename` in another process):
+            # close contexts whose row is gone or now points elsewhere, so a repo never runs twice
+            for repo_id, ctx in list(self._contexts.items()):
+                row = by_id.get(repo_id)
+                root = ctx.project.root.resolve()
+                if row is None:  # renamed elsewhere (same folder, new id): keep it running under the new id
+                    row = next(
+                        (r for r in rows if r.id not in self._contexts and Path(r.path).resolve() == root), None
+                    )
+                    if row is not None:
+                        self._rekey(repo_id, row.id)
+                        changed = True
+                if row is None or Path(row.path).resolve() != root:
+                    await self._close(repo_id)
                     changed = True
+                elif row.name != ctx.name:
+                    ctx.name = row.name
+                    changed = True
+            for row in rows:
+                before = (self._states.get(row.id), row.id in self._contexts, self._open_errors.get(row.id))
+                state = self._probe(row.path)
                 self._states[row.id] = state
                 if state[0] == "ok" and row.id not in self._contexts:
                     await self._activate(row)
                 elif state[0] != "ok" and row.id in self._contexts:
                     await self._close(row.id)
+                if state[0] != "ok":
+                    self._open_errors.pop(row.id, None)
+                if before != (state, row.id in self._contexts, self._open_errors.get(row.id)):
+                    changed = True
             for gone in set(self._states) - {r.id for r in rows}:
                 self._states.pop(gone, None)
+                self._open_errors.pop(gone, None)
         if changed:
             self.bus.repos()
 
@@ -370,18 +421,48 @@ class Hub:
         """The open context; RepoNotFound / RepoUnavailable otherwise."""
         ctx = self._contexts.get(repo_id)
         if ctx is not None:
-            return ctx
+            state, detail = self._probe(str(ctx.project.root))  # two stats: the folder may vanish between ticks
+            if state == "ok":
+                return ctx
+            self.request_health_check()  # close it now (stop its runtime) instead of on the next tick
+            raise RepoUnavailable(repo_id, detail or f"{_display(ctx.project.root)} is unavailable")
         row = self._row(repo_id)
-        _, detail = self.state(repo_id)
+        state, detail = self._state_of(row)
+        if state == "ok" and self._started:
+            self.request_health_check()  # the folder is back (or was relocated): reopen it now, not in 30 s
+            detail = f"{_display(row.path)} is being reopened; try again in a moment"
         raise RepoUnavailable(repo_id, detail or f"{_display(row.path)} is unavailable")
+
+    def request_health_check(self) -> None:
+        """Run `check_health` soon on the hub's loop (callable from any thread; coalesced)."""
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            return
+
+        def go() -> None:
+            if self._started and (self._kick is None or self._kick.done()):
+                self._kick = loop.create_task(self.check_health(), name="mifal-hub-health-now")
+
+        try:
+            loop.call_soon_threadsafe(go)
+        except RuntimeError:  # loop closed meanwhile
+            pass
 
     def contexts(self) -> list[RepoContext]:
         """Open contexts in `position` order."""
         return [self._contexts[i] for i in self.ids() if i in self._contexts]
 
     def state(self, repo_id: str) -> tuple[RepoState, str | None]:
-        row = self._row(repo_id)
-        return self._probe(row.path)  # always live: cheap, and valid on a hub that was never started
+        return self._state_of(self._row(repo_id))
+
+    def _state_of(self, row: RepoRow) -> tuple[RepoState, str | None]:
+        """From a row already read (no second registry lookup: a concurrent rename/remove must not make a read
+        of the list fail)."""
+        state = self._probe(row.path)  # always live: cheap, and valid on a hub that was never started
+        error = self._open_errors.get(row.id)
+        if state[0] == "ok" and error is not None and row.id not in self._contexts:
+            return "missing", error
+        return state
 
     def _counts(self, ctx: RepoContext) -> RepoCounts:
         trigger = trigger_label(_load_active_factory(ctx.project, get_setting(ctx.engine, ACTIVE_FACTORY)))
@@ -432,7 +513,7 @@ class Hub:
         return [summarize(r) for r in records[:5]]
 
     def _summary(self, row: RepoRow) -> RepoSummary:
-        state, detail = self.state(row.id)
+        state, detail = self._state_of(row)
         out = RepoSummary(
             id=row.id, name=row.name, path=row.path, github=row.github, position=row.position,
             added_at=iso(row.added_at), state=state, state_detail=detail,
@@ -440,8 +521,8 @@ class Hub:
         ctx = self._contexts.get(row.id)
         if ctx is None or state != "ok":
             return out
-        out.github = load_repo_settings(ctx.project).repo or row.github
-        try:
+        try:  # never fail the list: the repo may be closed, renamed or removed while we read it
+            out.github = load_repo_settings(ctx.project).repo or row.github
             out.counts = self._counts(ctx)
             out.live = self._live(ctx)
         except Exception:
@@ -451,6 +532,8 @@ class Hub:
                 out.runtime = ctx.runtime.status()
             except Exception:
                 log.exception("could not read the runtime status of repo %s", row.id)
+            # what the engine actually talks to (e.g. the fake GitHub of `dev.sh --fake`, whose origin is a path)
+            out.github = out.github or (out.runtime.repo if out.runtime else None)
         return out
 
     def summary(self, repo_id: str) -> RepoSummary:
@@ -475,7 +558,7 @@ class Hub:
         """Validate (git top level, no path/github duplicate), seed `.mifal/`, migrate a phase-2 install, register,
         open + start the runtime, optionally start the explorer. Publishes `repos`."""
         async with self._lock:
-            rows = self._rows()
+            rows = self._all_rows()
             insp = await asyncio.to_thread(_inspect, req.path, rows)
             if insp.conflict is not None:
                 raise RepoConflictError(insp.conflict.kind, insp.error or "already added", insp.conflict.repo_id)
@@ -486,9 +569,12 @@ class Hub:
             if repo_id in taken:
                 raise RepoConflictError("id", f"The id '{repo_id}' is already used", repo_id)
             path = Path(insp.path)
-            project = load_project(path, home=self.home.root)
-            notes = await asyncio.to_thread(migrate_legacy, project, self.home)
-            project = load_project(path, home=self.home.root)
+            try:
+                project = load_project(path, home=self.home.root)
+                notes = await asyncio.to_thread(migrate_legacy, project, self.home)
+                project = load_project(path, home=self.home.root)
+            except yaml.YAMLError as exc:
+                raise RepoInvalid(f"{_display(path / '.mifal' / 'config.yaml')} is not valid YAML: {exc}") from exc
             notes += await asyncio.to_thread(seed_repo, project)
             row = RepoRow(
                 id=repo_id, name=req.name or insp.suggested_name or repo_id, path=str(path), github=insp.github,
@@ -502,7 +588,16 @@ class Hub:
                 self.only = {*self.only, repo_id}
             ctx = await self._activate(row)
             explore_run: RunSummary | None = None
-            if req.explore:
+            if ctx is not None and await asyncio.to_thread(self._default_activatable, ctx):
+                # on the loop: the runtime wakes its scheduler (an asyncio.Event) and publishes
+                if ctx.runtime is not None:
+                    ctx.runtime.set_active_factory(DEFAULT_FACTORY)
+                else:
+                    set_setting(ctx.engine, ACTIVE_FACTORY, DEFAULT_FACTORY)
+                notes.append(f"Activated the '{DEFAULT_FACTORY}' factory")
+            if ctx is None:
+                notes.append(self._open_errors.get(repo_id, "The repo could not be opened"))
+            elif req.explore:
                 if ctx.runtime is None:
                     notes.append("Skipped the explorer run (the runtime is disabled)")
                 else:
@@ -514,11 +609,26 @@ class Hub:
         self._publish()
         return AddRepoResult(repo=self.summary(repo_id), explore_run=explore_run, notes=notes)
 
+    @staticmethod
+    def _default_activatable(ctx: RepoContext) -> bool:
+        """A repo without an active factory gets the seeded `default` one when it validates, so its board works right
+        away (the explorer still drafts a tailored factory, which the user activates). Never replaces a choice."""
+        from . import graph
+        from .store import FactoryInvalid, FactoryNotFound
+
+        if get_setting(ctx.engine, ACTIVE_FACTORY):
+            return False
+        try:
+            issues = graph.validate_saved_factory(ctx.project, ctx.engine, DEFAULT_FACTORY)
+        except (FactoryNotFound, FactoryInvalid):
+            return False
+        return not any(i.severity == "error" for i in issues)
+
     async def update(self, repo_id: str, req: UpdateRepoRequest) -> RepoSummary:
         """Rename id / display name / relocate / reorder. Publishes `repos`."""
         async with self._lock:
             row = self._row(repo_id)
-            rows = self._rows()
+            rows = self._all_rows()
             new_id, new_path, new_github = row.id, row.path, row.github
             if req.id is not None and req.id != row.id:
                 if not REPO_ID_RE.match(req.id):
@@ -540,7 +650,9 @@ class Hub:
                     new_path, new_github = insp.path, row.github or insp.github
                     if not (Path(new_path) / ".mifal").exists():
                         await asyncio.to_thread(seed_repo, load_project(new_path, home=self.home.root))
-            reopen = (new_id, new_path) != (row.id, row.path)
+            # a relocation reopens the repo; a pure rename re-keys the open context in place, so runs in flight
+            # (real agent work) are not interrupted just because the URL slug changed
+            reopen = new_path != row.path
             was_open = repo_id in self._contexts
             if reopen:
                 await self._close(repo_id)
@@ -550,6 +662,8 @@ class Hub:
                     s.commit()
                     if get_last_repo(self.home) == row.id:
                         _set_last_repo(self.home, new_id)
+                    if self.only is not None and row.id in self.only:
+                        self.only = (self.only - {row.id}) | {new_id}
                 current = s.get(RepoRow, new_id)
                 assert current is not None
                 current.path, current.github = new_path, new_github
@@ -558,7 +672,7 @@ class Hub:
                 s.add(current)
                 s.commit()
                 if req.position is not None:
-                    order = [r for r in self._rows() if r.id != new_id]
+                    order = [r for r in self._all_rows() if r.id != new_id]
                     mine = s.get(RepoRow, new_id)
                     assert mine is not None
                     order.insert(min(req.position, len(order)), mine)
@@ -568,30 +682,74 @@ class Hub:
             if reopen:
                 fresh = self._row(new_id)
                 self._states.pop(repo_id, None)
+                self._open_errors.pop(repo_id, None)
                 state = self._probe(fresh.path)
                 self._states[new_id] = state
-                if was_open and state[0] == "ok":
+                if (was_open or self._started) and state[0] == "ok":  # a relocated missing repo comes back now
                     await self._activate(fresh)
-            elif req.name is not None and repo_id in self._contexts:
-                self._contexts[repo_id].name = req.name
+            else:
+                if new_id != repo_id:
+                    self._rekey(repo_id, new_id)
+                if req.name is not None and new_id in self._contexts:
+                    self._contexts[new_id].name = req.name
         self._publish()
         return self.summary(new_id)
+
+    def _active_counts(self, row: RepoRow) -> tuple[int, int]:
+        """(running, queued) of a repo, read from its index even when this hub has not opened it (the CLI)."""
+        ctx = self._contexts.get(row.id)
+        if ctx is not None:
+            return RunIndex(ctx.project, ctx.engine).counts()
+        if self._probe(row.path)[0] != "ok":
+            return 0, 0
+        try:
+            project = load_project(row.path, home=self.home.root)
+        except (OSError, yaml.YAMLError):
+            return 0, 0  # cannot be opened, so no engine of ours runs it
+        owner = read_lock(RuntimePaths(project))
+        if owner is None or not lock_is_alive(owner) or not project.db_path.is_file():
+            return 0, 0  # no live engine owns the repo, so nothing is running (stale rows recover on next start)
+        engine = make_engine(project.db_path)
+        try:
+            create_tables(engine)
+            return RunIndex(project, engine).counts()
+        finally:
+            engine.dispose()
+
+    def _rekey(self, old: str, new: str) -> None:
+        """Rename an open repo without restarting it: its bus tags events with the new id from now on, its runtime
+        and slots move to the new key."""
+        for d in (self._states, self._open_errors):
+            if old in d:
+                d[new] = d.pop(old)  # type: ignore[assignment]
+        ctx = self._contexts.pop(old, None)
+        if ctx is None:
+            return
+        ctx.id = new
+        ctx.bus.repo_id = new  # the same ScopedBus object the runtime and its executors publish through
+        runtime = ctx.runtime
+        if runtime is not None and getattr(runtime, "repo_key", None) == old:
+            runtime.repo_key = new  # type: ignore[union-attr]
+        self.slots.rename(old, new)
+        self._contexts[new] = ctx
 
     async def remove(self, repo_id: str) -> None:
         """Unregister (files untouched). RepoConflictError("runs_active") while runs are queued/running."""
         async with self._lock:
-            self._row(repo_id)
-            ctx = self._contexts.get(repo_id)
-            if ctx is not None:
-                running, queued = RunIndex(ctx.project, ctx.engine).counts()
-                if running or queued:
-                    raise RepoConflictError(
-                        "runs_active", f"'{repo_id}' has {running + queued} queued or running runs", repo_id
-                    )
+            row = self._row(repo_id)
+            running, queued = await asyncio.to_thread(self._active_counts, row)
+            if running or queued:
+                raise RepoConflictError(
+                    "runs_active", f"'{repo_id}' has {running + queued} queued or running runs", repo_id
+                )
             await self._close(repo_id)
             self._states.pop(repo_id, None)
             with Session(self._home_engine) as s:
                 s.exec(delete(RepoRow).where(col(RepoRow.id) == repo_id))  # type: ignore[call-overload]
+                s.commit()
+                for i, r in enumerate(self._all_rows()):  # keep positions contiguous (= list index)
+                    if r.position != i:
+                        s.exec(update(RepoRow).where(col(RepoRow.id) == r.id).values(position=i))  # type: ignore[call-overload]
                 s.commit()
             if get_last_repo(self.home) == repo_id:
                 _set_last_repo(self.home, None)

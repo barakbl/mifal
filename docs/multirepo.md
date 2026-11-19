@@ -63,14 +63,21 @@ Tables (separate metadata set from the per-repo DB — `db.HOME_TABLES` / `db.RE
 - Lifecycle: `await hub.start()` opens every registered repo whose path is OK and starts its runtime (all repos run
   at once). `await hub.stop()` stops them all. A health loop (every 30 s, and on demand) marks repos whose path
   vanished or stopped being a git work tree as `missing` (runtime stopped, context dropped) and revives them
-  when the path is back.
+  when the path is back. The same check reconciles the registry with changes made by another process (`mifal repo
+  remove/rename` while a server runs: stale contexts are closed, renamed ones reopened under the new id). A repo
+  whose folder is fine but cannot be opened (e.g. invalid `.mifal/config.yaml`) is reported as `missing` with the
+  reason in `state_detail` and retried by the health loop; it never blocks the other repos. A request that finds a
+  repo's folder back before the next tick triggers the check right away.
 - `hub.get(repo_id)` → `RepoContext`; raises `RepoNotFound` (HTTP 404) or `RepoUnavailable` (HTTP 409,
   `{"detail", "reason": "repo_missing"}`) for a missing repo.
 - Registry ops: `inspect_path`, `add`, `update` (rename id / display name / relocate path / position), `remove`.
   Each publishes `{"type": "repos"}`.
 - `hub.summaries()` → `RepoList`; `hub.summary(id)` → `RepoSummary` (counts from the per-repo DB index).
+  `RepoSummary.github` is the settings override, else the stored remote, else the repo the engine resolved (so the
+  fake GitHub of `dev.sh --fake`, whose origins are local paths, still shows its slug).
 - `Hub(home, *, mode="ui"|"headless", runtime_factory=None, start_runtime=True, only=None)`; `only` limits a
-  headless run to some repo ids. A repo whose lock is held by another process runs in observer mode (phase 2).
+  headless run to some repo ids (conflicts, taken ids and positions are always checked against every registered
+  repo). A repo whose lock is held by another process runs in observer mode (phase 2).
 
 ### Global run cap (`mifal.runtime.slots.RunSlots`)
 
@@ -94,12 +101,17 @@ runtime's own priority order). `slots.subscribe(fn)` wakes waiting runtimes on r
    notes}`. Rules: the path must be a git work tree **top level** (else 422 naming `git_root`); duplicate path or
    GitHub remote → 409 naming the existing repo. No GitHub remote is allowed (the repo shows "Connect GitHub":
    set `repo` in its settings). Adding seeds `.mifal/` (`initialize.seed_repo`, idempotent), runs legacy
-   migration (§8), starts the runtime, and — when `explore` — starts the explorer run (a real agent run).
+   migration (§8), activates the seeded `default` factory when the repo has no active factory and `default`
+   validates (so the board works right away; an existing choice is never replaced), starts the runtime, and — when
+   `explore` — starts the explorer run (a real agent run; its tailored factory is saved as a draft, never
+   activated for you).
 4. `DELETE /api/repos/{id}` unregisters only (files untouched). 409 `{"reason": "runs_active"}` while the repo
-   has queued/running runs; the UI offers "Pause and cancel runs" (pause + cancel each) first.
+   has queued/running runs (a hub that has not opened the repo, e.g. the CLI, counts them only when a live engine
+   holds the repo's lock). The UI offers "Pause and cancel runs": pause, cancel every live issue run and the
+   explore run (`POST /api/repos/{repo}/explore/cancel`), then retry. Positions are renumbered to stay contiguous.
 5. `PATCH /api/repos/{id}` `UpdateRepoRequest{id?, name?, path?, position?}`: rename (new slug, 409 if taken),
    display name, relocate (new path must be a git top level whose GitHub remote equals the stored one, or
-   anything when none was stored), reorder.
+   anything when none was stored), reorder (`position` is the target index in the list; the others shift).
 
 ## 6. HTTP API
 
@@ -123,7 +135,8 @@ Global:
 Per repo — every phase-1/2 endpoint moves under `/api/repos/{repo}` with unchanged bodies:
 `factories…`, `agents…`, `checks…`, `board`, `sync`, `issues/{n}[/move|/cancel|/retry]`, `runs…`,
 `runtime[/pause|/resume|/active-factory]`, `settings` (now `RepoSettingsView`), `doctor` (machine + repo
-checks), `explore`. New: `POST /api/repos/{repo}/factories` accepts `CreateImport{source: "import", name,
+checks), `explore`. New: `POST /api/repos/{repo}/explore/cancel` cancels the queued/running explore run
+(`RunSummary`; 404 when there is none), since an explore run has no issue to cancel through. New: `POST /api/repos/{repo}/factories` accepts `CreateImport{source: "import", name,
 from_repo, from_factory}`: copies the factory, plus every agent/check file it references that the target lacks
 (an existing file with different content is kept, not overwritten), remapping `check_id`s by check path.
 Response: `FactoryDetail` (201); kept-not-overwritten files are listed in `FactoryDetail.import_skipped`
@@ -141,14 +154,15 @@ keys for repo events, and the `repos` list (coalesced, ~120 ms) for `board`/`run
 
 `hub.add` on a repo with a phase-2 install: delete `.mifal/.core/` and `.mifal/mifal` (generated), drop
 `db_path`/`server` from `config.yaml` (host/port of the first migrated repo seed `GlobalSettings` if they
-differ from defaults and global settings were never saved), drop `runtime:` keys equal to phase-2 defaults,
+differ from defaults and global settings were never saved), drop `runtime:` keys equal to phase-2 defaults (and
+`null` ones; a non-default `poll_interval_s` is kept but noted, since it is global now),
 remove the `.core/` line from `.mifal/.gitignore`. Runs, traces, factories, DB are kept. `AddRepoResult.notes`
 lists what was done. The developer's `~/dev/mifal-playground` is registered in the real `~/.mifal` at the end.
 
 ## 9. CLI
 
 `mifal ui [--host --port --open]` (all repos), `mifal run [--repo ID]… [--once --timeout]` (headless; all repos
-by default), `mifal repo add PATH [--id --name --no-explore]`, `mifal repo list`, `mifal repo remove ID`,
+by default; `--once` skips paused repos instead of waiting for them), `mifal repo add PATH [--id --name --no-explore]`, `mifal repo list`, `mifal repo remove ID`,
 `mifal repo rename ID NEW`, `mifal doctor [--repo ID]`, `mifal version`. `mifal init` is removed.
 `--home` / `$MIFAL_HOME` everywhere.
 

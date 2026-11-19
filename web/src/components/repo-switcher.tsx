@@ -1,17 +1,17 @@
-import { useMemo } from 'react'
-import { defaultFilter } from 'cmdk'
+import { useEffect, useMemo, useState } from 'react'
 import { CheckIcon, ChevronsUpDownIcon, LayoutGridIcon, PlusIcon, TriangleAlertIcon } from 'lucide-react'
 import { useLocation, useNavigate } from 'react-router'
 import { create } from 'zustand'
 import { RepoStatusDot, repoStatus } from '@/components/repo-status'
 import {
-  Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator,
+  Command, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator,
 } from '@/components/ui/command'
 import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from '@/components/ui/drawer'
 import { Kbd, KbdGroup } from '@/components/ui/kbd'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useAddRepoDialog } from '@/features/repos/AddRepoDialog'
+import { tildify } from '@/features/repos/lib'
 import { MOD_LABEL, useHotkey } from '@/hooks/use-hotkey'
 import { useIsMobile } from '@/hooks/use-mobile'
 import type { RepoSummary } from '@/lib/api/types'
@@ -19,26 +19,45 @@ import { repoPageOf, repoPagePath, useCurrentRepo, useOptionalRepoId, useRepos }
 import { cn } from '@/lib/utils'
 
 /** Open state lives in a store so the ⌘⇧K hotkey (and the command palette) can open whichever switcher is mounted. */
-export const useRepoSwitcher = create<{ open: boolean; setOpen: (open: boolean) => void }>((set) => ({
+export const useRepoSwitcher = create<{
+  open: boolean
+  setOpen: (open: boolean) => void
+  /** kept here, not in the popup: a page swap (loading → board) remounts the header and with it the switcher */
+  search: string
+  setSearch: (search: string) => void
+  /** Enter was pressed before the repo list arrived */
+  enterPending: boolean
+  setEnterPending: (v: boolean) => void
+}>((set, get) => ({
   open: false,
-  setOpen: (open) => set({ open }),
+  setOpen: (open) => set(open && !get().open ? { open, search: '', enterPending: false } : { open }),
+  search: '',
+  setSearch: (search) => set({ search }),
+  enterPending: false,
+  setEnterPending: (enterPending) => set({ enterPending }),
 }))
 
 const ALL_VALUE = '__all__'
 const ADD_VALUE = '__add__'
 
-/** Rank by name/id first, then owner/repo, then path; non-matches are hidden. */
-function filter(value: string, search: string, keywords?: string[]) {
-  if (value === ALL_VALUE || value === ADD_VALUE) return 1
+/**
+ * Rank by name/id first, then owner/repo, then a path segment; everything else is hidden (no fuzzy matching: it
+ * matched letters scattered across the whole path). The footer items ("All repos", "Add repo…") rank last while a
+ * query is typed, so Enter picks the top repo match.
+ */
+export function filter(value: string, search: string, keywords?: string[]) {
   const q = search.trim().toLowerCase()
+  if (value === ALL_VALUE || value === ADD_VALUE) return q ? 0.01 : 1
   if (!q) return 1
   const [name = '', id = '', github = '', path = ''] = (keywords ?? []).map((k) => k.toLowerCase())
   if (name.startsWith(q) || id.startsWith(q)) return 1
   if (name.includes(q) || id.includes(q)) return 0.9
   if (github.includes(q)) return 0.8
-  if (path.includes(q)) return 0.6
-  return defaultFilter(value, search, keywords) * 0.4
+  if (q.includes('/') ? path.includes(q) : path.split('/').some((seg) => seg.startsWith(q))) return 0.6
+  return 0
 }
+
+const keywordsOf = (r: RepoSummary) => [r.name, r.id, r.github ?? '', r.path]
 
 function RepoRow({ repo, current }: { repo: RepoSummary; current: boolean }) {
   const status = repoStatus(repo)
@@ -51,7 +70,7 @@ function RepoRow({ repo, current }: { repo: RepoSummary; current: boolean }) {
           <span className="truncate font-medium">{repo.name}</span>
           {repo.github && <span className="truncate font-mono text-xs text-muted-foreground max-sm:hidden">{repo.github}</span>}
         </span>
-        <span className="truncate font-mono text-[11px] text-muted-foreground" title={repo.path}>{repo.path}</span>
+        <span className="truncate font-mono text-[11px] text-muted-foreground" title={repo.path}>{tildify(repo.path)}</span>
         {repo.github && <span className="truncate font-mono text-xs text-muted-foreground sm:hidden">{repo.github}</span>}
       </span>
       {missing ? (
@@ -70,25 +89,66 @@ function RepoRow({ repo, current }: { repo: RepoSummary; current: boolean }) {
   )
 }
 
-function SwitcherBody({ repos, currentId, onPick, onAll, onAdd }: {
+function SwitcherBody({ repos, loading, currentId, onPick, onAll, onAdd }: {
   repos: RepoSummary[]
+  /** the repo list is still loading: nothing is highlighted, and an Enter waits for it */
+  loading: boolean
   currentId: string | null
   onPick: (id: string) => void
   onAll: () => void
   onAdd: () => void
 }) {
+  const search = useRepoSwitcher((st) => st.search)
+  const setSearch = useRepoSwitcher((st) => st.setSearch)
+  // We filter and order the list ourselves (`shouldFilter={false}`) and control the highlighted item: cmdk's own
+  // sort moves DOM nodes behind React's back, and with live repo updates re-rendering the list the footer items
+  // could end up first, so Enter picked "All repos" instead of the match.
+  const shown = useMemo(() => {
+    if (!search.trim()) return repos
+    const scored = repos.map((r, i) => ({ r, i, s: filter(r.id, search, keywordsOf(r)) })).filter((x) => x.s > 0)
+    return scored.sort((a, b) => b.s - a.s || a.i - b.i).map((x) => x.r)
+  }, [repos, search])
+  // The highlight follows the top match (derived, so it is right even when the repos arrive after typing); a
+  // highlight the user moved (arrows, hover) sticks while it stays visible and the query is unchanged.
+  const [moved, setMoved] = useState<{ search: string; value: string } | null>(null)
+  const visible = new Set([...shown.map((r) => r.id), ALL_VALUE, ADD_VALUE])
+  const top = loading
+    ? ''
+    : search.trim() ? (shown[0]?.id ?? ALL_VALUE) : (shown.find((r) => r.id === currentId)?.id ?? shown[0]?.id ?? ALL_VALUE)
+  const value = moved && moved.search === search && visible.has(moved.value) ? moved.value : top
+  const onSearch = (q: string) => { setSearch(q); setMoved(null) }
+  // cmdk also reports its own "select the first item" here; that is the top match (or "All repos" while the list is
+  // still loading), never a user choice, so it must not pin the highlight
+  const setValue = (v: string) => setMoved(v === top ? null : { search, value: v })
+  // Enter typed before the list arrived (type-ahead right after opening): switch to the top match once it is here
+  const enterPending = useRepoSwitcher((st) => st.enterPending)
+  const setEnterPending = useRepoSwitcher((st) => st.setEnterPending)
+  useEffect(() => {
+    if (!enterPending || loading) return
+    setEnterPending(false)
+    if (shown[0] && search.trim()) onPick(shown[0].id)
+  }, [enterPending, loading, shown, search, onPick])
+  const noMatch = !loading && search.trim() !== '' && shown.length === 0
   return (
-    <Command filter={filter} className="rounded-none! bg-transparent p-0" loop>
-      <CommandInput placeholder="Search repos…" aria-label="Search repos" data-testid="repo-switcher-input" autoFocus />
+    <Command
+      shouldFilter={false}
+      value={value}
+      onValueChange={setValue}
+      onKeyDown={(e) => { if (loading && e.key === 'Enter') { e.preventDefault(); setEnterPending(true) } }}
+      className="rounded-none! bg-transparent p-0"
+      loop
+    >
+      <CommandInput placeholder="Search repos…" aria-label="Search repos" data-testid="repo-switcher-input" autoFocus value={search} onValueChange={onSearch} />
       <CommandList className="max-h-[min(22rem,60dvh)] max-md:max-h-none max-md:flex-1" aria-label="Repos">
-        <CommandEmpty>No repo matches.</CommandEmpty>
-        {repos.length > 0 && (
+        {loading && <p role="status" aria-busy="true" data-testid="repo-switcher-loading" className="py-6 text-center text-sm text-muted-foreground">Loading repos…</p>}
+        {noMatch && <p role="status" data-testid="repo-switcher-empty" className="py-6 text-center text-sm">No repo matches.</p>}
+        {shown.length > 0 && (
           <CommandGroup>
-            {repos.map((r) => (
+            {shown.map((r) => (
               <CommandItem
                 key={r.id}
                 value={r.id}
-                keywords={[r.name, r.id, r.github ?? '', r.path]}
+                keywords={keywordsOf(r)}
                 data-checked={r.id === currentId}
                 data-testid={`repo-option-${r.id}`}
                 onSelect={() => onPick(r.id)}
@@ -99,15 +159,21 @@ function SwitcherBody({ repos, currentId, onPick, onAll, onAdd }: {
             ))}
           </CommandGroup>
         )}
-        <CommandSeparator alwaysRender />
-        <CommandGroup>
-          <CommandItem value={ALL_VALUE} forceMount onSelect={onAll} data-testid="repo-switcher-all" className="py-2 max-md:min-h-11 [&>svg:last-child]:hidden">
-            <LayoutGridIcon className="text-muted-foreground" /> All repos
-          </CommandItem>
-          <CommandItem value={ADD_VALUE} forceMount onSelect={onAdd} data-testid="repo-switcher-add" className="py-2 max-md:min-h-11 [&>svg:last-child]:hidden">
-            <PlusIcon className="text-muted-foreground" /> Add repo…
-          </CommandItem>
-        </CommandGroup>
+        {/* hidden while loading: cmdk would highlight them (its internal pick ignores our controlled value), and an
+            early Enter would open the overview instead of waiting for the repos */}
+        {!loading && (
+          <>
+          <CommandSeparator alwaysRender />
+          <CommandGroup>
+            <CommandItem value={ALL_VALUE} onSelect={onAll} data-testid="repo-switcher-all" className="py-2 max-md:min-h-11 [&>svg:last-child]:hidden">
+              <LayoutGridIcon className="text-muted-foreground" /> All repos
+            </CommandItem>
+            <CommandItem value={ADD_VALUE} onSelect={onAdd} data-testid="repo-switcher-add" className="py-2 max-md:min-h-11 [&>svg:last-child]:hidden">
+              <PlusIcon className="text-muted-foreground" /> Add repo…
+            </CommandItem>
+          </CommandGroup>
+          </>
+        )}
       </CommandList>
     </Command>
   )
@@ -149,9 +215,10 @@ export function RepoSwitcher({ className }: { className?: string }) {
   ) : (
     <>
       {current ? <RepoStatusDot repo={current} /> : <LayoutGridIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
-      <span className="flex min-w-0 flex-col items-start text-left leading-tight">
-        <span className="max-w-[9rem] truncate text-sm font-medium sm:max-w-[12rem]">{label}</span>
-        {sub && <span className="max-w-[12rem] truncate font-mono text-[11px] text-muted-foreground max-md:hidden">{sub}</span>}
+      {/* stretch (not items-start) so the labels can shrink and truncate when the header is tight */}
+      <span className="flex min-w-0 flex-1 flex-col text-left leading-tight">
+        <span className="truncate text-sm font-medium">{label}</span>
+        {sub && <span className="truncate font-mono text-[11px] text-muted-foreground max-md:hidden">{sub}</span>}
       </span>
       <ChevronsUpDownIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
     </>
@@ -167,7 +234,7 @@ export function RepoSwitcher({ className }: { className?: string }) {
   } as const
 
   const body = (
-    <SwitcherBody repos={repos} currentId={repoId} onPick={pick} onAll={all} onAdd={add} />
+    <SwitcherBody repos={repos} loading={isPending} currentId={repoId} onPick={pick} onAll={all} onAdd={add} />
   )
 
   if (isMobile) {

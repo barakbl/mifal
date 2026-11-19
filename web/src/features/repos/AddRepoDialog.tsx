@@ -72,8 +72,8 @@ function AddRepoForm({ onClose }: { onClose: () => void }) {
 
   const label = 'text-sm font-medium'
   return (
-    <form onSubmit={submit} noValidate className="grid gap-4" data-testid="add-repo-form">
-      <div className="grid gap-1.5">
+    <form onSubmit={submit} noValidate className="grid grid-cols-1 gap-4" data-testid="add-repo-form">
+      <div className="grid grid-cols-1 gap-1.5">
         <label htmlFor={`${uid}-path`} className={label}>Folder</label>
         <PathField
           id={`${uid}-path`}
@@ -87,8 +87,8 @@ function AddRepoForm({ onClose }: { onClose: () => void }) {
       <InspectionCard path={path} state={state} onUsePath={setPath} onNavigate={onClose} />
 
       {isAddable(insp) && (
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div className="grid gap-1.5">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-1.5">
             <label htmlFor={`${uid}-name`} className={label}>Name</label>
             <Input
               id={`${uid}-name`}
@@ -99,7 +99,7 @@ function AddRepoForm({ onClose }: { onClose: () => void }) {
               className="h-10 text-[15px] md:h-9 md:text-sm"
             />
           </div>
-          <div className="grid gap-1.5">
+          <div className="grid grid-cols-1 gap-1.5">
             <label htmlFor={`${uid}-id`} className={label}>Id</label>
             <Input
               id={`${uid}-id`}

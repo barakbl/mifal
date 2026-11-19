@@ -1,6 +1,11 @@
 import fs from 'node:fs'
 import { expect, type APIRequestContext, type Page } from '@playwright/test'
-import { E2E_FAKE_GITHUB } from './global-setup'
+import { ALPHA, type E2ERepo } from './global-setup'
+
+/** Repo-scoped API prefix (alpha unless given). */
+export const api = (repo = 'alpha') => `/api/repos/${repo}`
+/** Repo-scoped page path. */
+export const rp = (sub = '', repo = 'alpha') => `/r/${repo}${sub}`
 
 let counter = 0
 export function uniqueName(prefix = 'e2e') {
@@ -13,19 +18,20 @@ export async function createFactory(
   request: APIRequestContext,
   source: 'empty' | 'template' = 'template',
   prefix = 'e2e',
+  repo = 'alpha',
 ) {
   const name = uniqueName(prefix)
-  const res = await request.post('/api/factories', { data: { name, source } })
+  const res = await request.post(`${api(repo)}/factories`, { data: { name, source } })
   expect(res.status(), await res.text()).toBe(201)
   return name
 }
 
-export async function deleteFactory(request: APIRequestContext, name: string) {
-  await request.delete(`/api/factories/${name}`)
+export async function deleteFactory(request: APIRequestContext, name: string, repo = 'alpha') {
+  await request.delete(`${api(repo)}/factories/${name}`)
 }
 
-export async function openEditor(page: Page, name: string) {
-  await page.goto(`/f/${name}`)
+export async function openEditor(page: Page, name: string, repo = 'alpha') {
+  await page.goto(rp(`/f/${name}`, repo))
   await expect(page.getByTestId('editor-canvas')).toBeVisible()
 }
 
@@ -47,12 +53,12 @@ export async function noHorizontalScroll(page: Page) {
 }
 
 /** Make `name` the active factory through the API (call in a `beforeAll`; idempotent). */
-export async function setActiveFactory(request: APIRequestContext, name = 'default') {
+export async function setActiveFactory(request: APIRequestContext, name = 'default', repo = 'alpha') {
   // several workers call this at once: skip when already active, retry transient failures
   for (let attempt = 0; attempt < 4; attempt++) {
-    const cur = await request.get('/api/runtime')
+    const cur = await request.get(`${api(repo)}/runtime`)
     if (cur.ok() && ((await cur.json()) as { active_factory: string | null }).active_factory === name) return
-    const res = await request.put('/api/runtime/active-factory', { data: { name } })
+    const res = await request.put(`${api(repo)}/runtime/active-factory`, { data: { name } })
     if (res.status() === 200) return
     if (attempt === 3) expect(res.status(), await res.text()).toBe(200)
     await new Promise((r) => setTimeout(r, 300))
@@ -76,19 +82,19 @@ export interface FakeIssue {
 interface FakeState { issues: FakeIssue[]; [k: string]: unknown }
 
 /** Read the fake GitHub state the server persists (it is a plain JSON file). */
-export function readFakeGithub(): FakeState {
-  return JSON.parse(fs.readFileSync(E2E_FAKE_GITHUB, 'utf8')) as FakeState
+export function readFakeGithub(repo: E2ERepo = ALPHA): FakeState {
+  return JSON.parse(fs.readFileSync(repo.fakeGithub, 'utf8')) as FakeState
 }
 
 /** Add an issue to the fake GitHub (picked up on the next 1 s sync). Returns its number. */
-export function addFakeIssue(number: number, title: string, labels: string[] = []): number {
-  const s = readFakeGithub()
+export function addFakeIssue(number: number, title: string, labels: string[] = [], repo: E2ERepo = ALPHA): number {
+  const s = readFakeGithub(repo)
   const now = new Date().toISOString()
   s.issues.push({
-    number, title, body: `${title}\n\nAdded by an e2e test.`, state: 'open', url: `https://github.com/acme/widgets/issues/${number}`,
+    number, title, body: `${title}\n\nAdded by an e2e test.`, state: 'open', url: `https://github.com/${repo.slug}/issues/${number}`,
     author: 'octocat', labels, assignees: [], comments_count: 0, created_at: now, updated_at: now, comments: [],
   })
-  fs.writeFileSync(E2E_FAKE_GITHUB, JSON.stringify(s, null, 2))
+  fs.writeFileSync(repo.fakeGithub, JSON.stringify(s, null, 2))
   return number
 }
 

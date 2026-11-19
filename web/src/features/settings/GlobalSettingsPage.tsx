@@ -5,7 +5,6 @@ import { Link } from 'react-router'
 import { toast } from 'sonner'
 import { RepoStatusDot } from '@/components/repo-status'
 import { SiteHeader } from '@/components/site-header'
-import { TAB_BAR_PAD } from '@/components/mobile-tab-bar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -88,7 +87,7 @@ function ReposSection({ onRename, onRemove }: { onRename: (r: RepoSummary) => vo
   const openAdd = useAddRepoDialog((s) => s.open)
   const repos = q.data?.repos ?? []
   const move = useMutation({
-    mutationFn: ({ index, dir }: { index: number; dir: -1 | 1 }) => api.updateRepo(repos[index].id, { position: repos[index + dir].position }),
+    mutationFn: ({ index, dir }: { index: number; dir: -1 | 1 }) => api.updateRepo(repos[index].id, { position: index + dir }) /* the target index in the list */,
     onMutate: ({ index, dir }) => {
       qc.setQueryData<RepoList>(qk.repos, (old) => {
         if (!old) return old
@@ -141,6 +140,8 @@ function DefaultsForm({ data, children }: { data: GlobalSettings; children?: Rea
   const errors = Object.fromEntries(Object.entries(allErrors).filter(([k]) => showErrors || (values[k] ?? '') !== (base[k] ?? '')))
   const errorCount = Object.keys(allErrors).length
   const set = (k: string, v: string) => setValues((f) => ({ ...f, [k]: v }))
+  // the env override is process-wide, so any open repo's runtime reports it
+  const pollOverride = useRepos().data?.repos.find((r) => r.runtime?.poll_interval_override_s != null)?.runtime?.poll_interval_override_s ?? null
 
   const save = useMutation({
     mutationFn: (body: GlobalSettings) => api.saveGlobalSettings(body),
@@ -169,7 +170,17 @@ function DefaultsForm({ data, children }: { data: GlobalSettings; children?: Rea
         <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-10">
           {children}
           <SectionCard id="defaults" title="Defaults" description="Every repo inherits these unless it overrides them in its own settings.">
-            <NumRow spec={SPECS.poll_interval_s} values={values} set={set} errors={errors} />
+            <NumRow
+              spec={SPECS.poll_interval_s}
+              values={values}
+              set={set}
+              errors={errors}
+              extraHelp={pollOverride != null && (
+                <span data-testid="poll-override-note" className="mt-1 block">
+                  Overridden: the server polls every {pollOverride}s because <code className="font-mono">MIFAL_POLL_INTERVAL_S</code> is set.
+                </span>
+              )}
+            />
             <NumRow spec={SPECS.max_concurrent_total} values={values} set={set} errors={errors} />
             <ModelRow values={values} set={set} errors={errors} />
             {LIMIT_KEYS.map((k) => <NumRow key={k} spec={SPECS[k]} values={values} set={set} errors={errors} />)}
@@ -190,7 +201,7 @@ export default function GlobalSettingsPage() {
   const [removing, setRemoving] = useState<RepoSummary | null>(null)
 
   return (
-    <div className={cn('min-h-dvh', TAB_BAR_PAD)}>
+    <div className="min-h-dvh">
       <SiteHeader />
       <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6 sm:py-10">
         <PageHeader title="Settings" description="Your repos, and the defaults they all inherit." />

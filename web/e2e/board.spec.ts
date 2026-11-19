@@ -1,5 +1,5 @@
 import { test, expect, type Page, type Route } from '@playwright/test'
-import { card, dragTo, noHorizontalScroll, setActiveFactory } from './helpers'
+import { card, dragTo, noHorizontalScroll, setActiveFactory, api, rp } from './helpers'
 
 // Issue ownership (see global-setup.ts): the desktop project uses #1-#3, the mobile project #4-#6.
 // Tests that need a precise board layout (reorder, cancel dialog, pause) rewrite the /api/board response
@@ -13,7 +13,7 @@ interface BoardJson {
 }
 
 async function mockBoard(page: Page, mutate: (b: BoardJson) => void) {
-  await page.route('**/api/board', async (route) => {
+  await page.route('**/api/repos/alpha/board', async (route) => {
     try {
       const res = await route.fetch()
       const b = (await res.json()) as BoardJson
@@ -46,7 +46,7 @@ test.describe('board (desktop)', () => {
   test.skip(({ isMobile }) => isMobile, 'desktop only')
 
   test('columns render from the default factory, with the shell nav and runtime pill', async ({ page }) => {
-    await page.goto('/')
+    await page.goto(rp())
     await expect(page.getByTestId('column-backlog')).toBeVisible()
     await expect(page.getByTestId('column-ready')).toBeVisible()
     await expect(page.getByTestId('column-done')).toBeAttached()
@@ -64,7 +64,7 @@ test.describe('board (desktop)', () => {
 
   test('drag #1 from Backlog to Ready; the runtime carries it through to Done with a PR link', async ({ page }) => {
     test.setTimeout(150_000)
-    await page.goto('/')
+    await page.goto(rp())
     const c = card(page, 1)
     await expect(c).toHaveAttribute('data-column', 'backlog')
     await dragTo(page, c, page.getByTestId('column-ready'))
@@ -87,11 +87,11 @@ test.describe('board (desktop)', () => {
       }
     })
     const moves: unknown[] = []
-    await page.route('**/api/issues/*/move', async (route: Route) => {
+    await page.route('**/api/repos/alpha/issues/*/move', async (route: Route) => {
       moves.push(route.request().postDataJSON())
       await route.fulfill({ json: {} }) // not a Board: the UI keeps its optimistic state
     })
-    await page.goto('/')
+    await page.goto(rp())
     const ready = page.getByTestId('column-ready')
     await expect(ready.getByTestId('card-2')).toBeVisible()
     await expect(ready.getByTestId('card-3')).toBeVisible()
@@ -110,11 +110,11 @@ test.describe('board (desktop)', () => {
       c.run = runningRun('2', 'Planner')
     })
     const calls: string[] = []
-    await page.route('**/api/issues/2/cancel', async (route) => {
+    await page.route('**/api/repos/alpha/issues/2/cancel', async (route) => {
       calls.push('cancel')
       await route.fulfill({ json: {} })
     })
-    await page.goto('/')
+    await page.goto(rp())
     const c = card(page, 2)
     await expect(c).toHaveAttribute('data-column', /node:/)
     // menu → Cancel run → dialog → keep running (nothing sent)
@@ -140,21 +140,21 @@ test.describe('board (desktop)', () => {
 
   test('runtime pill popover: Pause then Resume', async ({ page }) => {
     let state = 'running'
-    await page.route('**/api/runtime', async (route) => {
+    await page.route('**/api/repos/alpha/runtime', async (route) => {
       const res = await route.fetch()
       await route.fulfill({ response: res, json: { ...(await res.json()), state } })
     })
-    await page.route('**/api/runtime/pause', async (route) => {
+    await page.route('**/api/repos/alpha/runtime/pause', async (route) => {
       state = 'paused'
-      const res = await page.request.get('/api/runtime')
+      const res = await page.request.get(`${api()}/runtime`)
       await route.fulfill({ json: { ...(await res.json()), state } })
     })
-    await page.route('**/api/runtime/resume', async (route) => {
+    await page.route('**/api/repos/alpha/runtime/resume', async (route) => {
       state = 'running'
-      const res = await page.request.get('/api/runtime')
+      const res = await page.request.get(`${api()}/runtime`)
       await route.fulfill({ json: { ...(await res.json()), state } })
     })
-    await page.goto('/')
+    await page.goto(rp())
     const pill = page.getByTestId('runtime-pill')
     await expect(pill).toHaveAttribute('data-state-kind', /running|idle/)
     await pill.click()
@@ -167,18 +167,18 @@ test.describe('board (desktop)', () => {
   })
 
   test('clicking a backlog card opens the issue preview; the URL is deep-linkable', async ({ page }) => {
-    await page.goto('/')
+    await page.goto(rp())
     await page.getByRole('button', { name: /^Open #3:/ }).click()
     await expect(page).toHaveURL(/\?issue=3$/)
     await expect(page.getByTestId('issue-sheet-title')).toContainText('Paginate the issues table')
     await page.goBack()
     await expect(page.getByTestId('issue-sheet')).toBeHidden()
-    await page.goto('/?issue=3')
+    await page.goto(rp('?issue=3'))
     await expect(page.getByTestId('issue-sheet-title')).toContainText('Paginate')
   })
 
   test('Backlog search narrows the cards', async ({ page }) => {
-    await page.goto('/')
+    await page.goto(rp())
     await page.getByTestId('backlog-search-toggle').click()
     await page.getByTestId('backlog-search').fill('unicode')
     await expect(page.getByTestId('column-backlog').locator("[data-column]")).toHaveCount(1)
@@ -194,12 +194,12 @@ test.describe('board (desktop)', () => {
       await page.keyboard.press('Enter')
       await expect(input).toHaveCount(0)
     }
-    await page.goto('/')
+    await page.goto(rp())
     await expect(page.getByTestId('column-backlog')).toBeVisible()
     await run('Go to Settings')
-    await expect(page).toHaveURL(/\/settings$/)
+    await expect(page).toHaveURL(/\/r\/alpha\/settings$/)
     await run('Go to Board')
-    await expect(page).toHaveURL(/\/$/)
+    await expect(page).toHaveURL(/\/r\/alpha$/)
     await expect(page.getByTestId('column-backlog')).toBeVisible()
     await run('Open issue #3')
     await expect(page).toHaveURL(/\?issue=3$/)
@@ -210,7 +210,7 @@ test.describe('board (mobile)', () => {
   test.skip(({ isMobile }) => !isMobile, 'mobile only')
 
   test('tab bar, column chips and switching', async ({ page }) => {
-    await page.goto('/')
+    await page.goto(rp())
     const bar = page.getByTestId('mobile-tab-bar')
     await expect(bar).toBeVisible()
     expect((await bar.boundingBox())!.height).toBeGreaterThanOrEqual(44)
@@ -233,7 +233,7 @@ test.describe('board (mobile)', () => {
   })
 
   test('card menu "Send to Ready" works', async ({ page }) => {
-    await page.goto('/')
+    await page.goto(rp())
     const c = card(page, 5)
     await expect(c).toHaveAttribute('data-column', 'backlog')
     const menu = page.getByTestId('card-menu-5')
@@ -244,7 +244,7 @@ test.describe('board (mobile)', () => {
   })
 
   test('runtime pill is reachable and touch sized', async ({ page }) => {
-    await page.goto('/')
+    await page.goto(rp())
     const b = (await page.getByTestId('runtime-pill').boundingBox())!
     expect(b.height).toBeGreaterThanOrEqual(44)
     await page.getByTestId('runtime-pill').tap()

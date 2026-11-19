@@ -1,6 +1,6 @@
 // Layout for every `/r/:repo/*` route: resolves the repo, shows the "not found" / "folder missing" pages, and records
 // the repo as the last-used one. Also the legacy (pre-multi-repo) redirects.
-import { useEffect } from 'react'
+import { Fragment, useEffect } from 'react'
 import { FolderSearchIcon, LayoutGridIcon, RotateCwIcon, SearchXIcon, Trash2Icon, TriangleAlertIcon } from 'lucide-react'
 import { Link, Navigate, Outlet, useLocation, useNavigate, useParams } from 'react-router'
 import { SiteHeader } from '@/components/site-header'
@@ -68,6 +68,10 @@ export function RepoMissing({ repo }: { repo: RepoSummary }) {
         <p className="mt-1.5 text-sm text-balance text-muted-foreground">
           {repo.name} points at a folder mifal can’t use right now. {why} Nothing runs for this repo until it is back.
         </p>
+        {/* e.g. "could not be opened: …" (a broken .mifal/config.yaml); the plain cases are said above */}
+        {repo.state_detail && !/no longer (exists|a git repository)$/.test(repo.state_detail) && (
+          <p className="mt-2 text-sm text-balance break-words text-muted-foreground" data-testid="repo-missing-detail">{repo.state_detail}</p>
+        )}
         <p className="mt-3 max-w-full rounded-lg bg-muted px-3 py-2 font-mono text-xs break-all text-muted-foreground" title={repo.state_detail ?? undefined}>
           {repo.path}
         </p>
@@ -126,7 +130,9 @@ export function RepoLayout() {
   if (isError && !data) return <RepoLoadError message={error instanceof Error ? error.message : ''} onRetry={() => void refetch()} />
   if (!found) return <RepoNotFound id={repo} />
   if (found.state !== 'ok') return <RepoMissing repo={found} />
-  return <Outlet />
+  // keyed by repo: switching repos remounts the page, so no local state (open sheet, filters, half-typed form)
+  // leaks from one repo into another
+  return <Fragment key={repo}><Outlet /></Fragment>
 }
 
 /** Legacy `/factories`, `/f/:name`, `/runs/:t/:s`: same page in the last-used repo, else the overview. */

@@ -100,7 +100,10 @@ def repo_settings_view(project: Project) -> RepoSettingsView:
 
 def strip_phase2_defaults(runtime: dict[str, Any]) -> dict[str, Any]:
     """Migration (docs/multirepo.md §8): drop phase-2 `runtime:` keys equal to the old defaults so they inherit."""
-    out = {k: v for k, v in runtime.items() if k not in PHASE2_DEFAULTS or k == "limits" or v != PHASE2_DEFAULTS[k]}
+    out = {
+        k: v for k, v in runtime.items()
+        if v is not None and (k not in PHASE2_DEFAULTS or k == "limits" or v != PHASE2_DEFAULTS[k])
+    }  # None already meant "inherit" (phase 2 wrote `repo: null`, `base_branch: null`)
     if isinstance(out.get("limits"), dict):
         defaults = PHASE2_DEFAULTS["limits"]
         assert isinstance(defaults, dict)
@@ -131,9 +134,3 @@ def set_setting(engine: Engine, key: str, value: Any) -> None:
         s.exec(stmt)  # type: ignore[call-overload]
         s.commit()
 
-
-def save_settings(project: Project, settings: RuntimeSettings) -> RuntimeSettings:
-    """PHASE-2 SHIM, removed by the phase-3 build (the API moves to `save_repo_settings`): stores every field as
-    an override."""
-    save_repo_settings(project, RepoSettings.model_validate(settings.model_dump(mode="json")))
-    return load_settings(project, apply_env=False)

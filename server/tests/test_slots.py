@@ -61,3 +61,18 @@ def test_zero_ask_clears_waiting_and_forget():
     s.acquire("b", 1)
     s.forget("b")
     assert s.waiting() == []
+
+
+def test_dropping_a_wait_wakes_the_others():
+    s = RunSlots(lambda: 1)
+    woke: list[int] = []
+    s.subscribe(lambda: woke.append(1))
+    s.acquire("a", 1)
+    s.acquire("b", 1)  # waiting
+    s.acquire("b", 0)  # paused / nothing to run: no longer ahead of anyone
+    assert woke == [1] and s.waiting() == []
+    s.acquire("c", 1)
+    s.forget("c")
+    assert woke == [1, 1]
+    s.forget("c")  # nothing to drop: no wake
+    assert woke == [1, 1]

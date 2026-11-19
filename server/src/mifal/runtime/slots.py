@@ -43,7 +43,8 @@ class RunSlots:
     def acquire(self, repo_id: str, wanted: int) -> int:
         """Grant up to `wanted` slots to `repo_id`; returns how many were granted (0..wanted)."""
         if wanted <= 0:
-            self._waiting.pop(repo_id, None)
+            if self._waiting.pop(repo_id, None) is not None:
+                self.notify()  # it may have been holding back repos ranked behind it
             return 0
         me = (self.held(repo_id), self._waiting.get(repo_id, next(self._counter)))
         ahead = sum(1 for r, order in self._waiting.items() if r != repo_id and (self.held(r), order) < me)
@@ -63,12 +64,24 @@ class RunSlots:
             self._held[repo_id] = left
         else:
             self._held.pop(repo_id, None)
-        for fn in list(self._subs):
-            fn()
+        self.notify()
 
     def forget(self, repo_id: str) -> None:
         """A repo stopped (removed / missing): drop its wait entry. Held slots are released by its runs ending."""
-        self._waiting.pop(repo_id, None)
+        if self._waiting.pop(repo_id, None) is not None:
+            self.notify()
+
+    def rename(self, old: str, new: str) -> None:
+        """A repo's id changed while it runs: its held slots and wait entry move with it."""
+        if old in self._held:
+            self._held[new] = self._held.pop(old) + self._held.get(new, 0)
+        if old in self._waiting:
+            self._waiting[new] = self._waiting.pop(old)
+
+    def notify(self) -> None:
+        """Wake every subscribed scheduler (slots were released, or the cap may have grown)."""
+        for fn in list(self._subs):
+            fn()
 
     def subscribe(self, fn: Callable[[], None]) -> Callable[[], None]:
         """`fn()` runs after every release (wake a scheduler). Returns an unsubscribe function."""

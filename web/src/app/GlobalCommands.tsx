@@ -13,17 +13,19 @@ import { useAddRepoDialog } from '@/features/repos/AddRepoDialog'
 import { openNewFactory } from '@/features/factories/NewFactoryDialog'
 import { usePauseResume, useRuntime, useSyncNow } from '@/hooks/use-runtime'
 import { api, qk } from '@/lib/api/client'
-import { repoPageOf, repoPagePath, repoPath, useOptionalRepoId, useRepos } from '@/lib/repo'
+import { repoPageOf, repoPagePath, repoPath, useCurrentRepo, useOptionalRepoId, useRepos } from '@/lib/repo'
 
 const MAX_ISSUE_COMMANDS = 60
 
 /** Registers app-wide palette commands (repos, theme) and, inside a repo, that repo's commands. Renders nothing. */
 export function GlobalCommands() {
   const repo = useOptionalRepoId()
+  // only for a repo that is registered and usable (an unknown or missing repo has nothing to act on)
+  const usable = useCurrentRepo()?.state === 'ok'
   return (
     <>
       <AppCommands />
-      {repo && <RepoCommands key={repo} repo={repo} />}
+      {repo && usable && <RepoCommands key={repo} repo={repo} />}
     </>
   )
 }

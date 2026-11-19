@@ -3,7 +3,7 @@ from __future__ import annotations
 import yaml
 
 from mifal.config import load_project
-from mifal.home import dispose_home_engines, load_global_settings, open_home, save_global_settings
+from mifal.home import dispose_home_engines, global_settings_saved, load_global_settings, open_home, save_global_settings
 from mifal.initialize import GITIGNORE, migrate_legacy, seed_repo
 from mifal.schemas import GlobalSettings
 
@@ -76,3 +76,31 @@ def test_seed_repo_layout(tmp_path):
     assert yaml.safe_load(p.config_path.read_text()) in (None, {})
     assert "db_path" not in p.config_path.read_text()
     assert seed_repo(load_project(tmp_path / "r")) == []
+
+
+def test_migrate_full_phase2_runtime_dump(tmp_path):
+    """Phase 2's settings page saved the whole RuntimeSettings (nulls and defaults included): all of it inherits."""
+    try:
+        home = open_home(tmp_path / "home")
+        root = tmp_path / "r"
+        (root / ".mifal").mkdir(parents=True)
+        (root / ".mifal" / "config.yaml").write_text(yaml.safe_dump({
+            "db_path": ".mifal/mifal.db", "server": {"host": "127.0.0.1", "port": 8765},
+            "runtime": {
+                "repo": None, "base_branch": None, "poll_interval_s": 30, "max_concurrent": 3,
+                "default_model": "claude-sonnet-5-5",
+                "limits": {"agent_timeout_s": 1200, "agent_max_turns": 60, "check_timeout_s": 600,
+                           "run_max_cost_usd": 5.0, "run_max_duration_s": 7200},
+            },
+        }))
+        notes = migrate_legacy(load_project(root, home=home.root), home)
+        assert notes and not any("poll_interval_s (" in n for n in notes)
+        data = yaml.safe_load((root / ".mifal" / "config.yaml").read_text())
+        assert not data or "runtime" not in data and "server" not in data and "db_path" not in data
+        assert not global_settings_saved(home)
+        # a non-default poll interval is kept in the file but called out: it is global now
+        (root / ".mifal" / "config.yaml").write_text(yaml.safe_dump({"runtime": {"poll_interval_s": 10, "repo": None}}))
+        notes = migrate_legacy(load_project(root, home=home.root), home)
+        assert any("poll_interval_s (10) is a global setting" in n for n in notes)
+    finally:
+        dispose_home_engines()

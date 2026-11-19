@@ -13,14 +13,14 @@ import yaml
 from mifal.config import Project, load_project
 from mifal.db import create_tables, make_engine
 from mifal.github.fake import FakeGitHub
-from mifal.initialize import init_project
+from mifal.initialize import seed_repo
 from mifal.runtime.agent_fake import FakeAgentRunner
 from mifal.runtime.bus import EventBus
 from mifal.runtime.engine import Runtime
 from mifal.runtime.paths import RuntimePaths
 from mifal.runtime.ports import CheckRequest, Ports
-from mifal.schemas import CheckRunResult, RunRecord, RuntimeSettings
-from mifal.settings import ACTIVE_FACTORY, load_settings, save_settings, set_setting
+from mifal.schemas import CheckRunResult, RepoSettings, RunRecord
+from mifal.settings import ACTIVE_FACTORY, save_repo_settings, set_setting
 from mifal.vcs.git import GitCli
 
 
@@ -93,11 +93,10 @@ class Harness:
     def __post_init__(self) -> None:
         self.root = self.tmp / "proj"
         self.bare = make_repo(self.root)
-        init_project(self.root)
+        seed_repo(load_project(self.root))
         self.project: Project = load_project(self.root)
-        if self.runtime_settings:
-            current = load_settings(self.project).model_dump()
-            save_settings(self.project, RuntimeSettings.model_validate({**current, **self.runtime_settings}))
+        if self.runtime_settings:  # per-repo overrides (RepoSettings fields)
+            save_repo_settings(self.project, RepoSettings.model_validate(self.runtime_settings))
         self.engine = make_engine(self.project.db_path)
         create_tables(self.engine)
         self.paths = RuntimePaths(self.project)

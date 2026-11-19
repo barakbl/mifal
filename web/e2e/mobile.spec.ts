@@ -1,5 +1,5 @@
 import { test, expect, type Locator } from '@playwright/test'
-import { createFactory, openEditor, nodeCount, expectNodeCount, noHorizontalScroll, deleteFactory } from './helpers'
+import { createFactory, openEditor, nodeCount, expectNodeCount, noHorizontalScroll, deleteFactory, api, rp } from './helpers'
 
 /** Touch long-press (the node card listens for pointerType === 'touch'). */
 async function longPress(el: Locator) {
@@ -16,8 +16,8 @@ test.describe('editor (mobile)', () => {
   test('no horizontal scroll on list and editor; touch-sized controls', async ({ page, request }) => {
     // a maximum-length name must not stretch the card grid past the screen
     const long = `long-${'x'.repeat(50)}-${Date.now().toString(36)}`.slice(0, 64)
-    expect((await request.post('/api/factories', { data: { name: long, source: 'empty' } })).status()).toBe(201)
-    await page.goto('/factories')
+    expect((await request.post(`${api()}/factories`, { data: { name: long, source: 'empty' } })).status()).toBe(201)
+    await page.goto(rp('/factories'))
     await expect(page.getByTestId('new-factory-button')).toBeVisible()
     expect(await noHorizontalScroll(page)).toBe(true)
     const vw = page.viewportSize()!.width
@@ -67,7 +67,7 @@ test.describe('editor (mobile)', () => {
     await expectNodeCount(page, before + 1)
     await expect(page.getByTestId('draft-banner')).toHaveCount(0)
     expect(await noHorizontalScroll(page)).toBe(true)
-    const body = await (await request.get(`/api/factories/${name}`)).json()
+    const body = await (await request.get(`${api()}/factories/${name}`)).json()
     const agent = body.factory.nodes.find((n: { name: string }) => n.name === 'Mobile Agent')
     expect(agent?.agent).toBeTruthy()
     expect(body.factory.edges.some((e: { source: string }) => e.source === agent.id)).toBe(true)

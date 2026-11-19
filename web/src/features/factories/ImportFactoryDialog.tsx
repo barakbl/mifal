@@ -84,7 +84,7 @@ function ImportForm({ target, onClose }: { target: string; onClose: () => void }
 
   if (sources.length === 0) {
     return (
-      <div data-testid="import-no-sources" className="grid gap-4">
+      <div data-testid="import-no-sources" className="grid grid-cols-1 gap-4">
         <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
           There is no other repo to import from. Add another repo first.
         </p>
@@ -97,10 +97,10 @@ function ImportForm({ target, onClose }: { target: string; onClose: () => void }
     <form
       noValidate
       data-testid="import-form"
-      className="grid gap-4"
+      className="grid grid-cols-1 gap-4"
       onSubmit={(e) => { e.preventDefault(); if (canSubmit && !importMut.isPending) importMut.mutate() }}
     >
-      <div className="grid gap-1.5">
+      <div className="grid grid-cols-1 gap-1.5">
         <label id={`${uid}-repo-l`} className={label}>From repo</label>
         <Select value={fromId ?? ''} items={repoItems} onValueChange={(v) => { setFrom(v as string); setFactory(null) }}>
           <SelectTrigger aria-labelledby={`${uid}-repo-l`} data-testid="import-repo" className={triggerCls}><SelectValue /></SelectTrigger>
@@ -115,7 +115,7 @@ function ImportForm({ target, onClose }: { target: string; onClose: () => void }
         </Select>
       </div>
 
-      <div className="grid gap-1.5">
+      <div className="grid grid-cols-1 gap-1.5">
         <label id={`${uid}-fac-l`} className={label}>Factory</label>
         {list.isPending ? (
           <div className="h-10 animate-pulse rounded-lg bg-muted md:h-9" aria-label="Loading factories" />
@@ -134,7 +134,7 @@ function ImportForm({ target, onClose }: { target: string; onClose: () => void }
         <p className="text-xs text-muted-foreground">Agents and checks the factory uses come along. Files you already have are kept.</p>
       </div>
 
-      <div className="grid gap-1.5">
+      <div className="grid grid-cols-1 gap-1.5">
         <label htmlFor={`${uid}-name`} className={label}>Name in this repo</label>
         <Input
           id={`${uid}-name`}

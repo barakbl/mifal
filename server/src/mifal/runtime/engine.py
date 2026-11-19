@@ -163,6 +163,8 @@ class Runtime:
                 mark_stopped(self.paths, self.index, executor.record)
             except Exception:  # never block shutdown; recovery handles a run left `running` too
                 log.exception("could not mark run %s/%s interrupted", executor.record.ticket, executor.record.seq)
+        for key in list(self._run_tasks):  # a done callback that has not run yet must still return its slot
+            self._run_done(key)
         self._loops, self._run_tasks, self._executors = [], {}, {}
         self.slots.forget(self.repo_key)
         if self._lock_info is not None:
@@ -211,6 +213,7 @@ class Runtime:
 
     async def pause(self) -> RuntimeStatus:
         set_setting(self.engine, RUNTIME_PAUSED, True)
+        self.slots.acquire(self.repo_key, 0)  # stop waiting for global slots right away (not on the next tick)
         self.bus.runtime()
         return self.status()
 
@@ -458,6 +461,8 @@ class Runtime:
     async def _handle_request(self, req: ControlRequest) -> None:
         if req.action == "cancel" and req.number is not None:
             await self.cancel_issue(req.number)
+        elif req.action == "cancel":
+            await self.cancel_explore()
         elif req.action == "retry" and req.number is not None and req.mode is not None:
             await self.retry_issue(req.number, req.mode)
         elif req.action == "explore":
@@ -490,11 +495,24 @@ class Runtime:
         record = self._active_run(number)
         if record is None:
             raise LookupError(f"Issue #{number} has no active or queued run")
+        return await self._cancel_record(record, number)
+
+    async def cancel_explore(self) -> RunSummary:
+        """Cancel the queued or running explorer run (it has no issue to cancel through)."""
+        record = next(
+            (r for r in self.index.active() if r.kind == "explore" and r.status in ("queued", "running", "interrupted")),
+            None,
+        )
+        if record is None:
+            raise LookupError("No explore run is queued or running")
+        return await self._cancel_record(record, None)
+
+    async def _cancel_record(self, record: RunRecord, number: int | None) -> RunSummary:
         key = (record.ticket, record.seq)
         if self._external is not None:
             self.paths.cancel_flag(record.ticket, record.seq).parent.mkdir(parents=True, exist_ok=True)
             atomic_write(self.paths.cancel_flag(record.ticket, record.seq), now_iso())
-            write_request(self.paths, "cancel", number=number)
+            write_request(self.paths, "cancel", number=number)  # number None = the explore run
             return summarize(record)
         task, executor = self._run_tasks.get(key), self._executors.get(key)
         if task is not None and executor is not None:
