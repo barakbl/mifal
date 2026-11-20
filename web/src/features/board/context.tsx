@@ -9,6 +9,8 @@ export interface PendingConfirm {
 }
 
 export interface BoardCtxValue {
+  /** the workflow whose board this is */
+  workflow: string
   columns: Map<string, BoardColumn>
   actions: BoardActions
   /** open the run sheet / issue preview for a card */

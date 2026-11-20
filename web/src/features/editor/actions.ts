@@ -27,7 +27,7 @@ export function useEditorActions() {
 
     /** First spot at or below `p` where a new card of `type` does not overlap an existing card. */
     const freeSpot = (p: Position, type: NodeType): Position => {
-      const nodes = st().factory.nodes
+      const nodes = st().graph.nodes
       const h = nodeHeightFor(type)
       const overlaps = (q: Position) =>
         nodes.some((n) => Math.abs(n.position.x - q.x) < NODE_WIDTH + 16 && n.position.y < q.y + h + 16 && q.y < n.position.y + nodeHeightFor(n.type) + 16)
@@ -44,8 +44,8 @@ export function useEditorActions() {
     const a = {
       /** Adds a node; `center` is the node's desired center in flow coordinates (defaults to viewport center). */
       addNode(type: NodeType, center?: Position): string | null {
-        if (type === 'start' && st().factory.nodes.some((n) => n.type === 'start')) {
-          toast.info('This factory already has a Start node.')
+        if (type === 'start' && st().graph.nodes.some((n) => n.type === 'start')) {
+          toast.info('This workflow already has a Start node.')
           return null
         }
         const c = center ?? ui().canvas?.viewportCenter() ?? { x: 0, y: 0 }
@@ -84,7 +84,7 @@ export function useEditorActions() {
           return null
         }
         const r = st().paste(p, nextPasteOffset())
-        if (r?.skippedStart) toast.info('Start node skipped: this factory already has one.')
+        if (r?.skippedStart) toast.info('Start node skipped: this workflow already has one.')
         return r
       },
       pasteFromText(text: string | null | undefined) {
@@ -119,7 +119,7 @@ export function useEditorActions() {
         if (live.current.isMobile && (issue.nodeId || issue.edgeId)) ui().set({ inspectorOpen: true, validationOpen: false })
       },
       async autoLayout() {
-        const f = st().factory
+        const f = st().graph
         if (!f.nodes.length) return
         const { rf, reduced } = live.current
         const measured = new Map(rf.getNodes().map((n) => [n.id, n.measured]))

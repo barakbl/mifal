@@ -18,15 +18,18 @@ from sqlmodel import Session, select
 
 from ..config import Project
 from ..db import IssueRow, utcnow
+from ..graph import load_graph_file, validate_for_activation
 from ..schemas import (
-    Factory, FeedbackRef, IssueRef, MoveIssueRequest, RunError, RunKind, RunRecord, RunRef, RunSummary,
-    RuntimeStatus,
+    FeedbackRef, IssueRef, MoveIssueRequestV4, RunError, RunKind, RunRecord, RunRef, RunSummary, RuntimeStatus,
+    ValidationIssue, WorkflowGraph, WorkflowMeta, WorkflowVersion,
 )
 from ..settings import (
-    ACTIVE_FACTORY, LAST_SYNC_AT, RUNTIME_PAUSED, get_setting, load_settings, poll_interval_override, set_setting,
+    LAST_SYNC_AT, RUNTIME_PAUSED, get_setting, load_settings, poll_interval_override, set_setting,
 )
-from ..store import FactoryInvalid, FactoryStore, dump_factory, load_factory_file
 from ..util import atomic_write, iso
+from ..workflows import (
+    VersionNotFound, WorkflowInvalid, WorkflowNotFound, WorkflowStore, claim_label, claimed_workflow, dump_graph,
+)
 from .build import build_ports
 from .bus import Bus
 from .executor import ExecEnv, RunExecutor, initial_frontier
@@ -38,7 +41,7 @@ from .recovery import copy_step_folders, mark_stopped, plan_resume, recover_inte
 from .requests import ControlRequest, LockInfo, acquire_lock, release_lock, take_requests, write_request
 from .slots import RunSlots
 from .runindex import RunIndex, append_event, now_iso, save_record, summarize
-from .sync import Syncer, apply_issue
+from .sync import Syncer, apply_issue, pick_default_workflow
 
 log = logging.getLogger("mifal.runtime")
 
@@ -57,12 +60,30 @@ class GitHubNotConfigured(RuntimeError):
         )
 
 
-class FactoryUnavailable(ValueError):
-    """No usable active factory: nothing can be queued."""
+class WorkflowInactive(ValueError):
+    """The workflow has no active version (or no usable one): nothing can be queued on it (HTTP 409 `workflow_inactive`)."""
 
-    def __init__(self, reason: str, message: str) -> None:
-        super().__init__(message)
-        self.reason = reason
+    def __init__(self, workflow_id: str, message: str | None = None) -> None:
+        super().__init__(message or f"Workflow {workflow_id!r} is not active")
+        self.workflow_id = workflow_id
+
+
+class IssueClaimedElsewhere(ValueError):
+    """The issue belongs to another workflow (HTTP 409 `claimed`); move it to a workflow first."""
+
+    def __init__(self, owner: str) -> None:
+        super().__init__(f"This issue is claimed by workflow {owner!r}; use \"Move to workflow\" first")
+        self.owner = owner
+
+
+class ActivationFailed(ValueError):
+    """`set_active_version` was refused: the version has validation errors (HTTP 422 `ActivationError`)."""
+
+    def __init__(self, workflow_id: str, issues: list[ValidationIssue]) -> None:
+        errors = [i for i in issues if i.severity == "error"]
+        super().__init__(f"Workflow {workflow_id!r} has {len(errors)} error(s): {errors[0].message if errors else ''}")
+        self.workflow_id = workflow_id
+        self.issues = issues
 
 
 class Runtime:
@@ -96,7 +117,7 @@ class Runtime:
         self._sync_lock = asyncio.Lock()
         self._syncer = Syncer(self)
         self._sync_error: str | None = None
-        self._factory_error: str | None = None
+        self._workflow_error: str | None = None
         self._repo: str | None = None
         self._git_lock = asyncio.Lock()
         self._bg: set[asyncio.Task[None]] = set()
@@ -175,15 +196,9 @@ class Runtime:
 
     # ---- status ---------------------------------------------------------------------------
 
-    def active_factory(self) -> str | None:
-        return get_setting(self.engine, ACTIVE_FACTORY)
-
-    def set_active_factory(self, name: str | None) -> None:
-        set_setting(self.engine, ACTIVE_FACTORY, name)
-        self._factory_error = None
-        self._wake.set()
-        self.bus.runtime()
-        self.bus.board()
+    @property
+    def store(self) -> WorkflowStore:
+        return WorkflowStore(self.project)
 
     def is_paused(self) -> bool:
         return bool(get_setting(self.engine, RUNTIME_PAUSED, False))
@@ -191,9 +206,10 @@ class Runtime:
     def status(self) -> RuntimeStatus:
         settings = load_settings(self.project)
         running, queued = self.index.counts()
+        active = self.active_workflows()
         needs: list[str] = []
-        if self.try_active_factory() is None:
-            needs.append("no_active_factory")
+        if not active:
+            needs.append("no_active_workflow")
         if self.ports.github is None:
             needs.append("no_repo")
         state: Literal["running", "paused", "external", "stopped"]
@@ -205,9 +221,10 @@ class Runtime:
             state = "paused" if self.is_paused() else "running"
         return RuntimeStatus(
             state=state, external_owner=self._external.describe() if self._external else None,
-            active_factory=self.active_factory(), repo=settings.repo or self._repo, running=running, queued=queued,
+            active_factory=None, active_workflows=[m.id for m in active], repo=settings.repo or self._repo,
+            running=running, queued=queued,
             max_concurrent=settings.max_concurrent, last_sync_at=get_setting(self.engine, LAST_SYNC_AT),
-            sync_error=self._sync_error or self._factory_error, needs_setup=needs,
+            sync_error=self._sync_error or self._workflow_error, needs_setup=needs,
             poll_interval_override_s=poll_interval_override(),
         )
 
@@ -223,59 +240,164 @@ class Runtime:
         self.bus.runtime()
         return self.status()
 
-    # ---- active factory -------------------------------------------------------------------
+    # ---- active workflows -----------------------------------------------------------------
 
-    def load_active_factory(self) -> tuple[str, Factory, str]:
-        """(name, factory, raw yaml text); raises FactoryUnavailable."""
-        name = self.active_factory()
-        if not name:
-            raise FactoryUnavailable("no_active_factory", "No active factory is set")
-        store = FactoryStore(self.project)
-        if not store.exists(name):
-            raise FactoryUnavailable("no_active_factory", f"The active factory '{name}' no longer exists")
-        try:
-            factory = load_factory_file(store.file(name))
-        except FactoryInvalid as exc:
-            raise FactoryUnavailable("invalid_factory", f"The active factory '{name}' is invalid: {exc}") from exc
-        return name, factory, store.file(name).read_text(encoding="utf-8")
+    def active_workflows(self) -> list[WorkflowMeta]:
+        """Workflows that have an active version, oldest first (files are the truth: read fresh)."""
+        metas = [m for m in self.store.list() if m.active_version is not None]
+        return sorted(metas, key=lambda m: (m.created_at, m.id))
 
-    def try_active_factory(self) -> Factory | None:
+    def load_active(self, workflow_id: str) -> tuple[WorkflowMeta, WorkflowVersion]:
+        """The workflow's meta and active version. `WorkflowNotFound`, `WorkflowInactive` (no active version, or the
+        version file is unusable)."""
+        store = self.store
+        meta = store.meta(workflow_id)
+        if meta.active_version is None:
+            raise WorkflowInactive(workflow_id)
         try:
-            factory = self.load_active_factory()[1]
-        except FactoryUnavailable as exc:
-            self._factory_error = str(exc) if exc.reason == "invalid_factory" else None
-            return None
-        self._factory_error = None
-        return factory
+            return meta, store.version(workflow_id, meta.active_version)
+        except (WorkflowInvalid, VersionNotFound, WorkflowNotFound) as exc:
+            raise WorkflowInactive(
+                workflow_id, f"The active version of workflow {workflow_id!r} is unusable: {exc}"
+            ) from exc
+
+    def active_graphs(self) -> dict[str, tuple[WorkflowMeta, WorkflowVersion]]:
+        """Every active workflow whose active version loads (oldest first); records unusable ones as the sync error."""
+        out: dict[str, tuple[WorkflowMeta, WorkflowVersion]] = {}
+        problems: list[str] = []
+        for meta in self.active_workflows():
+            try:
+                out[meta.id] = self.load_active(meta.id)
+            except WorkflowInactive as exc:
+                problems.append(str(exc))
+        self._workflow_error = "; ".join(problems) or None
+        return out
+
+    def default_workflow(self) -> str | None:
+        return pick_default_workflow(self.project, self.active_workflows())
+
+    def _owner_of(self, number: int) -> str | None:
+        """The workflow that claims the issue (local record), or None; a claim of a deleted workflow counts as none."""
+        with Session(self.engine) as s:
+            row = s.get(IssueRow, number)
+        owner = row.workflow_id if row else None
+        return owner if owner and self.store.exists(owner) else None
+
+    async def set_active_version(self, workflow_id: str, version: int | None) -> None:
+        """Activate `version` (validated; `ActivationFailed` on errors) or deactivate with None = drain (docs §5).
+
+        Running runs finish; queued ones are cancelled and their issues returned to the backlog; done/failed issues
+        lose their claim. Raises `WorkflowNotFound` / `VersionNotFound`."""
+        store = self.store
+        store.meta(workflow_id)
+        if version is not None:
+            target = store.version(workflow_id, version)
+            issues = await asyncio.to_thread(validate_for_activation, self.project, self.engine, target.graph)
+            if any(i.severity == "error" for i in issues):
+                raise ActivationFailed(workflow_id, issues)
+        store.set_active(workflow_id, version)
+        self._workflow_error = None
+        if version is None and self._external is None:
+            async with self._sync_lock:
+                await self._release_inactive()
+        self._wake.set()
+        self.bus.workflows()
+        self.bus.runtime()
+        self.bus.board()
+
+    async def _release_inactive(self) -> None:
+        """Drain (docs §5): issues claimed by a workflow that is not active lose the claim, unless a run is running.
+        Queued runs are cancelled and the issue returns to the backlog (trigger/failed/claim labels removed);
+        done/failed issues keep their run history and only lose the claim label. Idempotent; callers hold the sync
+        lock."""
+        active_ids = {m.id for m in self.active_workflows()}
+        with Session(self.engine) as s:
+            claimed = [(r.number, r.workflow_id) for r in s.exec(select(IssueRow)).all() if r.workflow_id]
+        gh = self.ports.github
+        for number, wid in claimed:
+            if wid in active_ids or wid is None:
+                continue
+            latest = self.index.latest_for_issue(number)
+            if latest is not None and latest.status in ("running", "interrupted"):
+                continue  # finishes first; the next pass clears the claim
+            remove = [claim_label(wid)]
+            returned = latest is not None and latest.status == "queued"
+            if returned:
+                await self._cancel_record(latest, number, relabel=False)
+                remove += [self._trigger_for_snapshot(latest), FAILED]
+            if gh is not None:
+                try:
+                    await asyncio.to_thread(gh.remove_labels, number, remove)
+                except Exception as exc:  # noqa: BLE001 - the next pass retries (the claim stays until the label is gone)
+                    log.warning("could not release #%s from workflow %s: %s", number, wid, exc)
+                    continue
+            self._set_claim(number, None, remove=remove, ready=False if returned else None)
+        self.bus.board()
+
+    def _trigger_for_snapshot(self, record: RunRecord) -> str:
+        snap = self.paths.run_snapshot(record.ticket, record.seq)
+        try:
+            return trigger_label(load_graph_file(snap)) if snap.is_file() else DEFAULT_TRIGGER
+        except WorkflowInvalid:
+            return DEFAULT_TRIGGER
+
+    def _set_claim(
+        self, number: int, workflow_id: str | None, *, remove: list[str] | None = None, add: list[str] | None = None,
+        ready: bool | None = None,
+    ) -> None:
+        """Local claim bookkeeping: `IssueRow.workflow_id`, label cache, `needs_workflow` cleared, queue state.
+        `ready`: False clears queue position/ready_since, None leaves them."""
+        with Session(self.engine) as s:
+            row = s.get(IssueRow, number)
+            if row is None:
+                return
+            row.workflow_id = workflow_id
+            row.needs_workflow = False
+            labels = [x for x in json.loads(row.labels_json) if x not in (remove or [])]
+            labels.extend(a for a in (add or []) if a not in labels)
+            row.labels_json = json.dumps(labels)
+            if ready is False:
+                row.queue_pos = None
+                row.ready_since = None
+            s.add(row)
+            s.commit()
 
     # ---- run creation ---------------------------------------------------------------------
 
     def create_run(
-        self, kind: RunKind, ticket: str, issue: GhIssueDetail | None = None, *,
+        self, kind: RunKind, ticket: str, issue: GhIssueDetail | None = None, *, workflow_id: str | None = None,
         feedback: FeedbackRef | None = None, reset: bool = False, resume: RunRecord | None = None,
     ) -> RunRecord:
-        """Write a queued run (files + index). Raises FactoryUnavailable or ValueError("nothing to resume")."""
+        """Write a queued run (files + index) on the workflow's CURRENT active version, snapshotted into the run
+        folder. A resume reuses the old run's snapshot and workflow. Raises `WorkflowNotFound`, `WorkflowInactive` or
+        ValueError("nothing to resume")."""
         seq = self.paths.next_seq(ticket)
-        factory_name: str | None = None
-        factory: Factory | None = None
-        factory_text = ""
+        version: int | None = None
+        graph: WorkflowGraph | None = None
+        graph_text = ""
         if kind != "explore":
             if resume is not None:
-                snapshot = self.paths.run_factory(resume.ticket, resume.seq)
-                factory = load_factory_file(snapshot)
-                factory_name, factory_text = resume.factory_name, snapshot.read_text(encoding="utf-8")
+                snapshot = self.paths.run_snapshot(resume.ticket, resume.seq)
+                graph = load_graph_file(snapshot)
+                graph_text = snapshot.read_text(encoding="utf-8")
+                workflow_id, version = resume.workflow_id, resume.workflow_version
             else:
-                factory_name, factory, factory_text = self.load_active_factory()
+                if not workflow_id:
+                    raise WorkflowInactive("", "A run needs a workflow")
+                _, wv = self.load_active(workflow_id)
+                graph, version, graph_text = wv.graph, wv.version, dump_graph(wv.graph)
+        else:
+            workflow_id = None
         settings = load_settings(self.project)
         record = RunRecord(
-            ticket=ticket, seq=seq, kind=kind, factory_name=factory_name, created_at=now_iso(),
+            ticket=ticket, seq=seq, kind=kind, workflow_id=workflow_id, workflow_version=version, created_at=now_iso(),
             limits=settings.limits, feedback=feedback,
             issue=IssueRef(number=issue.number, title=issue.title, url=issue.url) if issue else None,
-            frontier=initial_frontier(factory, kind),
+            frontier=initial_frontier(graph, kind),
         )
         plan = None
         if resume is not None:
-            plan = plan_resume(resume, factory)
+            plan = plan_resume(resume, graph)
             record.frontier = plan.frontier
             record.joins, record.retries = plan.joins, plan.retries
             record.steps = [s.model_copy(deep=True) for s in plan.copied]
@@ -285,8 +407,8 @@ class Runtime:
             record.feedback = resume.feedback
         run_dir = self.paths.run_dir(ticket, seq)
         run_dir.mkdir(parents=True, exist_ok=True)
-        if factory is not None:
-            atomic_write(self.paths.run_factory(ticket, seq), factory_text or dump_factory(factory))
+        if graph is not None:
+            atomic_write(self.paths.run_workflow(ticket, seq), graph_text or dump_graph(graph))
         if issue is not None:
             atomic_write(self.paths.issue_json(ticket), default_redactor().text(issue.model_dump_json(indent=1)))
         if plan is not None:
@@ -316,8 +438,8 @@ class Runtime:
                     await self._syncer.run()
                     self._sync_error = None
                     set_setting(self.engine, LAST_SYNC_AT, iso(datetime.now(timezone.utc)))
-            except FactoryUnavailable as exc:
-                self._factory_error = str(exc)
+            except WorkflowInactive as exc:
+                self._workflow_error = str(exc)
             except Exception as exc:  # the loop must survive anything GitHub or git throws
                 log.warning("sync failed: %s", exc)
                 self._sync_error = str(exc) or type(exc).__name__
@@ -379,12 +501,12 @@ class Runtime:
     def _launch(self, record: RunRecord) -> bool:
         """Start the run's executor; False when it could not start (the caller returns the slot)."""
         key = (record.ticket, record.seq)
-        factory: Factory | None = None
+        graph: WorkflowGraph | None = None
         if record.kind != "explore":
             try:
-                factory = load_factory_file(self.paths.run_factory(record.ticket, record.seq))
-            except (FactoryInvalid, OSError) as exc:
-                self._end_unstarted(record, "invalid_factory", f"The run's factory snapshot is unusable: {exc}")
+                graph = load_graph_file(self.paths.run_snapshot(record.ticket, record.seq))
+            except (WorkflowInvalid, OSError) as exc:
+                self._end_unstarted(record, "invalid_workflow", f"The run's workflow snapshot is unusable: {exc}")
                 task = asyncio.create_task(self._relabel_failed(record))
                 self._bg.add(task)
                 task.add_done_callback(self._bg.discard)
@@ -395,7 +517,7 @@ class Runtime:
             comment_debounce_s=self.comment_debounce_s, watch_interval_s=self.watch_interval_s,
             git_lock=self._git_lock,
         )
-        executor = RunExecutor(env, record, factory)
+        executor = RunExecutor(env, record, graph)
         task = asyncio.create_task(self._supervise(executor), name=f"run-{record.ticket}-{record.seq}")
         self._executors[key] = executor
         self._run_tasks[key] = task
@@ -432,11 +554,7 @@ class Runtime:
         gh = self.ports.github
         if gh is None or record.issue is None:
             return
-        snap = self.paths.run_factory(record.ticket, record.seq)
-        try:
-            trigger = trigger_label(load_factory_file(snap)) if snap.is_file() else DEFAULT_TRIGGER
-        except FactoryInvalid:
-            trigger = DEFAULT_TRIGGER
+        trigger = self._trigger_for_snapshot(record)
         change = on_failure(record.labels, trigger)
         try:
             await asyncio.to_thread(gh.remove_labels, record.issue.number, list(change.remove))
@@ -507,7 +625,7 @@ class Runtime:
             raise LookupError("No explore run is queued or running")
         return await self._cancel_record(record, None)
 
-    async def _cancel_record(self, record: RunRecord, number: int | None) -> RunSummary:
+    async def _cancel_record(self, record: RunRecord, number: int | None, *, relabel: bool = True) -> RunSummary:
         key = (record.ticket, record.seq)
         if self._external is not None:
             self.paths.cancel_flag(record.ticket, record.seq).parent.mkdir(parents=True, exist_ok=True)
@@ -520,7 +638,8 @@ class Runtime:
             await asyncio.wait({task}, timeout=30)
         else:
             self._end_unstarted(record, "cancelled", "Cancelled", status="cancelled")
-            await self._relabel_failed(record)
+            if relabel:
+                await self._relabel_failed(record)
         self._wake.set()
         return summarize(self.index.load(record.ticket, record.seq))
 
@@ -538,7 +657,11 @@ class Runtime:
         if mode == "resume":
             record = self.create_run("issue", str(number), issue, resume=latest)
         else:
-            record = self.create_run("issue", str(number), issue, reset=True)
+            workflow_id = self._owner_of(number) or latest.workflow_id or self.default_workflow()
+            if workflow_id is None:
+                raise WorkflowInactive("", "No active workflow can take this issue")
+            record = self.create_run("issue", str(number), issue, workflow_id=workflow_id, reset=True)
+            self._set_claim(number, workflow_id, add=[claim_label(workflow_id)])
         return summarize(record)
 
     async def _fresh_issue(self, number: int) -> GhIssueDetail:
@@ -558,64 +681,112 @@ class Runtime:
             write_request(self.paths, "explore")
             seq = self.paths.next_seq(EXPLORE_TICKET)
             return RunSummary(
-                ticket=EXPLORE_TICKET, seq=seq, kind="explore", status="queued", factory_name=None, issue=None,
+                ticket=EXPLORE_TICKET, seq=seq, kind="explore", status="queued", factory_name=None, workflow_id=None, issue=None,
                 created_at=now_iso(), started_at=None, finished_at=None, duration_ms=None, cost_usd=0.0,
                 error=None, pr=None,
             )
         return summarize(self.create_run("explore", EXPLORE_TICKET))
 
-    # ---- moving issues --------------------------------------------------------------------
+    # ---- moving issues (docs/workflows.md §4) ----------------------------------------------
 
-    def _trigger(self) -> str:
-        try:
-            return trigger_label(self.load_active_factory()[1])
-        except FactoryUnavailable:
-            return DEFAULT_TRIGGER
+    async def move_issue(self, number: int, req: MoveIssueRequestV4) -> str | None:
+        """`to: ready` claims the issue for `req.workflow` and queues a run on its active version; `to: backlog`
+        returns it (cancels the active run, removes trigger/failed/claim labels, clears the claim).
 
-    async def move_issue(self, number: int, req: MoveIssueRequest) -> None:
+        Returns the workflow whose board shows the result: the target workflow, or the previous owner after a return
+        (None when it had none). Raises `GitHubNotConfigured`, `WorkflowNotFound`, `WorkflowInactive`,
+        `IssueClaimedElsewhere`, ValueError (ready without a workflow)."""
         gh = self.ports.github
         if gh is None:
             raise GitHubNotConfigured()
-        trigger = self._trigger()
-        if req.to == "backlog":
-            if self._active_run(number) is not None:
-                await self.cancel_issue(number)
-            await asyncio.to_thread(gh.remove_labels, number, [trigger, FAILED])
-            self._update_row(number, remove=[trigger, FAILED], ready=False)
-        else:
+        async with self._sync_lock:  # a sync pass in flight must not re-derive a claim from stale labels
+            if req.to == "backlog":
+                return await self._return_to_backlog(gh, number)
+            if not req.workflow:
+                raise ValueError("Moving an issue to Ready needs a workflow")
+            workflow_id = req.workflow
+            _, version = self.load_active(workflow_id)  # WorkflowNotFound / WorkflowInactive
+            owner = self._owner_of(number)
+            if owner is not None and owner != workflow_id:
+                raise IssueClaimedElsewhere(owner)
+            trigger = trigger_label(version.graph)
             detail = await asyncio.to_thread(gh.get_issue, number)
-            await asyncio.to_thread(gh.add_labels, number, [trigger])
-            self._place_in_ready(detail, trigger, req.before)
+            on_github = claimed_workflow(detail.labels)
+            if on_github and on_github != workflow_id and self.store.exists(on_github):
+                raise IssueClaimedElsewhere(on_github)
+            await asyncio.to_thread(gh.add_labels, number, [trigger, claim_label(workflow_id)])
+            self._place_in_ready(detail, trigger, req.before, workflow_id)
             if self._external is None and self._active_run(number) is None:
                 latest = self.index.latest_for_issue(number)
                 reset = latest is not None and latest.status in ("failed", "cancelled")
-                try:
-                    self.create_run("issue", str(number), detail, reset=reset)
-                except FactoryUnavailable as exc:  # the label is set; a run is queued once a factory is active
-                    self._factory_error = str(exc)
+                self.create_run("issue", str(number), detail, workflow_id=workflow_id, reset=reset)
+        self.bus.board()
+        return workflow_id
+
+    async def _return_to_backlog(self, gh: Any, number: int) -> str | None:
+        owner = self._owner_of(number)
+        if self._active_run(number) is not None:
+            await self.cancel_issue(number)
+        detail = await asyncio.to_thread(gh.get_issue, number)
+        on_github = claimed_workflow(detail.labels)
+        previous = owner or (on_github if on_github and self.store.exists(on_github) else None)
+        remove = [DEFAULT_TRIGGER, FAILED, *self._known_triggers(previous)]
+        remove += [x for x in detail.labels if x.startswith("mifal:wf:")]
+        remove = list(dict.fromkeys(remove))
+        await asyncio.to_thread(gh.remove_labels, number, remove)
+        self._set_claim(number, None, remove=remove, ready=False)
+        self.bus.board()
+        return previous
+
+    def _known_triggers(self, workflow_id: str | None) -> list[str]:
+        """Trigger labels to clear when an issue leaves workflow `workflow_id` (its active start label, if any); an
+        unclaimed issue (None) clears every active workflow's trigger so it is not routed again."""
+        if workflow_id is None:
+            return [trigger_label(v.graph) for _, v in self.active_graphs().values()]
+        try:
+            return [trigger_label(self.load_active(workflow_id)[1].graph)]
+        except (WorkflowNotFound, WorkflowInactive):
+            return []
+
+    async def claim_issue(self, number: int, workflow_id: str) -> None:
+        """Move the issue to `workflow_id`'s Backlog: cancel its active run, swap the claim label, no run is queued.
+        Raises `GitHubNotConfigured`, `WorkflowNotFound`, `WorkflowInactive`."""
+        gh = self.ports.github
+        if gh is None:
+            raise GitHubNotConfigured()
+        self.load_active(workflow_id)
+        async with self._sync_lock:
+            owner = self._owner_of(number)
+            if self._active_run(number) is not None:
+                await self.cancel_issue(number)
+            detail = await asyncio.to_thread(gh.get_issue, number)
+            old = [x for x in detail.labels if x.startswith("mifal:wf:") and x != claim_label(workflow_id)]
+            remove = list(dict.fromkeys([DEFAULT_TRIGGER, FAILED, *self._known_triggers(owner), *old]))
+            await asyncio.to_thread(gh.remove_labels, number, remove)
+            await asyncio.to_thread(gh.add_labels, number, [claim_label(workflow_id)])
+            with Session(self.engine) as s:
+                if s.get(IssueRow, number) is None:
+                    row = IssueRow(number=number)
+                    apply_issue(row, detail)
+                    s.add(row)
+                    s.commit()
+            self._set_claim(number, workflow_id, remove=remove, add=[claim_label(workflow_id)], ready=False)
         self.bus.board()
 
-    def _update_row(self, number: int, *, remove: list[str], ready: bool) -> None:
-        with Session(self.engine) as s:
-            row = s.get(IssueRow, number)
-            if row is None:
-                return
-            row.labels_json = json.dumps([x for x in json.loads(row.labels_json) if x not in remove])
-            if not ready:
-                row.queue_pos = None
-                row.ready_since = None
-            s.add(row)
-            s.commit()
-
-    def _place_in_ready(self, detail: GhIssueDetail, trigger: str, before: int | None) -> None:
+    def _place_in_ready(
+        self, detail: GhIssueDetail, trigger: str, before: int | None, workflow_id: str | None = None
+    ) -> None:
         """Mark the issue Ready and give it a `queue_pos` before issue `before` (None = end of the queue)."""
         queued_tickets = {int(r.ticket) for r in self.index.active() if r.kind == "issue" and r.status == "queued"}
         with Session(self.engine) as s:
             row = s.get(IssueRow, detail.number) or IssueRow(number=detail.number)
             apply_issue(row, detail)
+            row.workflow_id = workflow_id
+            row.needs_workflow = False
             labels = json.loads(row.labels_json)
-            if trigger not in labels:
-                row.labels_json = json.dumps([*labels, trigger])
+            extra = [x for x in (trigger, claim_label(workflow_id) if workflow_id else None) if x and x not in labels]
+            if extra:
+                row.labels_json = json.dumps([*labels, *extra])
             row.ready_since = row.ready_since or utcnow()
             s.add(row)
             s.flush()

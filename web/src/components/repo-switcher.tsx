@@ -12,6 +12,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Skeleton } from '@/components/ui/skeleton'
 import { useAddRepoDialog } from '@/features/repos/AddRepoDialog'
 import { tildify } from '@/features/repos/lib'
+import { WorkflowCountChips } from '@/features/workflows/WorkflowCountChips'
 import { MOD_LABEL, useHotkey } from '@/hooks/use-hotkey'
 import { useIsMobile } from '@/hooks/use-mobile'
 import type { RepoSummary } from '@/lib/api/types'
@@ -72,6 +73,7 @@ function RepoRow({ repo, current }: { repo: RepoSummary; current: boolean }) {
         </span>
         <span className="truncate font-mono text-[11px] text-muted-foreground" title={repo.path}>{tildify(repo.path)}</span>
         {repo.github && <span className="truncate font-mono text-xs text-muted-foreground sm:hidden">{repo.github}</span>}
+        {!missing && repo.workflows.length > 0 && <WorkflowCountChips repo={repo.id} workflows={repo.workflows} max={3} className="mt-1" />}
       </span>
       {missing ? (
         <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">

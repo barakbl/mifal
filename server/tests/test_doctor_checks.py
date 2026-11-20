@@ -4,7 +4,7 @@ import subprocess
 
 import pytest
 
-from api_helpers import StubRuntime, save_default_factory
+from api_helpers import StubRuntime, save_workflow
 from mifal import doctor
 from mifal.config import Project
 from mifal.db import create_tables, make_engine
@@ -38,23 +38,22 @@ def test_fake_env_reports_fakes_ok(project, engine, clean_env, monkeypatch):
     monkeypatch.setenv("MIFAL_FAKE", "1")
     git_init(project)
     rt = StubRuntime(project, engine, EventBus())
-    save_default_factory(project, engine)
-    rt.active = "default"
+    save_workflow(project, engine, activate=True)
     report = doctor.run(project, rt, engine)
     checks = by_id(report)
-    assert [c.id for c in report.checks] == ["git", "repo", "gh", "gh_auth", "sdk", "claude_auth", "factory"]
+    assert [c.id for c in report.checks] == ["git", "repo", "gh", "gh_auth", "sdk", "claude_auth", "workflow"]
     for cid in ("repo", "gh", "gh_auth", "sdk", "claude_auth"):
         assert checks[cid].status == "ok" and "ok (fake)" in checks[cid].detail
-    assert checks["git"].status == "ok" and checks["factory"].status == "ok"
+    assert checks["git"].status == "ok" and checks["workflow"].status == "ok"
     assert report.ok
 
 
-def test_not_a_git_repo_and_no_factory(project, engine, clean_env, monkeypatch):
+def test_not_a_git_repo_and_no_workflow(project, engine, clean_env, monkeypatch):
     monkeypatch.setenv("MIFAL_FAKE", "1")
     monkeypatch.setattr(doctor, "_check_git", lambda p: [doctor._check("git", "Git", "error", "not a repo", "git init")])
     report = doctor.run(project, None, engine)
     c = by_id(report)
-    assert c["git"].fix == "git init" and c["factory"].status == "error" and c["factory"].fix
+    assert c["git"].fix == "git init" and c["workflow"].status == "error" and c["workflow"].fix
     assert not report.ok
 
 
@@ -123,20 +122,20 @@ def test_claude_auth_via_cli_status(clean_env, monkeypatch):
     assert doctor._check_claude_auth("/bin/claude").status == "warn"
 
 
-def test_factory_check_states(project, engine):
-    assert doctor._check_factory(project, engine, None).status == "error"
-    assert "no longer exists" in doctor._check_factory(project, engine, "ghost").detail
-    d = project.factories_dir / "junk"
-    d.mkdir()
-    (d / "factory.yaml").write_text("nodes: [")
-    assert doctor._check_factory(project, engine, "junk").status == "error"
-    save_default_factory(project, engine, "good")
-    assert doctor._check_factory(project, engine, "good").status == "ok"
-    from mifal.store import FactoryStore
-    from mifal.schemas import Factory
+def test_workflow_check_states(project, engine):
+    from mifal.schemas import WorkflowGraph
+    from mifal.workflows import WorkflowStore
 
-    FactoryStore(project).create("empty", Factory(name="empty"))
-    bad = doctor._check_factory(project, engine, "empty")
+    assert doctor._check_workflows(project, engine, []).status == "error"
+    assert "no longer exists" in doctor._check_workflows(project, engine, ["ghost"]).detail
+    store = WorkflowStore(project)
+    (store.dir("default") / "versions" / "v1.yaml").write_text("nodes: [")
+    assert doctor._check_workflows(project, engine, ["default"]).status == "error"
+    save_workflow(project, engine, "good", activate=True)
+    assert doctor._check_workflows(project, engine, ["good"]).status == "ok"
+    save_workflow(project, engine, "empty", graph=WorkflowGraph(), type_id="dev")
+    store.set_active("empty", 1)
+    bad = doctor._check_workflows(project, engine, ["empty"])
     assert bad.status == "error" and "1 error" in bad.detail
 
 

@@ -1,6 +1,13 @@
 from __future__ import annotations
 
+import os
+import tempfile
 from pathlib import Path
+
+# Hard guard: before anything from mifal is imported, MIFAL_HOME must point at a scratch dir, so no test (or broken
+# import) can ever reach the real ~/.mifal. The autouse fixture below still gives every test its own home.
+if not os.environ.get("MIFAL_HOME"):
+    os.environ["MIFAL_HOME"] = tempfile.mkdtemp(prefix="mifal-test-home-")
 
 import pytest
 
@@ -43,11 +50,10 @@ def client(project: Project, web_dist: Path):
         yield c
 
 
-def minimal_factory(name: str = "x", description: str = "d") -> dict:
+def minimal_graph() -> dict:
+    """A small valid-schema graph (Start -> Agent -> Check -> End) as the API's JSON."""
     return {
-        "schema_version": 1,
-        "name": name,
-        "description": description,
+        "schema_version": 2,
         "nodes": [
             {"id": "n1", "type": "start", "name": "Start", "position": {"x": 0, "y": 0},
              "trigger_label": "mifal:ready", "feedback_target": None},
@@ -65,3 +71,8 @@ def minimal_factory(name: str = "x", description: str = "d") -> dict:
              "label": "mifal:fixing", "max_retries": 3},
         ],
     }
+
+
+def wf_body(wid: str = "w", source: str = "empty", **extra) -> dict:
+    """A `POST /workflows` body."""
+    return {"id": wid, "name": wid.upper(), "description": f"The {wid} workflow", "type": "dev", "source": source, **extra}

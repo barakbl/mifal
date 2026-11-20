@@ -11,14 +11,16 @@ import { GithubMark } from '@/features/repos/GithubMark'
 import { tildify } from '@/features/repos/lib'
 import { useRelocateRepoDialog } from '@/features/repos/RelocateRepoDialog'
 import { RemoveRepoDialog } from '@/features/repos/RemoveRepoDialog'
-import { api, HttpError, qk } from '@/lib/api/client'
-import type { ActivationError, RepoSettingsView, RepoSummary } from '@/lib/api/types'
+import { isActive, useTypeMap } from '@/features/workflows/hooks'
+import { api, qk } from '@/lib/api/client'
+import type { RepoSettingsView, RepoSummary } from '@/lib/api/types'
+import { WorkflowTypeIcon } from '@/lib/workflow-style'
 import { repoPath, useRepoId, useRepos } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { DoctorPanel } from './DoctorPanel'
-import { controlCls, SettingRow, useFieldIds } from './fields'
+import { controlCls, describedBy, SettingRow, useFieldIds } from './fields'
 import {
-  DEFAULT_REPO_CONCURRENCY, fromRepoForm, isDirty, LIMIT_KEYS, SPECS, toRepoForm, validateRepo, type FormValues,
+  DEFAULT_REPO_CONCURRENCY, fromRepoForm, INHERIT, isDirty, LIMIT_KEYS, SPECS, toRepoForm, validateRepo, type FormValues,
 } from './forms'
 import { FormSkeleton, LoadError, PageHeader, SaveBar, SectionCard, SectionNav, useScrollSpy } from './layout'
 import { ModelRow, NumRow, TextRow } from './rows'
@@ -51,43 +53,50 @@ function RepoHeader({ repo }: { repo: RepoSummary }) {
   )
 }
 
-function ActiveFactoryRow({ repo }: { repo: string }) {
-  const qc = useQueryClient()
+/** Which active workflow takes an issue whose bare trigger label several workflows would claim (docs/workflows.md §4). */
+function DefaultWorkflowRow({ repo, values, set }: { repo: string; values: FormValues; set: (k: string, v: string) => void }) {
   const f = useFieldIds()
-  const factories = useQuery({ queryKey: qk.factories(repo), queryFn: () => api.listFactories(repo) })
-  const runtime = useQuery({ queryKey: qk.runtime(repo), queryFn: () => api.getRuntime(repo), staleTime: 10_000 })
-  const set = useMutation({
-    mutationFn: (name: string) => api.setActiveFactory(repo, name),
-    onSuccess: (status) => {
-      qc.setQueryData(qk.runtime(repo), status)
-      void qc.invalidateQueries({ queryKey: qk.board(repo) })
-      void qc.invalidateQueries({ queryKey: qk.doctor(repo) })
-      void qc.invalidateQueries({ queryKey: qk.repos })
-      toast.success(`${status.active_factory} is now active`)
-    },
-    onError: (e: Error) => {
-      const body = e instanceof HttpError ? (e.body as Partial<ActivationError> | undefined) : undefined
-      const first = body?.issues?.find((i) => i.severity === 'error')
-      toast.error('Could not activate that factory', { description: first?.message ?? e.message })
-    },
-  })
-  const names = (factories.data ?? []).map((x) => x.name)
-  const items = names.map((n) => ({ value: n, label: n }))
-  const current = runtime.data?.active_factory ?? ''
+  const workflows = useQuery({ queryKey: qk.workflows(repo), queryFn: () => api.listWorkflows(repo) })
+  const types = useTypeMap()
+  const active = (workflows.data ?? []).filter(isActive)
+  const value = values.default_workflow ?? INHERIT
+  // a stale default (deactivated or deleted since) stays visible so saving doesn't silently change it
+  const stale = value !== INHERIT && !active.some((w) => w.meta.id === value)
+  const items = [
+    { value: INHERIT, label: 'First active dev workflow (auto)' },
+    ...active.map((w) => ({ value: w.meta.id, label: w.meta.name })),
+    ...(stale ? [{ value, label: `${value} (inactive)` }] : []),
+  ]
   return (
     <SettingRow
-      label="Active factory"
+      label="Default workflow"
       htmlFor={f.id}
       descId={f.descId}
-      testId="row-active-factory"
-      help={names.length === 0 && factories.isSuccess ? <>No factories yet. <Link className="underline underline-offset-2" to={repoPath(repo, '/factories')}>Create one</Link>.</> : 'The factory that processes this repo’s Ready issues.'}
+      testId="row-default-workflow"
+      help={
+        <>
+          Takes issues that carry a trigger label several workflows listen for.{' '}
+          {workflows.isSuccess && active.length === 0 && <>No workflow is active yet. <Link className="underline underline-offset-2" to={repoPath(repo, '/workflows')}>Open workflows</Link>.</>}
+        </>
+      }
     >
-      <Select value={current} items={items} disabled={names.length === 0 || set.isPending} onValueChange={(v) => v && v !== current && set.mutate(v as string)}>
-        <SelectTrigger id={f.id} data-testid="settings-active-factory" className={cn('w-full', controlCls)}>
-          <SelectValue placeholder={factories.isPending ? 'Loading…' : 'Select a factory'} />
+      <Select value={value} items={items} disabled={workflows.isPending} onValueChange={(v) => set('default_workflow', v as string)}>
+        <SelectTrigger id={f.id} data-testid="settings-default-workflow" aria-describedby={describedBy(f.descId, true, false)} className={cn('w-full', controlCls)}>
+          <SelectValue>
+            {(v: string) => {
+              const w = active.find((x) => x.meta.id === v)
+              return w ? <><WorkflowTypeIcon type={types.get(w.meta.type)} />{w.meta.name}</> : (items.find((i) => i.value === v)?.label ?? null)
+            }}
+          </SelectValue>
         </SelectTrigger>
         <SelectContent alignItemWithTrigger={false}>
-          {names.map((n) => <SelectItem key={n} value={n} className="min-h-11 md:min-h-0">{n}</SelectItem>)}
+          <SelectItem value={INHERIT} className="min-h-11 md:min-h-0">First active dev workflow (auto)</SelectItem>
+          {active.map((w) => (
+            <SelectItem key={w.meta.id} value={w.meta.id} className="min-h-11 md:min-h-0">
+              <WorkflowTypeIcon type={types.get(w.meta.type)} />{w.meta.name}
+            </SelectItem>
+          ))}
+          {stale && <SelectItem value={value} className="min-h-11 md:min-h-0">{value} (inactive)</SelectItem>}
         </SelectContent>
       </Select>
     </SettingRow>
@@ -134,16 +143,16 @@ function ExplorerRow({ repo }: { repo: string }) {
   const run = useMutation({
     mutationFn: () => api.explore(repo),
     onSuccess: (r) => {
-      void qc.invalidateQueries({ queryKey: qk.board(repo) })
+      void qc.invalidateQueries({ queryKey: qk.workflows(repo) })
       void qc.invalidateQueries({ queryKey: qk.runsAll(repo) })
       void qc.invalidateQueries({ queryKey: qk.repos })
-      toast.success('Exploring the repo', { description: 'The draft factory appears when the run finishes.' })
+      toast.success('Exploring the repo', { description: 'The draft workflow appears when the run finishes.' })
       navigate(repoPath(repo, `/runs/explore/${r.seq}`))
     },
     onError: (e: Error) => toast.error('Could not start the explorer', { description: e.message }),
   })
   return (
-    <SettingRow label="Explorer" htmlFor={f.id} descId={f.descId} testId="row-explorer" help="Runs the explorer agent (real Claude run, ~$0.30) to detect test and lint commands, write context and draft a factory.">
+    <SettingRow label="Explorer" htmlFor={f.id} descId={f.descId} testId="row-explorer" help="Runs the explorer agent (real Claude run, ~$0.30) to detect test and lint commands, write context and draft a workflow.">
       <Button id={f.id} type="button" variant="outline" data-testid="settings-explore" className="max-md:h-11" disabled={run.isPending} onClick={() => run.mutate()}>
         {run.isPending ? <LoaderCircleIcon className="animate-spin" /> : <CompassIcon />} Run explorer
       </Button>
@@ -248,7 +257,7 @@ function OverridesForm({ repo, summary, view, onRemove }: { repo: string; summar
           </SectionCard>
 
           <SectionCard id="engine" title="Engine" description="Whether this repo is processing issues, and how much at once.">
-            <ActiveFactoryRow repo={repo} />
+            <DefaultWorkflowRow repo={repo} values={values} set={set} />
             <PauseRow repo={repo} />
             <NumRow spec={SPECS.max_concurrent} values={values} set={set} errors={errors} inherit={DEFAULT_REPO_CONCURRENCY} />
           </SectionCard>
@@ -258,7 +267,7 @@ function OverridesForm({ repo, summary, view, onRemove }: { repo: string; summar
             {LIMIT_KEYS.map((k) => <NumRow key={k} spec={SPECS[k]} values={values} set={set} errors={errors} inherit={inheritedLimits[k]} />)}
           </SectionCard>
 
-          <SectionCard id="explorer" title="Explorer" description="Let an agent read the repo and write context and a draft factory.">
+          <SectionCard id="explorer" title="Explorer" description="Let an agent read the repo and write context and a draft workflow.">
             <ExplorerRow repo={repo} />
           </SectionCard>
 

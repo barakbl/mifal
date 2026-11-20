@@ -9,7 +9,6 @@ import types
 from dataclasses import dataclass
 
 import pytest
-import yaml
 from sqlmodel import Session
 
 from mifal.agents import parse_frontmatter
@@ -18,8 +17,8 @@ from mifal.config import load_project
 from mifal.db import make_engine
 from mifal.explorer import EXPLORER_AGENT, explorer_brief, materialize, repo_slug
 from mifal.initialize import seed_repo
-from mifal.schemas import DetectedCommand, ExplorerOutput, Factory
-from mifal.store import FactoryStore
+from mifal.schemas import DetectedCommand, ExplorerOutput
+from mifal.workflows import WorkflowStore
 
 
 @pytest.fixture(autouse=True)
@@ -109,7 +108,7 @@ def test_brief_falls_back_to_seed_when_agent_deleted(proj):
 
 def test_materialize_writes_files(proj, engine, tmp_path):
     res, step = run_materialize(proj, engine, tmp_path)
-    assert res.factory_name == "widgets"
+    assert res.workflow_id == "explored"
     root = proj.root
     for rel in res.files:
         assert (root / rel).is_file(), rel
@@ -164,15 +163,15 @@ def test_tailored_agents(proj, engine, tmp_path):
     assert "Repository notes" not in (proj.agents_dir / "agent-coder.md").read_text()
 
 
-def test_draft_factory(proj, engine, tmp_path):
+def test_suggested_workflow_is_inactive_v1(proj, engine, tmp_path):
     res, _ = run_materialize(proj, engine, tmp_path)
-    store = FactoryStore(proj)
-    detail = store.get("widgets")
-    assert detail.draft is not None
-    draft = Factory.model_validate(yaml.safe_load(store.draft_file("widgets").read_text()))
-    assert draft.name == "widgets"
-    # factory.yaml = the default template
-    assert [n.name for n in detail.factory.nodes] == [n.name for n in store.get("default").factory.nodes]
+    store = WorkflowStore(proj)
+    meta = store.meta("explored")
+    assert (meta.type, meta.description, meta.active_version) == ("dev", "Suggested by the explorer", None)
+    assert [v.version for v in store.versions("explored")] == [1] and store.draft("explored") is None
+    assert ".mifal/workflows/explored/versions/v1.yaml" in res.files
+    assert store.meta("default").active_version is None  # nothing is ever activated
+    draft = store.version("explored", 1).graph
     names = [n.name for n in draft.nodes]
     assert names == ["Start", "Planner", "Coder", "Run tests", "Lint", "Typecheck",
                      "Code review", "Security review", "All reviews", "Done"]
@@ -205,7 +204,7 @@ def test_draft_factory(proj, engine, tmp_path):
 def test_draft_without_checks_and_not_activated(proj, engine, tmp_path):
     out = sample_output(commands={}, reviewers=["code"])
     run_materialize(proj, engine, tmp_path, out)
-    draft = FactoryStore(proj).get("widgets").draft
+    draft = WorkflowStore(proj).version("explored", 1).graph
     assert [n.name for n in draft.nodes] == ["Start", "Planner", "Coder", "Code review", "All reviews", "Done"]
     assert any(e.source == "n_code" and e.target == "n_rev_code" and e.outcome == "done" for e in draft.edges)
     # never activated: no settings row / active factory mention anywhere
@@ -217,7 +216,7 @@ def test_slug_collision_and_overwrite(proj, engine, tmp_path):
     r1, _ = run_materialize(proj, engine, tmp_path)
     r2, _ = run_materialize(proj, engine, tmp_path)
     r3, _ = run_materialize(proj, engine, tmp_path)
-    assert [r1.factory_name, r2.factory_name, r3.factory_name] == ["widgets", "widgets-2", "widgets-3"]
+    assert [r1.workflow_id, r2.workflow_id, r3.workflow_id] == ["explored", "explored-2", "explored-3"]
     assert (proj.checks_dir / "widgets-2-test.sh").is_file()
     assert (proj.agents_dir / "agent-coder-widgets-2.md").is_file()
     assert "old" not in (proj.root / ".mifal/context/repo.md").read_text()

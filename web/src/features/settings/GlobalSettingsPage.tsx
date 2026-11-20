@@ -24,9 +24,11 @@ import {
 } from './forms'
 import { FormSkeleton, LoadError, PageHeader, SaveBar, SectionCard, SectionNav, useScrollSpy } from './layout'
 import { ModelRow, NumRow, TextRow } from './rows'
+import { WorkflowTypesSection } from './WorkflowTypesSection'
 
 const SECTIONS = [
   { id: 'repos', label: 'Repos' },
+  { id: 'types', label: 'Workflow types' },
   { id: 'defaults', label: 'Defaults' },
   { id: 'health', label: 'Machine health' },
 ] as const
@@ -169,6 +171,7 @@ function DefaultsForm({ data, children }: { data: GlobalSettings; children?: Rea
         <SectionNav sections={SECTIONS} active={active} onPick={pick} />
         <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-10">
           {children}
+          <WorkflowTypesSection />
           <SectionCard id="defaults" title="Defaults" description="Every repo inherits these unless it overrides them in its own settings.">
             <NumRow
               spec={SPECS.poll_interval_s}
@@ -206,10 +209,11 @@ export default function GlobalSettingsPage() {
       <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6 sm:py-10">
         <PageHeader title="Settings" description="Your repos, and the defaults they all inherit." />
         {settings.isPending ? (
-          <FormSkeleton sections={3} />
+          <FormSkeleton sections={4} />
         ) : settings.isError ? (
           <div className="grid gap-10">
             <ReposSection onRename={setRenaming} onRemove={setRemoving} />
+            <WorkflowTypesSection />
             <LoadError title="Couldn’t load settings" error={settings.error as Error} onRetry={() => void settings.refetch()} retrying={settings.isFetching} />
           </div>
         ) : (

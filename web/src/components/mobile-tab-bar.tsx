@@ -5,7 +5,7 @@ import { cn } from '@/lib/utils'
 
 /** Routes that bring their own mobile chrome (the editor) and so hide the tab bar. */
 export function hasOwnMobileChrome(pathname: string) {
-  return /^\/r\/[^/]+\/f\//.test(pathname)
+  return /^\/r\/[^/]+\/workflows\/[^/]/.test(pathname)
 }
 
 /** Fixed bottom tab bar (below md). Safe-area aware; pages reserve room via `TAB_BAR_PAD`. */

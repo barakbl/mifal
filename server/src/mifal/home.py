@@ -8,9 +8,18 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from sqlalchemy import Engine
+from sqlmodel import Session, select
 
-from .db import create_home_tables, make_engine
-from .schemas import GlobalSettings
+from .db import WorkflowTypeRow, create_home_tables, make_engine
+from .schemas import (
+    BUILTIN_TYPES,
+    TYPE_ID_PATTERN,
+    CreateWorkflowTypeRequest,
+    GlobalSettings,
+    UpdateWorkflowTypeRequest,
+    WorkflowType,
+)
+from .templates import has_template
 
 HOME_ENV = "MIFAL_HOME"
 GLOBAL_SETTINGS_KEY = "global_settings"
@@ -52,6 +61,7 @@ def home_engine(home: Home | Path) -> Engine:
         if engine is None:
             engine = make_engine(Home(root).db_path)
             create_home_tables(engine)
+            _seed_builtin_types(engine)
             _engines[root] = engine
         return engine
 
@@ -103,3 +113,114 @@ def set_last_repo(home: Home | Path, repo_id: str | None) -> None:
     from .settings import set_setting
 
     set_setting(home_engine(home), LAST_REPO_KEY, repo_id)
+
+
+# ---- workflow types (docs/workflows.md §3) -------------------------------------------------------
+
+
+class TypeNotFound(LookupError):
+    def __init__(self, type_id: str) -> None:
+        super().__init__(f"workflow type {type_id!r} not found")
+        self.type_id = type_id
+
+
+class TypeExists(FileExistsError):
+    def __init__(self, type_id: str) -> None:
+        super().__init__(f"workflow type {type_id!r} already exists")
+        self.type_id = type_id
+
+
+class TypeBuiltin(PermissionError):
+    """Built-in types cannot be deleted."""
+
+    def __init__(self, type_id: str) -> None:
+        super().__init__(f"workflow type {type_id!r} is built in and cannot be deleted")
+        self.type_id = type_id
+
+
+def _seed_builtin_types(engine: Engine) -> None:
+    """Insert the built-ins that are missing (never overwrites an edited name/icon/color)."""
+    with Session(engine) as s:
+        have = {r.id for r in s.exec(select(WorkflowTypeRow)).all()}
+        added = False
+        for t in BUILTIN_TYPES:
+            if t.id not in have:
+                s.add(WorkflowTypeRow(id=t.id, name=t.name, icon=t.icon, color=t.color, builtin=True))
+                added = True
+        if added:
+            s.commit()
+
+
+def _to_type(row: WorkflowTypeRow) -> WorkflowType:
+    return WorkflowType(
+        id=row.id, name=row.name, icon=row.icon, color=row.color,  # type: ignore[arg-type]
+        builtin=row.builtin, has_template=has_template(row.id),
+    )
+
+
+def list_types(home: Home | Path) -> list[WorkflowType]:
+    """Built-ins first (in `BUILTIN_TYPES` order), then custom types by creation time."""
+    with Session(home_engine(home)) as s:
+        rows = list(s.exec(select(WorkflowTypeRow)).all())
+    order = {t.id: i for i, t in enumerate(BUILTIN_TYPES)}
+    rows.sort(key=lambda r: (order.get(r.id, len(order)), r.created_at, r.id))
+    return [_to_type(r) for r in rows]
+
+
+def get_type(home: Home | Path, type_id: str) -> WorkflowType:
+    with Session(home_engine(home)) as s:
+        row = s.get(WorkflowTypeRow, type_id)
+        if row is None:
+            raise TypeNotFound(type_id)
+        return _to_type(row)
+
+
+def slug_type_id(name: str) -> str:
+    import re
+
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40].strip("-") or "type"
+
+
+def create_type(home: Home | Path, req: CreateWorkflowTypeRequest) -> WorkflowType:
+    import re
+
+    type_id = req.id or slug_type_id(req.name)
+    if not re.match(TYPE_ID_PATTERN, type_id):
+        raise ValueError(f"'{type_id}' is not a valid type id")
+    with Session(home_engine(home)) as s:
+        if s.get(WorkflowTypeRow, type_id) is not None:
+            raise TypeExists(type_id)
+        row = WorkflowTypeRow(id=type_id, name=req.name, icon=req.icon, color=req.color, builtin=False)
+        s.add(row)
+        s.commit()
+        s.refresh(row)
+        return _to_type(row)
+
+
+def update_type(home: Home | Path, type_id: str, req: UpdateWorkflowTypeRequest) -> WorkflowType:
+    with Session(home_engine(home)) as s:
+        row = s.get(WorkflowTypeRow, type_id)
+        if row is None:
+            raise TypeNotFound(type_id)
+        if req.name is not None:
+            row.name = req.name
+        if req.icon is not None:
+            row.icon = req.icon
+        if req.color is not None:
+            row.color = req.color
+        s.add(row)
+        s.commit()
+        s.refresh(row)
+        return _to_type(row)
+
+
+def delete_type(home: Home | Path, type_id: str) -> None:
+    """TypeNotFound / TypeBuiltin. The caller checks `hub.type_usage` first (409 type_in_use)."""
+    with Session(home_engine(home)) as s:
+        row = s.get(WorkflowTypeRow, type_id)
+        if row is None:
+            raise TypeNotFound(type_id)
+        if row.builtin:
+            raise TypeBuiltin(type_id)
+        s.delete(row)
+        s.commit()

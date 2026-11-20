@@ -5,6 +5,7 @@ import { useRelocateRepoDialog } from '@/features/repos/RelocateRepoDialog'
 import { makeList, makeRepo, RUNTIME, renderApp, stubMatchMedia } from '@/features/repos/testUtils'
 import { api } from '@/lib/api/client'
 import type { GlobalSettings, RepoSettings, RepoSettingsView } from '@/lib/api/types'
+import { TYPES, wf } from '@/features/workflows/testData'
 import RepoSettingsPage from './RepoSettingsPage'
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
@@ -15,7 +16,7 @@ vi.mock('@/lib/api/client', async (orig) => {
     ...mod,
     api: {
       listRepos: vi.fn(), getRepoSettings: vi.fn(), saveRepoSettings: vi.fn(), getGlobalSettings: vi.fn(), getDoctor: vi.fn(),
-      getRuntime: vi.fn(), listFactories: vi.fn(), setActiveFactory: vi.fn(), pauseRuntime: vi.fn(), resumeRuntime: vi.fn(),
+      getRuntime: vi.fn(), listWorkflows: vi.fn(), listWorkflowTypes: vi.fn(), pauseRuntime: vi.fn(), resumeRuntime: vi.fn(),
       explore: vi.fn(), removeRepo: vi.fn(),
     },
   }
@@ -27,7 +28,7 @@ const global: GlobalSettings = {
   limits: { agent_timeout_s: 1200, agent_max_turns: 60, check_timeout_s: 600, run_max_cost_usd: 5, run_max_duration_s: 7200 },
 }
 const none = { agent_timeout_s: null, agent_max_turns: null, check_timeout_s: null, run_max_cost_usd: null, run_max_duration_s: null }
-const overrides: RepoSettings = { repo: null, base_branch: null, max_concurrent: null, default_model: null, limits: { ...none, agent_max_turns: 100 } }
+const overrides: RepoSettings = { repo: null, base_branch: null, max_concurrent: null, default_model: null, limits: { ...none, agent_max_turns: 100 }, default_workflow: null }
 const view = (o: RepoSettings): RepoSettingsView => ({
   overrides: o,
   effective: { repo: null, base_branch: null, poll_interval_s: 30, max_concurrent: o.max_concurrent ?? 3, default_model: o.default_model ?? global.default_model, limits: { ...global.limits, ...(o.limits.agent_max_turns ? { agent_max_turns: o.limits.agent_max_turns } : {}) } },
@@ -46,7 +47,8 @@ beforeEach(() => {
   m.getGlobalSettings.mockResolvedValue(global)
   m.getDoctor.mockResolvedValue({ ok: true, checks: [{ id: 'repo', label: 'Repo', status: 'ok', detail: 'fine', fix: null }] })
   m.getRuntime.mockResolvedValue(RUNTIME)
-  m.listFactories.mockResolvedValue([{ name: 'default' }, { name: 'strict' }])
+  m.listWorkflows.mockResolvedValue([wf('default', 1, { name: 'Development' }), wf('triage', 2, { name: 'Triage' }), wf('off', null)])
+  m.listWorkflowTypes.mockResolvedValue(TYPES)
 })
 
 describe('RepoSettingsPage', () => {
@@ -78,7 +80,7 @@ describe('RepoSettingsPage', () => {
     expect(repo).toBe('widgets')
     expect(body).toEqual({
       repo: null, base_branch: null, max_concurrent: null, default_model: null,
-      limits: { ...none, agent_timeout_s: 2700 },
+      limits: { ...none, agent_timeout_s: 2700 }, default_workflow: null,
     })
   })
 
@@ -132,5 +134,20 @@ describe('RepoSettingsPage', () => {
     renderPage()
     expect(await screen.findByTestId('repo-missing')).toBeInTheDocument()
     expect(m.getRepoSettings).not.toHaveBeenCalled()
+  })
+})
+
+describe('Default workflow', () => {
+  it('offers active workflows plus auto, and saves the choice', async () => {
+    m.saveRepoSettings.mockImplementation(async (_r: string, b: RepoSettings) => view(b))
+    renderPage()
+    const trigger = await screen.findByTestId('settings-default-workflow')
+    expect(trigger).toHaveTextContent('First active dev workflow (auto)')
+    await userEvent.click(trigger)
+    expect(screen.queryByRole('option', { name: /off/ })).not.toBeInTheDocument() // inactive
+    await userEvent.click(await screen.findByRole('option', { name: /Triage/ }))
+    await userEvent.click(screen.getByTestId('settings-save'))
+    await waitFor(() => expect(m.saveRepoSettings).toHaveBeenCalled())
+    expect((m.saveRepoSettings.mock.calls[0] as [string, RepoSettings])[1].default_workflow).toBe('triage')
   })
 })

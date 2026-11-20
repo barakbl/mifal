@@ -1,7 +1,8 @@
 import { createStore, type StoreApi } from 'zustand/vanilla'
 import type {
-  Factory, FactoryEdge, FactoryNode, NodeType, Outcome, Position,
+  WorkflowGraph, NodeType, Outcome, Position,
 } from '@/lib/api/types'
+import type { WorkflowEdge, WorkflowNode } from './graph-types'
 import {
   copySelection, pasteInto, type ClipboardPayload, type PasteResult,
 } from './clipboard'
@@ -28,7 +29,7 @@ export type NodePatch = Partial<{
   feedback_target: string | null
 }>
 
-export type EdgePatch = Partial<Pick<FactoryEdge, 'label' | 'max_retries' | 'outcome'>>
+export type EdgePatch = Partial<Pick<WorkflowEdge, 'label' | 'max_retries' | 'outcome'>>
 
 interface CommitOpts {
   /** Edits sharing a key coalesce into one history entry */
@@ -39,14 +40,14 @@ interface CommitOpts {
 }
 
 export interface EditorState {
-  factory: Factory
+  graph: WorkflowGraph
   savedJson: string
   dirty: boolean
-  /** increments on every factory change (incl. undo/redo) */
+  /** increments on every graph change (incl. undo/redo) */
   rev: number
   selection: Selection
-  past: Factory[]
-  future: Factory[]
+  past: WorkflowGraph[]
+  future: WorkflowGraph[]
   gesture: { key: string; at: number } | null
 
   // selection
@@ -66,11 +67,10 @@ export interface EditorState {
   deleteSelection: () => void
   connect: (
     source: string, outcome: Outcome | null | undefined, target: string,
-    extra?: Partial<Pick<FactoryEdge, 'label' | 'max_retries'>>,
+    extra?: Partial<Pick<WorkflowEdge, 'label' | 'max_retries'>>,
   ) => ConnectionCheck & { edgeId?: string }
   reconnect: (edgeId: string, change: { source?: string; target?: string; outcome?: Outcome }) => ConnectionCheck
   updateEdge: (id: string, patch: EdgePatch, opts?: { coalesce?: boolean }) => ConnectionCheck
-  updateMeta: (patch: Partial<Pick<Factory, 'description'>>) => void
   duplicateSelection: () => PasteResult | null
   copySelection: () => ClipboardPayload | null
   paste: (payload: ClipboardPayload, offset?: Position) => PasteResult | null
@@ -83,16 +83,16 @@ export interface EditorState {
   canRedo: () => boolean
 
   // lifecycle
-  load: (factory: Factory) => void
+  load: (graph: WorkflowGraph) => void
   /** Replace content (e.g. draft restore). Keeps saved baseline; resets history. */
-  replaceFactory: (factory: Factory) => void
+  replaceGraph: (graph: WorkflowGraph) => void
   /** Mark current (or given) content as the saved baseline. */
-  markSaved: (factory?: Factory) => void
+  markSaved: (graph?: WorkflowGraph) => void
 }
 
-const ser = (f: Factory) => JSON.stringify(f)
+const ser = (f: WorkflowGraph) => JSON.stringify(f)
 
-function prune(sel: Selection, f: Factory): Selection {
+function prune(sel: Selection, f: WorkflowGraph): Selection {
   const n = new Set(f.nodes.map((x) => x.id))
   const e = new Set(f.edges.map((x) => x.id))
   const nodes = sel.nodes.filter((id) => n.has(id))
@@ -102,18 +102,24 @@ function prune(sel: Selection, f: Factory): Selection {
 
 export type EditorStore = StoreApi<EditorState>
 
-export function createEditorStore(initial: Factory, now: () => number = Date.now): EditorStore {
+/** `readOnly` stores (a viewed old version) ignore every edit. */
+export function createEditorStore(
+  initial: WorkflowGraph,
+  now: () => number = Date.now,
+  { readOnly = false }: { readOnly?: boolean } = {},
+): EditorStore {
   return createStore<EditorState>()((set, get) => {
-    const commit = (next: Factory, opts: CommitOpts = {}) => {
+    const commit = (next: WorkflowGraph, opts: CommitOpts = {}) => {
+      if (readOnly) return
       const s = get()
-      if (next === s.factory) return
+      if (next === s.graph) return
       const g = s.gesture
       const coalesce = !!(
         opts.key && g && g.key === opts.key && (opts.windowMs == null || now() - g.at <= opts.windowMs)
       )
-      const past = coalesce ? s.past : [...s.past, s.factory].slice(-MAX_HISTORY)
+      const past = coalesce ? s.past : [...s.past, s.graph].slice(-MAX_HISTORY)
       set({
-        factory: next,
+        graph: next,
         past,
         future: [],
         gesture: opts.key ? { key: opts.key, at: now() } : null,
@@ -123,8 +129,8 @@ export function createEditorStore(initial: Factory, now: () => number = Date.now
       })
     }
 
-    const mapNode = (id: string, fn: (n: FactoryNode) => FactoryNode): Factory => {
-      const f = get().factory
+    const mapNode = (id: string, fn: (n: WorkflowNode) => WorkflowNode): WorkflowGraph => {
+      const f = get().graph
       return { ...f, nodes: f.nodes.map((n) => (n.id === id ? fn(n) : n)) }
     }
 
@@ -134,9 +140,9 @@ export function createEditorStore(initial: Factory, now: () => number = Date.now
       if (!stack.length) return false
       const target = stack[stack.length - 1]
       const rest = stack.slice(0, -1)
-      const other = [...(from === 'past' ? s.future : s.past), s.factory].slice(-MAX_HISTORY)
+      const other = [...(from === 'past' ? s.future : s.past), s.graph].slice(-MAX_HISTORY)
       set({
-        factory: target,
+        graph: target,
         past: from === 'past' ? rest : other,
         future: from === 'past' ? other : rest,
         gesture: null,
@@ -148,7 +154,7 @@ export function createEditorStore(initial: Factory, now: () => number = Date.now
     }
 
     return {
-      factory: initial,
+      graph: initial,
       savedJson: ser(initial),
       dirty: false,
       rev: 0,
@@ -173,13 +179,13 @@ export function createEditorStore(initial: Factory, now: () => number = Date.now
       },
       selectEdge: (id) => get().setSelection({ nodes: [], edges: [id] }),
       selectAll: () => {
-        const f = get().factory
+        const f = get().graph
         get().setSelection({ nodes: f.nodes.map((n) => n.id), edges: f.edges.map((e) => e.id) })
       },
       clearSelection: () => get().setSelection({ nodes: [], edges: [] }),
 
       addNode: (type, position, opts) => {
-        const f = get().factory
+        const f = get().graph
         const node = newNode(type, f, position)
         commit(
           { ...f, nodes: [...f.nodes, node] },
@@ -189,7 +195,7 @@ export function createEditorStore(initial: Factory, now: () => number = Date.now
       },
 
       updateNode: (id, patch, opts) => {
-        const f = get().factory
+        const f = get().graph
         const cur = f.nodes.find((n) => n.id === id)
         if (!cur) return
         const changed = Object.entries(patch).some(
@@ -199,13 +205,13 @@ export function createEditorStore(initial: Factory, now: () => number = Date.now
         const next = mapNode(id, (n) => {
           const out = { ...n } as Record<string, unknown>
           for (const [k, v] of Object.entries(patch)) if (k in n || (k === 'feedback_target' && n.type === 'start')) out[k] = v
-          return out as unknown as FactoryNode
+          return out as unknown as WorkflowNode
         })
         commit(next, opts?.coalesce ? { key: `text:${id}:${Object.keys(patch).join(',')}`, windowMs: TEXT_COALESCE_MS } : {})
       },
 
       moveNodes: (positions) => {
-        const f = get().factory
+        const f = get().graph
         const ids = Object.keys(positions).sort()
         let changed = false
         const nodes = f.nodes.map((n) => {
@@ -220,7 +226,7 @@ export function createEditorStore(initial: Factory, now: () => number = Date.now
       },
 
       applyPositions: (positions) => {
-        const f = get().factory
+        const f = get().graph
         let changed = false
         const nodes = f.nodes.map((n) => {
           const p = positions[n.id]
@@ -234,7 +240,7 @@ export function createEditorStore(initial: Factory, now: () => number = Date.now
       },
 
       deleteNodes: (ids) => {
-        const f = get().factory
+        const f = get().graph
         const del = new Set(ids)
         if (!f.nodes.some((n) => del.has(n.id))) return
         commit({
@@ -245,14 +251,14 @@ export function createEditorStore(initial: Factory, now: () => number = Date.now
       },
 
       deleteEdges: (ids) => {
-        const f = get().factory
+        const f = get().graph
         const del = new Set(ids)
         if (!f.edges.some((e) => del.has(e.id))) return
         commit({ ...f, edges: f.edges.filter((e) => !del.has(e.id)) })
       },
 
       deleteSelection: () => {
-        const { selection, factory: f } = get()
+        const { selection, graph: f } = get()
         const dn = new Set(selection.nodes)
         const de = new Set(selection.edges)
         if (!dn.size && !de.size) return
@@ -264,14 +270,14 @@ export function createEditorStore(initial: Factory, now: () => number = Date.now
       },
 
       connect: (source, outcomeIn, target, extra) => {
-        const f = get().factory
+        const f = get().graph
         // default: the first outcome with no connection yet, else the first one (parallel fan-out)
         const all = freeOutcomes(f, source)
         const used = new Set(f.edges.filter((e) => e.source === source).map((e) => e.outcome))
         const outcome = outcomeIn ?? all.find((o) => !used.has(o)) ?? all[0]
         const check = canConnect(f, source, outcome, target)
         if (!check.ok) return check
-        const edge: FactoryEdge = {
+        const edge: WorkflowEdge = {
           id: genEdgeId(f.edges.map((e) => e.id)),
           source, target, outcome: outcome!,
           label: extra?.label ?? null,
@@ -282,7 +288,7 @@ export function createEditorStore(initial: Factory, now: () => number = Date.now
       },
 
       reconnect: (edgeId, change) => {
-        const f = get().factory
+        const f = get().graph
         const cur = f.edges.find((e) => e.id === edgeId)
         if (!cur) return { ok: false, reason: 'Unknown connection' }
         const source = change.source ?? cur.source
@@ -295,7 +301,7 @@ export function createEditorStore(initial: Factory, now: () => number = Date.now
       },
 
       updateEdge: (id, patch, opts) => {
-        const f = get().factory
+        const f = get().graph
         const cur = f.edges.find((e) => e.id === id)
         if (!cur) return { ok: false, reason: 'Unknown connection' }
         if (patch.outcome && patch.outcome !== cur.outcome) {
@@ -311,23 +317,17 @@ export function createEditorStore(initial: Factory, now: () => number = Date.now
         return { ok: true }
       },
 
-      updateMeta: (patch) => {
-        const f = get().factory
-        if (patch.description === undefined || patch.description === f.description) return
-        commit({ ...f, description: patch.description }, { key: 'text:meta:description', windowMs: TEXT_COALESCE_MS })
-      },
-
-      copySelection: () => copySelection(get().factory, get().selection.nodes),
+      copySelection: () => copySelection(get().graph, get().selection.nodes),
 
       paste: (payload, offset) => {
-        const res = pasteInto(get().factory, payload, offset)
+        const res = pasteInto(get().graph, payload, offset)
         if (!res.nodeIds.length) return null
-        commit(res.factory, { selection: { nodes: res.nodeIds, edges: res.edgeIds } })
+        commit(res.graph, { selection: { nodes: res.nodeIds, edges: res.edgeIds } })
         return res
       },
 
       duplicateSelection: () => {
-        const payload = copySelection(get().factory, get().selection.nodes)
+        const payload = copySelection(get().graph, get().selection.nodes)
         return payload ? get().paste(payload, { x: 32, y: 32 }) : null
       },
 
@@ -340,20 +340,20 @@ export function createEditorStore(initial: Factory, now: () => number = Date.now
       canUndo: () => get().past.length > 0,
       canRedo: () => get().future.length > 0,
 
-      load: (factory) =>
+      load: (graph) =>
         set({
-          factory, savedJson: ser(factory), dirty: false, rev: 0,
+          graph, savedJson: ser(graph), dirty: false, rev: 0,
           selection: { nodes: [], edges: [] }, past: [], future: [], gesture: null,
         }),
-      replaceFactory: (factory) =>
+      replaceGraph: (graph) =>
         set((s) => ({
-          factory, past: [], future: [], gesture: null, rev: s.rev + 1,
-          dirty: ser(factory) !== s.savedJson, selection: { nodes: [], edges: [] },
+          graph, past: [], future: [], gesture: null, rev: s.rev + 1,
+          dirty: ser(graph) !== s.savedJson, selection: { nodes: [], edges: [] },
         })),
-      markSaved: (factory) => {
+      markSaved: (graph) => {
         const s = get()
-        const base = factory ?? s.factory
-        set({ savedJson: ser(base), dirty: ser(s.factory) !== ser(base) })
+        const base = graph ?? s.graph
+        set({ savedJson: ser(base), dirty: ser(s.graph) !== ser(base) })
       },
     }
   })

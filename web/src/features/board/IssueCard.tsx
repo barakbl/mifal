@@ -1,5 +1,5 @@
 import { memo, type CSSProperties, type HTMLAttributes, type Ref } from 'react'
-import { CheckIcon, ExternalLinkIcon, GitPullRequestIcon, MessageSquareReplyIcon, RotateCcwIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
+import { CheckIcon, CircleHelpIcon, ExternalLinkIcon, LockIcon, GitPullRequestIcon, MessageSquareReplyIcon, RotateCcwIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
 import { StatusDot } from '@/components/run-status'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -151,6 +151,24 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
           {feedback && (
             <span className="inline-flex items-center gap-1 rounded-full bg-status-warn/12 px-1.5 py-px text-[11px] font-medium text-status-warn ring-1 ring-status-warn/25 ring-inset">
               <MessageSquareReplyIcon className="size-3" aria-hidden /> PR feedback
+            </span>
+          )}
+          {card.needs_workflow && (
+            <span
+              data-testid={`needs-workflow-${card.number}`}
+              title="It carries a trigger label, but no workflow could be chosen. Send it to Ready on a workflow."
+              className="inline-flex items-center gap-1 rounded-full bg-status-warn/12 px-1.5 py-px text-[11px] font-medium text-status-warn ring-1 ring-status-warn/25 ring-inset"
+            >
+              <CircleHelpIcon className="size-3" aria-hidden /> needs a workflow
+            </span>
+          )}
+          {card.workflow_id && column?.kind === 'backlog' && (
+            <span
+              data-testid={`claimed-${card.number}`}
+              title="Claimed by this workflow"
+              className="inline-flex items-center gap-1 rounded-full bg-brand/10 px-1.5 py-px text-[11px] font-medium text-brand ring-1 ring-brand/20 ring-inset"
+            >
+              <LockIcon className="size-3" aria-hidden /> claimed
             </span>
           )}
           {run?.attempt_label && (

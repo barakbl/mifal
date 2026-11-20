@@ -9,7 +9,7 @@ from typing import Annotated, Protocol
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi import Path as PathParam
-from fastapi.responses import JSONResponse, PlainTextResponse, Response
+from fastapi.responses import PlainTextResponse, Response
 from pydantic import BaseModel, ValidationError
 from sqlalchemy import Engine
 from sqlmodel import Session
@@ -20,7 +20,7 @@ from .. import graph, settings as settings_mod
 from ..config import Project
 from ..db import IssueRow
 from ..runtime.bus import ScopedBus
-from ..runtime.engine import GitHubNotConfigured
+from ..runtime.engine import GitHubNotConfigured, IssueClaimedElsewhere, WorkflowInactive
 from ..runtime.paths import (
     BLOB_RE,
     DIFF_PATCH,
@@ -36,16 +36,13 @@ from ..runtime.trace import read_trace
 from ..schemas import (
     STEP_ID_PATTERN,
     TICKET_PATTERN,
-    ActivationError,
-    ActiveFactoryRequest,
-    Board,
     CheckRunResult,
     DiffFileStat,
     DoctorReport,
-    Factory,
+    WorkflowGraph,
     IssueComment,
     IssueDetail,
-    MoveIssueRequest,
+    MoveIssueRequestV4,
     RetryRequest,
     RunDetail,
     RunEvent,
@@ -56,11 +53,10 @@ from ..schemas import (
     RuntimeStatus,
     StepDetail,
     TracePage,
-    ValidationIssue,
     VerdictOutput,
 )
-from ..store import FactoryInvalid, FactoryNotFound, load_factory_file
-from .deps import ctx_of, resolve_ctx
+from ..workflows import WorkflowInvalid, WorkflowStore
+from .deps import ApiError, ctx_of, resolve_ctx
 
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_TRACE_LIMIT = 1000
@@ -91,11 +87,13 @@ class RuntimeLike(Protocol):
 
     async def resume(self) -> RuntimeStatus: ...
 
-    def active_factory(self) -> str | None: ...
+    def active_workflows(self) -> list[str]: ...
 
-    def set_active_factory(self, name: str | None) -> None: ...
+    async def set_active_version(self, workflow_id: str, version: int | None) -> None: ...
 
-    async def move_issue(self, number: int, req: MoveIssueRequest) -> None: ...
+    async def move_issue(self, number: int, req: MoveIssueRequestV4) -> str | None: ...
+
+    async def claim_issue(self, number: int, workflow_id: str) -> None: ...
 
     async def cancel_issue(self, number: int) -> RunSummary: ...
 
@@ -157,11 +155,6 @@ def _step_dir(request: Request, ticket: str, seq: int, step_id: str) -> tuple[Ru
 # -- board + issues ----------------------------------------------------------------------------
 
 
-@router.get("/board")
-def get_board(request: Request) -> Board:
-    return board_mod.build_board(_project(request), _engine(request), _runtime(request))
-
-
 @router.post("/sync")
 async def sync(request: Request) -> RuntimeStatus:
     return await _runtime(request).sync_now()
@@ -207,18 +200,19 @@ async def get_issue(number: IssueParam, request: Request) -> IssueDetail:
     return detail
 
 
-@router.post("/issues/{number}/move")
-async def move_issue(number: IssueParam, body: MoveIssueRequest, request: Request) -> Board:
-    runtime = _runtime(request)
-    try:
-        await runtime.move_issue(number, body)
-    except GitHubNotConfigured as exc:
-        raise HTTPException(409, str(exc)) from exc
-    except LookupError as exc:
-        raise HTTPException(404, str(exc) or f"issue #{number} not found") from exc
-    except ValueError as exc:
-        raise HTTPException(409, str(exc)) from exc
-    return await asyncio.to_thread(board_mod.build_board, _project(request), _engine(request), runtime)
+def issue_error_response(exc: Exception, number: int) -> HTTPException | ApiError | None:
+    """Map the engine's issue-action exceptions to HTTP errors (None = not one of ours)."""
+    if isinstance(exc, GitHubNotConfigured):
+        return HTTPException(409, str(exc))
+    if isinstance(exc, IssueClaimedElsewhere):
+        return ApiError(409, str(exc), "claimed", owner=getattr(exc, "owner", None))
+    if isinstance(exc, WorkflowInactive):
+        return ApiError(409, str(exc), "workflow_inactive")
+    if isinstance(exc, LookupError):
+        return HTTPException(404, str(exc) or f"issue #{number} not found")
+    if isinstance(exc, ValueError):
+        return HTTPException(409, str(exc))
+    return None
 
 
 @router.post("/issues/{number}/cancel")
@@ -256,18 +250,18 @@ def list_runs(
 def get_run(ticket: TicketParam, seq: SeqParam, request: Request) -> RunDetail:
     record = _load_record(request, ticket, seq)
     paths = _paths(request)
-    factory: Factory | None = None
-    snapshot = paths.run_factory(ticket, seq)
+    workflow: WorkflowGraph | None = None
+    snapshot = paths.run_snapshot(ticket, seq)
     if snapshot.is_file():
         try:
-            factory = load_factory_file(snapshot)
-        except FactoryInvalid:
-            factory = None
+            workflow = graph.load_graph_file(snapshot)
+        except WorkflowInvalid:
+            workflow = None
     run_dir = paths.run_dir(ticket, seq).relative_to(_project(request).root)
     return RunDetail(
         record=record,
-        factory=factory,
-        columns=board_mod.flow_columns(factory) if factory else [],
+        workflow=workflow,
+        columns=board_mod.flow_columns(workflow) if workflow else [],
         run_dir=run_dir.as_posix(),
     )
 
@@ -409,33 +403,6 @@ async def resume_runtime(request: Request) -> RuntimeStatus:
     return await _runtime(request).resume()
 
 
-def _activation_error(name: str, issues: list[ValidationIssue]) -> JSONResponse:
-    errors = [i for i in issues if i.severity == "error"]
-    shown = "; ".join(i.message for i in errors[:MAX_ERRORS_IN_DETAIL])
-    more = len(errors) - MAX_ERRORS_IN_DETAIL
-    if more > 0:
-        shown += f"; and {more} more"
-    s = "" if len(errors) == 1 else "s"
-    body = ActivationError(detail=f"Factory {name!r} has {len(errors)} error{s}: {shown}", issues=issues)
-    return JSONResponse(status_code=422, content=body.model_dump(mode="json"))
-
-
-@router.put("/runtime/active-factory", response_model=RuntimeStatus, responses={422: {"model": ActivationError}})
-def set_active_factory(body: ActiveFactoryRequest, request: Request) -> Response:
-    runtime = _runtime(request)
-    try:
-        issues = graph.validate_saved_factory(_project(request), _engine(request), body.name)
-    except FactoryNotFound as exc:
-        raise HTTPException(404, f"factory {body.name!r} not found") from exc
-    except FactoryInvalid as exc:
-        issue = ValidationIssue(severity="error", code="invalid-file", message=str(exc))
-        return _activation_error(body.name, [issue])
-    if any(i.severity == "error" for i in issues):
-        return _activation_error(body.name, issues)
-    runtime.set_active_factory(body.name)
-    return JSONResponse(runtime.status().model_dump(mode="json"))
-
-
 # -- settings, doctor, explore -----------------------------------------------------------------
 
 
@@ -446,6 +413,9 @@ def get_settings(request: Request) -> RepoSettingsView:
 
 @router.put("/settings")
 def put_settings(body: RepoSettings, request: Request) -> RepoSettingsView:
+    default = body.default_workflow
+    if default is not None and not WorkflowStore(_project(request)).exists(default):
+        raise HTTPException(422, f"default workflow {default!r} does not exist")
     saved = settings_mod.save_repo_settings(_project(request), body)
     bus = _bus(request)
     bus.runtime()

@@ -1,7 +1,7 @@
 """Explorer: the brief for the read-only explorer agent and `materialize` (docs/phase2.md §9).
 
 `materialize` turns an `ExplorerOutput` into files under `.mifal/`: `context/repo.md`, JSON-emitting
-check scripts, tailored agent copies and a new *draft-only* factory. It never activates anything.
+check scripts, tailored agent copies and a new *inactive* workflow. It never activates anything.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ import re
 import shlex
 import stat
 import subprocess
+from datetime import datetime, timezone
 from importlib import resources
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -24,12 +25,14 @@ from .checks import scan_checks
 from .config import Project
 from .runtime.paths import slugify
 from .schemas import (
-    Factory,
     ExploreResult,
     ExplorerOutput,
+    WorkflowGraph,
+    WorkflowMeta,
 )
-from .store import FactoryStore, load_template
-from .util import atomic_write
+from .templates import load_template
+from .util import atomic_write, iso
+from .workflows import WorkflowStore
 
 if TYPE_CHECKING:  # pragma: no cover
     from .runtime.brief import Brief
@@ -356,7 +359,18 @@ def _tailored_agent(project: Project, base_file: str, slug: str, repo: str, note
     return f"{stem}-{slug}.md", f"---\n{front}\n---\n\n{body.lstrip()}\n"
 
 
-def _pick_slug(store: FactoryStore, base: str) -> str:
+def _pick_file_slug(project: Project, base: str) -> str:
+    """Suffix for the agent/check files of one explore run (`-widgets`, `-widgets-2`, …): never overwrites."""
+    slug, n = base, 2
+    while (project.agents_dir / f"agent-planner-{slug}.md").exists() or (
+        project.checks_dir / f"{slug}-test.sh"
+    ).exists():
+        slug = f"{base}-{n}"
+        n += 1
+    return slug
+
+
+def _pick_slug(store: WorkflowStore, base: str) -> str:
     slug, n = base, 2
     while store.exists(slug) or store.dir(slug).exists():
         slug = f"{base}-{n}"
@@ -364,14 +378,14 @@ def _pick_slug(store: FactoryStore, base: str) -> str:
     return slug
 
 
-def _tailored_factory(
-    template: Factory,
+def _tailored_graph(
+    template: WorkflowGraph,
     slug: str,
     check_ids: dict[str, int | None],
     chain: list[tuple[str, str]],
     reviewers: list[str],
     agent_files: dict[str, str],
-) -> Factory:
+) -> WorkflowGraph:
     """Lay out Start → Planner → Coder → checks… → reviewers (parallel) → Join → End."""
     start = next(n for n in template.nodes if n.type == "start")
     end = next(n for n in template.nodes if n.type == "end")
@@ -424,14 +438,7 @@ def _tailored_factory(
     edge("n_join", "n_end", "pass")
     edge("n_join", "n_code", "fail", "mifal:changes-requested", 3)
 
-    parts = ["Plan", "code", *(_KIND_TITLE[k].lower() for k, _ in chain), f"{n} review" + ("s" if n != 1 else "")]
-    return Factory.model_validate({
-        "schema_version": 1,
-        "name": slug,
-        "description": f"Tailored by the explorer: {' → '.join(parts)}",
-        "nodes": nodes,
-        "edges": edges,
-    })
+    return WorkflowGraph.model_validate({"schema_version": 1, "nodes": nodes, "edges": edges})
 
 
 def _rel(project: Project, path: Path) -> str:
@@ -458,10 +465,12 @@ def _repo_md(out: ExplorerOutput) -> str:
 
 
 def materialize(project: Project, out: ExplorerOutput, engine: Engine, step_dir: Path) -> ExploreResult:
-    """Write everything described in docs/phase2.md §9. Never activates the new factory."""
-    store = FactoryStore(project)
+    """Write everything described in docs/phase2.md §9. The suggested flow becomes a new INACTIVE workflow
+    (`explored`, deduped) with the tailored graph as v1; nothing is ever activated."""
+    store = WorkflowStore(project)
     repo = repo_name(project)
-    slug = _pick_slug(store, repo_slug(project))
+    slug = _pick_file_slug(project, repo_slug(project))
+    wf_id = _pick_slug(store, "explored")
     written: list[Path] = []
 
     # 1. context/repo.md (explicit explore: overwrite)
@@ -499,25 +508,27 @@ def materialize(project: Project, out: ExplorerOutput, engine: Engine, step_dir:
         agent_files[key] = fname
         written.append(path)
 
-    # 4. factory: template as factory.yaml, tailored version as the draft
-    template = Factory.model_validate(
-        load_template({p: i for p, i in check_ids.items() if i is not None})
-    )
+    # 4. workflow: inactive, the tailored graph is v1
+    template = load_template("dev", {p: i for p, i in check_ids.items() if i is not None})
+    assert template is not None
     chain = [(k, check_paths[k]) for k in _CHAIN_KINDS if k in check_paths]
-    tailored = _tailored_factory(template, slug, check_ids, chain, reviewers, agent_files)
-    store.create(slug, template)
-    store.put_draft(slug, tailored)
-    written.append(store.file(slug))
-    written.append(store.draft_file(slug))
+    tailored = _tailored_graph(template, slug, check_ids, chain, reviewers, agent_files)
+    meta = WorkflowMeta(
+        id=wf_id, name=f"Explored ({repo})"[:80], description="Suggested by the explorer", type="dev",
+        created_at=iso(datetime.now(timezone.utc)),
+    )
+    store.create(meta, tailored, note="Suggested by the explorer")
+    written.append(store.dir(wf_id) / "workflow.yaml")
+    written.append(store.dir(wf_id) / "versions" / "v1.yaml")
 
     files = [_rel(project, p) for p in written]
-    _write_summary(step_dir, out, repo, slug, files, chain, reviewers)
-    return ExploreResult(factory_name=slug, files=files)
+    _write_summary(step_dir, out, repo, wf_id, files, chain, reviewers)
+    return ExploreResult(workflow_id=wf_id, files=files)
 
 
 def _write_summary(step_dir: Path, out: ExplorerOutput, repo: str, slug: str, files: list[str],
                    chain: list[tuple[str, str]], reviewers: list[str]) -> None:
-    lines = [f"# Explored {repo}", "", f"Created the draft factory **{slug}** (not activated).", ""]
+    lines = [f"# Explored {repo}", "", f"Created the workflow **{slug}** (not activated).", ""]
     if out.stack:
         lines += [f"**Stack:** {', '.join(out.stack)}", ""]
     if out.commands:
@@ -529,7 +540,7 @@ def _write_summary(step_dir: Path, out: ExplorerOutput, repo: str, slug: str, fi
         lines.append("")
     flow = ["Planner", "Coder", *(_KIND_TITLE[k] for k, _ in chain), f"{len(reviewers)} review(s)", "Done"]
     lines += [
-        "## Factory",
+        "## Workflow",
         "",
         " → ".join(flow),
         "",

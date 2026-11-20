@@ -13,7 +13,7 @@ vi.mock('@/lib/api/client', async (orig) => {
     ...mod,
     api: {
       getRun: vi.fn(), listRuns: vi.fn(), getRunEvents: vi.fn(), getStep: vi.fn(), getTrace: vi.fn(), getStepFile: vi.fn(),
-      cancelIssue: vi.fn(), retryIssue: vi.fn(), getBoard: vi.fn(),
+      cancelIssue: vi.fn(), retryIssue: vi.fn(), getWorkflowBoard: vi.fn(), listWorkflows: vi.fn(), listWorkflowTypes: vi.fn(),
     },
   }
 })
@@ -21,7 +21,7 @@ vi.mock('@/lib/api/events', () => ({ onTrace: () => () => {} }))
 
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 const summary = (seq: number): RunSummary => ({
-  ticket: '42', seq, kind: 'issue', status: seq === 3 ? 'running' : 'failed', factory_name: 'default', issue: null,
+  ticket: '42', seq, kind: 'issue', status: seq === 3 ? 'running' : 'failed', workflow_id: 'default', workflow_version: 1, issue: null,
   created_at: new Date().toISOString(), started_at: null, finished_at: null, duration_ms: null, cost_usd: 0.5, error: null, pr: null, current: [],
 })
 
@@ -189,9 +189,19 @@ describe('states', () => {
     const d = buildRun({ status: 'queued', started_at: null }, [])
     m.getRun.mockResolvedValue(d)
     m.listRuns.mockResolvedValue([summary(2)])
-    m.getBoard.mockResolvedValue({ cards: [{ number: 42, queue_pos: 3, run: { status: 'queued' } }, { number: 7, queue_pos: 1, run: { status: 'queued' } }] })
+    m.getWorkflowBoard.mockResolvedValue({ cards: [{ number: 42, queue_pos: 3, run: { status: 'queued' } }, { number: 7, queue_pos: 1, run: { status: 'queued' } }] })
     renderWithProviders(<RunView ticket="42" seq={2} onSelectSeq={() => {}} />)
     expect(await screen.findByText(/Waiting for a free slot · position 2/)).toBeInTheDocument()
     expect(screen.getByText(/This run is queued/)).toBeInTheDocument()
+  })
+
+  it('shows the workflow name and version in the header', async () => {
+    m.getRun.mockResolvedValue(buildRun({ status: 'queued', started_at: null }, []))
+    m.listRuns.mockResolvedValue([summary(2)])
+    m.getWorkflowBoard.mockResolvedValue({ cards: [] })
+    m.listWorkflows.mockResolvedValue([{ meta: { id: 'default', name: 'Development', type: 'dev' } }])
+    m.listWorkflowTypes.mockResolvedValue([{ id: 'dev', name: 'Development', icon: 'code', color: 'blue', builtin: true, has_template: true }])
+    renderWithProviders(<RunView ticket="42" seq={2} onSelectSeq={() => {}} />)
+    await waitFor(() => expect(screen.getByTestId('run-workflow')).toHaveTextContent(/Development\s*· v1/))
   })
 })

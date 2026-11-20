@@ -1,0 +1,10 @@
+# Template for workflow type `input`: Start -> one agent -> End.
+# `check: <path>` (none here) is resolved to a SQLite `check_id` at load time.
+schema_version: 1
+nodes:
+  - {id: n_start, type: start, name: Start, position: {x: 0, y: 0}, trigger_label: "mifal:ready", feedback_target: n_agent}
+  - {id: n_agent, type: agent, name: Planner, position: {x: 448, y: 0}, agent: agent-planner.md, model: null}
+  - {id: n_end, type: end, name: Done, position: {x: 896, y: 0}, final_label: "mifal:done"}
+edges:
+  - {id: e_start_agent, source: n_start, target: n_agent, outcome: done, label: null, max_retries: null}
+  - {id: e_agent_end, source: n_agent, target: n_end, outcome: done, label: null, max_retries: null}

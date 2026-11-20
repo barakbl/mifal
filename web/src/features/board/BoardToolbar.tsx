@@ -1,12 +1,12 @@
-import { GitBranchIcon, LoaderCircleIcon, RefreshCwIcon, WorkflowIcon } from 'lucide-react'
+import { GitBranchIcon, LoaderCircleIcon, PencilIcon, RefreshCwIcon } from 'lucide-react'
 import { Link } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useSyncNow } from '@/hooks/use-runtime'
 import { useLiveStatus } from '@/lib/api/events'
-import type { Board } from '@/lib/api/types'
+import type { Board, WorkflowSummary } from '@/lib/api/types'
 import { formatRelative, useNow } from '@/lib/format-run'
-import { repoPath, useRepoId } from '@/lib/repo'
+import { useRepoId, workflowEditorPath } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 
 function LiveIndicator() {
@@ -24,32 +24,33 @@ function LiveIndicator() {
   )
 }
 
-export function BoardToolbar({ board }: { board: Board }) {
+export function BoardToolbar({ board, summary }: { board: Board; summary?: WorkflowSummary }) {
   const sync = useSyncNow()
   const repo = useRepoId()
   const now = useNow(true, 15_000)
-  const factory = board.active_factory
+  const workflow = board.workflow
+  const version = board.workflow_version ?? summary?.meta.active_version ?? null
   return (
     <div className="flex items-center gap-2 sm:gap-3" data-testid="board-toolbar">
       <h1 className="flex min-w-0 items-center gap-1.5 font-mono text-sm font-semibold tracking-tight">
         <GitBranchIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
         <span className="truncate" data-testid="board-repo">{board.repo ?? 'No repository'}</span>
       </h1>
-      {factory && (
+      {workflow && (
         <Tooltip>
           <TooltipTrigger
             render={
               <Link
-                to={repoPath(repo, `/f/${encodeURIComponent(factory)}`)}
-                data-testid="active-factory-chip"
+                to={workflowEditorPath(repo, workflow)}
+                data-testid="active-workflow-chip"
                 className="inline-flex h-6 max-w-40 shrink-0 items-center gap-1 rounded-full bg-muted px-2 text-xs font-medium text-foreground/80 ring-1 ring-border outline-none ring-inset hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring max-sm:max-w-28"
               />
             }
           >
-            <WorkflowIcon className="size-3 shrink-0" aria-hidden />
-            <span className="truncate">{factory}</span>
+            <PencilIcon className="size-3 shrink-0" aria-hidden />
+            <span className="truncate">{summary?.meta.name ?? workflow}{version != null && <span className="ml-1 text-muted-foreground tabular-nums">v{version}</span>}</span>
           </TooltipTrigger>
-          <TooltipContent>Active factory: open in the editor</TooltipContent>
+          <TooltipContent>Running version{version != null ? ` v${version}` : ''}: open the workflow in the editor</TooltipContent>
         </Tooltip>
       )}
       <div className="flex-1" />

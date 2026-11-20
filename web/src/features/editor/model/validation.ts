@@ -1,5 +1,6 @@
 import { NODE_OUTCOMES } from '@/lib/api/types'
-import type { CheckSummary, Factory, FactoryNode } from '@/lib/api/types'
+import type { CheckSummary, WorkflowGraph } from '@/lib/api/types'
+import type { WorkflowNode } from './graph-types'
 
 export type Severity = 'error' | 'warning'
 
@@ -18,9 +19,9 @@ export interface ValidationContext {
 }
 
 /** Nodes reachable from the given start ids following any edge. */
-export function reachableFrom(factory: Factory, startIds: string[]): Set<string> {
+export function reachableFrom(graph: WorkflowGraph, startIds: string[]): Set<string> {
   const adj = new Map<string, string[]>()
-  for (const e of factory.edges) {
+  for (const e of graph.edges) {
     const list = adj.get(e.source)
     if (list) list.push(e.target)
     else adj.set(e.source, [e.target])
@@ -36,40 +37,40 @@ export function reachableFrom(factory: Factory, startIds: string[]): Set<string>
   return seen
 }
 
-export function validateFactory(factory: Factory, ctx: ValidationContext = {}): Issue[] {
+export function validateGraph(graph: WorkflowGraph, ctx: ValidationContext = {}): Issue[] {
   const issues: Issue[] = []
-  const nodeById = new Map(factory.nodes.map((n) => [n.id, n]))
+  const nodeById = new Map(graph.nodes.map((n) => [n.id, n]))
   const push = (i: Issue) => issues.push(i)
 
   // 1. exactly one start
-  const starts = factory.nodes.filter((n) => n.type === 'start')
+  const starts = graph.nodes.filter((n) => n.type === 'start')
   if (starts.length === 0) {
-    push({ severity: 'error', code: 'no-start', message: 'Add a Start node: every factory needs exactly one.' })
+    push({ severity: 'error', code: 'no-start', message: 'Add a Start node: every workflow needs exactly one.' })
   } else if (starts.length > 1) {
     for (const s of starts) {
       push({
         severity: 'error', code: 'multiple-start', nodeId: s.id,
-        message: `A factory can only have one Start node (found ${starts.length}).`,
+        message: `A workflow can only have one Start node (found ${starts.length}).`,
       })
     }
   }
 
   // 2. reachability (warning) + end presence (warning)
   if (starts.length > 0) {
-    const reach = reachableFrom(factory, starts.map((s) => s.id))
-    for (const n of factory.nodes) {
+    const reach = reachableFrom(graph, starts.map((s) => s.id))
+    for (const n of graph.nodes) {
       if (!reach.has(n.id)) {
         push({ severity: 'warning', code: 'unreachable', nodeId: n.id, message: `"${n.name || 'Unnamed'}" is not reachable from Start.` })
       }
     }
   }
-  if (factory.nodes.length > 0 && !factory.nodes.some((n) => n.type === 'end')) {
+  if (graph.nodes.length > 0 && !graph.nodes.some((n) => n.type === 'end')) {
     push({ severity: 'warning', code: 'no-end', message: 'No End node: issues will never finish.' })
   }
 
   // 3. names unique + non-empty
-  const byName = new Map<string, FactoryNode[]>()
-  for (const n of factory.nodes) {
+  const byName = new Map<string, WorkflowNode[]>()
+  for (const n of graph.nodes) {
     const trimmed = n.name.trim()
     if (!trimmed) {
       push({ severity: 'error', code: 'empty-name', nodeId: n.id, message: 'Node name cannot be empty.' })
@@ -88,7 +89,7 @@ export function validateFactory(factory: Factory, ctx: ValidationContext = {}): 
 
   // 4. required fields
   const checkById = ctx.checks ? new Map(ctx.checks.map((c) => [c.id, c])) : null
-  for (const n of factory.nodes) {
+  for (const n of graph.nodes) {
     const label = n.name.trim() || 'Unnamed'
     if (n.type === 'agent' && !n.agent) {
       push({ severity: 'error', code: 'agent-missing', nodeId: n.id, message: `"${label}" has no agent selected.` })
@@ -118,7 +119,7 @@ export function validateFactory(factory: Factory, ctx: ValidationContext = {}): 
 
   // 6 + 7. edges: valid outcomes, duplicate edges, end has no outputs, dangling
   const seenOutcome = new Set<string>()
-  for (const e of factory.edges) {
+  for (const e of graph.edges) {
     const src = nodeById.get(e.source)
     const tgt = nodeById.get(e.target)
     if (!src || !tgt) {
@@ -143,11 +144,11 @@ export function validateFactory(factory: Factory, ctx: ValidationContext = {}): 
   }
 
   // 5. required outgoing edges
-  for (const n of factory.nodes) {
-    const outs = new Set(factory.edges.filter((e) => e.source === n.id).map((e) => e.outcome))
+  for (const n of graph.nodes) {
+    const outs = new Set(graph.edges.filter((e) => e.source === n.id).map((e) => e.outcome))
     const label = n.name.trim() || 'Unnamed'
     if (n.type === 'join') {
-      const inputs = new Set(factory.edges.filter((e) => e.target === n.id).map((e) => e.source))
+      const inputs = new Set(graph.edges.filter((e) => e.target === n.id).map((e) => e.source))
       if (inputs.size < 2) {
         push({ severity: 'warning', code: 'join-inputs', nodeId: n.id, message: `"${label}" joins ${inputs.size} branch${inputs.size === 1 ? '' : 'es'}; connect at least two parallel branches.` })
       }

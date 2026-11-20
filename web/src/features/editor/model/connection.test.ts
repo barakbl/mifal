@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { canConnect, connectableOutcomes, connectableTargets, freeOutcomes } from './connection'
-import { sampleFactory } from './fixtures'
+import { sampleGraph } from './fixtures'
 
 describe('connection rules', () => {
-  const f = sampleFactory()
+  const f = sampleGraph()
   it('rejects outcomes invalid for the source type', () => {
     expect(canConnect(f, 'n_code', 'pass', 'n_end').ok).toBe(false)
     expect(canConnect(f, 'n_tests', 'done', 'n_end').ok).toBe(false)
@@ -16,7 +16,7 @@ describe('connection rules', () => {
     expect(canConnect(f, 'n_plan', 'done', e2.target, 'e_2').ok).toBe(true)
   })
   it('join nodes emit pass / fail', () => {
-    const g = sampleFactory()
+    const g = sampleGraph()
     g.nodes.push({ id: 'n_join', type: 'join', name: 'All reviews', position: { x: 0, y: 0 } })
     expect(freeOutcomes(g, 'n_join')).toEqual(['pass', 'fail'])
     expect(canConnect(g, 'n_join', 'done', 'n_end').ok).toBe(false)
@@ -27,12 +27,12 @@ describe('connection rules', () => {
     expect(freeOutcomes(f, 'n_end')).toEqual([])
   })
   it('allows self loops and cycles', () => {
-    const g = sampleFactory()
+    const g = sampleGraph()
     g.edges = g.edges.filter((e) => e.id !== 'e_5')
     expect(canConnect(g, 'n_tests', 'fail', 'n_tests').ok).toBe(true)
   })
   it('lists free outcomes and targets', () => {
-    const g = sampleFactory()
+    const g = sampleGraph()
     g.edges = g.edges.filter((e) => e.id !== 'e_5')
     expect(freeOutcomes(g, 'n_tests')).toEqual(['pass', 'fail'])
     const passTarget = g.edges.find((e) => e.source === 'n_tests' && e.outcome === 'pass')!.target

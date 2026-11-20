@@ -4,13 +4,15 @@ import { createBrowserRouter, Outlet, RouterProvider, useLocation } from 'react-
 import { CommandPalette } from '@/app/CommandPalette'
 import { GlobalCommands } from '@/app/GlobalCommands'
 import NotFound from '@/app/NotFound'
-import { LegacyRedirect, RepoLayout } from '@/app/RepoLayout'
+import { LegacyRedirect, LegacyWorkflowRedirect, RepoIndexRedirect, RepoLayout } from '@/app/RepoLayout'
 import { ThemeProvider } from '@/app/theme'
 import { MobileTabBar, TAB_BAR_PAD, hasOwnMobileChrome } from '@/components/mobile-tab-bar'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
-import FactoriesPage from '@/features/factories/FactoriesPage'
-import { NewFactoryDialog } from '@/features/factories/NewFactoryDialog'
+import { ActivationIssuesDialog, DeactivateDialog } from '@/features/workflows/activation'
+import { ImportWorkflowDialog } from '@/features/workflows/ImportWorkflowDialog'
+import { NewWorkflowDialog } from '@/features/workflows/NewWorkflowDialog'
+import WorkflowsPage from '@/features/workflows/WorkflowsPage'
 import { AddRepoDialog } from '@/features/repos/AddRepoDialog'
 import { RelocateRepoDialog } from '@/features/repos/RelocateRepoDialog'
 import BoardPage from '@/features/board/BoardPage'
@@ -47,7 +49,10 @@ function RootLayout() {
       <MobileTabBar />
       <GlobalCommands />
       <CommandPalette />
-      <NewFactoryDialog />
+      <NewWorkflowDialog />
+      <ImportWorkflowDialog />
+      <ActivationIssuesDialog />
+      <DeactivateDialog />
       <AddRepoDialog />
       <RelocateRepoDialog />
     </>
@@ -80,9 +85,12 @@ const router = createBrowserRouter([
         path: '/r/:repo',
         element: <RepoLayout />,
         children: [
-          { index: true, element: <BoardPage /> },
-          { path: 'factories', element: <FactoriesPage /> },
-          { path: 'f/:name', element: <EditorRoute /> },
+          { index: true, element: <RepoIndexRedirect /> },
+          { path: 'w/:workflow', element: <BoardPage /> },
+          { path: 'workflows', element: <WorkflowsPage /> },
+          { path: 'workflows/:id', element: <EditorRoute /> },
+          { path: 'factories', element: <LegacyWorkflowRedirect /> },
+          { path: 'f/:name', element: <LegacyWorkflowRedirect /> },
           {
             path: 'runs/:ticket/:seq',
             element: <Suspense fallback={<PageFallback label="Loading run" />}><RunPage /></Suspense>,
@@ -95,8 +103,9 @@ const router = createBrowserRouter([
         ],
       },
       // pre-multi-repo URLs: same page in the last-used repo
-      { path: '/factories', element: <LegacyRedirect to={() => '/factories'} /> },
-      { path: '/f/:name', element: <LegacyRedirect to={(p) => `/f/${encodeURIComponent(p.name ?? '')}`} /> },
+      { path: '/factories', element: <LegacyRedirect to={() => '/workflows'} /> },
+      { path: '/workflows', element: <LegacyRedirect to={() => '/workflows'} /> },
+      { path: '/f/:name', element: <LegacyRedirect to={(p) => `/workflows/${encodeURIComponent((p.name ?? '').toLowerCase())}`} /> },
       { path: '/runs/:ticket/:seq', element: <LegacyRedirect to={(p) => `/runs/${p.ticket}/${p.seq}`} /> },
       { path: '*', element: <NotFound /> },
     ],

@@ -68,8 +68,15 @@ class RuntimePaths:
     def run_json(self, ticket: str, seq: int) -> Path:
         return self.run_dir(ticket, seq) / "run.json"
 
-    def run_factory(self, ticket: str, seq: int) -> Path:
-        return self.run_dir(ticket, seq) / "factory.yaml"
+    def run_workflow(self, ticket: str, seq: int) -> Path:
+        """The graph snapshot a run executes (written at queue time)."""
+        return self.run_dir(ticket, seq) / "workflow.yaml"
+
+    def run_snapshot(self, ticket: str, seq: int) -> Path:
+        """`workflow.yaml`, or a phase-3 run's `factory.yaml` when only that exists."""
+        new = self.run_workflow(ticket, seq)
+        old = self.run_dir(ticket, seq) / "factory.yaml"
+        return old if not new.exists() and old.exists() else new
 
     def events(self, ticket: str, seq: int) -> Path:
         return self.run_dir(ticket, seq) / "events.jsonl"

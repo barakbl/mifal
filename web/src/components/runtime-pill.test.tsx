@@ -11,6 +11,6 @@ describe('pillModel', () => {
     expect(pillModel({ ...RUNTIME, needs_setup: ['gh_auth'] })).toMatchObject({ kind: 'setup', label: 'Setup needed' })
   })
   it('setup wins over other states', () => {
-    expect(pillModel({ ...RUNTIME, state: 'paused', needs_setup: ['no_active_factory'] }).kind).toBe('setup')
+    expect(pillModel({ ...RUNTIME, state: 'paused', needs_setup: ['no_active_workflow'] }).kind).toBe('setup')
   })
 })

@@ -37,7 +37,7 @@ export function AddNodeSheet() {
   const open = useEditorUi((s) => s.addSheetOpen)
   const set = useEditorUi((s) => s.set)
   const actions = useEditorActions()
-  const hasStart = useEditor((s) => s.factory.nodes.some((n) => n.type === 'start'))
+  const hasStart = useEditor((s) => s.graph.nodes.some((n) => n.type === 'start'))
   return (
     <ResponsiveSheet open={open} onOpenChange={(o) => set({ addSheetOpen: o })} title="Add a node" description="It will be placed in the middle of your view." testId="add-node-sheet">
       <ul className="grid gap-1">
@@ -76,8 +76,8 @@ export function NodeActionSheet() {
   const set = useEditorUi((s) => s.set)
   const store = useEditorStoreApi()
   const actions = useEditorActions()
-  const node = useEditor((s) => s.factory.nodes.find((n) => n.id === id))
-  const canConnect = useEditor((s) => (id ? freeOutcomes(s.factory, id).length > 0 : false))
+  const node = useEditor((s) => s.graph.nodes.find((n) => n.id === id))
+  const canConnect = useEditor((s) => (id ? freeOutcomes(s.graph, id).length > 0 : false))
   const close = () => set({ nodeSheetId: null })
   return (
     <ResponsiveSheet open={!!id && !!node} onOpenChange={(o) => !o && close()} title={node?.name || 'Node'} description="Node actions" testId="node-action-sheet">
@@ -129,9 +129,9 @@ export function ConnectSheet() {
 function ConnectFlow({ sourceId }: { sourceId: string }) {
   const store = useEditorStoreApi()
   const set = useEditorUi((s) => s.set)
-  const factory = useEditor((s) => s.factory)
-  const source = factory.nodes.find((n) => n.id === sourceId)
-  const free = freeOutcomes(factory, sourceId)
+  const graph = useEditor((s) => s.graph)
+  const source = graph.nodes.find((n) => n.id === sourceId)
+  const free = freeOutcomes(graph, sourceId)
   const [outcome, setOutcome] = useState<Outcome | null>(null)
   if (!source) return null
 
@@ -151,7 +151,7 @@ function ConnectFlow({ sourceId }: { sourceId: string }) {
       </div>
     )
   }
-  const targets = connectableTargets(factory, sourceId, outcome)
+  const targets = connectableTargets(graph, sourceId, outcome)
   return (
     <div className="grid gap-1">
       <p className="flex items-center gap-2 px-1 pb-1 text-sm text-muted-foreground">

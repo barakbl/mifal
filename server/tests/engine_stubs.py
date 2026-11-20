@@ -20,7 +20,8 @@ from mifal.runtime.engine import Runtime
 from mifal.runtime.paths import RuntimePaths
 from mifal.runtime.ports import CheckRequest, Ports
 from mifal.schemas import CheckRunResult, RepoSettings, RunRecord
-from mifal.settings import ACTIVE_FACTORY, save_repo_settings, set_setting
+from mifal.settings import save_repo_settings
+from mifal.workflows import WorkflowStore
 from mifal.vcs.git import GitCli
 
 
@@ -88,7 +89,8 @@ class Harness:
     defaults: dict[str, Any] = field(default_factory=dict)
     checks: ScriptedChecks = field(default_factory=ScriptedChecks)
     runtime_settings: dict[str, Any] = field(default_factory=dict)
-    factory: str = "default"
+    #: workflow to activate (version 1) on creation; None = leave every workflow inactive
+    workflow: str | None = "default"
 
     def __post_init__(self) -> None:
         self.root = self.tmp / "proj"
@@ -107,7 +109,8 @@ class Harness:
         self.agents = FakeAgentRunner(script)
         self.git = GitCli(self.root)
         self.ports = Ports(github=self.gh, git=self.git, agents=self.agents, checks=self.checks, fake=True)  # type: ignore[arg-type]
-        set_setting(self.engine, ACTIVE_FACTORY, self.factory)
+        if self.workflow is not None:
+            WorkflowStore(self.project).set_active(self.workflow, 1)
         self.rt = self.make_runtime()
 
     def make_runtime(self, mode: str = "ui") -> Runtime:
@@ -120,6 +123,28 @@ class Harness:
     # ---- helpers ----
     def issue(self, title: str = "Fix the thing", labels: tuple[str, ...] = ("mifal:ready",), **kw: Any) -> int:
         return self.gh.add_issue(title, body="Please fix.", labels=labels, **kw).number
+
+    def add_workflow(
+        self, workflow_id: str, trigger: str | None = None, *, type_id: str = "dev", activate: bool = True,
+        created_at: str | None = None,
+    ) -> None:
+        """A second workflow: a copy of `default` v1 whose Start node listens for `trigger` (default: the same)."""
+        from mifal.schemas import WorkflowMeta
+
+        store = WorkflowStore(self.project)
+        graph = store.latest("default").graph.model_copy(deep=True)
+        if trigger:
+            next(n for n in graph.nodes if n.type == "start").trigger_label = trigger
+        store.create(WorkflowMeta(
+            id=workflow_id, name=workflow_id.title(), description="Test workflow", type=type_id,
+            created_at=created_at or f"2026-01-01T00:00:{len(store.ids()):02d}+00:00",
+        ), graph)
+        if activate:
+            store.set_active(workflow_id, 1)
+
+    def labels(self, number: int) -> list[str]:
+        """GitHub labels of the issue without the `mifal:wf:` claim label."""
+        return [x for x in self.gh.labels_of(number) if not x.startswith("mifal:wf:")]
 
     def record(self, number: int | str, seq: int | None = None) -> RunRecord:
         ticket = str(number)

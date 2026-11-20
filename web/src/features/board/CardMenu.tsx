@@ -1,11 +1,14 @@
 import {
-  ArrowRightIcon, ExternalLinkIcon, GitPullRequestIcon, InboxIcon, MoreHorizontalIcon, PlayIcon, RotateCcwIcon,
+  ArrowRightIcon, ArrowRightLeftIcon, ExternalLinkIcon, GitPullRequestIcon, InboxIcon, MoreHorizontalIcon, PlayIcon, RotateCcwIcon,
   SquareArrowOutUpRightIcon, StepForwardIcon, XIcon, type LucideIcon,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent,
+  DropdownMenuSubTrigger, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { isActive, useTypeMap, useWorkflows } from '@/features/workflows/hooks'
+import { WorkflowTypeIcon } from '@/lib/workflow-style'
 import type { BoardCard, BoardColumn } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { useBoardCtx } from './context'
@@ -13,13 +16,45 @@ import { availableActions, type CardAction } from './lib'
 
 export const ACTION_META: Record<CardAction, { label: string; icon: LucideIcon; destructive?: boolean }> = {
   send_ready: { label: 'Send to Ready', icon: ArrowRightIcon },
-  move_backlog: { label: 'Move to Backlog', icon: InboxIcon },
+  move_backlog: { label: 'Return to backlog', icon: InboxIcon },
+  move_workflow: { label: 'Move to workflow…', icon: ArrowRightLeftIcon },
   cancel_run: { label: 'Cancel run', icon: XIcon, destructive: true },
   retry_scratch: { label: 'Retry from scratch', icon: RotateCcwIcon },
   resume: { label: 'Resume from failed step', icon: StepForwardIcon },
   open_run: { label: 'Open run', icon: PlayIcon },
   open_pr: { label: 'Open pull request', icon: GitPullRequestIcon },
   open_github: { label: 'Open on GitHub', icon: ExternalLinkIcon },
+}
+
+/** "Move to workflow…": a submenu of the other active workflows of this repo. */
+function MoveToWorkflow({ number }: { number: number }) {
+  const { actions, workflow } = useBoardCtx()
+  const types = useTypeMap()
+  const others = (useWorkflows().data ?? []).filter((w) => isActive(w) && w.meta.id !== workflow)
+  const m = ACTION_META.move_workflow
+  if (others.length === 0) {
+    return (
+      <DropdownMenuItem disabled data-testid="action-move_workflow">
+        <m.icon /> {m.label}
+        <span className="ml-auto text-xs text-muted-foreground">No other active</span>
+      </DropdownMenuItem>
+    )
+  }
+  return (
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger data-testid="action-move_workflow" className="max-md:min-h-11">
+        <m.icon /> {m.label}
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent className="w-52 max-md:[&_[data-slot=dropdown-menu-item]]:min-h-11">
+        {others.map((w) => (
+          <DropdownMenuItem key={w.meta.id} data-testid={`move-to-${w.meta.id}`} onClick={() => void actions.claimTo(number, w.meta.id, w.meta.name)}>
+            <WorkflowTypeIcon type={types.get(w.meta.type)} />
+            <span className="truncate">{w.meta.name}</span>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
+  )
 }
 
 /** The ⋯ menu on a card: every action that is valid for the card's current state. */
@@ -48,6 +83,7 @@ export function CardMenu({ card, column, className }: { card: BoardCard; column:
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-52 max-md:[&_[data-slot=dropdown-menu-item]]:min-h-11">
         {primary.map((a) => {
+          if (a === 'move_workflow') return <MoveToWorkflow key={a} number={card.number} />
           const m = ACTION_META[a]
           return (
             <DropdownMenuItem key={a} variant={m.destructive ? 'destructive' : 'default'} data-testid={`action-${a}`} onClick={() => runAction(a, card.number)}>

@@ -77,7 +77,9 @@ class RunRow(SQLModel, table=True):
     kind: str  # issue | feedback | explore
     status: str = Field(index=True)
     issue_number: int | None = Field(default=None, index=True)
-    factory_name: str | None = None
+    factory_name: str | None = None  # PHASE 3, unused since phase 4
+    #: phase 4: the workflow that ran it (None = explore runs and runs from before workflows)
+    workflow_id: str | None = None
     created_at: str = ""
     started_at: str | None = None
     finished_at: str | None = None

@@ -5,22 +5,35 @@ Phase 3 has no `mifal init`: `hub.add` calls `seed_repo` (idempotent) and `migra
 
 from __future__ import annotations
 
+import json
+import logging
+import re
 import shutil
 import stat
+from datetime import datetime, timezone
 from importlib import resources
 from pathlib import Path
+from typing import Any
 
 import yaml
-from sqlmodel import Session
+from pydantic import ValidationError
+from sqlalchemy import Engine
+from sqlmodel import Session, col, select
 
 from .checks import scan_checks
 from .config import DEFAULT_DB_PATH, DEFAULT_HOST, DEFAULT_PORT, Project
-from .db import create_tables, make_engine
+from .db import IssueRow, SettingRow, create_tables, make_engine
 from .home import Home, global_settings_saved, load_global_settings, save_global_settings
-from .schemas import Factory
+from .schemas import WorkflowGraph, WorkflowMeta
 from .settings import strip_phase2_defaults
-from .store import FactoryStore, load_template
-from .util import atomic_write
+from .templates import load_template
+from .util import atomic_write, iso
+from .workflows import WorkflowStore
+
+log = logging.getLogger("mifal.initialize")
+
+#: phase-3 repo DB setting holding the active factory's name (deleted by the migration)
+LEGACY_ACTIVE_FACTORY = "active_factory"
 
 
 def _seed_files(subdir: str) -> list[tuple[str, str]]:
@@ -48,29 +61,34 @@ runtime/
 mifal.db
 mifal.db-*
 # Unsaved editor drafts.
-factories/*/.draft.yaml
+workflows/*/.draft.yaml
+# Backups of migrated data (e.g. the phase-3 factories folder).
+.backup/
 """
+
+GITIGNORE_LINES = ("workflows/*/.draft.yaml", ".backup/")
 
 CONFIG_HEADER = "# mifal per-repo config. `runtime:` holds overrides of the global settings (see Settings).\n"
 
 
 def seed_repo(project: Project) -> list[str]:
-    """Idempotently create the `.mifal/` layout, DB tables and built-in agents/checks/default factory.
+    """Idempotently create the `.mifal/` layout, DB tables and built-in agents/checks/default workflow.
     Returns human notes for what was created (empty when everything was already there)."""
     notes: list[str] = []
     if not project.mifal_dir.exists():
-        notes.append("Created .mifal/ with the default factory, agents and checks")
+        notes.append("Created .mifal/ with the default workflow, agents and checks")
     for d in (
         project.mifal_dir,
         project.agents_dir,
         project.checks_dir,
-        project.factories_dir,
+        WorkflowStore(project).root,
         project.mifal_dir / "context",
     ):
         d.mkdir(parents=True, exist_ok=True)
 
     _write_if_absent(project.config_path, CONFIG_HEADER)
     _write_if_absent(project.mifal_dir / ".gitignore", GITIGNORE)
+    ensure_gitignore(project)
 
     for name, text in _seed_files("agents"):
         _write_if_absent(project.agents_dir / name, text)
@@ -82,12 +100,17 @@ def seed_repo(project: Project) -> list[str]:
     try:
         with Session(engine) as session:
             ids = {c.path: c.id for c in scan_checks(project, session) if c.id}
-        store = FactoryStore(project)
-        if not store.exists("default"):
-            template = Factory.model_validate(load_template(ids))
-            store.create("default", template)
+        store = WorkflowStore(project)
+        if not store.exists("default") and not store.ids():
+            template = load_template("dev", ids)
+            assert template is not None
+            meta = WorkflowMeta(
+                id="default", name="Development", description="Plan, code, check and review GitHub issues",
+                type="dev", created_at=iso(datetime.now(timezone.utc)),
+            )
+            store.create(meta, template, note="Created from the dev template")
             if not notes:
-                notes.append("Created the default factory")
+                notes.append("Created the default workflow")
     finally:
         engine.dispose()
     return notes
@@ -184,3 +207,184 @@ def _migrate_config(project: Project, home: Home | Path) -> list[str]:
     if changed:
         atomic_write(path, yaml.safe_dump(data, sort_keys=False, allow_unicode=True) if data else CONFIG_HEADER)
     return notes
+
+
+# ---- phase-4 migration: factories -> workflows ---------------------------------------------------
+
+
+def ensure_gitignore(project: Project) -> bool:
+    """Make sure `.mifal/.gitignore` has the phase-4 lines (the old `factories/*/.draft.yaml` stays harmless)."""
+    gi = project.mifal_dir / ".gitignore"
+    if not gi.is_file():
+        return False
+    text = gi.read_text(encoding="utf-8")
+    present = {ln.strip() for ln in text.splitlines()}
+    missing = [ln for ln in GITIGNORE_LINES if ln not in present]
+    if not missing:
+        return False
+    atomic_write(gi, text.rstrip("\n") + "\n" + "\n".join(missing) + "\n")
+    return True
+
+
+def slug_workflow_id(name: str) -> str:
+    """`WORKFLOW_ID_PATTERN` slug of a factory name / workflow name (`workflow` when nothing is left)."""
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:64].strip("-") or "workflow"
+
+
+def unique_workflow_id(base: str, taken: set[str]) -> str:
+    """`base`, or `base-2`, `base-3`, … (kept within 64 chars)."""
+    if base not in taken:
+        return base
+    n = 2
+    while True:
+        suffix = f"-{n}"
+        cand = base[: 64 - len(suffix)].rstrip("-") + suffix
+        if cand not in taken:
+            return cand
+        n += 1
+
+
+def _read_graph(path: Path) -> tuple[WorkflowGraph, dict[str, Any]] | None:
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            return None
+        return WorkflowGraph.model_validate(raw), raw
+    except (yaml.YAMLError, ValidationError, OSError, UnicodeDecodeError):
+        return None
+
+
+def _migrate_run_files(project: Project, id_map: dict[str, str]) -> dict[int, tuple[tuple[str, int], str]]:
+    """Rewrite `factory_name` -> `workflow_id`/`workflow_version` in every run.json. Returns the latest workflow per
+    issue number: {issue: ((created_at, seq), workflow_id)}."""
+    latest: dict[int, tuple[tuple[str, int], str]] = {}
+    runtime = project.mifal_dir / "runtime"
+    if not runtime.is_dir():
+        return latest
+    for path in sorted(runtime.glob("*/runs/*/run.json")):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        changed = False
+        if "factory_name" in data:
+            name = data.pop("factory_name")
+            if name and not data.get("workflow_id"):
+                data["workflow_id"] = id_map.get(name) or slug_workflow_id(name)
+                data["workflow_version"] = data.get("workflow_version") or 1
+            changed = True
+        explore = data.get("explore")
+        if isinstance(explore, dict) and "factory_name" in explore:
+            name = explore.pop("factory_name")
+            explore.setdefault("workflow_id", id_map.get(name) or slug_workflow_id(str(name)))
+            changed = True
+        if changed:
+            atomic_write(path, json.dumps(data, indent=2, ensure_ascii=False))
+        wf, issue = data.get("workflow_id"), data.get("issue")
+        number = issue.get("number") if isinstance(issue, dict) else None
+        if wf and isinstance(number, int) and data.get("kind") != "explore":
+            key = (str(data.get("created_at") or ""), int(data.get("seq") or 0))
+            if number not in latest or key > latest[number][0]:
+                latest[number] = (key, wf)
+    return latest
+
+
+def migrate_factories(project: Project, engine: Engine) -> list[str]:
+    """Phase-3 `.mifal/factories/<name>/` -> `.mifal/workflows/<id>/` (docs/workflows.md §8). Idempotent: once the
+    old folder is backed up there is nothing left to do. Returns one note per action."""
+    notes: list[str] = []
+    ensure_gitignore(project)
+    old = project.mifal_dir / "factories"
+    if not old.is_dir():
+        return notes
+    store = WorkflowStore(project)
+    id_map: dict[str, str] = {}  # factory name -> workflow id
+    taken = set(store.ids())
+    now = iso(datetime.now(timezone.utc))
+    for folder in sorted(p for p in old.iterdir() if p.is_dir()):
+        name = folder.name
+        factory_file = folder / "factory.yaml"
+        if not factory_file.is_file():
+            continue
+        note = f"Migrated from factory {name}"
+        read = _read_graph(factory_file)
+        if read is None:
+            notes.append(f"Could not migrate factory '{name}' (invalid factory.yaml); it is kept in the backup")
+            continue
+        graph, raw = read
+        existing = next((w for w in store.list() if w.name == name and _is_migrated(store, w.id, note)), None)
+        if existing is not None:  # an earlier, interrupted migration already created it
+            id_map[name] = existing.id
+            continue
+        wf_id = unique_workflow_id(slug_workflow_id(name), taken)
+        taken.add(wf_id)
+        description = str(raw.get("description") or "").strip().splitlines()[0:1]
+        desc = (description[0] if description else "") or f"Migrated from factory {name}"
+        try:
+            created = iso(datetime.fromtimestamp(factory_file.stat().st_mtime, tz=timezone.utc))
+        except OSError:
+            created = now
+        meta = WorkflowMeta(
+            id=wf_id, name=name[:80], description=desc[:200], type="dev", created_at=created,
+        )
+        store.create(meta, graph, note=note)
+        draft = folder / ".draft.yaml"
+        if draft.is_file():
+            drafted = _read_graph(draft)
+            if drafted is not None:
+                store.put_draft(wf_id, drafted[0])
+        id_map[name] = wf_id
+        notes.append(f"Migrated factory '{name}' to workflow '{wf_id}'")
+
+    with Session(engine) as s:
+        row = s.get(SettingRow, LEGACY_ACTIVE_FACTORY)
+        active_name = None
+        if row is not None:
+            try:
+                active_name = json.loads(row.value_json)
+            except ValueError:
+                active_name = None
+            s.delete(row)
+            s.commit()
+    if isinstance(active_name, str) and active_name in id_map:
+        store.set_active(id_map[active_name], 1)
+        notes.append(f"Activated workflow '{id_map[active_name]}' (the previously active factory)")
+
+    latest = _migrate_run_files(project, id_map)
+    if latest:
+        with Session(engine) as s:
+            rows = s.exec(select(IssueRow).where(col(IssueRow.number).in_(list(latest)))).all()
+            claimed = 0
+            for issue in rows:
+                if issue.workflow_id is None:
+                    issue.workflow_id = latest[issue.number][1]
+                    s.add(issue)
+                    claimed += 1
+            s.commit()
+        if claimed:
+            notes.append(f"Assigned {claimed} issues to the workflow of their latest run")
+
+    if not any(old.iterdir()):
+        old.rmdir()
+        return notes
+    backup_root = project.mifal_dir / ".backup"
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+    dest = backup_root / f"factories-{stamp}"
+    n = 1
+    while dest.exists():
+        n += 1
+        dest = backup_root / f"factories-{stamp}-{n}"
+    backup_root.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(old), str(dest))
+    notes.append(f"Moved the old factories folder to .mifal/.backup/{dest.name}/")
+    return notes
+
+
+def _is_migrated(store: WorkflowStore, workflow_id: str, note: str) -> bool:
+    try:
+        v1 = store.version(workflow_id, 1)
+    except Exception:
+        return False
+    return v1.note == note

@@ -8,7 +8,7 @@ import pytest
 from mifal.agents import AgentMeta, list_agents, load_agent_meta, strip_frontmatter
 from mifal.config import Project
 from mifal.runtime import roles
-from mifal.schemas import AgentNode, ExplorerOutput, Factory, Finding, RuntimeLimits, VerdictOutput
+from mifal.schemas import AgentNode, ExplorerOutput, WorkflowGraph, Finding, RuntimeLimits, VerdictOutput
 
 
 def node(i: str = "a1") -> AgentNode:
@@ -21,8 +21,8 @@ def meta(**kw) -> AgentMeta:
     return AgentMeta(**base)
 
 
-def factory(edge_target_type: str) -> Factory:
-    return Factory.model_validate({
+def graph_with(edge_target_type: str) -> WorkflowGraph:
+    return WorkflowGraph.model_validate({
         "name": "f",
         "nodes": [
             {"id": "a1", "type": "agent", "name": "N", "position": {"x": 0, "y": 0}},
@@ -34,10 +34,10 @@ def factory(edge_target_type: str) -> Factory:
 
 def test_resolve_role() -> None:
     assert roles.resolve_role(node(), None, None) == "coder"
-    assert roles.resolve_role(node(), factory("check"), None) == "coder"
-    assert roles.resolve_role(node(), factory("join"), None) == "reviewer"
-    assert roles.resolve_role(node(), factory("join"), meta(role="planner")) == "planner"
-    assert roles.resolve_role(node(), factory("join"), meta()) == "reviewer"
+    assert roles.resolve_role(node(), graph_with("check"), None) == "coder"
+    assert roles.resolve_role(node(), graph_with("join"), None) == "reviewer"
+    assert roles.resolve_role(node(), graph_with("join"), meta(role="planner")) == "planner"
+    assert roles.resolve_role(node(), graph_with("join"), meta()) == "reviewer"
 
 
 def test_tools_and_write_role() -> None:

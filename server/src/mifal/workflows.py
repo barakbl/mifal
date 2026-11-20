@@ -6,10 +6,31 @@ phase-4 build. Every other module reads and writes workflows only through `Workf
 
 from __future__ import annotations
 
+import logging
+import os
+import shutil
+import tempfile
+import threading
 from pathlib import Path
+from typing import Any
+
+import yaml
+from pydantic import ValidationError
 
 from .config import Project
-from .schemas import WorkflowGraph, WorkflowMeta, WorkflowVersion, WorkflowVersionInfo
+from .schemas import (
+    EndNode,
+    Position,
+    StartNode,
+    WorkflowEdge,
+    WorkflowGraph,
+    WorkflowMeta,
+    WorkflowVersion,
+    WorkflowVersionInfo,
+)
+from .util import atomic_write, iso, mtime_iso
+
+log = logging.getLogger("mifal.workflows")
 
 META_FILE = "workflow.yaml"
 VERSIONS_DIR = "versions"
@@ -44,6 +65,56 @@ class VersionNotFound(LookupError):
         self.version = version
 
 
+def _dump(data: Any) -> str:
+    return yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=100)
+
+
+def dump_graph(graph: WorkflowGraph) -> str:
+    return _dump(graph.model_dump(mode="json"))
+
+
+def _load_yaml(path: Path) -> Any:
+    try:
+        return yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (yaml.YAMLError, UnicodeDecodeError) as exc:
+        raise WorkflowInvalid(f"invalid file {path.name}: {exc}") from exc
+
+
+def empty_graph() -> WorkflowGraph:
+    """Start → End, what a new empty workflow's draft shows."""
+    start = StartNode(id="n_start", type="start", name="Start", position=Position(x=0, y=0))
+    end = EndNode(id="n_end", type="end", name="Done", position=Position(x=448, y=0))
+    edge = WorkflowEdge(id="e_start_end", source="n_start", target="n_end", outcome="done")
+    return WorkflowGraph(nodes=[start, end], edges=[edge])
+
+
+_locks: dict[tuple[str, str], threading.Lock] = {}
+_locks_guard = threading.Lock()
+
+
+def _publish_lock(project: Project, workflow_id: str) -> threading.Lock:
+    key = (str(project.root), workflow_id)
+    with _locks_guard:
+        return _locks.setdefault(key, threading.Lock())
+
+
+def _write_new(path: Path, text: str) -> None:
+    """Write `path` atomically and only if it does not exist (hard-link of a temp file; FileExistsError if taken)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.link(tmp, path)
+    finally:
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+
+
 class WorkflowStore:
     """Sync, files-only operations. Thread-safe enough for the API (atomic writes; publish takes a per-workflow
     lock so two concurrent publishes never get the same number)."""
@@ -58,74 +129,235 @@ class WorkflowStore:
     def dir(self, workflow_id: str) -> Path:
         return self.root / workflow_id
 
+    def _meta_path(self, workflow_id: str) -> Path:
+        return self.dir(workflow_id) / META_FILE
+
+    def _versions_dir(self, workflow_id: str) -> Path:
+        return self.dir(workflow_id) / VERSIONS_DIR
+
+    def _draft_path(self, workflow_id: str) -> Path:
+        return self.dir(workflow_id) / DRAFT_FILE
+
     # ---- reads ---------------------------------------------------------------------------------
 
     def ids(self) -> list[str]:
-        """Ids of folders that have a parseable workflow.yaml, sorted."""
-        raise NotImplementedError
+        if not self.root.is_dir():
+            return []
+        out = []
+        for p in sorted(self.root.iterdir()):
+            if p.is_dir() and (p / META_FILE).is_file():
+                try:
+                    self._read_meta(p.name)
+                except (WorkflowInvalid, WorkflowNotFound):
+                    continue
+                out.append(p.name)
+        return out
 
     def exists(self, workflow_id: str) -> bool:
-        raise NotImplementedError
+        return self._meta_path(workflow_id).is_file()
+
+    def _read_meta(self, workflow_id: str) -> WorkflowMeta:
+        path = self._meta_path(workflow_id)
+        if not path.is_file():
+            raise WorkflowNotFound(workflow_id)
+        raw = _load_yaml(path)
+        try:
+            meta = WorkflowMeta.model_validate(raw)
+        except ValidationError as exc:
+            raise WorkflowInvalid(f"invalid {META_FILE} of {workflow_id}: {exc}") from exc
+        if meta.id != workflow_id:
+            raise WorkflowInvalid(f"{META_FILE} of {workflow_id} says id {meta.id!r}")
+        return meta
 
     def list(self) -> list[WorkflowMeta]:
-        """Every parseable workflow's meta (unparseable folders are skipped and logged)."""
-        raise NotImplementedError
+        out: list[WorkflowMeta] = []
+        if not self.root.is_dir():
+            return out
+        for p in sorted(self.root.iterdir()):
+            if not (p.is_dir() and (p / META_FILE).is_file()):
+                continue
+            try:
+                out.append(self._read_meta(p.name))
+            except (WorkflowInvalid, WorkflowNotFound, OSError) as exc:
+                log.warning("skipping unreadable workflow %s: %s", p.name, exc)
+        return out
 
     def meta(self, workflow_id: str) -> WorkflowMeta:
-        raise NotImplementedError
+        return self._read_meta(workflow_id)
+
+    def _version_numbers(self, workflow_id: str) -> list[int]:
+        vdir = self._versions_dir(workflow_id)
+        if not vdir.is_dir():
+            return []
+        nums = []
+        for p in vdir.iterdir():
+            name = p.name
+            if name.startswith("v") and name.endswith(".yaml") and name[1:-5].isdigit() and p.is_file():
+                nums.append(int(name[1:-5]))
+        return sorted(nums)
+
+    def _read_version(self, workflow_id: str, n: int) -> WorkflowVersion:
+        path = self._versions_dir(workflow_id) / version_file_name(n)
+        if not path.is_file():
+            raise VersionNotFound(workflow_id, n)
+        raw = _load_yaml(path)
+        try:
+            return WorkflowVersion.model_validate(raw)
+        except ValidationError as exc:
+            raise WorkflowInvalid(f"invalid version file {path.name} of {workflow_id}: {exc}") from exc
 
     def versions(self, workflow_id: str) -> list[WorkflowVersionInfo]:
-        """Ascending by version."""
-        raise NotImplementedError
+        if not self.exists(workflow_id):
+            raise WorkflowNotFound(workflow_id)
+        out: list[WorkflowVersionInfo] = []
+        for n in self._version_numbers(workflow_id):
+            try:
+                v = self._read_version(workflow_id, n)
+            except (WorkflowInvalid, VersionNotFound) as exc:
+                log.warning("skipping unreadable version v%s of %s: %s", n, workflow_id, exc)
+                continue
+            out.append(WorkflowVersionInfo(
+                version=v.version, created_at=v.created_at, note=v.note, node_count=len(v.graph.nodes)))
+        return out
 
     def version(self, workflow_id: str, n: int) -> WorkflowVersion:
-        raise NotImplementedError
+        if not self.exists(workflow_id):
+            raise WorkflowNotFound(workflow_id)
+        return self._read_version(workflow_id, n)
 
     def latest(self, workflow_id: str) -> WorkflowVersion | None:
-        raise NotImplementedError
+        if not self.exists(workflow_id):
+            raise WorkflowNotFound(workflow_id)
+        for n in reversed(self._version_numbers(workflow_id)):
+            try:
+                return self._read_version(workflow_id, n)
+            except (WorkflowInvalid, VersionNotFound):
+                continue
+        return None
 
     def active(self, workflow_id: str) -> WorkflowVersion | None:
-        """The active version, or None when inactive."""
-        raise NotImplementedError
+        n = self.meta(workflow_id).active_version
+        if n is None:
+            return None
+        try:
+            return self._read_version(workflow_id, n)
+        except (VersionNotFound, WorkflowInvalid):
+            return None
 
     def draft(self, workflow_id: str) -> tuple[WorkflowGraph, str] | None:
-        """(graph, mtime iso) of the draft, or None."""
-        raise NotImplementedError
+        if not self.exists(workflow_id):
+            raise WorkflowNotFound(workflow_id)
+        path = self._draft_path(workflow_id)
+        try:
+            graph = WorkflowGraph.model_validate(_load_yaml(path) or {})
+            return graph, mtime_iso(path)
+        except FileNotFoundError:
+            return None
+        except (WorkflowInvalid, ValidationError):
+            return None  # an unparsable draft is ignored, like phase 3
 
     # ---- writes --------------------------------------------------------------------------------
 
+    def _write_meta(self, meta: WorkflowMeta) -> None:
+        atomic_write(self._meta_path(meta.id), _dump(meta.model_dump(mode="json")))
+
+    def _write_version(self, workflow_id: str, n: int, graph: WorkflowGraph, note: str | None) -> WorkflowVersion:
+        from datetime import datetime, timezone
+
+        version = WorkflowVersion(
+            version=n, created_at=iso(datetime.now(timezone.utc)), note=note, node_count=len(graph.nodes), graph=graph,
+        )
+        _write_new(self._versions_dir(workflow_id) / version_file_name(n), _dump(version.model_dump(mode="json")))
+        return version
+
     def create(self, meta: WorkflowMeta, graph: WorkflowGraph | None, note: str | None = None) -> WorkflowMeta:
-        """New folder + workflow.yaml (active_version forced to None); `graph` → v1, else a draft with Start → End."""
-        raise NotImplementedError
+        meta = meta.model_copy(update={"active_version": None})
+        folder = self.dir(meta.id)
+        if self.exists(meta.id):
+            raise WorkflowExists(meta.id)
+        folder.mkdir(parents=True, exist_ok=True)
+        try:
+            self._versions_dir(meta.id).mkdir(exist_ok=True)
+            if graph is not None:
+                self._write_version(meta.id, 1, graph, note)
+            else:
+                atomic_write(self._draft_path(meta.id), dump_graph(empty_graph()))
+            self._write_meta(meta)
+        except BaseException:
+            shutil.rmtree(folder, ignore_errors=True)
+            raise
+        return meta
 
     def update_meta(
         self, workflow_id: str, *, name: str | None = None, description: str | None = None, type: str | None = None,
         filter_labels: list[str] | None = None,
     ) -> WorkflowMeta:
-        raise NotImplementedError
+        meta = self.meta(workflow_id)
+        patch: dict[str, Any] = {}
+        if name is not None:
+            patch["name"] = name
+        if description is not None:
+            patch["description"] = description
+        if type is not None:
+            patch["type"] = type
+        if filter_labels is not None:
+            patch["filter_labels"] = list(filter_labels)
+        new = WorkflowMeta.model_validate({**meta.model_dump(), **patch})
+        self._write_meta(new)
+        return new
 
     def publish(self, workflow_id: str, graph: WorkflowGraph, note: str | None = None) -> WorkflowVersion:
-        """Write versions/v<N+1>.yaml (never overwrites; N = highest existing) and delete the draft."""
-        raise NotImplementedError
+        if not self.exists(workflow_id):
+            raise WorkflowNotFound(workflow_id)
+        with _publish_lock(self.project, workflow_id):
+            while True:
+                nums = self._version_numbers(workflow_id)
+                try:
+                    version = self._write_version(workflow_id, (nums[-1] if nums else 0) + 1, graph, note)
+                    break
+                except FileExistsError:  # another process won the number
+                    continue
+            self._draft_path(workflow_id).unlink(missing_ok=True)
+        return version
 
     def set_active(self, workflow_id: str, version: int | None) -> WorkflowMeta:
-        """Set `active_version` (validation of the graph is the caller's job). VersionNotFound for a missing one."""
-        raise NotImplementedError
+        meta = self.meta(workflow_id)
+        if version is not None and version not in self._version_numbers(workflow_id):
+            raise VersionNotFound(workflow_id, version)
+        new = meta.model_copy(update={"active_version": version})
+        self._write_meta(new)
+        return new
 
     def put_draft(self, workflow_id: str, graph: WorkflowGraph) -> str:
-        """Write the draft; returns its mtime iso."""
-        raise NotImplementedError
+        if not self.exists(workflow_id):
+            raise WorkflowNotFound(workflow_id)
+        path = self._draft_path(workflow_id)
+        try:
+            atomic_write(path, dump_graph(graph))
+            return mtime_iso(path)
+        except FileNotFoundError:  # deleted concurrently (autosave racing a delete)
+            raise WorkflowNotFound(workflow_id) from None
 
     def delete_draft(self, workflow_id: str) -> None:
-        raise NotImplementedError
+        if not self.exists(workflow_id):
+            raise WorkflowNotFound(workflow_id)
+        self._draft_path(workflow_id).unlink(missing_ok=True)
 
     def restore(self, workflow_id: str, n: int) -> str:
-        """Copy version n's graph into the draft; returns the draft mtime iso."""
-        raise NotImplementedError
+        return self.put_draft(workflow_id, self.version(workflow_id, n).graph)
 
     def delete(self, workflow_id: str) -> None:
-        """Remove the folder (callers check active/claimed first)."""
-        raise NotImplementedError
+        if not self.exists(workflow_id):
+            raise WorkflowNotFound(workflow_id)
+        for attempt in range(5):  # an in-flight draft autosave may drop a temp file in while we delete
+            try:
+                shutil.rmtree(self.dir(workflow_id))
+                return
+            except FileNotFoundError:
+                return
+            except OSError:
+                if attempt == 4:
+                    raise
 
 
 def claim_label(workflow_id: str) -> str:

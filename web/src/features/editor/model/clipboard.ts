@@ -1,4 +1,5 @@
-import type { Factory, FactoryEdge, FactoryNode, Position } from '@/lib/api/types'
+import type { WorkflowGraph, Position } from '@/lib/api/types'
+import type { WorkflowEdge, WorkflowNode } from './graph-types'
 import { copyName, genEdgeId, genNodeId } from './ids'
 
 export const CLIPBOARD_KIND = 'mifal.clipboard'
@@ -6,16 +7,16 @@ export const CLIPBOARD_KIND = 'mifal.clipboard'
 export interface ClipboardPayload {
   kind: typeof CLIPBOARD_KIND
   version: 1
-  nodes: FactoryNode[]
-  edges: FactoryEdge[]
+  nodes: WorkflowNode[]
+  edges: WorkflowEdge[]
 }
 
 /** Snapshot the given nodes plus the edges that connect two of them. */
-export function copySelection(factory: Factory, nodeIds: Iterable<string>): ClipboardPayload | null {
+export function copySelection(graph: WorkflowGraph, nodeIds: Iterable<string>): ClipboardPayload | null {
   const ids = new Set(nodeIds)
-  const nodes = factory.nodes.filter((n) => ids.has(n.id))
+  const nodes = graph.nodes.filter((n) => ids.has(n.id))
   if (!nodes.length) return null
-  const edges = factory.edges.filter((e) => ids.has(e.source) && ids.has(e.target))
+  const edges = graph.edges.filter((e) => ids.has(e.source) && ids.has(e.target))
   return structuredClone({ kind: CLIPBOARD_KIND, version: 1, nodes, edges })
 }
 
@@ -28,12 +29,12 @@ export function parseClipboard(text: string | null | undefined): ClipboardPayloa
   try {
     const j = JSON.parse(text)
     if (!j || j.kind !== CLIPBOARD_KIND || !Array.isArray(j.nodes) || !Array.isArray(j.edges)) return null
-    const nodes = (j.nodes as FactoryNode[]).filter(
+    const nodes = (j.nodes as WorkflowNode[]).filter(
       (n) => n && typeof n.id === 'string' && ['start', 'agent', 'check', 'join', 'end'].includes(n.type) && n.position,
     )
     if (!nodes.length) return null
     const ids = new Set(nodes.map((n) => n.id))
-    const edges = (j.edges as FactoryEdge[]).filter((e) => e && ids.has(e.source) && ids.has(e.target))
+    const edges = (j.edges as WorkflowEdge[]).filter((e) => e && ids.has(e.source) && ids.has(e.target))
     return { kind: CLIPBOARD_KIND, version: 1, nodes, edges }
   } catch {
     return null
@@ -41,25 +42,25 @@ export function parseClipboard(text: string | null | undefined): ClipboardPayloa
 }
 
 export interface PasteResult {
-  factory: Factory
+  graph: WorkflowGraph
   nodeIds: string[]
   edgeIds: string[]
-  /** start nodes skipped because the factory already has one */
+  /** start nodes skipped because the graph already has one */
   skippedStart: boolean
 }
 
 /**
- * Insert payload into factory with regenerated ids and unique names; positions shift by `offset`.
+ * Insert payload into graph with regenerated ids and unique names; positions shift by `offset`.
  * Start nodes are skipped when the target already has one (and edges touching them are dropped).
  */
-export function pasteInto(factory: Factory, payload: ClipboardPayload, offset: Position = { x: 32, y: 32 }): PasteResult {
-  const hasStart = factory.nodes.some((n) => n.type === 'start')
+export function pasteInto(graph: WorkflowGraph, payload: ClipboardPayload, offset: Position = { x: 32, y: 32 }): PasteResult {
+  const hasStart = graph.nodes.some((n) => n.type === 'start')
   const nodes = payload.nodes.filter((n) => !(n.type === 'start' && hasStart))
   const skippedStart = nodes.length !== payload.nodes.length
-  const takenIds = new Set([...factory.nodes.map((n) => n.id), ...factory.edges.map((e) => e.id)])
-  const names = factory.nodes.map((n) => n.name)
+  const takenIds = new Set([...graph.nodes.map((n) => n.id), ...graph.edges.map((e) => e.id)])
+  const names = graph.nodes.map((n) => n.name)
   const idMap = new Map<string, string>()
-  const newNodes: FactoryNode[] = []
+  const newNodes: WorkflowNode[] = []
   let startUsed = false
   for (const n of nodes) {
     if (n.type === 'start') {
@@ -80,7 +81,7 @@ export function pasteInto(factory: Factory, payload: ClipboardPayload, offset: P
       newNodes[i] = { ...n, feedback_target: idMap.get(n.feedback_target) ?? null }
     }
   }
-  const newEdges: FactoryEdge[] = []
+  const newEdges: WorkflowEdge[] = []
   for (const e of payload.edges) {
     const s = idMap.get(e.source)
     const t = idMap.get(e.target)
@@ -90,7 +91,7 @@ export function pasteInto(factory: Factory, payload: ClipboardPayload, offset: P
     newEdges.push({ ...e, id, source: s, target: t })
   }
   return {
-    factory: { ...factory, nodes: [...factory.nodes, ...newNodes], edges: [...factory.edges, ...newEdges] },
+    graph: { ...graph, nodes: [...graph.nodes, ...newNodes], edges: [...graph.edges, ...newEdges] },
     nodeIds: newNodes.map((n) => n.id),
     edgeIds: newEdges.map((e) => e.id),
     skippedStart,

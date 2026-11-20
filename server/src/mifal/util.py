@@ -15,6 +15,10 @@ def iso(dt: datetime) -> str:
     return dt.astimezone(timezone.utc).isoformat()
 
 
+def utc_now_iso() -> str:
+    return iso(datetime.now(timezone.utc))
+
+
 def mtime_iso(path: Path) -> str:
     return iso(datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc))
 

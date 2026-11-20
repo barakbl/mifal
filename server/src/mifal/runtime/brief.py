@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..config import Project
-from ..schemas import AgentNode, AgentRole, CheckRunResult, Factory, Finding, RunRecord, StepRecord, VerdictOutput
+from ..schemas import AgentNode, AgentRole, CheckRunResult, Finding, RunRecord, StepRecord, VerdictOutput, WorkflowGraph
 from .paths import OUTPUT_MD, RESULT_JSON, VERDICT_JSON, RuntimePaths
 from .ports import GhIssueDetail, GhReviewComment
 from .roles import render_verdict_md
@@ -35,7 +35,7 @@ class BriefContext:
     project: Project
     run: RunRecord
     run_dir: Path
-    factory: Factory | None
+    workflow: WorkflowGraph | None
     node: AgentNode
     step: StepRecord
     role: AgentRole

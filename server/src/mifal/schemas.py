@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import re
-from typing import Annotated, Literal, Union
+from typing import Annotated, Any, Literal, Union
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 FACTORY_NAME_PATTERN = r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$"
 FACTORY_NAME_RE = re.compile(FACTORY_NAME_PATTERN)
@@ -279,9 +279,31 @@ class ExplorerOutput(BaseModel):
     )
 
 
+def _legacy_workflow_slug(name: str) -> str:
+    """The workflow id phase-4 migration gives a phase-3 factory name (`initialize.slug_workflow_id`)."""
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:64].strip("-") or "workflow"
+
+
+def _map_factory_name(data: Any, *, with_version: bool) -> Any:
+    """Read-time compatibility: a phase-3 `factory_name` becomes `workflow_id` (slug) [+ `workflow_version` 1]."""
+    if isinstance(data, dict) and "factory_name" in data:
+        data = dict(data)
+        name = data.pop("factory_name")
+        if name and not data.get("workflow_id"):
+            data["workflow_id"] = _legacy_workflow_slug(name)
+            if with_version and data.get("workflow_version") is None:
+                data["workflow_version"] = 1
+    return data
+
+
 class ExploreResult(BaseModel):
-    factory_name: str
+    workflow_id: str  # the inactive workflow the explorer created
     files: list[str]  # paths relative to the project root
+
+    @model_validator(mode="before")
+    @classmethod
+    def _legacy(cls, data: Any) -> Any:
+        return _map_factory_name(data, with_version=False)
 
 
 class RuntimeLimits(BaseModel):
@@ -378,7 +400,6 @@ class RunRecord(BaseModel):
     seq: int
     kind: RunKind
     status: RunStatus = "queued"
-    factory_name: str | None = None  # PHASE 3, replaced by workflow_id (the build removes it; old run.json maps)
     #: phase 4: the workflow and version this run executes (None for explore runs)
     workflow_id: str | None = None
     workflow_version: int | None = None
@@ -406,6 +427,11 @@ class RunRecord(BaseModel):
     feedback: FeedbackRef | None = None
     explore: ExploreResult | None = None
     limits: RuntimeLimits = Field(default_factory=RuntimeLimits)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _legacy(cls, data: Any) -> Any:
+        return _map_factory_name(data, with_version=True)
 
 
 class RunEvent(BaseModel):
@@ -469,7 +495,6 @@ class RunSummary(BaseModel):
     seq: int
     kind: RunKind
     status: RunStatus
-    factory_name: str | None  # PHASE 3 (removed by the build)
     issue: IssueRef | None
     created_at: str
     started_at: str | None
@@ -481,6 +506,11 @@ class RunSummary(BaseModel):
     current: list[str] = Field(default_factory=list)  # node names running now
     workflow_id: str | None = None
     workflow_version: int | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _legacy(cls, data: Any) -> Any:
+        return _map_factory_name(data, with_version=True)
 
 
 class BoardColumn(BaseModel):
@@ -586,7 +616,7 @@ class IssueDetail(BaseModel):
 
 class RunDetail(BaseModel):
     record: RunRecord
-    factory: Factory | None  # snapshot (None for explore runs)
+    workflow: WorkflowGraph | None  # snapshot (None for explore runs)
     columns: list[BoardColumn]  # flow strip layout (node/group columns only)
     run_dir: str  # relative to the project root, for "copy path"
 
@@ -1033,5 +1063,6 @@ class TypeUsage(BaseModel):
 
 
 RepoSummary.model_rebuild()
+RunDetail.model_rebuild()
 RepoList.model_rebuild()
 AddRepoResult.model_rebuild()

@@ -53,7 +53,7 @@ beforeEach(() => {
 
 describe('RepoSwitcher', () => {
   it('shows the current repo and lets you switch, keeping the page kind', async () => {
-    setup('/r/test/factories')
+    setup('/r/test/workflows')
     const trigger = await screen.findByTestId('repo-switcher')
     await waitFor(() => expect(trigger).toHaveTextContent('Test repo'))
     expect(trigger).toHaveTextContent('acme/widgets')
@@ -61,7 +61,7 @@ describe('RepoSwitcher', () => {
     const popup = await screen.findByTestId('repo-switcher-popup')
     expect(within(popup).getByTestId('repo-option-test')).toHaveAttribute('data-checked', 'true')
     await userEvent.click(within(popup).getByTestId('repo-option-other'))
-    expect(screen.getByTestId('where')).toHaveTextContent('/r/other/factories')
+    expect(screen.getByTestId('where')).toHaveTextContent('/r/other/workflows')
   })
 
   it('filters by name, owner/repo and path, and flags missing repos', async () => {

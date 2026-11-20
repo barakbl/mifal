@@ -18,7 +18,7 @@ export function useSyncNow() {
     mutationFn: () => api.sync(repo),
     onSuccess: (status: RuntimeStatus) => {
       qc.setQueryData(qk.runtime(repo), status)
-      void qc.invalidateQueries({ queryKey: qk.board(repo) })
+      void qc.invalidateQueries({ queryKey: ['repo', repo, 'workflow'] }) // every workflow's board
       if (status.sync_error) toast.error('Sync finished with an error', { description: status.sync_error })
       else toast.success('Synced with GitHub')
     },
@@ -34,7 +34,7 @@ export function usePauseResume() {
     mutationFn: (pause: boolean) => (pause ? api.pauseRuntime(repo) : api.resumeRuntime(repo)),
     onSuccess: (status: RuntimeStatus, pause) => {
       qc.setQueryData(qk.runtime(repo), status)
-      void qc.invalidateQueries({ queryKey: qk.board(repo) })
+      void qc.invalidateQueries({ queryKey: ['repo', repo, 'workflow'] }) // every workflow's board
       toast.success(pause ? 'Runtime paused' : 'Runtime resumed')
     },
     onError: (e: Error) => toast.error('Could not change the runtime', { description: e.message }),

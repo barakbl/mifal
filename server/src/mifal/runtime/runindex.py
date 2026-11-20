@@ -46,7 +46,8 @@ def summarize(record: RunRecord) -> RunSummary:
     running = sorted((s for s in record.steps if s.status == "running"), key=lambda s: s.index)
     return RunSummary(
         ticket=record.ticket, seq=record.seq, kind=record.kind, status=record.status,
-        factory_name=record.factory_name, issue=record.issue, created_at=record.created_at,
+        factory_name=None, workflow_id=record.workflow_id, workflow_version=record.workflow_version,
+        issue=record.issue, created_at=record.created_at,
         started_at=record.started_at, finished_at=record.finished_at, duration_ms=record.duration_ms,
         cost_usd=record.cost_usd, error=record.error, pr=record.pr, current=[s.node_name for s in running],
     )
@@ -55,7 +56,7 @@ def summarize(record: RunRecord) -> RunSummary:
 def _row(record: RunRecord) -> RunRow:
     return RunRow(
         ticket=record.ticket, seq=record.seq, kind=record.kind, status=record.status,
-        issue_number=record.issue.number if record.issue else None, factory_name=record.factory_name,
+        issue_number=record.issue.number if record.issue else None, workflow_id=record.workflow_id,
         created_at=record.created_at, started_at=record.started_at, finished_at=record.finished_at,
         duration_ms=record.duration_ms, cost_usd=record.cost_usd,
         error_reason=record.error.reason if record.error else None,

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import {
-  CircleDotDashedIcon, FactoryIcon, GitBranchIcon, LoaderCircleIcon, PauseIcon, PlayIcon,
-  RefreshCwIcon, SettingsIcon, TriangleAlertIcon, type LucideIcon,
+  CircleDotDashedIcon, GitBranchIcon, LoaderCircleIcon, PauseIcon, PlayIcon,
+  RefreshCwIcon, SettingsIcon, TriangleAlertIcon, WorkflowIcon, type LucideIcon,
 } from 'lucide-react'
 import { Link, useNavigate } from 'react-router'
 import { Button, buttonVariants } from '@/components/ui/button'
@@ -11,7 +11,7 @@ import { usePauseResume, useRuntime, useSyncNow } from '@/hooks/use-runtime'
 import { useLiveStatus } from '@/lib/api/events'
 import { formatRelative, useNow } from '@/lib/format-run'
 import type { RuntimeStatus } from '@/lib/api/types'
-import { repoPath, useRepoId } from '@/lib/repo'
+import { repoPath, useRepoId, workflowBoardPath } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 
 export type PillKind = 'running' | 'idle' | 'paused' | 'external' | 'setup' | 'stopped'
@@ -65,7 +65,7 @@ const STATE_TITLE: Record<RuntimeStatus['state'], string> = {
 function stateDetail(s: RuntimeStatus): string {
   const queued = s.queued ? `, ${s.queued} queued` : ''
   if (s.state === 'paused') return `new runs wait until you resume${queued}`
-  if (s.state === 'external') return 'another mifal process runs the factory'
+  if (s.state === 'external') return 'another mifal process runs the workflows'
   if (s.state === 'stopped') return 'the engine is not running'
   return `${s.running} of ${s.max_concurrent} run slots busy${queued}`
 }
@@ -83,13 +83,17 @@ function PillBody({ status, onNavigate }: { status: RuntimeStatus; onNavigate: (
         <span className="font-semibold">{STATE_TITLE[status.state]}</span>
         <span className="text-muted-foreground"> · {stateDetail(status)}</span>
       </p>
-      <Row icon={FactoryIcon} label="Active factory">
-        {status.active_factory ? (
-          <Link to={repoPath(repo, `/f/${encodeURIComponent(status.active_factory)}`)} onClick={onNavigate} className="inline-flex items-center gap-1 font-mono font-medium underline-offset-4 hover:underline">
-            {status.active_factory}
-          </Link>
+      <Row icon={WorkflowIcon} label="Active workflows">
+        {status.active_workflows.length > 0 ? (
+          <span className="flex flex-wrap gap-x-3 gap-y-1">
+            {status.active_workflows.map((w) => (
+              <Link key={w} to={workflowBoardPath(repo, w)} onClick={onNavigate} className="inline-flex items-center gap-1 font-mono font-medium underline-offset-4 hover:underline">
+                {w}
+              </Link>
+            ))}
+          </span>
         ) : (
-          <span className="text-muted-foreground">None selected</span>
+          <span className="text-muted-foreground">None active</span>
         )}
       </Row>
       <Row icon={GitBranchIcon} label="Repository">
@@ -144,7 +148,7 @@ export function RuntimePill({ className }: { className?: string }) {
   }
   const m = pillModel(data)
   const Icon = KIND_ICON[m.kind]
-  const setupOnlyFactory = data.needs_setup.length > 0 && data.needs_setup.every((n) => n === 'no_active_factory')
+  const setupOnlyWorkflow = data.needs_setup.length > 0 && data.needs_setup.every((n) => n === 'no_active_workflow' || n === 'no_active_factory')
   const pulse = m.kind === 'running'
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -157,7 +161,7 @@ export function RuntimePill({ className }: { className?: string }) {
             ? (e) => {
                 // Setup needs attention: go straight to the place that fixes it.
                 e.preventDefault()
-                navigate(repoPath(repo, setupOnlyFactory ? '' : '/settings'))
+                navigate(repoPath(repo, setupOnlyWorkflow ? '/workflows' : '/settings'))
               }
             : undefined
         }

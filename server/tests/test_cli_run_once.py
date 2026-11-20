@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from cli_helpers import activate_default_factory, add_repo, make_git_repo, runner, seed_issue
+from cli_helpers import activate_default_workflow, add_repo, deactivate_workflows, make_git_repo, runner, seed_issue
 from mifal.cli import app
 from mifal.config import Project
 from mifal.db import make_engine
@@ -19,7 +19,7 @@ from mifal.home import dispose_home_engines
 from mifal.runtime.paths import RuntimePaths
 from mifal.runtime.ports import FakeGitHubState
 from mifal.runtime.runindex import RunIndex
-from mifal.settings import ACTIVE_FACTORY, set_setting
+from mifal.settings import RUNTIME_PAUSED, set_setting
 
 
 @pytest.fixture
@@ -31,7 +31,7 @@ def repos(tmp_path: Path, monkeypatch) -> tuple[Project, Project]:
     one = add_repo(make_git_repo(tmp_path / "alpha", origin=True), "alpha")
     two = add_repo(make_git_repo(tmp_path / "beta", origin=True), "beta")
     for p in (one, two):
-        activate_default_factory(p)
+        activate_default_workflow(p)
     yield one, two
     dispose_home_engines()
 
@@ -50,7 +50,7 @@ def test_run_once_processes_both_repos(repos):
     b_state = seed_issue(beta, 8, slug="acme/beta")
     result = runner.invoke(app, ["run", "--once"])
     assert result.exit_code == 0, result.output
-    assert "alpha run 7/1 started" in result.output and "beta run 8/1 started" in result.output
+    assert "alpha run 7/1 [default·v1] started" in result.output and "beta run 8/1 [default·v1] started" in result.output
     assert "alpha run 7/1 succeeded" in result.output and "beta run 8/1 succeeded" in result.output
     assert "step 02-planner succeeded" in result.output and "idle; done" in result.output
     assert [pr.head for pr in FakeGitHubState.model_validate_json(a_state.read_text()).prs] == ["mifal/issue-7"]
@@ -90,17 +90,14 @@ def test_run_exits_nonzero_when_every_selected_repo_is_locked(repos):
     assert lock.exists()  # not ours: left alone
 
 
-def test_run_warns_without_an_active_factory(repos):
+def test_run_warns_without_an_active_workflow(repos):
     alpha, _ = repos
-    engine = make_engine(alpha.db_path)
-    set_setting(engine, ACTIVE_FACTORY, None)
-    engine.dispose()
+    deactivate_workflows(alpha)
     result = runner.invoke(app, ["run", "--once", "--repo", "alpha"])
-    assert result.exit_code == 0 and "no active factory" in result.output
+    assert result.exit_code == 0 and "no active workflow" in result.output
 
 
 def test_run_once_skips_a_paused_repo_instead_of_waiting_for_it(repos):
-    from mifal.settings import RUNTIME_PAUSED
 
     alpha, beta = repos
     engine = make_engine(beta.db_path)

@@ -19,8 +19,10 @@ const REASONS: Record<string, string> = {
   git_error: 'Git error',
   github_error: 'GitHub error',
   interrupted: 'Interrupted',
-  invalid_factory: 'Factory is invalid',
-  no_active_factory: 'No active factory',
+  invalid_workflow: 'Workflow is invalid',
+  no_active_workflow: 'Workflow is inactive',
+  invalid_factory: 'Workflow is invalid',
+  no_active_factory: 'Workflow is inactive',
   'limit:agent_timeout': 'Agent timed out',
   'limit:agent_turns': 'Turn limit reached',
   'limit:check_timeout': 'Check timed out',
@@ -101,13 +103,18 @@ export function filterOptions(cards: BoardCard[]): { labels: string[]; assignees
 // ---- actions ----------------------------------------------------------------------------
 
 export type CardAction =
-  | 'send_ready' | 'move_backlog' | 'cancel_run' | 'retry_scratch' | 'resume' | 'open_github' | 'open_run' | 'open_pr'
+  | 'send_ready' | 'move_backlog' | 'move_workflow' | 'cancel_run' | 'retry_scratch' | 'resume' | 'open_github' | 'open_run'
+  | 'open_pr'
 
 /** Actions that make sense for a card in its current state (menu + keyboard). */
 export function availableActions(card: BoardCard, column: BoardColumn | undefined): CardAction[] {
   const out: CardAction[] = []
   const kind = column?.kind
-  if (kind === 'backlog') out.push('send_ready')
+  if (kind === 'backlog') {
+    out.push('send_ready')
+    // a claimed issue (e.g. just moved here) can be handed back to every backlog
+    if (card.workflow_id) out.push('move_backlog')
+  }
   if (kind === 'ready') out.push('move_backlog')
   if (isFlowColumn(column)) {
     if (card.run && (card.run.status === 'running' || card.run.status === 'queued')) out.push('cancel_run')
@@ -116,7 +123,10 @@ export function availableActions(card: BoardCard, column: BoardColumn | undefine
   if (kind === 'failed') {
     out.push('retry_scratch')
     if (card.run?.status === 'failed' && card.run.error?.step) out.push('resume')
+    out.push('move_backlog')
   }
+  // another workflow can take it over (done issues stay where they finished)
+  if (kind !== 'done') out.push('move_workflow')
   if (card.run) out.push('open_run')
   if (card.run?.pr) out.push('open_pr')
   out.push('open_github')
@@ -200,7 +210,7 @@ export function optimisticReady(board: Board, number: number, before: number | n
   else ready.splice(at, 0, moving)
   const pos = new Map(ready.map((c, i) => [c.number, i]))
   const cards = board.cards.map((c) => {
-    if (c.number === number) return { ...c, column: READY, run: null, queue_pos: pos.get(c.number) ?? null }
+    if (c.number === number) return { ...c, column: READY, run: null, queue_pos: pos.get(c.number) ?? null, workflow_id: board.workflow ?? c.workflow_id, needs_workflow: false }
     if (pos.has(c.number)) return { ...c, queue_pos: pos.get(c.number) ?? null }
     return c
   })
@@ -208,6 +218,12 @@ export function optimisticReady(board: Board, number: number, before: number | n
 }
 
 export function optimisticBacklog(board: Board, number: number): Board {
-  const cards = board.cards.map((c) => (c.number === number ? { ...c, column: BACKLOG, run: null, queue_pos: null } : c))
+  const cards = board.cards.map((c) => (c.number === number ? { ...c, column: BACKLOG, run: null, queue_pos: null, workflow_id: null } : c))
+  return { ...board, cards, columns: recount(board.columns, cards) }
+}
+
+/** The card leaves this board (it was handed to another workflow). */
+export function optimisticRemove(board: Board, number: number): Board {
+  const cards = board.cards.filter((c) => c.number !== number)
   return { ...board, cards, columns: recount(board.columns, cards) }
 }

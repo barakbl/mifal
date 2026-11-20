@@ -5,17 +5,20 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Query, Request, Response
+from fastapi import Path as PathParam
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 
 from .. import __version__, doctor as doctor_mod
 from .. import home as home_mod
 from .. import hub as hub_mod
 from ..schemas import (
+    TYPE_ID_PATTERN,
     AddRepoRequest,
     AddRepoResult,
     DoctorReport,
     GlobalSettings,
+    CreateWorkflowTypeRequest,
     Health,
     LastRepoRequest,
     PathCompletion,
@@ -23,9 +26,13 @@ from ..schemas import (
     RepoList,
     RepoSummary,
     UpdateRepoRequest,
+    UpdateWorkflowTypeRequest,
+    WorkflowType,
 )
-from .deps import RepoParam, get_hub
+from .deps import ApiError, RepoParam, get_hub
 from .sse import SSE_HEADERS, event_stream
+
+TypeIdParam = Annotated[str, PathParam(pattern=TYPE_ID_PATTERN)]
 
 router = APIRouter(prefix="/api")
 
@@ -67,6 +74,63 @@ async def remove_repo(repo: RepoParam, request: Request) -> Response:
 @router.put("/last-repo", status_code=204)
 def put_last_repo(body: LastRepoRequest, request: Request) -> Response:
     get_hub(request).set_last_repo(body.id)
+    return Response(status_code=204)
+
+
+# -- workflow types (docs/workflows.md §3) ----------------------------------------------------------
+
+
+def _types_changed(request: Request) -> None:
+    get_hub(request).bus.publish({"type": "types"})
+
+
+@router.get("/workflow-types")
+def list_workflow_types(request: Request) -> list[WorkflowType]:
+    return home_mod.list_types(get_hub(request).home)
+
+
+@router.post("/workflow-types", status_code=201)
+def create_workflow_type(body: CreateWorkflowTypeRequest, request: Request) -> WorkflowType:
+    try:
+        created = home_mod.create_type(get_hub(request).home, body)
+    except home_mod.TypeExists as exc:
+        raise ApiError(409, str(exc), "type_exists") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    _types_changed(request)
+    return created
+
+
+@router.patch("/workflow-types/{type_id}")
+def update_workflow_type(type_id: TypeIdParam, body: UpdateWorkflowTypeRequest, request: Request) -> WorkflowType:
+    try:
+        updated = home_mod.update_type(get_hub(request).home, type_id, body)
+    except home_mod.TypeNotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+    _types_changed(request)
+    return updated
+
+
+@router.delete("/workflow-types/{type_id}", status_code=204)
+def delete_workflow_type(type_id: TypeIdParam, request: Request) -> Response:
+    hub = get_hub(request)
+    try:
+        current = home_mod.get_type(hub.home, type_id)
+    except home_mod.TypeNotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+    if current.builtin:
+        raise ApiError(409, str(home_mod.TypeBuiltin(type_id)), "type_builtin")
+    used_by = hub_mod.type_usage(hub, type_id)
+    if used_by:
+        raise ApiError(
+            409, f"workflow type {type_id!r} is used by {len(used_by)} workflow(s)", "type_in_use",
+            used_by=[u.model_dump() for u in used_by],
+        )
+    try:
+        home_mod.delete_type(hub.home, type_id)
+    except home_mod.TypeNotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+    _types_changed(request)
     return Response(status_code=204)
 
 

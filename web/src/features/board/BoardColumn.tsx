@@ -42,8 +42,8 @@ export function columnLook(c: Pick<ColumnT, 'kind' | 'node_type'>): ColumnLook {
 const EMPTY: Record<ColumnT['kind'], { title: string; body: string }> = {
   backlog: { title: 'Backlog is empty', body: 'New GitHub issues appear here after the next sync.' },
   ready: { title: 'Nothing queued', body: 'Drag issues here or use “Send to Ready”.' },
-  node: { title: 'No issues here', body: 'Issues show up while the factory works on them.' },
-  group: { title: 'No issues here', body: 'Issues show up while the factory works on them.' },
+  node: { title: 'No issues here', body: 'Issues show up while the workflow works on them.' },
+  group: { title: 'No issues here', body: 'Issues show up while the workflow works on them.' },
   done: { title: 'Nothing delivered yet', body: 'Issues with an open pull request land here.' },
   failed: { title: 'No failures', body: 'Failed and cancelled runs show up here.' },
 }

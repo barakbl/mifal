@@ -35,19 +35,19 @@ describe('step hash', () => {
 
 describe('outcomeChip', () => {
   it('shows the failing edge with a retry counter', () => {
-    const chip = outcomeChip(byId('04-run-tests'), steps, run.factory)
+    const chip = outcomeChip(byId('04-run-tests'), steps, run.workflow)
     expect(chip).toEqual({ tone: 'fail', text: 'fail → Coder (1/3)' })
   })
   it('shows pass → next node', () => {
-    expect(outcomeChip(byId('06-run-tests'), steps, run.factory)).toEqual({ tone: 'pass', text: 'pass → Lint' })
+    expect(outcomeChip(byId('06-run-tests'), steps, run.workflow)).toEqual({ tone: 'pass', text: 'pass → Lint' })
   })
   it('join fail points back to the coder', () => {
-    expect(outcomeChip(byId('12-all-reviews'), steps, run.factory)?.text).toBe('fail → Coder (1/3)')
+    expect(outcomeChip(byId('12-all-reviews'), steps, run.workflow)?.text).toBe('fail → Coder (1/3)')
   })
   it('has no chip for agents, running steps or start', () => {
-    expect(outcomeChip(byId('03-coder'), steps, run.factory)).toBeNull()
-    expect(outcomeChip(byId('13-coder'), steps, run.factory)).toBeNull()
-    expect(outcomeChip(byId('01-start'), steps, run.factory)).toBeNull()
+    expect(outcomeChip(byId('03-coder'), steps, run.workflow)).toBeNull()
+    expect(outcomeChip(byId('13-coder'), steps, run.workflow)).toBeNull()
+    expect(outcomeChip(byId('01-start'), steps, run.workflow)).toBeNull()
   })
 })
 
@@ -111,7 +111,7 @@ describe('tabs', () => {
 })
 
 describe('buildFlow', () => {
-  const flow = buildFlow(run.columns, steps, run.factory)
+  const flow = buildFlow(run.columns, steps, run.workflow)
   it('drops board-only columns and keeps order', () => {
     expect(flow.map((c) => c.title)).toEqual(['Planner', 'Coder', 'Run tests', 'Lint', 'All reviews · 4'])
   })
@@ -125,7 +125,7 @@ describe('buildFlow', () => {
     expect(flow[4].nodes).toHaveLength(4)
   })
   it('marks pending nodes and failures', () => {
-    const early = buildFlow(run.columns, steps.slice(0, 4), run.factory)
+    const early = buildFlow(run.columns, steps.slice(0, 4), run.workflow)
     expect(early.flatMap((c) => c.nodes).find((n) => n.nodeId === 'lint')!.state).toBe('pending')
     expect(early.flatMap((c) => c.nodes).find((n) => n.nodeId === 'tests')!.state).toBe('failed')
   })

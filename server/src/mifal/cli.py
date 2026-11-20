@@ -19,7 +19,22 @@ from .home import HOME_ENV, Home, load_global_settings, open_home
 from .hub import Hub, RepoConflictError, RepoInvalid, RepoNotFound
 from .schemas import AddRepoRequest, UpdateRepoRequest
 
-app = typer.Typer(help="mifal: a factory that builds and manages AI factories.", no_args_is_help=True)
+app = typer.Typer(help="mifal: a factory that builds and manages AI workflows.", no_args_is_help=True)
+
+
+def _active_workflow_labels(project, ids: list[str]) -> list[str]:
+    """`["default·v2", …]` for the active workflows of a repo."""
+    from .workflows import WorkflowStore
+
+    store = WorkflowStore(project)
+    labels = []
+    for wid in ids:
+        try:
+            version = store.meta(wid).active_version
+        except LookupError:
+            version = None
+        labels.append(f"{wid}·v{version}" if version else wid)
+    return labels
 repo_app = typer.Typer(help="Register and manage repos.", no_args_is_help=True)
 app.add_typer(repo_app, name="repo")
 
@@ -127,7 +142,8 @@ class _ProgressLogger:
         if record.status != self._runs.get(rkey):
             self._runs[rkey] = record.status
             if record.status == "running":
-                _log(f"{label} started")
+                wf = f" [{record.workflow_id}·v{record.workflow_version}]" if record.workflow_id else ""
+                _log(f"{label}{wf} started")
             elif record.status in ("succeeded", "failed", "cancelled", "interrupted"):
                 extra = f": {record.error.message}" if record.error else (f" -> {record.pr.url}" if record.pr else "")
                 _log(f"{label} {record.status} in {_format_ms(record.duration_ms)}, ${record.cost_usd:.2f}{extra}")
@@ -176,9 +192,10 @@ async def _run_headless(home: Home, repos: list[str] | None, once: bool, timeout
             if status.state == "external":
                 typer.echo(f"{rid}: another mifal engine is already running for this repo ({status.external_owner}).", err=True)
                 continue
-            _log(f"{rid}: engine started for {ctx.project.root} (factory: {status.active_factory or 'none'}, repo: {status.repo or 'unknown'})")
-            if status.active_factory is None:
-                _log(f"{rid}: no active factory is set: activate one in the UI (Factories) before issues can run")
+            active_wf = _active_workflow_labels(ctx.project, status.active_workflows)
+            _log(f"{rid}: engine started for {ctx.project.root} (workflows: {', '.join(active_wf) or 'none'}, repo: {status.repo or 'unknown'})")
+            if not status.active_workflows:
+                _log(f"{rid}: no active workflow is set: activate one in the UI (Workflows) before issues can run")
             if once and status.state == "paused":
                 # a paused engine never drains its queue: waiting for it would only hit the timeout
                 _log(f"{rid}: paused; skipped (resume it in the UI or with the runtime controls)")
@@ -229,7 +246,7 @@ def run(
     timeout: Annotated[float, typer.Option(help="With --once: give up waiting after this many seconds.")] = DEFAULT_ONCE_TIMEOUT_S,
     home: HomeOpt = None,
 ) -> None:
-    """Run the factory engine headless (no UI) for all repos, or --repo ID: sync GitHub, run Ready issues, open PRs."""
+    """Run the workflow engine headless (no UI) for all repos, or --repo ID: sync GitHub, run Ready issues, open PRs."""
     code = asyncio.run(_run_headless(_open_home(home), repo, once, timeout))
     if code:
         raise typer.Exit(code)
@@ -374,7 +391,7 @@ def doctor(
     repo: Annotated[Optional[str], typer.Option("--repo", "-r", help="Also check this repo.")] = None,
     home: HomeOpt = None,
 ) -> None:
-    """Check that this machine (and with --repo, that repo) is ready to run factories."""
+    """Check that this machine (and with --repo, that repo) is ready to run workflows."""
     from . import doctor as doctor_mod
 
     h = _open_home(home)

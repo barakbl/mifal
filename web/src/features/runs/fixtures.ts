@@ -1,6 +1,6 @@
 // Realistic fixtures for the run view (unit tests, and handy for local development without a backend).
 import type {
-  BoardColumn, CheckRunResult, Factory, RunDetail, RunEvent, RunRecord, StepDetail, StepRecord, TraceEntry,
+  BoardColumn, CheckRunResult, RunDetail, RunEvent, RunRecord, StepDetail, StepRecord, TraceEntry, WorkflowGraph,
   VerdictOutput,
 } from '@/lib/api/types'
 
@@ -8,12 +8,10 @@ export const T0 = Date.parse('2026-11-18T10:00:00Z')
 export const at = (sec: number) => new Date(T0 + sec * 1000).toISOString()
 
 const node = (id: string, type: string, name: string, extra: object = {}) =>
-  ({ id, type, name, position: { x: 0, y: 0 }, ...extra }) as Factory['nodes'][number]
+  ({ id, type, name, position: { x: 0, y: 0 }, ...extra }) as WorkflowGraph['nodes'][number]
 
-export const factory: Factory = {
+export const factory: WorkflowGraph = {
   schema_version: 1,
-  name: 'default',
-  description: 'Default factory',
   nodes: [
     node('start', 'start', 'Start', { trigger_label: 'mifal:ready' }),
     node('planner', 'agent', 'Planner', { agent: 'agent-planner.md', model: null }),
@@ -126,7 +124,7 @@ export function buildSteps(): StepRecord[] {
 }
 
 export function buildRun(over: Partial<RunRecord> = {}, steps: StepRecord[] = buildSteps()): RunDetail {
-  const f: Factory = {
+  const f: WorkflowGraph = {
     ...factory,
     edges: [
       ...factory.edges,
@@ -139,7 +137,7 @@ export function buildRun(over: Partial<RunRecord> = {}, steps: StepRecord[] = bu
   const running = steps.some((s) => s.status === 'running')
   const record: RunRecord = {
     schema_version: 1, ticket: '42', seq: 2, kind: 'issue', status: running ? 'running' : 'succeeded',
-    factory_name: 'default', issue: { number: 42, title: 'Paginate the issues endpoint', url: 'https://github.com/acme/app/issues/42' },
+    workflow_id: 'default', workflow_version: 1, issue: { number: 42, title: 'Paginate the issues endpoint', url: 'https://github.com/acme/app/issues/42' },
     branch: 'mifal/issue-42', base_branch: 'main', base_sha: 'a1b2c3d', worktree: '/p/.mifal/runtime/42/worktree',
     created_at: at(-5), started_at: at(0), finished_at: running ? null : at(400), duration_ms: running ? null : 400_000,
     cost_usd: 1.37, tokens: { input: 98000, output: 15200, cache_read: 40000, cache_write: 9000 }, steps,
@@ -148,7 +146,7 @@ export function buildRun(over: Partial<RunRecord> = {}, steps: StepRecord[] = bu
     limits: { agent_timeout_s: 1200, agent_max_turns: 60, check_timeout_s: 600, run_max_cost_usd: 5, run_max_duration_s: 7200 },
     ...over,
   }
-  return { record, factory: f, columns, run_dir: '/p/.mifal/runtime/42/runs/2' }
+  return { record, workflow: f, columns, run_dir: '/p/.mifal/runtime/42/runs/2' }
 }
 
 export function buildFailedRun(): RunDetail {

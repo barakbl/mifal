@@ -1,11 +1,9 @@
-import type { Factory } from '@/lib/api/types'
+import type { WorkflowGraph } from '@/lib/api/types'
 
 /** start -> plan -> code -> tests (pass -> end, fail -> code x3) */
-export function sampleFactory(): Factory {
+export function sampleGraph(): WorkflowGraph {
   return {
     schema_version: 1,
-    name: 'sample',
-    description: 'sample factory',
     nodes: [
       { id: 'n_start', type: 'start', name: 'Start', position: { x: 0, y: 0 }, trigger_label: 'mifal:ready' },
       { id: 'n_plan', type: 'agent', name: 'Planner', position: { x: 320, y: 0 }, agent: 'agent-planner.md', model: null },
@@ -23,6 +21,6 @@ export function sampleFactory(): Factory {
   }
 }
 
-export const emptyFactory = (): Factory => ({
-  schema_version: 1, name: 'empty', description: '', nodes: [], edges: [],
+export const emptyGraph = (): WorkflowGraph => ({
+  schema_version: 1, nodes: [], edges: [],
 })

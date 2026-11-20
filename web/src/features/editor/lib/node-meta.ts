@@ -16,7 +16,7 @@ export interface NodeMeta {
 export const NODE_META: Record<NodeType, NodeMeta> = {
   start: {
     label: 'Start', icon: Play,
-    description: 'Where an issue enters the factory. One per factory.',
+    description: 'Where an issue enters the graph. One per graph.',
     stripe: 'bg-node-start', tile: 'bg-node-start/15 text-node-start', text: 'text-node-start',
     selected: 'border-node-start ring-node-start/25', cssVar: 'var(--node-start)',
   },

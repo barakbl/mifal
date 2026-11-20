@@ -7,7 +7,7 @@ import type { NodeType } from '@/lib/api/types'
 
 export function Palette() {
   const actions = useEditorActions()
-  const hasStart = useEditor((s) => s.factory.nodes.some((n) => n.type === 'start'))
+  const hasStart = useEditor((s) => s.graph.nodes.some((n) => n.type === 'start'))
   return (
     <aside aria-label="Node palette" data-testid="palette" className="hidden w-60 shrink-0 flex-col border-r bg-background lg:flex">
       <div className="px-4 pt-4 pb-2">
@@ -27,7 +27,7 @@ export function Palette() {
                 aria-disabled={disabled || undefined}
                 disabled={disabled}
                 draggable={!disabled}
-                title={disabled ? 'This factory already has a Start node' : undefined}
+                title={disabled ? 'This workflow already has a Start node' : undefined}
                 onDragStart={(e) => {
                   e.dataTransfer.setData(PALETTE_MIME, t)
                   e.dataTransfer.setData('text/plain', t)

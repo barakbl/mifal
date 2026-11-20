@@ -9,7 +9,7 @@ import subprocess
 import pytest
 
 from api_helpers import R, add_issue, add_repo_dir, app_client, ctx_of, stub_factory, write_run
-from conftest import minimal_factory
+from conftest import minimal_graph, wf_body
 
 
 @pytest.fixture
@@ -49,7 +49,7 @@ def test_add_repo(api, tmp_path):
     assert body["repo"]["id"] == "other" and body["repo"]["name"] == "Other one" and body["explore_run"] is None
     assert [x["id"] for x in api.get("/api/repos").json()["repos"]] == ["test", "other"]
     assert (other / ".mifal" / "agents").is_dir()
-    assert api.get("/api/repos/other/factories").status_code == 200
+    assert api.get("/api/repos/other/workflows").status_code == 200
 
 
 def test_add_repo_errors(two, project, tmp_path):
@@ -91,8 +91,8 @@ def test_update_and_remove_repo(two):
 
 
 def test_unknown_repo_is_404_everywhere(api):
-    for method, path in [("get", "/api/repos/nope"), ("get", "/api/repos/nope/board"),
-                         ("get", "/api/repos/nope/factories"), ("delete", "/api/repos/nope"),
+    for method, path in [("get", "/api/repos/nope"), ("get", "/api/repos/nope/workflows/default/board"),
+                         ("get", "/api/repos/nope/workflows"), ("delete", "/api/repos/nope"),
                          ("get", "/api/repos/nope/settings")]:
         r = getattr(api, method)(path)
         assert r.status_code == 404 and "nope" in r.json()["detail"], path
@@ -102,12 +102,12 @@ def test_unknown_repo_is_404_everywhere(api):
 def test_missing_repo_is_409_but_registry_still_works(two, tmp_path):
     shutil.rmtree(tmp_path / "other")
     two.portal.call(two.app.state.hub.check_health)
-    r = two.get("/api/repos/other/factories")
+    r = two.get("/api/repos/other/workflows")
     assert r.status_code == 409 and r.json()["reason"] == "repo_missing" and r.json()["detail"]
     summary = two.get("/api/repos/other").json()
     assert summary["state"] in ("missing", "not_git") and summary["state_detail"]
     assert {x["id"]: x["state"] for x in two.get("/api/repos").json()["repos"]}["test"] == "ok"
-    assert two.get(f"{R}/factories").status_code == 200  # the other repo is unaffected
+    assert two.get(f"{R}/workflows").status_code == 200  # the other repo is unaffected
     assert two.delete("/api/repos/other").status_code == 204
 
 
@@ -210,7 +210,7 @@ def test_scoped_events_carry_repo(two):
     ctx_of(two, "other").bus.board()
     ctx_of(two).bus.run("5", 1)
     two.portal.call(asyncio.sleep, 0.1)  # publishes from this thread are delivered on the server loop
-    assert q.get_nowait() == {"type": "board", "repo": "other"}
+    assert q.get_nowait() == {"type": "board", "workflow": None, "repo": "other"}
     assert q.get_nowait() == {"type": "run", "ticket": "5", "seq": 1, "repo": "test"}
     two.put(f"{R}/settings", json={"max_concurrent": 2})
     two.portal.call(asyncio.sleep, 0.1)
@@ -221,13 +221,13 @@ def test_scoped_events_carry_repo(two):
 
 
 def test_two_repos_are_isolated(two):
-    assert two.post(f"{R}/factories", json={"name": "only-a", "source": "empty"}).status_code == 201
-    assert two.put(f"{R}/factories/only-a/draft", json=minimal_factory("only-a")).status_code == 200
-    names_a = {f["name"] for f in two.get(f"{R}/factories").json()}
-    names_b = {f["name"] for f in two.get("/api/repos/other/factories").json()}
+    assert two.post(f"{R}/workflows", json=wf_body("only-a")).status_code == 201
+    assert two.put(f"{R}/workflows/only-a/draft", json=minimal_graph()).status_code == 200
+    names_a = {f["meta"]["id"] for f in two.get(f"{R}/workflows").json()}
+    names_b = {f["meta"]["id"] for f in two.get("/api/repos/other/workflows").json()}
     assert "only-a" in names_a and "only-a" not in names_b
-    assert two.get("/api/repos/other/factories/only-a").status_code == 404
-    assert two.post("/api/repos/other/factories", json={"name": "only-a", "source": "empty"}).status_code == 201  # no clash
+    assert two.get("/api/repos/other/workflows/only-a").status_code == 404
+    assert two.post("/api/repos/other/workflows", json=wf_body("only-a")).status_code == 201  # no clash
 
     ctx_a, ctx_b = ctx_of(two), ctx_of(two, "other")
     (ctx_a.project.agents_dir / "agent-a-only.md").write_text("---\nname: A only\n---\nbody")
@@ -245,5 +245,5 @@ def test_two_repos_are_isolated(two):
 
 def test_runtime_disabled_hub_answers_503(project, web_dist):
     with app_client(project, web_dist, start_runtime=False) as c:
-        assert c.get(f"{R}/board").status_code == 503
+        assert c.get(f"{R}/workflows/default/board").status_code == 503
         assert c.get("/api/repos").json()["repos"][0]["id"] == "test"

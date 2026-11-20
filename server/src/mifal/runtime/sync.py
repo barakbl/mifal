@@ -11,8 +11,11 @@ from typing import TYPE_CHECKING
 from sqlmodel import Session, select
 
 from ..db import HandledReview, IssueRow, utcnow
-from ..schemas import FeedbackRef, Factory
+from ..config import Project
+from ..schemas import FeedbackRef, WorkflowMeta, WorkflowVersion
+from ..settings import load_repo_settings
 from ..util import atomic_write
+from ..workflows import claim_label, claimed_workflow
 from .labels import required_labels, trigger_label
 from .paths import issue_branch
 from .redact import default_redactor
@@ -39,6 +42,16 @@ def apply_issue(row: IssueRow, issue: GhIssue) -> None:
     row.synced_at = utcnow()
 
 
+def pick_default_workflow(project: Project, active: list[WorkflowMeta]) -> str | None:
+    """The repo's default workflow among the active ones (docs/workflows.md §4): `runtime.default_workflow` when it
+    is active, else the first active `dev` workflow by `created_at`, else None."""
+    chosen = load_repo_settings(project).default_workflow
+    if chosen and any(m.id == chosen for m in active):
+        return chosen
+    dev = sorted((m for m in active if m.type == "dev"), key=lambda m: (m.created_at, m.id))
+    return dev[0].id if dev else None
+
+
 class Syncer:
     def __init__(self, runtime: Runtime) -> None:
         self.rt = runtime
@@ -50,37 +63,80 @@ class Syncer:
         gh = rt.ports.github
         if gh is None:
             return
-        factory = rt.try_active_factory()
-        await self._ensure_labels(gh, factory)
+        active = rt.active_graphs()
+        await self._ensure_labels(gh, active)
         issues = await asyncio.to_thread(gh.list_open_issues, 200)
-        trigger = trigger_label(factory)
-        self._upsert(issues, trigger)
+        claim_adds = self._upsert(issues, active)
         await self._refresh_closed(gh, {i.number for i in issues})
         self._refresh_snapshots(issues)
-        if factory is not None:
-            await self._queue_ready(gh, issues, trigger)
-            await self._queue_feedback(gh)
+        await rt._release_inactive()
+        for number, workflow_id in claim_adds:
+            await self._label_claim(gh, number, workflow_id)
+        if active:
+            await self._queue_ready(gh, issues, active)
+            await self._queue_feedback(gh, active)
         await self._cleanup(gh)
 
-    async def _ensure_labels(self, gh: GitHub, factory: Factory | None) -> None:
-        missing = [spec for spec in required_labels(factory) if spec[0] not in self._ensured]
+    async def _label_claim(self, gh: GitHub, number: int, workflow_id: str) -> None:
+        try:
+            await asyncio.to_thread(gh.add_labels, number, [claim_label(workflow_id)])
+        except Exception as exc:  # noqa: BLE001 - retried by the next pass (the local claim stays)
+            log.warning("could not add the claim label of %s to #%s: %s", workflow_id, number, exc)
+
+    async def _ensure_labels(self, gh: GitHub, active: dict[str, tuple[WorkflowMeta, WorkflowVersion]]) -> None:
+        graphs = [v.graph for _, v in active.values()]
+        missing = [spec for spec in required_labels(graphs, list(active)) if spec[0] not in self._ensured]
         if missing:
             await asyncio.to_thread(gh.ensure_labels, missing)
             self._ensured.update(spec[0] for spec in missing)
 
-    def _upsert(self, issues: list[GhIssue], trigger: str) -> None:
+    def _upsert(
+        self, issues: list[GhIssue], active: dict[str, tuple[WorkflowMeta, WorkflowVersion]]
+    ) -> list[tuple[int, str]]:
+        """Cache the open issues and reconcile claims (docs/workflows.md §4): a claim label sets the local claim; a
+        local claim without its label is returned for labelling; a bare trigger label is routed to a workflow.
+        Returns `(issue, workflow)` pairs whose claim label must be added on GitHub."""
+        triggers = {wid: trigger_label(v.graph) for wid, (_, v) in active.items()}
+        default = pick_default_workflow(self.rt.project, [m for m, _ in active.values()])
+        known = self.rt.store.ids()
+        to_label: list[tuple[int, str]] = []
         with Session(self.rt.engine) as s:
             rows = {r.number: r for r in s.exec(select(IssueRow)).all()}
             for issue in issues:
                 row = rows.get(issue.number) or IssueRow(number=issue.number)
                 apply_issue(row, issue)
-                if trigger in issue.labels:
+                labels = set(issue.labels)
+                on_github = claimed_workflow(issue.labels)
+                if on_github is not None and on_github not in known:
+                    on_github = None  # a label of a workflow that does not exist (here): not a claim
+                if on_github is not None:
+                    row.workflow_id = on_github
+                elif row.workflow_id is not None and row.workflow_id not in known:
+                    row.workflow_id = None  # its workflow was deleted
+                elif row.workflow_id is not None and row.workflow_id in active:
+                    to_label.append((issue.number, row.workflow_id))
+                owner = row.workflow_id
+                row.needs_workflow = False
+                ready = False
+                if owner is not None:
+                    ready = owner in active and triggers[owner] in labels
+                else:
+                    candidates = [wid for wid, trig in triggers.items() if trig in labels]
+                    chosen = candidates[0] if len(candidates) == 1 else (default if default in candidates else None)
+                    if chosen is not None:
+                        row.workflow_id = chosen
+                        to_label.append((issue.number, chosen))
+                        ready = True
+                    elif candidates:
+                        row.needs_workflow = True
+                if ready:
                     row.ready_since = row.ready_since or utcnow()
                 else:
                     row.ready_since = None
                     row.queue_pos = None
                 s.add(row)
             s.commit()
+        return to_label
 
     async def _refresh_closed(self, gh: GitHub, open_numbers: set[int]) -> None:
         """Cached rows that are no longer open: keep them (as closed) only when they have runs."""
@@ -98,12 +154,25 @@ class Syncer:
                 row = s.get(IssueRow, number)
                 if row is None:
                     continue
+                claimed = row.workflow_id or claimed_workflow(json.loads(row.labels_json))
+            if claimed:  # the claim ends when the issue closes
+                try:
+                    await asyncio.to_thread(gh.remove_labels, number, [claim_label(claimed)])
+                except Exception as exc:  # noqa: BLE001 - the issue is closed; losing the label is cosmetic
+                    log.info("could not remove the claim label from closed #%s: %s", number, exc)
+            with Session(self.rt.engine) as s:
+                row = s.get(IssueRow, number)
+                if row is None:
+                    continue
                 if not has_runs:
                     s.delete(row)
                 else:
                     if detail is not None:
                         apply_issue(row, detail)
                     row.state = "closed"
+                    row.workflow_id = None
+                    row.needs_workflow = False
+                    row.labels_json = json.dumps([x for x in json.loads(row.labels_json) if not x.startswith("mifal:wf:")])
                     row.ready_since = None
                     row.queue_pos = None
                     s.add(row)
@@ -123,18 +192,29 @@ class Syncer:
                 pass
             atomic_write(path, default_redactor().text(GhIssueDetail(**issue.model_dump(), comments=comments).model_dump_json(indent=1)))
 
-    async def _queue_ready(self, gh: GitHub, issues: list[GhIssue], trigger: str) -> None:
+    async def _queue_ready(
+        self, gh: GitHub, issues: list[GhIssue], active: dict[str, tuple[WorkflowMeta, WorkflowVersion]]
+    ) -> None:
+        with Session(self.rt.engine) as s:
+            claims = {r.number: r.workflow_id for r in s.exec(select(IssueRow)).all()}
         for issue in issues:
-            if trigger not in issue.labels:
+            workflow_id = claims.get(issue.number)
+            if workflow_id is None or workflow_id not in active:
+                continue
+            if trigger_label(active[workflow_id][1].graph) not in issue.labels:
                 continue
             latest = self.rt.index.latest_for_issue(issue.number)
             if latest is not None and latest.status in ACTIVE_STATUSES:
                 continue
             detail = await asyncio.to_thread(gh.get_issue, issue.number)
             reset = latest is not None and latest.status in ("failed", "cancelled")
-            self.rt.create_run("issue", str(issue.number), detail, reset=reset)
+            self.rt.create_run("issue", str(issue.number), detail, workflow_id=workflow_id, reset=reset)
 
-    async def _queue_feedback(self, gh: GitHub) -> None:
+    async def _queue_feedback(
+        self, gh: GitHub, active: dict[str, tuple[WorkflowMeta, WorkflowVersion]]
+    ) -> None:
+        """Changes-requested reviews re-run in the claiming workflow on its CURRENT active version (from its
+        `feedback_target`); a review on an issue whose workflow is inactive is skipped with an issue comment."""
         viewer = (await asyncio.to_thread(gh.repo)).viewer_login
         prs = await asyncio.to_thread(gh.list_prs, "mifal/issue-", "open")
         for pr in prs:
@@ -152,12 +232,18 @@ class Syncer:
             if latest is not None and latest.status in ACTIVE_STATUSES:
                 continue  # picked up on a later pass, once the active run is done
             newest = max(new, key=lambda r: (r.submitted_at, r.id))
+            with Session(self.rt.engine) as s:
+                row = s.get(IssueRow, number)
+            workflow_id = (row.workflow_id if row else None) or (latest.workflow_id if latest else None)
+            if workflow_id is None or workflow_id not in active:
+                await self._skip_feedback(gh, number, pr.number, new, workflow_id)
+                continue
             detail = await asyncio.to_thread(gh.get_issue, number)
             feedback = FeedbackRef(
                 pr_number=pr.number, review_id=newest.id, reviewer=newest.author or "reviewer",
                 submitted_at=newest.submitted_at,
             )
-            record = self.rt.create_run("feedback", str(number), detail, feedback=feedback)
+            record = self.rt.create_run("feedback", str(number), detail, workflow_id=workflow_id, feedback=feedback)
             with Session(self.rt.engine) as s:
                 for r in new:
                     s.merge(HandledReview(
@@ -165,6 +251,21 @@ class Syncer:
                         run_ticket=record.ticket, run_seq=record.seq,
                     ))
                 s.commit()
+
+    async def _skip_feedback(self, gh: GitHub, number: int, pr_number: int, reviews: list, workflow_id: str | None) -> None:
+        who = f"workflow `{workflow_id}`" if workflow_id else "a workflow"
+        body = (
+            f"mifal: changes were requested on #{pr_number}, but {who} is not active, so no feedback run was started. "
+            "Activate the workflow and request changes again to re-run."
+        )
+        try:
+            await asyncio.to_thread(gh.create_comment, number, body)
+        except Exception as exc:  # noqa: BLE001 - the note is best effort; the review is still marked handled
+            log.warning("could not post the skipped-review note on #%s: %s", number, exc)
+        with Session(self.rt.engine) as s:
+            for r in reviews:
+                s.merge(HandledReview(review_id=r.id, pr_number=pr_number, issue_number=number))
+            s.commit()
 
     async def _cleanup(self, gh: GitHub) -> None:
         git = self.rt.ports.git

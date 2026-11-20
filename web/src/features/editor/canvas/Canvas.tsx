@@ -7,7 +7,8 @@ import { toast } from 'sonner'
 import type { NodeType, Position } from '@/lib/api/types'
 import { useEditorActions } from '../actions'
 import { OutcomeEdge } from '../edges/OutcomeEdge'
-import { useEditor, useEditorStoreApi } from '../lib/context'
+import { diffMarks, withGhosts } from '../lib/diff'
+import { useEditor, useEditorStoreApi, useView } from '../lib/context'
 import { useIsMobile } from '../lib/hooks'
 import { NODE_META, NODE_TYPES } from '../lib/node-meta'
 import { useIssues } from '../lib/queries'
@@ -15,12 +16,12 @@ import { useEditorUi } from '../lib/ui-store'
 import { canConnect } from '../model/connection'
 import { FIT_PADDING, GRID, NODE_WIDTH, toFlowEdges, toFlowNodes, type FlowEdge, type FlowNode } from '../model/mapping'
 import { nodeHeightFor } from '../model/layout'
-import { FactoryNodeCard } from '../nodes/FactoryNodeCard'
+import { WorkflowNodeCard } from '../nodes/WorkflowNodeCard'
 import { CanvasContextMenu } from './CanvasContextMenu'
 import { computeGuides, type Guide } from './guides'
 import '../editor.css'
 
-const nodeTypes = { factory: FactoryNodeCard }
+const nodeTypes = { workflow: WorkflowNodeCard }
 const edgeTypes = { outcome: OutcomeEdge }
 export const PALETTE_MIME = 'application/x-mifal-node'
 /**
@@ -35,26 +36,28 @@ export function Canvas() {
   const rf = useReactFlow<FlowNode, FlowEdge>()
   const actions = useEditorActions()
   const isMobile = useIsMobile()
-  const factory = useEditor((s) => s.factory)
+  const graph = useEditor((s) => s.graph)
   const selection = useEditor((s) => s.selection)
   const minimap = useEditorUi((s) => s.minimap)
   const layoutOverride = useEditorUi((s) => s.layoutOverride)
   const { index } = useIssues()
+  const { readOnly, diff } = useView()
   const wrapRef = useRef<HTMLDivElement>(null)
   const [measured, setMeasured] = useState<ReadonlyMap<string, { width: number; height: number }>>(new Map())
   const [guides, setGuides] = useState<Guide[]>([])
 
-  const baseFactory = useMemo(
-    () =>
-      layoutOverride
-        ? { ...factory, nodes: factory.nodes.map((n) => (layoutOverride[n.id] ? { ...n, position: layoutOverride[n.id] } : n)) }
-        : factory,
-    [factory, layoutOverride],
-  )
+  const marks = useMemo(() => (diff ? diffMarks(diff) : null), [diff])
+  const baseGraph = useMemo(() => {
+    const g = layoutOverride
+      ? { ...graph, nodes: graph.nodes.map((n) => (layoutOverride[n.id] ? { ...n, position: layoutOverride[n.id] } : n)) }
+      : graph
+    // compare view: also draw what the base version has and this one lacks, as ghosts
+    return diff ? withGhosts(g, diff) : g
+  }, [graph, layoutOverride, diff])
   const selNodes = useMemo(() => new Set(selection.nodes), [selection.nodes])
   const selEdges = useMemo(() => new Set(selection.edges), [selection.edges])
-  const nodes = useMemo(() => toFlowNodes(baseFactory, selNodes, index.nodes, measured), [baseFactory, selNodes, index.nodes, measured])
-  const edges = useMemo(() => toFlowEdges(baseFactory, selEdges, index.edges), [baseFactory, selEdges, index.edges])
+  const nodes = useMemo(() => toFlowNodes(baseGraph, selNodes, index.nodes, measured, marks?.nodes), [baseGraph, selNodes, index.nodes, measured, marks])
+  const edges = useMemo(() => toFlowEdges(baseGraph, selEdges, index.edges, marks?.edges), [baseGraph, selEdges, index.edges, marks])
 
   // fit once the first real measurements are in (the built-in fitView can run before they land)
   const initialized = useNodesInitialized()
@@ -115,7 +118,7 @@ export function Canvas() {
             : { x: 0, y: 0 }
         },
         centerOn: ({ nodeId, edgeId }) => {
-          const f = store.getState().factory
+          const f = store.getState().graph
           let target: Position | null = null
           if (nodeId) {
             const n = f.nodes.find((x) => x.id === nodeId)
@@ -203,7 +206,7 @@ export function Canvas() {
 
   const isValidConnection = useCallback(
     (c: Connection | Edge) => {
-      const f = store.getState().factory
+      const f = store.getState().graph
       const handle = (c as Connection).sourceHandle
       return canConnect(f, c.source, handle as never, c.target).ok
     },
@@ -228,7 +231,7 @@ export function Canvas() {
       }
       const boxes = (list: { id: string; type: string; position: Position }[]) =>
         list.map((n) => ({ ...n.position, ...sizeOf(n.id, n.type) }))
-      const others = store.getState().factory.nodes.filter((n) => !ids.has(n.id))
+      const others = store.getState().graph.nodes.filter((n) => !ids.has(n.id))
       const moving = dragged.map((n) => ({ id: n.id, type: n.data.node.type, position: n.position }))
       setGuides(computeGuides(boxes(moving), boxes(others)))
     },
@@ -247,6 +250,7 @@ export function Canvas() {
     }
   }
   const onDrop = (e: React.DragEvent) => {
+    if (readOnly) return
     const type = e.dataTransfer.getData(PALETTE_MIME) as NodeType
     if (!NODE_TYPES.includes(type)) return
     e.preventDefault()
@@ -255,7 +259,7 @@ export function Canvas() {
 
   // ---- context menu ----
   const openMenu = (e: React.MouseEvent | MouseEvent, kind: 'node' | 'edge' | 'pane', id?: string) => {
-    if (isMobile) return
+    if (isMobile || readOnly) return
     e.preventDefault()
     const flow = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY })
     const s = store.getState()
@@ -274,6 +278,9 @@ export function Canvas() {
         edgeTypes={edgeTypes}
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
+        nodesDraggable={!readOnly}
+        nodesConnectable={!readOnly}
+        edgesReconnectable={!readOnly}
         onConnect={onConnect}
         onReconnect={onReconnect}
         isValidConnection={isValidConnection}
@@ -302,7 +309,7 @@ export function Canvas() {
         connectionRadius={isMobile ? 36 : 24}
         elevateEdgesOnSelect
         proOptions={{ hideAttribution: true }}
-        aria-label="Factory graph"
+        aria-label={readOnly ? 'Workflow graph (read-only)' : 'Workflow graph'}
       >
         <Background variant={BackgroundVariant.Dots} gap={GRID} size={1.3} color="var(--muted-foreground)" style={{ opacity: 0.28 }} />
         <Controls showInteractive={false} position="bottom-left" aria-label="Canvas controls" />
@@ -334,7 +341,7 @@ export function Canvas() {
         </ViewportPortal>
       </ReactFlow>
       <CanvasContextMenu />
-      {factory.nodes.length === 0 && <EmptyHint />}
+      {graph.nodes.length === 0 && !readOnly && <EmptyHint />}
     </div>
   )
 }
@@ -344,7 +351,7 @@ function EmptyHint() {
   return (
     <div className="pointer-events-none absolute inset-0 grid place-items-center p-6">
       <div className="max-w-xs text-center">
-        <p className="text-sm font-medium">This factory is empty</p>
+        <p className="text-sm font-medium">This workflow is empty</p>
         <p className="mt-1 text-sm text-muted-foreground">
           {/* the palette only shows from lg; below that the + button adds nodes */}
           <span className="lg:hidden">{isMobile ? 'Tap' : 'Use'} + to add a Start node, then build the flow.</span>

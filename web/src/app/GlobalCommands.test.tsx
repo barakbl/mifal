@@ -10,7 +10,7 @@ import { GlobalCommands } from './GlobalCommands'
 
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { listRepos: vi.fn(), listFactories: vi.fn(), getRuntime: vi.fn(), getBoard: vi.fn() } }
+  return { ...mod, api: { listRepos: vi.fn(), listWorkflows: vi.fn(), getRuntime: vi.fn(), getWorkflowBoard: vi.fn(), listWorkflowTypes: vi.fn(), setActiveVersion: vi.fn() } }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -36,7 +36,12 @@ beforeEach(() => {
   vi.resetAllMocks()
   useCommandStore.setState({ commands: {}, open: false })
   m.listRepos.mockResolvedValue(REPOS)
-  m.listFactories.mockResolvedValue([{ name: 'alpha', description: '', node_count: 1, updated_at: '', has_draft: false }])
+  const meta = (id: string, active_version: number | null) => ({ id, name: id.toUpperCase(), description: 'd', type: 'dev', created_at: '', active_version, filter_labels: [] })
+  m.listWorkflows.mockResolvedValue([
+    { meta: meta('alpha', 1), latest_version: 1, has_draft: false, draft_updated_at: null, node_count: 3, counts: {}, issues: [] },
+    { meta: meta('beta', null), latest_version: 2, has_draft: false, draft_updated_at: null, node_count: 3, counts: {}, issues: [] },
+  ])
+  m.listWorkflowTypes.mockResolvedValue([])
   m.getRuntime.mockResolvedValue({ state: 'running' })
 })
 
@@ -44,9 +49,12 @@ describe('GlobalCommands', () => {
   it('inside a repo: repo commands plus switch-to for the other repos', async () => {
     setup('/r/test')
     await waitFor(() => expect(ids()).toContain('repos.switch.other'))
-    expect(ids()).toEqual(expect.arrayContaining(['nav.board', 'nav.factories', 'nav.settings', 'runtime.sync', 'factory.new', 'repos.add', 'repos.all', 'nav.global-settings']))
+    expect(ids()).toEqual(expect.arrayContaining(['nav.board', 'nav.workflows', 'nav.settings', 'runtime.sync', 'workflow.new', 'repos.add', 'repos.all', 'nav.global-settings']))
     expect(ids()).not.toContain('repos.switch.test')
-    await waitFor(() => expect(ids()).toContain('nav.open.alpha'))
+    await waitFor(() => expect(ids()).toContain('nav.board.alpha'))
+    expect(ids()).toEqual(expect.arrayContaining(['nav.edit.alpha', 'nav.edit.beta', 'workflow.deactivate.alpha', 'workflow.activate.beta']))
+    expect(ids()).not.toContain('nav.board.beta') // inactive: no board
+    expect(useCommandStore.getState().commands['nav.board.alpha'].title).toBe('Open board: ALPHA')
     expect(useCommandStore.getState().commands['repos.switch.other'].title).toBe('Switch to Other repo')
   })
 
@@ -54,15 +62,15 @@ describe('GlobalCommands', () => {
     setup('/')
     await waitFor(() => expect(ids()).toContain('repos.switch.test'))
     expect(ids()).toContain('repos.switch.other')
-    expect(ids().filter((i) => /^(nav\.(board|factories|settings|open)|runtime\.|factory\.|issue\.)/.test(i))).toEqual([])
+    expect(ids().filter((i) => /^(nav\.(board|workflows|settings|edit)|runtime\.|workflow\.|issue\.)/.test(i))).toEqual([])
   })
 
   it('in a missing repo: no repo commands and no requests to it (they would only 409)', async () => {
     m.listRepos.mockResolvedValue({ ...REPOS, repos: [makeRepo({ state: 'missing' }), REPOS.repos[1]] })
     setup('/r/test')
     await waitFor(() => expect(ids()).toContain('repos.switch.other'))
-    expect(ids().filter((i) => /^(nav\.(board|factories|settings|open)|runtime\.|factory\.)/.test(i))).toEqual([])
-    expect(m.listFactories).not.toHaveBeenCalled()
+    expect(ids().filter((i) => /^(nav\.(board|workflows|settings|edit)|runtime\.|workflow\.)/.test(i))).toEqual([])
+    expect(m.listWorkflows).not.toHaveBeenCalled()
     expect(m.getRuntime).not.toHaveBeenCalled()
   })
 })

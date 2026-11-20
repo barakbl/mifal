@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from cli_helpers import activate_default_factory, add_repo, make_git_repo, runner
+from cli_helpers import activate_default_workflow, add_repo, make_git_repo, runner, deactivate_workflows
 from mifal.cli import app
 from mifal.home import dispose_home_engines
 
@@ -29,22 +29,17 @@ def test_doctor_unknown_repo(tmp_path):
     assert result.exit_code == 2 and "nope" in result.output
 
 
-def test_doctor_repo_checks_the_active_factory(tmp_path):
+def test_doctor_repo_checks_the_active_workflow(tmp_path):
     project = add_repo(make_git_repo(tmp_path / "ready"), "ready")
-    activate_default_factory(project)
+    activate_default_workflow(project)
     result = runner.invoke(app, ["doctor", "--repo", "ready"])
     assert result.exit_code == 0, result.output
     assert "'default' is valid" in result.output and "ERROR" not in result.output
 
 
-def test_doctor_repo_fails_without_active_factory(tmp_path):
-    from mifal.db import make_engine
-    from mifal.settings import ACTIVE_FACTORY, set_setting
-
+def test_doctor_repo_fails_without_active_workflow(tmp_path):
     project = add_repo(make_git_repo(tmp_path / "bare"), "bare")
-    engine = make_engine(project.db_path)  # `repo add` activates the seeded default factory: undo that
-    set_setting(engine, ACTIVE_FACTORY, None)
-    engine.dispose()
+    deactivate_workflows(project)  # `repo add` activates the seeded default workflow: undo that
     result = runner.invoke(app, ["doctor", "--repo", "bare"])
     assert result.exit_code == 1 and "ERROR" in result.output
 

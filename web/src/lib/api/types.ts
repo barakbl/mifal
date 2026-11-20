@@ -184,7 +184,7 @@ export interface VerdictOutput {
   findings: Finding[]
 }
 
-export interface ExploreResult { factory_name: string; files: string[] }
+export interface ExploreResult { workflow_id: string; files: string[] }
 
 export interface RuntimeLimits {
   agent_timeout_s: number
@@ -256,8 +256,6 @@ export interface RunRecord {
   seq: number
   kind: RunKind
   status: RunStatus
-  /** PHASE 3 (removed by the build) */
-  factory_name: string | null
   /** phase 4: null for explore runs */
   workflow_id: string | null
   workflow_version: number | null
@@ -341,8 +339,6 @@ export interface RunSummary {
   seq: number
   kind: RunKind
   status: RunStatus
-  /** PHASE 3 (removed by the build) */
-  factory_name: string | null
   workflow_id: string | null
   workflow_version: number | null
   issue: IssueRef | null
@@ -456,7 +452,8 @@ export interface IssueDetail {
 
 export interface RunDetail {
   record: RunRecord
-  factory: Factory | null
+  /** phase 4: the run's workflow snapshot (null for explore runs) */
+  workflow: WorkflowGraph | null
   columns: BoardColumn[]
   run_dir: string
 }

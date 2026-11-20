@@ -1,4 +1,4 @@
-"""`RunExecutor`: walks one run's factory graph (docs/phase2.md §5).
+"""`RunExecutor`: walks one run's workflow graph (docs/phase2.md §5).
 
 Concurrency model: every run is one asyncio task running `RunExecutor.run`; parallel branches are child tasks.
 Record mutations are plain synchronous code between awaits, so they are atomic with respect to each other; the
@@ -27,7 +27,7 @@ from ..agents import AgentMeta, load_agent_meta
 from ..config import Project
 from ..db import Check, CheckRun, IssueRow
 from ..schemas import (
-    Activation, AgentNode, AgentRole, CheckNode, ExplorerOutput, Factory, FactoryEdge, Finding, FindingCounts, JoinNode,
+    Activation, AgentNode, AgentRole, CheckNode, ExplorerOutput, Finding, FindingCounts, JoinNode, WorkflowEdge, WorkflowGraph,
     JoinState, Outcome, RunError, RunRecord, RuntimeSettings, StartNode, StepRecord, StepStatus, TokenUsage,
     VerdictOutput,
 )
@@ -65,22 +65,24 @@ REPAIR_NOTE = (
 # --------------------------------------------------------------------------------------------
 
 
-class FactoryGraph:
-    def __init__(self, factory: Factory) -> None:
-        self.factory = factory
-        self.nodes = {n.id: n for n in factory.nodes}
-        self.out: dict[str, list[FactoryEdge]] = {n.id: [] for n in factory.nodes}
-        self.into: dict[str, list[FactoryEdge]] = {n.id: [] for n in factory.nodes}
-        self.edges = {e.id: e for e in factory.edges}
-        for e in factory.edges:
+class RunGraph:
+    """Adjacency view of one run's workflow graph snapshot."""
+
+    def __init__(self, workflow: WorkflowGraph) -> None:
+        self.workflow = workflow
+        self.nodes = {n.id: n for n in workflow.nodes}
+        self.out: dict[str, list[WorkflowEdge]] = {n.id: [] for n in workflow.nodes}
+        self.into: dict[str, list[WorkflowEdge]] = {n.id: [] for n in workflow.nodes}
+        self.edges = {e.id: e for e in workflow.edges}
+        for e in workflow.edges:
             self.out.setdefault(e.source, []).append(e)
             self.into.setdefault(e.target, []).append(e)
 
     def start(self) -> StartNode:
-        for n in self.factory.nodes:
+        for n in self.workflow.nodes:
             if isinstance(n, StartNode):
                 return n
-        raise RunFailure("invalid_factory", "The factory has no Start node")
+        raise RunFailure("invalid_workflow", "The workflow has no Start node")
 
     def feedback_target(self) -> str:
         """The Start node's `feedback_target`, else the second agent node in BFS order (or the only one)."""
@@ -98,15 +100,15 @@ class FactoryGraph:
                     if isinstance(self.nodes[e.target], AgentNode):
                         agents.append(e.target)
         if not agents:
-            raise RunFailure("invalid_factory", "The factory has no agent to receive PR feedback")
+            raise RunFailure("invalid_workflow", "The workflow has no agent to receive PR feedback")
         return agents[1] if len(agents) > 1 else agents[0]
 
 
-def initial_frontier(factory: Factory | None, kind: str) -> list[Activation]:
+def initial_frontier(workflow: WorkflowGraph | None, kind: str) -> list[Activation]:
     if kind == "explore":
         return [Activation(node_id=EXPLORE_NODE)]
-    assert factory is not None
-    graph = FactoryGraph(factory)
+    assert workflow is not None
+    graph = RunGraph(workflow)
     if kind == "feedback":
         return [Activation(node_id=graph.feedback_target())]
     return [Activation(node_id=graph.start().id)]
@@ -172,11 +174,11 @@ def _verdict_summary(v: VerdictOutput) -> str:
 
 
 class RunExecutor:
-    def __init__(self, env: ExecEnv, record: RunRecord, factory: Factory | None) -> None:
+    def __init__(self, env: ExecEnv, record: RunRecord, workflow: WorkflowGraph | None) -> None:
         self.env = env
         self.record = record
-        self.factory = factory
-        self.graph = FactoryGraph(factory) if factory else None
+        self.workflow = workflow
+        self.graph = RunGraph(workflow) if workflow else None
         self.paths = env.paths
         self.redactor = Redactor()
         self.comment: StatusComment | None = None
@@ -308,7 +310,7 @@ class RunExecutor:
                 await self._git(git.ensure_worktree, self.worktree, branch, f"origin/{base}", self._wants_reset())
             r.worktree = self.worktree.relative_to(self.env.project.root).as_posix()
             self._load_issue()
-            await self._apply_labels(on_start(trigger_label(self.factory), final_label(self.factory)))
+            await self._apply_labels(on_start(trigger_label(self.workflow), final_label(self.workflow)))
             self.comment = StatusComment(
                 gh, r.issue.number, lambda: self.record, self._event, self.env.comment_debounce_s
             )
@@ -683,16 +685,16 @@ class RunExecutor:
 
     async def _run_agent(self, step: StepRecord, node: AgentNode) -> None:
         r, env = self.record, self.env
-        assert self.factory is not None
+        assert self.workflow is not None
         meta = load_agent_meta(env.project, node.agent) if node.agent else None
         if node.agent and meta is None:
             raise RunFailure("step_error", f"Agent file {node.agent} not found", step.id)
-        role = resolve_role(node, self.factory, meta)
+        role = resolve_role(node, self.workflow, meta)
         step.role = role
         step.model = node.model or (meta.model if meta else None) or env.settings.default_model
         reason, findings = self._upstream(step)
         brief = build_brief(BriefContext(
-            project=env.project, run=r, run_dir=self.run_dir, factory=self.factory, node=node, step=step, role=role,
+            project=env.project, run=r, run_dir=self.run_dir, workflow=self.workflow, node=node, step=step, role=role,
             agent_body=meta.body if meta else "", issue=self._issue, worktree=self.worktree, reason=reason,
             findings=findings, feedback=self._feedback_brief(),
         ))
@@ -830,7 +832,7 @@ class RunExecutor:
             r.explore = await asyncio.to_thread(explorer.materialize, self.env.project, out, self.env.engine, step_dir)
         except Exception as exc:
             raise RunFailure("step_error", f"Could not write the explorer results: {exc}", step.id) from exc
-        step.summary = f"Created draft factory {r.explore.factory_name} · {len(r.explore.files)} files"
+        step.summary = f"Created draft workflow {r.explore.workflow_id} · {len(r.explore.files)} files"
         return "done"
 
     # ---- watchdog --------------------------------------------------------------------------
@@ -870,9 +872,9 @@ class RunExecutor:
         r.duration_ms = int((datetime.now(timezone.utc) - started).total_seconds() * 1000) if started else None
         r.frontier = []
         if status == "succeeded":
-            await self._apply_labels(lambda held: on_success(held, final_label(self.factory)))
+            await self._apply_labels(lambda held: on_success(held, final_label(self.workflow)))
         else:
-            await self._apply_labels(lambda held: on_failure(held, trigger_label(self.factory)))
+            await self._apply_labels(lambda held: on_failure(held, trigger_label(self.workflow)))
         self._event("run.finished", f"Run {r.seq} {status}" + (f": {failure.message}" if failure else ""), status=status)
         self._save()
         if self.comment is not None:

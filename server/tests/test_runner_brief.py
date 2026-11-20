@@ -48,7 +48,7 @@ def make_ctx(project: Project, tmp_path: Path, **kw) -> BriefContext:
     issue = GhIssueDetail(number=7, title="Add thing", body="Please add the thing.", comments=[
         GhComment(id=i, author="bob", body=f"comment {i}", created_at="2026-01-01") for i in range(25)])
     node = AgentNode.model_validate({"id": "coder", "type": "agent", "name": "Coder", "position": {"x": 0, "y": 0}})
-    base = dict(project=project, run=run, run_dir=run_dir, factory=None, node=node, step=steps[4], role="coder",
+    base = dict(project=project, run=run, run_dir=run_dir, workflow=None, node=node, step=steps[4], role="coder",
                 agent_body="You are the coder.", issue=issue, worktree=tmp_path / "wt", reason=None, findings=[],
                 feedback=None)
     base.update(kw)

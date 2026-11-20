@@ -29,7 +29,7 @@ def live(tmp_path, web_dist, monkeypatch):
         path = RuntimePaths(ctx.project).fake_github_state
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(state.model_dump_json())
-        assert c.put(f"{R}/runtime/active-factory", json={"name": "default"}).status_code == 200
+        assert c.put(f"{R}/workflows/default/active", json={"version": 1}).status_code == 200
         yield c
 
 
@@ -45,23 +45,23 @@ def wait_for(fn, timeout: float = 30.0):
 
 def test_board_move_run_and_views(live: TestClient):
     status = live.post(f"{R}/sync").json()
-    assert status["state"] == "running" and status["active_factory"] == "default"
-    board = live.get(f"{R}/board").json()
+    assert status["state"] == "running" and status["active_workflows"] == ["default"]
+    board = live.get(f"{R}/workflows/default/board").json()
     assert [c["id"] for c in board["columns"]][:3] == ["backlog", "ready", "node:n_plan"]
     assert {c["number"]: c["column"] for c in board["cards"]} == {3: "backlog", 4: "backlog"}
 
-    moved = live.post(f"{R}/issues/3/move", json={"to": "ready"})
+    moved = live.post(f"{R}/issues/3/move", json={"to": "ready", "workflow": "default"})
     assert moved.status_code == 200
     live.post(f"{R}/sync")
     wait_for(lambda: any(r["status"] == "succeeded" for r in live.get(f"{R}/runs?ticket=3").json()))
 
-    board = live.get(f"{R}/board").json()
+    board = live.get(f"{R}/workflows/default/board").json()
     card = next(c for c in board["cards"] if c["number"] == 3)
     assert card["column"] == "done" and card["run"]["pr"]["number"]
     assert next(c for c in board["cards"] if c["number"] == 4)["column"] == "backlog"
 
     run = live.get(f"{R}/runs/3/1").json()
-    assert run["record"]["status"] == "succeeded" and run["factory"]["name"] == "default"
+    assert run["record"]["status"] == "succeeded" and run["record"]["workflow_id"] == "default" and run["record"]["workflow_version"] == 1
     assert run["columns"][-1]["title"] == "All reviews · 4"
     steps = {s["node_name"]: s for s in run["record"]["steps"]}
     planner = live.get(f"{R}/runs/3/1/steps/{steps['Planner']['id']}").json()
@@ -85,6 +85,6 @@ def test_pause_resume_and_unknowns(live: TestClient):
     assert live.post(f"{R}/runtime/pause").json()["state"] == "paused"
     assert live.post(f"{R}/runtime/resume").json()["state"] == "running"
     assert live.post(f"{R}/issues/99/cancel").status_code == 404
-    missing = live.post(f"{R}/issues/99/move", json={"to": "ready"})
+    missing = live.post(f"{R}/issues/99/move", json={"to": "ready", "workflow": "default"})
     assert missing.status_code == 502 and "404" in missing.json()["detail"]  # GitHub's answer, passed through
     assert live.get(f"{R}/doctor").json()["checks"][0]["id"] == "git"

@@ -3,11 +3,12 @@ import { Handle, Position, useViewportStore, type NodeProps } from '@xyflow/reac
 import { AlertCircle, AlertTriangle } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { NODE_OUTCOMES, type Outcome } from '@/lib/api/types'
-import { useEditor } from '../lib/context'
+import { useEditor, useView } from '../lib/context'
 import { useAgents, useChecks } from '../lib/queries'
 import { NODE_META, OUTCOME_COLOR } from '../lib/node-meta'
 import { useEditorUi } from '../lib/ui-store'
 import type { FlowNode } from '../model/mapping'
+import type { DiffMark } from '../lib/diff'
 
 /**
  * Below 0.5 zoom the card collapses to icon + name, drawn at a constant on-screen size so an overview of a long
@@ -20,7 +21,7 @@ function useCollapsedZoom(): number {
 function useSubtitle(node: FlowNode['data']['node']): { text: string; muted?: boolean; warn?: boolean } {
   const agents = useAgents().data
   const checks = useChecks().data
-  const inputs = useEditor((s) => (node.type === 'join' ? new Set(s.factory.edges.filter((e) => e.target === node.id).map((e) => e.source)).size : 0))
+  const inputs = useEditor((s) => (node.type === 'join' ? new Set(s.graph.edges.filter((e) => e.target === node.id).map((e) => e.source)).size : 0))
   switch (node.type) {
     case 'start':
       return { text: node.trigger_label || 'no trigger label', muted: !node.trigger_label }
@@ -43,6 +44,30 @@ function useSubtitle(node: FlowNode['data']['node']): { text: string; muted?: bo
   }
 }
 
+const DIFF_CARD: Record<DiffMark, string> = {
+  added: 'border-status-ok ring-2 ring-status-ok/40',
+  removed: 'border-dashed border-destructive opacity-70 ring-2 ring-destructive/30',
+  changed: 'border-status-warn ring-2 ring-status-warn/45',
+  moved: 'border-status-warn/60 ring-1 ring-status-warn/30',
+}
+const DIFF_BADGE: Record<DiffMark, { label: string; cls: string }> = {
+  added: { label: 'Added', cls: 'bg-status-ok text-white' },
+  removed: { label: 'Removed', cls: 'bg-destructive text-white' },
+  changed: { label: 'Changed', cls: 'bg-status-warn text-black' },
+  moved: { label: 'Moved', cls: 'bg-status-warn/70 text-black' },
+}
+function DiffBadge({ mark }: { mark: DiffMark }) {
+  const b = DIFF_BADGE[mark]
+  return (
+    <span
+      data-testid="diff-badge"
+      className={cn('absolute -top-2.5 right-3 z-10 rounded-full px-2 py-px text-[10px] leading-4 font-semibold shadow-sm', b.cls)}
+    >
+      {b.label}
+    </span>
+  )
+}
+
 const LONG_PRESS_MS = 480
 
 /** React Flow-style connection dot: small, neutral, grows on hover; generous invisible hit area. */
@@ -53,8 +78,8 @@ const HANDLE_CLS = cn(
   '[@media(pointer:coarse)]:!size-3.5',
 )
 
-function FactoryNodeCardImpl({ id, data, selected }: NodeProps<FlowNode>) {
-  const { node, severity, issues, usedOutcomes } = data
+function WorkflowNodeCardImpl({ id, data, selected }: NodeProps<FlowNode>) {
+  const { node, severity, issues, usedOutcomes, diff } = data
   const meta = NODE_META[node.type]
   const Icon = meta.icon
   const z = useCollapsedZoom()
@@ -66,13 +91,14 @@ function FactoryNodeCardImpl({ id, data, selected }: NodeProps<FlowNode>) {
   const outcomes = NODE_OUTCOMES[node.type]
 
   // long-press (touch) opens the node action sheet
+  const { readOnly } = useView()
   const press = useRef<{ t: number; x: number; y: number } | null>(null)
   const cancel = useCallback(() => {
     if (press.current) window.clearTimeout(press.current.t)
     press.current = null
   }, [])
   const onPointerDown = (e: React.PointerEvent) => {
-    if (e.pointerType !== 'touch') return
+    if (e.pointerType !== 'touch' || readOnly) return
     cancel()
     const { clientX: x, clientY: y } = e
     press.current = {
@@ -94,6 +120,7 @@ function FactoryNodeCardImpl({ id, data, selected }: NodeProps<FlowNode>) {
       data-testid={`node-${id}`}
       data-node-type={node.type}
       data-selected={selected || undefined}
+      data-diff={diff}
       aria-label={`${meta.label} node ${node.name}`}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -108,8 +135,10 @@ function FactoryNodeCardImpl({ id, data, selected }: NodeProps<FlowNode>) {
         'hover:shadow-[0_12px_28px_-8px_rgb(0_0_0/0.14)] dark:shadow-[0_7px_14px_0_rgb(0_0_0/0.25)]',
         selected ? cn('ring-4 shadow-[0_12px_28px_-8px_rgb(0_0_0/0.16)]', meta.selected) : 'border-border/80 hover:border-foreground/20',
         severity === 'error' && !selected && 'border-destructive/50',
+        diff && DIFF_CARD[diff],
       )}
     >
+      {diff && <DiffBadge mark={diff} />}
 
       {node.type !== 'start' && (
         <Handle
@@ -207,4 +236,4 @@ function OutcomeRow({ outcome, used, collapsed }: { outcome: Outcome; used: bool
   )
 }
 
-export const FactoryNodeCard = memo(FactoryNodeCardImpl)
+export const WorkflowNodeCard = memo(WorkflowNodeCardImpl)

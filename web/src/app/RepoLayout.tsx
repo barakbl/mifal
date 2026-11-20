@@ -9,7 +9,8 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { useRelocateRepoDialog } from '@/features/repos/RelocateRepoDialog'
 import { api } from '@/lib/api/client'
 import type { RepoSummary } from '@/lib/api/types'
-import { repoPath, useRepoId, useRepos } from '@/lib/repo'
+import { useWorkflows, isActive } from '@/features/workflows/hooks'
+import { getLastWorkflow, repoPath, useRepoId, useRepos, workflowBoardPath } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 
 function Shell({ children }: { children: React.ReactNode }) {
@@ -143,4 +144,29 @@ export function LegacyRedirect({ to }: { to: (p: Record<string, string | undefin
   if (isPending) return <div className="min-h-dvh bg-background" aria-busy="true" aria-label="Redirecting" />
   const last = data?.repos.find((r) => r.id === data.last_repo)?.id
   return <Navigate replace to={last ? repoPath(last, to(params)) + search : '/'} />
+}
+
+/**
+ * `/r/:repo`: the board of the last-used active workflow (remembered per repo in this browser), else the first
+ * active one, else the Workflows page (nothing to show a board for yet).
+ */
+export function RepoIndexRedirect() {
+  const repo = useRepoId()
+  const { search } = useLocation()
+  const { data, isPending, isError, refetch } = useWorkflows()
+  if (isPending) return <RepoLoading />
+  if (isError) return <RepoLoadError message="Couldn’t load the workflows." onRetry={() => void refetch()} />
+  const active = data.filter(isActive)
+  const last = getLastWorkflow(repo)
+  const target = active.find((w) => w.meta.id === last) ?? active[0]
+  // ?issue=/?run= (deep links from ⌘K and run pages) ride along to the board
+  return <Navigate replace to={target ? workflowBoardPath(repo, target.meta.id) + search : repoPath(repo, '/workflows')} />
+}
+
+/** Legacy `/r/:repo/factories` and `/r/:repo/f/:name` (the old name doubles as the workflow id when it was a slug). */
+export function LegacyWorkflowRedirect() {
+  const repo = useRepoId()
+  const { name } = useParams()
+  const { search } = useLocation()
+  return <Navigate replace to={repoPath(repo, name ? `/workflows/${encodeURIComponent(name.toLowerCase())}` : '/workflows') + search} />
 }

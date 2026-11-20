@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import {
-  ArrowLeft, CircleAlert, CircleCheck, Copy, Keyboard, LayoutDashboard, Map as MapIcon, MoreHorizontal,
-  Power, Redo2, Save, SaveAll, TriangleAlert, Trash2, Undo2, Undo as RevertIcon,
+  ArrowLeft, CircleAlert, CircleCheck, Keyboard, LayoutDashboard, Map as MapIcon, MoreHorizontal,
+  Power, Redo2, Settings2, TriangleAlert, Undo2, Undo as RevertIcon, Upload,
 } from 'lucide-react'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { Button, buttonVariants } from '@/components/ui/button'
@@ -17,7 +17,10 @@ import { useEditor } from '../lib/context'
 import { MOD_LABEL, useIsMobile } from '../lib/hooks'
 import { useIssues } from '../lib/queries'
 import { useEditorUi } from '../lib/ui-store'
-import { useEditorActivation } from '../activation'
+import { useView } from '../lib/context'
+import { useWorkflowType } from '../lib/queries'
+import { WorkflowTypeIcon } from '@/lib/workflow-style'
+import { VersionMenu } from './VersionMenu'
 import { usePersistence, type SaveStatus } from '../persistence'
 import { countIssues } from '../model/validation'
 
@@ -142,13 +145,17 @@ export function ValidationPill() {
 export function TopBar() {
   const repo = useRepoId()
   const p = usePersistence()
+  const { readOnly } = useView()
   const actions = useEditorActions()
   const isMobile = useIsMobile()
   const canUndo = useEditor((s) => s.past.length > 0)
   const canRedo = useEditor((s) => s.future.length > 0)
   const minimap = useEditorUi((s) => s.minimap)
+  const type = useWorkflowType(p.meta.type)
   const ibtn = 'max-md:size-11'
-  const activation = useEditorActivation()
+  const listPath = repoPath(repo, '/workflows')
+  const nothingToPublish = p.latestVersion != null && !p.hasDraft
+  const latestInactive = p.latestVersion != null && p.activeVersion !== p.latestVersion
 
   const undo = (
     <Tip label="Undo" shortcut={`${MOD_LABEL}Z`}>
@@ -160,26 +167,26 @@ export function TopBar() {
       <Button variant="ghost" size="icon" data-testid="redo-button" aria-label="Redo" disabled={!canRedo} onClick={actions.redo} className={ibtn}><Redo2 /></Button>
     </Tip>
   )
-  const saveBtn = (
-    <Tip label="Save" shortcut={`${MOD_LABEL}S`}>
+  const publishBtn = (
+    <Tip label={nothingToPublish ? 'No changes to publish' : `Publish v${p.nextVersion}`} shortcut={`${MOD_LABEL}S`}>
       <Button
-        data-testid="save-button"
-        aria-label="Save"
-        onClick={() => void p.save()}
-        disabled={p.status === 'saving' || (!p.dirty && p.status !== 'error')}
+        data-testid="publish-button"
+        aria-label={`Publish v${p.nextVersion}`}
+        onClick={p.requestPublish}
+        disabled={nothingToPublish || p.status === 'saving'}
         className={cn(isMobile ? 'size-11' : 'px-3')}
         size={isMobile ? 'icon' : 'default'}
       >
-        <Save />
-        <span className="max-md:sr-only">Save</span>
+        <Upload />
+        <span className="max-md:sr-only">Publish</span>
       </Button>
     </Tip>
   )
 
   return (
     <header className="flex h-14 shrink-0 items-center gap-1 border-b bg-background px-2 md:h-12 md:gap-1.5 md:px-3" data-testid="editor-topbar">
-      <Tip label="Back to factories">
-        <Link to={repoPath(repo, '/factories')} onClick={(e) => { e.preventDefault(); p.go(repoPath(repo, '/factories')) }} aria-label="Back to factories" data-testid="back-button" className={cn(buttonVariants({ variant: 'ghost', size: 'icon' }), ibtn)}>
+      <Tip label="Back to workflows">
+        <Link to={listPath} onClick={(e) => { e.preventDefault(); p.go(listPath) }} aria-label="Back to workflows" data-testid="back-button" className={cn(buttonVariants({ variant: 'ghost', size: 'icon' }), ibtn)}>
           <ArrowLeft />
         </Link>
       </Tip>
@@ -188,63 +195,60 @@ export function TopBar() {
       </Link>
       <RepoSwitcher className="hidden h-8 max-w-48 md:inline-flex" />
       <span aria-hidden className="hidden text-muted-foreground/50 md:inline">/</span>
-      <Link to={repoPath(repo, '/factories')} onClick={(e) => { e.preventDefault(); p.go(repoPath(repo, '/factories')) }} data-testid="breadcrumb-factories" className="hidden rounded-md px-1 text-[13px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 md:inline">
-        Factories
+      <Link to={listPath} onClick={(e) => { e.preventDefault(); p.go(listPath) }} data-testid="breadcrumb-workflows" className="hidden rounded-md px-1 text-[13px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 md:inline">
+        Workflows
       </Link>
       <span aria-hidden className="hidden text-muted-foreground/50 md:inline">/</span>
-      <div className="flex min-w-0 flex-1 items-baseline gap-3 max-md:flex-col max-md:items-start max-md:gap-0 md:flex-none">
+      <div className="flex min-w-0 flex-1 items-center gap-3 max-md:flex-col max-md:items-start max-md:gap-0.5 md:flex-none">
+        <button
+          type="button"
+          data-testid="workflow-details-button"
+          aria-label={`${p.meta.name}: edit workflow details`}
+          title="Edit workflow details"
+          onClick={() => p.setDetailsOpen(true)}
+          className="flex max-w-full min-w-0 items-center gap-1.5 rounded-md px-1 py-0.5 outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
+        >
+          <WorkflowTypeIcon type={type} />
+          <h1 data-testid="workflow-name" className="max-w-[40vw] truncate text-[13px] font-medium max-md:max-w-full md:max-w-xs">{p.meta.name}</h1>
+        </button>
         <div className="flex min-w-0 items-center gap-2">
-          <h1 data-testid="factory-name" className="max-w-[40vw] truncate font-mono text-[13px] font-medium max-md:max-w-full md:max-w-xs">{p.name}</h1>
-          {activation.isActive && (
-            <span
-              data-testid="active-badge"
-              className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-status-ok/12 px-2 text-[11px] font-medium text-status-ok ring-1 ring-inset ring-status-ok/25"
-            >
-              <CircleCheck className="size-3" aria-hidden /> Active
-            </span>
-          )}
+          <VersionMenu />
+          {!readOnly && <SaveStatusText className="max-md:text-[11px]" />}
         </div>
-        <SaveStatusText className="max-md:text-[11px]" />
       </div>
       <div className="hidden flex-1 md:block" />
 
       <ValidationPill />
-      {undo}
-      {!isMobile && redo}
-      {!isMobile && (
+      {!readOnly && undo}
+      {!readOnly && !isMobile && redo}
+      {!readOnly && !isMobile && (
         <Tip label="Auto-layout" shortcut={`${MOD_LABEL}⇧L`}>
           <Button variant="ghost" size="icon" data-testid="autolayout-button" aria-label="Auto-layout" onClick={() => void actions.autoLayout()}><LayoutDashboard /></Button>
         </Tip>
       )}
-      {!isMobile && (
-        <Button variant="outline" data-testid="save-as-button" onClick={() => p.setSaveAsOpen('saveas')}>
-          <SaveAll /> Save as…
-        </Button>
-      )}
-      {saveBtn}
+      {!readOnly && publishBtn}
 
       <DropdownMenu>
         <DropdownMenuTrigger render={<Button variant="ghost" size="icon" data-testid="overflow-menu" aria-label="More actions" className={ibtn} />}>
           <MoreHorizontal />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-60 min-w-56">
-          {activation.known && (
-            activation.isActive ? (
-              <DropdownMenuItem disabled className="min-h-11 md:min-h-0"><CircleCheck /> Active factory</DropdownMenuItem>
-            ) : (
-              <DropdownMenuItem data-testid="set-active-menu" className="min-h-11 md:min-h-0" disabled={activation.pending} onClick={activation.request}><Power /> Set as active</DropdownMenuItem>
-            )
+          <DropdownMenuItem data-testid="details-menu" className="min-h-11 md:min-h-0" onClick={() => p.setDetailsOpen(true)}><Settings2 /> Workflow details…</DropdownMenuItem>
+          {!readOnly && latestInactive && p.latestVersion != null && (
+            <DropdownMenuItem data-testid="activate-latest-menu" className="min-h-11 md:min-h-0" disabled={p.activating} onClick={() => void p.activateVersion(p.latestVersion!)}>
+              <Power /> Activate v{p.latestVersion}
+            </DropdownMenuItem>
           )}
-          {isMobile && (
+          {!readOnly && isMobile && (
             <>
-              <DropdownMenuItem data-testid="redo-button" className="min-h-11" disabled={!canRedo} onClick={actions.redo}><Redo2 /> Redo</DropdownMenuItem>
-              <DropdownMenuItem data-testid="autolayout-button" className="min-h-11" onClick={() => void actions.autoLayout()}><LayoutDashboard /> Auto-layout</DropdownMenuItem>
-              <DropdownMenuItem className="min-h-11" onClick={() => p.setSaveAsOpen('saveas')}><SaveAll /> Save as…</DropdownMenuItem>
+              <DropdownMenuItem data-testid="redo-menu" className="min-h-11" disabled={!canRedo} onClick={actions.redo}><Redo2 /> Redo</DropdownMenuItem>
+              <DropdownMenuItem data-testid="autolayout-menu" className="min-h-11" onClick={() => void actions.autoLayout()}><LayoutDashboard /> Auto-layout</DropdownMenuItem>
               <DropdownMenuSeparator />
             </>
           )}
-          <DropdownMenuItem className="min-h-11 md:min-h-0" onClick={() => p.setSaveAsOpen('duplicate')}><Copy /> Duplicate factory…</DropdownMenuItem>
-          <DropdownMenuItem className="min-h-11 md:min-h-0" disabled={!p.dirty} onClick={() => p.setConfirmDiscardOpen(true)}><RevertIcon /> Discard draft</DropdownMenuItem>
+          {!readOnly && (
+            <DropdownMenuItem data-testid="discard-menu" className="min-h-11 md:min-h-0" disabled={!p.hasDraft} onClick={() => p.setConfirmDiscardOpen(true)}><RevertIcon /> Discard draft</DropdownMenuItem>
+          )}
           {!isMobile && (
             <DropdownMenuItem onClick={actions.toggleMinimap}><MapIcon /> {minimap ? 'Hide' : 'Show'} minimap</DropdownMenuItem>
           )}
@@ -254,8 +258,6 @@ export function TopBar() {
               Theme <ThemeToggle />
             </div>
           )}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem variant="destructive" className="min-h-11 md:min-h-0" onClick={() => p.setConfirmDeleteOpen(true)}><Trash2 /> Delete factory…</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
       {!isMobile && <ThemeToggle />}

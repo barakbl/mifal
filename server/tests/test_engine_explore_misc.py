@@ -8,9 +8,9 @@ from mifal.config import load_project
 from mifal.initialize import seed_repo
 from mifal.runtime import labels, status_comment
 from mifal.runtime.build import build_ports
-from mifal.runtime.executor import FactoryGraph, initial_frontier
-from mifal.schemas import Factory, RunRecord, RuntimeSettings, StepRecord, RunError
-from mifal.store import FactoryStore
+from mifal.runtime.executor import RunGraph, initial_frontier
+from mifal.schemas import WorkflowGraph, RunRecord, RuntimeSettings, StepRecord, RunError
+from mifal.workflows import WorkflowStore
 
 
 def run(coro):
@@ -30,11 +30,11 @@ def test_explore_pipeline(tmp_path):
         assert rec.status == "succeeded", rec.error
         assert [s.id for s in rec.steps] == ["01-explore", "02-materialize"]
         assert rec.steps[0].role == "explorer" and rec.steps[0].status == "succeeded"
-        assert rec.explore and rec.explore.factory_name and rec.explore.files
+        assert rec.explore and rec.explore.workflow_id and rec.explore.files
         assert rec.worktree is None and rec.branch is None
         assert (h.project.mifal_dir / "context" / "repo.md").is_file()
-        assert FactoryStore(h.project).exists(rec.explore.factory_name)
-        assert FactoryStore(h.project).draft_file(rec.explore.factory_name).is_file()
+        store = WorkflowStore(h.project)
+        assert store.exists(rec.explore.workflow_id) and store.meta(rec.explore.workflow_id).active_version is None
         assert not [c for c in h.gh.state.calls if c.startswith(("add_labels", "remove_labels", "create_comment"))]
         assert h.rt.status().running == 0
         await h.rt.stop()
@@ -82,20 +82,19 @@ def test_cancel_explore_queued_and_running(tmp_path):
     run(main())
 
 
-def test_no_active_factory_refuses_to_queue(tmp_path):
+def test_no_active_workflow_refuses_to_queue(tmp_path):
     async def main():
-        h = Harness(tmp_path)
-        h.rt.set_active_factory(None)
+        h = Harness(tmp_path, workflow=None)
         await h.rt.start()
         n = h.issue()
         st = await h.rt.sync_now()
-        assert "no_active_factory" in st.needs_setup and st.active_factory is None
+        assert "no_active_workflow" in st.needs_setup and st.active_workflows == []
         assert h.paths.list_seqs(str(n)) == []
-        store = FactoryStore(h.project)
-        (store.file("default")).write_text("not: [valid")
-        h.rt.set_active_factory("default")
+        store = WorkflowStore(h.project)
+        store.set_active("default", 1)
+        (store.dir("default") / "versions" / "v1.yaml").write_text("not: [valid")  # an unusable active version
         st = await h.rt.sync_now()
-        assert "invalid" in (st.sync_error or "") and h.paths.list_seqs(str(n)) == []
+        assert "unusable" in (st.sync_error or "") and h.paths.list_seqs(str(n)) == []
         await h.rt.stop()
 
     run(main())
@@ -211,15 +210,15 @@ def test_status_comment_render():
 def test_graph_helpers(tmp_path):
     seed_repo(load_project(tmp_path / "g"))
     project = load_project(tmp_path / "g")
-    factory: Factory = FactoryStore(project).get("default").factory
-    g = FactoryGraph(factory)
+    factory: WorkflowGraph = WorkflowStore(project).latest("default").graph
+    g = RunGraph(factory)
     assert g.start().id == "n_start" and g.feedback_target() == "n_code"
     assert [a.node_id for a in initial_frontier(factory, "feedback")] == ["n_code"]
     assert [a.node_id for a in initial_frontier(factory, "issue")] == ["n_start"]
     assert [a.node_id for a in initial_frontier(None, "explore")] == ["explore"]
     start = next(n for n in factory.nodes if n.type == "start")
     start.feedback_target = "n_plan"
-    assert FactoryGraph(factory).feedback_target() == "n_plan"
+    assert RunGraph(factory).feedback_target() == "n_plan"
 
 
 def test_status_comment_debounce_and_final_flush():

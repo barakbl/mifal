@@ -19,18 +19,30 @@ vi.mock('@/lib/api/client', async (orig) => {
   return {
     ...mod,
     api: {
-      getBoard: vi.fn(), getRuntime: vi.fn(), moveIssue: vi.fn(), cancelIssue: vi.fn(), retryIssue: vi.fn(), sync: vi.fn(),
-      getIssue: vi.fn(), listFactories: vi.fn(), listRuns: vi.fn(), explore: vi.fn(), setActiveFactory: vi.fn(), getRun: vi.fn(),
+      getWorkflowBoard: vi.fn(), getRuntime: vi.fn(), moveIssue: vi.fn(), cancelIssue: vi.fn(), retryIssue: vi.fn(), sync: vi.fn(),
+      getIssue: vi.fn(), listWorkflows: vi.fn(), listWorkflowTypes: vi.fn(), claimIssue: vi.fn(), setActiveVersion: vi.fn(),
+      createWorkflow: vi.fn(), getWorkflow: vi.fn(), listRuns: vi.fn(), explore: vi.fn(), getRun: vi.fn(),
       pauseRuntime: vi.fn(), resumeRuntime: vi.fn(), listRepos: vi.fn(),
     },
   }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
-function setup(board: Board, path = '') {
-  m.getBoard.mockResolvedValue(board)
+const wfMeta = (id: string, active_version: number | null) => ({ id, name: id === 'default' ? 'Development' : id, description: 'd', type: 'dev', created_at: '2026-11-01T00:00:00Z', active_version, filter_labels: [] })
+const wfSummary = (id: string, active_version: number | null, over = {}) => ({
+  meta: wfMeta(id, active_version), latest_version: 2, has_draft: false, draft_updated_at: null, node_count: 4, issues: [],
+  counts: { workflow: id, name: id, type: 'dev', active_version, backlog: 2, ready: 2, running: 1, failed: 0, in_review: 0, done: 0 }, ...over,
+})
+const TYPES = [
+  { id: 'dev', name: 'Development', icon: 'code', color: 'blue', builtin: true, has_template: true },
+  { id: 'input', name: 'Input', icon: 'gauge', color: 'amber', builtin: true, has_template: true },
+]
+
+function setup(board: Board, path = '', route = '/r/test/w/default') {
+  m.getWorkflowBoard.mockResolvedValue(board)
   m.getRuntime.mockResolvedValue(board.runtime)
-  m.listFactories.mockResolvedValue([])
+  m.listWorkflows.mockResolvedValue([wfSummary('default', 1), wfSummary('bugs', 1), wfSummary('off', null)])
+  m.listWorkflowTypes.mockResolvedValue(TYPES)
   m.listRuns.mockResolvedValue([])
   m.listRepos.mockResolvedValue(REPOS)
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -38,10 +50,11 @@ function setup(board: Board, path = '') {
     <ThemeProvider>
       <QueryClientProvider client={qc}>
         <TooltipProvider>
-          <MemoryRouter initialEntries={[`/r/test${path}`]}>
+          <MemoryRouter initialEntries={[`${route}${path}`]}>
             <Routes>
-              <Route path="/r/:repo" element={<BoardPage />} />
-              <Route path="/r/:repo/f/:name" element={<div>editor-stub</div>} />
+              <Route path="/r/:repo/w/:workflow" element={<BoardPage />} />
+              <Route path="/r/:repo/workflows/:id" element={<div>editor-stub</div>} />
+              <Route path="/r/:repo/workflows" element={<div>workflows-stub</div>} />
             </Routes>
           </MemoryRouter>
         </TooltipProvider>
@@ -80,15 +93,16 @@ describe('BoardPage', () => {
   })
 
   it('shows an error state with retry', async () => {
-    m.getBoard.mockRejectedValue(new Error('boom'))
+    m.getWorkflowBoard.mockRejectedValue(new Error('boom'))
     m.getRuntime.mockRejectedValue(new Error('boom'))
-    m.listFactories.mockResolvedValue([])
+    m.listWorkflows.mockResolvedValue([wfSummary('default', 1)])
+    m.listWorkflowTypes.mockResolvedValue(TYPES)
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(
-      <ThemeProvider><QueryClientProvider client={qc}><TooltipProvider><MemoryRouter initialEntries={['/r/test']}><Routes><Route path="/r/:repo" element={<BoardPage />} /></Routes></MemoryRouter></TooltipProvider></QueryClientProvider></ThemeProvider>,
+      <ThemeProvider><QueryClientProvider client={qc}><TooltipProvider><MemoryRouter initialEntries={['/r/test/w/default']}><Routes><Route path="/r/:repo/w/:workflow" element={<BoardPage />} /></Routes></MemoryRouter></TooltipProvider></QueryClientProvider></ThemeProvider>,
     )
     expect(await screen.findByTestId('board-error')).toHaveTextContent('boom')
-    m.getBoard.mockResolvedValue(makeBoard())
+    m.getWorkflowBoard.mockResolvedValue(makeBoard())
     await userEvent.click(screen.getByRole('button', { name: /retry/i }))
     expect(await screen.findByTestId('column-backlog')).toBeInTheDocument()
   })
@@ -99,7 +113,7 @@ describe('BoardPage', () => {
     setup(b)
     await userEvent.click(await screen.findByTestId('card-menu-1'))
     await userEvent.click(await screen.findByTestId('action-send_ready'))
-    expect(m.moveIssue).toHaveBeenCalledWith('test', 1, { to: 'ready', before: null })
+    expect(m.moveIssue).toHaveBeenCalledWith('test', 1, { to: 'ready', workflow: 'default', before: null })
   })
 
   it('rolls back and toasts when the move fails', async () => {
@@ -169,25 +183,29 @@ describe('BoardPage', () => {
     expect(screen.getByTestId('banner-resume')).toBeInTheDocument()
   })
 
-  it('shows onboarding when no factory is active, and activates the default template', async () => {
+  it('shows onboarding when no workflow is active, and sets up the Development template', async () => {
     const b = makeBoard()
-    const empty = { ...b, active_factory: null, cards: [], runtime: { ...RUNTIME, active_factory: null, needs_setup: ['no_active_factory' as const] } }
-    m.setActiveFactory.mockResolvedValue({ ...RUNTIME })
+    const empty = { ...b, cards: [], runtime: { ...RUNTIME, active_workflows: [], needs_setup: ['no_active_workflow' as const] } }
+    m.createWorkflow.mockResolvedValue({ ...wfSummary('development', null), latest_version: 1 })
+    m.setActiveVersion.mockResolvedValue({})
     setup(empty)
-    expect(await screen.findByText('Set up your factory')).toBeInTheDocument()
+    expect(await screen.findByText('Set up a workflow')).toBeInTheDocument()
     expect(screen.getByText('Recommended')).toBeInTheDocument()
     expect(screen.queryByTestId('column-backlog')).not.toBeInTheDocument()
+    expect(screen.getByTestId('open-workflows')).toHaveAttribute('href', '/r/test/workflows')
     await userEvent.click(screen.getByTestId('use-default'))
-    await waitFor(() => expect(m.setActiveFactory).toHaveBeenCalledWith('test', 'default'))
+    await waitFor(() => expect(m.createWorkflow).toHaveBeenCalledWith('test', expect.objectContaining({ source: 'template', id: 'development', type: 'dev' })))
+    await waitFor(() => expect(m.setActiveVersion).toHaveBeenCalledWith('test', 'development', { version: 1 }))
   })
 
   it('onboarding lists activation issues on 422', async () => {
     const { HttpError } = await import('@/lib/api/client')
     const b = makeBoard()
-    m.setActiveFactory.mockRejectedValue(
-      new HttpError(422, 'invalid', { detail: 'Factory is invalid', issues: [{ severity: 'error', code: 'x', message: 'No End node', node_id: null, edge_id: null }] }),
+    m.createWorkflow.mockResolvedValue({ ...wfSummary('development', null), latest_version: 1 })
+    m.setActiveVersion.mockRejectedValue(
+      new HttpError(422, 'invalid', { detail: 'Workflow is invalid', issues: [{ severity: 'error', code: 'x', message: 'No End node', node_id: null, edge_id: null }] }),
     )
-    setup({ ...b, cards: [], runtime: { ...RUNTIME, needs_setup: ['no_active_factory', 'no_repo'] } })
+    setup({ ...b, cards: [], runtime: { ...RUNTIME, needs_setup: ['no_active_workflow', 'no_repo'] } })
     expect(await screen.findByTestId('onboarding-no-repo')).toBeInTheDocument()
     await userEvent.click(screen.getByTestId('use-default'))
     expect(await screen.findByText(/No End node/)).toBeInTheDocument()
@@ -198,7 +216,7 @@ describe('BoardPage', () => {
     const run = { ticket: 'explore', seq: 1, kind: 'explore', status: 'running', current: ['Explore'] }
     m.explore.mockResolvedValue(run)
     m.listRuns.mockResolvedValue([])
-    setup({ ...b, cards: [], runtime: { ...RUNTIME, needs_setup: ['no_active_factory'] } })
+    setup({ ...b, cards: [], runtime: { ...RUNTIME, needs_setup: ['no_active_workflow'] } })
     m.listRuns.mockResolvedValue([run])
     await userEvent.click(await screen.findByTestId('explore-button'))
     expect(await screen.findByTestId('explore-running')).toHaveTextContent('Exploring')
@@ -210,5 +228,68 @@ describe('BoardPage', () => {
     await screen.findByTestId('card-1000')
     expect(screen.getAllByTestId(/^card-/).length).toBeGreaterThan(250)
     expect(performance.now() - t0).toBeLessThan(8000)
+  })
+
+  it('shows a tab per active workflow with counts and highlights the current one', async () => {
+    setup(makeBoard())
+    const tabs = await screen.findByTestId('workflow-tabs')
+    expect(within(tabs).getAllByRole('tab').map((t) => t.getAttribute('data-workflow'))).toEqual(['default', 'bugs']) // inactive: no tab
+    expect(screen.getByTestId('workflow-tab-default')).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByTestId('workflow-tab-count-default')).toHaveTextContent('3') // ready + running
+    expect(screen.getByTestId('new-workflow-tab')).toBeInTheDocument()
+  })
+
+  it('arrow keys move between tabs and open that board', async () => {
+    setup(makeBoard())
+    const tab = await screen.findByTestId('workflow-tab-default')
+    tab.focus()
+    await userEvent.keyboard('{ArrowRight}')
+    await waitFor(() => expect(m.getWorkflowBoard).toHaveBeenCalledWith('test', 'bugs'))
+    await waitFor(() => expect(screen.getByTestId('workflow-tab-bugs')).toHaveFocus())
+  })
+
+  it('an inactive workflow shows an empty state with Activate', async () => {
+    m.setActiveVersion.mockResolvedValue({})
+    setup(makeBoard(), '', '/r/test/w/off')
+    expect(await screen.findByTestId('workflow-inactive')).toHaveTextContent('off is inactive')
+    await userEvent.click(screen.getByTestId('activate-latest'))
+    await waitFor(() => expect(m.setActiveVersion).toHaveBeenCalledWith('test', 'off', { version: 2 }))
+    expect(screen.getByTestId('open-workflows')).toHaveAttribute('href', '/r/test/workflows')
+  })
+
+  it('an unknown workflow says so', async () => {
+    setup(makeBoard(), '', '/r/test/w/nope')
+    expect(await screen.findByTestId('workflow-missing')).toBeInTheDocument()
+  })
+
+  it('card menu: Move to workflow… claims the issue for another active workflow', async () => {
+    m.claimIssue.mockResolvedValue(undefined)
+    setup(makeBoard())
+    await userEvent.click(await screen.findByTestId('card-menu-1'))
+    await userEvent.click(await screen.findByTestId('action-move_workflow'))
+    expect(screen.queryByTestId('move-to-off')).not.toBeInTheDocument() // inactive workflows are not offered
+    expect(screen.queryByTestId('move-to-default')).not.toBeInTheDocument() // nor the current one
+    await userEvent.click(await screen.findByTestId('move-to-bugs'))
+    await waitFor(() => expect(m.claimIssue).toHaveBeenCalledWith('test', 1, { workflow: 'bugs' }))
+  })
+
+  it('a 409 claimed toast links to the owning workflow board', async () => {
+    const { HttpError } = await import('@/lib/api/client')
+    const { toast } = await import('sonner')
+    const spy = vi.spyOn(toast, 'error').mockImplementation(() => 1)
+    m.moveIssue.mockRejectedValue(new HttpError(409, 'claimed by workflow bugs', { detail: 'claimed by workflow bugs', reason: 'claimed', workflow: 'bugs' }))
+    setup(makeBoard())
+    await userEvent.click(await screen.findByTestId('card-menu-1'))
+    await userEvent.click(await screen.findByTestId('action-send_ready'))
+    await waitFor(() => expect(spy).toHaveBeenCalled())
+    expect(spy.mock.calls[0][1]).toMatchObject({ action: { label: 'Open board' } })
+    spy.mockRestore()
+  })
+
+  it('backlog cards show the needs-a-workflow and claimed chips', async () => {
+    const b = makeBoard()
+    setup({ ...b, cards: b.cards.map((c) => (c.number === 1 ? { ...c, needs_workflow: true } : c.number === 2 ? { ...c, workflow_id: 'default' } : c)) })
+    expect(await screen.findByTestId('needs-workflow-1')).toHaveTextContent('needs a workflow')
+    expect(screen.getByTestId('claimed-2')).toHaveTextContent('claimed')
   })
 })

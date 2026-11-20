@@ -7,13 +7,12 @@ from pathlib import Path
 
 from typer.testing import CliRunner
 
-from api_helpers import save_default_factory
+from api_helpers import save_workflow
 from mifal.cli import app
 from mifal.config import Project, load_project
 from mifal.db import create_tables, make_engine
 from mifal.runtime.paths import RuntimePaths
 from mifal.runtime.ports import FakeGitHubState, GhIssueDetail
-from mifal.settings import ACTIVE_FACTORY, set_setting
 
 runner = CliRunner()
 
@@ -47,12 +46,20 @@ def add_repo(root: Path, repo_id: str, *extra: str) -> Project:
     return load_project(root)
 
 
-def activate_default_factory(project: Project) -> None:
+def activate_default_workflow(project: Project) -> None:
     engine = make_engine(project.db_path)
     create_tables(engine)
-    save_default_factory(project, engine)
-    set_setting(engine, ACTIVE_FACTORY, "default")
+    save_workflow(project, engine, "default", activate=True)
     engine.dispose()
+
+
+def deactivate_workflows(project: Project) -> None:
+    """`repo add` activates the seeded default workflow: undo that."""
+    from mifal.workflows import WorkflowStore
+
+    store = WorkflowStore(project)
+    for wid in store.ids():
+        store.set_active(wid, None)
 
 
 def seed_issue(project: Project, number: int = 7, *, ready: bool = True, slug: str = "acme/widgets") -> Path:

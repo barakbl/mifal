@@ -12,7 +12,7 @@ from engine_stubs import Harness, slow, wait_for
 from mifal.db import RunRow
 from mifal.runtime import requests as req
 from mifal.runtime.paths import RuntimePaths
-from mifal.schemas import MoveIssueRequest
+from mifal.schemas import MoveIssueRequestV4 as MoveIssueRequest
 
 
 def run(coro):
@@ -49,7 +49,7 @@ def test_feedback_run_replies_on_same_pr_and_dedupes(tmp_path):
         assert len(replies) == 1 and "addressed the review from @alice" in replies[0]
         prompt = (h.paths.step_dir(str(n), 2, rec.steps[0].id) / "prompt.md").read_text()
         assert "Please rename the helper" in prompt
-        assert set(h.gh.labels_of(n)) == {"mifal:done"}
+        assert set(h.labels(n)) == {"mifal:done"}
         await h.run_to_idle()
         assert h.paths.list_seqs(str(n)) == [1, 2]  # deduped
         await h.rt.stop()
@@ -110,8 +110,8 @@ def test_observer_mode_and_forwarded_cancel(tmp_path):
         assert not list(h.paths.requests_dir.glob("*.json"))
         # an observer moves issues straight on GitHub
         m = h.issue("another", labels=())
-        await obs.move_issue(m, MoveIssueRequest(to="ready"))
-        assert "mifal:ready" in h.gh.labels_of(m)
+        await obs.move_issue(m, MoveIssueRequest(to="ready", workflow="default"))
+        assert "mifal:ready" in h.labels(m)
         assert obs.index.active() == []  # only the owner queues runs
         with pytest.raises(LookupError):
             await obs.cancel_issue(9999)

@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { Link, useParams } from 'react-router'
+import { useEffect, useMemo, useState } from 'react'
+import { Link, useParams, useSearchParams } from 'react-router'
 import { ReactFlowProvider } from '@xyflow/react'
 import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, ArrowLeft, FileQuestion, RefreshCw } from 'lucide-react'
@@ -7,50 +7,59 @@ import { Button, buttonVariants } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { api, HttpError, qk } from '@/lib/api/client'
-import type { FactoryDetail } from '@/lib/api/types'
+import type { WorkflowDetail } from '@/lib/api/types'
 import { repoPath, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { useEditorCommands } from './commands'
 import { Canvas } from './canvas/Canvas'
 import { useEditorHotkeys } from './hotkeys'
 import { InspectorBody } from './inspector/Inspector'
-import { EditorStoreContext, useEditor } from './lib/context'
+import { diffGraphs } from './lib/diff'
+import { EditorStoreContext, ViewContext, useEditor, useView, type ViewState } from './lib/context'
 import { useIsMobile } from './lib/hooks'
 import { useEditorUi } from './lib/ui-store'
 import { AddNodeFab, AddNodeSheet, ConnectSheet, InspectorDrawer, NodeActionSheet } from './mobile/MobileSheets'
 import { createEditorStore } from './model/store'
-import { DraftBanner, EditorDialogs } from './panels/Dialogs'
+import { EditorDialogs } from './panels/Dialogs'
+import { ViewBanner } from './panels/ViewBanner'
 import { Palette } from './panels/Palette'
 import { ShortcutsDialog } from './panels/ShortcutsDialog'
 import { TopBar } from './panels/TopBar'
 import { ValidationPanel } from './panels/ValidationPanel'
-import { PersistenceProvider } from './persistence'
+import { PersistenceProvider, latestGraph, usePersistence } from './persistence'
 
 export default function EditorPage() {
-  const { name } = useParams<{ name: string }>()
-  if (!name) return <NotFoundState name="" />
-  return <EditorLoader key={name} name={name} />
+  const { id } = useParams<{ id: string }>()
+  if (!id) return <NotFoundState id="" />
+  return <EditorLoader key={id} id={id} />
 }
 
-function EditorLoader({ name }: { name: string }) {
+function EditorLoader({ id }: { id: string }) {
   const repo = useRepoId()
   const q = useQuery({
-    queryKey: qk.factory(repo, name),
-    queryFn: () => api.getFactory(repo, name),
+    queryKey: qk.workflow(repo, id),
+    queryFn: () => api.getWorkflow(repo, id),
+    // the open editor owns its content; only an explicit invalidation (publish, activate, meta) refreshes the detail
     staleTime: Infinity,
     refetchOnWindowFocus: false,
     retry: (count, err) => !(err instanceof HttpError && err.status < 500) && count < 1,
   })
   if (q.isPending) return <LoadingState />
   if (q.isError) {
-    if (q.error instanceof HttpError && q.error.status === 404) return <NotFoundState name={name} />
+    if (q.error instanceof HttpError && q.error.status === 404) return <NotFoundState id={id} />
     return <ErrorState message={q.error instanceof Error ? q.error.message : 'Unknown error'} onRetry={() => void q.refetch()} />
   }
-  return <EditorSession name={name} detail={q.data} />
+  return <EditorSession id={id} detail={q.data} />
 }
 
-function EditorSession({ name, detail }: { name: string; detail: FactoryDetail }) {
-  const [store] = useState(() => createEditorStore({ ...detail.factory, name }))
+function EditorSession({ id, detail }: { id: string; detail: WorkflowDetail }) {
+  const [store] = useState(() => {
+    // edit the draft, else the latest version, else a fresh Start → End
+    const base = latestGraph(detail)
+    const s = createEditorStore(detail.draft ?? base)
+    s.getState().markSaved(base) // "dirty" = differs from the latest published version
+    return s
+  })
   useEffect(() => {
     useEditorUi.getState().reset()
     return () => useEditorUi.getState().reset()
@@ -58,12 +67,88 @@ function EditorSession({ name, detail }: { name: string; detail: FactoryDetail }
   return (
     <EditorStoreContext.Provider value={store}>
       <TooltipProvider delay={300}>
-        <ReactFlowProvider>
-          <PersistenceProvider name={name} detail={detail}>
-            <EditorLayout />
-          </PersistenceProvider>
-        </ReactFlowProvider>
+        <PersistenceProvider id={id} detail={detail}>
+          <EditorBody />
+        </PersistenceProvider>
       </TooltipProvider>
+    </EditorStoreContext.Provider>
+  )
+}
+
+/** The draft canvas, or a published version open read-only (`?v=N`). */
+function EditorBody() {
+  const p = usePersistence()
+  if (p.viewing != null) return <VersionView key={p.viewing} n={p.viewing} />
+  return (
+    <ReactFlowProvider>
+      <EditorLayout />
+    </ReactFlowProvider>
+  )
+}
+
+function VersionView({ n }: { n: number }) {
+  const p = usePersistence()
+  const [params, setParams] = useSearchParams()
+  const q = useQuery({
+    queryKey: qk.workflowVersion(p.repo, p.id, n),
+    queryFn: () => api.getWorkflowVersion(p.repo, p.id, n),
+    staleTime: Infinity, // versions are immutable
+    retry: (count, err) => !(err instanceof HttpError && err.status < 500) && count < 1,
+  })
+  const baseVersion = p.activeVersion != null && p.activeVersion !== n ? p.activeVersion : null
+  const compareOn = baseVersion != null && params.get('compare') === '1'
+  const base = useQuery({
+    queryKey: qk.workflowVersion(p.repo, p.id, baseVersion ?? 0),
+    queryFn: () => api.getWorkflowVersion(p.repo, p.id, baseVersion!),
+    staleTime: Infinity,
+    enabled: compareOn,
+  })
+
+  const [store, setStore] = useState<ReturnType<typeof createEditorStore> | null>(null)
+  const graph = q.data?.graph
+  useEffect(() => {
+    if (!graph) return
+    const s = createEditorStore(graph, Date.now, { readOnly: true })
+    setStore(s)
+    useEditorUi.getState().reset()
+    return () => { setStore(null); useEditorUi.getState().reset() }
+  }, [graph])
+
+  const diff = useMemo(() => (compareOn && graph && base.data ? diffGraphs(base.data.graph, graph) : null), [compareOn, graph, base.data])
+  const view = useMemo<ViewState>(
+    () => ({
+      readOnly: true,
+      version: n,
+      diff,
+      compare: {
+        baseVersion,
+        on: compareOn,
+        loading: compareOn && base.isPending,
+        toggle: () =>
+          setParams((cur) => {
+            const next = new URLSearchParams(cur)
+            if (next.get('compare') === '1') next.delete('compare')
+            else next.set('compare', '1')
+            return next
+          }, { replace: true }),
+      },
+    }),
+    [n, diff, baseVersion, compareOn, base.isPending, setParams],
+  )
+
+  if (q.isError) {
+    return q.error instanceof HttpError && q.error.status === 404
+      ? <VersionMissing n={n} />
+      : <ErrorState message={q.error instanceof Error ? q.error.message : 'Unknown error'} onRetry={() => void q.refetch()} />
+  }
+  if (!store) return <LoadingState />
+  return (
+    <EditorStoreContext.Provider value={store}>
+      <ViewContext.Provider value={view}>
+        <ReactFlowProvider>
+          <EditorLayout />
+        </ReactFlowProvider>
+      </ViewContext.Provider>
     </EditorStoreContext.Provider>
   )
 }
@@ -71,18 +156,25 @@ function EditorSession({ name, detail }: { name: string; detail: FactoryDetail }
 function EditorLayout() {
   useEditorHotkeys()
   useEditorCommands()
-  const nodeCount = useEditor((s) => s.factory.nodes.length)
+  const nodeCount = useEditor((s) => s.graph.nodes.length)
   const isMobile = useIsMobile()
+  const { readOnly, version } = useView()
   return (
-    <div className="flex h-dvh min-h-0 flex-col overflow-hidden bg-background" data-testid="editor-root" data-node-count={nodeCount}>
+    <div
+      className="flex h-dvh min-h-0 flex-col overflow-hidden bg-background"
+      data-testid="editor-root"
+      data-node-count={nodeCount}
+      data-readonly={readOnly || undefined}
+      data-viewing={version ?? undefined}
+    >
       <TopBar />
-      <DraftBanner />
+      <ViewBanner />
       <div className="flex min-h-0 flex-1">
-        {!isMobile && <Palette />}
+        {!isMobile && !readOnly && <Palette />}
         <main className="relative min-w-0 flex-1">
           <Canvas />
           <ValidationPanel />
-          <AddNodeFab />
+          {!readOnly && <AddNodeFab />}
         </main>
         {!isMobile && (
           <aside data-testid="inspector" aria-label="Inspector" className="w-72 shrink-0 overflow-y-auto border-l bg-background p-4 lg:w-80">
@@ -90,9 +182,13 @@ function EditorLayout() {
           </aside>
         )}
       </div>
-      <AddNodeSheet />
-      <NodeActionSheet />
-      <ConnectSheet />
+      {!readOnly && (
+        <>
+          <AddNodeSheet />
+          <NodeActionSheet />
+          <ConnectSheet />
+        </>
+      )}
       <InspectorDrawer />
       <ShortcutsDialog />
       <EditorDialogs />
@@ -104,7 +200,7 @@ function EditorLayout() {
 
 function LoadingState() {
   return (
-    <div className="flex h-dvh flex-col bg-background" data-testid="editor-loading" aria-busy="true" aria-label="Loading factory">
+    <div className="flex h-dvh flex-col bg-background" data-testid="editor-loading" aria-busy="true" aria-label="Loading graph">
       <div className="flex h-14 items-center gap-3 border-b px-3 md:h-12">
         <Skeleton className="size-8" />
         <Skeleton className="h-4 w-40" />
@@ -143,15 +239,27 @@ function StateShell({ icon, title, children }: { icon: React.ReactNode; title: s
   )
 }
 
-function NotFoundState({ name }: { name: string }) {
+function NotFoundState({ id }: { id: string }) {
   const repo = useRepoId()
   return (
-    <StateShell icon={<FileQuestion className="size-6" />} title="Factory not found">
+    <StateShell icon={<FileQuestion className="size-6" />} title="Workflow not found">
       <div data-testid="editor-not-found">
-        <p>{name ? <>There is no factory named <span className="font-mono text-foreground">{name}</span> in this project.</> : 'This factory does not exist.'}</p>
-        <Link to={repoPath(repo, '/factories')} className={cn(buttonVariants({ variant: 'default' }), 'mt-5 h-10 px-4 md:h-8')}>
-          <ArrowLeft /> Back to factories
+        <p>{id ? <>There is no workflow <span className="font-mono text-foreground">{id}</span> in this project.</> : 'This workflow does not exist.'}</p>
+        <Link to={repoPath(repo, '/workflows')} className={cn(buttonVariants({ variant: 'default' }), 'mt-5 h-10 px-4 md:h-8')}>
+          <ArrowLeft /> Back to workflows
         </Link>
+      </div>
+    </StateShell>
+  )
+}
+
+function VersionMissing({ n }: { n: number }) {
+  const p = usePersistence()
+  return (
+    <StateShell icon={<FileQuestion className="size-6" />} title={`Version ${n} not found`}>
+      <div data-testid="version-not-found">
+        <p>This workflow has no v{n}.</p>
+        <Button onClick={p.backToDraft} className="mt-5 h-10 px-4 md:h-8"><ArrowLeft /> Back to draft</Button>
       </div>
     </StateShell>
   )
@@ -160,12 +268,12 @@ function NotFoundState({ name }: { name: string }) {
 function ErrorState({ message, onRetry }: { message: string; onRetry: () => void }) {
   const repo = useRepoId()
   return (
-    <StateShell icon={<AlertTriangle className="size-6" />} title="Could not load this factory">
+    <StateShell icon={<AlertTriangle className="size-6" />} title="Could not load this workflow">
       <div data-testid="editor-error">
         <p>{message}</p>
         <div className="mt-5 flex justify-center gap-2">
           <Button onClick={onRetry} className="h-10 px-4 md:h-8"><RefreshCw /> Try again</Button>
-          <Link to={repoPath(repo, '/factories')} className={cn(buttonVariants({ variant: 'outline' }), 'h-10 px-4 md:h-8')}>Back to factories</Link>
+          <Link to={repoPath(repo, '/workflows')} className={cn(buttonVariants({ variant: 'outline' }), 'h-10 px-4 md:h-8')}>Back to workflows</Link>
         </div>
       </div>
     </StateShell>

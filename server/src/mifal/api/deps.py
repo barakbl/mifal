@@ -29,3 +29,13 @@ def ctx_of(request: Request) -> RepoContext:
 
 
 RepoDep = Depends(resolve_ctx)
+
+
+class ApiError(Exception):
+    """An HTTP error with a machine-readable body: `{"detail", "reason", **extra}` (app.py renders it)."""
+
+    def __init__(self, status: int, detail: str, reason: str | None = None, **extra: object) -> None:
+        super().__init__(detail)
+        self.status = status
+        self.detail = detail
+        self.body: dict[str, object] = {"detail": detail, **({"reason": reason} if reason else {}), **extra}

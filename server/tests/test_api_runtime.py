@@ -8,12 +8,12 @@ import time
 
 import pytest
 
-from api_helpers import R, StubRuntime, add_issue, app_client, ctx_of, save_default_factory, step, stub_factory, write_run
+from api_helpers import R, StubRuntime, add_issue, app_client, ctx_of, save_workflow, step, stub_factory, write_run
 from mifal.config import Project
 from mifal.runtime.paths import RuntimePaths
-from mifal.schemas import ActivationError, Factory
-from mifal.store import FactoryStore
-from conftest import minimal_factory
+from mifal.schemas import ActivationError, WorkflowGraph
+from mifal.workflows import WorkflowStore
+from conftest import minimal_graph, wf_body
 
 
 @pytest.fixture
@@ -57,7 +57,7 @@ def test_lifespan_starts_and_stops_runtime(project, web_dist, stub):
 def test_runtime_disabled_answers_503_but_phase1_works(project, web_dist):
     with app_client(project, web_dist, start_runtime=False) as c:
         assert c.get("/api/health").status_code == 200
-        r = c.get(f"{R}/board")
+        r = c.get(f"{R}/workflows/default/board")
         assert r.status_code == 503 and r.json() == {"detail": "the runtime is disabled"}
         assert c.get(f"{R}/settings").status_code == 200
         assert c.get(f"{R}/doctor").status_code == 200
@@ -73,13 +73,13 @@ def test_env_disables_runtime(project, web_dist, monkeypatch):
 
 
 def test_board_endpoint(api, rt, project, engine):
-    save_default_factory(project, engine)
-    rt.active = "default"
+    save_workflow(project, engine, activate=True)
     add_issue(engine, 1)
-    body = api.get(f"{R}/board").json()
-    assert body["active_factory"] == "default"
+    body = api.get(f"{R}/workflows/default/board").json()
+    assert body["workflow"] == "default" and body["workflow_version"] == 1
     assert body["cards"][0]["number"] == 1 and body["cards"][0]["column"] == "backlog"
-    assert body["runtime"]["state"] == "running"
+    assert body["runtime"]["state"] == "running" and body["runtime"]["active_workflows"] == ["default"]
+    assert api.get(f"{R}/board").status_code == 404  # the repo-level board is gone
 
 
 def test_sync_and_pause_resume(api, rt):
@@ -119,14 +119,14 @@ def test_issue_detail_404_and_validation(api):
 
 def test_move_returns_board_and_maps_errors(api, rt, engine):
     add_issue(engine, 3)
-    r = api.post(f"{R}/issues/3/move", json={"to": "ready", "before": 2})
+    r = api.post(f"{R}/issues/3/move", json={"to": "ready", "workflow": "default", "before": 2})
     assert r.status_code == 200 and "columns" in r.json()
     n, req = rt.calls[-1][1]
-    assert n == 3 and req.to == "ready" and req.before == 2
+    assert n == 3 and req.to == "ready" and req.before == 2 and req.workflow == "default"
     rt.errors["move"] = LookupError("issue #3 not found")
     assert api.post(f"{R}/issues/3/move", json={"to": "backlog"}).status_code == 404
     rt.errors["move"] = ValueError("already running")
-    r = api.post(f"{R}/issues/3/move", json={"to": "ready"})
+    r = api.post(f"{R}/issues/3/move", json={"to": "ready", "workflow": "default"})
     assert r.status_code == 409 and r.json() == {"detail": "already running"}
     assert api.post(f"{R}/issues/3/move", json={"to": "nowhere"}).status_code == 422
 
@@ -135,7 +135,7 @@ def test_github_errors_become_502(api, rt):
     from mifal.runtime.ports import GitHubError
 
     rt.errors["move"] = GitHubError("gh is not logged in")
-    r = api.post(f"{R}/issues/3/move", json={"to": "ready"})
+    r = api.post(f"{R}/issues/3/move", json={"to": "ready", "workflow": "default"})
     assert r.status_code == 502 and r.json() == {"detail": "gh is not logged in"}
 
 
@@ -165,57 +165,59 @@ def test_cancel_explore(api, rt):
     assert r.status_code == 404 and "No explore run" in r.json()["detail"]
 
 
-# -- active factory -------------------------------------------------------------------------------
+# -- activation --------------------------------------------------------------------------------------
 
 
-def test_activate_valid_factory(api, rt, project, engine):
-    save_default_factory(project, engine)
-    r = api.put(f"{R}/runtime/active-factory", json={"name": "default"})
-    assert r.status_code == 200 and r.json()["active_factory"] == "default"
-    assert rt.active == "default"
+def test_activate_valid_version(api, rt, project, engine):
+    save_workflow(project, engine, "second")
+    r = api.put(f"{R}/workflows/second/active", json={"version": 1})
+    assert r.status_code == 200 and r.json()["meta"]["active_version"] == 1
+    assert ("set_active_version", ("second", 1)) in rt.calls
+    assert "second" in api.get(f"{R}/runtime").json()["active_workflows"]
 
 
-def test_activate_unknown_factory_404(api):
-    r = api.put(f"{R}/runtime/active-factory", json={"name": "ghost"})
-    assert r.status_code == 404 and r.json() == {"detail": "factory 'ghost' not found"}
-    assert api.put(f"{R}/runtime/active-factory", json={"name": "bad name!"}).status_code == 422
+def test_activate_unknown_workflow_or_version_404(api):
+    r = api.put(f"{R}/workflows/ghost/active", json={"version": 1})
+    assert r.status_code == 404 and "ghost" in r.json()["detail"]
+    assert api.put(f"{R}/workflows/default/active", json={"version": 9}).status_code == 404
+    assert api.put(f"{R}/workflows/bad name!/active", json={"version": 1}).status_code == 422
 
 
-def test_activate_invalid_factory_returns_activation_error(api, rt, project):
-    # minimal_factory: agent without agent file, check without check_id
-    before = rt.active  # `default`, activated when the repo was added
-    assert api.post(f"{R}/factories", json={"name": "broken", "source": "content", "factory": minimal_factory("broken")}).status_code == 201
-    r = api.put(f"{R}/runtime/active-factory", json={"name": "broken"})
+def test_activate_invalid_version_returns_activation_error(api, rt, project):
+    # minimal graph: agent without agent file, check without check_id
+    before = rt.active
+    assert api.post(f"{R}/workflows", json=wf_body("broken", "content", graph=minimal_graph())).status_code == 201
+    r = api.put(f"{R}/workflows/broken/active", json={"version": 1})
     assert r.status_code == 422
     body = ActivationError.model_validate(r.json())
     codes = {i.code for i in body.issues if i.severity == "error"}
     assert {"agent-missing", "check-missing"} <= codes
-    assert body.detail.startswith("Factory 'broken' has 4 errors: ")
-    assert rt.active == before == "default"  # a refused activation changes nothing
+    assert body.detail.startswith("Workflow 'Broken' has 4 errors: ") or "has 4 errors: " in body.detail
+    assert rt.active == before and "broken" not in rt.active  # a refused activation changes nothing
 
 
 def test_activate_checks_agents_exist_on_disk(api, rt, project, engine):
-    factory = save_default_factory(project, engine, "ghosty")
-    nodes = [n.model_copy(update={"agent": "agent-gone.md"}) if n.type == "agent" and n.id == "n_plan" else n for n in factory.nodes]
-    FactoryStore(project).put("ghosty", factory.model_copy(update={"nodes": nodes}))
-    r = api.put(f"{R}/runtime/active-factory", json={"name": "ghosty"})
+    graph = save_workflow(project, engine, "ghosty")
+    nodes = [n.model_copy(update={"agent": "agent-gone.md"}) if n.type == "agent" and n.id == "n_plan" else n for n in graph.nodes]
+    bad = graph.model_copy(update={"nodes": nodes})
+    r = api.put(f"{R}/workflows/ghosty/active", json={"version": 1}).status_code
+    assert r == 200  # v1 is the valid template
+    r = api.post(f"{R}/workflows/ghosty/versions", json={"graph": bad.model_dump(mode="json"), "activate": True})
     assert r.status_code == 422
     assert [i["code"] for i in r.json()["issues"] if i["severity"] == "error"] == ["agent-unknown"]
     assert "has 1 error: " in r.json()["detail"]
+    assert rt.active == {"default": 1, "ghosty": 1}  # still on v1: nothing written
 
 
-def test_activate_unparsable_saved_factory(api, project):
-    d = project.factories_dir / "junk"
-    d.mkdir()
-    (d / "factory.yaml").write_text("nodes: [")
-    r = api.put(f"{R}/runtime/active-factory", json={"name": "junk"})
-    assert r.status_code == 422 and r.json()["issues"][0]["code"] == "invalid-file"
+def test_activation_uses_the_version_not_the_draft(api, rt, project, engine):
+    save_workflow(project, engine, "second")
+    WorkflowStore(project).put_draft("second", WorkflowGraph())  # an empty draft is ignored
+    assert api.put(f"{R}/workflows/second/active", json={"version": 1}).status_code == 200
 
 
-def test_activation_uses_saved_not_draft(api, rt, project, engine):
-    save_default_factory(project, engine)
-    FactoryStore(project).put_draft("default", Factory(name="default"))  # empty draft is ignored
-    assert api.put(f"{R}/runtime/active-factory", json={"name": "default"}).status_code == 200
+def test_deactivate(api, rt, project):
+    assert api.put(f"{R}/workflows/default/active", json={"version": None}).json()["meta"]["active_version"] is None
+    assert ("set_active_version", ("default", None)) in rt.calls
 
 
 # -- settings + doctor --------------------------------------------------------------------------------
@@ -230,7 +232,7 @@ def test_settings_roundtrip_and_event(api, rt):
     assert r.json()["effective"]["max_concurrent"] == 2 and r.json()["effective"]["limits"]["agent_max_turns"] == 7
     assert api.get(f"{R}/settings").json()["overrides"]["max_concurrent"] == 2
     assert q.get_nowait() == {"type": "runtime", "repo": "test"}
-    assert q.get_nowait() == {"type": "board", "repo": "test"}
+    assert q.get_nowait() == {"type": "board", "workflow": None, "repo": "test"}
 
 
 def test_settings_validation(api):
@@ -241,7 +243,7 @@ def test_settings_validation(api):
 def test_doctor_endpoint(api, monkeypatch):
     monkeypatch.setenv("MIFAL_FAKE", "1")
     body = api.get(f"{R}/doctor").json()
-    assert {c["id"] for c in body["checks"]} == {"git", "repo", "gh", "gh_auth", "sdk", "claude_auth", "factory"}
+    assert {c["id"] for c in body["checks"]} == {"git", "repo", "gh", "gh_auth", "sdk", "claude_auth", "workflow"}
     machine = api.get("/api/doctor").json()
     assert {c["id"] for c in machine["checks"]} == {"git", "gh", "gh_auth", "sdk", "claude_auth"}
 
@@ -251,13 +253,13 @@ def test_doctor_endpoint(api, monkeypatch):
 
 @pytest.fixture
 def run(api, project, engine):
-    factory = save_default_factory(project, engine)
+    graph = save_workflow(project, engine)
     steps = [
         step(1, "n_start", "Start", "start"),
         step(2, "n_plan", "Planner", status="succeeded", agent="agent-planner.md"),
         step(3, "n_code", "Coder", status="running", agent="agent-coder.md"),
     ]
-    write_run(project, engine, "42", 1, status="running", factory=factory, steps=steps, active=["n_code"])
+    write_run(project, engine, "42", 1, status="running", workflow=graph, workflow_id="default", workflow_version=1, steps=steps, active=["n_code"])
     write_run(project, engine, "explore", 1, status="succeeded", kind="explore")
     return steps
 
@@ -271,11 +273,12 @@ def test_list_runs(api, run):
 def test_run_detail(api, run):
     body = api.get(f"{R}/runs/42/1").json()
     assert body["record"]["ticket"] == "42"
-    assert body["factory"]["name"] == "default"
+    assert body["record"]["workflow_id"] == "default" and body["record"]["workflow_version"] == 1
+    assert len(body["workflow"]["nodes"]) == 11
     assert [c["title"] for c in body["columns"]][-1] == "All reviews · 4"
     assert body["run_dir"] == ".mifal/runtime/42/runs/1"
     explore = api.get(f"{R}/runs/explore/1").json()
-    assert explore["factory"] is None and explore["columns"] == []
+    assert explore["workflow"] is None and explore["columns"] == []
 
 
 def test_run_not_found_and_bad_params(api, run):

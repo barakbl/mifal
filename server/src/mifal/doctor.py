@@ -1,4 +1,4 @@
-"""Health check ("doctor"): is this machine ready to run factories? (docs/phase2.md §10, §13)
+"""Health check ("doctor"): is this machine ready to run workflows? (docs/phase2.md §10, §13)
 
 Never makes paid calls. Every subprocess has a timeout. Under `MIFAL_FAKE=1` (or the finer-grained
 `MIFAL_FAKE_GITHUB` / `MIFAL_FAKE_AGENT`) the faked parts report "ok (fake)".
@@ -20,10 +20,10 @@ from sqlalchemy import Engine
 from .config import Project
 from .db import create_tables, make_engine
 from .github.gh import gh_auth_login, gh_version
-from .graph import validate_saved_factory
+from .graph import validate_for_activation
 from .schemas import DoctorCheck, DoctorReport
-from .settings import ACTIVE_FACTORY, get_setting, load_settings
-from .store import FactoryInvalid, FactoryNotFound
+from .settings import load_settings
+from .workflows import WorkflowInvalid, WorkflowNotFound, WorkflowStore
 from .vcs.git import GitCli, git_version
 
 Status = Literal["ok", "warn", "error"]
@@ -41,7 +41,7 @@ _SUBPROCESS_TIMEOUT_S = 15
 class DoctorRuntime(Protocol):
     """What the doctor reads from the engine (None = engine disabled)."""
 
-    def active_factory(self) -> str | None: ...
+    def active_workflows(self) -> list: ...
 
 
 def _fake_github() -> bool:
@@ -180,23 +180,32 @@ def _check_claude_auth(cli: str | None) -> DoctorCheck:
     return _check("claude_auth", label, "warn", "Could not determine the Claude login status.", fix)
 
 
-def _check_factory(project: Project, engine: Engine, active: str | None) -> DoctorCheck:
-    label = "Active factory"
+def _check_workflows(project: Project, engine: Engine, active: list[str]) -> DoctorCheck:
+    """Every active workflow's active version must pass the activation rules (agent and check files can vanish)."""
+    label = "Active workflows"
     if not active:
-        return _check("factory", label, "error", "No factory is active, so no issue will run.",
-                      "Open Factories and click Activate on one (or use the default template).")
-    try:
-        issues = validate_saved_factory(project, engine, active)
-    except FactoryNotFound:
-        return _check("factory", label, "error", f"The active factory {active!r} no longer exists.", "Activate another factory.")
-    except FactoryInvalid as exc:
-        return _check("factory", label, "error", str(exc), "Fix or recreate the factory file.")
-    errors = [i for i in issues if i.severity == "error"]
-    if errors:
-        s = "" if len(errors) == 1 else "s"
-        return _check("factory", label, "error", f"{active!r} has {len(errors)} error{s}: {errors[0].message}",
-                      "Open the factory in the editor and fix the errors.")
-    return _check("factory", label, "ok", f"{active!r} is valid.")
+        return _check("workflow", label, "error", "No workflow is active, so no issue will run.",
+                      "Open Workflows and activate one (or create one from the default template).")
+    store = WorkflowStore(project)
+    for wid in active:
+        try:
+            version = store.active(wid)
+            if version is None:
+                return _check("workflow", label, "error", f"The workflow {wid!r} has no active version.",
+                              "Activate a version of it.")
+            issues = validate_for_activation(project, engine, version.graph)
+        except WorkflowNotFound:
+            return _check("workflow", label, "error", f"The active workflow {wid!r} no longer exists.",
+                          "Activate another workflow.")
+        except WorkflowInvalid as exc:
+            return _check("workflow", label, "error", str(exc), "Fix or recreate the workflow files.")
+        errors = [i for i in issues if i.severity == "error"]
+        if errors:
+            s = "" if len(errors) == 1 else "s"
+            return _check("workflow", label, "error", f"{wid!r} has {len(errors)} error{s}: {errors[0].message}",
+                          "Open the workflow in the editor, fix the errors and publish a new version.")
+    names = ", ".join(repr(w) for w in active)
+    return _check("workflow", label, "ok", f"{names} {'is' if len(active) == 1 else 'are'} valid.")
 
 
 def run_machine() -> DoctorReport:
@@ -207,7 +216,7 @@ def run_machine() -> DoctorReport:
 
 
 def run(project: Project, runtime: DoctorRuntime | None, engine: Engine | None = None) -> DoctorReport:
-    """Run every check. `runtime=None` (engine not running here) reads the persisted active factory."""
+    """Run every check. Active workflows are read from the workflow files (`runtime` is kept for the caller's sake)."""
     own_engine = engine is None
     db = engine or make_engine(project.db_path)
     if own_engine:
@@ -220,7 +229,7 @@ def run(project: Project, runtime: DoctorRuntime | None, engine: Engine | None =
             *_check_gh(),
             sdk,
             _check_claude_auth(cli),
-            _check_factory(project, db, runtime.active_factory() if runtime else get_setting(db, ACTIVE_FACTORY)),
+            _check_workflows(project, db, [m.id for m in WorkflowStore(project).list() if m.active_version is not None]),
         ]
     finally:
         if own_engine:

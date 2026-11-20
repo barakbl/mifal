@@ -1,11 +1,10 @@
 import { useMemo, useRef } from 'react'
 import {
-  Keyboard, LayoutDashboard, Power, Map as MapIcon, Maximize, Redo2, Save, SaveAll, Undo2, LocateFixed,
+  Keyboard, LayoutDashboard, Map as MapIcon, Maximize, Redo2, Settings2, Undo2, Undo as RevertIcon, Upload, LocateFixed,
 } from 'lucide-react'
 import { useRegisterCommands, type Command } from '@/app/commands'
 import { useEditorActions } from './actions'
-import { useEditorActivation } from './activation'
-import { useEditor } from './lib/context'
+import { useEditor, useView } from './lib/context'
 import { MOD_LABEL } from './lib/hooks'
 import { NODE_META, NODE_TYPES } from './lib/node-meta'
 import { useEditorUi } from './lib/ui-store'
@@ -15,18 +14,19 @@ import { usePersistence } from './persistence'
 export function useEditorCommands() {
   const actions = useEditorActions()
   const p = usePersistence()
-  const hasStart = useEditor((s) => s.factory.nodes.some((n) => n.type === 'start'))
-  const nodesKey = useEditor((s) => s.factory.nodes.map((n) => `${n.id}\u0000${n.name}\u0000${n.type}`).join('\u0001'))
+  const hasStart = useEditor((s) => s.graph.nodes.some((n) => n.type === 'start'))
+  const nodesKey = useEditor((s) => s.graph.nodes.map((n) => `${n.id}\u0000${n.name}\u0000${n.type}`).join('\u0001'))
   const minimap = useEditorUi((s) => s.minimap)
-  const activation = useEditorActivation()
-  const live = useRef({ actions, p, activation })
-  live.current = { actions, p, activation }
-  const activeKnown = activation.known && !activation.isActive
+  const { readOnly } = useView()
+  const live = useRef({ actions, p })
+  live.current = { actions, p }
+  const hasDraft = p.hasDraft
+  const canPublish = p.latestVersion == null || p.hasDraft
 
   const commands = useMemo<Command[]>(() => {
     const a = () => live.current.actions
     const pp = () => live.current.p
-    const cmds: Command[] = NODE_TYPES.map((t) => ({
+    const cmds: Command[] = readOnly ? [] : NODE_TYPES.map((t) => ({
       id: `editor.add.${t}`,
       title: `Add ${NODE_META[t].label} node`,
       group: 'Add node',
@@ -35,13 +35,17 @@ export function useEditorCommands() {
       disabled: t === 'start' && hasStart,
       run: () => a().addNode(t),
     }))
+    if (!readOnly) {
+      cmds.push(
+        { id: 'editor.autoLayout', title: 'Auto-layout', group: 'Editor', keywords: ['arrange', 'tidy', 'organize'], shortcut: [MOD_LABEL, '⇧', 'L'], icon: LayoutDashboard, run: () => void a().autoLayout() },
+        { id: 'editor.publish', title: 'Publish new version…', group: 'Workflow', keywords: ['save', 'version', 'release'], shortcut: [MOD_LABEL, 'S'], icon: Upload, disabled: !canPublish, run: () => pp().requestPublish() },
+        { id: 'editor.discard', title: 'Discard draft…', group: 'Workflow', keywords: ['revert', 'reset'], icon: RevertIcon, disabled: !hasDraft, run: () => pp().setConfirmDiscardOpen(true) },
+        { id: 'editor.undo', title: 'Undo', group: 'Editor', shortcut: [MOD_LABEL, 'Z'], icon: Undo2, run: () => a().undo() },
+        { id: 'editor.redo', title: 'Redo', group: 'Editor', shortcut: [MOD_LABEL, '⇧', 'Z'], icon: Redo2, run: () => a().redo() },
+      )
+    }
     cmds.push(
-      { id: 'editor.autoLayout', title: 'Auto-layout', group: 'Editor', keywords: ['arrange', 'tidy', 'organize'], shortcut: [MOD_LABEL, '⇧', 'L'], icon: LayoutDashboard, run: () => void a().autoLayout() },
-      { id: 'editor.save', title: 'Save factory', group: 'Factory', shortcut: [MOD_LABEL, 'S'], icon: Save, run: () => void pp().save() },
-      { id: 'editor.activate', title: 'Set as active factory', group: 'Factory', keywords: ['activate', 'run', 'enable'], icon: Power, disabled: !activeKnown, run: () => live.current.activation.request() },
-      { id: 'editor.saveAs', title: 'Save as…', group: 'Factory', keywords: ['copy', 'duplicate'], icon: SaveAll, run: () => pp().setSaveAsOpen('saveas') },
-      { id: 'editor.undo', title: 'Undo', group: 'Editor', shortcut: [MOD_LABEL, 'Z'], icon: Undo2, run: () => a().undo() },
-      { id: 'editor.redo', title: 'Redo', group: 'Editor', shortcut: [MOD_LABEL, '⇧', 'Z'], icon: Redo2, run: () => a().redo() },
+      { id: 'editor.details', title: 'Workflow details…', group: 'Workflow', keywords: ['name', 'description', 'type', 'rename'], icon: Settings2, run: () => pp().setDetailsOpen(true) },
       { id: 'editor.fitView', title: 'Fit view', group: 'View', shortcut: ['⇧', '1'], icon: Maximize, keywords: ['zoom'], run: () => a().fitView() },
       { id: 'editor.toggleMinimap', title: `${minimap ? 'Hide' : 'Show'} minimap`, group: 'View', icon: MapIcon, run: () => a().toggleMinimap() },
       { id: 'editor.shortcuts', title: 'Keyboard shortcuts', group: 'Help', shortcut: ['?'], icon: Keyboard, run: () => a().showShortcuts() },
@@ -62,7 +66,7 @@ export function useEditorCommands() {
       }
     }
     return cmds
-  }, [hasStart, nodesKey, minimap, activeKnown])
+  }, [hasStart, nodesKey, minimap, readOnly, hasDraft, canPublish])
 
   useRegisterCommands(commands)
 }

@@ -14,10 +14,10 @@ export function ValidationPanel() {
   const { issues } = useIssues()
   const actions = useEditorActions()
   const isMobile = useIsMobile()
-  const factory = useEditor((s) => s.factory)
+  const graph = useEditor((s) => s.graph)
   if (!open) return null
 
-  const nodeName = (id?: string) => factory.nodes.find((n) => n.id === id)?.name
+  const nodeName = (id?: string) => graph.nodes.find((n) => n.id === id)?.name
   const errors = issues.filter((i) => i.severity === 'error')
   const warnings = issues.filter((i) => i.severity === 'warning')
 
@@ -43,7 +43,7 @@ export function ValidationPanel() {
       <div className="overflow-y-auto">
         {issues.length === 0 ? (
           <p className="flex items-center gap-2 px-3 py-6 text-sm text-muted-foreground">
-            <CheckCircle2 className="size-4 text-node-start" aria-hidden /> This factory is valid.
+            <CheckCircle2 className="size-4 text-node-start" aria-hidden /> This workflow is valid.
           </p>
         ) : (
           <>

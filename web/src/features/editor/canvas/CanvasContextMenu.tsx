@@ -70,7 +70,7 @@ export function CanvasContextMenu() {
   }, [menu])
 
   if (!menu) return null
-  const f = store.getState().factory
+  const f = store.getState().graph
   const items: Item[] = []
   if (menu.kind === 'node' && menu.id) {
     const id = menu.id

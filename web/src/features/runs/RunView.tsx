@@ -94,7 +94,7 @@ function RunViewInner({ ticket, seq, onSelectSeq }: RunViewProps) {
     return () => window.removeEventListener('hashchange', onHash)
   }, [derived])
 
-  const flow = useMemo(() => (detail ? buildFlow(detail.columns, detail.record.steps, detail.factory) : []), [detail])
+  const flow = useMemo(() => (detail ? buildFlow(detail.columns, detail.record.steps, detail.workflow) : []), [detail])
 
   if (run.isPending) return <RunSkeleton />
   if (run.isError && !detail) {

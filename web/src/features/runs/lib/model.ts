@@ -1,6 +1,6 @@
 // Pure derivations for the run view: error reasons, timeline rows, outcome chips, Gantt geometry, flow chips.
 import type {
-  BoardColumn, Factory, FactoryEdge, FactoryNode, NodeType, RunDetail, RunError, RunRecord, StepRecord, StepStatus,
+  BoardColumn, FactoryEdge, WorkflowGraph, FactoryNode, NodeType, RunDetail, RunError, RunRecord, StepRecord, StepStatus,
 } from '@/lib/api/types'
 
 // ---------------------------------------------------------------- error reasons
@@ -84,7 +84,7 @@ function childrenOf(step: StepRecord, steps: StepRecord[]): StepRecord[] {
   return steps.filter((s) => s.index > step.index && (s.parents.includes(step.id) || s.parents.includes(step.node_id)))
 }
 
-export function outcomeChip(step: StepRecord, steps: StepRecord[], factory: Factory | null): OutcomeChip | null {
+export function outcomeChip(step: StepRecord, steps: StepRecord[], factory: WorkflowGraph | null): OutcomeChip | null {
   if (!step.outcome || step.node_type === 'start' || step.node_type === 'end') return null
   if (step.status === 'running' || step.status === 'pending') return null
   const tone = step.outcome
@@ -182,7 +182,7 @@ export function buildTimeline(detail: RunDetail, now: number): Timeline {
     const left = Math.min(100, Math.max(0, ((s0 - t0) / total) * 100))
     const width = Math.min(100 - left, Math.max(0.6, ((s1 - s0) / total) * 100))
     return {
-      step, chip: outcomeChip(step, steps, detail.factory), joinText: joinSummary(step, steps),
+      step, chip: outcomeChip(step, steps, detail.workflow), joinText: joinSummary(step, steps),
       groupPos, groupSize: size, left, width, running,
     }
   })
@@ -222,7 +222,7 @@ function nodeState(latest: StepRecord | undefined): ChipState {
   }
 }
 
-export function buildFlow(columns: BoardColumn[], steps: StepRecord[], factory: Factory | null): FlowColumn[] {
+export function buildFlow(columns: BoardColumn[], steps: StepRecord[], factory: WorkflowGraph | null): FlowColumn[] {
   const nodeById = new Map<string, FactoryNode>((factory?.nodes ?? []).map((n) => [n.id, n]))
   const latest = new Map<string, StepRecord>()
   for (const s of steps) latest.set(s.node_id, s)

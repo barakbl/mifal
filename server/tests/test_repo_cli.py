@@ -33,7 +33,9 @@ def test_repo_add_registers_and_seeds(tmp_path):
     result = runner.invoke(app, ["repo", "add", str(root), "--no-explore"])
     assert result.exit_code == 0, result.output
     assert "Added repo bblog" in result.output and str(root) in result.output
-    assert (root / ".mifal" / "factories" / "default" / "factory.yaml").is_file()
+    assert (root / ".mifal" / "workflows" / "default" / "workflow.yaml").is_file()
+    assert (root / ".mifal" / "workflows" / "default" / "versions" / "v1.yaml").is_file()
+    assert not (root / ".mifal" / "factories").exists()
     assert not (root / ".mifal" / ".core").exists() and not (root / ".mifal" / "mifal").exists()
     listed = runner.invoke(app, ["repo", "list"])
     assert listed.exit_code == 0

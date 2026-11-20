@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeList, makeRepo, renderApp, stubMatchMedia } from '@/features/repos/testUtils'
 import { api, HttpError } from '@/lib/api/client'
 import type { DoctorReport, GlobalSettings } from '@/lib/api/types'
+import { TYPES } from '@/features/workflows/testData'
 import GlobalSettingsPage from './GlobalSettingsPage'
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
@@ -15,7 +16,7 @@ vi.mock('@/lib/api/client', async (orig) => {
     api: {
       listRepos: vi.fn(), getGlobalSettings: vi.fn(), saveGlobalSettings: vi.fn(), getMachineDoctor: vi.fn(),
       updateRepo: vi.fn(), removeRepo: vi.fn(), pauseRuntime: vi.fn(), cancelIssue: vi.fn(), cancelExplore: vi.fn(),
-      listRuns: vi.fn(),
+      listRuns: vi.fn(), listWorkflowTypes: vi.fn(), createWorkflowType: vi.fn(), updateWorkflowType: vi.fn(), deleteWorkflowType: vi.fn(),
     },
   }
 })
@@ -32,6 +33,7 @@ beforeEach(() => {
   stubMatchMedia()
   m.getGlobalSettings.mockResolvedValue(global)
   m.getMachineDoctor.mockResolvedValue(doctor)
+  m.listWorkflowTypes.mockResolvedValue(TYPES)
   m.listRepos.mockResolvedValue(makeList([
     makeRepo({ id: 'a', name: 'Alpha', position: 0 }),
     makeRepo({ id: 'b', name: 'Beta', position: 1, github: null }),
@@ -86,7 +88,7 @@ describe('GlobalSettingsPage', () => {
 
   it('removes a repo; with active runs it offers to pause and cancel first', async () => {
     const run = (ticket: string, status: string) => ({
-      ticket, seq: 1, kind: ticket === 'explore' ? 'explore' : 'issue', status, factory_name: null, issue: null, created_at: '',
+      ticket, seq: 1, kind: ticket === 'explore' ? 'explore' : 'issue', status, workflow_id: null, workflow_version: null, issue: null, created_at: '',
       started_at: null, finished_at: null, duration_ms: null, cost_usd: 0, error: null, pr: null, current: [],
     })
     m.listRepos.mockResolvedValue(makeList([makeRepo({ id: 'a', name: 'Alpha', live: [run('7', 'running') as never] })]))
@@ -146,5 +148,47 @@ describe('GlobalSettingsPage', () => {
     expect(await screen.findByText(/Between 1 and 50/)).toBeInTheDocument()
     await userEvent.click(screen.getByTestId('settings-save'))
     expect(m.saveGlobalSettings).not.toHaveBeenCalled()
+  })
+})
+
+describe('Workflow types section', () => {
+  const render = () => renderApp(<GlobalSettingsPage />, { path: '/settings', route: '/settings' })
+
+  it('lists types with the Built-in badge; built-ins cannot be deleted', async () => {
+    render()
+    expect(await screen.findByTestId('type-row-dev')).toHaveTextContent('Development')
+    expect(within(screen.getByTestId('type-row-dev')).getByTestId('builtin-badge')).toBeInTheDocument()
+    expect(screen.queryByTestId('type-delete-dev')).not.toBeInTheDocument()
+    expect(screen.getByTestId('type-delete-bugs')).toBeInTheDocument()
+  })
+
+  it('adds a type with an icon and a color', async () => {
+    m.createWorkflowType.mockResolvedValue({ ...TYPES[2], id: 'qa' })
+    render()
+    await userEvent.click(await screen.findByTestId('add-type'))
+    await userEvent.type(await screen.findByTestId('type-form-name'), 'QA')
+    await userEvent.click(screen.getByTestId('type-icon-rocket'))
+    await userEvent.click(screen.getByTestId('type-color-teal'))
+    await userEvent.click(screen.getByTestId('type-save'))
+    await waitFor(() => expect(m.createWorkflowType).toHaveBeenCalledWith({ name: 'QA', icon: 'rocket', color: 'teal' }))
+  })
+
+  it('edits a built-in type', async () => {
+    m.updateWorkflowType.mockResolvedValue(TYPES[0])
+    render()
+    await userEvent.click(await screen.findByTestId('type-edit-dev'))
+    const name = await screen.findByTestId('type-form-name')
+    expect(name).toHaveValue('Development')
+    await userEvent.click(screen.getByTestId('type-color-violet'))
+    await userEvent.click(screen.getByTestId('type-save'))
+    await waitFor(() => expect(m.updateWorkflowType).toHaveBeenCalledWith('dev', { name: 'Development', icon: 'code', color: 'violet' }))
+  })
+
+  it('a 409 on delete names the repo and workflow that use the type', async () => {
+    m.deleteWorkflowType.mockRejectedValue(new HttpError(409, 'in use', { detail: 'in use', reason: 'type_in_use', used_by: [{ repo: 'api', workflow: 'triage' }] }))
+    render()
+    await userEvent.click(await screen.findByTestId('type-delete-bugs'))
+    await userEvent.click(await screen.findByTestId('type-delete-confirm'))
+    expect(await screen.findByTestId('type-in-use')).toHaveTextContent('api/triage')
   })
 })

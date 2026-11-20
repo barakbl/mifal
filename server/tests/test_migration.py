@@ -69,7 +69,7 @@ def test_seed_repo_layout(tmp_path):
     notes = seed_repo(p)
     assert notes
     m = tmp_path / "r" / ".mifal"
-    assert (m / "factories" / "default").exists() or list((m / "factories").iterdir())
+    assert (m / "workflows" / "default" / "workflow.yaml").is_file()
     assert any(p.agents_dir.iterdir()) and any(p.checks_dir.iterdir())
     gi = (m / ".gitignore").read_text()
     assert gi == GITIGNORE and ".core" not in gi and "runtime/" in gi

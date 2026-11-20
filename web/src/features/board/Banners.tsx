@@ -7,7 +7,8 @@ import { repoPath, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 
 export const SETUP_COPY: Record<SetupNeed, string> = {
-  no_active_factory: 'No factory is active yet.',
+  no_active_workflow: 'No workflow is active yet.',
+  no_active_factory: 'No workflow is active yet.',
   no_repo: 'No GitHub repository detected: the board needs a GitHub remote.',
   gh_missing: 'The GitHub CLI (gh) is not installed.',
   gh_auth: 'The GitHub CLI is not signed in.',
@@ -30,11 +31,11 @@ function Banner({ tone, icon, children, action }: { tone: 'warn' | 'fail'; icon:
   )
 }
 
-/** Paused, sync error and setup banners above the board. `no_active_factory` is handled by onboarding. */
+/** Paused, sync error and setup banners above the board. `no_active_workflow` is handled by onboarding. */
 export function BoardBanners({ runtime }: { runtime: RuntimeStatus }) {
   const repo = useRepoId()
   const pause = usePauseResume()
-  const needs = runtime.needs_setup.filter((n) => n !== 'no_active_factory')
+  const needs = runtime.needs_setup.filter((n) => n !== 'no_active_workflow' && n !== 'no_active_factory')
   const paused = runtime.state === 'paused'
   if (!paused && !runtime.sync_error && needs.length === 0) return null
   return (
@@ -58,7 +59,7 @@ export function BoardBanners({ runtime }: { runtime: RuntimeStatus }) {
           icon={<TriangleAlertIcon className="size-4" />}
           action={<Link to={repoPath(repo, '/settings')} className="text-sm font-medium underline underline-offset-4">Open settings</Link>}
         >
-          <strong className="font-medium">{runtime.sync_error.startsWith('The active factory') ? 'Factory problem.' : 'GitHub sync failed.'}</strong>{' '}
+          <strong className="font-medium">{/^The active (factory|workflow)/.test(runtime.sync_error) ? 'Workflow problem.' : 'GitHub sync failed.'}</strong>{' '}
           <span className="break-words text-muted-foreground">{runtime.sync_error}</span>
         </Banner>
       )}

@@ -139,6 +139,7 @@ export function toRepoForm(o: RepoSettings): FormValues {
     repo: o.repo ?? '',
     base_branch: o.base_branch ?? '',
     max_concurrent: o.max_concurrent == null ? '' : String(o.max_concurrent),
+    default_workflow: o.default_workflow ?? INHERIT,
     ...modelToForm(o.default_model),
   }
   for (const k of LIMIT_KEYS) v[k] = o.limits[k] == null ? '' : toDisplay(SPECS[k], o.limits[k])
@@ -166,5 +167,6 @@ export function fromRepoForm(v: FormValues, base: RepoSettings): RepoSettings {
     max_concurrent: numValue(SPECS.max_concurrent, v.max_concurrent, base.max_concurrent),
     default_model: modelFromForm(v),
     limits,
+    default_workflow: v.default_workflow && v.default_workflow !== INHERIT ? v.default_workflow : null,
   }
 }

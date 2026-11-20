@@ -70,7 +70,7 @@ def test_add_list_duplicates(tmp_path, home):
     c = mk_repo(tmp_path / "c", None)
     hub = make_hub(home)
     res = add(hub, a)
-    assert res.repo.id == "a" and res.repo.github == "o/r" and (a / ".mifal" / "factories").is_dir()
+    assert res.repo.id == "a" and res.repo.github == "o/r" and (a / ".mifal" / "workflows" / "default" / "workflow.yaml").is_file()
     with pytest.raises(RepoConflictError) as e:
         add(hub, a)
     assert e.value.reason == "path" and e.value.repo_id == "a"
@@ -202,14 +202,18 @@ def test_summary_counts_and_runs_active(tmp_path, home):
         ctx = hub.get("a")
         with Session(ctx.engine) as s:
             for n, labels in [(1, "[]"), (2, '["mifal:ready"]'), (3, "[]"), (4, "[]"), (5, "[]"), (6, "[]")]:
-                s.add(IssueRow(number=n, labels_json=labels))
+                s.add(IssueRow(number=n, labels_json=labels, workflow_id=None if n == 1 else "default"))
             s.add(RunRow(ticket="3", seq=1, kind="issue", status="running", issue_number=3))
             s.add(RunRow(ticket="4", seq=1, kind="issue", status="failed", issue_number=4))
             s.add(RunRow(ticket="5", seq=1, kind="issue", status="succeeded", issue_number=5, pr_number=9))
             s.add(RunRow(ticket="6", seq=1, kind="issue", status="succeeded", issue_number=6))
             s.commit()
-        c = hub.summary("a").counts
+        summary = hub.summary("a")
+        c = summary.counts
         assert (c.backlog, c.ready, c.running, c.failed, c.in_review, c.done) == (1, 1, 1, 1, 1, 0 + 1)
+        [w] = summary.workflows
+        assert (w.workflow, w.type, w.active_version) == ("default", "dev", 1)
+        assert (w.backlog, w.ready, w.running, w.failed, w.in_review, w.done) == (1, 1, 1, 1, 1, 1)
         assert hub.summaries().max_concurrent_total == GlobalSettings().max_concurrent_total
         save_global_settings(home, GlobalSettings(max_concurrent_total=2))
         assert hub.summaries().max_concurrent_total == 2
@@ -440,23 +444,54 @@ def test_list_survives_concurrent_renames(tmp_path, home):
     assert summary.id == "a" and summary.state == "ok"
 
 
-def test_add_activates_the_default_factory_once(tmp_path, home):
+def test_add_activates_the_default_workflow_once(tmp_path, home):
     """A new repo's board is usable right away; an existing choice is never replaced."""
-    from mifal.settings import ACTIVE_FACTORY, get_setting, set_setting
-
     hub = make_hub(home)
     res = add(hub, mk_repo(tmp_path / "a"))
-    assert "Activated the 'default' factory" in res.notes
+    assert "Activated the 'default' workflow" in res.notes
     ctx = hub.get("a")
-    assert get_setting(ctx.engine, ACTIVE_FACTORY) == "default"
+    assert ctx.workflows.meta("default").active_version == 1
     b = mk_repo(tmp_path / "b", None)
     add(make_hub(home), b)
     asyncio.run(make_hub(home).remove("b"))
     from mifal.config import load_project
-    from mifal.db import make_engine
+    from mifal.workflows import WorkflowStore
 
-    engine = make_engine(load_project(b).db_path)
-    set_setting(engine, ACTIVE_FACTORY, "mine")
-    engine.dispose()
+    store = WorkflowStore(load_project(b))
+    store.set_active("default", None)
+    store.create(store.meta("default").model_copy(update={"id": "mine", "name": "Mine"}), store.version("default", 1).graph)
+    store.set_active("mine", 1)
     res = add(make_hub(home), b)  # re-added: keeps "mine"
     assert not any("Activated" in n for n in res.notes)
+    assert store.meta("default").active_version is None and store.meta("mine").active_version == 1
+
+
+def test_summary_workflows_are_per_active_workflow(tmp_path, home):
+    from mifal.db import IssueRow, RunRow
+    from sqlmodel import Session
+
+    hub = make_hub(home)
+    add(hub, mk_repo(tmp_path / "a"))
+    ctx = hub.get("a")
+    ctx.workflows.create(
+        ctx.workflows.meta("default").model_copy(update={"id": "second", "name": "Second", "filter_labels": ["bug"]}),
+        ctx.workflows.version("default", 1).graph,
+    )
+    ctx.workflows.set_active("second", 1)
+    ctx.workflows.create(
+        ctx.workflows.meta("default").model_copy(update={"id": "off", "name": "Off"}),
+        ctx.workflows.version("default", 1).graph,
+    )
+    with Session(ctx.engine) as s:
+        s.add(IssueRow(number=1, labels_json="[]"))
+        s.add(IssueRow(number=2, labels_json='["bug"]'))
+        s.add(IssueRow(number=3, labels_json="[]", workflow_id="second"))
+        s.add(RunRow(ticket="3", seq=1, kind="issue", status="running", issue_number=3))
+        s.add(IssueRow(number=4, labels_json="[]", workflow_id="off"))
+        s.commit()
+    summary = hub.summary("a")
+    by = {w.workflow: w for w in summary.workflows}
+    assert set(by) == {"default", "second"}  # inactive workflows have no counts
+    assert (by["default"].backlog, by["default"].running) == (2, 0)
+    assert (by["second"].backlog, by["second"].running) == (1, 1)  # filter_labels: only #2 has "bug"
+    assert (summary.counts.backlog, summary.counts.running) == (2, 1)  # unclaimed issues count once

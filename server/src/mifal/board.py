@@ -22,15 +22,16 @@ from .schemas import (
     BoardColumn,
     BranchStatus,
     CardRun,
-    Factory,
     PrRef,
     RunError,
     RunRecord,
     RuntimeStatus,
     StepRecord,
+    WorkflowGraph,
 )
 from .runtime.labels import trigger_label
-from .store import FactoryInvalid, FactoryStore, load_factory_file
+from .runtime.engine import IssueClaimedElsewhere, WorkflowInactive  # noqa: F401 - re-exported for the HTTP layer
+from .workflows import WorkflowInvalid, WorkflowStore
 
 #: run statuses for which the engine still owns the card
 _LIVE = ("queued", "running", "interrupted")
@@ -49,17 +50,15 @@ class BoardRuntime(Protocol):
 
     def status(self) -> RuntimeStatus: ...
 
-    def active_factory(self) -> str | None: ...
 
-
-def flow_columns(factory: Factory) -> list[BoardColumn]:
+def flow_columns(graph: WorkflowGraph) -> list[BoardColumn]:
     """Agent/check node columns in flow order; parallel groups merged into one `group:<join id>` column."""
-    nodes = {n.id: n for n in factory.nodes}
-    groups = parallel_groups(factory)
+    nodes = {n.id: n for n in graph.nodes}
+    groups = parallel_groups(graph)
     group_of = {nid: (join_id, members) for join_id, members in groups for nid in members}
     columns: list[BoardColumn] = []
     emitted: set[str] = set()
-    for nid in flow_order(factory):
+    for nid in flow_order(graph):
         node = nodes[nid]
         if node.type not in ("agent", "check"):
             continue
@@ -85,19 +84,6 @@ def board_columns(flow: list[BoardColumn]) -> list[BoardColumn]:
         BoardColumn(id="done", kind="done", title="Done"),
         BoardColumn(id="failed", kind="failed", title="Failed"),
     ]
-
-
-def _load_active_factory(project: Project, name: str | None) -> Factory | None:
-    """The saved active factory, or None when unset, deleted or unparsable (the board degrades to no flow)."""
-    if not name:
-        return None
-    store = FactoryStore(project)
-    if not store.exists(name):
-        return None
-    try:
-        return load_factory_file(store.file(name))
-    except FactoryInvalid:
-        return None
 
 
 def _parse_iso(ts: str | None) -> datetime | None:
@@ -142,11 +128,11 @@ def _active_column(record: RunRecord, columns: list[BoardColumn]) -> str | None:
     return min(hits)[1] if hits else None
 
 
-def _branches(record: RunRecord, column: BoardColumn, factory: Factory | None) -> list[BranchStatus]:
+def _branches(record: RunRecord, column: BoardColumn, graph: WorkflowGraph | None) -> list[BranchStatus]:
     """Latest wave of a group column: every member node with its step status (pending when not started)."""
     steps = [s for nid in column.node_ids if (s := _latest_step(record, nid)) is not None]
     wave = max(steps, key=lambda s: s.index).group if steps else None
-    names = {n.id: n.name for n in factory.nodes} if factory else {}
+    names = {n.id: n.name for n in graph.nodes} if graph else {}
     out: list[BranchStatus] = []
     for nid in column.node_ids:
         step = _latest_step(record, nid)
@@ -158,7 +144,7 @@ def _branches(record: RunRecord, column: BoardColumn, factory: Factory | None) -
 
 
 def _card_run(
-    row: RunRow, record: RunRecord | None, column: BoardColumn | None, factory: Factory | None
+    row: RunRow, record: RunRecord | None, column: BoardColumn | None, graph: WorkflowGraph | None
 ) -> CardRun:
     live = row.status in ("running", "interrupted")
     if record is None:
@@ -180,7 +166,7 @@ def _card_run(
         duration_ms=_live_duration_ms(record.started_at, record.duration_ms) if live else record.duration_ms,
         cost_usd=record.cost_usd,
         attempt_label=attempt,
-        branches=_branches(record, column, factory) if column is not None and column.kind == "group" else [],
+        branches=_branches(record, column, graph) if column is not None and column.kind == "group" else [],
         error=record.error,
         pr=record.pr,
     )
@@ -196,14 +182,27 @@ def _ready_key(card: BoardCard, ready_since: dict[int, datetime | None]) -> tupl
     )
 
 
-def build_board(project: Project, engine: Engine, runtime: BoardRuntime) -> Board:
+def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflow_id: str) -> Board:
+    """The board of one workflow (docs/workflows.md §4, §6).
+
+    Columns come from the workflow's active version. Cards: issues it claims (with their latest run of this workflow),
+    plus the open unclaimed issues carrying all its `filter_labels` in its Backlog. Raises `WorkflowNotFound` and
+    `WorkflowInactive` (no active version, or an unusable one)."""
+    store = WorkflowStore(project)
+    meta = store.meta(workflow_id)
+    try:
+        version = store.active(workflow_id)
+    except WorkflowInvalid as exc:
+        raise WorkflowInactive(workflow_id, str(exc)) from exc
+    if version is None:
+        raise WorkflowInactive(workflow_id)
     status = runtime.status()
-    active = runtime.active_factory()
-    factory = _load_active_factory(project, active)
-    columns = board_columns(flow_columns(factory) if factory else [])
+    graph = version.graph
+    columns = board_columns(flow_columns(graph))
     column_by_id = {c.id: c for c in columns}
     flow = [c for c in columns if c.kind in ("node", "group")]
-    trigger = trigger_label(factory)  # the default "mifal:ready" while no factory is active
+    trigger = trigger_label(graph)
+    needed = set(meta.filter_labels)
 
     with Session(engine) as session:
         issues = list(session.exec(select(IssueRow)).all())
@@ -214,6 +213,8 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime) -> Boar
     for r in run_rows:
         n = r.issue_number
         assert n is not None
+        if r.workflow_id not in (None, workflow_id):
+            continue  # a run of another workflow (the issue was moved here since): not this board's history
         if n not in latest or r.seq > latest[n].seq:
             latest[n] = r
         if r.kind == "feedback" and r.status in ("queued", "running", "interrupted"):
@@ -222,31 +223,40 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime) -> Boar
     cards: list[BoardCard] = []
     ready_since: dict[int, datetime | None] = {}
     for issue in issues:
-        row = latest.get(issue.number)
-        if issue.state == "closed" and row is None:
-            continue
         labels: list[str] = json.loads(issue.labels_json)
-        record: RunRecord | None = None
-        if row is not None and row.status in _NEEDS_RECORD:
-            try:
-                record = runtime.index.load(row.ticket, row.seq)
-            except (FileNotFoundError, ValueError):
-                record = None
-
-        if row is not None and row.status in _LIVE:
-            column_id = "ready" if row.status == "queued" else None
-            if column_id is None and record is not None:
-                column_id = _active_column(record, flow)
-            column_id = column_id or "ready"
-        elif trigger in labels:
-            column_id = "ready"
-        elif row is not None:
-            column_id = "done" if row.status == "succeeded" else "failed"
-        elif issue.state == "open":
+        mine = issue.workflow_id == workflow_id
+        if issue.workflow_id is not None and not mine:
+            continue  # claimed by another workflow
+        row = latest.get(issue.number) if mine else None
+        if not mine:
+            if issue.state != "open" or not needed <= set(labels):
+                continue
             column_id = "backlog"
         else:
-            continue
+            if issue.state == "closed" and row is None:
+                continue
+            record: RunRecord | None = None
+            if row is not None and row.status in _NEEDS_RECORD:
+                try:
+                    record = runtime.index.load(row.ticket, row.seq)
+                except (FileNotFoundError, ValueError):
+                    record = None
+            if row is not None and row.status in _LIVE:
+                column_id = "ready" if row.status == "queued" else None
+                if column_id is None and record is not None:
+                    column_id = _active_column(record, flow)
+                column_id = column_id or "ready"
+            elif trigger in labels:
+                column_id = "ready"
+            elif row is not None:
+                column_id = "done" if row.status == "succeeded" else "failed"
+            elif issue.state == "open":
+                column_id = "backlog"
+            else:
+                continue
 
+        if not mine:
+            record = None
         ready_since[issue.number] = issue.ready_since
         cards.append(
             BoardCard(
@@ -261,8 +271,10 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime) -> Boar
                 updated_at=issue.updated_at,
                 column=column_id,
                 queue_pos=issue.queue_pos,
-                run=_card_run(row, record, column_by_id[column_id], factory) if row is not None else None,
+                run=_card_run(row, record, column_by_id[column_id], graph) if row is not None else None,
                 feedback_pending=issue.number in feedback_pending,
+                workflow_id=issue.workflow_id,
+                needs_workflow=issue.needs_workflow and issue.workflow_id is None,
             )
         )
 
@@ -277,7 +289,9 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime) -> Boar
 
     return Board(
         repo=status.repo,
-        active_factory=active if factory else None,
+        workflow=workflow_id,
+        workflow_version=version.version,
+        active_factory=None,
         columns=columns,
         cards=cards,
         runtime=status,

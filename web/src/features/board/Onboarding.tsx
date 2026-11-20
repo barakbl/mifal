@@ -8,15 +8,12 @@ import { toast } from 'sonner'
 import { FactoryGlyph } from '@/components/factory-glyph'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
+import { invalidateWorkflowState, parseActivationError } from '@/features/workflows/activation'
 import { api, HttpError, qk } from '@/lib/api/client'
 import type { ActivationError, RunSummary, RuntimeStatus } from '@/lib/api/types'
-import { repoPath, useRepoId } from '@/lib/repo'
+import { repoPath, useRepoId, workflowBoardPath, workflowEditorPath } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { useBoardCtxOptional } from './context'
-
-function isActivationError(b: unknown): b is ActivationError {
-  return typeof b === 'object' && b !== null && Array.isArray((b as ActivationError).issues)
-}
 
 function OptionCard({
   icon, title, badge, children, footer, testId,
@@ -54,7 +51,7 @@ function ExploreProgress({ run, onOpen, onRetry, retrying }: { run: RunSummary; 
     queryFn: () => api.getRun(repo, 'explore', run.seq),
     enabled: done,
   })
-  const factoryName = detail.data?.record.explore?.factory_name
+  const workflowId = detail.data?.record.explore?.workflow_id
   if (run.status === 'failed' || run.status === 'cancelled' || run.status === 'interrupted') {
     return (
       <div role="alert" className="flex flex-col gap-2 rounded-lg bg-status-fail/8 p-3 text-sm ring-1 ring-status-fail/25 ring-inset" data-testid="explore-failed">
@@ -70,11 +67,11 @@ function ExploreProgress({ run, onOpen, onRetry, retrying }: { run: RunSummary; 
   if (done) {
     return (
       <div className="flex flex-col gap-2 rounded-lg bg-status-ok/10 p-3 text-sm ring-1 ring-status-ok/25 ring-inset" data-testid="explore-done">
-        <p className="flex items-center gap-2 font-medium text-status-ok"><CheckCircle2Icon className="size-4" /> Draft factory ready</p>
+        <p className="flex items-center gap-2 font-medium text-status-ok"><CheckCircle2Icon className="size-4" /> Draft workflow ready</p>
         <p className="text-muted-foreground">The explorer wrote checks and agents for this repo. Nothing is active until you review and activate it.</p>
         <div className="flex gap-2">
-          <Button size="sm" disabled={!factoryName} data-testid="review-draft" onClick={() => factoryName && navigate(repoPath(repo, `/f/${encodeURIComponent(factoryName)}`))}>
-            Review draft factory <ArrowRightIcon />
+          <Button size="sm" disabled={!workflowId} data-testid="review-draft" onClick={() => workflowId && navigate(workflowEditorPath(repo, workflowId))}>
+            Review draft workflow <ArrowRightIcon />
           </Button>
           <Button size="sm" variant="ghost" onClick={onOpen}>View run</Button>
         </div>
@@ -93,11 +90,12 @@ function ExploreProgress({ run, onOpen, onRetry, retrying }: { run: RunSummary; 
   )
 }
 
-/** First-run screen when no factory is active. */
+/** First-run screen when no workflow is active. */
 export function Onboarding({ runtime }: { runtime: RuntimeStatus }) {
   const qc = useQueryClient()
   const repo = useRepoId()
   const ctx = useBoardCtxOptional()
+  const navigate = useNavigate()
   const [activationError, setActivationError] = useState<ActivationError | null>(null)
   const needsRepo = runtime.needs_setup.includes('no_repo')
 
@@ -113,17 +111,33 @@ export function Onboarding({ runtime }: { runtime: RuntimeStatus }) {
   const latest = runs.data?.[0]
   const showProgress = !!latest
 
+  // one click: create the Development workflow from the template and activate it
   const useDefault = useMutation({
-    mutationFn: () => api.setActiveFactory(repo, 'default'),
-    onSuccess: (status) => {
+    mutationFn: async () => {
+      const id = 'development'
+      let version: number | null = null
+      try {
+        const detail = await api.createWorkflow(repo, {
+          source: 'template', id, name: 'Development', type: 'dev', description: 'Plan, code, check and review GitHub issues',
+        })
+        version = detail.latest_version
+      } catch (e) {
+        if (!(e instanceof HttpError && e.status === 409)) throw e // already created: just activate it
+        version = (await api.getWorkflow(repo, id)).latest_version
+      }
+      await api.setActiveVersion(repo, id, { version: version ?? 1 })
+      return id
+    },
+    onSuccess: (id) => {
       setActivationError(null)
-      qc.setQueryData(qk.runtime(repo), status)
-      void qc.invalidateQueries({ queryKey: qk.board(repo) })
-      toast.success('Default factory is active')
+      invalidateWorkflowState(qc, repo)
+      toast.success('Development workflow is active')
+      navigate(workflowBoardPath(repo, id))
     },
     onError: (e: Error) => {
-      if (e instanceof HttpError && e.status === 422 && isActivationError(e.body)) setActivationError(e.body)
-      else toast.error('Could not activate the default factory', { description: e.message })
+      const parsed = parseActivationError(e)
+      if (parsed) setActivationError({ detail: parsed.detail, issues: parsed.issues })
+      else toast.error('Could not set up the Development workflow', { description: e.message })
     },
   })
 
@@ -131,9 +145,9 @@ export function Onboarding({ runtime }: { runtime: RuntimeStatus }) {
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 py-6 sm:py-10" data-testid="onboarding">
       <div className="flex flex-col items-center text-center">
         <FactoryGlyph className="mb-5 max-w-full" />
-        <h2 className="text-2xl font-semibold tracking-tight text-balance">Set up your factory</h2>
+        <h2 className="text-2xl font-semibold tracking-tight text-balance">Set up a workflow</h2>
         <p className="mt-2 max-w-lg text-sm text-balance text-muted-foreground">
-          A factory decides how each GitHub issue is planned, built, checked and reviewed. Pick a starting point; you can change everything in the editor later.
+          A workflow decides how each GitHub issue is planned, built, checked and reviewed, and every active workflow gets its own board. Pick a starting point; you can change everything in the editor later.
         </p>
       </div>
 
@@ -165,21 +179,21 @@ export function Onboarding({ runtime }: { runtime: RuntimeStatus }) {
             )
           }
         >
-          An agent reads your code and drafts checks, agents and a factory tailored to this repository. You review the draft before anything runs.
+          An agent reads your code and drafts checks, agents and a workflow tailored to this repository. You review the draft before anything runs.
         </OptionCard>
 
         <OptionCard
           testId="onboarding-default"
           icon={<LayoutTemplateIcon className="size-5" />}
-          title="Use the default template"
+          title="Use the Development template"
           footer={
             <>
               <Button size="lg" variant="outline" className="h-10 max-md:h-11" data-testid="use-default" disabled={useDefault.isPending} onClick={() => useDefault.mutate()}>
-                {useDefault.isPending && <LoaderCircleIcon className="animate-spin" />} Use the default template
+                {useDefault.isPending && <LoaderCircleIcon className="animate-spin" />} Use the Development template
               </Button>
               {activationError && (
                 <div role="alert" className="rounded-lg bg-status-fail/8 p-3 text-sm ring-1 ring-status-fail/25 ring-inset" data-testid="activation-error">
-                  <p className="font-medium text-status-fail">{activationError.detail || 'The factory is not valid yet.'}</p>
+                  <p className="font-medium text-status-fail">{activationError.detail || 'The workflow is not valid yet.'}</p>
                   <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs text-muted-foreground">
                     {activationError.issues.map((i, k) => (
                       <li key={k}><span className="font-medium text-foreground/80">{i.severity}</span> · {i.message}</li>
@@ -195,8 +209,8 @@ export function Onboarding({ runtime }: { runtime: RuntimeStatus }) {
       </div>
 
       <p className="text-center text-sm text-muted-foreground">
-        Already have one in mind?{' '}
-        <Link to={repoPath(repo, '/factories')} className={cn(buttonVariants({ variant: 'link' }), 'h-auto p-0 text-sm')}>Choose another factory</Link>
+        Already have a workflow in mind?{' '}
+        <Link to={repoPath(repo, '/workflows')} data-testid="open-workflows" className={cn(buttonVariants({ variant: 'link' }), 'h-auto p-0 text-sm')}>Open workflows</Link>
       </p>
     </div>
   )

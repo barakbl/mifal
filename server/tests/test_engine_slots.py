@@ -85,7 +85,7 @@ def test_unlaunchable_run_returns_its_slot(tmp_path):
         h.issue("one")
         await rt.sync_now()
         rec = await wait_for(lambda: next(iter(rt.index.active()), None), timeout=10)
-        h.paths.run_factory(rec.ticket, rec.seq).write_text("nodes: [")  # corrupt snapshot -> _launch fails
+        h.paths.run_workflow(rec.ticket, rec.seq).write_text("nodes: [")  # corrupt snapshot -> _launch fails
         await rt.resume()
         await wait_for(lambda: h.record(1).status == "failed", timeout=10)
         assert slots.running() == 0

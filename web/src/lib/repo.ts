@@ -5,9 +5,9 @@ import { api, qk } from '@/lib/api/client'
 import type { RepoSummary } from '@/lib/api/types'
 
 /** Repo-relative page kinds, used to keep the page kind when switching repos. */
-export type RepoPage = 'board' | 'factories' | 'settings'
+export type RepoPage = 'board' | 'workflows' | 'settings'
 
-/** `/r/<repo>` + `sub` ("/factories", "/runs/42/1", …; "" or omitted = the board). */
+/** `/r/<repo>` + `sub` ("/workflows", "/runs/42/1", …; "" or omitted = the board). */
 export function repoPath(repo: string, sub = ''): string {
   return `/r/${encodeURIComponent(repo)}${sub && !sub.startsWith('/') ? `/${sub}` : sub}`
 }
@@ -39,7 +39,7 @@ export function useCurrentRepo(): RepoSummary | undefined {
 /** Which repo page a pathname is, for "switching keeps the page kind" (run/editor pages map to the board). */
 export function repoPageOf(pathname: string): RepoPage {
   const rest = pathname.replace(/^\/r\/[^/]+/, '')
-  if (rest.startsWith('/factories')) return 'factories'
+  if (rest.startsWith('/workflows') || rest.startsWith('/factories') || rest.startsWith('/f/')) return 'workflows'
   if (rest.startsWith('/settings')) return 'settings'
   return 'board'
 }
@@ -47,4 +47,31 @@ export function repoPageOf(pathname: string): RepoPage {
 /** Path of `page` in `repo`. */
 export function repoPagePath(repo: string, page: RepoPage): string {
   return repoPath(repo, page === 'board' ? '' : `/${page}`)
+}
+
+/** `/r/<repo>/w/<workflow>`: the board of one workflow. */
+export function workflowBoardPath(repo: string, workflow: string): string {
+  return repoPath(repo, `/w/${encodeURIComponent(workflow)}`)
+}
+
+/** `/r/<repo>/workflows/<id>`: the editor of one workflow. */
+export function workflowEditorPath(repo: string, workflow: string, search = ''): string {
+  return repoPath(repo, `/workflows/${encodeURIComponent(workflow)}${search}`)
+}
+
+const LAST_WORKFLOW_KEY = (repo: string) => `mifal:last-workflow:${repo}`
+
+/** The workflow board last opened in a repo (browser-local; null when unknown or storage is unavailable). */
+export function getLastWorkflow(repo: string): string | null {
+  try {
+    return window.localStorage.getItem(LAST_WORKFLOW_KEY(repo))
+  } catch {
+    return null
+  }
+}
+
+export function setLastWorkflow(repo: string, workflow: string): void {
+  try {
+    window.localStorage.setItem(LAST_WORKFLOW_KEY(repo), workflow)
+  } catch { /* storage blocked: the redirect just picks the first active workflow */ }
 }

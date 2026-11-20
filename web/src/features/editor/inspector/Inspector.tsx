@@ -4,13 +4,16 @@ import { AlertTriangle, ArrowRight, Cable, Copy, CopyPlus, Loader2, Trash2 } fro
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Textarea } from '@/components/ui/textarea'
 import { api, qk } from '@/lib/api/client'
-import { NODE_OUTCOMES, type FactoryEdge, type FactoryNode, type Outcome } from '@/lib/api/types'
+import { NODE_OUTCOMES, type Outcome } from '@/lib/api/types'
+import type { WorkflowEdge, WorkflowNode } from '../model/graph-types'
 import { useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { useEditorActions } from '../actions'
-import { useEditor, useEditorStoreApi } from '../lib/context'
+import { useEditor, useEditorStoreApi, useView } from '../lib/context'
+import { usePersistence } from '../persistence'
+import { WorkflowTypeIcon } from '@/lib/workflow-style'
+import { useWorkflowType } from '../lib/queries'
 import { NODE_META, OUTCOME_COLOR } from '../lib/node-meta'
 import { useAgents, useChecks, useIssues } from '../lib/queries'
 import { canConnect, freeOutcomes } from '../model/connection'
@@ -38,17 +41,33 @@ const inputCls = 'h-10 md:h-8'
 
 /** Body of the inspector: used by the desktop side panel and the mobile drawer. */
 export function InspectorBody() {
+  const { readOnly, version } = useView()
+  if (!readOnly) return <InspectorContent />
+  return (
+    <div data-testid="inspector-readonly" className="grid gap-3">
+      <p className="rounded-lg border bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+        Read-only: this is v{version}. Restore it to the draft to edit.
+      </p>
+      {/* a disabled fieldset disables every native control inside; pointer-events covers custom triggers */}
+      <fieldset disabled className="m-0 min-w-0 border-0 p-0 [&_button]:pointer-events-none [&_[role=combobox]]:pointer-events-none">
+        <InspectorContent />
+      </fieldset>
+    </div>
+  )
+}
+
+function InspectorContent() {
   const selection = useEditor((s) => s.selection)
-  const factory = useEditor((s) => s.factory)
+  const graph = useEditor((s) => s.graph)
   const total = selection.nodes.length + selection.edges.length
-  if (total === 0) return <FactoryInfo />
+  if (total === 0) return <GraphInfo />
   if (total > 1) return <MultiSelection />
   if (selection.nodes.length === 1) {
-    const node = factory.nodes.find((n) => n.id === selection.nodes[0])
-    return node ? <NodeInspector key={node.id} node={node} /> : <FactoryInfo />
+    const node = graph.nodes.find((n) => n.id === selection.nodes[0])
+    return node ? <NodeInspector key={node.id} node={node} /> : <GraphInfo />
   }
-  const edge = factory.edges.find((e) => e.id === selection.edges[0])
-  return edge ? <EdgeInspector key={edge.id} edge={edge} /> : <FactoryInfo />
+  const edge = graph.edges.find((e) => e.id === selection.edges[0])
+  return edge ? <EdgeInspector key={edge.id} edge={edge} /> : <GraphInfo />
 }
 
 function SectionTitle({ children }: { children: ReactNode }) {
@@ -70,36 +89,35 @@ function Header({ icon, title, subtitle, children }: { icon: ReactNode; title: s
 
 /* ---------------- nothing selected ---------------- */
 
-function FactoryInfo() {
-  const store = useEditorStoreApi()
-  const factory = useEditor((s) => s.factory)
+function GraphInfo() {
+  const graph = useEditor((s) => s.graph)
+  const p = usePersistence()
+  const type = useWorkflowType(p.meta.type)
   const { issues } = useIssues()
   const c = countIssues(issues)
-  const count = (t: string) => factory.nodes.filter((n) => n.type === t).length
+  const count = (t: string) => graph.nodes.filter((n) => n.type === t).length
   return (
     <div className="grid grid-cols-1 gap-5">
       <Header
-        icon={<span className="grid size-8 place-items-center rounded-lg bg-muted text-muted-foreground"><Cable className="size-4" /></span>}
-        title="Factory"
+        icon={<WorkflowTypeIcon type={type} tile />}
+        title={p.meta.name}
         subtitle="Select a node or connection to edit it"
-      />
-      <Field label="Name" htmlFor="insp-factory-name" hint="Use Save as… to create a copy under another name.">
-        <Input id="insp-factory-name" data-testid="inspector-factory-name" value={factory.name} readOnly className={cn(inputCls, 'font-mono text-[13px]')} />
-      </Field>
-      <Field label="Description" htmlFor="insp-factory-desc">
-        <Textarea
-          id="insp-factory-desc"
-          data-testid="inspector-description"
-          value={factory.description}
-          placeholder="What does this factory do?"
-          rows={3}
-          onChange={(e) => store.getState().updateMeta({ description: e.target.value })}
-        />
-      </Field>
+      >
+        <Button
+          variant="ghost"
+          size="sm"
+          data-testid="inspector-edit-details"
+          className="h-10 md:h-8"
+          onClick={() => p.setDetailsOpen(true)}
+        >
+          Edit details
+        </Button>
+      </Header>
+      <p data-testid="inspector-description" className="text-sm text-muted-foreground">{p.meta.description}</p>
       <section className="grid grid-cols-1 gap-2">
         <SectionTitle>Overview</SectionTitle>
         <dl className="grid grid-cols-2 gap-2 text-sm">
-          {([['Nodes', factory.nodes.length], ['Connections', factory.edges.length], ['Agents', count('agent')], ['Checks', count('check')]] as const).map(([k, v]) => (
+          {([['Nodes', graph.nodes.length], ['Connections', graph.edges.length], ['Agents', count('agent')], ['Checks', count('check')]] as const).map(([k, v]) => (
             <div key={k} className="rounded-lg border bg-card px-3 py-2">
               <dt className="text-xs text-muted-foreground">{k}</dt>
               <dd className="text-base font-semibold tabular-nums">{v}</dd>
@@ -134,7 +152,7 @@ function MultiSelection() {
 
 /* ---------------- node ---------------- */
 
-function NodeInspector({ node }: { node: FactoryNode }) {
+function NodeInspector({ node }: { node: WorkflowNode }) {
   const store = useEditorStoreApi()
   const actions = useEditorActions()
   const meta = NODE_META[node.type]
@@ -170,7 +188,7 @@ function NodeInspector({ node }: { node: FactoryNode }) {
 
       {node.type === 'start' && (
         <>
-          <Field label="Trigger label" htmlFor={`${nid}-trigger`} hint="Issues carrying this GitHub label enter the factory.">
+          <Field label="Trigger label" htmlFor={`${nid}-trigger`} hint="Issues carrying this GitHub label enter the workflow.">
             <Input id={`${nid}-trigger`} data-testid="inspector-trigger-label" value={node.trigger_label} onChange={(e) => patch({ trigger_label: e.target.value })} className={cn(inputCls, 'font-mono text-[13px]')} autoComplete="off" spellCheck={false} />
           </Field>
           <FeedbackTargetField node={node} patch={patch} id={`${nid}-feedback`} />
@@ -193,17 +211,17 @@ function NodeInspector({ node }: { node: FactoryNode }) {
 const FEEDBACK_DEFAULT = '__default__'
 
 /** Where a PR "changes requested" review re-enters the graph (StartNode.feedback_target). */
-function FeedbackTargetField({ node, patch, id }: { node: Extract<FactoryNode, { type: 'start' }>; patch: (p: { feedback_target?: string | null }) => void; id: string }) {
-  const factory = useEditor((s) => s.factory)
+function FeedbackTargetField({ node, patch, id }: { node: Extract<WorkflowNode, { type: 'start' }>; patch: (p: { feedback_target?: string | null }) => void; id: string }) {
+  const graph = useEditor((s) => s.graph)
   const { index } = useIssues()
-  const candidates = factory.nodes.filter((n) => n.type === 'agent' || n.type === 'check')
+  const candidates = graph.nodes.filter((n) => n.type === 'agent' || n.type === 'check')
   const current = node.feedback_target ?? null
   const invalid = (index.nodes.get(node.id) ?? []).find((i) => i.code === 'feedback-target')
   const items = [
     { value: FEEDBACK_DEFAULT, label: 'Default (second agent)' },
     ...candidates.map((n) => ({ value: n.id, label: n.name || 'Unnamed' })),
     // keep a dangling value visible so the user can see what is wrong
-    ...(current && !candidates.some((n) => n.id === current) ? [{ value: current, label: factory.nodes.find((n) => n.id === current)?.name ?? `Missing node (${current})` }] : []),
+    ...(current && !candidates.some((n) => n.id === current) ? [{ value: current, label: graph.nodes.find((n) => n.id === current)?.name ?? `Missing node (${current})` }] : []),
   ]
   return (
     <Field
@@ -230,10 +248,10 @@ function FeedbackTargetField({ node, patch, id }: { node: Extract<FactoryNode, {
   )
 }
 
-function AgentFields({ node, patch, idPrefix }: { node: Extract<FactoryNode, { type: 'agent' }>; patch: (p: { agent?: string | null; model?: string | null }) => void; idPrefix: string }) {
+function AgentFields({ node, patch, idPrefix }: { node: Extract<WorkflowNode, { type: 'agent' }>; patch: (p: { agent?: string | null; model?: string | null }) => void; idPrefix: string }) {
   const repo = useRepoId()
   const agents = useAgents()
-  // explorer agents only run in the fixed explore pipeline, never in a factory
+  // explorer agents only run in the fixed explore pipeline, never in a workflow
   const options = (agents.data ?? [])
     .filter((a) => a.role !== 'explorer' || a.file === node.agent)
     .map((a) => ({ value: a.file, label: a.name, description: a.description || a.file, chip: a.role ?? undefined }))
@@ -281,7 +299,7 @@ function PreviewLoading() {
   return <p className="flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="size-3.5 animate-spin" /> Loading…</p>
 }
 
-function CheckFields({ node, patch }: { node: Extract<FactoryNode, { type: 'check' }>; patch: (p: { check_id?: number | null }) => void }) {
+function CheckFields({ node, patch }: { node: Extract<WorkflowNode, { type: 'check' }>; patch: (p: { check_id?: number | null }) => void }) {
   const repo = useRepoId()
   const checks = useChecks()
   const options = (checks.data ?? []).map((c) => ({
@@ -330,10 +348,10 @@ function CheckFields({ node, patch }: { node: Extract<FactoryNode, { type: 'chec
   )
 }
 
-function JoinInputs({ node }: { node: FactoryNode }) {
-  const factory = useEditor((s) => s.factory)
+function JoinInputs({ node }: { node: WorkflowNode }) {
+  const graph = useEditor((s) => s.graph)
   const store = useEditorStoreApi()
-  const inputs = factory.edges.filter((e) => e.target === node.id)
+  const inputs = graph.edges.filter((e) => e.target === node.id)
   return (
     <section className="grid grid-cols-1 gap-2" aria-label="Waits for">
       <SectionTitle>Waits for</SectionTitle>
@@ -346,7 +364,7 @@ function JoinInputs({ node }: { node: FactoryNode }) {
       ) : (
         <ul className="grid gap-1.5">
           {inputs.map((e) => {
-            const src = factory.nodes.find((n) => n.id === e.source)
+            const src = graph.nodes.find((n) => n.id === e.source)
             return (
               <li key={e.id} className="flex items-center gap-2 rounded-lg border bg-card px-2.5 py-1.5 text-sm">
                 {src && (() => { const I = NODE_META[src.type].icon; return <I className={cn('size-3.5 shrink-0', NODE_META[src.type].text)} aria-hidden /> })()}
@@ -362,21 +380,21 @@ function JoinInputs({ node }: { node: FactoryNode }) {
   )
 }
 
-function Connections({ node }: { node: FactoryNode }) {
-  const factory = useEditor((s) => s.factory)
+function Connections({ node }: { node: WorkflowNode }) {
+  const graph = useEditor((s) => s.graph)
   const actions = useEditorActions()
   const store = useEditorStoreApi()
-  const free = freeOutcomes(factory, node.id)
+  const free = freeOutcomes(graph, node.id)
   const outcomes = NODE_OUTCOMES[node.type]
   return (
     <section className="grid grid-cols-1 gap-2" aria-label="Connections">
       <SectionTitle>Next steps</SectionTitle>
       <ul className="grid gap-1.5">
         {outcomes.flatMap((o) => {
-          const edges = factory.edges.filter((x) => x.source === node.id && x.outcome === o)
+          const edges = graph.edges.filter((x) => x.source === node.id && x.outcome === o)
           const parallel = edges.length > 1
           const row = (e: (typeof edges)[number] | undefined, i: number) => {
-            const target = e && factory.nodes.find((n) => n.id === e.target)
+            const target = e && graph.nodes.find((n) => n.id === e.target)
             return (
               <li key={`${o}-${e?.id ?? 'none'}`} className="flex items-center gap-2 rounded-lg border bg-card px-2.5 py-1.5 text-sm">
                 <span className="size-2 shrink-0 rounded-full" style={{ background: OUTCOME_COLOR[o] }} aria-hidden />
@@ -415,14 +433,14 @@ function Connections({ node }: { node: FactoryNode }) {
 
 /* ---------------- edge ---------------- */
 
-function EdgeInspector({ edge }: { edge: FactoryEdge }) {
+function EdgeInspector({ edge }: { edge: WorkflowEdge }) {
   const store = useEditorStoreApi()
-  const factory = useEditor((s) => s.factory)
+  const graph = useEditor((s) => s.graph)
   const actions = useEditorActions()
   const id = useId()
-  const src = factory.nodes.find((n) => n.id === edge.source)
-  const tgt = factory.nodes.find((n) => n.id === edge.target)
-  const options: Outcome[] = src ? NODE_OUTCOMES[src.type].filter((o) => o === edge.outcome || canConnect(factory, edge.source, o, edge.target, edge.id).ok) : [edge.outcome]
+  const src = graph.nodes.find((n) => n.id === edge.source)
+  const tgt = graph.nodes.find((n) => n.id === edge.target)
+  const options: Outcome[] = src ? NODE_OUTCOMES[src.type].filter((o) => o === edge.outcome || canConnect(graph, edge.source, o, edge.target, edge.id).ok) : [edge.outcome]
   const isLoop = !!src && !!tgt && tgt.position.x <= src.position.x
   return (
     <div className="grid grid-cols-1 gap-5">

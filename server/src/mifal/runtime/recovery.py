@@ -7,8 +7,8 @@ import shutil
 from datetime import datetime
 from dataclasses import dataclass, field
 
-from ..schemas import Activation, Factory, JoinState, RunRecord, StepRecord
-from .executor import FactoryGraph, initial_frontier
+from ..schemas import Activation, JoinState, RunRecord, StepRecord, WorkflowGraph
+from .executor import RunGraph, initial_frontier
 from .paths import PROMPT_MD, TRACE_JSONL, RuntimePaths
 from .runindex import RunIndex, append_event, now_iso, save_record
 
@@ -99,7 +99,7 @@ def failed_step(old: RunRecord) -> StepRecord | None:
     return min(candidates, key=lambda s: s.index, default=None)
 
 
-def plan_resume(old: RunRecord, factory: Factory | None) -> ResumePlan:
+def plan_resume(old: RunRecord, workflow: WorkflowGraph | None) -> ResumePlan:
     """Which finished steps carry over, what runs next, and the retry state as it was before the failed step.
 
     The finished steps that started before the failed step are copied. The new frontier is every activation those
@@ -112,14 +112,14 @@ def plan_resume(old: RunRecord, factory: Factory | None) -> ResumePlan:
         raise ValueError("nothing to resume")
     copied = sorted((s for s in old.steps if s.index < failed.index and _is_finished(s)), key=lambda s: s.index)
     plan = ResumePlan(failed=failed, copied=copied, frontier=[])
-    if factory is None:  # no graph to replay (explore runs): re-run the failed step and its siblings
+    if workflow is None:  # no graph to replay (explore runs): re-run the failed step and its siblings
         copied_ids = {s.id for s in copied}
         plan.frontier = [activation_of(failed)] + [
             activation_of(s) for s in sorted(old.steps, key=lambda s: s.index)
             if failed.group and s.id != failed.id and s.id not in copied_ids and s.group == failed.group
         ]
         return plan
-    graph = FactoryGraph(factory)
+    graph = RunGraph(workflow)
     consumed = {(p, s.node_id) for s in copied for p in s.parents}
     seen: set[tuple[str, str | None, tuple[str, ...]]] = set()
 
@@ -138,7 +138,7 @@ def plan_resume(old: RunRecord, factory: Factory | None) -> ResumePlan:
             if (s.id, e.target) not in consumed:
                 push(Activation(node_id=e.target, via_edge=e.id, parents=[s.id], group=group))
     if not copied:
-        for act in initial_frontier(factory, old.kind):
+        for act in initial_frontier(workflow, old.kind):
             push(act)
     return plan
 

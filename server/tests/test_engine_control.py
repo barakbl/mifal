@@ -8,7 +8,7 @@ from sqlmodel import Session
 from engine_stubs import Harness, ScriptedChecks, slow, wait_for
 from mifal.db import IssueRow
 from mifal.runtime.agent_fake import FakeAgentRunner
-from mifal.schemas import MoveIssueRequest
+from mifal.schemas import MoveIssueRequestV4 as MoveIssueRequest
 
 
 def run(coro):
@@ -38,7 +38,7 @@ def test_cancel_mid_step(tmp_path):
         rec = h.record(n)
         assert rec.status == "cancelled" and rec.error.reason == "cancelled" and rec.error.step == "03-coder"
         assert rec.steps[-1].status == "cancelled" and rec.active == []
-        assert set(h.gh.labels_of(n)) == {"mifal:failed"}
+        assert set(h.labels(n)) == {"mifal:failed"}
         assert "cancelled" in h.gh.comment_bodies(n)[0]
         await h.rt.run_until_idle(5)
         with pytest.raises(LookupError):
@@ -135,10 +135,10 @@ def test_move_issue_ready_orders_and_queues(tmp_path):
         await h.rt.pause()
         a, b, c = (h.issue(t, labels=()) for t in "abc")
         await h.rt.sync_now()
-        await h.rt.move_issue(a, MoveIssueRequest(to="ready"))
-        await h.rt.move_issue(b, MoveIssueRequest(to="ready"))
-        await h.rt.move_issue(c, MoveIssueRequest(to="ready", before=a))
-        assert "mifal:ready" in h.gh.labels_of(c)
+        await h.rt.move_issue(a, MoveIssueRequest(to="ready", workflow="default"))
+        await h.rt.move_issue(b, MoveIssueRequest(to="ready", workflow="default"))
+        await h.rt.move_issue(c, MoveIssueRequest(to="ready", workflow="default", before=a))
+        assert "mifal:ready" in h.labels(c)
         assert h.record(c).status == "queued"
         with Session(h.engine) as s:
             pos = {n: s.get(IssueRow, n).queue_pos for n in (a, b, c)}
@@ -160,7 +160,7 @@ def test_move_issue_backlog_cancels_run(tmp_path):
         await wait_for(step_running(h, n, "Coder"))
         await h.rt.move_issue(n, MoveIssueRequest(to="backlog"))
         assert h.record(n).status == "cancelled"
-        assert h.gh.labels_of(n) == []
+        assert h.labels(n) == []
         with Session(h.engine) as s:
             row = s.get(IssueRow, n)
             assert row.queue_pos is None and row.ready_since is None and "mifal:failed" not in row.labels_json
@@ -211,7 +211,7 @@ def test_retry_from_scratch(tmp_path):
         rec = h.record(n)
         assert rec.seq == 2 and rec.status == "succeeded" and rec.resume_of is None
         assert rec.steps[0].node_name == "Start" and len(h.gh.state.prs) == 1
-        assert set(h.gh.labels_of(n)) == {"mifal:done"}
+        assert set(h.labels(n)) == {"mifal:done"}
         with pytest.raises(ValueError):
             await h.rt.retry_issue(n, "scratch")  # latest run succeeded
         with pytest.raises(LookupError):
@@ -260,7 +260,7 @@ def test_cancel_queued_run_while_paused(tmp_path):
         assert h.record(n).status == "queued"
         summary = await h.rt.cancel_issue(n)
         assert summary.status == "cancelled" and summary.error.reason == "cancelled"
-        assert set(h.gh.labels_of(n)) == {"mifal:failed"}
+        assert set(h.labels(n)) == {"mifal:failed"}
         await h.rt.sync_now()
         assert h.paths.list_seqs(str(n)) == [1]  # not requeued: the trigger label was removed
         await h.rt.stop()

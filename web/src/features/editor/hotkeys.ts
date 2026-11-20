@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { toast } from 'sonner'
 import { useEditorActions } from './actions'
-import { useEditorStoreApi } from './lib/context'
+import { useEditorStoreApi, useView } from './lib/context'
 import { isEditableTarget, useHotkeys } from './lib/hooks'
 import { useEditorUi } from './lib/ui-store'
 import { usePersistence } from './persistence'
@@ -11,17 +11,21 @@ export function useEditorHotkeys() {
   const actions = useEditorActions()
   const p = usePersistence()
   const store = useEditorStoreApi()
+  const { readOnly } = useView()
 
-  useHotkeys([
-    { key: 's', mod: true, allowInInput: true, handler: () => void p.save() },
+  const edit = [
+    { key: 's', mod: true, allowInInput: true, handler: () => { if (p.latestVersion == null || p.hasDraft) p.requestPublish() } },
     { key: 'z', mod: true, shift: false, handler: () => actions.undo() },
     { key: 'z', mod: true, shift: true, handler: () => actions.redo() },
     { key: 'y', mod: true, handler: () => actions.redo() },
     { key: 'd', mod: true, handler: () => actions.duplicate() },
-    { key: 'a', mod: true, handler: () => actions.selectAll() },
     { key: 'l', mod: true, shift: true, handler: () => void actions.autoLayout() },
     { key: 'Delete', handler: () => actions.deleteSelection() },
     { key: 'Backspace', handler: () => actions.deleteSelection() },
+  ]
+  useHotkeys([
+    ...(readOnly ? [{ key: 's', mod: true, allowInInput: true, handler: () => {} }] : edit),
+    { key: 'a', mod: true, handler: () => actions.selectAll() },
     {
       key: 'Escape',
       handler: () => {
@@ -45,11 +49,11 @@ export function useEditorHotkeys() {
       }
     }
     const onCut = (e: ClipboardEvent) => {
-      if (isEditableTarget(target(e)) || !store.getState().selection.nodes.length) return
+      if (readOnly || isEditableTarget(target(e)) || !store.getState().selection.nodes.length) return
       if (actions.copyToEvent(e)) actions.deleteSelection()
     }
     const onPaste = (e: ClipboardEvent) => {
-      if (isEditableTarget(target(e))) return
+      if (readOnly || isEditableTarget(target(e))) return
       e.preventDefault()
       void actions.pasteFromText(e.clipboardData?.getData('text/plain'))
     }
@@ -61,5 +65,5 @@ export function useEditorHotkeys() {
       document.removeEventListener('cut', onCut)
       document.removeEventListener('paste', onPaste)
     }
-  }, [actions, store])
+  }, [actions, store, readOnly])
 }

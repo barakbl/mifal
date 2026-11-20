@@ -1,0 +1,385 @@
+"""Per-repo workflow endpoints under `/api/repos/{repo}` (docs/workflows.md §6): CRUD, versions, activation, drafts,
+per-workflow boards, issue move + claim."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import Path as PathParam
+from fastapi.responses import JSONResponse
+from sqlmodel import Session, select
+
+from .. import board as board_mod
+from .. import checks, graph, home as home_mod, templates
+from ..db import IssueRow
+from ..hub import RepoContext
+from ..importer import import_workflow
+from ..schemas import (
+    WORKFLOW_ID_PATTERN,
+    ActivationError,
+    Board,
+    ClaimIssueRequest,
+    CreateWorkflowCopy,
+    CreateWorkflowEmpty,
+    CreateWorkflowImport,
+    CreateWorkflowRequest,
+    CreateWorkflowTemplate,
+    DraftSaved,
+    MoveIssueRequestV4,
+    PublishRequest,
+    SetActiveVersionRequest,
+    UpdateWorkflowRequest,
+    ValidationIssue,
+    WorkflowCounts,
+    WorkflowDetail,
+    WorkflowGraph,
+    WorkflowMeta,
+    WorkflowSummary,
+    WorkflowVersion,
+)
+from ..util import utc_now_iso
+from ..workflows import (
+    VersionNotFound,
+    WorkflowExists,
+    WorkflowNotFound,
+    WorkflowStore,
+)
+from ..runtime.engine import ActivationFailed, WorkflowInactive
+from .deps import ApiError, ctx_of, get_hub, resolve_ctx
+from .runtime_routes import _runtime, issue_error_response
+
+WorkflowParam = Annotated[str, PathParam(pattern=WORKFLOW_ID_PATTERN)]
+VersionParam = Annotated[int, PathParam(ge=1)]
+IssueParam = Annotated[int, PathParam(ge=1)]
+
+router = APIRouter(prefix="/api/repos/{repo}", dependencies=[Depends(resolve_ctx)])
+
+MAX_ERRORS_IN_DETAIL = 3
+
+
+# -- helpers -----------------------------------------------------------------------------------
+
+
+def _store(request: Request) -> WorkflowStore:
+    return ctx_of(request).workflows
+
+
+def _publish_workflows(ctx: RepoContext) -> None:
+    ctx.bus.workflows()
+    ctx.bus.board()  # workflow=None: every board of the repo
+    ctx.bus.parent.repos()  # overview cards carry per-workflow counts
+
+
+def _activation_error(label: str, issues: list[ValidationIssue]) -> JSONResponse:
+    errors = [i for i in issues if i.severity == "error"]
+    shown = "; ".join(i.message for i in errors[:MAX_ERRORS_IN_DETAIL])
+    more = len(errors) - MAX_ERRORS_IN_DETAIL
+    if more > 0:
+        shown += f"; and {more} more"
+    s = "" if len(errors) == 1 else "s"
+    body = ActivationError(detail=f"Workflow {label!r} has {len(errors)} error{s}: {shown}", issues=issues)
+    return JSONResponse(status_code=422, content=body.model_dump(mode="json"))
+
+
+class _Invalid(Exception):
+    def __init__(self, response: JSONResponse) -> None:
+        self.response = response
+
+
+def _validate(ctx: RepoContext, label: str, graph_: WorkflowGraph) -> list[ValidationIssue]:
+    return graph.validate_for_activation(ctx.project, ctx.engine, graph_)
+
+
+def _require_known_type(type_id: str, request: Request) -> None:
+    if not any(t.id == type_id for t in home_mod.list_types(get_hub(request).home)):
+        raise HTTPException(422, f"unknown workflow type {type_id!r}")
+
+
+def _claimed_count(ctx: RepoContext, workflow_id: str) -> int:
+    with Session(ctx.engine) as session:
+        rows = session.exec(select(IssueRow).where(IssueRow.workflow_id == workflow_id)).all()
+    return sum(1 for r in rows if r.state == "open")
+
+
+def _counts_by_id(request_hub, ctx: RepoContext) -> dict[str, WorkflowCounts]:
+    return {c.workflow: c for c in request_hub._counts(ctx)[1]}
+
+
+def summarize(
+    ctx: RepoContext, meta: WorkflowMeta, counts: dict[str, WorkflowCounts]
+) -> WorkflowSummary:
+    store = ctx.workflows
+    versions = store.versions(meta.id)
+    draft = store.draft(meta.id)
+    latest = store.latest(meta.id)
+    issues: list[ValidationIssue] = []
+    active = store.active(meta.id)
+    if active is not None:
+        issues = [i for i in _validate(ctx, meta.name, active.graph)]
+    if latest is not None:
+        node_count = len(latest.graph.nodes)
+    elif draft is not None:
+        node_count = len(draft[0].nodes)
+    else:
+        node_count = 0
+    return WorkflowSummary(
+        meta=meta,
+        latest_version=versions[-1].version if versions else None,
+        has_draft=draft is not None,
+        draft_updated_at=draft[1] if draft else None,
+        node_count=node_count,
+        counts=counts.get(meta.id) or WorkflowCounts(
+            workflow=meta.id, name=meta.name, type=meta.type, active_version=meta.active_version
+        ),
+        issues=issues,
+    )
+
+
+def detail_of(
+    request: Request, workflow_id: str, *, skipped: list[str] | None = None
+) -> WorkflowDetail:
+    ctx = ctx_of(request)
+    store = ctx.workflows
+    meta = store.meta(workflow_id)
+    summary = summarize(ctx, meta, _counts_by_id(get_hub(request), ctx))
+    draft = store.draft(workflow_id)
+    latest = store.latest(workflow_id)
+    return WorkflowDetail(
+        **summary.model_dump(),
+        versions=store.versions(workflow_id),
+        draft=draft[0] if draft else None,
+        latest=latest.graph if latest else None,
+        import_skipped=skipped or [],
+    )
+
+
+# -- list / create / get / patch / delete ------------------------------------------------------
+
+
+@router.get("/workflows")
+def list_workflows(request: Request) -> list[WorkflowSummary]:
+    ctx = ctx_of(request)
+    store = ctx.workflows
+    counts = _counts_by_id(get_hub(request), ctx)
+    out = [summarize(ctx, m, counts) for m in store.list()]
+    out.sort(key=lambda s: (s.meta.active_version is None, s.meta.name.lower()))
+    return out
+
+
+@router.post("/workflows", status_code=201)
+def create_workflow(body: CreateWorkflowRequest, request: Request) -> WorkflowDetail:
+    ctx = ctx_of(request)
+    store = ctx.workflows
+    _require_known_type(body.type, request)
+    if store.exists(body.id):
+        raise HTTPException(409, f"workflow {body.id!r} already exists")
+    skipped: list[str] = []
+    graph_: WorkflowGraph | None = None
+    if isinstance(body, CreateWorkflowEmpty):
+        graph_ = None
+    elif isinstance(body, CreateWorkflowTemplate):
+        with Session(ctx.engine) as session:
+            ids = {c.path: c.id for c in checks.scan_checks(ctx.project, session) if c.id}
+        graph_ = templates.load_template(body.type, ids)
+        if graph_ is None:
+            raise HTTPException(422, f"workflow type {body.type!r} has no template")
+    elif isinstance(body, CreateWorkflowCopy):
+        if not store.exists(body.copy_from):
+            raise HTTPException(404, f"workflow {body.copy_from!r} not found")
+        source = store.latest(body.copy_from)
+        graph_ = source.graph if source else None
+        if graph_ is None:
+            draft = store.draft(body.copy_from)
+            graph_ = draft[0] if draft else None
+    elif isinstance(body, CreateWorkflowImport):
+        try:  # RepoNotFound 404 / RepoUnavailable 409 are mapped by the app
+            _, skipped = import_workflow(get_hub(request), ctx, body)
+        except (WorkflowNotFound, VersionNotFound) as exc:
+            raise HTTPException(
+                404, f"workflow {body.from_workflow!r} not found in repo {body.from_repo!r}"
+            ) from exc
+        except WorkflowExists as exc:
+            raise HTTPException(409, f"workflow {body.id!r} already exists") from exc
+        _publish_workflows(ctx)
+        return detail_of(request, body.id, skipped=skipped)
+    else:
+        graph_ = body.graph  # CreateWorkflowContent
+    meta = WorkflowMeta(
+        id=body.id, name=body.name, description=body.description, type=body.type, created_at=utc_now_iso(),
+        active_version=None,
+    )
+    try:
+        store.create(meta, graph_)
+    except WorkflowExists as exc:  # lost a race
+        raise HTTPException(409, f"workflow {body.id!r} already exists") from exc
+    _publish_workflows(ctx)
+    return detail_of(request, body.id, skipped=skipped)
+
+
+@router.get("/workflows/{workflow_id}")
+def get_workflow(workflow_id: WorkflowParam, request: Request) -> WorkflowDetail:
+    return detail_of(request, workflow_id)
+
+
+@router.patch("/workflows/{workflow_id}")
+def patch_workflow(workflow_id: WorkflowParam, body: UpdateWorkflowRequest, request: Request) -> WorkflowDetail:
+    ctx = ctx_of(request)
+    if body.type is not None:
+        _require_known_type(body.type, request)
+    _store(request).update_meta(
+        workflow_id, name=body.name, description=body.description, type=body.type, filter_labels=body.filter_labels
+    )
+    _publish_workflows(ctx)
+    return detail_of(request, workflow_id)
+
+
+@router.delete("/workflows/{workflow_id}", status_code=204)
+def delete_workflow(workflow_id: WorkflowParam, request: Request) -> Response:
+    ctx = ctx_of(request)
+    store = ctx.workflows
+    meta = store.meta(workflow_id)
+    if meta.active_version is not None:
+        raise ApiError(409, f"workflow {workflow_id!r} is active: deactivate it first", "workflow_active")
+    claimed = _claimed_count(ctx, workflow_id)
+    if claimed:
+        raise ApiError(
+            409, f"workflow {workflow_id!r} still has {claimed} claimed issue(s): move them first", "workflow_claimed"
+        )
+    store.delete(workflow_id)
+    _publish_workflows(ctx)
+    return Response(status_code=204)
+
+
+# -- versions ----------------------------------------------------------------------------------
+
+
+@router.get("/workflows/{workflow_id}/versions/{n}")
+def get_version(workflow_id: WorkflowParam, n: VersionParam, request: Request) -> WorkflowVersion:
+    return _store(request).version(workflow_id, n)
+
+
+async def _activate(ctx: RepoContext, workflow_id: str, version: int | None) -> None:
+    """Sets the active version through the engine (drain on None); without an engine, straight in the store."""
+    runtime = ctx.runtime
+    if runtime is not None:
+        try:
+            await runtime.set_active_version(workflow_id, version)
+        except ActivationFailed as exc:  # validated by the caller already; a race with a file change
+            raise _Invalid(_activation_error(workflow_id, exc.issues)) from exc
+    else:
+        ctx.workflows.set_active(workflow_id, version)
+
+
+@router.post("/workflows/{workflow_id}/versions", status_code=201, response_model=WorkflowDetail)
+async def publish_version(workflow_id: WorkflowParam, body: PublishRequest, request: Request) -> Response | WorkflowDetail:
+    ctx = ctx_of(request)
+    store = ctx.workflows
+    meta = store.meta(workflow_id)
+    if body.activate:
+        issues = await asyncio.to_thread(_validate, ctx, meta.name, body.graph)
+        if any(i.severity == "error" for i in issues):
+            return _activation_error(meta.name, issues)  # type: ignore[return-value]
+    version = store.publish(workflow_id, body.graph, body.note)
+    if body.activate:
+        await _activate(ctx, workflow_id, version.version)
+    _publish_workflows(ctx)
+    return detail_of(request, workflow_id)
+
+
+@router.post("/workflows/{workflow_id}/versions/{n}/restore")
+def restore_version(workflow_id: WorkflowParam, n: VersionParam, request: Request) -> WorkflowDetail:
+    ctx = ctx_of(request)
+    _store(request).restore(workflow_id, n)
+    ctx.bus.workflows()
+    return detail_of(request, workflow_id)
+
+
+@router.put("/workflows/{workflow_id}/active", response_model=WorkflowDetail)
+async def set_active(workflow_id: WorkflowParam, body: SetActiveVersionRequest, request: Request) -> Response | WorkflowDetail:
+    ctx = ctx_of(request)
+    store = ctx.workflows
+    meta = store.meta(workflow_id)
+    if body.version is not None:
+        version = store.version(workflow_id, body.version)
+        issues = await asyncio.to_thread(_validate, ctx, meta.name, version.graph)
+        if any(i.severity == "error" for i in issues):
+            return _activation_error(meta.name, issues)  # type: ignore[return-value]
+    await _activate(ctx, workflow_id, body.version)
+    _publish_workflows(ctx)
+    return detail_of(request, workflow_id)
+
+
+# -- draft -------------------------------------------------------------------------------------
+
+
+@router.put("/workflows/{workflow_id}/draft")
+def put_draft(workflow_id: WorkflowParam, body: WorkflowGraph, request: Request) -> DraftSaved:
+    ctx = ctx_of(request)
+    saved = DraftSaved(draft_updated_at=_store(request).put_draft(workflow_id, body))
+    ctx.bus.workflows()
+    return saved
+
+
+@router.delete("/workflows/{workflow_id}/draft", status_code=204)
+def delete_draft(workflow_id: WorkflowParam, request: Request) -> Response:
+    ctx = ctx_of(request)
+    _store(request).delete_draft(workflow_id)
+    ctx.bus.workflows()
+    return Response(status_code=204)
+
+
+# -- board + issues ----------------------------------------------------------------------------
+
+
+@router.get("/workflows/{workflow_id}/board")
+async def get_workflow_board(workflow_id: WorkflowParam, request: Request) -> Board:
+    ctx = ctx_of(request)
+    runtime = _runtime(request)
+    ctx.workflows.meta(workflow_id)  # 404
+    try:
+        return await asyncio.to_thread(board_mod.build_board, ctx.project, ctx.engine, runtime, workflow_id)
+    except WorkflowInactive as exc:
+        raise _inactive(exc) from exc
+
+
+def _inactive(exc: Exception) -> ApiError:
+    return ApiError(409, str(exc), "workflow_inactive")
+
+
+@router.post("/issues/{number}/move")
+async def move_issue(number: IssueParam, body: MoveIssueRequestV4, request: Request) -> Board:
+    ctx = ctx_of(request)
+    runtime = _runtime(request)
+    if body.to == "ready" and not body.workflow:
+        raise HTTPException(422, "moving to ready needs a workflow")
+    if body.workflow is not None and not ctx.workflows.exists(body.workflow):
+        raise HTTPException(404, f"workflow {body.workflow!r} not found")
+    try:
+        board_wf = await runtime.move_issue(number, body)
+    except Exception as exc:  # noqa: BLE001 - mapped below, re-raised when unknown
+        resp = issue_error_response(exc, number)
+        if resp is None:
+            raise
+        raise resp from exc
+    wf = body.workflow or board_wf
+    if wf is None:
+        raise HTTPException(409, "the issue has no workflow board to show")
+    return await asyncio.to_thread(board_mod.build_board, ctx.project, ctx.engine, runtime, wf)
+
+
+@router.post("/issues/{number}/claim", status_code=204)
+async def claim_issue(number: IssueParam, body: ClaimIssueRequest, request: Request) -> Response:
+    ctx = ctx_of(request)
+    runtime = _runtime(request)
+    if not ctx.workflows.exists(body.workflow):
+        raise HTTPException(404, f"workflow {body.workflow!r} not found")
+    try:
+        await runtime.claim_issue(number, body.workflow)
+    except Exception as exc:  # noqa: BLE001
+        resp = issue_error_response(exc, number)
+        if resp is None:
+            raise
+        raise resp from exc
+    return Response(status_code=204)

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ..schemas import EndNode, Factory, StartNode
+from ..schemas import EndNode, StartNode, WorkflowGraph
+from ..workflows import claim_label
 from .ports import LabelSpec
 
 IN_PROGRESS = "mifal:in-progress"
@@ -12,7 +13,10 @@ FAILED = "mifal:failed"
 DEFAULT_TRIGGER = "mifal:ready"
 DEFAULT_FINAL = "mifal:done"
 
-_COLORS = {"trigger": "0e8a16", "in_progress": "1d76db", "edge": "c5def5", "final": "5319e7", "failed": "d93f0b"}
+_COLORS = {
+    "trigger": "0e8a16", "in_progress": "1d76db", "edge": "c5def5", "final": "5319e7", "failed": "d93f0b",
+    "claim": "bfdadc",
+}
 
 
 @dataclass(frozen=True)
@@ -24,34 +28,40 @@ class LabelChange:
         return bool(self.add or self.remove)
 
 
-def trigger_label(factory: Factory | None) -> str:
-    for n in factory.nodes if factory else []:
+def trigger_label(graph: WorkflowGraph | None) -> str:
+    for n in graph.nodes if graph else []:
         if isinstance(n, StartNode):
             return n.trigger_label
     return DEFAULT_TRIGGER
 
 
-def final_label(factory: Factory | None) -> str | None:
-    for n in factory.nodes if factory else []:
+def final_label(graph: WorkflowGraph | None) -> str | None:
+    for n in graph.nodes if graph else []:
         if isinstance(n, EndNode):
             return n.final_label
     return DEFAULT_FINAL
 
 
-def required_labels(factory: Factory | None) -> list[LabelSpec]:
-    """Every label the factory can apply, with colours, for `ensure_labels`."""
+def required_labels(graphs: list[WorkflowGraph], claim_ids: list[str] | None = None) -> list[LabelSpec]:
+    """Every label the active workflows can apply, with colours, for `ensure_labels`.
+
+    `graphs`: the active versions' graphs ([] still yields the default trigger and the fixed labels);
+    `claim_ids`: the workflows whose `mifal:wf:<id>` claim label must exist."""
     specs: dict[str, LabelSpec] = {}
 
     def add(name: str | None, color: str, description: str) -> None:
         if name:
             specs.setdefault(name, (name, color, description))
 
-    add(trigger_label(factory), _COLORS["trigger"], "mifal: queued for the factory")
+    for g in graphs or [None]:  # type: ignore[list-item]
+        add(trigger_label(g), _COLORS["trigger"], "mifal: queued for a workflow")
+        add(final_label(g), _COLORS["final"], "mifal: pull request opened")
+        for e in g.edges if g else []:
+            add(e.label, _COLORS["edge"], "mifal: progress")
     add(IN_PROGRESS, _COLORS["in_progress"], "mifal: a run is active")
-    add(final_label(factory), _COLORS["final"], "mifal: pull request opened")
     add(FAILED, _COLORS["failed"], "mifal: run failed or was cancelled")
-    for e in factory.edges if factory else []:
-        add(e.label, _COLORS["edge"], "mifal: progress")
+    for wid in claim_ids or []:
+        add(claim_label(wid), _COLORS["claim"], "mifal: claimed by a workflow")
     return list(specs.values())
 
 

@@ -1,10 +1,8 @@
-# Template factory. Positions match the editor's auto-layout (elk layered, 176px between layers).
+# Template for workflow type `dev`. Positions match the editor's auto-layout (elk layered, 176px between layers).
 # `check: <path>` is resolved to a SQLite `check_id` at creation time.
 # Lint `pass` fans out to four reviewers that run in parallel; the Join waits for all of them:
 # pass = every reviewer approved, fail = at least one requested changes (back to Coder).
 schema_version: 1
-name: default
-description: Plan → code → test → lint → 4 parallel reviews
 nodes:
   - {id: n_start, type: start, name: Start, position: {x: 0, y: 16}, trigger_label: "mifal:ready", feedback_target: n_code}
   - {id: n_plan, type: agent, name: Planner, position: {x: 448, y: 16}, agent: agent-planner.md, model: null}

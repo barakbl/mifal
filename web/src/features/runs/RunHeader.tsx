@@ -6,6 +6,8 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { StatusBadge, StatusDot } from '@/components/run-status'
+import { useTypeMap } from '@/features/workflows/hooks'
+import { WorkflowTypeIcon } from '@/lib/workflow-style'
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
   AlertDialogHeader, AlertDialogTitle,
@@ -74,7 +76,7 @@ export function RunHeader({
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: qk.run(repo, r.ticket, r.seq) })
     void qc.invalidateQueries({ queryKey: qk.runs(repo, r.ticket) })
-    void qc.invalidateQueries({ queryKey: qk.board(repo) })
+    void qc.invalidateQueries({ queryKey: ['repo', repo, 'workflow'] }) // the boards
   }
   const cancel = useMutation({
     mutationFn: () => api.cancelIssue(repo, issueNo!),
@@ -87,7 +89,11 @@ export function RunHeader({
     onError: (e) => toast.error(e instanceof Error ? e.message : 'Could not retry the run'),
   })
 
-  const board = useQuery({ queryKey: qk.board(repo), queryFn: () => api.getBoard(repo), enabled: r.status === 'queued' })
+  const wf = r.workflow_id
+  const wfList = useQuery({ queryKey: qk.workflows(repo), queryFn: () => api.listWorkflows(repo), enabled: !!wf, staleTime: 10_000 })
+  const typeMap = useTypeMap()
+  const wfMeta = wfList.data?.find((w) => w.meta.id === wf)?.meta
+  const board = useQuery({ queryKey: qk.workflowBoard(repo, wf ?? ''), queryFn: () => api.getWorkflowBoard(repo, wf!), enabled: r.status === 'queued' && !!wf })
   let position: number | null = null
   if (r.status === 'queued' && board.data && issueNo != null) {
     const mine = board.data.cards.find((c) => c.number === issueNo)
@@ -121,6 +127,13 @@ export function RunHeader({
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2">
           <StatusBadge status={r.status} />
           {kind && <Badge variant="outline" className="h-6">{kind}</Badge>}
+          {wf && (
+            <span data-testid="run-workflow" className="inline-flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground">
+              <WorkflowTypeIcon type={wfMeta ? typeMap.get(wfMeta.type) : undefined} />
+              <span className="truncate font-medium text-foreground/80">{wfMeta?.name ?? wf}</span>
+              {r.workflow_version != null && <span className="tabular-nums">· v{r.workflow_version}</span>}
+            </span>
+          )}
           {live && running.length > 0 && (
             <span data-testid="current-steps" className="inline-flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground">
               <PlayIcon className="size-3.5 shrink-0 text-status-active" aria-hidden />

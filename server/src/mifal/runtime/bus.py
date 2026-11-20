@@ -17,8 +17,13 @@ class _Helpers:
     def publish(self, event: dict[str, Any]) -> None:  # pragma: no cover - overridden
         raise NotImplementedError
 
-    def board(self) -> None:
-        self.publish({"type": "board"})
+    def board(self, workflow: str | None = None) -> None:
+        """`workflow`: the board that changed; None = every board of the repo."""
+        self.publish({"type": "board", "workflow": workflow})
+
+    def workflows(self) -> None:
+        """The workflow list, a workflow's meta/versions or its activation changed."""
+        self.publish({"type": "workflows"})
 
     def runtime(self) -> None:
         self.publish({"type": "runtime"})

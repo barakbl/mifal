@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from mifal.graph import flow_order, parallel_groups, validate_factory
-from mifal.schemas import CheckSummary, Factory
+from mifal.graph import flow_order, parallel_groups, validate_graph
+from mifal.schemas import CheckSummary, WorkflowGraph
 
 CHECKS = [
     CheckSummary(id=1, path="a.sh", name="a", missing=False, created_at=""),
@@ -41,14 +41,14 @@ def sample() -> dict:
 
 
 def validate(data: dict, checks=CHECKS, agents=AGENTS):
-    return validate_factory(Factory.model_validate(data), checks, agents)
+    return validate_graph(WorkflowGraph.model_validate(data), checks, agents)
 
 
 def codes(data: dict, **kw) -> list[str]:
     return [i.code for i in validate(data, **kw)]
 
 
-def test_valid_factory_has_no_issues():
+def test_valid_graph_has_no_issues():
     assert validate(sample()) == []
 
 
@@ -159,8 +159,8 @@ def test_end_output_and_dangling_edges():
     assert "end-output" in c and "dangling-edge" in c
 
 
-def test_empty_factory_reports_only_no_start():
-    issues = validate_factory(Factory(name="e"))
+def test_empty_graph_reports_only_no_start():
+    issues = validate_graph(WorkflowGraph())
     assert [(i.code, i.severity) for i in issues] == [("no-start", "error")]
 
 
@@ -168,13 +168,13 @@ def test_empty_factory_reports_only_no_start():
 
 
 def test_flow_order_ignores_back_edges_and_orders_by_y():
-    f = Factory.model_validate(sample())
+    f = WorkflowGraph.model_validate(sample())
     assert flow_order(f) == ["n_start", "n_plan", "n_code", "n_tests", "n_end"]
     ys = sample()
     ys["nodes"].append(node("n_b", "agent", "B", y=-50, agent="agent-coder.md"))
     ys["nodes"].append(node("n_a", "agent", "A", y=50, agent="agent-coder.md"))
     ys["edges"] += [edge("x1", "n_start", "n_a"), edge("x2", "n_start", "n_b")]
-    order = flow_order(Factory.model_validate(ys))
+    order = flow_order(WorkflowGraph.model_validate(ys))
     assert order[:4] == ["n_start", "n_plan", "n_b", "n_a"] or order.index("n_b") < order.index("n_a")
 
 
@@ -182,15 +182,15 @@ def test_flow_order_uses_longest_path_and_skips_unreachable():
     d = sample()
     d["edges"].append(edge("shortcut", "n_start", "n_end"))
     d["nodes"].append(node("n_orphan", "agent", "Orphan", agent="agent-coder.md"))
-    order = flow_order(Factory.model_validate(d))
+    order = flow_order(WorkflowGraph.model_validate(d))
     assert order[-1] == "n_end" and "n_orphan" not in order
 
 
 def test_flow_order_without_start_is_empty():
-    assert flow_order(Factory(name="e")) == []
+    assert flow_order(WorkflowGraph()) == []
 
 
-def reviewers_factory(lead_checks: bool = False) -> Factory:
+def reviewers_graph(lead_checks: bool = False) -> WorkflowGraph:
     d = sample()
     d["nodes"] += [
         node("r1", "agent", "R1", y=10, agent="agent-coder.md"),
@@ -202,15 +202,15 @@ def reviewers_factory(lead_checks: bool = False) -> Factory:
         edge("j1", "r1", "n_join"), edge("j2", "r2", "n_join"),
         edge("j3", "n_join", "n_end", "pass"), edge("j4", "n_join", "n_code", "fail", 3),
     ]
-    return Factory.model_validate(d)
+    return WorkflowGraph.model_validate(d)
 
 
 def test_parallel_groups_merge_fanout_to_same_join():
-    assert parallel_groups(reviewers_factory()) == [("n_join", ["r2", "r1"])]
+    assert parallel_groups(reviewers_graph()) == [("n_join", ["r2", "r1"])]
 
 
 def test_parallel_groups_ignore_fanout_with_different_joins_or_checks():
-    f = reviewers_factory()
+    f = reviewers_graph()
     f.edges = [e for e in f.edges if e.id != "j2"]  # r2 no longer reaches the join
     assert parallel_groups(f) == []
-    assert parallel_groups(Factory.model_validate(sample())) == []
+    assert parallel_groups(WorkflowGraph.model_validate(sample())) == []

@@ -26,7 +26,6 @@ from mifal.runtime.slots import RunSlots
 from mifal.runtime.runindex import RunIndex, save_record
 from mifal.schemas import (
     AddRepoRequest,
-    Factory,
     IssueRef,
     MoveIssueRequest,
     PrRef,
@@ -35,8 +34,11 @@ from mifal.schemas import (
     RunSummary,
     RuntimeStatus,
     StepRecord,
+    WorkflowGraph,
+    WorkflowMeta,
 )
-from mifal.store import FactoryStore, dump_factory, load_template
+from mifal.templates import load_template
+from mifal.workflows import WorkflowStore, dump_graph
 from mifal.checks import scan_checks
 
 
@@ -80,12 +82,16 @@ class StubRuntime:
         self.bus = bus
         self.index = RunIndex(project, engine)
         self.ports = Ports(github=FakeGitHub(state=FakeGitHubState()), git=None, agents=None, checks=None, fake=True)  # type: ignore[arg-type]
-        self.active: str | None = None
         self.paused = False
         self.started = False
         self.stopped = False
         self.calls: list[tuple[str, Any]] = []
         self.errors: dict[str, Exception] = {}
+
+    @property
+    def active(self) -> dict[str, int]:
+        """workflow id -> active version, read from the store."""
+        return {m.id: m.active_version for m in WorkflowStore(self.project).list() if m.active_version}
 
     async def start(self) -> None:
         self.started = True
@@ -95,7 +101,7 @@ class StubRuntime:
 
     def status(self) -> RuntimeStatus:
         return RuntimeStatus(
-            state="paused" if self.paused else "running", active_factory=self.active, repo="acme/widgets",
+            state="paused" if self.paused else "running", active_factory=None, active_workflows=sorted(self.active), repo="acme/widgets",
             last_sync_at="2026-01-01T00:00:00+00:00",
         )
 
@@ -115,20 +121,26 @@ class StubRuntime:
         self.paused = False
         return self.status()
 
-    def active_factory(self) -> str | None:
-        return self.active
+    def active_workflows(self) -> list[str]:
+        return sorted(self.active)
 
-    def set_active_factory(self, name: str) -> None:
-        self.calls.append(("set_active_factory", name))
-        self.active = name
+    async def set_active_version(self, workflow_id: str, version: int | None) -> None:
+        self.calls.append(("set_active_version", (workflow_id, version)))
+        self._maybe_raise("set_active_version")
+        WorkflowStore(self.project).set_active(workflow_id, version)
 
-    async def move_issue(self, number: int, req: MoveIssueRequest) -> None:
+    async def move_issue(self, number: int, req: MoveIssueRequest) -> str | None:
         self.calls.append(("move", (number, req)))
         self._maybe_raise("move")
+        return req.workflow
+
+    async def claim_issue(self, number: int, workflow_id: str) -> None:
+        self.calls.append(("claim", (number, workflow_id)))
+        self._maybe_raise("claim")
 
     def _summary(self, ticket: str) -> RunSummary:
         return RunSummary(
-            ticket=ticket, seq=1, kind="issue", status="queued", factory_name=self.active, issue=None,
+            ticket=ticket, seq=1, kind="issue", status="queued", workflow_id=next(iter(self.active), None), issue=None,
             created_at=iso_ago(), started_at=None, finished_at=None, duration_ms=None, cost_usd=0.0, error=None,
             pr=None,
         )
@@ -164,20 +176,30 @@ def stub_factory(holder: list[StubRuntime] | None = None):
     return make
 
 
-def default_factory_model(project: Project, engine: Engine, name: str = "default") -> Factory:
-    """The seeded default template resolved against this project's checks."""
+def default_graph(project: Project, engine: Engine, type_id: str = "dev") -> WorkflowGraph:
+    """The type's template resolved against this project's checks."""
     with Session(engine) as session:
         ids = {c.path: c.id for c in scan_checks(project, session) if c.id}
-    data = load_template(ids)
-    data["name"] = name
-    return Factory.model_validate(data)
+    graph = load_template(type_id, ids)
+    assert graph is not None
+    return graph
 
 
-def save_default_factory(project: Project, engine: Engine, name: str = "default") -> Factory:
-    factory = default_factory_model(project, engine, name)
-    store = FactoryStore(project)
-    store.create(name, factory) if not store.exists(name) else store.put(name, factory)
-    return factory
+def save_workflow(
+    project: Project, engine: Engine, workflow_id: str = "default", *, graph: WorkflowGraph | None = None,
+    type_id: str = "dev", activate: bool = False,
+) -> WorkflowGraph:
+    """Make sure workflow `workflow_id` exists (v1 = `graph` or the type template); optionally activate v1."""
+    store = WorkflowStore(project)
+    graph = graph or default_graph(project, engine, type_id)
+    if not store.exists(workflow_id):
+        store.create(WorkflowMeta(
+            id=workflow_id, name=workflow_id.title(), description="Test workflow", type=type_id,
+            created_at=iso_ago(), active_version=None,
+        ), graph)
+    if activate:
+        store.set_active(workflow_id, 1)
+    return graph
 
 
 def add_issue(engine: Engine, number: int, *, title: str | None = None, labels: list[str] | None = None,
@@ -199,21 +221,23 @@ def step(index: int, node_id: str, name: str, ntype: str = "agent", status: str 
 
 def write_run(
     project: Project, engine: Engine, ticket: str, seq: int, *, status: str, steps: list[StepRecord] | None = None,
-    active: list[str] | None = None, kind: str = "issue", factory: Factory | None = None,
+    active: list[str] | None = None, kind: str = "issue", workflow: WorkflowGraph | None = None,
+    workflow_id: str | None = None, workflow_version: int | None = None,
     error: RunError | None = None, pr: PrRef | None = None, started_at: str | None = None,
     duration_ms: int | None = None, cost_usd: float = 0.0,
 ) -> RunRecord:
     paths = RuntimePaths(project)
     record = RunRecord(
         ticket=ticket, seq=seq, kind=kind, status=status,  # type: ignore[arg-type]
-        factory_name=factory.name if factory else None,
+        workflow_id=workflow_id, workflow_version=workflow_version,
         issue=IssueRef(number=int(ticket), title=f"Issue {ticket}", url="u") if ticket.isdigit() else None,
         created_at=iso_ago(60), started_at=started_at, duration_ms=duration_ms, cost_usd=cost_usd,
         steps=steps or [], active=active or [], error=error, pr=pr,
     )
     save_record(paths, record)
-    if factory is not None:
-        paths.run_factory(ticket, seq).write_text(dump_factory(factory), encoding="utf-8")
+    if workflow is not None:
+        paths.run_workflow(ticket, seq).parent.mkdir(parents=True, exist_ok=True)
+        paths.run_workflow(ticket, seq).write_text(dump_graph(workflow), encoding="utf-8")
     RunIndex(project, engine).upsert(record)
     return record
 

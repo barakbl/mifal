@@ -21,12 +21,11 @@ import yaml
 from sqlalchemy import Engine, delete, update
 from sqlmodel import Session, col, select
 
-from .board import _load_active_factory
 from .config import Project, load_project
 from .db import IssueRow, RepoRow, RunRow, create_tables, make_engine, utcnow
 from .home import Home, get_last_repo, home_engine, load_global_settings
 from .home import set_last_repo as _set_last_repo
-from .initialize import is_legacy_install, migrate_legacy, seed_repo
+from .initialize import is_legacy_install, migrate_factories, migrate_legacy, seed_repo
 from .runtime.bus import EventBus, ScopedBus
 from .runtime.labels import trigger_label
 from .runtime.paths import RuntimePaths
@@ -46,11 +45,14 @@ from .schemas import (
     RepoState,
     RepoSummary,
     RunSummary,
+    TypeUsage,
     UpdateRepoRequest,
+    WorkflowCounts,
+    WorkflowMeta,
 )
-from .settings import ACTIVE_FACTORY, get_setting, load_repo_settings, set_setting
-from .store import FactoryStore
+from .settings import load_repo_settings
 from .util import iso
+from .workflows import WorkflowStore
 from .vcs.git import parse_github_remote
 
 if TYPE_CHECKING:
@@ -58,7 +60,7 @@ if TYPE_CHECKING:
 
 HubMode = Literal["ui", "headless"]
 HEALTH_INTERVAL_S = 30.0
-DEFAULT_FACTORY = "default"  # the factory `seed_repo` creates
+DEFAULT_WORKFLOW = "default"  # the workflow `seed_repo` creates
 COMPLETE_SCAN_MAX = 5000  # directory entries `complete_path` looks at per call
 log = logging.getLogger("mifal.hub")
 
@@ -102,7 +104,7 @@ class RepoContext:
     name: str
     project: Project  # project.home is the hub's home
     engine: Engine  # per-repo SQLite (<repo>/.mifal/mifal.db)
-    store: FactoryStore
+    workflows: WorkflowStore
     bus: ScopedBus
     runtime: RuntimeLike | None = None  # None when the hub runs without runtimes (start_runtime=False)
     extra: dict[str, object] = field(default_factory=dict)
@@ -285,8 +287,13 @@ class Hub:
         project = load_project(row.path, home=self.home.root)
         engine = make_engine(project.db_path)
         create_tables(engine)
+        try:
+            for note in migrate_factories(project, engine):
+                log.info("repo %s: %s", row.id, note)
+        except Exception:  # a failed migration must never keep the repo from opening
+            log.exception("repo %s: factories -> workflows migration failed", row.id)
         ctx = RepoContext(
-            id=row.id, name=row.name, project=project, engine=engine, store=FactoryStore(project),
+            id=row.id, name=row.name, project=project, engine=engine, workflows=WorkflowStore(project),
             bus=self.bus.scoped(row.id),
         )
         if self.start_runtime:
@@ -464,10 +471,18 @@ class Hub:
             return "missing", error
         return state
 
-    def _counts(self, ctx: RepoContext) -> RepoCounts:
-        trigger = trigger_label(_load_active_factory(ctx.project, get_setting(ctx.engine, ACTIVE_FACTORY)))
+    def _counts(self, ctx: RepoContext) -> tuple[RepoCounts, list[WorkflowCounts]]:
+        """Per active workflow (claimed issues + its backlog) and the repo sum (+ the unclaimed backlog once)."""
+        active: list[tuple[WorkflowMeta, str]] = []  # (meta, trigger label), oldest first
+        for meta in sorted(ctx.workflows.list(), key=lambda m: (m.created_at, m.id)):
+            if meta.active_version is None:
+                continue
+            version = ctx.workflows.active(meta.id)
+            active.append((meta, trigger_label(version.graph if version else None)))
         with Session(ctx.engine) as s:
-            issues = list(s.exec(select(IssueRow.number, IssueRow.state, IssueRow.labels_json)).all())
+            issues = list(
+                s.exec(select(IssueRow.number, IssueRow.state, IssueRow.labels_json, IssueRow.workflow_id)).all()
+            )
             run_rows = s.exec(
                 select(RunRow.issue_number, RunRow.seq, RunRow.status, RunRow.pr_number).where(
                     col(RunRow.issue_number).is_not(None)
@@ -477,21 +492,36 @@ class Hub:
         for number, seq, status, pr in run_rows:
             if number is not None and (number not in latest or seq > latest[number][0]):
                 latest[number] = (seq, status, pr)
-        c = RepoCounts()
-        for number, state, labels_json in issues:
+        per = {
+            m.id: WorkflowCounts(workflow=m.id, name=m.name, type=m.type, active_version=m.active_version)
+            for m, _ in active
+        }
+        triggers = {m.id: t for m, t in active}
+        filters = {m.id: set(m.filter_labels) for m, _ in active}
+        unclaimed_backlog = 0
+        claimed_backlog = dict.fromkeys(per, 0)
+        for number, state, labels_json, claim in issues:
             run = latest.get(number)
-            if state == "closed" and run is None:
-                continue
             try:
                 labels = json.loads(labels_json)
             except ValueError:
                 labels = []
+            if claim is None or claim not in per:
+                if claim is None and state == "open":
+                    unclaimed_backlog += 1
+                    for wid, c in per.items():
+                        if filters[wid] <= set(labels):
+                            c.backlog += 1
+                continue
+            c = per[claim]
+            if state == "closed" and run is None:
+                continue
             status = run[1] if run else None
             if status == "queued":
                 c.ready += 1
             elif status in ("running", "interrupted"):
                 c.running += 1
-            elif trigger in labels:
+            elif triggers[claim] in labels:
                 c.ready += 1
             elif run is not None:
                 if status == "succeeded":
@@ -503,7 +533,15 @@ class Hub:
                     c.failed += 1
             elif state == "open":
                 c.backlog += 1
-        return c
+                claimed_backlog[claim] += 1
+        total = RepoCounts(backlog=unclaimed_backlog + sum(claimed_backlog.values()))
+        for c in per.values():
+            total.ready += c.ready
+            total.running += c.running
+            total.failed += c.failed
+            total.in_review += c.in_review
+            total.done += c.done
+        return total, list(per.values())
 
     def _live(self, ctx: RepoContext) -> list[RunSummary]:
         from .runtime.runindex import summarize
@@ -523,7 +561,7 @@ class Hub:
             return out
         try:  # never fail the list: the repo may be closed, renamed or removed while we read it
             out.github = load_repo_settings(ctx.project).repo or row.github
-            out.counts = self._counts(ctx)
+            out.counts, out.workflows = self._counts(ctx)
             out.live = self._live(ctx)
         except Exception:
             log.exception("could not summarize repo %s", row.id)
@@ -575,6 +613,7 @@ class Hub:
                 project = load_project(path, home=self.home.root)
             except yaml.YAMLError as exc:
                 raise RepoInvalid(f"{_display(path / '.mifal' / 'config.yaml')} is not valid YAML: {exc}") from exc
+            notes += await asyncio.to_thread(self._migrate_factories, project)
             notes += await asyncio.to_thread(seed_repo, project)
             row = RepoRow(
                 id=repo_id, name=req.name or insp.suggested_name or repo_id, path=str(path), github=insp.github,
@@ -588,13 +627,8 @@ class Hub:
                 self.only = {*self.only, repo_id}
             ctx = await self._activate(row)
             explore_run: RunSummary | None = None
-            if ctx is not None and await asyncio.to_thread(self._default_activatable, ctx):
-                # on the loop: the runtime wakes its scheduler (an asyncio.Event) and publishes
-                if ctx.runtime is not None:
-                    ctx.runtime.set_active_factory(DEFAULT_FACTORY)
-                else:
-                    set_setting(ctx.engine, ACTIVE_FACTORY, DEFAULT_FACTORY)
-                notes.append(f"Activated the '{DEFAULT_FACTORY}' factory")
+            if ctx is not None and await asyncio.to_thread(self._activate_default, ctx):
+                notes.append(f"Activated the '{DEFAULT_WORKFLOW}' workflow")
             if ctx is None:
                 notes.append(self._open_errors.get(repo_id, "The repo could not be opened"))
             elif req.explore:
@@ -610,19 +644,37 @@ class Hub:
         return AddRepoResult(repo=self.summary(repo_id), explore_run=explore_run, notes=notes)
 
     @staticmethod
-    def _default_activatable(ctx: RepoContext) -> bool:
-        """A repo without an active factory gets the seeded `default` one when it validates, so its board works right
-        away (the explorer still drafts a tailored factory, which the user activates). Never replaces a choice."""
-        from . import graph
-        from .store import FactoryInvalid, FactoryNotFound
-
-        if get_setting(ctx.engine, ACTIVE_FACTORY):
-            return False
+    def _migrate_factories(project: Project) -> list[str]:
+        """Phase-3 factories -> workflows for a repo being added (before `seed_repo`, so `default` is not re-seeded)."""
+        if not project.mifal_dir.is_dir():
+            return []
+        engine = make_engine(project.db_path)
         try:
-            issues = graph.validate_saved_factory(ctx.project, ctx.engine, DEFAULT_FACTORY)
-        except (FactoryNotFound, FactoryInvalid):
+            create_tables(engine)
+            return migrate_factories(project, engine)
+        finally:
+            engine.dispose()
+
+    @staticmethod
+    def _activate_default(ctx: RepoContext) -> bool:
+        """A repo without an active workflow gets the seeded `default` v1 when it validates, so its board works right
+        away. Never replaces a choice. Publishes `workflows` and `board` when it activates."""
+        from . import graph
+        from .workflows import VersionNotFound, WorkflowInvalid, WorkflowNotFound
+
+        try:
+            if any(m.active_version is not None for m in ctx.workflows.list()):
+                return False
+            version = ctx.workflows.version(DEFAULT_WORKFLOW, 1)
+            issues = graph.validate_for_activation(ctx.project, ctx.engine, version.graph)
+            if any(i.severity == "error" for i in issues):
+                return False
+            ctx.workflows.set_active(DEFAULT_WORKFLOW, 1)
+        except (WorkflowNotFound, VersionNotFound, WorkflowInvalid):
             return False
-        return not any(i.severity == "error" for i in issues)
+        ctx.bus.workflows()
+        ctx.bus.board(None)
+        return True
 
     async def update(self, repo_id: str, req: UpdateRepoRequest) -> RepoSummary:
         """Rename id / display name / relocate / reorder. Publishes `repos`."""
@@ -758,3 +810,21 @@ class Hub:
     def set_last_repo(self, repo_id: str) -> None:
         self._row(repo_id)
         _set_last_repo(self.home, repo_id)
+
+
+def type_usage(hub: Hub, type_id: str) -> list[TypeUsage]:
+    """Every workflow of every registered repo (open or not) that has this type."""
+    out: list[TypeUsage] = []
+    for row in hub._all_rows():
+        ctx = hub._contexts.get(row.id)
+        try:
+            if ctx is not None:
+                metas = ctx.workflows.list()
+            elif Path(row.path).is_dir():
+                metas = WorkflowStore(load_project(row.path, home=hub.home.root)).list()
+            else:
+                continue
+        except (OSError, yaml.YAMLError):
+            continue
+        out.extend(TypeUsage(repo=row.id, workflow=m.id) for m in metas if m.type == type_id)
+    return out

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { sampleFactory } from './fixtures'
+import { sampleGraph } from './fixtures'
 import { fromFlow, snap, toFlowEdges, toFlowNodes } from './mapping'
 
 describe('mapping', () => {
-  it('maps factory to React Flow nodes and edges with handles', () => {
-    const f = sampleFactory()
+  it('maps graph to React Flow nodes and edges with handles', () => {
+    const f = sampleGraph()
     const nodes = toFlowNodes(f, new Set(['n_plan']), new Map([['n_code', [{ severity: 'error' as const, message: 'x' }]]]))
     expect(nodes).toHaveLength(5)
     expect(nodes.find((n) => n.id === 'n_plan')!.selected).toBe(true)
@@ -15,7 +15,7 @@ describe('mapping', () => {
     expect(e5).toMatchObject({ source: 'n_tests', target: 'n_code', sourceHandle: 'fail', selected: true })
   })
   it('round-trips', () => {
-    const f = sampleFactory()
+    const f = sampleGraph()
     const back = fromFlow(f, toFlowNodes(f, new Set(), new Map()), toFlowEdges(f, new Set(), new Map()))
     expect(back).toEqual(f)
   })

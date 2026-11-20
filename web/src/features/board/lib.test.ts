@@ -45,9 +45,9 @@ describe('backlog filter', () => {
 
 describe('availableActions', () => {
   it('offers only valid actions per state', () => {
-    expect(availableActions(byNum(1), col('backlog'))).toEqual(['send_ready', 'open_github'])
-    expect(availableActions(byNum(4), col('ready'))).toEqual(['move_backlog', 'open_github'])
-    expect(availableActions(byNum(5), col('node:coder'))).toEqual(['cancel_run', 'move_backlog', 'open_run', 'open_github'])
+    expect(availableActions(byNum(1), col('backlog'))).toEqual(['send_ready', 'move_workflow', 'open_github'])
+    expect(availableActions(byNum(4), col('ready'))).toEqual(['move_backlog', 'move_workflow', 'open_github'])
+    expect(availableActions(byNum(5), col('node:coder'))).toEqual(['cancel_run', 'move_backlog', 'move_workflow', 'open_run', 'open_github'])
     expect(availableActions(byNum(7), col('done'))).toEqual(['open_run', 'open_pr', 'open_github'])
     expect(availableActions(byNum(8), col('failed'))).toContain('resume')
     expect(availableActions(byNum(9), col('failed'))).not.toContain('resume') // cancelled: nothing to resume

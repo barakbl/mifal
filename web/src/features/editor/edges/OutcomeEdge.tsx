@@ -19,13 +19,21 @@ export function loopPath(sx: number, sy: number, tx: number, ty: number) {
   return { path, labelX: mx, labelY: y }
 }
 
+const DIFF_STROKE = {
+  added: 'var(--status-ok)',
+  removed: 'var(--destructive)',
+  changed: 'var(--status-warn)',
+  moved: 'var(--status-warn)',
+} as const
+
 function OutcomeEdgeImpl({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data, selected }: EdgeProps<FlowEdge>) {
   const store = useEditorStoreApi()
   // chips are unreadable when zoomed out (node cards collapse at the same threshold)
   const zoomedOut = useViewportStore((s) => s.transform[2] < 0.5)
   const edge = data!.edge
   const severity = data!.severity
-  const color = OUTCOME_COLOR[edge.outcome]
+  const diff = data!.diff
+  const color = diff ? DIFF_STROKE[diff] : OUTCOME_COLOR[edge.outcome]
   const isBack = targetX <= sourceX
 
   let path: string
@@ -53,8 +61,8 @@ function OutcomeEdgeImpl({ id, sourceX, sourceY, targetX, targetY, sourcePositio
         interactionWidth={28}
         style={{
           stroke: severity === 'error' ? 'var(--destructive)' : color,
-          strokeWidth: selected ? 2.75 : 1.75,
-          strokeDasharray: severity === 'error' ? '5 4' : undefined,
+          strokeDasharray: severity === 'error' || diff === 'removed' ? '5 4' : undefined,
+          strokeWidth: diff && diff !== 'moved' ? 3 : selected ? 2.75 : 1.75,
           opacity: selected ? 1 : 0.9,
           // constant on-screen width, so edges stay visible when zoomed out
           vectorEffect: 'non-scaling-stroke',

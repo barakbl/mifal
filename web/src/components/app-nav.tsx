@@ -1,9 +1,9 @@
-import { FactoryIcon, KanbanSquareIcon, LayoutGridIcon, SettingsIcon, type LucideIcon } from 'lucide-react'
+import { KanbanSquareIcon, LayoutGridIcon, SettingsIcon, WorkflowIcon, type LucideIcon } from 'lucide-react'
 import { Link, useLocation } from 'react-router'
 import { repoPath, useOptionalRepoId, useRepos } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 
-export type NavKey = 'overview' | 'board' | 'factories' | 'settings'
+export type NavKey = 'overview' | 'board' | 'workflows' | 'settings'
 
 export interface NavItem {
   key: NavKey
@@ -12,14 +12,14 @@ export interface NavItem {
   icon: LucideIcon
 }
 
-/** Which nav section a pathname belongs to (run pages count as Board, the editor as Factories); null = none. */
+/** Which nav section a pathname belongs to (run pages count as Board, the editor as Workflows); null = none. */
 export function navKeyOf(pathname: string): NavKey | null {
   if (pathname === '/') return 'overview'
   if (pathname === '/settings' || pathname.startsWith('/settings/')) return 'settings'
   const m = /^\/r\/[^/]+(\/.*)?$/.exec(pathname)
   if (!m) return null
   const rest = m[1] ?? ''
-  if (rest.startsWith('/factories') || rest.startsWith('/f/')) return 'factories'
+  if (rest.startsWith('/workflows') || rest.startsWith('/factories') || rest.startsWith('/f/')) return 'workflows'
   if (rest.startsWith('/settings')) return 'settings'
   return 'board'
 }
@@ -29,7 +29,7 @@ export function repoNavItems(repo: string | null): NavItem[] {
   if (repo) {
     return [
       { key: 'board', to: repoPath(repo), label: 'Board', icon: KanbanSquareIcon },
-      { key: 'factories', to: repoPath(repo, '/factories'), label: 'Factories', icon: FactoryIcon },
+      { key: 'workflows', to: repoPath(repo, '/workflows'), label: 'Workflows', icon: WorkflowIcon },
       { key: 'settings', to: repoPath(repo, '/settings'), label: 'Settings', icon: SettingsIcon },
     ]
   }
@@ -40,15 +40,15 @@ export function repoNavItems(repo: string | null): NavItem[] {
 }
 
 /**
- * Items for the mobile tab bar: Repos (overview) always; Board/Factories/Settings target the current repo, else the
+ * Items for the mobile tab bar: Repos (overview) always; Board/Workflows/Settings target the current repo, else the
  * last-used repo; with neither, only Repos and (global) Settings remain.
  */
 export function tabBarItems(repo: string | null, lastRepo: string | null): NavItem[] {
   const target = repo ?? lastRepo
   const overview: NavItem = { key: 'overview', to: '/', label: 'Repos', icon: LayoutGridIcon }
   if (!target) return [overview, { key: 'settings', to: '/settings', label: 'Settings', icon: SettingsIcon }]
-  const [board, factories, settings] = repoNavItems(target)
-  return [overview, board, factories, repo ? settings : { ...settings, to: '/settings' }]
+  const [board, workflows, settings] = repoNavItems(target)
+  return [overview, board, workflows, repo ? settings : { ...settings, to: '/settings' }]
 }
 
 /** Last-used repo if it still exists, else null. */

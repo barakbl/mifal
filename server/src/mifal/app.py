@@ -14,11 +14,15 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 
 from . import __version__, home as home_mod
 from . import hub as hub_mod
+from .api.deps import ApiError
 from .api.global_routes import router as global_router
 from .api.repo_routes import router as repo_router
 from .api.runtime_routes import router as runtime_router
+from .api.workflow_routes import _Invalid
+from .api.workflow_routes import router as workflow_router
 from .api.sse import install_server_exit_hook
 from .runtime.ports import GitHubError
+from .workflows import VersionNotFound, WorkflowExists, WorkflowInvalid, WorkflowNotFound
 
 PROJECT_ENV = "MIFAL_PROJECT"  # legacy (phase 2); unused, kept while cli.py still imports it
 WEB_DIST_ENV = "MIFAL_WEB_DIST"
@@ -138,6 +142,30 @@ def create_app(
             parts.append(f"{loc}: {e['msg']}" if loc else str(e["msg"]))
         return JSONResponse(status_code=422, content={"detail": "; ".join(parts)})
 
+    @app.exception_handler(ApiError)
+    async def _api_error(_: Request, exc: ApiError) -> JSONResponse:
+        return JSONResponse(status_code=exc.status, content=exc.body)
+
+    @app.exception_handler(WorkflowNotFound)
+    async def _wf_not_found(_: Request, exc: WorkflowNotFound) -> JSONResponse:
+        return JSONResponse(status_code=404, content={"detail": str(exc)})
+
+    @app.exception_handler(VersionNotFound)
+    async def _version_not_found(_: Request, exc: VersionNotFound) -> JSONResponse:
+        return JSONResponse(status_code=404, content={"detail": str(exc)})
+
+    @app.exception_handler(WorkflowExists)
+    async def _wf_exists(_: Request, exc: WorkflowExists) -> JSONResponse:
+        return JSONResponse(status_code=409, content={"detail": str(exc), "reason": "workflow_exists"})
+
+    @app.exception_handler(WorkflowInvalid)
+    async def _wf_invalid(_: Request, exc: WorkflowInvalid) -> JSONResponse:
+        return JSONResponse(status_code=422, content={"detail": str(exc)})
+
+    @app.exception_handler(_Invalid)
+    async def _invalid_response(_: Request, exc: _Invalid) -> JSONResponse:
+        return exc.response
+
     @app.exception_handler(GitHubError)
     async def _github_error(_: Request, exc: GitHubError) -> JSONResponse:
         return JSONResponse(status_code=502, content={"detail": str(exc)})
@@ -162,6 +190,7 @@ def create_app(
 
     app.include_router(global_router)
     app.include_router(repo_router)
+    app.include_router(workflow_router)
     app.include_router(runtime_router)
 
     catch_all = APIRouter(prefix="/api")

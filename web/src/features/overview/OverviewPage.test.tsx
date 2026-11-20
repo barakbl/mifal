@@ -16,7 +16,7 @@ vi.mock('@/lib/api/client', async (orig) => {
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
 const live: RunSummary = {
-  ticket: '12', seq: 1, kind: 'issue', status: 'running', factory_name: 'default',
+  ticket: '12', seq: 1, kind: 'issue', status: 'running', workflow_id: 'default', workflow_version: 1,
   issue: { number: 12, title: 'Paginate the table', url: '' }, created_at: '2026-11-19T10:00:00Z',
   started_at: new Date(Date.now() - 125_000).toISOString(), finished_at: null, duration_ms: null, cost_usd: 0,
   error: null, pr: null, current: ['Coder'],

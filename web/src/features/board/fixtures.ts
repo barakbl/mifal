@@ -34,6 +34,8 @@ export function card(number: number, column: string, extra: Partial<BoardCard> =
     queue_pos: null,
     run: null,
     feedback_pending: false,
+    workflow_id: null,
+    needs_workflow: false,
     ...extra,
   }
 }
@@ -46,7 +48,7 @@ export function run(extra: Partial<CardRun> = {}): CardRun {
 }
 
 export const RUNTIME: RuntimeStatus = {
-  state: 'running', external_owner: null, active_factory: 'default', repo: 'acme/widgets', running: 1, queued: 1,
+  state: 'running', external_owner: null, active_factory: 'default', active_workflows: ['default'], repo: 'acme/widgets', running: 1, queued: 1,
   max_concurrent: 3, last_sync_at: ago(1), sync_error: null, poll_interval_override_s: null, needs_setup: [],
 }
 
@@ -77,7 +79,7 @@ export function makeBoard(over: Partial<Board> = {}): Board {
     card(9, 'failed', { title: 'Cancelled by someone', run: run({ ticket: '9', status: 'cancelled', current: [], error: { reason: 'cancelled', message: 'Cancelled', step: null } }) }),
   ]
   const columns = COLUMNS.map((c) => ({ ...c, count: cards.filter((x) => x.column === c.id).length }))
-  return { repo: 'acme/widgets', active_factory: 'default', columns, cards, runtime: RUNTIME, synced_at: ago(1), ...over }
+  return { repo: 'acme/widgets', workflow: 'default', workflow_version: 1, active_factory: 'default', columns, cards, runtime: RUNTIME, synced_at: ago(1), ...over }
 }
 
 /** A big board for performance sanity checks. */

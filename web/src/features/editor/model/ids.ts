@@ -1,4 +1,5 @@
-import type { Factory, FactoryNode, NodeType, Position } from '@/lib/api/types'
+import type { WorkflowGraph, NodeType, Position } from '@/lib/api/types'
+import type { WorkflowNode } from './graph-types'
 
 const ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789'
 
@@ -54,9 +55,9 @@ export function copyName(name: string, existing: Iterable<string>): string {
   return suggestName(base, existing)
 }
 
-export function newNode(type: NodeType, factory: Factory, position: Position, id?: string): FactoryNode {
-  const nodeId = id ?? genNodeId(factory.nodes.map((n) => n.id))
-  const name = suggestName(NODE_LABEL[type], factory.nodes.map((n) => n.name))
+export function newNode(type: NodeType, graph: WorkflowGraph, position: Position, id?: string): WorkflowNode {
+  const nodeId = id ?? genNodeId(graph.nodes.map((n) => n.id))
+  const name = suggestName(NODE_LABEL[type], graph.nodes.map((n) => n.name))
   switch (type) {
     case 'start':
       return { id: nodeId, type, name, position, trigger_label: 'mifal:ready' }

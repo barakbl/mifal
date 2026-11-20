@@ -1,13 +1,17 @@
-"""Factory graph analysis: validation, flow ordering and parallel groups.
+"""Workflow graph analysis: validation, flow ordering and parallel groups.
 
-`validate_factory` ports `web/src/features/editor/model/validation.ts` (same rule codes) and adds the
-runtime-only rules needed before a factory may be activated (docs/phase2.md §2).
+`validate_graph` ports `web/src/features/editor/model/validation.ts` (same rule codes) and adds the
+runtime-only rules needed before a workflow version may be activated (docs/phase2.md §2).
 """
 
 from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Collection, Iterable
+from pathlib import Path
+
+import yaml
+from pydantic import ValidationError
 
 from sqlalchemy import Engine
 from sqlmodel import Session
@@ -18,27 +22,27 @@ from .config import Project
 from .schemas import (
     NODE_OUTCOMES,
     CheckSummary,
-    Factory,
-    FactoryNode,
+    WorkflowGraph,
+    WorkflowNode,
     ValidationIssue,
 )
-from .store import FactoryNotFound, FactoryStore, load_factory_file
+from .workflows import WorkflowInvalid
 
 
-def _label(node: FactoryNode) -> str:
+def _label(node: WorkflowNode) -> str:
     return node.name.strip() or "Unnamed"
 
 
-def _adjacency(factory: Factory) -> dict[str, list[str]]:
+def _adjacency(graph: WorkflowGraph) -> dict[str, list[str]]:
     adj: dict[str, list[str]] = defaultdict(list)
-    for e in factory.edges:
+    for e in graph.edges:
         adj[e.source].append(e.target)
     return adj
 
 
-def reachable_from(factory: Factory, start_ids: Iterable[str]) -> set[str]:
+def reachable_from(graph: WorkflowGraph, start_ids: Iterable[str]) -> set[str]:
     """Nodes reachable from `start_ids` following any edge (cycles are fine)."""
-    adj = _adjacency(factory)
+    adj = _adjacency(graph)
     seen: set[str] = set()
     stack = list(start_ids)
     while stack:
@@ -50,8 +54,8 @@ def reachable_from(factory: Factory, start_ids: Iterable[str]) -> set[str]:
     return seen
 
 
-def validate_factory(
-    factory: Factory,
+def validate_graph(
+    graph: WorkflowGraph,
     checks: Collection[CheckSummary] | None = None,
     agents: Collection[str] | None = None,
 ) -> list[ValidationIssue]:
@@ -60,7 +64,7 @@ def validate_factory(
     `checks` / `agents` = the registered checks and agent file names; when omitted, existence is not verified.
     """
     issues: list[ValidationIssue] = []
-    node_by_id = {n.id: n for n in factory.nodes}
+    node_by_id = {n.id: n for n in graph.nodes}
 
     def push(severity: str, code: str, message: str, node_id: str | None = None, edge_id: str | None = None) -> None:
         issues.append(
@@ -68,25 +72,25 @@ def validate_factory(
         )
 
     # 1. exactly one start
-    starts = [n for n in factory.nodes if n.type == "start"]
+    starts = [n for n in graph.nodes if n.type == "start"]
     if not starts:
-        push("error", "no-start", "Add a Start node: every factory needs exactly one.")
+        push("error", "no-start", "Add a Start node: every workflow needs exactly one.")
     elif len(starts) > 1:
         for s in starts:
-            push("error", "multiple-start", f"A factory can only have one Start node (found {len(starts)}).", s.id)
+            push("error", "multiple-start", f"A workflow can only have one Start node (found {len(starts)}).", s.id)
 
     # 2. reachability + end presence (warnings)
     if starts:
-        reach = reachable_from(factory, [s.id for s in starts])
-        for n in factory.nodes:
+        reach = reachable_from(graph, [s.id for s in starts])
+        for n in graph.nodes:
             if n.id not in reach:
                 push("warning", "unreachable", f'"{n.name or "Unnamed"}" is not reachable from Start.', n.id)
-    if factory.nodes and not any(n.type == "end" for n in factory.nodes):
+    if graph.nodes and not any(n.type == "end" for n in graph.nodes):
         push("warning", "no-end", "No End node: issues will never finish.")
 
     # 3. names unique + non-empty
-    by_name: dict[str, list[FactoryNode]] = defaultdict(list)
-    for n in factory.nodes:
+    by_name: dict[str, list[WorkflowNode]] = defaultdict(list)
+    for n in graph.nodes:
         trimmed = n.name.strip()
         if not trimmed:
             push("error", "empty-name", "Node name cannot be empty.", n.id)
@@ -100,7 +104,7 @@ def validate_factory(
     # 4. required fields (+ runtime: agent files and checks must exist)
     check_by_id = {c.id: c for c in checks} if checks is not None else None
     agent_set = set(agents) if agents is not None else None
-    for n in factory.nodes:
+    for n in graph.nodes:
         label = _label(n)
         if n.type == "agent":
             if not n.agent:
@@ -127,7 +131,7 @@ def validate_factory(
 
     # 6 + 7. edges: valid outcomes, duplicate edges, end has no outputs, dangling
     seen_edges: set[tuple[str, str, str]] = set()
-    for e in factory.edges:
+    for e in graph.edges:
         src = node_by_id.get(e.source)
         tgt = node_by_id.get(e.target)
         if src is None or tgt is None:
@@ -147,11 +151,11 @@ def validate_factory(
             seen_edges.add(key)
 
     # 8. required outgoing edges
-    for n in factory.nodes:
-        outs = {e.outcome for e in factory.edges if e.source == n.id}
+    for n in graph.nodes:
+        outs = {e.outcome for e in graph.edges if e.source == n.id}
         label = _label(n)
         if n.type == "join":
-            inputs = {e.source for e in factory.edges if e.target == n.id}
+            inputs = {e.source for e in graph.edges if e.target == n.id}
             if len(inputs) < 2:
                 s = "" if len(inputs) == 1 else "es"
                 push("warning", "join-inputs", f'"{label}" joins {len(inputs)} branch{s}; connect at least two parallel branches.', n.id)
@@ -165,19 +169,26 @@ def validate_factory(
     return issues
 
 
-def validate_saved_factory(project: Project, engine: Engine, name: str) -> list[ValidationIssue]:
-    """Validate the saved `factory.yaml` (not the draft) of `name` against the registered checks and agents.
+#: transitional alias for the phase-3 name (other modules migrate to `validate_graph`)
+validate_factory = validate_graph
 
-    Raises `FactoryNotFound` / `FactoryInvalid` (from `store`) when the file is missing or unparsable.
-    """
-    store = FactoryStore(project)
-    if not store.exists(name):
-        raise FactoryNotFound(name)
-    factory = load_factory_file(store.file(name))
+
+def validate_for_activation(project: Project, engine: Engine, graph: WorkflowGraph) -> list[ValidationIssue]:
+    """Activation rules (docs/workflows.md §5): the editor rules plus agent files and checks must exist.
+
+    Errors block activation; warnings do not. Used by `PUT …/active`, publish-with-activate and the doctor."""
     with Session(engine) as session:
         registered = [checks_mod.to_summary(c) for c in checks_mod.scan_checks(project, session)]
     agent_files = {a.file for a in agents_mod.list_agents(project)}
-    return validate_factory(factory, registered, agent_files)
+    return validate_graph(graph, registered, agent_files)
+
+
+def load_graph_file(path: Path) -> WorkflowGraph:
+    """A graph from a yaml file: a run snapshot (`workflow.yaml`, or a phase-3 `factory.yaml`). `WorkflowInvalid`."""
+    try:
+        return WorkflowGraph.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+    except (yaml.YAMLError, ValidationError) as exc:
+        raise WorkflowInvalid(f"invalid workflow file {path.name}: {exc}") from exc
 
 
 # ---------------------------------------------------------------------------------------------
@@ -185,18 +196,18 @@ def validate_saved_factory(project: Project, engine: Engine, name: str) -> list[
 # ---------------------------------------------------------------------------------------------
 
 
-def flow_order(factory: Factory) -> list[str]:
+def flow_order(graph: WorkflowGraph) -> list[str]:
     """Node ids reachable from Start in flow order.
 
     Layers are the longest path from Start ignoring back edges (found by DFS from Start in edge order);
     nodes within a layer are ordered by y position. Unreachable nodes are not part of the flow.
     """
-    start = next((n for n in factory.nodes if n.type == "start"), None)
+    start = next((n for n in graph.nodes if n.type == "start"), None)
     if start is None:
         return []
-    node_by_id = {n.id: n for n in factory.nodes}
+    node_by_id = {n.id: n for n in graph.nodes}
     out: dict[str, list[str]] = defaultdict(list)
-    for e in factory.edges:
+    for e in graph.edges:
         if e.source in node_by_id and e.target in node_by_id:
             out[e.source].append(e.target)
 
@@ -226,21 +237,21 @@ def flow_order(factory: Factory) -> list[str]:
     for nid in reversed(post):
         for t in forward.get(nid, []):
             layer[t] = max(layer[t], layer[nid] + 1)
-    order = {nid: i for i, nid in enumerate(n.id for n in factory.nodes)}
+    order = {nid: i for i, nid in enumerate(n.id for n in graph.nodes)}
     return sorted(post, key=lambda nid: (layer[nid], node_by_id[nid].position.y, order[nid]))
 
 
-def parallel_groups(factory: Factory) -> list[tuple[str, list[str]]]:
+def parallel_groups(graph: WorkflowGraph) -> list[tuple[str, list[str]]]:
     """`(join_id, node_ids)` for nodes started by the same fan-out whose done edges all lead to the same join.
 
     A fan-out is one source node emitting one outcome along two or more edges. Node ids are ordered by y.
     """
-    node_by_id = {n.id: n for n in factory.nodes}
+    node_by_id = {n.id: n for n in graph.nodes}
     fan: dict[tuple[str, str], list[str]] = defaultdict(list)
-    for e in factory.edges:
+    for e in graph.edges:
         fan[(e.source, e.outcome)].append(e.target)
     done_targets: dict[str, set[str]] = defaultdict(set)
-    for e in factory.edges:
+    for e in graph.edges:
         if e.outcome == "done":
             done_targets[e.source].add(e.target)
 

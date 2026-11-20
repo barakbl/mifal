@@ -16,8 +16,8 @@ from mifal.config import Project
 from mifal.runtime.agent_fake import FakeAgentRunner
 from mifal.runtime.labels import on_start
 from mifal.runtime.ports import Ports
-from mifal.schemas import Factory, RuntimeSettings, TraceResultData
-from mifal.store import FactoryStore
+from mifal.schemas import RuntimeSettings, TraceResultData, WorkflowGraph, WorkflowMeta
+from mifal.workflows import WorkflowNotFound, WorkflowStore
 
 
 def run(coro):
@@ -38,13 +38,12 @@ def step_running(h: Harness, n: int, name: str):
 # ---- resume: every in-flight branch comes back ---------------------------------------------------
 
 
-def _fan_factory(h: Harness) -> None:
+def _fan_workflow(h: Harness) -> None:
     """Start → Planner → (Coder → Polish) ∥ (Run tests) → Join "Both" → Done."""
     with Session(h.engine) as session:
         check_id = next(c.id for c in scan_checks(h.project, session) if c.path == "run-tests.sh")
     pos = {"x": 0, "y": 0}
-    factory = Factory.model_validate({
-        "name": "fan",
+    graph = WorkflowGraph.model_validate({
         "nodes": [
             {"id": "s", "type": "start", "name": "Start", "position": pos},
             {"id": "p", "type": "agent", "name": "Planner", "position": pos, "agent": "agent-planner.md"},
@@ -66,16 +65,21 @@ def _fan_factory(h: Harness) -> None:
             {"id": "e9", "source": "j", "target": "e", "outcome": "fail"},
         ],
     })
-    FactoryStore(h.project).create("fan", factory)
+    store = WorkflowStore(h.project)
+    store.create(WorkflowMeta(
+        id="fan", name="Fan", description="Parallel branches", type="dev", created_at="2026-01-01T00:00:00+00:00",
+    ), graph)
+    for other in store.ids():  # the bare trigger label must route to `fan` only
+        store.set_active(other, 1 if other == "fan" else None)
 
 
 def test_resume_requeues_every_branch_that_was_in_flight(tmp_path):
     async def main():
         h = Harness(
-            tmp_path, factory="fan", checks=ScriptedChecks(delay_s=2.0),
+            tmp_path, workflow="fan", checks=ScriptedChecks(delay_s=2.0),
             responses=[{"match": {"node": "Polish"}, "error": "boom"}],
         )
-        _fan_factory(h)
+        _fan_workflow(h)
         await h.rt.start()
         n = h.issue()
         await h.run_to_idle()
@@ -255,7 +259,7 @@ def test_move_without_github_is_a_clean_409(tmp_path, project: Project, web_dist
         return Runtime(ctx.project, ctx.engine, ctx.bus, ports=ports, slots=slots, repo_id=ctx.id)
 
     with app_client(project, web_dist, runtime_factory=make) as c:
-        r = c.post(f"{R}/issues/3/move", json={"to": "ready"})
+        r = c.post(f"{R}/issues/3/move", json={"to": "ready", "workflow": "default"})
         assert r.status_code == 409 and "No GitHub repository is configured" in r.json()["detail"]
         assert "Settings" in r.json()["detail"]
 
@@ -304,7 +308,17 @@ def test_set_setting_is_safe_under_concurrent_first_writes(project: Project):
     assert errors == [] and get_setting(engine, "race") in range(16)
 
 
-def test_factory_list_skips_a_factory_deleted_mid_listing(project: Project, monkeypatch):
-    store = FactoryStore(project)
-    monkeypatch.setattr(store, "names", lambda: ["gone", *FactoryStore(project).names()])
-    assert "gone" not in [f.name for f in store.list()]
+def test_workflow_list_skips_a_workflow_deleted_mid_listing(project: Project, monkeypatch):
+    store = WorkflowStore(project)
+    real = store._read_meta
+
+    def flaky(workflow_id: str) -> WorkflowMeta:
+        if workflow_id == "default":
+            raise WorkflowNotFound(workflow_id)  # removed between the directory scan and the read
+        return real(workflow_id)
+
+    store.create(WorkflowMeta(
+        id="other", name="Other", description="d", type="dev", created_at="2026-01-01T00:00:00+00:00",
+    ), WorkflowGraph())
+    monkeypatch.setattr(store, "_read_meta", flaky)
+    assert [m.id for m in store.list()] == ["other"]

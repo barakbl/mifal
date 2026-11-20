@@ -4,17 +4,23 @@ import {
   type Announcements, type CollisionDetection, type DragEndEvent, type DragOverEvent, type DragStartEvent,
   type KeyboardCoordinateGetter,
 } from '@dnd-kit/core'
-import { RotateCwIcon, TriangleAlertIcon } from 'lucide-react'
-import { useLocation, useNavigate, useSearchParams } from 'react-router'
+import { PowerIcon, RotateCwIcon, SearchXIcon, TriangleAlertIcon, WorkflowIcon } from 'lucide-react'
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
   AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { SiteHeader } from '@/components/site-header'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
+import { useWorkflowActivation } from '@/features/workflows/activation'
+import { isActive, useTypeMap, useWorkflows } from '@/features/workflows/hooks'
 import { useIsMobile } from '@/hooks/use-mobile'
-import type { BoardCard } from '@/lib/api/types'
+import { HttpError } from '@/lib/api/client'
+import type { BoardCard, WorkflowSummary } from '@/lib/api/types'
+import { repoPath, setLastWorkflow, useRepoId, workflowEditorPath } from '@/lib/repo'
+import { cn } from '@/lib/utils'
+import { WorkflowTypeIcon } from '@/lib/workflow-style'
 import { BoardBanners } from './Banners'
 import { BoardColumnView, DragCtx, type DragState } from './BoardColumn'
 import { BoardSkeleton } from './BoardSkeleton'
@@ -25,6 +31,7 @@ import { IssueCardView } from './IssueCard'
 import { IssuePreviewSheet } from './IssuePreviewSheet'
 import { MobileBoard } from './MobileBoard'
 import { Onboarding } from './Onboarding'
+import { WorkflowTabs } from './WorkflowTabs'
 import {
   applyBacklogFilter, canDropOn, EMPTY_FILTER, groupCards, isFlowColumn, planDrop, type BacklogFilter, type CardAction,
 } from './lib'
@@ -119,9 +126,59 @@ const collision: CollisionDetection = (args) => {
   return cards.length ? cards : found.filter((h) => String(h.id).startsWith('col:'))
 }
 
+/** A workflow that has no board right now: inactive (activate it) or not there at all. */
+function WorkflowUnavailable({ workflow, summary }: { workflow: string; summary: WorkflowSummary | undefined }) {
+  const repo = useRepoId()
+  const types = useTypeMap()
+  const { activate, pending } = useWorkflowActivation(repo)
+  const latest = summary?.latest_version ?? null
+  return (
+    <div className="m-auto flex max-w-sm flex-col items-center py-14 text-center" data-testid={summary ? 'workflow-inactive' : 'workflow-missing'}>
+      <div className="mb-4 grid size-12 place-items-center rounded-full bg-muted text-muted-foreground">
+        {summary ? <WorkflowTypeIcon type={types.get(summary.meta.type)} className="size-6" /> : <SearchXIcon className="size-6" aria-hidden />}
+      </div>
+      <h2 className="text-base font-semibold">{summary ? `${summary.meta.name} is inactive` : 'Workflow not found'}</h2>
+      <p className="mt-1 text-sm text-balance text-muted-foreground">
+        {summary
+          ? 'An inactive workflow has no board and takes no issues. Activate a version to bring its board back.'
+          : <>This repo has no workflow with the id <span className="font-mono text-foreground">{workflow}</span>. It may have been deleted or renamed.</>}
+      </p>
+      <div className="mt-5 flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+        {summary && (
+          latest != null ? (
+            <Button className="max-md:h-11" data-testid="activate-latest" disabled={pending !== null} onClick={() => void activate(summary)}>
+              <PowerIcon /> Activate v{latest}
+            </Button>
+          ) : (
+            <Link to={workflowEditorPath(repo, workflow)} className={cn(buttonVariants(), 'max-md:h-11')}>Open editor</Link>
+          )
+        )}
+        <Link to={repoPath(repo, '/workflows')} data-testid="open-workflows" className={cn(buttonVariants({ variant: summary ? 'outline' : 'default' }), 'max-md:h-11')}>
+          <WorkflowIcon /> Open workflows
+        </Link>
+      </div>
+    </div>
+  )
+}
+
 export default function BoardPage() {
-  const { data: board, isPending, isError, error, refetch, isFetching } = useBoard()
-  const actions = useBoardActions()
+  const { workflow = '' } = useParams()
+  // keyed: switching workflows remounts the board, so filters, sheets and half-finished drags don't leak across
+  return <BoardScreen key={workflow} workflow={workflow} />
+}
+
+function BoardScreen({ workflow }: { workflow: string }) {
+  const repo = useRepoId()
+  const wfs = useWorkflows()
+  const types = useTypeMap()
+  const summary = wfs.data?.find((w) => w.meta.id === workflow)
+  const activeList = (wfs.data ?? []).filter(isActive)
+  const inactive = wfs.isSuccess && (!summary || !isActive(summary))
+  const { data: board, isPending, isError, error, refetch, isFetching } = useBoard(workflow, !inactive)
+  // the board says the workflow is inactive/unknown (409/404) before the list does
+  const gone = isError && error instanceof HttpError && (error.status === 409 || error.status === 404)
+  const unavailable = inactive || gone
+  const actions = useBoardActions(workflow)
   const isMobile = useIsMobile()
   const navigate = useNavigate()
   const location = useLocation()
@@ -178,6 +235,7 @@ export default function BoardPage() {
         case 'cancel_run': setConfirm({ kind: 'cancel', number: n }); break
         case 'retry_scratch': void actions.retry(n, 'scratch'); break
         case 'resume': void actions.retry(n, 'resume'); break
+        case 'move_workflow': break // a submenu in the card menu
         case 'open_run': if (card.run) openRun(card.run.ticket, card.run.seq); break
         case 'open_pr': if (card.run?.pr) window.open(card.run.pr.url, '_blank', 'noopener,noreferrer'); break
         case 'open_github': window.open(card.url, '_blank', 'noopener,noreferrer'); break
@@ -188,8 +246,8 @@ export default function BoardPage() {
 
   const dnd = !isMobile
   const ctxValue = useMemo<BoardCtxValue>(
-    () => ({ columns: columnsById, actions, openCard, openRun, confirm: setConfirm, dnd, runAction }),
-    [columnsById, actions, openCard, openRun, dnd, runAction],
+    () => ({ workflow, columns: columnsById, actions, openCard, openRun, confirm: setConfirm, dnd, runAction }),
+    [workflow, columnsById, actions, openCard, openRun, dnd, runAction],
   )
 
   // ---- drag & drop ------------------------------------------------------------------------------------------------
@@ -274,7 +332,13 @@ export default function BoardPage() {
   const previewCanSend = previewCard ? columnsById.get(previewCard.column)?.kind === 'backlog' : false
 
   const confirmCard = confirm ? cardsByNumber.get(confirm.number) : undefined
-  const needsFactory = board?.runtime.needs_setup.includes('no_active_factory') ?? false
+  const needsWorkflow = board?.runtime.needs_setup.includes('no_active_workflow') ?? false
+
+  // remember the board for `/r/:repo` (browser-local)
+  const known = !!summary && isActive(summary)
+  useEffect(() => {
+    if (known) setLastWorkflow(repo, workflow)
+  }, [known, repo, workflow])
 
   return (
     <div className="min-h-dvh bg-background">
@@ -282,7 +346,14 @@ export default function BoardPage() {
       <main
         className="mx-auto flex h-[calc(100dvh-3.5rem-3.5rem-env(safe-area-inset-bottom))] max-w-none flex-col gap-3 px-4 pt-3 sm:px-6 md:h-[calc(100dvh-3.5rem)]"
       >
-        {isPending ? (
+        {wfs.isSuccess ? (
+          <WorkflowTabs workflows={activeList} current={workflow} types={types} />
+        ) : (
+          <div className="h-10 shrink-0 border-b" aria-hidden />
+        )}
+        {unavailable ? (
+          <div className="min-h-0 flex-1 overflow-y-auto"><WorkflowUnavailable workflow={workflow} summary={summary} /></div>
+        ) : isPending ? (
           <>
             <div className="h-8" />
             <BoardSkeleton />
@@ -302,9 +373,9 @@ export default function BoardPage() {
           </div>
         ) : (
           <BoardCtx.Provider value={ctxValue}>
-            <BoardToolbar board={board} />
+            <BoardToolbar board={board} summary={summary} />
             <BoardBanners runtime={board.runtime} />
-            {needsFactory ? (
+            {needsWorkflow ? (
               <div className="min-h-0 flex-1 overflow-y-auto"><Onboarding runtime={board.runtime} /></div>
             ) : isMobile ? (
               <MobileBoard board={board} byColumn={byColumn} filter={filter} onFilter={setFilter} />

@@ -9,6 +9,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useAddRepoDialog } from '@/features/repos/AddRepoDialog'
+import { WorkflowCountChips } from '@/features/workflows/WorkflowCountChips'
 import { GithubMark } from '@/features/repos/GithubMark'
 import { runLabel, tildify } from '@/features/repos/lib'
 import { useRelocateRepoDialog } from '@/features/repos/RelocateRepoDialog'
@@ -131,6 +132,7 @@ function RepoCard({ repo, now, onRemove }: { repo: RepoSummary; now: number; onR
             <Stat label="Failed" value={repo.counts.failed} tone="fail" />
             <Stat label="In review" value={repo.counts.in_review} tone="ok" />
           </div>
+          <WorkflowCountChips repo={repo.id} workflows={repo.workflows} link />
           {repo.live.length > 0 && (
             <ul aria-label="Live runs" className="grid grid-cols-1 gap-0.5 border-t pt-2">
               {repo.live.map((r) => <LiveRun key={`${r.ticket}/${r.seq}`} repo={repo} run={r} now={now} />)}
@@ -186,7 +188,7 @@ function Hero() {
       <div className="mb-5 grid size-14 place-items-center rounded-2xl bg-brand/10 text-brand ring-1 ring-brand/20"><WorkflowIcon className="size-7" aria-hidden /></div>
       <h1 className="text-2xl font-semibold tracking-tight text-balance">Add your first repo</h1>
       <p className="mt-2 text-sm leading-relaxed text-muted-foreground text-balance">
-        mifal turns your GitHub issues into pull requests: agents plan, code, test and review each issue in a factory you design.
+        mifal turns your GitHub issues into pull requests: agents plan, code, test and review each issue in a workflow you design.
       </p>
       <Button className="mt-6 h-11 px-5 md:h-9" data-testid="hero-add-repo" onClick={open}><PlusIcon /> Add repo</Button>
     </div>

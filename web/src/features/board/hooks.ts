@@ -1,17 +1,20 @@
 import { useCallback, useMemo } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useNavigate } from 'react-router'
 import { toast } from 'sonner'
+import { claimOwner, conflictReason } from '@/features/workflows/hooks'
 import { api, qk } from '@/lib/api/client'
 import type { Board, RunSummary } from '@/lib/api/types'
-import { useRepoId } from '@/lib/repo'
-import { optimisticBacklog, optimisticReady } from './lib'
+import { useRepoId, workflowBoardPath } from '@/lib/repo'
+import { optimisticBacklog, optimisticReady, optimisticRemove } from './lib'
 
-/** The board, live via SSE `board` events with a 30 s poll as a fallback. */
-export function useBoard() {
+/** The board of one workflow, live via SSE `board` events with a 30 s poll as a fallback. */
+export function useBoard(workflow: string, enabled = true) {
   const repo = useRepoId()
   return useQuery({
-    queryKey: qk.board(repo),
-    queryFn: () => api.getBoard(repo),
+    queryKey: qk.workflowBoard(repo, workflow),
+    queryFn: () => api.getWorkflowBoard(repo, workflow),
+    enabled,
     refetchInterval: 30_000,
     placeholderData: (prev) => prev,
   })
@@ -20,14 +23,18 @@ export function useBoard() {
 export interface BoardActions {
   sendToReady: (n: number, before?: number | null) => Promise<void>
   moveToBacklog: (n: number) => Promise<void>
+  /** hand the issue to another (active) workflow: it lands in that workflow's Backlog, claimed */
+  claimTo: (n: number, workflow: string, workflowName?: string) => Promise<void>
   cancelRun: (n: number) => Promise<void>
   retry: (n: number, mode: 'scratch' | 'resume') => Promise<void>
 }
 
 /** Board mutations with optimistic cache updates, rollback and a toast on failure. */
-export function useBoardActions(): BoardActions {
+export function useBoardActions(workflow: string): BoardActions {
   const qc = useQueryClient()
   const repo = useRepoId()
+  const navigate = useNavigate()
+  const key = qk.workflowBoard(repo, workflow)
 
   const optimistic = useCallback(
     async (
@@ -37,31 +44,53 @@ export function useBoardActions(): BoardActions {
       failTitle: string,
       okMessage?: string,
     ) => {
-      await qc.cancelQueries({ queryKey: qk.board(repo) })
-      const prev = qc.getQueryData<Board>(qk.board(repo))
-      if (prev && patch) qc.setQueryData<Board>(qk.board(repo), patch(prev))
+      await qc.cancelQueries({ queryKey: key })
+      const prev = qc.getQueryData<Board>(key)
+      if (prev && patch) qc.setQueryData<Board>(key, patch(prev))
       try {
         const res = await call()
-        if (res && 'columns' in res) qc.setQueryData<Board>(qk.board(repo), res)
+        // the answer is the board of `workflow`, or (return to backlog) of the previous owner: only ours is cached here
+        if (res && 'columns' in res && (!res.workflow || res.workflow === workflow)) qc.setQueryData<Board>(key, res)
         if (okMessage) toast.success(okMessage)
       } catch (e) {
-        if (prev) qc.setQueryData<Board>(qk.board(repo), prev)
-        toast.error(failTitle, { description: e instanceof Error ? e.message : undefined })
+        if (prev) qc.setQueryData<Board>(key, prev)
+        const reason = conflictReason(e)
+        if (reason === 'claimed') {
+          // owned by another workflow: say which, and link to its board
+          const owner = claimOwner(e)
+          toast.error(`#${n} belongs to another workflow`, {
+            description: owner ? `It is claimed by “${owner}”. Move it to this workflow first.` : 'Move it to this workflow first.',
+            action: owner ? { label: 'Open board', onClick: () => navigate(workflowBoardPath(repo, owner)) } : undefined,
+          })
+        } else if (reason === 'workflow_inactive') {
+          toast.error('This workflow is inactive', { description: 'Activate a version on the Workflows page first.' })
+        } else {
+          toast.error(failTitle, { description: e instanceof Error ? e.message : undefined })
+        }
       } finally {
-        void qc.invalidateQueries({ queryKey: qk.board(repo) })
+        void qc.invalidateQueries({ queryKey: ['repo', repo, 'workflow'] })
+        void qc.invalidateQueries({ queryKey: qk.workflows(repo) })
         void qc.invalidateQueries({ queryKey: qk.runsAll(repo) })
         void qc.invalidateQueries({ queryKey: qk.issue(repo, n) })
       }
     },
-    [qc, repo],
+    [qc, repo, key, navigate, workflow],
   )
 
   return useMemo<BoardActions>(
     () => ({
       sendToReady: (n, before = null) =>
-        optimistic(n, (b) => optimisticReady(b, n, before), () => api.moveIssue(repo, n, { to: 'ready', before }), `Could not send #${n} to Ready`),
+        optimistic(n, (b) => optimisticReady(b, n, before), () => api.moveIssue(repo, n, { to: 'ready', workflow, before }), `Could not send #${n} to Ready`),
       moveToBacklog: (n) =>
-        optimistic(n, (b) => optimisticBacklog(b, n), () => api.moveIssue(repo, n, { to: 'backlog' }), `Could not move #${n} to Backlog`),
+        optimistic(n, (b) => optimisticBacklog(b, n), () => api.moveIssue(repo, n, { to: 'backlog' }), `Could not return #${n} to the backlog`),
+      claimTo: (n, to, name) =>
+        optimistic(
+          n,
+          (b) => optimisticRemove(b, n),
+          async () => { await api.claimIssue(repo, n, { workflow: to }) },
+          `Could not move #${n} to ${name ?? to}`,
+          `Moved #${n} to ${name ?? to}`,
+        ),
       cancelRun: (n) =>
         optimistic(n, null, () => api.cancelIssue(repo, n), `Could not cancel the run for #${n}`, `Cancelling the run for #${n}`),
       retry: (n, mode) =>
@@ -73,6 +102,6 @@ export function useBoardActions(): BoardActions {
           mode === 'resume' ? `Resuming #${n} from the failed step` : `Retrying #${n} from scratch`,
         ),
     }),
-    [optimistic, repo],
+    [optimistic, repo, workflow],
   )
 }
