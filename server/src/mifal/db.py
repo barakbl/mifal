@@ -59,6 +59,10 @@ class IssueRow(SQLModel, table=True):
     queue_pos: float | None = None
     #: first time mifal saw the trigger label on this issue
     ready_since: datetime | None = None
+    #: phase 4: the workflow that claimed this issue (None = unclaimed); mirrored by the `mifal:wf:<id>` label
+    workflow_id: str | None = Field(default=None, index=True)
+    #: phase 4: bare trigger label but no workflow could be chosen (docs/workflows.md §4)
+    needs_workflow: bool = False
 
 
 class RunRow(SQLModel, table=True):
@@ -125,13 +129,26 @@ class RepoRow(SQLModel, table=True):
     added_at: datetime = Field(default_factory=utcnow)
 
 
+class WorkflowTypeRow(SQLModel, table=True):
+    """Phase 4: a user-defined workflow type (built-ins `dev`/`input` are rows too, seeded, `builtin=True`)."""
+
+    __tablename__ = "workflow_types"
+
+    id: str = Field(primary_key=True)
+    name: str
+    icon: str
+    color: str
+    builtin: bool = False
+    created_at: datetime = Field(default_factory=utcnow)
+
+
 #: tables of a repo's .mifal/mifal.db
 REPO_TABLES = [
     Check.__table__, CheckRun.__table__, IssueRow.__table__, RunRow.__table__, SettingRow.__table__,
     HandledReview.__table__,
 ]
 #: tables of ~/.mifal/mifal.db (`settings` keys there: global_settings, last_repo)
-HOME_TABLES = [RepoRow.__table__, SettingRow.__table__]
+HOME_TABLES = [RepoRow.__table__, SettingRow.__table__, WorkflowTypeRow.__table__]
 
 
 def make_engine(db_path) -> Engine:
@@ -141,11 +158,37 @@ def make_engine(db_path) -> Engine:
     )
 
 
+def ensure_columns(engine: Engine, tables: list) -> list[str]:
+    """Add columns that exist in the models but not in an older DB file (SQLite `ALTER TABLE … ADD COLUMN`; new
+    columns must be nullable or have a server-side-free default). Returns "table.column" names added."""
+    added: list[str] = []
+    with engine.begin() as conn:
+        for table in tables:
+            have = {row[1] for row in conn.exec_driver_sql(f'PRAGMA table_info("{table.name}")')}
+            if not have:
+                continue  # table is new: create_all made it complete
+            for col in table.columns:
+                if col.name in have:
+                    continue
+                ddl = col.type.compile(dialect=engine.dialect)
+                default = ""
+                if col.default is not None and getattr(col.default, "is_scalar", False):
+                    value = col.default.arg
+                    default = f" DEFAULT {int(value) if isinstance(value, bool) else repr(value)}"
+                elif not col.nullable:
+                    default = " DEFAULT 0" if ddl.upper() in ("BOOLEAN", "INTEGER", "FLOAT") else " DEFAULT ''"
+                conn.exec_driver_sql(f'ALTER TABLE "{table.name}" ADD COLUMN "{col.name}" {ddl}{default}')
+                added.append(f"{table.name}.{col.name}")
+    return added
+
+
 def create_tables(engine: Engine) -> None:
-    """Per-repo tables (the repo's .mifal/mifal.db)."""
+    """Per-repo tables (the repo's .mifal/mifal.db), upgrading older files in place."""
     SQLModel.metadata.create_all(engine, tables=REPO_TABLES)
+    ensure_columns(engine, REPO_TABLES)
 
 
 def create_home_tables(engine: Engine) -> None:
-    """Global tables (~/.mifal/mifal.db)."""
+    """Global tables (~/.mifal/mifal.db), upgrading older files in place."""
     SQLModel.metadata.create_all(engine, tables=HOME_TABLES)
+    ensure_columns(engine, HOME_TABLES)

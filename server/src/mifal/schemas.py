@@ -378,7 +378,10 @@ class RunRecord(BaseModel):
     seq: int
     kind: RunKind
     status: RunStatus = "queued"
-    factory_name: str | None = None  # None for explore runs
+    factory_name: str | None = None  # PHASE 3, replaced by workflow_id (the build removes it; old run.json maps)
+    #: phase 4: the workflow and version this run executes (None for explore runs)
+    workflow_id: str | None = None
+    workflow_version: int | None = None
     issue: IssueRef | None = None
     branch: str | None = None
     base_branch: str | None = None
@@ -466,7 +469,7 @@ class RunSummary(BaseModel):
     seq: int
     kind: RunKind
     status: RunStatus
-    factory_name: str | None
+    factory_name: str | None  # PHASE 3 (removed by the build)
     issue: IssueRef | None
     created_at: str
     started_at: str | None
@@ -476,6 +479,8 @@ class RunSummary(BaseModel):
     error: RunError | None
     pr: PrRef | None
     current: list[str] = Field(default_factory=list)  # node names running now
+    workflow_id: str | None = None
+    workflow_version: int | None = None
 
 
 class BoardColumn(BaseModel):
@@ -523,12 +528,17 @@ class BoardCard(BaseModel):
     queue_pos: float | None = None
     run: CardRun | None = None
     feedback_pending: bool = False
+    #: phase 4: the claiming workflow (None = unclaimed); `needs_workflow`: bare trigger label, no workflow chosen
+    workflow_id: str | None = None
+    needs_workflow: bool = False
 
 
 class RuntimeStatus(BaseModel):
     state: RuntimeState
     external_owner: str | None = None  # "mifal run · pid 123 · host"
-    active_factory: str | None
+    active_factory: str | None  # PHASE 3 (removed by the build)
+    #: phase 4: ids of active workflows
+    active_workflows: list[str] = Field(default_factory=list)
     repo: str | None
     running: int = 0
     queued: int = 0
@@ -543,7 +553,10 @@ class RuntimeStatus(BaseModel):
 
 class Board(BaseModel):
     repo: str | None
-    active_factory: str | None
+    #: phase 4: the workflow this board belongs to, and its active version
+    workflow: str | None = None
+    workflow_version: int | None = None
+    active_factory: str | None  # PHASE 3 (removed by the build)
     columns: list[BoardColumn]
     cards: list[BoardCard]
     runtime: RuntimeStatus
@@ -639,7 +652,9 @@ class DoctorReport(BaseModel):
 
 
 class ServerEvent(BaseModel):
-    type: Literal["board", "run", "step", "trace", "runtime", "repos"]
+    type: Literal["board", "run", "step", "trace", "runtime", "repos", "workflows", "types"]
+    #: phase 4: `board` events: the workflow whose board changed (None = every board of the repo)
+    workflow: str | None = None
     #: phase 3: the repo id the event belongs to (None only for the global `repos` event)
     repo: str | None = None
     ticket: str | None = None
@@ -700,6 +715,8 @@ class RepoSettings(BaseModel):
     max_concurrent: int | None = Field(None, ge=1, le=10)  # None = DEFAULT_REPO_MAX_CONCURRENT
     default_model: str | None = Field(None, pattern=MODEL_PATTERN)
     limits: RuntimeLimitsOverride = Field(default_factory=RuntimeLimitsOverride)
+    #: phase 4: takes bare-trigger-label issues when several workflows share the label; None = first active `dev`
+    default_workflow: str | None = Field(None, pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")
 
 
 class RepoSettingsView(BaseModel):
@@ -735,6 +752,8 @@ class RepoSummary(BaseModel):
     counts: RepoCounts = Field(default_factory=RepoCounts)
     #: runs currently queued or running (newest first, at most 5)
     live: list[RunSummary] = Field(default_factory=list)
+    #: phase 4: per active workflow
+    workflows: list[WorkflowCounts] = Field(default_factory=list)
 
 
 class RepoList(BaseModel):
@@ -806,3 +825,213 @@ class UpdateRepoRequest(BaseModel):
 
 class LastRepoRequest(BaseModel):
     id: RepoId
+
+
+# =============================================================================================
+# Phase 4: workflows (docs/workflows.md). `Factory*` above is the PHASE-3 model: the build migrates every user to
+# `WorkflowGraph` / `WorkflowNode` / `WorkflowEdge` and then deletes `Factory`, `FactorySummary`, `FactoryDetail`,
+# `Create*` (factory variants), `ActiveFactoryRequest` and `ExploreResult.factory_name`.
+# =============================================================================================
+
+WORKFLOW_ID_PATTERN = r"^[a-z0-9][a-z0-9-]{0,63}$"
+WORKFLOW_ID_RE = re.compile(WORKFLOW_ID_PATTERN)
+WorkflowId = Annotated[str, Field(pattern=WORKFLOW_ID_PATTERN)]
+TYPE_ID_PATTERN = r"^[a-z0-9][a-z0-9-]{0,39}$"
+TypeId = Annotated[str, Field(pattern=TYPE_ID_PATTERN)]
+CLAIM_LABEL_PREFIX = "mifal:wf:"
+
+#: curated lucide icon names a workflow type may use (the web maps each to its component)
+WORKFLOW_ICONS: tuple[str, ...] = (
+    "code", "gauge", "bug", "shield", "rocket", "book-open", "flask-conical", "chart-line", "database", "globe",
+    "palette", "wrench", "zap", "file-text", "message-square", "package", "git-pull-request", "bot",
+    "sparkles", "layers", "activity", "bell", "lock", "search",
+)
+#: palette token names (the web maps each to theme-aware classes)
+WORKFLOW_COLORS: tuple[str, ...] = ("slate", "blue", "green", "amber", "red", "violet", "pink", "teal")
+WorkflowIcon = Literal[
+    "code", "gauge", "bug", "shield", "rocket", "book-open", "flask-conical", "chart-line", "database", "globe",
+    "palette", "wrench", "zap", "file-text", "message-square", "package", "git-pull-request", "bot",
+    "sparkles", "layers", "activity", "bell", "lock", "search",
+]
+WorkflowColor = Literal["slate", "blue", "green", "amber", "red", "violet", "pink", "teal"]
+
+
+class WorkflowGraph(BaseModel):
+    """The versioned part of a workflow: `versions/v<N>.yaml` `graph:` and `.draft.yaml`.
+    Ignores unknown keys so phase-3 factory files (with name/description) load as graphs."""
+
+    model_config = ConfigDict(extra="ignore")
+    schema_version: Literal[1, 2] = 2
+    nodes: list[FactoryNode] = Field(default_factory=list)
+    edges: list[FactoryEdge] = Field(default_factory=list)
+
+
+WorkflowNode = FactoryNode  # the build renames FactoryNode → WorkflowNode (and FactoryEdge → WorkflowEdge)
+WorkflowEdge = FactoryEdge
+
+
+class WorkflowMeta(BaseModel):
+    """`workflow.yaml`. Everything but `id`/`created_at` is editable; none of it is versioned."""
+
+    id: WorkflowId
+    name: str = Field(min_length=1, max_length=80)
+    description: str = Field(min_length=1, max_length=200)
+    type: TypeId
+    created_at: str
+    active_version: int | None = Field(None, ge=1)
+    #: backlog narrowing: unclaimed issues must carry ALL of these labels to show on this workflow's backlog
+    filter_labels: list[str] = Field(default_factory=list)
+
+
+class WorkflowVersionInfo(BaseModel):
+    version: int = Field(ge=1)
+    created_at: str
+    note: str | None = None
+    node_count: int = 0
+
+
+class WorkflowVersion(WorkflowVersionInfo):
+    """`versions/v<N>.yaml` (immutable)."""
+
+    graph: WorkflowGraph
+
+
+class WorkflowCounts(BaseModel):
+    """Board counts of one workflow (claimed issues only, plus `backlog` = what its Backlog column shows)."""
+
+    workflow: str
+    name: str
+    type: str
+    active_version: int | None
+    backlog: int = 0
+    ready: int = 0
+    running: int = 0
+    failed: int = 0
+    in_review: int = 0
+    done: int = 0
+
+
+class WorkflowSummary(BaseModel):
+    meta: WorkflowMeta
+    latest_version: int | None  # None = no version yet (empty start, not yet published)
+    has_draft: bool
+    draft_updated_at: str | None = None
+    node_count: int  # of the latest version (or the draft when there is no version)
+    counts: WorkflowCounts
+    #: activation problems of the active version (e.g. a check file deleted since); [] when fine or inactive
+    issues: list[ValidationIssue] = Field(default_factory=list)
+
+
+class WorkflowDetail(WorkflowSummary):
+    versions: list[WorkflowVersionInfo]  # ascending
+    draft: WorkflowGraph | None = None
+    #: graph of the latest version (what the editor shows when there is no draft)
+    latest: WorkflowGraph | None = None
+    import_skipped: list[str] = Field(default_factory=list)
+
+
+class _CreateWorkflowBase(BaseModel):
+    id: WorkflowId
+    name: str = Field(min_length=1, max_length=80)
+    description: str = Field(min_length=1, max_length=200)
+    type: TypeId
+
+
+class CreateWorkflowTemplate(_CreateWorkflowBase):
+    source: Literal["template"]
+
+
+class CreateWorkflowEmpty(_CreateWorkflowBase):
+    source: Literal["empty"]
+
+
+class CreateWorkflowCopy(_CreateWorkflowBase):
+    source: Literal["copy"]
+    copy_from: WorkflowId
+
+
+class CreateWorkflowImport(_CreateWorkflowBase):
+    source: Literal["import"]
+    from_repo: Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]{0,39}$")]
+    from_workflow: WorkflowId
+    from_version: int | None = Field(None, ge=1)  # None = latest
+
+
+class CreateWorkflowContent(_CreateWorkflowBase):
+    source: Literal["content"]
+    graph: WorkflowGraph
+
+
+CreateWorkflowRequest = Annotated[
+    Union[CreateWorkflowTemplate, CreateWorkflowEmpty, CreateWorkflowCopy, CreateWorkflowImport, CreateWorkflowContent],
+    Field(discriminator="source"),
+]
+
+
+class UpdateWorkflowRequest(BaseModel):
+    name: str | None = Field(None, min_length=1, max_length=80)
+    description: str | None = Field(None, min_length=1, max_length=200)
+    type: TypeId | None = None
+    filter_labels: list[str] | None = None
+
+
+class PublishRequest(BaseModel):
+    graph: WorkflowGraph
+    note: str | None = Field(None, max_length=500)
+    activate: bool = False
+
+
+class SetActiveVersionRequest(BaseModel):
+    version: int | None = Field(None, ge=1)  # None = deactivate (drain)
+
+
+class ClaimIssueRequest(BaseModel):
+    workflow: WorkflowId
+
+
+class MoveIssueRequestV4(BaseModel):
+    """Phase-4 `POST /issues/{n}/move` body (the build replaces `MoveIssueRequest` with this shape)."""
+
+    to: Literal["backlog", "ready"]
+    #: required for "ready" (the workflow that claims it); ignored for "backlog"
+    workflow: WorkflowId | None = None
+    before: int | None = None
+
+
+class WorkflowType(BaseModel):
+    id: TypeId
+    name: str = Field(min_length=1, max_length=40)
+    icon: WorkflowIcon
+    color: WorkflowColor
+    builtin: bool = False
+    #: True when a template exists for this type (`seeds/templates/<id>.yaml`)
+    has_template: bool = False
+
+
+BUILTIN_TYPES: tuple[WorkflowType, ...] = (
+    WorkflowType(id="dev", name="Development", icon="code", color="blue", builtin=True, has_template=True),
+    WorkflowType(id="input", name="Input", icon="gauge", color="amber", builtin=True, has_template=True),
+)
+
+
+class CreateWorkflowTypeRequest(BaseModel):
+    id: TypeId | None = None  # None = slug of the name
+    name: str = Field(min_length=1, max_length=40)
+    icon: WorkflowIcon
+    color: WorkflowColor
+
+
+class UpdateWorkflowTypeRequest(BaseModel):
+    name: str | None = Field(None, min_length=1, max_length=40)
+    icon: WorkflowIcon | None = None
+    color: WorkflowColor | None = None
+
+
+class TypeUsage(BaseModel):
+    repo: str
+    workflow: str
+
+
+RepoSummary.model_rebuild()
+RepoList.model_rebuild()
+AddRepoResult.model_rebuild()

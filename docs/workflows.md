@@ -1,0 +1,180 @@
+# Phase 4 — Workflows
+
+A repo no longer has "factories" with one active. It has **workflows**: versioned graphs, each with 0 or 1 active
+version and its own board. "mifal" (the factory) is the product that runs them. Decisions grilled 2026-11-20 are
+binding; this file is the contract every builder works against.
+
+## 1. Naming
+
+"factory" → "workflow" everywhere: UI copy, API paths, files, Python/TS identifiers, docs. Renames:
+
+| Old | New |
+|---|---|
+| `Factory` (graph model) | `WorkflowGraph` (`nodes`, `edges`, `schema_version`; no name/description) |
+| `FactoryNode` / `FactoryEdge` | `WorkflowNode` / `WorkflowEdge` |
+| `FactoryStore` (`store.py`) | `WorkflowStore` (`workflows.py`) |
+| `.mifal/factories/<name>/factory.yaml` | `.mifal/workflows/<id>/…` (§2) |
+| `RunRecord.factory_name` | `RunRecord.workflow_id` + `workflow_version` |
+| run snapshot `runtime/<t>/runs/<s>/factory.yaml` | `…/workflow.yaml` (old runs: read `factory.yaml`) |
+| `/api/repos/{repo}/factories…` | `/api/repos/{repo}/workflows…` |
+| `/r/:repo/factories`, `/r/:repo/f/:name` | `/r/:repo/workflows`, `/r/:repo/workflows/:id` |
+| `RuntimeStatus.active_factory` | `RuntimeStatus.active_workflows: list[str]` |
+| needs_setup `no_active_factory` | `no_active_workflow` |
+| `seeds/factories/default.yaml` | `seeds/templates/dev.yaml` (+ `input.yaml`) |
+
+## 2. Storage (files are the truth)
+
+```
+<repo>/.mifal/workflows/<id>/
+  workflow.yaml          # WorkflowMeta: id, name, description, type, created_at, active_version, filter_labels
+  versions/v1.yaml       # WorkflowVersion: version, created_at, note, graph   (immutable once written)
+  versions/v2.yaml …
+  .draft.yaml            # WorkflowGraph, the editor's autosave (gitignored)
+```
+
+- `id`: `WORKFLOW_ID_PATTERN` slug (`^[a-z0-9][a-z0-9-]{0,63}$`), from the name at creation, editable only before
+  creation, then fixed (URLs, the `mifal:wf:<id>` label).
+- `name` (1–80), `description` (required, 1–200, one line), `type` (a `WorkflowType.id`), `filter_labels` (backlog
+  narrowing: show only unclaimed issues having ALL these labels; `[]` = no filter) are editable any time and are not
+  versioned. `created_at` is fixed.
+- `active_version`: a version number or null (inactive). It lives in `workflow.yaml` (committable).
+- **Versions are immutable.** Publishing writes `versions/v<N+1>.yaml` (N = highest existing) and deletes the draft.
+  Nothing ever rewrites a version file. Version numbers are never reused (deleting a workflow deletes the folder).
+- The editor edits the draft; the draft starts as a copy of the latest version (or empty). `has_draft` = the file
+  exists.
+- `WorkflowStore(project)` API (sync, files only): `ids()`, `exists(id)`, `list() -> list[WorkflowMeta]`,
+  `meta(id)`, `create(meta, graph | None) -> WorkflowMeta` (graph → v1), `update_meta(id, patch)`,
+  `versions(id) -> list[WorkflowVersionInfo]`, `version(id, n) -> WorkflowVersion`, `latest(id) -> WorkflowVersion |
+  None`, `publish(id, graph, note) -> WorkflowVersion`, `set_active(id, n | None)`, `draft(id)`, `put_draft`,
+  `delete_draft`, `restore(id, n)` (version → draft), `delete(id)`. Errors: `WorkflowNotFound`, `WorkflowExists`,
+  `WorkflowInvalid`, `VersionNotFound`.
+
+## 3. Types (global, `~/.mifal`)
+
+- `WorkflowType{id, name, icon, color, builtin}`, table `workflow_types` in the home DB. Built-ins always present
+  and undeletable (their name/icon/color are editable): `dev` (icon `code`, color `blue`, "Development") and `input`
+  (icon `gauge`, color `amber`, "Input").
+- `icon` ∈ `WORKFLOW_ICONS` (curated lucide names), `color` ∈ `WORKFLOW_COLORS` (palette token names); the web maps
+  them to components/classes.
+- A type is a label: icon + color + grouping/filter + the starting template (`dev` → `templates/dev.yaml`, `input` →
+  `templates/input.yaml` = Start → Agent → End; custom types have no template). Every type runs on GitHub issues.
+- Deleting a type in use by any registered repo's workflow → 409 `{reason: "type_in_use", used_by: [{repo,
+  workflow}]}`.
+- API (global): `GET /api/workflow-types`, `POST` (`CreateWorkflowTypeRequest`, id slugged from name when absent),
+  `PATCH /api/workflow-types/{id}`, `DELETE /api/workflow-types/{id}`. Publishes `{"type": "types"}`.
+
+## 4. Claims: which issue belongs to which workflow
+
+- An issue belongs to **at most one** workflow at a time: the *claim*. It is recorded locally (`IssueRow.workflow_id`)
+  and on GitHub as the label `mifal:wf:<id>` (color `bfdadc`). Sync reconciles: a claim label on GitHub sets the local
+  claim; a local claim without the label gets the label added (this is how migrated claims reach GitHub).
+- **Backlog** of workflow W's board = open issues with no claim (and matching W's `filter_labels`) ∪ issues claimed by W
+  that have no queued/running/finished run state (e.g. just moved to W).
+- **Ready on W** (`POST …/issues/{n}/move {to: "ready", workflow: W, before?}`): claims for W (fails 409 `claimed` if
+  another workflow owns it — use "Move to workflow…" first), adds W's trigger label, queues a run on W's **active
+  version** (snapshotted at queue time, as today). Inactive W → 409 `workflow_inactive`.
+- **Return to backlog** (`{to: "backlog"}`): cancels an active run, removes the trigger/failed/claim labels, clears
+  the claim. The issue shows in every backlog again.
+- **Move to workflow…** (`POST …/issues/{n}/claim {workflow: W2}`): cancels an active run, moves the claim (labels)
+  to W2; the issue lands in W2's Backlog (claimed). Not allowed to an inactive workflow.
+- The claim ends only when the GitHub issue closes (sync clears it and removes the claim label) or by the two actions
+  above. Done/failed issues stay on their workflow's board (PR re-runs keep working).
+- **Bare trigger label** (an issue labelled e.g. `mifal:ready` on GitHub with no claim): the active workflows whose
+  start-node `trigger_label` equals that label are the candidates. Exactly one → it claims the issue. Several → the
+  repo's default workflow if it is a candidate. Otherwise the issue is left alone and flagged
+  `needs_workflow` (shown in every backlog with a "needs a workflow" chip).
+- **Default workflow**: `RepoSettings.default_workflow` (`config.yaml` `runtime.default_workflow`); null = the first
+  active workflow of type `dev` (by `created_at`), else none.
+
+## 5. Activation
+
+- `PUT …/workflows/{id}/active {version: N}` validates version N (the phase-1/2 activation rules; 422
+  `ActivationError` on errors) and sets it. Runs already queued/running keep their snapshot; new runs use N.
+- `{version: null}` **deactivates = drain**: no new issues; running runs finish; queued (not started) runs are
+  cancelled and their issues returned to the backlog (labels removed, claim cleared); done/failed issues keep their run
+  history but their claim is cleared (they reappear in Backlog). The board tab disappears. The UI confirms first with
+  the counts from `WorkflowSummary.counts`.
+- PR feedback ("changes requested") re-runs in the claiming workflow on its **current active version**, starting at
+  that version's `feedback_target`; if the workflow is inactive the review is skipped with a status-comment note.
+- Concurrency: the repo cap (`max_concurrent`) and the global cap are shared by all workflows of a repo. Scheduler
+  order across workflows: queue position (one repo-wide Ready order), then ready_since.
+
+## 6. HTTP API (per repo, under `/api/repos/{repo}`)
+
+| Method | Path | Body → Response |
+|---|---|---|
+| GET | `/workflows` | `WorkflowSummary[]` (sorted: active first, then name) |
+| POST | `/workflows` | `CreateWorkflowRequest` → `WorkflowDetail` 201 |
+| GET | `/workflows/{id}` | `WorkflowDetail` |
+| PATCH | `/workflows/{id}` | `UpdateWorkflowRequest` → `WorkflowDetail` |
+| DELETE | `/workflows/{id}` | 204; 409 `workflow_active` / `workflow_claimed` |
+| GET | `/workflows/{id}/versions/{n}` | `WorkflowVersion` |
+| POST | `/workflows/{id}/versions` | `PublishRequest{graph, note?, activate}` → `WorkflowDetail` 201 (422 ActivationError when `activate` and invalid — then nothing is written) |
+| POST | `/workflows/{id}/versions/{n}/restore` | → `WorkflowDetail` (version n copied into the draft) |
+| PUT | `/workflows/{id}/active` | `SetActiveVersionRequest{version: int|null}` → `WorkflowDetail` |
+| PUT/DELETE | `/workflows/{id}/draft` | `WorkflowGraph` → `DraftSaved` / 204 |
+| GET | `/workflows/{id}/board` | `Board` (that workflow's columns from its active version; 409 `workflow_inactive`) |
+| POST | `/issues/{n}/move` | `MoveIssueRequest{to, workflow?, before?}` → `Board` (of `workflow`, or of the previous owner on backlog) |
+| POST | `/issues/{n}/claim` | `ClaimIssueRequest{workflow}` → 204 |
+
+Removed: `/factories…`, `/board` (repo-level), `/runtime/active-factory`. `CreateWorkflowRequest`: `id`, `name`,
+`description`, `type`, and `source` ∈ `template` (the type's template; 422 if the type has none), `empty` (no
+version; draft = Start → End), `copy` (`copy_from` workflow id, its latest version → v1), `import` (`from_repo`,
+`from_workflow`, optional `from_version`, default latest → v1; agent/check files copied as phase 3 import did,
+`import_skipped`), `content` (`graph` → v1). New workflows are always inactive.
+
+Repo settings gain `default_workflow`. `RepoSummary.workflows: list[WorkflowCounts]` (active ones, for overview
+cards and switcher), `RepoCounts` stays the sum.
+
+Events: new `{"type": "workflows", "repo"}` (list/meta/version/activation changed) and global `{"type": "types"}`;
+`board` events gain `workflow` (the board that changed; null = all boards of the repo).
+
+## 7. Web
+
+| Path | Page |
+|---|---|
+| `/r/:repo` | redirect → last-used active workflow board (localStorage per repo), else first active, else `/r/:repo/workflows` |
+| `/r/:repo/w/:workflow` | Board of that workflow, with the **workflow tab strip** on top |
+| `/r/:repo/workflows` | Workflows page (type filter chips, cards, New / Activate / Deactivate / Import / Delete) |
+| `/r/:repo/workflows/:id` | Editor (draft), `?v=N` read-only view of version N |
+| `/r/:repo/runs/:ticket/:seq` | Run page (header shows "workflow · vN") |
+| `/r/:repo/settings` | + Default workflow select |
+| `/settings` | + Workflow types section (list, add, edit, delete) |
+| legacy `/r/:repo/factories`, `/r/:repo/f/:name` | redirect to the workflow equivalents |
+
+- **Tab strip**: one tab per active workflow (type icon in its color, name, Ready+running count badge), "+"
+  → New workflow; horizontally scrollable on mobile; keyboard arrows.
+- **Board card actions**: Ready (claims for this workflow), Return to backlog, Move to workflow… (submenu of other
+  active workflows). Backlog shows "needs a workflow" and "claimed" chips.
+- **Editor**: top-bar version menu (`Draft` / `v3 · active`), history (version, created_at, note, Active badge),
+  read-only old version view with `Activate vN`, `Restore to draft`, `Compare with active` (client-side diff:
+  nodes/edges added, removed, changed). Save → "Publish vN" dialog: optional note + "Activate now" (checked when the
+  workflow is active, unchecked when inactive).
+- **New workflow dialog**: name, id (auto slug, editable), description (required), type (select with icons +
+  "+ New type…" inline: name, icon grid, color swatches), Start from: template (when the type has one) / empty / copy
+  / import from another repo.
+- ⌘K: "Open board: <workflow>", "Edit workflow: <workflow>", "New workflow", activate/deactivate.
+
+## 8. Migration (automatic, once, idempotent — when a repo is opened by the hub or added)
+
+For each `.mifal/factories/<name>/factory.yaml`: id = slug(name) (deduped), `name` = original name, `description`
+= the factory's description or `Migrated from factory <name>`, `type: dev`, `created_at` = file mtime, `v1` = the
+graph (note "Migrated from factory <name>"), the factory draft → `.draft.yaml`. The repo's `active_factory` (repo DB
+setting) → that workflow's `active_version: 1`; others inactive; the DB setting is deleted. Run records: `factory_name`
+→ `workflow_id` (slug map) + `workflow_version: 1` (read-time compatibility in `RunRecord`, plus a one-time rewrite of
+run.json files). Issues with runs: claimed by their latest run's workflow (`IssueRow.workflow_id`; the claim label is
+added by the next sync). The old folder moves to `.mifal/.backup/factories-<YYYYmmddHHMMSS>/` (gitignored). Notes
+are returned like phase 3 (`AddRepoResult.notes`, hub log). New DB columns are added with `db.ensure_columns`.
+
+Seeding a new repo creates workflow `default` (name "Development", type `dev`, description "Plan, code, check and
+review GitHub issues", v1 from the dev template). Adding a repo activates `default` v1 when no workflow is active
+(phase 3 behaviour, renamed).
+
+## 9. Tests
+
+Fakes only, tmp `MIFAL_HOME`. Server: store (immutability, numbering, drafts, restore), types API (built-ins, in-use
+409), claims (ready/return/move/bare-label routing/close), activation + drain, two active workflows in one repo with
+separate boards and runs, feedback re-run on active version, migration of a phase-3 repo (factories + active factory
++ runs + claims). Web: tab strip, workflows page, editor versions (publish dialog, history, read-only, compare,
+restore), new-workflow dialog with inline type, types settings. E2E: two workflows on one repo, claim isolation,
+publish/activate a version, migration fixture.

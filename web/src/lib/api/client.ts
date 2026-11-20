@@ -4,6 +4,9 @@ import type {
   DoctorReport, Factory, FactoryDetail, FactorySummary, GlobalSettings, IssueDetail, MoveIssueRequest, PathCompletion,
   PathInspection, RepoList, RepoSettings, RepoSettingsView, RepoSummary, RetryRequest, RunDetail, RunEvent, RunSummary,
   RuntimeStatus, StepDetail, TracePage, UpdateRepoRequest,
+  ClaimIssueRequest, CreateWorkflowRequest, CreateWorkflowTypeRequest, PublishRequest, SetActiveVersionRequest,
+  UpdateWorkflowRequest, UpdateWorkflowTypeRequest, WorkflowDetail, WorkflowGraph, WorkflowSummary, WorkflowType,
+  WorkflowVersion,
 } from './types'
 
 export class HttpError extends Error {
@@ -55,8 +58,40 @@ export const api = {
   saveGlobalSettings: (body: GlobalSettings) => req<GlobalSettings>('PUT', '/api/settings', body),
   /** machine checks only (git, gh, gh auth, sdk, claude auth) */
   getMachineDoctor: () => req<DoctorReport>('GET', '/api/doctor'),
+  // ---- global: workflow types (phase 4)
+  listWorkflowTypes: () => req<WorkflowType[]>('GET', '/api/workflow-types'),
+  createWorkflowType: (body: CreateWorkflowTypeRequest) => req<WorkflowType>('POST', '/api/workflow-types', body),
+  updateWorkflowType: (id: string, body: UpdateWorkflowTypeRequest) =>
+    req<WorkflowType>('PATCH', `/api/workflow-types/${enc(id)}`, body),
+  /** 409 {reason: 'type_in_use', used_by: TypeUsage[]} */
+  deleteWorkflowType: (id: string) => req<void>('DELETE', `/api/workflow-types/${enc(id)}`),
 
-  // ---- per repo: factories, agents, checks (phase 1)
+  // ---- per repo: workflows (phase 4, docs/workflows.md §6)
+  listWorkflows: (repo: string) => req<WorkflowSummary[]>('GET', r(repo, '/workflows')),
+  getWorkflow: (repo: string, id: string) => req<WorkflowDetail>('GET', r(repo, `/workflows/${enc(id)}`)),
+  createWorkflow: (repo: string, body: CreateWorkflowRequest) => req<WorkflowDetail>('POST', r(repo, '/workflows'), body),
+  updateWorkflow: (repo: string, id: string, body: UpdateWorkflowRequest) =>
+    req<WorkflowDetail>('PATCH', r(repo, `/workflows/${enc(id)}`), body),
+  /** 409 reason workflow_active | workflow_claimed */
+  deleteWorkflow: (repo: string, id: string) => req<void>('DELETE', r(repo, `/workflows/${enc(id)}`)),
+  getWorkflowVersion: (repo: string, id: string, n: number) =>
+    req<WorkflowVersion>('GET', r(repo, `/workflows/${enc(id)}/versions/${n}`)),
+  /** 422 ActivationError when `activate` and the graph is invalid (nothing written) */
+  publishWorkflow: (repo: string, id: string, body: PublishRequest) =>
+    req<WorkflowDetail>('POST', r(repo, `/workflows/${enc(id)}/versions`), body),
+  restoreWorkflowVersion: (repo: string, id: string, n: number) =>
+    req<WorkflowDetail>('POST', r(repo, `/workflows/${enc(id)}/versions/${n}/restore`)),
+  /** version null = deactivate (drain); 422 ActivationError */
+  setActiveVersion: (repo: string, id: string, body: SetActiveVersionRequest) =>
+    req<WorkflowDetail>('PUT', r(repo, `/workflows/${enc(id)}/active`), body),
+  saveWorkflowDraft: (repo: string, id: string, graph: WorkflowGraph) =>
+    req<{ draft_updated_at: string }>('PUT', r(repo, `/workflows/${enc(id)}/draft`), graph),
+  discardWorkflowDraft: (repo: string, id: string) => req<void>('DELETE', r(repo, `/workflows/${enc(id)}/draft`)),
+  /** 409 workflow_inactive */
+  getWorkflowBoard: (repo: string, id: string) => req<Board>('GET', r(repo, `/workflows/${enc(id)}/board`)),
+  claimIssue: (repo: string, n: number, body: ClaimIssueRequest) => req<void>('POST', r(repo, `/issues/${n}/claim`), body),
+
+  // ---- per repo: factories (PHASE 3 — the build deletes these), agents, checks (phase 1)
   listFactories: (repo: string) => req<FactorySummary[]>('GET', r(repo, '/factories')),
   getFactory: (repo: string, name: string) => req<FactoryDetail>('GET', r(repo, `/factories/${enc(name)}`)),
   createFactory: (repo: string, body: CreateFactoryRequest) => req<FactoryDetail>('POST', r(repo, '/factories'), body),
@@ -72,6 +107,7 @@ export const api = {
   getCheck: (repo: string, id: number) => req<CheckDetail>('GET', r(repo, `/checks/${id}`)),
 
   // ---- per repo: runtime (phase 2, docs/phase2.md §10)
+  /** PHASE 3 (removed by the build: boards are per workflow) */
   getBoard: (repo: string) => req<Board>('GET', r(repo, '/board')),
   sync: (repo: string) => req<RuntimeStatus>('POST', r(repo, '/sync')),
   getIssue: (repo: string, n: number) => req<IssueDetail>('GET', r(repo, `/issues/${n}`)),
@@ -121,8 +157,15 @@ export const qk = {
   machineDoctor: ['machine-doctor'] as const,
   fsComplete: (prefix: string) => ['fs', 'complete', prefix] as const,
   fsInspect: (path: string) => ['fs', 'inspect', path] as const,
+  workflowTypes: ['workflow-types'] as const,
   // per repo
   repo: (repo: string) => ['repo', repo] as const,
+  // phase 4: workflows
+  workflows: (repo: string) => ['repo', repo, 'workflows'] as const,
+  /** prefix of everything about one workflow (detail, versions, board) */
+  workflow: (repo: string, id: string) => ['repo', repo, 'workflow', id] as const,
+  workflowVersion: (repo: string, id: string, n: number) => ['repo', repo, 'workflow', id, 'version', n] as const,
+  workflowBoard: (repo: string, id: string) => ['repo', repo, 'workflow', id, 'board'] as const,
   factories: (repo: string) => ['repo', repo, 'factories'] as const,
   factory: (repo: string, name: string) => ['repo', repo, 'factory', name] as const,
   agents: (repo: string) => ['repo', repo, 'agents'] as const,

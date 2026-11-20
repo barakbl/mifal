@@ -256,7 +256,11 @@ export interface RunRecord {
   seq: number
   kind: RunKind
   status: RunStatus
+  /** PHASE 3 (removed by the build) */
   factory_name: string | null
+  /** phase 4: null for explore runs */
+  workflow_id: string | null
+  workflow_version: number | null
   issue: IssueRef | null
   branch: string | null
   base_branch: string | null
@@ -337,7 +341,10 @@ export interface RunSummary {
   seq: number
   kind: RunKind
   status: RunStatus
+  /** PHASE 3 (removed by the build) */
   factory_name: string | null
+  workflow_id: string | null
+  workflow_version: number | null
   issue: IssueRef | null
   created_at: string
   started_at: string | null
@@ -390,13 +397,23 @@ export interface BoardCard {
   queue_pos: number | null
   run: CardRun | null
   feedback_pending: boolean
+  /** phase 4: claiming workflow (null = unclaimed) */
+  workflow_id: string | null
+  /** bare trigger label, no workflow could be chosen */
+  needs_workflow: boolean
 }
 
-export type SetupNeed = 'no_active_factory' | 'no_repo' | 'gh_missing' | 'gh_auth' | 'git_missing'
+export type SetupNeed =
+  | 'no_active_workflow' | 'no_repo' | 'gh_missing' | 'gh_auth' | 'git_missing'
+  /** PHASE 3 (removed by the build) */
+  | 'no_active_factory'
 export interface RuntimeStatus {
   state: RuntimeState
   external_owner: string | null
+  /** PHASE 3 (removed by the build) */
   active_factory: string | null
+  /** phase 4 */
+  active_workflows: string[]
   repo: string | null
   running: number
   queued: number
@@ -410,6 +427,10 @@ export interface RuntimeStatus {
 
 export interface Board {
   repo: string | null
+  /** phase 4: the workflow this board belongs to and its active version */
+  workflow: string | null
+  workflow_version: number | null
+  /** PHASE 3 (removed by the build) */
   active_factory: string | null
   columns: BoardColumn[]
   cards: BoardCard[]
@@ -453,7 +474,9 @@ export interface StepDetail {
 
 export interface TracePage { entries: TraceEntry[]; next_offset: number; done: boolean }
 
-export interface MoveIssueRequest { to: 'backlog' | 'ready'; before?: number | null }
+/** phase 4: `workflow` is required for 'ready' (the claiming workflow) */
+export interface MoveIssueRequest { to: 'backlog' | 'ready'; workflow?: string | null; before?: number | null }
+export interface ClaimIssueRequest { workflow: string }
 export interface RetryRequest { mode: 'scratch' | 'resume' }
 export interface ActiveFactoryRequest { name: string }
 
@@ -478,12 +501,14 @@ export interface DoctorReport { checks: DoctorCheck[]; ok: boolean }
 
 /** Phase 3: every repo event carries `repo`; `repos` is global (registry / repo state changed). */
 export type ServerEvent =
-  | { type: 'board'; repo: string }
+  | { type: 'board'; repo: string; workflow: string | null }
   | { type: 'runtime'; repo: string }
   | { type: 'run'; repo: string; ticket: string; seq: number }
   | { type: 'step'; repo: string; ticket: string; seq: number; step: string }
   | { type: 'trace'; repo: string; ticket: string; seq: number; step: string; offset: number }
   | { type: 'repos' }
+  | { type: 'workflows'; repo: string }
+  | { type: 'types' }
 
 // =============================================================================================
 // Phase 3: multi-repo (docs/multirepo.md) — mirrors server/src/mifal/schemas.py
@@ -519,6 +544,8 @@ export interface RepoSettings {
   max_concurrent: number | null
   default_model: string | null
   limits: RuntimeLimitsOverride
+  /** phase 4: null = first active `dev` workflow */
+  default_workflow: string | null
 }
 
 export interface RepoSettingsView {
@@ -553,6 +580,8 @@ export interface RepoSummary {
   counts: RepoCounts
   /** queued/running runs, newest first, ≤5 */
   live: RunSummary[]
+  /** phase 4: per active workflow */
+  workflows: WorkflowCounts[]
 }
 
 export interface RepoList {
@@ -588,3 +617,106 @@ export interface PathCompletion { prefix: string; entries: PathEntry[] }
 export interface AddRepoRequest { path: string; id?: string | null; name?: string | null; explore: boolean }
 export interface AddRepoResult { repo: RepoSummary; explore_run: RunSummary | null; notes: string[] }
 export interface UpdateRepoRequest { id?: string; name?: string; path?: string; position?: number }
+
+// =============================================================================================
+// Phase 4: workflows (docs/workflows.md) — mirrors server/src/mifal/schemas.py. `Factory`/`FactoryNode`/
+// `FactoryEdge` above are renamed by the build to `WorkflowGraph` (nodes/edges only) / `WorkflowNode` / `WorkflowEdge`.
+// =============================================================================================
+
+export const WORKFLOW_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/
+export const TYPE_ID_RE = /^[a-z0-9][a-z0-9-]{0,39}$/
+export const CLAIM_LABEL_PREFIX = 'mifal:wf:'
+
+export const WORKFLOW_ICONS = [
+  'code', 'gauge', 'bug', 'shield', 'rocket', 'book-open', 'flask-conical', 'chart-line', 'database', 'globe',
+  'palette', 'wrench', 'zap', 'file-text', 'message-square', 'package', 'git-pull-request', 'bot',
+  'sparkles', 'layers', 'activity', 'bell', 'lock', 'search',
+] as const
+export type WorkflowIcon = (typeof WORKFLOW_ICONS)[number]
+export const WORKFLOW_COLORS = ['slate', 'blue', 'green', 'amber', 'red', 'violet', 'pink', 'teal'] as const
+export type WorkflowColor = (typeof WORKFLOW_COLORS)[number]
+
+export interface WorkflowGraph {
+  schema_version: 1 | 2
+  nodes: FactoryNode[]
+  edges: FactoryEdge[]
+}
+
+export interface WorkflowMeta {
+  id: string
+  name: string
+  /** required, one line */
+  description: string
+  type: string
+  created_at: string
+  /** null = inactive (no board, takes no issues) */
+  active_version: number | null
+  /** unclaimed issues must carry ALL of these to show on this workflow's backlog */
+  filter_labels: string[]
+}
+
+export interface WorkflowVersionInfo { version: number; created_at: string; note: string | null; node_count: number }
+export interface WorkflowVersion extends WorkflowVersionInfo { graph: WorkflowGraph }
+
+export interface WorkflowCounts {
+  workflow: string
+  name: string
+  type: string
+  active_version: number | null
+  backlog: number
+  ready: number
+  running: number
+  failed: number
+  in_review: number
+  done: number
+}
+
+export interface WorkflowSummary {
+  meta: WorkflowMeta
+  /** null = no version yet */
+  latest_version: number | null
+  has_draft: boolean
+  draft_updated_at: string | null
+  node_count: number
+  counts: WorkflowCounts
+  /** activation problems of the active version; [] when fine or inactive */
+  issues: ValidationIssue[]
+}
+
+export interface WorkflowDetail extends WorkflowSummary {
+  /** ascending */
+  versions: WorkflowVersionInfo[]
+  draft: WorkflowGraph | null
+  /** graph of the latest version (the editor's base when there is no draft) */
+  latest: WorkflowGraph | null
+  import_skipped: string[]
+}
+
+interface CreateWorkflowBase { id: string; name: string; description: string; type: string }
+export type CreateWorkflowRequest =
+  | (CreateWorkflowBase & { source: 'template' })
+  | (CreateWorkflowBase & { source: 'empty' })
+  | (CreateWorkflowBase & { source: 'copy'; copy_from: string })
+  | (CreateWorkflowBase & { source: 'import'; from_repo: string; from_workflow: string; from_version?: number | null })
+  | (CreateWorkflowBase & { source: 'content'; graph: WorkflowGraph })
+
+export interface UpdateWorkflowRequest {
+  name?: string
+  description?: string
+  type?: string
+  filter_labels?: string[]
+}
+export interface PublishRequest { graph: WorkflowGraph; note?: string | null; activate: boolean }
+export interface SetActiveVersionRequest { version: number | null }
+
+export interface WorkflowType {
+  id: string
+  name: string
+  icon: WorkflowIcon
+  color: WorkflowColor
+  builtin: boolean
+  has_template: boolean
+}
+export interface CreateWorkflowTypeRequest { id?: string | null; name: string; icon: WorkflowIcon; color: WorkflowColor }
+export interface UpdateWorkflowTypeRequest { name?: string; icon?: WorkflowIcon; color?: WorkflowColor }
+export interface TypeUsage { repo: string; workflow: string }

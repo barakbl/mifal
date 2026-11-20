@@ -49,16 +49,30 @@ export function applyServerEvent(qc: QueryClient, e: ServerEvent) {
     queue(qc, qk.repos)
     return
   }
+  if (e.type === 'types') {
+    queue(qc, qk.workflowTypes)
+    return
+  }
   const repo = e.repo
+  if (e.type === 'workflows') {
+    queue(qc, qk.workflows(repo))
+    queue(qc, ['repo', repo, 'workflow']) // every workflow's detail, versions and board
+    queue(qc, qk.repos) // tab/overview counts and active workflows
+    return
+  }
   // overview counts, live runs, switcher dots (step/trace events change none of those)
   if (e.type === 'board' || e.type === 'runtime' || e.type === 'run') queue(qc, qk.repos)
   switch (e.type) {
     case 'board':
-      queue(qc, qk.board(repo))
+      // phase 4: boards are per workflow; `workflow: null` = every board of the repo
+      queue(qc, e.workflow ? qk.workflowBoard(repo, e.workflow) : ['repo', repo, 'workflow'])
+      queue(qc, qk.workflows(repo)) // tab counts
+      queue(qc, qk.board(repo)) // PHASE 3 (removed by the build)
       break
     case 'runtime':
       queue(qc, qk.runtime(repo))
-      queue(qc, qk.board(repo))
+      queue(qc, ['repo', repo, 'workflow'])
+      queue(qc, qk.board(repo)) // PHASE 3 (removed by the build)
       break
     case 'run':
       // the record and its activity feed; step details and files change only with their own `step` events
