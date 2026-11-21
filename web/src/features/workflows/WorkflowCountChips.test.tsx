@@ -23,6 +23,13 @@ describe('WorkflowCountChips', () => {
     expect(screen.getByTestId('workflow-count-b')).toHaveTextContent('0')
   })
 
+  it('names the workflows when asked (two of one type look alike otherwise)', async () => {
+    const list = ['a', 'b'].map((id) => wf(id, 1).counts)
+    renderApp(<WorkflowCountChips repo="widgets" workflows={list} names />)
+    expect(await screen.findByTestId('workflow-count-a')).toHaveTextContent(list[0].name)
+    expect(screen.getByTestId('workflow-count-b')).toHaveTextContent(list[1].name)
+  })
+
   it('collapses the overflow', async () => {
     const list = ['a', 'b', 'c'].map((id) => wf(id, 1).counts)
     renderApp(<WorkflowCountChips repo="widgets" workflows={list} max={2} />)

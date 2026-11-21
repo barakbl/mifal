@@ -75,16 +75,17 @@ test.describe('multi-repo settings', () => {
     expect(after.overrides.limits?.run_max_cost_usd ?? null).toBeNull()
   })
 
-  test('repo settings: detected GitHub repo, active factory and engine rows render', async ({ page }) => {
+  test('repo settings: detected GitHub repo, default workflow and engine rows render', async ({ page }) => {
     await page.goto(rp('/settings'))
     await expect(page.getByTestId('repo-id')).toHaveText('alpha')
     await expect(page.getByTestId('repo-github')).toContainText('acme/widgets')
-    await expect(page.getByTestId('settings-active-factory')).toBeVisible()
+    await expect(page.getByTestId('settings-default-workflow')).toBeVisible()
     await expect(page.getByTestId('settings-pause')).toBeVisible()
     await expect(page.getByTestId('danger-remove')).toBeVisible()
   })
 
   test('rename a repo id: the old URL is gone, the new one works; then remove it', async ({ page, request }) => {
+    test.setTimeout(120_000) // hub operations are slow while other specs' runs are busy
     const add = await request.post('/api/repos', { data: { path: EPSILON.dir, explore: false } })
     expect(add.status(), await add.text()).toBe(201)
     await page.goto('/r/epsilon')
@@ -96,7 +97,7 @@ test.describe('multi-repo settings', () => {
     await row.getByRole('button', { name: 'Rename epsilon' }).click()
     await page.getByTestId('rename-id').fill('epsilon-2')
     await page.getByTestId('rename-submit').click()
-    await expect(page.getByTestId('rename-form')).toBeHidden({ timeout: 15_000 })
+    await expect(page.getByTestId('rename-form')).toBeHidden({ timeout: 60_000 })
     // reload: the list reflects the new id
     await page.goto('/settings')
     const renamed = page.locator('[data-testid="repo-row"][data-repo="epsilon-2"]')

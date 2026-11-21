@@ -832,7 +832,8 @@ class RunExecutor:
             r.explore = await asyncio.to_thread(explorer.materialize, self.env.project, out, self.env.engine, step_dir)
         except Exception as exc:
             raise RunFailure("step_error", f"Could not write the explorer results: {exc}", step.id) from exc
-        step.summary = f"Created draft workflow {r.explore.workflow_id} · {len(r.explore.files)} files"
+        step.summary = f"Created inactive workflow {r.explore.workflow_id} · {len(r.explore.files)} files"
+        self.env.bus.workflows()  # the Workflows page lists it right away
         return "done"
 
     # ---- watchdog --------------------------------------------------------------------------

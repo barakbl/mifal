@@ -277,12 +277,14 @@ describe('BoardPage', () => {
     const { HttpError } = await import('@/lib/api/client')
     const { toast } = await import('sonner')
     const spy = vi.spyOn(toast, 'error').mockImplementation(() => 1)
-    m.moveIssue.mockRejectedValue(new HttpError(409, 'claimed by workflow bugs', { detail: 'claimed by workflow bugs', reason: 'claimed', workflow: 'bugs' }))
+    // the server's body (api/runtime_routes.issue_error_response): `owner` names the claiming workflow
+    const detail = 'This issue is claimed by workflow \'bugs\'; use "Move to workflow" first'
+    m.moveIssue.mockRejectedValue(new HttpError(409, detail, { detail, reason: 'claimed', owner: 'bugs' }))
     setup(makeBoard())
     await userEvent.click(await screen.findByTestId('card-menu-1'))
     await userEvent.click(await screen.findByTestId('action-send_ready'))
     await waitFor(() => expect(spy).toHaveBeenCalled())
-    expect(spy.mock.calls[0][1]).toMatchObject({ action: { label: 'Open board' } })
+    expect(spy.mock.calls[0][1]).toMatchObject({ action: { label: 'Open board' }, description: expect.stringContaining('“bugs”') })
     spy.mockRestore()
   })
 

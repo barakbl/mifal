@@ -27,7 +27,7 @@ from ..schemas import (
     CreateWorkflowRequest,
     CreateWorkflowTemplate,
     DraftSaved,
-    MoveIssueRequestV4,
+    MoveIssueRequest,
     PublishRequest,
     SetActiveVersionRequest,
     UpdateWorkflowRequest,
@@ -163,7 +163,12 @@ def list_workflows(request: Request) -> list[WorkflowSummary]:
     ctx = ctx_of(request)
     store = ctx.workflows
     counts = _counts_by_id(get_hub(request), ctx)
-    out = [summarize(ctx, m, counts) for m in store.list()]
+    out: list[WorkflowSummary] = []
+    for m in store.list():
+        try:
+            out.append(summarize(ctx, m, counts))
+        except WorkflowNotFound:  # deleted while we listed
+            continue
     out.sort(key=lambda s: (s.meta.active_version is None, s.meta.name.lower()))
     return out
 
@@ -174,7 +179,7 @@ def create_workflow(body: CreateWorkflowRequest, request: Request) -> WorkflowDe
     store = ctx.workflows
     _require_known_type(body.type, request)
     if store.exists(body.id):
-        raise HTTPException(409, f"workflow {body.id!r} already exists")
+        raise ApiError(409, f"workflow {body.id!r} already exists", "workflow_exists")
     skipped: list[str] = []
     graph_: WorkflowGraph | None = None
     if isinstance(body, CreateWorkflowEmpty):
@@ -201,7 +206,7 @@ def create_workflow(body: CreateWorkflowRequest, request: Request) -> WorkflowDe
                 404, f"workflow {body.from_workflow!r} not found in repo {body.from_repo!r}"
             ) from exc
         except WorkflowExists as exc:
-            raise HTTPException(409, f"workflow {body.id!r} already exists") from exc
+            raise ApiError(409, f"workflow {body.id!r} already exists", "workflow_exists") from exc
         _publish_workflows(ctx)
         return detail_of(request, body.id, skipped=skipped)
     else:
@@ -213,7 +218,7 @@ def create_workflow(body: CreateWorkflowRequest, request: Request) -> WorkflowDe
     try:
         store.create(meta, graph_)
     except WorkflowExists as exc:  # lost a race
-        raise HTTPException(409, f"workflow {body.id!r} already exists") from exc
+        raise ApiError(409, f"workflow {body.id!r} already exists", "workflow_exists") from exc
     _publish_workflows(ctx)
     return detail_of(request, body.id, skipped=skipped)
 
@@ -349,7 +354,7 @@ def _inactive(exc: Exception) -> ApiError:
 
 
 @router.post("/issues/{number}/move")
-async def move_issue(number: IssueParam, body: MoveIssueRequestV4, request: Request) -> Board:
+async def move_issue(number: IssueParam, body: MoveIssueRequest, request: Request) -> Board:
     ctx = ctx_of(request)
     runtime = _runtime(request)
     if body.to == "ready" and not body.workflow:
@@ -366,7 +371,10 @@ async def move_issue(number: IssueParam, body: MoveIssueRequestV4, request: Requ
     wf = body.workflow or board_wf
     if wf is None:
         raise HTTPException(409, "the issue has no workflow board to show")
-    return await asyncio.to_thread(board_mod.build_board, ctx.project, ctx.engine, runtime, wf)
+    try:
+        return await asyncio.to_thread(board_mod.build_board, ctx.project, ctx.engine, runtime, wf)
+    except WorkflowInactive as exc:  # returned from a workflow that is draining: the move happened, it has no board
+        raise _inactive(exc) from exc
 
 
 @router.post("/issues/{number}/claim", status_code=204)

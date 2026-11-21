@@ -12,7 +12,7 @@ from mifal.board import build_board
 from mifal.db import IssueRow
 from mifal.runtime.agent_fake import FakeAgentRunner
 from mifal.runtime.engine import ActivationFailed, IssueClaimedElsewhere, WorkflowInactive
-from mifal.schemas import MoveIssueRequestV4 as Move
+from mifal.schemas import MoveIssueRequest as Move
 from mifal.schemas import RepoSettings, WorkflowGraph
 from mifal.settings import save_repo_settings
 from mifal.workflows import WorkflowNotFound, WorkflowStore

@@ -5,7 +5,7 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import type { RepoCounts, RepoList, RepoSummary, RuntimeStatus } from '@/lib/api/types'
 
 export const RUNTIME: RuntimeStatus = {
-  state: 'running', external_owner: null, active_factory: 'default', active_workflows: ['default'], repo: 'acme/widgets', running: 0, queued: 0,
+  state: 'running', external_owner: null, active_workflows: ['default'], repo: 'acme/widgets', running: 0, queued: 0,
   max_concurrent: 3, last_sync_at: null, sync_error: null, poll_interval_override_s: null, needs_setup: [],
 }
 const COUNTS: RepoCounts = { backlog: 0, ready: 0, running: 0, failed: 0, in_review: 0, done: 0 }

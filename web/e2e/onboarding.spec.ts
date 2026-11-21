@@ -1,11 +1,11 @@
-// Onboarding (no active factory), the paused / sync-error banners, the runtime popover and server error messages.
+// Onboarding (no active workflow), the paused / sync-error banners, the runtime popover and server error messages.
 // The e2e server is shared by every spec, so these states are arranged with `page.route` mocks on top of the real
-// responses instead of changing the real runtime (pausing it or clearing the active factory would break other specs).
+// responses instead of changing the real runtime (pausing it or deactivating the workflow would break other specs).
 import { test, expect, type Page } from '@playwright/test'
-import { rp } from './helpers'
+import { wp } from './helpers'
 
-interface RuntimeJson { state: string; sync_error: string | null; needs_setup: string[]; active_factory: string | null; [k: string]: unknown }
-interface BoardJson { runtime: RuntimeJson; active_factory: string | null; columns: { id: string; kind: string }[]; [k: string]: unknown }
+interface RuntimeJson { state: string; sync_error: string | null; needs_setup: string[]; active_workflows: string[]; [k: string]: unknown }
+interface BoardJson { runtime: RuntimeJson; columns: { id: string; kind: string }[]; [k: string]: unknown }
 
 async function mockRuntime(page: Page, patch: (r: RuntimeJson) => void, board?: (b: BoardJson) => void) {
   await page.route('**/api/repos/alpha/runtime', async (route) => {
@@ -17,7 +17,7 @@ async function mockRuntime(page: Page, patch: (r: RuntimeJson) => void, board?: 
       await route.fulfill({ response: res, json: r })
     } catch { /* page closed */ }
   })
-  await page.route('**/api/repos/alpha/board', async (route) => {
+  await page.route('**/api/repos/alpha/workflows/default/board', async (route) => {
     try {
       const res = await route.fetch()
       const b = (await res.json()) as BoardJson
@@ -28,21 +28,20 @@ async function mockRuntime(page: Page, patch: (r: RuntimeJson) => void, board?: 
   })
 }
 
-const noFactory = (r: RuntimeJson) => {
-  r.active_factory = null
-  r.needs_setup = ['no_active_factory']
+const noWorkflow = (r: RuntimeJson) => {
+  r.active_workflows = []
+  r.needs_setup = ['no_active_workflow']
   r.state = 'running'
   r.sync_error = null
 }
 const onlyBaseColumns = (b: BoardJson) => {
-  b.active_factory = null
   b.columns = b.columns.filter((c) => ['backlog', 'ready', 'done', 'failed'].includes(c.kind))
 }
 
 function exploreRun(status: string) {
   const now = new Date().toISOString()
   return {
-    ticket: 'explore', seq: 1, kind: 'explore', status, factory_name: null, issue: null, created_at: now,
+    ticket: 'explore', seq: 1, kind: 'explore', status, workflow_id: null, issue: null, created_at: now,
     started_at: now, finished_at: null, duration_ms: null, cost_usd: 0, error: null, pr: null, current: ['Explore'],
   }
 }
@@ -54,8 +53,8 @@ test.afterEach(async ({ page }) => {
 })
 
 test.describe('onboarding', () => {
-  test('no active factory shows the setup screen; Explore starts the explorer and shows progress', async ({ page }) => {
-    await mockRuntime(page, noFactory, onlyBaseColumns)
+  test('no active workflow shows the setup screen; Explore starts the explorer and shows progress', async ({ page }) => {
+    await mockRuntime(page, noWorkflow, onlyBaseColumns)
     let started = false
     await page.route('**/api/repos/alpha/runs?ticket=explore', (route) => route.fulfill({ json: started ? [exploreRun('running')] : [] }))
     await page.route('**/api/repos/alpha/explore', (route) => {
@@ -63,10 +62,10 @@ test.describe('onboarding', () => {
       return route.fulfill({ json: exploreRun('queued') })
     })
 
-    await page.goto(rp())
+    await page.goto(wp())
     const screen = page.getByTestId('onboarding')
     await expect(screen).toBeVisible()
-    await expect(screen.getByRole('heading', { name: 'Set up your factory' })).toBeVisible()
+    await expect(screen.getByRole('heading', { name: 'Set up a workflow' })).toBeVisible()
     await expect(page.getByTestId('use-default')).toBeVisible()
     await expect(page.getByTestId('runtime-pill')).toContainText(/setup/i)
 
@@ -74,30 +73,33 @@ test.describe('onboarding', () => {
     await expect(page.getByTestId('explore-running')).toBeVisible()
   })
 
-  test('a finished exploration links to the drafted factory', async ({ page }) => {
-    await mockRuntime(page, noFactory, onlyBaseColumns)
+  test('a finished exploration links to the drafted workflow', async ({ page }) => {
+    await mockRuntime(page, noWorkflow, onlyBaseColumns)
     const done = { ...exploreRun('succeeded'), finished_at: new Date().toISOString(), current: [] }
     await page.route('**/api/repos/alpha/runs?ticket=explore', (route) => route.fulfill({ json: [done] }))
     await page.route('**/api/repos/alpha/runs/explore/1', (route) =>
-      route.fulfill({ json: { record: { ...done, explore: { factory_name: 'widgets', files: ['.mifal/factories/widgets/factory.yaml'] } } } }),
+      route.fulfill({ json: { record: { ...done, explore: { workflow_id: 'widgets', files: ['.mifal/workflows/widgets/versions/v1.yaml'] } } } }),
     )
-    await page.goto(rp())
+    await page.goto(wp())
     await expect(page.getByTestId('explore-done')).toBeVisible()
     await expect(page.getByTestId('review-draft')).toBeEnabled()
   })
 
-  test('“Use the default template” reports activation errors inline', async ({ page }) => {
-    await mockRuntime(page, noFactory, onlyBaseColumns)
-    await page.route('**/api/repos/alpha/runtime/active-factory', (route) =>
+  test('“Use the Development template” reports activation errors inline', async ({ page }) => {
+    await mockRuntime(page, noWorkflow, onlyBaseColumns)
+    await page.route('**/api/repos/alpha/workflows', (route) =>
+      route.request().method() === 'POST' ? route.fulfill({ status: 201, json: { meta: { id: 'development' }, latest_version: 1 } }) : route.fallback(),
+    )
+    await page.route('**/api/repos/alpha/workflows/development/active', (route) =>
       route.fulfill({
         status: 422,
         json: {
-          detail: "Factory 'default' has 1 error: Agent node 'Coder' has no agent",
+          detail: "Workflow 'development' has 1 error: Agent node 'Coder' has no agent",
           issues: [{ severity: 'error', code: 'agent-missing', message: "Agent node 'Coder' has no agent", node_id: 'n_code', edge_id: null }],
         },
       }),
     )
-    await page.goto(rp())
+    await page.goto(wp())
     await page.getByTestId('use-default').click()
     const error = page.getByTestId('activation-error')
     await expect(error).toBeVisible()
@@ -111,9 +113,9 @@ test.describe('board banners', () => {
     let resumed = false
     await page.route('**/api/repos/alpha/runtime/resume', async (route) => {
       resumed = true
-      await route.fulfill({ json: { state: 'running', external_owner: null, active_factory: 'default', repo: 'acme/widgets', running: 0, queued: 0, max_concurrent: 3, last_sync_at: null, sync_error: null, poll_interval_override_s: 1, needs_setup: [] } })
+      await route.fulfill({ json: { state: 'running', external_owner: null, active_workflows: ['default'], repo: 'acme/widgets', running: 0, queued: 0, max_concurrent: 3, last_sync_at: null, sync_error: null, poll_interval_override_s: 1, needs_setup: [] } })
     })
-    await page.goto(rp())
+    await page.goto(wp())
     const banners = page.getByTestId('board-banners')
     await expect(banners).toContainText('Runtime paused')
     await page.getByTestId('runtime-pill').click()
@@ -125,7 +127,7 @@ test.describe('board banners', () => {
 
   test('sync error banner shows the GitHub message and links to settings', async ({ page }) => {
     await mockRuntime(page, (r) => { r.state = 'running'; r.sync_error = 'GitHub returned HTTP 401 for GET repos/acme/widgets: Bad credentials' })
-    await page.goto(rp())
+    await page.goto(wp())
     const banners = page.getByTestId('board-banners')
     await expect(banners).toContainText('GitHub sync failed')
     await expect(banners).toContainText('Bad credentials')
@@ -137,7 +139,7 @@ test.describe('board banners', () => {
     test.skip(isMobile, 'card menus are covered on desktop')
     const detail = 'No GitHub repository is configured. Set it in Settings → Repository, or add a GitHub `origin` remote to this project, then try again.'
     await page.route('**/api/repos/alpha/issues/*/move', (route) => route.fulfill({ status: 409, json: { detail } }))
-    await page.goto(rp())
+    await page.goto(wp())
     const backlog = page.getByTestId('column-backlog')
     const first = backlog.locator('[data-testid^="card-"]').first()
     await first.hover()

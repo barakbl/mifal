@@ -7,6 +7,8 @@ const webDist = path.resolve(process.cwd(), 'dist')
 export default defineConfig({
   testDir: './e2e',
   fullyParallel: true,
+  // One shared server runs real (fake-agent) git work for every spec: 3 workers keep its API responsive.
+  workers: process.env.CI ? 2 : 3,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
   reporter: [['list'], ['html', { open: 'never' }]],
@@ -26,7 +28,7 @@ export default defineConfig({
       MIFAL_FAKE_AGENT: E2E_AGENT,
       MIFAL_POLL_INTERVAL_S: '1',
     },
-    reuseExistingServer: false,
+    reuseExistingServer: !!process.env.E2E_REUSE,
     timeout: 240_000,
     stdout: 'ignore',
     stderr: 'ignore',
@@ -40,7 +42,7 @@ export default defineConfig({
     {
       name: 'mobile',
       use: { ...devices['Pixel 7'] },
-      testMatch: [/mobile\.spec\.ts/, /theme\.spec\.ts/, /factories\.spec\.ts/, /board\.spec\.ts/, /onboarding\.spec\.ts/, /mobile-multirepo\.spec\.ts/],
+      testMatch: [/mobile\.spec\.ts/, /theme\.spec\.ts/, /workflows-page\.spec\.ts/, /board\.spec\.ts/, /onboarding\.spec\.ts/, /mobile-multirepo\.spec\.ts/],
     },
   ],
 })

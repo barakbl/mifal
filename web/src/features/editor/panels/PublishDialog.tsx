@@ -39,13 +39,18 @@ export function PublishDialog() {
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<{ detail: string; issues: ValidationIssue[] } | null>(null)
   const open = p.publishOpen
-  const wasActive = p.activeVersion != null
+  const activeNow = p.activeVersion != null
+  // Whether the workflow was active when the dialog opened. The default of "Activate now" and its hint both come from
+  // this one snapshot: the workflow detail can be refetched while the dialog is open (an SSE `workflows` event, a
+  // failed activation), and the hint must not flip to "This workflow is inactive" under a ticked box.
+  const [wasActive, setWasActive] = useState(activeNow)
 
   // fresh form every time the dialog opens
   useEffect(() => {
     if (open) {
       setNote('')
-      setActivate(wasActive)
+      setWasActive(activeNow)
+      setActivate(activeNow)
       setFailure(null)
       setBusy(false)
     }

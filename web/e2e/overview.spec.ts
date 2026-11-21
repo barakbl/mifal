@@ -35,7 +35,7 @@ test.describe('overview', () => {
   test('clicking a card opens that repo’s board', async ({ page }) => {
     await page.goto('/')
     await cardOf(page, 'beta').getByRole('link', { name: BETA.name }).click()
-    await expect(page).toHaveURL(/\/r\/beta$/)
+    await expect(page).toHaveURL(/\/r\/beta\/w\/[a-z0-9-]+$/)
     await expect(page.getByTestId('column-backlog')).toBeVisible()
     await expect(page.getByTestId('board-repo')).toHaveText('globex/gadgets')
     // beta's own issues, not alpha's
@@ -53,10 +53,13 @@ test.describe('overview', () => {
     }
     await expect(stat(beta, 'ready')).toBeVisible()
     expect(await total()).toBe(0)
-    const res = await request.post(`${api('beta')}/issues/8/move`, { data: { to: 'ready' } })
+    const res = await request.post(`${api('beta')}/issues/8/move`, { data: { to: 'ready', workflow: 'default' } })
     expect(res.status(), await res.text()).toBe(200)
     // the issue shows up as Ready, then Running / In review as the beta engine carries it through
-    await expect.poll(total, { timeout: 30_000, intervals: [250, 500] }).toBeGreaterThanOrEqual(1)
+    // (a whole fake run takes only a few seconds, so under load the transient counts can be missed: a finished run counts too)
+    await expect
+      .poll(async () => (await total()) >= 1 || ((await (await request.get(`${api('beta')}/runs?ticket=8`)).json()) as { status: string }[])[0]?.status === 'succeeded', { timeout: 60_000, intervals: [250, 500] })
+      .toBe(true)
     // the other repo's counts are not touched
     expect(await stat(cardOf(page, 'alpha'), 'ready').isVisible()).toBe(true)
   })

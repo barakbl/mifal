@@ -42,10 +42,11 @@ export function conflictReason(e: unknown): string | null {
   return typeof r === 'string' ? r : null
 }
 
-/** The workflow that owns an issue, from a 409 `claimed` error (body field, else the quoted id in the message). */
+/** The workflow that owns an issue, from a 409 `claimed` error (`owner` in the body, else the quoted id in the
+ * message "This issue is claimed by workflow 'bugs'; …"). */
 export function claimOwner(e: unknown): string | null {
-  const b = errorBody(e)
-  for (const k of ['workflow', 'claimed_by', 'owner', 'workflow_id']) if (typeof b[k] === 'string') return b[k] as string
+  const owner = errorBody(e).owner
+  if (typeof owner === 'string' && owner) return owner
   const m = e instanceof Error ? /['"`]([a-z0-9][a-z0-9-]*)['"`]/.exec(e.message) : null
   return m ? m[1] : null
 }
@@ -58,4 +59,10 @@ export function slugify(name: string, max = 64): string {
     .replace(/^-+|-+$/g, '')
     .slice(0, max)
     .replace(/-+$/g, '')
+}
+
+/** The workflow id the phase-4 migration gave a phase-3 factory name (server `initialize.slug_workflow_id`), for
+ * legacy `/f/:name` links: "Review.Flow" → "review-flow". */
+export function legacyWorkflowId(factoryName: string): string {
+  return slugify(factoryName) || 'workflow'
 }

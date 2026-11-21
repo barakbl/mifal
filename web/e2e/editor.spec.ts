@@ -1,9 +1,18 @@
 import { test, expect, type Page } from '@playwright/test'
-import { createFactory, openEditor, nodes, nodeCount, expectNodeCount, deleteFactory, uniqueName, api } from './helpers'
+import { createWorkflow, openEditor, nodes, nodeCount, expectNodeCount, deleteWorkflow, uniqueName, api, workflowDetail } from './helpers'
 
-/** Status is exposed as data-status; "Draft saved" / "Unsaved changes" must not count as saved. */
+/** Status is exposed as data-status: "saved" = no changes since the latest version; "draft" = autosaved draft. */
 async function expectSaved(page: Page) {
   await expect(page.getByTestId('save-status')).toHaveAttribute('data-status', 'saved')
+}
+
+/** Publish from the top bar (inactive test workflows: "Activate now" is unticked by default). */
+async function publish(page: Page, note = '') {
+  await page.getByTestId('publish-button').click()
+  await expect(page.getByTestId('publish-dialog')).toBeVisible()
+  if (note) await page.getByTestId('publish-note').fill(note)
+  await page.getByTestId('publish-submit').click()
+  await expect(page.getByTestId('publish-dialog')).toHaveCount(0)
 }
 
 async function runCommand(page: Page, query: string) {
@@ -18,10 +27,11 @@ async function runCommand(page: Page, query: string) {
 test.describe('editor (desktop)', () => {
   test.skip(({ isMobile }) => isMobile, 'desktop only')
 
-  test('add agent node, edit, connect, save, persist', async ({ page, request }) => {
-    const name = await createFactory(request, 'template')
-    await openEditor(page, name)
+  test('add agent node, edit, connect: autosaves a draft, then publishes v2', async ({ page, request }) => {
+    const id = await createWorkflow(request, 'template')
+    await openEditor(page, id)
     const before = await nodeCount(page)
+    await expectSaved(page)
 
     await page.getByTestId('palette-item-agent').click()
     await expectNodeCount(page, before + 1)
@@ -39,36 +49,47 @@ test.describe('editor (desktop)', () => {
     await page.locator('[data-testid^="connect-target-"]').first().click()
 
     await expect(page.getByTestId('save-status')).not.toHaveAttribute('data-status', 'saved')
-    await page.getByTestId('save-button').click()
-    await expectSaved(page)
+    // the draft autosaves (debounced) without any button
+    await expect.poll(async () => (await workflowDetail(request, id)).has_draft, { timeout: 10_000 }).toBe(true)
+    await expect(page.getByTestId('save-status')).toHaveAttribute('data-status', 'draft')
 
+    // a reload comes back on the draft
     await page.reload()
     await expect(page.getByTestId('editor-canvas')).toBeVisible()
     await expectNodeCount(page, before + 1)
-    await expect(page.getByTestId('draft-banner')).toHaveCount(0)
+    await expect(page.getByTestId('version-menu')).toContainText(/draft/i)
 
-    const body = await (await request.get(`${api()}/factories/${name}`)).json()
-    const agent = body.factory.nodes.find((n: { name: string }) => n.name === 'E2E Agent')
+    await publish(page, 'Added an agent')
+    await expectSaved(page)
+    await expect(page.getByTestId('version-menu')).toContainText('v2')
+    const d = await workflowDetail(request, id)
+    expect(d.latest_version).toBe(2)
+    expect(d.has_draft).toBe(false)
+    expect(d.meta.active_version).toBeNull()
+    const body = await (await request.get(`${api()}/workflows/${id}/versions/2`)).json()
+    expect(body.note).toBe('Added an agent')
+    const agent = body.graph.nodes.find((n: { name: string }) => n.name === 'E2E Agent')
     expect(agent?.type).toBe('agent')
     expect(agent?.agent).toBeTruthy()
-    expect(body.factory.edges.some((e: { source: string; outcome: string }) => e.source === agent.id && e.outcome === 'done')).toBe(true)
-    expect(body.draft).toBeNull()
-    await deleteFactory(request, name)
+    expect(body.graph.edges.some((e: { source: string; outcome: string }) => e.source === agent.id && e.outcome === 'done')).toBe(true)
+    await deleteWorkflow(request, id)
   })
 
-  test('saving with errors asks for confirmation', async ({ page, request }) => {
-    const name = await createFactory(request, 'template')
-    await openEditor(page, name)
+  test('publishing with errors warns, and can be published without activating', async ({ page, request }) => {
+    const id = await createWorkflow(request, 'template')
+    await openEditor(page, id)
     await page.getByTestId('palette-item-check').click() // no check chosen, no outgoing edges -> errors
-    await page.getByTestId('save-button').click()
-    await expect(page.getByTestId('confirm-save-dialog')).toBeVisible()
-    await page.getByTestId('save-anyway-button').click()
+    await page.getByTestId('publish-button').click()
+    await expect(page.getByTestId('publish-problems')).toBeVisible()
+    await page.getByTestId('publish-submit').click()
+    await expect(page.getByTestId('publish-dialog')).toHaveCount(0)
     await expectSaved(page)
-    await deleteFactory(request, name)
+    expect((await workflowDetail(request, id)).latest_version).toBe(2)
+    await deleteWorkflow(request, id)
   })
 
   test('undo and redo change the node count', async ({ page, request }) => {
-    const name = await createFactory(request, 'template')
+    const name = await createWorkflow(request, 'template')
     await openEditor(page, name)
     const before = await nodeCount(page)
     await page.getByTestId('palette-item-agent').click()
@@ -83,11 +104,11 @@ test.describe('editor (desktop)', () => {
     await expectNodeCount(page, before)
     await page.keyboard.press('ControlOrMeta+Shift+z')
     await expectNodeCount(page, before + 1)
-    await deleteFactory(request, name)
+    await deleteWorkflow(request, name)
   })
 
   test('validation pill reports errors; clicking an issue focuses the node', async ({ page, request }) => {
-    const name = await createFactory(request, 'template')
+    const name = await createWorkflow(request, 'template')
     await openEditor(page, name)
     await expect(page.getByTestId('validation-pill')).toHaveAttribute('data-errors', '0')
     await page.getByTestId('palette-item-check').click()
@@ -105,79 +126,46 @@ test.describe('editor (desktop)', () => {
     await expect(check).toHaveAttribute('data-selected', 'true')
     await expect(page.getByTestId('inspector-check-select')).toBeVisible()
     await expect(check).toBeInViewport()
-    await deleteFactory(request, name)
+    await deleteWorkflow(request, name)
   })
 
-  test('draft banner: restore and discard', async ({ page, request }) => {
-    const name = await createFactory(request, 'template')
-    await openEditor(page, name)
+  test('the draft survives a reload and can be discarded', async ({ page, request }) => {
+    const id = await createWorkflow(request, 'template')
+    await openEditor(page, id)
     const before = await nodeCount(page)
     await page.getByTestId('palette-item-agent').click()
     await expectNodeCount(page, before + 1)
-    // Wait for the 800ms debounced autosave to hit the server.
-    await expect
-      .poll(async () => ((await (await request.get(`${api()}/factories/${name}`)).json()).draft ? 1 : 0), { timeout: 10_000 })
-      .toBe(1)
+    // Wait for the debounced autosave to hit the server.
+    await expect.poll(async () => (await workflowDetail(request, id)).has_draft, { timeout: 10_000 }).toBe(true)
     await expect(page.getByTestId('save-status')).toHaveAttribute('data-status', 'draft')
 
-    // Restore
     await page.reload()
-    await expect(page.getByTestId('draft-banner')).toBeVisible()
-    await expectNodeCount(page, before)
-    await page.getByTestId('draft-restore').click()
     await expectNodeCount(page, before + 1)
 
-    // Discard: reload again, draft still exists since nothing was saved.
-    await page.reload()
-    await expect(page.getByTestId('draft-banner')).toBeVisible()
-    await page.getByTestId('draft-discard').click()
-    await expect(page.getByTestId('draft-banner')).toHaveCount(0)
+    // Discard goes through a confirm dialog and brings back the latest version.
+    await page.getByTestId('overflow-menu').click()
+    await page.getByTestId('discard-menu').click()
+    await expect(page.getByTestId('discard-dialog')).toBeVisible()
+    await page.getByTestId('discard-confirm').click()
     await expectNodeCount(page, before)
-    await expect.poll(async () => (await (await request.get(`${api()}/factories/${name}`)).json()).draft).toBeNull()
-    await deleteFactory(request, name)
+    await expectSaved(page)
+    await expect.poll(async () => (await workflowDetail(request, id)).has_draft).toBe(false)
+    await deleteWorkflow(request, id)
   })
 
   test('nodes exist on the seeded template', async ({ page, request }) => {
-    const name = await createFactory(request, 'template')
+    const name = await createWorkflow(request, 'template')
     await openEditor(page, name)
     await expect(nodes(page).first()).toBeVisible()
     await expect(page.getByTestId('editor-canvas').locator('[data-node-type="start"]')).toHaveCount(1)
     await expectNodeCount(page, 11)
-    await deleteFactory(request, name)
+    await deleteWorkflow(request, name)
   })
 
-  test('save as creates a copy with unsaved changes and opens it', async ({ page, request }) => {
-    const name = await createFactory(request, 'template')
-    const copy = uniqueName('saveas')
-    await openEditor(page, name)
-    const before = await nodeCount(page)
-    await page.getByTestId('palette-item-end').click()
-    await expectNodeCount(page, before + 1)
-
-    await page.getByTestId('save-as-button').click()
-    await page.getByTestId('save-as-name').fill(name) // taken
-    await page.getByTestId('save-as-submit').click()
-    await expect(page.getByTestId('save-as-dialog').getByRole('alert')).toContainText(/already exists/i)
-    await page.getByTestId('save-as-name').fill(copy)
-    await page.getByTestId('save-as-submit').click()
-
-    await expect(page).toHaveURL(new RegExp(`/f/${copy}$`))
-    await expectNodeCount(page, before + 1)
-    await expectSaved(page)
-    const saved = await (await request.get(`${api()}/factories/${copy}`)).json()
-    expect(saved.factory.name).toBe(copy)
-    expect(saved.factory.nodes).toHaveLength(before + 1)
-    // The original is untouched.
-    const orig = await (await request.get(`${api()}/factories/${name}`)).json()
-    expect(orig.factory.nodes).toHaveLength(before)
-    await deleteFactory(request, name)
-    await deleteFactory(request, copy)
-  })
-
-  test('copy and paste nodes (also across factories), with fresh ids', async ({ page, request, context }) => {
+  test('copy and paste nodes (also across workflows), with fresh ids', async ({ page, request, context }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write'])
-    const a = await createFactory(request, 'template')
-    const b = await createFactory(request, 'empty')
+    const a = await createWorkflow(request, 'template')
+    const b = await createWorkflow(request, 'empty')
     await openEditor(page, a)
     const before = await nodeCount(page)
     const agents = page.getByTestId('editor-canvas').locator('[data-node-type="agent"]')
@@ -196,50 +184,54 @@ test.describe('editor (desktop)', () => {
     const [b1, b2] = [await planner.boundingBox(), await sel.boundingBox()]
     expect(b1 && b2 && (b1.x !== b2.x || b1.y !== b2.y)).toBe(true)
 
-    // Paste into a different factory.
+    // Paste into a different workflow.
     await openEditor(page, b)
-    await expectNodeCount(page, 0)
-    await page.getByTestId('editor-canvas').click({ position: { x: 40, y: 40 } })
+    await expectNodeCount(page, 2) // an empty workflow's draft is Start -> End
+    await page.getByTestId('editor-canvas').click({ position: { x: 40, y: 400 } })
     await page.keyboard.press('ControlOrMeta+v')
-    await expectNodeCount(page, 1)
+    await expectNodeCount(page, 3)
     await expect(page.getByTestId('node-n_plan')).toHaveCount(0)
     await expect(page.getByTestId('editor-canvas')).toContainText('Planner')
-    await deleteFactory(request, a)
-    await deleteFactory(request, b)
+    await deleteWorkflow(request, a)
+    await deleteWorkflow(request, b)
   })
 
   test('auto-layout arranges nodes left to right and keeps them in view', async ({ page, request }) => {
-    const name = uniqueName('layout')
-    const tpl = await (await request.get(`${api()}/factories/default`)).json()
+    const id = uniqueName('layout').toLowerCase()
+    const tpl = await workflowDetail(request, 'default')
     // Scramble positions: stack everything on one spot.
-    const factory = { ...tpl.factory, name, nodes: tpl.factory.nodes.map((n: object, i: number) => ({ ...n, position: { x: (i % 2) * 40, y: i * 30 } })) }
-    expect((await request.post(`${api()}/factories`, { data: { name, source: 'content', factory } })).status()).toBe(201)
-    await openEditor(page, name)
+    const graph = { ...tpl.latest!, nodes: tpl.latest!.nodes.map((n, i) => ({ ...n, position: { x: (i % 2) * 40, y: i * 30 } })) }
+    const res = await request.post(`${api()}/workflows`, { data: { id, name: id, description: 'layout test', type: 'dev', source: 'content', graph } })
+    expect(res.status(), await res.text()).toBe(201)
+    await openEditor(page, id)
 
     await page.getByTestId('autolayout-button').click()
     await expect(page.getByTestId('save-status')).not.toHaveAttribute('data-status', 'saved')
-    // Wait for the animation, then save and inspect the stored positions.
+    // Wait for the animation, then publish and inspect the stored positions.
     await expect(async () => {
-      await page.getByTestId('save-button').click()
-      await expectSaved(page)
+      await page.getByTestId('publish-button').click()
+      await expect(page.getByTestId('publish-dialog')).toBeVisible({ timeout: 2_000 })
     }).toPass()
-    const saved = (await (await request.get(`${api()}/factories/${name}`)).json()).factory
-    const x = (id: string) => saved.nodes.find((n: { id: string }) => n.id === id).position.x
+    await page.getByTestId('publish-submit').click()
+    await expect(page.getByTestId('publish-dialog')).toHaveCount(0)
+    await expectSaved(page)
+    const saved = (await (await request.get(`${api()}/workflows/${id}/versions/2`)).json()).graph
+    const x = (nid: string) => saved.nodes.find((n: { id: string }) => n.id === nid).position.x
     const chain = ['n_start', 'n_plan', 'n_code', 'n_tests', 'n_lint', 'n_rev_code', 'n_join', 'n_end']
     for (let i = 1; i < chain.length; i++) expect(x(chain[i])).toBeGreaterThan(x(chain[i - 1]))
     // the four parallel reviewers share one layer (column)
     const reviewers = ['n_rev_code', 'n_rev_ui', 'n_rev_ux', 'n_rev_sec']
     expect(new Set(reviewers.map(x)).size).toBe(1)
     // fit view ran: every node is inside the canvas
-    for (const id of [...chain, ...reviewers]) await expect(page.getByTestId(`node-${id}`)).toBeInViewport()
+    for (const nid of [...chain, ...reviewers]) await expect(page.getByTestId(`node-${nid}`)).toBeInViewport()
     // undoable as one step
     await page.getByTestId('undo-button').click()
     await expect(page.getByTestId('save-status')).not.toHaveAttribute('data-status', 'saved')
-    await deleteFactory(request, name)
+    await deleteWorkflow(request, id)
   })
 
   test('command palette runs editor commands', async ({ page, request }) => {
-    const name = await createFactory(request, 'template')
+    const name = await createWorkflow(request, 'template')
     await openEditor(page, name)
     const before = await nodeCount(page)
     await runCommand(page, 'Add Agent node')
@@ -252,24 +244,28 @@ test.describe('editor (desktop)', () => {
     await page.getByTestId('editor-canvas').click({ position: { x: 20, y: 20 } })
     await page.keyboard.press('?')
     await expect(page.getByTestId('shortcuts-dialog')).toBeVisible()
-    await deleteFactory(request, name)
+    await deleteWorkflow(request, name)
   })
 
-  test('unsaved changes guard programmatic navigation (command palette)', async ({ page, request }) => {
-    const name = await createFactory(request, 'template')
-    await openEditor(page, name)
+  // Autosave makes leaving safe; the guard only applies while the draft could not be saved (simulated by failing the PUT).
+  test('leave guard while the draft cannot be saved (command palette and back button)', async ({ page, request }) => {
+    const id = await createWorkflow(request, 'template')
+    await openEditor(page, id)
+    await page.route(`**/api/repos/alpha/workflows/${id}/draft`, (route) => route.fulfill({ status: 500, json: { detail: 'disk full' } }))
     await page.getByTestId('palette-item-agent').click()
+    await expect(page.getByTestId('save-status')).toHaveAttribute('data-status', 'error', { timeout: 15_000 })
 
-    await runCommand(page, 'Go to factories')
+    await runCommand(page, 'Go to Workflows')
     await expect(page.getByTestId('leave-dialog')).toBeVisible()
     await page.getByTestId('leave-stay').click()
-    await expect(page).toHaveURL(new RegExp(`/f/${name}$`))
+    await expect(page).toHaveURL(new RegExp(`/workflows/${id}$`))
 
     await page.getByTestId('back-button').click()
     await expect(page.getByTestId('leave-dialog')).toBeVisible()
     await page.getByTestId('leave-confirm').click()
-    await expect(page).toHaveURL(/\/factories$/)
-    await expect(page.getByTestId('new-factory-button')).toBeVisible()
-    await deleteFactory(request, name)
+    await expect(page).toHaveURL(/\/workflows$/)
+    await expect(page.getByTestId('new-workflow-button')).toBeVisible()
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+    await deleteWorkflow(request, id)
   })
 })

@@ -19,13 +19,13 @@ test.describe('settings page', () => {
   test('guards navigation with unsaved changes (repo settings)', async ({ page }) => {
     await page.goto(rp('/settings'))
     await page.getByTestId('settings-base-branch').fill('develop')
-    await page.getByTestId('nav-factories').click()
+    await page.getByTestId('nav-workflows').click()
     await expect(page.getByTestId('settings-leave-dialog')).toBeVisible()
     await page.getByTestId('settings-leave-stay').click()
     await expect(page).toHaveURL(/\/r\/alpha\/settings$/)
-    await page.getByTestId('nav-factories').click()
+    await page.getByTestId('nav-workflows').click()
     await page.getByTestId('settings-leave-confirm').click()
-    await expect(page).toHaveURL(/\/r\/alpha\/factories$/)
+    await expect(page).toHaveURL(/\/r\/alpha\/workflows$/)
   })
 
   test('renders repo health rows with a summary and re-checks', async ({ page }) => {

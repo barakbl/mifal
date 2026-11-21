@@ -148,7 +148,7 @@ export function RuntimePill({ className }: { className?: string }) {
   }
   const m = pillModel(data)
   const Icon = KIND_ICON[m.kind]
-  const setupOnlyWorkflow = data.needs_setup.length > 0 && data.needs_setup.every((n) => n === 'no_active_workflow' || n === 'no_active_factory')
+  const setupOnlyWorkflow = data.needs_setup.length > 0 && data.needs_setup.every((n) => n === 'no_active_workflow')
   const pulse = m.kind === 'running'
   return (
     <Popover open={open} onOpenChange={setOpen}>

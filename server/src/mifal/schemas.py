@@ -7,9 +7,6 @@ from typing import Annotated, Any, Literal, Union
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-FACTORY_NAME_PATTERN = r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$"
-FACTORY_NAME_RE = re.compile(FACTORY_NAME_PATTERN)
-
 NodeType = Literal["start", "agent", "check", "join", "end"]
 Outcome = Literal["done", "pass", "fail"]
 
@@ -20,9 +17,6 @@ NODE_OUTCOMES: dict[str, list[str]] = {
     "join": ["pass", "fail"],
     "end": [],
 }
-
-FactoryName = Annotated[str, Field(pattern=FACTORY_NAME_PATTERN)]
-
 
 class Position(BaseModel):
     x: float
@@ -64,80 +58,18 @@ class EndNode(_BaseNode):
     final_label: str | None = "mifal:done"
 
 
-FactoryNode = Annotated[
+WorkflowNode = Annotated[
     Union[StartNode, AgentNode, CheckNode, JoinNode, EndNode], Field(discriminator="type")
 ]
 
 
-class FactoryEdge(BaseModel):
+class WorkflowEdge(BaseModel):
     id: str
     source: str
     target: str
     outcome: Outcome
     label: str | None = None
     max_retries: int | None = None
-
-
-class Factory(BaseModel):
-    schema_version: Literal[1] = 1
-    name: str
-    description: str = ""
-    nodes: list[FactoryNode] = Field(default_factory=list)
-    edges: list[FactoryEdge] = Field(default_factory=list)
-
-
-class FactorySummary(BaseModel):
-    name: str
-    description: str
-    node_count: int
-    updated_at: str
-    has_draft: bool
-
-
-class FactoryDetail(BaseModel):
-    name: str
-    factory: Factory
-    updated_at: str
-    draft: Factory | None = None
-    draft_updated_at: str | None = None
-    #: phase 3: agent/check files an import kept (target already had them with different content)
-    import_skipped: list[str] = Field(default_factory=list)
-
-
-class _CreateBase(BaseModel):
-    name: FactoryName
-
-
-class CreateEmpty(_CreateBase):
-    source: Literal["empty"]
-
-
-class CreateTemplate(_CreateBase):
-    source: Literal["template"]
-
-
-class CreateCopy(_CreateBase):
-    source: Literal["copy"]
-    copy_from: FactoryName
-
-
-class CreateContent(_CreateBase):
-    source: Literal["content"]
-    factory: Factory
-
-
-class CreateImport(_CreateBase):
-    """Phase 3: copy a factory (and the agent/check files it uses) from another registered repo."""
-
-    source: Literal["import"]
-    from_repo: Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]{0,39}$")]
-    from_factory: FactoryName
-
-
-CreateFactoryRequest = Annotated[
-    Union[CreateEmpty, CreateTemplate, CreateCopy, CreateContent, CreateImport],
-    Field(discriminator="source"),
-]
 
 
 class DraftSaved(BaseModel):
@@ -199,7 +131,7 @@ STEP_ID_PATTERN = r"^[0-9]{2,3}-[a-z0-9-]{1,48}$"
 #: error.reason values (open set; these are the ones the runtime emits)
 ERROR_REASONS = (
     "retries_exhausted", "step_error", "cancelled", "no_changes", "git_error", "github_error",
-    "interrupted", "invalid_factory", "no_active_factory",
+    "interrupted", "invalid_workflow",
     "limit:agent_timeout", "limit:agent_turns", "limit:check_timeout", "limit:run_cost",
     "limit:run_duration",
 )
@@ -566,7 +498,6 @@ class BoardCard(BaseModel):
 class RuntimeStatus(BaseModel):
     state: RuntimeState
     external_owner: str | None = None  # "mifal run · pid 123 · host"
-    active_factory: str | None  # PHASE 3 (removed by the build)
     #: phase 4: ids of active workflows
     active_workflows: list[str] = Field(default_factory=list)
     repo: str | None
@@ -577,7 +508,7 @@ class RuntimeStatus(BaseModel):
     sync_error: str | None = None
     #: `MIFAL_POLL_INTERVAL_S` when set: the engine polls at this interval instead of `poll_interval_s`
     poll_interval_override_s: int | None = None
-    #: blockers shown as "Setup needed": "no_active_factory" | "no_repo" | "gh_missing" | "gh_auth" | "git_missing"
+    #: blockers shown as "Setup needed": "no_active_workflow" | "no_repo" | "gh_missing" | "gh_auth" | "git_missing"
     needs_setup: list[str] = Field(default_factory=list)
 
 
@@ -586,7 +517,6 @@ class Board(BaseModel):
     #: phase 4: the workflow this board belongs to, and its active version
     workflow: str | None = None
     workflow_version: int | None = None
-    active_factory: str | None  # PHASE 3 (removed by the build)
     columns: list[BoardColumn]
     cards: list[BoardCard]
     runtime: RuntimeStatus
@@ -642,17 +572,8 @@ class TracePage(BaseModel):
     done: bool  # step finished and no more lines
 
 
-class MoveIssueRequest(BaseModel):
-    to: Literal["backlog", "ready"]
-    before: int | None = None  # ready: place before this issue number (None = end)
-
-
 class RetryRequest(BaseModel):
     mode: Literal["scratch", "resume"]
-
-
-class ActiveFactoryRequest(BaseModel):
-    name: FactoryName
 
 
 class ValidationIssue(BaseModel):
@@ -669,7 +590,7 @@ class ActivationError(BaseModel):
 
 
 class DoctorCheck(BaseModel):
-    id: str  # "git" | "repo" | "gh" | "gh_auth" | "sdk" | "claude_auth" | "factory"
+    id: str  # "git" | "repo" | "gh" | "gh_auth" | "sdk" | "claude_auth" | "workflow"
     label: str
     status: Literal["ok", "warn", "error"]
     detail: str
@@ -858,9 +779,7 @@ class LastRepoRequest(BaseModel):
 
 
 # =============================================================================================
-# Phase 4: workflows (docs/workflows.md). `Factory*` above is the PHASE-3 model: the build migrates every user to
-# `WorkflowGraph` / `WorkflowNode` / `WorkflowEdge` and then deletes `Factory`, `FactorySummary`, `FactoryDetail`,
-# `Create*` (factory variants), `ActiveFactoryRequest` and `ExploreResult.factory_name`.
+# Phase 4: workflows (docs/workflows.md)
 # =============================================================================================
 
 WORKFLOW_ID_PATTERN = r"^[a-z0-9][a-z0-9-]{0,63}$"
@@ -892,12 +811,8 @@ class WorkflowGraph(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
     schema_version: Literal[1, 2] = 2
-    nodes: list[FactoryNode] = Field(default_factory=list)
-    edges: list[FactoryEdge] = Field(default_factory=list)
-
-
-WorkflowNode = FactoryNode  # the build renames FactoryNode → WorkflowNode (and FactoryEdge → WorkflowEdge)
-WorkflowEdge = FactoryEdge
+    nodes: list[WorkflowNode] = Field(default_factory=list)
+    edges: list[WorkflowEdge] = Field(default_factory=list)
 
 
 class WorkflowMeta(BaseModel):
@@ -1019,8 +934,8 @@ class ClaimIssueRequest(BaseModel):
     workflow: WorkflowId
 
 
-class MoveIssueRequestV4(BaseModel):
-    """Phase-4 `POST /issues/{n}/move` body (the build replaces `MoveIssueRequest` with this shape)."""
+class MoveIssueRequest(BaseModel):
+    """`POST /issues/{n}/move` body (docs/workflows.md §4)."""
 
     to: Literal["backlog", "ready"]
     #: required for "ready" (the workflow that claims it); ignored for "backlog"

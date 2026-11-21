@@ -13,11 +13,13 @@ const describe = (w: WorkflowCounts) =>
  * card or a switcher row; `link` makes each chip open that workflow's board (cards stretch their own link, so the
  * chips sit above it).
  */
-export function WorkflowCountChips({ repo, workflows, max = 4, link = false, className }: {
+export function WorkflowCountChips({ repo, workflows, max = 4, link = false, names = false, className }: {
   repo: string
   workflows: WorkflowCounts[]
   max?: number
   link?: boolean
+  /** show each workflow's name next to its icon (two workflows of one type are otherwise identical chips) */
+  names?: boolean
   className?: string
 }) {
   const types = useTypeMap()
@@ -32,6 +34,7 @@ export function WorkflowCountChips({ repo, workflows, max = 4, link = false, cla
         const body = (
           <>
             <WorkflowTypeIcon type={types.get(w.type)} className="size-3.5" />
+            {names && <span aria-hidden className="max-w-28 truncate font-normal text-muted-foreground">{w.name}</span>}
             <span className={cn(n > 0 ? 'text-foreground' : 'text-muted-foreground')}>{n}</span>
           </>
         )

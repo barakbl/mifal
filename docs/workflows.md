@@ -77,6 +77,9 @@ binding; this file is the contract every builder works against.
   the claim. The issue shows in every backlog again.
 - **Move to workflow…** (`POST …/issues/{n}/claim {workflow: W2}`): cancels an active run, moves the claim (labels)
   to W2; the issue lands in W2's Backlog (claimed). Not allowed to an inactive workflow.
+- Issue actions (Ready / Return / Move to workflow) and deactivation never wait for a sync pass in flight (on a real
+  repo a pass is many GitHub calls). The engine marks the issue while it changes it; a pass whose GitHub snapshot
+  predates the change leaves that issue alone, and the next pass reconciles it.
 - The claim ends only when the GitHub issue closes (sync clears it and removes the claim label) or by the two actions
   above. Done/failed issues stay on their workflow's board (PR re-runs keep working).
 - **Bare trigger label** (an issue labelled e.g. `mifal:ready` on GitHub with no claim): the active workflows whose
@@ -91,11 +94,14 @@ binding; this file is the contract every builder works against.
 - `PUT …/workflows/{id}/active {version: N}` validates version N (the phase-1/2 activation rules; 422
   `ActivationError` on errors) and sets it. Runs already queued/running keep their snapshot; new runs use N.
 - `{version: null}` **deactivates = drain**: no new issues; running runs finish; queued (not started) runs are
-  cancelled and their issues returned to the backlog (labels removed, claim cleared); done/failed issues keep their run
-  history but their claim is cleared (they reappear in Backlog). The board tab disappears. The UI confirms first with
-  the counts from `WorkflowSummary.counts`.
-- PR feedback ("changes requested") re-runs in the claiming workflow on its **current active version**, starting at
-  that version's `feedback_target`; if the workflow is inactive the review is skipped with a status-comment note.
+  cancelled and their issues returned to the backlog (labels removed, claim cleared; an issue in Ready whose run was
+  not queued yet loses its trigger label too, so no other workflow picks it up); done/failed issues keep their run
+  history but their claim is cleared (they reappear in Backlog). Running issues lose their claim on the first sync
+  after their run ends. The board tab disappears. The UI confirms first with the counts from
+  `WorkflowSummary.counts`.
+- PR feedback ("changes requested") re-runs in the claiming workflow (else the workflow of the issue's last run) on its
+  **current active version**, starting at that version's `feedback_target`, and (re)claims the open issue for it; if
+  the workflow is inactive the review is skipped with an issue-comment note.
 - Concurrency: the repo cap (`max_concurrent`) and the global cap are shared by all workflows of a repo. Scheduler
   order across workflows: queue position (one repo-wide Ready order), then ready_since.
 
@@ -108,6 +114,7 @@ binding; this file is the contract every builder works against.
 | GET | `/workflows/{id}` | `WorkflowDetail` |
 | PATCH | `/workflows/{id}` | `UpdateWorkflowRequest` → `WorkflowDetail` |
 | DELETE | `/workflows/{id}` | 204; 409 `workflow_active` / `workflow_claimed` |
+| | | (`POST /workflows` with a taken id: 409 `workflow_exists`) |
 | GET | `/workflows/{id}/versions/{n}` | `WorkflowVersion` |
 | POST | `/workflows/{id}/versions` | `PublishRequest{graph, note?, activate}` → `WorkflowDetail` 201 (422 ActivationError when `activate` and invalid — then nothing is written) |
 | POST | `/workflows/{id}/versions/{n}/restore` | → `WorkflowDetail` (version n copied into the draft) |
@@ -126,8 +133,15 @@ version; draft = Start → End), `copy` (`copy_from` workflow id, its latest ver
 Repo settings gain `default_workflow`. `RepoSummary.workflows: list[WorkflowCounts]` (active ones, for overview
 cards and switcher), `RepoCounts` stays the sum.
 
-Events: new `{"type": "workflows", "repo"}` (list/meta/version/activation changed) and global `{"type": "types"}`;
-`board` events gain `workflow` (the board that changed; null = all boards of the repo).
+Events: new `{"type": "workflows", "repo"}` (list/meta/version/activation/draft changed) and global
+`{"type": "types"}`; `board` events gain `workflow` (the board that changed; null = all boards of the repo — what the
+engine sends today). The web invalidates only board queries for a `board` event, never an open editor's workflow
+detail or the (immutable) version queries; invalidations never cancel a refetch in flight (a still-fetching query is
+invalidated again right after), so a busy event stream cannot starve a page of fresh data.
+
+Error bodies are `{detail, reason?, …}`; 409 reasons: `workflow_exists`, `workflow_active`, `workflow_claimed`,
+`workflow_inactive`, `claimed` (+ `owner`: the workflow that holds the issue), `type_builtin`, `type_exists`,
+`type_in_use` (+ `used_by`). 422 `ActivationError` = `{detail, issues}`.
 
 ## 7. Web
 
@@ -165,6 +179,18 @@ setting) → that workflow's `active_version: 1`; others inactive; the DB settin
 run.json files). Issues with runs: claimed by their latest run's workflow (`IssueRow.workflow_id`; the claim label is
 added by the next sync). The old folder moves to `.mifal/.backup/factories-<YYYYmmddHHMMSS>/` (gitignored). Notes
 are returned like phase 3 (`AddRepoResult.notes`, hub log). New DB columns are added with `db.ensure_columns`.
+
+Robustness (the migration runs on users' real repos):
+- It holds a lock file (`.mifal/runtime/.migrate.lock`) so the server and `mifal run` opening a repo together
+  migrate it once.
+- It is resumable: a workflow already created by an interrupted run (same name, v1 note "Migrated from factory …")
+  is reused, its draft is copied if it is still missing; the active workflow is set before the `active_factory`
+  setting is deleted. Nothing is moved to the backup until everything else is done.
+- An active factory that cannot be migrated (invalid yaml) is reported in the notes; nothing is activated for it.
+- Runs of a factory deleted back in phase 3 keep their (mapped) `workflow_id` but claim nothing.
+- A failing migration never blocks opening a registered repo (it is logged and retried on the next open); `add` fails
+  with a clear 422 and registers nothing, so adding again resumes.
+- Legacy URLs `/r/:repo/f/:name` map the factory name through the same slug (`Review.Flow` → `review-flow`).
 
 Seeding a new repo creates workflow `default` (name "Development", type `dev`, description "Plan, code, check and
 review GitHub issues", v1 from the dev template). Adding a repo activates `default` v1 when no workflow is active

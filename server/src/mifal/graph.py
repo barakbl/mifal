@@ -169,10 +169,6 @@ def validate_graph(
     return issues
 
 
-#: transitional alias for the phase-3 name (other modules migrate to `validate_graph`)
-validate_factory = validate_graph
-
-
 def validate_for_activation(project: Project, engine: Engine, graph: WorkflowGraph) -> list[ValidationIssue]:
     """Activation rules (docs/workflows.md §5): the editor rules plus agent files and checks must exist.
 

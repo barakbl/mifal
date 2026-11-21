@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { QueryClient } from '@tanstack/react-query'
+import { QueryClient, QueryObserver } from '@tanstack/react-query'
 import { applyServerEvent } from './events'
 import { qk } from './client'
 
@@ -15,7 +15,7 @@ describe('applyServerEvent', () => {
     expect(spy).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(200)
     const keys = spy.mock.calls.map((c) => JSON.stringify(c[0]?.queryKey))
-    expect(keys.filter((k) => k === JSON.stringify(qk.board('a')))).toHaveLength(1)
+    expect(keys.filter((k) => k === JSON.stringify(['repo', 'a', 'workflow']))).toHaveLength(1)
     expect(keys).toContain(JSON.stringify(qk.runtime('a')))
   })
 
@@ -38,9 +38,64 @@ describe('applyServerEvent', () => {
     applyServerEvent(qc, { type: 'board', repo: 'b', workflow: null })
     await vi.advanceTimersByTimeAsync(200)
     const keys = spy.mock.calls.map((c) => JSON.stringify(c[0]?.queryKey))
-    expect(keys).toContain(JSON.stringify(qk.board('b')))
+    expect(keys).toContain(JSON.stringify(['repo', 'b', 'workflow']))
     expect(keys).toContain(JSON.stringify(qk.repos))
     expect(keys.some((k) => k.includes('"a"'))).toBe(false)
+  })
+
+  it('a board event for every workflow refreshes the boards, not the open editor\'s detail or versions', async () => {
+    vi.useFakeTimers()
+    const qc = new QueryClient()
+    const keys = [qk.workflowBoard('a', 'w1'), qk.workflowBoard('a', 'w2'), qk.workflow('a', 'w1'), qk.workflowVersion('a', 'w1', 3)]
+    for (const k of keys) qc.setQueryData(k, 1)
+    applyServerEvent(qc, { type: 'board', repo: 'a', workflow: null })
+    await vi.advanceTimersByTimeAsync(200)
+    const stale = keys.map((k) => qc.getQueryState(k)?.isInvalidated)
+    expect(stale).toEqual([true, true, false, false])
+  })
+
+  it('a board event for one workflow refreshes that board only', async () => {
+    vi.useFakeTimers()
+    const qc = new QueryClient()
+    for (const k of [qk.workflowBoard('a', 'w1'), qk.workflowBoard('a', 'w2')]) qc.setQueryData(k, 1)
+    applyServerEvent(qc, { type: 'board', repo: 'a', workflow: 'w2' })
+    await vi.advanceTimersByTimeAsync(200)
+    expect(qc.getQueryState(qk.workflowBoard('a', 'w1'))?.isInvalidated).toBe(false)
+    expect(qc.getQueryState(qk.workflowBoard('a', 'w2'))?.isInvalidated).toBe(true)
+  })
+
+  it('never cancels a refetch in flight, and refetches again once it is done', async () => {
+    vi.useFakeTimers()
+    const qc = new QueryClient()
+    let calls = 0
+    let aborted = 0
+    const resolvers: Array<(v: number) => void> = []
+    const obs = new QueryObserver(qc, {
+      queryKey: qk.repos,
+      queryFn: ({ signal }) => {
+        calls += 1
+        signal.addEventListener('abort', () => { aborted += 1 })
+        return new Promise<number>((r) => resolvers.push(r))
+      },
+    })
+    const unsub = obs.subscribe(() => {})
+    await vi.advanceTimersByTimeAsync(0)
+    resolvers[0](0) // the page has data
+    await vi.advanceTimersByTimeAsync(0)
+    applyServerEvent(qc, { type: 'repos' })
+    await vi.advanceTimersByTimeAsync(130)
+    expect(calls).toBe(2) // a (slow) refetch is in flight
+    for (let i = 0; i < 10; i++) { // a busy server: events keep arriving while it is still running
+      applyServerEvent(qc, { type: 'repos' })
+      await vi.advanceTimersByTimeAsync(130)
+    }
+    expect(aborted).toBe(0)
+    expect(calls).toBe(2)
+    resolvers[1](1)
+    await vi.advanceTimersByTimeAsync(300)
+    expect(qc.getQueryData(qk.repos)).toBe(1)
+    expect(calls).toBe(3) // the change it may have missed is fetched right after
+    unsub()
   })
 
   it('a repos event refreshes the repo list only', async () => {

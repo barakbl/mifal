@@ -8,7 +8,7 @@ from sqlmodel import Session
 from engine_stubs import Harness, ScriptedChecks, slow, wait_for
 from mifal.db import IssueRow
 from mifal.runtime.agent_fake import FakeAgentRunner
-from mifal.schemas import MoveIssueRequestV4 as MoveIssueRequest
+from mifal.schemas import MoveIssueRequest
 
 
 def run(coro):

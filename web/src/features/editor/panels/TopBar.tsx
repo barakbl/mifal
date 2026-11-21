@@ -211,7 +211,9 @@ export function TopBar() {
           <WorkflowTypeIcon type={type} />
           <h1 data-testid="workflow-name" className="max-w-[40vw] truncate text-[13px] font-medium max-md:max-w-full md:max-w-xs">{p.meta.name}</h1>
         </button>
-        <div className="flex min-w-0 items-center gap-2">
+        {/* max-w-full: in the mobile column layout (items-start) the row would otherwise grow to its content and
+            run under the validation pill instead of truncating the save status */}
+        <div className="flex max-w-full min-w-0 items-center gap-2">
           <VersionMenu />
           {!readOnly && <SaveStatusText className="max-md:text-[11px]" />}
         </div>

@@ -1,5 +1,5 @@
 import { test, expect, type Locator } from '@playwright/test'
-import { createFactory, openEditor, nodeCount, expectNodeCount, noHorizontalScroll, deleteFactory, api, rp } from './helpers'
+import { createWorkflow, deleteWorkflow, openEditor, nodeCount, expectNodeCount, noHorizontalScroll, api, rp, workflowDetail } from './helpers'
 
 /** Touch long-press (the node card listens for pointerType === 'touch'). */
 async function longPress(el: Locator) {
@@ -16,32 +16,32 @@ test.describe('editor (mobile)', () => {
   test('no horizontal scroll on list and editor; touch-sized controls', async ({ page, request }) => {
     // a maximum-length name must not stretch the card grid past the screen
     const long = `long-${'x'.repeat(50)}-${Date.now().toString(36)}`.slice(0, 64)
-    expect((await request.post(`${api()}/factories`, { data: { name: long, source: 'empty' } })).status()).toBe(201)
-    await page.goto(rp('/factories'))
-    await expect(page.getByTestId('new-factory-button')).toBeVisible()
+    expect((await request.post(`${api()}/workflows`, { data: { id: long, name: long, description: 'long name', type: 'dev', source: 'empty' } })).status()).toBe(201)
+    await page.goto(rp('/workflows'))
+    await expect(page.getByTestId('new-workflow-button')).toBeVisible()
     expect(await noHorizontalScroll(page)).toBe(true)
     const vw = page.viewportSize()!.width
-    for (const card of await page.getByTestId('factory-card').all()) {
+    for (const card of await page.getByTestId('workflow-card').all()) {
       const b = (await card.boundingBox())!
       expect(b.x + b.width).toBeLessThanOrEqual(vw)
-      const menu = (await card.getByTestId('factory-card-menu').boundingBox())!
+      const menu = (await card.getByTestId('workflow-card-menu').boundingBox())!
       expect(menu.x + menu.width).toBeLessThanOrEqual(vw)
     }
-    await deleteFactory(request, long)
-    const name = await createFactory(request, 'template')
+    await deleteWorkflow(request, long)
+    const name = await createWorkflow(request, 'template')
     await openEditor(page, name)
     expect(await noHorizontalScroll(page)).toBe(true)
     await expect(page.getByTestId('palette')).toBeHidden()
-    for (const id of ['add-node-fab', 'save-button', 'undo-button', 'validation-pill', 'overflow-menu', 'back-button']) {
+    for (const id of ['add-node-fab', 'publish-button', 'undo-button', 'validation-pill', 'overflow-menu', 'back-button']) {
       const b = (await page.getByTestId(id).boundingBox())!
       expect(b.height, id).toBeGreaterThanOrEqual(44)
       expect(b.width, id).toBeGreaterThanOrEqual(44)
     }
-    await deleteFactory(request, name)
+    await deleteWorkflow(request, name)
   })
 
-  test('add node via FAB, edit in drawer, connect via sheet, save, persist', async ({ page, request }) => {
-    const name = await createFactory(request, 'template')
+  test('add node via FAB, edit in drawer, connect via sheet, publish, persist', async ({ page, request }) => {
+    const name = await createWorkflow(request, 'template')
     await openEditor(page, name)
     const before = await nodeCount(page)
 
@@ -59,23 +59,25 @@ test.describe('editor (mobile)', () => {
     await page.getByTestId('connect-outcome-done').tap()
     await page.locator('[data-testid^="connect-target-"]').first().tap()
 
-    // Save stays reachable while the (non-modal) inspector drawer is open.
-    await page.getByTestId('save-button').tap()
+    // Publish stays reachable while the (non-modal) inspector drawer is open.
+    await page.getByTestId('publish-button').tap()
+    await page.getByTestId('publish-submit').tap()
+    await expect(page.getByTestId('publish-dialog')).toHaveCount(0)
     await expect(page.getByTestId('save-status')).toHaveAttribute('data-status', 'saved')
 
     await page.reload()
     await expectNodeCount(page, before + 1)
-    await expect(page.getByTestId('draft-banner')).toHaveCount(0)
     expect(await noHorizontalScroll(page)).toBe(true)
-    const body = await (await request.get(`${api()}/factories/${name}`)).json()
-    const agent = body.factory.nodes.find((n: { name: string }) => n.name === 'Mobile Agent')
+    const body = await workflowDetail(request, name)
+    expect(body.latest_version).toBe(2)
+    const agent = body.latest!.nodes.find((n: { name: string }) => n.name === 'Mobile Agent') as { id: string; agent?: string }
     expect(agent?.agent).toBeTruthy()
-    expect(body.factory.edges.some((e: { source: string }) => e.source === agent.id)).toBe(true)
-    await deleteFactory(request, name)
+    expect(body.latest!.edges.some((e: { source: string }) => e.source === agent.id)).toBe(true)
+    await deleteWorkflow(request, name)
   })
 
   test('long-press a node: action sheet, duplicate, delete, connect via "Connect to…"', async ({ page, request }) => {
-    const name = await createFactory(request, 'template')
+    const name = await createWorkflow(request, 'template')
     await openEditor(page, name)
     const selectedId = async (type: string) =>
       (await page.locator(`[data-node-type="${type}"][data-selected="true"]`).getAttribute('data-testid'))!.replace('node-', '')
@@ -111,6 +113,6 @@ test.describe('editor (mobile)', () => {
     await page.getByTestId('connect-target-n_end').tap()
     await expect(page.getByTestId('connect-sheet')).toHaveCount(0)
     await expect(page.getByRole('group', { name: `Edge from ${agentId} to n_end` })).toHaveCount(1)
-    await deleteFactory(request, name)
+    await deleteWorkflow(request, name)
   })
 })

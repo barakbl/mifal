@@ -9,7 +9,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { useRelocateRepoDialog } from '@/features/repos/RelocateRepoDialog'
 import { api } from '@/lib/api/client'
 import type { RepoSummary } from '@/lib/api/types'
-import { useWorkflows, isActive } from '@/features/workflows/hooks'
+import { isActive, legacyWorkflowId, useWorkflows } from '@/features/workflows/hooks'
 import { getLastWorkflow, repoPath, useRepoId, useRepos, workflowBoardPath } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 
@@ -163,10 +163,10 @@ export function RepoIndexRedirect() {
   return <Navigate replace to={target ? workflowBoardPath(repo, target.meta.id) + search : repoPath(repo, '/workflows')} />
 }
 
-/** Legacy `/r/:repo/factories` and `/r/:repo/f/:name` (the old name doubles as the workflow id when it was a slug). */
+/** Legacy `/r/:repo/factories` and `/r/:repo/f/:name` (the factory name maps to the id the migration gave it). */
 export function LegacyWorkflowRedirect() {
   const repo = useRepoId()
   const { name } = useParams()
   const { search } = useLocation()
-  return <Navigate replace to={repoPath(repo, name ? `/workflows/${encodeURIComponent(name.toLowerCase())}` : '/workflows') + search} />
+  return <Navigate replace to={repoPath(repo, name ? `/workflows/${encodeURIComponent(legacyWorkflowId(name))}` : '/workflows') + search} />
 }

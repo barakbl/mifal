@@ -11,11 +11,11 @@ from ..schemas import (
     AgentNode,
     AgentRole,
     ExplorerOutput,
-    Factory,
     Finding,
     JoinNode,
     RuntimeLimits,
     VerdictOutput,
+    WorkflowGraph,
 )
 
 READ_ONLY_TOOLS: list[str] = [
@@ -34,13 +34,13 @@ _SEVERITY_TITLE: dict[str, str] = {
 }
 
 
-def resolve_role(node: AgentNode, factory: Factory | None, meta: AgentMeta | None) -> AgentRole:
+def resolve_role(node: AgentNode, graph: WorkflowGraph | None, meta: AgentMeta | None) -> AgentRole:
     """`meta.role`, else reviewer when the node's `done` edge leads to a join, else coder."""
     if meta is not None and meta.role is not None:
         return meta.role
-    if factory is not None:
-        join_ids = {n.id for n in factory.nodes if isinstance(n, JoinNode)}
-        if any(e.source == node.id and e.outcome == "done" and e.target in join_ids for e in factory.edges):
+    if graph is not None:
+        join_ids = {n.id for n in graph.nodes if isinstance(n, JoinNode)}
+        if any(e.source == node.id and e.outcome == "done" and e.target in join_ids for e in graph.edges):
             return "reviewer"
     return "coder"
 

@@ -51,9 +51,9 @@ export interface EndNode extends BaseNode {
   type: 'end'
   final_label: string | null
 }
-export type FactoryNode = StartNode | AgentNode | CheckNode | JoinNode | EndNode
+export type WorkflowNode = StartNode | AgentNode | CheckNode | JoinNode | EndNode
 
-export interface FactoryEdge {
+export interface WorkflowEdge {
   id: string
   source: string
   target: string
@@ -63,40 +63,6 @@ export interface FactoryEdge {
   /** only meaningful on loops (e.g. fail → back to coder) */
   max_retries: number | null
 }
-
-export interface Factory {
-  schema_version: 1
-  name: string
-  description: string
-  nodes: FactoryNode[]
-  edges: FactoryEdge[]
-}
-
-export interface FactorySummary {
-  name: string
-  description: string
-  node_count: number
-  updated_at: string // ISO 8601
-  has_draft: boolean
-}
-
-export interface FactoryDetail {
-  name: string
-  factory: Factory
-  updated_at: string
-  draft: Factory | null
-  draft_updated_at: string | null
-  /** phase 3: agent/check files an import kept (the target already had them with different content) */
-  import_skipped?: string[]
-}
-
-export type CreateFactoryRequest =
-  | { name: string; source: 'empty' }
-  | { name: string; source: 'template' }
-  | { name: string; source: 'copy'; copy_from: string }
-  | { name: string; source: 'content'; factory: Factory }
-  /** phase 3: copy a factory (+ the agent/check files it uses) from another registered repo */
-  | { name: string; source: 'import'; from_repo: string; from_factory: string }
 
 export interface AgentSummary {
   file: string // "agent-planner.md"
@@ -157,7 +123,7 @@ export interface TokenUsage {
 }
 
 /** reason: retries_exhausted | step_error | cancelled | no_changes | git_error | github_error | interrupted |
- * invalid_factory | no_active_factory | limit:agent_timeout | limit:agent_turns | limit:check_timeout |
+ * invalid_workflow | limit:agent_timeout | limit:agent_turns | limit:check_timeout |
  * limit:run_cost | limit:run_duration (open set) */
 export interface RunError {
   reason: string
@@ -401,13 +367,9 @@ export interface BoardCard {
 
 export type SetupNeed =
   | 'no_active_workflow' | 'no_repo' | 'gh_missing' | 'gh_auth' | 'git_missing'
-  /** PHASE 3 (removed by the build) */
-  | 'no_active_factory'
 export interface RuntimeStatus {
   state: RuntimeState
   external_owner: string | null
-  /** PHASE 3 (removed by the build) */
-  active_factory: string | null
   /** phase 4 */
   active_workflows: string[]
   repo: string | null
@@ -426,8 +388,6 @@ export interface Board {
   /** phase 4: the workflow this board belongs to and its active version */
   workflow: string | null
   workflow_version: number | null
-  /** PHASE 3 (removed by the build) */
-  active_factory: string | null
   columns: BoardColumn[]
   cards: BoardCard[]
   runtime: RuntimeStatus
@@ -475,7 +435,6 @@ export interface TracePage { entries: TraceEntry[]; next_offset: number; done: b
 export interface MoveIssueRequest { to: 'backlog' | 'ready'; workflow?: string | null; before?: number | null }
 export interface ClaimIssueRequest { workflow: string }
 export interface RetryRequest { mode: 'scratch' | 'resume' }
-export interface ActiveFactoryRequest { name: string }
 
 export interface ValidationIssue {
   severity: 'error' | 'warning'
@@ -484,11 +443,11 @@ export interface ValidationIssue {
   node_id: string | null
   edge_id: string | null
 }
-/** 422 body of PUT /api/runtime/active-factory */
+/** 422 body of PUT …/workflows/{id}/active and of publish with `activate` */
 export interface ActivationError { detail: string; issues: ValidationIssue[] }
 
 export interface DoctorCheck {
-  id: string // "git" | "repo" | "gh" | "gh_auth" | "sdk" | "claude_auth" | "factory"
+  id: string // "git" | "repo" | "gh" | "gh_auth" | "sdk" | "claude_auth" | "workflow"
   label: string
   status: 'ok' | 'warn' | 'error'
   detail: string
@@ -616,8 +575,7 @@ export interface AddRepoResult { repo: RepoSummary; explore_run: RunSummary | nu
 export interface UpdateRepoRequest { id?: string; name?: string; path?: string; position?: number }
 
 // =============================================================================================
-// Phase 4: workflows (docs/workflows.md) — mirrors server/src/mifal/schemas.py. `Factory`/`FactoryNode`/
-// `FactoryEdge` above are renamed by the build to `WorkflowGraph` (nodes/edges only) / `WorkflowNode` / `WorkflowEdge`.
+// Phase 4: workflows (docs/workflows.md) — mirrors server/src/mifal/schemas.py
 // =============================================================================================
 
 export const WORKFLOW_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/
@@ -635,8 +593,8 @@ export type WorkflowColor = (typeof WORKFLOW_COLORS)[number]
 
 export interface WorkflowGraph {
   schema_version: 1 | 2
-  nodes: FactoryNode[]
-  edges: FactoryEdge[]
+  nodes: WorkflowNode[]
+  edges: WorkflowEdge[]
 }
 
 export interface WorkflowMeta {

@@ -132,7 +132,7 @@ function RepoCard({ repo, now, onRemove }: { repo: RepoSummary; now: number; onR
             <Stat label="Failed" value={repo.counts.failed} tone="fail" />
             <Stat label="In review" value={repo.counts.in_review} tone="ok" />
           </div>
-          <WorkflowCountChips repo={repo.id} workflows={repo.workflows} link />
+          <WorkflowCountChips repo={repo.id} workflows={repo.workflows} link names />
           {repo.live.length > 0 && (
             <ul aria-label="Live runs" className="grid grid-cols-1 gap-0.5 border-t pt-2">
               {repo.live.map((r) => <LiveRun key={`${r.ticket}/${r.seq}`} repo={repo} run={r} now={now} />)}

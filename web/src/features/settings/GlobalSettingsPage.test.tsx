@@ -114,7 +114,7 @@ describe('GlobalSettingsPage', () => {
 
   it('notes when MIFAL_POLL_INTERVAL_S overrides the poll interval', async () => {
     const runtime = {
-      state: 'running', external_owner: null, active_factory: null, repo: null, running: 0, queued: 0, max_concurrent: 3,
+      state: 'running', external_owner: null, active_workflows: [], repo: null, running: 0, queued: 0, max_concurrent: 3,
       last_sync_at: null, sync_error: null, needs_setup: [], poll_interval_override_s: 2,
     }
     m.listRepos.mockResolvedValue(makeList([makeRepo({ id: 'a', name: 'Alpha', runtime: runtime as never })]))

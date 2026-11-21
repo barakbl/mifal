@@ -77,7 +77,6 @@ class RunRow(SQLModel, table=True):
     kind: str  # issue | feedback | explore
     status: str = Field(index=True)
     issue_number: int | None = Field(default=None, index=True)
-    factory_name: str | None = None  # PHASE 3, unused since phase 4
     #: phase 4: the workflow that ran it (None = explore runs and runs from before workflows)
     workflow_id: str | None = None
     created_at: str = ""
@@ -94,7 +93,7 @@ class RunRow(SQLModel, table=True):
 
 
 class SettingRow(SQLModel, table=True):
-    """Small key/value store: active_factory, runtime_paused, last_sync_at, …"""
+    """Small key/value store: runtime_paused, last_sync_at, …"""
 
     __tablename__ = "settings"
 

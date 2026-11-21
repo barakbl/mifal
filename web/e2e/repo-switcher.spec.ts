@@ -47,7 +47,7 @@ test.describe('repo switcher', () => {
     await page.getByTestId('repo-switcher').click()
     await input(page).fill('beta')
     await page.getByTestId('repo-option-beta').click()
-    await expect(page).toHaveURL(/\/r\/beta$/)
+    await expect(page).toHaveURL(/\/r\/beta\/w\/default$/)
     await expect(page.getByTestId('repo-switcher')).toContainText('beta')
     await expect(page.getByTestId('board-repo')).toHaveText('globex/gadgets')
   })
@@ -58,30 +58,30 @@ test.describe('repo switcher', () => {
     await page.getByTestId('repo-switcher').click()
     await input(page).fill('beta')
     await page.keyboard.press('Enter')
-    await expect(page).toHaveURL(/\/r\/beta$/)
+    await expect(page).toHaveURL(/\/r\/beta\/w\/default$/)
   })
 
-  test('switching keeps the factories page kind', async ({ page }) => {
-    await page.goto(rp('/factories'))
+  test('switching keeps the workflows page kind', async ({ page }) => {
+    await page.goto(rp('/workflows'))
     await page.getByTestId('repo-switcher').click()
     await page.getByTestId('repo-option-beta').click()
-    await expect(page).toHaveURL(/\/r\/beta\/factories$/)
-    await expect(page.getByTestId('nav-factories')).toHaveAttribute('aria-current', 'page')
+    await expect(page).toHaveURL(/\/r\/beta\/workflows$/)
+    await expect(page.getByTestId('nav-workflows')).toHaveAttribute('aria-current', 'page')
     await page.getByTestId('repo-switcher').click()
     await page.getByTestId('repo-option-alpha').click()
-    await expect(page).toHaveURL(/\/r\/alpha\/factories$/)
+    await expect(page).toHaveURL(/\/r\/alpha\/workflows$/)
   })
 
-  test('settings page kind is kept; run and editor pages fall back to the board', async ({ page }) => {
+  test('settings page kind is kept; the editor falls back to the workflows list', async ({ page }) => {
     await page.goto(rp('/settings'))
     await page.getByTestId('repo-switcher').click()
     await page.getByTestId('repo-option-beta').click()
     await expect(page).toHaveURL(/\/r\/beta\/settings$/)
-    await page.goto(rp('/f/default'))
+    await page.goto(rp('/workflows/default'))
     await expect(page.getByTestId('editor-canvas')).toBeVisible()
     await page.getByTestId('repo-switcher').click()
     await page.getByTestId('repo-option-beta').click()
-    await expect(page).toHaveURL(/\/r\/beta$/)
+    await expect(page).toHaveURL(/\/r\/beta\/workflows$/)
   })
 
   test('"All repos" goes to the overview and "Add repo…" opens the add dialog', async ({ page }) => {
@@ -96,14 +96,14 @@ test.describe('repo switcher', () => {
   })
 
   test('⌘K palette has a Repos group that switches repo', async ({ page }) => {
-    await page.goto(rp('/factories'))
-    await expect(page.getByTestId('new-factory-button')).toBeVisible()
+    await page.goto(rp('/workflows'))
+    await expect(page.getByTestId('new-workflow-button')).toBeVisible()
     await page.keyboard.press('ControlOrMeta+k')
     const cmd = page.getByTestId('command-input')
     await expect(cmd).toBeVisible()
     await cmd.fill('Switch to beta')
     await page.keyboard.press('Enter')
-    await expect(page).toHaveURL(/\/r\/beta\/factories$/)
+    await expect(page).toHaveURL(/\/r\/beta\/workflows$/)
     await page.keyboard.press('ControlOrMeta+k')
     await page.getByTestId('command-input').fill('All repos')
     await page.keyboard.press('Enter')
@@ -118,9 +118,9 @@ test.describe('repo switcher', () => {
   })
 
   test('legacy URLs redirect into the last-used repo', async ({ page }) => {
-    await page.goto(rp('/factories'))
-    await expect(page.getByTestId('new-factory-button')).toBeVisible()
-    await page.goto('/factories')
-    await expect(page).toHaveURL(/\/r\/[a-z0-9-]+\/factories$/)
+    await page.goto(rp('/workflows'))
+    await expect(page.getByTestId('new-workflow-button')).toBeVisible()
+    await page.goto('/workflows')
+    await expect(page).toHaveURL(/\/r\/[a-z0-9-]+\/workflows$/)
   })
 })

@@ -13,26 +13,55 @@ export function uniqueName(prefix = 'e2e') {
   return `${prefix}-${Date.now().toString(36)}-${counter}-${Math.random().toString(36).slice(2, 6)}`
 }
 
-/** Create a factory through the API. `template` copies the seeded default. */
-export async function createFactory(
+/** Create a workflow through the API (new workflows are inactive). Returns its id (the unique name slugs to itself). */
+export async function createWorkflow(
   request: APIRequestContext,
   source: 'empty' | 'template' = 'template',
   prefix = 'e2e',
   repo = 'alpha',
+  type = 'dev',
 ) {
-  const name = uniqueName(prefix)
-  const res = await request.post(`${api(repo)}/factories`, { data: { name, source } })
+  const id = uniqueName(prefix).toLowerCase()
+  const res = await request.post(`${api(repo)}/workflows`, { data: { id, name: `zz ${id}`, description: `E2E workflow ${id}`, type, source } })
   expect(res.status(), await res.text()).toBe(201)
-  return name
+  return id
 }
 
-export async function deleteFactory(request: APIRequestContext, name: string, repo = 'alpha') {
-  await request.delete(`${api(repo)}/factories/${name}`)
+/** Delete a workflow (deactivating it first); never throws. */
+export async function deleteWorkflow(request: APIRequestContext, id: string, repo = 'alpha') {
+  await request.put(`${api(repo)}/workflows/${id}/active`, { data: { version: null } }).catch(() => {})
+  await request.delete(`${api(repo)}/workflows/${id}`).catch(() => {})
 }
 
-export async function openEditor(page: Page, name: string, repo = 'alpha') {
-  await page.goto(rp(`/f/${name}`, repo))
+export async function openEditor(page: Page, id: string, repo = 'alpha') {
+  await page.goto(rp(`/workflows/${id}`, repo))
   await expect(page.getByTestId('editor-canvas')).toBeVisible()
+}
+
+/** Board path of a workflow. */
+export const wp = (workflow = 'default', repo = 'alpha') => `/r/${repo}/w/${workflow}`
+
+export async function workflowDetail(request: APIRequestContext, id: string, repo = 'alpha') {
+  const res = await request.get(`${api(repo)}/workflows/${id}`)
+  expect(res.status(), await res.text()).toBe(200)
+  return (await res.json()) as {
+    meta: { id: string; name: string; type: string; active_version: number | null; description: string }
+    versions: { version: number; note: string | null }[]
+    draft: { nodes: { id: string; name: string; type: string }[]; edges: unknown[] } | null
+    latest: { nodes: { id: string; name: string; type: string }[]; edges: { source: string; target: string; outcome: string }[] } | null
+    latest_version: number | null
+    has_draft: boolean
+  }
+}
+
+/** Set the active version (null = deactivate) through the API. */
+export async function setActive(request: APIRequestContext, id: string, version: number | null, repo = 'alpha') {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const res = await request.put(`${api(repo)}/workflows/${id}/active`, { data: { version } })
+    if (res.status() === 200) return
+    if (attempt === 3) expect(res.status(), await res.text()).toBe(200)
+    await new Promise((r) => setTimeout(r, 300))
+  }
 }
 
 export function nodes(page: Page) {
@@ -50,19 +79,6 @@ export async function expectNodeCount(page: Page, n: number) {
 
 export async function noHorizontalScroll(page: Page) {
   return page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
-}
-
-/** Make `name` the active factory through the API (call in a `beforeAll`; idempotent). */
-export async function setActiveFactory(request: APIRequestContext, name = 'default', repo = 'alpha') {
-  // several workers call this at once: skip when already active, retry transient failures
-  for (let attempt = 0; attempt < 4; attempt++) {
-    const cur = await request.get(`${api(repo)}/runtime`)
-    if (cur.ok() && ((await cur.json()) as { active_factory: string | null }).active_factory === name) return
-    const res = await request.put(`${api(repo)}/runtime/active-factory`, { data: { name } })
-    if (res.status() === 200) return
-    if (attempt === 3) expect(res.status(), await res.text()).toBe(200)
-    await new Promise((r) => setTimeout(r, 300))
-  }
 }
 
 export interface FakeIssue {

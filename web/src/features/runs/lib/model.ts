@@ -1,6 +1,6 @@
 // Pure derivations for the run view: error reasons, timeline rows, outcome chips, Gantt geometry, flow chips.
 import type {
-  BoardColumn, FactoryEdge, WorkflowGraph, FactoryNode, NodeType, RunDetail, RunError, RunRecord, StepRecord, StepStatus,
+  BoardColumn, WorkflowEdge, WorkflowGraph, WorkflowNode, NodeType, RunDetail, RunError, RunRecord, StepRecord, StepStatus,
 } from '@/lib/api/types'
 
 // ---------------------------------------------------------------- error reasons
@@ -27,8 +27,12 @@ export function reasonTitle(reason: string): string {
     case 'git_error': return 'Git operation failed'
     case 'github_error': return 'GitHub request failed'
     case 'interrupted': return 'Interrupted by a restart'
-    case 'invalid_factory': return 'The factory is invalid'
-    case 'no_active_factory': return 'No active factory'
+    case 'invalid_workflow':
+    case 'invalid_factory': // runs recorded before workflows (phase 3)
+      return 'The workflow is invalid'
+    case 'no_active_workflow':
+    case 'no_active_factory':
+      return 'No active workflow'
     default: return reason.replace(/[_:]/g, ' ').replace(/^./, (c) => c.toUpperCase())
   }
 }
@@ -95,7 +99,7 @@ export function outcomeChip(step: StepRecord, steps: StepRecord[], factory: Work
   if (first) {
     text += ` → ${first.node_name}`
     if (kids.length > 1) text += ` +${kids.length - 1}`
-    const edge: FactoryEdge | undefined = factory?.edges.find((e) => e.id === first.via_edge)
+    const edge: WorkflowEdge | undefined = factory?.edges.find((e) => e.id === first.via_edge)
     if (edge?.max_retries != null) {
       const n = steps.filter((s) => s.via_edge === edge.id && s.index <= first.index).length
       text += ` (${n}/${edge.max_retries})`
@@ -223,7 +227,7 @@ function nodeState(latest: StepRecord | undefined): ChipState {
 }
 
 export function buildFlow(columns: BoardColumn[], steps: StepRecord[], factory: WorkflowGraph | null): FlowColumn[] {
-  const nodeById = new Map<string, FactoryNode>((factory?.nodes ?? []).map((n) => [n.id, n]))
+  const nodeById = new Map<string, WorkflowNode>((factory?.nodes ?? []).map((n) => [n.id, n]))
   const latest = new Map<string, StepRecord>()
   for (const s of steps) latest.set(s.node_id, s)
   return columns
@@ -257,7 +261,7 @@ export function outcomeLine(r: RunRecord): string | null {
   if (r.status === 'succeeded') {
     const end = [...r.steps].reverse().find((s) => s.node_type === 'end')
     const what = end?.summary ? end.summary.charAt(0).toUpperCase() + end.summary.slice(1) : 'Finished'
-    parts.push(r.kind === 'explore' ? 'Explored the repository and drafted a factory.' : `${what} after ${steps} step${steps === 1 ? '' : 's'}${loopText}.`)
+    parts.push(r.kind === 'explore' ? 'Explored the repository and created an inactive workflow.' : `${what} after ${steps} step${steps === 1 ? '' : 's'}${loopText}.`)
   } else if (r.status === 'interrupted') {
     parts.push('The runtime stopped while this run was in progress; it continues from where it stopped when the runtime starts again.')
   } else if (r.status === 'running' && loops) {

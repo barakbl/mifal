@@ -423,7 +423,7 @@ def test_rename_keeps_the_runtime_running(tmp_path, home):
         assert hub.slots.held("alpha") == 1 and hub.slots.held("a") == 0
         ctx.bus.board()
         events = [q.get_nowait() for _ in range(q.qsize())]
-        assert {"type": "board", "repo": "alpha"} in events
+        assert {"type": "board", "workflow": None, "repo": "alpha"} in events
         # renamed by another process: the server re-keys on its health check, still without a restart
         await make_hub(home).update("alpha", UpdateRepoRequest(id="beta"))
         await hub.check_health()

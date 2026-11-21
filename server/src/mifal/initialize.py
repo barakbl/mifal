@@ -5,11 +5,14 @@ Phase 3 has no `mifal init`: `hub.add` calls `seed_repo` (idempotent) and `migra
 
 from __future__ import annotations
 
+import fcntl
 import json
 import logging
 import re
 import shutil
 import stat
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from importlib import resources
 from pathlib import Path
@@ -293,12 +296,34 @@ def _migrate_run_files(project: Project, id_map: dict[str, str]) -> dict[int, tu
 
 def migrate_factories(project: Project, engine: Engine) -> list[str]:
     """Phase-3 `.mifal/factories/<name>/` -> `.mifal/workflows/<id>/` (docs/workflows.md §8). Idempotent: once the
-    old folder is backed up there is nothing left to do. Returns one note per action."""
-    notes: list[str] = []
+    old folder is backed up there is nothing left to do; an interrupted run resumes where it stopped. Two processes
+    opening the repo at once (the server and `mifal run`) are serialized by a lock file. Returns one note per
+    action."""
     ensure_gitignore(project)
     old = project.mifal_dir / "factories"
     if not old.is_dir():
-        return notes
+        return []
+    with _migration_lock(project):
+        if not old.is_dir():  # another process finished it while we waited
+            return []
+        return _migrate_factories_locked(project, engine, old)
+
+
+@contextmanager
+def _migration_lock(project: Project) -> Iterator[None]:
+    path = project.mifal_dir / "runtime" / ".migrate.lock"  # runtime/ is gitignored
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a+") as fh:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+
+def _migrate_factories_locked(project: Project, engine: Engine, old: Path) -> list[str]:
+    notes: list[str] = []
+    create_tables(engine)  # a phase-3 DB gets the claim columns before anything reads issues
     store = WorkflowStore(project)
     id_map: dict[str, str] = {}  # factory name -> workflow id
     taken = set(store.ids())
@@ -314,9 +339,16 @@ def migrate_factories(project: Project, engine: Engine) -> list[str]:
             notes.append(f"Could not migrate factory '{name}' (invalid factory.yaml); it is kept in the backup")
             continue
         graph, raw = read
-        existing = next((w for w in store.list() if w.name == name and _is_migrated(store, w.id, note)), None)
+        existing = next((w for w in store.list() if w.name == name[:80] and _is_migrated(store, w.id, note)), None)
         if existing is not None:  # an earlier, interrupted migration already created it
             id_map[name] = existing.id
+            draft = folder / ".draft.yaml"
+            # it may have stopped between creating v1 and copying the draft (nothing was published since: the old
+            # folder is still here)
+            if draft.is_file() and store.draft(existing.id) is None and len(store.versions(existing.id)) == 1:
+                drafted = _read_graph(draft)
+                if drafted is not None:
+                    store.put_draft(existing.id, drafted[0])
             continue
         wf_id = unique_workflow_id(slug_workflow_id(name), taken)
         taken.add(wf_id)
@@ -346,19 +378,28 @@ def migrate_factories(project: Project, engine: Engine) -> list[str]:
                 active_name = json.loads(row.value_json)
             except ValueError:
                 active_name = None
-            s.delete(row)
-            s.commit()
     if isinstance(active_name, str) and active_name in id_map:
+        # activate before the setting goes, so an interruption in between cannot lose which one was active
         store.set_active(id_map[active_name], 1)
         notes.append(f"Activated workflow '{id_map[active_name]}' (the previously active factory)")
+    elif isinstance(active_name, str):
+        notes.append(f"The previously active factory '{active_name}' could not be migrated; no workflow was activated")
+    if row is not None:
+        with Session(engine) as s:
+            stale = s.get(SettingRow, LEGACY_ACTIVE_FACTORY)
+            if stale is not None:
+                s.delete(stale)
+                s.commit()
 
     latest = _migrate_run_files(project, id_map)
     if latest:
         with Session(engine) as s:
             rows = s.exec(select(IssueRow).where(col(IssueRow.number).in_(list(latest)))).all()
             claimed = 0
+            known = set(store.ids())
             for issue in rows:
-                if issue.workflow_id is None:
+                # a run of a factory deleted back in phase 3 maps to a workflow that does not exist: no claim
+                if issue.workflow_id is None and latest[issue.number][1] in known:
                     issue.workflow_id = latest[issue.number][1]
                     s.add(issue)
                     claimed += 1

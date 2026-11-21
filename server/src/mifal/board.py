@@ -291,7 +291,6 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
         repo=status.repo,
         workflow=workflow_id,
         workflow_version=version.version,
-        active_factory=None,
         columns=columns,
         cards=cards,
         runtime=status,

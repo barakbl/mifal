@@ -35,6 +35,7 @@ test.describe('add repo', () => {
   })
 
   test('autocomplete, inspection card (git + GitHub), add without exploring, lands on the new board', async ({ page }) => {
+    test.setTimeout(120_000) // the server is busy with the other specs' runs: adding a repo can take a while
     await openDialog(page)
     const input = page.getByTestId('add-repo-path')
     // type the parent folder and a prefix; suggestions list matching directories
@@ -56,12 +57,12 @@ test.describe('add repo', () => {
     await expect(page.getByTestId('add-repo-explore')).not.toBeChecked()
     await page.getByTestId('add-repo-submit').click()
 
-    await expect(page).toHaveURL(/\/r\/gamma$/, { timeout: 30_000 })
-    // adding activates the seeded default factory, so the board is usable right away (no setup screen)
+    await expect(page).toHaveURL(/\/r\/gamma\/w\/default$/, { timeout: 90_000 })
+    // adding activates the seeded default workflow, so the board is usable right away (no setup screen)
     await expect(page.getByTestId('board-repo')).toBeVisible()
-    await expect(page.getByRole('heading', { name: 'Set up your factory' })).toHaveCount(0)
-    const runtime = (await (await page.request.get('/api/repos/gamma/runtime')).json()) as { active_factory: string | null }
-    expect(runtime.active_factory).toBe('default')
+    await expect(page.getByRole('heading', { name: 'Set up a workflow' })).toHaveCount(0)
+    const runtime = (await (await page.request.get('/api/repos/gamma/runtime')).json()) as { active_workflows: string[] }
+    expect(runtime.active_workflows).toEqual(['default'])
     await expect(page.getByTestId('repo-switcher')).toContainText('gamma')
     await expect(page.getByTestId('board-repo')).toHaveText(GAMMA.slug)
     // no explore run was started

@@ -13,11 +13,11 @@ test.describe('multi-repo (mobile)', () => {
     expect(await noHorizontalScroll(page)).toBe(true)
     expect((await page.getByTestId('tab-repos').boundingBox())!.height).toBeGreaterThanOrEqual(44)
     await page.locator('[data-testid="repo-card"][data-repo="beta"]').getByRole('link', { name: 'beta' }).tap()
-    await expect(page).toHaveURL(/\/r\/beta$/)
+    await expect(page).toHaveURL(/\/r\/beta\/w\/[a-z0-9-]+$/)
   })
 
-  test('the switcher is a full sheet: filter, switch, keeps the factories page kind', async ({ page }) => {
-    await page.goto(rp('/factories'))
+  test('the switcher is a full sheet: filter, switch, keeps the workflows page kind', async ({ page }) => {
+    await page.goto(rp('/workflows'))
     const trigger = page.getByTestId('repo-switcher')
     expect((await trigger.boundingBox())!.height).toBeGreaterThanOrEqual(44)
     await trigger.tap()
@@ -26,15 +26,15 @@ test.describe('multi-repo (mobile)', () => {
     await page.getByTestId('repo-switcher-input').fill('globex')
     await expect(page.getByTestId('repo-option-alpha')).toHaveCount(0)
     await page.getByTestId('repo-option-beta').tap()
-    await expect(page).toHaveURL(/\/r\/beta\/factories$/)
+    await expect(page).toHaveURL(/\/r\/beta\/workflows$/)
     expect(await noHorizontalScroll(page)).toBe(true)
   })
 
-  test('tab bar keeps the current repo for Board and Factories', async ({ page }) => {
+  test('tab bar keeps the current repo for Board and Workflows', async ({ page }) => {
     await page.goto(rp('', 'beta'))
-    await page.getByTestId('tab-factories').tap()
-    await expect(page).toHaveURL(/\/r\/beta\/factories$/)
+    await page.getByTestId('tab-workflows').tap()
+    await expect(page).toHaveURL(/\/r\/beta\/workflows$/)
     await page.getByTestId('tab-board').tap()
-    await expect(page).toHaveURL(/\/r\/beta$/)
+    await expect(page).toHaveURL(/\/r\/beta\/w\/[a-z0-9-]+$/)
   })
 })

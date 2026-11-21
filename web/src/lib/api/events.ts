@@ -2,7 +2,7 @@
 // `useServerEvents()` is mounted once (RootLayout). Phase 3: one stream for every repo; events carry `repo`. It invalidates TanStack queries and fans trace
 // notifications out to subscribers (`onTrace`). Reconnects with backoff; refetches everything on reconnect.
 import { useEffect } from 'react'
-import { useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { useQueryClient, type Query, type QueryClient } from '@tanstack/react-query'
 import { create } from 'zustand'
 import { EVENTS_URL, qk } from './client'
 import type { ServerEvent } from './types'
@@ -29,19 +29,44 @@ export const useLiveStatus = create<{ connected: boolean; setConnected: (v: bool
  * each `board`/`run` invalidation is a refetch. Query keys are deduplicated by their JSON form.
  */
 const FLUSH_MS = 120
-const pending = new Map<string, { queryKey: readonly unknown[]; exact: boolean }>()
+type Pending = { queryKey: readonly unknown[]; exact: boolean; predicate?: (q: Query) => boolean }
+const pending = new Map<string, Pending>()
 let flushTimer: ReturnType<typeof setTimeout> | null = null
 
-function queue(qc: QueryClient, queryKey: readonly unknown[], exact = false) {
-  const id = JSON.stringify([queryKey, exact])
-  if (!pending.has(id)) pending.set(id, { queryKey, exact })
+function queue(qc: QueryClient, queryKey: readonly unknown[], exact = false, tag = '') {
+  const id = JSON.stringify([queryKey, exact, tag])
+  if (!pending.has(id)) {
+    pending.set(id, { queryKey, exact, predicate: tag === 'boards' ? isBoardQuery : undefined })
+  }
+  schedule(qc)
+}
+
+function schedule(qc: QueryClient) {
   if (flushTimer != null) return
   flushTimer = setTimeout(() => {
     flushTimer = null
-    const batch = [...pending.values()]
+    const batch = [...pending.entries()]
     pending.clear()
-    for (const { queryKey: key, exact: ex } of batch) void qc.invalidateQueries({ queryKey: key, exact: ex })
+    for (const [id, entry] of batch) {
+      const filters = { queryKey: entry.queryKey, exact: entry.exact, ...(entry.predicate ? { predicate: entry.predicate } : {}) }
+      // Never cancel a refetch in flight: on a busy server events arrive faster than e.g. GET /api/repos answers, and
+      // cancelling it on every event meant it never finished (stale "Synced 2m ago", and mutations that await a
+      // refetch hung for a minute). A query still fetching is invalidated again on a later flush instead.
+      const busy = qc.isFetching(filters) > 0
+      void qc.invalidateQueries(filters, { cancelRefetch: false })
+      if (busy && !pending.has(id)) pending.set(id, entry)
+    }
+    if (pending.size) schedule(qc)
   }, FLUSH_MS)
+}
+
+/** `qk.workflowBoard(repo, id)` = ['repo', repo, 'workflow', id, 'board'] */
+const isBoardQuery = (q: Query) => q.queryKey[4] === 'board'
+
+/** Every workflow board of the repo, but not the workflow details / immutable versions under the same prefix (an open
+ * editor would refetch on every run transition). */
+function queueBoards(qc: QueryClient, repo: string) {
+  queue(qc, ['repo', repo, 'workflow'], false, 'boards')
 }
 
 export function applyServerEvent(qc: QueryClient, e: ServerEvent) {
@@ -65,14 +90,13 @@ export function applyServerEvent(qc: QueryClient, e: ServerEvent) {
   switch (e.type) {
     case 'board':
       // phase 4: boards are per workflow; `workflow: null` = every board of the repo
-      queue(qc, e.workflow ? qk.workflowBoard(repo, e.workflow) : ['repo', repo, 'workflow'])
+      if (e.workflow) queue(qc, qk.workflowBoard(repo, e.workflow))
+      else queueBoards(qc, repo)
       queue(qc, qk.workflows(repo)) // tab counts
-      queue(qc, qk.board(repo)) // PHASE 3 (removed by the build)
       break
     case 'runtime':
       queue(qc, qk.runtime(repo))
-      queue(qc, ['repo', repo, 'workflow'])
-      queue(qc, qk.board(repo)) // PHASE 3 (removed by the build)
+      queueBoards(qc, repo) // boards carry the runtime status
       break
     case 'run':
       // the record and its activity feed; step details and files change only with their own `step` events

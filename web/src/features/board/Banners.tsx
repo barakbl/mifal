@@ -8,7 +8,6 @@ import { cn } from '@/lib/utils'
 
 export const SETUP_COPY: Record<SetupNeed, string> = {
   no_active_workflow: 'No workflow is active yet.',
-  no_active_factory: 'No workflow is active yet.',
   no_repo: 'No GitHub repository detected: the board needs a GitHub remote.',
   gh_missing: 'The GitHub CLI (gh) is not installed.',
   gh_auth: 'The GitHub CLI is not signed in.',
@@ -35,7 +34,7 @@ function Banner({ tone, icon, children, action }: { tone: 'warn' | 'fail'; icon:
 export function BoardBanners({ runtime }: { runtime: RuntimeStatus }) {
   const repo = useRepoId()
   const pause = usePauseResume()
-  const needs = runtime.needs_setup.filter((n) => n !== 'no_active_workflow' && n !== 'no_active_factory')
+  const needs = runtime.needs_setup.filter((n) => n !== 'no_active_workflow')
   const paused = runtime.state === 'paused'
   if (!paused && !runtime.sync_error && needs.length === 0) return null
   return (

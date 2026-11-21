@@ -46,10 +46,6 @@ class Project:
         return self.mifal_dir / "checks"
 
     @property
-    def factories_dir(self) -> Path:
-        return self.mifal_dir / "factories"
-
-    @property
     def db_path(self) -> Path:
         p = Path(str(self.config.get("db_path") or DEFAULT_DB_PATH)).expanduser()
         return p if p.is_absolute() else self.root / p

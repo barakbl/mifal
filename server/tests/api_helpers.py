@@ -101,7 +101,7 @@ class StubRuntime:
 
     def status(self) -> RuntimeStatus:
         return RuntimeStatus(
-            state="paused" if self.paused else "running", active_factory=None, active_workflows=sorted(self.active), repo="acme/widgets",
+            state="paused" if self.paused else "running", active_workflows=sorted(self.active), repo="acme/widgets",
             last_sync_at="2026-01-01T00:00:00+00:00",
         )
 
@@ -121,8 +121,9 @@ class StubRuntime:
         self.paused = False
         return self.status()
 
-    def active_workflows(self) -> list[str]:
-        return sorted(self.active)
+    def active_workflows(self) -> list[WorkflowMeta]:
+        metas = [m for m in WorkflowStore(self.project).list() if m.active_version is not None]
+        return sorted(metas, key=lambda m: (m.created_at, m.id))
 
     async def set_active_version(self, workflow_id: str, version: int | None) -> None:
         self.calls.append(("set_active_version", (workflow_id, version)))

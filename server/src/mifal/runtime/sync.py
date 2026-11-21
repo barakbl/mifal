@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import re
+import time
 from typing import TYPE_CHECKING
 
 from sqlmodel import Session, select
@@ -15,7 +16,7 @@ from ..config import Project
 from ..schemas import FeedbackRef, WorkflowMeta, WorkflowVersion
 from ..settings import load_repo_settings
 from ..util import atomic_write
-from ..workflows import claim_label, claimed_workflow
+from ..workflows import WorkflowNotFound, claim_label, claimed_workflow
 from .labels import required_labels, trigger_label
 from .paths import issue_branch
 from .redact import default_redactor
@@ -56,6 +57,11 @@ class Syncer:
     def __init__(self, runtime: Runtime) -> None:
         self.rt = runtime
         self._ensured: set[str] = set()
+        #: monotonic time the current pass took its GitHub snapshot; issues changed by a mutation since are skipped
+        self._started = float("-inf")
+
+    def _may_touch(self, number: int) -> bool:
+        return self.rt.sync_may_touch(number, self._started)
 
     async def run(self) -> None:
         """Raises on GitHub / git failures; the caller records them as the sync error."""
@@ -65,13 +71,15 @@ class Syncer:
             return
         active = rt.active_graphs()
         await self._ensure_labels(gh, active)
+        self._started = time.monotonic()
         issues = await asyncio.to_thread(gh.list_open_issues, 200)
         claim_adds = self._upsert(issues, active)
         await self._refresh_closed(gh, {i.number for i in issues})
         self._refresh_snapshots(issues)
         await rt._release_inactive()
         for number, workflow_id in claim_adds:
-            await self._label_claim(gh, number, workflow_id)
+            if self._may_touch(number):
+                await self._label_claim(gh, number, workflow_id)
         if active:
             await self._queue_ready(gh, issues, active)
             await self._queue_feedback(gh, active)
@@ -103,6 +111,8 @@ class Syncer:
         with Session(self.rt.engine) as s:
             rows = {r.number: r for r in s.exec(select(IssueRow)).all()}
             for issue in issues:
+                if not self._may_touch(issue.number):
+                    continue  # a move/claim is changing it: our snapshot of its labels may be stale
                 row = rows.get(issue.number) or IssueRow(number=issue.number)
                 apply_issue(row, issue)
                 labels = set(issue.labels)
@@ -143,6 +153,8 @@ class Syncer:
         with Session(self.rt.engine) as s:
             stale = [r.number for r in s.exec(select(IssueRow)).all() if r.number not in open_numbers]
         for number in stale:
+            if not self._may_touch(number):
+                continue
             has_runs = bool(self.rt.paths.list_seqs(str(number)))
             detail: GhIssueDetail | None = None
             if has_runs:
@@ -197,9 +209,11 @@ class Syncer:
     ) -> None:
         with Session(self.rt.engine) as s:
             claims = {r.number: r.workflow_id for r in s.exec(select(IssueRow)).all()}
+        from .engine import WorkflowInactive
+
         for issue in issues:
             workflow_id = claims.get(issue.number)
-            if workflow_id is None or workflow_id not in active:
+            if workflow_id is None or workflow_id not in active or not self._may_touch(issue.number):
                 continue
             if trigger_label(active[workflow_id][1].graph) not in issue.labels:
                 continue
@@ -208,13 +222,18 @@ class Syncer:
                 continue
             detail = await asyncio.to_thread(gh.get_issue, issue.number)
             reset = latest is not None and latest.status in ("failed", "cancelled")
-            self.rt.create_run("issue", str(issue.number), detail, workflow_id=workflow_id, reset=reset)
+            try:
+                self.rt.create_run("issue", str(issue.number), detail, workflow_id=workflow_id, reset=reset)
+            except (WorkflowInactive, WorkflowNotFound):  # deactivated or deleted during this pass
+                continue
 
     async def _queue_feedback(
         self, gh: GitHub, active: dict[str, tuple[WorkflowMeta, WorkflowVersion]]
     ) -> None:
         """Changes-requested reviews re-run in the claiming workflow on its CURRENT active version (from its
         `feedback_target`); a review on an issue whose workflow is inactive is skipped with an issue comment."""
+        from .engine import WorkflowInactive
+
         viewer = (await asyncio.to_thread(gh.repo)).viewer_login
         prs = await asyncio.to_thread(gh.list_prs, "mifal/issue-", "open")
         for pr in prs:
@@ -231,6 +250,8 @@ class Syncer:
             latest = self.rt.index.latest_for_issue(number)
             if latest is not None and latest.status in ACTIVE_STATUSES:
                 continue  # picked up on a later pass, once the active run is done
+            if not self._may_touch(number):
+                continue  # being moved right now: the next pass
             newest = max(new, key=lambda r: (r.submitted_at, r.id))
             with Session(self.rt.engine) as s:
                 row = s.get(IssueRow, number)
@@ -243,7 +264,14 @@ class Syncer:
                 pr_number=pr.number, review_id=newest.id, reviewer=newest.author or "reviewer",
                 submitted_at=newest.submitted_at,
             )
-            record = self.rt.create_run("feedback", str(number), detail, workflow_id=workflow_id, feedback=feedback)
+            try:
+                record = self.rt.create_run("feedback", str(number), detail, workflow_id=workflow_id, feedback=feedback)
+            except (WorkflowInactive, WorkflowNotFound):  # deactivated or deleted during this pass: the next pass
+                continue
+            if row is not None and row.state == "open" and row.workflow_id != workflow_id:
+                # re-claimed by the workflow of its last run (its claim was cleared by a drain since); the next pass
+                # adds the claim label, like any local claim without its label
+                self.rt._set_claim(number, workflow_id)
             with Session(self.rt.engine) as s:
                 for r in new:
                     s.merge(HandledReview(

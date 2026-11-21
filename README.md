@@ -1,13 +1,15 @@
 # mifal
 
-**mifal** (מפעל, "factory") is a factory that builds and manages AI factories. A *factory* is a directed
-graph (cycles allowed) that a GitHub issue flows through: agents do the work, deterministic checks validate
-it, and outcomes (`done`, `pass`, `fail`) route the issue to the next step.
+**mifal** (מפעל, "factory") is a factory that builds and runs AI *workflows*. A workflow is a directed graph
+(cycles allowed) that a GitHub issue flows through: agents do the work, deterministic checks validate it, and
+outcomes (`done`, `pass`, `fail`) route the issue to the next step. A repo can have many workflows; each has
+immutable published versions, at most one active version, and its own board.
 
-It ships a factory graph editor (desktop and mobile), an engine that runs factories on your GitHub issues with
-real Claude agents and check scripts, a kanban board, and one UI and engine for every local repo you register.
-Specs: [`docs/phase1.md`](docs/phase1.md) (editor), [`docs/phase2.md`](docs/phase2.md) (runtime),
-[`docs/multirepo.md`](docs/multirepo.md) (multi-repo).
+It ships a workflow graph editor (desktop and mobile) with version history, an engine that runs the active
+workflows on your GitHub issues with real Claude agents and check scripts, a kanban board per workflow, and one
+UI and engine for every local repo you register. Specs: [`docs/phase1.md`](docs/phase1.md) (editor),
+[`docs/phase2.md`](docs/phase2.md) (runtime), [`docs/multirepo.md`](docs/multirepo.md) (multi-repo),
+[`docs/workflows.md`](docs/workflows.md) (workflows, versions, claims).
 
 ## Install
 
@@ -21,7 +23,8 @@ The `mifal` command is a thin wrapper that runs the code in this clone (`MIFAL_B
 folder; make sure it is on your `PATH`). One install manages many repos: the registry and global settings live in
 `~/.mifal/` (`$MIFAL_HOME` or `--home` override), and each repo keeps its own `<repo>/.mifal/`. The installer never
 touches `~/.mifal`. Upgrading from a phase-2 per-repo install: `mifal repo add <repo>` migrates it (removes
-`.mifal/.core` and the launcher, keeps runs and factories).
+`.mifal/.core` and the launcher, keeps runs and factories). Phase-3 factories become workflows automatically the
+first time a repo is opened or added (see "Upgrading to workflows" below).
 
 ## Usage
 
@@ -57,16 +60,22 @@ registers another folder instead). Ctrl+C stops both. Dev never touches `~/.mifa
 - **Fake mode.** `scripts/dev.sh --fake` uses `.sandbox-fake-home/` with two sample git repos (`.sandbox-fake/`
   and `.sandbox-fake-2/`), each with its own bare origin and fake GitHub (ten issues, different slugs) and
   scripted fake agents. No network, no cost; it is the same setup the Playwright e2e uses.
-- **Runtime.** The engine watches the GitHub issues of each repo, runs the **active factory** on each Ready issue
-  in its own git worktree with real Claude agents and check scripts, and opens a PR. All repos share a global
-  concurrency cap. Design: `docs/phase2.md`, `docs/multirepo.md`.
-- **Get issues onto the board.** Adding a repo activates its seeded `default` factory (plan, code, checks,
-  reviews), so the board works right away; the explorer, when enabled, drafts a tailored factory for you to review
-  and activate. Drag an issue from Backlog to Ready (or add the `mifal:ready` label on GitHub). Click a card for the timeline, traces, diffs and verdicts.
+- **Runtime.** The engine watches the GitHub issues of each repo, runs each Ready issue on the **active version of
+  the workflow that claims it**, in its own git worktree with real Claude agents and check scripts, and opens a PR.
+  All workflows of a repo share its concurrency cap, and all repos share a global one. Design: `docs/phase2.md`,
+  `docs/multirepo.md`, `docs/workflows.md`.
+- **Get issues onto a board.** Adding a repo activates its seeded `default` workflow (plan, code, checks,
+  reviews), so its board works right away. Drag an issue from Backlog to Ready on a workflow's board (or add the
+  `mifal:ready` label on GitHub). The issue is then *claimed* by that workflow (GitHub label `mifal:wf:<id>`) until
+  it closes or you return it to the backlog or move it to another workflow. Click a card for the timeline, traces,
+  diffs and verdicts.
+- **Versions.** The editor autosaves a draft; *Publish* writes the next immutable version (optionally activating
+  it). Runs keep the version they were queued on. Deactivating a workflow drains it: running runs finish, queued
+  ones are cancelled and their issues go back to the backlog.
 - **Explore.** A read-only explorer agent inspects the repo and writes `.mifal/context/repo.md`, check scripts,
-  tailored agents and a new factory saved as a draft. It is never activated for you: review, save, then activate.
+  tailored agents and a new, inactive workflow. It is never activated for you: review it, then activate.
 - **What gets written.** `<repo>/.mifal/runtime/` (runs, worktrees, traces; git-ignored), `context/`, `checks/`,
-  `agents/`, `factories/`, `config.yaml`. Commit the rest to share factories with your team.
+  `agents/`, `workflows/`, `config.yaml`. Commit the rest to share workflows with your team.
 - **Live smoke test.** `scripts/make-playground.sh [owner]` creates the private repo `<owner>/mifal-playground`
   with a small Node app, registers `~/dev/mifal-playground` in your real mifal home and files three issues.
   `scripts/smoke-live.sh [clone] [issue]` labels one issue ready, runs `mifal run --repo <id> --once` and prints
@@ -75,7 +84,7 @@ registers another folder instead). Ctrl+C stops both. Dev never touches `~/.mifa
 ## Layout
 
 ```
-docs/              specifications (phase1.md editor, phase2.md runtime, multirepo.md)
+docs/              specifications (phase1.md editor, phase2.md runtime, multirepo.md, workflows.md)
 server/            Python package `mifal` (uv, FastAPI, SQLModel, typer CLI, pytest)
 web/               React + Vite + TypeScript + Tailwind + shadcn/ui + React Flow
 web/e2e/           Playwright end-to-end tests
@@ -83,7 +92,17 @@ scripts/           dev.sh, build.sh, install.sh
 ```
 
 Per repo, mifal keeps its state under `<repo>/.mifal/` (`config.yaml`, `mifal.db`, `agents/`, `checks/`,
-`factories/<name>/factory.yaml`); the repo registry and global settings live in `~/.mifal/mifal.db`.
+`workflows/<id>/` with `workflow.yaml`, `versions/v<N>.yaml` and the editor's `.draft.yaml`); the repo registry,
+global settings and workflow types live in `~/.mifal/mifal.db`.
+
+### Upgrading to workflows
+
+The first time the hub opens or adds a repo that still has phase-3 `.mifal/factories/`, it migrates it once:
+every factory becomes a workflow (id = slug of its name, e.g. `Review.Flow` → `review-flow`; v1 = the factory;
+its unsaved draft stays a draft), the previously active factory becomes the active workflow, old runs are mapped
+to `<workflow> v1`, and open issues with runs are claimed by their latest run's workflow (the next sync adds the
+`mifal:wf:<id>` labels; it starts no runs). The old folder is moved to `.mifal/.backup/factories-<timestamp>/`.
+An interrupted migration resumes on the next open; what was done is logged (and listed by `mifal repo add`).
 
 ## Testing
 
@@ -102,3 +121,5 @@ repos in the system temp dir. The HTML report lands in `web/playwright-report/`.
 1. **Phase 1** - factory graph editor, FastAPI + SQLite, `mifal ui`, tests.
 2. **Phase 2** - runtime: GitHub issue ingestion, explorer agent, executing agents and checks, kanban board, PRs.
 3. **Phase 3** - multi-repo: one install and UI for every local repo, global settings and run cap, factory import.
+4. **Phase 4** - workflows: many per repo, immutable versions + draft, one board per active workflow, issue
+   claims, global workflow types, migration from factories.

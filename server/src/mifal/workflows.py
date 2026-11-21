@@ -88,14 +88,15 @@ def empty_graph() -> WorkflowGraph:
     return WorkflowGraph(nodes=[start, end], edges=[edge])
 
 
-_locks: dict[tuple[str, str], threading.Lock] = {}
+_locks: dict[tuple[str, str], threading.RLock] = {}
 _locks_guard = threading.Lock()
 
 
-def _publish_lock(project: Project, workflow_id: str) -> threading.Lock:
+def _publish_lock(project: Project, workflow_id: str) -> threading.RLock:
+    """Per-workflow lock for every write that must not interleave (numbering, meta read-modify-write, delete)."""
     key = (str(project.root), workflow_id)
     with _locks_guard:
-        return _locks.setdefault(key, threading.Lock())
+        return _locks.setdefault(key, threading.RLock())
 
 
 def _write_new(path: Path, text: str) -> None:
@@ -158,9 +159,10 @@ class WorkflowStore:
 
     def _read_meta(self, workflow_id: str) -> WorkflowMeta:
         path = self._meta_path(workflow_id)
-        if not path.is_file():
-            raise WorkflowNotFound(workflow_id)
-        raw = _load_yaml(path)
+        try:  # no is_file() pre-check: a concurrent delete can land between the check and the read
+            raw = _load_yaml(path)
+        except (FileNotFoundError, NotADirectoryError):
+            raise WorkflowNotFound(workflow_id) from None
         try:
             meta = WorkflowMeta.model_validate(raw)
         except ValidationError as exc:
@@ -187,20 +189,24 @@ class WorkflowStore:
 
     def _version_numbers(self, workflow_id: str) -> list[int]:
         vdir = self._versions_dir(workflow_id)
-        if not vdir.is_dir():
+        try:
+            names = [p.name for p in vdir.iterdir()]
+        except (FileNotFoundError, NotADirectoryError):  # no versions yet, or deleted concurrently
             return []
         nums = []
-        for p in vdir.iterdir():
-            name = p.name
-            if name.startswith("v") and name.endswith(".yaml") and name[1:-5].isdigit() and p.is_file():
+        for name in names:
+            if name.startswith("v") and name.endswith(".yaml") and name[1:-5].isdigit():
                 nums.append(int(name[1:-5]))
         return sorted(nums)
 
     def _read_version(self, workflow_id: str, n: int) -> WorkflowVersion:
         path = self._versions_dir(workflow_id) / version_file_name(n)
-        if not path.is_file():
-            raise VersionNotFound(workflow_id, n)
-        raw = _load_yaml(path)
+        try:
+            raw = _load_yaml(path)
+        except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
+            if not self.exists(workflow_id):  # the whole workflow went away meanwhile
+                raise WorkflowNotFound(workflow_id) from None
+            raise VersionNotFound(workflow_id, n) from None
         try:
             return WorkflowVersion.model_validate(raw)
         except ValidationError as exc:
@@ -236,6 +242,7 @@ class WorkflowStore:
         return None
 
     def active(self, workflow_id: str) -> WorkflowVersion | None:
+        """The active version, None when inactive or unusable. WorkflowNotFound when the workflow is gone."""
         n = self.meta(workflow_id).active_version
         if n is None:
             return None
@@ -273,9 +280,17 @@ class WorkflowStore:
     def create(self, meta: WorkflowMeta, graph: WorkflowGraph | None, note: str | None = None) -> WorkflowMeta:
         meta = meta.model_copy(update={"active_version": None})
         folder = self.dir(meta.id)
-        if self.exists(meta.id):
-            raise WorkflowExists(meta.id)
-        folder.mkdir(parents=True, exist_ok=True)
+        with _publish_lock(self.project, meta.id):
+            if self.exists(meta.id):
+                raise WorkflowExists(meta.id)
+            if folder.exists():  # a folder without workflow.yaml (a create cut short by a crash) is not a workflow
+                shutil.rmtree(folder, ignore_errors=True)
+            folder.mkdir(parents=True, exist_ok=True)
+            return self._create_files(meta, folder, graph, note)
+
+    def _create_files(
+        self, meta: WorkflowMeta, folder: Path, graph: WorkflowGraph | None, note: str | None
+    ) -> WorkflowMeta:
         try:
             self._versions_dir(meta.id).mkdir(exist_ok=True)
             if graph is not None:
@@ -292,6 +307,13 @@ class WorkflowStore:
         self, workflow_id: str, *, name: str | None = None, description: str | None = None, type: str | None = None,
         filter_labels: list[str] | None = None,
     ) -> WorkflowMeta:
+        with _publish_lock(self.project, workflow_id):
+            return self._update_meta(workflow_id, name, description, type, filter_labels)
+
+    def _update_meta(
+        self, workflow_id: str, name: str | None, description: str | None, type: str | None,
+        filter_labels: list[str] | None,
+    ) -> WorkflowMeta:
         meta = self.meta(workflow_id)
         patch: dict[str, Any] = {}
         if name is not None:
@@ -307,9 +329,9 @@ class WorkflowStore:
         return new
 
     def publish(self, workflow_id: str, graph: WorkflowGraph, note: str | None = None) -> WorkflowVersion:
-        if not self.exists(workflow_id):
-            raise WorkflowNotFound(workflow_id)
         with _publish_lock(self.project, workflow_id):
+            if not self.exists(workflow_id):  # checked under the lock: a concurrent delete must not leave an orphan
+                raise WorkflowNotFound(workflow_id)
             while True:
                 nums = self._version_numbers(workflow_id)
                 try:
@@ -321,22 +343,25 @@ class WorkflowStore:
         return version
 
     def set_active(self, workflow_id: str, version: int | None) -> WorkflowMeta:
-        meta = self.meta(workflow_id)
-        if version is not None and version not in self._version_numbers(workflow_id):
-            raise VersionNotFound(workflow_id, version)
-        new = meta.model_copy(update={"active_version": version})
-        self._write_meta(new)
-        return new
+        with _publish_lock(self.project, workflow_id):
+            meta = self.meta(workflow_id)
+            if version is not None and version not in self._version_numbers(workflow_id):
+                raise VersionNotFound(workflow_id, version)
+            new = meta.model_copy(update={"active_version": version})
+            self._write_meta(new)
+            return new
 
     def put_draft(self, workflow_id: str, graph: WorkflowGraph) -> str:
-        if not self.exists(workflow_id):
-            raise WorkflowNotFound(workflow_id)
-        path = self._draft_path(workflow_id)
-        try:
-            atomic_write(path, dump_graph(graph))
-            return mtime_iso(path)
-        except FileNotFoundError:  # deleted concurrently (autosave racing a delete)
-            raise WorkflowNotFound(workflow_id) from None
+        text = dump_graph(graph)
+        with _publish_lock(self.project, workflow_id):  # an autosave racing a delete must not recreate the folder
+            if not self.exists(workflow_id):
+                raise WorkflowNotFound(workflow_id)
+            path = self._draft_path(workflow_id)
+            try:
+                atomic_write(path, text)
+                return mtime_iso(path)
+            except FileNotFoundError:  # deleted by another process
+                raise WorkflowNotFound(workflow_id) from None
 
     def delete_draft(self, workflow_id: str) -> None:
         if not self.exists(workflow_id):
@@ -347,8 +372,12 @@ class WorkflowStore:
         return self.put_draft(workflow_id, self.version(workflow_id, n).graph)
 
     def delete(self, workflow_id: str) -> None:
-        if not self.exists(workflow_id):
-            raise WorkflowNotFound(workflow_id)
+        with _publish_lock(self.project, workflow_id):
+            if not self.exists(workflow_id):
+                raise WorkflowNotFound(workflow_id)
+            self._delete_folder(workflow_id)
+
+    def _delete_folder(self, workflow_id: str) -> None:
         for attempt in range(5):  # an in-flight draft autosave may drop a temp file in while we delete
             try:
                 shutil.rmtree(self.dir(workflow_id))

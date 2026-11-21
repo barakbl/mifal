@@ -76,7 +76,7 @@ def _fan_workflow(h: Harness) -> None:
 def test_resume_requeues_every_branch_that_was_in_flight(tmp_path):
     async def main():
         h = Harness(
-            tmp_path, workflow="fan", checks=ScriptedChecks(delay_s=2.0),
+            tmp_path, workflow=None, checks=ScriptedChecks(delay_s=2.0),
             responses=[{"match": {"node": "Polish"}, "error": "boom"}],
         )
         _fan_workflow(h)
@@ -185,7 +185,8 @@ def test_feedback_reply_is_stored_on_the_pr(tmp_path):
         assert h.record(n).kind == "feedback"
         replies = h.gh.pr_comment_bodies(pr.number)
         assert len(replies) == 1 and "addressed the review from @alice" in replies[0]
-        assert set(h.gh.labels_of(n)) == {"mifal:done"}
+        # the claim lasts until the issue closes or is returned (spec §4), so its label stays after a re-run
+        assert set(h.gh.labels_of(n)) == {"mifal:done", "mifal:wf:default"}
         await h.rt.stop()
 
     run(main())

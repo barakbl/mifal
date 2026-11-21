@@ -13,6 +13,7 @@ import { ActivationIssuesDialog, DeactivateDialog } from '@/features/workflows/a
 import { ImportWorkflowDialog } from '@/features/workflows/ImportWorkflowDialog'
 import { NewWorkflowDialog } from '@/features/workflows/NewWorkflowDialog'
 import WorkflowsPage from '@/features/workflows/WorkflowsPage'
+import { legacyWorkflowId } from '@/features/workflows/hooks'
 import { AddRepoDialog } from '@/features/repos/AddRepoDialog'
 import { RelocateRepoDialog } from '@/features/repos/RelocateRepoDialog'
 import BoardPage from '@/features/board/BoardPage'
@@ -105,7 +106,7 @@ const router = createBrowserRouter([
       // pre-multi-repo URLs: same page in the last-used repo
       { path: '/factories', element: <LegacyRedirect to={() => '/workflows'} /> },
       { path: '/workflows', element: <LegacyRedirect to={() => '/workflows'} /> },
-      { path: '/f/:name', element: <LegacyRedirect to={(p) => `/workflows/${encodeURIComponent((p.name ?? '').toLowerCase())}`} /> },
+      { path: '/f/:name', element: <LegacyRedirect to={(p) => `/workflows/${encodeURIComponent(legacyWorkflowId(p.name ?? ''))}`} /> },
       { path: '/runs/:ticket/:seq', element: <LegacyRedirect to={(p) => `/runs/${p.ticket}/${p.seq}`} /> },
       { path: '*', element: <NotFound /> },
     ],

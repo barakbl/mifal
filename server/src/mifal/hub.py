@@ -7,15 +7,18 @@ the phase-3 build. The API layer (`app.py`, `api/*`) and the CLI only talk to re
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import logging
 import os
 import re
 import subprocess
+import weakref
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, TypeVar
 
 import yaml
 from sqlalchemy import Engine, delete, update
@@ -52,14 +55,24 @@ from .schemas import (
 )
 from .settings import load_repo_settings
 from .util import iso
-from .workflows import WorkflowStore
+from .workflows import WorkflowNotFound, WorkflowStore
 from .vcs.git import parse_github_remote
 
 if TYPE_CHECKING:
     from .api.runtime_routes import RuntimeLike
 
 HubMode = Literal["ui", "headless"]
+T = TypeVar("T")
+#: event loops whose default executor the hub already enlarged (once per loop)
+_sized_loops: weakref.WeakSet[asyncio.AbstractEventLoop] = weakref.WeakSet()
 HEALTH_INTERVAL_S = 30.0
+#: threads for blocking work (git, gh, file and DB I/O via `asyncio.to_thread`). asyncio's default is cpu+4: a few
+#: busy repos (each run doing git/gh calls in threads, which can wait seconds on gh or a file lock) used to fill it,
+#: and every API call that needed a thread queued behind them (adding/renaming a repo answered after 30-90 s).
+IO_WORKERS = 64
+#: registry operations (add / rename / remove: inspect, migrate, seed) get their own threads so runtime work can
+#: never delay them
+HUB_WORKERS = 4
 DEFAULT_WORKFLOW = "default"  # the workflow `seed_repo` creates
 COMPLETE_SCAN_MAX = 5000  # directory entries `complete_path` looks at per call
 log = logging.getLogger("mifal.hub")
@@ -249,6 +262,7 @@ class Hub:
         self._started = False  # start() ran (and stop() did not): the hub opens every healthy repo
         self._open_errors: dict[str, str] = {}  # repo id -> why opening it failed (retried by the health loop)
         self._loop: asyncio.AbstractEventLoop | None = None
+        self._pool: ThreadPoolExecutor | None = None
         self._kick: asyncio.Task[None] | None = None
         self._home_engine = home_engine(home)
 
@@ -341,9 +355,18 @@ class Hub:
 
     # ---- lifecycle -----------------------------------------------------------------------------
 
+    async def _io(self, fn: Callable[..., T], *args: object) -> T:
+        """Run blocking `fn(*args)` on the hub's own threads (never queued behind runtime work)."""
+        if self._pool is None:
+            self._pool = ThreadPoolExecutor(max_workers=HUB_WORKERS, thread_name_prefix="mifal-hub")
+        return await asyncio.get_running_loop().run_in_executor(self._pool, functools.partial(fn, *args))
+
     async def start(self) -> None:
         """Open every registered (and `only`-selected) repo that is ok, start its runtime; start the health loop."""
         self._loop = asyncio.get_running_loop()
+        if self._loop not in _sized_loops:
+            self._loop.set_default_executor(ThreadPoolExecutor(max_workers=IO_WORKERS, thread_name_prefix="mifal-io"))
+            _sized_loops.add(self._loop)
         async with self._lock:
             self._started = True
             for row in self._rows():
@@ -375,6 +398,9 @@ class Hub:
             self._started = False
             for repo_id in list(self._contexts):
                 await self._close(repo_id)
+        if self._pool is not None:
+            self._pool.shutdown(wait=False)
+            self._pool = None
 
     async def check_health(self) -> None:
         """Mark vanished repos missing (stop runtime, drop context) and revive ones whose path is back."""
@@ -477,21 +503,33 @@ class Hub:
         for meta in sorted(ctx.workflows.list(), key=lambda m: (m.created_at, m.id)):
             if meta.active_version is None:
                 continue
-            version = ctx.workflows.active(meta.id)
+            try:
+                version = ctx.workflows.active(meta.id)
+            except WorkflowNotFound:  # deleted while we counted
+                continue
             active.append((meta, trigger_label(version.graph if version else None)))
         with Session(ctx.engine) as s:
             issues = list(
                 s.exec(select(IssueRow.number, IssueRow.state, IssueRow.labels_json, IssueRow.workflow_id)).all()
             )
             run_rows = s.exec(
-                select(RunRow.issue_number, RunRow.seq, RunRow.status, RunRow.pr_number).where(
+                select(RunRow.issue_number, RunRow.seq, RunRow.status, RunRow.pr_number, RunRow.workflow_id).where(
                     col(RunRow.issue_number).is_not(None)
                 )
             ).all()
-        latest: dict[int, tuple[int, str, int | None]] = {}
-        for number, seq, status, pr in run_rows:
-            if number is not None and (number not in latest or seq > latest[number][0]):
-                latest[number] = (seq, status, pr)
+        # latest run per (issue, workflow); like the board, a claimed issue only counts runs of its own workflow
+        # (or pre-workflow runs, workflow None): a run from before it was moved here is not this board's history
+        latest_by: dict[tuple[int, str | None], tuple[int, str, int | None]] = {}
+        for number, seq, status, pr, wid in run_rows:
+            if number is None:
+                continue
+            key = (number, wid)
+            if key not in latest_by or seq > latest_by[key][0]:
+                latest_by[key] = (seq, status, pr)
+
+        def latest_of(number: int, claim: str) -> tuple[int, str, int | None] | None:
+            runs = [r for r in (latest_by.get((number, claim)), latest_by.get((number, None))) if r is not None]
+            return max(runs, key=lambda r: r[0]) if runs else None
         per = {
             m.id: WorkflowCounts(workflow=m.id, name=m.name, type=m.type, active_version=m.active_version)
             for m, _ in active
@@ -501,7 +539,6 @@ class Hub:
         unclaimed_backlog = 0
         claimed_backlog = dict.fromkeys(per, 0)
         for number, state, labels_json, claim in issues:
-            run = latest.get(number)
             try:
                 labels = json.loads(labels_json)
             except ValueError:
@@ -514,6 +551,7 @@ class Hub:
                             c.backlog += 1
                 continue
             c = per[claim]
+            run = latest_of(number, claim)
             if state == "closed" and run is None:
                 continue
             status = run[1] if run else None
@@ -597,7 +635,7 @@ class Hub:
         open + start the runtime, optionally start the explorer. Publishes `repos`."""
         async with self._lock:
             rows = self._all_rows()
-            insp = await asyncio.to_thread(_inspect, req.path, rows)
+            insp = await self._io(_inspect, req.path, rows)
             if insp.conflict is not None:
                 raise RepoConflictError(insp.conflict.kind, insp.error or "already added", insp.conflict.repo_id)
             if insp.error:
@@ -609,12 +647,16 @@ class Hub:
             path = Path(insp.path)
             try:
                 project = load_project(path, home=self.home.root)
-                notes = await asyncio.to_thread(migrate_legacy, project, self.home)
+                notes = await self._io(migrate_legacy, project, self.home)
                 project = load_project(path, home=self.home.root)
             except yaml.YAMLError as exc:
                 raise RepoInvalid(f"{_display(path / '.mifal' / 'config.yaml')} is not valid YAML: {exc}") from exc
-            notes += await asyncio.to_thread(self._migrate_factories, project)
-            notes += await asyncio.to_thread(seed_repo, project)
+            try:
+                notes += await self._io(self._migrate_factories, project)
+            except Exception as exc:  # nothing is registered yet; adding again resumes the migration
+                log.exception("factories -> workflows migration of %s failed", path)
+                raise RepoInvalid(f"Could not migrate the phase-3 factories of {_display(path)}: {exc}") from exc
+            notes += await self._io(seed_repo, project)
             row = RepoRow(
                 id=repo_id, name=req.name or insp.suggested_name or repo_id, path=str(path), github=insp.github,
                 position=max((r.position for r in rows), default=-1) + 1, added_at=utcnow(),
@@ -627,7 +669,7 @@ class Hub:
                 self.only = {*self.only, repo_id}
             ctx = await self._activate(row)
             explore_run: RunSummary | None = None
-            if ctx is not None and await asyncio.to_thread(self._activate_default, ctx):
+            if ctx is not None and await self._io(self._activate_default, ctx):
                 notes.append(f"Activated the '{DEFAULT_WORKFLOW}' workflow")
             if ctx is None:
                 notes.append(self._open_errors.get(repo_id, "The repo could not be opened"))
@@ -674,6 +716,7 @@ class Hub:
             return False
         ctx.bus.workflows()
         ctx.bus.board(None)
+        ctx.bus.runtime()  # `needs_setup: no_active_workflow` is gone
         return True
 
     async def update(self, repo_id: str, req: UpdateRepoRequest) -> RepoSummary:
@@ -689,7 +732,7 @@ class Hub:
                     raise RepoConflictError("id", f"The id '{req.id}' is already used", req.id)
                 new_id = req.id
             if req.path is not None:
-                insp = await asyncio.to_thread(_inspect, req.path, rows, repo_id)
+                insp = await self._io(_inspect, req.path, rows, repo_id)
                 if insp.path != row.path:
                     if insp.conflict is not None:
                         raise RepoConflictError(insp.conflict.kind, insp.error or "already added", insp.conflict.repo_id)
@@ -701,7 +744,7 @@ class Hub:
                         )
                     new_path, new_github = insp.path, row.github or insp.github
                     if not (Path(new_path) / ".mifal").exists():
-                        await asyncio.to_thread(seed_repo, load_project(new_path, home=self.home.root))
+                        await self._io(seed_repo, load_project(new_path, home=self.home.root))
             # a relocation reopens the repo; a pure rename re-keys the open context in place, so runs in flight
             # (real agent work) are not interrupted just because the URL slug changed
             reopen = new_path != row.path
@@ -789,7 +832,7 @@ class Hub:
         """Unregister (files untouched). RepoConflictError("runs_active") while runs are queued/running."""
         async with self._lock:
             row = self._row(repo_id)
-            running, queued = await asyncio.to_thread(self._active_counts, row)
+            running, queued = await self._io(self._active_counts, row)
             if running or queued:
                 raise RepoConflictError(
                     "runs_active", f"'{repo_id}' has {running + queued} queued or running runs", repo_id

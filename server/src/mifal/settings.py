@@ -28,7 +28,6 @@ from .schemas import (
 from .util import atomic_write
 
 # keys of the `settings` table
-ACTIVE_FACTORY = "active_factory"
 RUNTIME_PAUSED = "runtime_paused"
 LAST_SYNC_AT = "last_sync_at"
 

@@ -42,7 +42,7 @@ from ..schemas import (
     WorkflowGraph,
     IssueComment,
     IssueDetail,
-    MoveIssueRequestV4,
+    MoveIssueRequest,
     RetryRequest,
     RunDetail,
     RunEvent,
@@ -54,6 +54,7 @@ from ..schemas import (
     StepDetail,
     TracePage,
     VerdictOutput,
+    WorkflowMeta,
 )
 from ..workflows import WorkflowInvalid, WorkflowStore
 from .deps import ApiError, ctx_of, resolve_ctx
@@ -87,11 +88,11 @@ class RuntimeLike(Protocol):
 
     async def resume(self) -> RuntimeStatus: ...
 
-    def active_workflows(self) -> list[str]: ...
+    def active_workflows(self) -> list[WorkflowMeta]: ...
 
     async def set_active_version(self, workflow_id: str, version: int | None) -> None: ...
 
-    async def move_issue(self, number: int, req: MoveIssueRequestV4) -> str | None: ...
+    async def move_issue(self, number: int, req: MoveIssueRequest) -> str | None: ...
 
     async def claim_issue(self, number: int, workflow_id: str) -> None: ...
 
@@ -229,6 +230,8 @@ async def cancel_issue(number: IssueParam, request: Request) -> RunSummary:
 async def retry_issue(number: IssueParam, body: RetryRequest, request: Request) -> RunSummary:
     try:
         return await _runtime(request).retry_issue(number, body.mode)
+    except WorkflowInactive as exc:  # its workflow was deactivated since: 409 with the reason the web understands
+        raise ApiError(409, str(exc), "workflow_inactive") from exc
     except LookupError as exc:
         raise HTTPException(404, str(exc) or f"issue #{number} has no run to retry") from exc
     except ValueError as exc:

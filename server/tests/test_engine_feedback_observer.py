@@ -12,7 +12,7 @@ from engine_stubs import Harness, slow, wait_for
 from mifal.db import RunRow
 from mifal.runtime import requests as req
 from mifal.runtime.paths import RuntimePaths
-from mifal.schemas import MoveIssueRequestV4 as MoveIssueRequest
+from mifal.schemas import MoveIssueRequest
 
 
 def run(coro):

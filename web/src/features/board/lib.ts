@@ -21,6 +21,7 @@ const REASONS: Record<string, string> = {
   interrupted: 'Interrupted',
   invalid_workflow: 'Workflow is invalid',
   no_active_workflow: 'Workflow is inactive',
+  // reasons of runs recorded before workflows (phase 3)
   invalid_factory: 'Workflow is invalid',
   no_active_factory: 'Workflow is inactive',
   'limit:agent_timeout': 'Agent timed out',

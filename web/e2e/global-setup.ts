@@ -21,6 +21,8 @@ export const BETA = repoDef('beta', 'globex', 'gadgets')
 export const GAMMA = repoDef('gamma', 'initech', 'gizmos')
 export const DELTA = repoDef('delta', 'umbrella', 'deltas')
 export const EPSILON = repoDef('epsilon', 'hooli', 'epsilons')
+/** Phase-3 install (`.mifal/factories/…` + an active_factory setting), registered at startup to test the migration. */
+export const LEGACY = repoDef('legacy', 'oldco', 'relics')
 export const E2E_FAKE_GITHUB = ALPHA.fakeGithub
 
 /**
@@ -126,17 +128,59 @@ export default async function globalSetup() {
   seedFakeGithub(EPSILON, BETA_TITLES)
 
   const server = path.resolve(process.cwd(), '../server')
-  for (const r of [ALPHA, BETA]) {
-    execFileSync('uv', ['run', 'mifal', 'repo', 'add', r.dir, '--id', r.id, '--no-explore', '--home', E2E_HOME], {
-      cwd: server,
-      stdio: 'inherit',
-      env: { ...process.env, MIFAL_FAKE: '1', MIFAL_HOME: E2E_HOME },
-    })
+  const env = { ...process.env, MIFAL_FAKE: '1', MIFAL_HOME: E2E_HOME }
+  const addRepo = (r: E2ERepo) => {
+    execFileSync('uv', ['run', 'mifal', 'repo', 'add', r.dir, '--id', r.id, '--no-explore', '--home', E2E_HOME], { cwd: server, stdio: 'inherit', env })
     // The origin is a local bare repo (so runs can push), which carries no GitHub slug: name it as an override.
     fs.appendFileSync(path.join(r.dir, '.mifal', 'config.yaml'), `runtime:\n  repo: ${r.slug}\n`)
-    // The seeded default factory is the active one, so Ready issues are picked up without a setup step.
-    execFileSync('python3', ['-c', `import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute("INSERT OR REPLACE INTO settings(key, value_json) VALUES('active_factory', '\\"default\\"')"); c.commit()`, path.join(r.dir, '.mifal', 'mifal.db')])
   }
+  const py = (code: string, ...args: string[]) => execFileSync('uv', ['run', 'python', '-c', code, ...args], { cwd: server, stdio: 'inherit', env })
+
+  // `mifal repo add` seeds workflow `default` (Development, dev, v1) and activates it.
+  addRepo(ALPHA)
+  addRepo(BETA)
+
+  // alpha gets a second active workflow (custom type `security`, its own trigger label) so two boards exist.
+  // The type is a row in the home DB (the server is not up yet); the workflow is plain files (docs/workflows.md §2).
+  py(
+    `import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute("INSERT OR REPLACE INTO workflow_types(id,name,icon,color,builtin,created_at) VALUES('security','Security','shield','red',0,datetime('now'))"); c.commit()`,
+    path.join(E2E_HOME, 'mifal.db'),
+  )
+  py(
+    `import sys,yaml,datetime,pathlib
+root=pathlib.Path(sys.argv[1])/'.mifal'/'workflows'
+v=yaml.safe_load((root/'default'/'versions'/'v1.yaml').read_text())
+for n in v['graph']['nodes']:
+    if n['type']=='start': n['trigger_label']='mifal:security'
+now=datetime.datetime.now(datetime.timezone.utc).isoformat()
+d=root/'security'; (d/'versions').mkdir(parents=True)
+(d/'workflow.yaml').write_text(yaml.safe_dump({'id':'security','name':'Security','description':'Audit issues for security problems','type':'security','created_at':now,'active_version':1,'filter_labels':[]},sort_keys=False))
+v.update({'created_at':now,'note':'Created by the e2e setup'})
+(d/'versions'/'v1.yaml').write_text(yaml.safe_dump(v,sort_keys=False))`,
+    ALPHA.dir,
+  )
+
+  // The phase-3 fixture: two factories (one with an unsaved draft) and "Legacy Dev" as the active one, written before
+  // the repo is registered so `repo add` migrates it.
+  makeRepo(LEGACY, '# relics\n\nA phase-3 install (factories/).\n', true)
+  seedFakeGithub(LEGACY, BETA_TITLES)
+  py(
+    `import sys,yaml,pathlib,shutil,sqlite3
+legacy=pathlib.Path(sys.argv[1]); alpha=pathlib.Path(sys.argv[2])
+m=legacy/'.mifal'; (m/'factories').mkdir(parents=True)
+shutil.copytree(alpha/'.mifal'/'agents', m/'agents'); shutil.copytree(alpha/'.mifal'/'checks', m/'checks')
+g=yaml.safe_load((alpha/'.mifal'/'workflows'/'default'/'versions'/'v1.yaml').read_text())['graph']
+for name,desc in (('Legacy Dev','The factory this repo used before workflows'),('Spare','An inactive spare factory')):
+    d=m/'factories'/name; d.mkdir()
+    (d/'factory.yaml').write_text(yaml.safe_dump({'name':name,'description':desc,**g},sort_keys=False))
+draft=dict(g); draft['nodes']=g['nodes'][:-1]; draft['edges']=[e for e in g['edges'] if e['target']!=g['nodes'][-1]['id']]
+(m/'factories'/'Legacy Dev'/'.draft.yaml').write_text(yaml.safe_dump({'name':'Legacy Dev','description':'draft',**draft},sort_keys=False))
+c=sqlite3.connect(m/'mifal.db'); c.execute('CREATE TABLE IF NOT EXISTS settings ("key" VARCHAR NOT NULL, value_json VARCHAR NOT NULL, PRIMARY KEY ("key"))')
+c.execute("INSERT OR REPLACE INTO settings(key, value_json) VALUES('active_factory', '\\"Legacy Dev\\"')"); c.commit()`,
+    LEGACY.dir,
+    ALPHA.dir,
+  )
+  addRepo(LEGACY)
 
   fs.writeFileSync(
     E2E_AGENT,

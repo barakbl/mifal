@@ -6,7 +6,7 @@ import { create } from 'zustand'
 export interface Command {
   id: string // unique, e.g. "editor.autoLayout"
   title: string
-  group: string // "Factory" | "Editor" | "Add node" | "Navigate" | "View" ...
+  group: string // "Workflow" | "Editor" | "Add node" | "Navigate" | "View" ...
   keywords?: string[]
   shortcut?: string[] // display only, e.g. ["⌘", "S"]
   icon?: React.ComponentType<{ className?: string }>

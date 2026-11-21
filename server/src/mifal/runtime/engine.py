@@ -7,9 +7,11 @@ on GitHub directly, and forward cancel / retry / explore to the owner through re
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import time
+from collections.abc import AsyncIterator
 from datetime import datetime, timezone
 from typing import Any, Literal
 
@@ -20,7 +22,7 @@ from ..config import Project
 from ..db import IssueRow, utcnow
 from ..graph import load_graph_file, validate_for_activation
 from ..schemas import (
-    FeedbackRef, IssueRef, MoveIssueRequestV4, RunError, RunKind, RunRecord, RunRef, RunSummary, RuntimeStatus,
+    FeedbackRef, IssueRef, MoveIssueRequest, RunError, RunKind, RunRecord, RunRef, RunSummary, RuntimeStatus,
     ValidationIssue, WorkflowGraph, WorkflowMeta, WorkflowVersion,
 )
 from ..settings import (
@@ -114,7 +116,14 @@ class Runtime:
         self._run_tasks: dict[tuple[str, int], asyncio.Task[None]] = {}
         self._executors: dict[tuple[str, int], RunExecutor] = {}
         self._wake = asyncio.Event()
+        #: one sync pass at a time (sync_now). Issue mutations never wait for it (a pass can take a minute of GitHub
+        #: calls on a real repo); they mark the issue instead, and the pass leaves marked issues alone (`issue_guard`).
         self._sync_lock = asyncio.Lock()
+        #: drain passes (`_release_inactive`) from a deactivation and from the sync never interleave
+        self._release_lock = asyncio.Lock()
+        #: issues a mutation (move / claim / return) is changing right now, and when each one last finished
+        self._issue_busy: dict[int, int] = {}
+        self._issue_touched: dict[int, float] = {}
         self._syncer = Syncer(self)
         self._sync_error: str | None = None
         self._workflow_error: str | None = None
@@ -221,7 +230,7 @@ class Runtime:
             state = "paused" if self.is_paused() else "running"
         return RuntimeStatus(
             state=state, external_owner=self._external.describe() if self._external else None,
-            active_factory=None, active_workflows=[m.id for m in active], repo=settings.repo or self._repo,
+            active_workflows=[m.id for m in active], repo=settings.repo or self._repo,
             running=running, queued=queued,
             max_concurrent=settings.max_concurrent, last_sync_at=get_setting(self.engine, LAST_SYNC_AT),
             sync_error=self._sync_error or self._workflow_error, needs_setup=needs,
@@ -270,6 +279,8 @@ class Runtime:
                 out[meta.id] = self.load_active(meta.id)
             except WorkflowInactive as exc:
                 problems.append(str(exc))
+            except WorkflowNotFound:  # deleted since it was listed
+                continue
         self._workflow_error = "; ".join(problems) or None
         return out
 
@@ -298,8 +309,7 @@ class Runtime:
         store.set_active(workflow_id, version)
         self._workflow_error = None
         if version is None and self._external is None:
-            async with self._sync_lock:
-                await self._release_inactive()
+            await self._release_inactive()  # not behind an in-flight sync pass: it has its own short lock
         self._wake.set()
         self.bus.workflows()
         self.bus.runtime()
@@ -308,14 +318,21 @@ class Runtime:
     async def _release_inactive(self) -> None:
         """Drain (docs §5): issues claimed by a workflow that is not active lose the claim, unless a run is running.
         Queued runs are cancelled and the issue returns to the backlog (trigger/failed/claim labels removed);
-        done/failed issues keep their run history and only lose the claim label. Idempotent; callers hold the sync
-        lock."""
+        done/failed issues keep their run history and only lose the claim label. Idempotent; serialized by its own
+        lock (never the sync lock, so a deactivation answers right away)."""
+        async with self._release_lock:
+            await self._release_inactive_locked()
+
+    async def _release_inactive_locked(self) -> None:
         active_ids = {m.id for m in self.active_workflows()}
         with Session(self.engine) as s:
-            claimed = [(r.number, r.workflow_id) for r in s.exec(select(IssueRow)).all() if r.workflow_id]
+            claimed = [
+                (r.number, r.workflow_id, json.loads(r.labels_json)) for r in s.exec(select(IssueRow)).all()
+                if r.workflow_id
+            ]
         gh = self.ports.github
-        for number, wid in claimed:
-            if wid in active_ids or wid is None:
+        for number, wid, labels in claimed:
+            if wid in active_ids or wid is None or number in self._issue_busy:
                 continue
             latest = self.index.latest_for_issue(number)
             if latest is not None and latest.status in ("running", "interrupted"):
@@ -325,6 +342,9 @@ class Runtime:
             if returned:
                 await self._cancel_record(latest, number, relabel=False)
                 remove += [self._trigger_for_snapshot(latest), FAILED]
+            # an issue in Ready without a run yet (e.g. labelled while an observer owned the engine) is "queued" too:
+            # its trigger label goes, or the next pass would route it to another workflow listening for that label
+            remove += [t for t in self._workflow_triggers(wid, latest) if t in labels and t not in remove]
             if gh is not None:
                 try:
                     await asyncio.to_thread(gh.remove_labels, number, remove)
@@ -333,6 +353,41 @@ class Runtime:
                     continue
             self._set_claim(number, None, remove=remove, ready=False if returned else None)
         self.bus.board()
+
+    @contextlib.asynccontextmanager
+    async def issue_guard(self, number: int) -> AsyncIterator[None]:
+        """Mark issue `number` as being changed by a mutation. A sync pass that is fetching or reconciling meanwhile
+        (its GitHub snapshot may predate the mutation's label changes) skips the issue: see `sync_may_touch`."""
+        self._issue_busy[number] = self._issue_busy.get(number, 0) + 1
+        try:
+            yield
+        finally:
+            left = self._issue_busy.get(number, 1) - 1
+            if left > 0:
+                self._issue_busy[number] = left
+            else:
+                self._issue_busy.pop(number, None)
+            self._issue_touched[number] = time.monotonic()
+
+    def sync_may_touch(self, number: int, pass_started: float) -> bool:
+        """False while a mutation is changing the issue, or when one finished after the sync pass took its GitHub
+        snapshot (that snapshot is stale for this issue; the next pass picks it up)."""
+        if number in self._issue_busy:
+            return False
+        return self._issue_touched.get(number, float("-inf")) < pass_started
+
+    def _workflow_triggers(self, workflow_id: str, latest: RunRecord | None) -> list[str]:
+        """Trigger labels workflow `workflow_id` listens (or listened) for: its latest version's and the run's."""
+        out: list[str] = []
+        try:
+            version = self.store.latest(workflow_id)
+        except (WorkflowNotFound, WorkflowInvalid):
+            version = None
+        if version is not None:
+            out.append(trigger_label(version.graph))
+        if latest is not None and latest.workflow_id == workflow_id:
+            out.append(self._trigger_for_snapshot(latest))
+        return list(dict.fromkeys(out))
 
     def _trigger_for_snapshot(self, record: RunRecord) -> str:
         snap = self.paths.run_snapshot(record.ticket, record.seq)
@@ -681,7 +736,7 @@ class Runtime:
             write_request(self.paths, "explore")
             seq = self.paths.next_seq(EXPLORE_TICKET)
             return RunSummary(
-                ticket=EXPLORE_TICKET, seq=seq, kind="explore", status="queued", factory_name=None, workflow_id=None, issue=None,
+                ticket=EXPLORE_TICKET, seq=seq, kind="explore", status="queued", workflow_id=None, issue=None,
                 created_at=now_iso(), started_at=None, finished_at=None, duration_ms=None, cost_usd=0.0,
                 error=None, pr=None,
             )
@@ -689,7 +744,7 @@ class Runtime:
 
     # ---- moving issues (docs/workflows.md §4) ----------------------------------------------
 
-    async def move_issue(self, number: int, req: MoveIssueRequestV4) -> str | None:
+    async def move_issue(self, number: int, req: MoveIssueRequest) -> str | None:
         """`to: ready` claims the issue for `req.workflow` and queues a run on its active version; `to: backlog`
         returns it (cancels the active run, removes trigger/failed/claim labels, clears the claim).
 
@@ -699,7 +754,7 @@ class Runtime:
         gh = self.ports.github
         if gh is None:
             raise GitHubNotConfigured()
-        async with self._sync_lock:  # a sync pass in flight must not re-derive a claim from stale labels
+        async with self.issue_guard(number):  # a sync pass in flight must not re-derive a claim from stale labels
             if req.to == "backlog":
                 return await self._return_to_backlog(gh, number)
             if not req.workflow:
@@ -755,7 +810,7 @@ class Runtime:
         if gh is None:
             raise GitHubNotConfigured()
         self.load_active(workflow_id)
-        async with self._sync_lock:
+        async with self.issue_guard(number):
             owner = self._owner_of(number)
             if self._active_run(number) is not None:
                 await self.cancel_issue(number)

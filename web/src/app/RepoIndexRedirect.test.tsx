@@ -53,4 +53,9 @@ describe('LegacyWorkflowRedirect', () => {
     const r2 = renderApp(<LegacyWorkflowRedirect />, { path: '/r/widgets/factories', route: '/r/:repo/factories' })
     await waitFor(() => expect(r2.router.state.location.pathname).toBe('/r/widgets/workflows'))
   })
+
+  it('maps a factory name with dots/uppercase/spaces to the id the migration gave it', async () => {
+    const r = renderApp(<LegacyWorkflowRedirect />, { path: '/r/widgets/f/Review.Flow%20v2', route: '/r/:repo/f/:name' })
+    await waitFor(() => expect(r.router.state.location.pathname).toBe('/r/widgets/workflows/review-flow-v2'))
+  })
 })

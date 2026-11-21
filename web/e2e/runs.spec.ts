@@ -1,10 +1,10 @@
 // Run view e2e (issues 7-9 are reserved for this spec). Needs the fake GitHub + fake agent backend
-// (MIFAL_FAKE=1) with an active factory; steps appear live as the fake engine walks the graph.
+// (MIFAL_FAKE=1) with the active `default` workflow; steps appear live as the fake engine walks the graph.
 import { expect, test, type APIRequestContext } from '@playwright/test'
-import { api, rp } from './helpers'
+import { api, rp, wp } from './helpers'
 
 async function ready(request: APIRequestContext, n: number) {
-  const res = await request.post(`${api()}/issues/${n}/move`, { data: { to: 'ready' } })
+  const res = await request.post(`${api()}/issues/${n}/move`, { data: { to: 'ready', workflow: 'default' } })
   expect(res.status(), await res.text()).toBeLessThan(300)
 }
 
@@ -16,11 +16,10 @@ async function waitForRun(request: APIRequestContext, n: number) {
 
 test.describe('run view', () => {
   test('click a card, watch steps appear live in the sheet, open the full page', async ({ page, request }) => {
-    await request.put(`${api()}/runtime/active-factory`, { data: { name: 'default' } })
     await ready(request, 7)
     await waitForRun(request, 7)
 
-    await page.goto(rp())
+    await page.goto(wp())
     const card = page.getByTestId('card-7')
     await expect(card).toBeVisible({ timeout: 30_000 })
     await card.click()
@@ -42,12 +41,13 @@ test.describe('run view', () => {
     // Esc closes the sheet, deep link reopens it
     await page.keyboard.press('Escape')
     await expect(sheet).toBeHidden()
-    await page.goto(rp('?run=7/1'))
+    await page.goto(wp() + '?run=7/1')
     await expect(page.getByTestId('run-sheet')).toBeVisible()
 
     await page.getByTestId('open-full-page').click()
     await expect(page).toHaveURL(/\/runs\/7\/1/)
     await expect(page.getByTestId('run-view')).toBeVisible()
+    await expect(page.getByTestId('run-workflow')).toContainText(/Development.*v1|default.*v1/i)
     await expect(page.getByRole('navigation', { name: /breadcrumb/i }).getByText('Board')).toBeVisible()
   })
 

@@ -1,7 +1,7 @@
 // SHARED CONTRACT — thin typed fetch client. Query keys: see `qk` below. Phase 3: repo-scoped calls take `repo` first.
 import type {
-  AddRepoRequest, AddRepoResult, AgentDetail, AgentSummary, Board, CheckDetail, CheckSummary, CreateFactoryRequest,
-  DoctorReport, Factory, FactoryDetail, FactorySummary, GlobalSettings, IssueDetail, MoveIssueRequest, PathCompletion,
+  AddRepoRequest, AddRepoResult, AgentDetail, AgentSummary, Board, CheckDetail, CheckSummary,
+  DoctorReport, GlobalSettings, IssueDetail, MoveIssueRequest, PathCompletion,
   PathInspection, RepoList, RepoSettings, RepoSettingsView, RepoSummary, RetryRequest, RunDetail, RunEvent, RunSummary,
   RuntimeStatus, StepDetail, TracePage, UpdateRepoRequest,
   ClaimIssueRequest, CreateWorkflowRequest, CreateWorkflowTypeRequest, PublishRequest, SetActiveVersionRequest,
@@ -11,7 +11,7 @@ import type {
 
 export class HttpError extends Error {
   status: number
-  /** parsed JSON body (e.g. ActivationError for a 422 on setActiveFactory) */
+  /** parsed JSON body (e.g. ActivationError for a 422 on setActiveVersion) */
   body: unknown
   constructor(status: number, message: string, body?: unknown) {
     super(message)
@@ -91,24 +91,13 @@ export const api = {
   getWorkflowBoard: (repo: string, id: string) => req<Board>('GET', r(repo, `/workflows/${enc(id)}/board`)),
   claimIssue: (repo: string, n: number, body: ClaimIssueRequest) => req<void>('POST', r(repo, `/issues/${n}/claim`), body),
 
-  // ---- per repo: factories (PHASE 3 — the build deletes these), agents, checks (phase 1)
-  listFactories: (repo: string) => req<FactorySummary[]>('GET', r(repo, '/factories')),
-  getFactory: (repo: string, name: string) => req<FactoryDetail>('GET', r(repo, `/factories/${enc(name)}`)),
-  createFactory: (repo: string, body: CreateFactoryRequest) => req<FactoryDetail>('POST', r(repo, '/factories'), body),
-  saveFactory: (repo: string, name: string, factory: Factory) =>
-    req<FactoryDetail>('PUT', r(repo, `/factories/${enc(name)}`), factory),
-  deleteFactory: (repo: string, name: string) => req<void>('DELETE', r(repo, `/factories/${enc(name)}`)),
-  saveDraft: (repo: string, name: string, factory: Factory) =>
-    req<{ draft_updated_at: string }>('PUT', r(repo, `/factories/${enc(name)}/draft`), factory),
-  discardDraft: (repo: string, name: string) => req<void>('DELETE', r(repo, `/factories/${enc(name)}/draft`)),
+  // ---- per repo: agents, checks (phase 1)
   listAgents: (repo: string) => req<AgentSummary[]>('GET', r(repo, '/agents')),
   getAgent: (repo: string, file: string) => req<AgentDetail>('GET', r(repo, `/agents/${enc(file)}`)),
   listChecks: (repo: string) => req<CheckSummary[]>('GET', r(repo, '/checks')),
   getCheck: (repo: string, id: number) => req<CheckDetail>('GET', r(repo, `/checks/${id}`)),
 
   // ---- per repo: runtime (phase 2, docs/phase2.md §10)
-  /** PHASE 3 (removed by the build: boards are per workflow) */
-  getBoard: (repo: string) => req<Board>('GET', r(repo, '/board')),
   sync: (repo: string) => req<RuntimeStatus>('POST', r(repo, '/sync')),
   getIssue: (repo: string, n: number) => req<IssueDetail>('GET', r(repo, `/issues/${n}`)),
   moveIssue: (repo: string, n: number, body: MoveIssueRequest) => req<Board>('POST', r(repo, `/issues/${n}/move`), body),
@@ -133,7 +122,6 @@ export const api = {
   getRuntime: (repo: string) => req<RuntimeStatus>('GET', r(repo, '/runtime')),
   pauseRuntime: (repo: string) => req<RuntimeStatus>('POST', r(repo, '/runtime/pause')),
   resumeRuntime: (repo: string) => req<RuntimeStatus>('POST', r(repo, '/runtime/resume')),
-  setActiveFactory: (repo: string, name: string) => req<RuntimeStatus>('PUT', r(repo, '/runtime/active-factory'), { name }),
   getRepoSettings: (repo: string) => req<RepoSettingsView>('GET', r(repo, '/settings')),
   saveRepoSettings: (repo: string, body: RepoSettings) => req<RepoSettingsView>('PUT', r(repo, '/settings'), body),
   /** machine + repo checks */
@@ -166,13 +154,10 @@ export const qk = {
   workflow: (repo: string, id: string) => ['repo', repo, 'workflow', id] as const,
   workflowVersion: (repo: string, id: string, n: number) => ['repo', repo, 'workflow', id, 'version', n] as const,
   workflowBoard: (repo: string, id: string) => ['repo', repo, 'workflow', id, 'board'] as const,
-  factories: (repo: string) => ['repo', repo, 'factories'] as const,
-  factory: (repo: string, name: string) => ['repo', repo, 'factory', name] as const,
   agents: (repo: string) => ['repo', repo, 'agents'] as const,
   agent: (repo: string, file: string) => ['repo', repo, 'agent', file] as const,
   checks: (repo: string) => ['repo', repo, 'checks'] as const,
   check: (repo: string, id: number) => ['repo', repo, 'check', id] as const,
-  board: (repo: string) => ['repo', repo, 'board'] as const,
   runtime: (repo: string) => ['repo', repo, 'runtime'] as const,
   settings: (repo: string) => ['repo', repo, 'settings'] as const,
   doctor: (repo: string) => ['repo', repo, 'doctor'] as const,

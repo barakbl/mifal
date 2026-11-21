@@ -145,6 +145,22 @@ describe('editor: publish dialog', () => {
     expect(within(dialog).getByTestId('publish-summary')).toHaveTextContent('Since v2')
   })
 
+  it('keeps the hint consistent with Activate now when the detail is refetched while the dialog is open', async () => {
+    const user = userEvent.setup()
+    m.getWorkflow.mockResolvedValue(detail({ has_draft: true, draft: withExtra(), latest: sampleGraph(), latest_version: 2 }))
+    const { qc } = renderEditor()
+    await user.click(await screen.findByTestId('publish-button'))
+    const dialog = await screen.findByTestId('publish-dialog')
+    expect(within(dialog).getByTestId('publish-activate')).toBeChecked()
+    // an SSE refetch lands with the workflow momentarily inactive (e.g. right after a failed activation)
+    const { qk } = await import('@/lib/api/client')
+    qc.setQueryData(qk.workflow('widgets', 'dev'), detail({ has_draft: true, draft: withExtra(), meta: { ...detail().meta, active_version: null } }))
+    await waitFor(() => expect(screen.getByTestId('version-menu')).toHaveTextContent('Draft'))
+    expect(within(dialog).getByTestId('publish-activate')).toBeChecked()
+    expect(dialog).toHaveTextContent('New issues run on v3')
+    expect(dialog).not.toHaveTextContent('This workflow is inactive')
+  })
+
   it('leaves Activate now unchecked when the workflow is inactive', async () => {
     const user = userEvent.setup()
     m.getWorkflow.mockResolvedValue(detail({ has_draft: true, draft: withExtra(), meta: { ...detail().meta, active_version: null } }))
@@ -285,8 +301,12 @@ describe('editor: restore', () => {
     await user.click(await screen.findByTestId('restore-version'))
     await waitFor(() => expect(m.restoreWorkflowVersion).toHaveBeenCalledWith('widgets', 'dev', 1))
     await waitFor(() => expect(router.state.location.search).toBe(''))
-    expect(await screen.findByTestId('version-menu')).toHaveTextContent('Draft')
-    expect(screen.getByTestId('editor-root')).toHaveAttribute('data-node-count', String(sampleGraph().nodes.length))
+    // the router state changes before React commits the draft view: wait for the DOM, not just the URL
+    await waitFor(() => expect(screen.getByTestId('version-menu')).toHaveTextContent('Draft'))
+    await waitFor(() =>
+      expect(screen.getByTestId('editor-root')).toHaveAttribute('data-node-count', String(sampleGraph().nodes.length)),
+    )
+    expect(screen.queryByTestId('restore-version')).not.toBeInTheDocument()
   })
 
   it('asks before overwriting an existing draft', async () => {
