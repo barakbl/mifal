@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { sampleGraph } from './fixtures'
+import { phase5Graph, sampleAgents, sampleGraph } from './fixtures'
 import { createEditorStore } from './store'
 import { suggestName } from './ids'
 
@@ -216,5 +216,48 @@ describe('editor store: read-only', () => {
     expect(store.getState().dirty).toBe(false)
     s.selectNode('n_plan')
     expect(store.getState().selection.nodes).toEqual(['n_plan'])
+  })
+})
+
+describe('phase 5 nodes', () => {
+  it('creates research and review nodes with contract defaults', () => {
+    const { store } = mk()
+    const r = store.getState().addNode('research', { x: 0, y: 0 })
+    const v = store.getState().addNode('review', { x: 0, y: 0 })
+    const g = store.getState().graph
+    expect(g.nodes.find((n) => n.id === r)).toMatchObject({
+      type: 'research', name: 'Research', agent: null, model: 'claude-opus-5-5', effort: 'high', max_agents: 10, max_rounds: 2, allow_curl: false,
+    })
+    expect(g.nodes.find((n) => n.id === v)).toMatchObject({ type: 'review', name: 'User review', instructions: null })
+  })
+  it('patches research fields, and effort on an agent that has none yet', () => {
+    const { store } = mk()
+    const r = store.getState().addNode('research', { x: 0, y: 0 })
+    store.getState().updateNode(r, { max_agents: 3, max_rounds: 5, allow_curl: true, effort: null })
+    expect(store.getState().graph.nodes.find((n) => n.id === r)).toMatchObject({ max_agents: 3, max_rounds: 5, allow_curl: true, effort: null })
+    expect(store.getState().graph.nodes.find((n) => n.id === 'n_code')).not.toHaveProperty('effort')
+    store.getState().updateNode('n_code', { effort: 'xhigh' })
+    expect(store.getState().graph.nodes.find((n) => n.id === 'n_code')).toMatchObject({ effort: 'xhigh' })
+    store.getState().undo()
+    expect(store.getState().graph.nodes.find((n) => n.id === 'n_code')).not.toHaveProperty('effort')
+  })
+  it('applies the role rules in connect() once agents are known', () => {
+    const store = createEditorStore(phase5Graph())
+    store.getState().setAgents(sampleAgents)
+    const res = store.getState().addNode('research', { x: 0, y: 0 })
+    expect(store.getState().connect('n_code', 'research', res).ok).toBe(false)
+    expect(store.getState().connect('n_plan', 'research', 'n_code').ok).toBe(false)
+    expect(store.getState().connect('n_plan', 'research', res).ok).toBe(true)
+    const r2 = store.getState().connect(res, undefined, 'n_plan')
+    expect(r2.ok).toBe(true)
+    expect(store.getState().graph.edges.find((e) => e.id === r2.edgeId)?.outcome).toBe('done')
+  })
+  it('copies and pastes the new nodes', () => {
+    const store = createEditorStore(phase5Graph())
+    store.getState().setSelection({ nodes: ['n_res', 'n_ask'], edges: [] })
+    const out = store.getState().paste(store.getState().copySelection()!)!
+    const pasted = store.getState().graph.nodes.filter((n) => out.nodeIds.includes(n.id))
+    expect(pasted.map((n) => n.type).sort()).toEqual(['research', 'review'])
+    expect(pasted.find((n) => n.type === 'research')).toMatchObject({ max_agents: 10, name: 'Research 2' })
   })
 })

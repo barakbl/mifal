@@ -32,7 +32,7 @@ beforeEach(() => {
 describe('OverviewPage', () => {
   it('renders a card per repo with counts, live runs and the summary strip', async () => {
     m.listRepos.mockResolvedValue(makeList([
-      makeRepo({ counts: { backlog: 4, ready: 2, running: 1, failed: 3, in_review: 5, done: 9 }, live: [live] }),
+      makeRepo({ counts: { backlog: 4, ready: 2, running: 1, failed: 3, in_review: 5, review: 2, done: 9 }, live: [live] }),
       makeRepo({ id: 'blog', name: 'Blog', github: null, path: '/Users/me/dev/blog', position: 1 }),
     ], { running_total: 1, max_concurrent_total: 5 }))
     renderApp(<OverviewPage />)
@@ -44,6 +44,7 @@ describe('OverviewPage', () => {
     expect(first.getByTestId('repo-path')).toHaveTextContent('~/dev/widgets')
     expect(first.getByTestId('stat-failed')).toHaveTextContent('3')
     expect(first.getByTestId('stat-in-review')).toHaveTextContent('5')
+    expect(first.getByTestId('repo-review')).toHaveTextContent('2 waiting for you')
     expect(first.getByTestId('engine-pill')).toHaveTextContent('Running')
     const run = first.getByTestId('live-run')
     expect(run).toHaveTextContent('#12')
@@ -51,6 +52,7 @@ describe('OverviewPage', () => {
     expect(run).toHaveAttribute('href', '/r/widgets/runs/12/1')
     const second = within(cards[1])
     expect(second.getByText('No GitHub remote')).toBeInTheDocument()
+    expect(second.queryByTestId('repo-review')).toBeNull()
     expect(second.getByTestId('connect-github')).toHaveAttribute('href', '/r/blog/settings')
     expect(screen.getByTestId('summary-running')).toHaveTextContent('1 of 5')
     expect(screen.getByTestId('summary-repos')).toHaveTextContent('2')

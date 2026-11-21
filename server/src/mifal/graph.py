@@ -21,6 +21,7 @@ from . import checks as checks_mod
 from .config import Project
 from .schemas import (
     NODE_OUTCOMES,
+    AgentRole,
     CheckSummary,
     WorkflowGraph,
     WorkflowNode,
@@ -58,10 +59,12 @@ def validate_graph(
     graph: WorkflowGraph,
     checks: Collection[CheckSummary] | None = None,
     agents: Collection[str] | None = None,
+    agent_roles: dict[str, AgentRole | None] | None = None,
 ) -> list[ValidationIssue]:
     """All editor rules plus: agent files exist, `feedback_target` is an agent/check node.
 
     `checks` / `agents` = the registered checks and agent file names; when omitted, existence is not verified.
+    `agent_roles` = agent file -> its frontmatter role (None = no role); when omitted, the role rules are skipped.
     """
     issues: list[ValidationIssue] = []
     node_by_id = {n.id: n for n in graph.nodes}
@@ -111,6 +114,9 @@ def validate_graph(
                 push("error", "agent-missing", f'"{label}" has no agent selected.', n.id)
             elif agent_set is not None and n.agent not in agent_set:
                 push("error", "agent-unknown", f'"{label}" uses agent file "{n.agent}", which does not exist.', n.id)
+        elif n.type == "research":
+            if n.agent and agent_set is not None and n.agent not in agent_set:
+                push("error", "agent-unknown", f'"{label}" uses agent file "{n.agent}", which does not exist.', n.id)
         elif n.type == "check":
             if n.check_id is None:
                 push("error", "check-missing", f'"{label}" has no check script selected.', n.id)
@@ -143,6 +149,17 @@ def validate_graph(
         valid = NODE_OUTCOMES[src.type]
         if e.outcome not in valid:
             push("error", "bad-outcome", f'"{src.name}" cannot emit "{e.outcome}" (valid: {", ".join(valid)}).', edge_id=e.id)
+        if src.type == "agent":
+            _check_agent_outcome(graph, node_by_id, src, e, agent_roles, push)
+        if e.outcome == "research" and tgt.type != "research":
+            push("error", "bad-outcome", f'"{src.name}": a "research" connection must lead to a Research node.', src.id, e.id)
+        if e.outcome == "ask" and tgt.type != "review":
+            push("error", "bad-outcome", f'"{src.name}": an "ask" connection must lead to a User review node.', src.id, e.id)
+        if tgt.type == "research" and not (src.type == "agent" and e.outcome == "research"):
+            push(
+                "warning", "research-input",
+                f'"{tgt.name}" is reached without a planner "research" connection, so it gets no questions.', tgt.id, e.id,
+            )
         # several edges per outcome = parallel fan-out (allowed); the same source/outcome/target twice is a mistake
         key = (e.source, e.outcome, e.target)
         if key in seen_edges:
@@ -163,10 +180,30 @@ def validate_graph(
             for o in ("pass", "fail"):
                 if o not in outs:
                     push("error", "missing-edge", f'"{label}" needs a "{o}" connection.', n.id)
-        elif n.type in ("agent", "start") and "done" not in outs:
+        elif n.type in ("agent", "start", "research") and "done" not in outs:
             push("error", "missing-edge", f'"{label}" needs a "done" connection.', n.id)
+        elif n.type == "review" and "answered" not in outs:
+            push("error", "missing-edge", f'"{label}" needs an "answered" connection.', n.id)
 
     return issues
+
+
+def _check_agent_outcome(graph, node_by_id, src, e, agent_roles, push) -> None:  # type: ignore[no-untyped-def]
+    """Role rules for an agent's `research` / `ask` / `no_changes` edges (skipped when roles are unknown)."""
+    if agent_roles is None or e.outcome not in ("research", "ask", "no_changes"):
+        return
+    if not getattr(src, "agent", None) or src.agent not in agent_roles:
+        return
+    role = agent_roles[src.agent]
+    if e.outcome in ("research", "ask") and role != "planner":
+        push("error", "bad-outcome", f'"{src.name}" cannot emit "{e.outcome}": only a planner agent can.', src.id, e.id)
+    elif e.outcome == "no_changes":
+        to_join = any(
+            x.source == src.id and x.outcome == "done" and getattr(node_by_id.get(x.target), "type", None) == "join"
+            for x in graph.edges
+        )
+        if (role is not None and role != "coder") or (role is None and to_join):
+            push("error", "bad-outcome", f'"{src.name}" cannot emit "no_changes": only a coder agent can.', src.id, e.id)
 
 
 def validate_for_activation(project: Project, engine: Engine, graph: WorkflowGraph) -> list[ValidationIssue]:
@@ -176,7 +213,8 @@ def validate_for_activation(project: Project, engine: Engine, graph: WorkflowGra
     with Session(engine) as session:
         registered = [checks_mod.to_summary(c) for c in checks_mod.scan_checks(project, session)]
     agent_files = {a.file for a in agents_mod.list_agents(project)}
-    return validate_graph(graph, registered, agent_files)
+    roles = {a.file: a.role for a in agents_mod.list_agents(project)}
+    return validate_graph(graph, registered, agent_files, roles)  # type: ignore[arg-type]
 
 
 def load_graph_file(path: Path) -> WorkflowGraph:

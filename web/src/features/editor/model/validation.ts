@@ -1,5 +1,6 @@
 import { NODE_OUTCOMES } from '@/lib/api/types'
 import type { CheckSummary, WorkflowGraph } from '@/lib/api/types'
+import { explicitRole, resolveRole, type AgentRoles } from './connection'
 import type { WorkflowNode } from './graph-types'
 
 export type Severity = 'error' | 'warning'
@@ -16,6 +17,8 @@ export interface Issue {
 export interface ValidationContext {
   /** Registered checks; when omitted, check existence is not verified. */
   checks?: Pick<CheckSummary, 'id' | 'missing'>[]
+  /** Agent files with roles; when omitted the role rules (research/ask/no_changes) are skipped. */
+  agents?: AgentRoles
 }
 
 /** Nodes reachable from the given start ids following any edge. */
@@ -136,6 +139,27 @@ export function validateGraph(graph: WorkflowGraph, ctx: ValidationContext = {})
         message: `"${src.name}" cannot emit "${e.outcome}" (valid: ${NODE_OUTCOMES[src.type].join(', ')}).`,
       })
     }
+    if (src.type === 'agent' && ctx.agents) {
+      const explicit = explicitRole(src, ctx.agents)
+      if ((e.outcome === 'research' || e.outcome === 'ask') && explicit !== 'planner') {
+        push({
+          severity: 'error', code: 'bad-outcome', edgeId: e.id, nodeId: src.id,
+          message: `"${src.name}" cannot emit "${e.outcome}": only an agent whose role is planner can.`,
+        })
+      }
+      if (e.outcome === 'no_changes' && resolveRole(graph, src, ctx.agents) !== 'coder') {
+        push({
+          severity: 'error', code: 'bad-outcome', edgeId: e.id, nodeId: src.id,
+          message: `"${src.name}" cannot emit "no_changes": only a coder agent can.`,
+        })
+      }
+    }
+    if (e.outcome === 'research' && tgt.type !== 'research') {
+      push({ severity: 'error', code: 'bad-outcome', edgeId: e.id, message: `"${src.name}" research connection must go to a Research node, not "${tgt.name}".` })
+    }
+    if (e.outcome === 'ask' && tgt.type !== 'review') {
+      push({ severity: 'error', code: 'bad-outcome', edgeId: e.id, message: `"${src.name}" ask connection must go to a User review node, not "${tgt.name}".` })
+    }
     // several edges per outcome = parallel fan-out (allowed); the same source/outcome/target twice is a mistake
     const key = `${e.source}:${e.outcome}:${e.target}`
     if (seenOutcome.has(key)) {
@@ -157,8 +181,20 @@ export function validateGraph(graph: WorkflowGraph, ctx: ValidationContext = {})
       for (const o of ['pass', 'fail'] as const) {
         if (!outs.has(o)) push({ severity: 'error', code: 'missing-edge', nodeId: n.id, message: `"${label}" needs a "${o}" connection.` })
       }
-    } else if (n.type === 'agent' || n.type === 'start') {
+    } else if (n.type === 'agent' || n.type === 'start' || n.type === 'research') {
       if (!outs.has('done')) push({ severity: 'error', code: 'missing-edge', nodeId: n.id, message: `"${label}" needs a "done" connection.` })
+    } else if (n.type === 'review') {
+      if (!outs.has('answered')) push({ severity: 'error', code: 'missing-edge', nodeId: n.id, message: `"${label}" needs an "answered" connection.` })
+    }
+    if (n.type === 'research') {
+      const bad = graph.edges.some((e) => {
+        if (e.target !== n.id) return false
+        const s = nodeById.get(e.source)
+        return !(s?.type === 'agent' && e.outcome === 'research')
+      })
+      if (bad) {
+        push({ severity: 'warning', code: 'research-input', nodeId: n.id, message: `"${label}" is reached by a connection other than a Planner "research" one, so it gets no questions.` })
+      }
     }
   }
 

@@ -187,7 +187,10 @@ def create_workflow(body: CreateWorkflowRequest, request: Request) -> WorkflowDe
     elif isinstance(body, CreateWorkflowTemplate):
         with Session(ctx.engine) as session:
             ids = {c.path: c.id for c in checks.scan_checks(ctx.project, session) if c.id}
-        graph_ = templates.load_template(body.type, ids)
+        try:
+            graph_ = templates.load_template(body.type, ids, body.template)
+        except templates.UnknownTemplate as exc:
+            raise ApiError(422, str(exc), "unknown_template") from exc
         if graph_ is None:
             raise HTTPException(422, f"workflow type {body.type!r} has no template")
     elif isinstance(body, CreateWorkflowCopy):
@@ -219,6 +222,8 @@ def create_workflow(body: CreateWorkflowRequest, request: Request) -> WorkflowDe
         store.create(meta, graph_)
     except WorkflowExists as exc:  # lost a race
         raise ApiError(409, f"workflow {body.id!r} already exists", "workflow_exists") from exc
+    if isinstance(body, CreateWorkflowTemplate) and graph_ is not None:
+        templates.ensure_template_files(ctx.project, graph_)  # seed agent files a pre-phase-5 repo lacks
     _publish_workflows(ctx)
     return detail_of(request, body.id, skipped=skipped)
 

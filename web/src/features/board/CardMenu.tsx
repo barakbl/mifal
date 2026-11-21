@@ -1,5 +1,5 @@
 import {
-  ArrowRightIcon, ArrowRightLeftIcon, ExternalLinkIcon, GitPullRequestIcon, InboxIcon, MoreHorizontalIcon, PlayIcon, RotateCcwIcon,
+  ArrowRightIcon, ArrowRightLeftIcon, ExternalLinkIcon, GitPullRequestIcon, InboxIcon, MessageSquareReplyIcon, MoreHorizontalIcon, PlayIcon, RotateCcwIcon,
   SquareArrowOutUpRightIcon, StepForwardIcon, XIcon, type LucideIcon,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -15,6 +15,7 @@ import { useBoardCtx } from './context'
 import { availableActions, type CardAction } from './lib'
 
 export const ACTION_META: Record<CardAction, { label: string; icon: LucideIcon; destructive?: boolean }> = {
+  answer: { label: 'Answer…', icon: MessageSquareReplyIcon },
   send_ready: { label: 'Send to Ready', icon: ArrowRightIcon },
   move_backlog: { label: 'Return to backlog', icon: InboxIcon },
   move_workflow: { label: 'Move to workflow…', icon: ArrowRightLeftIcon },

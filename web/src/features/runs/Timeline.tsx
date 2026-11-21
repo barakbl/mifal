@@ -1,9 +1,9 @@
 import { memo, useMemo } from 'react'
 import { ChevronRightIcon, ExternalLinkIcon, GitForkIcon } from 'lucide-react'
 import { NODE_META } from '@/features/editor/lib/node-meta'
-import { StatusIcon, STATUS_META } from '@/components/run-status'
+import { StatusDot, StatusIcon, STATUS_META } from '@/components/run-status'
 import { Badge } from '@/components/ui/badge'
-import type { PrRef, RunDetail, StepRecord } from '@/lib/api/types'
+import type { PrRef, ResearchAgentRecord, RunDetail, StepRecord } from '@/lib/api/types'
 import { elapsedMs, formatCost, formatDuration, useNow } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
 import { RoleChip } from './common'
@@ -18,6 +18,7 @@ function barColor(step: StepRecord): string {
   if (step.verdict === 'request_changes') return 'bg-status-warn'
   if (step.status === 'cancelled' || step.status === 'interrupted') return STATUS_META[step.status].solid
   if (step.status === 'running') return 'bg-status-active'
+  if (step.status === 'waiting') return 'bg-brand'
   return 'bg-status-ok/80'
 }
 
@@ -57,10 +58,33 @@ function Chip({ chip }: { chip: OutcomeChip }) {
   )
 }
 
+/** One small chip per research agent: status dot + cost. */
+function Swarm({ agents }: { agents: ResearchAgentRecord[] }) {
+  return (
+    <ul className="flex flex-wrap items-center gap-1 pl-6" aria-label="Research agents" data-testid="swarm-row">
+      {agents.map((a) => (
+        <li
+          key={a.index}
+          data-testid={`swarm-${a.index}`}
+          data-status={a.status}
+          title={`${a.index}. ${a.question}\n${STATUS_META[a.status].label}${a.cost_usd > 0 ? ` · ${formatCost(a.cost_usd)}` : ''}`}
+          aria-label={`Agent ${a.index}: ${STATUS_META[a.status].label}`}
+          className="inline-flex h-[18px] items-center gap-1 rounded-full bg-muted/70 px-1.5 text-[10.5px] text-muted-foreground"
+        >
+          <StatusDot status={a.status} className="size-1.5" />
+          <span className="font-mono tabular-nums">{a.index}</span>
+          {a.cost_usd > 0 && <span className="font-mono tabular-nums">{formatCost(a.cost_usd)}</span>}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 function summaryText(step: StepRecord): string {
   if (step.status === 'interrupted') return 'Resumed after restart'
   if (step.summary) return step.summary
   if (step.status === 'running') return 'Working…'
+  if (step.status === 'waiting') return step.review?.answered_at ? 'Answered, resuming…' : 'Waiting for your answer'
   if (step.error) return step.error.message
   return ''
 }
@@ -117,11 +141,11 @@ const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, tick
     )
   }
 
-  const expandable = availableTabs(step).length > 0 || !!step.error
+  const expandable = availableTabs(step).length > 0 || !!step.error || step.node_type === 'research' || step.node_type === 'review'
   const panelId = `panel-${step.id}`
   return (
     <li id={`step-${step.id}`} data-testid="step-row" data-step={step.id} className="scroll-mt-4">
-      <div className={cn('overflow-hidden rounded-lg border bg-card transition-shadow', expanded && 'shadow-sm ring-1 ring-foreground/5', step.status === 'running' && 'border-status-active/40', step.status === 'failed' && 'border-status-fail/40')}>
+      <div className={cn('overflow-hidden rounded-lg border bg-card transition-shadow', expanded && 'shadow-sm ring-1 ring-foreground/5', step.status === 'running' && 'border-status-active/40', step.status === 'waiting' && 'border-brand/50', step.status === 'failed' && 'border-status-fail/40')}>
         <button
           type="button"
           data-testid="step-toggle"
@@ -146,6 +170,7 @@ const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, tick
                 {expandable && <ChevronRightIcon className={cn('size-4 text-muted-foreground transition-transform motion-reduce:transition-none', expanded && 'rotate-90')} aria-hidden />}
               </span>
             </div>
+            {step.node_type === 'research' && (step.agents?.length ?? 0) > 0 && <Swarm agents={step.agents!} />}
             <div className="flex items-baseline gap-3 pl-6">
               <span className={cn('min-w-0 flex-1 truncate text-xs', step.status === 'interrupted' ? 'text-status-warn' : 'text-muted-foreground')} title={summaryText(step)}>
                 {summaryText(step) || <span className="opacity-60">&nbsp;</span>}

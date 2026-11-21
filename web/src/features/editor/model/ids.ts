@@ -1,4 +1,4 @@
-import type { WorkflowGraph, NodeType, Position } from '@/lib/api/types'
+import { RESEARCH_DEFAULT_MODEL, type WorkflowGraph, type NodeType, type Position } from '@/lib/api/types'
 import type { WorkflowNode } from './graph-types'
 
 const ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789'
@@ -37,6 +37,8 @@ export const NODE_LABEL: Record<NodeType, string> = {
   check: 'Check',
   join: 'Join',
   end: 'End',
+  research: 'Research',
+  review: 'User review',
 }
 
 /** "Agent" -> "Agent", then "Agent 2", "Agent 3"... against existing names (case-insensitive). */
@@ -69,5 +71,12 @@ export function newNode(type: NodeType, graph: WorkflowGraph, position: Position
       return { id: nodeId, type, name, position }
     case 'end':
       return { id: nodeId, type, name, position, final_label: 'mifal:done' }
+    case 'research':
+      return {
+        id: nodeId, type, name, position, agent: null, model: RESEARCH_DEFAULT_MODEL, effort: 'high',
+        max_agents: 10, max_rounds: 2, allow_curl: false,
+      }
+    case 'review':
+      return { id: nodeId, type, name, position, instructions: null }
   }
 }

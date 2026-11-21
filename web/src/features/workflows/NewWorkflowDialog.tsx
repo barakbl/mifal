@@ -1,5 +1,5 @@
-import { useEffect, useId, useMemo, useState } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CopyIcon, DownloadIcon, FileIcon, LoaderCircleIcon, PlusIcon, SparklesIcon } from 'lucide-react'
 import { useNavigate } from 'react-router'
 import { toast } from 'sonner'
@@ -10,12 +10,13 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { api, HttpError, qk } from '@/lib/api/client'
-import { WORKFLOW_ID_RE, type CreateWorkflowRequest, type WorkflowType } from '@/lib/api/types'
+import { WORKFLOW_ID_RE, type CreateWorkflowRequest, type WorkflowTemplateInfo, type WorkflowType } from '@/lib/api/types'
 import { useOptionalRepoId, useRepoId, workflowEditorPath } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { WorkflowTypeIcon } from '@/lib/workflow-style'
 import { useTypeMap, useWorkflows, useWorkflowTypes, slugify } from './hooks'
 import { EMPTY_SOURCE, SourcePicker, useImportSource, type ImportSource } from './SourcePicker'
+import { TemplateThumbnail } from './TemplateThumbnail'
 import { EMPTY_TYPE_DRAFT, TypeFields, type TypeDraft } from './TypePicker'
 
 export type StartFrom = 'template' | 'empty' | 'copy' | 'import'
@@ -113,6 +114,8 @@ function NewWorkflowForm({ repo, opts, onClose }: { repo: string; opts: NewWorkf
   const [typeError, setTypeError] = useState<string | null>(null)
   const [showErrors, setShowErrors] = useState(false)
   const [idConflict, setIdConflict] = useState<string | null>(null)
+  const [templateId, setTemplateId] = useState<string | null>(null)
+  const [templateError, setTemplateError] = useState<string | null>(null)
 
   // type: preselected → else `dev` → else the first one, once the types are loaded
   const effectiveTypeId = typeId && typeMap.has(typeId) ? typeId : typeMap.has('dev') ? 'dev' : (types[0]?.id ?? null)
@@ -120,6 +123,15 @@ function NewWorkflowForm({ repo, opts, onClose }: { repo: string; opts: NewWorkf
   // start from: template when the type has one, else empty
   const wanted = startFrom ?? (type?.has_template ? 'template' : 'empty')
   const effectiveStart: StartFrom = wanted === 'template' && type && !type.has_template ? 'empty' : wanted
+  const templatesQ = useQuery({
+    queryKey: qk.workflowTemplates(effectiveTypeId ?? ''),
+    queryFn: () => api.listWorkflowTemplates(effectiveTypeId!),
+    enabled: !!effectiveTypeId && effectiveStart === 'template',
+    staleTime: 60_000,
+  })
+  const templates = templatesQ.data ?? []
+  // exactly one → preselected; several → the type's first (lowest order) until the user picks another
+  const effectiveTemplate = templates.find((t) => t.id === templateId) ?? templates[0] ?? null
   const effectiveCopy = copyFrom && existingIds.includes(copyFrom) ? copyFrom : (workflows[0]?.meta.id ?? null)
 
   const importing = effectiveStart === 'import'
@@ -147,7 +159,8 @@ function NewWorkflowForm({ repo, opts, onClose }: { repo: string; opts: NewWorkf
   const idErr = !id ? 'The id is required.' : (validateId(id, existingIds) ?? (idConflict === id ? `A workflow with the id “${id}” already exists.` : null))
   const descErr = !description.trim() ? 'Describe what this workflow is for.' : description.length > MAX_DESC ? `At most ${MAX_DESC} characters.` : null
   const sourceErr =
-    effectiveStart === 'copy' && !effectiveCopy ? 'There is no workflow to copy yet.'
+    effectiveStart === 'template' && templatesQ.isSuccess && templates.length === 0 ? 'This type has no templates yet. Start from Empty instead.'
+    : effectiveStart === 'copy' && !effectiveCopy ? 'There is no workflow to copy yet.'
     : importing && !source.ready ? 'Pick a workflow to import.'
     : null
   const invalid = !!(nameErr || idErr || descErr || sourceErr || !effectiveTypeId || creatingType)
@@ -171,7 +184,8 @@ function NewWorkflowForm({ repo, opts, onClose }: { repo: string; opts: NewWorkf
       let body: CreateWorkflowRequest
       if (effectiveStart === 'copy') body = { ...base, source: 'copy', copy_from: effectiveCopy! }
       else if (importing) body = { ...base, source: 'import', from_repo: source.resolved.repo!, from_workflow: source.resolved.workflow!, from_version: source.resolved.version }
-      else body = { ...base, source: effectiveStart === 'template' ? 'template' : 'empty' }
+      else if (effectiveStart === 'template') body = { ...base, source: 'template', ...(effectiveTemplate ? { template: effectiveTemplate.id } : {}) }
+      else body = { ...base, source: 'empty' }
       return api.createWorkflow(repo, body)
     },
     onSuccess: (detail) => {
@@ -190,6 +204,10 @@ function NewWorkflowForm({ repo, opts, onClose }: { repo: string; opts: NewWorkf
     },
     onError: (e: Error) => {
       if (e instanceof HttpError && e.status === 409) setIdConflict(id)
+      else if (e instanceof HttpError && e.status === 422 && JSON.stringify(e.body ?? e.message).includes('unknown_template')) {
+        setTemplateError('That template no longer exists. Pick another one or start from Empty.')
+        void qc.invalidateQueries({ queryKey: qk.workflowTemplates(effectiveTypeId ?? '') })
+      }
       else toast.error('Could not create workflow', { description: e.message })
     },
   })
@@ -327,7 +345,7 @@ function NewWorkflowForm({ repo, opts, onClose }: { repo: string; opts: NewWorkf
               aria-checked={selected}
               data-testid={`new-workflow-source-${s.value}`}
               data-selected={selected}
-              onClick={() => setStartFrom(s.value)}
+              onClick={() => { setStartFrom(s.value); setTemplateError(null) }}
               className={cn(
                 'flex flex-col items-start gap-1 rounded-lg border p-3 text-left transition-colors outline-none max-md:min-h-11',
                 'hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/40',
@@ -344,6 +362,20 @@ function NewWorkflowForm({ repo, opts, onClose }: { repo: string; opts: NewWorkf
           )
         })}
       </div>
+
+      {type && !type.has_template && (
+        <p data-testid="no-templates" className="-mt-2 text-xs text-muted-foreground">No templates for this type yet.</p>
+      )}
+
+      {effectiveStart === 'template' && (
+        <TemplatePicker
+          query={templatesQ}
+          templates={templates}
+          selected={effectiveTemplate?.id ?? null}
+          onSelect={(tid) => { setTemplateId(tid); setTemplateError(null) }}
+          error={templateError}
+        />
+      )}
 
       {effectiveStart === 'copy' && effectiveCopy && (
         <div className="grid gap-1.5">
@@ -380,5 +412,80 @@ function NewWorkflowForm({ repo, opts, onClose }: { repo: string; opts: NewWorkf
         </Button>
       </div>
     </form>
+  )
+}
+
+function TemplatePicker({ query, templates, selected, onSelect, error }: {
+  query: { isPending: boolean; isError: boolean; error: Error | null; refetch: () => unknown }
+  templates: WorkflowTemplateInfo[]
+  selected: string | null
+  onSelect: (id: string) => void
+  error: string | null
+}) {
+  const refs = useRef<(HTMLButtonElement | null)[]>([])
+  const uid = useId()
+  if (query.isPending) {
+    return (
+      <div aria-busy="true" aria-label="Loading templates" data-testid="templates-loading" className="grid gap-2 sm:grid-cols-2">
+        {[0, 1].map((i) => <div key={i} className="h-28 animate-pulse rounded-lg bg-muted" />)}
+      </div>
+    )
+  }
+  if (query.isError) {
+    return (
+      <div role="alert" data-testid="templates-error" className="flex flex-wrap items-center gap-2 rounded-lg border border-dashed p-3 text-sm text-muted-foreground">
+        <span className="min-w-0 flex-1">Couldn’t load templates: {query.error?.message}. The type’s first template is used if you create now.</span>
+        <Button type="button" size="sm" variant="outline" className="max-md:h-11" onClick={() => void query.refetch()}>Retry</Button>
+      </div>
+    )
+  }
+  if (templates.length === 0) return null
+  const move = (from: number, delta: number) => {
+    const next = (from + delta + templates.length) % templates.length
+    onSelect(templates[next].id)
+    refs.current[next]?.focus()
+  }
+  const onKeyDown = (e: React.KeyboardEvent, i: number) => {
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); move(i, 1) }
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); move(i, -1) }
+    else if (e.key === 'Home') { e.preventDefault(); move(i, -i) }
+    else if (e.key === 'End') { e.preventDefault(); move(i, templates.length - 1 - i) }
+  }
+  return (
+    <div className="grid gap-1.5">
+      <span id={`${uid}-label`} className="text-sm font-medium">Choose a template</span>
+      <div role="radiogroup" aria-labelledby={`${uid}-label`} data-testid="template-list" className="grid gap-2 sm:grid-cols-2">
+        {templates.map((t, i) => {
+          const on = t.id === selected
+          return (
+            <button
+              key={t.id}
+              ref={(el) => { refs.current[i] = el }}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              tabIndex={on ? 0 : -1}
+              data-testid={`template-${t.id}`}
+              data-selected={on}
+              onClick={() => onSelect(t.id)}
+              onKeyDown={(e) => onKeyDown(e, i)}
+              className={cn(
+                'flex min-w-0 flex-col gap-2 rounded-lg border p-3 text-left transition-colors outline-none max-md:min-h-11',
+                'hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/40',
+                on ? 'border-brand bg-brand/5 ring-1 ring-brand' : 'border-border',
+              )}
+            >
+              <span className="flex justify-center rounded-md bg-muted/50 py-1"><TemplateThumbnail graph={t.graph} className="max-w-full" /></span>
+              <span className="flex min-w-0 items-baseline justify-between gap-2 text-sm font-medium">
+                <span className="truncate">{t.name}</span>
+                <span className="shrink-0 text-xs font-normal text-muted-foreground tabular-nums">{t.node_count} {t.node_count === 1 ? 'node' : 'nodes'}</span>
+              </span>
+              <span className="text-xs leading-snug text-muted-foreground">{t.description}</span>
+            </button>
+          )
+        })}
+      </div>
+      {error && <p role="alert" data-testid="template-error" className="text-xs text-destructive">{error}</p>}
+    </div>
   )
 }

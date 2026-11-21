@@ -11,6 +11,7 @@ import { TYPES, wf } from './testData'
 import { makeList, makeRepo, renderApp, stubMatchMedia } from '@/features/repos/testUtils'
 import { api, HttpError } from '@/lib/api/client'
 import { slugify } from './hooks'
+import type { WorkflowTemplateInfo } from '@/lib/api/types'
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 vi.mock('@/lib/api/client', async (orig) => {
@@ -19,11 +20,23 @@ vi.mock('@/lib/api/client', async (orig) => {
     ...mod,
     api: {
       listWorkflows: vi.fn(), listWorkflowTypes: vi.fn(), createWorkflow: vi.fn(), createWorkflowType: vi.fn(), deleteWorkflow: vi.fn(),
-      setActiveVersion: vi.fn(), listRepos: vi.fn(), getWorkflow: vi.fn(),
+      setActiveVersion: vi.fn(), listWorkflowTemplates: vi.fn(), listRepos: vi.fn(), getWorkflow: vi.fn(),
     },
   }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
+
+const tpl = (id: string, name: string, order: number): WorkflowTemplateInfo => ({
+  type: 'dev', id, name, description: `${name} flow`, order, node_count: 2,
+  graph: {
+    schema_version: 1,
+    nodes: [
+      { id: 's', type: 'start', name: 'Start', position: { x: 0, y: 0 }, trigger_label: 'go' },
+      { id: 'e', type: 'end', name: 'End', position: { x: 200, y: 0 }, final_label: null },
+    ],
+    edges: [{ id: 'x', source: 's', target: 'e', outcome: 'pass', label: null, max_retries: null }],
+  } as WorkflowTemplateInfo['graph'],
+})
 
 function page() {
   return renderApp(
@@ -44,6 +57,7 @@ beforeEach(() => {
   useNewWorkflowDialog.setState({ isOpen: false })
   m.listRepos.mockResolvedValue(makeList([makeRepo(), makeRepo({ id: 'blog', name: 'Blog', position: 1 })]))
   m.listWorkflowTypes.mockResolvedValue(TYPES)
+  m.listWorkflowTemplates.mockResolvedValue([tpl('standard', 'Development', 1)])
   m.listWorkflows.mockImplementation(async (repo: string) =>
     repo === 'blog' ? [wf('ship', 2, { name: 'Ship' })] : [
       wf('default', 3, { name: 'Development', counts: { ready: 2, running: 1, done: 4 } }),
@@ -141,12 +155,56 @@ describe('NewWorkflowDialog', () => {
     expect(await screen.findByText('Describe what this workflow is for.')).toBeInTheDocument()
     await userEvent.type(screen.getByTestId('new-workflow-description'), 'Triage new bugs')
     await userEvent.click(screen.getByTestId('new-workflow-submit'))
-    await waitFor(() => expect(m.createWorkflow).toHaveBeenCalledWith('widgets', { id: 'bug-triage', name: 'Bug Triage!', description: 'Triage new bugs', type: 'dev', source: 'template' }))
+    await waitFor(() => expect(m.createWorkflow).toHaveBeenCalledWith('widgets', { id: 'bug-triage', name: 'Bug Triage!', description: 'Triage new bugs', type: 'dev', source: 'template', template: 'standard' }))
     await waitFor(() => expect(router.state.location.pathname).toBe('/r/widgets/workflows/bug-triage'))
   })
 
+  it('preselects the only template and shows its card', async () => {
+    page()
+    await screen.findAllByTestId('workflow-card')
+    await userEvent.click(screen.getByTestId('new-workflow-button'))
+    const card = await screen.findByTestId('template-standard')
+    expect(card).toHaveAttribute('aria-checked', 'true')
+    expect(card).toHaveTextContent('Development')
+    expect(card).toHaveTextContent('2 nodes')
+    expect(within(card).getByTestId('template-thumbnail')).toBeInTheDocument()
+  })
+
+  it('chooses among several templates (arrow keys move the radio selection) and sends the id', async () => {
+    m.listWorkflowTemplates.mockResolvedValue([tpl('standard', 'Development', 1), tpl('lean', 'Lean', 2), tpl('deep', 'Deep', 3)])
+    m.createWorkflow.mockResolvedValue({ ...wf('lean-wf', null), import_skipped: [] })
+    page()
+    await screen.findAllByTestId('workflow-card')
+    await userEvent.click(screen.getByTestId('new-workflow-button'))
+    const first = await screen.findByTestId('template-standard')
+    expect(first).toHaveAttribute('aria-checked', 'true')
+    first.focus()
+    await userEvent.keyboard('{ArrowRight}')
+    expect(screen.getByTestId('template-lean')).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByTestId('template-lean')).toHaveFocus()
+    await userEvent.keyboard('{ArrowLeft}{ArrowLeft}')
+    expect(screen.getByTestId('template-deep')).toHaveAttribute('aria-checked', 'true')
+    await userEvent.click(screen.getByTestId('template-lean'))
+    await userEvent.type(screen.getByTestId('new-workflow-name'), 'Lean wf')
+    await userEvent.type(screen.getByTestId('new-workflow-description'), 'Lean')
+    await userEvent.click(screen.getByTestId('new-workflow-submit'))
+    await waitFor(() => expect(m.createWorkflow).toHaveBeenCalledWith('widgets', expect.objectContaining({ source: 'template', template: 'lean' })))
+  })
+
+  it('shows an unknown_template error inline', async () => {
+    m.createWorkflow.mockRejectedValue(new HttpError(422, 'Unprocessable', { detail: { reason: 'unknown_template' } }))
+    page()
+    await screen.findAllByTestId('workflow-card')
+    await userEvent.click(screen.getByTestId('new-workflow-button'))
+    await screen.findByTestId('template-standard')
+    await userEvent.type(screen.getByTestId('new-workflow-name'), 'Gone')
+    await userEvent.type(screen.getByTestId('new-workflow-description'), 'x')
+    await userEvent.click(screen.getByTestId('new-workflow-submit'))
+    expect(await screen.findByTestId('template-error')).toHaveTextContent('no longer exists')
+  })
+
   it('creates a new type inline and selects it (no template: starts empty)', async () => {
-    const qa = { id: 'qa', name: 'QA', icon: 'flask-conical', color: 'green', builtin: false, has_template: false }
+    const qa = { id: 'qa', name: 'QA', icon: 'flask-conical', color: 'green', builtin: false, has_template: false, template_count: 0 }
     m.createWorkflowType.mockImplementation(async () => { m.listWorkflowTypes.mockResolvedValue([...TYPES, qa]); return qa })
     m.createWorkflow.mockResolvedValue({ ...wf('qa-run', null), import_skipped: [] })
     page()
@@ -165,6 +223,18 @@ describe('NewWorkflowDialog', () => {
     await userEvent.type(screen.getByTestId('new-workflow-description'), 'Runs QA')
     await userEvent.click(screen.getByTestId('new-workflow-submit'))
     await waitFor(() => expect(m.createWorkflow).toHaveBeenCalledWith('widgets', expect.objectContaining({ type: 'qa', source: 'empty', id: 'qa-run' })))
+  })
+
+  it('a type without templates starts empty and hides the template option', async () => {
+    m.listWorkflowTemplates.mockResolvedValue([])
+    page()
+    await screen.findAllByTestId('workflow-card')
+    await userEvent.click(screen.getByTestId('new-workflow-button'))
+    await userEvent.click(await screen.findByTestId('new-workflow-type'))
+    await userEvent.click(await screen.findByTestId('type-option-bugs'))
+    expect(await screen.findByTestId('no-templates')).toHaveTextContent('No templates for this type yet')
+    expect(screen.getByTestId('new-workflow-source-empty')).toHaveAttribute('aria-checked', 'true')
+    expect(screen.queryByTestId('template-list')).not.toBeInTheDocument()
   })
 
   it('rejects an id that already exists', async () => {

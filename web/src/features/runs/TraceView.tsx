@@ -24,7 +24,7 @@ const TOOL_ICON: Record<ToolKind, LucideIcon> = {
 }
 const PAGE_SIZE = 200
 
-interface Ctx { ticket: string; seq: number; step: string; start: string | null }
+interface Ctx { ticket: string; seq: number; step: string; start: string | null; agent?: number | null }
 
 function Rail({ icon: Icon, tone, children, ts, ctx }: { icon: LucideIcon; tone?: string; children: React.ReactNode; ts: string; ctx: Ctx }) {
   return (
@@ -66,7 +66,7 @@ function ToolResultBody({ result, ctx }: { result: TraceEntry; ctx: Ctx }) {
     if (!result.blob) return
     setLoading(true)
     setErr(null)
-    try { setFull(await api.getStepFile(repo, ctx.ticket, ctx.seq, ctx.step, result.blob)) } catch { setErr('Could not load the full output') } finally { setLoading(false) }
+    try { setFull(await api.getStepFile(repo, ctx.ticket, ctx.seq, ctx.step, result.blob, ctx.agent)) } catch { setErr('Could not load the full output') } finally { setLoading(false) }
   }
   const text = full ?? result.text ?? ''
   return (
@@ -253,14 +253,14 @@ export function TraceList({ items, ctx, running, live }: { items: TraceItem[]; c
   )
 }
 
-export function TraceView({ ticket, seq, step, running, start, lineHint }: { ticket: string; seq: number; step: string; running: boolean; start: string | null; lineHint: number }) {
-  const { entries, loading, error, reload } = useTrace(ticket, seq, step, running, lineHint)
+export function TraceView({ ticket, seq, step, running, start, lineHint, agent = null }: { ticket: string; seq: number; step: string; running: boolean; start: string | null; lineHint: number; agent?: number | null }) {
+  const { entries, loading, error, reload } = useTrace(ticket, seq, step, running, lineHint, agent)
   const [filter, setFilter] = useState<TraceFilter>('all')
   const [query, setQuery] = useState('')
   const all = useMemo(() => groupTrace(entries), [entries])
   const counts = useMemo(() => filterCounts(all), [all])
   const items = useMemo(() => filterItems(all, filter, query), [all, filter, query])
-  const ctx = useMemo(() => ({ ticket, seq, step, start }), [ticket, seq, step, start])
+  const ctx = useMemo(() => ({ ticket, seq, step, start, agent }), [ticket, seq, step, start, agent])
   const filtering = filter !== 'all' || query.trim() !== ''
 
   if (loading && entries.length === 0) return <div className="space-y-2" aria-busy="true" aria-label="Loading trace"><Skeleton className="h-8 w-full" /><Skeleton className="h-24 w-full" /></div>

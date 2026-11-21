@@ -15,6 +15,12 @@ Script format (YAML)::
       - match: {node: Planner, issue: 11}
         limit: agent_timeout
 
+Phase 5: planner default is structured; issue-text markers steer it: `[fake:research]` (3 research questions once,
+when `research` is in the schema's `next` enum), `[fake:ask]` (2 questions until an answer is in the brief),
+`[fake:risk:high]`; `[fake:noop]` makes the default coder change nothing until the person verified. Rules can also
+match `question` (substring of the research question in the prompt) and `index` (research agent number, from the
+node name "<node> #N").
+
 `node` matches the node name or the agent file. Rules without a matching `text`/`structured` fall back to a
 role-based default (plan, coder summary, approving verdict, repository exploration).
 """
@@ -30,7 +36,10 @@ from typing import Any
 
 import yaml
 
-from ..schemas import DetectedCommand, ExplorerOutput, Finding, TokenUsage, TraceEntry, TraceResultData, VerdictOutput
+from ..schemas import (
+    DetectedCommand, ExplorerOutput, Finding, ResearchFinding, TokenUsage, TraceEntry,
+    TraceResultData, VerdictOutput,
+)
 from .ports import AgentRequest, AgentResult, TraceSink
 from .roles import render_verdict_md
 
@@ -86,7 +95,8 @@ class FakeAgentRunner:
         final_text = plan.text
 
         on_trace(TraceEntry(seq=0, ts="", kind="prompt", text=req.prompt,
-                            data={"system_prompt": req.system_prompt, "model": req.model, "tools": req.tools}))
+                            data={"system_prompt": req.system_prompt, "model": req.model, "tools": req.tools,
+                                  "effort": req.effort}))
         pause = plan.delay_s / (len(entries) + 2)
         for entry in entries:
             await asyncio.sleep(pause)
@@ -156,12 +166,33 @@ def _matches(match: dict[str, Any], req: AgentRequest) -> bool:
         elif key == "role":
             if req.role != want:
                 return False
+        elif key == "question":
+            if str(want) not in _question_of(req):
+                return False
+        elif key == "index":
+            if _index_of(req) != int(want):
+                return False
         elif key == "attempt":
             if req.attempt != int(want):
                 return False
         else:
             raise FakeScriptError(f"unknown match key {key!r}")
     return True
+
+
+_INDEX_RE = re.compile(r"#(\d+)\s*$")
+_QUESTION_RE = re.compile(r"## Your question \(#\d+\)\n\n(.*?)(?:\n\n## |\Z)", re.DOTALL)
+_RISK_RE = re.compile(r"\[fake:risk:(low|medium|high)\]")
+
+
+def _index_of(req: AgentRequest) -> int | None:
+    m = _INDEX_RE.search(req.node_name)
+    return int(m.group(1)) if m else None
+
+
+def _question_of(req: AgentRequest) -> str:
+    m = _QUESTION_RE.search(req.prompt)
+    return m.group(1).strip() if m else ""
 
 
 def _fill(text: str, subst: dict[str, str]) -> str:
@@ -193,6 +224,10 @@ def _tool_entries(tool_id: str, tool: str, tool_input: dict[str, Any], output: s
 
 
 def _structured_text(structured: dict[str, Any]) -> str:
+    if isinstance(structured.get("plan_md"), str):
+        return structured["plan_md"]
+    if isinstance(structured.get("answer_md"), str):
+        return structured["answer_md"]
     try:
         return render_verdict_md(VerdictOutput.model_validate(structured))
     except ValueError:
@@ -220,22 +255,23 @@ def _role_default(req: AgentRequest) -> _Base:
     m = _ISSUE_RE.search(req.prompt)
     title = m.group(1).strip() if m else "the requested change"
     if req.role == "planner":
+        return _planner_default(req, title)
+    if req.role == "researcher":
+        q = _question_of(req) or title
+        finding = ResearchFinding(
+            answer_md=f"Fake research answer for: {q}\n\nNothing was actually looked up.",
+            sources=[{"title": "Example source", "url": f"https://example.invalid/research/{_index_of(req) or 1}"}],  # type: ignore[list-item]
+            confidence="medium",
+        )
         return _Base(
-            text=(
-                f"## Goal\n\nDeliver: {title}.\n\n## Approach\n\nMake the smallest change that satisfies the "
-                "issue, following existing conventions.\n\n## Steps\n\n1. Locate the code the issue touches.\n"
-                "2. Implement the change.\n3. Add or update tests.\n\n## Tests\n\nRun the project's test "
-                "suite.\n\n## Open questions\n\nNone.\n"
-            ),
-            tool_calls=[
-                {"tool": "Glob", "input": {"pattern": "**/*"}, "output": "README.md\nsrc/"},
-                {"tool": "Read", "input": {"file_path": "README.md"}, "output": "# Project\n"},
-            ],
+            text="", structured=finding.model_dump(mode="json"),
+            tool_calls=[{"tool": "WebSearch", "input": {"query": q}, "output": "example.invalid"}],
         )
     if req.role == "coder":
         return _Base(
             text=f"Implemented the change for {title}.\n\nTouched `MIFAL_FAKE.md`; nothing else needed.",
-            edits=[{"path": "MIFAL_FAKE.md", "append": "- {ticket} {node} attempt {attempt}\n"}],
+            edits=[] if "[fake:noop]" in req.prompt and "Verified by the person" not in req.prompt
+            else [{"path": "MIFAL_FAKE.md", "append": "- {ticket} {node} attempt {attempt}\n"}],
             tool_calls=[
                 {"tool": "Read", "input": {"file_path": "README.md"}, "output": "# Project\n"},
                 {"tool": "Bash", "input": {"command": "git status --short"}, "output": ""},
@@ -250,6 +286,44 @@ def _role_default(req: AgentRequest) -> _Base:
                      tool_calls=[{"tool": "Bash", "input": {"command": "git diff HEAD~1"}, "output": "diff --git"}])
     return _Base(text="", structured=_explorer_output(req.cwd).model_dump(mode="json"),
                  tool_calls=[{"tool": "Glob", "input": {"pattern": "*"}, "output": "README.md"}])
+
+
+def _next_options(req: AgentRequest) -> list[str]:
+    try:
+        return list(req.output_schema["properties"]["next"]["enum"])  # type: ignore[index]
+    except (KeyError, TypeError):
+        return []
+
+
+def _planner_default(req: AgentRequest, title: str) -> _Base:
+    plan = (
+        f"## Goal\n\nDeliver: {title}.\n\n## Approach\n\nMake the smallest change that satisfies the "
+        "issue, following existing conventions.\n\n## Steps\n\n1. Locate the code the issue touches.\n"
+        "2. Implement the change.\n3. Add or update tests.\n\n## Tests\n\nRun the project's test "
+        "suite.\n\n## Open questions\n\nNone.\n"
+    )
+    calls = [
+        {"tool": "Glob", "input": {"pattern": "**/*"}, "output": "README.md\nsrc/"},
+        {"tool": "Read", "input": {"file_path": "README.md"}, "output": "# Project\n"},
+    ]
+    if not (req.output_schema or {}).get("properties", {}).get("plan_md"):
+        return _Base(text=plan, tool_calls=calls)
+    m = _RISK_RE.search(req.prompt)
+    level = m.group(1) if m else "low"
+    note = {"low": "Small, local change.", "medium": "Touches shared code.", "high": "Large blast radius."}[level]
+    out: dict[str, Any] = {"plan_md": plan, "risk": {"level": level, "note": note}, "next": "code"}
+    options = _next_options(req)
+    if "[fake:research]" in req.prompt and "research" in options and "Research findings" not in req.prompt:
+        out.update(
+            next="research", plan_md=plan.replace("None.", "Needs research."),
+            research_questions=[f"Fake research question {n} for {title}?" for n in (1, 2, 3)],
+        )
+    elif "[fake:ask]" in req.prompt and "ask" in options and "Answer:" not in req.prompt:
+        out.update(
+            next="ask", plan_md=plan.replace("None.", "Needs answers."),
+            questions=[f"Fake question {n} about {title}?" for n in (1, 2)],
+        )
+    return _Base(text=out["plan_md"], structured=out, tool_calls=calls)
 
 
 def _explorer_output(cwd: Path) -> ExplorerOutput:

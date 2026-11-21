@@ -10,7 +10,7 @@ from typing import Any, get_args
 import yaml
 
 from .config import Project
-from .schemas import AgentDetail, AgentRole, AgentSummary
+from .schemas import AgentDetail, AgentRole, AgentSummary, Effort
 
 _FRONTMATTER_RE = re.compile(r"\A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.DOTALL)
 
@@ -107,6 +107,7 @@ class AgentMeta:
     timeout_s: int | None
     model: str | None
     body: str  # markdown without frontmatter
+    effort: Effort | None = None
 
 
 def _positive_int(v: Any) -> int | None:
@@ -130,6 +131,7 @@ def load_agent_meta(project: Project, file: str) -> AgentMeta | None:
     text = path.read_text(encoding="utf-8", errors="replace")
     fm = parse_frontmatter(text)
     role = _str_or_none(fm.get("role"))
+    effort = _str_or_none(fm.get("effort"))
     return AgentMeta(
         file=path.name,
         name=_str_or_none(fm.get("name")) or name_from_filename(path.name),
@@ -139,4 +141,5 @@ def load_agent_meta(project: Project, file: str) -> AgentMeta | None:
         timeout_s=_positive_int(fm.get("timeout_s")),
         model=_str_or_none(fm.get("model")),
         body=strip_frontmatter(text).strip(),
+        effort=effort if effort in get_args(Effort) else None,  # type: ignore[arg-type]
     )

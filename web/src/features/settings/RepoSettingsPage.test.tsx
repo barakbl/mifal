@@ -24,14 +24,14 @@ vi.mock('@/lib/api/client', async (orig) => {
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
 const global: GlobalSettings = {
-  poll_interval_s: 30, max_concurrent_total: 5, default_model: 'claude-sonnet-5-5', host: '127.0.0.1', port: 8765,
+  poll_interval_s: 30, max_concurrent_total: 5, default_model: 'claude-sonnet-5-5', default_effort: null, host: '127.0.0.1', port: 8765,
   limits: { agent_timeout_s: 1200, agent_max_turns: 60, check_timeout_s: 600, run_max_cost_usd: 5, run_max_duration_s: 7200 },
 }
 const none = { agent_timeout_s: null, agent_max_turns: null, check_timeout_s: null, run_max_cost_usd: null, run_max_duration_s: null }
-const overrides: RepoSettings = { repo: null, base_branch: null, max_concurrent: null, default_model: null, limits: { ...none, agent_max_turns: 100 }, default_workflow: null }
+const overrides: RepoSettings = { repo: null, base_branch: null, max_concurrent: null, default_model: null, default_effort: null, limits: { ...none, agent_max_turns: 100 }, default_workflow: null }
 const view = (o: RepoSettings): RepoSettingsView => ({
   overrides: o,
-  effective: { repo: null, base_branch: null, poll_interval_s: 30, max_concurrent: o.max_concurrent ?? 3, default_model: o.default_model ?? global.default_model, limits: { ...global.limits, ...(o.limits.agent_max_turns ? { agent_max_turns: o.limits.agent_max_turns } : {}) } },
+  effective: { repo: null, base_branch: null, poll_interval_s: 30, max_concurrent: o.max_concurrent ?? 3, default_model: o.default_model ?? global.default_model, default_effort: o.default_effort ?? global.default_effort, limits: { ...global.limits, ...(o.limits.agent_max_turns ? { agent_max_turns: o.limits.agent_max_turns } : {}) } },
 })
 
 function renderPage() {
@@ -79,9 +79,24 @@ describe('RepoSettingsPage', () => {
     const [repo, body] = m.saveRepoSettings.mock.calls[0] as [string, RepoSettings]
     expect(repo).toBe('widgets')
     expect(body).toEqual({
-      repo: null, base_branch: null, max_concurrent: null, default_model: null,
+      repo: null, base_branch: null, max_concurrent: null, default_model: null, default_effort: null,
       limits: { ...none, agent_timeout_s: 2700 }, default_workflow: null,
     })
+  })
+
+  it('shows Default effort as inherited from the global value and can override it', async () => {
+    m.getGlobalSettings.mockResolvedValue({ ...global, default_effort: 'medium' })
+    m.saveRepoSettings.mockImplementation(async (_r: string, b: RepoSettings) => view(b))
+    renderPage()
+    const trigger = await screen.findByTestId('settings-effort')
+    await waitFor(() => expect(trigger).toHaveTextContent('Inherit (global: medium)'))
+    expect(within(screen.getByTestId('row-effort')).getByTestId('override-badge')).toHaveTextContent('Inherited')
+    await userEvent.click(trigger)
+    await userEvent.click(await screen.findByRole('option', { name: 'max' }))
+    expect(within(screen.getByTestId('row-effort')).getByTestId('override-badge')).toHaveTextContent('Overridden')
+    await userEvent.click(screen.getByTestId('settings-save'))
+    await waitFor(() => expect(m.saveRepoSettings).toHaveBeenCalled())
+    expect((m.saveRepoSettings.mock.calls[0][1] as RepoSettings).default_effort).toBe('max')
   })
 
   it('connects GitHub for a repo without a remote', async () => {

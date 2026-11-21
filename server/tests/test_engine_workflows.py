@@ -95,10 +95,10 @@ def test_return_to_backlog_clears_claim_and_labels(tmp_path):
         await wait_for(coder_running(h, n))
         assert await h.rt.move_issue(n, Move(to="backlog")) == "default"
         assert h.record(n).status == "cancelled"
-        assert h.gh.labels_of(n) == []
+        assert [x for x in h.gh.labels_of(n) if "risk" not in x] == []
         assert row(h, n).workflow_id is None
         await h.rt.sync_now()
-        assert row(h, n).workflow_id is None and h.gh.labels_of(n) == []
+        assert row(h, n).workflow_id is None and [x for x in h.gh.labels_of(n) if "risk" not in x] == []
         assert [c.number for c in build_board(h.project, h.engine, h.rt, "default").cards if c.column == "backlog"] == [n]
         await h.rt.stop()
 
@@ -115,7 +115,7 @@ def test_claim_issue_moves_to_other_workflow_without_a_run(tmp_path):
         await wait_for(coder_running(h, n))
         await h.rt.claim_issue(n, "second")
         assert h.record(n).status == "cancelled" and h.paths.list_seqs(str(n)) == [1]
-        assert h.gh.labels_of(n) == ["mifal:wf:second"]
+        assert [x for x in h.gh.labels_of(n) if "risk" not in x] == ["mifal:wf:second"]
         assert row(h, n).workflow_id == "second"
         await h.rt.sync_now()
         assert h.paths.list_seqs(str(n)) == [1] and row(h, n).workflow_id == "second"
@@ -299,7 +299,7 @@ def test_deactivate_drains(tmp_path):
         done = h.issue(labels=())
         await h.rt.set_active_version("default", None)
         assert h.record(queued).status == "cancelled"
-        assert row(h, queued).workflow_id is None and h.gh.labels_of(queued) == []
+        assert row(h, queued).workflow_id is None and [x for x in h.gh.labels_of(queued) if "risk" not in x] == []
         assert h.record(running).status == "running" and row(h, running).workflow_id == "default"
         await h.rt.cancel_issue(running)
         await h.rt.sync_now()  # a finished/failed issue loses its claim too

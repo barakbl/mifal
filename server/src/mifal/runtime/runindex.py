@@ -50,6 +50,7 @@ def summarize(record: RunRecord) -> RunSummary:
         issue=record.issue, created_at=record.created_at,
         started_at=record.started_at, finished_at=record.finished_at, duration_ms=record.duration_ms,
         cost_usd=record.cost_usd, error=record.error, pr=record.pr, current=[s.node_name for s in running],
+        risk=getattr(record, "risk", None), waiting_step=getattr(record, "waiting_step", None),
     )
 
 
@@ -130,6 +131,13 @@ class RunIndex:
     def active(self) -> list[RunRecord]:
         """Runs an engine still owns: queued, running, or interrupted by a stopped engine (resumed on restart)."""
         q = select(RunRow).where(col(RunRow.status).in_(("queued", "running", "interrupted"))).order_by(col(RunRow.id))
+        with Session(self.engine) as s:
+            rows = list(s.exec(q).all())
+        return self._load_rows(rows)
+
+    def waiting(self) -> list[RunRecord]:
+        """Runs parked at a User review (no executor, no slot; not part of `active`)."""
+        q = select(RunRow).where(RunRow.status == "waiting").order_by(col(RunRow.id))
         with Session(self.engine) as s:
             rows = list(s.exec(q).all())
         return self._load_rows(rows)

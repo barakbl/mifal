@@ -11,7 +11,7 @@ import { diffMarks, withGhosts } from '../lib/diff'
 import { useEditor, useEditorStoreApi, useView } from '../lib/context'
 import { useIsMobile } from '../lib/hooks'
 import { NODE_META, NODE_TYPES } from '../lib/node-meta'
-import { useIssues } from '../lib/queries'
+import { useIssues, useSyncAgentRoles } from '../lib/queries'
 import { useEditorUi } from '../lib/ui-store'
 import { canConnect } from '../model/connection'
 import { FIT_PADDING, GRID, NODE_WIDTH, toFlowEdges, toFlowNodes, type FlowEdge, type FlowNode } from '../model/mapping'
@@ -41,6 +41,7 @@ export function Canvas() {
   const minimap = useEditorUi((s) => s.minimap)
   const layoutOverride = useEditorUi((s) => s.layoutOverride)
   const { index } = useIssues()
+  useSyncAgentRoles()
   const { readOnly, diff } = useView()
   const wrapRef = useRef<HTMLDivElement>(null)
   const [measured, setMeasured] = useState<ReadonlyMap<string, { width: number; height: number }>>(new Map())
@@ -208,7 +209,7 @@ export function Canvas() {
     (c: Connection | Edge) => {
       const f = store.getState().graph
       const handle = (c as Connection).sourceHandle
-      return canConnect(f, c.source, handle as never, c.target).ok
+      return canConnect(f, c.source, handle as never, c.target, undefined, store.getState().agents).ok
     },
     [store],
   )

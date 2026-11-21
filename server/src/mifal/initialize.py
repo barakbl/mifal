@@ -29,7 +29,7 @@ from .db import IssueRow, SettingRow, create_tables, make_engine
 from .home import Home, global_settings_saved, load_global_settings, save_global_settings
 from .schemas import WorkflowGraph, WorkflowMeta
 from .settings import strip_phase2_defaults
-from .templates import load_template
+from .templates import ensure_template_files, load_template
 from .util import atomic_write, iso
 from .workflows import WorkflowStore
 
@@ -112,6 +112,7 @@ def seed_repo(project: Project) -> list[str]:
                 type="dev", created_at=iso(datetime.now(timezone.utc)),
             )
             store.create(meta, template, note="Created from the dev template")
+            ensure_template_files(project, template)
             if not notes:
                 notes.append("Created the default workflow")
     finally:

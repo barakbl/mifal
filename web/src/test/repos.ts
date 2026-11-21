@@ -13,7 +13,7 @@ export function makeRepo(over: Partial<RepoSummary> = {}): RepoSummary {
     state: 'ok',
     state_detail: null,
     runtime: null,
-    counts: { backlog: 0, ready: 0, running: 0, failed: 0, in_review: 0, done: 0 },
+    counts: { backlog: 0, ready: 0, running: 0, failed: 0, in_review: 0, review: 0, done: 0 },
     live: [],
     workflows: [],
     ...over,

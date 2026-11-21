@@ -30,7 +30,7 @@ export function parseClipboard(text: string | null | undefined): ClipboardPayloa
     const j = JSON.parse(text)
     if (!j || j.kind !== CLIPBOARD_KIND || !Array.isArray(j.nodes) || !Array.isArray(j.edges)) return null
     const nodes = (j.nodes as WorkflowNode[]).filter(
-      (n) => n && typeof n.id === 'string' && ['start', 'agent', 'check', 'join', 'end'].includes(n.type) && n.position,
+      (n) => n && typeof n.id === 'string' && ['start', 'agent', 'check', 'join', 'end', 'research', 'review'].includes(n.type) && n.position,
     )
     if (!nodes.length) return null
     const ids = new Set(nodes.map((n) => n.id))

@@ -251,13 +251,14 @@ def exception_message(exc: BaseException) -> str:
 
 
 def build_options(req: AgentRequest) -> ClaudeAgentOptions:
+    extra: dict[str, Any] = {"effort": req.effort} if req.effort is not None else {}
     return ClaudeAgentOptions(
         # Claude Code's own system prompt (tool use, editing and git conventions) + the agent's instructions
         system_prompt={"type": "preset", "preset": "claude_code", "append": req.system_prompt},
         cwd=str(req.cwd),
         model=req.model,
         allowed_tools=list(req.tools),
-        disallowed_tools=list(DENIED_TOOLS),
+        disallowed_tools=list(req.disallowed_tools if req.disallowed_tools is not None else DENIED_TOOLS),
         permission_mode="dontAsk",
         max_turns=req.max_turns,
         max_budget_usd=req.max_budget_usd,
@@ -265,6 +266,7 @@ def build_options(req: AgentRequest) -> ClaudeAgentOptions:
         env=dict(req.env),
         hooks={"PreToolUse": [HookMatcher(matcher=_HOOK_MATCHER, hooks=[make_pre_tool_use_hook(req.cwd)])]},
         output_format={"type": "json_schema", "schema": req.output_schema} if req.output_schema else None,
+        **extra,
     )
 
 

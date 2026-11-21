@@ -1,0 +1,302 @@
+import { useEffect, useId, useRef, useState } from 'react'
+import { ArrowRightIcon, CheckIcon, CircleAlertIcon, ExternalLinkIcon, InboxIcon, RotateCwIcon, SendIcon, XIcon } from 'lucide-react'
+import { Button, buttonVariants } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
+import { Textarea } from '@/components/ui/textarea'
+import { MarkdownPreview } from '@/features/editor/inspector/MarkdownPreview'
+import { useStepDetail } from '@/features/runs/hooks'
+import type { StepReview } from '@/lib/api/types'
+import { cn } from '@/lib/utils'
+import { useReviewActions, type ReviewResult } from './hooks'
+import { answeredLine, clearDraft, draftKey, hasContent, loadDraft, REVIEW_KIND_LABEL, saveDraft, type ReviewDraft } from './lib'
+import { useRepoId } from '@/lib/repo'
+
+export interface ReviewFormProps {
+  number: number
+  ticket: string
+  seq: number
+  /** the waiting review step */
+  stepId: string
+  /** link to the review comment on GitHub ("Reply on GitHub instead") */
+  commentUrl?: string | null
+  /** `sheet`: scrolling body + pinned footer (fills its parent); `inline`: flows in the page */
+  layout?: 'sheet' | 'inline'
+  /** called once the answer was sent / the issue closed / returned to the backlog (or was already answered) */
+  onDone?: (result: ReviewResult) => void
+  /** board: reuse the board's optimistic move-to-backlog */
+  onReturnToBacklog?: () => Promise<void> | void
+}
+
+const isMac = typeof navigator !== 'undefined' && /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent)
+const SEND_HINT = isMac ? '⌘↵' : 'Ctrl+↵'
+
+/** Read-only view of a finished review: the questions (or the report) with the answers. */
+export function ReviewAnswers({ review, output }: { review: StepReview; output?: string | null }) {
+  const answered = review.answers.some((a) => a.trim())
+  return (
+    <div className="space-y-3" data-testid="review-answers">
+      <p className="text-xs text-muted-foreground" data-testid="review-answered-by">{answeredLine(review)}</p>
+      {review.kind === 'questions' ? (
+        <ol className="space-y-3">
+          {review.questions.map((q, i) => (
+            <li key={i} className="space-y-1.5 rounded-lg border bg-card px-3 py-2.5">
+              <div className="flex gap-2">
+                <span className="font-mono text-xs text-muted-foreground tabular-nums">{i + 1}.</span>
+                <div className="min-w-0 flex-1"><MarkdownPreview source={q} /></div>
+              </div>
+              <div className="rounded-md bg-muted/60 px-2.5 py-1.5">
+                {review.answers[i]?.trim() ? <MarkdownPreview source={review.answers[i]} /> : <p className="text-xs text-muted-foreground italic">No answer</p>}
+              </div>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        output?.trim() && <div className="max-h-80 overflow-y-auto rounded-lg border bg-card px-3 py-2.5"><MarkdownPreview source={output} /></div>
+      )}
+      {review.note.trim() && (
+        <div className="space-y-1">
+          <p className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">{review.closed ? 'Closing note' : 'Note'}</p>
+          <div className="rounded-md bg-muted/60 px-2.5 py-1.5"><MarkdownPreview source={review.note} /></div>
+        </div>
+      )}
+      {!answered && !review.note.trim() && !review.closed && <p className="text-xs text-muted-foreground italic">Nothing was written.</p>}
+    </div>
+  )
+}
+
+/** Loads the waiting step and renders the answer form once it is there (so draft state starts from the data). */
+export function ReviewForm(props: ReviewFormProps) {
+  const q = useStepDetail(props.ticket, props.seq, props.stepId)
+  if (q.isPending) {
+    return (
+      <div className="space-y-3 p-4 sm:p-5" aria-busy="true" aria-label="Loading questions" data-testid="review-loading">
+        <Skeleton className="h-4 w-2/3" />
+        <Skeleton className="h-20 w-full" />
+        <Skeleton className="h-4 w-1/2" />
+        <Skeleton className="h-20 w-full" />
+      </div>
+    )
+  }
+  if (q.isError || !q.data) {
+    return (
+      <div role="alert" className="m-4 flex flex-col items-start gap-3 rounded-lg bg-status-fail/8 p-4 text-sm ring-1 ring-status-fail/25 ring-inset sm:m-5" data-testid="review-error">
+        <p>Couldn’t load the questions. <span className="text-muted-foreground">{(q.error as Error | null)?.message}</span></p>
+        <Button size="sm" variant="outline" onClick={() => void q.refetch()} disabled={q.isFetching}><RotateCwIcon className={cn(q.isFetching && 'animate-spin')} /> Retry</Button>
+      </div>
+    )
+  }
+  const review = q.data.review
+  if (!review) {
+    return <p className="p-4 text-sm text-muted-foreground sm:p-5" data-testid="review-missing">This step has no review details.</p>
+  }
+  return <ReviewFormBody {...props} review={review} output={q.data.output} />
+}
+
+function ReviewFormBody({
+  number, ticket, seq, stepId, commentUrl, layout = 'sheet', onDone, onReturnToBacklog, review, output,
+}: ReviewFormProps & { review: StepReview; output: string | null }) {
+  const repo = useRepoId()
+  const key = draftKey(repo, ticket, seq, stepId)
+  const questions = review.kind === 'questions' ? review.questions : []
+  const [draft, setDraft] = useState<ReviewDraft>(() => loadDraft(key, questions.length))
+  const [confirm, setConfirm] = useState<null | 'close' | 'backlog'>(null)
+  const [closeNote, setCloseNote] = useState('')
+  const [stale, setStale] = useState(false)
+  const { answer, close, backlog, busy } = useReviewActions(number, ticket, seq)
+  const formId = useId()
+  const closeBtn = useRef<HTMLButtonElement>(null)
+  const wasConfirming = useRef(false)
+
+  const finished = !!review.answered_at || review.closed
+  const canSend = hasContent(review.kind, draft) && !busy && !stale
+  const update = (next: ReviewDraft) => { setDraft(next); saveDraft(key, next) }
+
+  // return focus to the button that opened the confirm step
+  useEffect(() => {
+    if (wasConfirming.current && confirm === null) closeBtn.current?.focus()
+    wasConfirming.current = confirm !== null
+  }, [confirm])
+
+  const settle = (r: ReviewResult) => {
+    if (r === 'stale') setStale(true)
+    if (r === 'sent' || r === 'closed') clearDraft(key)
+    if (r !== 'error' && r !== 'stale') onDone?.(r) // stale: stay, so the "Already answered" note is seen
+  }
+  const send = async () => {
+    if (!canSend) return
+    settle(await answer.mutateAsync({
+      answers: review.kind === 'questions' ? draft.answers.map((a) => a.trim()) : [],
+      note: draft.note.trim(),
+    }))
+  }
+  const closeIssue = async () => settle(await close.mutateAsync({ note: closeNote.trim() }))
+  const returnToBacklog = async () => {
+    if (onReturnToBacklog) {
+      await onReturnToBacklog()
+      clearDraft(key)
+      onDone?.('closed')
+    } else {
+      settle(await backlog.mutateAsync())
+    }
+  }
+
+  const sheet = layout === 'sheet'
+  const body = (
+    finished ? (
+      <ReviewAnswers review={review} output={output} />
+    ) : (
+      <div className="space-y-5">
+        {review.instructions?.trim() && (
+          <div className="rounded-lg border border-brand/25 bg-brand/6 px-3 py-2.5 text-sm" data-testid="review-instructions">
+            <MarkdownPreview source={review.instructions} />
+          </div>
+        )}
+        {stale && (
+          <div role="alert" className="flex items-start gap-2 rounded-lg bg-status-warn/10 px-3 py-2.5 text-sm ring-1 ring-status-warn/30 ring-inset" data-testid="review-stale">
+            <CircleAlertIcon className="mt-0.5 size-4 shrink-0 text-status-warn" aria-hidden />
+            <p><span className="font-medium">Already answered.</span> <span className="text-muted-foreground">Someone replied first (on GitHub or in another tab). The run is continuing.</span></p>
+          </div>
+        )}
+        {review.kind === 'questions' ? (
+          <ol className="space-y-5" aria-label="Questions">
+            {review.questions.map((qn, i) => (
+              <li key={i} className="space-y-2">
+                <div className="flex gap-2">
+                  <span className="mt-px grid size-5 shrink-0 place-items-center rounded-full bg-muted font-mono text-[11px] font-medium text-muted-foreground tabular-nums" aria-hidden>{i + 1}</span>
+                  <div className="min-w-0 flex-1 text-sm" id={`${formId}-q${i}`}><MarkdownPreview source={qn} /></div>
+                </div>
+                <Textarea
+                  value={draft.answers[i] ?? ''}
+                  onChange={(e) => update({ ...draft, answers: draft.answers.map((a, j) => (j === i ? e.target.value : a)) })}
+                  aria-labelledby={`${formId}-q${i}`}
+                  placeholder="Your answer"
+                  disabled={stale}
+                  data-testid={`answer-${i}`}
+                  className="max-h-64 min-h-16 bg-background md:text-sm"
+                />
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <div className="space-y-4">
+            {output?.trim() ? (
+              <section aria-label={review.kind === 'verify' ? 'Report' : 'Output to review'} className="space-y-1.5">
+                <h3 className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">{review.kind === 'verify' ? 'Report' : 'To review'}</h3>
+                <div tabIndex={0} className="max-h-96 overflow-y-auto rounded-lg border bg-card px-3 py-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring/50" data-testid="review-output">
+                  <MarkdownPreview source={output} />
+                </div>
+              </section>
+            ) : (
+              <p className="text-sm text-muted-foreground">Nothing to show for this step.</p>
+            )}
+          </div>
+        )}
+        {review.kind !== 'questions' ? (
+          <div className="space-y-1.5">
+            <label htmlFor={`${formId}-note`} className="text-sm font-medium">Note</label>
+            <Textarea
+              id={`${formId}-note`}
+              value={draft.note}
+              onChange={(e) => update({ ...draft, note: e.target.value })}
+              placeholder={review.kind === 'verify' ? 'What should happen next? It goes to the Planner with the report.' : 'Anything the next step should know'}
+              disabled={stale}
+              data-testid="review-note"
+              className="max-h-64 min-h-20 bg-background md:text-sm"
+            />
+          </div>
+        ) : (
+          <div className="space-y-1.5">
+            <label htmlFor={`${formId}-note`} className="text-sm font-medium">Extra note <span className="font-normal text-muted-foreground">(optional)</span></label>
+            <Textarea
+              id={`${formId}-note`}
+              value={draft.note}
+              onChange={(e) => update({ ...draft, note: e.target.value })}
+              placeholder="Anything else the Planner should know"
+              disabled={stale}
+              data-testid="review-note"
+              className="max-h-48 min-h-16 bg-background md:text-sm"
+            />
+          </div>
+        )}
+      </div>
+    )
+  )
+
+  const footer = finished ? null : confirm ? (
+    <div className="space-y-3" data-testid="review-confirm" role="group" aria-label={confirm === 'close' ? 'Confirm closing' : 'Confirm returning to the backlog'}>
+      {confirm === 'close' ? (
+        <>
+          <p className="text-sm"><span className="font-medium">Close #{number} with nothing to do?</span> <span className="text-muted-foreground">The run ends without a pull request and the GitHub issue is closed.</span></p>
+          <div className="space-y-1.5">
+            <label htmlFor={`${formId}-close-note`} className="text-xs font-medium text-muted-foreground">Comment on the issue (optional)</label>
+            <Textarea
+              id={`${formId}-close-note`}
+              autoFocus
+              value={closeNote}
+              onChange={(e) => setCloseNote(e.target.value)}
+              placeholder="Closed from mifal: nothing to do"
+              data-testid="close-note"
+              className="max-h-40 min-h-14 bg-background md:text-sm"
+            />
+          </div>
+        </>
+      ) : (
+        <p className="text-sm"><span className="font-medium">Return #{number} to the backlog?</span> <span className="text-muted-foreground">The waiting run is cancelled. Your unsent answers stay as a draft.</span></p>
+      )}
+      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+        <Button variant="ghost" className="max-md:h-11" onClick={() => setConfirm(null)} disabled={busy} data-testid="confirm-back">Back</Button>
+        {confirm === 'close' ? (
+          <Button variant="destructive" className="max-md:h-11" onClick={() => void closeIssue()} disabled={busy} data-testid="confirm-close">
+            <CheckIcon /> {close.isPending ? 'Closing…' : 'Close issue'}
+          </Button>
+        ) : (
+          <Button variant="destructive" className="max-md:h-11" autoFocus onClick={() => void returnToBacklog()} disabled={busy} data-testid="confirm-backlog">
+            <InboxIcon /> {backlog.isPending ? 'Returning…' : 'Return to backlog'}
+          </Button>
+        )}
+      </div>
+    </div>
+  ) : (
+    <div className="space-y-3">
+      <Button className="w-full max-md:h-11 sm:w-auto" onClick={() => void send()} disabled={!canSend} data-testid="review-send" aria-keyshortcuts="Control+Enter Meta+Enter">
+        {answer.isPending ? <RotateCwIcon className="animate-spin" /> : <SendIcon />}
+        {answer.isPending ? 'Sending…' : 'Send & continue'}
+        {!answer.isPending && <kbd className="ml-1 hidden rounded bg-primary-foreground/15 px-1 font-sans text-[10px] font-medium sm:inline" aria-hidden>{SEND_HINT}</kbd>}
+      </Button>
+      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+        <Button ref={closeBtn} variant="outline" className="max-md:h-11" onClick={() => setConfirm('close')} disabled={busy} data-testid="review-close">
+          <XIcon /> Close: nothing to do
+        </Button>
+        <Button variant="ghost" className="max-md:h-11" onClick={() => setConfirm('backlog')} disabled={busy} data-testid="review-backlog">
+          <InboxIcon /> Return to backlog
+        </Button>
+        {commentUrl && (
+          <a href={commentUrl} target="_blank" rel="noreferrer noopener" data-testid="review-github" className={cn(buttonVariants({ variant: 'link' }), 'justify-start text-muted-foreground max-md:h-11 sm:ml-auto')}>
+            Reply on GitHub instead <ExternalLinkIcon className="size-3" />
+          </a>
+        )}
+      </div>
+    </div>
+  )
+
+  return (
+    <div
+      className={cn(sheet ? 'flex min-h-0 flex-1 flex-col' : 'space-y-4')}
+      data-testid="review-form"
+      data-kind={review.kind}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !confirm && !finished) { e.preventDefault(); void send() }
+      }}
+    >
+      <div className={cn(sheet && 'min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5')}>{body}</div>
+      {footer && (
+        <div className={cn(sheet ? 'border-t bg-popover p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-5' : 'border-t pt-4')}>{footer}</div>
+      )}
+      {finished && sheet && (
+        <div className="flex justify-end border-t p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+          <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><ArrowRightIcon className="size-3.5" aria-hidden /> {REVIEW_KIND_LABEL[review.kind]} finished</p>
+        </div>
+      )}
+    </div>
+  )
+}

@@ -1,6 +1,6 @@
 // Form models for the global defaults and the per-repo overrides (docs/multirepo.md §3).
 // Values are the strings the inputs hold; for overrides an empty string means "inherit" (null).
-import type { GlobalSettings, RepoSettings, RuntimeLimits, RuntimeLimitsOverride } from '@/lib/api/types'
+import { EFFORTS, type Effort, type GlobalSettings, type RepoSettings, type RuntimeLimits, type RuntimeLimitsOverride } from '@/lib/api/types'
 import { CUSTOM_MODEL, MODEL_PRESETS, REPO_RE } from './model'
 
 export type NumKey =
@@ -86,6 +86,10 @@ function modelError(v: FormValues): string | undefined {
   return undefined
 }
 
+/** Effort: INHERIT = null (global: "Model default"; per repo: inherit the global value). */
+export const effortToForm = (e: Effort | null): string => e ?? INHERIT
+export const effortFromForm = (v: FormValues): Effort | null => (EFFORTS as string[]).includes(v.effort_choice) ? (v.effort_choice as Effort) : null
+
 export function isDirty(a: FormValues, b: FormValues): boolean {
   return Object.keys({ ...a, ...b }).some((k) => {
     if (k === 'custom_model' && a.model_choice !== CUSTOM_MODEL && b.model_choice !== CUSTOM_MODEL) return false
@@ -102,6 +106,7 @@ export function toGlobalForm(g: GlobalSettings): FormValues {
     host: g.host,
     port: String(g.port),
     ...modelToForm(g.default_model),
+    effort_choice: effortToForm(g.default_effort),
   }
   for (const k of LIMIT_KEYS) v[k] = toDisplay(SPECS[k], g.limits[k])
   return v
@@ -126,6 +131,7 @@ export function fromGlobalForm(v: FormValues, base: GlobalSettings): GlobalSetti
     poll_interval_s: Number(v.poll_interval_s),
     max_concurrent_total: Number(v.max_concurrent_total),
     default_model: modelFromForm(v) ?? base.default_model,
+    default_effort: effortFromForm(v),
     limits,
     host: v.host.trim(),
     port: Number(v.port),
@@ -141,6 +147,7 @@ export function toRepoForm(o: RepoSettings): FormValues {
     max_concurrent: o.max_concurrent == null ? '' : String(o.max_concurrent),
     default_workflow: o.default_workflow ?? INHERIT,
     ...modelToForm(o.default_model),
+    effort_choice: effortToForm(o.default_effort),
   }
   for (const k of LIMIT_KEYS) v[k] = o.limits[k] == null ? '' : toDisplay(SPECS[k], o.limits[k])
   return v
@@ -166,6 +173,7 @@ export function fromRepoForm(v: FormValues, base: RepoSettings): RepoSettings {
     base_branch: v.base_branch.trim() || null,
     max_concurrent: numValue(SPECS.max_concurrent, v.max_concurrent, base.max_concurrent),
     default_model: modelFromForm(v),
+    default_effort: effortFromForm(v),
     limits,
     default_workflow: v.default_workflow && v.default_workflow !== INHERIT ? v.default_workflow : null,
   }

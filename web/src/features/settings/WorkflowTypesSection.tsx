@@ -144,7 +144,11 @@ export function WorkflowTypesSection() {
                   <span className="truncate text-sm font-medium">{t.name}</span>
                   {t.builtin && <Badge variant="secondary" className="h-5" data-testid="builtin-badge">Built-in</Badge>}
                 </p>
-                <p className="truncate font-mono text-xs text-muted-foreground">{t.id}</p>
+                <p className="truncate text-xs text-muted-foreground">
+                  <span className="font-mono">{t.id}</span>
+                  <span aria-hidden> · </span>
+                  <span data-testid={`type-templates-${t.id}`}>{t.template_count === 1 ? '1 template' : `${t.template_count} templates`}</span>
+                </p>
               </div>
               <Button type="button" variant="ghost" size="icon" aria-label={`Edit ${t.name}`} data-testid={`type-edit-${t.id}`} className="size-9 max-md:size-11" onClick={() => setEditing(t)}>
                 <PencilIcon />

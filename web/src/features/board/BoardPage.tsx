@@ -21,6 +21,7 @@ import type { BoardCard, WorkflowSummary } from '@/lib/api/types'
 import { repoPath, setLastWorkflow, useRepoId, workflowEditorPath } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { WorkflowTypeIcon } from '@/lib/workflow-style'
+import { ReviewPanel } from '@/features/review/ReviewPanel'
 import { BoardBanners } from './Banners'
 import { BoardColumnView, DragCtx, type DragState } from './BoardColumn'
 import { BoardSkeleton } from './BoardSkeleton'
@@ -185,6 +186,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
   const [params] = useSearchParams()
   const [filter, setFilter] = useState<BacklogFilter>(EMPTY_FILTER)
   const [confirm, setConfirm] = useState<PendingConfirm | null>(null)
+  const [reviewNumber, setReviewNumber] = useState<number | null>(null)
   const [activeNumber, setActiveNumber] = useState<number | null>(null)
   const [hint, setHint] = useState<DragState['hint']>(null)
 
@@ -229,9 +231,10 @@ function BoardScreen({ workflow }: { workflow: string }) {
       switch (action) {
         case 'send_ready': void actions.sendToReady(n); break
         case 'move_backlog':
-          if (isFlowColumn(col)) setConfirm({ kind: 'backlog', number: n })
+          if (isFlowColumn(col) || col?.kind === 'review') setConfirm({ kind: 'backlog', number: n })
           else void actions.moveToBacklog(n)
           break
+        case 'answer': if (card.run?.review) setReviewNumber(n); break
         case 'cancel_run': setConfirm({ kind: 'cancel', number: n }); break
         case 'retry_scratch': void actions.retry(n, 'scratch'); break
         case 'resume': void actions.retry(n, 'resume'); break
@@ -246,7 +249,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
 
   const dnd = !isMobile
   const ctxValue = useMemo<BoardCtxValue>(
-    () => ({ workflow, columns: columnsById, actions, openCard, openRun, confirm: setConfirm, dnd, runAction }),
+    () => ({ workflow, columns: columnsById, actions, openCard, openRun, openReview: setReviewNumber, confirm: setConfirm, dnd, runAction }),
     [workflow, columnsById, actions, openCard, openRun, dnd, runAction],
   )
 
@@ -330,6 +333,10 @@ function BoardScreen({ workflow }: { workflow: string }) {
   // ---- sheets ------------------------------------------------------------------------------------------------------
   const previewCard = issueParam != null ? cardsByNumber.get(issueParam) : undefined
   const previewCanSend = previewCard ? columnsById.get(previewCard.column)?.kind === 'backlog' : false
+
+  const reviewCard = reviewNumber != null ? cardsByNumber.get(reviewNumber) : undefined
+  // the card left the Review column (answered elsewhere, closed): the panel goes with it, unless it is mid-send
+  const reviewRun = reviewCard?.run?.review ? reviewCard.run : null
 
   const confirmCard = confirm ? cardsByNumber.get(confirm.number) : undefined
   const needsWorkflow = board?.runtime.needs_setup.includes('no_active_workflow') ?? false
@@ -460,6 +467,20 @@ function BoardScreen({ workflow }: { workflow: string }) {
                 </AlertDialogFooter>
               </AlertDialogContent>
             </AlertDialog>
+
+            {reviewNumber != null && reviewCard && reviewRun?.review && (
+              <ReviewPanel
+                open
+                number={reviewNumber}
+                ticket={reviewRun.ticket}
+                seq={reviewRun.seq}
+                stepId={reviewRun.review.step_id}
+                commentUrl={reviewRun.review.comment_url}
+                title={reviewCard.title}
+                onOpenChange={(o) => !o && setReviewNumber(null)}
+                onReturnToBacklog={() => actions.moveToBacklog(reviewNumber)}
+              />
+            )}
 
             {issueParam != null && (
               <IssuePreviewSheet

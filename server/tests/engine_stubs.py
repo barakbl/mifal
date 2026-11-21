@@ -143,8 +143,8 @@ class Harness:
             store.set_active(workflow_id, 1)
 
     def labels(self, number: int) -> list[str]:
-        """GitHub labels of the issue without the `mifal:wf:` claim label."""
-        return [x for x in self.gh.labels_of(number) if not x.startswith("mifal:wf:")]
+        """GitHub labels of the issue without the `mifal:wf:` claim label and the risk labels (they outlive runs)."""
+        return [x for x in self.gh.labels_of(number) if not x.startswith(("mifal:wf:", "mifal:risk:"))]
 
     def record(self, number: int | str, seq: int | None = None) -> RunRecord:
         ticket = str(number)

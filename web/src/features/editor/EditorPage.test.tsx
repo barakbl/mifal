@@ -32,8 +32,8 @@ configure({ asyncUtilTimeout: 4000 }) // the full suite runs these under load
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
 const TYPES: WorkflowType[] = [
-  { id: 'dev', name: 'Development', icon: 'code', color: 'blue', builtin: true, has_template: true },
-  { id: 'input', name: 'Input', icon: 'gauge', color: 'amber', builtin: true, has_template: true },
+  { id: 'dev', name: 'Development', icon: 'code', color: 'blue', builtin: true, has_template: true, template_count: 1 },
+  { id: 'input', name: 'Input', icon: 'gauge', color: 'amber', builtin: true, has_template: true, template_count: 1 },
 ]
 
 const withExtra = (): WorkflowGraph => {
@@ -51,7 +51,7 @@ function detail(over: Partial<WorkflowDetail> = {}): WorkflowDetail {
     has_draft: false,
     draft_updated_at: null,
     node_count: v2.nodes.length,
-    counts: { workflow: 'dev', name: 'Development', type: 'dev', active_version: 2, backlog: 0, ready: 0, running: 0, failed: 0, in_review: 0, done: 0 },
+    counts: { workflow: 'dev', name: 'Development', type: 'dev', active_version: 2, backlog: 0, ready: 0, running: 0, failed: 0, in_review: 0, done: 0, review: 0 },
     issues: [],
     versions: [
       { version: 1, created_at: '2026-11-02T10:00:00Z', note: 'First cut', node_count: v1.nodes.length },

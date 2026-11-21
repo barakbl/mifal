@@ -23,7 +23,7 @@ vi.mock('@/lib/api/client', async (orig) => {
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
 const global: GlobalSettings = {
-  poll_interval_s: 30, max_concurrent_total: 5, default_model: 'claude-sonnet-5-5', host: '127.0.0.1', port: 8765,
+  poll_interval_s: 30, max_concurrent_total: 5, default_model: 'claude-sonnet-5-5', default_effort: null, host: '127.0.0.1', port: 8765,
   limits: { agent_timeout_s: 1200, agent_max_turns: 60, check_timeout_s: 600, run_max_cost_usd: 5, run_max_duration_s: 7200 },
 }
 const doctor: DoctorReport = { ok: true, checks: [{ id: 'git', label: 'Git', status: 'ok', detail: 'git 2.45', fix: null }] }
@@ -140,6 +140,20 @@ describe('GlobalSettingsPage', () => {
     await waitFor(() => expect(screen.queryByTestId('settings-save-bar')).toBeNull())
   })
 
+  it('has a Default effort select (Model default + efforts) and saves the choice', async () => {
+    m.saveGlobalSettings.mockImplementation(async (b: GlobalSettings) => b)
+    renderApp(<GlobalSettingsPage />, { path: '/settings', route: '/settings' })
+    const trigger = await screen.findByTestId('settings-effort')
+    expect(trigger).toHaveTextContent('Model default')
+    expect(screen.getByTestId('row-effort')).toHaveTextContent('Research nodes default to high.')
+    await userEvent.click(trigger)
+    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['Model default', 'low', 'medium', 'high', 'xhigh', 'max'])
+    await userEvent.click(screen.getByRole('option', { name: 'high' }))
+    await userEvent.click(screen.getByTestId('settings-save'))
+    await waitFor(() => expect(m.saveGlobalSettings).toHaveBeenCalled())
+    expect((m.saveGlobalSettings.mock.calls[0][0] as GlobalSettings).default_effort).toBe('high')
+  })
+
   it('blocks saving invalid values', async () => {
     renderApp(<GlobalSettingsPage />, { path: '/settings', route: '/settings' })
     const total = await screen.findByLabelText('Max concurrent runs (all repos)')
@@ -160,6 +174,12 @@ describe('Workflow types section', () => {
     expect(within(screen.getByTestId('type-row-dev')).getByTestId('builtin-badge')).toBeInTheDocument()
     expect(screen.queryByTestId('type-delete-dev')).not.toBeInTheDocument()
     expect(screen.getByTestId('type-delete-bugs')).toBeInTheDocument()
+  })
+
+  it('shows each type\u2019s template count', async () => {
+    render()
+    expect(await screen.findByTestId('type-templates-dev')).toHaveTextContent('1 template')
+    expect(screen.getByTestId('type-templates-bugs')).toHaveTextContent('0 templates')
   })
 
   it('adds a type with an icon and a color', async () => {

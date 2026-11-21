@@ -35,4 +35,15 @@ describe('WorkflowCountChips', () => {
     renderApp(<WorkflowCountChips repo="widgets" workflows={list} max={2} />)
     expect(await screen.findByText('+1')).toBeInTheDocument()
   })
+
+  it('shows a violet "waiting for you" count only when a review is pending', async () => {
+    const waiting = wf('a', 1, { counts: { review: 3 } }).counts
+    const quiet = wf('b', 1).counts
+    renderApp(<WorkflowCountChips repo="widgets" workflows={[waiting, quiet]} />)
+    const a = await screen.findByTestId('workflow-count-a')
+    expect(a).toHaveAttribute('aria-label', expect.stringContaining('3 waiting for you'))
+    expect(screen.getByTestId('workflow-review-a')).toHaveTextContent('3')
+    expect(screen.queryByTestId('workflow-review-b')).toBeNull()
+    expect(screen.getByTestId('workflow-count-b')).toHaveAttribute('aria-label', expect.not.stringContaining('waiting'))
+  })
 })

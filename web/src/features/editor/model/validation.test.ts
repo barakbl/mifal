@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { sampleGraph, emptyGraph } from './fixtures'
+import type { WorkflowGraph } from '@/lib/api/types'
+import { sampleGraph, emptyGraph, phase5Graph, sampleAgents } from './fixtures'
 import { countIssues, issueIndex, validateGraph } from './validation'
 
 const checks = [{ id: 1, missing: false }, { id: 2, missing: true }]
@@ -142,5 +143,63 @@ describe('validateGraph', () => {
       expect(codes(withTarget('n_end'))).toContain('feedback-target')
       expect(codes(withTarget('n_start'))).toContain('feedback-target')
     })
+  })
+})
+
+describe('phase 5 validation', () => {
+  const agents = sampleAgents
+  const run = (g: WorkflowGraph, withAgents = true) => validateGraph(g, { checks, agents: withAgents ? agents : undefined })
+  const codesOf = (g: WorkflowGraph, withAgents = true) => run(g, withAgents).map((i) => i.code)
+
+  it('accepts the research/review template shape', () => {
+    expect(run(phase5Graph())).toEqual([])
+  })
+  it('research and review need their outgoing edge', () => {
+    const g = phase5Graph()
+    g.edges = g.edges.filter((e) => e.id !== 'e_r2' && e.id !== 'e_a2')
+    const missing = run(g).filter((i) => i.code === 'missing-edge')
+    expect(missing.map((i) => i.nodeId).sort()).toEqual(['n_ask', 'n_res'])
+    expect(missing.find((i) => i.nodeId === 'n_res')?.message).toContain('"done"')
+    expect(missing.find((i) => i.nodeId === 'n_ask')?.message).toContain('"answered"')
+  })
+  it('research / ask from a non-planner is a bad-outcome', () => {
+    const g = phase5Graph()
+    g.edges.push({ id: 'e_bad', source: 'n_code', target: 'n_res', outcome: 'research', label: null, max_retries: null })
+    g.edges.push({ id: 'e_bad2', source: 'n_code', target: 'n_ask', outcome: 'ask', label: null, max_retries: null })
+    const bad = run(g).filter((i) => i.code === 'bad-outcome')
+    expect(bad.map((i) => i.edgeId).sort()).toEqual(['e_bad', 'e_bad2'])
+    expect(bad.every((i) => i.severity === 'error')).toBe(true)
+  })
+  it('no_changes from a non-coder is a bad-outcome', () => {
+    const g = phase5Graph()
+    g.edges.push({ id: 'e_nc', source: 'n_plan', target: 'n_verify', outcome: 'no_changes', label: null, max_retries: null })
+    expect(run(g).filter((i) => i.code === 'bad-outcome').map((i) => i.edgeId)).toEqual(['e_nc'])
+    // a role-less agent whose done edge goes to a join resolves to reviewer
+    const h = phase5Graph()
+    h.nodes.push({ id: 'n_j', type: 'join', name: 'J', position: { x: 0, y: 0 } })
+    h.nodes[2] = { ...h.nodes[2], agent: 'agent-plain.md' } as never
+    h.edges.push({ id: 'e_toj', source: 'n_code', target: 'n_j', outcome: 'done', label: null, max_retries: null })
+    expect(run(h).filter((i) => i.code === 'bad-outcome').map((i) => i.edgeId)).toEqual(['e_v1'])
+  })
+  it('research edge must target a research node, ask edge a review node', () => {
+    const g = phase5Graph()
+    g.edges.find((e) => e.id === 'e_r1')!.target = 'n_code'
+    g.edges.find((e) => e.id === 'e_a1')!.target = 'n_end'
+    const bad = run(g).filter((i) => i.code === 'bad-outcome')
+    expect(bad.map((i) => i.edgeId).sort()).toEqual(['e_a1', 'e_r1'])
+  })
+  it('skips the role rules when roles are unknown, but not the target rules', () => {
+    const g = phase5Graph()
+    g.edges.push({ id: 'e_bad', source: 'n_code', target: 'n_res', outcome: 'research', label: null, max_retries: null })
+    expect(codesOf(g, false)).not.toContain('bad-outcome')
+    g.edges.find((e) => e.id === 'e_r1')!.target = 'n_code'
+    expect(codesOf(g, false)).toContain('bad-outcome')
+  })
+  it('warns when a research node is reached by something other than a planner research edge', () => {
+    const g = phase5Graph()
+    g.edges.push({ id: 'e_in', source: 'n_code', target: 'n_res', outcome: 'done', label: null, max_retries: null })
+    const w = run(g).find((i) => i.code === 'research-input')
+    expect(w).toMatchObject({ severity: 'warning', nodeId: 'n_res' })
+    expect(codesOf(phase5Graph())).not.toContain('research-input')
   })
 })

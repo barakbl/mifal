@@ -35,11 +35,11 @@ export function useStepDetail(ticket: string, seq: number, id: string, enabled =
   })
 }
 
-export function useStepFile(ticket: string, seq: number, id: string, name: string, enabled = true) {
+export function useStepFile(ticket: string, seq: number, id: string, name: string, enabled = true, agent: number | null = null) {
   const repo = useRepoId()
   return useQuery<string>({
-    queryKey: qk.stepFile(repo, ticket, seq, id, name),
-    queryFn: () => api.getStepFile(repo, ticket, seq, id, name),
+    queryKey: qk.stepFile(repo, ticket, seq, id, name, agent),
+    queryFn: () => api.getStepFile(repo, ticket, seq, id, name, agent),
     enabled,
     staleTime: 60_000,
   })
@@ -55,8 +55,11 @@ export interface TraceState {
   reload: () => void
 }
 
-/** Loads a step's trace in pages and appends live lines (SSE `trace` events + the step's line count). */
-export function useTrace(ticket: string, seq: number, step: string, live: boolean, lineHint: number): TraceState {
+/**
+ * Loads a step's trace in pages and appends live lines (SSE `trace` events + the step's line count).
+ * `agent` = a research sub-agent (1-based): its own trace file, its own events.
+ */
+export function useTrace(ticket: string, seq: number, step: string, live: boolean, lineHint: number, agent: number | null = null): TraceState {
   const repo = useRepoId()
   const [entries, setEntries] = useState<TraceEntry[]>([])
   const [loading, setLoading] = useState(true)
@@ -72,7 +75,7 @@ export function useTrace(ticket: string, seq: number, step: string, live: boolea
     busy.current = true
     try {
       for (let i = 0; i < MAX_PAGES; i++) {
-        const page = await api.getTrace(repo, ticket, seq, step, offset.current, PAGE)
+        const page = await api.getTrace(repo, ticket, seq, step, offset.current, PAGE, agent)
         if (!alive.current) return
         if (page.entries.length) setEntries((cur) => mergeEntries(cur, page.entries))
         const moved = page.next_offset > offset.current
@@ -87,7 +90,7 @@ export function useTrace(ticket: string, seq: number, step: string, live: boolea
       if (alive.current) setLoading(false)
       if (again.current && alive.current) { again.current = false; void pullRef.current() }
     }
-  }, [repo, ticket, seq, step])
+  }, [repo, ticket, seq, step, agent])
   useEffect(() => { pullRef.current = pull }, [pull])
 
   useEffect(() => {
@@ -102,9 +105,9 @@ export function useTrace(ticket: string, seq: number, step: string, live: boolea
   useEffect(() => {
     if (!live) return
     return onTrace((e) => {
-      if (e.repo === repo && e.ticket === ticket && e.seq === seq && e.step === step && e.offset > offset.current) void pull()
+      if (e.repo === repo && e.ticket === ticket && e.seq === seq && e.step === step && (e.agent ?? null) === agent && e.offset > offset.current) void pull()
     })
-  }, [live, repo, ticket, seq, step, pull])
+  }, [live, repo, ticket, seq, step, agent, pull])
 
   // the step record reports how many lines exist: catch up if we missed events
   useEffect(() => {

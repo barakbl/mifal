@@ -14,7 +14,7 @@ export function Palette() {
         <h2 className="text-sm font-medium">Add a node</h2>
         <p className="mt-0.5 text-xs text-muted-foreground">Drag onto the canvas, or click to place it in view.</p>
       </div>
-      <ul className="flex flex-col gap-1.5 p-3">
+      <ul className="flex min-h-0 flex-col gap-1.5 overflow-y-auto p-3">
         {NODE_TYPES.map((t: NodeType) => {
           const m = NODE_META[t]
           const disabled = t === 'start' && hasStart

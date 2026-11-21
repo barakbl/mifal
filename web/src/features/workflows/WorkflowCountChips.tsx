@@ -6,7 +6,7 @@ import { WorkflowTypeIcon } from '@/lib/workflow-style'
 import { useTypeMap } from './hooks'
 
 const describe = (w: WorkflowCounts) =>
-  `${w.name}: ${w.ready} ready, ${w.running} running${w.failed ? `, ${w.failed} failed` : ''}${w.in_review ? `, ${w.in_review} in review` : ''}`
+  `${w.name}: ${w.ready} ready, ${w.running} running${w.failed ? `, ${w.failed} failed` : ''}${w.in_review ? `, ${w.in_review} in review` : ''}${w.review ? `, ${w.review} waiting for you` : ''}`
 
 /**
  * Per active workflow: its type icon and the number of issues in flight (Ready + running). Compact enough for a repo
@@ -36,6 +36,11 @@ export function WorkflowCountChips({ repo, workflows, max = 4, link = false, nam
             <WorkflowTypeIcon type={types.get(w.type)} className="size-3.5" />
             {names && <span aria-hidden className="max-w-28 truncate font-normal text-muted-foreground">{w.name}</span>}
             <span className={cn(n > 0 ? 'text-foreground' : 'text-muted-foreground')}>{n}</span>
+            {w.review > 0 && (
+              <span data-testid={`workflow-review-${w.workflow}`} aria-hidden className="inline-flex items-center gap-1 text-violet-600 dark:text-violet-400">
+                <span className="size-1.5 rounded-full bg-violet-500" />{w.review}
+              </span>
+            )}
           </>
         )
         return (

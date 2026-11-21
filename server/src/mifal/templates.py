@@ -2,47 +2,84 @@
 
 from __future__ import annotations
 
+import re
 from importlib import resources
+from importlib.resources.abc import Traversable
+from typing import Any
 
 import yaml
 
+from .agents import InvalidAgentFile, safe_agent_path
 from .config import Project
 from .schemas import WorkflowGraph, WorkflowTemplateInfo
 
 
+_ROOT = ("seeds", "templates")
+_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+
+
+def _root() -> Traversable:
+    root = resources.files("mifal")
+    for part in _ROOT:
+        root = root / part
+    return root
+
+
 def template_ids() -> list[str]:
     """Type ids that have a packaged template."""
-    root = resources.files("mifal") / "seeds" / "templates"
-    return sorted(i.name[: -len(".yaml")] for i in root.iterdir() if i.is_file() and i.name.endswith(".yaml"))
+    return sorted(d.name for d in _root().iterdir() if d.is_dir() and _template_files(d.name))
 
 
-def has_template(type_id: str) -> bool:
-    return type_id in template_ids()
+def _template_files(type_id: str) -> list[Traversable]:
+    d = _root() / type_id
+    if not _SLUG_RE.match(type_id) or not d.is_dir():
+        return []
+    return [f for f in d.iterdir() if f.is_file() and f.name.endswith(".yaml") and _SLUG_RE.match(f.name[:-5])]
 
 
-def load_template(type_id: str, check_ids: dict[str, int], template_id: str | None = None) -> WorkflowGraph | None:
-    """The type's template graph, `check: <path>` resolved through `check_ids` (path -> id); None when the type has
-    no template."""
-    if not has_template(type_id):
-        return None
-    text = (resources.files("mifal") / "seeds" / "templates" / f"{type_id}.yaml").read_text(encoding="utf-8")
-    data = yaml.safe_load(text)
+def _parse(f: Traversable) -> dict[str, Any]:
+    return yaml.safe_load(f.read_text(encoding="utf-8")) or {}
+
+
+def _entries(type_id: str) -> list[tuple[str, dict[str, Any]]]:
+    """(template id, parsed yaml) sorted by (order, name, id)."""
+    items = [(f.name[:-5], _parse(f)) for f in _template_files(type_id)]
+    return sorted(items, key=lambda t: (int(t[1].get("order", 100)), str(t[1].get("name", t[0])).lower(), t[0]))
+
+
+def _graph(data: dict[str, Any], check_ids: dict[str, int] | None) -> WorkflowGraph:
+    nodes = []
     for node in data.get("nodes", []):
+        node = dict(node)
         if node.get("type") == "check":
             ref = node.pop("check", None)
-            node["check_id"] = check_ids.get(ref) if ref else None
-    return WorkflowGraph.model_validate(data)
-
-
-# ---- phase 5 (docs/research-review.md §1) — STUBS: S2 implements (folder per type, many templates) -------
-
-
-def list_templates(type_id: str | None = None) -> list[WorkflowTemplateInfo]:
-    raise NotImplementedError
+            node["check_id"] = (check_ids or {}).get(ref) if ref else None
+        nodes.append(node)
+    return WorkflowGraph.model_validate({
+        "schema_version": data.get("schema_version", 1), "nodes": nodes, "edges": data.get("edges", []),
+    })
 
 
 def template_count(type_id: str) -> int:
-    raise NotImplementedError
+    return len(_template_files(type_id))
+
+
+def has_template(type_id: str) -> bool:
+    return template_count(type_id) > 0
+
+
+def list_templates(type_id: str | None = None) -> list[WorkflowTemplateInfo]:
+    """Packaged templates sorted by (type, order, name); check nodes have `check_id` null."""
+    out: list[WorkflowTemplateInfo] = []
+    for tid in [type_id] if type_id is not None else template_ids():
+        for template_id, data in _entries(tid):
+            graph = _graph(data, None)
+            out.append(WorkflowTemplateInfo(
+                type=tid, id=template_id, name=str(data.get("name", template_id)),
+                description=str(data.get("description", "")), order=int(data.get("order", 100)),
+                node_count=len(graph.nodes), graph=graph,
+            ))
+    return out
 
 
 class UnknownTemplate(LookupError):
@@ -52,6 +89,34 @@ class UnknownTemplate(LookupError):
         self.template_id = template_id
 
 
+def load_template(type_id: str, check_ids: dict[str, int], template_id: str | None = None) -> WorkflowGraph | None:
+    """The template graph (None = the type's first by order), `check: <path>` resolved through `check_ids`
+    (path -> id). None when the type has no template at all; `UnknownTemplate` for an unknown `template_id`."""
+    entries = _entries(type_id)
+    if not entries:
+        return None
+    if template_id is None:
+        return _graph(entries[0][1], check_ids)
+    for tid, data in entries:
+        if tid == template_id:
+            return _graph(data, check_ids)
+    raise UnknownTemplate(type_id, template_id)
+
+
 def ensure_template_files(project: Project, graph: WorkflowGraph) -> list[str]:
     """Write the seed agent files `graph` references that are missing from .mifal/agents (never overwrites)."""
-    raise NotImplementedError
+    seeds = resources.files("mifal") / "seeds" / "agents"
+    wanted = sorted({n.agent for n in graph.nodes if n.type in ("agent", "research") and n.agent})  # type: ignore[union-attr]
+    written: list[str] = []
+    for name in wanted:
+        src = seeds / name
+        try:
+            dest = safe_agent_path(project, name)
+        except InvalidAgentFile:
+            continue
+        if dest.exists() or not src.is_file():
+            continue
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+        written.append(name)
+    return written

@@ -12,6 +12,7 @@ from fastapi.responses import StreamingResponse
 from .. import __version__, doctor as doctor_mod
 from .. import home as home_mod
 from .. import hub as hub_mod
+from .. import templates as templates_mod
 from ..schemas import (
     TYPE_ID_PATTERN,
     AddRepoRequest,
@@ -27,6 +28,7 @@ from ..schemas import (
     RepoSummary,
     UpdateRepoRequest,
     UpdateWorkflowTypeRequest,
+    WorkflowTemplateInfo,
     WorkflowType,
 )
 from .deps import ApiError, RepoParam, get_hub
@@ -87,6 +89,13 @@ def _types_changed(request: Request) -> None:
 @router.get("/workflow-types")
 def list_workflow_types(request: Request) -> list[WorkflowType]:
     return home_mod.list_types(get_hub(request).home)
+
+
+@router.get("/workflow-templates")
+def list_workflow_templates(
+    type: Annotated[str | None, Query(pattern=TYPE_ID_PATTERN)] = None,
+) -> list[WorkflowTemplateInfo]:
+    return templates_mod.list_templates(type)
 
 
 @router.post("/workflow-types", status_code=201)

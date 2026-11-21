@@ -34,8 +34,11 @@ class _Helpers:
     def step(self, ticket: str, seq: int, step: str) -> None:
         self.publish({"type": "step", "ticket": ticket, "seq": seq, "step": step})
 
-    def trace(self, ticket: str, seq: int, step: str, offset: int) -> None:
-        self.publish({"type": "trace", "ticket": ticket, "seq": seq, "step": step, "offset": offset})
+    def trace(self, ticket: str, seq: int, step: str, offset: int, agent: int | None = None) -> None:
+        event: dict[str, Any] = {"type": "trace", "ticket": ticket, "seq": seq, "step": step, "offset": offset}
+        if agent is not None:  # phase 5: a research sub-agent's trace
+            event["agent"] = agent
+        self.publish(event)
 
 
 class EventBus(_Helpers):

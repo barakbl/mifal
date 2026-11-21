@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { PlusIcon } from 'lucide-react'
+import { HandIcon, PlusIcon } from 'lucide-react'
 import { Link, useNavigate } from 'react-router'
 import { busyCount } from '@/features/workflows/hooks'
 import { openNewWorkflow } from '@/features/workflows/NewWorkflowDialog'
@@ -86,13 +86,14 @@ export function WorkflowTabs({ workflows, current, types }: {
           {workflows.map((w, i) => {
             const selected = w.meta.id === current
             const n = busyCount(w)
+            const waiting = w.counts?.review ?? 0
             return (
               <Link
                 key={w.meta.id}
                 to={workflowBoardPath(repo, w.meta.id)}
                 role="tab"
                 aria-selected={selected}
-                aria-label={n > 0 ? `${w.meta.name}, ${n} ready or running` : w.meta.name}
+                aria-label={[w.meta.name, n > 0 ? `${n} ready or running` : null, waiting > 0 ? `${waiting} waiting for you` : null].filter(Boolean).join(', ')}
                 // roving tabindex: the selected tab (or the first one when none is) is the Tab stop
                 tabIndex={selected || (!selectedKnown && i === 0) ? 0 : -1}
                 data-workflow={w.meta.id}
@@ -112,6 +113,16 @@ export function WorkflowTabs({ workflows, current, types }: {
                     className="inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-status-active/12 px-1.5 text-[11px] leading-none font-semibold text-status-active tabular-nums"
                   >
                     {n}
+                  </span>
+                )}
+                {waiting > 0 && (
+                  <span
+                    aria-hidden
+                    data-testid={`workflow-tab-review-${w.meta.id}`}
+                    title={`${waiting} waiting for you`}
+                    className="inline-flex h-4.5 min-w-4.5 items-center justify-center gap-0.5 rounded-full bg-brand/12 px-1.5 text-[11px] leading-none font-semibold text-brand tabular-nums"
+                  >
+                    <HandIcon className="size-2.5" />{waiting}
                   </span>
                 )}
                 {selected && <span aria-hidden className="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-brand" />}

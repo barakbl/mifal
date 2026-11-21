@@ -105,6 +105,9 @@ issues = [
     ("Flaky test: widget ordering", "`widgets sorts by created_at` fails about 1 in 20 runs because two fixtures share a timestamp. Make the order deterministic.", ["bug", "tests"]),
     ("Upgrade to Node 22", "CI still runs Node 18, which is end of life. Bump the engines field and CI matrix, fix anything that breaks.", ["chore"]),
     ("Keyboard navigation for the widget grid", "The grid is mouse-only. Arrow keys should move focus between cards, Enter opens the details, Escape closes them.", ["accessibility", "ui"]),
+    ("Investigate the flaky payments provider [fake:research]", "Charges to the payments provider time out now and then. Find out what its documented timeouts and retry guidance are and decide how we should call it.", ["bug"]),
+    ("Pick a date format for exports [fake:ask]", "Exports show dates in several formats. Choose one and use it everywhere.", ["enhancement"]),
+    ("Remove the unused legacy exporter [fake:noop]", "Check whether the legacy exporter is still referenced anywhere and remove it if so.", ["chore"]),
 ]
 colors = {"enhancement": "a2eeef", "bug": "d73a4a", "ui": "c2e0c6", "api": "bfd4f2", "documentation": "0075ca",
           "good first issue": "7057ff", "security": "b60205", "tests": "fbca04", "chore": "ededed",

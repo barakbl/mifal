@@ -95,7 +95,7 @@ def failed_step(old: RunRecord) -> StepRecord | None:
         found = next((s for s in old.steps if s.id == old.error.step), None)
         if found:
             return found
-    candidates = [s for s in old.steps if s.status in ("failed", "cancelled", "interrupted") and not _is_finished(s)]
+    candidates = [s for s in old.steps if s.status in ("failed", "cancelled", "interrupted", "waiting") and not _is_finished(s)]
     return min(candidates, key=lambda s: s.index, default=None)
 
 

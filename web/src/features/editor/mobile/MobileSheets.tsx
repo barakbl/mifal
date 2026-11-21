@@ -11,7 +11,7 @@ import { useEditor, useEditorStoreApi } from '../lib/context'
 import { useIsMobile } from '../lib/hooks'
 import { NODE_META, NODE_TYPES, OUTCOME_COLOR } from '../lib/node-meta'
 import { useEditorUi } from '../lib/ui-store'
-import { connectableTargets, freeOutcomes } from '../model/connection'
+import { connectableTargets, freeOutcomes, OUTCOME_LABEL } from '../model/connection'
 import { ResponsiveSheet } from './ResponsiveSheet'
 
 const rowCls =
@@ -77,7 +77,7 @@ export function NodeActionSheet() {
   const store = useEditorStoreApi()
   const actions = useEditorActions()
   const node = useEditor((s) => s.graph.nodes.find((n) => n.id === id))
-  const canConnect = useEditor((s) => (id ? freeOutcomes(s.graph, id).length > 0 : false))
+  const canConnect = useEditor((s) => (id ? freeOutcomes(s.graph, id, undefined, s.agents).length > 0 : false))
   const close = () => set({ nodeSheetId: null })
   return (
     <ResponsiveSheet open={!!id && !!node} onOpenChange={(o) => !o && close()} title={node?.name || 'Node'} description="Node actions" testId="node-action-sheet">
@@ -131,7 +131,8 @@ function ConnectFlow({ sourceId }: { sourceId: string }) {
   const set = useEditorUi((s) => s.set)
   const graph = useEditor((s) => s.graph)
   const source = graph.nodes.find((n) => n.id === sourceId)
-  const free = freeOutcomes(graph, sourceId)
+  const agents = useEditor((s) => s.agents)
+  const free = freeOutcomes(graph, sourceId, undefined, agents)
   const [outcome, setOutcome] = useState<Outcome | null>(null)
   if (!source) return null
 
@@ -145,18 +146,18 @@ function ConnectFlow({ sourceId }: { sourceId: string }) {
         {free.map((o) => (
           <button key={o} type="button" data-testid={`connect-outcome-${o}`} className={rowCls} onClick={() => setOutcome(o)}>
             <span className="size-2.5 rounded-full" style={{ background: OUTCOME_COLOR[o] }} aria-hidden />
-            <span className="font-mono">{o}</span>
+            <span className="font-mono">{OUTCOME_LABEL[o]}</span>
           </button>
         ))}
       </div>
     )
   }
-  const targets = connectableTargets(graph, sourceId, outcome)
+  const targets = connectableTargets(graph, sourceId, outcome, agents)
   return (
     <div className="grid gap-1">
       <p className="flex items-center gap-2 px-1 pb-1 text-sm text-muted-foreground">
         <span className="size-2 rounded-full" style={{ background: OUTCOME_COLOR[outcome] }} aria-hidden />
-        <span className="font-mono">{outcome}</span> goes to…
+        <span className="font-mono">{OUTCOME_LABEL[outcome]}</span> goes to…
         {free.length > 1 && (
           <button type="button" className="ml-auto rounded px-1 text-xs underline underline-offset-2" onClick={() => setOutcome(null)}>Change outcome</button>
         )}

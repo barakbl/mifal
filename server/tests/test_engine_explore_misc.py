@@ -183,9 +183,9 @@ def test_label_policy():
     assert labels.apply(held, ch) == [labels.IN_PROGRESS, "mifal:fixing"]
     assert not labels.on_edge([labels.IN_PROGRESS, "mifal:fixing"], "mifal:fixing")
     done = labels.on_success(labels.apply(held, ch), "mifal:done")
-    assert done.add == ("mifal:done",) and set(done.remove) == {labels.IN_PROGRESS, "mifal:fixing"}
+    assert done.add == ("mifal:done",) and set(done.remove) == {labels.IN_PROGRESS, "mifal:fixing", labels.NEEDS_INPUT}
     fail = labels.on_failure(held, "mifal:ready")
-    assert fail.add == (labels.FAILED,) and set(fail.remove) == {*held, "mifal:ready"}
+    assert fail.add == (labels.FAILED,) and set(fail.remove) == {*held, "mifal:ready", labels.NEEDS_INPUT}
     assert labels.on_start("mifal:ready").add == (labels.IN_PROGRESS,)
 
 

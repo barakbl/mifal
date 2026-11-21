@@ -4,6 +4,7 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
 import { controlCls, describedBy, NumberField, SettingRow, useFieldIds } from './fields'
+import { EFFORTS } from '@/lib/api/types'
 import { INHERIT, toDisplay, type FormErrors, type FormValues, type NumSpec } from './forms'
 import { CUSTOM_MODEL, MODEL_PRESETS } from './model'
 
@@ -133,6 +134,44 @@ export function ModelRow({ values, set, errors, inheritLabel }: {
           <p id={`${c.descId}-err`} role={err ? 'alert' : undefined} className={cn('text-xs text-destructive', err && 'mt-1.5')}>{err}</p>
         </div>
       )}
+    </SettingRow>
+  )
+}
+
+/** Default effort select. Global: "Model default" (null). Per repo (`inheritLabel`): "Inherit (global: X)". */
+export function EffortRow({ values, set, inheritLabel }: {
+  values: FormValues
+  set: (k: string, v: string) => void
+  inheritLabel?: string
+}) {
+  const f = useFieldIds()
+  const items = [
+    { value: INHERIT, label: inheritLabel ?? 'Model default' },
+    ...EFFORTS.map((e) => ({ value: e as string, label: e })),
+  ]
+  const overridden = !!inheritLabel && values.effort_choice !== INHERIT
+  return (
+    <SettingRow
+      label="Default effort"
+      htmlFor={f.id}
+      descId={f.descId}
+      testId="row-effort"
+      badge={!!inheritLabel && <OverrideBadge overridden={overridden} />}
+      help="Used by agent nodes without their own effort. Research nodes default to high."
+    >
+      <div className="flex items-center gap-1.5">
+        <div className="min-w-0 flex-1">
+          <Select value={values.effort_choice ?? INHERIT} items={items} onValueChange={(v) => set('effort_choice', v as string)}>
+            <SelectTrigger id={f.id} data-testid="settings-effort" aria-describedby={describedBy(f.descId, true, false)} className={cn('w-full capitalize', controlCls)}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent alignItemWithTrigger={false}>
+              {items.map((m) => <SelectItem key={m.value} value={m.value} className="min-h-11 capitalize md:min-h-0">{m.label}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
+        {overridden && <ResetButton label="effort" onClick={() => set('effort_choice', INHERIT)} />}
+      </div>
     </SettingRow>
   )
 }

@@ -1,0 +1,81 @@
+// Pure helpers for the review feature (no React).
+import type { ReviewKind, RiskLevel, StepReview } from '@/lib/api/types'
+import { formatRelative } from '@/lib/format-run'
+
+export const REVIEW_KIND_LABEL: Record<ReviewKind, string> = {
+  questions: 'Questions',
+  verify: 'Verify task',
+  approval: 'Review',
+}
+
+/** Card badge text: "Questions · 3", "Verify task", "Review". */
+export function reviewBadgeText(kind: ReviewKind, questions: number): string {
+  const base = REVIEW_KIND_LABEL[kind]
+  return kind === 'questions' && questions > 0 ? `${base} · ${questions}` : base
+}
+
+/** "waiting 5m", "waiting 3h", "waiting 3d" (relative to `now`); "waiting" when there is no start. */
+export function formatWaiting(since: string | null | undefined, now = Date.now()): string {
+  const t = since ? Date.parse(since) : NaN
+  if (Number.isNaN(t)) return 'waiting'
+  const s = Math.max(0, Math.round((now - t) / 1000))
+  if (s < 60) return 'waiting <1m'
+  const m = Math.floor(s / 60)
+  if (m < 60) return `waiting ${m}m`
+  const h = Math.floor(m / 60)
+  if (h < 24) return `waiting ${h}h`
+  return `waiting ${Math.floor(h / 24)}d`
+}
+
+export const RISK_LABEL: Record<RiskLevel, string> = { low: 'Low risk', medium: 'Medium risk', high: 'High risk' }
+
+export const RISK_STYLE: Record<RiskLevel, { badge: string; dot: string; text: string }> = {
+  low: { badge: 'bg-status-ok/12 text-status-ok ring-status-ok/25', dot: 'bg-status-ok', text: 'text-status-ok' },
+  medium: { badge: 'bg-status-warn/15 text-status-warn ring-status-warn/30', dot: 'bg-status-warn', text: 'text-status-warn' },
+  high: { badge: 'bg-status-fail/12 text-status-fail ring-status-fail/25', dot: 'bg-status-fail', text: 'text-status-fail' },
+}
+
+// ---- drafts (unsent answers survive a reload; per repo + step) ------------------------------------------------
+
+export interface ReviewDraft { answers: string[]; note: string }
+
+export const draftKey = (repo: string, ticket: string, seq: number, step: string) => `mifal:review-draft:${repo}:${ticket}/${seq}/${step}`
+
+export function loadDraft(key: string, questions: number): ReviewDraft {
+  const empty: ReviewDraft = { answers: Array.from({ length: questions }, () => ''), note: '' }
+  try {
+    const raw = window.localStorage.getItem(key)
+    if (!raw) return empty
+    const v = JSON.parse(raw) as Partial<ReviewDraft>
+    const answers = Array.isArray(v.answers) ? v.answers.map((a) => (typeof a === 'string' ? a : '')) : []
+    return {
+      answers: Array.from({ length: questions }, (_, i) => answers[i] ?? ''),
+      note: typeof v.note === 'string' ? v.note : '',
+    }
+  } catch {
+    return empty
+  }
+}
+
+export function saveDraft(key: string, draft: ReviewDraft): void {
+  try {
+    if (draft.note.trim() === '' && draft.answers.every((a) => a.trim() === '')) window.localStorage.removeItem(key)
+    else window.localStorage.setItem(key, JSON.stringify(draft))
+  } catch { /* storage unavailable: the draft just isn't kept */ }
+}
+
+export function clearDraft(key: string): void {
+  try { window.localStorage.removeItem(key) } catch { /* ignore */ }
+}
+
+export function hasContent(kind: ReviewKind, draft: ReviewDraft): boolean {
+  return draft.note.trim() !== '' || (kind === 'questions' && draft.answers.some((a) => a.trim() !== ''))
+}
+
+/** Who answered, how and when. */
+export function answeredLine(r: StepReview): string {
+  const who = r.answered_by ? `@${r.answered_by}` : 'you'
+  const via = r.answer_source === 'github' ? 'on GitHub' : 'in mifal'
+  return `${r.closed ? 'Closed' : 'Answered'} by ${who} ${via}${r.answered_at ? ` · ${formatRelative(r.answered_at)}` : ''}`
+}
+

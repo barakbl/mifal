@@ -21,6 +21,7 @@ from .schemas import (
     BoardCard,
     BoardColumn,
     BranchStatus,
+    CardReview,
     CardRun,
     PrRef,
     RunError,
@@ -36,7 +37,7 @@ from .workflows import WorkflowInvalid, WorkflowStore
 #: run statuses for which the engine still owns the card
 _LIVE = ("queued", "running", "interrupted")
 #: run statuses that need run.json for the card (current nodes, branches, error message)
-_NEEDS_RECORD = (*_LIVE, "failed", "cancelled")
+_NEEDS_RECORD = (*_LIVE, "waiting", "failed", "cancelled")
 
 
 class _RunIndex(Protocol):
@@ -58,9 +59,15 @@ def flow_columns(graph: WorkflowGraph) -> list[BoardColumn]:
     group_of = {nid: (join_id, members) for join_id, members in groups for nid in members}
     columns: list[BoardColumn] = []
     emitted: set[str] = set()
+    review_ids = [n.id for n in graph.nodes if n.type == "review"]
     for nid in flow_order(graph):
         node = nodes[nid]
-        if node.type not in ("agent", "check"):
+        if node.type == "review":  # phase 5: every User review node shares one column at the first one's position
+            if "review" not in emitted:
+                emitted.add("review")
+                columns.append(BoardColumn(id="review", kind="review", title="Review", node_ids=review_ids))
+            continue
+        if node.type not in ("agent", "check", "research"):
             continue
         if nid in group_of:
             join_id, members = group_of[nid]
@@ -128,6 +135,47 @@ def _active_column(record: RunRecord, columns: list[BoardColumn]) -> str | None:
     return min(hits)[1] if hits else None
 
 
+def _waiting_step(record: RunRecord) -> StepRecord | None:
+    """The User review step a waiting (or just answered, queued) run is parked at."""
+    if record.waiting_step:
+        step = next((s for s in record.steps if s.id == record.waiting_step), None)
+        if step is not None:
+            return step
+    return max((s for s in record.steps if s.status == "waiting" and s.review is not None), key=lambda s: s.index, default=None)
+
+
+def is_review_card(record: RunRecord | None, status: str) -> bool:
+    """Waiting run, or a queued continuation (started, waiting step answered)."""
+    if status == "waiting":
+        return True
+    if status == "queued" and record is not None and record.started_at:
+        step = _waiting_step(record)
+        return step is not None and step.review is not None and step.review.answered_at is not None
+    return False
+
+
+def _card_review(record: RunRecord, project: Project | None = None) -> CardReview | None:
+    step = _waiting_step(record)
+    if step is None or step.review is None:
+        return None
+    rev = step.review
+    url: str | None = None
+    if rev.comment_id is not None and record.issue is not None and record.issue.url:
+        url = f"{record.issue.url}#issuecomment-{rev.comment_id}"
+    return CardReview(
+        step_id=step.id, node_name=step.node_name, kind=rev.kind, since=step.started_at or record.started_at,
+        questions=len(rev.questions), answered=rev.answered_at is not None, comment_url=url,
+    )
+
+
+def _research_progress(record: RunRecord) -> tuple[int, int] | None:
+    for s in sorted(record.steps, key=lambda s: s.index, reverse=True):
+        if s.status == "running" and s.agents:
+            done = sum(1 for a in s.agents if a.status not in ("pending", "running"))
+            return done, len(s.agents)
+    return None
+
+
 def _branches(record: RunRecord, column: BoardColumn, graph: WorkflowGraph | None) -> list[BranchStatus]:
     """Latest wave of a group column: every member node with its step status (pending when not started)."""
     steps = [s for nid in column.node_ids if (s := _latest_step(record, nid)) is not None]
@@ -169,6 +217,9 @@ def _card_run(
         branches=_branches(record, column, graph) if column is not None and column.kind == "group" else [],
         error=record.error,
         pr=record.pr,
+        risk=record.risk,
+        review=_card_review(record) if is_review_card(record, record.status) else None,
+        research=_research_progress(record),
     )
 
 
@@ -200,7 +251,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
     graph = version.graph
     columns = board_columns(flow_columns(graph))
     column_by_id = {c.id: c for c in columns}
-    flow = [c for c in columns if c.kind in ("node", "group")]
+    flow = [c for c in columns if c.kind in ("node", "group", "review")]
     trigger = trigger_label(graph)
     needed = set(meta.filter_labels)
 
@@ -241,7 +292,9 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
                     record = runtime.index.load(row.ticket, row.seq)
                 except (FileNotFoundError, ValueError):
                     record = None
-            if row is not None and row.status in _LIVE:
+            if row is not None and is_review_card(record, row.status) and "review" in column_by_id:
+                column_id = "review"
+            elif row is not None and row.status in _LIVE:
                 column_id = "ready" if row.status == "queued" else None
                 if column_id is None and record is not None:
                     column_id = _active_column(record, flow)

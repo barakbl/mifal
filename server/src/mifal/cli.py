@@ -144,6 +144,8 @@ class _ProgressLogger:
             if record.status == "running":
                 wf = f" [{record.workflow_id}·v{record.workflow_version}]" if record.workflow_id else ""
                 _log(f"{label}{wf} started")
+            elif record.status == "waiting":
+                _log(f"{label} waiting for your answer (answer it in the mifal UI or on the GitHub issue)")
             elif record.status in ("succeeded", "failed", "cancelled", "interrupted"):
                 extra = f": {record.error.message}" if record.error else (f" -> {record.pr.url}" if record.pr else "")
                 _log(f"{label} {record.status} in {_format_ms(record.duration_ms)}, ${record.cost_usd:.2f}{extra}")

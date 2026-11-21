@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { sampleGraph } from '../model/fixtures'
-import { diffGraphs, diffMarks, withGhosts } from './diff'
+import { phase5Graph, sampleGraph } from '../model/fixtures'
+import { diffGraphs, diffMarks, fieldLabel, withGhosts } from './diff'
 
 describe('diffGraphs', () => {
   it('reports identical graphs as empty', () => {
@@ -78,5 +78,23 @@ describe('diffGraphs', () => {
     const shown = withGhosts(next, d)
     expect(shown.nodes.some((n) => n.id === 'n_end')).toBe(true)
     expect(shown.edges.some((e) => e.id === 'e_4')).toBe(true)
+  })
+})
+
+describe('diffGraphs: phase 5 fields', () => {
+  it('reports effort, research limits, curl and review instructions as changed fields', () => {
+    const base = phase5Graph()
+    const next = structuredClone(base)
+    const res = next.nodes.find((n) => n.id === 'n_res')!
+    Object.assign(res, { effort: 'max', max_agents: 4, max_rounds: 3, allow_curl: true })
+    Object.assign(next.nodes.find((n) => n.id === 'n_ask')!, { instructions: 'Be brief' })
+    Object.assign(next.nodes.find((n) => n.id === 'n_plan')!, { effort: 'xhigh' })
+    const d = diffGraphs(base, next)
+    const fields = (id: string) => d.nodes.changed.find((c) => c.id === id)?.fields
+    expect(fields('n_res')).toEqual(['allow_curl', 'effort', 'max_agents', 'max_rounds'])
+    expect(fields('n_ask')).toEqual(['instructions'])
+    expect(fields('n_plan')).toEqual(['effort'])
+    expect(fieldLabel('max_agents')).toBe('max agents')
+    expect(fieldLabel('allow_curl')).toBe('allow curl')
   })
 })

@@ -1,11 +1,13 @@
 import { useId, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { AlertTriangle, ArrowRight, Cable, Copy, CopyPlus, Loader2, Trash2 } from 'lucide-react'
+import { AlertTriangle, ArrowRight, Cable, Copy, CopyPlus, Loader2, Minus, Plus, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
+import { Textarea } from '@/components/ui/textarea'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { api, qk } from '@/lib/api/client'
-import { NODE_OUTCOMES, type Outcome } from '@/lib/api/types'
+import { EFFORTS, RESEARCH_DEFAULT_MODEL, type Effort, type Outcome } from '@/lib/api/types'
 import type { WorkflowEdge, WorkflowNode } from '../model/graph-types'
 import { useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
@@ -15,8 +17,9 @@ import { usePersistence } from '../persistence'
 import { WorkflowTypeIcon } from '@/lib/workflow-style'
 import { useWorkflowType } from '../lib/queries'
 import { NODE_META, OUTCOME_COLOR } from '../lib/node-meta'
+import { OUTCOME_LABEL } from '../model/connection'
 import { useAgents, useChecks, useIssues } from '../lib/queries'
-import { canConnect, freeOutcomes } from '../model/connection'
+import { canConnect, explicitRole, freeOutcomes, outcomesFor } from '../model/connection'
 import { countIssues } from '../model/validation'
 import { Combobox } from './Combobox'
 import { MarkdownPreview } from './MarkdownPreview'
@@ -202,6 +205,8 @@ function NodeInspector({ node }: { node: WorkflowNode }) {
       {node.type === 'agent' && <AgentFields node={node} patch={patch} idPrefix={nid} />}
       {node.type === 'check' && <CheckFields node={node} patch={patch} />}
       {node.type === 'join' && <JoinInputs node={node} />}
+      {node.type === 'research' && <ResearchFields node={node} patch={patch} idPrefix={nid} />}
+      {node.type === 'review' && <ReviewFields node={node} patch={patch} idPrefix={nid} />}
 
       {node.type !== 'end' && <Connections node={node} />}
     </div>
@@ -248,7 +253,7 @@ function FeedbackTargetField({ node, patch, id }: { node: Extract<WorkflowNode, 
   )
 }
 
-function AgentFields({ node, patch, idPrefix }: { node: Extract<WorkflowNode, { type: 'agent' }>; patch: (p: { agent?: string | null; model?: string | null }) => void; idPrefix: string }) {
+function AgentFields({ node, patch, idPrefix }: { node: Extract<WorkflowNode, { type: 'agent' }>; patch: (p: { agent?: string | null; model?: string | null; effort?: Effort | null }) => void; idPrefix: string }) {
   const repo = useRepoId()
   const agents = useAgents()
   // explorer agents only run in the fixed explore pipeline, never in a workflow
@@ -264,6 +269,7 @@ function AgentFields({ node, patch, idPrefix }: { node: Extract<WorkflowNode, { 
     retry: false,
   })
   const unknown = !!node.agent && !!agents.data && !selected
+  const role = useEditor((st) => (node.agent ? explicitRole(node, st.agents) : null))
   return (
     <>
       <Field label="Agent" error={unknown ? `${node.agent} was not found in .mifal/agents.` : undefined}>
@@ -280,9 +286,29 @@ function AgentFields({ node, patch, idPrefix }: { node: Extract<WorkflowNode, { 
           onChange={(file) => patch({ agent: file })}
         />
       </Field>
-      <Field label="Model override" htmlFor={`${idPrefix}-model`} hint={selected?.model ? `Leave empty to use ${selected.model}.` : 'Leave empty to use the agent’s default model.'}>
-        <Input id={`${idPrefix}-model`} data-testid="inspector-model" value={node.model ?? ''} placeholder={selected?.model ?? 'default'} onChange={(e) => patch({ model: e.target.value || null })} className={cn(inputCls, 'font-mono text-[13px]')} autoComplete="off" spellCheck={false} />
-      </Field>
+      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,8.5rem)] items-start gap-3">
+        <Field label="Model override" htmlFor={`${idPrefix}-model`}>
+          <Input id={`${idPrefix}-model`} data-testid="inspector-model" value={node.model ?? ''} placeholder={selected?.model ?? 'default'} onChange={(e) => patch({ model: e.target.value || null })} className={cn(inputCls, 'font-mono text-[13px]')} autoComplete="off" spellCheck={false} />
+        </Field>
+        <Field label="Effort" htmlFor={`${idPrefix}-effort`}>
+          <EffortSelect id={`${idPrefix}-effort`} testId="inspector-effort" value={node.effort ?? null} onChange={(v) => patch({ effort: v })} />
+        </Field>
+      </div>
+      <p className="-mt-3 text-xs text-muted-foreground">
+        {selected?.model ? `Empty model uses ${selected.model}.` : 'Empty model uses the agent’s default.'} Default effort comes from the agent file, then the Settings default.
+      </p>
+      {role === 'planner' && (
+        <p data-testid="planner-help" className="rounded-lg border border-violet-500/30 bg-violet-500/10 p-2.5 text-xs leading-relaxed">
+          This agent is a Planner. It can finish with <span className="font-mono">done</span>, ask a{' '}
+          <span className="font-mono">research</span> swarm questions, or <span className="font-mono">ask</span> a
+          person. Connect those outcomes to a Research or User review node.
+        </p>
+      )}
+      {role === 'coder' && (
+        <p className="text-xs text-muted-foreground">
+          A Coder can also end with <span className="font-mono">no changes</span> when it changed nothing, for example to ask for verification.
+        </p>
+      )}
       {node.agent && (
         <section className="grid gap-1.5" aria-label="Prompt preview">
           <SectionTitle>Prompt</SectionTitle>
@@ -348,6 +374,174 @@ function CheckFields({ node, patch }: { node: Extract<WorkflowNode, { type: 'che
   )
 }
 
+const EFFORT_INHERIT = '__inherit__'
+
+function EffortSelect({ id, testId, value, onChange, inheritLabel = 'Default (inherit)' }: {
+  id: string
+  testId: string
+  value: Effort | null
+  onChange: (v: Effort | null) => void
+  /** label of the "not set" option; research nodes pass 'Model default' */
+  inheritLabel?: string
+}) {
+  const items = [{ value: EFFORT_INHERIT, label: inheritLabel }, ...EFFORTS.map((e) => ({ value: e, label: e }))]
+  return (
+    <Select value={value ?? EFFORT_INHERIT} items={items} onValueChange={(v) => onChange(v === EFFORT_INHERIT ? null : (v as Effort))}>
+      <SelectTrigger id={id} data-testid={testId} className="h-10 w-full md:h-8">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent alignItemWithTrigger={false}>
+        {items.map((i) => (
+          <SelectItem key={i.value} value={i.value} className="min-h-11 md:min-h-0">{i.label}</SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
+}
+
+/** − [n] + control clamped to [min, max]. */
+function Stepper({ id, testId, label, value, min, max, onChange }: {
+  id: string
+  testId: string
+  label: string
+  value: number
+  min: number
+  max: number
+  onChange: (v: number) => void
+}) {
+  const clamp = (n: number) => Math.min(max, Math.max(min, Math.round(n)))
+  return (
+    <div className="flex items-center gap-1.5">
+      <Button type="button" variant="outline" size="icon" aria-label={`Decrease ${label}`} data-testid={`${testId}-dec`} className="size-10 shrink-0 md:size-8" disabled={value <= min} onClick={() => onChange(clamp(value - 1))}>
+        <Minus />
+      </Button>
+      <Input
+        id={id}
+        data-testid={testId}
+        type="number"
+        inputMode="numeric"
+        min={min}
+        max={max}
+        step={1}
+        value={value}
+        onChange={(e) => {
+          const n = Number(e.target.value)
+          if (e.target.value !== '' && Number.isFinite(n)) onChange(clamp(n))
+        }}
+        className={cn(inputCls, 'min-w-0 text-center tabular-nums')}
+      />
+      <Button type="button" variant="outline" size="icon" aria-label={`Increase ${label}`} data-testid={`${testId}-inc`} className="size-10 shrink-0 md:size-8" disabled={value >= max} onClick={() => onChange(clamp(value + 1))}>
+        <Plus />
+      </Button>
+    </div>
+  )
+}
+
+const BUILTIN_RESEARCHER = '__builtin__'
+
+function ResearchFields({ node, patch, idPrefix }: {
+  node: Extract<WorkflowNode, { type: 'research' }>
+  patch: (p: { agent?: string | null; model?: string | null; effort?: Effort | null; max_agents?: number; max_rounds?: number; allow_curl?: boolean }) => void
+  idPrefix: string
+}) {
+  const { readOnly } = useView()
+  const agents = useAgents()
+  const options = [
+    { value: BUILTIN_RESEARCHER, label: 'Built-in researcher', description: 'Use mifal’s default researcher instructions' },
+    ...(agents.data ?? [])
+      .filter((a) => a.role === 'researcher' || a.file === node.agent)
+      .map((a) => ({ value: a.file, label: a.name, description: a.description || a.file, chip: a.role ?? undefined })),
+  ]
+  const unknown = !!node.agent && !!agents.data && !agents.data.some((a) => a.file === node.agent)
+  return (
+    <>
+      <p data-testid="research-help" className="rounded-lg border border-violet-500/30 bg-violet-500/10 p-2.5 text-xs leading-relaxed">
+        The Planner sends its research questions here. One researcher answers each question in parallel, and the
+        findings go to the next node, normally back to the Planner.
+      </p>
+      <Field label="Researcher agent" error={unknown ? `${node.agent} was not found in .mifal/agents.` : undefined} hint="Optional persona file with role researcher.">
+        <Combobox
+          testId="inspector-research-agent"
+          value={node.agent ?? BUILTIN_RESEARCHER}
+          options={options}
+          loading={agents.isLoading}
+          placeholder="Built-in researcher"
+          searchPlaceholder="Search agents…"
+          emptyText={agents.isError ? 'Could not load agents.' : 'No researcher agents found.'}
+          fallbackLabel={node.agent ?? undefined}
+          invalid={unknown}
+          onChange={(file) => patch({ agent: file === BUILTIN_RESEARCHER ? null : file })}
+        />
+      </Field>
+      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,8.5rem)] items-start gap-3">
+        <Field label="Model" htmlFor={`${idPrefix}-model`}>
+          <Input id={`${idPrefix}-model`} data-testid="inspector-research-model" value={node.model ?? ''} placeholder={RESEARCH_DEFAULT_MODEL} onChange={(e) => patch({ model: e.target.value || null })} className={cn(inputCls, 'font-mono text-[13px]')} autoComplete="off" spellCheck={false} />
+        </Field>
+        <Field label="Effort" htmlFor={`${idPrefix}-effort`}>
+          <EffortSelect id={`${idPrefix}-effort`} testId="inspector-research-effort" inheritLabel="Model default" value={node.effort ?? null} onChange={(v) => patch({ effort: v })} />
+        </Field>
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Max agents" htmlFor={`${idPrefix}-agents`} hint="1 to 10 parallel researchers.">
+          <Stepper id={`${idPrefix}-agents`} testId="inspector-max-agents" label="max agents" value={node.max_agents} min={1} max={10} onChange={(v) => patch({ max_agents: v })} />
+        </Field>
+        <Field label="Max rounds" htmlFor={`${idPrefix}-rounds`} hint="1 to 5 research rounds per run.">
+          <Stepper id={`${idPrefix}-rounds`} testId="inspector-max-rounds" label="max rounds" value={node.max_rounds} min={1} max={5} onChange={(v) => patch({ max_rounds: v })} />
+        </Field>
+      </div>
+      <div className="flex items-start gap-3 rounded-lg border bg-card p-3">
+        <div className="min-w-0 flex-1">
+          <label id={`${idPrefix}-curl-label`} className="text-sm font-medium">Allow curl (HTTP probes)</label>
+          <p className="mt-0.5 text-xs text-muted-foreground">Lets researchers run curl (GET and HEAD). Off by default.</p>
+        </div>
+        <Switch
+          data-testid="inspector-allow-curl"
+          aria-labelledby={`${idPrefix}-curl-label`}
+          checked={node.allow_curl}
+          disabled={readOnly}
+          onCheckedChange={(v) => patch({ allow_curl: v })}
+          className="mt-0.5"
+        />
+      </div>
+    </>
+  )
+}
+
+function ReviewFields({ node, patch, idPrefix }: {
+  node: Extract<WorkflowNode, { type: 'review' }>
+  patch: (p: { instructions?: string | null }) => void
+  idPrefix: string
+}) {
+  return (
+    <>
+      <p data-testid="review-help" className="rounded-lg border border-teal-500/30 bg-teal-500/10 p-2.5 text-xs leading-relaxed">
+        The run pauses here until someone answers in mifal or replies on the GitHub issue. Reached from a Planner{' '}
+        <span className="font-mono">ask</span> it shows the questions; from a Coder{' '}
+        <span className="font-mono">no changes</span> it shows the report. Other runs keep going meanwhile.
+      </p>
+      <Field label="Instructions (optional)" htmlFor={`${idPrefix}-instructions`} hint="Markdown shown to whoever answers.">
+        <Textarea
+          id={`${idPrefix}-instructions`}
+          data-testid="inspector-review-instructions"
+          value={node.instructions ?? ''}
+          placeholder="e.g. Answer each question briefly, or reply “skip”."
+          rows={4}
+          onChange={(e) => patch({ instructions: e.target.value || null })}
+          autoComplete="off"
+        />
+      </Field>
+      {node.instructions?.trim() && (
+        <section className="grid gap-1.5" aria-label="Instructions preview">
+          <SectionTitle>Preview</SectionTitle>
+          <div className="max-h-48 overflow-auto rounded-lg border bg-card p-3" data-testid="review-instructions-preview">
+            <MarkdownPreview source={node.instructions} />
+          </div>
+        </section>
+      )}
+    </>
+  )
+}
+
 function JoinInputs({ node }: { node: WorkflowNode }) {
   const graph = useEditor((s) => s.graph)
   const store = useEditorStoreApi()
@@ -384,8 +578,9 @@ function Connections({ node }: { node: WorkflowNode }) {
   const graph = useEditor((s) => s.graph)
   const actions = useEditorActions()
   const store = useEditorStoreApi()
-  const free = freeOutcomes(graph, node.id)
-  const outcomes = NODE_OUTCOMES[node.type]
+  const agents = useEditor((s) => s.agents)
+  const free = freeOutcomes(graph, node.id, undefined, agents)
+  const outcomes = outcomesFor(node, graph, agents)
   return (
     <section className="grid grid-cols-1 gap-2" aria-label="Connections">
       <SectionTitle>Next steps</SectionTitle>
@@ -398,7 +593,7 @@ function Connections({ node }: { node: WorkflowNode }) {
             return (
               <li key={`${o}-${e?.id ?? 'none'}`} className="flex items-center gap-2 rounded-lg border bg-card px-2.5 py-1.5 text-sm">
                 <span className="size-2 shrink-0 rounded-full" style={{ background: OUTCOME_COLOR[o] }} aria-hidden />
-                <span className="font-mono text-xs">{o}</span>
+                <span className="font-mono text-xs">{OUTCOME_LABEL[o]}</span>
                 <ArrowRight className="size-3.5 text-muted-foreground" aria-hidden />
                 {target ? (
                   <button type="button" className="min-w-0 flex-1 truncate rounded text-left outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring" onClick={() => e && store.getState().selectEdge(e.id)}>
@@ -440,7 +635,8 @@ function EdgeInspector({ edge }: { edge: WorkflowEdge }) {
   const id = useId()
   const src = graph.nodes.find((n) => n.id === edge.source)
   const tgt = graph.nodes.find((n) => n.id === edge.target)
-  const options: Outcome[] = src ? NODE_OUTCOMES[src.type].filter((o) => o === edge.outcome || canConnect(graph, edge.source, o, edge.target, edge.id).ok) : [edge.outcome]
+  const agents = useEditor((s) => s.agents)
+  const options: Outcome[] = src ? outcomesFor(src, graph, agents).filter((o) => o === edge.outcome || canConnect(graph, edge.source, o, edge.target, edge.id, agents).ok) : [edge.outcome]
   const isLoop = !!src && !!tgt && tgt.position.x <= src.position.x
   return (
     <div className="grid grid-cols-1 gap-5">
@@ -460,7 +656,7 @@ function EdgeInspector({ edge }: { edge: WorkflowEdge }) {
       </p>
 
       <Field label="Outcome">
-        <div role="radiogroup" aria-label="Outcome" data-testid="inspector-outcome" className="flex gap-1.5">
+        <div role="radiogroup" aria-label="Outcome" data-testid="inspector-outcome" className="flex flex-wrap gap-1.5">
           {options.map((o) => (
             <button
               key={o}
@@ -471,14 +667,14 @@ function EdgeInspector({ edge }: { edge: WorkflowEdge }) {
               disabled={options.length === 1}
               onClick={() => store.getState().updateEdge(edge.id, { outcome: o })}
               className={cn(
-                'flex h-10 flex-1 items-center justify-center gap-2 rounded-lg border px-3 font-mono text-xs outline-none transition-colors md:h-8',
+                'flex h-10 min-w-24 flex-1 items-center justify-center gap-2 rounded-lg border px-3 font-mono text-xs outline-none transition-colors md:h-8',
                 'focus-visible:ring-3 focus-visible:ring-ring/50',
                 edge.outcome === o ? 'border-foreground/40 bg-muted font-medium' : 'hover:bg-muted/60',
                 options.length === 1 && 'cursor-default',
               )}
             >
               <span className="size-2 rounded-full" style={{ background: OUTCOME_COLOR[o] }} aria-hidden />
-              {o}
+              {OUTCOME_LABEL[o]}
             </button>
           ))}
         </div>

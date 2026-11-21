@@ -16,6 +16,8 @@ export interface BoardCtxValue {
   /** open the run sheet / issue preview for a card */
   openCard: (number: number, run: { ticket: string; seq: number } | null) => void
   openRun: (ticket: string, seq: number) => void
+  /** open the answer panel of a card waiting in the Review column */
+  openReview: (number: number) => void
   confirm: (c: PendingConfirm) => void
   /** drag and drop is only wired up on desktop-class pointers */
   dnd: boolean

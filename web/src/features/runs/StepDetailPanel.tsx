@@ -11,6 +11,7 @@ import { CodeBlock, CopyButton, SectionLabel } from './common'
 import { DiffView } from './DiffView'
 import { useStepDetail, useStepFile } from './hooks'
 import { availableTabs, defaultTab, reasonTitle, type StepTab } from './lib/model'
+import { PlannerView, ResearchView, ReviewStepView } from './StepSections'
 import { TraceView } from './TraceView'
 import { VerdictView } from './VerdictView'
 
@@ -53,7 +54,10 @@ function LogView({ ticket, seq, step, files }: { ticket: string; seq: number; st
 
 export const StepDetailPanel = memo(function StepDetailPanel({ ticket, seq, step }: { ticket: string; seq: number; step: StepRecord }) {
   const q = useStepDetail(ticket, seq, step.id)
-  const tabs = availableTabs(step)
+  const d0 = q.data
+  // structured sections replace the raw Output tab (the same text, rendered with more context)
+  const structured = step.node_type === 'research' || step.node_type === 'review' || !!d0?.planner
+  const tabs = availableTabs(step).filter((t) => !(structured && t === 'output'))
   const [tab, setTab] = useState<StepTab | null>(() => defaultTab(step, tabs))
   const running = step.status === 'running'
 
@@ -66,6 +70,7 @@ export const StepDetailPanel = memo(function StepDetailPanel({ ticket, seq, step
   const d = q.data
   const meta: string[] = []
   if (step.model) meta.push(step.model)
+  if (step.effort) meta.push(`effort ${step.effort}`)
   if (step.num_turns != null) meta.push(`${step.num_turns} turns`)
   if (step.tokens.input + step.tokens.output > 0) meta.push(`${formatTokens(step.tokens.input)} in · ${formatTokens(step.tokens.output)} out`)
   if (step.check_path) meta.push(step.check_path)
@@ -89,8 +94,11 @@ export const StepDetailPanel = memo(function StepDetailPanel({ ticket, seq, step
           {step.commit && <span className="inline-flex items-center gap-1">commit {step.commit.slice(0, 7)}<CopyButton text={step.commit} label="Copy commit sha" size="icon-xs" className="size-4 [&_svg]:size-3" /></span>}
         </p>
       )}
+      {step.node_type === 'review' && <ReviewStepView ticket={ticket} seq={seq} step={step} detail={d} />}
+      {step.node_type === 'research' && <ResearchView ticket={ticket} seq={seq} step={step} items={d?.research} loading={q.isPending} />}
+      {d?.planner && <PlannerView planner={d.planner} />}
       {tabs.length === 0 || !tab ? (
-        step.error ? null : <p className="py-3 text-sm text-muted-foreground">{running ? 'Waiting for output…' : 'Nothing was recorded for this step.'}</p>
+        step.error || structured ? null : <p className="py-3 text-sm text-muted-foreground">{running ? 'Waiting for output…' : 'Nothing was recorded for this step.'}</p>
       ) : (
         <Tabs value={tab} onValueChange={(v) => setTab(v as StepTab)}>
           <div className="-mx-1 overflow-x-auto px-1 pb-1">

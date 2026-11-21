@@ -23,7 +23,7 @@ import {
   DEFAULT_REPO_CONCURRENCY, fromRepoForm, INHERIT, isDirty, LIMIT_KEYS, SPECS, toRepoForm, validateRepo, type FormValues,
 } from './forms'
 import { FormSkeleton, LoadError, PageHeader, SaveBar, SectionCard, SectionNav, useScrollSpy } from './layout'
-import { ModelRow, NumRow, TextRow } from './rows'
+import { EffortRow, ModelRow, NumRow, TextRow } from './rows'
 
 const SECTIONS = [
   { id: 'github', label: 'GitHub' },
@@ -229,6 +229,7 @@ function OverridesForm({ repo, summary, view, onRemove }: { repo: string; summar
 
   const inheritedLimits = global.data?.limits ?? view.effective.limits
   const inheritedModel = global.data?.default_model ?? view.effective.default_model
+  const globalEffort = global.data ? global.data.default_effort : view.effective.default_effort
   const detected = summary.github
 
   return (
@@ -264,6 +265,7 @@ function OverridesForm({ repo, summary, view, onRemove }: { repo: string; summar
 
           <SectionCard id="limits" title="Limits & model" description="Leave a field empty to inherit the global default. Set it to override for this repo only.">
             <ModelRow values={values} set={set} errors={errors} inheritLabel={`Inherit (${inheritedModel})`} />
+            <EffortRow values={values} set={set} inheritLabel={`Inherit (global: ${globalEffort ?? 'model default'})`} />
             {LIMIT_KEYS.map((k) => <NumRow key={k} spec={SPECS[k]} values={values} set={set} errors={errors} inherit={inheritedLimits[k]} />)}
           </SectionCard>
 

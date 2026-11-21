@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+from collections.abc import Awaitable
 from typing import Annotated, Protocol
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -20,7 +21,7 @@ from .. import graph, settings as settings_mod
 from ..config import Project
 from ..db import IssueRow
 from ..runtime.bus import ScopedBus
-from ..runtime.engine import GitHubNotConfigured, IssueClaimedElsewhere, WorkflowInactive
+from ..runtime.engine import GitHubNotConfigured, IssueClaimedElsewhere, NotWaiting, WorkflowInactive
 from ..runtime.paths import (
     BLOB_RE,
     DIFF_PATCH,
@@ -37,8 +38,13 @@ from ..schemas import (
     STEP_ID_PATTERN,
     TICKET_PATTERN,
     CheckRunResult,
+    AnswerReviewRequest,
+    CloseReviewRequest,
     DiffFileStat,
     DoctorReport,
+    PlannerOutput,
+    ResearchItem,
+    StepReview,
     WorkflowGraph,
     IssueComment,
     IssueDetail,
@@ -59,6 +65,9 @@ from ..schemas import (
 from ..workflows import WorkflowInvalid, WorkflowStore
 from .deps import ApiError, ctx_of, resolve_ctx
 
+PLANNER_JSON = "planner.json"
+RESEARCH_JSON = "research.json"
+REVIEW_JSON = "review.json"
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_TRACE_LIMIT = 1000
 MAX_ERRORS_IN_DETAIL = 3
@@ -99,6 +108,12 @@ class RuntimeLike(Protocol):
     async def cancel_issue(self, number: int) -> RunSummary: ...
 
     async def retry_issue(self, number: int, mode: str) -> RunSummary: ...
+
+    async def answer_review(
+        self, number: int, req: AnswerReviewRequest, *, source: str = "ui", author: str | None = None
+    ) -> RunSummary: ...
+
+    async def close_review(self, number: int, req: CloseReviewRequest) -> RunSummary: ...
 
     async def start_explore(self) -> RunSummary: ...
 
@@ -151,6 +166,19 @@ def _step_dir(request: Request, ticket: str, seq: int, step_id: str) -> tuple[Ru
     if not any(s.id == step_id for s in record.steps):
         raise HTTPException(404, f"step {step_id} not found in run {ticket}/{seq}")
     return record, _paths(request).step_dir(ticket, seq, step_id)
+
+
+AgentQuery = Annotated[int | None, Query(ge=1, le=10, description="research sub-agent number")]
+
+
+def _agent_dir(step_dir: Path, agent: int | None) -> Path:
+    """`<step>/agents/NN/` of a research sub-agent (404 when absent); the step dir itself without `agent`."""
+    if agent is None:
+        return step_dir
+    path = step_dir / "agents" / f"{agent:02d}"
+    if not path.is_dir():
+        raise HTTPException(404, f"agent {agent} not found")
+    return path
 
 
 # -- board + issues ----------------------------------------------------------------------------
@@ -236,6 +264,29 @@ async def retry_issue(number: IssueParam, body: RetryRequest, request: Request) 
         raise HTTPException(404, str(exc) or f"issue #{number} has no run to retry") from exc
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
+
+
+async def _review_call(number: int, call: Awaitable[RunSummary]) -> RunSummary:
+    try:
+        return await call
+    except NotWaiting as exc:
+        raise ApiError(409, str(exc), "not_waiting") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except GitHubNotConfigured as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(404, str(exc) or f"issue #{number} not found") from exc
+
+
+@router.post("/issues/{number}/review/answer")
+async def answer_review(number: IssueParam, body: AnswerReviewRequest, request: Request) -> RunSummary:
+    return await _review_call(number, _runtime(request).answer_review(number, body))
+
+
+@router.post("/issues/{number}/review/close")
+async def close_review(number: IssueParam, body: CloseReviewRequest, request: Request) -> RunSummary:
+    return await _review_call(number, _runtime(request).close_review(number, body))
 
 
 # -- runs --------------------------------------------------------------------------------------
@@ -342,7 +393,17 @@ def get_step(ticket: TicketParam, seq: SeqParam, step_id: StepParam, request: Re
     record, step_dir = _step_dir(request, ticket, seq, step_id)
     step = next(s for s in record.steps if s.id == step_id)
     patch = _read_text(step_dir / DIFF_PATCH)
+    research_text = _read_text(step_dir / RESEARCH_JSON)
+    research: list[ResearchItem] | None = None
+    if research_text is not None:
+        try:
+            research = [ResearchItem.model_validate(i) for i in json.loads(research_text)]
+        except (ValueError, ValidationError, TypeError):
+            research = None
     return StepDetail(
+        planner=_read_model(step_dir / PLANNER_JSON, PlannerOutput),
+        research=research,
+        review=_read_model(step_dir / REVIEW_JSON, StepReview),
         step=step,
         output=_read_text(step_dir / OUTPUT_MD),
         verdict=_read_model(step_dir / VERDICT_JSON, VerdictOutput),
@@ -360,18 +421,22 @@ def get_trace(
     request: Request,
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=MAX_TRACE_LIMIT)] = 500,
+    agent: AgentQuery = None,
 ) -> TracePage:
     record, step_dir = _step_dir(request, ticket, seq, step_id)
     step = next(s for s in record.steps if s.id == step_id)
-    path = step_dir / TRACE_JSONL
+    path = _agent_dir(step_dir, agent) / TRACE_JSONL
     entries, next_offset = read_trace(path, offset, limit)
     finished = step.status not in ("running", "pending")
     return TracePage(entries=entries, next_offset=next_offset, done=finished and next_offset >= _count_lines(path))
 
 
 @router.get("/runs/{ticket}/{seq}/steps/{step_id}/files/{name:path}")
-def get_step_file(ticket: TicketParam, seq: SeqParam, step_id: StepParam, name: str, request: Request) -> Response:
+def get_step_file(
+    ticket: TicketParam, seq: SeqParam, step_id: StepParam, name: str, request: Request, agent: AgentQuery = None
+) -> Response:
     _, step_dir = _step_dir(request, ticket, seq, step_id)
+    step_dir = _agent_dir(step_dir, agent)
     not_found = HTTPException(404, f"file {name!r} not found")
     if name not in SERVABLE_STEP_FILES and not BLOB_RE.match(name):
         raise not_found

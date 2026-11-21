@@ -1,6 +1,6 @@
 // Pure derivations for the run view: error reasons, timeline rows, outcome chips, Gantt geometry, flow chips.
 import type {
-  BoardColumn, WorkflowEdge, WorkflowGraph, WorkflowNode, NodeType, RunDetail, RunError, RunRecord, StepRecord, StepStatus,
+  ResearchAgentRecord, ResearchItem, BoardColumn, WorkflowEdge, WorkflowGraph, WorkflowNode, NodeType, RunDetail, RunError, RunRecord, StepRecord, StepStatus,
 } from '@/lib/api/types'
 
 // ---------------------------------------------------------------- error reasons
@@ -50,6 +50,8 @@ export const stepIdFromHash = (hash: string): string | null => {
 }
 export const isInstant = (s: StepRecord) => s.node_type === 'start' || s.node_type === 'join' || s.node_type === 'end'
 export const isActiveStatus = (s: StepStatus) => s === 'running'
+/** A run parked at a User review is not live (nothing executes), but it is not finished either. */
+export const isRunWaiting = (status: RunRecord['status']) => status === 'waiting'
 export const isRunLive = (status: RunRecord['status']) => status === 'running' || status === 'queued'
 
 /** Tabs available for a step, derived from the files it wrote. */
@@ -91,7 +93,7 @@ function childrenOf(step: StepRecord, steps: StepRecord[]): StepRecord[] {
 export function outcomeChip(step: StepRecord, steps: StepRecord[], factory: WorkflowGraph | null): OutcomeChip | null {
   if (!step.outcome || step.node_type === 'start' || step.node_type === 'end') return null
   if (step.status === 'running' || step.status === 'pending') return null
-  const tone = step.outcome
+  const tone: OutcomeChip['tone'] = step.outcome === 'pass' || step.outcome === 'fail' ? step.outcome : 'done'
   if (step.outcome === 'done') return null // agents: the summary tells the story
   const kids = childrenOf(step, steps).filter((k) => k.via_edge)
   const first = kids[0]
@@ -198,6 +200,8 @@ export function buildTimeline(detail: RunDetail, now: number): Timeline {
 export function defaultExpanded(r: RunRecord): string[] {
   const running = r.steps.filter((s) => s.status === 'running')
   if (running.length) return [running[running.length - 1].id]
+  const waiting = r.steps.filter((s) => s.status === 'waiting')
+  if (waiting.length) return [waiting[waiting.length - 1].id]
   if (r.status === 'failed' || r.status === 'cancelled') {
     const byErr = r.error?.step ? r.steps.find((s) => s.id === r.error?.step) : undefined
     if (byErr) return [byErr.id]
@@ -209,7 +213,7 @@ export function defaultExpanded(r: RunRecord): string[] {
 
 // ---------------------------------------------------------------- flow strip
 
-export type ChipState = 'pending' | 'running' | 'done' | 'failed' | 'warn'
+export type ChipState = 'pending' | 'running' | 'waiting' | 'done' | 'failed' | 'warn'
 export interface FlowNode { nodeId: string; name: string; type: NodeType; state: ChipState; stepId: string | null }
 export interface FlowColumn { id: string; title: string; group: boolean; nodes: FlowNode[] }
 
@@ -217,6 +221,7 @@ function nodeState(latest: StepRecord | undefined): ChipState {
   if (!latest) return 'pending'
   switch (latest.status) {
     case 'running': return 'running'
+    case 'waiting': return 'waiting'
     case 'failed': case 'cancelled': case 'interrupted': return 'failed'
     case 'succeeded':
       if (latest.outcome === 'fail') return 'failed'
@@ -231,7 +236,7 @@ export function buildFlow(columns: BoardColumn[], steps: StepRecord[], factory: 
   const latest = new Map<string, StepRecord>()
   for (const s of steps) latest.set(s.node_id, s)
   return columns
-    .filter((c) => c.kind === 'node' || c.kind === 'group')
+    .filter((c) => c.kind === 'node' || c.kind === 'group' || c.kind === 'review')
     .map((c) => ({
       id: c.id,
       title: c.title,
@@ -257,11 +262,13 @@ export function outcomeLine(r: RunRecord): string | null {
   if (r.kind === 'feedback' && r.feedback) parts.push(`Addressing the review from @${r.feedback.reviewer} on PR #${r.feedback.pr_number}.`)
   const loops = Object.values(r.retries).reduce((n, x) => n + x, 0)
   const loopText = loops ? `, ${loops} fix loop${loops === 1 ? '' : 's'}` : ''
-  const steps = r.steps.filter((s) => s.node_type === 'agent' || s.node_type === 'check').length
+  const steps = r.steps.filter((s) => s.node_type === 'agent' || s.node_type === 'check' || s.node_type === 'research').length
   if (r.status === 'succeeded') {
     const end = [...r.steps].reverse().find((s) => s.node_type === 'end')
     const what = end?.summary ? end.summary.charAt(0).toUpperCase() + end.summary.slice(1) : 'Finished'
     parts.push(r.kind === 'explore' ? 'Explored the repository and created an inactive workflow.' : `${what} after ${steps} step${steps === 1 ? '' : 's'}${loopText}.`)
+  } else if (r.status === 'waiting') {
+    parts.push('Paused: the run continues as soon as the question is answered, on GitHub or here.')
   } else if (r.status === 'interrupted') {
     parts.push('The runtime stopped while this run was in progress; it continues from where it stopped when the runtime starts again.')
   } else if (r.status === 'running' && loops) {
@@ -269,3 +276,20 @@ export function outcomeLine(r: RunRecord): string | null {
   }
   return parts.length ? parts.join(' ') : null
 }
+
+// ---------------------------------------------------------------- research
+
+/** Agents of a research step: from the step record, topped up from research.json (questions that never started). */
+export function researchAgents(step: StepRecord, items: ResearchItem[] | null | undefined): ResearchAgentRecord[] {
+  const byIndex = new Map<number, ResearchAgentRecord>((step.agents ?? []).map((a) => [a.index, a]))
+  for (const it of items ?? []) {
+    if (byIndex.has(it.index)) continue
+    byIndex.set(it.index, {
+      index: it.index, question: it.question, status: it.finding ? 'succeeded' : 'pending', model: null, effort: null, started_at: null,
+      finished_at: null, duration_ms: null, cost_usd: 0, tokens: { input: 0, output: 0, cache_read: 0, cache_write: 0 }, num_turns: null,
+      summary: '', error: null, dir: `agents/${String(it.index).padStart(2, '0')}`, sources: it.finding?.sources.length ?? 0,
+    })
+  }
+  return [...byIndex.values()].sort((a, b) => a.index - b.index)
+}
+

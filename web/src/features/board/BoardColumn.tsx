@@ -11,7 +11,7 @@ import type { Board, BoardCard, BoardColumn as ColumnT } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { IssueCardView } from './IssueCard'
 import { useBoardCtx } from './context'
-import { canDropOn, filterActiveCount, filterOptions, type BacklogFilter } from './lib'
+import { canDropOn, filterActiveCount, filterOptions, isDraggable, type BacklogFilter } from './lib'
 
 // ---- drag state shared with columns (changes while dragging, so it is a separate context) ----------------------
 export interface DragState {
@@ -31,6 +31,7 @@ export function columnLook(c: Pick<ColumnT, 'kind' | 'node_type'>): ColumnLook {
     case 'ready': return { icon: ZapIcon, text: 'text-status-idle', stripe: 'bg-status-idle', chip: 'bg-status-idle', tile: 'bg-status-idle/15 text-status-idle' }
     case 'done': return { icon: CircleCheckIcon, text: 'text-status-ok', stripe: 'bg-status-ok', chip: 'bg-status-ok', tile: 'bg-status-ok/15 text-status-ok' }
     case 'failed': return { icon: CircleXIcon, text: 'text-status-fail', stripe: 'bg-status-fail', chip: 'bg-status-fail', tile: 'bg-status-fail/15 text-status-fail' }
+    case 'review': return { icon: NODE_META.review.icon, text: NODE_META.review.text, stripe: NODE_META.review.stripe, chip: NODE_META.review.stripe, tile: NODE_META.review.tile }
     case 'group': return { icon: MergeIcon, text: NODE_META.join.text, stripe: NODE_META.join.stripe, chip: NODE_META.join.stripe, tile: NODE_META.join.tile }
     default: {
       const m = NODE_META[c.node_type ?? 'agent']
@@ -44,6 +45,7 @@ const EMPTY: Record<ColumnT['kind'], { title: string; body: string }> = {
   ready: { title: 'Nothing queued', body: 'Drag issues here or use “Send to Ready”.' },
   node: { title: 'No issues here', body: 'Issues show up while the workflow works on them.' },
   group: { title: 'No issues here', body: 'Issues show up while the workflow works on them.' },
+  review: { title: 'Nothing waiting for you', body: 'Runs that need an answer or a check land here.' },
   done: { title: 'Nothing delivered yet', body: 'Issues with an open pull request land here.' },
   failed: { title: 'No failures', body: 'Failed and cancelled runs show up here.' },
 }
@@ -64,7 +66,8 @@ export function ColumnEmpty({ kind, filtered, onClear }: { kind: ColumnT['kind']
 // ---- cards -------------------------------------------------------------------------------------------------------
 export const DraggableCard = memo(function DraggableCard({ card, column }: { card: BoardCard; column: ColumnT | undefined }) {
   const ctx = useBoardCtx()
-  const drag = useDraggable({ id: `card:${card.number}`, data: { type: 'card', number: card.number }, disabled: !ctx.dnd })
+  const canDrag = ctx.dnd && isDraggable(column)
+  const drag = useDraggable({ id: `card:${card.number}`, data: { type: 'card', number: card.number }, disabled: !canDrag })
   const drop = useDroppable({ id: `over:${card.number}`, data: { type: 'over', number: card.number }, disabled: !ctx.dnd })
   const ref = (el: HTMLDivElement | null) => {
     drag.setNodeRef(el)
@@ -76,7 +79,7 @@ export const DraggableCard = memo(function DraggableCard({ card, column }: { car
       column={column}
       dragging={drag.isDragging}
       dragRef={ref}
-      dragProps={ctx.dnd ? { ...drag.attributes, ...drag.listeners } : undefined}
+      dragProps={canDrag ? { ...drag.attributes, ...drag.listeners } : undefined}
     />
   )
 })

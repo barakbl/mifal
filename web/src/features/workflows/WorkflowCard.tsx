@@ -17,7 +17,7 @@ import { openNewWorkflow } from './NewWorkflowDialog'
 export function deleteBlocker(w: WorkflowSummary): string | null {
   if (isActive(w)) return 'Deactivate it first'
   const c = w.counts
-  if (c.ready + c.running + c.failed + c.in_review + c.done > 0) return 'Move its claimed issues away first'
+  if (c.ready + c.running + c.failed + c.in_review + c.review + c.done > 0) return 'Move its claimed issues away first'
   return null
 }
 
@@ -143,6 +143,11 @@ export function WorkflowCard({ workflow: w, type, activating, onActivate, onDeac
         {w.has_draft && (
           <span data-testid="draft-dot" className="inline-flex items-center gap-1 text-xs text-muted-foreground" title="Has unpublished changes">
             <span aria-hidden className="size-1.5 rounded-full bg-status-warn" /> Draft
+          </span>
+        )}
+        {w.counts.review > 0 && (
+          <span data-testid="card-review-chip" className="inline-flex h-5 items-center rounded-full bg-violet-500/10 px-2 text-[11px] font-medium text-violet-700 ring-1 ring-violet-500/30 ring-inset dark:text-violet-300">
+            {w.counts.review} waiting for you
           </span>
         )}
         {active && busy > 0 && <span className="ml-auto text-xs text-muted-foreground tabular-nums">{w.counts.ready} ready · {w.counts.running} running</span>}

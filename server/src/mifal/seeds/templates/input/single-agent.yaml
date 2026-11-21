@@ -1,4 +1,7 @@
 # Template for workflow type `input`: Start -> one agent -> End.
+name: Single agent
+description: One agent reads the issue and reports back
+order: 10
 # `check: <path>` (none here) is resolved to a SQLite `check_id` at load time.
 schema_version: 1
 nodes:

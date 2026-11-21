@@ -1,0 +1,416 @@
+"""Phase 5 runtime: planner routing, research swarm, User review (docs/research-review.md). Fakes only."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from typing import Any
+
+from engine_stubs import Harness, wait_for
+from mifal.schemas import AnswerReviewRequest, CloseReviewRequest
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def planner_rule(**structured: Any) -> dict[str, Any]:
+    base = {"plan_md": "## Plan\n\nDo it.", "risk": {"level": "low", "note": ""}, "next": "code"}
+    return {"match": {"role": "planner"}, "structured": {**base, **structured}}
+
+
+def steps(rec, name):
+    return [s for s in rec.steps if s.node_name == name]
+
+
+def research_then_code() -> list[dict[str, Any]]:
+    """Planner asks for research in its first round only (the findings are in the brief afterwards)."""
+    return [
+        {"match": {"role": "planner", "attempt": 1}, "structured": {
+            "plan_md": "## First plan", "risk": {"level": "medium", "note": "unknown API"}, "next": "research",
+            "research_questions": ["What is X?", "What is Y?", "What is Z?"]}},
+        planner_rule(plan_md="## Final plan", risk={"level": "low", "note": ""}),
+    ]
+
+
+def test_planner_routes_to_research_and_back(tmp_path):
+    async def main():
+        h = Harness(tmp_path, responses=research_then_code())
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert rec.status == "succeeded", rec.error
+        planners = steps(rec, "Planner")
+        assert [p.outcome for p in planners] == ["research", "done"]
+        assert planners[0].risk.level == "medium" and planners[1].risk.level == "low" and rec.risk.level == "low"
+        d = h.paths.step_dir(str(n), 1, planners[0].id)
+        assert json.loads((d / "planner.json").read_text())["next"] == "research"
+        assert (d / "output.md").read_text().startswith("## First plan") and planners[0].files.planner == "planner.json"
+        research = steps(rec, "Research")[0]
+        assert research.status == "succeeded" and research.role == "researcher" and research.effort == "high"
+        assert research.summary.startswith("3 of 3 answered")
+        assert [a.status for a in research.agents] == ["succeeded"] * 3 and research.agents[0].dir == "agents/01"
+        rdir = h.paths.step_dir(str(n), 1, research.id)
+        for i in (1, 2, 3):
+            assert (rdir / "agents" / f"{i:02d}" / "prompt.md").is_file()
+            assert (rdir / "agents" / f"{i:02d}" / "trace.jsonl").is_file()
+            assert (rdir / "agents" / f"{i:02d}" / "output.md").is_file()
+        items = json.loads((rdir / "research.json").read_text())
+        assert [i["question"] for i in items] == ["What is X?", "What is Y?", "What is Z?"]
+        assert abs(research.cost_usd - sum(a.cost_usd for a in research.agents)) < 1e-9 and research.cost_usd > 0
+        # the findings reached the second planner
+        prompt = (h.paths.step_dir(str(n), 1, planners[1].id) / "prompt.md").read_text()
+        assert "What is X?" in prompt
+        # risk labels stay on the issue after the run, only the latest one
+        assert "mifal:risk:low" in h.gh.labels_of(n) and "mifal:risk:medium" not in h.gh.labels_of(n)
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_research_partial_failure_and_all_fail(tmp_path):
+    async def main():
+        h = Harness(tmp_path, responses=[
+            {"match": {"node": "Research #2"}, "error": "boom"},
+            *research_then_code(),
+        ])
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert rec.status == "succeeded", rec.error
+        research = steps(rec, "Research")[0]
+        assert [a.status for a in research.agents] == ["succeeded", "failed", "succeeded"]
+        assert research.agents[1].error == "boom" and research.summary.startswith("2 of 3 answered")
+        items = json.loads((h.paths.step_dir(str(n), 1, research.id) / "research.json").read_text())
+        assert items[1]["finding"] is None and items[0]["finding"]["answer_md"]
+        await h.rt.stop()
+
+        h2 = Harness(tmp_path / "b", responses=[
+            {"match": {"role": "researcher"}, "error": "boom"},
+            *research_then_code(),
+        ])
+        await h2.rt.start()
+        n = h2.issue()
+        await h2.run_to_idle()
+        rec = h2.record(n)
+        assert rec.status == "failed" and rec.error.reason == "step_error"
+        assert rec.error.message == "All research agents failed"
+        assert steps(rec, "Research")[0].status == "failed"
+        await h2.rt.stop()
+
+    run(main())
+
+
+def test_max_rounds_exhaustion_removes_research_option(tmp_path):
+    async def main():
+        h = Harness(tmp_path, responses=[
+            {"match": {"role": "planner"}, "structured": {
+                "plan_md": "## Plan", "risk": {"level": "low", "note": ""}, "next": "research",
+                "research_questions": ["Only one?"]}},
+        ])
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert rec.status == "succeeded", rec.error
+        # max_rounds = 2: two research rounds, then the third planner may only code (research downgraded to code)
+        assert len(steps(rec, "Research")) == 2
+        planners = steps(rec, "Planner")
+        assert [p.outcome for p in planners] == ["research", "research", "done"]
+        assert any("research" in e["message"].lower() and e["type"] == "info" for e in h.events(n))
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_effort_and_denied_tools_reach_the_agent(tmp_path):
+    async def main():
+        h = Harness(tmp_path, runtime_settings={"default_effort": "low"})
+        seen: list[Any] = []
+        inner = h.agents
+
+        class Spy:
+            async def run(self, req, on_trace):
+                seen.append(req)
+                return await inner.run(req, on_trace)
+
+        h.ports.agents = Spy()  # type: ignore[assignment]
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert rec.status == "succeeded", rec.error
+        planner = next(r for r in seen if r.role == "planner")
+        assert planner.effort == "low" and planner.disallowed_tools is not None
+        assert steps(rec, "Planner")[0].effort == "low"
+        await h.rt.stop()
+
+        h2 = Harness(tmp_path / "b", responses=research_then_code())
+        seen2: list[Any] = []
+        inner2 = h2.agents
+
+        class Spy2:
+            async def run(self, req, on_trace):
+                seen2.append(req)
+                return await inner2.run(req, on_trace)
+
+        h2.ports.agents = Spy2()  # type: ignore[assignment]
+        await h2.rt.start()
+        n = h2.issue()
+        await h2.run_to_idle()
+        researchers = [r for r in seen2 if r.role == "researcher"]
+        assert len(researchers) == 3
+        assert all(r.effort == "high" and r.output_schema and "WebSearch" in r.tools for r in researchers)
+        assert all("WebSearch" not in (r.disallowed_tools or []) for r in researchers)
+        assert {r.node_name for r in researchers} == {"Research #1", "Research #2", "Research #3"}
+        assert all("agents" in str(r.step_dir) for r in researchers)
+        await h2.rt.stop()
+
+    run(main())
+
+
+def ask_rules() -> list[dict[str, Any]]:
+    return [
+        {"match": {"role": "planner", "attempt": 1}, "structured": {
+            "plan_md": "## Need input", "risk": {"level": "high", "note": "unclear"}, "next": "ask",
+            "questions": ["Which date format?", "Which timezone?"]}},
+        planner_rule(plan_md="## Plan with answers"),
+    ]
+
+
+def test_ask_waits_frees_slot_and_answer_continues(tmp_path):
+    async def main():
+        h = Harness(tmp_path, responses=[
+            {**planner_rule(), "match": {"role": "planner", "ticket": "2"}}, *ask_rules()
+        ], runtime_settings={"max_concurrent": 1})
+        await h.rt.start()
+        n = h.issue("Pick a format")
+        await h.rt.sync_now()
+        rec = await wait_for(lambda: (r := h.record(n)).status == "waiting" and r)
+        assert rec.waiting_step and rec.risk.level == "high"
+        step = next(s for s in rec.steps if s.status == "waiting")
+        assert step.node_name == "Planner questions" and step.review.kind == "questions"
+        assert step.review.questions == ["Which date format?", "Which timezone?"] and step.review.comment_id
+        d = h.paths.step_dir(str(n), 1, step.id)
+        assert "Which date format?" in (d / "output.md").read_text() and (d / "review.json").is_file()
+        assert "mifal:needs-input" in h.labels(n)
+        comments = h.gh.comment_bodies(n)
+        assert any(f"<!-- mifal:review {n}/1/{step.id} -->" in c for c in comments)
+        assert rec.finished_at is None and not any(e["type"] == "run.finished" for e in h.events(n))
+        assert "run.waiting" in [e["type"] for e in h.events(n)]
+        # waiting runs hold no slot: a second issue (max_concurrent 1) runs to completion meanwhile
+        assert h.rt.index.active() == [] and h.rt.status().running == 0
+        m = h.issue("Another one")
+        await h.rt.sync_now()
+        await wait_for(lambda: h.paths.list_seqs(str(m)) and h.record(m).status == "succeeded", timeout=30)
+        await wait_for(lambda: h.record(m).status == "succeeded", timeout=30)
+        assert h.record(n).status == "waiting"
+        # empty answers are refused, a wrong issue is not waiting
+        try:
+            await h.rt.answer_review(n, AnswerReviewRequest(answers=["", " "], note=" "))
+            raise AssertionError("expected ValueError")
+        except ValueError:
+            pass
+        from mifal.runtime.engine import NotWaiting
+        try:
+            await h.rt.answer_review(m, AnswerReviewRequest(note="x"))
+            raise AssertionError("expected NotWaiting")
+        except NotWaiting:
+            pass
+        summary = await h.rt.answer_review(n, AnswerReviewRequest(answers=["ISO 8601", "UTC"]))
+        assert summary.status == "queued"
+        await wait_for(lambda: h.record(n).status == "succeeded", timeout=30)
+        rec = h.record(n)
+        waited = next(s for s in rec.steps if s.node_name == "Planner questions")
+        assert waited.status == "succeeded" and waited.outcome == "answered" and waited.summary == "Answered in mifal"
+        assert waited.review.answers == ["ISO 8601", "UTC"] and rec.waiting_step is None
+        assert [p.outcome for p in steps(rec, "Planner")] == ["ask", "done"]
+        assert "ISO 8601" in (h.paths.step_dir(str(n), 1, steps(rec, "Planner")[1].id) / "prompt.md").read_text()
+        assert "mifal:needs-input" not in h.labels(n) and rec.pr
+        types = [e["type"] for e in h.events(n)]
+        assert "review.answered" in types and "run.continued" in types and types.count("run.started") == 1
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_github_reply_answers(tmp_path):
+    async def main():
+        h = Harness(tmp_path, responses=ask_rules())
+        await h.rt.start()
+        n = h.issue("Pick a format")
+        await h.rt.sync_now()
+        await wait_for(lambda: h.record(n).status == "waiting")
+        await h.rt.sync_now()  # nothing new: still waiting
+        assert h.record(n).status == "waiting"
+        h.gh.add_comment(n, "<!-- mifal:other -->ignored", author="octocat")
+        h.gh.add_comment(n, "Use ISO dates please.", author="alice")
+        h.gh.add_comment(n, "And UTC.", author="bob")
+        await h.rt.sync_now()
+        await wait_for(lambda: h.record(n).status == "succeeded", timeout=30)
+        rec = h.record(n)
+        review = next(s for s in rec.steps if s.node_name == "Planner questions").review
+        assert review.answer_source == "github" and review.answered_by == "alice"
+        assert review.note == "Use ISO dates please.\n\nAnd UTC."
+        assert next(s for s in rec.steps if s.node_name == "Planner questions").summary == "Answered by @alice"
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_close_nothing_to_do(tmp_path):
+    async def main():
+        h = Harness(tmp_path, responses=ask_rules())
+        await h.rt.start()
+        n = h.issue("Pick a format")
+        await h.rt.sync_now()
+        await wait_for(lambda: h.record(n).status == "waiting")
+        summary = await h.rt.close_review(n, CloseReviewRequest(note="Already done upstream"))
+        assert summary.status == "succeeded"
+        rec = h.record(n)
+        step = next(s for s in rec.steps if s.node_name == "Planner questions")
+        assert step.status == "succeeded" and step.outcome is None and step.summary == "Closed: nothing to do"
+        assert step.review.closed and rec.pr is None and rec.waiting_step is None and rec.finished_at
+        issue = h.gh.get_issue(n)
+        assert issue.state == "closed" and any("Already done upstream" in c.body for c in issue.comments)
+        assert "mifal:needs-input" not in h.labels(n) and "mifal:done" in h.labels(n)
+        assert not [x for x in h.gh.labels_of(n) if x.startswith("mifal:wf:")]
+        assert "run.finished" in [e["type"] for e in h.events(n)]
+        await h.rt.sync_now()
+        assert h.record(n).status == "succeeded" and len(h.paths.list_seqs(str(n))) == 1
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_return_to_backlog_cancels_waiting_run(tmp_path):
+    async def main():
+        from mifal.schemas import MoveIssueRequest
+
+        h = Harness(tmp_path, responses=ask_rules())
+        await h.rt.start()
+        n = h.issue("Pick a format")
+        await h.rt.sync_now()
+        await wait_for(lambda: h.record(n).status == "waiting")
+        await h.rt.move_issue(n, MoveIssueRequest(to="backlog"))
+        rec = h.record(n)
+        assert rec.status == "cancelled"
+        assert next(s for s in rec.steps if s.node_name == "Planner questions").status == "cancelled"
+        labels = h.labels(n)
+        assert "mifal:needs-input" not in labels and "mifal:failed" not in labels and "mifal:ready" not in labels
+        # a cancelled waiting run resumes at the review
+        again = await h.rt.retry_issue(n, "resume")
+        assert again.status == "queued"
+        await wait_for(lambda: h.record(n).status == "waiting")
+        rec2 = h.record(n)
+        assert rec2.resume_of and rec2.resume_of.from_step.endswith("Planner questions".lower().replace(" ", "-"))
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_issue_closed_on_github_cancels_waiting_run(tmp_path):
+    async def main():
+        h = Harness(tmp_path, responses=ask_rules())
+        await h.rt.start()
+        n = h.issue("Pick a format")
+        await h.rt.sync_now()
+        await wait_for(lambda: h.record(n).status == "waiting")
+        h.gh.close_issue(n)
+        await h.rt.sync_now()
+        assert h.record(n).status == "cancelled"
+        assert "mifal:needs-input" not in h.gh.labels_of(n)
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_coder_no_changes_goes_to_verify_then_start_again(tmp_path):
+    async def main():
+        h = Harness(tmp_path, responses=[
+            {"match": {"role": "coder", "node": "Coder"}, "edits": [], "text": "Nothing to change; already done."},
+            planner_rule(),
+        ])
+        await h.rt.start()
+        n = h.issue("Already fixed")
+        await h.rt.sync_now()
+        rec = await wait_for(lambda: (r := h.record(n)).status == "waiting" and r)
+        verify = next(s for s in rec.steps if s.status == "waiting")
+        coder = steps(rec, "Coder")[0]
+        assert coder.outcome == "no_changes" and coder.commit is None
+        assert verify.node_name == "Verify task" and verify.review.kind == "verify"
+        assert verify.review.source_step == coder.id and verify.review.questions == []
+        assert "Nothing to change" in (h.paths.step_dir(str(n), 1, verify.id) / "output.md").read_text()
+        await h.rt.answer_review(n, AnswerReviewRequest(note="It is fine, please re-plan with a test"))
+        # the Coder now keeps changing nothing in this script; stop after the second Verify task
+        await wait_for(lambda: len(steps(h.record(n), "Verify task")) == 2, timeout=30)
+        rec = h.record(n)
+        assert [s.node_name for s in rec.steps if s.node_name in ("Start", "Planner")] == [
+            "Start", "Planner", "Start", "Planner"
+        ]
+        assert steps(rec, "Verify task")[0].outcome == "answered"
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_drain_keeps_waiting_runs_and_restart_keeps_waiting(tmp_path):
+    async def main():
+        h = Harness(tmp_path, responses=ask_rules())
+        await h.rt.start()
+        n = h.issue("Pick a format")
+        await h.rt.sync_now()
+        await wait_for(lambda: h.record(n).status == "waiting")
+        # restart: the run stays waiting and is still answerable
+        await h.rt.stop()
+        rt2 = h.make_runtime()
+        h.rt = rt2
+        await rt2.start()
+        assert h.record(n).status == "waiting" and rt2.index.active() == []
+        # drain (deactivate the workflow): the waiting run and its claim stay
+        await rt2.set_active_version("default", None)
+        assert h.record(n).status == "waiting"
+        assert any(x.startswith("mifal:wf:") for x in h.gh.labels_of(n))
+        await rt2.sync_now()
+        assert h.record(n).status == "waiting"
+        await rt2.answer_review(n, AnswerReviewRequest(note="go on"))
+        try:
+            await wait_for(lambda: h.record(n).status in ("succeeded", "failed"), timeout=8)
+        except TimeoutError:
+            raise AssertionError((h.record(n).status, [(s.node_name, s.status) for s in h.record(n).steps], rt2._run_tasks, rt2.status()))
+        assert h.record(n).status == "succeeded", h.record(n).error
+        await rt2.stop()
+
+    run(main())
+
+
+def test_observer_forwards_answer_and_close(tmp_path):
+    async def main():
+        h = Harness(tmp_path, responses=ask_rules())
+        await h.rt.start()
+        n = h.issue("Pick a format")
+        await h.rt.sync_now()
+        await wait_for(lambda: h.record(n).status == "waiting")
+        obs = h.make_runtime("headless")
+        obs._external = object()  # type: ignore[assignment]  # behave as an observer without taking a lock
+        obs._started = True
+        out = await obs.answer_review(n, AnswerReviewRequest(answers=["a", "b"]))
+        assert out.status == "queued"
+        await h.rt._consume_requests()
+        assert h.record(n).status in ("queued", "running", "succeeded")
+        await wait_for(lambda: h.record(n).status == "succeeded", timeout=30)
+
+        m = h.issue("Second", labels=("mifal:ready",))
+        await h.rt.sync_now()
+        await wait_for(lambda: h.paths.list_seqs(str(m)) and h.record(m).status == "waiting")
+        out = await obs.close_review(m, CloseReviewRequest())
+        assert out.status == "succeeded"
+        await h.rt._consume_requests()
+        assert h.record(m).status == "succeeded" and h.gh.get_issue(m).state == "closed"
+        obs._started = False
+        obs._external = None
+        await h.rt.stop()
+
+    run(main())

@@ -13,7 +13,9 @@ from sqlmodel import Session, select
 
 from ..db import HandledReview, IssueRow, utcnow
 from ..config import Project
-from ..schemas import FeedbackRef, WorkflowMeta, WorkflowVersion
+from datetime import datetime, timezone
+
+from ..schemas import AnswerReviewRequest, FeedbackRef, WorkflowMeta, WorkflowVersion
 from ..settings import load_repo_settings
 from ..util import atomic_write
 from ..workflows import WorkflowNotFound, claim_label, claimed_workflow
@@ -21,6 +23,7 @@ from .labels import required_labels, trigger_label
 from .paths import issue_branch
 from .redact import default_redactor
 from .ports import GhIssue, GhIssueDetail, GitHub, GitError
+from .status_comment import is_mifal_comment
 
 if TYPE_CHECKING:
     from .engine import Runtime
@@ -28,7 +31,7 @@ if TYPE_CHECKING:
 log = logging.getLogger("mifal.runtime")
 
 #: a run in one of these states still owns its issue (nothing new is queued for it)
-ACTIVE_STATUSES = ("queued", "running", "interrupted")
+ACTIVE_STATUSES = ("queued", "running", "waiting", "interrupted")
 
 _BRANCH_RE = re.compile(r"^mifal/issue-(\d+)$")
 
@@ -74,8 +77,10 @@ class Syncer:
         self._started = time.monotonic()
         issues = await asyncio.to_thread(gh.list_open_issues, 200)
         claim_adds = self._upsert(issues, active)
+        await self._cancel_closed_waiting({i.number for i in issues})
         await self._refresh_closed(gh, {i.number for i in issues})
         self._refresh_snapshots(issues)
+        await self._collect_answers(gh)
         await rt._release_inactive()
         for number, workflow_id in claim_adds:
             if self._may_touch(number):
@@ -84,6 +89,57 @@ class Syncer:
             await self._queue_ready(gh, issues, active)
             await self._queue_feedback(gh, active)
         await self._cleanup(gh)
+
+    async def _cancel_closed_waiting(self, open_numbers: set[int]) -> None:
+        """An issue closed on GitHub while its run waits for an answer: the run is cancelled (like a return)."""
+        for record in self.rt.index.waiting():
+            if record.issue is None or record.issue.number in open_numbers or record.kind == "explore":
+                continue
+            number = record.issue.number
+            if not self._may_touch(number):
+                continue
+            async with self.rt.issue_guard(number):
+                latest = self.rt.index.latest_for_issue(number)
+                if latest is None or latest.status != "waiting":
+                    continue
+                await self.rt._cancel_record(latest, number, relabel=False)
+                await self.rt._clear_labels_after_cancel(latest)
+
+    async def _collect_answers(self, gh: GitHub) -> None:
+        """Replies on the review comment of a waiting run answer it: comments after the question that are not
+        mifal's own (docs/research-review.md §5)."""
+        waiting = self.rt.index.waiting()
+        viewer: str | None = None
+        for record in waiting:
+            step = next((s for s in record.steps if s.status == "waiting" and s.review is not None), None)
+            if step is None or step.review is None or record.issue is None:
+                continue
+            review = step.review
+            number = record.issue.number
+            if review.comment_id is None or review.answered_at or not self._may_touch(number):
+                continue
+            if viewer is None:
+                viewer = (await asyncio.to_thread(gh.repo)).viewer_login or ""
+            try:
+                detail = await asyncio.to_thread(gh.get_issue, number)
+            except Exception as exc:  # noqa: BLE001 - the next pass retries
+                log.info("could not read the replies on #%s: %s", number, exc)
+                continue
+            since = _parse_ts(review.comment_at)
+            new = [
+                c for c in detail.comments
+                if c.body.strip() and (since is None or (_parse_ts(c.created_at) or since) > since)
+                and c.author != viewer and not is_mifal_comment(c.body)
+            ]
+            if not new:
+                continue
+            note = "\n\n".join(c.body.strip() for c in new)[:8000]
+            try:
+                await self.rt.answer_review(
+                    number, AnswerReviewRequest(note=note), source="github", author=new[0].author
+                )
+            except (LookupError, ValueError):  # answered in mifal meanwhile
+                continue
 
     async def _label_claim(self, gh: GitHub, number: int, workflow_id: str) -> None:
         try:
@@ -315,3 +371,13 @@ class Syncer:
                 log.info("removed worktree of #%s (PR #%s %s)", number, pr.number, pr.state)
             except GitError as exc:
                 log.warning("could not remove worktree of #%s: %s", number, exc)
+
+
+def _parse_ts(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        t = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)

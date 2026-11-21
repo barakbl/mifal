@@ -23,7 +23,7 @@ import {
   fromGlobalForm, isDirty, LIMIT_KEYS, SPECS, toGlobalForm, validateGlobal, type FormValues,
 } from './forms'
 import { FormSkeleton, LoadError, PageHeader, SaveBar, SectionCard, SectionNav, useScrollSpy } from './layout'
-import { ModelRow, NumRow, TextRow } from './rows'
+import { EffortRow, ModelRow, NumRow, TextRow } from './rows'
 import { WorkflowTypesSection } from './WorkflowTypesSection'
 
 const SECTIONS = [
@@ -186,6 +186,7 @@ function DefaultsForm({ data, children }: { data: GlobalSettings; children?: Rea
             />
             <NumRow spec={SPECS.max_concurrent_total} values={values} set={set} errors={errors} />
             <ModelRow values={values} set={set} errors={errors} />
+            <EffortRow values={values} set={set} />
             {LIMIT_KEYS.map((k) => <NumRow key={k} spec={SPECS[k]} values={values} set={set} errors={errors} />)}
             <TextRow name="host" label="Host" testId="settings-host" values={values} set={set} errors={errors} help="Address mifal ui listens on. Applies after a restart." />
             <TextRow name="port" label="Port" testId="settings-port" values={values} set={set} errors={errors} help="Port mifal ui listens on. Applies after a restart." />

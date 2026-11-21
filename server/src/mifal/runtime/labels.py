@@ -12,10 +12,14 @@ IN_PROGRESS = "mifal:in-progress"
 FAILED = "mifal:failed"
 DEFAULT_TRIGGER = "mifal:ready"
 DEFAULT_FINAL = "mifal:done"
+RISK_PREFIX = "mifal:risk:"
+RISK_LEVELS = ("low", "medium", "high")
+NEEDS_INPUT = "mifal:needs-input"
 
 _COLORS = {
     "trigger": "0e8a16", "in_progress": "1d76db", "edge": "c5def5", "final": "5319e7", "failed": "d93f0b",
     "claim": "bfdadc",
+    "risk_low": "0e8a16", "risk_medium": "fbca04", "risk_high": "d93f0b", "needs_input": "8a63d2",
 }
 
 
@@ -60,6 +64,9 @@ def required_labels(graphs: list[WorkflowGraph], claim_ids: list[str] | None = N
             add(e.label, _COLORS["edge"], "mifal: progress")
     add(IN_PROGRESS, _COLORS["in_progress"], "mifal: a run is active")
     add(FAILED, _COLORS["failed"], "mifal: run failed or was cancelled")
+    for lvl in RISK_LEVELS:
+        add(risk_label(lvl), _COLORS[f"risk_{lvl}"], f"mifal: planner ranked the risk {lvl}")
+    add(NEEDS_INPUT, _COLORS["needs_input"], "mifal: waiting for your answer")
     for wid in claim_ids or []:
         add(claim_label(wid), _COLORS["claim"], "mifal: claimed by a workflow")
     return list(specs.values())
@@ -72,17 +79,24 @@ def on_start(trigger: str, final: str | None = None) -> LabelChange:
 
 def on_edge(held: list[str], label: str) -> LabelChange:
     """An edge label replaces the previous edge label (everything held except in-progress)."""
-    old = tuple(h for h in held if h not in (IN_PROGRESS, label))
+    old = tuple(h for h in held if h not in (IN_PROGRESS, label, NEEDS_INPUT) and _keep(h))
     return LabelChange(add=() if label in held else (label,), remove=old)
 
 
+def _keep(label: str) -> bool:
+    """Risk labels describe the issue and outlive the run; they are never removed by a run ending."""
+    return not label.startswith(RISK_PREFIX)
+
+
 def on_success(held: list[str], final: str | None) -> LabelChange:
-    return LabelChange(add=(final,) if final else (), remove=tuple(h for h in held if h != final))
+    drop = [h for h in held if h != final and _keep(h) and h != NEEDS_INPUT]
+    return LabelChange(add=(final,) if final else (), remove=(*drop, NEEDS_INPUT))
 
 
 def on_failure(held: list[str], trigger: str) -> LabelChange:
     """Failure or cancel: drop everything this run holds (and the trigger, so sync does not requeue it)."""
-    return LabelChange(add=(FAILED,), remove=(*held, trigger))
+    drop = [h for h in held if _keep(h) and h != NEEDS_INPUT] + [NEEDS_INPUT]
+    return LabelChange(add=(FAILED,), remove=(*drop, trigger))
 
 
 def apply(held: list[str], change: LabelChange) -> list[str]:
@@ -92,10 +106,7 @@ def apply(held: list[str], change: LabelChange) -> list[str]:
     return out
 
 
-# ---- phase 5 (docs/research-review.md §9) — STUBS: S2 implements ------------------------------------
-
-RISK_PREFIX = "mifal:risk:"
-NEEDS_INPUT = "mifal:needs-input"
+# ---- phase 5 (docs/research-review.md §9) ------------------------------------------------------------
 
 
 def risk_label(level: str) -> str:
@@ -104,14 +115,16 @@ def risk_label(level: str) -> str:
 
 def on_risk(held: list[str], level: str) -> LabelChange:
     """Add `mifal:risk:<level>`, remove the other two risk labels. Risk labels outlive the run."""
-    raise NotImplementedError
+    new = risk_label(level)
+    others = tuple(risk_label(x) for x in RISK_LEVELS if risk_label(x) != new)
+    return LabelChange(add=() if new in held else (new,), remove=others)
 
 
 def on_wait(held: list[str]) -> LabelChange:
     """The run parks at a User review: add `mifal:needs-input`."""
-    raise NotImplementedError
+    return LabelChange(add=() if NEEDS_INPUT in held else (NEEDS_INPUT,))
 
 
 def on_continue(held: list[str]) -> LabelChange:
     """The run continues (answered / closed / cancelled): remove `mifal:needs-input`."""
-    raise NotImplementedError
+    return LabelChange(remove=(NEEDS_INPUT,))

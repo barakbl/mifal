@@ -8,6 +8,7 @@ const base: RuntimeSettings = {
   poll_interval_s: 30,
   max_concurrent: 3,
   default_model: 'claude-sonnet-5-5',
+  default_effort: null,
   limits: { agent_timeout_s: 1200, agent_max_turns: 60, check_timeout_s: 600, run_max_cost_usd: 5, run_max_duration_s: 7200 },
 }
 

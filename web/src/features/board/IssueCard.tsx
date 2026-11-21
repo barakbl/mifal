@@ -1,20 +1,28 @@
 import { memo, type CSSProperties, type HTMLAttributes, type Ref } from 'react'
-import { CheckIcon, CircleHelpIcon, ExternalLinkIcon, LockIcon, GitPullRequestIcon, MessageSquareReplyIcon, RotateCcwIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
+import { CheckIcon, CircleHelpIcon, ExternalLinkIcon, FlaskConicalIcon, HandIcon, LockIcon, GitPullRequestIcon, MessageSquareReplyIcon, RotateCcwIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
 import { StatusDot } from '@/components/run-status'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import type { BoardCard, BoardColumn, BranchStatus } from '@/lib/api/types'
 import { elapsedMs, formatCost, formatDuration, formatRelative, useNow } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
+import { RiskBadge } from '@/features/review/RiskBadge'
+import { formatWaiting, reviewBadgeText } from '@/features/review/lib'
 import { CardMenu } from './CardMenu'
 import { useBoardCtx } from './context'
-import { failReason, isMifalLabel } from './lib'
+import { failReason, isDraggable, isMifalLabel } from './lib'
 
 const MAX_LABELS = 3
 
 function Elapsed({ startedAt }: { startedAt: string | null }) {
   const now = useNow(true)
   return <span className="tabular-nums">{formatDuration(elapsedMs(startedAt, null, now))}</span>
+}
+
+/** "waiting 3d", re-rendered every 30 s. */
+function Waiting({ since }: { since: string | null }) {
+  const now = useNow(true, 30_000)
+  return <span className="tabular-nums" data-testid="review-waiting">{formatWaiting(since, now)}</span>
 }
 
 function Avatar({ login }: { login: string | null }) {
@@ -118,6 +126,9 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
   const running = run?.status === 'running'
   const isFailed = column?.kind === 'failed'
   const isDone = column?.kind === 'done'
+  const isReview = column?.kind === 'review'
+  const review = run?.review ?? null
+  const canDrag = ctx.dnd && isDraggable(column)
   const feedback = run?.kind === 'feedback' || card.feedback_pending
   const open = () => ctx.openCard(card.number, run && run.kind !== 'explore' ? { ticket: run.ticket, seq: run.seq } : null)
 
@@ -142,11 +153,11 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
         {...dragProps}
         className={cn(
           'flex w-full min-w-0 flex-col gap-2 rounded-lg p-3 text-left outline-none md:touch-manipulation',
-          ctx.dnd && 'md:cursor-grab md:active:cursor-grabbing',
+          canDrag && 'md:cursor-grab md:active:cursor-grabbing',
         )}
       >
         {/* the first two lines leave room for the absolutely positioned menu button */}
-        <span className="flex min-h-5 items-center gap-1.5 pr-7 text-xs text-muted-foreground max-md:pr-10">
+        <span className="flex min-h-5 flex-wrap items-center gap-x-1.5 gap-y-1 pr-7 text-xs text-muted-foreground max-md:pr-10">
           <span className="font-mono font-medium">#{card.number}</span>
           {feedback && (
             <span className="inline-flex items-center gap-1 rounded-full bg-status-warn/12 px-1.5 py-px text-[11px] font-medium text-status-warn ring-1 ring-status-warn/25 ring-inset">
@@ -171,6 +182,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
               <LockIcon className="size-3" aria-hidden /> claimed
             </span>
           )}
+          {run?.risk && <RiskBadge risk={run.risk} testId={`risk-${card.number}`} />}
           {run?.attempt_label && (
             <span className="rounded-full bg-status-warn/12 px-1.5 py-px text-[11px] font-medium text-status-warn ring-1 ring-status-warn/25 ring-inset">
               {run.attempt_label}
@@ -188,7 +200,31 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
             <span className="tabular-nums">{formatCost(run.cost_usd)}</span>
           </span>
         )}
-        {run && run.status === 'queued' && (
+        {run && running && run.research && (
+          <span
+            data-testid={`research-${card.number}`}
+            className="inline-flex w-fit items-center gap-1 rounded-full bg-violet-500/12 px-1.5 py-px text-[11px] font-medium text-violet-600 ring-1 ring-violet-500/25 ring-inset dark:text-violet-400"
+          >
+            <FlaskConicalIcon className="size-3" aria-hidden /> Research {run.research[0]}/{run.research[1]}
+          </span>
+        )}
+        {run && review && (
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground" data-testid={`review-${card.number}`}>
+            <span
+              data-kind={review.kind}
+              className="inline-flex items-center gap-1 rounded-full bg-brand/10 px-1.5 py-px text-[11px] font-medium text-brand ring-1 ring-brand/25 ring-inset"
+              title={review.node_name}
+            >
+              <HandIcon className="size-3" aria-hidden /> {reviewBadgeText(review.kind, review.questions)}
+            </span>
+            {review.answered ? (
+              <span className="inline-flex items-center gap-1.5 text-foreground/80"><StatusDot status="queued" /> Resuming…</span>
+            ) : (
+              <Waiting since={review.since} />
+            )}
+          </span>
+        )}
+        {run && run.status === 'queued' && !review?.answered && (
           <span className="flex items-center gap-2 text-xs text-muted-foreground">
             <StatusDot status="queued" /> Queued
           </span>
@@ -220,7 +256,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
 
       {!overlay && <CardMenu card={card} column={column} className="absolute top-1.5 right-1.5" />}
 
-      {!overlay && (isDone && run?.pr || isFailed) && (
+      {!overlay && (isDone && run?.pr || isFailed || (isReview && review && !review.answered)) && (
         <div className="flex items-center gap-2 px-3 pb-3 max-md:pb-3.5">
           {isDone && run?.pr && (
             <a
@@ -232,6 +268,11 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
             >
               <GitPullRequestIcon /> PR #{run.pr.number} <ExternalLinkIcon className="size-3 text-muted-foreground" />
             </a>
+          )}
+          {isReview && review && !review.answered && (
+            <Button size="sm" className="max-md:h-9" data-testid={`answer-${card.number}`} onClick={() => ctx.openReview(card.number)}>
+              <MessageSquareReplyIcon /> Answer
+            </Button>
           )}
           {isFailed && (
             <Button variant="outline" size="sm" className="max-md:h-9" data-testid={`retry-${card.number}`} onClick={() => ctx.actions.retry(card.number, 'scratch')}>

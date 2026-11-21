@@ -6,6 +6,8 @@ import copy
 import re
 from typing import Any
 
+from pydantic import BaseModel
+
 from ..agents import AgentMeta
 from ..schemas import (
     AgentNode,
@@ -13,7 +15,13 @@ from ..schemas import (
     ExplorerOutput,
     Finding,
     JoinNode,
+    MAX_PLANNER_QUESTIONS,
+    PlannerOutput,
+    ResearchFinding,
+    ResearchItem,
+    Risk,
     RuntimeLimits,
+    StepReview,
     VerdictOutput,
     WorkflowGraph,
 )
@@ -36,7 +44,7 @@ _SEVERITY_TITLE: dict[str, str] = {
 
 def resolve_role(node: AgentNode, graph: WorkflowGraph | None, meta: AgentMeta | None) -> AgentRole:
     """`meta.role`, else reviewer when the node's `done` edge leads to a join, else coder."""
-    if meta is not None and meta.role is not None:
+    if meta is not None and meta.role is not None:  # incl. "researcher"
         return meta.role
     if graph is not None:
         join_ids = {n.id for n in graph.nodes if isinstance(n, JoinNode)}
@@ -48,6 +56,8 @@ def resolve_role(node: AgentNode, graph: WorkflowGraph | None, meta: AgentMeta |
 def tools_for(role: AgentRole, meta: AgentMeta | None) -> list[str]:
     if meta is not None and meta.tools:
         return list(meta.tools)
+    if role == "researcher":
+        return research_tools(False)
     return list(WRITE_TOOLS if is_write_role(role) else READ_ONLY_TOOLS)
 
 
@@ -85,7 +95,7 @@ def _simplify(node: Any, defs: dict[str, Any]) -> Any:
     return out
 
 
-def _schema_of(model: type[VerdictOutput] | type[ExplorerOutput]) -> dict[str, Any]:
+def _schema_of(model: type[BaseModel]) -> dict[str, Any]:
     raw = model.model_json_schema()
     return _simplify(raw, raw.get("$defs", {}))
 
@@ -161,53 +171,107 @@ def _clip(line: str, max_len: int) -> str:
 
 
 # --------------------------------------------------------------------------------------------
-# Phase 5 (docs/research-review.md §3–§5) — STUBS: S2 implements
+# Phase 5 (docs/research-review.md §3-§5)
 # --------------------------------------------------------------------------------------------
 
 RESEARCH_WEB_TOOLS: list[str] = ["WebSearch", "WebFetch"]
 CURL_TOOL = "Bash(curl:*)"
+RESEARCH_SCHEMA: dict[str, Any] = _schema_of(ResearchFinding)
+_PLANNER_BASE: dict[str, Any] = _schema_of(PlannerOutput)
 
 
 def planner_schema(options: list[str], max_research: int) -> dict[str, Any]:
     """JSON schema of PlannerOutput with `next.enum` = `options` (always includes "code") and list caps."""
-    raise NotImplementedError
+    opts = ["code"] + [o for o in options if o != "code"]
+    schema = copy.deepcopy(_PLANNER_BASE)
+    props = schema["properties"]
+    props["next"] = {"type": "string", "enum": opts, "description": "What happens after this plan."}
+    props["research_questions"] = {
+        "type": "array", "items": {"type": "string"}, "maxItems": max(max_research, 1),
+        "description": f"next=research: 1 to {max(max_research, 1)} focused questions for the researchers.",
+    }
+    props["questions"] = {
+        "type": "array", "items": {"type": "string"}, "maxItems": MAX_PLANNER_QUESTIONS,
+        "description": f"next=ask: 1 to {MAX_PLANNER_QUESTIONS} questions for the person.",
+    }
+    return schema
 
 
 def normalize_planner(out: Any, options: list[str], max_research: int) -> tuple[Any, str | None]:
     """(PlannerOutput fixed up, note): an unavailable `next` or an empty question list becomes `code`; lists are
     trimmed (research to `max_research`, questions to MAX_PLANNER_QUESTIONS). `note` explains a downgrade."""
-    raise NotImplementedError
+    research = [q.strip() for q in out.research_questions if q.strip()][: max(max_research, 0)]
+    questions = [q.strip() for q in out.questions if q.strip()][:MAX_PLANNER_QUESTIONS]
+    nxt, note = out.next, None
+    if nxt == "research" and ("research" not in options or not research):
+        nxt = "code"
+        note = "Planner asked for research, which is not available here; continuing to code"
+        if "research" in options:
+            note = "Planner asked for research without questions; continuing to code"
+    elif nxt == "ask" and ("ask" not in options or not questions):
+        nxt = "code"
+        note = "Planner asked the person, which is not available here; continuing to code"
+        if "ask" in options:
+            note = "Planner asked the person without questions; continuing to code"
+    fixed = out.model_copy(update={
+        "next": nxt,
+        "research_questions": research if nxt == "research" else [],
+        "questions": questions if nxt == "ask" else [],
+    })
+    return fixed, note
 
 
 def fallback_planner(text: str) -> Any:
     """PlannerOutput when the planner returned no valid structured output: plan_md = text, risk medium, next code."""
-    raise NotImplementedError
+    return PlannerOutput(
+        plan_md=text, risk=Risk(level="medium", note="The planner did not return a risk rank"), next="code",
+    )
 
 
 def research_tools(allow_curl: bool) -> list[str]:
     """READ_ONLY_TOOLS + WebSearch/WebFetch (+ Bash(curl:*))."""
-    raise NotImplementedError
+    return [*READ_ONLY_TOOLS, *RESEARCH_WEB_TOOLS, *([CURL_TOOL] if allow_curl else [])]
 
 
 def denied_tools_for(role: AgentRole, *, allow_curl: bool = False) -> list[str]:
     """DENIED_TOOLS minus what the role is granted (researcher: web tools, and curl when allowed)."""
-    raise NotImplementedError
+    if role != "researcher":
+        return list(DENIED_TOOLS)
+    granted = set(RESEARCH_WEB_TOOLS) | ({CURL_TOOL} if allow_curl else set())
+    return [t for t in DENIED_TOOLS if t not in granted]
 
 
 def resolve_effort(node_effort: str | None, meta: AgentMeta | None, default_effort: str | None) -> str | None:
-    """node → agent frontmatter `effort` → settings default → None."""
-    raise NotImplementedError
+    """node -> agent frontmatter `effort` -> settings default -> None."""
+    return node_effort or (meta.effort if meta is not None else None) or default_effort or None
 
 
-def render_research_md(items: list[Any]) -> str:
+def render_research_md(items: list[ResearchItem]) -> str:
     """Merged findings: `## <question>` per ResearchItem with answer, confidence and sources (failed: a note)."""
-    raise NotImplementedError
+    parts: list[str] = []
+    for it in sorted(items, key=lambda i: i.index):
+        lines = [f"## {it.question.strip()}", ""]
+        f = it.finding
+        if f is None:
+            lines.append("_This research agent failed; there is no answer._")
+        else:
+            lines += [f.answer_md.strip(), "", f"Confidence: {f.confidence}"]
+            if f.sources:
+                lines += ["", "Sources:"]
+                lines += [f"- [{s.title or s.url}]({s.url})" for s in f.sources]
+            else:
+                lines += ["", "Sources: none given"]
+        parts.append("\n".join(lines))
+    return "\n\n".join(parts).rstrip() + "\n" if parts else "_No research findings._\n"
 
 
-def render_review_md(review: Any, source_output: str | None) -> str:
+def render_review_md(review: StepReview, source_output: str | None) -> str:
     """What the person reads in a User review: instructions, then numbered questions or the source output."""
-    raise NotImplementedError
-
-
-#: JSON schema of ResearchFinding (S2 replaces with `_schema_of(ResearchFinding)`)
-RESEARCH_SCHEMA: dict[str, Any] = {}
+    parts: list[str] = []
+    if review.instructions and review.instructions.strip():
+        parts.append(review.instructions.strip())
+    if review.kind == "questions":
+        parts.append("\n".join(f"{i}. {q.strip()}" for i, q in enumerate(review.questions, 1)))
+    elif source_output and source_output.strip():
+        parts.append(source_output.strip())
+    return "\n\n".join(p for p in parts if p).rstrip() + "\n" if parts else ""

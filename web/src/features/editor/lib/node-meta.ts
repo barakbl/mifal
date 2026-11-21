@@ -1,4 +1,4 @@
-import { Bot, Flag, Merge, Play, ShieldCheck, type LucideIcon } from 'lucide-react'
+import { Bot, Flag, FlaskConical, Merge, MessageSquareMore, Play, ShieldCheck, type LucideIcon } from 'lucide-react'
 import type { NodeType, Outcome } from '@/lib/api/types'
 
 export interface NodeMeta {
@@ -44,12 +44,28 @@ export const NODE_META: Record<NodeType, NodeMeta> = {
     stripe: 'bg-node-end', tile: 'bg-node-end/15 text-node-end', text: 'text-node-end',
     selected: 'border-node-end ring-node-end/25', cssVar: 'var(--node-end)',
   },
+  research: {
+    label: 'Research', icon: FlaskConical,
+    description: 'Swarm of researchers that answer the Planner’s questions in parallel.',
+    stripe: 'bg-violet-500', tile: 'bg-violet-500/15 text-violet-600 dark:text-violet-400', text: 'text-violet-600 dark:text-violet-400',
+    selected: 'border-violet-500 ring-violet-500/25', cssVar: 'oklch(0.58 0.2 295)',
+  },
+  review: {
+    label: 'User review', icon: MessageSquareMore,
+    description: 'Pauses the run until someone answers in mifal or on GitHub.',
+    stripe: 'bg-teal-500', tile: 'bg-teal-500/15 text-teal-600 dark:text-teal-400', text: 'text-teal-600 dark:text-teal-400',
+    selected: 'border-teal-500 ring-teal-500/25', cssVar: 'oklch(0.62 0.12 185)',
+  },
 }
 
-export const NODE_TYPES: NodeType[] = ['start', 'agent', 'check', 'join', 'end']
+export const NODE_TYPES: NodeType[] = ['start', 'agent', 'check', 'join', 'end', 'research', 'review']
 
 export const OUTCOME_COLOR: Record<Outcome, string> = {
   pass: 'var(--node-start)',
   fail: 'var(--destructive)',
   done: 'var(--muted-foreground)',
+  research: 'oklch(0.62 0.2 295)',
+  ask: 'oklch(0.75 0.16 75)',
+  no_changes: 'oklch(0.6 0.03 255)',
+  answered: 'var(--node-start)',
 }

@@ -52,7 +52,7 @@ describe('TraceView', () => {
     setup()
     m.getStepFile.mockResolvedValue('FULL OUTPUT '.repeat(10))
     await userEvent.click(await screen.findByRole('button', { name: /Show full output \(54 KB\)/ }))
-    expect(m.getStepFile).toHaveBeenCalledWith('test', '42', 2, '13-coder', 'blobs/3.txt')
+    expect(m.getStepFile).toHaveBeenCalledWith('test', '42', 2, '13-coder', 'blobs/3.txt', null)
     expect(await screen.findByText(/FULL OUTPUT/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Show full output/ })).not.toBeInTheDocument()
   })

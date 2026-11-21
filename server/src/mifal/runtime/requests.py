@@ -13,7 +13,7 @@ import socket
 import time
 import uuid
 from datetime import datetime, timezone
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ValidationError
 
@@ -91,20 +91,29 @@ def release_lock(paths: RuntimePaths, mine: LockInfo) -> None:
         paths.lock.unlink(missing_ok=True)
 
 
+RequestAction = Literal["cancel", "retry", "explore", "answer", "close_review"]
+
+
 class ControlRequest(BaseModel):
     id: str
-    action: Literal["cancel", "retry", "explore"]
+    action: RequestAction
     number: int | None = None
     mode: Literal["scratch", "resume"] | None = None
     created_at: str
+    #: phase 5: `answer` carries an AnswerReviewRequest, `close_review` a CloseReviewRequest (as JSON objects)
+    payload: dict[str, Any] | None = None
+    source: Literal["ui", "github"] | None = None
+    author: str | None = None
 
 
 def write_request(
-    paths: RuntimePaths, action: Literal["cancel", "retry", "explore"], number: int | None = None,
-    mode: Literal["scratch", "resume"] | None = None,
+    paths: RuntimePaths, action: RequestAction, number: int | None = None,
+    mode: Literal["scratch", "resume"] | None = None, payload: dict[str, Any] | None = None,
+    source: Literal["ui", "github"] | None = None, author: str | None = None,
 ) -> ControlRequest:
     req = ControlRequest(
-        id=uuid.uuid4().hex, action=action, number=number, mode=mode, created_at=iso(datetime.now(timezone.utc))
+        id=uuid.uuid4().hex, action=action, number=number, mode=mode, created_at=iso(datetime.now(timezone.utc)),
+        payload=payload, source=source, author=author,
     )
     atomic_write(paths.requests_dir / f"{req.id}.json", req.model_dump_json())
     return req

@@ -105,7 +105,7 @@ export function filterOptions(cards: BoardCard[]): { labels: string[]; assignees
 
 export type CardAction =
   | 'send_ready' | 'move_backlog' | 'move_workflow' | 'cancel_run' | 'retry_scratch' | 'resume' | 'open_github' | 'open_run'
-  | 'open_pr'
+  | 'open_pr' | 'answer'
 
 /** Actions that make sense for a card in its current state (menu + keyboard). */
 export function availableActions(card: BoardCard, column: BoardColumn | undefined): CardAction[] {
@@ -119,6 +119,11 @@ export function availableActions(card: BoardCard, column: BoardColumn | undefine
   if (kind === 'ready') out.push('move_backlog')
   if (isFlowColumn(column)) {
     if (card.run && (card.run.status === 'running' || card.run.status === 'queued')) out.push('cancel_run')
+    out.push('move_backlog')
+  }
+  if (kind === 'review') {
+    // runtime-driven column: answer it, or hand it back (the waiting run is cancelled)
+    if (card.run?.review && !card.run.review.answered) out.push('answer')
     out.push('move_backlog')
   }
   if (kind === 'failed') {
@@ -185,6 +190,11 @@ export function planDrop(
 }
 
 /** Can the card be dropped onto the `target` column at all? (drives the drop affordance) */
+/** Cards of the Review column are runtime-driven: they can't be dragged out (answer them or use the menu). */
+export function isDraggable(column: Pick<BoardColumn, 'kind'> | undefined): boolean {
+  return column?.kind !== 'review'
+}
+
 export function canDropOn(board: Board, card: BoardCard, target: BoardColumn): boolean {
   const from = board.columns.find((c) => c.id === card.column)
   if (!from) return false

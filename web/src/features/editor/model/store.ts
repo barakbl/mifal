@@ -1,12 +1,12 @@
 import { createStore, type StoreApi } from 'zustand/vanilla'
 import type {
-  WorkflowGraph, NodeType, Outcome, Position,
+  WorkflowGraph, NodeType, Outcome, Position, Effort,
 } from '@/lib/api/types'
 import type { WorkflowEdge, WorkflowNode } from './graph-types'
 import {
   copySelection, pasteInto, type ClipboardPayload, type PasteResult,
 } from './clipboard'
-import { canConnect, freeOutcomes, type ConnectionCheck } from './connection'
+import { canConnect, freeOutcomes, type AgentRoles, type ConnectionCheck } from './connection'
 import { genEdgeId, newNode } from './ids'
 
 const MAX_HISTORY = 100
@@ -27,7 +27,19 @@ export type NodePatch = Partial<{
   final_label: string | null
   /** start node only: where PR-feedback runs begin (null = default) */
   feedback_target: string | null
+  /** agent / research nodes */
+  effort: Effort | null
+  /** research node */
+  max_agents: number
+  max_rounds: number
+  allow_curl: boolean
+  /** review node */
+  instructions: string | null
 }>
+
+/** Optional contract fields that may be absent from a stored node: patching them must still apply. */
+const OPTIONAL_KEYS: Record<string, readonly string[]> = { start: ['feedback_target'], agent: ['effort'] }
+const patchable = (n: { type: string }, k: string) => k in n || !!OPTIONAL_KEYS[n.type]?.includes(k)
 
 export type EdgePatch = Partial<Pick<WorkflowEdge, 'label' | 'max_retries' | 'outcome'>>
 
@@ -49,6 +61,9 @@ export interface EditorState {
   past: WorkflowGraph[]
   future: WorkflowGraph[]
   gesture: { key: string; at: number } | null
+  /** agent files with their roles (from the agents query), used for the outcome/role rules; null = not loaded */
+  agents: AgentRoles | null
+  setAgents: (agents: AgentRoles | null) => void
 
   // selection
   setSelection: (sel: Selection) => void
@@ -162,6 +177,8 @@ export function createEditorStore(
       past: [],
       future: [],
       gesture: null,
+      agents: null,
+      setAgents: (agents) => set({ agents }),
 
       setSelection: (sel) => {
         const cur = get().selection
@@ -199,12 +216,12 @@ export function createEditorStore(
         const cur = f.nodes.find((n) => n.id === id)
         if (!cur) return
         const changed = Object.entries(patch).some(
-          ([k, v]) => (k in cur || (k === 'feedback_target' && cur.type === 'start')) && JSON.stringify((cur as unknown as Record<string, unknown>)[k]) !== JSON.stringify(v),
+          ([k, v]) => patchable(cur, k) && JSON.stringify((cur as unknown as Record<string, unknown>)[k]) !== JSON.stringify(v),
         )
         if (!changed) return
         const next = mapNode(id, (n) => {
           const out = { ...n } as Record<string, unknown>
-          for (const [k, v] of Object.entries(patch)) if (k in n || (k === 'feedback_target' && n.type === 'start')) out[k] = v
+          for (const [k, v] of Object.entries(patch)) if (patchable(n, k)) out[k] = v
           return out as unknown as WorkflowNode
         })
         commit(next, opts?.coalesce ? { key: `text:${id}:${Object.keys(patch).join(',')}`, windowMs: TEXT_COALESCE_MS } : {})
@@ -272,10 +289,10 @@ export function createEditorStore(
       connect: (source, outcomeIn, target, extra) => {
         const f = get().graph
         // default: the first outcome with no connection yet, else the first one (parallel fan-out)
-        const all = freeOutcomes(f, source)
+        const all = freeOutcomes(f, source, undefined, get().agents)
         const used = new Set(f.edges.filter((e) => e.source === source).map((e) => e.outcome))
         const outcome = outcomeIn ?? all.find((o) => !used.has(o)) ?? all[0]
-        const check = canConnect(f, source, outcome, target)
+        const check = canConnect(f, source, outcome, target, undefined, get().agents)
         if (!check.ok) return check
         const edge: WorkflowEdge = {
           id: genEdgeId(f.edges.map((e) => e.id)),
@@ -294,7 +311,7 @@ export function createEditorStore(
         const source = change.source ?? cur.source
         const target = change.target ?? cur.target
         const outcome = change.outcome ?? cur.outcome
-        const check = canConnect(f, source, outcome, target, edgeId)
+        const check = canConnect(f, source, outcome, target, edgeId, get().agents)
         if (!check.ok) return check
         commit({ ...f, edges: f.edges.map((e) => (e.id === edgeId ? { ...e, source, target, outcome } : e)) })
         return { ok: true }
@@ -305,7 +322,7 @@ export function createEditorStore(
         const cur = f.edges.find((e) => e.id === id)
         if (!cur) return { ok: false, reason: 'Unknown connection' }
         if (patch.outcome && patch.outcome !== cur.outcome) {
-          const check = canConnect(f, cur.source, patch.outcome, cur.target, id)
+          const check = canConnect(f, cur.source, patch.outcome, cur.target, id, get().agents)
           if (!check.ok) return check
         }
         const next = { ...cur, ...patch }

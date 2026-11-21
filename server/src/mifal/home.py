@@ -19,7 +19,7 @@ from .schemas import (
     UpdateWorkflowTypeRequest,
     WorkflowType,
 )
-from .templates import has_template
+from .templates import template_count
 
 HOME_ENV = "MIFAL_HOME"
 GLOBAL_SETTINGS_KEY = "global_settings"
@@ -154,7 +154,7 @@ def _seed_builtin_types(engine: Engine) -> None:
 def _to_type(row: WorkflowTypeRow) -> WorkflowType:
     return WorkflowType(
         id=row.id, name=row.name, icon=row.icon, color=row.color,  # type: ignore[arg-type]
-        builtin=row.builtin, has_template=has_template(row.id),
+        builtin=row.builtin, has_template=template_count(row.id) > 0, template_count=template_count(row.id),
     )
 
 

@@ -36,14 +36,18 @@ from ..workflows import (
 from .build import build_ports
 from .bus import Bus
 from .executor import ExecEnv, RunExecutor, initial_frontier
-from .labels import DEFAULT_TRIGGER, FAILED, apply, on_failure, trigger_label
+from .labels import (
+    DEFAULT_TRIGGER, FAILED, NEEDS_INPUT, RISK_PREFIX, apply, final_label, on_continue, on_failure, on_success,
+    trigger_label,
+)
 from .paths import EXPLORE_TICKET, RuntimePaths
 from .redact import default_redactor
 from .ports import GhIssueDetail, Ports
 from .recovery import copy_step_folders, mark_stopped, plan_resume, recover_interrupted
 from .requests import ControlRequest, LockInfo, acquire_lock, release_lock, take_requests, write_request
 from .slots import RunSlots
-from .runindex import RunIndex, append_event, now_iso, save_record, summarize
+from .runindex import RunIndex, append_event, now_iso, save_record, save_step, summarize
+from .status_comment import StatusComment
 from .sync import Syncer, apply_issue, pick_default_workflow
 
 log = logging.getLogger("mifal.runtime")
@@ -344,8 +348,10 @@ class Runtime:
             if wid in active_ids or wid is None or number in self._issue_busy:
                 continue
             latest = self.index.latest_for_issue(number)
-            if latest is not None and latest.status in ("running", "interrupted"):
-                continue  # finishes first; the next pass clears the claim
+            if latest is not None and (
+                latest.status in ("running", "interrupted", "waiting") or (latest.status == "queued" and latest.started_at)
+            ):
+                continue  # finishes (or is answered, or continues after an answer) first; the next pass clears the claim
             remove = [claim_label(wid)]
             returned = latest is not None and latest.status == "queued"
             if returned:
@@ -533,7 +539,7 @@ class Runtime:
             self._wake.clear()
 
     def _priority(self, record: RunRecord, rows: dict[int, IssueRow]) -> tuple[Any, ...]:
-        if record.status in ("running", "interrupted"):  # recovered after a restart
+        if record.status in ("running", "interrupted") or record.started_at:  # recovered, or answered review
             return (0, record.created_at)
         if record.kind != "issue":
             return (1, record.created_at)
@@ -605,8 +611,12 @@ class Runtime:
         record.error = RunError(reason=reason, message=message)
         record.finished_at = now_iso()
         for s in record.steps:
-            if s.status == "running":
+            if s.status in ("running", "waiting"):
                 s.status = "cancelled"
+                s.finished_at = s.finished_at or record.finished_at
+        if status == "cancelled" and record.waiting_step:  # a cancelled review is where a resume picks up
+            record.error.step = record.waiting_step
+        record.waiting_step = None
         record.frontier, record.active = [], []
         save_record(self.paths, record)
         append_event(self.paths, record.ticket, record.seq, "run.finished", f"Run {record.seq} {status}: {message}")
@@ -614,12 +624,28 @@ class Runtime:
         self.bus.run(record.ticket, record.seq)
         self.bus.board()
 
+    async def _clear_labels_after_cancel(self, record: RunRecord) -> None:
+        """A run cancelled because its issue was closed: drop what it held (risk labels stay), no `failed` label."""
+        gh = self.ports.github
+        if gh is None or record.issue is None:
+            return
+        remove = [h for h in record.labels if not h.startswith(RISK_PREFIX)]
+        remove = list(dict.fromkeys([*remove, NEEDS_INPUT]))
+        try:
+            await asyncio.to_thread(gh.remove_labels, record.issue.number, remove)
+        except Exception as exc:  # noqa: BLE001 - the issue is closed; cosmetic
+            log.info("could not clean labels of closed #%s: %s", record.issue.number, exc)
+            return
+        record.labels = [h for h in record.labels if h not in remove]
+        save_record(self.paths, record)
+
     async def _relabel_failed(self, record: RunRecord) -> None:
         gh = self.ports.github
         if gh is None or record.issue is None:
             return
         trigger = self._trigger_for_snapshot(record)
-        change = on_failure(record.labels, trigger)
+        change = on_failure([h for h in record.labels if not h.startswith(RISK_PREFIX)], trigger)
+        change = type(change)(add=change.add, remove=tuple(dict.fromkeys((*change.remove, NEEDS_INPUT))))
         try:
             await asyncio.to_thread(gh.remove_labels, record.issue.number, list(change.remove))
             await asyncio.to_thread(gh.add_labels, record.issue.number, list(change.add))
@@ -649,6 +675,12 @@ class Runtime:
             await self.retry_issue(req.number, req.mode)
         elif req.action == "explore":
             await self.start_explore()
+        elif req.action == "answer" and req.number is not None and req.payload is not None:
+            await self.answer_review(
+                req.number, AnswerReviewRequest.model_validate(req.payload), source=req.source or "ui", author=req.author
+            )
+        elif req.action == "close_review" and req.number is not None:
+            await self.close_review(req.number, CloseReviewRequest.model_validate(req.payload or {}))
 
     async def _observer_loop(self) -> None:
         last = self.index.last_update()
@@ -671,7 +703,8 @@ class Runtime:
 
     def _active_run(self, number: int) -> RunRecord | None:
         latest = self.index.latest_for_issue(number)
-        return latest if latest is not None and latest.status in ("queued", "running", "interrupted") else None
+        active = ("queued", "running", "waiting", "interrupted")
+        return latest if latest is not None and latest.status in active else None
 
     async def cancel_issue(self, number: int) -> RunSummary:
         record = self._active_run(number)
@@ -870,15 +903,125 @@ class Runtime:
             s.add(row)
             s.commit()
 
-    # ---- phase 5: User review (docs/research-review.md §5) — STUBS: S1 implements -----------------------
+    # ---- phase 5: User review (docs/research-review.md §5) ----------------------------------------------
+
+    def _waiting_run(self, number: int) -> tuple[RunRecord, Any]:
+        """The issue's latest run and its waiting step, or `NotWaiting`."""
+        latest = self.index.latest_for_issue(number)
+        if latest is None or latest.status != "waiting":
+            raise NotWaiting(number)
+        step = next(
+            (s for s in latest.steps if s.id == latest.waiting_step and s.status == "waiting" and s.review is not None),
+            None,
+        ) or next((s for s in latest.steps if s.status == "waiting" and s.review is not None), None)
+        if step is None:
+            raise NotWaiting(number)
+        return latest, step
+
+    def _write_review(self, record: RunRecord, step: Any) -> None:
+        save_step(self.paths, record, step.index)
+        atomic_write(
+            self.paths.step_dir(record.ticket, record.seq, step.id) / "review.json",
+            default_redactor().text(step.review.model_dump_json(indent=1)),
+        )
 
     async def answer_review(
         self, number: int, req: AnswerReviewRequest, *, source: Literal["ui", "github"] = "ui",
         author: str | None = None,
     ) -> RunSummary:
         """Record the answer on the waiting step and queue the run to continue. `NotWaiting`; ValueError (empty)."""
-        raise NotImplementedError
+        record, step = self._waiting_run(number)
+        answers = [a.strip() for a in req.answers]
+        note = req.note.strip()
+        if not any(answers) and not note:
+            raise ValueError("Write an answer or a note")
+        if self._external is not None:
+            write_request(
+                self.paths, "answer", number=number, payload=req.model_dump(), source=source, author=author
+            )
+            return summarize(record.model_copy(update={"status": "queued"}))
+        async with self.issue_guard(number):
+            record, step = self._waiting_run(number)  # re-read: another answer may have won while we waited
+            review = step.review
+            review.answers, review.note = answers, note
+            review.answered_at, review.answer_source = now_iso(), source
+            review.answered_by = author if source == "github" else None
+            self._write_review(record, step)
+            record.status = "queued"
+            save_record(self.paths, record)
+            append_event(
+                self.paths, record.ticket, record.seq, "review.answered",
+                f"Answered {step.node_name}" + (f" by @{author}" if review.answered_by else " in mifal"),
+                step=step.id, source=source,
+            )
+            self.index.upsert(record)
+            self.bus.run(record.ticket, record.seq)
+            self.bus.step(record.ticket, record.seq, step.id)
+            self.bus.board()
+        self._wake.set()
+        return summarize(record)
 
     async def close_review(self, number: int, req: CloseReviewRequest) -> RunSummary:
         """"Close: nothing to do": end the waiting run as succeeded without a PR and close the GitHub issue."""
-        raise NotImplementedError
+        record, step = self._waiting_run(number)
+        if self._external is not None:
+            write_request(self.paths, "close_review", number=number, payload=req.model_dump())
+            return summarize(record.model_copy(update={"status": "succeeded"}))
+        gh = self.ports.github
+        if gh is None:
+            raise GitHubNotConfigured()
+        note = req.note.strip() or "Closed from mifal: nothing to do"
+        async with self.issue_guard(number):
+            record, step = self._waiting_run(number)
+            await asyncio.to_thread(gh.close_issue, number, note)  # first: a failure leaves the run waiting
+            now = now_iso()
+            step.review.closed = True
+            step.status, step.outcome, step.summary, step.finished_at = "succeeded", None, "Closed: nothing to do", now
+            started = datetime.fromisoformat(step.started_at) if step.started_at else None
+            if started is not None:
+                step.duration_ms = int((datetime.now(timezone.utc) - started).total_seconds() * 1000)
+            self._write_review(record, step)
+            try:
+                graph = load_graph_file(self.paths.run_snapshot(record.ticket, record.seq))
+            except (WorkflowInvalid, OSError):
+                graph = None
+            held = [h for h in record.labels if not h.startswith(RISK_PREFIX)]
+            final = final_label(graph)
+            add = list(dict.fromkeys([*on_success(held, final).add]))
+            remove = list(dict.fromkeys([*on_success(held, final).remove, *on_continue(held).remove, NEEDS_INPUT]))
+            claim = record.workflow_id
+            if claim:
+                remove.append(claim_label(claim))
+            try:
+                await asyncio.to_thread(gh.remove_labels, number, remove)
+                if add:
+                    await asyncio.to_thread(gh.add_labels, number, add)
+            except Exception as exc:  # noqa: BLE001 - the issue is closed; labels are cosmetic
+                log.warning("could not update labels of closed #%s: %s", number, exc)
+            record.labels = [h for h in record.labels if h not in remove] + [a for a in add if a not in record.labels]
+            record.status, record.finished_at, record.frontier, record.waiting_step = "succeeded", now, [], None
+            started_run = datetime.fromisoformat(record.started_at) if record.started_at else None
+            if started_run is not None:
+                record.duration_ms = int((datetime.now(timezone.utc) - started_run).total_seconds() * 1000)
+            record.active = []
+            self._set_claim(number, None, remove=remove, add=add, ready=False)
+            with Session(self.engine) as s:
+                row = s.get(IssueRow, number)
+                if row is not None:
+                    row.state = "closed"
+                    s.add(row)
+                    s.commit()
+            save_record(self.paths, record)
+            append_event(self.paths, record.ticket, record.seq, "step.finished", f"Finished {step.id}: {step.summary}", step=step.id, status="succeeded")
+            append_event(self.paths, record.ticket, record.seq, "run.finished", f"Run {record.seq} succeeded: closed, nothing to do", status="succeeded")
+            self.index.upsert(record)
+            self.bus.run(record.ticket, record.seq)
+            self.bus.step(record.ticket, record.seq, step.id)
+            self.bus.board()
+            if record.status_comment_id is not None:  # best effort: the status comment shows the final state
+                comment = StatusComment(
+                    gh, number, lambda: record, lambda *a, **k: None, 0.0, comment_id=record.status_comment_id
+                )
+                await comment.flush()
+        self._wake.set()
+        return summarize(record)

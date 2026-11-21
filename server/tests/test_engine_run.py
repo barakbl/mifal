@@ -153,9 +153,11 @@ def test_no_changes(tmp_path):
         n = h.issue()
         await h.run_to_idle()
         rec = h.record(n)
-        assert rec.status == "failed" and rec.error.reason == "no_changes"
+        # the workflow has a `no_changes` edge: the run waits at "Verify task" instead of failing
+        assert rec.status == "waiting" and rec.error is None
         assert not [s for s in rec.steps if s.node_name == "Coder" and s.commit]
-        assert set(h.labels(n)) == {"mifal:failed"}
+        assert next(s for s in rec.steps if s.status == "waiting").node_name == "Verify task"
+        assert "mifal:needs-input" in h.labels(n)
         await h.rt.stop()
 
     run(main())

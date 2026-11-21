@@ -2,10 +2,11 @@ import { memo, useCallback, useRef } from 'react'
 import { Handle, Position, useViewportStore, type NodeProps } from '@xyflow/react'
 import { AlertCircle, AlertTriangle } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { NODE_OUTCOMES, type Outcome } from '@/lib/api/types'
-import { useEditor, useView } from '../lib/context'
+import { RESEARCH_DEFAULT_MODEL, type Outcome } from '@/lib/api/types'
+import { useEditor, useEditorShallow, useView } from '../lib/context'
 import { useAgents, useChecks } from '../lib/queries'
 import { NODE_META, OUTCOME_COLOR } from '../lib/node-meta'
+import { OUTCOME_LABEL, outcomesFor } from '../model/connection'
 import { useEditorUi } from '../lib/ui-store'
 import type { FlowNode } from '../model/mapping'
 import type { DiffMark } from '../lib/diff'
@@ -29,7 +30,8 @@ function useSubtitle(node: FlowNode['data']['node']): { text: string; muted?: bo
       if (!node.agent) return { text: 'No agent selected', muted: true }
       const a = agents?.find((x) => x.file === node.agent)
       const model = node.model || a?.model
-      return { text: `${node.agent}${model ? ` · ${model}` : ''}` }
+      const effort = node.effort
+      return { text: `${node.agent}${model ? ` · ${model}` : ''}${effort ? ` · ${effort}` : ''}` }
     }
     case 'check': {
       if (node.check_id == null) return { text: 'No check selected', muted: true }
@@ -41,6 +43,13 @@ function useSubtitle(node: FlowNode['data']['node']): { text: string; muted?: bo
       return inputs ? { text: `waits for ${inputs} branch${inputs === 1 ? '' : 'es'}` } : { text: 'no incoming branches', muted: true }
     case 'end':
       return { text: node.final_label || 'no final label', muted: !node.final_label }
+    case 'research': {
+      const full = node.model || RESEARCH_DEFAULT_MODEL
+      const model = full.match(/opus|sonnet|haiku/)?.[0] ?? full
+      return { text: `≤${node.max_agents} agents · ${model}${node.effort ? ` · ${node.effort}` : ''}` }
+    }
+    case 'review':
+      return { text: 'Waits for you' }
   }
 }
 
@@ -88,7 +97,7 @@ function WorkflowNodeCardImpl({ id, data, selected }: NodeProps<FlowNode>) {
   const px = (n: number) => `${n / z}px`
   const showTile = !collapsed || z >= 0.42
   const sub = useSubtitle(node)
-  const outcomes = NODE_OUTCOMES[node.type]
+  const outcomes = useEditorShallow((s) => outcomesFor(node, s.graph, s.agents))
 
   // long-press (touch) opens the node action sheet
   const { readOnly } = useView()
@@ -219,7 +228,7 @@ function OutcomeRow({ outcome, used, collapsed }: { outcome: Outcome; used: bool
     <div className={cn('relative flex items-center justify-end gap-1.5 pr-4', collapsed ? 'h-4' : 'h-8 border-t border-border/70 last:rounded-b-2xl')}>
       {!collapsed && (
         <span className="font-mono text-[11px] font-medium leading-none text-muted-foreground" style={outcome === 'done' ? undefined : { color }}>
-          {outcome}
+          {OUTCOME_LABEL[outcome]}
         </span>
       )}
       <Handle

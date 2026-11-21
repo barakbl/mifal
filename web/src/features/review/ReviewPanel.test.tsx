@@ -1,0 +1,137 @@
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { renderWithProviders } from '@/features/runs/testUtils'
+import { api, HttpError } from '@/lib/api/client'
+import type { StepDetail, StepReview } from '@/lib/api/types'
+import { ReviewPanel } from './ReviewPanel'
+import { installMemoryStorage } from './testStorage'
+
+vi.mock('@/lib/api/client', async (orig) => {
+  const mod = await orig<typeof import('@/lib/api/client')>()
+  return { ...mod, api: { getStep: vi.fn(), answerReview: vi.fn(), closeReview: vi.fn(), moveIssue: vi.fn() } }
+})
+const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
+
+const review = (over: Partial<StepReview> = {}): StepReview => ({
+  kind: 'questions', questions: ['**Which** format?', 'Timezone?'], source_step: null, instructions: null, comment_id: 1, comment_at: null,
+  answers: [], note: '', answered_at: null, answered_by: null, answer_source: null, closed: false, ...over,
+})
+const detail = (r: StepReview, output: string | null = null) => ({ step: {}, output, trace_lines: 0, diff_files: null, verdict: null, result: null, review: r }) as unknown as StepDetail
+
+function open(r: StepReview = review(), output: string | null = null, props: Partial<React.ComponentProps<typeof ReviewPanel>> = {}) {
+  m.getStep.mockResolvedValue(detail(r, output))
+  const onOpenChange = vi.fn()
+  renderWithProviders(
+    <ReviewPanel open onOpenChange={onOpenChange} number={7} ticket="7" seq={2} stepId="05-ask" title="Pick a format" {...props} />,
+  )
+  return { onOpenChange }
+}
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  installMemoryStorage()
+})
+
+describe('ReviewPanel', () => {
+  it('questions: one textarea each, Send disabled until typed, sends trimmed answers and closes', async () => {
+    m.answerReview.mockResolvedValue({})
+    const { onOpenChange } = open()
+    const panel = await screen.findByTestId('review-panel')
+    expect(within(panel).getByText('Pick a format', { exact: false })).toBeInTheDocument()
+    expect(await within(panel).findByTestId('answer-1')).toBeInTheDocument()
+    expect(within(panel).getAllByRole('textbox', { name: /format|Timezone/ })).toHaveLength(2)
+    const send = within(panel).getByTestId('review-send')
+    expect(send).toBeDisabled()
+    await userEvent.type(within(panel).getByTestId('answer-1'), '  UTC ')
+    expect(send).toBeEnabled()
+    await userEvent.click(send)
+    await waitFor(() => expect(m.answerReview).toHaveBeenCalledWith('test', 7, { answers: ['', 'UTC'], note: '' }))
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
+  })
+
+  it('sends with Ctrl+Enter', async () => {
+    m.answerReview.mockResolvedValue({})
+    open()
+    await userEvent.type(await screen.findByTestId('answer-0'), 'ISO{Control>}{Enter}{/Control}')
+    await waitFor(() => expect(m.answerReview).toHaveBeenCalledTimes(1))
+  })
+
+  it('verify: shows the report and a single note', async () => {
+    m.answerReview.mockResolvedValue({})
+    open(review({ kind: 'verify', questions: [] }), '# Coder report\n\nNothing to change.')
+    expect(await screen.findByTestId('review-output')).toHaveTextContent('Nothing to change.')
+    expect(screen.queryByTestId('answer-0')).not.toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('Note'), 'Please look at the cache layer')
+    await userEvent.click(screen.getByTestId('review-send'))
+    await waitFor(() => expect(m.answerReview).toHaveBeenCalledWith('test', 7, { answers: [], note: 'Please look at the cache layer' }))
+  })
+
+  it('Close: nothing to do needs a second, in-panel confirmation', async () => {
+    m.closeReview.mockResolvedValue({})
+    const { onOpenChange } = open()
+    await userEvent.click(await screen.findByTestId('review-close'))
+    expect(m.closeReview).not.toHaveBeenCalled()
+    expect(screen.getByTestId('review-confirm')).toHaveTextContent('Close #7 with nothing to do?')
+    // Back returns to the form
+    await userEvent.click(screen.getByTestId('confirm-back'))
+    expect(screen.queryByTestId('review-confirm')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByTestId('review-close'))
+    await userEvent.type(screen.getByTestId('close-note'), 'Already fixed')
+    await userEvent.click(screen.getByTestId('confirm-close'))
+    await waitFor(() => expect(m.closeReview).toHaveBeenCalledWith('test', 7, { note: 'Already fixed' }))
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
+  })
+
+  it('Return to backlog confirms, then moves the issue', async () => {
+    m.moveIssue.mockResolvedValue({})
+    open()
+    await userEvent.click(await screen.findByTestId('review-backlog'))
+    expect(m.moveIssue).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByTestId('confirm-backlog'))
+    await waitFor(() => expect(m.moveIssue).toHaveBeenCalledWith('test', 7, { to: 'backlog' }))
+  })
+
+  it('409 not_waiting: says "Already answered", refreshes and keeps the panel open', async () => {
+    m.answerReview.mockRejectedValue(new HttpError(409, 'conflict', { reason: 'not_waiting' }))
+    const { onOpenChange } = open()
+    await userEvent.type(await screen.findByTestId('answer-0'), 'ISO')
+    const calls = m.getStep.mock.calls.length
+    await userEvent.click(screen.getByTestId('review-send'))
+    expect(await screen.findByTestId('review-stale')).toHaveTextContent('Already answered')
+    expect(screen.getByTestId('review-send')).toBeDisabled()
+    expect(onOpenChange).not.toHaveBeenCalled()
+    await waitFor(() => expect(m.getStep.mock.calls.length).toBeGreaterThan(calls))
+  })
+
+  it('keeps unsent drafts per step in localStorage and restores them', async () => {
+    open()
+    await userEvent.type(await screen.findByTestId('answer-0'), 'half a thought')
+    expect(window.localStorage.getItem('mifal:review-draft:test:7/2/05-ask')).toContain('half a thought')
+  })
+
+  it('restores a saved draft', async () => {
+    window.localStorage.setItem('mifal:review-draft:test:7/2/05-ask', JSON.stringify({ answers: ['saved', ''], note: '' }))
+    open()
+    expect(await screen.findByTestId('answer-0')).toHaveValue('saved')
+    expect(screen.getByTestId('review-send')).toBeEnabled()
+  })
+
+  it('shows "Reply on GitHub instead" only with a comment url', async () => {
+    open(review(), null, { commentUrl: 'https://github.com/a/b/issues/7#issuecomment-9' })
+    expect(await screen.findByTestId('review-github')).toHaveAttribute('href', 'https://github.com/a/b/issues/7#issuecomment-9')
+  })
+
+  it('an already answered step shows the answers read-only', async () => {
+    open(review({ answers: ['ISO', 'UTC'], answered_at: new Date().toISOString(), answered_by: 'octocat', answer_source: 'github' }))
+    expect(await screen.findByTestId('review-answered-by')).toHaveTextContent('Answered by @octocat on GitHub')
+    expect(screen.queryByTestId('review-send')).not.toBeInTheDocument()
+    expect(screen.getByText('UTC')).toBeInTheDocument()
+  })
+
+  it('shows an error with retry when the step cannot be loaded', async () => {
+    m.getStep.mockRejectedValue(new Error('boom'))
+    renderWithProviders(<ReviewPanel open onOpenChange={() => {}} number={7} ticket="7" seq={2} stepId="05-ask" />)
+    expect(await screen.findByTestId('review-error')).toHaveTextContent('boom')
+  })
+})

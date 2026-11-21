@@ -1,5 +1,5 @@
 // Shared status visuals for runs and steps (board cards, run view, flow strip).
-import { CircleCheckIcon, CircleDashedIcon, CircleSlashIcon, CircleXIcon, ClockIcon, LoaderCircleIcon, PauseCircleIcon } from 'lucide-react'
+import { CircleCheckIcon, CircleDashedIcon, CircleSlashIcon, CircleXIcon, ClockIcon, HandIcon, LoaderCircleIcon, PauseCircleIcon } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { RunStatus, StepStatus } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
@@ -22,6 +22,7 @@ export const STATUS_META: Record<AnyStatus, StatusMeta> = {
   queued: { label: 'Queued', icon: ClockIcon, text: 'text-status-idle', badge: 'bg-status-idle/12 text-status-idle ring-status-idle/25', solid: 'bg-status-idle' },
   pending: { label: 'Pending', icon: CircleDashedIcon, text: 'text-muted-foreground', badge: 'bg-muted text-muted-foreground ring-border', solid: 'bg-muted-foreground/40' },
   running: { label: 'Running', icon: LoaderCircleIcon, text: 'text-status-active', badge: 'bg-status-active/12 text-status-active ring-status-active/25', solid: 'bg-status-active', spin: true },
+  waiting: { label: 'Waiting for you', icon: HandIcon, text: 'text-brand', badge: 'bg-brand/12 text-brand ring-brand/30', solid: 'bg-brand' },
   succeeded: { label: 'Succeeded', icon: CircleCheckIcon, text: 'text-status-ok', badge: 'bg-status-ok/12 text-status-ok ring-status-ok/25', solid: 'bg-status-ok' },
   failed: { label: 'Failed', icon: CircleXIcon, text: 'text-status-fail', badge: 'bg-status-fail/12 text-status-fail ring-status-fail/25', solid: 'bg-status-fail' },
   cancelled: { label: 'Cancelled', icon: CircleSlashIcon, text: 'text-muted-foreground', badge: 'bg-muted text-muted-foreground ring-border', solid: 'bg-muted-foreground/60' },

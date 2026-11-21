@@ -76,7 +76,7 @@ export function CanvasContextMenu() {
     const id = menu.id
     const multi = store.getState().selection.nodes.length > 1
     items.push(
-      { label: 'Connect to…', icon: Cable, disabled: multi || !freeOutcomes(f, id).length, run: () => actions.openConnect(id) },
+      { label: 'Connect to…', icon: Cable, disabled: multi || !freeOutcomes(f, id, undefined, store.getState().agents).length, run: () => actions.openConnect(id) },
       { label: multi ? 'Duplicate selection' : 'Duplicate', icon: CopyPlus, shortcut: `${MOD_LABEL}D`, run: () => actions.duplicate(), separatorBefore: true },
       { label: 'Copy', icon: Copy, shortcut: `${MOD_LABEL}C`, run: () => void actions.copy() },
       { label: multi ? 'Delete selection' : 'Delete', icon: Trash2, shortcut: '⌫', destructive: true, run: () => actions.deleteSelection(), separatorBefore: true },

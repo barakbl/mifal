@@ -2,10 +2,13 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ChevronDownIcon, CircleAlertIcon, ClockIcon, CoinsIcon, ExternalLinkIcon, FolderIcon, GitBranchIcon, GitPullRequestIcon,
-  PlayIcon, RotateCcwIcon, SquareIcon, StepForwardIcon, TimerIcon,
+  MessageSquareReplyIcon, PlayIcon, RotateCcwIcon, SquareIcon, StepForwardIcon, TimerIcon,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { StatusBadge, StatusDot } from '@/components/run-status'
+import { ReviewPanel } from '@/features/review/ReviewPanel'
+import { RiskBadge } from '@/features/review/RiskBadge'
+import { RISK_STYLE } from '@/features/review/lib'
 import { useTypeMap } from '@/features/workflows/hooks'
 import { WorkflowTypeIcon } from '@/lib/workflow-style'
 import {
@@ -70,6 +73,7 @@ export function RunHeader({
   const live = r.status === 'running'
   const now = useNow(live)
   const [confirmCancel, setConfirmCancel] = useState(false)
+  const [answering, setAnswering] = useState(false)
   const isIssue = r.kind !== 'explore' && /^\d+$/.test(r.ticket)
   const issueNo = isIssue ? Number(r.ticket) : null
 
@@ -112,6 +116,7 @@ export function RunHeader({
   const err = r.error ? describeError(r.error) : null
   const terminal = r.status === 'failed' || r.status === 'cancelled'
   const outcome = outcomeLine(r)
+  const waitingStep = r.status === 'waiting' ? (r.waiting_step ?? r.steps.find((s) => s.status === 'waiting')?.id ?? null) : null
 
   return (
     <header className="space-y-3" data-testid="run-header">
@@ -140,6 +145,11 @@ export function RunHeader({
               <span className="truncate">{running.map((s) => s.node_name).join(', ')}</span>
             </span>
           )}
+          {r.status === 'waiting' && (
+            <span data-testid="waiting-note" className="inline-flex items-center gap-1.5 text-sm font-medium text-brand">
+              Waiting for your answer
+            </span>
+          )}
           {r.status === 'queued' && (
             <span className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
               <ClockIcon className="size-3.5" aria-hidden />
@@ -149,6 +159,14 @@ export function RunHeader({
           <RunPicker runs={runs} current={r.seq} onSelect={onSelectSeq} />
         </div>
       </div>
+
+      {r.risk && (
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1" data-testid="run-risk">
+          <span className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">Risk</span>
+          <RiskBadge risk={r.risk} testId="run-risk-badge" className="h-6 px-2 text-xs" />
+          {r.risk.note && <span className={cn('min-w-0 text-sm break-words', RISK_STYLE[r.risk.level].text)}>{r.risk.note}</span>}
+        </div>
+      )}
 
       {outcome && <p data-testid="run-outcome" className="text-sm text-muted-foreground">{outcome}</p>}
 
@@ -196,7 +214,12 @@ export function RunHeader({
           <FolderIcon />Copy run folder path
         </Button>
         <span className="mx-1 hidden h-5 w-px bg-border sm:block" aria-hidden />
-        {(r.status === 'running' || r.status === 'queued') && isIssue && (
+        {waitingStep && isIssue && (
+          <Button size="sm" data-testid="run-answer" onClick={() => setAnswering(true)}>
+            <MessageSquareReplyIcon />Answer
+          </Button>
+        )}
+        {(r.status === 'running' || r.status === 'queued' || r.status === 'waiting') && isIssue && (
           <Button variant="destructive" size="sm" onClick={() => setConfirmCancel(true)} disabled={cancel.isPending}>
             <SquareIcon />Cancel
           </Button>
@@ -226,6 +249,18 @@ export function RunHeader({
             )}
           </div>
         </div>
+      )}
+
+      {waitingStep && issueNo != null && (
+        <ReviewPanel
+          open={answering}
+          onOpenChange={setAnswering}
+          number={issueNo}
+          ticket={r.ticket}
+          seq={r.seq}
+          stepId={waitingStep}
+          title={r.issue?.title}
+        />
       )}
 
       <AlertDialog open={confirmCancel} onOpenChange={setConfirmCancel}>

@@ -1,9 +1,11 @@
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowRightIcon, ExternalLinkIcon, MessageSquareIcon, RotateCwIcon } from 'lucide-react'
+import { ArrowRightIcon, ExternalLinkIcon, MessageSquareIcon, MessageSquareReplyIcon, RotateCwIcon } from 'lucide-react'
 import { StatusBadge } from '@/components/run-status'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
+import { ReviewPanel } from '@/features/review/ReviewPanel'
 import { MarkdownPreview } from '@/features/editor/inspector/MarkdownPreview'
 import { api, qk } from '@/lib/api/client'
 import { formatCost, formatDuration, formatRelative } from '@/lib/format-run'
@@ -24,11 +26,15 @@ export function IssuePreviewSheet({
   onOpenRun: (ticket: string, seq: number) => void
 }) {
   const repo = useRepoId()
+  const [answering, setAnswering] = useState(false)
   const { data, isPending, isError, error, refetch, isFetching } = useQuery({
     queryKey: qk.issue(repo, number),
     queryFn: () => api.getIssue(repo, number),
     enabled: open,
   })
+  // the issue's latest run is parked at a User review: offer the answer panel
+  const latest = data?.runs.length ? data.runs.reduce((a, b) => (b.seq > a.seq ? b : a)) : null
+  const waiting = latest?.status === 'waiting' && latest.waiting_step ? latest : null
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
@@ -110,6 +116,17 @@ export function IssuePreviewSheet({
           )}
         </div>
 
+        {waiting && (
+          <ReviewPanel
+            open={answering}
+            onOpenChange={setAnswering}
+            number={number}
+            ticket={waiting.ticket}
+            seq={waiting.seq}
+            stepId={waiting.waiting_step!}
+            title={data?.title}
+          />
+        )}
         <div className="flex flex-col-reverse gap-2 border-t p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:flex-row sm:justify-end sm:p-4">
           <a
             href={data?.url ?? '#'}
@@ -120,6 +137,11 @@ export function IssuePreviewSheet({
           >
             <ExternalLinkIcon /> Open on GitHub
           </a>
+          {waiting && (
+            <Button className="max-md:h-11" data-testid="issue-sheet-answer" onClick={() => setAnswering(true)}>
+              <MessageSquareReplyIcon /> Answer
+            </Button>
+          )}
           {canSend && (
             <Button className="max-md:h-11" data-testid="issue-sheet-send" onClick={onSend}>
               <ArrowRightIcon /> Send to Ready

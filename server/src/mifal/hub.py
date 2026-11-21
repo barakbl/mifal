@@ -513,17 +513,22 @@ class Hub:
                 s.exec(select(IssueRow.number, IssueRow.state, IssueRow.labels_json, IssueRow.workflow_id)).all()
             )
             run_rows = s.exec(
-                select(RunRow.issue_number, RunRow.seq, RunRow.status, RunRow.pr_number, RunRow.workflow_id).where(
+                select(
+                    RunRow.issue_number, RunRow.seq, RunRow.status, RunRow.pr_number, RunRow.workflow_id,
+                    RunRow.started_at,
+                ).where(
                     col(RunRow.issue_number).is_not(None)
                 )
             ).all()
         # latest run per (issue, workflow); like the board, a claimed issue only counts runs of its own workflow
         # (or pre-workflow runs, workflow None): a run from before it was moved here is not this board's history
         latest_by: dict[tuple[int, str | None], tuple[int, str, int | None]] = {}
-        for number, seq, status, pr, wid in run_rows:
+        for number, seq, status, pr, wid, started_at in run_rows:
             if number is None:
                 continue
             key = (number, wid)
+            if status == "queued" and started_at:  # phase 5: a queued continuation of an answered review
+                status = "waiting"
             if key not in latest_by or seq > latest_by[key][0]:
                 latest_by[key] = (seq, status, pr)
 
@@ -555,7 +560,9 @@ class Hub:
             if state == "closed" and run is None:
                 continue
             status = run[1] if run else None
-            if status == "queued":
+            if status == "waiting":
+                c.review += 1
+            elif status == "queued":
                 c.ready += 1
             elif status in ("running", "interrupted"):
                 c.running += 1
@@ -578,6 +585,7 @@ class Hub:
             total.running += c.running
             total.failed += c.failed
             total.in_review += c.in_review
+            total.review += c.review
             total.done += c.done
         return total, list(per.values())
 

@@ -89,3 +89,39 @@ export function bigBoard(n = 200): Board {
   const cards = [...b.cards, ...extra]
   return { ...b, cards, columns: b.columns.map((c) => ({ ...c, count: cards.filter((x) => x.column === c.id).length })) }
 }
+
+/** A board with a Review column: two waiting cards (questions, verify), one answered ("Resuming…"), risk + research on others. */
+export function makeReviewBoard(): Board {
+  const b = makeBoard()
+  const reviewCol = column('review', 'Review', 'review', 'review')
+  const cards: BoardCard[] = [
+    ...b.cards,
+    card(20, 'review', {
+      title: 'Pick a date format for exports',
+      run: run({
+        ticket: '20', status: 'waiting', current: [], risk: { level: 'low', note: 'Pure formatting change' },
+        review: { step_id: '04-planner-questions', node_name: 'Planner questions', kind: 'questions', since: ago(3 * 24 * 60), questions: 3, answered: false, comment_url: 'https://github.com/acme/widgets/issues/20#issuecomment-1' },
+      }),
+    }),
+    card(21, 'review', {
+      title: 'Bump the payments client',
+      run: run({
+        ticket: '21', status: 'waiting', current: [], risk: { level: 'high', note: 'Touches billing' },
+        review: { step_id: '06-verify-task', node_name: 'Verify task', kind: 'verify', since: ago(30), questions: 0, answered: false, comment_url: null },
+      }),
+    }),
+    card(22, 'review', {
+      title: 'Answered and resuming',
+      run: run({
+        ticket: '22', status: 'queued', current: [],
+        review: { step_id: '04-planner-questions', node_name: 'Planner questions', kind: 'questions', since: ago(90), questions: 2, answered: true, comment_url: null },
+      }),
+    }),
+    card(23, 'node:planner', {
+      title: 'Research the flaky provider',
+      run: run({ ticket: '23', current: ['Research'], research: [4, 6], risk: { level: 'medium', note: 'Unknown API behaviour' } }),
+    }),
+  ]
+  const columns = [...b.columns.slice(0, 5), reviewCol, ...b.columns.slice(5)].map((c) => ({ ...c, count: cards.filter((x) => x.column === c.id).length }))
+  return { ...b, cards, columns }
+}

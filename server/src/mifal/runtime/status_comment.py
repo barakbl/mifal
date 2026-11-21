@@ -35,10 +35,13 @@ def fmt_duration(ms: int | None) -> str:
 def _step_line(step: StepRecord) -> str:
     name = step.node_name + (f" (try {step.attempt})" if step.attempt > 1 else "")
     dur = fmt_duration(step.duration_ms)
+    swarm = f" ({len(step.agents)} agents)" if step.node_type == "research" and step.agents else ""
+    if step.status == "waiting":
+        return f"- [ ] ⏸ **{name}** · Waiting for your answer"
     if step.status == "running":
-        return f"- [ ] **{name}** · running…"
+        return f"- [ ] **{name}**{swarm} · running…"
     if step.status == "succeeded":
-        return f"- [x] {name} · {dur}" + (f" · {step.summary}" if step.summary and step.node_type == "check" else "")
+        return f"- [x] {name}{swarm} · {dur}" + (f" · {step.summary}" if step.summary and step.node_type == "check" else "")
     if step.status == "failed":
         why = step.error.message if step.error else step.summary
         return f"- [ ] ✕ {name} · {dur}" + (f" · {why}" if why else "")
@@ -48,6 +51,9 @@ def _step_line(step: StepRecord) -> str:
 def render(record: RunRecord) -> str:
     lines = [marker(record.ticket, record.seq), f"### 🏭 mifal run {record.seq} · {record.status}", ""]
     lines += [_step_line(s) for s in sorted(record.steps, key=lambda s: s.index) if s.node_type != "start"]
+    if record.risk:
+        note = f" — {record.risk.note.strip()}" if record.risk.note.strip() else ""
+        lines += ["", f"**Risk:** {record.risk.level.capitalize()}{note}"]
     totals = [f"${record.cost_usd:.2f}"]
     if record.duration_ms is not None:
         totals.insert(0, fmt_duration(record.duration_ms))
@@ -127,7 +133,7 @@ class StatusComment:
             self._timer.cancel()
 
 
-# ---- phase 5 (docs/research-review.md §5) — STUBS: S2 implements ------------------------------------
+# ---- phase 5 (docs/research-review.md §5) ------------------------------------
 
 
 def review_marker(ticket: str, seq: int, step_id: str) -> str:
@@ -139,6 +145,21 @@ def is_mifal_comment(body: str) -> bool:
     return "<!-- mifal:" in body
 
 
+_REVIEW_HEADINGS = {
+    "questions": "mifal needs your input",
+    "verify": "mifal could not find anything to change — please verify the task",
+    "approval": "mifal is waiting for your review",
+}
+
+
 def render_review_comment(record: RunRecord, step: StepRecord, content_md: str) -> str:
     """The issue comment that asks: marker, questions (numbered) or the report (`content_md`), and how to answer."""
-    raise NotImplementedError
+    kind = step.review.kind if step.review else "approval"
+    return "\n".join([
+        review_marker(record.ticket, record.seq, step.id),
+        f"### {_REVIEW_HEADINGS[kind]}",
+        "",
+        content_md.strip(),
+        "",
+        "Reply to this comment on GitHub, or answer in mifal. Replying continues the run.",
+    ]) + "\n"

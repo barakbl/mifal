@@ -28,13 +28,16 @@ from ..config import Project
 from ..db import Check, CheckRun, IssueRow
 from ..schemas import (
     Activation, AgentNode, AgentRole, CheckNode, ExplorerOutput, Finding, FindingCounts, JoinNode, WorkflowEdge, WorkflowGraph,
-    JoinState, Outcome, RunError, RunRecord, RuntimeSettings, StartNode, StepRecord, StepStatus, TokenUsage,
-    VerdictOutput,
+    JoinState, Outcome, PlannerOutput, ResearchAgentRecord, ResearchFinding, ResearchItem, ResearchNode, ReviewNode,
+    RunError, RunRecord, RuntimeSettings, StartNode, StepRecord, StepReview, StepStatus, TokenUsage, VerdictOutput,
 )
-from .brief import Brief, BriefContext, FeedbackBrief, build_brief
+from .brief import Brief, BriefContext, FeedbackBrief, ResearchBriefContext, build_brief, build_research_brief
 from .bus import Bus
 from .deliver import DeliverEnv, RunFailure, deliver
-from .labels import LabelChange, apply, final_label, on_edge, on_failure, on_start, on_success, trigger_label
+from .labels import (
+    RISK_PREFIX, LabelChange, apply, final_label, on_continue, on_edge, on_failure, on_risk, on_start, on_success,
+    on_wait, trigger_label,
+)
 from .paths import (
     DIFF_PATCH, OUTPUT_MD, PROMPT_MD, RESULT_JSON, STDERR_LOG, STDOUT_LOG, TRACE_JSONL, VERDICT_JSON,
     RuntimePaths, issue_branch, step_id,
@@ -43,17 +46,23 @@ from .trace import TraceWriter
 from .ports import AgentRequest, AgentResult, CheckRequest, GhIssueDetail, GitError, GitHubError, Ports
 from .redact import Redactor
 from .roles import (
-    EXPLORER_SCHEMA, VERDICT_SCHEMA, first_line_summary, is_write_role, merge_findings, render_verdict_md,
-    resolve_role, step_limits, tools_for,
+    EXPLORER_SCHEMA, RESEARCH_SCHEMA, VERDICT_SCHEMA, denied_tools_for, fallback_planner, first_line_summary,
+    is_write_role, merge_findings, normalize_planner, planner_schema, render_research_md, render_review_md,
+    render_verdict_md, research_tools, resolve_effort, resolve_role, step_limits, tools_for,
 )
 from .runindex import RunIndex, append_event, now_iso, save_record, save_step
-from .status_comment import StatusComment
+from .status_comment import StatusComment, render_review_comment
 
 log = logging.getLogger("mifal.runtime")
 
 EXPLORE_NODE = "explore"
 MATERIALIZE_NODE = "materialize"
 PROMPT_SEPARATOR = "\n\n---\n\n"
+PLANNER_JSON = "planner.json"
+RESEARCH_JSON = "research.json"
+REVIEW_JSON = "review.json"
+AGENTS_DIR = "agents"
+_PLANNER_OUTCOMES: dict[str, Outcome] = {"code": "done", "research": "research", "ask": "ask"}
 REPAIR_NOTE = (
     "\n\n## Repair\n\nYour previous reply did not contain a valid structured result. Reply again, this time "
     "returning only the required structured output that matches the schema."
@@ -251,12 +260,17 @@ class RunExecutor:
         r = self.record
         watcher: asyncio.Task[None] | None = None
         try:
-            if r.status == "queued":
+            if r.status == "queued" and r.started_at:
+                await self._continue()  # phase 5: answered User review
+            elif r.status == "queued":
                 await self._start()
             else:
                 self._begin_resumed()
             watcher = asyncio.create_task(self._watch())
-            await self._walk()
+            await self._finish_answered()
+            if await self._walk():
+                await self._park()
+                return
             await self._finish("succeeded")
         except RunFailure as f:
             await self._finish("cancelled" if f.reason == "cancelled" else "failed", f)
@@ -330,6 +344,61 @@ class RunExecutor:
             )
         self._save()
 
+    async def _continue(self) -> None:
+        """A queued run that had already started: its User review was answered (docs/research-review.md §5)."""
+        r, ports = self.record, self.env.ports
+        if r.kind != "explore":
+            if ports.git is None:
+                raise RunFailure("git_error", "This project is not a git repository")
+            if ports.github is None:
+                raise RunFailure("github_error", "No GitHub repository is configured")
+            assert r.issue is not None
+            base = r.base_branch or self.env.settings.base_branch or "main"
+            branch = r.branch or issue_branch(r.issue.number)
+            async with self.env.git_lock:
+                await self._git(ports.git.ensure_worktree, self.worktree, branch, f"origin/{base}", False)
+            self._load_issue()
+            self.comment = StatusComment(
+                ports.github, r.issue.number, lambda: self.record, self._event, self.env.comment_debounce_s,
+                comment_id=r.status_comment_id,
+            )
+            await self._apply_labels(lambda held: on_continue(held))
+        r.status = "running"
+        self._event("run.continued", f"Run {r.seq} continues after the answer")
+        self._save()
+
+    async def _finish_answered(self) -> None:
+        """Waiting steps whose review was answered finish as `answered` and the run walks on from them."""
+        r = self.record
+        for step in sorted(r.steps, key=lambda s: s.index):
+            review = step.review
+            if step.status != "waiting" or review is None or not review.answered_at:
+                continue
+            step.outcome = "answered"
+            step.summary = f"Answered by @{review.answered_by}" if review.answered_by else "Answered in mifal"
+            started = _parse_iso(step.started_at)
+            if started is not None:  # the wait counts: the step ran from its start until the answer
+                self._t0[step.id] = time.monotonic() - (datetime.now(timezone.utc) - started).total_seconds()
+            if r.waiting_step == step.id:
+                r.waiting_step = None
+            self._finish_step(step, "succeeded")
+            await self._traverse(step, "answered")
+
+    def _waiting_steps(self) -> list[StepRecord]:
+        return sorted((s for s in self.record.steps if s.status == "waiting"), key=lambda s: s.index)
+
+    async def _park(self) -> None:
+        """Nothing runs and a User review waits: end the executor without finishing the run (frees the slot)."""
+        r = self.record
+        waiting = self._waiting_steps()
+        r.status = "waiting"
+        r.waiting_step = waiting[0].id
+        r.frontier = []
+        self._event("run.waiting", f"Run {r.seq} waits for an answer at {waiting[0].node_name}", step=waiting[0].id)
+        self._save()
+        if self.comment is not None:
+            await self.comment.flush()
+
     def _load_issue(self) -> None:
         try:
             self._issue = GhIssueDetail.model_validate_json(
@@ -387,7 +456,8 @@ class RunExecutor:
 
     # ---- the walk --------------------------------------------------------------------------
 
-    async def _walk(self) -> None:
+    async def _walk(self) -> bool:
+        """Run the graph until nothing is left. True = parked: no task, no frontier and a User review is waiting."""
         r, env = self.record, self.env
         while self._abort is None:
             if r.frontier and not env.is_paused():
@@ -408,8 +478,11 @@ class RunExecutor:
         await self._drain()
         if self._abort is not None:
             raise self._abort
+        if not self._finished and self._waiting_steps():
+            return True
         if not self._finished:
             raise RunFailure("step_error", "The run ended without reaching the End node")
+        return False
 
     async def _drain(self) -> None:
         for t in list(self._tasks):
@@ -474,7 +547,7 @@ class RunExecutor:
         assert self.graph is not None
         node = self.graph.nodes[node_id]
         return (
-            node.type, node.name, node.agent if isinstance(node, AgentNode) else None,
+            node.type, node.name, node.agent if isinstance(node, (AgentNode, ResearchNode)) else None,
             node.check_id if isinstance(node, CheckNode) else None,
         )
 
@@ -489,6 +562,8 @@ class RunExecutor:
     async def _run_step(self, step: StepRecord) -> None:
         try:
             outcome = await self._execute(step)
+            if step.status == "waiting":  # a User review: the run parks (or other branches go on), no traversal
+                return
             step.outcome = outcome
             self._finish_step(step, "failed" if outcome == "fail" else "succeeded")
             self._check_cost(step)
@@ -521,8 +596,11 @@ class RunExecutor:
         assert self.graph is not None
         node = self.graph.nodes[step.node_id]
         if isinstance(node, AgentNode):
-            await self._run_agent(step, node)
-            return "done"
+            return await self._run_agent(step, node)
+        if isinstance(node, ResearchNode):
+            return await self._run_research(step, node)
+        if isinstance(node, ReviewNode):
+            return await self._run_review(step, node)
         if isinstance(node, CheckNode):
             return await self._run_check(step)
         if isinstance(node, JoinNode):
@@ -624,26 +702,42 @@ class RunExecutor:
     async def _call_agent(
         self, step: StepRecord, *, brief: Brief, role: AgentRole, meta: AgentMeta | None, cwd: Path,
         schema: dict[str, Any] | None, parse: Callable[[dict[str, Any] | None], Any | None],
+        agent: ResearchAgentRecord | None = None, tools: list[str] | None = None,
+        disallowed: list[str] | None = None,
     ) -> tuple[AgentResult, Any | None]:
-        """Run the agent (with one repair retry when a structured result is required but invalid)."""
+        """Run the agent (with one repair retry when a structured result is required but invalid).
+
+        `agent` targets a research sub-agent of `step`: its own folder, trace and accounting (also summed into the
+        step and the run)."""
         r = self.record
         step_dir = self.paths.step_dir(r.ticket, r.seq, step.id)
         max_turns, timeout_s = step_limits(meta, r.limits)
-        step.model = step.model or self.env.settings.default_model
-        writer = TraceWriter(step_dir, self.redactor, lambda n: self.env.bus.trace(r.ticket, r.seq, step.id, n))
+        if agent is not None:
+            step_dir = step_dir / agent.dir
+            step_dir.mkdir(parents=True, exist_ok=True)
+            model, effort, node_name = agent.model, agent.effort, f"{step.node_name} #{agent.index}"
+            on_line = lambda n: self.env.bus.trace(r.ticket, r.seq, step.id, n, agent.index)  # noqa: E731
+        else:
+            step.model = step.model or self.env.settings.default_model
+            model, effort, node_name = step.model, step.effort, step.node_name
+            on_line = lambda n: self.env.bus.trace(r.ticket, r.seq, step.id, n)  # noqa: E731
+        writer = TraceWriter(step_dir, self.redactor, on_line)
 
         async def once(note: str) -> AgentResult:
             prompt = brief.prompt + note
             self.redactor.write_text(step_dir / PROMPT_MD, brief.system_prompt + PROMPT_SEPARATOR + prompt)
             # announce the prompt and the live trace before the agent starts, so the run view can follow it
-            step.files.prompt = PROMPT_MD
-            step.files.trace = TRACE_JSONL
+            if agent is None:
+                step.files.prompt = PROMPT_MD
+                step.files.trace = TRACE_JSONL
             self._save(step)
             req = AgentRequest(
-                step_dir=step_dir, cwd=cwd, role=role, agent_file=step.agent, node_name=step.node_name,
-                system_prompt=brief.system_prompt, prompt=prompt, model=step.model or "", tools=tools_for(role, meta),
+                step_dir=step_dir, cwd=cwd, role=role, agent_file=step.agent, node_name=node_name,
+                system_prompt=brief.system_prompt, prompt=prompt, model=model or "",
+                tools=tools if tools is not None else tools_for(role, meta),
                 max_turns=max_turns, timeout_s=timeout_s, max_budget_usd=self._remaining_budget(step),
-                output_schema=schema, ticket=r.ticket, attempt=step.attempt,
+                output_schema=schema, ticket=r.ticket, attempt=step.attempt, effort=effort,
+                disallowed_tools=disallowed if disallowed is not None else denied_tools_for(role),
             )
             return await self.env.ports.agents.run(req, writer.sink)
 
@@ -651,14 +745,14 @@ class RunExecutor:
             result = await once("")
             parsed = parse(result.structured) if schema and result.status == "ok" else None
             if schema and result.status == "ok" and parsed is None:
-                self._event("info", f"{step.node_name} returned no valid structured result; retrying once")
+                self._event("info", f"{node_name} returned no valid structured result; retrying once")
                 result = _merge_results(result, await once(REPAIR_NOTE))
                 parsed = parse(result.structured) if result.status == "ok" else None
         finally:
             writer.close()
-            if not writer.lines:
+            if not writer.lines and agent is None:
                 step.files.trace = None
-        self._account(step, result)
+        self._account(step, result, agent)
         if result.status == "cancelled":
             if self._abort is not None:
                 raise asyncio.CancelledError
@@ -671,19 +765,44 @@ class RunExecutor:
             raise RunFailure("step_error", result.error or "The agent failed", step.id)
         return result, parsed
 
-    def _account(self, step: StepRecord, result: AgentResult) -> None:
+    def _account(self, step: StepRecord, result: AgentResult, agent: ResearchAgentRecord | None = None) -> None:
         r = self.record
         step.cost_usd += result.cost_usd
         step.num_turns = (step.num_turns or 0) + (result.num_turns or 0) if result.num_turns is not None else step.num_turns
-        for target in (step.tokens, r.tokens):
+        targets = [step.tokens, r.tokens]
+        if agent is not None:
+            agent.cost_usd += result.cost_usd
+            if result.num_turns is not None:
+                agent.num_turns = (agent.num_turns or 0) + result.num_turns
+            agent.model = result.model or agent.model
+            targets.append(agent.tokens)
+        for target in targets:
             target.input += result.tokens.input
             target.output += result.tokens.output
             target.cache_read += result.tokens.cache_read
             target.cache_write += result.tokens.cache_write
         r.cost_usd += result.cost_usd
-        step.model = result.model or step.model
+        if agent is None:
+            step.model = result.model or step.model
 
-    async def _run_agent(self, step: StepRecord, node: AgentNode) -> None:
+    def _planner_options(self, node: AgentNode) -> tuple[list[str], int, int]:
+        """(next options, research rounds left, question cap) of a planner node (docs/research-review.md §3)."""
+        assert self.graph is not None
+        options = ["code"]
+        research_left, max_research = 0, 10
+        edges = self.graph.out.get(node.id, [])
+        target = next((self.graph.nodes.get(e.target) for e in edges if e.outcome == "research"), None)
+        if isinstance(target, ResearchNode):
+            max_research = target.max_agents
+            used = sum(1 for s in self.record.steps if s.node_id == target.id and s.status not in ("interrupted", "pending"))
+            research_left = max(0, target.max_rounds - used)
+            if research_left > 0:
+                options.append("research")
+        if any(e.outcome == "ask" for e in edges):
+            options.append("ask")
+        return options, research_left, max_research
+
+    async def _run_agent(self, step: StepRecord, node: AgentNode) -> Outcome:
         r, env = self.record, self.env
         assert self.workflow is not None
         meta = load_agent_meta(env.project, node.agent) if node.agent else None
@@ -692,19 +811,26 @@ class RunExecutor:
         role = resolve_role(node, self.workflow, meta)
         step.role = role
         step.model = node.model or (meta.model if meta else None) or env.settings.default_model
+        step.effort = resolve_effort(node.effort, meta, env.settings.default_effort)  # type: ignore[assignment]
         reason, findings = self._upstream(step)
+        planner = role == "planner"
+        options, research_left, max_research = self._planner_options(node) if planner else (None, 0, 10)
         brief = build_brief(BriefContext(
             project=env.project, run=r, run_dir=self.run_dir, workflow=self.workflow, node=node, step=step, role=role,
             agent_body=meta.body if meta else "", issue=self._issue, worktree=self.worktree, reason=reason,
             findings=findings, feedback=self._feedback_brief(),
+            planner_options=options, research_left=research_left, max_research=max_research,
         ))
         reviewer = role == "reviewer"
-        result, verdict = await self._call_agent(
+        schema = VERDICT_SCHEMA if reviewer else planner_schema(options, max_research) if planner and options else None
+        result, parsed = await self._call_agent(
             step, brief=brief, role=role, meta=meta, cwd=self.worktree,
-            schema=VERDICT_SCHEMA if reviewer else None, parse=_parse_verdict,
+            schema=schema, parse=_parse_verdict if reviewer else _parse_planner,
         )
         step_dir = self.paths.step_dir(r.ticket, r.seq, step.id)
+        outcome: Outcome = "done"
         if reviewer:
+            verdict: VerdictOutput | None = parsed
             if verdict is None:
                 verdict = VerdictOutput(
                     verdict="request_changes", summary="The reviewer did not return a verdict.",
@@ -716,12 +842,186 @@ class RunExecutor:
             step.files.verdict = VERDICT_JSON
             self.redactor.write_text(step_dir / OUTPUT_MD, render_verdict_md(verdict))
             step.summary = _verdict_summary(verdict)
+        elif planner:
+            outcome = await self._finish_planner(step, step_dir, result, parsed, options or ["code"], max_research)
         else:
             self.redactor.write_text(step_dir / OUTPUT_MD, result.text)
             step.summary = first_line_summary(result.text)
         step.files.output = OUTPUT_MD
         if is_write_role(role):
             await self._commit_step(step, step_dir)
+            git, base = env.ports.git, r.base_sha
+            if (
+                git is not None and base and self.graph is not None
+                and any(e.outcome == "no_changes" for e in self.graph.out.get(node.id, []))
+                and not await self._git(git.has_diff, self.worktree, base)
+            ):
+                step.summary = step.summary or "No changes"
+                outcome = "no_changes"
+        return outcome
+
+    async def _finish_planner(
+        self, step: StepRecord, step_dir: Path, result: AgentResult, parsed: PlannerOutput | None,
+        options: list[str], max_research: int,
+    ) -> Outcome:
+        """Planner output: plan_md to output.md, the object to planner.json, the risk everywhere, `next` as outcome."""
+        if parsed is None:
+            self._event("info", f"{step.node_name} returned no valid structured result; using its text as the plan")
+            plan = fallback_planner(result.text)
+        else:
+            plan, note = normalize_planner(parsed, options, max_research)
+            if note:
+                self._event("info", f"{step.node_name}: {note}")
+        self.redactor.write_text(step_dir / OUTPUT_MD, plan.plan_md)
+        self.redactor.write_text(step_dir / PLANNER_JSON, plan.model_dump_json(indent=1))
+        step.files.planner = PLANNER_JSON
+        step.summary = first_line_summary(plan.plan_md)
+        step.risk = plan.risk
+        self.record.risk = plan.risk
+        await self._apply_labels(lambda held: on_risk(held, plan.risk.level))
+        return _PLANNER_OUTCOMES[plan.next]
+
+    # ---- step: research --------------------------------------------------------------------
+
+    def _planner_output(self, step: StepRecord | None) -> PlannerOutput | None:
+        if step is None or not step.files.planner:
+            return None
+        try:
+            raw = (self.paths.step_dir(self.record.ticket, self.record.seq, step.id) / step.files.planner).read_text(
+                encoding="utf-8"
+            )
+            return PlannerOutput.model_validate_json(raw)
+        except (OSError, ValueError):
+            return None
+
+    def _parent_step(self, step: StepRecord) -> StepRecord | None:
+        by_id = {s.id: s for s in self.record.steps}
+        return by_id.get(step.parents[0]) if step.parents else None
+
+    async def _run_research(self, step: StepRecord, node: ResearchNode) -> Outcome:
+        r, env = self.record, self.env
+        step.role = "researcher"
+        step.model = node.model or env.settings.default_model
+        step.effort = node.effort
+        planner = self._planner_output(self._parent_step(step))
+        questions = [q.strip() for q in (planner.research_questions if planner else []) if q.strip()][: node.max_agents]
+        if not questions:
+            step.summary = "No research questions"
+            return "done"
+        meta = load_agent_meta(env.project, node.agent) if node.agent else None
+        step.agents = [
+            ResearchAgentRecord(
+                index=i, question=q, status="pending", model=step.model, effort=node.effort, dir=f"{AGENTS_DIR}/{i:02d}",
+            )
+            for i, q in enumerate(questions, 1)
+        ]
+        step_dir = self.paths.step_dir(r.ticket, r.seq, step.id)
+        self._save(step)
+        outcomes = await asyncio.gather(*(self._research_one(step, node, meta, a, questions) for a in step.agents))
+        items = [ResearchItem(index=a.index, question=a.question, finding=f) for a, f in zip(step.agents, outcomes)]
+        self.redactor.write_text(step_dir / OUTPUT_MD, render_research_md(items))
+        self.redactor.write_text(step_dir / RESEARCH_JSON, json.dumps([i.model_dump(mode="json") for i in items], indent=1))
+        step.files.output, step.files.research = OUTPUT_MD, RESEARCH_JSON
+        answered = [i for i in items if i.finding is not None]
+        if not answered:
+            step.summary = f"0 of {len(items)} answered"
+            raise RunFailure("step_error", "All research agents failed", step.id)
+        sources = sum(len(i.finding.sources) for i in answered if i.finding)
+        step.summary = f"{len(answered)} of {len(items)} answered · {sources} sources"
+        return "done"
+
+    async def _research_one(
+        self, step: StepRecord, node: ResearchNode, meta: AgentMeta | None, agent: ResearchAgentRecord,
+        questions: list[str],
+    ) -> ResearchFinding | None:
+        """One research sub-agent; a failure marks only this agent (None), cancellation propagates."""
+        r, env = self.record, self.env
+        t0 = time.monotonic()
+        agent.status, agent.started_at = "running", now_iso()
+        self._save(step)
+        finding: ResearchFinding | None = None
+        try:
+            brief = build_research_brief(ResearchBriefContext(
+                project=env.project, run=r, run_dir=self.run_dir, node_name=step.node_name, step=step,
+                question=agent.question, index=agent.index, siblings=list(questions), issue=self._issue,
+                agent_body=meta.body if meta else "", allow_curl=node.allow_curl,
+            ))
+            result, finding = await self._call_agent(
+                step, brief=brief, role="researcher", meta=meta, cwd=self.worktree, schema=RESEARCH_SCHEMA,
+                parse=_parse_research, agent=agent, tools=research_tools(node.allow_curl),
+                disallowed=denied_tools_for("researcher", allow_curl=node.allow_curl),
+            )
+            step_dir = self.paths.step_dir(r.ticket, r.seq, step.id) / agent.dir
+            if finding is None:
+                agent.error = "The agent did not return a valid structured result"
+                agent.status = "failed"
+                self.redactor.write_text(step_dir / OUTPUT_MD, result.text)
+            else:
+                self.redactor.write_text(step_dir / OUTPUT_MD, finding.answer_md)
+                agent.summary = first_line_summary(finding.answer_md)
+                agent.sources = len(finding.sources)
+                agent.status = "succeeded"
+        except asyncio.CancelledError:
+            agent.status = "cancelled"
+            raise
+        except RunFailure as f:
+            agent.status, agent.error = "failed", f.message
+        except Exception as exc:  # one broken agent must not take the swarm down
+            log.exception("research agent %s of step %s crashed", agent.index, step.id)
+            agent.status, agent.error = "failed", f"{type(exc).__name__}: {exc}"
+        finally:
+            agent.finished_at = now_iso()
+            agent.duration_ms = int((time.monotonic() - t0) * 1000)
+            self._save(step)
+        return finding if agent.status == "succeeded" else None
+
+    # ---- step: user review -----------------------------------------------------------------
+
+    async def _run_review(self, step: StepRecord, node: ReviewNode) -> Outcome:
+        """Reach a User review: write what is asked, post the issue comment, wait (no traversal)."""
+        r, env = self.record, self.env
+        parent = self._parent_step(step)
+        planner = self._planner_output(parent) if parent is not None and parent.outcome == "ask" else None
+        if planner is not None and parent is not None and parent.role == "planner":
+            kind = "questions"
+        elif parent is not None and parent.role == "coder" and parent.outcome == "no_changes":
+            kind = "verify"
+        else:
+            kind = "approval"
+        source_text: str | None = None
+        if parent is not None:
+            try:
+                source_text = (self.paths.step_dir(r.ticket, r.seq, parent.id) / OUTPUT_MD).read_text(encoding="utf-8")
+            except OSError:
+                source_text = parent.summary or None
+        review = StepReview(
+            kind=kind, questions=list(planner.questions) if planner and kind == "questions" else [],  # type: ignore[arg-type]
+            source_step=parent.id if parent else None, instructions=node.instructions,
+        )
+        content = render_review_md(review, source_text)
+        step_dir = self.paths.step_dir(r.ticket, r.seq, step.id)
+        self.redactor.write_text(step_dir / OUTPUT_MD, content)
+        step.files.output = OUTPUT_MD
+        step.files.review = REVIEW_JSON
+        step.review = review
+        step.summary = "Waiting for your answer"
+        gh = env.ports.github
+        if gh is not None and r.issue is not None and r.kind != "explore":
+            posted_at = now_iso()
+            try:
+                review.comment_id = await asyncio.to_thread(
+                    gh.create_comment, r.issue.number, render_review_comment(r, step, content)
+                )
+                review.comment_at = posted_at
+            except GitHubError as exc:
+                self._event("error", f"Could not post the review comment: {exc}")
+        self.redactor.write_text(step_dir / REVIEW_JSON, review.model_dump_json(indent=1))
+        step.status = "waiting"
+        r.waiting_step = r.waiting_step or step.id
+        self._event("info", f"{step.node_name} waits for an answer", step=step.id, kind=kind)
+        await self._apply_labels(lambda held: on_wait(held))
+        self._save(step)
+        return "answered"
 
     async def _commit_step(self, step: StepRecord, step_dir: Path) -> None:
         git = self.env.ports.git
@@ -865,21 +1165,27 @@ class RunExecutor:
             elif r.error.step is None:
                 r.error.step = next((s.id for s in sorted(r.steps, key=lambda s: s.index) if s.error), None)
         for s in r.steps:
-            if s.status == "running":
+            if s.status in ("running", "waiting"):
                 self._finish_step(s, "cancelled")
+        r.waiting_step = None
         r.status = status  # type: ignore[assignment]
         r.finished_at = now_iso()
         started = _parse_iso(r.started_at)
         r.duration_ms = int((datetime.now(timezone.utc) - started).total_seconds() * 1000) if started else None
         r.frontier = []
         if status == "succeeded":
-            await self._apply_labels(lambda held: on_success(held, final_label(self.workflow)))
+            await self._apply_labels(lambda held: on_success(_without_risk(held), final_label(self.workflow)))
         else:
-            await self._apply_labels(lambda held: on_failure(held, trigger_label(self.workflow)))
+            await self._apply_labels(lambda held: on_failure(_without_risk(held), trigger_label(self.workflow)))
         self._event("run.finished", f"Run {r.seq} {status}" + (f": {failure.message}" if failure else ""), status=status)
         self._save()
         if self.comment is not None:
             await self.comment.flush()
+
+
+def _without_risk(held: list[str]) -> list[str]:
+    """Risk labels describe the issue and outlive the run: end-of-run label changes never remove them."""
+    return [h for h in held if not h.startswith(RISK_PREFIX)]
 
 
 def _parse_verdict(structured: dict[str, Any] | None) -> VerdictOutput | None:
@@ -892,5 +1198,19 @@ def _parse_verdict(structured: dict[str, Any] | None) -> VerdictOutput | None:
 def _parse_explorer(structured: dict[str, Any] | None) -> ExplorerOutput | None:
     try:
         return ExplorerOutput.model_validate(structured) if structured is not None else None
+    except ValueError:
+        return None
+
+
+def _parse_planner(structured: dict[str, Any] | None) -> PlannerOutput | None:
+    try:
+        return PlannerOutput.model_validate(structured) if structured is not None else None
+    except ValueError:
+        return None
+
+
+def _parse_research(structured: dict[str, Any] | None) -> ResearchFinding | None:
+    try:
+        return ResearchFinding.model_validate(structured) if structured is not None else None
     except ValueError:
         return None

@@ -1,5 +1,5 @@
 import { memo } from 'react'
-import { CheckIcon, ChevronRightIcon, CircleDashedIcon, XIcon } from 'lucide-react'
+import { CheckIcon, ChevronRightIcon, CircleDashedIcon, HandIcon, XIcon } from 'lucide-react'
 import { NODE_META } from '@/features/editor/lib/node-meta'
 import type { RunRecord } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
@@ -8,17 +8,19 @@ import type { ChipState, FlowColumn, FlowNode } from './lib/model'
 const STATE_STYLE: Record<ChipState, string> = {
   pending: 'border-dashed text-muted-foreground bg-transparent',
   running: 'border-status-active/50 bg-status-active/10 text-foreground',
+  waiting: 'border-brand/45 bg-brand/10 text-foreground',
   done: 'border-status-ok/35 bg-status-ok/8 text-foreground',
   failed: 'border-status-fail/45 bg-status-fail/10 text-foreground',
   warn: 'border-status-warn/45 bg-status-warn/10 text-foreground',
 }
-const STATE_LABEL: Record<ChipState, string> = { pending: 'pending', running: 'running', done: 'done', failed: 'failed', warn: 'changes requested' }
+const STATE_LABEL: Record<ChipState, string> = { pending: 'pending', running: 'running', waiting: 'waiting for you', done: 'done', failed: 'failed', warn: 'changes requested' }
 
 function StateMark({ state }: { state: ChipState }) {
   switch (state) {
     case 'done': return <CheckIcon className="size-3.5 text-status-ok" aria-hidden />
     case 'failed': return <XIcon className="size-3.5 text-status-fail" aria-hidden />
     case 'warn': return <XIcon className="size-3.5 text-status-warn" aria-hidden />
+    case 'waiting': return <HandIcon className="size-3.5 text-brand" aria-hidden />
     case 'running':
       return (
         <span className="relative flex size-2.5 items-center justify-center" aria-hidden>
@@ -59,7 +61,7 @@ function Endpoint({ label, state }: { label: string; state: ChipState }) {
   )
 }
 
-const GROUP_ORDER: ChipState[] = ['failed', 'running', 'warn', 'pending', 'done']
+const GROUP_ORDER: ChipState[] = ['failed', 'waiting', 'running', 'warn', 'pending', 'done']
 
 /** Phones: a parallel group as one chip (worst state wins) with a dot per branch; tapping jumps to the latest. */
 function GroupChip({ column, onSelect }: { column: FlowColumn; onSelect: (stepId: string) => void }) {
@@ -67,7 +69,7 @@ function GroupChip({ column, onSelect }: { column: FlowColumn; onSelect: (stepId
   const state = GROUP_ORDER.find((s) => s !== 'done' && states.includes(s)) ?? (states.every((s) => s === 'done') ? 'done' : 'pending')
   const target = [...column.nodes].reverse().find((n) => n.stepId)?.stepId ?? null
   const DOT: Record<ChipState, string> = {
-    pending: 'bg-muted-foreground/30', running: 'bg-status-active', done: 'bg-status-ok', failed: 'bg-status-fail', warn: 'bg-status-warn',
+    pending: 'bg-muted-foreground/30', running: 'bg-status-active', waiting: 'bg-brand', done: 'bg-status-ok', failed: 'bg-status-fail', warn: 'bg-status-warn',
   }
   return (
     <button
@@ -91,7 +93,7 @@ const Arrow = () => <ChevronRightIcon className="size-3.5 shrink-0 text-muted-fo
 
 export const FlowStrip = memo(function FlowStrip({ columns, status, onSelect }: { columns: FlowColumn[]; status: RunRecord['status']; onSelect: (stepId: string) => void }) {
   if (columns.length === 0) return null
-  const started = columns.some((c) => c.nodes.some((n) => n.state !== 'pending')) || status === 'running' || status === 'succeeded'
+  const started = columns.some((c) => c.nodes.some((n) => n.state !== 'pending')) || status === 'running' || status === 'waiting' || status === 'succeeded'
   const endState: ChipState = status === 'succeeded' ? 'done' : 'pending'
   return (
     <nav aria-label="Flow" data-testid="flow-strip" className="-mx-4 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0">
