@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-from pathlib import Path
 from collections.abc import Awaitable
+from pathlib import Path
 from typing import Annotated, Protocol
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -17,11 +17,17 @@ from sqlmodel import Session
 
 from .. import board as board_mod
 from .. import doctor as doctor_mod
-from .. import graph, settings as settings_mod
+from .. import graph
+from .. import settings as settings_mod
 from ..config import Project
 from ..db import IssueRow
 from ..runtime.bus import ScopedBus
-from ..runtime.engine import GitHubNotConfigured, IssueClaimedElsewhere, NotWaiting, WorkflowInactive
+from ..runtime.engine import (
+    GitHubNotConfigured,
+    IssueClaimedElsewhere,
+    NotWaiting,
+    WorkflowInactive,
+)
 from ..runtime.paths import (
     AGENTS_DIR,
     BLOB_RE,
@@ -42,29 +48,29 @@ from ..runtime.trace import read_trace
 from ..schemas import (
     STEP_ID_PATTERN,
     TICKET_PATTERN,
-    CheckRunResult,
     AnswerReviewRequest,
+    CheckRunResult,
     CloseReviewRequest,
     DiffFileStat,
     DoctorReport,
-    PlannerOutput,
-    ResearchItem,
-    StepReview,
-    WorkflowGraph,
     IssueComment,
     IssueDetail,
     MoveIssueRequest,
+    PlannerOutput,
+    RepoSettings,
+    RepoSettingsView,
+    ResearchItem,
     RetryRequest,
     RunDetail,
     RunEvent,
     RunRecord,
     RunSummary,
-    RepoSettings,
-    RepoSettingsView,
     RuntimeStatus,
     StepDetail,
+    StepReview,
     TracePage,
     VerdictOutput,
+    WorkflowGraph,
     WorkflowMeta,
 )
 from ..workflows import WorkflowInvalid, WorkflowStore

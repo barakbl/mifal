@@ -3,7 +3,13 @@ from __future__ import annotations
 import yaml
 
 from mifal.config import load_project
-from mifal.home import dispose_home_engines, global_settings_saved, load_global_settings, open_home, save_global_settings
+from mifal.home import (
+    dispose_home_engines,
+    global_settings_saved,
+    load_global_settings,
+    open_home,
+    save_global_settings,
+)
 from mifal.initialize import GITIGNORE, migrate_legacy, seed_repo
 from mifal.schemas import GlobalSettings
 

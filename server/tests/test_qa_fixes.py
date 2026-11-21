@@ -7,10 +7,10 @@ import json
 from unittest.mock import patch
 
 import pytest
-from sqlmodel import Session
-
 from api_helpers import R, StubRuntime, app_client, stub_factory
 from engine_stubs import Harness, ScriptedChecks, slow, wait_for
+from sqlmodel import Session
+
 from mifal.checks import scan_checks
 from mifal.config import Project
 from mifal.runtime.agent_fake import FakeAgentRunner

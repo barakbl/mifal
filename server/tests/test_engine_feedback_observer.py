@@ -6,9 +6,9 @@ import os
 import socket
 
 import pytest
+from engine_stubs import Harness, slow, wait_for
 from sqlmodel import Session, delete
 
-from engine_stubs import Harness, slow, wait_for
 from mifal.db import RunRow
 from mifal.runtime import requests as req
 from mifal.runtime.paths import RuntimePaths

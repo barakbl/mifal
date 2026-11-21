@@ -6,14 +6,25 @@ from __future__ import annotations
 import json
 
 import pytest
-
+from api_helpers import (
+    R,
+    StubRuntime,
+    add_issue,
+    app_client,
+    ctx_of,
+    iso_ago,
+    save_workflow,
+    step,
+    stub_factory,
+    write_run,
+)
 from conftest import wf_body
-from api_helpers import R, StubRuntime, add_issue, app_client, ctx_of, iso_ago, save_workflow, step, stub_factory, write_run
+
 from mifal import settings as settings_mod
 from mifal import templates as templates_mod
 from mifal.board import build_board, flow_columns
-from mifal.runtime.engine import NotWaiting
 from mifal.runtime.bus import EventBus
+from mifal.runtime.engine import NotWaiting
 from mifal.runtime.paths import RuntimePaths
 from mifal.schemas import (
     GlobalSettings,
@@ -80,8 +91,9 @@ def test_review_nodes_collapse_into_one_column():
 
 
 def claim(engine, *numbers):
-    from mifal.db import IssueRow
     from sqlmodel import Session
+
+    from mifal.db import IssueRow
     with Session(engine) as s:
         for n in numbers:
             row = s.get(IssueRow, n)
@@ -169,8 +181,9 @@ def test_hub_counts_review(project, api, engine):
     add_issue(engine, 2)
     write_run(project, engine, "1", 1, status="waiting", workflow_id="p5", started_at=iso_ago(9))
     write_run(project, engine, "2", 1, status="queued", workflow_id="p5", started_at=iso_ago(9))
-    from mifal.db import IssueRow
     from sqlmodel import Session
+
+    from mifal.db import IssueRow
     with Session(engine) as s:
         for n in (1, 2):
             row = s.get(IssueRow, n)

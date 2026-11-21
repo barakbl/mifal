@@ -7,6 +7,7 @@ import json
 from typing import Any
 
 from engine_stubs import Harness, wait_for
+
 from mifal.schemas import AnswerReviewRequest, CloseReviewRequest
 
 
@@ -617,6 +618,7 @@ def test_cancel_while_the_run_parks_is_not_lost(tmp_path):
     still cancels it (the executor's walk is already over, so the engine ends the parked run itself)."""
     async def main():
         import time as _time
+
         from mifal.schemas import MoveIssueRequest
 
         h = Harness(tmp_path, responses=ask_rules())
@@ -641,6 +643,57 @@ def test_cancel_while_the_run_parks_is_not_lost(tmp_path):
         assert rec.status == "cancelled" and rec.waiting_step is None
         assert next(s for s in rec.steps if s.node_name == "Planner questions").status == "cancelled"
         assert "mifal:needs-input" not in h.labels(n)
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_github_reply_from_mifals_own_login_counts(tmp_path):
+    """mifal often runs under the user's own `gh` login: their reply must answer (only markers mark mifal)."""
+    async def main():
+        h = Harness(tmp_path, responses=ask_rules())
+        await h.rt.start()
+        n = h.issue("Pick a format")
+        await h.rt.sync_now()
+        await wait_for(lambda: h.record(n).status == "waiting")
+        viewer = h.gh.repo().viewer_login
+        h.gh.add_comment(n, "ISO dates.", author=viewer)
+        await h.rt.sync_now()
+        await wait_for(lambda: h.record(n).status == "succeeded", timeout=30)
+        review = next(s for s in h.record(n).steps if s.node_name == "Planner questions").review
+        assert review.answer_source == "github" and review.answered_by == viewer and review.note == "ISO dates."
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_waiting_time_is_excluded_from_duration(tmp_path):
+    from datetime import datetime, timedelta, timezone
+
+    from mifal.runtime.runindex import run_duration_ms, save_record
+
+    async def main():
+        h = Harness(tmp_path, responses=ask_rules())
+        await h.rt.start()
+        n = h.issue("Pick a format")
+        await h.rt.sync_now()
+        await wait_for(lambda: h.record(n).status == "waiting")
+        rec = h.record(n)
+        assert rec.waiting_since is not None and rec.waited_ms == 0
+        # pretend the run has been waiting for an hour
+        hour_ago = datetime.now(timezone.utc) - timedelta(hours=1)
+        rec.waiting_since = hour_ago.isoformat()
+        rec.started_at = (hour_ago - timedelta(seconds=5)).isoformat()
+        save_record(h.paths, rec)
+        h.rt.index.upsert(rec)
+        live = run_duration_ms(h.record(n))
+        assert live is not None and live < 60_000  # ≈5 s of work, not an hour
+        await h.rt.answer_review(n, AnswerReviewRequest(note="ISO"))
+        rec = h.record(n)
+        assert rec.waiting_since is None and rec.waited_ms >= 3_600_000
+        await wait_for(lambda: h.record(n).status == "succeeded", timeout=30)
+        rec = h.record(n)
+        assert rec.duration_ms is not None and rec.duration_ms < 120_000 and rec.waited_ms >= 3_600_000
         await h.rt.stop()
 
     run(main())

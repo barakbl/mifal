@@ -14,9 +14,10 @@ import { failReason, isDraggable, isMifalLabel } from './lib'
 
 const MAX_LABELS = 3
 
-function Elapsed({ startedAt }: { startedAt: string | null }) {
+function Elapsed({ startedAt, waitedMs = 0 }: { startedAt: string | null; waitedMs?: number }) {
   const now = useNow(true)
-  return <span className="tabular-nums">{formatDuration(elapsedMs(startedAt, null, now))}</span>
+  const ms = elapsedMs(startedAt, null, now)
+  return <span className="tabular-nums">{formatDuration(ms == null ? null : Math.max(0, ms - waitedMs))}</span>
 }
 
 /** "waiting 3d", re-rendered every 30 s. */
@@ -201,7 +202,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
           <span className="flex items-center gap-2 text-xs text-muted-foreground">
             <StatusDot status="running" />
             <span className="min-w-0 flex-1 truncate text-foreground/80">{run.current.length ? run.current.join(' · ') : 'Starting…'}</span>
-            <Elapsed startedAt={run.started_at} />
+            <Elapsed startedAt={run.started_at} waitedMs={run.waited_ms ?? 0} />
             <span className="tabular-nums">{formatCost(run.cost_usd)}</span>
           </span>
         )}

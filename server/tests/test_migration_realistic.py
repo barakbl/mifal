@@ -15,10 +15,10 @@ import sqlite3
 
 import pytest
 import yaml
+from engine_stubs import Harness
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
-from engine_stubs import Harness
 from mifal.app import create_app
 from mifal.db import IssueRow, RepoRow, make_engine, utcnow
 from mifal.home import home_engine, open_home

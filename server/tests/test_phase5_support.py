@@ -8,6 +8,7 @@ from pathlib import Path
 import jsonschema
 import pytest
 from claude_agent_sdk import ClaudeAgentOptions
+from runner_helpers import Collector, agent_request
 
 from mifal import agents as agents_mod
 from mifal import graph as graph_mod
@@ -15,16 +16,38 @@ from mifal.config import Project
 from mifal.runtime import labels, roles
 from mifal.runtime.agent_fake import FakeAgentRunner
 from mifal.runtime.agent_sdk import build_options
-from mifal.runtime.brief import BriefContext, ResearchBriefContext, build_brief, build_research_brief
+from mifal.runtime.brief import (
+    BriefContext,
+    ResearchBriefContext,
+    build_brief,
+    build_research_brief,
+)
 from mifal.runtime.ports import GhIssueDetail
-from mifal.runtime.status_comment import is_mifal_comment, render, render_review_comment, review_marker
+from mifal.runtime.status_comment import (
+    is_mifal_comment,
+    render,
+    render_review_comment,
+    review_marker,
+)
 from mifal.schemas import (
-    AgentNode, PlannerOutput, ResearchFinding, ResearchItem, ResearchSource, Risk, RunRecord, StepRecord, StepReview,
+    AgentNode,
+    PlannerOutput,
+    ResearchFinding,
+    ResearchItem,
+    ResearchSource,
+    Risk,
+    RunRecord,
+    StepRecord,
+    StepReview,
 )
 from mifal.templates import (
-    UnknownTemplate, ensure_template_files, has_template, list_templates, load_template, template_count,
+    UnknownTemplate,
+    ensure_template_files,
+    has_template,
+    list_templates,
+    load_template,
+    template_count,
 )
-from runner_helpers import Collector, agent_request
 
 
 def run(runner, req):

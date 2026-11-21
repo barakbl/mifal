@@ -5,11 +5,12 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import Path as PathParam
 from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi import Path as PathParam
 from fastapi.responses import StreamingResponse
 
-from .. import __version__, doctor as doctor_mod
+from .. import __version__
+from .. import doctor as doctor_mod
 from .. import home as home_mod
 from .. import hub as hub_mod
 from .. import templates as templates_mod
@@ -17,9 +18,9 @@ from ..schemas import (
     TYPE_ID_PATTERN,
     AddRepoRequest,
     AddRepoResult,
+    CreateWorkflowTypeRequest,
     DoctorReport,
     GlobalSettings,
-    CreateWorkflowTypeRequest,
     Health,
     LastRepoRequest,
     PathCompletion,

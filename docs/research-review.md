@@ -192,6 +192,10 @@ ReviewNode { type: "review", id, name, position, instructions: string | null }  
   - Waiting runs are not in `RunIndex.active()` (the scheduler ignores them).
   - They never time out. `run_max_duration_s` only counts executor time, because the clock restarts when the run
     continues.
+  - Waiting time is not working time (decided after QA): parking sets `RunRecord.waiting_since`, and leaving the wait
+    (answer, close, cancel) adds it to `waited_ms` (`runindex.end_wait`). `duration_ms` and every live elapsed time
+    are start → finish (or now) minus the waits (`runindex.run_duration_ms`; web `runWorkMs`). `RunSummary` and
+    `CardRun` carry `waited_ms`, and the run header shows "Waited for you" next to Elapsed.
 - Answering, `Runtime.answer_review(number, AnswerReviewRequest, source, author)`:
   - It requires that the latest run is `waiting` (otherwise `NotWaiting`, 409 `not_waiting`) and at least one
     non-empty answer or note (422).
@@ -208,8 +212,9 @@ ReviewNode { type: "review", id, name, position, instructions: string | null }  
   - An observer process forwards the action as the control request `answer` (`requests.py`).
 - On GitHub: on each sync pass, every issue with a waiting run whose review has a `comment_id` is fetched
   (`get_issue`).
-  - Comments posted after the review comment whose author is not `viewer_login` and that carry no mifal marker are
-    the answer: their bodies joined, author = the first comment's author. "After" compares GitHub comment ids
+  - Comments posted after the review comment that carry no mifal marker are the answer, whoever wrote them —
+    including mifal's own `viewer_login`, because mifal usually runs under the user's own `gh` login (decided after
+    QA): their bodies joined, author = the first comment's author. "After" compares GitHub comment ids
     (they grow over time), so clock skew between this machine and GitHub cannot drop a reply; `comment_at` is only
     the fallback for a comment without an id. Every comment mifal posts on an issue carries a marker.
   - An answered run that has not continued yet (a queued continuation) whose issue closes on GitHub is cancelled like

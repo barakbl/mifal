@@ -13,7 +13,6 @@ from .agents import InvalidAgentFile, safe_agent_path
 from .config import Project
 from .schemas import WorkflowGraph, WorkflowTemplateInfo
 
-
 _ROOT = ("seeds", "templates")
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 

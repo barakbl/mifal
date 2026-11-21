@@ -501,6 +501,10 @@ class RunRecord(BaseModel):
     #: phase 5: the latest planner risk of the run; the User review step the run is parked at (status waiting)
     risk: Risk | None = None
     waiting_step: str | None = None
+    #: phase 5: time spent parked at User reviews (finished waits) and the start of the current wait;
+    #: `duration_ms` excludes both (working time only)
+    waited_ms: int = 0
+    waiting_since: str | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -583,6 +587,7 @@ class RunSummary(BaseModel):
     workflow_version: int | None = None
     risk: Risk | None = None  # phase 5
     waiting_step: str | None = None  # phase 5
+    waited_ms: int = 0  # phase 5: finished waits at User reviews (excluded from duration_ms)
 
     @model_validator(mode="before")
     @classmethod
@@ -634,6 +639,7 @@ class CardRun(BaseModel):
     pr: PrRef | None = None
     risk: Risk | None = None  # phase 5
     review: CardReview | None = None  # phase 5
+    waited_ms: int = 0  # phase 5: excluded from live elapsed time (started_at → now − waited_ms)
     #: phase 5: research step running: "Research 4/6" (agents finished / total)
     research: tuple[int, int] | None = None
 

@@ -12,7 +12,6 @@ from pathlib import Path
 
 import yaml
 from pydantic import ValidationError
-
 from sqlalchemy import Engine
 from sqlmodel import Session
 
@@ -23,9 +22,9 @@ from .schemas import (
     NODE_OUTCOMES,
     AgentRole,
     CheckSummary,
+    ValidationIssue,
     WorkflowGraph,
     WorkflowNode,
-    ValidationIssue,
 )
 from .workflows import WorkflowInvalid
 

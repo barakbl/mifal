@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import pytest
-
 from api_helpers import R, add_repo_dir, app_client, ctx_of, stub_factory
 from conftest import minimal_graph, wf_body
 

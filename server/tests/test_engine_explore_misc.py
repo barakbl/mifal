@@ -2,14 +2,20 @@ from __future__ import annotations
 
 import asyncio
 
-
 from engine_stubs import Harness, make_repo
+
 from mifal.config import load_project
 from mifal.initialize import seed_repo
 from mifal.runtime import labels, status_comment
 from mifal.runtime.build import build_ports
 from mifal.runtime.executor import RunGraph, initial_frontier
-from mifal.schemas import WorkflowGraph, RunRecord, RuntimeSettings, StepRecord, RunError
+from mifal.schemas import (
+    RunError,
+    RunRecord,
+    RuntimeSettings,
+    StepRecord,
+    WorkflowGraph,
+)
 from mifal.workflows import WorkflowStore
 
 

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ChevronDownIcon, CircleAlertIcon, ClockIcon, CoinsIcon, ExternalLinkIcon, FolderIcon, GitBranchIcon, GitPullRequestIcon,
-  MessageSquareReplyIcon, PlayIcon, RotateCcwIcon, SquareIcon, StepForwardIcon, TimerIcon,
+  HourglassIcon, MessageSquareReplyIcon, PlayIcon, RotateCcwIcon, SquareIcon, StepForwardIcon, TimerIcon,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { StatusBadge, StatusDot } from '@/components/run-status'
@@ -20,7 +20,7 @@ import { Button, buttonVariants } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { api, qk } from '@/lib/api/client'
 import type { RunDetail, RunSummary } from '@/lib/api/types'
-import { elapsedMs, formatCost, formatDuration, formatRelative, formatTokens, useNow } from '@/lib/format-run'
+import { formatCost, formatDuration, formatRelative, formatTokens, runWaitedMs, runWorkMs, useNow } from '@/lib/format-run'
 import { useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { copyText, CopyButton, Tip } from './common'
@@ -71,7 +71,7 @@ export function RunHeader({
   const qc = useQueryClient()
   const repo = useRepoId()
   const live = r.status === 'running'
-  const now = useNow(live)
+  const now = useNow(live || r.status === 'waiting')
   const [confirmCancel, setConfirmCancel] = useState(false)
   const [answering, setAnswering] = useState(false)
   const isIssue = r.kind !== 'explore' && /^\d+$/.test(r.ticket)
@@ -109,7 +109,8 @@ export function RunHeader({
 
   const title = r.kind === 'explore' ? 'Explore repository' : (r.issue?.title ?? `Ticket ${r.ticket}`)
   const running = r.steps.filter((s) => s.status === 'running')
-  const elapsed = live ? elapsedMs(r.started_at, null, now) : (r.duration_ms ?? elapsedMs(r.started_at, r.finished_at))
+  const elapsed = live || r.status === 'waiting' ? runWorkMs(r, now) : (r.duration_ms ?? runWorkMs(r))
+  const waited = runWaitedMs(r, now)
   const t = r.tokens
   const totalTokens = t.input + t.output
   const kind = KIND_LABEL[r.kind]
@@ -172,6 +173,11 @@ export function RunHeader({
 
       <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
         <Stat icon={TimerIcon} label="Elapsed">{formatDuration(elapsed)}</Stat>
+        {waited >= 1000 && (
+          <Stat icon={HourglassIcon} label="Waited for you">
+            <span data-testid="run-waited">{formatDuration(waited)}</span>
+          </Stat>
+        )}
         <Stat icon={CoinsIcon} label="Cost">{formatCost(r.cost_usd)}</Stat>
         <Tip label={
           <span className="grid grid-cols-[auto_auto] gap-x-3 font-mono">

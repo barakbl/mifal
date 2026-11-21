@@ -26,7 +26,12 @@ from sqlmodel import Session, col, select
 from .checks import scan_checks
 from .config import DEFAULT_DB_PATH, DEFAULT_HOST, DEFAULT_PORT, Project
 from .db import IssueRow, SettingRow, create_tables, make_engine
-from .home import Home, global_settings_saved, load_global_settings, save_global_settings
+from .home import (
+    Home,
+    global_settings_saved,
+    load_global_settings,
+    save_global_settings,
+)
 from .schemas import WorkflowGraph, WorkflowMeta
 from .settings import strip_phase2_defaults
 from .templates import ensure_template_files, load_template

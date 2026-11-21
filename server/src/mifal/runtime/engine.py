@@ -22,31 +22,79 @@ from ..config import Project
 from ..db import IssueRow, utcnow
 from ..graph import load_graph_file, validate_for_activation
 from ..schemas import (
-    AnswerReviewRequest, CloseReviewRequest,
-    FeedbackRef, IssueRef, MoveIssueRequest, RunError, RunKind, RunRecord, RunRef, RunSummary, RuntimeStatus,
-    ValidationIssue, WorkflowGraph, WorkflowMeta, WorkflowVersion,
+    AnswerReviewRequest,
+    CloseReviewRequest,
+    FeedbackRef,
+    IssueRef,
+    MoveIssueRequest,
+    RunError,
+    RunKind,
+    RunRecord,
+    RunRef,
+    RunSummary,
+    RuntimeStatus,
+    ValidationIssue,
+    WorkflowGraph,
+    WorkflowMeta,
+    WorkflowVersion,
 )
 from ..settings import (
-    LAST_SYNC_AT, RUNTIME_PAUSED, get_setting, load_settings, poll_interval_override, set_setting,
+    LAST_SYNC_AT,
+    RUNTIME_PAUSED,
+    get_setting,
+    load_settings,
+    poll_interval_override,
+    set_setting,
 )
 from ..util import atomic_write, iso
 from ..workflows import (
-    VersionNotFound, WorkflowInvalid, WorkflowNotFound, WorkflowStore, claim_label, claimed_workflow, dump_graph,
+    VersionNotFound,
+    WorkflowInvalid,
+    WorkflowNotFound,
+    WorkflowStore,
+    claim_label,
+    claimed_workflow,
+    dump_graph,
 )
 from .build import build_ports
 from .bus import Bus
 from .executor import ExecEnv, RunExecutor, initial_frontier
 from .labels import (
-    DEFAULT_TRIGGER, FAILED, NEEDS_INPUT, RISK_PREFIX, apply, final_label, on_continue, on_failure, on_success,
+    DEFAULT_TRIGGER,
+    FAILED,
+    NEEDS_INPUT,
+    RISK_PREFIX,
+    apply,
+    final_label,
+    on_continue,
+    on_failure,
+    on_success,
     trigger_label,
 )
 from .paths import EXPLORE_TICKET, REVIEW_JSON, RuntimePaths
-from .redact import default_redactor
 from .ports import GhIssueDetail, Ports
 from .recovery import copy_step_folders, mark_stopped, plan_resume, recover_interrupted
-from .requests import ControlRequest, LockInfo, acquire_lock, release_lock, take_requests, write_request
+from .redact import default_redactor
+from .requests import (
+    ControlRequest,
+    LockInfo,
+    acquire_lock,
+    release_lock,
+    take_requests,
+    write_request,
+)
+from .runindex import (
+    RunIndex,
+    append_event,
+    end_wait,
+    is_review_run,
+    now_iso,
+    run_duration_ms,
+    save_record,
+    save_step,
+    summarize,
+)
 from .slots import RunSlots
-from .runindex import RunIndex, append_event, is_review_run, now_iso, save_record, save_step, summarize
 from .status_comment import StatusComment
 from .sync import Syncer, apply_issue, pick_default_workflow
 
@@ -609,7 +657,10 @@ class Runtime:
         """End a run that has no executor (still queued, or recovered but never launched); files and index only."""
         record.status = status  # type: ignore[assignment]
         record.error = RunError(reason=reason, message=message)
+        end_wait(record)
         record.finished_at = now_iso()
+        if record.started_at:
+            record.duration_ms = run_duration_ms(record)
         for s in record.steps:
             if s.status in ("running", "waiting"):
                 s.status = "cancelled"
@@ -955,6 +1006,7 @@ class Runtime:
             review.answered_at, review.answer_source = now_iso(), source
             review.answered_by = author if source == "github" else None
             self._write_review(record, step)
+            end_wait(record)
             record.status = "queued"
             save_record(self.paths, record)
             append_event(
@@ -1007,10 +1059,9 @@ class Runtime:
             except Exception as exc:  # noqa: BLE001 - the issue is closed; labels are cosmetic
                 log.warning("could not update labels of closed #%s: %s", number, exc)
             record.labels = [h for h in record.labels if h not in remove] + [a for a in add if a not in record.labels]
+            end_wait(record)
             record.status, record.finished_at, record.frontier, record.waiting_step = "succeeded", now, [], None
-            started_run = datetime.fromisoformat(record.started_at) if record.started_at else None
-            if started_run is not None:
-                record.duration_ms = int((datetime.now(timezone.utc) - started_run).total_seconds() * 1000)
+            record.duration_ms = run_duration_ms(record)
             record.active = []
             self._set_claim(number, None, remove=remove, add=add, ready=False)
             with Session(self.engine) as s:

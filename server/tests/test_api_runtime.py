@@ -7,13 +7,23 @@ import threading
 import time
 
 import pytest
+from api_helpers import (
+    R,
+    StubRuntime,
+    add_issue,
+    app_client,
+    ctx_of,
+    save_workflow,
+    step,
+    stub_factory,
+    write_run,
+)
+from conftest import minimal_graph, wf_body
 
-from api_helpers import R, StubRuntime, add_issue, app_client, ctx_of, save_workflow, step, stub_factory, write_run
 from mifal.config import Project
 from mifal.runtime.paths import RuntimePaths
 from mifal.schemas import ActivationError, WorkflowGraph
 from mifal.workflows import WorkflowStore
-from conftest import minimal_graph, wf_body
 
 
 @pytest.fixture

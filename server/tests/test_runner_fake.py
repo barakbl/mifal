@@ -6,12 +6,16 @@ from pathlib import Path
 
 import jsonschema
 import pytest
+from runner_helpers import Collector, agent_request
 
-from mifal.runtime.agent_fake import FakeAgentRunner, FakeScriptError, generate_from_schema
+from mifal.runtime.agent_fake import (
+    FakeAgentRunner,
+    FakeScriptError,
+    generate_from_schema,
+)
 from mifal.runtime.ports import AgentRunner
 from mifal.runtime.roles import EXPLORER_SCHEMA, VERDICT_SCHEMA
 from mifal.schemas import ExplorerOutput, VerdictOutput
-from runner_helpers import Collector, agent_request
 
 SCRIPT = """
 defaults: {delay_s: 0.0, cost_usd: 0.05, turns: 4}

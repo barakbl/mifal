@@ -342,6 +342,9 @@ export interface RunRecord {
   /** phase 5: latest planner risk; the User review step the run is parked at */
   risk?: Risk | null
   waiting_step?: string | null
+  /** phase 5: finished waits at User reviews and the start of the current wait; duration_ms excludes both */
+  waited_ms?: number
+  waiting_since?: string | null
   frontier: Activation[]
   joins: Record<string, JoinState>
   retries: Record<string, number>
@@ -423,6 +426,7 @@ export interface RunSummary {
   /** phase 5 */
   risk?: Risk | null
   waiting_step?: string | null
+  waited_ms?: number
 }
 
 /** phase 5: 'review' = every User review node of the workflow in one column */
@@ -465,6 +469,8 @@ export interface CardRun {
   /** phase 5 */
   risk?: Risk | null
   review?: CardReview | null
+  /** excluded from live elapsed time (started_at → now − waited_ms) */
+  waited_ms?: number
   /** research step running: [agents finished, total] */
   research?: [number, number] | null
 }

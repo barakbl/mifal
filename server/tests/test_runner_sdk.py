@@ -8,18 +8,33 @@ from typing import Any
 
 import pytest
 from claude_agent_sdk import (
-    AssistantMessage, CLINotFoundError, ResultMessage, SystemMessage, TextBlock, ThinkingBlock, ToolResultBlock,
-    ToolUseBlock, UserMessage,
+    AssistantMessage,
+    CLINotFoundError,
+    ResultMessage,
+    SystemMessage,
+    TextBlock,
+    ThinkingBlock,
+    ToolResultBlock,
+    ToolUseBlock,
+    UserMessage,
 )
+from runner_helpers import Collector, agent_request
 
 from mifal.runtime import agent_sdk
 from mifal.runtime.agent_sdk import (
-    SdkAgentRunner, TraceMapper, bash_denial, build_options, flatten_tool_content, make_pre_tool_use_hook,
-    path_denial, result_from_message, tokens_from_usage, tool_denial,
+    SdkAgentRunner,
+    TraceMapper,
+    bash_denial,
+    build_options,
+    flatten_tool_content,
+    make_pre_tool_use_hook,
+    path_denial,
+    result_from_message,
+    tokens_from_usage,
+    tool_denial,
 )
 from mifal.runtime.ports import AgentRunner
 from mifal.runtime.roles import DENIED_TOOLS, VERDICT_SCHEMA
-from runner_helpers import Collector, agent_request
 
 
 def result_msg(**kw: Any) -> ResultMessage:

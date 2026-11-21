@@ -37,8 +37,14 @@ from typing import Any
 import yaml
 
 from ..schemas import (
-    DetectedCommand, ExplorerOutput, Finding, ResearchFinding, TokenUsage, TraceEntry,
-    TraceResultData, VerdictOutput,
+    DetectedCommand,
+    ExplorerOutput,
+    Finding,
+    ResearchFinding,
+    TokenUsage,
+    TraceEntry,
+    TraceResultData,
+    VerdictOutput,
 )
 from .ports import AgentRequest, AgentResult, TraceSink
 from .roles import render_verdict_md

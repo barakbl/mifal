@@ -5,13 +5,17 @@ from __future__ import annotations
 import asyncio
 
 import pytest
+from engine_stubs import Harness, slow, wait_for
 from sqlmodel import Session
 
-from engine_stubs import Harness, slow, wait_for
 from mifal.board import build_board
 from mifal.db import IssueRow
 from mifal.runtime.agent_fake import FakeAgentRunner
-from mifal.runtime.engine import ActivationFailed, IssueClaimedElsewhere, WorkflowInactive
+from mifal.runtime.engine import (
+    ActivationFailed,
+    IssueClaimedElsewhere,
+    WorkflowInactive,
+)
 from mifal.schemas import MoveIssueRequest as Move
 from mifal.schemas import RepoSettings, WorkflowGraph
 from mifal.settings import save_repo_settings

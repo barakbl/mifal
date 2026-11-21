@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 
-
 from engine_stubs import Harness, ScriptedChecks, reviewer
 
 

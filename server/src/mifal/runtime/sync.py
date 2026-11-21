@@ -7,23 +7,22 @@ import json
 import logging
 import re
 import time
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
 from sqlmodel import Session, select
 
-from ..db import HandledReview, IssueRow, utcnow
 from ..config import Project
-from datetime import datetime, timezone
-
+from ..db import HandledReview, IssueRow, utcnow
 from ..schemas import AnswerReviewRequest, FeedbackRef, WorkflowMeta, WorkflowVersion
 from ..settings import load_repo_settings
 from ..util import atomic_write
 from ..workflows import WorkflowNotFound, claim_label, claimed_workflow
 from .labels import required_labels, trigger_label
 from .paths import issue_branch
+from .ports import GhComment, GhIssue, GhIssueDetail, GitError, GitHub
 from .redact import default_redactor
 from .runindex import is_review_run
-from .ports import GhComment, GhIssue, GhIssueDetail, GitHub, GitError
 from .status_comment import is_mifal_comment
 
 if TYPE_CHECKING:
@@ -113,7 +112,6 @@ class Syncer:
         """Replies on the review comment of a waiting run answer it: comments after the question that are not
         mifal's own (docs/research-review.md §5)."""
         waiting = self.rt.index.waiting()
-        viewer: str | None = None
         for record in waiting:
             step = next((s for s in record.steps if s.status == "waiting" and s.review is not None), None)
             if step is None or step.review is None or record.issue is None:
@@ -122,8 +120,6 @@ class Syncer:
             number = record.issue.number
             if review.comment_id is None or review.answered_at or not self._may_touch(number):
                 continue
-            if viewer is None:
-                viewer = (await asyncio.to_thread(gh.repo)).viewer_login or ""
             try:
                 detail = await asyncio.to_thread(gh.get_issue, number)
             except Exception as exc:  # noqa: BLE001 - the next pass retries
@@ -133,7 +129,7 @@ class Syncer:
             new = [
                 c for c in detail.comments
                 if c.body.strip() and _after(c, review.comment_id, since)
-                and c.author != viewer and not is_mifal_comment(c.body)
+                and not is_mifal_comment(c.body)  # every mifal comment carries a marker; the user's own replies count
             ]
             if not new:
                 continue

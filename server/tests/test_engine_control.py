@@ -3,9 +3,9 @@ from __future__ import annotations
 import asyncio
 
 import pytest
+from engine_stubs import Harness, ScriptedChecks, slow, wait_for
 from sqlmodel import Session
 
-from engine_stubs import Harness, ScriptedChecks, slow, wait_for
 from mifal.db import IssueRow
 from mifal.runtime.agent_fake import FakeAgentRunner
 from mifal.schemas import MoveIssueRequest

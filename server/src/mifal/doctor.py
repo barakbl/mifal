@@ -23,8 +23,8 @@ from .github.gh import gh_auth_login, gh_version
 from .graph import validate_for_activation
 from .schemas import DoctorCheck, DoctorReport
 from .settings import load_settings
-from .workflows import WorkflowInvalid, WorkflowNotFound, WorkflowStore
 from .vcs.git import GitCli, git_version
+from .workflows import WorkflowInvalid, WorkflowNotFound, WorkflowStore
 
 Status = Literal["ok", "warn", "error"]
 

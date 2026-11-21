@@ -2,19 +2,19 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-import pytest
-from sqlalchemy import Engine
-
 import api_helpers
+import pytest
 from api_helpers import StubRuntime, iso_ago, save_workflow, step, write_run
-from mifal.board import WorkflowInactive, build_board as _build_board, flow_columns
+from sqlalchemy import Engine
+from sqlmodel import Session
+
+from mifal.board import WorkflowInactive, flow_columns
+from mifal.board import build_board as _build_board
 from mifal.config import Project
-from mifal.db import create_tables, make_engine
+from mifal.db import IssueRow, create_tables, make_engine
 from mifal.runtime.bus import EventBus
-from mifal.db import IssueRow
 from mifal.schemas import PrRef, RunError
 from mifal.workflows import WorkflowNotFound, WorkflowStore
-from sqlmodel import Session
 
 
 @pytest.fixture

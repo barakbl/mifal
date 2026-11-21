@@ -8,7 +8,14 @@ import pytest
 from mifal.agents import AgentMeta, list_agents, load_agent_meta, strip_frontmatter
 from mifal.config import Project
 from mifal.runtime import roles
-from mifal.schemas import AgentNode, ExplorerOutput, WorkflowGraph, Finding, RuntimeLimits, VerdictOutput
+from mifal.schemas import (
+    AgentNode,
+    ExplorerOutput,
+    Finding,
+    RuntimeLimits,
+    VerdictOutput,
+    WorkflowGraph,
+)
 
 
 def node(i: str = "a1") -> AgentNode:

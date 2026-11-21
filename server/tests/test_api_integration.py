@@ -5,13 +5,13 @@ from __future__ import annotations
 import time
 
 import pytest
-from fastapi.testclient import TestClient
-
 from api_helpers import R, app_client, ctx_of
 from cli_helpers import make_git_repo
+from fastapi.testclient import TestClient
+
+from mifal.config import load_project
 from mifal.runtime.paths import RuntimePaths
 from mifal.runtime.ports import FakeGitHubState, GhIssueDetail
-from mifal.config import load_project
 
 
 @pytest.fixture

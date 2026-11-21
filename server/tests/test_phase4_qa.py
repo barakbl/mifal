@@ -7,14 +7,14 @@ import json
 import threading
 
 import pytest
-from sqlmodel import Session
-
 from api_helpers import R, app_client, stub_factory
 from engine_stubs import Harness
+from sqlmodel import Session
+
 from mifal.board import build_board
 from mifal.db import IssueRow, RunRow
-from mifal.hub import Hub
 from mifal.home import open_home
+from mifal.hub import Hub
 from mifal.schemas import AddRepoRequest, WorkflowMeta
 from mifal.workflows import WorkflowNotFound, WorkflowStore, empty_graph
 
@@ -316,9 +316,9 @@ def test_issue_mutations_and_drain_do_not_wait_for_a_sync_pass_nor_get_clobbered
 def test_hub_and_workflow_mutations_answer_fast_while_a_run_is_active_and_a_sync_is_slow(tmp_path, monkeypatch):
     import time
 
+    from engine_stubs import make_repo, slow
     from fastapi.testclient import TestClient
 
-    from engine_stubs import make_repo, slow
     from mifal.app import create_app
     from mifal.runtime.engine import Runtime
     from mifal.runtime.ports import Ports
@@ -366,6 +366,7 @@ def test_registry_operations_do_not_queue_behind_busy_runtime_threads(tmp_path, 
     import time
 
     from engine_stubs import make_repo
+
     from mifal.hub import IO_WORKERS
     from mifal.schemas import UpdateRepoRequest
 

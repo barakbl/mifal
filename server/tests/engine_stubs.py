@@ -21,8 +21,8 @@ from mifal.runtime.paths import RuntimePaths
 from mifal.runtime.ports import CheckRequest, Ports
 from mifal.schemas import CheckRunResult, RepoSettings, RunRecord
 from mifal.settings import save_repo_settings
-from mifal.workflows import WorkflowStore
 from mifal.vcs.git import GitCli
+from mifal.workflows import WorkflowStore
 
 
 def sh(*args: str, cwd: Path) -> str:

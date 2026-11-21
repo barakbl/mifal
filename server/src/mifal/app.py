@@ -12,17 +12,23 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 
-from . import __version__, home as home_mod
+from . import __version__
+from . import home as home_mod
 from . import hub as hub_mod
 from .api.deps import ApiError
 from .api.global_routes import router as global_router
 from .api.repo_routes import router as repo_router
 from .api.runtime_routes import router as runtime_router
+from .api.sse import install_server_exit_hook
 from .api.workflow_routes import _Invalid
 from .api.workflow_routes import router as workflow_router
-from .api.sse import install_server_exit_hook
 from .runtime.ports import GitHubError
-from .workflows import VersionNotFound, WorkflowExists, WorkflowInvalid, WorkflowNotFound
+from .workflows import (
+    VersionNotFound,
+    WorkflowExists,
+    WorkflowInvalid,
+    WorkflowNotFound,
+)
 
 PROJECT_ENV = "MIFAL_PROJECT"  # legacy (phase 2); unused, kept while cli.py still imports it
 WEB_DIST_ENV = "MIFAL_WEB_DIST"

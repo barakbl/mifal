@@ -20,7 +20,6 @@ from pydantic import BaseModel, Field
 
 from ..schemas import AgentRole, CheckRunResult, TokenUsage, TraceEntry
 
-
 # --------------------------------------------------------------------------------------------
 # GitHub
 # --------------------------------------------------------------------------------------------

@@ -10,8 +10,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
+from cli_helpers import (
+    activate_default_workflow,
+    add_repo,
+    deactivate_workflows,
+    make_git_repo,
+    runner,
+    seed_issue,
+)
 
-from cli_helpers import activate_default_workflow, add_repo, deactivate_workflows, make_git_repo, runner, seed_issue
 from mifal.cli import app
 from mifal.config import Project
 from mifal.db import make_engine

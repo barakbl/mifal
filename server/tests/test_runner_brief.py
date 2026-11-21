@@ -8,7 +8,12 @@ from mifal.runtime.brief import BriefContext, FeedbackBrief, build_brief
 from mifal.runtime.paths import RuntimePaths
 from mifal.runtime.ports import GhComment, GhIssueDetail, GhReviewComment
 from mifal.schemas import (
-    AgentNode, CheckRunResult, Finding, RunRecord, StepRecord, VerdictOutput,
+    AgentNode,
+    CheckRunResult,
+    Finding,
+    RunRecord,
+    StepRecord,
+    VerdictOutput,
 )
 
 

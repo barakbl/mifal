@@ -16,6 +16,13 @@ from sqlmodel import Session, col, select
 from .config import Project
 from .db import IssueRow, RunRow
 from .graph import flow_order, parallel_groups
+from .runtime.engine import (  # noqa: F401 - re-exported for the HTTP layer
+    IssueClaimedElsewhere,
+    WorkflowInactive,
+)
+from .runtime.labels import trigger_label
+from .runtime.runindex import is_review_run, run_duration_ms
+from .runtime.status_comment import review_comment_url
 from .schemas import (
     Board,
     BoardCard,
@@ -31,10 +38,6 @@ from .schemas import (
     StepRecord,
     WorkflowGraph,
 )
-from .runtime.labels import trigger_label
-from .runtime.runindex import is_review_run
-from .runtime.status_comment import review_comment_url
-from .runtime.engine import IssueClaimedElsewhere, WorkflowInactive  # noqa: F401 - re-exported for the HTTP layer
 from .workflows import WorkflowInvalid, WorkflowStore
 
 #: run statuses for which the engine still owns the card
@@ -219,7 +222,8 @@ def _card_run(
         status=record.status,
         current=[s.node_name for s in current_steps],
         started_at=record.started_at,
-        duration_ms=_live_duration_ms(record.started_at, record.duration_ms) if live else record.duration_ms,
+        duration_ms=run_duration_ms(record) if live else record.duration_ms,
+        waited_ms=record.waited_ms,
         cost_usd=record.cost_usd,
         attempt_label=attempt,
         branches=_branches(record, column, graph) if column is not None and column.kind == "group" else [],

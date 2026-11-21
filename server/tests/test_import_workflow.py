@@ -11,7 +11,12 @@ from mifal import home as home_mod
 from mifal.checks import scan_checks
 from mifal.hub import Hub, RepoNotFound, type_usage
 from mifal.importer import import_workflow
-from mifal.schemas import AddRepoRequest, CheckNode, CreateWorkflowImport, CreateWorkflowTypeRequest
+from mifal.schemas import (
+    AddRepoRequest,
+    CheckNode,
+    CreateWorkflowImport,
+    CreateWorkflowTypeRequest,
+)
 from mifal.workflows import VersionNotFound, WorkflowExists, WorkflowNotFound
 
 

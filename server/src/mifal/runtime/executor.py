@@ -27,31 +27,116 @@ from ..agents import AgentMeta, load_agent_meta
 from ..config import Project
 from ..db import Check, CheckRun, IssueRow
 from ..schemas import (
-    Activation, AgentNode, AgentRole, CheckNode, ExplorerOutput, Finding, FindingCounts, JoinNode, WorkflowEdge, WorkflowGraph,
-    JoinState, Outcome, PlannerOutput, ResearchAgentRecord, ResearchFinding, ResearchItem, ResearchNode, ReviewNode,
-    RunError, RunRecord, RuntimeSettings, StartNode, StepRecord, StepReview, StepStatus, TokenUsage, VerdictOutput,
+    Activation,
+    AgentNode,
+    AgentRole,
+    CheckNode,
+    ExplorerOutput,
+    Finding,
+    FindingCounts,
+    JoinNode,
+    JoinState,
+    Outcome,
+    PlannerOutput,
+    ResearchAgentRecord,
+    ResearchFinding,
+    ResearchItem,
+    ResearchNode,
+    ReviewNode,
+    RunError,
+    RunRecord,
+    RuntimeSettings,
+    StartNode,
+    StepRecord,
+    StepReview,
+    StepStatus,
+    TokenUsage,
+    VerdictOutput,
+    WorkflowEdge,
+    WorkflowGraph,
 )
-from .brief import Brief, BriefContext, FeedbackBrief, ResearchBriefContext, build_brief, build_research_brief
+from .brief import (
+    Brief,
+    BriefContext,
+    FeedbackBrief,
+    ResearchBriefContext,
+    build_brief,
+    build_research_brief,
+)
 from .bus import Bus
 from .deliver import DeliverEnv, RunFailure, deliver
 from .labels import (
-    RISK_PREFIX, LabelChange, apply, final_label, on_continue, on_edge, on_failure, on_risk, on_start, on_success,
-    on_wait, trigger_label,
+    RISK_PREFIX,
+    LabelChange,
+    apply,
+    final_label,
+    on_continue,
+    on_edge,
+    on_failure,
+    on_risk,
+    on_start,
+    on_success,
+    on_wait,
+    trigger_label,
 )
 from .paths import (
-    DIFF_PATCH, OUTPUT_MD, PLANNER_JSON, PROMPT_MD, RESEARCH_JSON, RESULT_JSON, REVIEW_JSON, STDERR_LOG, STDOUT_LOG,
-    TRACE_JSONL, VERDICT_JSON, RuntimePaths, issue_branch, research_agent_dir, step_id,
+    DIFF_PATCH,
+    OUTPUT_MD,
+    PLANNER_JSON,
+    PROMPT_MD,
+    RESEARCH_JSON,
+    RESULT_JSON,
+    REVIEW_JSON,
+    STDERR_LOG,
+    STDOUT_LOG,
+    TRACE_JSONL,
+    VERDICT_JSON,
+    RuntimePaths,
+    issue_branch,
+    research_agent_dir,
+    step_id,
 )
-from .trace import TraceWriter
-from .ports import AgentRequest, AgentResult, CheckRequest, GhIssueDetail, GitError, GitHubError, Ports
+from .ports import (
+    AgentRequest,
+    AgentResult,
+    CheckRequest,
+    GhIssueDetail,
+    GitError,
+    GitHubError,
+    Ports,
+)
 from .redact import Redactor
 from .roles import (
-    EXPLORER_SCHEMA, RESEARCH_SCHEMA, VERDICT_SCHEMA, denied_tools_for, fallback_planner, first_line_summary,
-    is_write_role, merge_findings, normalize_planner, planner_schema, render_research_md, render_review_md,
-    render_verdict_md, research_tools, resolve_effort, resolve_role, step_limits, tools_for,
+    EXPLORER_SCHEMA,
+    RESEARCH_SCHEMA,
+    VERDICT_SCHEMA,
+    denied_tools_for,
+    fallback_planner,
+    first_line_summary,
+    is_write_role,
+    merge_findings,
+    normalize_planner,
+    planner_schema,
+    render_research_md,
+    render_review_md,
+    render_verdict_md,
+    research_tools,
+    resolve_effort,
+    resolve_role,
+    step_limits,
+    tools_for,
 )
-from .runindex import RunIndex, append_event, now_iso, save_record, save_step
+from .runindex import (
+    RunIndex,
+    append_event,
+    end_wait,
+    now_iso,
+    run_duration_ms,
+    save_record,
+    save_step,
+)
 from .status_comment import StatusComment, render_review_comment
+from .trace import TraceWriter
 
 log = logging.getLogger("mifal.runtime")
 
@@ -389,6 +474,7 @@ class RunExecutor:
         waiting = self._waiting_steps()
         r.status = "waiting"
         r.waiting_step = waiting[0].id
+        r.waiting_since = r.waiting_since or now_iso()
         r.frontier = []
         self._event("run.waiting", f"Run {r.seq} waits for an answer at {waiting[0].node_name}", step=waiting[0].id)
         self._save()
@@ -1168,9 +1254,9 @@ class RunExecutor:
                 self._finish_step(s, "cancelled")
         r.waiting_step = None
         r.status = status  # type: ignore[assignment]
+        end_wait(r)
         r.finished_at = now_iso()
-        started = _parse_iso(r.started_at)
-        r.duration_ms = int((datetime.now(timezone.utc) - started).total_seconds() * 1000) if started else None
+        r.duration_ms = run_duration_ms(r)
         r.frontier = []
         if status == "succeeded":
             await self._apply_labels(lambda held: on_success(_without_risk(held), final_label(self.workflow)))

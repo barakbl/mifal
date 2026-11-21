@@ -7,8 +7,15 @@ import shutil
 import subprocess
 
 import pytest
-
-from api_helpers import R, add_issue, add_repo_dir, app_client, ctx_of, stub_factory, write_run
+from api_helpers import (
+    R,
+    add_issue,
+    add_repo_dir,
+    app_client,
+    ctx_of,
+    stub_factory,
+    write_run,
+)
 from conftest import minimal_graph, wf_body
 
 

@@ -7,9 +7,9 @@ import re
 
 import pytest
 import yaml
-
 from api_helpers import R, StubRuntime, add_issue, app_client, ctx_of, stub_factory
 from conftest import minimal_graph, wf_body
+
 from mifal.runtime.engine import IssueClaimedElsewhere, WorkflowInactive
 from mifal.workflows import WorkflowStore
 
@@ -379,6 +379,7 @@ def test_delete_active_is_409_workflow_active(client, project):
 
 def test_delete_claimed_is_409_workflow_claimed(client, project):
     from sqlmodel import Session
+
     from mifal.db import IssueRow
 
     client.post(f"{R}/workflows", json=wf_body("d", "template"))
@@ -526,6 +527,7 @@ def test_two_workflows_have_isolated_boards(stub):
     c.post(f"{R}/workflows", json=wf_body("second", "template"))
     c.put(f"{R}/workflows/second/active", json={"version": 1})
     from sqlmodel import Session
+
     from mifal.db import IssueRow
 
     add_issue(ctx.engine, 1, labels=["mifal:ready"])

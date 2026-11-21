@@ -50,6 +50,36 @@ def is_review_run(status: str, started_at: object) -> bool:
     return status == "waiting" or (status == "queued" and bool(started_at))
 
 
+def _iso_dt(ts: str | None) -> datetime | None:
+    if not ts:
+        return None
+    dt = datetime.fromisoformat(ts)
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def end_wait(record: RunRecord, now: datetime | None = None) -> None:
+    """The run leaves a User review wait (answered, closed, cancelled): add the wait to `waited_ms`."""
+    since = _iso_dt(record.waiting_since)
+    if since is not None:
+        now = now or datetime.now(timezone.utc)
+        record.waited_ms += max(0, int((now - since).total_seconds() * 1000))
+    record.waiting_since = None
+
+
+def run_duration_ms(record: RunRecord, now: datetime | None = None) -> int | None:
+    """Working time: started → finished (or now), minus the time spent waiting at User reviews."""
+    started = _iso_dt(record.started_at)
+    if started is None:
+        return None
+    now = now or datetime.now(timezone.utc)
+    end = _iso_dt(record.finished_at) or now
+    waited = record.waited_ms
+    since = _iso_dt(record.waiting_since)
+    if since is not None and record.finished_at is None:
+        waited += max(0, int((now - since).total_seconds() * 1000))
+    return max(0, int((end - started).total_seconds() * 1000) - waited)
+
+
 def summarize(record: RunRecord) -> RunSummary:
     running = sorted((s for s in record.steps if s.status == "running"), key=lambda s: s.index)
     return RunSummary(
@@ -58,7 +88,7 @@ def summarize(record: RunRecord) -> RunSummary:
         issue=record.issue, created_at=record.created_at,
         started_at=record.started_at, finished_at=record.finished_at, duration_ms=record.duration_ms,
         cost_usd=record.cost_usd, error=record.error, pr=record.pr, current=[s.node_name for s in running],
-        risk=record.risk, waiting_step=record.waiting_step,
+        risk=record.risk, waiting_step=record.waiting_step, waited_ms=record.waited_ms,
     )
 
 

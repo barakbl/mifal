@@ -37,6 +37,26 @@ export function elapsedMs(startIso: string | null | undefined, endIso?: string |
   return Math.max(0, end - start)
 }
 
+/** Phase 5: working time of a run (start → finish or now) minus the time it waited at User reviews. */
+export function runWorkMs(
+  r: { started_at: string | null; finished_at: string | null; waited_ms?: number; waiting_since?: string | null },
+  now = Date.now(),
+): number | null {
+  const total = elapsedMs(r.started_at, r.finished_at, now)
+  if (total == null) return null
+  const current = !r.finished_at && r.waiting_since ? (elapsedMs(r.waiting_since, null, now) ?? 0) : 0
+  return Math.max(0, total - (r.waited_ms ?? 0) - current)
+}
+
+/** Time a run has spent waiting at User reviews so far (finished waits + the current one). */
+export function runWaitedMs(
+  r: { finished_at: string | null; waited_ms?: number; waiting_since?: string | null },
+  now = Date.now(),
+): number {
+  const current = !r.finished_at && r.waiting_since ? (elapsedMs(r.waiting_since, null, now) ?? 0) : 0
+  return (r.waited_ms ?? 0) + current
+}
+
 /** "just now", "5m ago", "3h ago", "2d ago" */
 export function formatRelative(iso: string | null | undefined, now = Date.now()): string {
   if (!iso) return '—'

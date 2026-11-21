@@ -3,8 +3,14 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from cli_helpers import (
+    activate_default_workflow,
+    add_repo,
+    deactivate_workflows,
+    make_git_repo,
+    runner,
+)
 
-from cli_helpers import activate_default_workflow, add_repo, make_git_repo, runner, deactivate_workflows
 from mifal.cli import app
 from mifal.home import dispose_home_engines
 

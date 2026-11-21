@@ -7,10 +7,22 @@ from pathlib import Path
 
 import pytest
 
-from mifal.hub import (
-    Hub, RepoConflictError, RepoInvalid, RepoNotFound, RepoUnavailable, complete_path, inspect_path, suggest_repo_id,
+from mifal.home import (
+    dispose_home_engines,
+    get_last_repo,
+    open_home,
+    save_global_settings,
 )
-from mifal.home import dispose_home_engines, get_last_repo, open_home, save_global_settings
+from mifal.hub import (
+    Hub,
+    RepoConflictError,
+    RepoInvalid,
+    RepoNotFound,
+    RepoUnavailable,
+    complete_path,
+    inspect_path,
+    suggest_repo_id,
+)
 from mifal.schemas import AddRepoRequest, GlobalSettings, UpdateRepoRequest
 
 
@@ -191,8 +203,9 @@ def test_remove_and_last_repo(tmp_path, home):
 
 
 def test_summary_counts_and_runs_active(tmp_path, home):
-    from mifal.db import IssueRow, RunRow
     from sqlmodel import Session
+
+    from mifal.db import IssueRow, RunRow
 
     async def main():
         a = mk_repo(tmp_path / "a")
@@ -333,8 +346,9 @@ def test_remove_from_unopened_hub_respects_a_live_engine(tmp_path, home):
     import os
     import socket
 
-    from mifal.db import RunRow, create_tables, make_engine
     from sqlmodel import Session
+
+    from mifal.db import RunRow, create_tables, make_engine
 
     a = mk_repo(tmp_path / "a")
     add(make_hub(home), a)
@@ -467,8 +481,9 @@ def test_add_activates_the_default_workflow_once(tmp_path, home):
 
 
 def test_summary_workflows_are_per_active_workflow(tmp_path, home):
-    from mifal.db import IssueRow, RunRow
     from sqlmodel import Session
+
+    from mifal.db import IssueRow, RunRow
 
     hub = make_hub(home)
     add(hub, mk_repo(tmp_path / "a"))

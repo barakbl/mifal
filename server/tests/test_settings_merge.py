@@ -3,11 +3,21 @@ from __future__ import annotations
 import yaml
 
 from mifal.config import load_project
-from mifal.home import Home, dispose_home_engines, load_global_settings, open_home, save_global_settings
+from mifal.home import (
+    Home,
+    dispose_home_engines,
+    load_global_settings,
+    open_home,
+    save_global_settings,
+)
 from mifal.initialize import seed_repo
 from mifal.schemas import GlobalSettings, RepoSettings, RuntimeLimitsOverride
 from mifal.settings import (
-    effective_settings, load_repo_settings, load_settings, save_repo_settings, strip_phase2_defaults,
+    effective_settings,
+    load_repo_settings,
+    load_settings,
+    save_repo_settings,
+    strip_phase2_defaults,
 )
 
 

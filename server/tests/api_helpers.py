@@ -5,25 +5,25 @@ from __future__ import annotations
 import json
 import subprocess
 from contextlib import contextmanager
-from pathlib import Path
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
+from fastapi.testclient import TestClient
 from sqlalchemy import Engine
 from sqlmodel import Session
 
-from fastapi.testclient import TestClient
-
 from mifal.app import create_app
+from mifal.checks import scan_checks
 from mifal.config import Project
-from mifal.hub import RepoContext
 from mifal.db import IssueRow
 from mifal.github.fake import FakeGitHub
-from mifal.runtime.paths import RuntimePaths, step_id
+from mifal.hub import RepoContext
 from mifal.runtime.bus import Bus
+from mifal.runtime.paths import RuntimePaths, step_id
 from mifal.runtime.ports import FakeGitHubState, Ports
-from mifal.runtime.slots import RunSlots
 from mifal.runtime.runindex import RunIndex, save_record
+from mifal.runtime.slots import RunSlots
 from mifal.schemas import (
     AddRepoRequest,
     IssueRef,
@@ -39,8 +39,6 @@ from mifal.schemas import (
 )
 from mifal.templates import load_template
 from mifal.workflows import WorkflowStore, dump_graph
-from mifal.checks import scan_checks
-
 
 R = "/api/repos/test"  # the `client` fixture registers the tmp project under this id
 

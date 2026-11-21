@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+from sqlmodel import Session
+
 from mifal import graph as graph_mod
 from mifal.checks import scan_checks
 from mifal.config import load_project
 from mifal.db import create_tables, make_engine
 from mifal.initialize import seed_repo
 from mifal.templates import has_template, load_template, template_ids
-from sqlmodel import Session
 
 
 def test_template_ids_and_loading():

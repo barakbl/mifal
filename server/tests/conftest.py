@@ -10,12 +10,11 @@ if not os.environ.get("MIFAL_HOME"):
     os.environ["MIFAL_HOME"] = tempfile.mkdtemp(prefix="mifal-test-home-")
 
 import pytest
+from api_helpers import app_client
 
 from mifal import home as home_mod
 from mifal.config import Project, load_project
 from mifal.initialize import seed_repo
-
-from api_helpers import app_client
 
 
 @pytest.fixture(autouse=True)

@@ -7,8 +7,8 @@ import sys
 from pathlib import Path
 
 import pytest
-
 from cli_helpers import add_repo, make_git_repo, runner
+
 from mifal.cli import app
 from mifal.home import dispose_home_engines
 
