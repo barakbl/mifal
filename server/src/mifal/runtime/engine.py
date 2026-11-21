@@ -22,6 +22,7 @@ from ..config import Project
 from ..db import IssueRow, utcnow
 from ..graph import load_graph_file, validate_for_activation
 from ..schemas import (
+    AnswerReviewRequest, CloseReviewRequest,
     FeedbackRef, IssueRef, MoveIssueRequest, RunError, RunKind, RunRecord, RunRef, RunSummary, RuntimeStatus,
     ValidationIssue, WorkflowGraph, WorkflowMeta, WorkflowVersion,
 )
@@ -86,6 +87,14 @@ class ActivationFailed(ValueError):
         super().__init__(f"Workflow {workflow_id!r} has {len(errors)} error(s): {errors[0].message if errors else ''}")
         self.workflow_id = workflow_id
         self.issues = issues
+
+
+class NotWaiting(LookupError):
+    """Phase 5: the issue's latest run is not waiting at a User review (HTTP 409 `not_waiting`)."""
+
+    def __init__(self, number: int) -> None:
+        super().__init__(f"Issue #{number} is not waiting for an answer")
+        self.number = number
 
 
 class Runtime:
@@ -860,3 +869,16 @@ class Runtime:
             row.queue_pos = target - 0.5 if target is not None else float(len(ready) + 1)
             s.add(row)
             s.commit()
+
+    # ---- phase 5: User review (docs/research-review.md §5) — STUBS: S1 implements -----------------------
+
+    async def answer_review(
+        self, number: int, req: AnswerReviewRequest, *, source: Literal["ui", "github"] = "ui",
+        author: str | None = None,
+    ) -> RunSummary:
+        """Record the answer on the waiting step and queue the run to continue. `NotWaiting`; ValueError (empty)."""
+        raise NotImplementedError
+
+    async def close_review(self, number: int, req: CloseReviewRequest) -> RunSummary:
+        """"Close: nothing to do": end the waiting run as succeeded without a PR and close the GitHub issue."""
+        raise NotImplementedError

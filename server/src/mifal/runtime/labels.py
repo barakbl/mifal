@@ -90,3 +90,28 @@ def apply(held: list[str], change: LabelChange) -> list[str]:
     out = [h for h in held if h not in change.remove]
     out.extend(a for a in change.add if a not in out)
     return out
+
+
+# ---- phase 5 (docs/research-review.md §9) — STUBS: S2 implements ------------------------------------
+
+RISK_PREFIX = "mifal:risk:"
+NEEDS_INPUT = "mifal:needs-input"
+
+
+def risk_label(level: str) -> str:
+    return f"{RISK_PREFIX}{level}"
+
+
+def on_risk(held: list[str], level: str) -> LabelChange:
+    """Add `mifal:risk:<level>`, remove the other two risk labels. Risk labels outlive the run."""
+    raise NotImplementedError
+
+
+def on_wait(held: list[str]) -> LabelChange:
+    """The run parks at a User review: add `mifal:needs-input`."""
+    raise NotImplementedError
+
+
+def on_continue(held: list[str]) -> LabelChange:
+    """The run continues (answered / closed / cancelled): remove `mifal:needs-input`."""
+    raise NotImplementedError

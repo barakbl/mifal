@@ -124,6 +124,10 @@ class GitHub(Protocol):
 
     def update_comment(self, comment_id: int, body: str) -> None: ...
 
+    def close_issue(self, number: int, comment: str | None = None) -> None:
+        """Phase 5: close the issue as completed, optionally commenting first ("Close: nothing to do")."""
+        ...
+
     def find_pr(self, head: str) -> GhPr | None:
         """Most recent PR (any state) whose head branch is `head`."""
         ...
@@ -227,6 +231,9 @@ class AgentRequest:
     max_budget_usd: float | None
     output_schema: dict[str, Any] | None = None  # JSON schema → structured output required
     env: dict[str, str] = field(default_factory=dict)
+    #: phase 5: reasoning effort (None = not passed); denied tools (None = roles.DENIED_TOOLS)
+    effort: str | None = None
+    disallowed_tools: list[str] | None = None
     #: matching context for the fake runner
     ticket: str = ""
     attempt: int = 1

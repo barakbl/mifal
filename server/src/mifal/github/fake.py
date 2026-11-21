@@ -245,8 +245,11 @@ class FakeGitHub:
         with self._mutate() as s:
             return self._append_comment(s, number, body, author)
 
-    def close_issue(self, number: int) -> None:
-        with self._mutate() as s:
+    def close_issue(self, number: int, comment: str | None = None) -> None:
+        """GitHub port (phase 5, logged as a call) and test helper."""
+        if comment:
+            self.create_comment(number, comment)
+        with self._mutate(f"close_issue {number}") as s:
             issue = self._issue(s, number)
             issue.state = "closed"
             self._touch(issue)

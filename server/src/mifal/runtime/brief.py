@@ -45,6 +45,10 @@ class BriefContext:
     reason: str | None
     findings: list[Finding]
     feedback: FeedbackBrief | None
+    #: phase 5 (planner steps): the `next` options offered, research rounds left and the question cap
+    planner_options: list[str] | None = None
+    research_left: int = 0
+    max_research: int = 10
 
 
 @dataclass
@@ -227,3 +231,25 @@ def build_brief(ctx: BriefContext) -> Brief:
         room = max(MAX_PROMPT_BYTES - len(closing.encode("utf-8")), 0)
         prompt = _cap(assemble(full).removesuffix(closing), room, " to fit the prompt limit") + "\n\n" + closing
     return Brief(system_prompt=_system_prompt(ctx), prompt=prompt)
+
+
+# ---- phase 5: research sub-agents (docs/research-review.md §4) — STUB: S2 implements -----------------
+
+
+@dataclass
+class ResearchBriefContext:
+    project: Project
+    run: RunRecord
+    run_dir: Path
+    node_name: str
+    step: StepRecord
+    question: str
+    index: int  # 1-based
+    siblings: list[str]  # every question of this research step, in order
+    issue: GhIssueDetail | None
+    agent_body: str  # persona file body ("" = built-in)
+    allow_curl: bool
+
+
+def build_research_brief(ctx: ResearchBriefContext) -> Brief:
+    raise NotImplementedError

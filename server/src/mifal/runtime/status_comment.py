@@ -125,3 +125,20 @@ class StatusComment:
     def close(self) -> None:
         if self._timer is not None:
             self._timer.cancel()
+
+
+# ---- phase 5 (docs/research-review.md §5) — STUBS: S2 implements ------------------------------------
+
+
+def review_marker(ticket: str, seq: int, step_id: str) -> str:
+    return f"<!-- mifal:review {ticket}/{seq}/{step_id} -->"
+
+
+def is_mifal_comment(body: str) -> bool:
+    """True for comments mifal wrote (status comments, review questions, PR replies): never an answer."""
+    return "<!-- mifal:" in body
+
+
+def render_review_comment(record: RunRecord, step: StepRecord, content_md: str) -> str:
+    """The issue comment that asks: marker, questions (numbered) or the report (`content_md`), and how to answer."""
+    raise NotImplementedError

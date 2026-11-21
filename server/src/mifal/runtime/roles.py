@@ -158,3 +158,56 @@ def first_line_summary(text: str, max_len: int = 140) -> str:
 
 def _clip(line: str, max_len: int) -> str:
     return line if len(line) <= max_len else line[: max_len - 1].rstrip() + "…"
+
+
+# --------------------------------------------------------------------------------------------
+# Phase 5 (docs/research-review.md §3–§5) — STUBS: S2 implements
+# --------------------------------------------------------------------------------------------
+
+RESEARCH_WEB_TOOLS: list[str] = ["WebSearch", "WebFetch"]
+CURL_TOOL = "Bash(curl:*)"
+
+
+def planner_schema(options: list[str], max_research: int) -> dict[str, Any]:
+    """JSON schema of PlannerOutput with `next.enum` = `options` (always includes "code") and list caps."""
+    raise NotImplementedError
+
+
+def normalize_planner(out: Any, options: list[str], max_research: int) -> tuple[Any, str | None]:
+    """(PlannerOutput fixed up, note): an unavailable `next` or an empty question list becomes `code`; lists are
+    trimmed (research to `max_research`, questions to MAX_PLANNER_QUESTIONS). `note` explains a downgrade."""
+    raise NotImplementedError
+
+
+def fallback_planner(text: str) -> Any:
+    """PlannerOutput when the planner returned no valid structured output: plan_md = text, risk medium, next code."""
+    raise NotImplementedError
+
+
+def research_tools(allow_curl: bool) -> list[str]:
+    """READ_ONLY_TOOLS + WebSearch/WebFetch (+ Bash(curl:*))."""
+    raise NotImplementedError
+
+
+def denied_tools_for(role: AgentRole, *, allow_curl: bool = False) -> list[str]:
+    """DENIED_TOOLS minus what the role is granted (researcher: web tools, and curl when allowed)."""
+    raise NotImplementedError
+
+
+def resolve_effort(node_effort: str | None, meta: AgentMeta | None, default_effort: str | None) -> str | None:
+    """node → agent frontmatter `effort` → settings default → None."""
+    raise NotImplementedError
+
+
+def render_research_md(items: list[Any]) -> str:
+    """Merged findings: `## <question>` per ResearchItem with answer, confidence and sources (failed: a note)."""
+    raise NotImplementedError
+
+
+def render_review_md(review: Any, source_output: str | None) -> str:
+    """What the person reads in a User review: instructions, then numbered questions or the source output."""
+    raise NotImplementedError
+
+
+#: JSON schema of ResearchFinding (S2 replaces with `_schema_of(ResearchFinding)`)
+RESEARCH_SCHEMA: dict[str, Any] = {}
