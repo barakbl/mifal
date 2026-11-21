@@ -89,6 +89,8 @@ class RunRow(SQLModel, table=True):
     pr_url: str | None = None
     branch: str | None = None
     current_json: str = "[]"  # node ids running now
+    #: phase 5: the run's latest planner risk (Risk JSON) so finished cards show it without reading run.json
+    risk_json: str | None = None
     updated_at: datetime = Field(default_factory=utcnow)
 
 

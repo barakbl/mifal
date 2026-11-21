@@ -231,6 +231,9 @@ function nodeState(latest: StepRecord | undefined): ChipState {
   }
 }
 
+/** Detours a run may never take (research rounds, user reviews): shown in the strip only once the run reached them. */
+const DETOURS = new Set<NodeType>(['research', 'review'])
+
 export function buildFlow(columns: BoardColumn[], steps: StepRecord[], factory: WorkflowGraph | null): FlowColumn[] {
   const nodeById = new Map<string, WorkflowNode>((factory?.nodes ?? []).map((n) => [n.id, n]))
   const latest = new Map<string, StepRecord>()
@@ -241,18 +244,21 @@ export function buildFlow(columns: BoardColumn[], steps: StepRecord[], factory: 
       id: c.id,
       title: c.title,
       group: c.kind === 'group',
-      nodes: c.node_ids.map((id): FlowNode => {
-        const n = nodeById.get(id)
-        const l = latest.get(id)
-        return {
-          nodeId: id,
-          name: n?.name ?? l?.node_name ?? id,
-          type: n?.type ?? l?.node_type ?? c.node_type ?? 'agent',
-          state: nodeState(l),
-          stepId: l?.id ?? null,
-        }
-      }),
+      nodes: c.node_ids
+        .map((id): FlowNode => {
+          const n = nodeById.get(id)
+          const l = latest.get(id)
+          return {
+            nodeId: id,
+            name: n?.name ?? l?.node_name ?? id,
+            type: n?.type ?? l?.node_type ?? c.node_type ?? 'agent',
+            state: nodeState(l),
+            stepId: l?.id ?? null,
+          }
+        })
+        .filter((n) => n.stepId !== null || !DETOURS.has(n.type)),
     }))
+    .filter((c) => c.nodes.length > 0)
 }
 
 /** One sentence a newcomer can read first: what this run did, or where it stands. */

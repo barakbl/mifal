@@ -40,13 +40,13 @@ from .labels import (
     DEFAULT_TRIGGER, FAILED, NEEDS_INPUT, RISK_PREFIX, apply, final_label, on_continue, on_failure, on_success,
     trigger_label,
 )
-from .paths import EXPLORE_TICKET, RuntimePaths
+from .paths import EXPLORE_TICKET, REVIEW_JSON, RuntimePaths
 from .redact import default_redactor
 from .ports import GhIssueDetail, Ports
 from .recovery import copy_step_folders, mark_stopped, plan_resume, recover_interrupted
 from .requests import ControlRequest, LockInfo, acquire_lock, release_lock, take_requests, write_request
 from .slots import RunSlots
-from .runindex import RunIndex, append_event, now_iso, save_record, save_step, summarize
+from .runindex import RunIndex, append_event, is_review_run, now_iso, save_record, save_step, summarize
 from .status_comment import StatusComment
 from .sync import Syncer, apply_issue, pick_default_workflow
 
@@ -733,6 +733,14 @@ class Runtime:
         if task is not None and executor is not None:
             executor.cancel()
             await asyncio.wait({task}, timeout=30)
+            # the executor may have parked the run (User review) just before: its walk was over, so the cancel found
+            # nothing to stop and the run is still waiting. It has no executor now: end it like an unstarted one.
+            parked = self.index.load(record.ticket, record.seq)
+            if is_review_run(parked.status, parked.started_at):
+                self._end_unstarted(parked, "cancelled", "Cancelled", status="cancelled")
+                if relabel:
+                    await self._relabel_failed(parked)
+                record.labels = parked.labels
         else:
             self._end_unstarted(record, "cancelled", "Cancelled", status="cancelled")
             if relabel:
@@ -921,7 +929,7 @@ class Runtime:
     def _write_review(self, record: RunRecord, step: Any) -> None:
         save_step(self.paths, record, step.index)
         atomic_write(
-            self.paths.step_dir(record.ticket, record.seq, step.id) / "review.json",
+            self.paths.step_dir(record.ticket, record.seq, step.id) / REVIEW_JSON,
             default_redactor().text(step.review.model_dump_json(indent=1)),
         )
 

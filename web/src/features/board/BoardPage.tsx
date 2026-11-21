@@ -250,7 +250,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
   const dnd = !isMobile
   const ctxValue = useMemo<BoardCtxValue>(
     () => ({ workflow, columns: columnsById, actions, openCard, openRun, openReview: setReviewNumber, confirm: setConfirm, dnd, runAction }),
-    [workflow, columnsById, actions, openCard, openRun, dnd, runAction],
+    [workflow, columnsById, actions, openCard, openRun, dnd, runAction, setReviewNumber, setConfirm],
   )
 
   // ---- drag & drop ------------------------------------------------------------------------------------------------

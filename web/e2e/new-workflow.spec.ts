@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { api, createWorkflow, deleteWorkflow, rp, uniqueName, workflowDetail } from './helpers'
+import { api, createWorkflow, deleteWorkflow, rp, uniqueName, workflowDetail, DEV_TEMPLATE_NODES } from './helpers'
 
 test.describe('new workflow dialog', () => {
   test.skip(({ isMobile }) => isMobile, 'desktop')
@@ -50,7 +50,7 @@ test.describe('new workflow dialog', () => {
     await expect(page.getByTestId('new-workflow-source-template')).toHaveAttribute('data-selected', 'true')
     await page.getByTestId('new-workflow-submit').click()
     await expect(page).toHaveURL(new RegExp(`/workflows/${name}$`))
-    await expect(page.locator('[data-testid^="node-"]')).toHaveCount(11)
+    await expect(page.locator('[data-testid^="node-"]')).toHaveCount(DEV_TEMPLATE_NODES)
     await deleteWorkflow(request, name)
   })
 

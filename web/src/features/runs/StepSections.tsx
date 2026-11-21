@@ -154,7 +154,7 @@ function AgentCard({ ticket, seq, step, agent, item, open, onToggle }: {
           <span className="line-clamp-2 text-sm font-medium break-words"><span className="mr-1.5 font-mono text-xs text-muted-foreground tabular-nums">{agent.index}.</span>{agent.question}</span>
           <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
             <span>{STATUS_META[agent.status].label}</span>
-            {f && <span className={cn('inline-flex h-[18px] items-center rounded-full px-1.5 text-[11px] font-medium capitalize ring-1 ring-inset', CONFIDENCE[f.confidence])} data-testid={`research-confidence-${agent.index}`}>{f.confidence} confidence</span>}
+            {f && <span className={cn('inline-flex h-[18px] items-center rounded-full px-1.5 text-[11px] font-medium ring-1 ring-inset', CONFIDENCE[f.confidence])} data-testid={`research-confidence-${agent.index}`}>{f.confidence.charAt(0).toUpperCase() + f.confidence.slice(1)} confidence</span>}
             {f && <span>{f.sources.length} source{f.sources.length === 1 ? '' : 's'}</span>}
             {agent.duration_ms != null && <span className="font-mono tabular-nums">{formatDuration(agent.duration_ms)}</span>}
             {agent.cost_usd > 0 && <span className="font-mono tabular-nums">{formatCost(agent.cost_usd)}</span>}

@@ -129,6 +129,19 @@ describe('buildFlow', () => {
     expect(early.flatMap((c) => c.nodes).find((n) => n.nodeId === 'lint')!.state).toBe('pending')
     expect(early.flatMap((c) => c.nodes).find((n) => n.nodeId === 'tests')!.state).toBe('failed')
   })
+  it('shows research and review detours only once the run reached them', () => {
+    const cols = [
+      ...run.columns,
+      { id: 'node:res', kind: 'node' as const, title: 'Research', node_ids: ['res'], node_type: 'research' as const, count: 0 },
+      { id: 'review', kind: 'review' as const, title: 'Review', node_ids: ['ask', 'verify'], node_type: 'review' as const, count: 0 },
+    ]
+    const titles = (f: ReturnType<typeof buildFlow>) => f.map((c) => c.title)
+    expect(titles(buildFlow(cols, steps, run.workflow))).not.toContain('Research')
+    expect(titles(buildFlow(cols, steps, run.workflow))).not.toContain('Review')
+    const asked = { ...steps[0], id: '09-ask', node_id: 'ask', node_type: 'review' as const, node_name: 'Planner questions', status: 'waiting' as const }
+    const review = buildFlow(cols, [...steps, asked], run.workflow).find((c) => c.id === 'review')!
+    expect(review.nodes.map((n) => [n.name, n.state])).toEqual([['Planner questions', 'waiting']])
+  })
 })
 
 describe('QA regressions', () => {

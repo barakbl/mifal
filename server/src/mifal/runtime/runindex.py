@@ -42,6 +42,14 @@ def append_event(paths: RuntimePaths, ticket: str, seq: int, type_: str, message
         fh.write(default_redactor().text(ev.model_dump_json()) + "\n")
 
 
+def is_review_run(status: str, started_at: object) -> bool:
+    """The Review column rule, shared with the hub counts: a waiting run, or a queued continuation.
+
+    A queued run with `started_at` set only exists after `Runtime.answer_review` (a new or resumed run is queued
+    with no start; a run the engine stopped is `interrupted`), so this needs no run.json."""
+    return status == "waiting" or (status == "queued" and bool(started_at))
+
+
 def summarize(record: RunRecord) -> RunSummary:
     running = sorted((s for s in record.steps if s.status == "running"), key=lambda s: s.index)
     return RunSummary(
@@ -50,7 +58,7 @@ def summarize(record: RunRecord) -> RunSummary:
         issue=record.issue, created_at=record.created_at,
         started_at=record.started_at, finished_at=record.finished_at, duration_ms=record.duration_ms,
         cost_usd=record.cost_usd, error=record.error, pr=record.pr, current=[s.node_name for s in running],
-        risk=getattr(record, "risk", None), waiting_step=getattr(record, "waiting_step", None),
+        risk=record.risk, waiting_step=record.waiting_step,
     )
 
 
@@ -62,7 +70,8 @@ def _row(record: RunRecord) -> RunRow:
         duration_ms=record.duration_ms, cost_usd=record.cost_usd,
         error_reason=record.error.reason if record.error else None,
         pr_number=record.pr.number if record.pr else None, pr_url=record.pr.url if record.pr else None,
-        branch=record.branch, current_json=json.dumps(record.active), updated_at=utcnow(),
+        branch=record.branch, current_json=json.dumps(record.active),
+        risk_json=record.risk.model_dump_json() if record.risk else None, updated_at=utcnow(),
     )
 
 

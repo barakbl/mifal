@@ -37,8 +37,8 @@ export function WorkflowCountChips({ repo, workflows, max = 4, link = false, nam
             {names && <span aria-hidden className="max-w-28 truncate font-normal text-muted-foreground">{w.name}</span>}
             <span className={cn(n > 0 ? 'text-foreground' : 'text-muted-foreground')}>{n}</span>
             {w.review > 0 && (
-              <span data-testid={`workflow-review-${w.workflow}`} aria-hidden className="inline-flex items-center gap-1 text-violet-600 dark:text-violet-400">
-                <span className="size-1.5 rounded-full bg-violet-500" />{w.review}
+              <span data-testid={`workflow-review-${w.workflow}`} aria-hidden className="inline-flex items-center gap-1 text-brand">
+                <span className="size-1.5 rounded-full bg-brand" />{w.review}
               </span>
             )}
           </>

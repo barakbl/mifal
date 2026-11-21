@@ -15,7 +15,7 @@ const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
 const review = (over: Partial<StepReview> = {}): StepReview => ({
   kind: 'questions', questions: ['**Which** format?', 'Timezone?'], source_step: null, instructions: null, comment_id: 1, comment_at: null,
-  answers: [], note: '', answered_at: null, answered_by: null, answer_source: null, closed: false, ...over,
+  answers: [], note: '', answered_at: null, answered_by: null, answer_source: null, closed: false, comment_url: null, ...over,
 })
 const detail = (r: StepReview, output: string | null = null) => ({ step: {}, output, trace_lines: 0, diff_files: null, verdict: null, result: null, review: r }) as unknown as StepDetail
 
@@ -120,6 +120,17 @@ describe('ReviewPanel', () => {
   it('shows "Reply on GitHub instead" only with a comment url', async () => {
     open(review(), null, { commentUrl: 'https://github.com/a/b/issues/7#issuecomment-9' })
     expect(await screen.findByTestId('review-github')).toHaveAttribute('href', 'https://github.com/a/b/issues/7#issuecomment-9')
+  })
+
+  it('takes the GitHub link from the step detail when the opener has none (issue sheet, run page)', async () => {
+    open(review({ comment_url: 'https://github.com/a/b/issues/7#issuecomment-12' }))
+    expect(await screen.findByTestId('review-github')).toHaveAttribute('href', 'https://github.com/a/b/issues/7#issuecomment-12')
+  })
+
+  it('has no GitHub link without a review comment', async () => {
+    open()
+    await screen.findByTestId('answer-0')
+    expect(screen.queryByTestId('review-github')).not.toBeInTheDocument()
   })
 
   it('an already answered step shows the answers read-only', async () => {

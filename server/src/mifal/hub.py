@@ -33,7 +33,7 @@ from .runtime.bus import EventBus, ScopedBus
 from .runtime.labels import trigger_label
 from .runtime.paths import RuntimePaths
 from .runtime.requests import lock_is_alive, read_lock
-from .runtime.runindex import RunIndex
+from .runtime.runindex import RunIndex, is_review_run
 from .runtime.slots import RunSlots
 from .schemas import (
     REPO_ID_RE,
@@ -527,7 +527,7 @@ class Hub:
             if number is None:
                 continue
             key = (number, wid)
-            if status == "queued" and started_at:  # phase 5: a queued continuation of an answered review
+            if is_review_run(status, started_at):  # the board's Review column rule (waiting or continuing)
                 status = "waiting"
             if key not in latest_by or seq > latest_by[key][0]:
                 latest_by[key] = (seq, status, pr)

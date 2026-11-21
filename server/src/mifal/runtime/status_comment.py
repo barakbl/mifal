@@ -52,7 +52,7 @@ def render(record: RunRecord) -> str:
     lines = [marker(record.ticket, record.seq), f"### 🏭 mifal run {record.seq} · {record.status}", ""]
     lines += [_step_line(s) for s in sorted(record.steps, key=lambda s: s.index) if s.node_type != "start"]
     if record.risk:
-        note = f" — {record.risk.note.strip()}" if record.risk.note.strip() else ""
+        note = f": {record.risk.note.strip()}" if record.risk.note.strip() else ""
         lines += ["", f"**Risk:** {record.risk.level.capitalize()}{note}"]
     totals = [f"${record.cost_usd:.2f}"]
     if record.duration_ms is not None:
@@ -138,6 +138,13 @@ class StatusComment:
 
 def review_marker(ticket: str, seq: int, step_id: str) -> str:
     return f"<!-- mifal:review {ticket}/{seq}/{step_id} -->"
+
+
+def review_comment_url(issue_url: str | None, comment_id: int | None) -> str | None:
+    """The GitHub link of a review comment (`<issue url>#issuecomment-<id>`), None when either is unknown."""
+    if not issue_url or comment_id is None:
+        return None
+    return f"{issue_url}#issuecomment-{comment_id}"
 
 
 def is_mifal_comment(body: str) -> bool:

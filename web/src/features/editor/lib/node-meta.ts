@@ -47,14 +47,14 @@ export const NODE_META: Record<NodeType, NodeMeta> = {
   research: {
     label: 'Research', icon: FlaskConical,
     description: 'Swarm of researchers that answer the Planner’s questions in parallel.',
-    stripe: 'bg-violet-500', tile: 'bg-violet-500/15 text-violet-600 dark:text-violet-400', text: 'text-violet-600 dark:text-violet-400',
-    selected: 'border-violet-500 ring-violet-500/25', cssVar: 'oklch(0.58 0.2 295)',
+    stripe: 'bg-node-research', tile: 'bg-node-research/15 text-node-research', text: 'text-node-research',
+    selected: 'border-node-research ring-node-research/25', cssVar: 'var(--node-research)',
   },
   review: {
     label: 'User review', icon: MessageSquareMore,
     description: 'Pauses the run until someone answers in mifal or on GitHub.',
-    stripe: 'bg-teal-500', tile: 'bg-teal-500/15 text-teal-600 dark:text-teal-400', text: 'text-teal-600 dark:text-teal-400',
-    selected: 'border-teal-500 ring-teal-500/25', cssVar: 'oklch(0.62 0.12 185)',
+    stripe: 'bg-node-review', tile: 'bg-node-review/15 text-node-review', text: 'text-node-review',
+    selected: 'border-node-review ring-node-review/25', cssVar: 'var(--node-review)',
   },
 }
 
@@ -64,8 +64,8 @@ export const OUTCOME_COLOR: Record<Outcome, string> = {
   pass: 'var(--node-start)',
   fail: 'var(--destructive)',
   done: 'var(--muted-foreground)',
-  research: 'oklch(0.62 0.2 295)',
-  ask: 'oklch(0.75 0.16 75)',
-  no_changes: 'oklch(0.6 0.03 255)',
+  research: 'var(--node-research)',
+  ask: 'var(--node-review)',
+  no_changes: 'var(--status-warn)',
   answered: 'var(--node-start)',
 }

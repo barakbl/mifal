@@ -64,6 +64,10 @@ export async function setActive(request: APIRequestContext, id: string, version:
   }
 }
 
+/** Nodes of the Development template (`dev/standard.yaml`): Start, Planner, Research, Planner questions, Coder, Verify
+ * task, Run tests, Lint, four reviewers, All reviews, End. */
+export const DEV_TEMPLATE_NODES = 14
+
 export function nodes(page: Page) {
   return page.locator('[data-testid^="node-"]')
 }

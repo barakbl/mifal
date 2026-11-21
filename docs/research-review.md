@@ -85,6 +85,7 @@ A planner step is an agent step whose resolved role is `planner`. It now always 
   - It is exposed through `RunSummary.risk` and `CardRun.risk`.
   - The card shows a badge (low = green, medium = amber, high = red), and the run page shows a risk section.
   - The status comment gets a line `**Risk:** High: <note>`.
+  - The run index row keeps the risk (`RunRow.risk_json`), so a finished card shows its badge without reading run.json.
   - GitHub gets the label `mifal:risk:<level>`, and only one of the three is ever on the issue. Labels are added as
     each planner finishes and kept after the run ends (they describe the issue).
 - Existing workflows (tvil `eifo`, playground `default`) keep their graphs. Their planner returns the structured
@@ -146,12 +147,16 @@ ResearchNode { type: "research", id, name, position,
   - the rules: read only, cite sources, say when something could not be verified.
 
   The next planner brief has a "Research findings" section built from every research step of the run
-  (newest first, capped).
+  (newest first, capped at 24 KB; older rounds are dropped first). Planner briefs leave research steps out of
+  "Progress so far" so the findings appear once.
+- The Research node's model and effort fall back like an agent node's: the node, then the persona file, then the
+  settings default.
 - API and SSE:
   - `GET …/runs/{t}/{s}/steps/{id}/trace?agent=N&offset=` and `GET …/steps/{id}/files/{name}?agent=N` read a
     sub-agent's files.
   - `trace` SSE events carry `agent: N`.
   - `StepDetail.research: ResearchItem[] | null`.
+  - A sub-agent's trace page is `done` once that agent finished (not only when the whole step did).
 - UI (W2): the research step is one box in the flow strip and timeline, with a "swarm" row of small per-agent chips
   (status, cost).
   - The step panel lists each question with its status, its answer (Markdown) and sources. Each has a "Trace" tab
@@ -203,15 +208,21 @@ ReviewNode { type: "review", id, name, position, instructions: string | null }  
   - An observer process forwards the action as the control request `answer` (`requests.py`).
 - On GitHub: on each sync pass, every issue with a waiting run whose review has a `comment_id` is fetched
   (`get_issue`).
-  - Comments created after `comment_at` whose author is not `viewer_login` and that carry no mifal marker are the
-    answer: their bodies joined, author = the first comment's author.
+  - Comments posted after the review comment whose author is not `viewer_login` and that carry no mifal marker are
+    the answer: their bodies joined, author = the first comment's author. "After" compares GitHub comment ids
+    (they grow over time), so clock skew between this machine and GitHub cannot drop a reply; `comment_at` is only
+    the fallback for a comment without an id. Every comment mifal posts on an issue carries a marker.
+  - An answered run that has not continued yet (a queued continuation) whose issue closes on GitHub is cancelled like
+    a waiting one.
   - The sync calls `answer_review(…, source="github")`.
 - Close, nothing to do, `Runtime.close_review(number, CloseReviewRequest{note})`:
   - The waiting step becomes `succeeded` with no outcome, summary "Closed: nothing to do", and `review.closed`.
   - The run becomes `succeeded` with no PR. The final label is applied and `mifal:needs-input` removed.
   - The GitHub issue is closed as completed with a comment (the note, or "Closed from mifal: nothing to do"), using
     the new port `GitHub.close_issue(number, comment)`.
-  - The claim ends as it does for any closed issue, so the card goes to Done.
+  - The claim ends as it does for any closed issue (docs/workflows.md §4), so, like every closed issue, the card leaves
+    the board; the run stays `succeeded` in the issue's history.
+  - A GitHub failure while closing returns 502 and leaves the run waiting.
 - Return to backlog works for waiting runs (`_active_run` includes `waiting`).
   - The run is cancelled, with the waiting step `cancelled`. Labels are cleaned as today, plus
     `mifal:needs-input`.
@@ -221,17 +232,26 @@ ReviewNode { type: "review", id, name, position, instructions: string | null }  
 - Board (S3): all review nodes share one column, `id: "review"`, `kind: "review"`, title "Review", with
   `node_ids` = every review node.
   - The column sits at the flow position of the first review node.
+  - A waiting run whose snapshot has a review node the active version no longer has still gets a Review column
+    (just before Done), never Failed.
+  - In flow order a Research node comes before the other nodes of its layer, so the dev template's columns read
+    Planner, Research, Coder, Review, Run tests, …
   - A waiting run's card goes there, and so does a queued continuation, which shows "Resuming…".
   - `CardRun.review: CardReview {step_id, kind, since, questions}` drives a badge ("Questions" or "Verify task"), the
     waiting time ("waiting 3d") and the card's primary action "Answer".
   - `WorkflowCounts.review` and `RepoCounts.review` are added. The workflow tab shows a count dot when review > 0.
+  - The Review rule is shared (`runindex.is_review_run`): status `waiting`, or `queued` with `started_at` set. Only
+    `answer_review` produces a queued run with a start, so the hub counts it without reading run.json.
+  - Cards hide the labels the card already says: `mifal:needs-input`, `mifal:risk:*` and the `mifal:wf:*` claim.
 - Review panel (W2): it opens from the card, from the issue sheet and from the run page.
   - It shows the instructions, then the questions as numbered Markdown, each with its own textarea, or the
     report/output as Markdown with one "Note" textarea.
   - Buttons: Send & continue (primary), Close: nothing to do (a confirm step inside the panel, not a browser
     dialog), and Return to backlog.
   - On mobile it is a full-height sheet.
-  - It also offers "Reply on GitHub instead" with a link to the review comment.
+  - It also offers "Reply on GitHub instead" with a link to the review comment: `CardReview.comment_url` on the board,
+    `StepReview.comment_url` everywhere else (derived when the step detail is served, never stored).
+  - The run view's flow strip shows Research and User review nodes only once the run reached them.
 - API (S3), repo-scoped:
   - `POST /issues/{n}/review/answer` with `AnswerReviewRequest` returns `RunSummary`.
   - `POST /issues/{n}/review/close` with `CloseReviewRequest` returns `RunSummary`.

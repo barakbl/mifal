@@ -108,6 +108,7 @@ function ReviewFormBody({
   const wasConfirming = useRef(false)
 
   const finished = !!review.answered_at || review.closed
+  const githubUrl = commentUrl ?? review.comment_url ?? null
   const canSend = hasContent(review.kind, draft) && !busy && !stale
   const update = (next: ReviewDraft) => { setDraft(next); saveDraft(key, next) }
 
@@ -263,15 +264,15 @@ function ReviewFormBody({
         {answer.isPending ? 'Sending…' : 'Send & continue'}
         {!answer.isPending && <kbd className="ml-1 hidden rounded bg-primary-foreground/15 px-1 font-sans text-[10px] font-medium sm:inline" aria-hidden>{SEND_HINT}</kbd>}
       </Button>
-      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-        <Button ref={closeBtn} variant="outline" className="max-md:h-11" onClick={() => setConfirm('close')} disabled={busy} data-testid="review-close">
+      <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
+        <Button ref={closeBtn} variant="outline" className="max-md:h-11 max-sm:px-2" onClick={() => setConfirm('close')} disabled={busy} data-testid="review-close">
           <XIcon /> Close: nothing to do
         </Button>
-        <Button variant="ghost" className="max-md:h-11" onClick={() => setConfirm('backlog')} disabled={busy} data-testid="review-backlog">
+        <Button variant="outline" className="max-md:h-11 max-sm:px-2 sm:border-transparent sm:bg-transparent sm:shadow-none" onClick={() => setConfirm('backlog')} disabled={busy} data-testid="review-backlog">
           <InboxIcon /> Return to backlog
         </Button>
-        {commentUrl && (
-          <a href={commentUrl} target="_blank" rel="noreferrer noopener" data-testid="review-github" className={cn(buttonVariants({ variant: 'link' }), 'justify-start text-muted-foreground max-md:h-11 sm:ml-auto')}>
+        {githubUrl && (
+          <a href={githubUrl} target="_blank" rel="noreferrer noopener" data-testid="review-github" className={cn(buttonVariants({ variant: 'link' }), 'col-span-2 h-10 justify-center text-muted-foreground sm:ml-auto sm:h-9 sm:justify-start')}>
             Reply on GitHub instead <ExternalLinkIcon className="size-3" />
           </a>
         )}

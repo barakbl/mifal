@@ -117,6 +117,16 @@ STDOUT_LOG = "stdout.log"
 STDERR_LOG = "stderr.log"
 STEP_JSON = "step.json"
 BLOBS_DIR = "blobs"
+# phase 5 (docs/research-review.md §3-§5)
+PLANNER_JSON = "planner.json"  # PlannerOutput of a planner step
+RESEARCH_JSON = "research.json"  # ResearchItem[] of a research step
+REVIEW_JSON = "review.json"  # StepReview of a User review step
+AGENTS_DIR = "agents"  # research sub-agents: <step>/agents/NN/
+
+
+def research_agent_dir(index: int) -> str:
+    """`agents/01` for research sub-agent 1 (relative to the step folder; `ResearchAgentRecord.dir`)."""
+    return f"{AGENTS_DIR}/{index:02d}"
 
 #: files the API may serve raw from a step folder (plus blobs/<n>.txt)
 SERVABLE_STEP_FILES = {PROMPT_MD, OUTPUT_MD, DIFF_PATCH, STDOUT_LOG, STDERR_LOG}

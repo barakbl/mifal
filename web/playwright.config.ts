@@ -37,12 +37,12 @@ export default defineConfig({
     {
       name: 'desktop-chromium',
       use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } },
-      testIgnore: /mobile(-multirepo)?\.spec\.ts/,
+      testIgnore: /mobile(-multirepo|-review)?\.spec\.ts/,
     },
     {
       name: 'mobile',
       use: { ...devices['Pixel 7'] },
-      testMatch: [/mobile\.spec\.ts/, /theme\.spec\.ts/, /workflows-page\.spec\.ts/, /board\.spec\.ts/, /onboarding\.spec\.ts/, /mobile-multirepo\.spec\.ts/],
+      testMatch: [/mobile\.spec\.ts/, /theme\.spec\.ts/, /workflows-page\.spec\.ts/, /board\.spec\.ts/, /onboarding\.spec\.ts/, /mobile-multirepo\.spec\.ts/, /mobile-review\.spec\.ts/],
     },
   ],
 })

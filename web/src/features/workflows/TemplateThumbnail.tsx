@@ -47,13 +47,13 @@ export function layoutThumbnail(graph: Pick<WorkflowGraph, 'nodes' | 'edges'>, w
 }
 
 const FILL: Record<WorkflowNode['type'], string> = {
-  start: 'fill-emerald-500/70 stroke-emerald-600 dark:stroke-emerald-400',
-  end: 'fill-muted-foreground/50 stroke-muted-foreground',
-  agent: 'fill-blue-500/70 stroke-blue-600 dark:stroke-blue-400',
-  check: 'fill-amber-500/70 stroke-amber-600 dark:stroke-amber-400',
-  join: 'fill-slate-400/70 stroke-slate-500 dark:stroke-slate-400',
-  research: 'fill-teal-500/70 stroke-teal-600 dark:stroke-teal-400',
-  review: 'fill-violet-500/70 stroke-violet-600 dark:stroke-violet-400',
+  start: 'fill-node-start/70 stroke-node-start',
+  end: 'fill-node-end/50 stroke-node-end',
+  agent: 'fill-node-agent/70 stroke-node-agent',
+  check: 'fill-node-check/70 stroke-node-check',
+  join: 'fill-node-join/70 stroke-node-join',
+  research: 'fill-node-research/70 stroke-node-research',
+  review: 'fill-node-review/70 stroke-node-review',
 }
 
 export function TemplateThumbnail({ graph, className }: { graph: Pick<WorkflowGraph, 'nodes' | 'edges'>; className?: string }) {

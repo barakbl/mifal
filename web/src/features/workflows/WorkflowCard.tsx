@@ -146,7 +146,7 @@ export function WorkflowCard({ workflow: w, type, activating, onActivate, onDeac
           </span>
         )}
         {w.counts.review > 0 && (
-          <span data-testid="card-review-chip" className="inline-flex h-5 items-center rounded-full bg-violet-500/10 px-2 text-[11px] font-medium text-violet-700 ring-1 ring-violet-500/30 ring-inset dark:text-violet-300">
+          <span data-testid="card-review-chip" className="inline-flex h-5 items-center rounded-full bg-brand/10 px-2 text-[11px] font-medium text-brand ring-1 ring-brand/25 ring-inset">
             {w.counts.review} waiting for you
           </span>
         )}

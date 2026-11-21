@@ -298,7 +298,7 @@ function AgentFields({ node, patch, idPrefix }: { node: Extract<WorkflowNode, { 
         {selected?.model ? `Empty model uses ${selected.model}.` : 'Empty model uses the agent’s default.'} Default effort comes from the agent file, then the Settings default.
       </p>
       {role === 'planner' && (
-        <p data-testid="planner-help" className="rounded-lg border border-violet-500/30 bg-violet-500/10 p-2.5 text-xs leading-relaxed">
+        <p data-testid="planner-help" className="rounded-lg border border-node-agent/25 bg-node-agent/6 p-2.5 text-xs leading-relaxed">
           This agent is a Planner. It can finish with <span className="font-mono">done</span>, ask a{' '}
           <span className="font-mono">research</span> swarm questions, or <span className="font-mono">ask</span> a
           person. Connect those outcomes to a Research or User review node.
@@ -381,7 +381,7 @@ function EffortSelect({ id, testId, value, onChange, inheritLabel = 'Default (in
   testId: string
   value: Effort | null
   onChange: (v: Effort | null) => void
-  /** label of the "not set" option; research nodes pass 'Model default' */
+  /** label of the "not set" option (the persona file's effort, then the Settings default) */
   inheritLabel?: string
 }) {
   const items = [{ value: EFFORT_INHERIT, label: inheritLabel }, ...EFFORTS.map((e) => ({ value: e, label: e }))]
@@ -455,7 +455,7 @@ function ResearchFields({ node, patch, idPrefix }: {
   const unknown = !!node.agent && !!agents.data && !agents.data.some((a) => a.file === node.agent)
   return (
     <>
-      <p data-testid="research-help" className="rounded-lg border border-violet-500/30 bg-violet-500/10 p-2.5 text-xs leading-relaxed">
+      <p data-testid="research-help" className="rounded-lg border border-node-research/30 bg-node-research/8 p-2.5 text-xs leading-relaxed">
         The Planner sends its research questions here. One researcher answers each question in parallel, and the
         findings go to the next node, normally back to the Planner.
       </p>
@@ -478,7 +478,7 @@ function ResearchFields({ node, patch, idPrefix }: {
           <Input id={`${idPrefix}-model`} data-testid="inspector-research-model" value={node.model ?? ''} placeholder={RESEARCH_DEFAULT_MODEL} onChange={(e) => patch({ model: e.target.value || null })} className={cn(inputCls, 'font-mono text-[13px]')} autoComplete="off" spellCheck={false} />
         </Field>
         <Field label="Effort" htmlFor={`${idPrefix}-effort`}>
-          <EffortSelect id={`${idPrefix}-effort`} testId="inspector-research-effort" inheritLabel="Model default" value={node.effort ?? null} onChange={(v) => patch({ effort: v })} />
+          <EffortSelect id={`${idPrefix}-effort`} testId="inspector-research-effort" value={node.effort ?? null} onChange={(v) => patch({ effort: v })} />
         </Field>
       </div>
       <div className="grid grid-cols-2 gap-3">
@@ -514,7 +514,7 @@ function ReviewFields({ node, patch, idPrefix }: {
 }) {
   return (
     <>
-      <p data-testid="review-help" className="rounded-lg border border-teal-500/30 bg-teal-500/10 p-2.5 text-xs leading-relaxed">
+      <p data-testid="review-help" className="rounded-lg border border-node-review/30 bg-node-review/8 p-2.5 text-xs leading-relaxed">
         The run pauses here until someone answers in mifal or replies on the GitHub issue. Reached from a Planner{' '}
         <span className="font-mono">ask</span> it shows the questions; from a Coder{' '}
         <span className="font-mono">no changes</span> it shows the report. Other runs keep going meanwhile.

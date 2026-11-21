@@ -268,10 +268,15 @@ def _role_default(req: AgentRequest) -> _Base:
             tool_calls=[{"tool": "WebSearch", "input": {"query": q}, "output": "example.invalid"}],
         )
     if req.role == "coder":
+        if "[fake:noop]" in req.prompt and "Verified by the person" not in req.prompt:
+            return _Base(
+                text=f"Nothing to change for {title}.\n\nI looked for the code the issue describes and it is already "
+                "in the state the issue asks for, so I left the repository as it is. Please check the issue.",
+                tool_calls=[{"tool": "Grep", "input": {"pattern": "legacy"}, "output": ""}],
+            )
         return _Base(
             text=f"Implemented the change for {title}.\n\nTouched `MIFAL_FAKE.md`; nothing else needed.",
-            edits=[] if "[fake:noop]" in req.prompt and "Verified by the person" not in req.prompt
-            else [{"path": "MIFAL_FAKE.md", "append": "- {ticket} {node} attempt {attempt}\n"}],
+            edits=[{"path": "MIFAL_FAKE.md", "append": "- {ticket} {node} attempt {attempt}\n"}],
             tool_calls=[
                 {"tool": "Read", "input": {"file_path": "README.md"}, "output": "# Project\n"},
                 {"tool": "Bash", "input": {"command": "git status --short"}, "output": ""},

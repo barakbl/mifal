@@ -239,9 +239,44 @@ def _progress(ctx: BriefContext) -> list[tuple[str, str]]:
         finished = s.status == "succeeded" or (s.status == "failed" and s.outcome is not None and s.error is None)
         if s.node_type == "review" and s.review is not None and s.review.answered_at:
             finished = True  # answered; the executor may not have closed the step yet
-        if s.index < ctx.step.index and finished and s.node_type in ("agent", "check", "research", "review"):
+        kinds = ("agent", "check", "review") if ctx.role == "planner" else ("agent", "check", "research", "review")
+        if s.index < ctx.step.index and finished and s.node_type in kinds:
             latest[s.node_id] = s
     return [_progress_entry(ctx, s) for s in sorted(latest.values(), key=lambda s: s.index)]
+
+
+_RESEARCH_CAP = 24 * 1024
+
+
+def _research_section(ctx: BriefContext) -> str:
+    """Planner briefs: the findings of every research step of the run, newest first, capped (older rounds go first).
+    Other roles see the latest research step in "Progress so far"."""
+    if ctx.role != "planner":
+        return ""
+    rounds = sorted(
+        (s for s in ctx.run.steps if s.node_type == "research" and s.status == "succeeded" and s.index < ctx.step.index),
+        key=lambda s: s.index, reverse=True,
+    )
+    parts: list[str] = []
+    used = 0
+    for n, step in enumerate(rounds):
+        path = ctx.run_dir / "steps" / step.id / OUTPUT_MD
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            continue
+        if not text:
+            continue
+        label = "latest" if n == 0 else "earlier"
+        entry = f"### {step.index:02d} {step.node_name} ({label}) · {step.summary or ''}".rstrip(" ·")
+        entry += f"\n\n{_cap(text, _PLAN_CAP)}\n\nFull output: `{path}`"
+        size = len(entry.encode("utf-8"))
+        if parts and used + size > _RESEARCH_CAP:
+            parts.append(f"_{len(rounds) - n} older research round(s) omitted; see the run folder._")
+            break
+        parts.append(entry)
+        used += size
+    return "## Research findings\n\n" + "\n\n".join(parts) if parts else ""
 
 
 def _feedback_section(fb: FeedbackBrief | None) -> str:
@@ -279,10 +314,11 @@ def build_brief(ctx: BriefContext) -> Brief:
     head = [x for x in (_issue_section(ctx.issue), _repo_context(ctx.project)) if x]
     tail = [x for x in (requested, _feedback_section(ctx.feedback), _step_section(ctx)) if x]
     progress = _progress(ctx)
+    research = [x for x in (_research_section(ctx),) if x]
 
     def assemble(entries: list[str]) -> str:
         middle = ["## Progress so far\n\n" + "\n\n".join(entries)] if entries else []
-        return "\n\n".join(head + middle + tail) + "\n"
+        return "\n\n".join(head + middle + research + tail) + "\n"
 
     full = [p[0] for p in progress]
     shortened = 0

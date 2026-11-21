@@ -323,3 +323,132 @@ def test_default_effort_merge_and_save(api, project):
     assert r.json()["overrides"]["default_effort"] == "high"
     r = api.put(f"{R}/settings", json={})
     assert r.json()["effective"]["default_effort"] is None
+
+
+# -- QA additions --------------------------------------------------------------------------------
+
+
+def _plain_graph() -> WorkflowGraph:
+    """A version with no User review node (the run's snapshot may still have one)."""
+    return WorkflowGraph.model_validate({
+        "schema_version": 1,
+        "nodes": [
+            {"type": "start", "id": "s", "name": "Start", "position": {"x": 0, "y": 0}},
+            {"type": "agent", "id": "code", "name": "Coder", "position": {"x": 0, "y": 0}, "agent": "agent-coder.md"},
+            {"type": "end", "id": "e", "name": "Done", "position": {"x": 0, "y": 0}},
+        ],
+        "edges": [
+            {"id": "1", "source": "s", "target": "code", "outcome": "done"},
+            {"id": "2", "source": "code", "target": "e", "outcome": "done"},
+        ],
+    })
+
+
+def test_waiting_run_gets_a_review_column_when_the_active_version_has_none(project, api, engine):
+    """A run waits at a review node of its snapshot; the active version dropped it. The card must not land in Failed."""
+    save_workflow(project, engine, "p5", graph=_plain_graph(), activate=True)
+    rt = StubRuntime(project, engine, EventBus())
+    add_issue(engine, 1)
+    rev = StepReview(kind="questions", questions=["a?"], comment_id=5)
+    rec = write_run(
+        project, engine, "1", 1, status="waiting", workflow_id="p5", started_at=iso_ago(30),
+        steps=[step(1, "rv1", "Questions", "review", status="waiting", review=rev, started_at=iso_ago(20))],
+    )
+    rec.waiting_step = rec.steps[0].id
+    from mifal.runtime.runindex import save_record
+    save_record(RuntimePaths(project), rec)
+    claim(engine, 1)
+    board = _board(project, engine, rt)
+    ids = [c.id for c in board.columns]
+    assert board.cards[0].column == "review" and board.cards[0].run.review.questions == 1
+    assert ids.index("review") == ids.index("done") - 1 and next(c for c in board.columns if c.id == "review").count == 1
+    # without a waiting run the plain version has no Review column
+    write_run(project, engine, "1", 2, status="succeeded", workflow_id="p5")
+    assert "review" not in [c.id for c in _board(project, engine, rt).columns]
+
+
+def test_step_detail_review_carries_the_comment_url(api, project, engine):
+    rev = StepReview(kind="questions", questions=["q?"], comment_id=99)
+    write_run(
+        project, engine, "42", 1, status="waiting", workflow_id="p5",
+        steps=[step(1, "rv1", "Questions", "review", status="waiting", review=rev)],
+    )
+    d = RuntimePaths(project).step_dir("42", 1, "01-questions")
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "review.json").write_text(rev.model_dump_json(), encoding="utf-8")
+    body = api.get(f"{R}/runs/42/1/steps/01-questions").json()
+    assert body["review"]["comment_url"] == "u#issuecomment-99"
+    assert body["step"]["review"]["comment_url"] == "u#issuecomment-99"
+    # never stored: run.json keeps no link
+    raw = json.loads(RuntimePaths(project).run_json("42", 1).read_text())
+    assert raw["steps"][0]["review"].get("comment_url") is None
+
+
+def test_review_without_comment_has_no_url(api, project, engine):
+    write_run(
+        project, engine, "43", 1, status="waiting", workflow_id="p5",
+        steps=[step(1, "rv1", "Questions", "review", status="waiting", review=StepReview(kind="verify"))],
+    )
+    body = api.get(f"{R}/runs/43/1/steps/01-questions").json()
+    assert body["review"]["kind"] == "verify" and body["review"]["comment_url"] is None  # falls back to step.review
+
+
+def test_agent_trace_is_done_when_that_agent_finished(api, project, engine):
+    agents = [
+        ResearchAgentRecord(index=1, question="q1", status="succeeded", dir="agents/01"),
+        ResearchAgentRecord(index=2, question="q2", status="running", dir="agents/02"),
+    ]
+    write_run(
+        project, engine, "44", 1, status="running", workflow_id="p5",
+        steps=[step(1, "res", "Research", "research", status="running", agents=agents)],
+    )
+    line = json.dumps({"seq": 1, "ts": "2026-01-01T00:00:00+00:00", "kind": "text", "data": {"text": "a"}}) + "\n"
+    for sub in ("agents/01", "agents/02"):
+        d = RuntimePaths(project).step_dir("44", 1, "01-research") / sub
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "trace.jsonl").write_text(line, encoding="utf-8")
+    base = f"{R}/runs/44/1/steps/01-research/trace"
+    assert api.get(f"{base}?agent=1").json()["done"] is True
+    assert api.get(f"{base}?agent=2").json()["done"] is False
+
+
+def test_close_review_github_failure_is_502(api, stub):
+    from mifal.runtime.ports import GitHubError
+
+    rt = stub[0]
+    _fake_review(rt)
+    rt.errors["close"] = GitHubError("boom")
+    r = api.post(f"{R}/issues/5/review/close", json={})
+    assert r.status_code == 502 and "boom" in r.json()["detail"]
+
+
+def test_hub_counts_match_the_board(project, api, engine):
+    """Every card the board puts in Review is counted as review by the hub, and nothing else is."""
+    rt = _board_setup(project, engine)
+    for n in (1, 2, 3):
+        add_issue(engine, n)
+    write_run(project, engine, "1", 1, status="waiting", workflow_id="p5", started_at=iso_ago(9),
+              steps=[step(1, "rv1", "Questions", "review", status="waiting", review=StepReview(kind="questions"))])
+    write_run(project, engine, "2", 1, status="queued", workflow_id="p5", started_at=iso_ago(9),
+              steps=[step(1, "rv1", "Questions", "review", status="waiting",
+                          review=StepReview(kind="questions", answered_at=iso_ago(1)))])
+    write_run(project, engine, "3", 1, status="queued", workflow_id="p5")
+    claim(engine, 1, 2, 3)
+    board = _board(project, engine, rt)
+    in_review = sorted(c.number for c in board.cards if c.column == "review")
+    hub = api.app.state.hub
+    _, per = hub._counts(hub.get("test"))
+    counts = next(w for w in per if w.workflow == "p5")
+    assert in_review == [1, 2] and counts.review == 2 and counts.ready == 1
+
+
+def test_finished_card_keeps_its_risk_without_reading_run_json(project, api, engine):
+    rt = _board_setup(project, engine)
+    add_issue(engine, 1)
+    rec = write_run(project, engine, "1", 1, status="succeeded", workflow_id="p5")
+    rec.risk = Risk(level="high", note="migrations")
+    from mifal.runtime.runindex import RunIndex
+    RunIndex(project, engine).upsert(rec)  # the index row carries the risk; run.json on disk has none
+    claim(engine, 1)
+    card = _board(project, engine, rt).cards[0]
+    assert card.column == "done" and card.run.risk.level == "high" and card.run.risk.note == "migrations"

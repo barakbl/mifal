@@ -10,7 +10,7 @@ import { GlobalCommands } from './GlobalCommands'
 
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { listRepos: vi.fn(), listWorkflows: vi.fn(), getRuntime: vi.fn(), getWorkflowBoard: vi.fn(), listWorkflowTypes: vi.fn(), setActiveVersion: vi.fn() } }
+  return { ...mod, api: { listRepos: vi.fn(), listWorkflows: vi.fn(), getRuntime: vi.fn(), getWorkflowBoard: vi.fn(), listWorkflowTypes: vi.fn(), listWorkflowTemplates: vi.fn(), setActiveVersion: vi.fn() } }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -42,6 +42,7 @@ beforeEach(() => {
     { meta: meta('beta', null), latest_version: 2, has_draft: false, draft_updated_at: null, node_count: 3, counts: {}, issues: [] },
   ])
   m.listWorkflowTypes.mockResolvedValue([])
+  m.listWorkflowTemplates.mockResolvedValue([]) // the New workflow dialog lists a type's templates
   m.getRuntime.mockResolvedValue({ state: 'running' })
 })
 

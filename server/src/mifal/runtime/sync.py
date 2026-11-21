@@ -22,7 +22,8 @@ from ..workflows import WorkflowNotFound, claim_label, claimed_workflow
 from .labels import required_labels, trigger_label
 from .paths import issue_branch
 from .redact import default_redactor
-from .ports import GhIssue, GhIssueDetail, GitHub, GitError
+from .runindex import is_review_run
+from .ports import GhComment, GhIssue, GhIssueDetail, GitHub, GitError
 from .status_comment import is_mifal_comment
 
 if TYPE_CHECKING:
@@ -91,8 +92,10 @@ class Syncer:
         await self._cleanup(gh)
 
     async def _cancel_closed_waiting(self, open_numbers: set[int]) -> None:
-        """An issue closed on GitHub while its run waits for an answer: the run is cancelled (like a return)."""
-        for record in self.rt.index.waiting():
+        """An issue closed on GitHub while its run waits for an answer (or was answered and has not continued yet):
+        the run is cancelled (like a return)."""
+        parked = [*self.rt.index.waiting(), *(r for r in self.rt.index.active() if is_review_run(r.status, r.started_at))]
+        for record in parked:
             if record.issue is None or record.issue.number in open_numbers or record.kind == "explore":
                 continue
             number = record.issue.number
@@ -100,10 +103,11 @@ class Syncer:
                 continue
             async with self.rt.issue_guard(number):
                 latest = self.rt.index.latest_for_issue(number)
-                if latest is None or latest.status != "waiting":
+                if latest is None or not is_review_run(latest.status, latest.started_at):
                     continue
                 await self.rt._cancel_record(latest, number, relabel=False)
-                await self.rt._clear_labels_after_cancel(latest)
+                # re-read: the cancel may have ended the run through its executor; `latest` is stale then
+                await self.rt._clear_labels_after_cancel(self.rt.index.load(latest.ticket, latest.seq))
 
     async def _collect_answers(self, gh: GitHub) -> None:
         """Replies on the review comment of a waiting run answer it: comments after the question that are not
@@ -128,7 +132,7 @@ class Syncer:
             since = _parse_ts(review.comment_at)
             new = [
                 c for c in detail.comments
-                if c.body.strip() and (since is None or (_parse_ts(c.created_at) or since) > since)
+                if c.body.strip() and _after(c, review.comment_id, since)
                 and c.author != viewer and not is_mifal_comment(c.body)
             ]
             if not new:
@@ -339,6 +343,7 @@ class Syncer:
     async def _skip_feedback(self, gh: GitHub, number: int, pr_number: int, reviews: list, workflow_id: str | None) -> None:
         who = f"workflow `{workflow_id}`" if workflow_id else "a workflow"
         body = (
+            "<!-- mifal:note -->\n"  # marked: a reply scan (User review) must never take it for the person's answer
             f"mifal: changes were requested on #{pr_number}, but {who} is not active, so no feedback run was started. "
             "Activate the workflow and request changes again to re-run."
         )
@@ -371,6 +376,16 @@ class Syncer:
                 log.info("removed worktree of #%s (PR #%s %s)", number, pr.number, pr.state)
             except GitError as exc:
                 log.warning("could not remove worktree of #%s: %s", number, exc)
+
+
+def _after(comment: GhComment, comment_id: int, since: datetime | None) -> bool:
+    """Posted after mifal's review comment. GitHub comment ids grow over time, so the id decides (immune to clock
+    skew between this machine and GitHub, and to replies within the same second); the timestamp only breaks ties
+    for a comment without an id."""
+    if comment.id:
+        return comment.id > comment_id
+    created = _parse_ts(comment.created_at)
+    return since is None or created is None or created > since
 
 
 def _parse_ts(value: str | None) -> datetime | None:

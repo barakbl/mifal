@@ -134,7 +134,7 @@ def test_status_comment_phase5() -> None:
     rec = RunRecord(ticket="7", seq=1, kind="issue", created_at="t", status="waiting", steps=[research, waiting],
                     risk=Risk(level="high", note="Touches payments"))
     body = render(rec)
-    assert "**Risk:** High — Touches payments" in body
+    assert "**Risk:** High: Touches payments" in body
     assert "Waiting for your answer" in body and "(2 agents)" in body
     c = render_review_comment(rec, waiting, "1. q?")
     assert c.startswith(review_marker("7", 1, "03-ask")) and "mifal needs your input" in c
@@ -354,4 +354,4 @@ def test_flow_order_keeps_research_nodes() -> None:
     g = _dev_graph()
     order = graph_mod.flow_order(g)
     assert {"n_research", "n_ask", "n_verify"} <= set(order) and order[0] == "n_start"
-    assert order.index("n_plan") < order.index("n_research")
+    assert order.index("n_plan") < order.index("n_research") < order.index("n_code") < order.index("n_ask")

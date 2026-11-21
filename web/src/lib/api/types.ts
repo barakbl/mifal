@@ -204,6 +204,8 @@ export interface StepReview {
   answered_by: string | null
   answer_source: 'ui' | 'github' | null
   closed: boolean
+  /** link to the review comment on GitHub ("Reply on GitHub instead"); derived by the server when served */
+  comment_url: string | null
 }
 export interface AnswerReviewRequest { answers: string[]; note: string }
 export interface CloseReviewRequest { note: string }

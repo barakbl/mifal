@@ -133,8 +133,8 @@ function RepoCard({ repo, now, onRemove }: { repo: RepoSummary; now: number; onR
             <Stat label="In review" value={repo.counts.in_review} tone="ok" />
           </div>
           {repo.counts.review > 0 && (
-            <p data-testid="repo-review" className="inline-flex w-fit items-center gap-1.5 rounded-full bg-violet-500/10 px-2.5 py-1 text-xs font-medium text-violet-700 ring-1 ring-violet-500/30 ring-inset dark:text-violet-300">
-              <span aria-hidden className="size-1.5 rounded-full bg-violet-500" />
+            <p data-testid="repo-review" className="inline-flex w-fit items-center gap-1.5 rounded-full bg-brand/10 px-2.5 py-1 text-xs font-medium text-brand ring-1 ring-brand/25 ring-inset">
+              <span aria-hidden className="size-1.5 rounded-full bg-brand" />
               {repo.counts.review} waiting for you
             </p>
           )}

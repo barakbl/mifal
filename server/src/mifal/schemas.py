@@ -309,6 +309,8 @@ class StepReview(BaseModel):
     answered_by: str | None = None  # GitHub login, or None for an answer in mifal
     answer_source: Literal["ui", "github"] | None = None
     closed: bool = False  # "Close: nothing to do"
+    #: link to the review comment on GitHub ("Reply on GitHub instead"); computed when served, never stored
+    comment_url: str | None = None
 
 
 class AnswerReviewRequest(BaseModel):

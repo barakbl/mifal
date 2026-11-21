@@ -24,6 +24,7 @@ from .schemas import (
     CardReview,
     CardRun,
     PrRef,
+    Risk,
     RunError,
     RunRecord,
     RuntimeStatus,
@@ -31,6 +32,8 @@ from .schemas import (
     WorkflowGraph,
 )
 from .runtime.labels import trigger_label
+from .runtime.runindex import is_review_run
+from .runtime.status_comment import review_comment_url
 from .runtime.engine import IssueClaimedElsewhere, WorkflowInactive  # noqa: F401 - re-exported for the HTTP layer
 from .workflows import WorkflowInvalid, WorkflowStore
 
@@ -65,7 +68,7 @@ def flow_columns(graph: WorkflowGraph) -> list[BoardColumn]:
         if node.type == "review":  # phase 5: every User review node shares one column at the first one's position
             if "review" not in emitted:
                 emitted.add("review")
-                columns.append(BoardColumn(id="review", kind="review", title="Review", node_ids=review_ids))
+                columns.append(_review_column(review_ids))
             continue
         if node.type not in ("agent", "check", "research"):
             continue
@@ -146,12 +149,11 @@ def _waiting_step(record: RunRecord) -> StepRecord | None:
 
 def is_review_card(record: RunRecord | None, status: str) -> bool:
     """Waiting run, or a queued continuation (started, waiting step answered)."""
-    if status == "waiting":
-        return True
-    if status == "queued" and record is not None and record.started_at:
-        step = _waiting_step(record)
-        return step is not None and step.review is not None and step.review.answered_at is not None
-    return False
+    return is_review_run(status, record.started_at if record is not None else None)
+
+
+def _review_column(node_ids: list[str]) -> BoardColumn:
+    return BoardColumn(id="review", kind="review", title="Review", node_ids=node_ids)
 
 
 def _card_review(record: RunRecord, project: Project | None = None) -> CardReview | None:
@@ -159,9 +161,7 @@ def _card_review(record: RunRecord, project: Project | None = None) -> CardRevie
     if step is None or step.review is None:
         return None
     rev = step.review
-    url: str | None = None
-    if rev.comment_id is not None and record.issue is not None and record.issue.url:
-        url = f"{record.issue.url}#issuecomment-{rev.comment_id}"
+    url = review_comment_url(record.issue.url if record.issue else None, rev.comment_id)
     return CardReview(
         step_id=step.id, node_name=step.node_name, kind=rev.kind, since=step.started_at or record.started_at,
         questions=len(rev.questions), answered=rev.answered_at is not None, comment_url=url,
@@ -191,6 +191,13 @@ def _branches(record: RunRecord, column: BoardColumn, graph: WorkflowGraph | Non
     return out
 
 
+def _row_risk(row: RunRow) -> Risk | None:
+    try:
+        return Risk.model_validate_json(row.risk_json) if row.risk_json else None
+    except ValueError:
+        return None
+
+
 def _card_run(
     row: RunRow, record: RunRecord | None, column: BoardColumn | None, graph: WorkflowGraph | None
 ) -> CardRun:
@@ -201,6 +208,7 @@ def _card_run(
         return CardRun(
             ticket=row.ticket, seq=row.seq, kind=row.kind, status=row.status,  # type: ignore[arg-type]
             started_at=row.started_at, duration_ms=row.duration_ms, cost_usd=row.cost_usd, error=error, pr=pr,
+            risk=_row_risk(row),
         )
     current_steps = [s for nid in record.active if (s := _latest_step(record, nid)) is not None]
     attempt = next((f"try {s.attempt}/{s.max_attempts}" for s in current_steps if s.max_attempts), None)
@@ -292,7 +300,12 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
                     record = runtime.index.load(row.ticket, row.seq)
                 except (FileNotFoundError, ValueError):
                     record = None
-            if row is not None and is_review_card(record, row.status) and "review" in column_by_id:
+            if row is not None and is_review_run(row.status, record.started_at if record else row.started_at):
+                if "review" not in column_by_id:
+                    # the run waits at a review node of its own snapshot, which the active version no longer has
+                    review = _review_column([])
+                    columns.insert(next(i for i, c in enumerate(columns) if c.id == "done"), review)
+                    column_by_id["review"] = review
                 column_id = "review"
             elif row is not None and row.status in _LIVE:
                 column_id = "ready" if row.status == "queued" else None

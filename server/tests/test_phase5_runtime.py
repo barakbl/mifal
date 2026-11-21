@@ -414,3 +414,233 @@ def test_observer_forwards_answer_and_close(tmp_path):
         await h.rt.stop()
 
     run(main())
+
+
+# ---- QA additions ---------------------------------------------------------------------------
+
+
+def test_cancel_during_research_cancels_every_agent(tmp_path):
+    async def main():
+        h = Harness(tmp_path, responses=[{"match": {"role": "researcher"}, "delay_s": 20}, *research_then_code()])
+        await h.rt.start()
+        n = h.issue()
+        await h.rt.sync_now()
+        await wait_for(lambda: (s := steps(h.record(n), "Research")) and all(a.status == "running" for a in s[0].agents)
+                       and len(s[0].agents) == 3, timeout=20)
+        await h.rt.cancel_issue(n)
+        rec = h.record(n)
+        assert rec.status == "cancelled"
+        research = steps(rec, "Research")[0]
+        assert research.status == "cancelled" and [a.status for a in research.agents] == ["cancelled"] * 3
+        assert all(a.finished_at for a in research.agents) and h.rt.status().running == 0
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_research_trace_events_name_the_agent(tmp_path):
+    async def main():
+        h = Harness(tmp_path, responses=research_then_code())
+        events: list[dict[str, Any]] = []
+        original = h.bus.publish
+
+        def spy(event):
+            events.append(event)
+            return original(event)
+
+        h.bus.publish = spy  # type: ignore[method-assign]
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        assert h.record(n).status == "succeeded"
+        research = steps(h.record(n), "Research")[0]
+        traces = [e for e in events if e.get("type") == "trace" and e.get("step") == research.id]
+        assert {e.get("agent") for e in traces} == {1, 2, 3}
+        planner = steps(h.record(n), "Planner")[0]
+        assert all("agent" not in e for e in events if e.get("type") == "trace" and e.get("step") == planner.id)
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_planner_without_structured_output_falls_back_to_code(tmp_path):
+    async def main():
+        h = Harness(tmp_path, responses=[
+            {"match": {"role": "planner"}, "structured": {"bogus": True}, "text": "## Plan from text\n\nJust do it."},
+        ])
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert rec.status == "succeeded", rec.error
+        planner = steps(rec, "Planner")[0]
+        assert planner.outcome == "done" and planner.risk.level == "medium"
+        assert planner.risk.note == "The planner did not return a risk rank" and rec.risk.level == "medium"
+        d = h.paths.step_dir(str(n), 1, planner.id)
+        assert (d / "output.md").read_text().startswith("## Plan from text")
+        assert json.loads((d / "planner.json").read_text())["next"] == "code"
+        messages = [e["message"] for e in h.events(n) if e["type"] == "info"]
+        assert any("retrying once" in m for m in messages) and any("using its text as the plan" in m for m in messages)
+        assert "mifal:risk:medium" in h.gh.labels_of(n)
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_planner_ask_without_questions_codes(tmp_path):
+    async def main():
+        h = Harness(tmp_path, responses=[planner_rule(next="ask", questions=[])])
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert rec.status == "succeeded" and steps(rec, "Planner")[0].outcome == "done"
+        assert not steps(rec, "Planner questions")
+        assert any("without questions" in e["message"] for e in h.events(n) if e["type"] == "info")
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_planner_brief_lists_every_research_round_newest_first(tmp_path):
+    async def main():
+        h = Harness(tmp_path, responses=[
+            {"match": {"role": "researcher", "question": "round one"}, "structured": {
+                "answer_md": "ANSWER ONE", "sources": [], "confidence": "low"}},
+            {"match": {"role": "researcher"}, "structured": {
+                "answer_md": "ANSWER TWO", "sources": [{"title": "t", "url": "https://example.invalid/2"}],
+                "confidence": "high"}},
+            {"match": {"role": "planner", "attempt": 1}, "structured": {
+                "plan_md": "## P1", "risk": {"level": "low", "note": ""}, "next": "research",
+                "research_questions": ["round one?"]}},
+            {"match": {"role": "planner", "attempt": 2}, "structured": {
+                "plan_md": "## P2", "risk": {"level": "low", "note": ""}, "next": "research",
+                "research_questions": ["round two?"]}},
+            planner_rule(plan_md="## P3"),
+        ])
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert rec.status == "succeeded", rec.error
+        third = steps(rec, "Planner")[2]
+        prompt = (h.paths.step_dir(str(n), 1, third.id) / "prompt.md").read_text()
+        section = prompt[prompt.index("## Research findings"):]
+        assert section.index("ANSWER TWO") < section.index("ANSWER ONE")
+        assert "(latest)" in section and "(earlier)" in section
+        assert prompt.count("## Research findings") == 1
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_github_reply_ordering_uses_comment_ids(tmp_path):
+    """A reply stamped before mifal's comment (clock skew) still answers; a comment before the question does not."""
+    async def main():
+        h = Harness(tmp_path, responses=ask_rules())
+        await h.rt.start()
+        n = h.issue("Pick a format")
+        h.gh.add_comment(n, "An old remark from before the question.", author="alice")
+        await h.rt.sync_now()
+        await wait_for(lambda: h.record(n).status == "waiting")
+        await h.rt.sync_now()
+        assert h.record(n).status == "waiting"  # the earlier comment is not an answer
+        cid = h.gh.add_comment(n, "ISO, and UTC.", author="bob")
+        with h.gh._mutate() as s:  # GitHub's clock is behind ours: the reply looks older than the question
+            for issue in s.issues:
+                for c in issue.comments:
+                    if c.id == cid:
+                        c.created_at = "2000-01-01T00:00:00Z"
+        await h.rt.sync_now()
+        await wait_for(lambda: h.record(n).status == "succeeded", timeout=30)
+        review = next(s for s in h.record(n).steps if s.node_name == "Planner questions").review
+        assert review.answered_by == "bob" and review.note == "ISO, and UTC."
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_issue_closed_while_the_answer_waits_to_continue(tmp_path):
+    async def main():
+        h = Harness(tmp_path, responses=ask_rules())
+        await h.rt.start()
+        n = h.issue("Pick a format")
+        await h.rt.sync_now()
+        await wait_for(lambda: h.record(n).status == "waiting")
+        await h.rt.pause()  # the answered run stays queued (a continuation) instead of launching
+        await h.rt.answer_review(n, AnswerReviewRequest(answers=["a", "b"]))
+        assert h.record(n).status == "queued" and h.record(n).started_at
+        h.gh.close_issue(n)
+        await h.rt.sync_now()
+        rec = h.record(n)
+        assert rec.status == "cancelled" and "mifal:needs-input" not in h.gh.labels_of(n)
+        await h.rt.resume()
+        await asyncio.sleep(0.3)
+        assert h.record(n).status == "cancelled" and len(h.paths.list_seqs(str(n))) == 1
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_answering_twice_is_refused(tmp_path):
+    async def main():
+        from mifal.runtime.engine import NotWaiting
+
+        h = Harness(tmp_path, responses=ask_rules())
+        await h.rt.start()
+        n = h.issue("Pick a format")
+        await h.rt.sync_now()
+        await wait_for(lambda: h.record(n).status == "waiting")
+        await h.rt.pause()
+        await h.rt.answer_review(n, AnswerReviewRequest(note="first"))
+        try:
+            await h.rt.answer_review(n, AnswerReviewRequest(note="second"))
+            raise AssertionError("expected NotWaiting")
+        except NotWaiting:
+            pass
+        try:
+            await h.rt.close_review(n, CloseReviewRequest())
+            raise AssertionError("expected NotWaiting")
+        except NotWaiting:
+            pass
+        await h.rt.resume()
+        await wait_for(lambda: h.record(n).status == "succeeded", timeout=30)
+        review = next(s for s in h.record(n).steps if s.node_name == "Planner questions").review
+        assert review.note == "first"
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_cancel_while_the_run_parks_is_not_lost(tmp_path):
+    """The run is saved as waiting before the status comment is flushed; a return to the backlog in that window
+    still cancels it (the executor's walk is already over, so the engine ends the parked run itself)."""
+    async def main():
+        import time as _time
+        from mifal.schemas import MoveIssueRequest
+
+        h = Harness(tmp_path, responses=ask_rules())
+        slow = {"on": False}
+        original = h.gh.update_comment
+
+        def update_comment(comment_id, body):
+            if slow["on"] and "waiting" in body:
+                _time.sleep(1.0)  # GitHub is slow right when the run parks
+            return original(comment_id, body)
+
+        h.gh.update_comment = update_comment  # type: ignore[method-assign]
+        slow["on"] = True
+        await h.rt.start()
+        n = h.issue("Pick a format")
+        await h.rt.sync_now()
+        await wait_for(lambda: h.record(n).status == "waiting")
+        assert h.rt._run_tasks  # the parked executor is still flushing its comment
+        await h.rt.move_issue(n, MoveIssueRequest(to="backlog"))
+        await wait_for(lambda: not h.rt._run_tasks, timeout=10)
+        rec = h.record(n)
+        assert rec.status == "cancelled" and rec.waiting_step is None
+        assert next(s for s in rec.steps if s.node_name == "Planner questions").status == "cancelled"
+        assert "mifal:needs-input" not in h.labels(n)
+        await h.rt.stop()
+
+    run(main())

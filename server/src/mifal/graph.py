@@ -234,7 +234,9 @@ def flow_order(graph: WorkflowGraph) -> list[str]:
     """Node ids reachable from Start in flow order.
 
     Layers are the longest path from Start ignoring back edges (found by DFS from Start in edge order);
-    nodes within a layer are ordered by y position. Unreachable nodes are not part of the flow.
+    nodes within a layer are ordered by y position, Research nodes first (a planner's research detour comes before
+    the step it plans for, so a card moves Planner → Research → Planner → Coder without jumping right and back).
+    Unreachable nodes are not part of the flow.
     """
     start = next((n for n in graph.nodes if n.type == "start"), None)
     if start is None:
@@ -272,7 +274,10 @@ def flow_order(graph: WorkflowGraph) -> list[str]:
         for t in forward.get(nid, []):
             layer[t] = max(layer[t], layer[nid] + 1)
     order = {nid: i for i, nid in enumerate(n.id for n in graph.nodes)}
-    return sorted(post, key=lambda nid: (layer[nid], node_by_id[nid].position.y, order[nid]))
+    return sorted(
+        post,
+        key=lambda nid: (layer[nid], node_by_id[nid].type != "research", node_by_id[nid].position.y, order[nid]),
+    )
 
 
 def parallel_groups(graph: WorkflowGraph) -> list[tuple[str, list[str]]]:

@@ -23,16 +23,21 @@ from ..db import IssueRow
 from ..runtime.bus import ScopedBus
 from ..runtime.engine import GitHubNotConfigured, IssueClaimedElsewhere, NotWaiting, WorkflowInactive
 from ..runtime.paths import (
+    AGENTS_DIR,
     BLOB_RE,
     DIFF_PATCH,
     OUTPUT_MD,
+    PLANNER_JSON,
+    RESEARCH_JSON,
     RESULT_JSON,
+    REVIEW_JSON,
     SERVABLE_STEP_FILES,
     TRACE_JSONL,
     VERDICT_JSON,
     RuntimePaths,
 )
 from ..runtime.ports import GitHub, GitHubError, Ports
+from ..runtime.status_comment import review_comment_url
 from ..runtime.trace import read_trace
 from ..schemas import (
     STEP_ID_PATTERN,
@@ -65,9 +70,6 @@ from ..schemas import (
 from ..workflows import WorkflowInvalid, WorkflowStore
 from .deps import ApiError, ctx_of, resolve_ctx
 
-PLANNER_JSON = "planner.json"
-RESEARCH_JSON = "research.json"
-REVIEW_JSON = "review.json"
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_TRACE_LIMIT = 1000
 MAX_ERRORS_IN_DETAIL = 3
@@ -175,7 +177,7 @@ def _agent_dir(step_dir: Path, agent: int | None) -> Path:
     """`<step>/agents/NN/` of a research sub-agent (404 when absent); the step dir itself without `agent`."""
     if agent is None:
         return step_dir
-    path = step_dir / "agents" / f"{agent:02d}"
+    path = step_dir / AGENTS_DIR / f"{agent:02d}"
     if not path.is_dir():
         raise HTTPException(404, f"agent {agent} not found")
     return path
@@ -275,6 +277,8 @@ async def _review_call(number: int, call: Awaitable[RunSummary]) -> RunSummary:
         raise HTTPException(422, str(exc)) from exc
     except GitHubNotConfigured as exc:
         raise HTTPException(409, str(exc)) from exc
+    except GitHubError as exc:  # closing the issue failed: the run still waits
+        raise HTTPException(502, f"GitHub: {exc}") from exc
     except LookupError as exc:
         raise HTTPException(404, str(exc) or f"issue #{number} not found") from exc
 
@@ -400,10 +404,16 @@ def get_step(ticket: TicketParam, seq: SeqParam, step_id: StepParam, request: Re
             research = [ResearchItem.model_validate(i) for i in json.loads(research_text)]
         except (ValueError, ValidationError, TypeError):
             research = None
+    review = _read_model(step_dir / REVIEW_JSON, StepReview) or step.review
+    if review is not None:  # "Reply on GitHub instead": the review comment's link, derived when served
+        url = review_comment_url(record.issue.url if record.issue else None, review.comment_id)
+        review = review.model_copy(update={"comment_url": url})
+        if step.review is not None:
+            step = step.model_copy(update={"review": step.review.model_copy(update={"comment_url": url})})
     return StepDetail(
         planner=_read_model(step_dir / PLANNER_JSON, PlannerOutput),
         research=research,
-        review=_read_model(step_dir / REVIEW_JSON, StepReview),
+        review=review,
         step=step,
         output=_read_text(step_dir / OUTPUT_MD),
         verdict=_read_model(step_dir / VERDICT_JSON, VerdictOutput),
@@ -428,6 +438,9 @@ def get_trace(
     path = _agent_dir(step_dir, agent) / TRACE_JSONL
     entries, next_offset = read_trace(path, offset, limit)
     finished = step.status not in ("running", "pending")
+    sub = next((a for a in step.agents if a.index == agent), None) if agent is not None else None
+    if sub is not None:  # a research sub-agent's trace ends with that agent, not with the whole swarm
+        finished = finished or sub.status not in ("running", "pending")
     return TracePage(entries=entries, next_offset=next_offset, done=finished and next_offset >= _count_lines(path))
 
 

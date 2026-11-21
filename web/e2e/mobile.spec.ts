@@ -1,5 +1,5 @@
 import { test, expect, type Locator } from '@playwright/test'
-import { createWorkflow, deleteWorkflow, openEditor, nodeCount, expectNodeCount, noHorizontalScroll, api, rp, workflowDetail } from './helpers'
+import { createWorkflow, deleteWorkflow, openEditor, nodeCount, expectNodeCount, noHorizontalScroll, api, rp, workflowDetail, DEV_TEMPLATE_NODES } from './helpers'
 
 /** Touch long-press (the node card listens for pointerType === 'touch'). */
 async function longPress(el: Locator) {
@@ -86,7 +86,7 @@ test.describe('editor (mobile)', () => {
     // An End node has no outcomes: "Connect to…" is disabled. Delete it from the sheet.
     await page.getByTestId('add-node-fab').tap()
     await page.getByTestId('add-node-option-end').tap()
-    await expectNodeCount(page, 12)
+    await expectNodeCount(page, DEV_TEMPLATE_NODES + 1)
     const endId = await selectedId('end')
     await closeInspector()
     await longPress(page.getByTestId(`node-${endId}`))
@@ -94,17 +94,17 @@ test.describe('editor (mobile)', () => {
     await expect(sheet).toBeVisible()
     await expect(sheet.getByTestId('connect-to-button')).toBeDisabled()
     await sheet.getByTestId('node-action-delete').tap()
-    await expectNodeCount(page, 11)
+    await expectNodeCount(page, DEV_TEMPLATE_NODES)
 
     // New agent: duplicate from the sheet, then connect it to the template's End.
     await page.getByTestId('add-node-fab').tap()
     await page.getByTestId('add-node-option-agent').tap()
-    await expectNodeCount(page, 12)
+    await expectNodeCount(page, DEV_TEMPLATE_NODES + 1)
     const agentId = await selectedId('agent')
     await closeInspector()
     await longPress(page.getByTestId(`node-${agentId}`))
     await sheet.getByTestId('node-action-duplicate').tap()
-    await expectNodeCount(page, 13)
+    await expectNodeCount(page, DEV_TEMPLATE_NODES + 2)
 
     await longPress(page.getByTestId(`node-${agentId}`))
     await sheet.getByTestId('connect-to-button').tap()

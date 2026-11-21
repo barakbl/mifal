@@ -39,11 +39,16 @@ function Avatar({ login }: { login: string | null }) {
   )
 }
 
-/** Status labels the column already says (queued, running, done, failed): hidden on cards to keep them calm. */
-const STATUS_LABELS = new Set(['mifal:ready', 'mifal:in-progress', 'mifal:done', 'mifal:failed'])
+/** Status labels the card already says: the column (queued, running, done, failed, waiting for input), the risk badge
+ * and the board itself (the workflow's claim). Hidden on cards to keep them calm; the issue sheet shows them all. */
+const STATUS_LABELS = new Set(['mifal:ready', 'mifal:in-progress', 'mifal:done', 'mifal:failed', 'mifal:needs-input'])
+const isStatusLabel = (label: string) => {
+  const l = label.toLowerCase()
+  return STATUS_LABELS.has(l) || l.startsWith('mifal:risk:') || l.startsWith('mifal:wf:')
+}
 
 export function Labels({ labels: all, className, showStatus = false }: { labels: string[]; className?: string; showStatus?: boolean }) {
-  const labels = showStatus ? all : all.filter((l) => !STATUS_LABELS.has(l.toLowerCase()))
+  const labels = showStatus ? all : all.filter((l) => !isStatusLabel(l))
   if (labels.length === 0) return null
   // mifal progress labels first: they are the useful signal on a board of mifal work
   const sorted = [...labels].sort((a, b) => Number(isMifalLabel(b)) - Number(isMifalLabel(a)))
@@ -203,7 +208,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
         {run && running && run.research && (
           <span
             data-testid={`research-${card.number}`}
-            className="inline-flex w-fit items-center gap-1 rounded-full bg-violet-500/12 px-1.5 py-px text-[11px] font-medium text-violet-600 ring-1 ring-violet-500/25 ring-inset dark:text-violet-400"
+            className="inline-flex w-fit items-center gap-1 rounded-full bg-node-research/12 px-1.5 py-px text-[11px] font-medium text-node-research ring-1 ring-node-research/25 ring-inset"
           >
             <FlaskConicalIcon className="size-3" aria-hidden /> Research {run.research[0]}/{run.research[1]}
           </span>
@@ -264,18 +269,18 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
               target="_blank"
               rel="noreferrer noopener"
               data-testid={`pr-link-${card.number}`}
-              className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'max-md:h-9')}
+              className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'max-md:h-11')}
             >
               <GitPullRequestIcon /> PR #{run.pr.number} <ExternalLinkIcon className="size-3 text-muted-foreground" />
             </a>
           )}
           {isReview && review && !review.answered && (
-            <Button size="sm" className="max-md:h-9" data-testid={`answer-${card.number}`} onClick={() => ctx.openReview(card.number)}>
+            <Button size="sm" className="max-md:h-11 max-md:flex-1" data-testid={`answer-${card.number}`} onClick={() => ctx.openReview(card.number)}>
               <MessageSquareReplyIcon /> Answer
             </Button>
           )}
           {isFailed && (
-            <Button variant="outline" size="sm" className="max-md:h-9" data-testid={`retry-${card.number}`} onClick={() => ctx.actions.retry(card.number, 'scratch')}>
+            <Button variant="outline" size="sm" className="max-md:h-11" data-testid={`retry-${card.number}`} onClick={() => ctx.actions.retry(card.number, 'scratch')}>
               <RotateCcwIcon /> Retry
             </Button>
           )}

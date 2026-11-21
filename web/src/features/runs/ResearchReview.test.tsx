@@ -44,6 +44,7 @@ function mk(over: Omit<Partial<StepRecord>, 'files'> & { files?: Partial<StepRec
 const review: StepReview = {
   kind: 'questions', questions: ['Which date format?', 'UTC or local?'], source_step: '02-planner', instructions: 'Short answers are fine.',
   comment_id: 5, comment_at: at(110), answers: [], note: '', answered_at: null, answered_by: null, answer_source: null, closed: false,
+  comment_url: null,
 }
 
 function detailFor(steps: StepRecord[], status: RunDetail['record']['status'], extra: Partial<RunDetail['record']> = {}): RunDetail {
@@ -149,7 +150,7 @@ describe('research step', () => {
     expect(within(row).getByTestId('swarm-2')).toHaveAttribute('data-status', 'running')
     const view = await screen.findByTestId('research-view')
     expect(within(view).getByTestId('research-answer-1')).toHaveTextContent('rate limited to 10 rps')
-    expect(within(view).getByTestId('research-confidence-1')).toHaveTextContent('high confidence')
+    expect(within(view).getByTestId('research-confidence-1')).toHaveTextContent('High confidence')
     const link = within(view).getByRole('link', { name: 'Provider docs' })
     expect(link).toHaveAttribute('href', 'https://example.invalid/docs')
     expect(link).toHaveAttribute('rel', expect.stringContaining('noopener'))

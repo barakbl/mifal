@@ -14,7 +14,7 @@ function repoDef(id: string, owner: string, repoName: string): E2ERepo {
   const dir = path.join(E2E_ROOT, 'repos', id)
   return { id, name: id, dir, origin: path.join(E2E_ROOT, 'origins', `${id}.git`), owner, repoName, slug: `${owner}/${repoName}`, fakeGithub: path.join(dir, '.mifal', 'runtime', 'fake-github.json') }
 }
-/** Registered at startup. alpha = acme/widgets (issues 1-16), beta = globex/gadgets (issues 1-8). */
+/** Registered at startup. alpha = acme/widgets (issues 1-22), beta = globex/gadgets (issues 1-8). */
 export const ALPHA = repoDef('alpha', 'acme', 'widgets')
 export const BETA = repoDef('beta', 'globex', 'gadgets')
 /** Git repos that are NOT registered; specs add/rename/remove them. gamma: add-repo test; delta/epsilon: settings tests. */
@@ -27,11 +27,13 @@ export const E2E_FAKE_GITHUB = ALPHA.fakeGithub
 
 /**
  * The server is shared by every spec and `fullyParallel` is on, so specs must not touch each other's issues.
- * Issue ownership in alpha (fake GitHub issues 1-16):
+ * Issue ownership in alpha (fake GitHub issues 1-22):
  *   board.spec.ts            1-6   (desktop project: 1-3, mobile project: 4-6)
  *   runs specs               7-9
  *   onboarding / settings    10-12
  *   isolation / overview     13-16
+ *   phase5.spec.ts           17-21 (desktop), mobile-review.spec.ts 22 (mobile): titles carry the fake agent's
+ *                            markers ([fake:ask], [fake:research], [fake:noop], [fake:risk:high])
  * Issue 5's "Code review" step requests changes on attempt 1 (see the agent script below).
  */
 const TITLES: [string, string, string[]][] = [
@@ -51,6 +53,12 @@ const TITLES: [string, string, string[]][] = [
   ['Show build time in the footer', 'Display when the app was built.', ['ui']],
   ['Cache the issue list', 'Avoid refetching the list on every navigation.', ['performance']],
   ['Drop Node 18 support', 'Node 18 is end of life.', ['chore']],
+  ['Pick a date format for exports [fake:ask]', 'Exports print dates in three different formats.', ['enhancement']],
+  ['Investigate the flaky payments provider [fake:research]', 'Checkout fails now and then with a 502 from the provider.', ['bug']],
+  ['Tidy the config module [fake:noop]', 'Somebody said the config module is messy.', ['chore']],
+  ['Rewrite the billing migration [fake:risk:high]', 'The billing migration locks the table for minutes.', ['bug']],
+  ['Drop the legacy export flag [fake:ask]', 'The `--legacy-export` flag may already be gone.', ['chore']],
+  ['Choose a currency format [fake:ask]', 'Prices show raw cents in some views.', ['ui']],
 ]
 
 function git(cwd: string, ...args: string[]) {
@@ -75,7 +83,8 @@ const BETA_TITLES: [string, string, string[]][] = [
 function fakeState(r: E2ERepo, titles: [string, string, string[]][]) {
   const t = new Date(Date.now() - 3 * 24 * 3600 * 1000)
   const issues = titles.map(([title, body, labels], i) => {
-    const ts = new Date(t.getTime() + i * 3600 * 1000 * 5).toISOString()
+    // issues past #16 (phase 5) are dated before #1, so they sort below the older specs' cards in the Backlog
+    const ts = new Date(t.getTime() + (i < 16 ? i * 5 : i - 30) * 3600 * 1000).toISOString()
     return {
       number: i + 1, title, body, state: 'open', url: `https://github.com/${r.slug}/issues/${i + 1}`,
       author: ['octocat', 'dana', 'sam'][i % 3], labels, assignees: i % 4 === 0 ? ['dana'] : [],
@@ -186,6 +195,9 @@ c.execute("INSERT OR REPLACE INTO settings(key, value_json) VALUES('active_facto
     E2E_AGENT,
     `defaults: {delay_s: 0.3, cost_usd: 0.01, turns: 3}
 responses:
+  - match: {issue: 19, role: coder, attempt: 1}
+    text: "Nothing to change: the config module is already tidy."
+    edits: []
   - match: {role: coder}
     text: "Implemented the change."
     edits: [{path: "MIFAL_FAKE.md", append: "- {ticket} attempt {attempt}\\n"}]

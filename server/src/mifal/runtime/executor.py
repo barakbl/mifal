@@ -39,8 +39,8 @@ from .labels import (
     on_wait, trigger_label,
 )
 from .paths import (
-    DIFF_PATCH, OUTPUT_MD, PROMPT_MD, RESULT_JSON, STDERR_LOG, STDOUT_LOG, TRACE_JSONL, VERDICT_JSON,
-    RuntimePaths, issue_branch, step_id,
+    DIFF_PATCH, OUTPUT_MD, PLANNER_JSON, PROMPT_MD, RESEARCH_JSON, RESULT_JSON, REVIEW_JSON, STDERR_LOG, STDOUT_LOG,
+    TRACE_JSONL, VERDICT_JSON, RuntimePaths, issue_branch, research_agent_dir, step_id,
 )
 from .trace import TraceWriter
 from .ports import AgentRequest, AgentResult, CheckRequest, GhIssueDetail, GitError, GitHubError, Ports
@@ -58,10 +58,6 @@ log = logging.getLogger("mifal.runtime")
 EXPLORE_NODE = "explore"
 MATERIALIZE_NODE = "materialize"
 PROMPT_SEPARATOR = "\n\n---\n\n"
-PLANNER_JSON = "planner.json"
-RESEARCH_JSON = "research.json"
-REVIEW_JSON = "review.json"
-AGENTS_DIR = "agents"
 _PLANNER_OUTCOMES: dict[str, Outcome] = {"code": "done", "research": "research", "ask": "ask"}
 REPAIR_NOTE = (
     "\n\n## Repair\n\nYour previous reply did not contain a valid structured result. Reply again, this time "
@@ -900,18 +896,21 @@ class RunExecutor:
 
     async def _run_research(self, step: StepRecord, node: ResearchNode) -> Outcome:
         r, env = self.record, self.env
+        meta = load_agent_meta(env.project, node.agent) if node.agent else None
+        if node.agent and meta is None:
+            raise RunFailure("step_error", f"Agent file {node.agent} not found", step.id)
         step.role = "researcher"
-        step.model = node.model or env.settings.default_model
-        step.effort = node.effort
+        # the node's own model/effort, else the persona file's, else the settings default (as for agent nodes)
+        step.model = node.model or (meta.model if meta else None) or env.settings.default_model
+        step.effort = resolve_effort(node.effort, meta, env.settings.default_effort)  # type: ignore[assignment]
         planner = self._planner_output(self._parent_step(step))
         questions = [q.strip() for q in (planner.research_questions if planner else []) if q.strip()][: node.max_agents]
         if not questions:
             step.summary = "No research questions"
             return "done"
-        meta = load_agent_meta(env.project, node.agent) if node.agent else None
         step.agents = [
             ResearchAgentRecord(
-                index=i, question=q, status="pending", model=step.model, effort=node.effort, dir=f"{AGENTS_DIR}/{i:02d}",
+                index=i, question=q, status="pending", model=step.model, effort=step.effort, dir=research_agent_dir(i),
             )
             for i, q in enumerate(questions, 1)
         ]
