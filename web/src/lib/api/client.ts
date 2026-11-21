@@ -6,7 +6,7 @@ import type {
   RuntimeStatus, StepDetail, TracePage, UpdateRepoRequest,
   ClaimIssueRequest, CreateWorkflowRequest, CreateWorkflowTypeRequest, PublishRequest, SetActiveVersionRequest,
   UpdateWorkflowRequest, UpdateWorkflowTypeRequest, WorkflowDetail, WorkflowGraph, WorkflowSummary, WorkflowType,
-  WorkflowVersion,
+  WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo,
 } from './types'
 
 export class HttpError extends Error {
@@ -60,6 +60,9 @@ export const api = {
   getMachineDoctor: () => req<DoctorReport>('GET', '/api/doctor'),
   // ---- global: workflow types (phase 4)
   listWorkflowTypes: () => req<WorkflowType[]>('GET', '/api/workflow-types'),
+  /** phase 5: templates of one type (or all), from seeds/templates/<type>/*.yaml */
+  listWorkflowTemplates: (type?: string) =>
+    req<WorkflowTemplateInfo[]>('GET', type ? `/api/workflow-templates?type=${enc(type)}` : '/api/workflow-templates'),
   createWorkflowType: (body: CreateWorkflowTypeRequest) => req<WorkflowType>('POST', '/api/workflow-types', body),
   updateWorkflowType: (id: string, body: UpdateWorkflowTypeRequest) =>
     req<WorkflowType>('PATCH', `/api/workflow-types/${enc(id)}`, body),
@@ -104,6 +107,12 @@ export const api = {
   cancelIssue: (repo: string, n: number) => req<RunSummary>('POST', r(repo, `/issues/${n}/cancel`)),
   retryIssue: (repo: string, n: number, body: RetryRequest) =>
     req<RunSummary>('POST', r(repo, `/issues/${n}/retry`), body),
+  /** phase 5: answer the User review the issue's run waits at (409 not_waiting) */
+  answerReview: (repo: string, n: number, body: AnswerReviewRequest) =>
+    req<RunSummary>('POST', r(repo, `/issues/${n}/review/answer`), body),
+  /** phase 5: "Close: nothing to do" — ends the waiting run without a PR and closes the GitHub issue */
+  closeReview: (repo: string, n: number, body: CloseReviewRequest) =>
+    req<RunSummary>('POST', r(repo, `/issues/${n}/review/close`), body),
   listRuns: (repo: string, ticket?: string) =>
     req<RunSummary[]>('GET', r(repo, ticket ? `/runs?ticket=${enc(ticket)}` : '/runs')),
   getRun: (repo: string, ticket: string, seq: number) => req<RunDetail>('GET', r(repo, `/runs/${enc(ticket)}/${seq}`)),
@@ -111,11 +120,13 @@ export const api = {
     req<RunEvent[]>('GET', r(repo, `/runs/${enc(ticket)}/${seq}/events`)),
   getStep: (repo: string, ticket: string, seq: number, step: string) =>
     req<StepDetail>('GET', r(repo, `/runs/${enc(ticket)}/${seq}/steps/${enc(step)}`)),
-  getTrace: (repo: string, ticket: string, seq: number, step: string, offset = 0, limit = 500) =>
-    req<TracePage>('GET', r(repo, `/runs/${enc(ticket)}/${seq}/steps/${enc(step)}/trace?offset=${offset}&limit=${limit}`)),
-  /** raw text: diff.patch, stdout.log, stderr.log, prompt.md, output.md, blobs/<n>.txt */
-  getStepFile: async (repo: string, ticket: string, seq: number, step: string, name: string): Promise<string> => {
-    const res = await fetch(r(repo, `/runs/${enc(ticket)}/${seq}/steps/${enc(step)}/files/${name.split('/').map(enc).join('/')}`))
+  /** phase 5: `agent` = a research sub-agent's trace (1-based) */
+  getTrace: (repo: string, ticket: string, seq: number, step: string, offset = 0, limit = 500, agent?: number | null) =>
+    req<TracePage>('GET', r(repo, `/runs/${enc(ticket)}/${seq}/steps/${enc(step)}/trace?offset=${offset}&limit=${limit}${agent ? `&agent=${agent}` : ''}`)),
+  /** raw text: diff.patch, stdout.log, stderr.log, prompt.md, output.md, blobs/<n>.txt; `agent` = a research sub-agent */
+  getStepFile: async (repo: string, ticket: string, seq: number, step: string, name: string, agent?: number | null): Promise<string> => {
+    const q = agent ? `?agent=${agent}` : ''
+    const res = await fetch(r(repo, `/runs/${enc(ticket)}/${seq}/steps/${enc(step)}/files/${name.split('/').map(enc).join('/')}${q}`))
     if (!res.ok) throw new HttpError(res.status, res.statusText)
     return res.text()
   },
@@ -146,6 +157,8 @@ export const qk = {
   fsComplete: (prefix: string) => ['fs', 'complete', prefix] as const,
   fsInspect: (path: string) => ['fs', 'inspect', path] as const,
   workflowTypes: ['workflow-types'] as const,
+  /** phase 5 */
+  workflowTemplates: (type?: string) => ['workflow-templates', type ?? '*'] as const,
   // per repo
   repo: (repo: string) => ['repo', repo] as const,
   // phase 4: workflows
@@ -169,6 +182,6 @@ export const qk = {
   runEvents: (repo: string, ticket: string, seq: number) => ['repo', repo, 'run', ticket, seq, 'events'] as const,
   step: (repo: string, ticket: string, seq: number, step: string) =>
     ['repo', repo, 'run', ticket, seq, 'step', step] as const,
-  stepFile: (repo: string, ticket: string, seq: number, step: string, name: string) =>
-    ['repo', repo, 'run', ticket, seq, 'step', step, 'file', name] as const,
+  stepFile: (repo: string, ticket: string, seq: number, step: string, name: string, agent?: number | null) =>
+    ['repo', repo, 'run', ticket, seq, 'step', step, 'file', name, agent ?? 0] as const,
 }

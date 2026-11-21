@@ -7,16 +7,31 @@ from typing import Annotated, Any, Literal, Union
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-NodeType = Literal["start", "agent", "check", "join", "end"]
-Outcome = Literal["done", "pass", "fail"]
+NodeType = Literal["start", "agent", "check", "join", "end", "research", "review"]
+#: phase 5 (docs/research-review.md): research / ask (planner), no_changes (coder), answered (review)
+Outcome = Literal["done", "pass", "fail", "research", "ask", "no_changes", "answered"]
 
 NODE_OUTCOMES: dict[str, list[str]] = {
     "start": ["done"],
-    "agent": ["done"],
+    "agent": ["done", "research", "ask", "no_changes"],  # which ones depend on the role: ROLE_OUTCOMES
     "check": ["pass", "fail"],
     "join": ["pass", "fail"],
     "end": [],
+    "research": ["done"],
+    "review": ["answered"],
 }
+#: agent outcomes by resolved role (docs/research-review.md §3, §6, §8)
+ROLE_OUTCOMES: dict[str, list[str]] = {
+    "planner": ["done", "research", "ask"],
+    "coder": ["done", "no_changes"],
+    "reviewer": ["done"],
+    "explorer": ["done"],
+    "researcher": ["done"],
+}
+
+#: reasoning effort (the Agent SDK's EffortLevel); None = not passed (model default)
+Effort = Literal["low", "medium", "high", "xhigh", "max"]
+RESEARCH_DEFAULT_MODEL = "claude-opus-5-5"
 
 class Position(BaseModel):
     x: float
@@ -40,6 +55,8 @@ class AgentNode(_BaseNode):
     type: Literal["agent"]
     agent: str | None = None
     model: str | None = None
+    #: phase 5: None = agent frontmatter `effort`, else the `default_effort` setting, else the model default
+    effort: Effort | None = None
 
 
 class CheckNode(_BaseNode):
@@ -58,8 +75,29 @@ class EndNode(_BaseNode):
     final_label: str | None = "mifal:done"
 
 
+class ResearchNode(_BaseNode):
+    """Phase 5: a swarm of researcher agents, one per question of the planner step that reached it (§4)."""
+
+    type: Literal["research"]
+    agent: str | None = None  # optional persona file (role researcher); None = built-in instructions
+    model: str | None = RESEARCH_DEFAULT_MODEL
+    effort: Effort | None = "high"
+    max_agents: int = Field(10, ge=1, le=10)
+    #: research steps of this node per run; afterwards the planner's `research` option is not offered
+    max_rounds: int = Field(2, ge=1, le=5)
+    #: adds Bash(curl:*) (GET/HEAD probes) to the researchers' tools
+    allow_curl: bool = False
+
+
+class ReviewNode(_BaseNode):
+    """Phase 5: User review. The run waits for a person; their answer continues along `answered` (§5)."""
+
+    type: Literal["review"]
+    instructions: str | None = None  # shown above the questions / report in the review panel
+
+
 WorkflowNode = Annotated[
-    Union[StartNode, AgentNode, CheckNode, JoinNode, EndNode], Field(discriminator="type")
+    Union[StartNode, AgentNode, CheckNode, JoinNode, EndNode, ResearchNode, ReviewNode], Field(discriminator="type")
 ]
 
 
@@ -117,12 +155,13 @@ class CheckResult(BaseModel):
 # See docs/phase2.md. Timestamps are ISO 8601 UTC strings.
 # =====================================================================================
 
-RunStatus = Literal["queued", "running", "succeeded", "failed", "cancelled", "interrupted"]
-StepStatus = Literal["pending", "running", "succeeded", "failed", "cancelled", "interrupted", "skipped"]
+#: phase 5: `waiting` = parked at a User review node (no slot, no executor; answer → queued again)
+RunStatus = Literal["queued", "running", "waiting", "succeeded", "failed", "cancelled", "interrupted"]
+StepStatus = Literal["pending", "running", "waiting", "succeeded", "failed", "cancelled", "interrupted", "skipped"]
 RunKind = Literal["issue", "feedback", "explore"]
 Verdict = Literal["approve", "request_changes"]
 FindingSeverity = Literal["blocking", "should_fix", "nice_to_have"]
-AgentRole = Literal["planner", "coder", "reviewer", "explorer"]
+AgentRole = Literal["planner", "coder", "reviewer", "explorer", "researcher"]
 RuntimeState = Literal["running", "paused", "external", "stopped"]
 
 TICKET_PATTERN = r"^(explore|[0-9]{1,9})$"
@@ -211,6 +250,76 @@ class ExplorerOutput(BaseModel):
     )
 
 
+# ---- phase 5: planner / research / review (docs/research-review.md) --------------------------------
+
+RiskLevel = Literal["low", "medium", "high"]
+PlannerNext = Literal["code", "research", "ask"]
+ReviewKind = Literal["questions", "verify", "approval"]
+MAX_PLANNER_QUESTIONS = 10
+
+
+class Risk(BaseModel):
+    level: RiskLevel
+    note: str = Field("", max_length=300)
+
+
+class PlannerOutput(BaseModel):
+    """Structured output of every planner step (`planner.json`; `plan_md` also goes to output.md)."""
+
+    plan_md: str
+    risk: Risk
+    next: PlannerNext = "code"
+    research_questions: list[str] = Field(default_factory=list)  # next=research: 1..max_agents
+    questions: list[str] = Field(default_factory=list)  # next=ask: 1..MAX_PLANNER_QUESTIONS (for the user)
+
+
+class ResearchSource(BaseModel):
+    title: str = ""
+    url: str
+
+
+class ResearchFinding(BaseModel):
+    """Structured output of one research sub-agent."""
+
+    answer_md: str
+    sources: list[ResearchSource] = Field(default_factory=list)
+    confidence: Literal["low", "medium", "high"] = "medium"
+
+
+class ResearchItem(BaseModel):
+    """One entry of a research step's `research.json`."""
+
+    index: int  # 1-based, = the sub-agent number
+    question: str
+    finding: ResearchFinding | None = None  # None = that agent failed
+
+
+class StepReview(BaseModel):
+    """`StepRecord.review` and `review.json` of a User review step."""
+
+    kind: ReviewKind
+    questions: list[str] = Field(default_factory=list)  # kind questions
+    source_step: str | None = None  # the step whose output is reviewed (planner / coder / other parent)
+    instructions: str | None = None
+    comment_id: int | None = None  # the GitHub issue comment that asks
+    comment_at: str | None = None
+    answers: list[str] = Field(default_factory=list)  # one per question ("" = skipped)
+    note: str = ""
+    answered_at: str | None = None
+    answered_by: str | None = None  # GitHub login, or None for an answer in mifal
+    answer_source: Literal["ui", "github"] | None = None
+    closed: bool = False  # "Close: nothing to do"
+
+
+class AnswerReviewRequest(BaseModel):
+    answers: list[str] = Field(default_factory=list, max_length=MAX_PLANNER_QUESTIONS)
+    note: str = Field("", max_length=8000)
+
+
+class CloseReviewRequest(BaseModel):
+    note: str = Field("", max_length=8000)
+
+
 def _legacy_workflow_slug(name: str) -> str:
     """The workflow id phase-4 migration gives a phase-3 factory name (`initialize.slug_workflow_id`)."""
     return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:64].strip("-") or "workflow"
@@ -247,7 +356,7 @@ class RuntimeLimits(BaseModel):
 
 
 class RuntimeSettings(BaseModel):
-    """`runtime:` section of .mifal/config.yaml."""
+    """`runtime:` section of .mifal/config.yaml (phase 3+: the effective settings, global ⊕ repo)."""
 
     repo: str | None = Field(None, pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")  # None = from origin
     #: None = repo default branch. A git ref name; never starts with "-" (it reaches `git fetch` as an argument)
@@ -255,6 +364,7 @@ class RuntimeSettings(BaseModel):
     poll_interval_s: int = Field(30, ge=5, le=3600)
     max_concurrent: int = Field(3, ge=1, le=10)
     default_model: str = Field("claude-sonnet-5-5", pattern=r"^[A-Za-z0-9][A-Za-z0-9._:\[\]/-]{0,99}$")
+    default_effort: Effort | None = None  # phase 5
     limits: RuntimeLimits = Field(default_factory=RuntimeLimits)
 
 
@@ -277,6 +387,29 @@ class StepFiles(BaseModel):
     result: str | None = None
     stdout: str | None = None
     stderr: str | None = None
+    planner: str | None = None  # phase 5: planner.json
+    research: str | None = None  # phase 5: research.json
+    review: str | None = None  # phase 5: review.json
+
+
+class ResearchAgentRecord(BaseModel):
+    """One sub-agent of a research step (files under `<step>/agents/<NN>/`)."""
+
+    index: int  # 1-based
+    question: str
+    status: StepStatus = "pending"
+    model: str | None = None
+    effort: Effort | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
+    duration_ms: int | None = None
+    cost_usd: float = 0.0
+    tokens: TokenUsage = Field(default_factory=TokenUsage)
+    num_turns: int | None = None
+    summary: str = ""
+    error: str | None = None
+    dir: str  # "agents/01", relative to the step folder
+    sources: int = 0
 
 
 class StepRecord(BaseModel):
@@ -291,6 +424,7 @@ class StepRecord(BaseModel):
     check_path: str | None = None
     role: AgentRole | None = None
     model: str | None = None
+    effort: Effort | None = None  # phase 5
     status: StepStatus = "pending"
     outcome: Outcome | None = None
     attempt: int = 1
@@ -311,6 +445,9 @@ class StepRecord(BaseModel):
     check_run_id: int | None = None
     error: RunError | None = None
     files: StepFiles = Field(default_factory=StepFiles)
+    risk: Risk | None = None  # phase 5: planner steps
+    agents: list[ResearchAgentRecord] = Field(default_factory=list)  # phase 5: research steps
+    review: StepReview | None = None  # phase 5: User review steps
 
 
 class Activation(BaseModel):
@@ -359,6 +496,9 @@ class RunRecord(BaseModel):
     feedback: FeedbackRef | None = None
     explore: ExploreResult | None = None
     limits: RuntimeLimits = Field(default_factory=RuntimeLimits)
+    #: phase 5: the latest planner risk of the run; the User review step the run is parked at (status waiting)
+    risk: Risk | None = None
+    waiting_step: str | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -372,6 +512,7 @@ class RunEvent(BaseModel):
     ts: str
     type: Literal[
         "run.created", "run.started", "run.resumed", "run.finished", "step.started", "step.finished",
+        "run.waiting", "run.continued", "review.answered",
         "label.added", "label.removed", "comment.created", "comment.updated", "pr.opened",
         "pr.replied", "git.commit", "git.push", "limit.hit", "error", "info",
     ]
@@ -438,6 +579,8 @@ class RunSummary(BaseModel):
     current: list[str] = Field(default_factory=list)  # node names running now
     workflow_id: str | None = None
     workflow_version: int | None = None
+    risk: Risk | None = None  # phase 5
+    waiting_step: str | None = None  # phase 5
 
     @model_validator(mode="before")
     @classmethod
@@ -446,8 +589,9 @@ class RunSummary(BaseModel):
 
 
 class BoardColumn(BaseModel):
-    id: str  # "backlog" | "ready" | "node:<id>" | "group:<join id>" | "done" | "failed"
-    kind: Literal["backlog", "ready", "node", "group", "done", "failed"]
+    #: phase 5: "review" = every User review node of the workflow in one column
+    id: str  # "backlog" | "ready" | "node:<id>" | "group:<join id>" | "review" | "done" | "failed"
+    kind: Literal["backlog", "ready", "node", "group", "review", "done", "failed"]
     title: str
     node_ids: list[str] = Field(default_factory=list)
     node_type: NodeType | None = None  # node columns
@@ -459,6 +603,18 @@ class BranchStatus(BaseModel):
     name: str
     status: StepStatus
     verdict: Verdict | None = None
+
+
+class CardReview(BaseModel):
+    """Phase 5: the User review a card waits at (or was just answered at: run queued again)."""
+
+    step_id: str
+    node_name: str
+    kind: ReviewKind
+    since: str | None  # when the run started waiting
+    questions: int = 0
+    answered: bool = False  # answered, waiting for the run to continue ("Resuming…")
+    comment_url: str | None = None  # the GitHub review comment ("Reply on GitHub instead")
 
 
 class CardRun(BaseModel):
@@ -474,6 +630,10 @@ class CardRun(BaseModel):
     branches: list[BranchStatus] = Field(default_factory=list)
     error: RunError | None = None
     pr: PrRef | None = None
+    risk: Risk | None = None  # phase 5
+    review: CardReview | None = None  # phase 5
+    #: phase 5: research step running: "Research 4/6" (agents finished / total)
+    research: tuple[int, int] | None = None
 
 
 class BoardCard(BaseModel):
@@ -564,6 +724,9 @@ class StepDetail(BaseModel):
     result: CheckRunResult | None = None
     diff_files: list[DiffFileStat] | None = None
     trace_lines: int = 0
+    planner: PlannerOutput | None = None  # phase 5: planner.json
+    research: list[ResearchItem] | None = None  # phase 5: research.json
+    review: StepReview | None = None  # phase 5: review.json (output = what the person is asked to read)
 
 
 class TracePage(BaseModel):
@@ -612,6 +775,7 @@ class ServerEvent(BaseModel):
     seq: int | None = None
     step: str | None = None
     offset: int | None = None
+    agent: int | None = None  # phase 5: `trace` of a research sub-agent
 
 
 # =============================================================================================
@@ -642,6 +806,7 @@ class GlobalSettings(BaseModel):
     #: cap on concurrently running runs across every repo
     max_concurrent_total: int = Field(5, ge=1, le=50)
     default_model: str = Field("claude-sonnet-5-5", pattern=MODEL_PATTERN)
+    default_effort: Effort | None = None  # phase 5
     limits: RuntimeLimits = Field(default_factory=RuntimeLimits)
     #: read by `mifal ui` at start (changing them needs a restart)
     host: str = Field("127.0.0.1", min_length=1, max_length=255)
@@ -665,6 +830,7 @@ class RepoSettings(BaseModel):
     base_branch: str | None = Field(None, pattern=BRANCH_PATTERN)  # None = repo default branch
     max_concurrent: int | None = Field(None, ge=1, le=10)  # None = DEFAULT_REPO_MAX_CONCURRENT
     default_model: str | None = Field(None, pattern=MODEL_PATTERN)
+    default_effort: Effort | None = None  # phase 5; None = inherit
     limits: RuntimeLimitsOverride = Field(default_factory=RuntimeLimitsOverride)
     #: phase 4: takes bare-trigger-label issues when several workflows share the label; None = first active `dev`
     default_workflow: str | None = Field(None, pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")
@@ -686,6 +852,7 @@ class RepoCounts(BaseModel):
     failed: int = 0
     in_review: int = 0  # done with an open PR
     done: int = 0
+    review: int = 0  # phase 5: waiting in User review
 
 
 class RepoSummary(BaseModel):
@@ -854,6 +1021,7 @@ class WorkflowCounts(BaseModel):
     failed: int = 0
     in_review: int = 0
     done: int = 0
+    review: int = 0  # phase 5: waiting in User review
 
 
 class WorkflowSummary(BaseModel):
@@ -884,6 +1052,8 @@ class _CreateWorkflowBase(BaseModel):
 
 class CreateWorkflowTemplate(_CreateWorkflowBase):
     source: Literal["template"]
+    #: phase 5: template id within the type (`seeds/templates/<type>/<id>.yaml`); None = the type's first
+    template: str | None = Field(None, pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")
 
 
 class CreateWorkflowEmpty(_CreateWorkflowBase):
@@ -949,8 +1119,9 @@ class WorkflowType(BaseModel):
     icon: WorkflowIcon
     color: WorkflowColor
     builtin: bool = False
-    #: True when a template exists for this type (`seeds/templates/<id>.yaml`)
+    #: True when a template exists for this type (`seeds/templates/<id>/*.yaml`)
     has_template: bool = False
+    template_count: int = 0  # phase 5
 
 
 BUILTIN_TYPES: tuple[WorkflowType, ...] = (
@@ -970,6 +1141,18 @@ class UpdateWorkflowTypeRequest(BaseModel):
     name: str | None = Field(None, min_length=1, max_length=40)
     icon: WorkflowIcon | None = None
     color: WorkflowColor | None = None
+
+
+class WorkflowTemplateInfo(BaseModel):
+    """Phase 5: `GET /api/workflow-templates` item (docs/research-review.md §1)."""
+
+    type: str
+    id: str
+    name: str
+    description: str
+    order: int = 100
+    node_count: int = 0
+    graph: WorkflowGraph  # check nodes have check_id null (thumbnails only)
 
 
 class TypeUsage(BaseModel):

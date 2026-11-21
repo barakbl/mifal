@@ -1,8 +1,9 @@
 // SHARED CONTRACT — mirrors server/src/mifal/schemas.py. See docs/phase1.md §4–5 and docs/phase2.md.
 // Do not change without updating the server and the spec.
 
-export type NodeType = 'start' | 'agent' | 'check' | 'join' | 'end'
-export type Outcome = 'done' | 'pass' | 'fail'
+export type NodeType = 'start' | 'agent' | 'check' | 'join' | 'end' | 'research' | 'review'
+/** phase 5 (docs/research-review.md): research / ask (planner), no_changes (coder), answered (review) */
+export type Outcome = 'done' | 'pass' | 'fail' | 'research' | 'ask' | 'no_changes' | 'answered'
 
 /**
  * Outcomes each node type can emit. `end` emits nothing.
@@ -10,11 +11,28 @@ export type Outcome = 'done' | 'pass' | 'fail'
  */
 export const NODE_OUTCOMES: Record<NodeType, Outcome[]> = {
   start: ['done'],
-  agent: ['done'],
+  /** which agent outcomes are valid depends on the agent's role: ROLE_OUTCOMES */
+  agent: ['done', 'research', 'ask', 'no_changes'],
   check: ['pass', 'fail'],
   join: ['pass', 'fail'],
   end: [],
+  research: ['done'],
+  review: ['answered'],
 }
+
+/** phase 5: agent outcomes by resolved role (planner may research/ask, coder may report no_changes) */
+export const ROLE_OUTCOMES: Record<AgentRole, Outcome[]> = {
+  planner: ['done', 'research', 'ask'],
+  coder: ['done', 'no_changes'],
+  reviewer: ['done'],
+  explorer: ['done'],
+  researcher: ['done'],
+}
+
+/** phase 5: reasoning effort (Agent SDK EffortLevel); null = not passed (model default) */
+export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+export const EFFORTS: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max']
+export const RESEARCH_DEFAULT_MODEL = 'claude-opus-5-5'
 
 export interface Position {
   x: number
@@ -37,6 +55,8 @@ export interface AgentNode extends BaseNode {
   /** filename under .mifal/agents, e.g. "agent-planner.md"; null = not chosen yet (draft) */
   agent: string | null
   model: string | null
+  /** phase 5: null = agent frontmatter `effort`, else the default_effort setting, else the model default */
+  effort?: Effort | null
 }
 export interface CheckNode extends BaseNode {
   type: 'check'
@@ -51,7 +71,23 @@ export interface EndNode extends BaseNode {
   type: 'end'
   final_label: string | null
 }
-export type WorkflowNode = StartNode | AgentNode | CheckNode | JoinNode | EndNode
+/** phase 5: a swarm of researcher agents, one per question of the planner step that reached it */
+export interface ResearchNode extends BaseNode {
+  type: 'research'
+  /** optional persona file (role researcher); null = built-in instructions */
+  agent: string | null
+  model: string | null // default RESEARCH_DEFAULT_MODEL
+  effort: Effort | null // default 'high'
+  max_agents: number // 1..10, default 10
+  max_rounds: number // 1..5, default 2
+  allow_curl: boolean // default false
+}
+/** phase 5: User review. The run waits for a person; the answer continues along `answered`. */
+export interface ReviewNode extends BaseNode {
+  type: 'review'
+  instructions: string | null
+}
+export type WorkflowNode = StartNode | AgentNode | CheckNode | JoinNode | EndNode | ResearchNode | ReviewNode
 
 export interface WorkflowEdge {
   id: string
@@ -105,12 +141,14 @@ export const FACTORY_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/
 // Timestamps are ISO 8601 UTC strings.
 // =====================================================================================
 
-export type RunStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted'
-export type StepStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted' | 'skipped'
+/** phase 5: `waiting` = parked at a User review node (answer → queued again) */
+export type RunStatus = 'queued' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted'
+export type StepStatus =
+  | 'pending' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted' | 'skipped'
 export type RunKind = 'issue' | 'feedback' | 'explore'
 export type Verdict = 'approve' | 'request_changes'
 export type FindingSeverity = 'blocking' | 'should_fix' | 'nice_to_have'
-export type AgentRole = 'planner' | 'coder' | 'reviewer' | 'explorer'
+export type AgentRole = 'planner' | 'coder' | 'reviewer' | 'explorer' | 'researcher'
 export type RuntimeState = 'running' | 'paused' | 'external' | 'stopped'
 
 export const TICKET_RE = /^(explore|[0-9]{1,9})$/
@@ -135,6 +173,57 @@ export interface IssueRef { number: number; title: string; url: string }
 export interface PrRef { number: number; url: string }
 export interface RunRef { ticket: string; seq: number; from_step: string | null }
 export interface FeedbackRef { pr_number: number; review_id: number; reviewer: string; submitted_at: string }
+
+// ---- phase 5: planner / research / review (docs/research-review.md) ----
+export type RiskLevel = 'low' | 'medium' | 'high'
+export type PlannerNext = 'code' | 'research' | 'ask'
+export type ReviewKind = 'questions' | 'verify' | 'approval'
+export const MAX_PLANNER_QUESTIONS = 10
+export interface Risk { level: RiskLevel; note: string }
+export interface PlannerOutput {
+  plan_md: string
+  risk: Risk
+  next: PlannerNext
+  research_questions: string[]
+  questions: string[]
+}
+export interface ResearchSource { title: string; url: string }
+export interface ResearchFinding { answer_md: string; sources: ResearchSource[]; confidence: 'low' | 'medium' | 'high' }
+export interface ResearchItem { index: number; question: string; finding: ResearchFinding | null }
+export interface StepReview {
+  kind: ReviewKind
+  questions: string[]
+  source_step: string | null
+  instructions: string | null
+  comment_id: number | null
+  comment_at: string | null
+  answers: string[]
+  note: string
+  answered_at: string | null
+  /** GitHub login; null = answered in mifal */
+  answered_by: string | null
+  answer_source: 'ui' | 'github' | null
+  closed: boolean
+}
+export interface AnswerReviewRequest { answers: string[]; note: string }
+export interface CloseReviewRequest { note: string }
+export interface ResearchAgentRecord {
+  index: number
+  question: string
+  status: StepStatus
+  model: string | null
+  effort: Effort | null
+  started_at: string | null
+  finished_at: string | null
+  duration_ms: number | null
+  cost_usd: number
+  tokens: TokenUsage
+  num_turns: number | null
+  summary: string
+  error: string | null
+  dir: string // "agents/01"
+  sources: number
+}
 
 export interface Finding {
   severity: FindingSeverity
@@ -165,6 +254,7 @@ export interface RuntimeSettings {
   poll_interval_s: number
   max_concurrent: number
   default_model: string
+  default_effort: Effort | null
   limits: RuntimeLimits
 }
 
@@ -177,6 +267,10 @@ export interface StepFiles {
   result: string | null
   stdout: string | null
   stderr: string | null
+  /** phase 5 */
+  planner?: string | null
+  research?: string | null
+  review?: string | null
 }
 
 export interface StepRecord {
@@ -191,6 +285,7 @@ export interface StepRecord {
   check_path: string | null
   role: AgentRole | null
   model: string | null
+  effort?: Effort | null
   status: StepStatus
   outcome: Outcome | null
   attempt: number
@@ -211,6 +306,10 @@ export interface StepRecord {
   check_run_id: number | null
   error: RunError | null
   files: StepFiles
+  /** phase 5 */
+  risk?: Risk | null
+  agents?: ResearchAgentRecord[]
+  review?: StepReview | null
 }
 
 export interface Activation { node_id: string; via_edge: string | null; parents: string[]; group: string | null }
@@ -238,6 +337,9 @@ export interface RunRecord {
   tokens: TokenUsage
   steps: StepRecord[]
   active: string[]
+  /** phase 5: latest planner risk; the User review step the run is parked at */
+  risk?: Risk | null
+  waiting_step?: string | null
   frontier: Activation[]
   joins: Record<string, JoinState>
   retries: Record<string, number>
@@ -316,11 +418,15 @@ export interface RunSummary {
   error: RunError | null
   pr: PrRef | null
   current: string[]
+  /** phase 5 */
+  risk?: Risk | null
+  waiting_step?: string | null
 }
 
-export type BoardColumnKind = 'backlog' | 'ready' | 'node' | 'group' | 'done' | 'failed'
+/** phase 5: 'review' = every User review node of the workflow in one column */
+export type BoardColumnKind = 'backlog' | 'ready' | 'node' | 'group' | 'review' | 'done' | 'failed'
 export interface BoardColumn {
-  id: string // "backlog" | "ready" | "node:<id>" | "group:<join id>" | "done" | "failed"
+  id: string // "backlog" | "ready" | "node:<id>" | "group:<join id>" | "review" | "done" | "failed"
   kind: BoardColumnKind
   title: string
   node_ids: string[]
@@ -329,6 +435,17 @@ export interface BoardColumn {
 }
 
 export interface BranchStatus { node_id: string; name: string; status: StepStatus; verdict: Verdict | null }
+
+/** phase 5: the User review a card waits at (answered = waiting for the run to continue: "Resuming…") */
+export interface CardReview {
+  step_id: string
+  node_name: string
+  kind: ReviewKind
+  since: string | null
+  questions: number
+  answered: boolean
+  comment_url: string | null
+}
 
 export interface CardRun {
   ticket: string
@@ -343,6 +460,11 @@ export interface CardRun {
   branches: BranchStatus[]
   error: RunError | null
   pr: PrRef | null
+  /** phase 5 */
+  risk?: Risk | null
+  review?: CardReview | null
+  /** research step running: [agents finished, total] */
+  research?: [number, number] | null
 }
 
 export interface BoardCard {
@@ -427,6 +549,11 @@ export interface StepDetail {
   result: CheckRunResult | null
   diff_files: DiffFileStat[] | null
   trace_lines: number
+  /** phase 5 */
+  planner?: PlannerOutput | null
+  research?: ResearchItem[] | null
+  /** User review steps; `output` is what the person is asked to read */
+  review?: StepReview | null
 }
 
 export interface TracePage { entries: TraceEntry[]; next_offset: number; done: boolean }
@@ -461,7 +588,7 @@ export type ServerEvent =
   | { type: 'runtime'; repo: string }
   | { type: 'run'; repo: string; ticket: string; seq: number }
   | { type: 'step'; repo: string; ticket: string; seq: number; step: string }
-  | { type: 'trace'; repo: string; ticket: string; seq: number; step: string; offset: number }
+  | { type: 'trace'; repo: string; ticket: string; seq: number; step: string; offset: number; agent?: number | null }
   | { type: 'repos' }
   | { type: 'workflows'; repo: string }
   | { type: 'types' }
@@ -477,6 +604,8 @@ export interface GlobalSettings {
   /** cap on concurrently running runs across every repo */
   max_concurrent_total: number
   default_model: string
+  /** phase 5 */
+  default_effort: Effort | null
   limits: RuntimeLimits
   /** read by `mifal ui` at start (restart needed) */
   host: string
@@ -499,6 +628,8 @@ export interface RepoSettings {
   /** null = 3 */
   max_concurrent: number | null
   default_model: string | null
+  /** phase 5: null = inherit */
+  default_effort: Effort | null
   limits: RuntimeLimitsOverride
   /** phase 4: null = first active `dev` workflow */
   default_workflow: string | null
@@ -520,6 +651,8 @@ export interface RepoCounts {
   /** done with an open PR */
   in_review: number
   done: number
+  /** phase 5: waiting in User review */
+  review: number
 }
 
 export interface RepoSummary {
@@ -624,6 +757,8 @@ export interface WorkflowCounts {
   failed: number
   in_review: number
   done: number
+  /** phase 5: waiting in User review */
+  review: number
 }
 
 export interface WorkflowSummary {
@@ -649,7 +784,8 @@ export interface WorkflowDetail extends WorkflowSummary {
 
 interface CreateWorkflowBase { id: string; name: string; description: string; type: string }
 export type CreateWorkflowRequest =
-  | (CreateWorkflowBase & { source: 'template' })
+  /** phase 5: `template` = id within the type; null/absent = the type's first */
+  | (CreateWorkflowBase & { source: 'template'; template?: string | null })
   | (CreateWorkflowBase & { source: 'empty' })
   | (CreateWorkflowBase & { source: 'copy'; copy_from: string })
   | (CreateWorkflowBase & { source: 'import'; from_repo: string; from_workflow: string; from_version?: number | null })
@@ -671,6 +807,18 @@ export interface WorkflowType {
   color: WorkflowColor
   builtin: boolean
   has_template: boolean
+  /** phase 5 */
+  template_count: number
+}
+/** phase 5: GET /api/workflow-templates item (graph check nodes have check_id null; thumbnails only) */
+export interface WorkflowTemplateInfo {
+  type: string
+  id: string
+  name: string
+  description: string
+  order: number
+  node_count: number
+  graph: WorkflowGraph
 }
 export interface CreateWorkflowTypeRequest { id?: string | null; name: string; icon: WorkflowIcon; color: WorkflowColor }
 export interface UpdateWorkflowTypeRequest { name?: string; icon?: WorkflowIcon; color?: WorkflowColor }
