@@ -86,6 +86,8 @@ def save_repo_settings(project: Project, settings: RepoSettings) -> RepoSettings
     overrides = settings.model_dump(mode="json", exclude_none=True)
     if not overrides.get("limits"):
         overrides.pop("limits", None)
+    if not overrides.get("env_allow"):  # phase 6: [] is the default, not an override
+        overrides.pop("env_allow", None)
     if overrides:
         data["runtime"] = overrides
     else:
