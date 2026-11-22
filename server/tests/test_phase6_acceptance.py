@@ -390,6 +390,11 @@ def test_stale_profile_reverifies_once_not_at_every_run_start(tmp_path):
             return await real(mode)
 
         h.rt.start_explore = counting  # type: ignore[method-assign]
+        # a bootstrapped (never verified) profile is never auto-verified: only a manual Re-verify runs it
+        assert await h.rt.maybe_reverify(git_fetched=False) is None and calls == []
+        prof = repo_profile.load_profile(h.project)
+        prof.setup_fingerprint = "old"
+        repo_profile.save_profile(h.project, prof)
         # every issue run start (and the hub's 15-minute loop) asks; the explore run fails or never fixes the
         # fingerprint: only the first ask starts a verify
         first = await h.rt.maybe_reverify(git_fetched=False)

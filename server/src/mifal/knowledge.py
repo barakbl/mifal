@@ -468,7 +468,7 @@ def refresh_staleness(
     except Exception:  # noqa: BLE001
         log.exception("could not read the repo profile")
         prof = None
-    if prof is None or git is None:
+    if prof is None or git is None or not prof.setup_fingerprint:  # never verified: nothing to be stale against
         return False, None
     key = (prof.verified_at, prof.setup_fingerprint, tuple(prof.setup_files))
     cached = cache.get(_STALE_KEY)

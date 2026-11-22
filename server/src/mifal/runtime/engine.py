@@ -892,6 +892,8 @@ class Runtime:
             git = self.ports.git
             if prof is None or git is None or any(r.kind == "explore" for r in self.index.active()):
                 return None
+            if not prof.setup_fingerprint:  # bootstrapped, never verified: only a manual Re-verify runs it
+                return None
             base = load_settings(self.project).base_branch
             if base is None:
                 gh = self.ports.github

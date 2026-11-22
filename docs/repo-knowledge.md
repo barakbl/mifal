@@ -147,7 +147,8 @@ The explore run has three steps, all in `executor._run_explore_step` (S1):
 - It runs:
   - from S1, at every issue run start, after the base fetch;
   - from S3, in the sync loop at most every 15 minutes, which also fetches.
-- With no profile it never auto-runs. The board and Knowledge page show a "Verify how this repo runs" banner.
+- With no profile, or a bootstrapped one that was never verified (empty fingerprint), it never auto-runs; only a
+  manual Re-verify does. The board and Knowledge page show a "Verify how this repo runs" banner.
 
 ## 3. Checks by role (S2, S1, W2)
 
@@ -178,7 +179,7 @@ The explore run has three steps, all in `executor._run_explore_step` (S1):
      `profile.OLD_SEED_HASHES`), replace it with the new seed.
   2. If there is no profile.json but explorer scripts `<slug>-<kind>.sh` exist, bootstrap an `unverified` profile.
      Each command is parsed from the script's `default_cmd=` line, its `check_path` is set, and the fingerprint is
-     empty, so the first re-verify check finds it stale.
+     empty. It is never stale and never auto-verified (user decision, 2026-11-22); a manual Re-verify fills it in.
   3. For every workflow whose **active** version (or, when inactive, its latest version) has a check node pinned
      to a path whose kind can be inferred:
      - `run-tests.sh` → test, `lint.sh` → lint;
