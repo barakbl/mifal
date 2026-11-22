@@ -42,10 +42,12 @@ export function groupItems(items: KnowledgeItem[]): Record<InboxTab, KnowledgeIt
   return out
 }
 
-/** Items that can still be decided (approve / reject). */
+/** Items that can still be approved (a failed memory write is approved again to retry). */
 export const isDecidable = (i: KnowledgeItem) => i.status === 'pending' || i.status === 'failed'
-/** Items whose text and destination can still change. */
-export const isEditable = (i: KnowledgeItem) => i.status === 'pending' || i.status === 'approved' || i.status === 'failed'
+/** Items that can still be rejected: also an approved CLAUDE.md note that waits for the next pull request. */
+export const isRejectable = (i: KnowledgeItem) => isDecidable(i) || i.status === 'approved'
+/** Items whose text and destination can still change (the server allows pending and approved). */
+export const isEditable = (i: KnowledgeItem) => i.status === 'pending' || i.status === 'approved'
 
 /** The patch an optimistic update applies to the cached item (the server is the source of truth afterwards). */
 export function applyPatch(item: KnowledgeItem, patch: UpdateKnowledgeRequest): KnowledgeItem {
@@ -62,7 +64,8 @@ export function recount(items: KnowledgeItem[], prev: KnowledgeView['counts']): 
 
 /** Path of the run a learning came from. */
 export function sourcePath(repo: string, s: KnowledgeSource): string {
-  return repoPath(repo, `/runs/${encodeURIComponent(s.ticket)}/${s.seq}`)
+  const step = s.step ? `#step-${encodeURIComponent(s.step)}` : ''
+  return repoPath(repo, `/runs/${encodeURIComponent(s.ticket)}/${s.seq}${step}`)
 }
 
 export function sourceLabel(s: KnowledgeSource): string {

@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import os
+import re
 import signal
 import time
 from dataclasses import dataclass
@@ -16,9 +17,11 @@ from pydantic import ValidationError
 from ..schemas import CheckResult, CheckRunResult
 from .paths import STDERR_LOG, STDOUT_LOG
 from .ports import CheckRequest
-from .redact import Redactor
+from .redact import Redactor, allowed_values
 
 LOG_CAP_BYTES = 5 * 1024 * 1024
+#: terminal colour/cursor codes some tools print even without a tty (pytest, npm): stripped from the result details
+_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _DRAIN_TIMEOUT_S = 5.0
 _NO_RESULT = "Check printed no valid JSON result"
 
@@ -37,7 +40,7 @@ class ScriptCheckRunner:
                 limit=1024 * 1024,
             )
         except OSError as e:
-            self._write_logs(req.step_dir, b"", str(e).encode())
+            self._write_logs(req.step_dir, b"", str(e).encode(), req.env)
             return self._result("fail", f"Could not start check: {e}", None, started, error=str(e))
 
         timed_out = False
@@ -63,20 +66,28 @@ class ScriptCheckRunner:
                 if not t.done():
                     t.cancel()
 
-        self._write_logs(req.step_dir, stdout, stderr)
+        self._write_logs(req.step_dir, stdout, stderr, req.env)
         if timed_out:
             msg = f"timeout after {req.timeout_s}s"
             return self._result("fail", f"Timed out after {req.timeout_s}s", proc.returncode, started, error=msg)
         parsed = parse_check_output(stdout.decode("utf-8", errors="replace"))
         if parsed is None:
             return self._result("fail", _NO_RESULT, proc.returncode, started, error=_NO_RESULT)
-        return CheckRunResult(
-            **parsed.model_dump(), exit_code=proc.returncode, duration_ms=_ms(started),
-        )
+        data = parsed.model_dump()
+        data["details"] = {k: _ANSI_RE.sub("", v) if isinstance(v, str) else v for k, v in data["details"].items()}
+        result = CheckRunResult(**data, exit_code=proc.returncode, duration_ms=_ms(started))
+        extra = _passed_values(req.env)
+        if not extra:
+            return result
+        # the script's JSON can echo an allow-listed value (its output tail): never hand it back unredacted
+        return CheckRunResult.model_validate(Redactor(extra_values=extra).obj(result.model_dump(mode="json")))
 
-    def _write_logs(self, step_dir: Path, stdout: bytes, stderr: bytes) -> None:
-        self._redactor.write_text(step_dir / STDOUT_LOG, stdout.decode("utf-8", errors="replace"))
-        self._redactor.write_text(step_dir / STDERR_LOG, stderr.decode("utf-8", errors="replace"))
+    def _write_logs(self, step_dir: Path, stdout: bytes, stderr: bytes, env: dict[str, str] | None = None) -> None:
+        """stdout/stderr logs, redacted (also the values of the env passed to the script: the allow-listed env)."""
+        extra = _passed_values(env or {})
+        red = Redactor(extra_values=extra) if extra else self._redactor
+        red.write_text(step_dir / STDOUT_LOG, stdout.decode("utf-8", errors="replace"))
+        red.write_text(step_dir / STDERR_LOG, stderr.decode("utf-8", errors="replace"))
 
     @staticmethod
     def _result(
@@ -85,6 +96,11 @@ class ScriptCheckRunner:
         return CheckRunResult(
             status=status, summary=summary, exit_code=exit_code, duration_ms=_ms(started), error=error,  # type: ignore[arg-type]
         )
+
+
+def _passed_values(env: dict[str, str]) -> list[str]:
+    """Values of the env a check gets beyond mifal's own `MIFAL_*` paths: the repo's allow-listed env (§8)."""
+    return allowed_values({k: v for k, v in env.items() if not k.startswith("MIFAL_")})
 
 
 def parse_check_output(stdout: str) -> CheckResult | None:

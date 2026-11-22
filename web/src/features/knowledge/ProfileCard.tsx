@@ -161,7 +161,7 @@ function Header({ view, title = 'How this repo runs' }: { view: RepoProfileView;
   const p = view.profile
   const when = p?.verified_at ?? view.checked_at
   return (
-    <div className="flex flex-wrap items-start gap-x-4 gap-y-3 px-4 py-4 sm:px-5">
+    <div className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-start sm:gap-x-4 sm:px-5">
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
           <h2 id="profile-title" className="text-base font-semibold tracking-tight">{title}</h2>
@@ -173,7 +173,7 @@ function Header({ view, title = 'How this repo runs' }: { view: RepoProfileView;
           {!p?.base_sha && !when && <span>mifal runs your install and checks in a clean copy of the base branch, so agents know how this repo works.</span>}
         </p>
       </div>
-      <Actions view={view} />
+      <Actions view={view} className="max-sm:grid max-sm:grid-cols-2 sm:shrink-0" />
     </div>
   )
 }

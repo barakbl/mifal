@@ -1,6 +1,6 @@
 import { defineConfig, devices } from '@playwright/test'
 import path from 'node:path'
-import { E2E_AGENT, E2E_HOME, E2E_PORT } from './e2e/global-setup'
+import { E2E_AGENT, E2E_CLAUDE_DIR, E2E_HOME, E2E_PORT } from './e2e/global-setup'
 
 const webDist = path.resolve(process.cwd(), 'dist')
 
@@ -25,6 +25,8 @@ export default defineConfig({
       MIFAL_WEB_DIST: webDist,
       MIFAL_FAKE: '1',
       MIFAL_HOME: E2E_HOME,
+      // memory notes (Knowledge → Approve to memory) go to a tmp dir under the e2e root, never to ~/.claude
+      MIFAL_CLAUDE_DIR: E2E_CLAUDE_DIR,
       MIFAL_FAKE_AGENT: E2E_AGENT,
       MIFAL_POLL_INTERVAL_S: '1',
     },
@@ -37,12 +39,12 @@ export default defineConfig({
     {
       name: 'desktop-chromium',
       use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } },
-      testIgnore: /mobile(-multirepo|-review)?\.spec\.ts/,
+      testIgnore: /mobile(-multirepo|-review|-phase6)?\.spec\.ts/,
     },
     {
       name: 'mobile',
       use: { ...devices['Pixel 7'] },
-      testMatch: [/mobile\.spec\.ts/, /theme\.spec\.ts/, /workflows-page\.spec\.ts/, /board\.spec\.ts/, /onboarding\.spec\.ts/, /mobile-multirepo\.spec\.ts/, /mobile-review\.spec\.ts/],
+      testMatch: [/mobile\.spec\.ts/, /theme\.spec\.ts/, /workflows-page\.spec\.ts/, /board\.spec\.ts/, /onboarding\.spec\.ts/, /mobile-multirepo\.spec\.ts/, /mobile-review\.spec\.ts/, /mobile-phase6\.spec\.ts/],
     },
   ],
 })

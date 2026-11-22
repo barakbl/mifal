@@ -16,7 +16,7 @@ import {
 import { formatRelative } from '@/lib/format-run'
 import { useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
-import { DEFAULT_SECTION, DESTINATIONS, isDecidable, isEditable, MEMORY_TYPES, sourceLabel, sourcePath } from './lib'
+import { DEFAULT_SECTION, DESTINATIONS, isDecidable, isEditable, isRejectable, MEMORY_TYPES, sourceLabel, sourcePath } from './lib'
 import { Segmented } from './Segmented'
 
 export interface ItemCardProps {
@@ -117,6 +117,7 @@ export function ItemCard({ item, view, selected, editing, busy, onSelect, onEdit
   const repo = useRepoId()
   const editable = isEditable(item)
   const decidable = isDecidable(item)
+  const rejectable = isRejectable(item)
   const isDraft = item.kind === 'claude_md_draft'
   const dest = item.destination
   const flipped = item.suggested_destination !== dest
@@ -209,15 +210,15 @@ export function ItemCard({ item, view, selected, editing, busy, onSelect, onEdit
                 <PencilIcon /> Edit <Kbd className="max-md:hidden">E</Kbd>
               </Button>
             )}
+            {rejectable && (
+              <Button type="button" size="sm" variant="outline" className="max-md:h-10 max-md:flex-1" onClick={onReject} data-testid="item-reject" aria-keyshortcuts="x" disabled={busy}>
+                <XIcon /> Reject <Kbd className="max-md:hidden">X</Kbd>
+              </Button>
+            )}
             {decidable && (
-              <>
-                <Button type="button" size="sm" variant="outline" className="max-md:h-10 max-md:flex-1" onClick={onReject} data-testid="item-reject" aria-keyshortcuts="x" disabled={busy}>
-                  <XIcon /> Reject <Kbd className="max-md:hidden">X</Kbd>
-                </Button>
-                <Button type="button" size="sm" className="max-md:h-10 max-md:flex-1" onClick={onApprove} data-testid="item-approve" aria-keyshortcuts="a" disabled={busy}>
-                  {busy ? <LoaderCircleIcon className="animate-spin" /> : <CheckIcon />} {item.status === 'failed' ? 'Retry' : 'Approve'} <Kbd className="max-md:hidden bg-primary-foreground/15 text-primary-foreground">A</Kbd>
-                </Button>
-              </>
+              <Button type="button" size="sm" className="max-md:h-10 max-md:flex-1" onClick={onApprove} data-testid="item-approve" aria-keyshortcuts="a" disabled={busy}>
+                {busy ? <LoaderCircleIcon className="animate-spin" /> : <CheckIcon />} {item.status === 'failed' ? 'Retry' : 'Approve'} <Kbd className="max-md:hidden bg-primary-foreground/15 text-primary-foreground">A</Kbd>
+              </Button>
             )}
           </div>
         </footer>

@@ -380,8 +380,13 @@ class Hub:
             return
         git = ports.git
         base = await asyncio.to_thread(base_branch_of, ctx.project, ports.github)
+        lock = getattr(runtime, "git_lock", None)
         try:
-            await asyncio.to_thread(git.fetch, base)
+            if isinstance(lock, asyncio.Lock):  # a run may be fetching or adding a worktree right now
+                async with lock:
+                    await asyncio.to_thread(git.fetch, base)
+            else:
+                await asyncio.to_thread(git.fetch, base)
         except Exception as exc:  # offline / no remote: the stale flag keeps its last value
             log.info("repo %s: could not fetch %s: %s", ctx.id, base, exc)
             return

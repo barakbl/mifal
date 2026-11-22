@@ -1,5 +1,5 @@
 import { Fragment, useState } from 'react'
-import { Check, ChevronsUpDown } from 'lucide-react'
+import { ChevronsUpDown } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -87,7 +87,6 @@ export function Combobox({
                       </span>
                       {o.description && <span className="block truncate text-xs text-muted-foreground">{o.description}</span>}
                     </span>
-                    {o.value === value && <Check className="mt-0.5 size-4" aria-hidden />}
                   </CommandItem>
               ))
               return heading ? <CommandGroup key={heading} heading={heading}>{rows}</CommandGroup> : <Fragment key="__ungrouped">{rows}</Fragment>

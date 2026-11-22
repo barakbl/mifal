@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -90,8 +91,22 @@ def get_env(request: Request) -> list[EnvCandidate]:
 # -- knowledge ------------------------------------------------------------------------------------
 
 
+_REMOTE_KEY = "knowledge_remote"
+REMOTE_TTL_S = 60.0
+
+
 def _remote_facts(ctx: RepoContext) -> tuple[PrRef | None, bool | None]:
-    """(newest open mifal/knowledge-* PR, repo is public) from GitHub; (None, None) when unreachable."""
+    """(newest open mifal/knowledge-* PR, repo is public) from GitHub, cached REMOTE_TTL_S per repo (the inbox is
+    refetched on every knowledge event); (None, None) when unreachable."""
+    cached = ctx.extra.get(_REMOTE_KEY)
+    if isinstance(cached, tuple) and time.monotonic() - cached[0] < REMOTE_TTL_S:
+        return cached[1], cached[2]
+    pr, public = _fetch_remote_facts(ctx)
+    ctx.extra[_REMOTE_KEY] = (time.monotonic(), pr, public)
+    return pr, public
+
+
+def _fetch_remote_facts(ctx: RepoContext) -> tuple[PrRef | None, bool | None]:
     gh = _github(ctx)
     if gh is None:
         return None, None
@@ -179,8 +194,15 @@ async def open_pr(request: Request) -> KnowledgePrResult:
     if ports.git is None or ports.github is None:
         raise ApiError(409, "This repo has no GitHub remote configured", "github_not_configured")
     base = await asyncio.to_thread(knowledge.base_branch_of, ctx.project, ports.github)
+    lock = getattr(ctx.runtime, "git_lock", None)
     try:
-        return await asyncio.to_thread(store.open_claude_md_pr, ports.git, ports.github, base)
+        if isinstance(lock, asyncio.Lock):  # fetch + worktree: never concurrently with a run's git work
+            async with lock:
+                result = await asyncio.to_thread(store.open_claude_md_pr, ports.git, ports.github, base)
+        else:
+            result = await asyncio.to_thread(store.open_claude_md_pr, ports.git, ports.github, base)
+        ctx.extra.pop(_REMOTE_KEY, None)  # the new PR shows right away
+        return result
     except knowledge.NothingApproved as exc:
         raise ApiError(409, str(exc), "nothing_approved") from exc
     except (GitError, GitHubError) as exc:

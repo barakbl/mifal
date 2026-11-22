@@ -544,6 +544,8 @@ export interface RuntimeStatus {
   /** MIFAL_POLL_INTERVAL_S when set: the engine polls at this interval instead of the saved poll_interval_s */
   poll_interval_override_s: number | null
   needs_setup: SetupNeed[]
+  /** phase 6: the repo has a profile (`.mifal/context/profile.json`); null/absent = unknown */
+  has_profile?: boolean | null
 }
 
 export interface Board {

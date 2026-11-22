@@ -49,7 +49,19 @@ export function parseUnifiedDiff(text: string): DiffFile[] {
       else if (raw.startsWith('rename to ')) file.path = raw.slice(10)
       else if (raw.startsWith('Binary files') || raw.startsWith('GIT binary patch')) file.binary = true
       else if (raw.startsWith('--- ')) { if (raw.slice(4) === '/dev/null') file.status = 'added' }
-      else if (raw.startsWith('+++ ')) { if (raw.slice(4) === '/dev/null') file.status = 'deleted' }
+      else if (raw.startsWith('+++ ')) {
+        const to = raw.slice(4)
+        if (to === '/dev/null') file.status = 'deleted'
+        else if (file.oldPath === null && file.status === 'modified' && file.path === '/dev/null') {
+          file.path = stripPrefix(to)
+          file.status = 'added'
+        } else if (file.oldPath === null && file.status === 'modified' && stripPrefix(to) !== file.path) {
+          // a plain `--- a/x` / `+++ b/y` diff (a repaired check written to a new script): name the new file
+          file.oldPath = file.path
+          file.path = stripPrefix(to)
+          file.status = 'renamed'
+        }
+      }
     }
     const h = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw)
     if (h) {

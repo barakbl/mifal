@@ -27,6 +27,10 @@ export function useKnowledgeActions() {
   const repo = useRepoId()
   const qc = useQueryClient()
   const key = qk.knowledge(repo)
+  // one queue per repo: the server handles requests concurrently, so a quick destination flip and flip back (or an
+  // edit followed by Approve) must reach it in order, or the last click can lose
+  const scope = { id: `knowledge:${repo}` }
+  const mutationKey = ['knowledge', repo]
 
   const optimistic = async (id: string, change: (i: KnowledgeItem) => KnowledgeItem): Promise<Ctx> => {
     await qc.cancelQueries({ queryKey: key })
@@ -39,6 +43,8 @@ export function useKnowledgeActions() {
   }
   const rollback = (ctx: Ctx | undefined) => { if (ctx?.prev) qc.setQueryData(key, ctx.prev) }
   const settle = () => {
+    // refetch once the queue is empty: an earlier response must not paint over a later optimistic change
+    if (qc.isMutating({ mutationKey }) > 1) return
     void qc.invalidateQueries({ queryKey: key })
     void qc.invalidateQueries({ queryKey: qk.repos }) // the nav badge
   }
@@ -48,6 +54,7 @@ export function useKnowledgeActions() {
   }
 
   const update = useMutation<KnowledgeItem, unknown, { id: string; patch: UpdateKnowledgeRequest }, Ctx>({
+    mutationKey, scope,
     mutationFn: ({ id, patch }) => api.updateKnowledge(repo, id, patch),
     onMutate: ({ id, patch }) => optimistic(id, (i) => applyPatch(i, patch)),
     onError: (e, _v, ctx) => { rollback(ctx); fail(e, 'Could not save the change') },
@@ -55,6 +62,7 @@ export function useKnowledgeActions() {
   })
 
   const approve = useMutation<KnowledgeItem, unknown, KnowledgeItem, Ctx>({
+    mutationKey, scope,
     mutationFn: (item) => api.approveKnowledge(repo, item.id),
     // memory notes are written on approval, CLAUDE.md notes wait for the PR
     onMutate: (item) => optimistic(item.id, (i) => ({ ...i, status: i.destination === 'memory' ? 'applied' : 'approved', error: null })),
@@ -68,6 +76,7 @@ export function useKnowledgeActions() {
   })
 
   const reject = useMutation<KnowledgeItem, unknown, KnowledgeItem, Ctx>({
+    mutationKey, scope,
     mutationFn: (item) => api.rejectKnowledge(repo, item.id),
     onMutate: (item) => optimistic(item.id, (i) => ({ ...i, status: 'rejected' })),
     onError: (e, _v, ctx) => { rollback(ctx); fail(e, 'Could not reject') },
@@ -75,6 +84,7 @@ export function useKnowledgeActions() {
   })
 
   const openPr = useMutation({
+    mutationKey, scope,
     mutationFn: () => api.openClaudeMdPr(repo),
     onSuccess: (res) => {
       toast.success('Pull request opened', { description: `#${res.pr.number} · ${res.items.length} ${res.items.length === 1 ? 'note' : 'notes'}` })

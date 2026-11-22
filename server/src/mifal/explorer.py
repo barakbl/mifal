@@ -649,12 +649,12 @@ async def verify(
     A failed install skips the commands (`status="skipped"`). Never raises for command failures."""
     from .runtime.ports import CheckRequest
 
-    redact_values = [v for v in env.values() if len(v) >= 3]
+    from .runtime.redact import Redactor, allowed_values
+
+    env_redactor = Redactor(extra_values=allowed_values(env))
 
     def redact(text: str) -> str:
-        for v in sorted(set(redact_values), key=len, reverse=True):
-            text = text.replace(v, "«redacted»")
-        return profile_mod.redact_text(project, text)
+        return profile_mod.redact_text(project, env_redactor.text(text))
 
     results: list[VerifiedCommand] = []
     install_ok = True

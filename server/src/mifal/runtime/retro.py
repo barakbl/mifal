@@ -210,7 +210,7 @@ async def run_retro(executor: RunExecutor) -> None:
         )
         r.retro.status, r.retro.items = "succeeded", ids
     except asyncio.CancelledError:
-        r.retro.status, r.retro.error = "failed", "Cancelled"
+        r.retro.status, r.retro.error = "failed", "Interrupted before it finished"
         raise
     except Exception as exc:  # noqa: BLE001 - a retro never fails the run
         log.warning("retro of run %s/%s failed: %s", r.ticket, r.seq, exc)
@@ -244,6 +244,10 @@ def schedule(executor: RunExecutor) -> asyncio.Task[None] | None:
     task = loop.create_task(run_retro(executor), name=f"retro-{r.ticket}-{r.seq}")
     _tasks.add(task)
     task.add_done_callback(_tasks.discard)
+    owner = getattr(executor.env, "background", None)
+    if owner is not None:  # the runtime's set: `Runtime.stop` cancels the retro (recorded as failed, "Interrupted")
+        owner.add(task)
+        task.add_done_callback(owner.discard)
     return task
 
 

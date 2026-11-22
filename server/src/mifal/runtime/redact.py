@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -31,15 +31,30 @@ _SECRET_NAME_RE = re.compile(r"TOKEN|SECRET|KEY|PASSWORD|PASSWD|CREDENTIAL|AUTH"
 _MIN_ENV_VALUE_LEN = 8
 
 
-class Redactor:
-    """Replaces known secret shapes and the values of secret-looking env vars with `«redacted»`."""
+#: an allow-listed env value with a secret-looking name is hidden from this length on; any other allowed value from
+#: _MIN_ENV_VALUE_LEN (short non-secret values such as `NODE_ENV=test` would otherwise mangle every log line)
+_MIN_SECRET_VALUE_LEN = 4
 
-    def __init__(self, env: Mapping[str, str] | None = None) -> None:
+
+def allowed_values(allowed: Mapping[str, str]) -> list[str]:
+    """The values of a repo's allow-listed env vars that redaction hides (docs/repo-knowledge.md §8), longest first."""
+    out = {
+        v for k, v in allowed.items()
+        if len(v) >= _MIN_ENV_VALUE_LEN or (len(v) >= _MIN_SECRET_VALUE_LEN and _SECRET_NAME_RE.search(k))
+    }
+    return sorted(out, key=len, reverse=True)
+
+
+class Redactor:
+    """Replaces known secret shapes, the values of secret-looking env vars and `extra_values` with `«redacted»`."""
+
+    def __init__(self, env: Mapping[str, str] | None = None, extra_values: Iterable[str] = ()) -> None:
         source = os.environ if env is None else env
         values = {
             v for k, v in source.items()
             if len(v) >= _MIN_ENV_VALUE_LEN and _SECRET_NAME_RE.search(k)
         }
+        values |= {v for v in extra_values if v}
         ordered = sorted(values, key=len, reverse=True)
         self._env_re = re.compile("|".join(re.escape(v) for v in ordered)) if ordered else None
 
@@ -70,3 +85,39 @@ class Redactor:
 def default_redactor() -> Redactor:
     """Process-wide redactor (secret env values captured on first use) for run/step/event files."""
     return Redactor()
+
+
+_project_cache: dict[str, tuple[tuple[object, ...], Redactor]] = {}
+
+
+def _stat_key(*paths: Path) -> tuple[object, ...]:
+    out: list[object] = []
+    for p in paths:
+        try:
+            st = p.stat()
+            out.append((st.st_mtime_ns, st.st_size))
+        except OSError:
+            out.append(None)
+    return tuple(out)
+
+
+def project_redactor(project: Any) -> Redactor:
+    """`default_redactor` plus the values of the repo's allow-listed env vars (docs/repo-knowledge.md §8), for every
+    file the runtime writes (run.json, step.json, events.jsonl, issue files). Rebuilt when the repo's `.env` or
+    config.yaml changes; a broken `.env` or config falls back to the process-wide redactor."""
+    root = getattr(project, "root", None)
+    if root is None:
+        return default_redactor()
+    key = _stat_key(root / ".env", project.mifal_dir / "config.yaml")
+    hit = _project_cache.get(str(root))
+    if hit is not None and hit[0] == key:
+        return hit[1]
+    try:
+        from ..envvars import allowed_env
+
+        values = allowed_values(allowed_env(project))
+    except Exception:  # noqa: BLE001 - redaction must never stop a write
+        values = []
+    red = Redactor(extra_values=values) if values else default_redactor()
+    _project_cache[str(root)] = (key, red)
+    return red

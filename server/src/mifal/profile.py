@@ -75,10 +75,11 @@ def _allowed_values(project: Project) -> list[str]:
     try:
         from .envvars import allowed_env
 
-        values = [v for v in allowed_env(project).values() if len(v) >= 3]
+        from .runtime.redact import allowed_values
+
+        return allowed_values(allowed_env(project))
     except Exception:  # noqa: BLE001 - redaction must never stop a save
         return []
-    return sorted(set(values), key=len, reverse=True)
 
 
 def _redact_obj(obj: Any, values: list[str]) -> Any:
@@ -241,7 +242,7 @@ def apply_check_fix(
     write_check_script(project, rel, new_text)
     diff = "".join(difflib.unified_diff(
         old_text.splitlines(keepends=True), new_text.splitlines(keepends=True),
-        fromfile=f"a/{check_path or '(none)'}", tofile=f"b/{rel}",
+        fromfile=f"a/{check_path}" if old_text else "/dev/null", tofile=f"b/{rel}",
     ))
     prof = load_profile(project) or _minimal_profile()
     prev = prof.commands.get(kind)
@@ -378,7 +379,6 @@ def _rebind_workflows(project: Project, store: WorkflowStore, engine: Engine) ->
             )
         except Exception as exc:  # noqa: BLE001 - one broken workflow must not block the others
             log.warning("phase6 migration: could not rebind %s: %s", wf_id, exc)
-            raise
     return notes
 
 

@@ -30,11 +30,11 @@ export function checkSourceText(step: Pick<StepRecord, 'check_kind' | 'check_sou
   return [kind, source].filter(Boolean).join(' · ') || null
 }
 
-export function CheckSourceChip({ step }: { step: Pick<StepRecord, 'check_kind' | 'check_source'> }) {
+export function CheckSourceChip({ step, className }: { step: Pick<StepRecord, 'check_kind' | 'check_source'>; className?: string }) {
   const text = checkSourceText(step)
   if (!text) return null
   return (
-    <span data-testid="check-source" className="inline-flex h-[18px] shrink-0 items-center rounded-full bg-muted px-1.5 text-[10.5px] font-medium text-muted-foreground">
+    <span data-testid="check-source" className={cn('inline-flex h-[18px] shrink-0 items-center rounded-full bg-muted px-1.5 text-[10.5px] font-medium text-muted-foreground', className)}>
       {text}
     </span>
   )

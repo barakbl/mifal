@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { BookOpenIcon, ExternalLinkIcon, FileTextIcon, GitPullRequestIcon, InboxIcon, LoaderCircleIcon } from 'lucide-react'
 import { SiteHeader } from '@/components/site-header'
 import { Button } from '@/components/ui/button'
@@ -10,7 +10,7 @@ import type { KnowledgeItem, KnowledgeView } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { useKnowledge, useKnowledgeActions } from './hooks'
 import { ItemCard } from './ItemCard'
-import { groupItems, isDecidable, isEditable, type InboxTab } from './lib'
+import { groupItems, isDecidable, isEditable, isRejectable, type InboxTab } from './lib'
 import { ProfileCard } from './ProfileCard'
 import { useInboxKeys } from './useInboxKeys'
 
@@ -80,12 +80,18 @@ function Inbox({ view }: { view: KnowledgeView }) {
   const selected = list.find((i) => i.id === selectedId) ?? list[0] ?? null
   const index = selected ? list.indexOf(selected) : -1
 
+  // scroll only when the keyboard moved the selection: a click selects too (mousedown focus), and scrolling then would
+  // move the card under the pointer before mouseup, so the click on Approve/Reject would be lost
+  const scrollNext = useRef(false)
   useEffect(() => {
-    if (selected) document.getElementById(`item-${selected.id}`)?.scrollIntoView?.({ block: 'nearest' })
+    if (!scrollNext.current || !selected) return
+    scrollNext.current = false
+    document.getElementById(`item-${selected.id}`)?.scrollIntoView?.({ block: 'nearest' })
   }, [selected?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const move = (d: number) => {
     if (!list.length) return
+    scrollNext.current = true
     setSelectedId(list[Math.min(list.length - 1, Math.max(0, index + d))].id)
   }
   const neighbour = (id: string) => {
@@ -98,7 +104,7 @@ function Inbox({ view }: { view: KnowledgeView }) {
     approve.mutate(item)
   }
   const doReject = (item: KnowledgeItem) => {
-    if (!isDecidable(item) || editingId === item.id) return
+    if (!isRejectable(item) || editingId === item.id) return
     setSelectedId(neighbour(item.id))
     reject.mutate(item)
   }
@@ -106,8 +112,8 @@ function Inbox({ view }: { view: KnowledgeView }) {
   useInboxKeys({
     next: () => move(1),
     prev: () => move(-1),
-    approve: () => selected && doApprove(selected),
-    reject: () => selected && doReject(selected),
+    approve: () => { if (selected) { scrollNext.current = true; doApprove(selected) } },
+    reject: () => { if (selected) { scrollNext.current = true; doReject(selected) } },
     edit: () => selected && isEditable(selected) && setEditingId(selected.id),
   }, !editingId)
 

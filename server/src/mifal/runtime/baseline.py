@@ -139,7 +139,7 @@ class BaselineService:
             return None
         if self._ready_sha != base_sha or not self.worktree.is_dir():
             self._ready_sha = None  # stays None when anything below is cancelled or fails
-            git.ensure_detached_worktree(self.worktree, base_sha)
+            await asyncio.to_thread(git.ensure_detached_worktree, self.worktree, base_sha)
             prof = profile_mod.load_profile(self.project)
             if prof is not None and prof.install is not None and prof.install.command.strip():
                 code, output, error = await run_install(prof.install.command.strip(), self.worktree, env, timeout_s)
@@ -186,6 +186,10 @@ class BaselineService:
         task = loop.create_task(run())
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+
+    def background_tasks(self) -> list[asyncio.Task[None]]:
+        """The running prefetches (the runtime cancels them on stop)."""
+        return [t for t in self._tasks if not t.done()]
 
     def seed(self, base_sha: str, check_path: str, script_hash: str, result: CheckRunResult) -> None:
         """Store a result computed elsewhere (explorer verify)."""

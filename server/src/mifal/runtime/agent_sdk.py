@@ -38,7 +38,9 @@ _PATH_TOOLS = {"Read", "Edit", "Write", "MultiEdit", "Glob", "Grep", "NotebookEd
 _PATH_KEYS = ("file_path", "path", "notebook_path")
 #: tools that may also read under `AgentRequest.read_dirs` (Claude Code's memory and temp dirs); writes stay in `cwd`
 _READ_ONLY_PATH_TOOLS = {"Read", "Glob", "Grep"}
-_HOOK_MATCHER = "|".join([*sorted(_PATH_TOOLS), "Bash"])
+#: tools whose `command` input is a shell command (Monitor runs a script and streams its output)
+_SHELL_TOOLS = {"Bash", "Monitor"}
+_HOOK_MATCHER = "|".join([*sorted(_PATH_TOOLS), *sorted(_SHELL_TOOLS)])
 _GIT_PUSH_RE = re.compile(r"\bgit\b[^;&|\n]*\bpush\b")
 _GH_RE = re.compile(r"(?<![\w./-])gh\s")
 _MIFAL_WRITE_RE = re.compile(r"(?:\bcd\s+|>>?\s*|\btee\s+(?:-a\s+)?)\S*\.mifal(?:/|\s|$|['\"])")
@@ -117,7 +119,7 @@ def bash_denial(command: str, cwd: Path | None = None) -> str | None:
 
 
 def tool_denial(tool_name: str, tool_input: dict[str, Any], cwd: Path, read_dirs: Sequence[Path] = ()) -> str | None:
-    if tool_name == "Bash":
+    if tool_name in _SHELL_TOOLS:
         return bash_denial(str(tool_input.get("command", "")), cwd)
     if tool_name in _PATH_TOOLS:
         return path_denial(tool_name, tool_input, cwd, read_dirs)

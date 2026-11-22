@@ -8,6 +8,8 @@ export const E2E_PORT = 8790
 export const E2E_ROOT = path.join(os.tmpdir(), 'mifal-e2e-multi')
 export const E2E_HOME = path.join(E2E_ROOT, 'home')
 export const E2E_AGENT = path.join(E2E_ROOT, 'agent.yaml')
+/** The Claude config dir of the e2e server (memory notes land here, never in the real ~/.claude). */
+export const E2E_CLAUDE_DIR = path.join(E2E_ROOT, 'claude')
 
 export interface E2ERepo { id: string; name: string; dir: string; origin: string; owner: string; repoName: string; slug: string; fakeGithub: string }
 function repoDef(id: string, owner: string, repoName: string): E2ERepo {
@@ -21,6 +23,14 @@ export const BETA = repoDef('beta', 'globex', 'gadgets')
 export const GAMMA = repoDef('gamma', 'initech', 'gizmos')
 export const DELTA = repoDef('delta', 'umbrella', 'deltas')
 export const EPSILON = repoDef('epsilon', 'hooli', 'epsilons')
+/**
+ * Phase 6 (docs/repo-knowledge.md): pyproject repos shaped like eifo#174, registered at startup. Their test check
+ * dies with `ImportError while loading conftest … No module named 'zeta_core'` (pytest exit 4), on the base commit too.
+ * zeta = phase6.spec.ts (desktop, serial), eta = mobile-phase6.spec.ts. Both have a `.env` (names for the allow-list),
+ * seeded Knowledge inbox items and a public fake GitHub repo (the "This repo is public" warning).
+ */
+export const ZETA = repoDef('zeta', 'initrode', 'zeta-svc')
+export const ETA = repoDef('eta', 'vandelay', 'eta-svc')
 /** Phase-3 install (`.mifal/factories/…` + an active_factory setting), registered at startup to test the migration. */
 export const LEGACY = repoDef('legacy', 'oldco', 'relics')
 export const E2E_FAKE_GITHUB = ALPHA.fakeGithub
@@ -118,6 +128,46 @@ function makeRepo(r: E2ERepo, readme: string, githubRemote = false) {
   if (githubRemote) git(r.dir, 'remote', 'set-url', 'origin', `https://github.com/${r.slug}.git`)
 }
 
+/** Issues of the phase-6 repos; titles steer the fake agent ([fake:repair:<cmd>], [fake:learn]). */
+export const P6_TITLES: [string, string, string[]][] = [
+  ['Add the CSV import', 'The import button is missing.', ['enhancement']], // 1: environment review → Retry, Close
+  ['Add the CSV export [fake:repair:true] [fake:learn]', 'Export the current view.', ['enhancement']], // 2: repaired → PR, retro
+  ['Show the build time [fake:repair:true]', 'In the footer.', ['ui']], // 3: after Re-verify: setup row, profile checks
+  ['Paginate the table', 'Past 500 rows.', ['enhancement']], // 4: spare
+]
+
+/** what pytest printed in eifo#174 (exit code 4: usage error, no test result line) */
+const EIFO_SHIM = `#!/usr/bin/env bash
+echo "ImportError while loading conftest '$PWD/tests/conftest.py'." >&2
+echo "tests/conftest.py:3: in <module>" >&2
+echo "    from zeta_core.settings import get_settings" >&2
+echo "E   ModuleNotFoundError: No module named 'zeta_core'" >&2
+exit 4
+`
+
+/** A pyproject repo (no package.json) whose tests fail like eifo#174. */
+function makePyRepo(r: E2ERepo) {
+  fs.mkdirSync(path.join(r.dir, 'tests'), { recursive: true })
+  fs.writeFileSync(path.join(r.dir, 'README.md'), `# ${r.repoName}\n\nA Python service (phase 6 e2e).\n`)
+  fs.writeFileSync(path.join(r.dir, 'pyproject.toml'), `[project]\nname = "${r.repoName}"\nversion = "0.1.0"\n`)
+  fs.writeFileSync(path.join(r.dir, 'tests', 'conftest.py'), 'from zeta_core.settings import get_settings  # noqa\n')
+  fs.writeFileSync(path.join(r.dir, 'pytest-shim.sh'), EIFO_SHIM, { mode: 0o755 })
+  fs.writeFileSync(path.join(r.dir, '.env.example'), 'ZETA_API_TOKEN=\nZETA_DB_URL=\n')
+  fs.writeFileSync(path.join(r.dir, '.gitignore'), '.env\n')
+  git(r.dir, 'init', '-b', 'main')
+  git(r.dir, 'add', '-A')
+  git(r.dir, 'commit', '-m', 'Initial commit')
+  git(E2E_ROOT, 'init', '--bare', '-b', 'main', r.origin)
+  git(r.dir, 'remote', 'add', 'origin', r.origin)
+  git(r.dir, 'push', '-u', 'origin', 'main')
+  // the main checkout's .env (never committed): names feed the allow-list, values never leave the server
+  fs.writeFileSync(path.join(r.dir, '.env'), 'ZETA_API_TOKEN=e2e-fake-token-0123456789\nZETA_DB_URL=sqlite:///tmp/zeta.db\nLOCAL_ONLY=1\n')
+  seedFakeGithub(r, P6_TITLES)
+  const state = JSON.parse(fs.readFileSync(r.fakeGithub, 'utf8'))
+  state.repo.visibility = 'public'
+  fs.writeFileSync(r.fakeGithub, JSON.stringify(state, null, 2))
+}
+
 // Called by e2e/prepare.ts from the webServer command, before the server starts (so wiping is safe).
 export default async function globalSetup() {
   fs.rmSync(E2E_ROOT, { recursive: true, force: true })
@@ -137,7 +187,7 @@ export default async function globalSetup() {
   seedFakeGithub(EPSILON, BETA_TITLES)
 
   const server = path.resolve(process.cwd(), '../server')
-  const env = { ...process.env, MIFAL_FAKE: '1', MIFAL_HOME: E2E_HOME }
+  const env = { ...process.env, MIFAL_FAKE: '1', MIFAL_HOME: E2E_HOME, MIFAL_CLAUDE_DIR: E2E_CLAUDE_DIR }
   const addRepo = (r: E2ERepo) => {
     execFileSync('uv', ['run', 'mifal', 'repo', 'add', r.dir, '--id', r.id, '--no-explore', '--home', E2E_HOME], { cwd: server, stdio: 'inherit', env })
     // The origin is a local bare repo (so runs can push), which carries no GitHub slug: name it as an override.
@@ -190,6 +240,30 @@ c.execute("INSERT OR REPLACE INTO settings(key, value_json) VALUES('active_facto
     ALPHA.dir,
   )
   addRepo(LEGACY)
+
+  // phase 6: zeta and eta. The generic test check (run-tests.sh, source "generic" as in eifo#174) runs the failing
+  // shim; lint passes. Each inbox starts with three proposals (memory, CLAUDE.md, CLAUDE.md with a section).
+  for (const r of [ZETA, ETA]) {
+    makePyRepo(r)
+    addRepo(r)
+    py(
+      `import sys,pathlib
+from mifal.config import load_project
+from mifal.explorer import check_script
+from mifal.knowledge import KnowledgeStore
+from mifal.schemas import LearningDraft
+root=pathlib.Path(sys.argv[1]); p=load_project(root)
+for name,kind,cmd in (('run-tests.sh','test','bash pytest-shim.sh'),('lint.sh','lint','true')):
+    f=p.checks_dir/name; f.write_text(check_script(kind,cmd,root.name)); f.chmod(0o755)
+KnowledgeStore(p).add_drafts([
+    LearningDraft(title='Deploys go through the staging host', body_md='Deploy with \`make deploy\` from the **staging** box; never from a laptop.', destination='memory', memory_type='reference'),
+    LearningDraft(title='Run the tests with uv', body_md='Use \`uv run pytest -q\`: a bare \`python3 -m pytest\` cannot import the package.', destination='claude_md', section='Testing'),
+    LearningDraft(title='Lint before pushing', body_md='\`uv run ruff check .\` must be clean.', destination='claude_md'),
+    LearningDraft(title='Ask before touching production data', body_md='The prod database is shared; ask first.', destination='memory', memory_type='feedback'),
+], None)`,
+      r.dir,
+    )
+  }
 
   fs.writeFileSync(
     E2E_AGENT,

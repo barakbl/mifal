@@ -21,7 +21,7 @@ from ..workflows import WorkflowNotFound, claim_label, claimed_workflow
 from .labels import required_labels, trigger_label
 from .paths import issue_branch
 from .ports import GhComment, GhIssue, GhIssueDetail, GitError, GitHub
-from .redact import default_redactor
+from .redact import project_redactor
 from .runindex import is_review_run
 from .status_comment import is_mifal_comment
 
@@ -258,7 +258,7 @@ class Syncer:
                 comments = GhIssueDetail.model_validate_json(path.read_text(encoding="utf-8")).comments
             except (OSError, ValueError):
                 pass
-            atomic_write(path, default_redactor().text(GhIssueDetail(**issue.model_dump(), comments=comments).model_dump_json(indent=1)))
+            atomic_write(path, project_redactor(self.rt.project).text(GhIssueDetail(**issue.model_dump(), comments=comments).model_dump_json(indent=1)))
 
     async def _queue_ready(
         self, gh: GitHub, issues: list[GhIssue], active: dict[str, tuple[WorkflowMeta, WorkflowVersion]]

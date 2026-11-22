@@ -37,6 +37,19 @@ describe('VerifyBanner', () => {
     await waitFor(() => expect(m.explore).toHaveBeenCalledWith('widgets', { mode: 'verify' }))
   })
 
+  it('renders with the board when the runtime says there is no profile (no wait, so no layout shift)', () => {
+    m.getProfile.mockReturnValue(new Promise(() => {})) // never resolves
+    renderBanners({ ...RUNTIME, has_profile: false })
+    expect(screen.getByTestId('verify-banner')).toHaveTextContent('mifal hasn’t verified how to run this repo yet')
+  })
+
+  it('never asks when the runtime says a profile exists', async () => {
+    renderBanners({ ...RUNTIME, has_profile: true })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(m.getProfile).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('verify-banner')).not.toBeInTheDocument()
+  })
+
   it('is hidden with a profile, and without an active workflow (and does not even ask)', async () => {
     m.getProfile.mockResolvedValue(profileView())
     const a = renderBanners()

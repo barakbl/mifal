@@ -8,6 +8,10 @@ from pathlib import Path
 # import) can ever reach the real ~/.mifal. The autouse fixture below still gives every test its own home.
 if not os.environ.get("MIFAL_HOME"):
     os.environ["MIFAL_HOME"] = tempfile.mkdtemp(prefix="mifal-test-home-")
+# Same for the Claude config dir (memory notes, docs/repo-knowledge.md §9): even a test that undoes the fixture's
+# monkeypatch, or code that runs at import, never reaches the real ~/.claude.
+if not os.environ.get("MIFAL_CLAUDE_DIR"):
+    os.environ["MIFAL_CLAUDE_DIR"] = tempfile.mkdtemp(prefix="mifal-test-claude-")
 
 import pytest
 from api_helpers import app_client

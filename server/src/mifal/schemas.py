@@ -937,6 +937,9 @@ class RuntimeStatus(BaseModel):
     poll_interval_override_s: int | None = None
     #: blockers shown as "Setup needed": "no_active_workflow" | "no_repo" | "gh_missing" | "gh_auth" | "git_missing"
     needs_setup: list[str] = Field(default_factory=list)
+    #: phase 6: `.mifal/context/profile.json` exists (the board's "Verify" banner renders with the board, no extra
+    #: request and no layout shift); None = unknown
+    has_profile: bool | None = None
 
 
 class Board(BaseModel):

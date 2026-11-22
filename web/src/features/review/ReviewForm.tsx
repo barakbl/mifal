@@ -237,7 +237,7 @@ function ReviewFormBody({
               id={`${formId}-note`}
               value={draft.note}
               onChange={(e) => update({ ...draft, note: e.target.value })}
-              placeholder="What did you change? It is passed on when the check runs again"
+              placeholder="What did you change? It is kept with the run"
               disabled={stale}
               data-testid="review-note"
               className="max-h-48 min-h-16 bg-background md:text-sm"

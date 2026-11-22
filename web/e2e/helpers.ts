@@ -65,8 +65,8 @@ export async function setActive(request: APIRequestContext, id: string, version:
 }
 
 /** Nodes of the Development template (`dev/standard.yaml`): Start, Planner, Research, Planner questions, Coder, Verify
- * task, Run tests, Lint, four reviewers, All reviews, End. */
-export const DEV_TEMPLATE_NODES = 14
+ * task, Run tests, Lint, Typecheck (phase 6), four reviewers, All reviews, End. */
+export const DEV_TEMPLATE_NODES = 15
 
 export function nodes(page: Page) {
   return page.locator('[data-testid^="node-"]')
@@ -125,7 +125,9 @@ export function card(page: Page, n: number) {
 
 /** Slow, stepped mouse drag (dnd-kit's MouseSensor needs real movement past its activation distance). */
 export async function dragTo(page: Page, from: ReturnType<Page['locator']>, to: ReturnType<Page['locator']>, opts: { toYOffset?: number } = {}) {
-  await from.scrollIntoViewIfNeeded()
+  // centre the card in its (scrolling) column: a card cut off at the column's bottom edge sits in dnd-kit's auto-scroll
+  // zone, and the drag never starts (the board is shorter since phase 6's Verify banner)
+  await from.evaluate((el) => el.scrollIntoView({ block: 'center', inline: 'nearest' }))
   const a = (await from.boundingBox())!
   const b = (await to.boundingBox())!
   await page.mouse.move(a.x + a.width / 2, a.y + 20)

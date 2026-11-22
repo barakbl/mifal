@@ -277,7 +277,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
           )}
           {isReview && review && !review.answered && (
             <Button size="sm" className="max-md:h-11 max-md:flex-1" data-testid={`answer-${card.number}`} onClick={() => ctx.openReview(card.number)}>
-              <MessageSquareReplyIcon /> Answer
+              {review.kind === 'environment' ? <><RotateCcwIcon /> Retry check…</> : <><MessageSquareReplyIcon /> Answer</>}
             </Button>
           )}
           {isFailed && (

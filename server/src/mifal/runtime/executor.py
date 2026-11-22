@@ -12,7 +12,6 @@ import asyncio
 import inspect
 import json
 import logging
-import os
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable, Mapping
@@ -125,7 +124,7 @@ from .ports import (
     GitHubError,
     Ports,
 )
-from .redact import Redactor
+from .redact import Redactor, allowed_values
 from .roles import (
     EXPLORER_SCHEMA,
     EXPLORER_TOOLS,
@@ -257,6 +256,8 @@ class ExecEnv:
     #: phase 6: the runtime's `BaselineService` (None: no baselines) and `Runtime.maybe_reverify(git_fetched)`
     baseline: Any = None
     reverify: Callable[[bool], Awaitable[Any]] | None = None
+    #: work that outlives the run (the retro): owned by the runtime, which cancels it on stop
+    background: set[asyncio.Task[Any]] | None = None
 
     @property
     def paths(self) -> RuntimePaths:
@@ -277,9 +278,8 @@ def load_allowed_env(project: Project) -> dict[str, str]:
 
 
 def redactor_for(allowed: Mapping[str, str]) -> Redactor:
-    """A Redactor that also hides every allowed env value (whatever its name looks like)."""
-    extra = {f"ALLOWED_SECRET_{k}": v for k, v in allowed.items()}
-    return Redactor({**os.environ, **extra})
+    """A Redactor that also hides the allowed env values (whatever their names look like, see `allowed_values`)."""
+    return Redactor(extra_values=allowed_values(allowed))
 
 
 def _tail_text(text: str, limit: int = _TAIL_CHARS) -> str:

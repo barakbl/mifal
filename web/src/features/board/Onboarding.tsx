@@ -51,7 +51,10 @@ function ExploreProgress({ run, onOpen, onRetry, retrying }: { run: RunSummary; 
     queryFn: () => api.getRun(repo, 'explore', run.seq),
     enabled: done,
   })
-  const workflowId = detail.data?.record.explore?.workflow_id
+  const record = detail.data?.record
+  const workflowId = record?.explore?.workflow_id ?? null
+  // a verify-mode explore (Re-verify, or the automatic one) updates how the repo runs but drafts no workflow
+  const verifyOnly = !!record && (record.explore_mode === 'verify' || (record.explore != null && !workflowId))
   if (run.status === 'failed' || run.status === 'cancelled' || run.status === 'interrupted') {
     return (
       <div role="alert" className="flex flex-col gap-2 rounded-lg bg-status-fail/8 p-3 text-sm ring-1 ring-status-fail/25 ring-inset" data-testid="explore-failed">
@@ -60,6 +63,20 @@ function ExploreProgress({ run, onOpen, onRetry, retrying }: { run: RunSummary; 
         <div className="flex gap-2">
           <Button size="sm" variant="outline" onClick={onRetry} disabled={retrying}>Try again</Button>
           <Button size="sm" variant="ghost" onClick={onOpen}>View run</Button>
+        </div>
+      </div>
+    )
+  }
+  if (done && verifyOnly) {
+    return (
+      <div className="flex flex-col gap-2 rounded-lg bg-status-ok/10 p-3 text-sm ring-1 ring-status-ok/25 ring-inset" data-testid="explore-verified">
+        <p className="flex items-center gap-2 font-medium text-status-ok"><CheckCircle2Icon className="size-4" /> Verified how this repo runs</p>
+        <p className="text-muted-foreground">The last run only re-checked the install and check commands. Explore the repo to draft a workflow.</p>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" data-testid="explore-again" onClick={onRetry} disabled={retrying}>
+            {retrying ? <LoaderCircleIcon className="animate-spin" /> : <SparklesIcon />} Explore this repo
+          </Button>
+          <Link to={repoPath(repo, '/knowledge')} className={buttonVariants({ variant: 'ghost', size: 'sm' })}>How this repo runs</Link>
         </div>
       </div>
     )

@@ -57,7 +57,7 @@ describe('Knowledge inbox', () => {
     expect(within(card).getByRole('radio', { name: /CLAUDE\.md/ })).toBeChecked()
     expect(within(card).getByTestId('item-section')).toHaveTextContent('Testing')
     expect(within(screen.getByTestId('item-b')).getByTestId('item-type')).toHaveTextContent('Reference')
-    expect(within(card).getByTestId('item-source')).toHaveAttribute('href', '/r/widgets/runs/174/1')
+    expect(within(card).getByTestId('item-source')).toHaveAttribute('href', '/r/widgets/runs/174/1#step-05-coder')
     expect(screen.getByTestId('tab-count-pending')).toHaveTextContent('2')
     expect(screen.getByTestId('memory-note')).toHaveTextContent('/home/me/.claude/projects/-x/memory')
   })

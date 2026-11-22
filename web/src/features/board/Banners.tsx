@@ -47,7 +47,10 @@ export function VerifyBanner({ runtime }: { runtime: RuntimeStatus }) {
   const repo = useRepoId()
   const qc = useQueryClient()
   const [dismissed, setDismissed] = useState(() => readDismissed(repo))
-  const enabled = runtime.active_workflows.length > 0 && !dismissed
+  // the board's runtime status says whether a profile exists, so the banner renders with the board (no layout shift
+  // under a pointer that is about to drag a card); the profile query only adds "verifying" and the run link
+  const known = runtime.has_profile
+  const enabled = runtime.active_workflows.length > 0 && !dismissed && known !== true
   const profile = useQuery({ queryKey: qk.profile(repo), queryFn: () => api.getProfile(repo), enabled, staleTime: 30_000 })
   const verify = useMutation({
     mutationFn: () => api.explore(repo, { mode: 'verify' }),
@@ -59,9 +62,11 @@ export function VerifyBanner({ runtime }: { runtime: RuntimeStatus }) {
       void qc.invalidateQueries({ queryKey: qk.repos })
     },
   })
-  if (!enabled || !profile.data || profile.data.profile !== null) return null
-  const ref = profile.data.explore_run
-  const verifying = profile.data.verifying
+  if (!enabled) return null
+  if (known == null && (!profile.data || profile.data.profile !== null)) return null // an older server: wait for the query
+  if (profile.data && profile.data.profile !== null) return null
+  const ref = profile.data?.explore_run ?? null
+  const verifying = profile.data?.verifying ?? false
   return (
     <div data-testid="verify-banner" className="flex flex-col gap-2">
       <Banner

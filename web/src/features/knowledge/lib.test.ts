@@ -28,7 +28,8 @@ describe('helpers', () => {
   })
   it('builds run paths and labels', () => {
     const s = item().source!
-    expect(sourcePath('web', s)).toBe('/r/web/runs/174/1')
+    expect(sourcePath('web', { ...s, step: null })).toBe('/r/web/runs/174/1')
+    expect(sourcePath('web', { ...s, step: '03-coder' })).toBe('/r/web/runs/174/1#step-03-coder')
     expect(sourceLabel(s)).toBe('#174 · run 1 · Coder')
     expect(sourceLabel({ ...s, ticket: 'explore', seq: 3, node_name: null })).toBe('Explore run 3')
   })

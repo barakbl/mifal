@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { isTypingTarget } from './lib'
 
 export interface InboxKeyHandlers { next: () => void; prev: () => void; approve: () => void; reject: () => void; edit: () => void }
@@ -9,7 +9,8 @@ export interface InboxKeyHandlers { next: () => void; prev: () => void; approve:
  */
 export function useInboxKeys(handlers: InboxKeyHandlers, enabled = true) {
   const ref = useRef(handlers)
-  useEffect(() => { ref.current = handlers })
+  // layout effect: the handlers see a selection made by the previous click even when a key follows right away
+  useLayoutEffect(() => { ref.current = handlers })
   useEffect(() => {
     if (!enabled) return
     const onKey = (e: KeyboardEvent) => {

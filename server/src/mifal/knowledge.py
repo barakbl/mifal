@@ -243,6 +243,10 @@ class KnowledgeStore:
         self, *, kind: str, title: str, body: str, destination: str, section: str | None, memory_type: str,
         description: str, source: KnowledgeSource | None,
     ) -> KnowledgeItem:
+        # agents write these (explorer, repairer, retro): never keep a secret value, CLAUDE.md items become public
+        from . import profile as profile_mod
+
+        title, body = profile_mod.redact_text(self.project, title), profile_mod.redact_text(self.project, body)
         return KnowledgeItem(
             id=_new_id(), kind=kind, title=title.strip()[:120], body_md=body.strip(),  # type: ignore[arg-type]
             suggested_destination=destination, destination=destination,  # type: ignore[arg-type]

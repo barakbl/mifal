@@ -3,6 +3,14 @@ import { diffPatch } from '../fixtures'
 import { parseUnifiedDiff } from './diff'
 
 describe('parseUnifiedDiff', () => {
+  it('plain diffs name the new file (a repaired check written to a new script, or a new one)', () => {
+    const [f] = parseUnifiedDiff('--- a/run-tests.sh\n+++ b/zeta-test.sh\n@@ -1,1 +1,1 @@\n-default_cmd=x\n+default_cmd=true\n')
+    expect([f.path, f.oldPath, f.status, f.additions, f.deletions]).toEqual(['zeta-test.sh', 'run-tests.sh', 'renamed', 1, 1])
+    const [g] = parseUnifiedDiff('--- /dev/null\n+++ b/zeta-test.sh\n@@ -0,0 +1,1 @@\n+x\n')
+    expect([g.path, g.status]).toEqual(['zeta-test.sh', 'added'])
+    const [h] = parseUnifiedDiff('--- a/x.sh\n+++ b/x.sh\n@@ -1 +1 @@\n-a\n+b\n')
+    expect([h.path, h.oldPath, h.status]).toEqual(['x.sh', null, 'modified'])
+  })
   const files = parseUnifiedDiff(diffPatch)
   it('splits files and counts changes', () => {
     expect(files.map((f) => [f.path, f.status, f.additions, f.deletions])).toEqual([

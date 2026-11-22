@@ -76,7 +76,7 @@ from .labels import (
 from .paths import EXPLORE_TICKET, REVIEW_JSON, RuntimePaths
 from .ports import GhIssueDetail, Ports
 from .recovery import copy_step_folders, mark_stopped, plan_resume, recover_interrupted
-from .redact import default_redactor
+from .redact import project_redactor
 from .requests import (
     ControlRequest,
     LockInfo,
@@ -103,6 +103,10 @@ from .sync import Syncer, apply_issue, pick_default_workflow
 log = logging.getLogger("mifal.runtime")
 
 SCHEDULER_TICK_S = 1.0
+#: phase 6: an automatic re-verify for the same setup files runs at most once per this many seconds, so a verify that
+#: fails (or cannot fingerprint) never turns every issue run start into another explore run
+REVERIFY_RETRY_S = 6 * 3600.0
+REVERIFY_MARKER = "reverify.json"  # .mifal/runtime/reverify.json: {"target": <fingerprint>, "at": <epoch s>}
 OBSERVER_POLL_S = 2.0
 _FAR = float("inf")
 
@@ -168,6 +172,8 @@ class Runtime:
         self.index = RunIndex(project, engine)
         self._ports = ports
         self._baseline: BaselineService | None = None
+        #: phase 6: background work of finished runs (retros); cancelled by `stop`
+        self._background: set[asyncio.Task[Any]] = set()
         #: tunables (tests shorten them)
         self.comment_debounce_s = 5.0
         self.watch_interval_s = 1.0
@@ -216,6 +222,11 @@ class Runtime:
                 self.project, self.ports, self.paths, redactor_for(load_allowed_env(self.project))
             )
         return self._baseline
+
+    @property
+    def git_lock(self) -> asyncio.Lock:
+        """Serialises fetches and worktree changes of the shared repository (runs, explore, the hub, knowledge PRs)."""
+        return self._git_lock
 
     @property
     def is_owner(self) -> bool:
@@ -270,6 +281,15 @@ class Runtime:
         for key in list(self._run_tasks):  # a done callback that has not run yet must still return its slot
             self._run_done(key)
         self._loops, self._run_tasks, self._executors = [], {}, {}
+        # retros of finished runs and baseline prefetches: cheap, best effort, never left running past a stop
+        background = list(self._background)
+        pending = getattr(self._baseline, "background_tasks", None)  # a stub baseline has none
+        if callable(pending):
+            background += pending()
+        for t in background:
+            t.cancel()
+        await asyncio.gather(*background, return_exceptions=True)
+        self._background.clear()
         self.slots.forget(self.repo_key)
         if self._lock_info is not None:
             release_lock(self.paths, self._lock_info)
@@ -309,6 +329,7 @@ class Runtime:
             max_concurrent=settings.max_concurrent, last_sync_at=get_setting(self.engine, LAST_SYNC_AT),
             sync_error=self._sync_error or self._workflow_error, needs_setup=needs,
             poll_interval_override_s=poll_interval_override(),
+            has_profile=repo_profile.profile_path(self.project).is_file(),
         )
 
     async def pause(self) -> RuntimeStatus:
@@ -542,7 +563,7 @@ class Runtime:
         if graph is not None:
             atomic_write(self.paths.run_workflow(ticket, seq), graph_text or dump_graph(graph))
         if issue is not None:
-            atomic_write(self.paths.issue_json(ticket), default_redactor().text(issue.model_dump_json(indent=1)))
+            atomic_write(self.paths.issue_json(ticket), project_redactor(self.project).text(issue.model_dump_json(indent=1)))
         if plan is not None:
             copy_step_folders(self.paths, resume, record, plan.copied)  # type: ignore[arg-type]
         save_record(self.paths, record)
@@ -648,6 +669,7 @@ class Runtime:
             settings=load_settings(self.project), is_paused=self.is_paused,
             comment_debounce_s=self.comment_debounce_s, watch_interval_s=self.watch_interval_s,
             git_lock=self._git_lock, baseline=self.baseline, reverify=self.maybe_reverify,
+            background=self._background,
         )
         executor = RunExecutor(env, record, graph)
         task = asyncio.create_task(self._supervise(executor), name=f"run-{record.ticket}-{record.seq}")
@@ -882,11 +904,29 @@ class Runtime:
             )
             if now == prof.setup_fingerprint:
                 return None
+            if not self._claim_reverify(now):
+                return None
             log.info("setup files changed on %s: re-verifying how the repo runs", base)
             return await self.start_explore("verify")
         except Exception as exc:  # noqa: BLE001 - best effort; the next run start or sync tries again
             log.info("re-verify check failed: %s", exc)
             return None
+
+    def _claim_reverify(self, target: str) -> bool:
+        """True (and recorded) unless an automatic re-verify for these same setup files started in the last
+        REVERIFY_RETRY_S. A manual Re-verify (`start_explore`) is never limited."""
+        marker = self.paths.root / REVERIFY_MARKER
+        try:
+            last = json.loads(marker.read_text(encoding="utf-8"))
+            if last.get("target") == target and time.time() - float(last.get("at", 0)) < REVERIFY_RETRY_S:
+                return False
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+        try:
+            atomic_write(marker, json.dumps({"target": target, "at": time.time()}))
+        except OSError as exc:  # without the marker the in-flight explore run still de-duplicates
+            log.info("could not record the re-verify: %s", exc)
+        return True
 
     # ---- moving issues (docs/workflows.md §4) ----------------------------------------------
 
@@ -1026,7 +1066,7 @@ class Runtime:
         save_step(self.paths, record, step.index)
         atomic_write(
             self.paths.step_dir(record.ticket, record.seq, step.id) / REVIEW_JSON,
-            default_redactor().text(step.review.model_dump_json(indent=1)),
+            project_redactor(self.project).text(step.review.model_dump_json(indent=1)),
         )
 
     async def answer_review(

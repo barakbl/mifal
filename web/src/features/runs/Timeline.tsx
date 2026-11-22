@@ -169,7 +169,7 @@ const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, tick
                 <Badge variant="outline" className="h-[18px] px-1.5 font-mono text-[10.5px] font-normal text-muted-foreground">attempt {step.attempt}</Badge>
               )}
               {step.role && !step.node_name.toLowerCase().startsWith(step.role) && step.node_type !== 'repair' && <RoleChip role={step.role} />}
-              {step.node_type === 'check' && !skipped && <CheckSourceChip step={step} />}
+              {step.node_type === 'check' && !skipped && <CheckSourceChip step={step} className="max-sm:hidden" />}
               {step.node_type === 'check' && <FailureCategoryBadge category={step.failure_category} base={base} />}
               <span className="ml-auto flex shrink-0 items-center gap-2">
                 {step.verdict ? <VerdictChip verdict={step.verdict} /> : row.chip ? <Chip chip={row.chip} /> : null}

@@ -114,6 +114,8 @@ export function applyServerEvent(qc: QueryClient, e: ServerEvent) {
       break
     case 'profile':
       queue(qc, qk.profile(repo))
+      queue(qc, qk.envCandidates(repo)) // the explorer's env names are the settings' suggestions
+      queueBoards(qc, repo) // the boards' runtime status says whether a profile exists (the Verify banner)
       break
     case 'trace':
       for (const l of traceListeners) l(e)
