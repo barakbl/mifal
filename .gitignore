@@ -11,3 +11,4 @@ playwright-report/
 *.swp
 .sandbox-fake*
 .sandbox-home*/
+.mifal/
