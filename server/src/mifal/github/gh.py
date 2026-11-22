@@ -190,6 +190,8 @@ class GhCliGitHub:
                 default_branch=data.get("default_branch") or "main",
                 viewer_login=user.get("login") if isinstance(user, dict) else None,
                 url=data.get("html_url") or f"https://github.com/{self._repo}",
+                visibility=(data.get("visibility") or ("private" if data.get("private") else "public"))
+                if isinstance(data, dict) and ("visibility" in data or "private" in data) else None,
             )
         return self._info
 

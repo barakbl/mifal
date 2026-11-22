@@ -7,6 +7,7 @@ import type {
   ClaimIssueRequest, CreateWorkflowRequest, CreateWorkflowTypeRequest, PublishRequest, SetActiveVersionRequest,
   UpdateWorkflowRequest, UpdateWorkflowTypeRequest, WorkflowDetail, WorkflowGraph, WorkflowSummary, WorkflowType,
   WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo,
+  EnvCandidate, ExploreRequest, KnowledgeItem, KnowledgePrResult, KnowledgeView, RepoProfileView, UpdateKnowledgeRequest,
 } from './types'
 
 export class HttpError extends Error {
@@ -137,9 +138,29 @@ export const api = {
   saveRepoSettings: (repo: string, body: RepoSettings) => req<RepoSettingsView>('PUT', r(repo, '/settings'), body),
   /** machine + repo checks */
   getDoctor: (repo: string) => req<DoctorReport>('GET', r(repo, '/doctor')),
-  explore: (repo: string) => req<RunSummary>('POST', r(repo, '/explore')),
+  /** phase 6: mode verify = re-check the profile only (no workflow, no agents) */
+  explore: (repo: string, body?: ExploreRequest) => req<RunSummary>('POST', r(repo, '/explore'), body ?? { mode: 'full' }),
   /** cancel the queued/running explore run (404 when there is none) */
   cancelExplore: (repo: string) => req<RunSummary>('POST', r(repo, '/explore/cancel')),
+
+  // ---- per repo: phase 6 (docs/repo-knowledge.md)
+  getProfile: (repo: string) => req<RepoProfileView>('GET', r(repo, '/profile')),
+  /** names only; values never leave the server */
+  listEnvCandidates: (repo: string) => req<EnvCandidate[]>('GET', r(repo, '/env')),
+  getKnowledge: (repo: string) => req<KnowledgeView>('GET', r(repo, '/knowledge')),
+  /** 409 wrong_status */
+  updateKnowledge: (repo: string, id: string, body: UpdateKnowledgeRequest) =>
+    req<KnowledgeItem>('PATCH', r(repo, `/knowledge/${enc(id)}`), body),
+  approveKnowledge: (repo: string, id: string) => req<KnowledgeItem>('POST', r(repo, `/knowledge/${enc(id)}/approve`)),
+  rejectKnowledge: (repo: string, id: string) => req<KnowledgeItem>('POST', r(repo, `/knowledge/${enc(id)}/reject`)),
+  /** 409 nothing_approved; 502 git/GitHub failure */
+  openClaudeMdPr: (repo: string) => req<KnowledgePrResult>('POST', r(repo, '/knowledge/claude-md/pr')),
+  /** raw setup.log of a run */
+  getSetupLog: async (repo: string, ticket: string, seq: number): Promise<string> => {
+    const res = await fetch(r(repo, `/runs/${enc(ticket)}/${seq}/setup.log`))
+    if (!res.ok) throw new HttpError(res.status, res.statusText)
+    return res.text()
+  },
 }
 
 /** SSE endpoint for every repo (see lib/api/events.ts) */
@@ -184,4 +205,9 @@ export const qk = {
     ['repo', repo, 'run', ticket, seq, 'step', step] as const,
   stepFile: (repo: string, ticket: string, seq: number, step: string, name: string, agent?: number | null) =>
     ['repo', repo, 'run', ticket, seq, 'step', step, 'file', name, agent ?? 0] as const,
+  // phase 6
+  profile: (repo: string) => ['repo', repo, 'profile'] as const,
+  envCandidates: (repo: string) => ['repo', repo, 'env'] as const,
+  knowledge: (repo: string) => ['repo', repo, 'knowledge'] as const,
+  setupLog: (repo: string, ticket: string, seq: number) => ['repo', repo, 'run', ticket, seq, 'setup-log'] as const,
 }

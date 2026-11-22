@@ -27,7 +27,18 @@ ROLE_OUTCOMES: dict[str, list[str]] = {
     "reviewer": ["done"],
     "explorer": ["done"],
     "researcher": ["done"],
+    "repairer": ["done"],  # phase 6: synthetic steps only, never on a node
+    "retro": ["done"],
 }
+
+#: phase 6 (docs/repo-knowledge.md): what a check node runs, by role
+CheckKind = Literal["test", "lint", "typecheck", "build"]
+CHECK_KINDS: tuple[str, ...] = ("test", "lint", "typecheck", "build")
+#: run-record node types: workflow node types + phase-6 synthetic steps (repair). Setup is `RunRecord.setup`.
+StepNodeType = Literal["start", "agent", "check", "join", "end", "research", "review", "repair"]
+#: synthetic target of setup (install) problems: `RunRecord.repairs`, `StepReview.target`, repair step node_id
+SETUP_TARGET = "__setup__"
+ENV_NAME_PATTERN = r"^[A-Za-z_][A-Za-z0-9_]{0,127}$"
 
 #: reasoning effort (the Agent SDK's EffortLevel); None = not passed (model default)
 Effort = Literal["low", "medium", "high", "xhigh", "max"]
@@ -62,6 +73,8 @@ class AgentNode(_BaseNode):
 class CheckNode(_BaseNode):
     type: Literal["check"]
     check_id: int | None = None
+    #: phase 6: run the repo's check of this kind (profile → generic seed); wins over `check_id` when set
+    check_kind: CheckKind | None = None
 
 
 class JoinNode(_BaseNode):
@@ -144,10 +157,15 @@ class CheckDetail(CheckSummary):
     content: str | None = None
 
 
+FailureCategory = Literal["code", "environment"]
+
+
 class CheckResult(BaseModel):
     status: Literal["pass", "fail"]
     summary: str
     details: dict[str, object] = Field(default_factory=dict)
+    #: phase 6: a script may say why it failed (generated scripts: "environment" on exit code 127)
+    category: FailureCategory | None = None
 
 
 # =====================================================================================
@@ -161,7 +179,7 @@ StepStatus = Literal["pending", "running", "waiting", "succeeded", "failed", "ca
 RunKind = Literal["issue", "feedback", "explore"]
 Verdict = Literal["approve", "request_changes"]
 FindingSeverity = Literal["blocking", "should_fix", "nice_to_have"]
-AgentRole = Literal["planner", "coder", "reviewer", "explorer", "researcher"]
+AgentRole = Literal["planner", "coder", "reviewer", "explorer", "researcher", "repairer", "retro"]
 RuntimeState = Literal["running", "paused", "external", "stopped"]
 
 TICKET_PATTERN = r"^(explore|[0-9]{1,9})$"
@@ -233,10 +251,39 @@ class VerdictOutput(BaseModel):
 class DetectedCommand(BaseModel):
     command: str
     confidence: Literal["high", "medium", "low"]
+    note: str = ""  # phase 6: e.g. "needs EIFO_CONFIG_FILE=config/does-not-exist.toml; ~6 min"
+
+
+# ---- phase 6: knowledge drafts, env notes (docs/repo-knowledge.md §1, §9) -----------------------------
+
+KnowledgeDestination = Literal["claude_md", "memory"]
+MemoryType = Literal["project", "reference", "feedback"]
+#: CLAUDE.md section hints for learnings (`## <section>`); free text is accepted, these are suggested
+CLAUDE_MD_SECTIONS: tuple[str, ...] = ("Commands", "Testing", "Setup", "Layout", "Conventions", "Gotchas", "Notes")
+
+
+class LearningDraft(BaseModel):
+    """A reusable fact an agent proposes (explorer / repairer / retro). Becomes a pending KnowledgeItem."""
+
+    title: str = Field(..., min_length=1, max_length=120)
+    body_md: str = Field(..., min_length=1, max_length=8000)
+    destination: KnowledgeDestination = "memory"  # the agent's suggestion: private facts → memory
+    section: str | None = Field(None, max_length=60)  # CLAUDE.md section hint
+    memory_type: MemoryType = "project"
+    description: str = Field("", max_length=200)  # memory index hook; "" → derived from the body's first line
+
+
+class EnvVarNote(BaseModel):
+    """An environment variable the repo needs (names only, never values)."""
+
+    name: str = Field(..., pattern=ENV_NAME_PATTERN)
+    purpose: str = Field("", max_length=300)
+    required_for: list[Literal["install", "test", "lint", "typecheck", "build", "agents"]] = Field(default_factory=list)
+    secret: bool = False
 
 
 class ExplorerOutput(BaseModel):
-    """Structured output of the explorer agent (docs/phase2.md §9)."""
+    """Structured output of the explorer agent (docs/phase2.md §9, docs/repo-knowledge.md §2)."""
 
     summary_md: str  # becomes .mifal/context/repo.md
     stack: list[str] = Field(default_factory=list)
@@ -248,13 +295,204 @@ class ExplorerOutput(BaseModel):
     reviewers: list[Literal["code", "ui", "ux", "security"]] = Field(
         default_factory=lambda: ["code", "ui", "ux", "security"]
     )
+    # phase 6
+    install: DetectedCommand | None = None
+    env: list[EnvVarNote] = Field(default_factory=list)
+    setup_files: list[str] = Field(default_factory=list)  # extra setup paths/globs (DEFAULT_SETUP_GLOBS are implied)
+    claude_md: str = ""  # public-safe CLAUDE.md draft; "" when the repo already has one
+    learnings: list[LearningDraft] = Field(default_factory=list)
+
+
+# ---- phase 6: repo profile, baseline, setup, repair (docs/repo-knowledge.md §1-§7) --------------------
+
+CommandStatus = Literal["pass", "fail", "error", "skipped", "unverified"]
+ProfileStatus = Literal["verified", "partial", "failed", "unverified"]
+CheckSource = Literal["profile", "generic", "pinned"]
+StepFailureCategory = Literal["code", "environment", "preexisting"]
+
+
+class VerifiedCommand(BaseModel):
+    kind: Literal["install", "test", "lint", "typecheck", "build"]
+    command: str
+    status: CommandStatus = "unverified"
+    exit_code: int | None = None
+    duration_ms: int | None = None
+    output_tail: str = ""  # ≤ 4 KB, redacted
+    check_path: str | None = None  # .mifal/checks/<path>; None for install
+    confidence: Literal["high", "medium", "low"] = "medium"
+    note: str = ""
+
+
+class RepoProfile(BaseModel):
+    """`.mifal/context/profile.json`: how this repo installs and runs its checks, verified on the base commit."""
+
+    schema_version: Literal[1] = 1
+    status: ProfileStatus
+    verified_at: str | None = None  # None = bootstrapped, never verified
+    base_branch: str | None = None
+    base_sha: str | None = None
+    setup_files: list[str] = Field(default_factory=list)
+    setup_fingerprint: str = ""  # "" = unknown (bootstrapped): the first re-verify check finds it stale
+    install: VerifiedCommand | None = None
+    commands: dict[CheckKind, VerifiedCommand] = Field(default_factory=dict)
+    env: list[EnvVarNote] = Field(default_factory=list)
+    explore_run: RunRef | None = None  # the explore run that verified it
+
+
+class RepoProfileView(BaseModel):
+    profile: RepoProfile | None
+    #: setup fingerprint at origin/<base> (last computed) differs from the profile's
+    stale: bool = False
+    checked_at: str | None = None  # when the fingerprint was last computed
+    verifying: bool = False  # an explore run is queued or running
+    explore_run: RunRef | None = None  # that run
+
+
+class ExploreRequest(BaseModel):
+    mode: Literal["full", "verify"] = "full"
+
+
+class SetupRecord(BaseModel):
+    """`RunRecord.setup`: the install command run in the run's worktree (docs/repo-knowledge.md §4)."""
+
+    status: Literal["running", "pass", "fail", "skipped"]
+    command: str
+    exit_code: int | None = None
+    started_at: str | None = None
+    duration_ms: int | None = None
+    log: str | None = "setup.log"  # relative to the run folder
+    summary: str = ""
+
+
+class BaselineRef(BaseModel):
+    """`StepRecord.baseline`: the same check on the base commit (cached per commit, §7)."""
+
+    base_sha: str
+    status: Literal["pass", "fail", "unavailable"]
+    summary: str = ""
+    category: FailureCategory | None = None
+
+
+RepairFix = Literal["check_command", "install_command", "env_vars", "code", "none"]
+
+
+class RepairOutput(BaseModel):
+    """Structured output of a Repair step (role repairer)."""
+
+    diagnosis_md: str
+    cause: Literal["environment", "check_script", "setup", "code", "unknown"] = "unknown"
+    fix: RepairFix = "none"
+    command: str | None = None  # the working check command (check_command) or install command (install_command)
+    env_needed: list[str] = Field(default_factory=list)  # names the user must allow (fix env_vars)
+    verified: bool = False  # the repairer ran `command` and it passed
+    learnings: list[LearningDraft] = Field(default_factory=list)
+
+
+class RepairRecord(BaseModel):
+    """`StepRecord.repair` of a repair step: what the runtime did with the RepairOutput."""
+
+    target: str  # check node id or SETUP_TARGET
+    output: RepairOutput | None = None
+    applied: bool = False
+    applied_summary: str = ""  # "Rewrote eifo-test.sh: uv run pytest …"
+    check_path: str | None = None  # the script written (check_command)
+
+
+class RetroOutput(BaseModel):
+    learnings: list[LearningDraft] = Field(default_factory=list, max_length=5)
+
+
+class RetroRecord(BaseModel):
+    """`RunRecord.retro`: the post-run learnings pass (§9)."""
+
+    status: Literal["running", "succeeded", "failed", "skipped"]
+    cost_usd: float = 0.0
+    items: list[str] = Field(default_factory=list)  # KnowledgeItem ids created
+    error: str | None = None
+    finished_at: str | None = None
+
+
+# ---- phase 6: knowledge items, env candidates (docs/repo-knowledge.md §8, §9) ------------------------
+
+KnowledgeKind = Literal["learning", "claude_md_draft"]
+KnowledgeStatus = Literal["pending", "approved", "rejected", "applied", "failed"]
+
+
+class KnowledgeSource(BaseModel):
+    ticket: str  # "174" | "explore"
+    seq: int
+    step: str | None = None
+    node_name: str | None = None
+    issue_title: str | None = None
+
+
+class KnowledgeItem(BaseModel):
+    schema_version: Literal[1] = 1
+    id: str  # "k20261122T153000-ab12"
+    kind: KnowledgeKind = "learning"
+    title: str = Field(..., min_length=1, max_length=120)
+    body_md: str = Field(..., min_length=1, max_length=24000)  # learnings ≤ 8000 (enforced on update)
+    suggested_destination: KnowledgeDestination
+    destination: KnowledgeDestination
+    section: str | None = Field(None, max_length=60)
+    memory_type: MemoryType = "project"
+    name: str  # memory file slug (kebab-case), derived from the title
+    description: str = Field("", max_length=200)
+    status: KnowledgeStatus = "pending"
+    created_at: str
+    decided_at: str | None = None
+    applied_at: str | None = None
+    applied_ref: str | None = None  # memory file name, or the PR url
+    pr: PrRef | None = None
+    error: str | None = None
+    source: KnowledgeSource | None = None
+
+
+class UpdateKnowledgeRequest(BaseModel):
+    title: str | None = Field(None, min_length=1, max_length=120)
+    body_md: str | None = Field(None, min_length=1, max_length=24000)
+    destination: KnowledgeDestination | None = None
+    section: str | None = Field(None, max_length=60)
+    memory_type: MemoryType | None = None
+
+
+class KnowledgeCounts(BaseModel):
+    pending: int = 0
+    approved: int = 0  # approved claude_md items waiting for a PR
+    applied: int = 0
+
+
+class KnowledgeView(BaseModel):
+    items: list[KnowledgeItem]
+    counts: KnowledgeCounts
+    claude_md_exists: bool
+    claude_md_pr: PrRef | None = None  # newest open mifal/knowledge-* PR
+    memory_dir: str  # where approved memory notes go (display only)
+    repo_public: bool | None = None  # None = unknown (no GitHub)
+
+
+class KnowledgePrResult(BaseModel):
+    pr: PrRef
+    items: list[str]
+
+
+class EnvCandidate(BaseModel):
+    """A name the user may allow for agents and checks (values never leave the server)."""
+
+    name: str
+    in_dotenv: bool = False
+    in_environ: bool = False
+    allowed: bool = False
+    suggested: bool = False  # named by the profile's env notes
+    purpose: str = ""
+    secret: bool = False
 
 
 # ---- phase 5: planner / research / review (docs/research-review.md) --------------------------------
 
 RiskLevel = Literal["low", "medium", "high"]
 PlannerNext = Literal["code", "research", "ask"]
-ReviewKind = Literal["questions", "verify", "approval"]
+ReviewKind = Literal["questions", "verify", "approval", "environment"]  # environment: phase 6 §6
 MAX_PLANNER_QUESTIONS = 10
 
 
@@ -309,6 +547,10 @@ class StepReview(BaseModel):
     answered_by: str | None = None  # GitHub login, or None for an answer in mifal
     answer_source: Literal["ui", "github"] | None = None
     closed: bool = False  # "Close: nothing to do"
+    #: phase 6 (kind environment): the check node id / SETUP_TARGET to re-run on answer, the diagnosis, env names
+    target: str | None = None
+    diagnosis_md: str | None = None
+    env_needed: list[str] = Field(default_factory=list)
     #: link to the review comment on GitHub ("Reply on GitHub instead"); computed when served, never stored
     comment_url: str | None = None
 
@@ -340,8 +582,11 @@ def _map_factory_name(data: Any, *, with_version: bool) -> Any:
 
 
 class ExploreResult(BaseModel):
-    workflow_id: str  # the inactive workflow the explorer created
+    workflow_id: str | None = None  # the inactive workflow the explorer created (None: verify mode)
     files: list[str]  # paths relative to the project root
+    #: phase 6
+    profile_status: ProfileStatus | None = None
+    knowledge_items: list[str] = Field(default_factory=list)
 
     @model_validator(mode="before")
     @classmethod
@@ -368,6 +613,9 @@ class RuntimeSettings(BaseModel):
     default_model: str = Field("claude-sonnet-5-5", pattern=r"^[A-Za-z0-9][A-Za-z0-9._:\[\]/-]{0,99}$")
     default_effort: Effort | None = None  # phase 5
     limits: RuntimeLimits = Field(default_factory=RuntimeLimits)
+    #: phase 6 (docs/repo-knowledge.md §8, §9)
+    env_allow: list[str] = Field(default_factory=list)
+    learn_from_runs: bool = True
 
 
 class FindingCounts(BaseModel):
@@ -419,11 +667,17 @@ class StepRecord(BaseModel):
     id: str  # "04-coder"
     index: int  # 1-based start order
     node_id: str
-    node_type: NodeType
+    node_type: StepNodeType
     node_name: str
     agent: str | None = None
     check_id: int | None = None
     check_path: str | None = None
+    #: phase 6 (docs/repo-knowledge.md §3, §6, §7)
+    check_kind: CheckKind | None = None
+    check_source: CheckSource | None = None
+    failure_category: StepFailureCategory | None = None
+    baseline: BaselineRef | None = None
+    repair: RepairRecord | None = None
     role: AgentRole | None = None
     model: str | None = None
     effort: Effort | None = None  # phase 5
@@ -505,6 +759,11 @@ class RunRecord(BaseModel):
     #: `duration_ms` excludes both (working time only)
     waited_ms: int = 0
     waiting_since: str | None = None
+    #: phase 6 (docs/repo-knowledge.md §2, §4, §6, §9)
+    explore_mode: Literal["full", "verify"] | None = None
+    setup: SetupRecord | None = None
+    repairs: dict[str, int] = Field(default_factory=dict)  # target (check node id | SETUP_TARGET) -> repairs run
+    retro: RetroRecord | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -774,7 +1033,7 @@ class DoctorReport(BaseModel):
 
 
 class ServerEvent(BaseModel):
-    type: Literal["board", "run", "step", "trace", "runtime", "repos", "workflows", "types"]
+    type: Literal["board", "run", "step", "trace", "runtime", "repos", "workflows", "types", "knowledge", "profile"]
     #: phase 4: `board` events: the workflow whose board changed (None = every board of the repo)
     workflow: str | None = None
     #: phase 3: the repo id the event belongs to (None only for the global `repos` event)
@@ -816,6 +1075,7 @@ class GlobalSettings(BaseModel):
     default_model: str = Field("claude-sonnet-5-5", pattern=MODEL_PATTERN)
     default_effort: Effort | None = None  # phase 5
     limits: RuntimeLimits = Field(default_factory=RuntimeLimits)
+    learn_from_runs: bool = True  # phase 6: the post-run retro proposes learnings
     #: read by `mifal ui` at start (changing them needs a restart)
     host: str = Field("127.0.0.1", min_length=1, max_length=255)
     port: int = Field(8765, ge=1, le=65535)
@@ -842,6 +1102,9 @@ class RepoSettings(BaseModel):
     limits: RuntimeLimitsOverride = Field(default_factory=RuntimeLimitsOverride)
     #: phase 4: takes bare-trigger-label issues when several workflows share the label; None = first active `dev`
     default_workflow: str | None = Field(None, pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")
+    #: phase 6: env var names (from the main checkout's .env / mifal's environment) passed to agents and checks
+    env_allow: list[Annotated[str, Field(pattern=ENV_NAME_PATTERN)]] = Field(default_factory=list, max_length=50)
+    learn_from_runs: bool | None = None  # None = inherit GlobalSettings.learn_from_runs
 
 
 class RepoSettingsView(BaseModel):
@@ -880,6 +1143,8 @@ class RepoSummary(BaseModel):
     live: list[RunSummary] = Field(default_factory=list)
     #: phase 4: per active workflow
     workflows: list[WorkflowCounts] = Field(default_factory=list)
+    #: phase 6: pending knowledge items (nav badge)
+    knowledge_pending: int = 0
 
 
 class RepoList(BaseModel):

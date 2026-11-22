@@ -27,6 +27,9 @@ export const ROLE_OUTCOMES: Record<AgentRole, Outcome[]> = {
   reviewer: ['done'],
   explorer: ['done'],
   researcher: ['done'],
+  /** phase 6: synthetic steps only, never on a node */
+  repairer: ['done'],
+  retro: ['done'],
 }
 
 /** phase 5: reasoning effort (Agent SDK EffortLevel); null = not passed (model default) */
@@ -62,6 +65,8 @@ export interface CheckNode extends BaseNode {
   type: 'check'
   /** SQLite id from GET /api/checks; null = not chosen yet (draft) */
   check_id: number | null
+  /** phase 6: run the repo's check of this kind (profile → generic seed); wins over check_id when set */
+  check_kind?: CheckKind | null
 }
 /** Waits for every incoming branch. pass = all approved, fail = any requested changes. */
 export interface JoinNode extends BaseNode {
@@ -128,6 +133,8 @@ export interface CheckResult {
   status: 'pass' | 'fail'
   summary: string
   details: Record<string, unknown>
+  /** phase 6: a script may say why it failed */
+  category?: FailureCategory | null
 }
 
 export interface ApiError {
@@ -148,7 +155,7 @@ export type StepStatus =
 export type RunKind = 'issue' | 'feedback' | 'explore'
 export type Verdict = 'approve' | 'request_changes'
 export type FindingSeverity = 'blocking' | 'should_fix' | 'nice_to_have'
-export type AgentRole = 'planner' | 'coder' | 'reviewer' | 'explorer' | 'researcher'
+export type AgentRole = 'planner' | 'coder' | 'reviewer' | 'explorer' | 'researcher' | 'repairer' | 'retro'
 export type RuntimeState = 'running' | 'paused' | 'external' | 'stopped'
 
 export const TICKET_RE = /^(explore|[0-9]{1,9})$/
@@ -177,7 +184,8 @@ export interface FeedbackRef { pr_number: number; review_id: number; reviewer: s
 // ---- phase 5: planner / research / review (docs/research-review.md) ----
 export type RiskLevel = 'low' | 'medium' | 'high'
 export type PlannerNext = 'code' | 'research' | 'ask'
-export type ReviewKind = 'questions' | 'verify' | 'approval'
+/** environment: phase 6 (docs/repo-knowledge.md §6) */
+export type ReviewKind = 'questions' | 'verify' | 'approval' | 'environment'
 export const MAX_PLANNER_QUESTIONS = 10
 export interface Risk { level: RiskLevel; note: string }
 export interface PlannerOutput {
@@ -206,6 +214,10 @@ export interface StepReview {
   closed: boolean
   /** link to the review comment on GitHub ("Reply on GitHub instead"); derived by the server when served */
   comment_url: string | null
+  /** phase 6 (kind environment): check node id or SETUP_TARGET re-run on answer; diagnosis; env names to allow */
+  target?: string | null
+  diagnosis_md?: string | null
+  env_needed?: string[]
 }
 export interface AnswerReviewRequest { answers: string[]; note: string }
 export interface CloseReviewRequest { note: string }
@@ -241,7 +253,14 @@ export interface VerdictOutput {
   findings: Finding[]
 }
 
-export interface ExploreResult { workflow_id: string; files: string[] }
+export interface ExploreResult {
+  /** null in verify mode */
+  workflow_id: string | null
+  files: string[]
+  /** phase 6 */
+  profile_status?: ProfileStatus | null
+  knowledge_items?: string[]
+}
 
 export interface RuntimeLimits {
   agent_timeout_s: number
@@ -258,6 +277,9 @@ export interface RuntimeSettings {
   default_model: string
   default_effort: Effort | null
   limits: RuntimeLimits
+  /** phase 6 */
+  env_allow?: string[]
+  learn_from_runs?: boolean
 }
 
 export interface StepFiles {
@@ -280,11 +302,17 @@ export interface StepRecord {
   id: string // "04-coder"
   index: number
   node_id: string
-  node_type: NodeType
+  node_type: StepNodeType
   node_name: string
   agent: string | null
   check_id: number | null
   check_path: string | null
+  /** phase 6 */
+  check_kind?: CheckKind | null
+  check_source?: CheckSource | null
+  failure_category?: StepFailureCategory | null
+  baseline?: BaselineRef | null
+  repair?: RepairRecord | null
   role: AgentRole | null
   model: string | null
   effort?: Effort | null
@@ -356,6 +384,11 @@ export interface RunRecord {
   feedback: FeedbackRef | null
   explore: ExploreResult | null
   limits: RuntimeLimits
+  /** phase 6 */
+  explore_mode?: 'full' | 'verify' | null
+  setup?: SetupRecord | null
+  repairs?: Record<string, number>
+  retro?: RetroRecord | null
 }
 
 export type RunEventType =
@@ -600,6 +633,9 @@ export type ServerEvent =
   | { type: 'repos' }
   | { type: 'workflows'; repo: string }
   | { type: 'types' }
+  /** phase 6 */
+  | { type: 'knowledge'; repo: string }
+  | { type: 'profile'; repo: string }
 
 // =============================================================================================
 // Phase 3: multi-repo (docs/multirepo.md) — mirrors server/src/mifal/schemas.py
@@ -615,6 +651,8 @@ export interface GlobalSettings {
   /** phase 5 */
   default_effort: Effort | null
   limits: RuntimeLimits
+  /** phase 6: the post-run retro proposes learnings */
+  learn_from_runs: boolean
   /** read by `mifal ui` at start (restart needed) */
   host: string
   port: number
@@ -641,6 +679,10 @@ export interface RepoSettings {
   limits: RuntimeLimitsOverride
   /** phase 4: null = first active `dev` workflow */
   default_workflow: string | null
+  /** phase 6: env var names passed to agents and checks (values never leave the server) */
+  env_allow: string[]
+  /** phase 6: null = inherit */
+  learn_from_runs: boolean | null
 }
 
 export interface RepoSettingsView {
@@ -679,6 +721,8 @@ export interface RepoSummary {
   live: RunSummary[]
   /** phase 4: per active workflow */
   workflows: WorkflowCounts[]
+  /** phase 6: pending knowledge items (nav badge) */
+  knowledge_pending?: number
 }
 
 export interface RepoList {
@@ -831,3 +875,171 @@ export interface WorkflowTemplateInfo {
 export interface CreateWorkflowTypeRequest { id?: string | null; name: string; icon: WorkflowIcon; color: WorkflowColor }
 export interface UpdateWorkflowTypeRequest { name?: string; icon?: WorkflowIcon; color?: WorkflowColor }
 export interface TypeUsage { repo: string; workflow: string }
+
+// =============================================================================================
+// Phase 6: repo knowledge, verified checks, environment repair (docs/repo-knowledge.md)
+// =============================================================================================
+
+export type CheckKind = 'test' | 'lint' | 'typecheck' | 'build'
+export const CHECK_KINDS: CheckKind[] = ['test', 'lint', 'typecheck', 'build']
+export type StepNodeType = NodeType | 'repair'
+/** synthetic target of setup (install) problems */
+export const SETUP_TARGET = '__setup__'
+export type FailureCategory = 'code' | 'environment'
+export type StepFailureCategory = 'code' | 'environment' | 'preexisting'
+export type CheckSource = 'profile' | 'generic' | 'pinned'
+export type CommandStatus = 'pass' | 'fail' | 'error' | 'skipped' | 'unverified'
+export type ProfileStatus = 'verified' | 'partial' | 'failed' | 'unverified'
+export type KnowledgeDestination = 'claude_md' | 'memory'
+export type MemoryType = 'project' | 'reference' | 'feedback'
+export const CLAUDE_MD_SECTIONS = ['Commands', 'Testing', 'Setup', 'Layout', 'Conventions', 'Gotchas', 'Notes'] as const
+export type KnowledgeKind = 'learning' | 'claude_md_draft'
+export type KnowledgeStatus = 'pending' | 'approved' | 'rejected' | 'applied' | 'failed'
+
+export interface LearningDraft {
+  title: string
+  body_md: string
+  destination: KnowledgeDestination
+  section: string | null
+  memory_type: MemoryType
+  description: string
+}
+export interface EnvVarNote {
+  name: string
+  purpose: string
+  required_for: ('install' | CheckKind | 'agents')[]
+  secret: boolean
+}
+export interface VerifiedCommand {
+  kind: 'install' | CheckKind
+  command: string
+  status: CommandStatus
+  exit_code: number | null
+  duration_ms: number | null
+  output_tail: string
+  /** .mifal/checks/<path>; null for install */
+  check_path: string | null
+  confidence: 'high' | 'medium' | 'low'
+  note: string
+}
+export interface RepoProfile {
+  schema_version: 1
+  status: ProfileStatus
+  /** null = bootstrapped from existing scripts, never verified */
+  verified_at: string | null
+  base_branch: string | null
+  base_sha: string | null
+  setup_files: string[]
+  setup_fingerprint: string
+  install: VerifiedCommand | null
+  commands: Partial<Record<CheckKind, VerifiedCommand>>
+  env: EnvVarNote[]
+  explore_run: RunRef | null
+}
+export interface RepoProfileView {
+  profile: RepoProfile | null
+  /** setup files changed on the base branch since the profile was verified */
+  stale: boolean
+  checked_at: string | null
+  /** an explore run is queued or running */
+  verifying: boolean
+  explore_run: RunRef | null
+}
+export interface ExploreRequest { mode: 'full' | 'verify' }
+export interface SetupRecord {
+  status: 'running' | 'pass' | 'fail' | 'skipped'
+  command: string
+  exit_code: number | null
+  started_at: string | null
+  duration_ms: number | null
+  /** relative to the run folder ("setup.log"); served via GET …/runs/{t}/{s}/setup.log */
+  log: string | null
+  summary: string
+}
+export interface BaselineRef {
+  base_sha: string
+  status: 'pass' | 'fail' | 'unavailable'
+  summary: string
+  category: FailureCategory | null
+}
+export type RepairFix = 'check_command' | 'install_command' | 'env_vars' | 'code' | 'none'
+export interface RepairOutput {
+  diagnosis_md: string
+  cause: 'environment' | 'check_script' | 'setup' | 'code' | 'unknown'
+  fix: RepairFix
+  command: string | null
+  env_needed: string[]
+  verified: boolean
+  learnings: LearningDraft[]
+}
+export interface RepairRecord {
+  target: string
+  output: RepairOutput | null
+  applied: boolean
+  applied_summary: string
+  check_path: string | null
+}
+export interface RetroRecord {
+  status: 'running' | 'succeeded' | 'failed' | 'skipped'
+  cost_usd: number
+  items: string[]
+  error: string | null
+  finished_at: string | null
+}
+export interface KnowledgeSource {
+  ticket: string
+  seq: number
+  step: string | null
+  node_name: string | null
+  issue_title: string | null
+}
+export interface KnowledgeItem {
+  schema_version: 1
+  id: string
+  kind: KnowledgeKind
+  title: string
+  body_md: string
+  suggested_destination: KnowledgeDestination
+  destination: KnowledgeDestination
+  section: string | null
+  memory_type: MemoryType
+  name: string
+  description: string
+  status: KnowledgeStatus
+  created_at: string
+  decided_at: string | null
+  applied_at: string | null
+  /** memory file name, or the PR url */
+  applied_ref: string | null
+  pr: PrRef | null
+  error: string | null
+  source: KnowledgeSource | null
+}
+export interface UpdateKnowledgeRequest {
+  title?: string
+  body_md?: string
+  destination?: KnowledgeDestination
+  section?: string | null
+  memory_type?: MemoryType
+}
+export interface KnowledgeCounts { pending: number; approved: number; applied: number }
+export interface KnowledgeView {
+  /** pending + approved, then the last 50 applied/rejected/failed; newest first */
+  items: KnowledgeItem[]
+  counts: KnowledgeCounts
+  claude_md_exists: boolean
+  claude_md_pr: PrRef | null
+  memory_dir: string
+  /** null = unknown */
+  repo_public: boolean | null
+}
+export interface KnowledgePrResult { pr: PrRef; items: string[] }
+export interface EnvCandidate {
+  name: string
+  in_dotenv: boolean
+  in_environ: boolean
+  allowed: boolean
+  suggested: boolean
+  purpose: string
+  secret: boolean
+}

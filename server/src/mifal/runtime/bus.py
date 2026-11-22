@@ -28,6 +28,14 @@ class _Helpers:
     def runtime(self) -> None:
         self.publish({"type": "runtime"})
 
+    def knowledge(self) -> None:
+        """Phase 6: knowledge items changed (inbox, counts)."""
+        self.publish({"type": "knowledge"})
+
+    def profile(self) -> None:
+        """Phase 6: the repo profile (or its verifying/stale state) changed."""
+        self.publish({"type": "profile"})
+
     def run(self, ticket: str, seq: int) -> None:
         self.publish({"type": "run", "ticket": ticket, "seq": seq})
 

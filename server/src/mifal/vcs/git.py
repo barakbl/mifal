@@ -41,6 +41,23 @@ def git_version(git: str = "git") -> str | None:
     return m.group(1) if m else None
 
 
+def _glob_re(pattern: str) -> re.Pattern[str]:
+    """Repo-relative glob → regex: `**/` = any directories (or none), `*` / `?` stay inside one path segment."""
+    out, i = "", 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            out, i = out + "(?:.*/)?", i + 3
+        elif pattern.startswith("**", i):
+            out, i = out + ".*", i + 2
+        elif pattern[i] == "*":
+            out, i = out + "[^/]*", i + 1
+        elif pattern[i] == "?":
+            out, i = out + "[^/]", i + 1
+        else:
+            out, i = out + re.escape(pattern[i]), i + 1
+    return re.compile(out)
+
+
 class GitCli:
     """`ports.Git` over the git executable. `root` is the project root (the main checkout)."""
 
@@ -179,3 +196,40 @@ class GitCli:
         if force_with_lease:
             args.insert(1, "--force-with-lease")
         self._run(args, cwd=worktree)
+
+    # ------------------------------------------------------------------ phase 6 (docs/repo-knowledge.md)
+
+    def ensure_detached_worktree(self, path: Path, ref: str) -> None:
+        path = path.absolute()
+        self._ensure_excluded()
+        self.remove_worktree(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self._run(["worktree", "add", "--detach", "--force", str(path), ref])
+
+    def ls_tree(self, ref: str, paths: list[str]) -> list[tuple[str, str]]:
+        self.rev_parse(ref)  # GitError for an unknown ref
+        if not paths:
+            return []
+        patterns = [_glob_re(p) for p in paths]
+        out = self._out(["ls-tree", "-r", "--full-tree", ref])
+        entries: list[tuple[str, str]] = []
+        for line in out.splitlines():
+            meta, _, name = line.partition("\t")
+            parts = meta.split()
+            if len(parts) == 3 and parts[1] == "blob" and name and any(p.fullmatch(name) for p in patterns):
+                entries.append((name, parts[2]))
+        return sorted(entries)
+
+    def discard_changes(self, worktree: Path) -> bool:
+        dirty = bool(self._out(["status", "--porcelain"], cwd=worktree).strip())
+        if dirty:
+            self._run(["reset", "--hard", "HEAD"], cwd=worktree)
+            self._run(["clean", "-fd"], cwd=worktree)
+        return dirty
+
+    def create_branch_worktree(self, path: Path, branch: str, base_ref: str) -> None:
+        path = path.absolute()
+        self._ensure_excluded()
+        self.remove_worktree(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self._run(["worktree", "add", "-b", branch, str(path), base_ref])

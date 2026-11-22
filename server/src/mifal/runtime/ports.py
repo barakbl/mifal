@@ -35,6 +35,7 @@ class RepoInfo(BaseModel):
     default_branch: str = "main"
     viewer_login: str | None = None
     url: str = ""
+    visibility: str | None = None  # phase 6: "public" | "private" | "internal" (None = unknown)
 
     @property
     def full_name(self) -> str:
@@ -190,6 +191,26 @@ class Git(Protocol):
 
     def remove_worktree(self, path: Path, delete_branch: str | None = None) -> None: ...
 
+    # ---- phase 6 (docs/repo-knowledge.md §2, §6, §7) ----
+
+    def ensure_detached_worktree(self, path: Path, ref: str) -> None:
+        """(Re)create a throwaway worktree at `path`, detached at `ref` (a sha or "origin/main"). Any previous worktree
+        or leftover directory at `path` is removed first. Used by explore, baseline and the knowledge PR."""
+        ...
+
+    def ls_tree(self, ref: str, paths: list[str]) -> list[tuple[str, str]]:
+        """[(path, blob sha)] of files matching `paths` (pathspecs/globs, `git ls-tree -r <ref> -- <paths>`) at `ref`;
+        [] when nothing matches. Raises GitError when `ref` is unknown."""
+        ...
+
+    def discard_changes(self, worktree: Path) -> bool:
+        """`git reset --hard HEAD` + `git clean -fd` (ignored files such as .venv stay). True if anything changed."""
+        ...
+
+    def create_branch_worktree(self, path: Path, branch: str, base_ref: str) -> None:
+        """A fresh worktree at `path` on a NEW local branch `branch` from `base_ref` (knowledge PRs)."""
+        ...
+
     def commit_all(self, worktree: Path, message: str) -> str | None:
         """`git add -A` + commit; returns the new sha or None when there was nothing to commit."""
         ...
@@ -230,6 +251,8 @@ class AgentRequest:
     max_budget_usd: float | None
     output_schema: dict[str, Any] | None = None  # JSON schema → structured output required
     env: dict[str, str] = field(default_factory=dict)
+    #: phase 6: extra read-only roots for Read/Grep/Glob (Claude Code memory dir, Claude Code temp dirs)
+    read_dirs: list[Path] = field(default_factory=list)
     #: phase 5: reasoning effort (None = not passed); denied tools (None = roles.DENIED_TOOLS)
     effort: str | None = None
     disallowed_tools: list[str] | None = None
