@@ -1,19 +1,30 @@
 """Repo profile: how a repo installs and runs its checks, verified on the base commit (docs/repo-knowledge.md §1, §3).
 
-OWNER: S2. This file is a contract stub: signatures and docstrings are binding, bodies are to be written.
 """
 
 from __future__ import annotations
 
+import difflib
+import hashlib
+import json
+import logging
+import re
+import shlex
+import stat
 from dataclasses import dataclass
+from importlib import resources
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from sqlmodel import Session
+from pydantic import ValidationError
+from sqlmodel import Session, select
 
+from .checks import scan_checks
 from .config import Project
 from .db import Check
-from .schemas import CheckKind, CheckSource, RepoProfile, RuntimeLimits
+from .runtime.paths import slugify
+from .schemas import CheckKind, CheckSource, RepoProfile, RuntimeLimits, VerifiedCommand, WorkflowGraph
+from .util import atomic_write, utc_now_iso
 
 if TYPE_CHECKING:  # pragma: no cover
     from sqlalchemy import Engine
@@ -30,7 +41,15 @@ DEFAULT_SETUP_GLOBS: tuple[str, ...] = (
     "go.mod", "Makefile", "Dockerfile", ".github/workflows/*", ".tool-versions", ".python-version", ".nvmrc",
 )
 #: sha256 of every previously shipped seed `run-tests.sh` / `lint.sh` (migration replaces unmodified copies)
-OLD_SEED_HASHES: dict[str, set[str]] = {"run-tests.sh": set(), "lint.sh": set()}
+OLD_SEED_HASHES: dict[str, set[str]] = {
+    # the seeds shipped through phase 5 (before runner detection and the `environment` category)
+    "run-tests.sh": {"feb81637c867e2645380012895de1f28b48c10ccba7427a88baa56721a47b471"},
+    "lint.sh": {"baecc26c7f311e351360018aaa847af5dcca726829b72d9d4af40acc75d51a40"},
+}
+KINDS: tuple[str, ...] = ("test", "lint", "typecheck", "build")
+REBIND_NOTE = "Checks follow the repo profile"
+
+log = logging.getLogger("mifal.profile")
 
 
 @dataclass(frozen=True)
@@ -46,43 +65,149 @@ def profile_path(project: Project) -> Path:
 
 def load_profile(project: Project) -> RepoProfile | None:
     """The repo's profile, fresh from disk; None when missing or invalid."""
-    raise NotImplementedError
+    try:
+        return RepoProfile.model_validate_json(profile_path(project).read_text(encoding="utf-8"))
+    except (OSError, ValueError, ValidationError):
+        return None
+
+
+def _allowed_values(project: Project) -> list[str]:
+    try:
+        from .envvars import allowed_env
+
+        values = [v for v in allowed_env(project).values() if len(v) >= 3]
+    except Exception:  # noqa: BLE001 - redaction must never stop a save
+        return []
+    return sorted(set(values), key=len, reverse=True)
+
+
+def _redact_obj(obj: Any, values: list[str]) -> Any:
+    from .runtime.redact import default_redactor
+
+    def one(s: str) -> str:
+        for v in values:
+            s = s.replace(v, "«redacted»")
+        return default_redactor().text(s)
+
+    if isinstance(obj, str):
+        return one(obj)
+    if isinstance(obj, dict):
+        return {k: _redact_obj(v, values) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_redact_obj(v, values) for v in obj]
+    return obj
+
+
+def redact_text(project: Project, text: str) -> str:
+    """`text` with secret shapes and the values of the repo's allowed env vars redacted."""
+    out: str = _redact_obj(text, _allowed_values(project))
+    return out
 
 
 def save_profile(project: Project, profile: RepoProfile) -> None:
     """Atomic write of profile.json (allowed env values redacted)."""
-    raise NotImplementedError
+    data = _redact_obj(profile.model_dump(mode="json"), _allowed_values(project))
+    atomic_write(profile_path(project), json.dumps(data, indent=2, ensure_ascii=False) + "\n")
 
 
 def fingerprint(entries: list[tuple[str, str]]) -> str:
     """sha256 hex over sorted (path, blob sha) pairs; "" for no entries is NOT used: empty input hashes too."""
-    raise NotImplementedError
+    h = hashlib.sha256()
+    for path, sha in sorted(entries):
+        h.update(f"{path}\0{sha}\n".encode())
+    return h.hexdigest()
 
 
 def setup_globs(profile: RepoProfile | None) -> list[str]:
     """DEFAULT_SETUP_GLOBS ∪ profile.setup_files, de-duplicated, order kept."""
-    raise NotImplementedError
+    out: list[str] = []
+    for g in (*DEFAULT_SETUP_GLOBS, *(profile.setup_files if profile else ())):
+        if g and g not in out:
+            out.append(g)
+    return out
 
 
 def setup_fingerprint(git: Git, ref: str, globs: list[str]) -> str:
     """`fingerprint(git.ls_tree(ref, globs))`. Raises GitError for an unknown ref."""
-    raise NotImplementedError
+    return fingerprint(git.ls_tree(ref, globs))
 
 
 def script_hash(path: Path) -> str:
     """sha256 hex of a check script's bytes ("" when unreadable)."""
-    raise NotImplementedError
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return ""
+
+
+def _clamp(v: float, lo: int, hi: int) -> int:
+    return int(max(lo, min(hi, v)))
 
 
 def bash_timeouts(profile: RepoProfile | None, limits: RuntimeLimits) -> tuple[int, int]:
     """(BASH_DEFAULT_TIMEOUT_MS, BASH_MAX_TIMEOUT_MS), §1."""
-    raise NotImplementedError
+    durations = [
+        c.duration_ms for c in ([profile.install] if profile and profile.install else [])
+        + (list(profile.commands.values()) if profile else []) if c.duration_ms
+    ]
+    default_ms = _clamp(1.5 * max(durations) + 60_000, 120_000, 1_200_000) if durations else 300_000
+    return default_ms, _clamp(limits.agent_timeout_s * 1000, 600_000, 3_600_000)
+
+
+def infer_kind(path: str) -> CheckKind | None:
+    """The check kind a script path stands for (`run-tests.sh` → test, `*-lint.sh` → lint, …), else None."""
+    name = Path(path).name
+    for kind, generic in GENERIC_CHECKS.items():
+        if name == generic:
+            return kind  # type: ignore[return-value]
+    m = re.search(r"(?:^|-)(test|lint|typecheck|build)\.sh$", name)
+    return m.group(1) if m else None  # type: ignore[return-value]
 
 
 def resolve_check(project: Project, session: Session, kind: CheckKind) -> ResolvedCheck:
     """profile.commands[kind].check_path → its Check row (scan_checks first); else the generic seed for test/lint
     when present on disk; else ResolvedCheck(None, None, kind)."""
-    raise NotImplementedError
+    rows = {c.path: c for c in scan_checks(project, session)}
+    prof = load_profile(project)
+    cmd = prof.commands.get(kind) if prof else None
+    if cmd and cmd.check_path:
+        row = rows.get(cmd.check_path)
+        if row is not None and not row.missing:
+            return ResolvedCheck(row, "profile", kind)
+    generic = GENERIC_CHECKS.get(kind)
+    row = rows.get(generic) if generic else None
+    if row is not None and not row.missing:
+        return ResolvedCheck(row, "generic", kind)
+    return ResolvedCheck(None, None, kind)
+
+
+def _minimal_profile() -> RepoProfile:
+    return RepoProfile(status="unverified")
+
+
+def _history_copy(project: Project, rel: str) -> Path | None:
+    """Copy `.mifal/checks/<rel>` to `.mifal/checks/.history/<rel>.<n>`; None when the file does not exist."""
+    src = project.checks_dir / rel
+    if not src.is_file():
+        return None
+    hist = project.checks_dir / ".history"
+    dest_dir = (hist / rel).parent
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    n = 1
+    while (hist / f"{rel}.{n}").exists():
+        n += 1
+    dest = hist / f"{rel}.{n}"
+    dest.write_bytes(src.read_bytes())
+    return dest
+
+
+def write_check_script(project: Project, rel: str, text: str) -> None:
+    """Write an executable check script, keeping the previous content as `.history/<rel>.<n>`."""
+    path = project.checks_dir / rel
+    if path.is_file() and path.read_text(encoding="utf-8", errors="replace") != text:
+        _history_copy(project, rel)
+    atomic_write(path, text)
+    path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
 
 def apply_check_fix(
@@ -94,15 +219,177 @@ def apply_check_fix(
     profile/pinned script: overwrite in place (old copy in .mifal/checks/.history/<path>.<n>);
     generic (or None): write `<slug>-<kind>.sh` and set profile.commands[kind] (status unverified) — creates a
     minimal `unverified` profile when none exists. Never edits the generic seed itself."""
-    raise NotImplementedError
+    from .explorer import check_script
+
+    command = command.strip()
+    kind = kind or (infer_kind(check_path) if check_path else None) or "test"
+    generic_names = set(GENERIC_CHECKS.values())
+    in_place = source in ("profile", "pinned") and bool(check_path) and check_path not in generic_names
+    old_text = ""
+    if check_path and (project.checks_dir / check_path).is_file():
+        old_text = (project.checks_dir / check_path).read_text(encoding="utf-8", errors="replace")
+    if in_place:
+        assert check_path is not None
+        rel = check_path
+    else:
+        slug = slugify(repo, 40).strip("-") or "repo"
+        rel, n = f"{slug}-{kind}.sh", 2
+        while (project.checks_dir / rel).exists():
+            rel = f"{slug}-{kind}-{n}.sh"
+            n += 1
+    new_text = check_script(kind, command, repo)
+    write_check_script(project, rel, new_text)
+    diff = "".join(difflib.unified_diff(
+        old_text.splitlines(keepends=True), new_text.splitlines(keepends=True),
+        fromfile=f"a/{check_path or '(none)'}", tofile=f"b/{rel}",
+    ))
+    prof = load_profile(project) or _minimal_profile()
+    prev = prof.commands.get(kind)
+    prof.commands[kind] = VerifiedCommand(
+        kind=kind, command=command, status="unverified", check_path=rel,
+        confidence=prev.confidence if prev else "medium", note="Repaired by mifal; not verified yet",
+    )
+    save_profile(project, prof)
+    scan_checks(project, session)
+    return rel, diff
 
 
 def set_install(project: Project, command: str) -> None:
     """Set/replace profile.install (status unverified), creating a minimal unverified profile when none exists."""
-    raise NotImplementedError
+    prof = load_profile(project) or _minimal_profile()
+    prev = prof.install
+    prof.install = VerifiedCommand(
+        kind="install", command=command.strip(), status="unverified",
+        confidence=prev.confidence if prev else "medium", note="Repaired by mifal; not verified yet",
+    )
+    save_profile(project, prof)
+
+
+# --------------------------------------------------------------------------------------------
+# migration
+# --------------------------------------------------------------------------------------------
+
+_DEFAULT_CMD_RE = re.compile(r"^default_cmd=(.*)$", re.MULTILINE)
+_EXPLORER_SCRIPT_RE = re.compile(r"^(?P<slug>.+)-(?P<kind>test|lint|typecheck|build)\.sh$")
+
+
+def _seed_text(name: str) -> str | None:
+    try:
+        return (resources.files("mifal") / "seeds" / "checks" / name).read_text(encoding="utf-8")
+    except OSError:
+        return None
+
+
+def _parse_default_cmd(text: str) -> str | None:
+    m = _DEFAULT_CMD_RE.search(text)
+    if not m:
+        return None
+    try:
+        parts = shlex.split(m.group(1))
+    except ValueError:
+        return None
+    return parts[0] if parts and parts[0].strip() else None
+
+
+def _refresh_seeds(project: Project) -> list[str]:
+    notes: list[str] = []
+    for name in GENERIC_CHECKS.values():
+        path = project.checks_dir / name
+        new = _seed_text(name)
+        if new is None or not path.is_file():
+            continue
+        h = script_hash(path)
+        if h in OLD_SEED_HASHES.get(name, set()) and h != hashlib.sha256(new.encode()).hexdigest():
+            atomic_write(path, new)
+            path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+            notes.append(f"Updated checks/{name} (detects uv, poetry, pnpm, yarn and npm)")
+    return notes
+
+
+def _bootstrap_profile(project: Project) -> list[str]:
+    if load_profile(project) is not None or not project.checks_dir.is_dir():
+        return []
+    best: dict[str, tuple[float, str, str]] = {}  # kind -> (mtime, path, command)
+    for p in project.checks_dir.glob("*.sh"):
+        m = _EXPLORER_SCRIPT_RE.match(p.name)
+        if not m or p.name in GENERIC_CHECKS.values():
+            continue
+        try:
+            command = _parse_default_cmd(p.read_text(encoding="utf-8", errors="replace"))
+            mtime = p.stat().st_mtime
+        except OSError:
+            continue
+        kind = m.group("kind")
+        if command and (kind not in best or mtime > best[kind][0]):
+            best[kind] = (mtime, p.name, command)
+    if not best:
+        return []
+    prof = _minimal_profile()
+    for kind, (_, rel, command) in best.items():
+        prof.commands[kind] = VerifiedCommand(  # type: ignore[index]
+            kind=kind, command=command, status="unverified", check_path=rel,  # type: ignore[arg-type]
+            note="From an earlier explore; not verified",
+        )
+    save_profile(project, prof)
+    return ["Created an unverified repo profile from " + ", ".join(sorted(v[1] for v in best.values()))]
+
+
+def _rebind(graph: WorkflowGraph, path_by_id: dict[int, str]) -> tuple[WorkflowGraph, list[str]]:
+    data = graph.model_copy(deep=True)
+    changed: list[str] = []
+    for node in data.nodes:
+        if node.type != "check" or node.check_kind is not None or node.check_id is None:  # type: ignore[union-attr]
+            continue
+        path = path_by_id.get(node.check_id)  # type: ignore[union-attr]
+        kind = infer_kind(path) if path else None
+        if kind is None:
+            continue
+        node.check_kind = kind  # type: ignore[union-attr]
+        node.check_id = None  # type: ignore[union-attr]
+        changed.append(f'"{node.name}" → {kind}')
+    return data, changed
+
+
+def _rebind_workflows(project: Project, store: WorkflowStore, engine: Engine) -> list[str]:
+    with Session(engine) as session:
+        scan_checks(project, session)
+        path_by_id = {c.id: c.path for c in session.exec(select(Check)).all() if c.id is not None}
+    notes: list[str] = []
+    for wf_id in store.ids():
+        try:
+            meta = store.meta(wf_id)
+            base = store.active(wf_id) if meta.active_version else None
+            base = base or store.latest(wf_id)
+            if base is None:
+                continue
+            graph, changed = _rebind(base.graph, path_by_id)
+            if not changed:
+                continue
+            draft = store.draft(wf_id)
+            new = store.publish(wf_id, graph, note=REBIND_NOTE)  # publishing clears the editor draft: keep it
+            if draft is not None:
+                store.put_draft(wf_id, draft[0])
+            was_active = meta.active_version == base.version
+            if was_active:
+                store.set_active(wf_id, new.version)
+            notes.append(
+                f"{meta.name}: v{new.version} {'(active) ' if was_active else ''}checks follow the repo profile "
+                f"({'; '.join(changed)})"
+            )
+        except Exception as exc:  # noqa: BLE001 - one broken workflow must not block the others
+            log.warning("phase6 migration: could not rebind %s: %s", wf_id, exc)
+            raise
+    return notes
 
 
 def migrate_phase6(project: Project, store: WorkflowStore, engine: Engine) -> list[str]:
     """Idempotent (marker): refresh unmodified generic seeds, bootstrap an unverified profile from explorer scripts,
     rebind pinned check nodes to `check_kind` as new workflow versions (§3). Returns human change lines."""
-    raise NotImplementedError
+    marker = project.mifal_dir / ".migrations" / MIGRATION_MARKER
+    if marker.exists():
+        return []
+    notes = [*_refresh_seeds(project), *_bootstrap_profile(project), *_rebind_workflows(project, store, engine)]
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(marker.parent / ".gitignore", "*\n")
+    atomic_write(marker, utc_now_iso() + "\n")
+    return notes

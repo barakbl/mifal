@@ -29,6 +29,7 @@ from .db import IssueRow, RepoRow, RunRow, create_tables, make_engine, utcnow
 from .home import Home, get_last_repo, home_engine, load_global_settings
 from .home import set_last_repo as _set_last_repo
 from .initialize import is_legacy_install, migrate_factories, migrate_legacy, seed_repo
+from .knowledge import KnowledgeStore, base_branch_of, refresh_staleness
 from .runtime.bus import EventBus, ScopedBus
 from .runtime.labels import trigger_label
 from .runtime.paths import RuntimePaths
@@ -66,6 +67,9 @@ T = TypeVar("T")
 #: event loops whose default executor the hub already enlarged (once per loop)
 _sized_loops: weakref.WeakSet[asyncio.AbstractEventLoop] = weakref.WeakSet()
 HEALTH_INTERVAL_S = 30.0
+#: phase 6: how often an owning runtime fetches its base branch and checks whether the setup files changed
+REVERIFY_INTERVAL_S = 15 * 60.0
+REVERIFY_FIRST_S = 30.0
 #: threads for blocking work (git, gh, file and DB I/O via `asyncio.to_thread`). asyncio's default is cpu+4: a few
 #: busy repos (each run doing git/gh calls in threads, which can wait seconds on gh or a file lock) used to fill it,
 #: and every API call that needed a thread queued behind them (adding/renaming a repo answered after 30-90 s).
@@ -259,6 +263,7 @@ class Hub:
         self._states: dict[str, tuple[RepoState, str | None]] = {}
         self._lock = asyncio.Lock()
         self._health_task: asyncio.Task[None] | None = None
+        self._profile_task: asyncio.Task[None] | None = None
         self._started = False  # start() ran (and stop() did not): the hub opens every healthy repo
         self._open_errors: dict[str, str] = {}  # repo id -> why opening it failed (retried by the health loop)
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -335,11 +340,56 @@ class Hub:
         self._contexts[row.id] = ctx
         self._states[row.id] = ("ok", None)
         if ctx.runtime is not None:
+            await self._migrate_phase6(ctx)
             try:
                 await ctx.runtime.start()
             except Exception:
                 log.exception("runtime of repo %s failed to start", row.id)
         return ctx
+
+    async def _migrate_phase6(self, ctx: RepoContext) -> None:
+        """Phase 6 (docs/repo-knowledge.md §3): idempotent profile/check/workflow migration at every runtime start."""
+        from . import profile as profile_mod
+
+        try:
+            changes = await asyncio.to_thread(profile_mod.migrate_phase6, ctx.project, ctx.workflows, ctx.engine)
+        except Exception:  # a failed migration must never keep the runtime from starting
+            log.exception("repo %s: phase 6 migration failed", ctx.id)
+            return
+        for change in changes or []:
+            log.info("repo %s: %s", ctx.id, change)
+
+    async def _profile_loop(self) -> None:
+        """Every REVERIFY_INTERVAL_S, per repo this process owns: fetch the base branch, refresh the cached stale
+        flag and let the runtime re-verify when the setup files changed."""
+        await asyncio.sleep(REVERIFY_FIRST_S)
+        while True:
+            for ctx in self.contexts():
+                try:
+                    await self._check_profile(ctx)
+                except Exception:
+                    log.exception("repo %s: profile check failed", ctx.id)
+            await asyncio.sleep(REVERIFY_INTERVAL_S)
+
+    async def _check_profile(self, ctx: RepoContext) -> None:
+        runtime = ctx.runtime
+        if runtime is None or not getattr(runtime, "is_owner", False):
+            return
+        ports = runtime.ports
+        if ports.git is None:
+            return
+        git = ports.git
+        base = await asyncio.to_thread(base_branch_of, ctx.project, ports.github)
+        try:
+            await asyncio.to_thread(git.fetch, base)
+        except Exception as exc:  # offline / no remote: the stale flag keeps its last value
+            log.info("repo %s: could not fetch %s: %s", ctx.id, base, exc)
+            return
+        await asyncio.to_thread(refresh_staleness, ctx.extra, ctx.project, git, ports.github, force=True)
+        ctx.bus.profile()
+        reverify = getattr(runtime, "maybe_reverify", None)
+        if reverify is not None:
+            await reverify(git_fetched=True)
 
     async def _close(self, repo_id: str) -> None:
         ctx = self._contexts.pop(repo_id, None)
@@ -376,6 +426,8 @@ class Hub:
                     await self._activate(row)
         if self._health_task is None:
             self._health_task = asyncio.create_task(self._health_loop(), name="mifal-hub-health")
+        if self._profile_task is None:
+            self._profile_task = asyncio.create_task(self._profile_loop(), name="mifal-hub-profile")
         self.bus.repos()
 
     async def _health_loop(self) -> None:
@@ -389,11 +441,11 @@ class Hub:
     async def stop(self) -> None:
         """Stop every runtime (runs become `interrupted` and resume next start) and dispose per-repo engines."""
         self._started = False
-        for task in (self._health_task, self._kick):
+        for task in (self._health_task, self._profile_task, self._kick):
             if task is not None:
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
-        self._health_task = self._kick = None
+        self._health_task = self._profile_task = self._kick = None
         async with self._lock:
             self._started = False
             for repo_id in list(self._contexts):
@@ -609,6 +661,7 @@ class Hub:
             out.github = load_repo_settings(ctx.project).repo or row.github
             out.counts, out.workflows = self._counts(ctx)
             out.live = self._live(ctx)
+            out.knowledge_pending = KnowledgeStore(ctx.project).counts().pending
         except Exception:
             log.exception("could not summarize repo %s", row.id)
         if ctx.runtime is not None:

@@ -1,7 +1,11 @@
-import { LoaderCircleIcon, PauseIcon, PlayIcon, TriangleAlertIcon } from 'lucide-react'
+import { useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { CompassIcon, LoaderCircleIcon, PauseIcon, PlayIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
+import { toast } from 'sonner'
 import { Link } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { usePauseResume } from '@/hooks/use-runtime'
+import { api, qk } from '@/lib/api/client'
 import type { RuntimeStatus, SetupNeed } from '@/lib/api/types'
 import { repoPath, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
@@ -30,8 +34,82 @@ function Banner({ tone, icon, children, action }: { tone: 'warn' | 'fail'; icon:
   )
 }
 
-/** Paused, sync error and setup banners above the board. `no_active_workflow` is handled by onboarding. */
+const verifyDismissKey = (repo: string) => `mifal:verify-banner-dismissed:${repo}`
+function readDismissed(repo: string): boolean {
+  try { return window.localStorage.getItem(verifyDismissKey(repo)) === '1' } catch { return false }
+}
+function writeDismissed(repo: string) {
+  try { window.localStorage.setItem(verifyDismissKey(repo), '1') } catch { /* storage blocked: it shows again next time */ }
+}
+
+/** "mifal hasn't verified how to run this repo yet": only with an active workflow and no profile; dismissible per repo. */
+export function VerifyBanner({ runtime }: { runtime: RuntimeStatus }) {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  const [dismissed, setDismissed] = useState(() => readDismissed(repo))
+  const enabled = runtime.active_workflows.length > 0 && !dismissed
+  const profile = useQuery({ queryKey: qk.profile(repo), queryFn: () => api.getProfile(repo), enabled, staleTime: 30_000 })
+  const verify = useMutation({
+    mutationFn: () => api.explore(repo, { mode: 'verify' }),
+    onSuccess: () => toast.success('Verifying how this repo runs', { description: 'Install and checks run on a clean copy of the base branch.' }),
+    onError: (e: Error) => toast.error('Could not start verification', { description: e.message }),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: qk.profile(repo) })
+      void qc.invalidateQueries({ queryKey: qk.runsAll(repo) })
+      void qc.invalidateQueries({ queryKey: qk.repos })
+    },
+  })
+  if (!enabled || !profile.data || profile.data.profile !== null) return null
+  const ref = profile.data.explore_run
+  const verifying = profile.data.verifying
+  return (
+    <div data-testid="verify-banner" className="flex flex-col gap-2">
+      <Banner
+        tone="warn"
+        icon={verifying ? <LoaderCircleIcon className="size-4 animate-spin motion-reduce:animate-none" /> : <CompassIcon className="size-4" />}
+        action={
+          <div className="flex items-center gap-1">
+            {verifying ? (
+              ref && <Link to={repoPath(repo, `/runs/${encodeURIComponent(ref.ticket || 'explore')}/${ref.seq}`)} className="text-sm font-medium underline underline-offset-4">View run</Link>
+            ) : (
+              <Button size="sm" variant="outline" className="max-md:h-9" disabled={verify.isPending} onClick={() => verify.mutate()} data-testid="banner-verify">
+                {verify.isPending ? <LoaderCircleIcon className="animate-spin" /> : <CompassIcon />} Verify
+              </Button>
+            )}
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              className="text-muted-foreground max-md:size-9"
+              aria-label="Dismiss"
+              data-testid="banner-verify-dismiss"
+              onClick={() => { writeDismissed(repo); setDismissed(true) }}
+            >
+              <XIcon />
+            </Button>
+          </div>
+        }
+      >
+        {verifying ? (
+          <><strong className="font-medium">Verifying how this repo runs…</strong> <span className="text-muted-foreground">The explorer is running install and checks.</span></>
+        ) : (
+          <><strong className="font-medium">mifal hasn’t verified how to run this repo yet.</strong> <span className="text-muted-foreground">Verify it so agents use install and check commands that really work.</span></>
+        )}
+      </Banner>
+    </div>
+  )
+}
+
+/** Paused, sync error, setup and verify banners above the board. `no_active_workflow` is handled by onboarding. */
 export function BoardBanners({ runtime }: { runtime: RuntimeStatus }) {
+  return (
+    <>
+      <RuntimeBanners runtime={runtime} />
+      <VerifyBanner runtime={runtime} />
+    </>
+  )
+}
+
+function RuntimeBanners({ runtime }: { runtime: RuntimeStatus }) {
   const repo = useRepoId()
   const pause = usePauseResume()
   const needs = runtime.needs_setup.filter((n) => n !== 'no_active_workflow')

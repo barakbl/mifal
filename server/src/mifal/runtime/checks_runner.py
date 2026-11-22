@@ -8,6 +8,7 @@ import json
 import os
 import signal
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -108,16 +109,60 @@ def _ms(started: float) -> int:
     return int((time.monotonic() - started) * 1000)
 
 
-async def _read_capped(stream: asyncio.StreamReader | None) -> bytes:
-    """Read to EOF, keeping the last `LOG_CAP_BYTES` (the JSON result is printed last; the pipe is always drained)."""
+async def _read_capped(stream: asyncio.StreamReader | None, cap: int | None = None) -> bytes:
+    """Read to EOF, keeping the last `cap` bytes (the JSON result is printed last; the pipe is always drained)."""
     if stream is None:
         return b""
+    cap = cap or LOG_CAP_BYTES
     buf = bytearray()
     while chunk := await stream.read(65536):
         buf += chunk
-        if len(buf) > LOG_CAP_BYTES:
-            del buf[: len(buf) - LOG_CAP_BYTES]
+        if len(buf) > cap:
+            del buf[: len(buf) - cap]
     return bytes(buf)
+
+
+@dataclass
+class ShellResult:
+    exit_code: int | None  # None: could not start, or killed by the timeout
+    output: str  # stdout and stderr interleaved
+    timed_out: bool = False
+    error: str | None = None
+    duration_ms: int = 0
+
+
+async def run_shell(command: str, *, cwd: Path, env: dict[str, str], timeout_s: int, cap: int = 1024 * 1024) -> ShellResult:
+    """`bash -c <command>` in its own process group (worktree setup, docs/repo-knowledge.md §4). Output is capped to
+    its last `cap` bytes. Never raises for command failures; re-raises CancelledError after killing the group."""
+    started = time.monotonic()
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "bash", "-c", command, cwd=str(cwd), env={**os.environ, **env}, stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, start_new_session=True, limit=1024 * 1024,
+        )
+    except OSError as e:
+        return ShellResult(None, str(e), error=str(e), duration_ms=_ms(started))
+    reader = asyncio.create_task(_read_capped(proc.stdout, cap))
+    timed_out = False
+    try:
+        try:
+            await asyncio.wait_for(proc.wait(), timeout=timeout_s)
+        except asyncio.TimeoutError:
+            timed_out = True
+            await _kill_group(proc)
+        _, pending = await asyncio.wait({reader}, timeout=_DRAIN_TIMEOUT_S)
+        if pending:  # a leftover child still holds the pipe
+            await _kill_group(proc)
+        output = await reader
+    except asyncio.CancelledError:
+        await asyncio.shield(_kill_group(proc))
+        reader.cancel()
+        raise
+    finally:
+        if not reader.done():
+            reader.cancel()
+    code = None if timed_out else proc.returncode
+    return ShellResult(code, output.decode("utf-8", errors="replace"), timed_out=timed_out, duration_ms=_ms(started))
 
 
 async def _kill_group(proc: asyncio.subprocess.Process) -> None:

@@ -117,6 +117,8 @@ def validate_graph(
             if n.agent and agent_set is not None and n.agent not in agent_set:
                 push("error", "agent-unknown", f'"{label}" uses agent file "{n.agent}", which does not exist.', n.id)
         elif n.type == "check":
+            if n.check_kind is not None:
+                continue  # phase 6: the repo's check of this kind, resolved at step time (no script is not an error)
             if n.check_id is None:
                 push("error", "check-missing", f'"{label}" has no check script selected.', n.id)
             elif check_by_id is not None:

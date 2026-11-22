@@ -47,6 +47,19 @@ def make_repo(root: Path) -> Path:
     return bare
 
 
+class NullBaseline:
+    """No baselines: the real service would run the scripted checks again on the base commit and eat their results."""
+
+    async def get(self, *args: Any, **kw: Any) -> None:
+        return None
+
+    def prefetch(self, *args: Any, **kw: Any) -> None:
+        pass
+
+    def seed(self, *args: Any, **kw: Any) -> None:
+        pass
+
+
 class ScriptedChecks:
     """CheckRunner stub: `results["run-tests.sh"] = ["fail", "pass"]` consumed in order, the last one repeats."""
 
@@ -115,6 +128,7 @@ class Harness:
 
     def make_runtime(self, mode: str = "ui") -> Runtime:
         rt = Runtime(self.project, self.engine, self.bus, mode=mode, ports=self.ports)  # type: ignore[arg-type]
+        rt._baseline = NullBaseline()  # type: ignore[assignment]
         rt.comment_debounce_s = 0.0
         rt.watch_interval_s = 0.05
         rt.tick_s = 0.05

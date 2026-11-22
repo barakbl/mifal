@@ -1,6 +1,7 @@
 import { RotateCcwIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
 import { controlCls, describedBy, NumberField, SettingRow, useFieldIds } from './fields'
@@ -204,6 +205,59 @@ export function TextRow({ name, label, help, values, set, errors, placeholder, t
         onChange={(e) => set(name, e.target.value)}
         className={cn(controlCls, mono && 'font-mono text-[13px]')}
       />
+    </SettingRow>
+  )
+}
+
+const LEARN_HELP = 'After each run an agent reads what happened and proposes notes for the Knowledge inbox. Nothing is saved until you approve it.'
+
+/** "Learn from runs". Global (no `inheritLabel`): an on/off switch. Per repo: Inherit / On / Off. */
+export function LearnRow({ values, set, inheritLabel }: {
+  values: FormValues
+  set: (k: string, v: string) => void
+  /** per-repo mode: label of the "inherit" option */
+  inheritLabel?: string
+}) {
+  const f = useFieldIds()
+  const value = values.learn_from_runs ?? (inheritLabel ? INHERIT : 'on')
+  if (!inheritLabel) {
+    return (
+      <SettingRow label="Learn from runs" htmlFor={f.id} descId={f.descId} testId="row-learn" help={LEARN_HELP}>
+        <div className="flex h-10 items-center gap-2.5 md:h-9">
+          <Switch
+            id={f.id}
+            data-testid="settings-learn"
+            aria-label="Learn from runs"
+            aria-describedby={describedBy(f.descId, true, false)}
+            checked={value !== 'off'}
+            onCheckedChange={(on) => set('learn_from_runs', on ? 'on' : 'off')}
+          />
+          <span className="text-sm text-muted-foreground">{value !== 'off' ? 'On' : 'Off'}</span>
+        </div>
+      </SettingRow>
+    )
+  }
+  const items = [
+    { value: INHERIT, label: inheritLabel },
+    { value: 'on', label: 'On' },
+    { value: 'off', label: 'Off' },
+  ]
+  const overridden = value !== INHERIT
+  return (
+    <SettingRow label="Learn from runs" htmlFor={f.id} descId={f.descId} testId="row-learn" badge={<OverrideBadge overridden={overridden} />} help={LEARN_HELP}>
+      <div className="flex items-center gap-1.5">
+        <div className="min-w-0 flex-1">
+          <Select value={value} items={items} onValueChange={(v) => set('learn_from_runs', v as string)}>
+            <SelectTrigger id={f.id} data-testid="settings-learn" aria-describedby={describedBy(f.descId, true, false)} className={cn('w-full', controlCls)}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent alignItemWithTrigger={false}>
+              {items.map((m) => <SelectItem key={m.value} value={m.value} className="min-h-11 md:min-h-0">{m.label}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
+        {overridden && <ResetButton label="learn from runs" onClick={() => set('learn_from_runs', INHERIT)} />}
+      </div>
     </SettingRow>
   )
 }

@@ -17,6 +17,7 @@ from . import home as home_mod
 from . import hub as hub_mod
 from .api.deps import ApiError
 from .api.global_routes import router as global_router
+from .api.knowledge_routes import router as knowledge_router
 from .api.repo_routes import router as repo_router
 from .api.runtime_routes import router as runtime_router
 from .api.sse import install_server_exit_hook
@@ -198,6 +199,7 @@ def create_app(
     app.include_router(repo_router)
     app.include_router(workflow_router)
     app.include_router(runtime_router)
+    app.include_router(knowledge_router)
 
     catch_all = APIRouter(prefix="/api")
 

@@ -26,6 +26,14 @@ def mifal_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     home_mod.dispose_home_engines()
 
 
+@pytest.fixture(autouse=True)
+def claude_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Every test gets its own Claude config dir; the real ~/.claude is never written (docs/repo-knowledge.md §9)."""
+    d = tmp_path / "claude-config"
+    monkeypatch.setenv("MIFAL_CLAUDE_DIR", str(d))
+    return d
+
+
 @pytest.fixture
 def project(tmp_path: Path) -> Project:
     project = load_project(tmp_path / "proj")

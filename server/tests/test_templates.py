@@ -15,8 +15,10 @@ def test_template_ids_and_loading():
     assert has_template("dev") and not has_template("custom")
     assert load_template("custom", {}) is None
     dev = load_template("dev", {"run-tests.sh": 11, "lint.sh": 12})
-    assert [n.type for n in dev.nodes].count("check") == 2
-    assert {n.check_id for n in dev.nodes if n.type == "check"} == {11, 12}
+    assert [n.type for n in dev.nodes].count("check") == 3
+    # `check:` is the fallback script, `check_kind` wins at step time (phase 6)
+    assert {n.check_id for n in dev.nodes if n.type == "check"} == {11, 12, None}
+    assert [n.check_kind for n in dev.nodes if n.type == "check"] == ["test", "lint", "typecheck"]
     assert [n.type for n in load_template("input", {}).nodes] == ["start", "agent", "end"]
 
 

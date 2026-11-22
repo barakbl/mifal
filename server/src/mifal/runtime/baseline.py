@@ -1,22 +1,27 @@
 """Baseline checks on the base commit, cached per commit (docs/repo-knowledge.md §7).
 
-OWNER: S2. Contract stub: signatures and docstrings are binding.
 """
 
 from __future__ import annotations
 
 import asyncio
+import logging
+import re
 from pathlib import Path
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from ..config import Project
 from ..schemas import CheckRunResult
+from ..util import atomic_write, utc_now_iso
 from .paths import RuntimePaths
-from .ports import Ports
+from .ports import CheckRequest, Ports
 from .redact import Redactor
 
+log = logging.getLogger("mifal.baseline")
+
 KEEP_FILES = 20
+_SHA_RE = re.compile(r"^[0-9a-fA-F]{4,64}$")
 
 
 class BaselineEntry(BaseModel):
@@ -42,26 +47,158 @@ class BaselineService:
         self.paths = paths
         self.redactor = redactor or Redactor()
         self._lock = asyncio.Lock()
+        self._ready_sha: str | None = None  # the sha the worktree currently holds, installed
+        self._install_failed: set[str] = set()
+        self._tasks: set[asyncio.Task[None]] = set()
 
     @property
     def worktree(self) -> Path:
         return self.paths.root / "baseline" / "worktree"
 
+    @property
+    def cache_dir(self) -> Path:
+        return self.project.mifal_dir / "context" / "baseline"
+
+    def _file(self, base_sha: str) -> Path | None:
+        return self.cache_dir / f"{base_sha}.json" if _SHA_RE.match(base_sha) else None
+
+    def _install_fingerprint(self) -> str:
+        from .. import profile as profile_mod
+
+        prof = profile_mod.load_profile(self.project)
+        if prof is None or prof.install is None:
+            return ""
+        return f"{prof.install.command}|{prof.setup_fingerprint}"
+
+    def _load(self, base_sha: str) -> BaselineFile:
+        path = self._file(base_sha)
+        if path is not None:
+            try:
+                return BaselineFile.model_validate_json(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError, ValidationError):
+                pass
+        return BaselineFile(base_sha=base_sha)
+
+    def _store(self, base_sha: str, check_path: str, entry: BaselineEntry) -> None:
+        path = self._file(base_sha)
+        if path is None:
+            return
+        data = self._load(base_sha)
+        data.results[check_path] = entry
+        atomic_write(path, data.model_dump_json(indent=2) + "\n")
+        self._prune()
+
+    def _prune(self) -> None:
+        try:
+            files = sorted(self.cache_dir.glob("*.json"), key=lambda p: (p.stat().st_mtime, p.name), reverse=True)
+            for old in files[KEEP_FILES:]:
+                old.unlink(missing_ok=True)
+        except OSError:
+            pass
+
     def cached(self, base_sha: str, check_path: str, script_hash: str) -> CheckRunResult | None:
         """The cached result when script hash and install fingerprint match, else None (never computes)."""
-        raise NotImplementedError
+        entry = self._load(base_sha).results.get(check_path)
+        if entry is None or entry.script_hash != script_hash or entry.install_fingerprint != self._install_fingerprint():
+            return None
+        return entry.result
 
     async def get(
         self, base_sha: str, check_path: str, script_hash: str, *, env: dict[str, str], timeout_s: int,
     ) -> CheckRunResult | None:
         """Cached result, or compute it (detached worktree at base_sha, install once per sha, run the script).
         None when unavailable (no git, worktree/install failure, timeout)."""
-        raise NotImplementedError
+        if not base_sha or self._file(base_sha) is None:
+            return None
+        hit = self.cached(base_sha, check_path, script_hash)
+        if hit is not None:
+            return hit
+        try:
+            async with self._lock:
+                hit = self.cached(base_sha, check_path, script_hash)  # a prefetch may have finished meanwhile
+                if hit is not None:
+                    return hit
+                return await self._compute(base_sha, check_path, script_hash, env, timeout_s)
+        except asyncio.CancelledError:
+            self._ready_sha = None
+            raise
+        except Exception as exc:  # noqa: BLE001 - the baseline is best effort
+            log.warning("baseline for %s at %s unavailable: %s", check_path, base_sha[:7], exc)
+            self._ready_sha = None
+            return None
+
+    async def _compute(
+        self, base_sha: str, check_path: str, script_hash: str, env: dict[str, str], timeout_s: int,
+    ) -> CheckRunResult | None:
+        from .. import profile as profile_mod
+        from ..explorer import run_install
+
+        git = self.ports.git
+        script = self.project.checks_dir / check_path
+        if git is None or not script.is_file() or base_sha in self._install_failed:
+            return None
+        if self._ready_sha != base_sha or not self.worktree.is_dir():
+            self._ready_sha = None  # stays None when anything below is cancelled or fails
+            git.ensure_detached_worktree(self.worktree, base_sha)
+            prof = profile_mod.load_profile(self.project)
+            if prof is not None and prof.install is not None and prof.install.command.strip():
+                code, output, error = await run_install(prof.install.command.strip(), self.worktree, env, timeout_s)
+                logs = self.paths.root / "baseline" / "logs" / base_sha[:12]
+                self.redactor.write_text(logs / "install.log", output)
+                if code != 0 or error:
+                    log.info("baseline install failed at %s: %s", base_sha[:7], error or f"exit {code}")
+                    self._install_failed.add(base_sha)
+                    return None
+            self._ready_sha = base_sha
+        step_dir = self.paths.root / "baseline" / "logs" / base_sha[:12] / re.sub(r"[^A-Za-z0-9._-]", "_", check_path)
+        step_dir.mkdir(parents=True, exist_ok=True)
+        result = await self.ports.checks.run(CheckRequest(
+            script=script, cwd=self.worktree, step_dir=step_dir, timeout_s=timeout_s, env=dict(env)))
+        if result.error and result.error.startswith("timeout"):
+            return None
+        result = CheckRunResult.model_validate(self.redactor.obj(result.model_dump(mode="json")))
+        self._store(base_sha, check_path, BaselineEntry(
+            script_hash=script_hash, install_fingerprint=self._install_fingerprint(), result=result,
+            ran_at=utc_now_iso(),
+        ))
+        return result
 
     def prefetch(self, base_sha: str, check_paths: list[str], *, env: dict[str, str], timeout_s: int) -> None:
         """Compute missing entries in a background task (never raises, never blocks)."""
-        raise NotImplementedError
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        if not base_sha or self._file(base_sha) is None:
+            return
+
+        async def run() -> None:
+            for path in check_paths:
+                try:
+                    h = _script_hash(self.project, path)
+                    if h and self.cached(base_sha, path, h) is None:
+                        await self.get(base_sha, path, h, env=env, timeout_s=timeout_s)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("baseline prefetch of %s failed: %s", path, exc)
+
+        task = loop.create_task(run())
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
 
     def seed(self, base_sha: str, check_path: str, script_hash: str, result: CheckRunResult) -> None:
         """Store a result computed elsewhere (explorer verify)."""
-        raise NotImplementedError
+        if not base_sha or self._file(base_sha) is None:
+            return
+        redacted = CheckRunResult.model_validate(self.redactor.obj(result.model_dump(mode="json")))
+        self._store(base_sha, check_path, BaselineEntry(
+            script_hash=script_hash, install_fingerprint=self._install_fingerprint(), result=redacted,
+            ran_at=utc_now_iso(),
+        ))
+
+
+def _script_hash(project: Project, check_path: str) -> str:
+    from .. import profile as profile_mod
+
+    return profile_mod.script_hash(project.checks_dir / check_path)

@@ -7,10 +7,12 @@ import type { StepRecord } from '@/lib/api/types'
 import { formatTokens } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
 import { CheckResultView } from './CheckResultView'
+import { CheckStepInfo } from './CheckInfo'
 import { CodeBlock, CopyButton, SectionLabel } from './common'
 import { DiffView } from './DiffView'
 import { useStepDetail, useStepFile } from './hooks'
 import { availableTabs, defaultTab, reasonTitle, type StepTab } from './lib/model'
+import { RepairView } from './RepairView'
 import { PlannerView, ResearchView, ReviewStepView } from './StepSections'
 import { TraceView } from './TraceView'
 import { VerdictView } from './VerdictView'
@@ -52,12 +54,14 @@ function LogView({ ticket, seq, step, files }: { ticket: string; seq: number; st
   )
 }
 
-export const StepDetailPanel = memo(function StepDetailPanel({ ticket, seq, step }: { ticket: string; seq: number; step: StepRecord }) {
+export const StepDetailPanel = memo(function StepDetailPanel({ ticket, seq, step, base = null }: { ticket: string; seq: number; step: StepRecord; base?: string | null }) {
   const q = useStepDetail(ticket, seq, step.id)
   const d0 = q.data
   // structured sections replace the raw Output tab (the same text, rendered with more context)
-  const structured = step.node_type === 'research' || step.node_type === 'review' || !!d0?.planner
-  const tabs = availableTabs(step).filter((t) => !(structured && t === 'output'))
+  const isRepair = step.node_type === 'repair'
+  const structured = step.node_type === 'research' || step.node_type === 'review' || isRepair || !!d0?.planner
+  // the repair view shows its own diagnosis and script diff
+  const tabs = availableTabs(step).filter((t) => !(structured && t === 'output') && !(isRepair && t === 'diff'))
   const [tab, setTab] = useState<StepTab | null>(() => defaultTab(step, tabs))
   const running = step.status === 'running'
 
@@ -94,6 +98,8 @@ export const StepDetailPanel = memo(function StepDetailPanel({ ticket, seq, step
           {step.commit && <span className="inline-flex items-center gap-1">commit {step.commit.slice(0, 7)}<CopyButton text={step.commit} label="Copy commit sha" size="icon-xs" className="size-4 [&_svg]:size-3" /></span>}
         </p>
       )}
+      {step.node_type === 'check' && <CheckStepInfo step={step} base={base} />}
+      {isRepair && <RepairView ticket={ticket} seq={seq} step={step} diffStats={d?.diff_files ?? null} />}
       {step.node_type === 'review' && <ReviewStepView ticket={ticket} seq={seq} step={step} detail={d} />}
       {step.node_type === 'research' && <ResearchView ticket={ticket} seq={seq} step={step} items={d?.research} loading={q.isPending} />}
       {d?.planner && <PlannerView planner={d.planner} />}

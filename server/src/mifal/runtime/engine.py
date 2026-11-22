@@ -20,6 +20,7 @@ from sqlmodel import Session, select
 
 from ..config import Project
 from ..db import IssueRow, utcnow
+from .. import profile as repo_profile
 from ..graph import load_graph_file, validate_for_activation
 from ..schemas import (
     AnswerReviewRequest,
@@ -56,9 +57,10 @@ from ..workflows import (
     claimed_workflow,
     dump_graph,
 )
+from .baseline import BaselineService
 from .build import build_ports
 from .bus import Bus
-from .executor import ExecEnv, RunExecutor, initial_frontier
+from .executor import ExecEnv, RunExecutor, initial_frontier, load_allowed_env, redactor_for
 from .labels import (
     DEFAULT_TRIGGER,
     FAILED,
@@ -165,6 +167,7 @@ class Runtime:
         self.paths = RuntimePaths(project)
         self.index = RunIndex(project, engine)
         self._ports = ports
+        self._baseline: BaselineService | None = None
         #: tunables (tests shorten them)
         self.comment_debounce_s = 5.0
         self.watch_interval_s = 1.0
@@ -203,6 +206,16 @@ class Runtime:
     @ports.setter
     def ports(self, value: Ports) -> None:
         self._ports = value
+        self._baseline = None
+
+    @property
+    def baseline(self) -> BaselineService:
+        """Baseline checks on the base commit, cached per commit; one per runtime, created on first use (§7)."""
+        if self._baseline is None:
+            self._baseline = BaselineService(
+                self.project, self.ports, self.paths, redactor_for(load_allowed_env(self.project))
+            )
+        return self._baseline
 
     @property
     def is_owner(self) -> bool:
@@ -485,6 +498,7 @@ class Runtime:
     def create_run(
         self, kind: RunKind, ticket: str, issue: GhIssueDetail | None = None, *, workflow_id: str | None = None,
         feedback: FeedbackRef | None = None, reset: bool = False, resume: RunRecord | None = None,
+        explore_mode: Literal["full", "verify"] | None = None,
     ) -> RunRecord:
         """Write a queued run (files + index) on the workflow's CURRENT active version, snapshotted into the run
         folder. A resume reuses the old run's snapshot and workflow. Raises `WorkflowNotFound`, `WorkflowInactive` or
@@ -509,7 +523,7 @@ class Runtime:
         settings = load_settings(self.project)
         record = RunRecord(
             ticket=ticket, seq=seq, kind=kind, workflow_id=workflow_id, workflow_version=version, created_at=now_iso(),
-            limits=settings.limits, feedback=feedback,
+            limits=settings.limits, feedback=feedback, explore_mode=(explore_mode or "full") if kind == "explore" else None,
             issue=IssueRef(number=issue.number, title=issue.title, url=issue.url) if issue else None,
             frontier=initial_frontier(graph, kind),
         )
@@ -633,7 +647,7 @@ class Runtime:
             project=self.project, engine=self.engine, bus=self.bus, ports=self.ports, index=self.index,
             settings=load_settings(self.project), is_paused=self.is_paused,
             comment_debounce_s=self.comment_debounce_s, watch_interval_s=self.watch_interval_s,
-            git_lock=self._git_lock,
+            git_lock=self._git_lock, baseline=self.baseline, reverify=self.maybe_reverify,
         )
         executor = RunExecutor(env, record, graph)
         task = asyncio.create_task(self._supervise(executor), name=f"run-{record.ticket}-{record.seq}")
@@ -725,7 +739,8 @@ class Runtime:
         elif req.action == "retry" and req.number is not None and req.mode is not None:
             await self.retry_issue(req.number, req.mode)
         elif req.action == "explore":
-            await self.start_explore()
+            mode = (req.payload or {}).get("mode")
+            await self.start_explore("verify" if mode == "verify" else "full")
         elif req.action == "answer" and req.number is not None and req.payload is not None:
             await self.answer_review(
                 req.number, AnswerReviewRequest.model_validate(req.payload), source=req.source or "ui", author=req.author
@@ -829,19 +844,49 @@ class Runtime:
                 log.info("could not refresh issue #%s: %s", number, exc)
         return GhIssueDetail.model_validate_json(self.paths.issue_json(str(number)).read_text(encoding="utf-8"))
 
-    async def start_explore(self) -> RunSummary:
+    async def start_explore(self, mode: Literal["full", "verify"] = "full") -> RunSummary:
+        """Queue an explore run (`verify`: only update how the repo runs). An active explore run is returned as is."""
         active = next((r for r in self.index.active() if r.kind == "explore"), None)
         if active is not None:
             return summarize(active)
         if self._external is not None:
-            write_request(self.paths, "explore")
+            write_request(self.paths, "explore", payload={"mode": mode})
             seq = self.paths.next_seq(EXPLORE_TICKET)
             return RunSummary(
                 ticket=EXPLORE_TICKET, seq=seq, kind="explore", status="queued", workflow_id=None, issue=None,
                 created_at=now_iso(), started_at=None, finished_at=None, duration_ms=None, cost_usd=0.0,
                 error=None, pr=None,
             )
-        return summarize(self.create_run("explore", EXPLORE_TICKET))
+        return summarize(self.create_run("explore", EXPLORE_TICKET, explore_mode=mode))
+
+    async def maybe_reverify(self, git_fetched: bool = False) -> RunSummary | None:
+        """Start a `verify` explore run when the setup files changed on the base branch since the profile was verified
+        (docs/repo-knowledge.md §2). Never without a profile; never while an explore run is queued or running.
+        `git_fetched`: the caller just fetched the base branch (else this fetches it)."""
+        if self._external is not None or not self._started:
+            return None
+        try:
+            prof = repo_profile.load_profile(self.project)
+            git = self.ports.git
+            if prof is None or git is None or any(r.kind == "explore" for r in self.index.active()):
+                return None
+            base = load_settings(self.project).base_branch
+            if base is None:
+                gh = self.ports.github
+                base = (await asyncio.to_thread(gh.repo)).default_branch if gh is not None else "main"
+            if not git_fetched:
+                async with self._git_lock:
+                    await asyncio.to_thread(git.fetch, base)
+            now = await asyncio.to_thread(
+                repo_profile.setup_fingerprint, git, f"origin/{base}", repo_profile.setup_globs(prof)
+            )
+            if now == prof.setup_fingerprint:
+                return None
+            log.info("setup files changed on %s: re-verifying how the repo runs", base)
+            return await self.start_explore("verify")
+        except Exception as exc:  # noqa: BLE001 - best effort; the next run start or sync tries again
+            log.info("re-verify check failed: %s", exc)
+            return None
 
     # ---- moving issues (docs/workflows.md §4) ----------------------------------------------
 
@@ -992,7 +1037,7 @@ class Runtime:
         record, step = self._waiting_run(number)
         answers = [a.strip() for a in req.answers]
         note = req.note.strip()
-        if not any(answers) and not note:
+        if not any(answers) and not note and step.review.kind != "environment":  # environment: empty = "Retry"
             raise ValueError("Write an answer or a note")
         if self._external is not None:
             write_request(

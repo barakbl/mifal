@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import { Link } from 'react-router'
 import { ArrowRightIcon, CheckIcon, CircleAlertIcon, ExternalLinkIcon, InboxIcon, RotateCwIcon, SendIcon, XIcon } from 'lucide-react'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -9,7 +10,7 @@ import type { StepReview } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { useReviewActions, type ReviewResult } from './hooks'
 import { answeredLine, clearDraft, draftKey, hasContent, loadDraft, REVIEW_KIND_LABEL, saveDraft, type ReviewDraft } from './lib'
-import { useRepoId } from '@/lib/repo'
+import { repoPath, useRepoId } from '@/lib/repo'
 
 export interface ReviewFormProps {
   number: number
@@ -30,12 +31,48 @@ export interface ReviewFormProps {
 const isMac = typeof navigator !== 'undefined' && /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent)
 const SEND_HINT = isMac ? '⌘↵' : 'Ctrl+↵'
 
+/** Environment review: the repairer's diagnosis and the env names it needs (with a way to allow them). */
+function EnvironmentDiagnosis({ review, linkSettings = false }: { review: StepReview; linkSettings?: boolean }) {
+  const repo = useRepoId()
+  const env = review.env_needed ?? []
+  return (
+    <div className="space-y-4" data-testid="review-environment">
+      {review.diagnosis_md?.trim() ? (
+        <section aria-label="Diagnosis" className="space-y-1.5">
+          <h3 className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">Diagnosis</h3>
+          <div tabIndex={0} className="max-h-96 overflow-y-auto rounded-lg border bg-card px-3 py-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring/50" data-testid="review-diagnosis">
+            <MarkdownPreview source={review.diagnosis_md} />
+          </div>
+        </section>
+      ) : (
+        <p className="text-sm text-muted-foreground">The check failed because of the environment. No diagnosis was recorded.</p>
+      )}
+      {env.length > 0 && (
+        <section aria-label="Environment variables needed" className="space-y-1.5 rounded-lg border border-status-warn/30 bg-status-warn/8 px-3 py-2.5" data-testid="review-env-needed">
+          <h3 className="text-sm font-medium">Needs environment variables</h3>
+          <ul className="flex flex-wrap gap-1.5">
+            {env.map((n) => <li key={n}><code className="rounded bg-background/70 px-1.5 py-0.5 font-mono text-xs ring-1 ring-foreground/10">{n}</code></li>)}
+          </ul>
+          <p className="text-xs text-muted-foreground">
+            Allow them for agents and checks in{' '}
+            {linkSettings ? (
+              <Link to={repoPath(repo, '/settings')} data-testid="review-env-settings" className="font-medium text-primary underline underline-offset-2">repo settings</Link>
+            ) : 'repo settings'}
+            , then retry the check.
+          </p>
+        </section>
+      )}
+    </div>
+  )
+}
+
 /** Read-only view of a finished review: the questions (or the report) with the answers. */
 export function ReviewAnswers({ review, output }: { review: StepReview; output?: string | null }) {
   const answered = review.answers.some((a) => a.trim())
   return (
     <div className="space-y-3" data-testid="review-answers">
       <p className="text-xs text-muted-foreground" data-testid="review-answered-by">{answeredLine(review)}</p>
+      {review.kind === 'environment' && <EnvironmentDiagnosis review={review} />}
       {review.kind === 'questions' ? (
         <ol className="space-y-3">
           {review.questions.map((q, i) => (
@@ -50,7 +87,7 @@ export function ReviewAnswers({ review, output }: { review: StepReview; output?:
             </li>
           ))}
         </ol>
-      ) : (
+      ) : review.kind === 'environment' ? null : (
         output?.trim() && <div className="max-h-80 overflow-y-auto rounded-lg border bg-card px-3 py-2.5"><MarkdownPreview source={output} /></div>
       )}
       {review.note.trim() && (
@@ -158,6 +195,7 @@ function ReviewFormBody({
             <p><span className="font-medium">Already answered.</span> <span className="text-muted-foreground">Someone replied first (on GitHub or in another tab). The run is continuing.</span></p>
           </div>
         )}
+        {review.kind === 'environment' && <EnvironmentDiagnosis review={review} linkSettings />}
         {review.kind === 'questions' ? (
           <ol className="space-y-5" aria-label="Questions">
             {review.questions.map((qn, i) => (
@@ -178,7 +216,7 @@ function ReviewFormBody({
               </li>
             ))}
           </ol>
-        ) : (
+        ) : review.kind === 'environment' ? null : (
           <div className="space-y-4">
             {output?.trim() ? (
               <section aria-label={review.kind === 'verify' ? 'Report' : 'Output to review'} className="space-y-1.5">
@@ -192,7 +230,20 @@ function ReviewFormBody({
             )}
           </div>
         )}
-        {review.kind !== 'questions' ? (
+        {review.kind === 'environment' ? (
+          <div className="space-y-1.5">
+            <label htmlFor={`${formId}-note`} className="text-sm font-medium">Note <span className="font-normal text-muted-foreground">(optional)</span></label>
+            <Textarea
+              id={`${formId}-note`}
+              value={draft.note}
+              onChange={(e) => update({ ...draft, note: e.target.value })}
+              placeholder="What did you change? It is passed on when the check runs again"
+              disabled={stale}
+              data-testid="review-note"
+              className="max-h-48 min-h-16 bg-background md:text-sm"
+            />
+          </div>
+        ) : review.kind !== 'questions' ? (
           <div className="space-y-1.5">
             <label htmlFor={`${formId}-note`} className="text-sm font-medium">Note</label>
             <Textarea
@@ -260,8 +311,8 @@ function ReviewFormBody({
   ) : (
     <div className="space-y-3">
       <Button className="w-full max-md:h-11 sm:w-auto" onClick={() => void send()} disabled={!canSend} data-testid="review-send" aria-keyshortcuts="Control+Enter Meta+Enter">
-        {answer.isPending ? <RotateCwIcon className="animate-spin" /> : <SendIcon />}
-        {answer.isPending ? 'Sending…' : 'Send & continue'}
+        {answer.isPending ? <RotateCwIcon className="animate-spin" /> : review.kind === 'environment' ? <RotateCwIcon /> : <SendIcon />}
+        {answer.isPending ? (review.kind === 'environment' ? 'Retrying…' : 'Sending…') : review.kind === 'environment' ? 'Retry check' : 'Send & continue'}
         {!answer.isPending && <kbd className="ml-1 hidden rounded bg-primary-foreground/15 px-1 font-sans text-[10px] font-medium sm:inline" aria-hidden>{SEND_HINT}</kbd>}
       </Button>
       <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">

@@ -1,5 +1,5 @@
 import { Link, useLocation } from 'react-router'
-import { navKeyOf, tabBarItems, useLastRepo } from '@/components/app-nav'
+import { NavBadge, navKeyOf, tabBarItems, useLastRepo, usePendingKnowledge } from '@/components/app-nav'
 import { useOptionalRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 
@@ -13,8 +13,9 @@ export function MobileTabBar() {
   const { pathname } = useLocation()
   const repo = useOptionalRepoId()
   const lastRepo = useLastRepo()
+  const pending = usePendingKnowledge(repo ?? lastRepo)
   if (hasOwnMobileChrome(pathname)) return null
-  const items = tabBarItems(repo, lastRepo)
+  const items = tabBarItems(repo, lastRepo, pending)
   const section = navKeyOf(pathname)
   return (
     <nav
@@ -38,7 +39,10 @@ export function MobileTabBar() {
                 )}
               >
                 {active && <span aria-hidden className="absolute inset-x-6 top-0 h-0.5 rounded-b-full bg-brand" />}
-                <Icon className={cn('size-5', active && 'text-brand')} />
+                <span className="relative">
+                  <Icon className={cn('size-5', active && 'text-brand')} />
+                  {item.badge ? <NavBadge count={item.badge} className="absolute -top-1.5 left-3" /> : null}
+                </span>
                 {item.label}
               </Link>
             </li>

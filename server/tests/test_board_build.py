@@ -51,11 +51,11 @@ def cards_by_number(board):
 def test_default_template_columns(project, engine, runtime):
     board = build_board(project, engine, runtime, "default")
     assert [c.title for c in board.columns] == [
-        "Backlog", "Ready", "Planner", "Research", "Coder", "Review", "Run tests", "Lint", "All reviews · 4", "Done", "Failed",
+        "Backlog", "Ready", "Planner", "Research", "Coder", "Review", "Run tests", "Lint", "Typecheck", "All reviews · 4", "Done", "Failed",
     ]
     assert [c.id for c in board.columns[:2]] == ["backlog", "ready"]
     assert (board.columns[5].id, board.columns[5].kind) == ("review", "review")
-    group = board.columns[8]
+    group = board.columns[9]
     assert group.kind == "group" and group.id == "group:n_join"
     assert group.node_ids == ["n_rev_code", "n_rev_ui", "n_rev_ux", "n_rev_sec"]
     coder = board.columns[4]

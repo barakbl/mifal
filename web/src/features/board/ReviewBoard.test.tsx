@@ -110,6 +110,19 @@ describe('review helpers', () => {
   })
 })
 
+describe('Review column: environment problem', () => {
+  it('labels the chip', async () => {
+    const b = makeReviewBoard()
+    setup({
+      ...b,
+      cards: b.cards.map((c) => (c.number === 21 && c.run?.review ? { ...c, run: { ...c.run, review: { ...c.run.review, kind: 'environment' as const, node_name: 'Environment problem' } } } : c)),
+    })
+    const chip = await within(await screen.findByTestId('card-21')).findByText('Environment problem')
+    expect(chip).toHaveAttribute('data-kind', 'environment')
+    expect(reviewBadgeText('environment', 0)).toBe('Environment problem')
+  })
+})
+
 describe('Review column', () => {
   it('renders the column with badges, waiting time and Resuming…', async () => {
     setup(makeReviewBoard())

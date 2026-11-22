@@ -777,7 +777,7 @@ class RunEvent(BaseModel):
     ts: str
     type: Literal[
         "run.created", "run.started", "run.resumed", "run.finished", "step.started", "step.finished",
-        "run.waiting", "run.continued", "review.answered",
+        "run.waiting", "run.continued", "review.answered", "setup.finished",
         "label.added", "label.removed", "comment.created", "comment.updated", "pr.opened",
         "pr.replied", "git.commit", "git.push", "limit.hit", "error", "info",
     ]

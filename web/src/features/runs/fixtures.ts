@@ -239,3 +239,49 @@ export const trace: TraceEntry[] = (() => {
 export function stepDetail(step: StepRecord, over: Partial<StepDetail> = {}): StepDetail {
   return { step, output: '## Summary\n\n- changed `issues.py`\n- added tests', verdict: null, result: null, diff_files: null, trace_lines: trace.length, ...over }
 }
+
+// ---- phase 6: setup, check categories, repair, retro ----
+
+/** start, planner, tests (environment failure, baseline failed), Repair tests, tests (pass, profile), lint (skipped). */
+export function buildPhase6Steps(): StepRecord[] {
+  const base = buildSteps()
+  const [start, planner] = [base[0], base[1]]
+  const tests1: StepRecord = {
+    ...base[3], id: '03-run-tests', index: 3, parents: [planner.id], status: 'failed', outcome: 'fail',
+    check_kind: 'test', check_source: 'profile', failure_category: 'environment',
+    baseline: { base_sha: 'abc1234def5678', status: 'fail', summary: 'pytest: command not found', category: 'environment' },
+    summary: 'pytest: command not found',
+  }
+  const repair: StepRecord = {
+    ...base[3], id: '04-repair-run-tests', index: 4, node_type: 'repair', node_name: 'Repair Run tests', role: 'repairer', agent: null,
+    check_id: null, check_path: null, parents: [tests1.id], outcome: 'done', summary: 'Switched to python -m pytest',
+    repair: {
+      target: 'tests', applied: true, applied_summary: 'Check command is now python -m pytest -q', check_path: '.mifal/checks/run-tests.sh',
+      output: {
+        diagnosis_md: 'The `pytest` binary is not on the PATH inside the worktree.', cause: 'check_script', fix: 'check_command',
+        command: 'python -m pytest -q', env_needed: ['DATABASE_URL'], verified: true,
+        learnings: [{ title: 'Run tests with python -m pytest', body_md: 'x', destination: 'claude_md', section: 'Testing', memory_type: 'project', description: '' }],
+      },
+    },
+    files: { prompt: 'prompt.md', trace: 'trace.jsonl', output: 'output.md', verdict: null, diff: 'diff.patch', result: null, stdout: null, stderr: null },
+  }
+  const tests2: StepRecord = {
+    ...base[5], id: '05-run-tests', index: 5, parents: [repair.id], status: 'succeeded', outcome: 'pass',
+    check_kind: 'test', check_source: 'profile', failure_category: null, baseline: null, summary: '148 passed',
+  }
+  const lint: StepRecord = {
+    ...base[6], id: '06-lint', index: 6, parents: [tests2.id], status: 'skipped', outcome: 'pass', duration_ms: 0,
+    check_kind: 'lint', check_source: 'generic', summary: 'No lint command in this repo',
+    files: { prompt: null, trace: null, output: null, verdict: null, diff: null, result: null, stdout: null, stderr: null },
+  }
+  return [start, planner, tests1, repair, tests2, lint].map((s, i) => ({ ...s, index: i + 1 }))
+}
+
+export function buildPhase6Run(over: Partial<RunRecord> = {}): RunDetail {
+  return buildRun({
+    status: 'succeeded', finished_at: at(400), duration_ms: 400_000, base_branch: 'main', repairs: { tests: 1 },
+    setup: { status: 'pass', command: 'npm ci', exit_code: 0, started_at: at(0), duration_ms: 12_000, log: 'setup.log', summary: 'Installed' },
+    retro: { status: 'succeeded', cost_usd: 0.02, items: ['k1', 'k2'], error: null, finished_at: at(420) },
+    ...over,
+  }, buildPhase6Steps())
+}

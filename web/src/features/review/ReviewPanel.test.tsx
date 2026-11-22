@@ -9,7 +9,7 @@ import { installMemoryStorage } from './testStorage'
 
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { getStep: vi.fn(), answerReview: vi.fn(), closeReview: vi.fn(), moveIssue: vi.fn() } }
+  return { ...mod, api: { getRun: vi.fn(), getStep: vi.fn(), answerReview: vi.fn(), closeReview: vi.fn(), moveIssue: vi.fn() } }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -144,5 +144,48 @@ describe('ReviewPanel', () => {
     m.getStep.mockRejectedValue(new Error('boom'))
     renderWithProviders(<ReviewPanel open onOpenChange={() => {}} number={7} ticket="7" seq={2} stepId="05-ask" />)
     expect(await screen.findByTestId('review-error')).toHaveTextContent('boom')
+  })
+})
+
+describe('environment review', () => {
+  const env = (over: Partial<StepReview> = {}) => review({
+    kind: 'environment', questions: [], target: 'tests', diagnosis_md: 'The **pytest** binary is missing.', env_needed: ['DATABASE_URL', 'API_KEY'], ...over,
+  })
+  const openEnv = (r = env()) => {
+    m.getRun.mockResolvedValue({ record: { steps: [{ node_id: 'tests', node_type: 'check', node_name: 'Run tests' }] } })
+    return open(r)
+  }
+
+  it('titles the panel with the check name and shows the diagnosis and env names', async () => {
+    openEnv()
+    expect(await screen.findByTestId('review-diagnosis')).toHaveTextContent('The pytest binary is missing.')
+    await waitFor(() => expect(screen.getByTestId('review-title')).toHaveTextContent('Environment problem: Run tests'))
+    expect(screen.getByTestId('review-env-needed')).toHaveTextContent('DATABASE_URL')
+    expect(screen.getByTestId('review-env-needed')).toHaveTextContent('API_KEY')
+    expect(screen.getByTestId('review-env-settings')).toHaveAttribute('href', '/r/test/settings')
+  })
+
+  it('titles a setup problem', async () => {
+    openEnv(env({ target: '__setup__' }))
+    await waitFor(() => expect(screen.getByTestId('review-title')).toHaveTextContent('Environment problem: setup'))
+  })
+
+  it('Retry check answers with no answers and the note, with nothing typed', async () => {
+    m.answerReview.mockResolvedValue({})
+    const { onOpenChange } = openEnv()
+    const retry = await screen.findByTestId('review-send')
+    expect(retry).toHaveTextContent('Retry check')
+    expect(retry).toBeEnabled()
+    await userEvent.type(screen.getByTestId('review-note'), '  set the secrets ')
+    await userEvent.click(retry)
+    await waitFor(() => expect(m.answerReview).toHaveBeenCalledWith('test', 7, { answers: [], note: 'set the secrets' }))
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
+  })
+
+  it('keeps Close and Return to backlog', async () => {
+    openEnv(env({ env_needed: [] }))
+    expect(await screen.findByTestId('review-close')).toBeInTheDocument()
+    expect(screen.getByTestId('review-backlog')).toBeInTheDocument()
+    expect(screen.queryByTestId('review-env-needed')).toBeNull()
   })
 })

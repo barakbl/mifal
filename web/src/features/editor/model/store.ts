@@ -1,5 +1,6 @@
 import { createStore, type StoreApi } from 'zustand/vanilla'
 import type {
+  CheckKind,
   WorkflowGraph, NodeType, Outcome, Position, Effort,
 } from '@/lib/api/types'
 import type { WorkflowEdge, WorkflowNode } from './graph-types'
@@ -24,6 +25,7 @@ export type NodePatch = Partial<{
   agent: string | null
   model: string | null
   check_id: number | null
+  check_kind: CheckKind | null
   final_label: string | null
   /** start node only: where PR-feedback runs begin (null = default) */
   feedback_target: string | null
@@ -38,7 +40,7 @@ export type NodePatch = Partial<{
 }>
 
 /** Optional contract fields that may be absent from a stored node: patching them must still apply. */
-const OPTIONAL_KEYS: Record<string, readonly string[]> = { start: ['feedback_target'], agent: ['effort'] }
+const OPTIONAL_KEYS: Record<string, readonly string[]> = { start: ['feedback_target'], agent: ['effort'], check: ['check_kind'] }
 const patchable = (n: { type: string }, k: string) => k in n || !!OPTIONAL_KEYS[n.type]?.includes(k)
 
 export type EdgePatch = Partial<Pick<WorkflowEdge, 'label' | 'max_retries' | 'outcome'>>

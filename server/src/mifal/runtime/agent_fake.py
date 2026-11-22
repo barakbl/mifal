@@ -21,6 +21,11 @@ when `research` is in the schema's `next` enum), `[fake:ask]` (2 questions until
 match `question` (substring of the research question in the prompt) and `index` (research agent number, from the
 node name "<node> #N").
 
+Phase 6: the `repairer` role answers `cause=unknown, fix=none` unless its prompt contains `[fake:repair:<command>]`
+(then `fix=check_command` with that command); the `retro` role proposes one learning titled after the issue when the
+prompt contains `[fake:learn]` (otherwise none); the explorer's output also carries `install`, `env` (names from
+`.env.example`) and `setup_files`.
+
 `node` matches the node name or the agent file. Rules without a matching `text`/`structured` fall back to a
 role-based default (plan, coder summary, approving verdict, repository exploration).
 """
@@ -38,9 +43,13 @@ import yaml
 
 from ..schemas import (
     DetectedCommand,
+    EnvVarNote,
     ExplorerOutput,
     Finding,
+    LearningDraft,
+    RepairOutput,
     ResearchFinding,
+    RetroOutput,
     TokenUsage,
     TraceEntry,
     TraceResultData,
@@ -189,6 +198,8 @@ def _matches(match: dict[str, Any], req: AgentRequest) -> bool:
 _INDEX_RE = re.compile(r"#(\d+)\s*$")
 _QUESTION_RE = re.compile(r"## Your question \(#\d+\)\n\n(.*?)(?:\n\n## |\Z)", re.DOTALL)
 _RISK_RE = re.compile(r"\[fake:risk:(low|medium|high)\]")
+_REPAIR_RE = re.compile(r"\[fake:repair:([^\]\n]+)\]")
+_RETRO_TITLE_RE = re.compile(r"^(?:Issue: |# Issue #\d+: )(.+)$", re.MULTILINE)
 
 
 def _index_of(req: AgentRequest) -> int | None:
@@ -234,6 +245,8 @@ def _structured_text(structured: dict[str, Any]) -> str:
         return structured["plan_md"]
     if isinstance(structured.get("answer_md"), str):
         return structured["answer_md"]
+    if isinstance(structured.get("diagnosis_md"), str):
+        return structured["diagnosis_md"]
     try:
         return render_verdict_md(VerdictOutput.model_validate(structured))
     except ValueError:
@@ -295,8 +308,39 @@ def _role_default(req: AgentRequest) -> _Base:
         )
         return _Base(text="", structured=verdict.model_dump(mode="json", exclude_none=True),
                      tool_calls=[{"tool": "Bash", "input": {"command": "git diff HEAD~1"}, "output": "diff --git"}])
+    if req.role == "repairer":
+        return _repairer_default(req)
+    if req.role == "retro":
+        return _retro_default(req)
     return _Base(text="", structured=_explorer_output(req.cwd).model_dump(mode="json"),
                  tool_calls=[{"tool": "Glob", "input": {"pattern": "*"}, "output": "README.md"}])
+
+
+def _repairer_default(req: AgentRequest) -> _Base:
+    m = _REPAIR_RE.search(req.prompt)
+    if m:
+        out = RepairOutput(
+            diagnosis_md=f"The check command is wrong; `{m.group(1).strip()}` works.", cause="check_script",
+            fix="check_command", command=m.group(1).strip(), verified=True,
+        )
+    else:
+        out = RepairOutput(diagnosis_md="Could not find a fix for this environment problem.", cause="unknown", fix="none")
+    return _Base(
+        text="", structured=out.model_dump(mode="json"),
+        tool_calls=[{"tool": "Bash", "input": {"command": "which python3"}, "output": "/usr/bin/python3"}],
+    )
+
+
+def _retro_default(req: AgentRequest) -> _Base:
+    drafts: list[LearningDraft] = []
+    if "[fake:learn]" in req.prompt:
+        m = _RETRO_TITLE_RE.search(req.prompt)
+        title = (m.group(1) if m else "the run").replace("[fake:learn]", "").strip() or "the run"
+        drafts.append(LearningDraft(
+            title=f"Learning from {title}"[:120], body_md="Fake learning: run the tests with the repo's own script.",
+            destination="memory",
+        ))
+    return _Base(text="", structured=RetroOutput(learnings=drafts).model_dump(mode="json"))
 
 
 def _next_options(req: AgentRequest) -> list[str]:
@@ -357,7 +401,16 @@ def _explorer_output(cwd: Path) -> ExplorerOutput:
         commands.setdefault("test", DetectedCommand(command="pytest -q", confidence="medium"))
         commands.setdefault("lint", DetectedCommand(command="ruff check .", confidence="low"))
     name = cwd.name
+    install = DetectedCommand(command="echo fake-install", confidence="low", note="fake runner") if stack else None
+    env: list[EnvVarNote] = []
+    example = cwd / ".env.example"
+    if example.is_file():
+        for line in example.read_text(encoding="utf-8", errors="replace").splitlines():
+            key = line.split("=", 1)[0].strip().removeprefix("export ").strip()
+            if "=" in line and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", key):
+                env.append(EnvVarNote(name=key, purpose="from .env.example", required_for=["test"]))
     return ExplorerOutput(
+        install=install, env=env[:20], setup_files=[f for f in ("package.json", "pyproject.toml") if (cwd / f).is_file()],
         summary_md=f"# {name}\n\nA {' / '.join(stack) or 'software'} repository.\n",
         stack=stack,
         commands=commands,  # type: ignore[arg-type]

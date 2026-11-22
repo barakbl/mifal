@@ -106,4 +106,17 @@ describe('applyServerEvent', () => {
     await vi.advanceTimersByTimeAsync(200)
     expect(spy.mock.calls.map((c) => c[0]?.queryKey)).toEqual([qk.repos])
   })
+
+  it('knowledge refreshes the inbox and the nav badge; profile refreshes the profile only', async () => {
+    vi.useFakeTimers()
+    const qc = new QueryClient()
+    const spy = vi.spyOn(qc, 'invalidateQueries').mockResolvedValue()
+    applyServerEvent(qc, { type: 'knowledge', repo: 'a' })
+    await vi.advanceTimersByTimeAsync(200)
+    expect(spy.mock.calls.map((c) => c[0]?.queryKey)).toEqual([qk.knowledge('a'), qk.repos])
+    spy.mockClear()
+    applyServerEvent(qc, { type: 'profile', repo: 'a' })
+    await vi.advanceTimersByTimeAsync(200)
+    expect(spy.mock.calls.map((c) => c[0]?.queryKey)).toEqual([qk.profile('a')])
+  })
 })

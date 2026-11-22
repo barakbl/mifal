@@ -98,6 +98,8 @@ export function validateGraph(graph: WorkflowGraph, ctx: ValidationContext = {})
       push({ severity: 'error', code: 'agent-missing', nodeId: n.id, message: `"${label}" has no agent selected.` })
     }
     if (n.type === 'check') {
+      // a check kind follows the repo profile: there is no script to look up
+      if (n.check_kind) continue
       if (n.check_id == null) {
         push({ severity: 'error', code: 'check-missing', nodeId: n.id, message: `"${label}" has no check script selected.` })
       } else if (checkById) {

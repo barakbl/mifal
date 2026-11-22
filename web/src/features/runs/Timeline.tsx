@@ -1,13 +1,15 @@
 import { memo, useMemo } from 'react'
 import { ChevronRightIcon, ExternalLinkIcon, GitForkIcon } from 'lucide-react'
-import { NODE_META } from '@/features/editor/lib/node-meta'
+import { STEP_META } from '@/features/editor/lib/node-meta'
 import { StatusDot, StatusIcon, STATUS_META } from '@/components/run-status'
 import { Badge } from '@/components/ui/badge'
 import type { PrRef, ResearchAgentRecord, RunDetail, StepRecord } from '@/lib/api/types'
 import { elapsedMs, formatCost, formatDuration, useNow } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
+import { CheckSourceChip, FailureCategoryBadge } from './CheckInfo'
 import { RoleChip } from './common'
 import { availableTabs, buildTimeline, type AxisTick, type OutcomeChip, type TimelineRow } from './lib/model'
+import { SetupRow } from './SetupRow'
 import { StepDetailPanel } from './StepDetailPanel'
 import { VerdictChip } from './VerdictView'
 
@@ -98,11 +100,12 @@ interface RowProps {
   ticket: string
   seq: number
   pr: PrRef | null
+  base: string | null
 }
 
-const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, ticket, seq, pr }: RowProps) {
+const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, ticket, seq, pr, base }: RowProps) {
   const { step } = row
-  const meta = NODE_META[step.node_type]
+  const meta = STEP_META[step.node_type]
   const Icon = meta.icon
   const num = String(step.index).padStart(2, '0')
   const dur = step.status === 'running' ? elapsedMs(step.started_at, null, now ?? 0) : step.duration_ms
@@ -112,7 +115,7 @@ const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, tick
       <StatusIcon status={step.status} className="size-4" />
       <span className="font-mono text-xs text-muted-foreground tabular-nums">{num}</span>
       <span className={cn('flex size-5 shrink-0 items-center justify-center rounded-md', meta.tile)}><Icon className="size-3" aria-hidden /></span>
-      <span className="min-w-0 truncate text-sm font-medium">{step.node_name}</span>
+      <span className={cn('min-w-0 truncate text-sm font-medium', step.status === 'skipped' && 'text-muted-foreground')}>{step.node_name}</span>
     </>
   )
 
@@ -141,11 +144,12 @@ const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, tick
     )
   }
 
-  const expandable = availableTabs(step).length > 0 || !!step.error || step.node_type === 'research' || step.node_type === 'review'
+  const expandable = availableTabs(step).length > 0 || !!step.error || step.node_type === 'research' || step.node_type === 'review' || !!step.repair || (step.node_type === 'check' && (!!step.baseline || step.status === 'skipped'))
+  const skipped = step.status === 'skipped'
   const panelId = `panel-${step.id}`
   return (
     <li id={`step-${step.id}`} data-testid="step-row" data-step={step.id} className="scroll-mt-4">
-      <div className={cn('overflow-hidden rounded-lg border bg-card transition-shadow', expanded && 'shadow-sm ring-1 ring-foreground/5', step.status === 'running' && 'border-status-active/40', step.status === 'waiting' && 'border-brand/50', step.status === 'failed' && 'border-status-fail/40')}>
+      <div className={cn('overflow-hidden rounded-lg border bg-card transition-shadow', skipped && 'border-dashed bg-card/50', step.node_type === 'repair' && 'border-status-warn/30', expanded && 'shadow-sm ring-1 ring-foreground/5', step.status === 'running' && 'border-status-active/40', step.status === 'waiting' && 'border-brand/50', step.status === 'failed' && 'border-status-fail/40')}>
         <button
           type="button"
           data-testid="step-toggle"
@@ -164,7 +168,9 @@ const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, tick
               {step.max_attempts == null && step.attempt > 1 && (
                 <Badge variant="outline" className="h-[18px] px-1.5 font-mono text-[10.5px] font-normal text-muted-foreground">attempt {step.attempt}</Badge>
               )}
-              {step.role && !step.node_name.toLowerCase().startsWith(step.role) && <RoleChip role={step.role} />}
+              {step.role && !step.node_name.toLowerCase().startsWith(step.role) && step.node_type !== 'repair' && <RoleChip role={step.role} />}
+              {step.node_type === 'check' && !skipped && <CheckSourceChip step={step} />}
+              {step.node_type === 'check' && <FailureCategoryBadge category={step.failure_category} base={base} />}
               <span className="ml-auto flex shrink-0 items-center gap-2">
                 {step.verdict ? <VerdictChip verdict={step.verdict} /> : row.chip ? <Chip chip={row.chip} /> : null}
                 {expandable && <ChevronRightIcon className={cn('size-4 text-muted-foreground transition-transform motion-reduce:transition-none', expanded && 'rotate-90')} aria-hidden />}
@@ -184,7 +190,7 @@ const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, tick
         </button>
         {expanded && expandable && (
           <div id={panelId} className="border-t bg-background/40 px-3 py-3">
-            <StepDetailPanel ticket={ticket} seq={seq} step={step} />
+            <StepDetailPanel ticket={ticket} seq={seq} step={step} base={base} />
           </div>
         )}
       </div>
@@ -215,7 +221,7 @@ export function Timeline({ detail, expanded, onToggle }: TimelineProps) {
     return out
   }, [tl.rows])
 
-  if (r.steps.length === 0) return <p className="py-8 text-center text-sm text-muted-foreground">No steps yet.</p>
+  if (r.steps.length === 0 && !r.setup) return <p className="py-8 text-center text-sm text-muted-foreground">No steps yet.</p>
 
   const renderRow = (row: TimelineRow) => (
     <StepRow
@@ -228,6 +234,7 @@ export function Timeline({ detail, expanded, onToggle }: TimelineProps) {
       ticket={r.ticket}
       seq={r.seq}
       pr={r.pr}
+      base={r.base_branch}
     />
   )
   return (
@@ -240,6 +247,8 @@ export function Timeline({ detail, expanded, onToggle }: TimelineProps) {
           ))}
         </div>
       </div>
+      {r.setup && <div className="mb-1.5"><SetupRow setup={r.setup} ticket={r.ticket} seq={r.seq} /></div>}
+      {r.steps.length === 0 && <p className="py-6 text-center text-sm text-muted-foreground">No steps yet.</p>}
       <ol className="space-y-1.5">
         {segments.map((seg) =>
           seg.group ? (

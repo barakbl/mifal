@@ -43,3 +43,16 @@ describe('TemplateThumbnail', () => {
     expect(screen.getAllByTestId('thumb-edge')).toHaveLength(1)
   })
 })
+
+describe('TemplateThumbnail kinds', () => {
+  it('marks check nodes that follow the profile with their kind', () => {
+    const check = { id: 'c', type: 'check', name: 'Tests', position: { x: 100, y: 0 }, check_id: null, check_kind: 'typecheck' } as WorkflowGraph['nodes'][number]
+    const plain = { id: 'p', type: 'check', name: 'Script', position: { x: 200, y: 0 }, check_id: null } as WorkflowGraph['nodes'][number]
+    render(<TemplateThumbnail graph={{ nodes: [node('a', 'start', 0, 0), check, plain], edges: [] }} />)
+    expect(layoutThumbnail({ nodes: [check, plain], edges: [] }).nodes.map((n) => n.kind)).toEqual(['typecheck', undefined])
+    const marks = screen.getAllByTestId('thumb-kind')
+    expect(marks).toHaveLength(1)
+    expect(marks[0]).toHaveTextContent('TC')
+    expect(screen.getAllByTestId('thumb-node').find((n) => n.getAttribute('data-kind'))).toHaveAttribute('data-kind', 'typecheck')
+  })
+})

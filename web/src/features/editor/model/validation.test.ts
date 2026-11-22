@@ -48,6 +48,14 @@ describe('validateGraph', () => {
     expect(c.filter((x) => x === 'duplicate-name')).toHaveLength(2)
   })
 
+  it('accepts a check node that has a kind and no script', () => {
+    const f = sampleGraph()
+    const check = f.nodes[3]
+    if (check.type === 'check') { check.check_id = null; check.check_kind = 'test' }
+    expect(codes(f)).not.toContain('check-missing')
+    expect(validateGraph(f, { checks })).toEqual([])
+  })
+
   it('requires agent and check fields', () => {
     const f = sampleGraph()
     const agent = f.nodes[1]

@@ -1,6 +1,6 @@
 import { memo } from 'react'
 import { CheckIcon, ChevronRightIcon, CircleDashedIcon, HandIcon, XIcon } from 'lucide-react'
-import { NODE_META } from '@/features/editor/lib/node-meta'
+import { STEP_META } from '@/features/editor/lib/node-meta'
 import type { RunRecord } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import type { ChipState, FlowColumn, FlowNode } from './lib/model'
@@ -33,7 +33,7 @@ function StateMark({ state }: { state: ChipState }) {
 }
 
 function Chip({ node, onSelect }: { node: FlowNode; onSelect: (stepId: string) => void }) {
-  const meta = NODE_META[node.type]
+  const meta = STEP_META[node.type]
   const Icon = meta.icon
   return (
     <button

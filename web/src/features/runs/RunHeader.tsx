@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  ChevronDownIcon, CircleAlertIcon, ClockIcon, CoinsIcon, ExternalLinkIcon, FolderIcon, GitBranchIcon, GitPullRequestIcon,
+  BookOpenIcon, ChevronDownIcon, CircleAlertIcon, ClockIcon, CoinsIcon, ExternalLinkIcon, FolderIcon, GitBranchIcon, GitPullRequestIcon,
   HourglassIcon, MessageSquareReplyIcon, PlayIcon, RotateCcwIcon, SquareIcon, StepForwardIcon, TimerIcon,
 } from 'lucide-react'
+import { Link } from 'react-router'
 import { toast } from 'sonner'
 import { StatusBadge, StatusDot } from '@/components/run-status'
 import { ReviewPanel } from '@/features/review/ReviewPanel'
@@ -21,7 +22,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { api, qk } from '@/lib/api/client'
 import type { RunDetail, RunSummary } from '@/lib/api/types'
 import { formatCost, formatDuration, formatRelative, formatTokens, runWaitedMs, runWorkMs, useNow } from '@/lib/format-run'
-import { useRepoId } from '@/lib/repo'
+import { repoPath, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { copyText, CopyButton, Tip } from './common'
 import { describeError, outcomeLine } from './lib/model'
@@ -61,6 +62,23 @@ export function RunPicker({ runs, current, onSelect }: { runs: RunSummary[]; cur
         ))}
       </DropdownMenuContent>
     </DropdownMenu>
+  )
+}
+
+/** "N learnings proposed" (links to the Knowledge inbox) and a quiet retro status. */
+function RetroLine({ retro, repo }: { retro: NonNullable<RunDetail['record']['retro']>; repo: string }) {
+  const n = retro.items.length
+  if (n === 0 && retro.status !== 'running' && retro.status !== 'failed') return null
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm" data-testid="run-retro" data-status={retro.status}>
+      {n > 0 && (
+        <Link to={repoPath(repo, '/knowledge')} data-testid="run-learnings" className="inline-flex items-center gap-1.5 rounded font-medium text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/50">
+          <BookOpenIcon className="size-3.5" aria-hidden />{n} {n === 1 ? 'learning' : 'learnings'} proposed
+        </Link>
+      )}
+      {retro.status === 'running' && <span className="text-xs text-muted-foreground" data-testid="retro-status">Reviewing what this run learned…</span>}
+      {retro.status === 'failed' && <span className="text-xs text-muted-foreground" data-testid="retro-status" title={retro.error ?? undefined}>Learning review failed</span>}
+    </div>
   )
 }
 
@@ -199,6 +217,8 @@ export function RunHeader({
           </span>
         )}
       </div>
+
+      {r.retro && <RetroLine retro={r.retro} repo={repo} />}
 
       <div className="flex flex-wrap items-center gap-2">
         {r.status === 'succeeded' && r.pr && (

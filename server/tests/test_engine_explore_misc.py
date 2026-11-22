@@ -34,7 +34,7 @@ def test_explore_pipeline(tmp_path):
         await h.rt.run_until_idle(30)
         rec = h.rt.index.load("explore", 1)
         assert rec.status == "succeeded", rec.error
-        assert [s.id for s in rec.steps] == ["01-explore", "02-materialize"]
+        assert [s.id for s in rec.steps] == ["01-explore", "02-verify", "03-materialize"]
         assert rec.steps[0].role == "explorer" and rec.steps[0].status == "succeeded"
         assert rec.explore and rec.explore.workflow_id and rec.explore.files
         assert rec.worktree is None and rec.branch is None

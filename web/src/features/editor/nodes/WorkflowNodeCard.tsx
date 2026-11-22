@@ -5,7 +5,7 @@ import { cn } from '@/lib/utils'
 import { RESEARCH_DEFAULT_MODEL, type Outcome } from '@/lib/api/types'
 import { useEditor, useEditorShallow, useView } from '../lib/context'
 import { useAgents, useChecks } from '../lib/queries'
-import { NODE_META, OUTCOME_COLOR } from '../lib/node-meta'
+import { checkKindSubtitle, NODE_META, OUTCOME_COLOR } from '../lib/node-meta'
 import { OUTCOME_LABEL, outcomesFor } from '../model/connection'
 import { useEditorUi } from '../lib/ui-store'
 import type { FlowNode } from '../model/mapping'
@@ -34,6 +34,7 @@ function useSubtitle(node: FlowNode['data']['node']): { text: string; muted?: bo
       return { text: `${node.agent}${model ? ` · ${model}` : ''}${effort ? ` · ${effort}` : ''}` }
     }
     case 'check': {
+      if (node.check_kind) return { text: checkKindSubtitle(node.check_kind) }
       if (node.check_id == null) return { text: 'No check selected', muted: true }
       const c = checks?.find((x) => x.id === node.check_id)
       if (!c) return { text: checks ? `#${node.check_id} (unknown)` : `#${node.check_id}`, warn: !!checks }

@@ -6,27 +6,38 @@ check scripts, tailored agent copies and a new *inactive* workflow. It never act
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
+import logging
+import os
 import re
 import shlex
+import signal
 import stat
 import subprocess
+import time
 from datetime import datetime, timezone
 from importlib import resources
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import yaml
 from sqlalchemy import Engine
 from sqlmodel import Session
 
+from . import profile as profile_mod
 from .agents import parse_frontmatter
 from .checks import scan_checks
 from .config import Project
-from .runtime.paths import slugify
+from .runtime.paths import EXPLORE_TICKET, RuntimePaths, slugify
 from .schemas import (
     ExploreResult,
     ExplorerOutput,
+    KnowledgeSource,
+    RepoProfile,
+    RunRef,
+    VerifiedCommand,
     WorkflowGraph,
     WorkflowMeta,
 )
@@ -36,6 +47,11 @@ from .workflows import WorkflowStore
 
 if TYPE_CHECKING:  # pragma: no cover
     from .runtime.brief import Brief
+    from .runtime.ports import Git, Ports
+
+log = logging.getLogger("mifal.explorer")
+
+ExploreMode = Literal["full", "verify"]
 
 EXPLORER_AGENT = "agent-explorer.md"
 
@@ -248,8 +264,44 @@ def _other_manifests(root: Path) -> str:
     return ", ".join(n for n in names if (root / n).exists())
 
 
-def explorer_brief(project: Project) -> "Brief":
-    """System prompt = explorer agent body; prompt = cheap repo facts + task + output contract."""
+def _previous_profile_text(previous: RepoProfile) -> str:
+    lines = [f"status: {previous.status}"]
+    if previous.base_sha:
+        lines.append(f"verified at: {previous.base_branch or '?'} @ {previous.base_sha[:7]}")
+    rows = ([previous.install] if previous.install else []) + [previous.commands[k] for k in profile_mod.KINDS
+                                                               if k in previous.commands]
+    for c in rows:
+        extra = f" ({c.note})" if c.note else ""
+        lines.append(f"- {c.kind}: `{c.command}` -> {c.status}" + (f", exit {c.exit_code}" if c.exit_code is not None
+                                                                  else "") + extra)
+        if c.status in ("fail", "error") and c.output_tail.strip():
+            lines.append("  last output:\n  " + c.output_tail.strip()[-600:].replace("\n", "\n  "))
+    if previous.env:
+        lines.append("env names: " + ", ".join(e.name for e in previous.env))
+    return "\n".join(lines)
+
+
+_RUN_AND_VERIFY = (
+    "## Run and verify\n\n"
+    "You work in a throwaway checkout of the base branch (your working directory). Do not only read: actually "
+    "run things.\n\n"
+    "1. Run the install command first, then every command you will report (`test`, `lint`, `typecheck`, "
+    "`build`), exactly as you will write it in the output.\n"
+    "2. Iterate until each command works, or you can show it is broken on the base branch. A failing command "
+    "is still a finding: report it with a `note` saying why it fails.\n"
+    "3. Commands must run from the repository root, non-interactively, without watch mode.\n"
+    "4. Prefer the exact commands CI runs (`.github/workflows`).\n"
+    "5. Never run anything that talks to live services, deploys, or touches production data. Heed the "
+    "warnings in the README and CLAUDE.md. Use the repo's test config or a harmless env value instead.\n"
+    "6. Long commands: use Monitor or TaskOutput rather than sleeping. Report the rough duration in `note`.\n"
+    "7. Report the names (never the values) of environment variables the commands need, in `env`.\n"
+)
+
+
+def explorer_brief(project: Project, mode: ExploreMode = "full", previous: RepoProfile | None = None) -> "Brief":
+    """System prompt = explorer agent body; prompt = cheap repo facts + task + output contract.
+
+    `mode="verify"` re-checks the commands of `previous` (the existing profile) instead of exploring from scratch."""
     from .runtime.brief import Brief
 
     _, body = _split_frontmatter(_agent_text(project, EXPLORER_AGENT))
@@ -268,26 +320,53 @@ def explorer_brief(project: Project) -> "Brief":
         text = _read(readme, _README_BYTES)
         sections.append((f"{readme.name} (first 3 KB)", text))
     facts = "\n\n".join(f"### {t}\n\n{b}" for t, b in sections if b.strip())
-    prompt = (
-        "# Explore this repository\n\n"
-        "## Facts gathered so far\n\n"
-        f"{facts}\n\n"
-        "## Your task\n\n"
-        "Inspect the repository (read-only) and verify and extend the facts above. Find out how it is built, "
-        "run, tested and linted, and what its conventions are. Do not modify files.\n\n"
+    has_claude_md = (root / "CLAUDE.md").is_file()
+    if mode == "verify":
+        prev = _previous_profile_text(previous) if previous else "(no previous profile)"
+        task = (
+            "## Your task: re-verify\n\n"
+            "The setup files of this repository changed on the base branch, or someone asked to re-verify. "
+            "The profile below describes how the repository was run before. Re-run the install and each of "
+            "these commands in your working directory. Fix the ones that no longer work, add commands that "
+            "now exist and drop commands that are gone. Do not rewrite `summary_md` beyond one short "
+            "sentence on what changed.\n\n"
+            f"### Previous profile\n\n{prev}\n\n" + _RUN_AND_VERIFY
+        )
+    else:
+        task = (
+            "## Your task\n\n"
+            "Inspect the repository and verify and extend the facts above. Find out how it is built, "
+            "run, tested and linted, and what its conventions are. Do not modify tracked files.\n\n"
+            + _RUN_AND_VERIFY
+        )
+    contract = (
         "## Output contract\n\n"
         "Return `ExplorerOutput` as structured output:\n\n"
         "- `summary_md`: the `repo.md` every agent will read: structure, stack, how to run and test, "
         "conventions, gotchas. Under about 6 KB.\n"
         "- `stack`: short tags.\n"
-        "- `commands`: any of `test`, `lint`, `typecheck`, `build`, each `{command, confidence}`; "
-        "only commands you have evidence for (scripts, Makefile targets, CI, tool config). Runnable from the "
-        "repository root, non-interactive.\n"
+        "- `install`: `{command, confidence, note}` for the dependency install, or omit when none is needed.\n"
+        "- `commands`: any of `test`, `lint`, `typecheck`, `build`, each `{command, confidence, note}`; "
+        "only commands you ran or have evidence for (scripts, Makefile targets, CI, tool config). Runnable from "
+        "the repository root, non-interactive.\n"
+        "- `env`: environment variable names the repo needs, each `{name, purpose, required_for, secret}`. "
+        "Names only, never values.\n"
+        "- `setup_files`: extra repo-relative paths or globs whose change means install or the commands must be "
+        "re-verified (lockfiles and manifests are already covered).\n"
         "- `conventions_md`: extra conventions (may be empty).\n"
         "- `role_notes`: short notes for `planner`, `coder`, `reviewer`.\n"
         "- `reviewers`: subset of `code`, `ui`, `ux`, `security`; skip `ui` and `ux` when there is no user "
         "interface.\n"
+        + (
+            "- `claude_md`: leave empty, the repository already has a CLAUDE.md.\n"
+            if has_claude_md else
+            "- `claude_md`: a public-safe CLAUDE.md draft for this repo (commands, layout, conventions, "
+            "gotchas; no secrets, hosts or personal details).\n"
+        )
+        + "- `learnings`: other reusable facts (deploy notes, local gotchas); each `{title, body_md, destination, "
+        "section}`, destination `memory` for anything private, `claude_md` otherwise.\n"
     )
+    prompt = f"# Explore this repository\n\n## Facts gathered so far\n\n{facts}\n\n{task}\n{contract}"
     return Brief(system_prompt=body.strip(), prompt=prompt)
 
 
@@ -304,14 +383,17 @@ _CHECK_TEMPLATE = """\
 set -u
 
 emit() {{
-  python3 - "$1" "$2" "$3" "$4" <<'PY'
+  python3 - "$1" "$2" "$3" "$4" "${{5:-}}" <<'PY'
 import json, sys
-status, summary, command, output = sys.argv[1:5]
-print(json.dumps({{
+status, summary, command, output, category = sys.argv[1:6]
+result = {{
     "status": status,
     "summary": summary,
     "details": {{"command": command, "output_tail": output[-4000:]}},
-}}))
+}}
+if category:
+    result["category"] = category
+print(json.dumps(result))
 PY
 }}
 
@@ -324,7 +406,7 @@ code=$?
 if [ "$code" -eq 0 ]; then
   emit "pass" {pass_summary} "$cmd" "$output"
 elif [ "$code" -eq 127 ]; then
-  emit "fail" "Command not found (is the tool installed?)" "$cmd" "$output"
+  emit "fail" "Command not found (is the tool installed?)" "$cmd" "$output" "environment"
 else
   emit "fail" "{fail_summary} (exit code $code)" "$cmd" "$output"
 fi
@@ -332,7 +414,8 @@ exit 0
 """
 
 
-def _check_script(kind: str, command: str, repo: str) -> str:
+def check_script(kind: str, command: str, repo: str) -> str:
+    """The JSON-emitting check script for `command` (exit code 127 sets `"category": "environment"`)."""
     return _CHECK_TEMPLATE.format(
         kind=kind,
         repo=repo.replace("\n", " "),
@@ -341,6 +424,9 @@ def _check_script(kind: str, command: str, repo: str) -> str:
         pass_summary=shlex.quote(_PASS_SUMMARY[kind]),
         fail_summary=_FAIL_SUMMARY[kind],
     )
+
+
+_check_script = check_script  # earlier name
 
 
 def _tailored_agent(project: Project, base_file: str, slug: str, repo: str, notes: str | None) -> tuple[str, str]:
@@ -381,7 +467,6 @@ def _pick_slug(store: WorkflowStore, base: str) -> str:
 def _tailored_graph(
     template: WorkflowGraph,
     slug: str,
-    check_ids: dict[str, int | None],
     chain: list[tuple[str, str]],
     reviewers: list[str],
     agent_files: dict[str, str],
@@ -413,11 +498,11 @@ def _tailored_graph(
     edge("n_plan", "n_code", "done", "mifal:coding")
 
     prev, prev_outcome = "n_code", "done"
-    for kind, path in chain:
+    for kind, _path in chain:
         col += 1
         nid = f"n_{kind}"
         nodes.append({"id": nid, "type": "check", "name": _KIND_TITLE[kind], "position": {"x": x(), "y": 0},
-                      "check_id": check_ids.get(path)})
+                      "check_kind": kind})
         edge(prev, nid, prev_outcome)
         edge(nid, "n_code", "fail", "mifal:fixing", 3)
         prev, prev_outcome = nid, "pass"
@@ -464,89 +549,334 @@ def _repo_md(out: ExplorerOutput) -> str:
     return "\n\n".join(parts) + "\n"
 
 
-def materialize(project: Project, out: ExplorerOutput, engine: Engine, step_dir: Path) -> ExploreResult:
-    """Write everything described in docs/phase2.md §9. The suggested flow becomes a new INACTIVE workflow
-    (`explored`, deduped) with the tailored graph as v1; nothing is ever activated."""
+# --------------------------------------------------------------------------------------------
+# verify (docs/repo-knowledge.md §2)
+# --------------------------------------------------------------------------------------------
+
+_OUTPUT_TAIL = 4 * 1024
+_INSTALL_LOG_CAP = 256 * 1024
+_EXIT_CODE_RE = re.compile(r"exit code (\d+)")
+_COMMAND_KINDS = profile_mod.KINDS
+
+
+def _step_source(step_dir: Path) -> KnowledgeSource | None:
+    """The explore run/step a step folder belongs to (`.../explore/runs/<seq>/steps/<step>`)."""
+    seq = step_dir.parent.parent.name
+    if not seq.isdigit():
+        return None
+    return KnowledgeSource(ticket=EXPLORE_TICKET, seq=int(seq), step=step_dir.name, node_name="Explore")
+
+
+def _tail(text: str, limit: int = _OUTPUT_TAIL) -> str:
+    return text[-limit:]
+
+
+def plan_check_paths(project: Project, kinds: list[str], mode: ExploreMode, slug: str | None = None) -> dict[str, str]:
+    """Where each kind's check script goes (relative to `.mifal/checks/`).
+
+    verify mode: the path the existing profile already uses (overwritten in place, with history); a kind the profile
+    does not know yet, and every kind in full mode, gets a fresh `<slug>-<kind>.sh` that never overwrites."""
+    prev = profile_mod.load_profile(project) if mode == "verify" else None
+    slug = slug or repo_slug(project)
+    out: dict[str, str] = {}
+    for kind in kinds:
+        existing = prev.commands.get(kind) if prev else None  # type: ignore[call-overload]
+        if existing and existing.check_path and existing.check_path not in profile_mod.GENERIC_CHECKS.values():
+            out[kind] = existing.check_path
+            continue
+        base, n = slug, 2
+        while (project.checks_dir / f"{base}-{kind}.sh").exists():
+            base = f"{slug}-{n}"
+            n += 1
+        out[kind] = f"{base}-{kind}.sh"
+    return out
+
+
+async def run_install(command: str, cwd: Path, env: dict[str, str], timeout_s: int) -> tuple[int | None, str, str | None]:
+    """(exit code, combined output, error). Own process group; killed on timeout or cancellation."""
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "bash", "-c", command, cwd=str(cwd), env={**os.environ, **env}, stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, start_new_session=True,
+        )
+    except OSError as e:
+        return None, "", f"could not start install: {e}"
+    assert proc.stdout is not None
+    buf = bytearray()
+
+    async def drain() -> None:
+        assert proc.stdout is not None
+        while chunk := await proc.stdout.read(65536):
+            buf.extend(chunk)
+            if len(buf) > _INSTALL_LOG_CAP:
+                del buf[: len(buf) - _INSTALL_LOG_CAP]
+
+    async def kill() -> None:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        if proc.returncode is None:
+            await proc.wait()
+
+    reader = asyncio.create_task(drain())
+    error: str | None = None
+    try:
+        try:
+            await asyncio.wait_for(proc.wait(), timeout=timeout_s)
+        except asyncio.TimeoutError:
+            error = f"timeout after {timeout_s}s"
+            await kill()
+        try:
+            await asyncio.wait_for(asyncio.shield(reader), timeout=5)
+        except asyncio.TimeoutError:  # a leftover child still holds the pipe
+            await kill()
+    except asyncio.CancelledError:
+        await asyncio.shield(kill())
+        raise
+    finally:
+        if not reader.done():
+            reader.cancel()
+    return proc.returncode, buf.decode("utf-8", errors="replace"), error
+
+
+async def verify(
+    project: Project, out: ExplorerOutput, worktree: Path, ports: "Ports", env: dict[str, str], step_dir: Path,
+    timeout_s: int, *, mode: ExploreMode = "full",
+) -> list[VerifiedCommand]:
+    """Run the install command, then every detected command through the *exact* check script `materialize` will
+    write (rendered into `step_dir/scripts/`). Returns one `VerifiedCommand` per command (install first); also
+    written to `step_dir/verify.json`. Pass `mode="verify"` so check paths match what a verify-mode materialize writes.
+
+    A failed install skips the commands (`status="skipped"`). Never raises for command failures."""
+    from .runtime.ports import CheckRequest
+
+    redact_values = [v for v in env.values() if len(v) >= 3]
+
+    def redact(text: str) -> str:
+        for v in sorted(set(redact_values), key=len, reverse=True):
+            text = text.replace(v, "«redacted»")
+        return profile_mod.redact_text(project, text)
+
+    results: list[VerifiedCommand] = []
+    install_ok = True
+    if out.install and out.install.command.strip():
+        started = time.monotonic()
+        code, output, error = await run_install(out.install.command.strip(), worktree, env, timeout_s)
+        output = redact(output)
+        atomic_write(step_dir / "install.log", output)
+        install_ok = code == 0 and error is None
+        results.append(VerifiedCommand(
+            kind="install", command=out.install.command.strip(), exit_code=code,
+            status="pass" if install_ok else ("error" if code is None or error else "fail"),
+            duration_ms=int((time.monotonic() - started) * 1000), output_tail=_tail(output.strip()),
+            confidence=out.install.confidence, note=out.install.note or (error or ""),
+        ))
+
+    repo = repo_name(project)
+    kinds = [k for k in _COMMAND_KINDS if (c := out.commands.get(k)) and c.command.strip()]  # type: ignore[call-overload]
+    paths = plan_check_paths(project, kinds, mode, _pick_file_slug(project, repo_slug(project)) if mode == "full" else None)
+    scripts = step_dir / "scripts"
+    for kind in kinds:
+        det = out.commands[kind]  # type: ignore[index]
+        command = det.command.strip()
+        rel = paths[kind]
+        base = VerifiedCommand(kind=kind, command=command, check_path=rel, confidence=det.confidence, note=det.note)  # type: ignore[arg-type]
+        if not install_ok:
+            results.append(base.model_copy(update={"status": "skipped", "note": det.note or "Skipped: install failed"}))
+            continue
+        script = scripts / Path(rel).name
+        atomic_write(script, check_script(kind, command, repo))
+        script.chmod(script.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        check_dir = step_dir / "checks" / kind
+        check_dir.mkdir(parents=True, exist_ok=True)
+        res = await ports.checks.run(CheckRequest(
+            script=script, cwd=worktree, step_dir=check_dir, timeout_s=timeout_s, env=dict(env)))
+        m = _EXIT_CODE_RE.search(res.summary)
+        exit_code = int(m.group(1)) if m else (127 if res.category == "environment" else res.exit_code)
+        if res.status == "pass":
+            exit_code, status = 0, "pass"
+        else:
+            status = "error" if res.error else "fail"
+        output = redact(str(res.details.get("output_tail") or res.error or res.summary))
+        results.append(base.model_copy(update={
+            "status": status, "exit_code": exit_code, "duration_ms": res.duration_ms or None,
+            "output_tail": _tail(output.strip()),
+        }))
+
+    atomic_write(step_dir / "verify.json", json.dumps([r.model_dump(mode="json") for r in results], indent=2) + "\n")
+    return results
+
+
+def profile_status(results: list[VerifiedCommand]) -> str:
+    """`verified` / `partial` / `failed` from verify results (§1)."""
+    install = next((r for r in results if r.kind == "install"), None)
+    cmds = [r for r in results if r.kind != "install"]
+    if install is not None and install.status != "pass":
+        return "failed"
+    passed = [r for r in cmds if r.status == "pass"]
+    if not passed:
+        return "failed"
+    return "verified" if len(passed) == len(cmds) else "partial"
+
+
+# --------------------------------------------------------------------------------------------
+# materialize
+# --------------------------------------------------------------------------------------------
+
+
+def _build_profile(
+    project: Project, out: ExplorerOutput, paths: dict[str, str], verified: list[VerifiedCommand] | None,
+    step_dir: Path, base_branch: str | None, base_sha: str | None, git: "Git | None",
+) -> RepoProfile:
+    by_kind = {v.kind: v for v in (verified or [])}
+    commands: dict[Any, VerifiedCommand] = {}
+    for kind, rel in paths.items():
+        det = out.commands[kind]  # type: ignore[index]
+        v = by_kind.get(kind)
+        commands[kind] = (v or VerifiedCommand(
+            kind=kind, command=det.command.strip(), confidence=det.confidence, note=det.note,  # type: ignore[arg-type]
+        )).model_copy(update={"check_path": rel})
+    install = by_kind.get("install")
+    if install is None and out.install and out.install.command.strip():
+        install = VerifiedCommand(kind="install", command=out.install.command.strip(),
+                                  confidence=out.install.confidence, note=out.install.note)
+    status = profile_status(verified) if verified is not None else "unverified"
+    # the verified list is authoritative for statuses; commands it did not cover stay unverified
+    prof = RepoProfile(
+        status=status,  # type: ignore[arg-type]
+        verified_at=iso(datetime.now(timezone.utc)) if verified is not None else None,
+        base_branch=base_branch, base_sha=base_sha, install=install, commands=commands, env=list(out.env),
+    )
+    prof.setup_files = profile_mod.setup_globs(RepoProfile(status="unverified", setup_files=list(out.setup_files)))
+    ref = base_sha or (f"origin/{base_branch}" if base_branch else None)
+    if git is not None and ref:
+        try:
+            prof.setup_fingerprint = profile_mod.setup_fingerprint(git, ref, prof.setup_files)
+        except Exception as exc:  # noqa: BLE001 - an unknown ref leaves the fingerprint unknown
+            log.warning("could not fingerprint setup files at %s: %s", ref, exc)
+    source = _step_source(step_dir)
+    if source is not None:
+        prof.explore_run = RunRef(ticket=source.ticket, seq=source.seq)
+    return prof
+
+
+def _knowledge(project: Project, out: ExplorerOutput, step_dir: Path) -> list[str]:
+    """Pending knowledge items for the CLAUDE.md draft and the learnings; [] when the store is unavailable."""
+    ids: list[str] = []
+    if not (out.claude_md.strip() or out.learnings):
+        return ids
+    try:
+        from .knowledge import KnowledgeStore
+
+        store = KnowledgeStore(project)
+        source = _step_source(step_dir)
+        if out.claude_md.strip():
+            item = store.add_claude_md_draft(out.claude_md, source)
+            if item:
+                ids.append(item)
+        if out.learnings:
+            ids.extend(store.add_drafts(list(out.learnings), source))
+    except Exception as exc:  # noqa: BLE001 - knowledge must never fail an explore
+        log.warning("could not store explorer knowledge items: %s", exc)
+    return ids
+
+
+def materialize(
+    project: Project, out: ExplorerOutput, engine: Engine, step_dir: Path, *, mode: ExploreMode = "full",
+    verified: list[VerifiedCommand] | None = None, base_branch: str | None = None, base_sha: str | None = None,
+    git: "Git | None" = None,
+) -> ExploreResult:
+    """Write everything described in docs/repo-knowledge.md §2 (and docs/phase2.md §9).
+
+    Always: `context/profile.json` (fingerprinted when `git` and a base are given), the check scripts and the
+    knowledge items. In verify mode the profile's scripts are overwritten in place (old copies in
+    `.mifal/checks/.history/`) and nothing else is written. In full mode also `context/repo.md`, tailored agents
+    and a new INACTIVE workflow `explored` (deduped) with check nodes by `check_kind`; nothing is ever activated."""
     store = WorkflowStore(project)
     repo = repo_name(project)
     slug = _pick_file_slug(project, repo_slug(project))
-    wf_id = _pick_slug(store, "explored")
     written: list[Path] = []
 
-    # 1. context/repo.md (explicit explore: overwrite)
-    repo_md = project.mifal_dir / "context" / "repo.md"
-    atomic_write(repo_md, _repo_md(out))
-    written.append(repo_md)
+    # 1. context/repo.md (full explore only; explicit explore: overwrite)
+    if mode == "full":
+        repo_md = project.mifal_dir / "context" / "repo.md"
+        atomic_write(repo_md, _repo_md(out))
+        written.append(repo_md)
 
-    # 2. check scripts
-    check_paths: dict[str, str] = {}
-    for kind in ("test", "lint", "typecheck", "build"):
-        cmd = out.commands.get(kind)  # type: ignore[call-overload]
-        if not cmd or not cmd.command.strip():
-            continue
-        rel = f"{slug}-{kind}.sh"
-        _write_exec(project.checks_dir / rel, _check_script(kind, cmd.command, repo))
-        check_paths[kind] = rel
-        written.append(project.checks_dir / rel)
+    # 2. check scripts (+ history in place)
+    kinds = [k for k in _COMMAND_KINDS if (c := out.commands.get(k)) and c.command.strip()]  # type: ignore[call-overload]
+    paths = plan_check_paths(project, kinds, mode, slug if mode == "full" else None)
+    for kind in kinds:
+        profile_mod.write_check_script(project, paths[kind], check_script(kind, out.commands[kind].command, repo))  # type: ignore[index]
+        written.append(project.checks_dir / paths[kind])
     with Session(engine) as session:
-        rows = scan_checks(project, session)
-        check_ids: dict[str, int | None] = {c.path: c.id for c in rows}
+        scan_checks(project, session)
 
-    # 3. tailored agents
-    notes = out.role_notes
+    # 3. profile
+    prof = _build_profile(project, out, paths, verified, step_dir, base_branch, base_sha, git)
+    profile_mod.save_profile(project, prof)
+    written.append(profile_mod.profile_path(project))
+
+    # 4. knowledge items
+    knowledge_items = _knowledge(project, out, step_dir)
+
+    wf_id: str | None = None
+    chain = [(k, paths[k]) for k in _CHAIN_KINDS if k in paths]
     reviewers = [r for r in _REVIEWERS if r in out.reviewers] or ["code"]
-    agent_files: dict[str, str] = {}
-    plan: list[tuple[str, str, str | None]] = [
-        ("planner", "agent-planner.md", notes.get("planner")),
-        ("coder", "agent-coder.md", notes.get("coder")),
-        *((r, _REVIEWERS[r][0], notes.get("reviewer")) for r in reviewers),
-    ]
-    for key, base, note in plan:
-        fname, text = _tailored_agent(project, base, slug, repo, note)
-        path = project.agents_dir / fname
-        atomic_write(path, text)
-        agent_files[key] = fname
-        written.append(path)
+    if mode == "full":
+        # 5. tailored agents
+        notes = out.role_notes
+        agent_files: dict[str, str] = {}
+        plan: list[tuple[str, str, str | None]] = [
+            ("planner", "agent-planner.md", notes.get("planner")),
+            ("coder", "agent-coder.md", notes.get("coder")),
+            *((r, _REVIEWERS[r][0], notes.get("reviewer")) for r in reviewers),
+        ]
+        for key, base, note in plan:
+            fname, text = _tailored_agent(project, base, slug, repo, note)
+            path = project.agents_dir / fname
+            atomic_write(path, text)
+            agent_files[key] = fname
+            written.append(path)
 
-    # 4. workflow: inactive, the tailored graph is v1
-    template = load_template("dev", {p: i for p, i in check_ids.items() if i is not None})
-    assert template is not None
-    chain = [(k, check_paths[k]) for k in _CHAIN_KINDS if k in check_paths]
-    tailored = _tailored_graph(template, slug, check_ids, chain, reviewers, agent_files)
-    meta = WorkflowMeta(
-        id=wf_id, name=f"Explored ({repo})"[:80], description="Suggested by the explorer", type="dev",
-        created_at=iso(datetime.now(timezone.utc)),
-    )
-    store.create(meta, tailored, note="Suggested by the explorer")
-    written.append(store.dir(wf_id) / "workflow.yaml")
-    written.append(store.dir(wf_id) / "versions" / "v1.yaml")
+        # 6. workflow: inactive, the tailored graph is v1
+        wf_id = _pick_slug(store, "explored")
+        template = load_template("dev", {})
+        assert template is not None
+        tailored = _tailored_graph(template, slug, chain, reviewers, agent_files)
+        meta = WorkflowMeta(
+            id=wf_id, name=f"Explored ({repo})"[:80], description="Suggested by the explorer", type="dev",
+            created_at=iso(datetime.now(timezone.utc)),
+        )
+        store.create(meta, tailored, note="Suggested by the explorer")
+        written.append(store.dir(wf_id) / "workflow.yaml")
+        written.append(store.dir(wf_id) / "versions" / "v1.yaml")
+
+    # 7. the explore worktree is no longer needed
+    if git is not None:
+        with contextlib.suppress(Exception):
+            git.remove_worktree(RuntimePaths(project).worktree(EXPLORE_TICKET))
 
     files = [_rel(project, p) for p in written]
-    _write_summary(step_dir, out, repo, wf_id, files, chain, reviewers)
-    return ExploreResult(workflow_id=wf_id, files=files)
+    _write_summary(step_dir, out, repo, wf_id, files, chain, reviewers, prof, mode)
+    return ExploreResult(workflow_id=wf_id, files=files, profile_status=prof.status, knowledge_items=knowledge_items)
 
 
-def _write_summary(step_dir: Path, out: ExplorerOutput, repo: str, slug: str, files: list[str],
-                   chain: list[tuple[str, str]], reviewers: list[str]) -> None:
-    lines = [f"# Explored {repo}", "", f"Created the workflow **{slug}** (not activated).", ""]
+def _write_summary(step_dir: Path, out: ExplorerOutput, repo: str, wf_id: str | None, files: list[str],
+                   chain: list[tuple[str, str]], reviewers: list[str], prof: RepoProfile, mode: ExploreMode) -> None:
+    lines = [f"# {'Verified' if mode == 'verify' else 'Explored'} {repo}", ""]
+    if wf_id:
+        lines += [f"Created the workflow **{wf_id}** (not activated).", ""]
+    lines += [f"**Profile:** {prof.status}", ""]
     if out.stack:
         lines += [f"**Stack:** {', '.join(out.stack)}", ""]
-    if out.commands:
-        lines += ["## Detected commands", ""]
-        for kind in ("test", "lint", "typecheck", "build"):
-            c = out.commands.get(kind)  # type: ignore[call-overload]
-            if c:
-                lines.append(f"- **{kind}**: `{c.command}` ({c.confidence} confidence)")
+    rows = ([prof.install] if prof.install else []) + [prof.commands[k] for k in _COMMAND_KINDS if k in prof.commands]
+    if rows:
+        lines += ["## Commands", ""]
+        for c in rows:
+            lines.append(f"- **{c.kind}**: `{c.command}` ({c.status}, {c.confidence} confidence)")
         lines.append("")
-    flow = ["Planner", "Coder", *(_KIND_TITLE[k] for k, _ in chain), f"{len(reviewers)} review(s)", "Done"]
-    lines += [
-        "## Workflow",
-        "",
-        " → ".join(flow),
-        "",
-        "## Files written",
-        "",
-        *(f"- `{f}`" for f in files),
-        "",
-    ]
+    if wf_id:
+        flow = ["Planner", "Coder", *(_KIND_TITLE[k] for k, _ in chain), f"{len(reviewers)} review(s)", "Done"]
+        lines += ["## Workflow", "", " → ".join(flow), ""]
+    lines += ["## Files written", "", *(f"- `{f}`" for f in files), ""]
     atomic_write(step_dir / "output.md", "\n".join(lines))

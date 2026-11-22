@@ -1,11 +1,13 @@
 // Pure helpers for the review feature (no React).
 import type { ReviewKind, RiskLevel, StepReview } from '@/lib/api/types'
+import { SETUP_TARGET } from '@/lib/api/types'
 import { formatRelative } from '@/lib/format-run'
 
 export const REVIEW_KIND_LABEL: Record<ReviewKind, string> = {
   questions: 'Questions',
   verify: 'Verify task',
   approval: 'Review',
+  environment: 'Environment problem',
 }
 
 /** Card badge text: "Questions · 3", "Verify task", "Review". */
@@ -69,7 +71,14 @@ export function clearDraft(key: string): void {
 }
 
 export function hasContent(kind: ReviewKind, draft: ReviewDraft): boolean {
+  if (kind === 'environment') return true // an empty answer means "retry"
   return draft.note.trim() !== '' || (kind === 'questions' && draft.answers.some((a) => a.trim() !== ''))
+}
+
+/** Heading of an environment review: "Environment problem: Run tests" / "…: setup". */
+export function environmentTitle(target: string | null | undefined, checkName: string | null | undefined): string {
+  const what = target === SETUP_TARGET ? 'setup' : checkName?.trim() || null
+  return what ? `Environment problem: ${what}` : 'Environment problem'
 }
 
 /** Who answered, how and when. */

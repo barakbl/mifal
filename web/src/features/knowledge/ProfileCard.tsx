@@ -1,0 +1,239 @@
+import { useQuery } from '@tanstack/react-query'
+import {
+  CircleCheckIcon, CircleDashedIcon, CircleMinusIcon, CircleXIcon, CompassIcon, LoaderCircleIcon, RefreshCwIcon,
+  TriangleAlertIcon, type LucideIcon,
+} from 'lucide-react'
+import { Link } from 'react-router'
+import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
+import { CopyButton } from '@/features/runs/common'
+import { api, qk } from '@/lib/api/client'
+import type { CommandStatus, RepoProfile, RepoProfileView, VerifiedCommand } from '@/lib/api/types'
+import { formatDuration, formatRelative } from '@/lib/format-run'
+import { repoPath, useRepoId } from '@/lib/repo'
+import { cn } from '@/lib/utils'
+import { useExploreActions, useProfile } from './hooks'
+import { commandRows, explorePath, profileBadge, sha7, STATUS_LABEL, type CommandRow, type ProfileBadge } from './lib'
+
+const STATUS_ICON: Record<CommandStatus, { icon: LucideIcon; cls: string }> = {
+  pass: { icon: CircleCheckIcon, cls: 'text-status-ok' },
+  fail: { icon: CircleXIcon, cls: 'text-status-fail' },
+  error: { icon: TriangleAlertIcon, cls: 'text-status-fail' },
+  skipped: { icon: CircleMinusIcon, cls: 'text-muted-foreground' },
+  unverified: { icon: CircleDashedIcon, cls: 'text-muted-foreground' },
+}
+
+const BADGE_TONE: Record<ProfileBadge['kind'], string> = {
+  verified: 'bg-status-ok/10 text-status-ok ring-status-ok/25',
+  partial: 'bg-status-warn/12 text-foreground ring-status-warn/35',
+  failed: 'bg-status-fail/10 text-status-fail ring-status-fail/25',
+  unverified: 'bg-muted text-muted-foreground ring-border',
+  none: 'bg-muted text-muted-foreground ring-border',
+  checking: 'bg-brand/10 text-brand ring-brand/25',
+}
+
+export function ProfileStatusBadge({ view, href }: { view: RepoProfileView; href: string | null }) {
+  const b = profileBadge(view)
+  const cls = cn('inline-flex h-6 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium ring-1 ring-inset', BADGE_TONE[b.kind])
+  const inner = (
+    <>
+      {b.kind === 'checking' && <LoaderCircleIcon className="size-3 animate-spin motion-reduce:animate-none" aria-hidden />}
+      {b.label}
+    </>
+  )
+  return b.kind === 'checking' && href ? (
+    <Link to={href} data-testid="profile-status" data-kind={b.kind} aria-label="Checking: open the explore run" className={cn(cls, 'outline-none hover:bg-brand/15 focus-visible:ring-3 focus-visible:ring-ring/50')}>{inner}</Link>
+  ) : (
+    <span data-testid="profile-status" data-kind={b.kind} className={cls}>{inner}</span>
+  )
+}
+
+function CommandLine({ row }: { row: CommandRow }) {
+  const c: VerifiedCommand | null = row.command
+  if (!c) {
+    return (
+      <li data-testid={`cmd-${row.key}`} className="flex items-center gap-3 px-4 py-2.5 sm:px-5">
+        <CircleDashedIcon className="size-4 shrink-0 text-muted-foreground/50" aria-hidden />
+        <span className="w-20 shrink-0 text-sm font-medium text-muted-foreground">{row.label}</span>
+        <span className="text-sm text-muted-foreground">Not detected</span>
+      </li>
+    )
+  }
+  const { icon: Icon, cls } = STATUS_ICON[c.status]
+  const showTail = (c.status === 'fail' || c.status === 'error') && c.output_tail.trim()
+  return (
+    <li data-testid={`cmd-${row.key}`} data-status={c.status} className="px-4 py-2.5 sm:px-5">
+      <div className="flex items-start gap-3">
+        <Icon aria-hidden className={cn('mt-0.5 size-4 shrink-0', cls)} />
+        <span className="sr-only">{STATUS_LABEL[c.status]}:</span>
+        <div className="grid min-w-0 flex-1 gap-x-3 gap-y-1 sm:grid-cols-[5rem_minmax(0,1fr)_auto] sm:items-center">
+          <span className="text-sm font-medium">{row.label}</span>
+          <div className="flex min-w-0 items-center gap-1">
+            <code className="min-w-0 truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[12px]" title={c.command}>{c.command}</code>
+            <CopyButton text={c.command} label={`Copy ${row.label.toLowerCase()} command`} />
+          </div>
+          <div className="flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground tabular-nums">
+            {c.duration_ms != null && <span>{formatDuration(c.duration_ms)}</span>}
+            {c.confidence === 'low' && <span className="text-status-warn">Low confidence</span>}
+            {c.check_path && <span className="truncate font-mono" title={c.check_path}>{c.check_path}</span>}
+          </div>
+        </div>
+      </div>
+      {(c.note || showTail) && (
+        <div className="mt-1.5 pl-7">
+          {c.note && <p className="text-xs leading-relaxed text-muted-foreground">{c.note}</p>}
+          {showTail && (
+            <details className="mt-1 text-xs">
+              <summary className="cursor-pointer text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground">Output</summary>
+              <pre className="mt-1 max-h-48 overflow-auto rounded-md bg-muted px-2.5 py-2 font-mono text-[11.5px] leading-snug">{c.output_tail}</pre>
+            </details>
+          )}
+        </div>
+      )}
+    </li>
+  )
+}
+
+function EnvRow({ profile }: { profile: RepoProfile }) {
+  const repo = useRepoId()
+  const cands = useQuery({ queryKey: qk.envCandidates(repo), queryFn: () => api.listEnvCandidates(repo) })
+  if (profile.env.length === 0) return null
+  return (
+    <div data-testid="profile-env" className="px-4 py-3 sm:px-5">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <h3 className="text-sm font-medium">Environment it needs</h3>
+        <Link to={`${repoPath(repo, '/settings')}#env`} className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground">Manage in settings</Link>
+      </div>
+      <ul className="mt-2 flex flex-wrap gap-1.5" aria-label="Environment variables">
+        {profile.env.map((e) => {
+          const allowed = cands.data ? cands.data.some((c) => c.name === e.name && c.allowed) : null
+          return (
+            <li key={e.name} title={e.purpose || undefined}>
+              <Link
+                to={`${repoPath(repo, '/settings')}#env`}
+                data-testid={`env-${e.name}`}
+                data-allowed={allowed ?? undefined}
+                className={cn(
+                  'inline-flex min-h-6 items-center gap-1.5 rounded-md px-2 font-mono text-[12px] ring-1 ring-inset outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50',
+                  allowed ? 'bg-status-ok/8 ring-status-ok/25 hover:bg-status-ok/12' : 'bg-muted ring-border hover:bg-muted/70',
+                )}
+              >
+                {e.name}
+                <span className={cn('font-sans text-[11px]', allowed ? 'text-status-ok' : 'text-muted-foreground')}>
+                  {allowed == null ? '' : allowed ? 'Allowed' : 'Not allowed'}
+                </span>
+              </Link>
+            </li>
+          )
+        })}
+      </ul>
+    </div>
+  )
+}
+
+function Actions({ view, className }: { view: RepoProfileView; className?: string }) {
+  const run = useExploreActions()
+  const busy = view.verifying || run.isPending
+  const mode = run.isPending ? run.variables : null
+  return (
+    <div className={cn('flex flex-wrap items-center gap-2', className)}>
+      <Button type="button" size="sm" className="max-md:h-10" data-testid="profile-reverify" disabled={busy} onClick={() => run.mutate('verify')}>
+        {mode === 'verify' ? <LoaderCircleIcon className="animate-spin" /> : <RefreshCwIcon />} {view.profile ? 'Re-verify' : 'Verify'}
+      </Button>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        className="max-md:h-10"
+        data-testid="profile-explore"
+        title="A full explorer run (about $0.30): rewrites repo.md and the checks, and drafts a workflow"
+        disabled={busy}
+        onClick={() => run.mutate('full')}
+      >
+        {mode === 'full' ? <LoaderCircleIcon className="animate-spin" /> : <CompassIcon />} Explore again
+      </Button>
+    </div>
+  )
+}
+
+function Header({ view, title = 'How this repo runs' }: { view: RepoProfileView; title?: string }) {
+  const repo = useRepoId()
+  const p = view.profile
+  const when = p?.verified_at ?? view.checked_at
+  return (
+    <div className="flex flex-wrap items-start gap-x-4 gap-y-3 px-4 py-4 sm:px-5">
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 id="profile-title" className="text-base font-semibold tracking-tight">{title}</h2>
+          <ProfileStatusBadge view={view} href={explorePath(repo, view)} />
+        </div>
+        <p className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+          {p?.base_sha && <span>On <code className="font-mono">{p.base_branch ?? 'base'}</code> <code className="font-mono" title={p.base_sha}>{sha7(p.base_sha)}</code></span>}
+          {when && <span>{p?.base_sha ? '· ' : ''}checked {formatRelative(when)}</span>}
+          {!p?.base_sha && !when && <span>mifal runs your install and checks in a clean copy of the base branch, so agents know how this repo works.</span>}
+        </p>
+      </div>
+      <Actions view={view} />
+    </div>
+  )
+}
+
+export function ProfileCard() {
+  const q = useProfile()
+  return (
+    <section aria-labelledby="profile-title" data-testid="profile-card" className="overflow-hidden rounded-xl border bg-card shadow-[var(--shadow-card)]">
+      {q.isPending ? (
+        <div className="space-y-3 p-4 sm:p-5" aria-busy="true" aria-label="Loading how this repo runs">
+          <Skeleton className="h-6 w-56" />
+          {[0, 1, 2].map((i) => <Skeleton key={i} className="h-9" />)}
+        </div>
+      ) : q.isError ? (
+        <div role="alert" data-testid="profile-error" className="flex flex-wrap items-center gap-3 p-4 sm:p-5">
+          <TriangleAlertIcon className="size-4 shrink-0 text-status-fail" aria-hidden />
+          <p className="min-w-0 flex-1 text-sm"><span className="font-medium">Couldn’t load how this repo runs.</span> <span className="text-muted-foreground">{(q.error as Error).message}</span></p>
+          <Button type="button" variant="outline" size="sm" className="max-md:h-10" onClick={() => void q.refetch()} disabled={q.isFetching}>Retry</Button>
+        </div>
+      ) : (
+        <ProfileBody view={q.data} />
+      )}
+    </section>
+  )
+}
+
+function ProfileBody({ view }: { view: RepoProfileView }) {
+  const p = view.profile
+  if (!p) {
+    return (
+      <div className="divide-y">
+        <Header view={view} />
+        <div data-testid="profile-empty" className="flex items-start gap-3 px-4 py-4 text-sm sm:px-5">
+          <CircleDashedIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+          <p className="text-muted-foreground">
+            <strong className="font-medium text-foreground">mifal hasn’t verified how to run this repo yet.</strong>{' '}
+            {view.verifying
+              ? 'The explorer is working on it now.'
+              : 'Verify it once so agents use the install and check commands that really work.'}
+          </p>
+        </div>
+      </div>
+    )
+  }
+  return (
+    <div className="divide-y">
+      <Header view={view} />
+      {view.stale && (
+        <div data-testid="profile-stale" role="status" className="flex items-start gap-2.5 bg-status-warn/8 px-4 py-2.5 text-sm sm:px-5">
+          <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-status-warn" aria-hidden />
+          <p>
+            <strong className="font-medium">Stale:</strong>{' '}
+            <span className="text-muted-foreground">setup files changed on {p.base_branch ?? 'the base branch'}. Re-verify to refresh.</span>
+          </p>
+        </div>
+      )}
+      <ul aria-label="Commands" className="divide-y">
+        {commandRows(p).map((row) => <CommandLine key={row.key} row={row} />)}
+      </ul>
+      <EnvRow profile={p} />
+    </div>
+  )
+}

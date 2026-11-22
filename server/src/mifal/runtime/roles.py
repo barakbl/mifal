@@ -17,6 +17,7 @@ from ..schemas import (
     Finding,
     JoinNode,
     PlannerOutput,
+    RepairOutput,
     ResearchFinding,
     ResearchItem,
     Risk,
@@ -30,7 +31,12 @@ READ_ONLY_TOOLS: list[str] = [
     "Read", "Grep", "Glob",
     "Bash(git log:*)", "Bash(git diff:*)", "Bash(git show:*)", "Bash(git status:*)", "Bash(ls:*)",
 ]
-WRITE_TOOLS: list[str] = ["Read", "Edit", "Write", "Glob", "Grep", "Bash", "NotebookEdit"]
+#: phase 6: long commands go to the background, so the agent needs the tools that watch them
+BACKGROUND_TOOLS: list[str] = ["Monitor", "ToolSearch", "TaskOutput", "TaskStop"]
+WRITE_TOOLS: list[str] = ["Read", "Edit", "Write", "Glob", "Grep", "Bash", "NotebookEdit", *BACKGROUND_TOOLS]
+#: the explorer runs install and the checks (worktree is throwaway); the repairer runs commands but never edits repo files
+EXPLORER_TOOLS: list[str] = ["Read", "Grep", "Glob", "Bash", *BACKGROUND_TOOLS]
+REPAIRER_TOOLS: list[str] = ["Read", "Grep", "Glob", "Bash", "Monitor", "ToolSearch", "TaskOutput"]
 DENIED_TOOLS: list[str] = [
     "Bash(git push:*)", "Bash(gh:*)", "Bash(curl:*)", "Bash(wget:*)", "WebFetch", "WebSearch",
 ]
@@ -58,6 +64,10 @@ def tools_for(role: AgentRole, meta: AgentMeta | None) -> list[str]:
         return list(meta.tools)
     if role == "researcher":
         return research_tools(False)
+    if role == "explorer":
+        return list(EXPLORER_TOOLS)
+    if role == "repairer":
+        return list(REPAIRER_TOOLS)
     return list(WRITE_TOOLS if is_write_role(role) else READ_ONLY_TOOLS)
 
 
@@ -102,6 +112,7 @@ def _schema_of(model: type[BaseModel]) -> dict[str, Any]:
 
 VERDICT_SCHEMA: dict[str, Any] = _schema_of(VerdictOutput)
 EXPLORER_SCHEMA: dict[str, Any] = _schema_of(ExplorerOutput)
+REPAIR_SCHEMA: dict[str, Any] = _schema_of(RepairOutput)
 
 
 # --------------------------------------------------------------------------------------------
@@ -270,7 +281,14 @@ def render_review_md(review: StepReview, source_output: str | None) -> str:
     parts: list[str] = []
     if review.instructions and review.instructions.strip():
         parts.append(review.instructions.strip())
-    if review.kind == "questions":
+    if review.kind == "environment":
+        if review.diagnosis_md and review.diagnosis_md.strip():
+            parts.append(review.diagnosis_md.strip())
+        if review.env_needed:
+            names = ", ".join(f"`{n}`" for n in review.env_needed)
+            parts.append(f"Environment variables that may be missing: {names}. Allow them in the repo settings.")
+        parts.append("Fix the environment or the check, then retry. Reply with a note, or just retry.")
+    elif review.kind == "questions":
         parts.append("\n".join(f"{i}. {q.strip()}" for i, q in enumerate(review.questions, 1)))
     elif source_output and source_output.strip():
         parts.append(source_output.strip())

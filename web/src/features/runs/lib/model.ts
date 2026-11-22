@@ -1,6 +1,6 @@
 // Pure derivations for the run view: error reasons, timeline rows, outcome chips, Gantt geometry, flow chips.
 import type {
-  ResearchAgentRecord, ResearchItem, BoardColumn, WorkflowEdge, WorkflowGraph, WorkflowNode, NodeType, RunDetail, RunError, RunRecord, StepRecord, StepStatus,
+  ResearchAgentRecord, ResearchItem, BoardColumn, WorkflowEdge, WorkflowGraph, WorkflowNode, StepNodeType, RunDetail, RunError, RunRecord, StepRecord, StepStatus,
 } from '@/lib/api/types'
 
 // ---------------------------------------------------------------- error reasons
@@ -214,7 +214,7 @@ export function defaultExpanded(r: RunRecord): string[] {
 // ---------------------------------------------------------------- flow strip
 
 export type ChipState = 'pending' | 'running' | 'waiting' | 'done' | 'failed' | 'warn'
-export interface FlowNode { nodeId: string; name: string; type: NodeType; state: ChipState; stepId: string | null }
+export interface FlowNode { nodeId: string; name: string; type: StepNodeType; state: ChipState; stepId: string | null }
 export interface FlowColumn { id: string; title: string; group: boolean; nodes: FlowNode[] }
 
 function nodeState(latest: StepRecord | undefined): ChipState {
@@ -232,12 +232,13 @@ function nodeState(latest: StepRecord | undefined): ChipState {
 }
 
 /** Detours a run may never take (research rounds, user reviews): shown in the strip only once the run reached them. */
-const DETOURS = new Set<NodeType>(['research', 'review'])
+const DETOURS = new Set<StepNodeType>(['research', 'review'])
 
 export function buildFlow(columns: BoardColumn[], steps: StepRecord[], factory: WorkflowGraph | null): FlowColumn[] {
   const nodeById = new Map<string, WorkflowNode>((factory?.nodes ?? []).map((n) => [n.id, n]))
   const latest = new Map<string, StepRecord>()
-  for (const s of steps) latest.set(s.node_id, s)
+  // a Repair step shares its check's node id but is not the check: it must not shadow the check's state
+  for (const s of steps) if (s.node_type !== 'repair') latest.set(s.node_id, s)
   return columns
     .filter((c) => c.kind === 'node' || c.kind === 'group' || c.kind === 'review')
     .map((c) => ({

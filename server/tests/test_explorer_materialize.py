@@ -193,7 +193,8 @@ def test_suggested_workflow_is_inactive_v1(proj, engine, tmp_path):
     # checks resolved to ids, agents are the tailored ones
     with Session(engine) as s:
         idmap = {c.path: c.id for c in scan_checks(proj, s)}
-    assert by_id["n_test"].check_id == idmap["widgets-test.sh"]
+    assert by_id["n_test"].check_kind == "test" and by_id["n_test"].check_id is None
+    assert {"widgets-test.sh", "widgets-lint.sh", "widgets-typecheck.sh"} <= set(idmap)
     assert by_id["n_code"].agent == "agent-coder-widgets.md"
     assert by_id["n_rev_sec"].agent == "agent-security-widgets.md"
     # each check's fail goes back to the coder, with retries

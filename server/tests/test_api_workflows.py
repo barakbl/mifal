@@ -37,7 +37,7 @@ def test_seeded_default_listed(client):
     assert [i["meta"]["id"] for i in items] == ["default"]
     d = items[0]
     assert d["meta"]["type"] == "dev" and d["meta"]["name"] == "Development"
-    assert d["latest_version"] == 1 and d["node_count"] == 14 and d["has_draft"] is False
+    assert d["latest_version"] == 1 and d["node_count"] == 15 and d["has_draft"] is False
     assert d["counts"]["workflow"] == "default"
 
 

@@ -99,7 +99,7 @@ export function withGhosts(next: WorkflowGraph, d: GraphDiff): WorkflowGraph {
 }
 
 const FIELD_LABEL: Record<string, string> = {
-  name: 'name', agent: 'agent', model: 'model', check_id: 'check', trigger_label: 'trigger label',
+  name: 'name', agent: 'agent', model: 'model', check_id: 'check', check_kind: 'check kind', trigger_label: 'trigger label',
   final_label: 'final label', feedback_target: 'feedback target', type: 'type', label: 'label',
   max_retries: 'max retries', effort: 'effort', max_agents: 'max agents', max_rounds: 'max rounds',
   allow_curl: 'allow curl', instructions: 'instructions', outcome: 'outcome', source: 'from', target: 'to',

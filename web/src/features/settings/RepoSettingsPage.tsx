@@ -23,13 +23,16 @@ import {
   DEFAULT_REPO_CONCURRENCY, fromRepoForm, INHERIT, isDirty, LIMIT_KEYS, SPECS, toRepoForm, validateRepo, type FormValues,
 } from './forms'
 import { FormSkeleton, LoadError, PageHeader, SaveBar, SectionCard, SectionNav, useScrollSpy } from './layout'
-import { EffortRow, ModelRow, NumRow, TextRow } from './rows'
+import { EnvSection } from './EnvSection'
+import { EffortRow, LearnRow, ModelRow, NumRow, TextRow } from './rows'
 
 const SECTIONS = [
   { id: 'github', label: 'GitHub' },
   { id: 'engine', label: 'Engine' },
   { id: 'limits', label: 'Limits & model' },
   { id: 'explorer', label: 'Explorer' },
+  { id: 'learning', label: 'Learning' },
+  { id: 'env', label: 'Environment' },
   { id: 'health', label: 'Health' },
   { id: 'danger', label: 'Danger zone' },
 ] as const
@@ -272,6 +275,12 @@ function OverridesForm({ repo, summary, view, onRemove }: { repo: string; summar
           <SectionCard id="explorer" title="Explorer" description="Let an agent read the repo and write context and a draft workflow.">
             <ExplorerRow repo={repo} />
           </SectionCard>
+
+          <SectionCard id="learning" title="Learning" description="What mifal proposes to remember about this repo.">
+            <LearnRow values={values} set={set} inheritLabel={`Inherit (${global.data ? (global.data.learn_from_runs ? 'on' : 'off') : 'global'})`} />
+          </SectionCard>
+
+          <EnvSection repo={repo} values={values} set={set} errors={errors} />
 
           <DoctorPanel id="health" title="Health" description="What mifal needs to run this repo." queryKey={qk.doctor(repo)} queryFn={() => api.getDoctor(repo)} />
 

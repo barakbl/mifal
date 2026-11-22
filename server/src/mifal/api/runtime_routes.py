@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 from collections.abc import Awaitable
 from pathlib import Path
@@ -53,6 +54,7 @@ from ..schemas import (
     CloseReviewRequest,
     DiffFileStat,
     DoctorReport,
+    ExploreRequest,
     IssueComment,
     IssueDetail,
     MoveIssueRequest,
@@ -123,7 +125,7 @@ class RuntimeLike(Protocol):
 
     async def close_review(self, number: int, req: CloseReviewRequest) -> RunSummary: ...
 
-    async def start_explore(self) -> RunSummary: ...
+    async def start_explore(self, mode: str = "full") -> RunSummary: ...
 
     async def cancel_explore(self) -> RunSummary: ...
 
@@ -330,6 +332,19 @@ def get_run(ticket: TicketParam, seq: SeqParam, request: Request) -> RunDetail:
     )
 
 
+@router.get("/runs/{ticket}/{seq}/setup.log")
+def get_setup_log(ticket: TicketParam, seq: SeqParam, request: Request) -> PlainTextResponse:
+    """The worktree install output of a run (phase 6 §4), raw text."""
+    _load_record(request, ticket, seq)
+    path = _paths(request).run_dir(ticket, seq) / "setup.log"
+    try:
+        with path.open("rb") as fh:
+            data = fh.read(MAX_FILE_BYTES)
+    except OSError as exc:
+        raise HTTPException(404, "no setup log for this run") from exc
+    return PlainTextResponse(data.decode("utf-8", errors="replace"))
+
+
 @router.get("/runs/{ticket}/{seq}/events")
 def get_run_events(ticket: TicketParam, seq: SeqParam, request: Request) -> list[RunEvent]:
     _load_record(request, ticket, seq)
@@ -517,9 +532,13 @@ def get_doctor(request: Request) -> DoctorReport:
 
 
 @router.post("/explore")
-async def explore(request: Request) -> RunSummary:
+async def explore(request: Request, body: ExploreRequest | None = None) -> RunSummary:
+    start = _runtime(request).start_explore
+    mode = (body or ExploreRequest()).mode
     try:
-        return await _runtime(request).start_explore()
+        if "mode" in inspect.signature(start).parameters:
+            return await start(mode=mode)
+        return await start()  # an engine without explore modes (stub)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
 

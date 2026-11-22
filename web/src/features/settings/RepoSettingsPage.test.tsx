@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useRelocateRepoDialog } from '@/features/repos/RelocateRepoDialog'
 import { makeList, makeRepo, RUNTIME, renderApp, stubMatchMedia } from '@/features/repos/testUtils'
 import { api } from '@/lib/api/client'
-import type { GlobalSettings, RepoSettings, RepoSettingsView } from '@/lib/api/types'
+import type { EnvCandidate, GlobalSettings, RepoSettings, RepoSettingsView } from '@/lib/api/types'
 import { TYPES, wf } from '@/features/workflows/testData'
 import RepoSettingsPage from './RepoSettingsPage'
 
@@ -17,18 +17,18 @@ vi.mock('@/lib/api/client', async (orig) => {
     api: {
       listRepos: vi.fn(), getRepoSettings: vi.fn(), saveRepoSettings: vi.fn(), getGlobalSettings: vi.fn(), getDoctor: vi.fn(),
       getRuntime: vi.fn(), listWorkflows: vi.fn(), listWorkflowTypes: vi.fn(), pauseRuntime: vi.fn(), resumeRuntime: vi.fn(),
-      explore: vi.fn(), removeRepo: vi.fn(),
+      explore: vi.fn(), removeRepo: vi.fn(), listEnvCandidates: vi.fn(),
     },
   }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
 const global: GlobalSettings = {
-  poll_interval_s: 30, max_concurrent_total: 5, default_model: 'claude-sonnet-5-5', default_effort: null, host: '127.0.0.1', port: 8765,
+  poll_interval_s: 30, max_concurrent_total: 5, default_model: 'claude-sonnet-5-5', default_effort: null, host: '127.0.0.1', port: 8765, learn_from_runs: true,
   limits: { agent_timeout_s: 1200, agent_max_turns: 60, check_timeout_s: 600, run_max_cost_usd: 5, run_max_duration_s: 7200 },
 }
 const none = { agent_timeout_s: null, agent_max_turns: null, check_timeout_s: null, run_max_cost_usd: null, run_max_duration_s: null }
-const overrides: RepoSettings = { repo: null, base_branch: null, max_concurrent: null, default_model: null, default_effort: null, limits: { ...none, agent_max_turns: 100 }, default_workflow: null }
+const overrides: RepoSettings = { repo: null, base_branch: null, max_concurrent: null, default_model: null, default_effort: null, limits: { ...none, agent_max_turns: 100 }, default_workflow: null, env_allow: [], learn_from_runs: null }
 const view = (o: RepoSettings): RepoSettingsView => ({
   overrides: o,
   effective: { repo: null, base_branch: null, poll_interval_s: 30, max_concurrent: o.max_concurrent ?? 3, default_model: o.default_model ?? global.default_model, default_effort: o.default_effort ?? global.default_effort, limits: { ...global.limits, ...(o.limits.agent_max_turns ? { agent_max_turns: o.limits.agent_max_turns } : {}) } },
@@ -49,6 +49,7 @@ beforeEach(() => {
   m.getRuntime.mockResolvedValue(RUNTIME)
   m.listWorkflows.mockResolvedValue([wf('default', 1, { name: 'Development' }), wf('triage', 2, { name: 'Triage' }), wf('off', null)])
   m.listWorkflowTypes.mockResolvedValue(TYPES)
+  m.listEnvCandidates.mockResolvedValue([])
 })
 
 describe('RepoSettingsPage', () => {
@@ -80,9 +81,10 @@ describe('RepoSettingsPage', () => {
     expect(repo).toBe('widgets')
     expect(body).toEqual({
       repo: null, base_branch: null, max_concurrent: null, default_model: null, default_effort: null,
-      limits: { ...none, agent_timeout_s: 2700 }, default_workflow: null,
+      limits: { ...none, agent_timeout_s: 2700 }, default_workflow: null, env_allow: [], learn_from_runs: null,
     })
   })
+
 
   it('shows Default effort as inherited from the global value and can override it', async () => {
     m.getGlobalSettings.mockResolvedValue({ ...global, default_effort: 'medium' })
@@ -164,5 +166,70 @@ describe('Default workflow', () => {
     await userEvent.click(screen.getByTestId('settings-save'))
     await waitFor(() => expect(m.saveRepoSettings).toHaveBeenCalled())
     expect((m.saveRepoSettings.mock.calls[0] as [string, RepoSettings])[1].default_workflow).toBe('triage')
+  })
+})
+
+const cand = (name: string, over: Partial<EnvCandidate> = {}): EnvCandidate => ({
+  name, in_dotenv: false, in_environ: false, allowed: false, suggested: false, purpose: '', secret: false, ...over,
+})
+
+describe('Environment for agents and checks', () => {
+  it('lists candidates with badges and a warning, toggles them and saves env_allow', async () => {
+    m.listEnvCandidates.mockResolvedValue([
+      cand('DATABASE_URL', { in_dotenv: true, suggested: true, purpose: 'Postgres for tests', secret: true }),
+      cand('OPENAI_API_KEY', { in_environ: true }),
+      cand('DEBUG', { in_dotenv: true, in_environ: true, allowed: true }),
+    ])
+    m.getRepoSettings.mockResolvedValue(view({ ...overrides, env_allow: ['DEBUG'] }))
+    m.saveRepoSettings.mockImplementation(async (_r: string, b: RepoSettings) => view(b))
+    renderPage()
+    expect(await screen.findByTestId('env-warning')).toHaveTextContent('redacted from logs')
+    const db = await screen.findByTestId('env-row-DATABASE_URL')
+    expect(db).toHaveTextContent('In .env')
+    expect(db).toHaveTextContent('Suggested')
+    expect(db).toHaveTextContent('Postgres for tests')
+    expect(screen.getByTestId('env-row-OPENAI_API_KEY')).toHaveTextContent('In environment')
+    expect(screen.getByTestId('env-toggle-DEBUG')).toBeChecked()
+    expect(screen.getByTestId('env-toggle-DATABASE_URL')).not.toBeChecked()
+    await userEvent.click(screen.getByTestId('env-toggle-DATABASE_URL'))
+    await userEvent.click(screen.getByTestId('env-toggle-DEBUG'))
+    await userEvent.click(screen.getByTestId('settings-save'))
+    await waitFor(() => expect(m.saveRepoSettings).toHaveBeenCalled())
+    expect((m.saveRepoSettings.mock.calls[0][1] as RepoSettings).env_allow).toEqual(['DATABASE_URL'])
+  })
+
+  it('keeps an allowed name the server no longer lists, and shows an empty state', async () => {
+    m.getRepoSettings.mockResolvedValue(view({ ...overrides, env_allow: ['OLD_KEY'] }))
+    renderPage()
+    expect(await screen.findByTestId('env-toggle-OLD_KEY')).toBeChecked()
+  })
+
+  it('empty list and load error', async () => {
+    renderPage()
+    expect(await screen.findByTestId('env-empty')).toBeInTheDocument()
+  })
+
+  it('shows an error with retry when the list fails', async () => {
+    m.listEnvCandidates.mockRejectedValueOnce(new Error('boom')).mockResolvedValue([cand('A')])
+    renderPage()
+    expect(await screen.findByTestId('env-error')).toHaveTextContent('boom')
+    await userEvent.click(within(screen.getByTestId('env-error')).getByRole('button', { name: /Retry/ }))
+    expect(await screen.findByTestId('env-row-A')).toBeInTheDocument()
+  })
+})
+
+describe('Learn from runs (repo)', () => {
+  it('inherits the global value, can be overridden to off and reset', async () => {
+    m.saveRepoSettings.mockImplementation(async (_r: string, b: RepoSettings) => view(b))
+    renderPage()
+    const trigger = await screen.findByTestId('settings-learn')
+    await waitFor(() => expect(trigger).toHaveTextContent('Inherit (on)'))
+    expect(within(screen.getByTestId('row-learn')).getByTestId('override-badge')).toHaveTextContent('Inherited')
+    await userEvent.click(trigger)
+    await userEvent.click(await screen.findByRole('option', { name: 'Off' }))
+    expect(within(screen.getByTestId('row-learn')).getByTestId('override-badge')).toHaveTextContent('Overridden')
+    await userEvent.click(screen.getByTestId('settings-save'))
+    await waitFor(() => expect(m.saveRepoSettings).toHaveBeenCalled())
+    expect((m.saveRepoSettings.mock.calls[0][1] as RepoSettings).learn_from_runs).toBe(false)
   })
 })

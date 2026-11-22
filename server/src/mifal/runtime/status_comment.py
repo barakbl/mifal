@@ -45,6 +45,8 @@ def _step_line(step: StepRecord) -> str:
     if step.status == "failed":
         why = step.error.message if step.error else step.summary
         return f"- [ ] ✕ {name} · {dur}" + (f" · {why}" if why else "")
+    if step.status == "skipped":
+        return f"- [x] {name} · skipped" + (f" · {step.summary}" if step.summary else "")
     return f"- [ ] {name} · {step.status}"
 
 
@@ -156,6 +158,7 @@ _REVIEW_HEADINGS = {
     "questions": "mifal needs your input",
     "verify": "mifal could not find anything to change — please verify the task",
     "approval": "mifal is waiting for your review",
+    "environment": "mifal hit an environment problem and needs your help",
 }
 
 

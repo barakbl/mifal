@@ -60,6 +60,8 @@ const ROLE_STYLE: Record<AgentRole, string> = {
   reviewer: 'bg-node-join/12 text-node-join',
   explorer: 'bg-node-start/12 text-node-start',
   researcher: 'bg-node-research/12 text-node-research',
+  repairer: 'bg-status-warn/15 text-status-warn',
+  retro: 'bg-muted text-muted-foreground',
 }
 export function RoleChip({ role }: { role: AgentRole }) {
   return (

@@ -62,6 +62,8 @@ def effective_settings(global_: GlobalSettings, repo: RepoSettings) -> RuntimeSe
         default_model=repo.default_model or global_.default_model,
         default_effort=repo.default_effort or global_.default_effort,
         limits=limits,
+        env_allow=list(dict.fromkeys(repo.env_allow)),
+        learn_from_runs=repo.learn_from_runs if repo.learn_from_runs is not None else global_.learn_from_runs,
     )
 
 

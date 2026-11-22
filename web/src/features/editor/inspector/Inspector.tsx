@@ -7,7 +7,7 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { api, qk } from '@/lib/api/client'
-import { EFFORTS, RESEARCH_DEFAULT_MODEL, type Effort, type Outcome } from '@/lib/api/types'
+import { CHECK_KINDS, EFFORTS, RESEARCH_DEFAULT_MODEL, type CheckKind, type Effort, type Outcome } from '@/lib/api/types'
 import type { WorkflowEdge, WorkflowNode } from '../model/graph-types'
 import { useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
@@ -16,12 +16,12 @@ import { useEditor, useEditorStoreApi, useView } from '../lib/context'
 import { usePersistence } from '../persistence'
 import { WorkflowTypeIcon } from '@/lib/workflow-style'
 import { useWorkflowType } from '../lib/queries'
-import { NODE_META, OUTCOME_COLOR } from '../lib/node-meta'
+import { CHECK_KIND_LABEL, NODE_META, OUTCOME_COLOR } from '../lib/node-meta'
 import { OUTCOME_LABEL } from '../model/connection'
 import { useAgents, useChecks, useIssues } from '../lib/queries'
 import { canConnect, explicitRole, freeOutcomes, outcomesFor } from '../model/connection'
 import { countIssues } from '../model/validation'
-import { Combobox } from './Combobox'
+import { Combobox, type ComboOption } from './Combobox'
 import { MarkdownPreview } from './MarkdownPreview'
 
 export function Field({ label, htmlFor, hint, error, children }: {
@@ -325,44 +325,59 @@ function PreviewLoading() {
   return <p className="flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="size-3.5 animate-spin" /> Loading…</p>
 }
 
-function CheckFields({ node, patch }: { node: Extract<WorkflowNode, { type: 'check' }>; patch: (p: { check_id?: number | null }) => void }) {
+const KIND_PREFIX = 'kind:'
+const KIND_GROUP = "Repo's check (follows the profile)"
+const SCRIPT_GROUP = 'Specific script'
+
+function CheckFields({ node, patch }: { node: Extract<WorkflowNode, { type: 'check' }>; patch: (p: { check_id?: number | null; check_kind?: CheckKind | null }) => void }) {
   const repo = useRepoId()
   const checks = useChecks()
-  const options = (checks.data ?? []).map((c) => ({
-    value: String(c.id), label: c.path, description: c.missing ? 'File missing on disk' : `Check #${c.id}`, warn: c.missing, mono: true,
+  const kind = node.check_kind ?? null
+  const kindOptions: ComboOption[] = CHECK_KINDS.map((k) => ({
+    value: KIND_PREFIX + k, label: CHECK_KIND_LABEL[k], description: 'Follows the repo profile', group: KIND_GROUP,
   }))
-  const selected = checks.data?.find((c) => c.id === node.check_id)
+  const scriptOptions: ComboOption[] = (checks.data ?? []).map((c) => ({
+    value: String(c.id), label: c.path, description: c.missing ? 'File missing on disk' : `Check #${c.id}`, warn: c.missing, mono: true, group: SCRIPT_GROUP,
+  }))
+  const options = [...kindOptions, ...scriptOptions]
+  const value = kind ? KIND_PREFIX + kind : node.check_id == null ? null : String(node.check_id)
+  const selected = kind ? undefined : checks.data?.find((c) => c.id === node.check_id)
   const detail = useQuery({
     queryKey: qk.check(repo, node.check_id ?? -1),
     queryFn: () => api.getCheck(repo, node.check_id!),
-    enabled: node.check_id != null,
+    enabled: node.check_id != null && !kind,
     staleTime: 30_000,
     retry: false,
   })
-  const missing = !!selected?.missing || (detail.isSuccess && detail.data.content == null) || (!!checks.data && node.check_id != null && !selected)
+  const missing = !kind && (!!selected?.missing || (detail.isSuccess && detail.data.content == null) || (!!checks.data && node.check_id != null && !selected))
   return (
     <>
-      <Field label="Check script">
+      <Field label="Check">
         <Combobox
           testId="inspector-check-select"
-          value={node.check_id == null ? null : String(node.check_id)}
+          value={value}
           options={options}
           loading={checks.isLoading}
           placeholder="Choose a check…"
           searchPlaceholder="Search checks…"
-          emptyText={checks.isError ? 'Could not load checks.' : 'No scripts found in .mifal/checks.'}
+          emptyText={checks.isError ? 'Could not load checks.' : 'No matches.'}
           fallbackLabel={node.check_id != null ? `#${node.check_id}` : undefined}
-          invalid={node.check_id == null || missing}
-          onChange={(id) => patch({ check_id: Number(id) })}
+          invalid={(node.check_id == null && !kind) || missing}
+          onChange={(v) => (v.startsWith(KIND_PREFIX) ? patch({ check_kind: v.slice(KIND_PREFIX.length) as CheckKind, check_id: null }) : patch({ check_id: Number(v), check_kind: null }))}
         />
       </Field>
+      {kind && (
+        <p data-testid="check-kind-note" className="rounded-lg border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+          Runs the repo’s {CHECK_KIND_LABEL[kind].toLowerCase()} command from its profile, so it keeps working when the repo changes. If the profile has none, a generic check for the stack is used.
+        </p>
+      )}
       {missing && node.check_id != null && (
         <p role="alert" data-testid="check-missing-warning" className="flex items-start gap-2 rounded-lg border border-node-check/40 bg-node-check/10 p-2.5 text-xs">
           <AlertTriangle className="mt-0.5 size-4 shrink-0 text-node-check" />
           <span>The script for this check is missing on disk. Restore the file or pick another check before saving.</span>
         </p>
       )}
-      {node.check_id != null && !missing && (
+      {node.check_id != null && !kind && !missing && (
         <section className="grid gap-1.5" aria-label="Script preview">
           <SectionTitle>Script</SectionTitle>
           <pre data-testid="check-preview" className="max-h-64 overflow-auto rounded-lg border bg-muted/50 p-3 font-mono text-[11.5px] leading-snug">

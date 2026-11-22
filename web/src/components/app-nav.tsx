@@ -1,15 +1,17 @@
-import { KanbanSquareIcon, LayoutGridIcon, SettingsIcon, WorkflowIcon, type LucideIcon } from 'lucide-react'
+import { BookOpenIcon, KanbanSquareIcon, LayoutGridIcon, SettingsIcon, WorkflowIcon, type LucideIcon } from 'lucide-react'
 import { Link, useLocation } from 'react-router'
 import { repoPath, useOptionalRepoId, useRepos } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 
-export type NavKey = 'overview' | 'board' | 'workflows' | 'settings'
+export type NavKey = 'overview' | 'board' | 'workflows' | 'knowledge' | 'settings'
 
 export interface NavItem {
   key: NavKey
   to: string
   label: string
   icon: LucideIcon
+  /** pending count shown as a badge (Knowledge) */
+  badge?: number
 }
 
 /** Which nav section a pathname belongs to (run pages count as Board, the editor as Workflows); null = none. */
@@ -20,16 +22,18 @@ export function navKeyOf(pathname: string): NavKey | null {
   if (!m) return null
   const rest = m[1] ?? ''
   if (rest.startsWith('/workflows') || rest.startsWith('/factories') || rest.startsWith('/f/')) return 'workflows'
+  if (rest.startsWith('/knowledge')) return 'knowledge'
   if (rest.startsWith('/settings')) return 'settings'
   return 'board'
 }
 
 /** Nav items for the desktop header: repo pages inside a repo, overview + global settings outside. */
-export function repoNavItems(repo: string | null): NavItem[] {
+export function repoNavItems(repo: string | null, pending = 0): NavItem[] {
   if (repo) {
     return [
       { key: 'board', to: repoPath(repo), label: 'Board', icon: KanbanSquareIcon },
       { key: 'workflows', to: repoPath(repo, '/workflows'), label: 'Workflows', icon: WorkflowIcon },
+      { key: 'knowledge', to: repoPath(repo, '/knowledge'), label: 'Knowledge', icon: BookOpenIcon, badge: pending },
       { key: 'settings', to: repoPath(repo, '/settings'), label: 'Settings', icon: SettingsIcon },
     ]
   }
@@ -43,12 +47,12 @@ export function repoNavItems(repo: string | null): NavItem[] {
  * Items for the mobile tab bar: Repos (overview) always; Board/Workflows/Settings target the current repo, else the
  * last-used repo; with neither, only Repos and (global) Settings remain.
  */
-export function tabBarItems(repo: string | null, lastRepo: string | null): NavItem[] {
+export function tabBarItems(repo: string | null, lastRepo: string | null, pending = 0): NavItem[] {
   const target = repo ?? lastRepo
   const overview: NavItem = { key: 'overview', to: '/', label: 'Repos', icon: LayoutGridIcon }
   if (!target) return [overview, { key: 'settings', to: '/settings', label: 'Settings', icon: SettingsIcon }]
-  const [board, workflows, settings] = repoNavItems(target)
-  return [overview, board, workflows, repo ? settings : { ...settings, to: '/settings' }]
+  const [board, workflows, knowledge, settings] = repoNavItems(target, pending)
+  return [overview, board, workflows, knowledge, repo ? settings : { ...settings, to: '/settings' }]
 }
 
 /** Last-used repo if it still exists, else null. */
@@ -58,14 +62,35 @@ export function useLastRepo(): string | null {
   return id && data?.repos.some((r) => r.id === id) ? id : null
 }
 
+/** Pending knowledge items of a repo (0 while unknown). */
+export function usePendingKnowledge(repo: string | null): number {
+  const { data } = useRepos()
+  return (repo && data?.repos.find((r) => r.id === repo)?.knowledge_pending) || 0
+}
+
+/** Small count pill for a nav item. */
+export function NavBadge({ count, className }: { count: number; className?: string }) {
+  if (count <= 0) return null
+  return (
+    <span
+      data-testid="nav-badge"
+      aria-label={`${count} pending`}
+      className={cn('inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-brand px-1 text-[10px] font-semibold tabular-nums leading-none text-brand-foreground', className)}
+    >
+      {count > 99 ? '99+' : count}
+    </span>
+  )
+}
+
 /** Primary navigation in the desktop header. */
 export function AppNav({ className }: { className?: string }) {
   const { pathname } = useLocation()
   const repo = useOptionalRepoId()
   const section = navKeyOf(pathname)
+  const pending = usePendingKnowledge(repo)
   return (
     <nav aria-label="Primary" className={cn('flex items-center gap-0.5', className)}>
-      {repoNavItems(repo).map((item) => {
+      {repoNavItems(repo, pending).map((item) => {
         const active = item.key === section
         return (
           <Link
@@ -74,11 +99,12 @@ export function AppNav({ className }: { className?: string }) {
             aria-current={active ? 'page' : undefined}
             data-testid={`nav-${item.key === 'overview' ? 'repos' : item.key}`}
             className={cn(
-              'relative inline-flex h-8 items-center rounded-md px-3 text-sm font-medium outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50',
+              'relative inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-sm font-medium outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50',
               active ? 'text-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground',
             )}
           >
             {item.label}
+            {item.badge ? <NavBadge count={item.badge} /> : null}
             {active && <span aria-hidden className="absolute inset-x-3 -bottom-[11px] h-0.5 rounded-full bg-brand" />}
           </Link>
         )

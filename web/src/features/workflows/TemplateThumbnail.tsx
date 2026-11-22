@@ -1,6 +1,6 @@
 // A tiny static picture of a workflow graph for template cards: rounded rects by node type, straight edges.
 // Pure SVG (no xyflow); colours come from currentColor and theme-aware Tailwind classes.
-import type { WorkflowGraph, WorkflowNode } from '@/lib/api/types'
+import type { CheckKind, WorkflowGraph, WorkflowNode } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 
 export const THUMB_W = 160
@@ -9,7 +9,7 @@ const PAD = 6
 const NODE_W = 18
 const NODE_H = 9
 
-export interface ThumbNode { id: string; type: WorkflowNode['type']; x: number; y: number; w: number; h: number }
+export interface ThumbNode { id: string; type: WorkflowNode['type']; x: number; y: number; w: number; h: number; kind?: CheckKind }
 export interface ThumbEdge { id: string; x1: number; y1: number; x2: number; y2: number }
 export interface ThumbLayout { nodes: ThumbNode[]; edges: ThumbEdge[] }
 
@@ -33,6 +33,7 @@ export function layoutThumbnail(graph: Pick<WorkflowGraph, 'nodes' | 'edges'>, w
   const offY = (height - (rangeY * k + NODE_H)) / 2
   const nodes: ThumbNode[] = src.map((n) => ({
     id: n.id, type: n.type, w: NODE_W, h: NODE_H,
+    ...(n.type === 'check' && n.check_kind ? { kind: n.check_kind } : {}),
     x: offX + (n.position.x - minX) * k,
     y: offY + (n.position.y - minY) * k,
   }))
@@ -56,6 +57,9 @@ const FILL: Record<WorkflowNode['type'], string> = {
   review: 'fill-node-review/70 stroke-node-review',
 }
 
+/** One or two letters that fit inside a thumbnail node. */
+export const KIND_MARK: Record<CheckKind, string> = { test: 'T', lint: 'L', typecheck: 'TC', build: 'B' }
+
 export function TemplateThumbnail({ graph, className }: { graph: Pick<WorkflowGraph, 'nodes' | 'edges'>; className?: string }) {
   const { nodes, edges } = layoutThumbnail(graph)
   return (
@@ -70,7 +74,16 @@ export function TemplateThumbnail({ graph, className }: { graph: Pick<WorkflowGr
         <line key={e.id} data-testid="thumb-edge" x1={e.x1} y1={e.y1} x2={e.x2} y2={e.y2} stroke="currentColor" strokeOpacity={0.55} strokeWidth={1} />
       ))}
       {nodes.map((n) => (
-        <rect key={n.id} data-testid="thumb-node" data-type={n.type} x={n.x} y={n.y} width={n.w} height={n.h} rx={2.5} strokeWidth={0.8} className={FILL[n.type] ?? FILL.join} />
+        <g key={n.id}>
+          <rect data-testid="thumb-node" data-type={n.type} data-kind={n.kind} x={n.x} y={n.y} width={n.w} height={n.h} rx={2.5} strokeWidth={0.8} className={FILL[n.type] ?? FILL.join}>
+            {n.kind && <title>{`${n.kind} check`}</title>}
+          </rect>
+          {n.kind && (
+            <text data-testid="thumb-kind" x={n.x + n.w / 2} y={n.y + n.h / 2} textAnchor="middle" dominantBaseline="central" fontSize={5.5} fontWeight={600} className="fill-foreground" aria-hidden>
+              {KIND_MARK[n.kind]}
+            </text>
+          )}
+        </g>
       ))}
     </svg>
   )

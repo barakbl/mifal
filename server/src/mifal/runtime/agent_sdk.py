@@ -6,7 +6,9 @@ import asyncio
 import contextlib
 import os
 import re
+import tempfile
 import time
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -34,6 +36,8 @@ from .roles import DENIED_TOOLS
 _INTERRUPT_WAIT_S = 5.0
 _PATH_TOOLS = {"Read", "Edit", "Write", "MultiEdit", "Glob", "Grep", "NotebookEdit"}
 _PATH_KEYS = ("file_path", "path", "notebook_path")
+#: tools that may also read under `AgentRequest.read_dirs` (Claude Code's memory and temp dirs); writes stay in `cwd`
+_READ_ONLY_PATH_TOOLS = {"Read", "Glob", "Grep"}
 _HOOK_MATCHER = "|".join([*sorted(_PATH_TOOLS), "Bash"])
 _GIT_PUSH_RE = re.compile(r"\bgit\b[^;&|\n]*\bpush\b")
 _GH_RE = re.compile(r"(?<![\w./-])gh\s")
@@ -51,8 +55,34 @@ AUTH_MESSAGE = "Claude is not authenticated. Run `claude login` (or set ANTHROPI
 # --------------------------------------------------------------------------------------------
 
 
-def path_denial(tool_name: str, tool_input: dict[str, Any], cwd: Path) -> str | None:
-    """Reason to deny a file tool call, or None when it stays inside `cwd` and out of `.mifal/`."""
+def claude_temp_dirs() -> list[Path]:
+    """Where Claude Code keeps background task output (`claude-<uid>` under the temp dirs), resolved, de-duplicated."""
+    uid = os.getuid() if hasattr(os, "getuid") else 0
+    raw = [Path(tempfile.gettempdir()) / f"claude-{uid}", Path(f"/tmp/claude-{uid}"), Path(f"/private/tmp/claude-{uid}")]
+    if os.environ.get("CLAUDE_CODE_TMPDIR"):
+        raw.append(Path(os.environ["CLAUDE_CODE_TMPDIR"]))
+    out: list[Path] = []
+    for p in raw:
+        resolved = p.expanduser().resolve()
+        if resolved not in out:
+            out.append(resolved)
+    return out
+
+
+def _under(path: Path, roots: Iterable[Path]) -> bool:
+    for root in roots:
+        try:
+            path.relative_to(root.resolve())
+            return True
+        except ValueError:
+            continue
+    return False
+
+
+def path_denial(tool_name: str, tool_input: dict[str, Any], cwd: Path, read_dirs: Sequence[Path] = ()) -> str | None:
+    """Reason to deny a file tool call, or None when it stays inside `cwd` and out of `.mifal/`.
+
+    Read-only tools (Read, Glob, Grep) may also read anywhere under `read_dirs`."""
     root = cwd.resolve()
     candidates = [str(tool_input[k]) for k in _PATH_KEYS if tool_input.get(k)]
     pattern = tool_input.get("pattern")
@@ -64,35 +94,43 @@ def path_denial(tool_name: str, tool_input: dict[str, Any], cwd: Path) -> str | 
         try:
             rel = resolved.relative_to(root)
         except ValueError:
+            if tool_name in _READ_ONLY_PATH_TOOLS and _under(resolved, read_dirs):
+                continue
             return f"{tool_name} path {raw!r} is outside the working directory; only files in the repository are accessible."
         if ".mifal" in rel.parts:
             return f"{tool_name} path {raw!r} is inside .mifal/, which is managed by the runtime."
     return None
 
 
-def bash_denial(command: str) -> str | None:
+def bash_denial(command: str, cwd: Path | None = None) -> str | None:
     if _GIT_PUSH_RE.search(command):
         return "git push is not allowed; the runtime pushes the branch."
     if _GH_RE.search(command):
         return "The gh CLI is not allowed; the runtime talks to GitHub."
-    if _MIFAL_WRITE_RE.search(command):
+    scrubbed = command
+    if cwd is not None:  # the agent's own worktree lives under .mifal/: `cd <cwd>` is fine, so it reads as "."
+        for form in sorted({str(cwd), str(cwd.resolve())}, key=len, reverse=True):
+            scrubbed = scrubbed.replace(form, ".")
+    if _MIFAL_WRITE_RE.search(scrubbed):
         return ".mifal/ is managed by the runtime; do not cd into it or write to it."
     return None
 
 
-def tool_denial(tool_name: str, tool_input: dict[str, Any], cwd: Path) -> str | None:
+def tool_denial(tool_name: str, tool_input: dict[str, Any], cwd: Path, read_dirs: Sequence[Path] = ()) -> str | None:
     if tool_name == "Bash":
-        return bash_denial(str(tool_input.get("command", "")))
+        return bash_denial(str(tool_input.get("command", "")), cwd)
     if tool_name in _PATH_TOOLS:
-        return path_denial(tool_name, tool_input, cwd)
+        return path_denial(tool_name, tool_input, cwd, read_dirs)
     return None
 
 
-def make_pre_tool_use_hook(cwd: Path) -> Any:
+def make_pre_tool_use_hook(cwd: Path, read_dirs: Sequence[Path] = ()) -> Any:
     """A `PreToolUse` hook callback that denies tool calls rejected by `tool_denial`."""
 
     async def hook(input_data: Any, tool_use_id: str | None, context: Any) -> dict[str, Any]:
-        reason = tool_denial(str(input_data.get("tool_name", "")), input_data.get("tool_input") or {}, cwd)
+        reason = tool_denial(
+            str(input_data.get("tool_name", "")), input_data.get("tool_input") or {}, cwd, read_dirs
+        )
         if reason is None:
             return {}
         return {
@@ -264,7 +302,7 @@ def build_options(req: AgentRequest) -> ClaudeAgentOptions:
         max_budget_usd=req.max_budget_usd,
         setting_sources=["project"],
         env=dict(req.env),
-        hooks={"PreToolUse": [HookMatcher(matcher=_HOOK_MATCHER, hooks=[make_pre_tool_use_hook(req.cwd)])]},
+        hooks={"PreToolUse": [HookMatcher(matcher=_HOOK_MATCHER, hooks=[make_pre_tool_use_hook(req.cwd, req.read_dirs)])]},
         output_format={"type": "json_schema", "schema": req.output_schema} if req.output_schema else None,
         **extra,
     )

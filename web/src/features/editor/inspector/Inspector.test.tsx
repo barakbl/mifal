@@ -133,3 +133,39 @@ describe('inspector: agent node', () => {
     expect(await screen.findByTestId('planner-help')).toBeInTheDocument()
   })
 })
+
+describe('inspector: check node', () => {
+  const CHECKS = [{ id: 1, path: 'run-tests.sh', missing: false }, { id: 2, path: 'lint.sh', missing: false }]
+  beforeEach(() => {
+    m.listChecks.mockResolvedValue(CHECKS)
+    m.getCheck = vi.fn().mockResolvedValue({ ...CHECKS[0], content: '#!/bin/sh\necho ok' })
+  })
+
+  it('lists the repo kinds above the specific scripts, each under its own heading', async () => {
+    const user = userEvent.setup()
+    setup('n_tests')
+    await user.click(await screen.findByTestId('inspector-check-select'))
+    const listbox = await screen.findByRole('listbox')
+    const headings = Array.from(listbox.querySelectorAll('[cmdk-group-heading]')).map((h) => h.textContent)
+    expect(headings).toEqual(["Repo's check (follows the profile)", 'Specific script'])
+    for (const k of ['test', 'lint', 'typecheck', 'build']) expect(within(listbox).getByTestId(`inspector-check-select-option-kind:${k}`)).toBeInTheDocument()
+    expect(within(listbox).getByTestId('inspector-check-select-option-1')).toBeInTheDocument()
+    const all = Array.from(listbox.querySelectorAll('[cmdk-item]')).map((e) => e.getAttribute('data-testid'))
+    expect(all.indexOf('inspector-check-select-option-kind:build')).toBeLessThan(all.indexOf('inspector-check-select-option-1'))
+  })
+
+  it('choosing a kind sets check_kind and clears check_id; choosing a script does the reverse', async () => {
+    const user = userEvent.setup()
+    const { node } = setup('n_tests')
+    await user.click(await screen.findByTestId('inspector-check-select'))
+    await user.click(await screen.findByTestId('inspector-check-select-option-kind:typecheck'))
+    expect(node()).toMatchObject({ check_kind: 'typecheck', check_id: null })
+    expect(screen.getByTestId('inspector-check-select')).toHaveTextContent('Typecheck')
+    expect(screen.getByTestId('check-kind-note')).toBeInTheDocument()
+    expect(screen.queryByTestId('check-preview')).toBeNull()
+    await user.click(screen.getByTestId('inspector-check-select'))
+    await user.click(await screen.findByTestId('inspector-check-select-option-2'))
+    expect(node()).toMatchObject({ check_kind: null, check_id: 2 })
+    expect(screen.queryByTestId('check-kind-note')).toBeNull()
+  })
+})

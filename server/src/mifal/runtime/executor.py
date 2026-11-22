@@ -9,11 +9,13 @@ persisted (`run.json`, `step.json`, index row, SSE events).
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import logging
+import os
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -22,22 +24,30 @@ from typing import Any
 from sqlalchemy import Engine
 from sqlmodel import Session
 
-from .. import explorer
+from .. import claude_memory, envvars, explorer
+from .. import profile as repo_profile
 from ..agents import AgentMeta, load_agent_meta
 from ..config import Project
 from ..db import Check, CheckRun, IssueRow
+from ..knowledge import KnowledgeStore
 from ..schemas import (
+    SETUP_TARGET,
     Activation,
     AgentNode,
     AgentRole,
+    BaselineRef,
     CheckNode,
+    CheckRunResult,
     ExplorerOutput,
     Finding,
     FindingCounts,
     JoinNode,
     JoinState,
     Outcome,
+    KnowledgeSource,
     PlannerOutput,
+    RepairOutput,
+    RepairRecord,
     ResearchAgentRecord,
     ResearchFinding,
     ResearchItem,
@@ -46,23 +56,32 @@ from ..schemas import (
     RunError,
     RunRecord,
     RuntimeSettings,
+    SetupRecord,
     StartNode,
     StepRecord,
     StepReview,
     StepStatus,
     TokenUsage,
     VerdictOutput,
+    VerifiedCommand,
     WorkflowEdge,
     WorkflowGraph,
 )
+from . import retro
+from .agent_sdk import claude_temp_dirs
 from .brief import (
     Brief,
     BriefContext,
     FeedbackBrief,
+    RepairBriefContext,
     ResearchBriefContext,
     build_brief,
+    build_repair_brief,
     build_research_brief,
+    runtime_rules_text,
 )
+from .checks_runner import run_shell
+from .envcheck import classify_failure
 from .bus import Bus
 from .deliver import DeliverEnv, RunFailure, deliver
 from .labels import (
@@ -81,6 +100,7 @@ from .labels import (
 )
 from .paths import (
     DIFF_PATCH,
+    EXPLORE_TICKET,
     OUTPUT_MD,
     PLANNER_JSON,
     PROMPT_MD,
@@ -108,6 +128,9 @@ from .ports import (
 from .redact import Redactor
 from .roles import (
     EXPLORER_SCHEMA,
+    EXPLORER_TOOLS,
+    REPAIR_SCHEMA,
+    REPAIRER_TOOLS,
     RESEARCH_SCHEMA,
     VERDICT_SCHEMA,
     denied_tools_for,
@@ -141,7 +164,15 @@ from .trace import TraceWriter
 log = logging.getLogger("mifal.runtime")
 
 EXPLORE_NODE = "explore"
+VERIFY_NODE = "verify"
 MATERIALIZE_NODE = "materialize"
+_EXPLORE_NEXT = {EXPLORE_NODE: VERIFY_NODE, VERIFY_NODE: MATERIALIZE_NODE}
+SETUP_LOG = "setup.log"
+SETUP_MARKER = "setup.json"  # `.mifal/runtime/<ticket>/setup.json`: {fingerprint, command} of the last good install
+REPAIR_JSON = "repair.json"
+BASELINE_JSON = "baseline.json"
+VERIFY_JSON = "verify.json"
+_TAIL_CHARS = 3000
 PROMPT_SEPARATOR = "\n\n---\n\n"
 _PLANNER_OUTCOMES: dict[str, Outcome] = {"code": "done", "research": "research", "ask": "ask"}
 REPAIR_NOTE = (
@@ -223,6 +254,9 @@ class ExecEnv:
     pause_poll_s: float = 0.1
     #: serialises operations that mutate the shared repository (worktree add, fetch, push): git locks `.git/config`
     git_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    #: phase 6: the runtime's `BaselineService` (None: no baselines) and `Runtime.maybe_reverify(git_fetched)`
+    baseline: Any = None
+    reverify: Callable[[bool], Awaitable[Any]] | None = None
 
     @property
     def paths(self) -> RuntimePaths:
@@ -231,6 +265,34 @@ class ExecEnv:
 
 def _parse_iso(value: str | None) -> datetime | None:
     return datetime.fromisoformat(value) if value else None
+
+
+def load_allowed_env(project: Project) -> dict[str, str]:
+    """The repo's allow-listed env vars (docs/repo-knowledge.md §8); a broken `.env` never fails a run."""
+    try:
+        return dict(envvars.allowed_env(project))
+    except Exception as exc:  # noqa: BLE001
+        log.warning("could not read the allowed env: %s", exc)
+        return {}
+
+
+def redactor_for(allowed: Mapping[str, str]) -> Redactor:
+    """A Redactor that also hides every allowed env value (whatever its name looks like)."""
+    extra = {f"ALLOWED_SECRET_{k}": v for k, v in allowed.items()}
+    return Redactor({**os.environ, **extra})
+
+
+def _tail_text(text: str, limit: int = _TAIL_CHARS) -> str:
+    text = text.strip()
+    return text if len(text) <= limit else "…" + text[-limit:]
+
+
+def _read_text(path: Path, limit: int = 200_000) -> str:
+    try:
+        with path.open("r", encoding="utf-8", errors="replace") as fh:
+            return fh.read(limit)
+    except OSError:
+        return ""
 
 
 def _merge_results(a: AgentResult, b: AgentResult) -> AgentResult:
@@ -270,7 +332,9 @@ class RunExecutor:
         self.workflow = workflow
         self.graph = RunGraph(workflow) if workflow else None
         self.paths = env.paths
-        self.redactor = Redactor()
+        #: phase 6: allow-listed env vars (agents, checks, setup), and a redactor that hides their values
+        self._allowed = load_allowed_env(env.project)
+        self.redactor = redactor_for(self._allowed)
         self.comment: StatusComment | None = None
         self._tasks: set[asyncio.Task[None]] = set()
         self._bg: set[asyncio.Task[None]] = set()
@@ -280,6 +344,11 @@ class RunExecutor:
         self._label_lock = asyncio.Lock()
         self._feedback: FeedbackBrief | None = None
         self._issue: GhIssueDetail | None = None
+        #: step ids that ended `skipped` (no script for the check kind)
+        self._skipped: set[str] = set()
+        #: failed check step id -> (target, failed step, reason, output tail) of its environment problem (handled after the step ends)
+        self._env_flags: dict[str, tuple[str, StepRecord, str, str]] = {}
+        self._force_setup = False
 
     # ---- small helpers ---------------------------------------------------------------------
 
@@ -349,6 +418,9 @@ class RunExecutor:
                 self._begin_resumed()
             watcher = asyncio.create_task(self._watch())
             await self._finish_answered()
+            if r.kind != "explore" and await self._run_inline(self._setup_phase()):
+                await self._park()
+                return
             if await self._walk():
                 await self._park()
                 return
@@ -368,6 +440,19 @@ class RunExecutor:
                 self.comment.close()
             for t in list(self._bg):
                 t.cancel()
+
+    async def _run_inline(self, coro: Awaitable[Any]) -> Any:
+        """Await `coro` as a tracked task, so a cancel or the run limit stops it like any step."""
+        task = asyncio.ensure_future(coro)
+        self._tasks.add(task)
+        try:
+            return await task
+        except asyncio.CancelledError:
+            if self._abort is not None:
+                raise self._abort from None
+            raise
+        finally:
+            self._tasks.discard(task)
 
     # ---- run start -------------------------------------------------------------------------
 
@@ -405,6 +490,8 @@ class RunExecutor:
                 await self._git(git.ensure_worktree, self.worktree, branch, f"origin/{base}", self._wants_reset())
             r.worktree = self.worktree.relative_to(self.env.project.root).as_posix()
             self._load_issue()
+            self._prefetch_baselines()
+            await self._reverify()
             await self._apply_labels(on_start(trigger_label(self.workflow), final_label(self.workflow)))
             self.comment = StatusComment(
                 gh, r.issue.number, lambda: self.record, self._event, self.env.comment_debounce_s
@@ -463,6 +550,13 @@ class RunExecutor:
             if r.waiting_step == step.id:
                 r.waiting_step = None
             self._finish_step(step, "succeeded")
+            if review.kind == "environment":  # run the target again; never traverse an edge
+                if review.target == SETUP_TARGET:
+                    self._force_setup = True
+                elif review.target:
+                    r.frontier.append(Activation(node_id=review.target, parents=[step.id]))
+                    self._save()
+                continue
             await self._traverse(step, "answered")
 
     def _waiting_steps(self) -> list[StepRecord]:
@@ -475,7 +569,6 @@ class RunExecutor:
         r.status = "waiting"
         r.waiting_step = waiting[0].id
         r.waiting_since = r.waiting_since or now_iso()
-        r.frontier = []
         self._event("run.waiting", f"Run {r.seq} waits for an answer at {waiting[0].node_name}", step=waiting[0].id)
         self._save()
         if self.comment is not None:
@@ -605,15 +698,22 @@ class RunExecutor:
         return step
 
     def _begin_step(self, act: Activation) -> StepRecord:
+        return self._new_step(act, self._describe(act.node_id))
+
+    def _new_step(self, act: Activation, desc: tuple[Any, str, str | None, int | None]) -> StepRecord:
+        """Record a started step; `desc` = (node type, name, agent file, check id). Synthetic steps (repair,
+        environment review) use node ids that may not be in the graph."""
         r = self.record
-        node_type, name, agent, check_id = self._describe(act.node_id)
+        node_type, name, agent, check_id = desc
         index = max((s.index for s in r.steps), default=0) + 1
         via = self.graph.edges.get(act.via_edge or "") if self.graph else None
         step = StepRecord(
             id=step_id(index, name), index=index, node_id=act.node_id, node_type=node_type, node_name=name,
             agent=agent, check_id=check_id, status="running", via_edge=act.via_edge, parents=list(act.parents),
             group=act.group, started_at=now_iso(),
-            attempt=1 + sum(1 for s in r.steps if s.node_id == act.node_id and s.status != "interrupted"),
+            attempt=1 + sum(
+                1 for s in r.steps if s.node_id == act.node_id and s.node_type == node_type and s.status != "interrupted"
+            ),
             max_attempts=1 + via.max_retries if via is not None and via.max_retries is not None else None,
         )
         r.steps.append(step)
@@ -625,12 +725,14 @@ class RunExecutor:
 
     def _describe(self, node_id: str) -> tuple[Any, str, str | None, int | None]:
         if self.record.kind == "explore":
-            return ("agent", "Explore", explorer.EXPLORER_AGENT, None) if node_id == EXPLORE_NODE else ("check", "Materialize", None, None)
+            if node_id == EXPLORE_NODE:
+                return "agent", "Explore", explorer.EXPLORER_AGENT, None
+            return "check", "Verify" if node_id == VERIFY_NODE else "Materialize", None, None
         assert self.graph is not None
         node = self.graph.nodes[node_id]
         return (
             node.type, node.name, node.agent if isinstance(node, (AgentNode, ResearchNode)) else None,
-            node.check_id if isinstance(node, CheckNode) else None,
+            node.check_id if isinstance(node, CheckNode) and not node.check_kind else None,
         )
 
     def _finish_step(self, step: StepRecord, status: StepStatus, error: RunError | None = None) -> None:
@@ -647,8 +749,14 @@ class RunExecutor:
             if step.status == "waiting":  # a User review: the run parks (or other branches go on), no traversal
                 return
             step.outcome = outcome
-            self._finish_step(step, "failed" if outcome == "fail" else "succeeded")
+            status: StepStatus = "skipped" if step.id in self._skipped else "failed" if outcome == "fail" else "succeeded"
+            self._finish_step(step, status)
             self._check_cost(step)
+            problem = self._env_flags.pop(step.id, None) or self._no_progress(step)
+            if problem is not None:  # an environment problem replaces the normal traversal (§6)
+                target, failed, reason, tail = problem
+                await self._environment_problem(target, reason, failed=failed, tail=tail)
+                return
             await self._traverse(step, outcome)
         except asyncio.CancelledError:
             if self._abort is not None and step.status == "running":
@@ -697,8 +805,8 @@ class RunExecutor:
     async def _traverse(self, step: StepRecord, outcome: Outcome) -> None:
         r = self.record
         if r.kind == "explore":
-            if step.node_id == EXPLORE_NODE:
-                r.frontier.append(Activation(node_id=MATERIALIZE_NODE, parents=[step.id]))
+            if (nxt := _EXPLORE_NEXT.get(step.node_id)) is not None:
+                r.frontier.append(Activation(node_id=nxt, parents=[step.id]))
                 self._save()
             else:
                 self._finished = True
@@ -781,6 +889,41 @@ class RunExecutor:
             raise RunFailure("limit:run_cost", msg, step.id)
         return remaining
 
+    def _profile(self) -> Any:
+        """The repo profile, fresh from disk (None when there is none or it cannot be read)."""
+        try:
+            return repo_profile.load_profile(self.env.project)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("could not load the repo profile: %s", exc)
+            return None
+
+    def _agent_env(self) -> dict[str, str]:
+        """Allow-listed env + the Bash timeouts that match this repo (§1, §5)."""
+        limits = self.record.limits
+        try:
+            default_ms, max_ms = repo_profile.bash_timeouts(self._profile(), limits)
+        except Exception:  # noqa: BLE001
+            default_ms, max_ms = 300_000, min(max(limits.agent_timeout_s * 1000, 600_000), 3_600_000)
+        return {**self._allowed, "BASH_DEFAULT_TIMEOUT_MS": str(default_ms), "BASH_MAX_TIMEOUT_MS": str(max_ms)}
+
+    def _read_dirs(self) -> list[Path]:
+        """Read-only roots besides the worktree: the repo's Claude Code memory and Claude Code's temp dirs (§5)."""
+        dirs: list[Path] = []
+        try:
+            dirs.append(claude_memory.memory_dir(self.env.project.root))
+        except Exception:  # noqa: BLE001
+            pass
+        dirs += claude_temp_dirs()
+        return dirs
+
+    def _check_env(self, step_dir: Path) -> dict[str, str]:
+        r = self.record
+        return {
+            **self._allowed,
+            "MIFAL_PROJECT": str(self.env.project.root), "MIFAL_TICKET": r.ticket, "MIFAL_RUN_DIR": str(self.run_dir),
+            "MIFAL_STEP_DIR": str(step_dir), "MIFAL_WORKTREE": str(self.worktree),
+        }
+
     async def _call_agent(
         self, step: StepRecord, *, brief: Brief, role: AgentRole, meta: AgentMeta | None, cwd: Path,
         schema: dict[str, Any] | None, parse: Callable[[dict[str, Any] | None], Any | None],
@@ -820,6 +963,7 @@ class RunExecutor:
                 max_turns=max_turns, timeout_s=timeout_s, max_budget_usd=self._remaining_budget(step),
                 output_schema=schema, ticket=r.ticket, attempt=step.attempt, effort=effort,
                 disallowed_tools=disallowed if disallowed is not None else denied_tools_for(role),
+                env=self._agent_env(), read_dirs=self._read_dirs(),
             )
             return await self.env.ports.agents.run(req, writer.sink)
 
@@ -1064,7 +1208,7 @@ class RunExecutor:
 
     async def _run_review(self, step: StepRecord, node: ReviewNode) -> Outcome:
         """Reach a User review: write what is asked, post the issue comment, wait (no traversal)."""
-        r, env = self.record, self.env
+        r = self.record
         parent = self._parent_step(step)
         planner = self._planner_output(parent) if parent is not None and parent.outcome == "ask" else None
         if planner is not None and parent is not None and parent.role == "planner":
@@ -1083,7 +1227,12 @@ class RunExecutor:
             kind=kind, questions=list(planner.questions) if planner and kind == "questions" else [],  # type: ignore[arg-type]
             source_step=parent.id if parent else None, instructions=node.instructions,
         )
-        content = render_review_md(review, source_text)
+        await self._wait_for_answer(step, review, render_review_md(review, source_text))
+        return "answered"
+
+    async def _wait_for_answer(self, step: StepRecord, review: StepReview, content: str) -> None:
+        """Park `step` as a waiting User review: output.md, the GitHub comment, review.json, the needs-input label."""
+        r, env = self.record, self.env
         step_dir = self.paths.step_dir(r.ticket, r.seq, step.id)
         self.redactor.write_text(step_dir / OUTPUT_MD, content)
         step.files.output = OUTPUT_MD
@@ -1103,10 +1252,9 @@ class RunExecutor:
         self.redactor.write_text(step_dir / REVIEW_JSON, review.model_dump_json(indent=1))
         step.status = "waiting"
         r.waiting_step = r.waiting_step or step.id
-        self._event("info", f"{step.node_name} waits for an answer", step=step.id, kind=kind)
+        self._event("info", f"{step.node_name} waits for an answer", step=step.id, kind=review.kind)
         await self._apply_labels(lambda held: on_wait(held))
         self._save(step)
-        return "answered"
 
     async def _commit_step(self, step: StepRecord, step_dir: Path) -> None:
         git = self.env.ports.git
@@ -1128,25 +1276,38 @@ class RunExecutor:
 
     async def _run_check(self, step: StepRecord) -> Outcome:
         r, env = self.record, self.env
+        assert self.graph is not None
+        node = self.graph.nodes[step.node_id]
+        kind = node.check_kind if isinstance(node, CheckNode) else None
         step_dir = self.paths.step_dir(r.ticket, r.seq, step.id)
         script: Path | None = None
         check_id = step.check_id
         with Session(env.engine) as s:
-            row = s.get(Check, check_id) if check_id is not None else None
+            row: Check | None = None
+            if kind is not None:  # phase 6: the repo's check of this kind (wins over a pinned script)
+                step.check_kind = kind
+                resolved = repo_profile.resolve_check(env.project, s, kind)
+                row, step.check_source = resolved.check, resolved.source
+            elif check_id is not None:
+                row = s.get(Check, check_id)
+                step.check_source = "pinned" if row is not None else None
             if row is not None:
+                check_id = row.id
                 step.check_path = row.path
                 candidate = env.project.checks_dir / row.path
                 script = candidate if candidate.is_file() else None
-        if script is None:
+        if row is None and kind is not None:
+            step.summary = f"No {kind} command for this repo"
+            self._skipped.add(step.id)
+            self._event("info", f"{step.node_name}: {step.summary}", step=step.id)
+            return "pass"
+        if script is None or row is None:
             step.summary = "check script missing"
             self._event("error", f"Check script for '{step.node_name}' is missing")
             return "fail"
         request = CheckRequest(
             script=script.resolve(), cwd=self.worktree, step_dir=step_dir, timeout_s=r.limits.check_timeout_s,
-            env={
-                "MIFAL_PROJECT": str(env.project.root), "MIFAL_TICKET": r.ticket, "MIFAL_RUN_DIR": str(self.run_dir),
-                "MIFAL_STEP_DIR": str(step_dir), "MIFAL_WORKTREE": str(self.worktree),
-            },
+            env=self._check_env(step_dir),
         )
         started = datetime.now(timezone.utc)
         result = await env.ports.checks.run(request)
@@ -1167,7 +1328,355 @@ class RunExecutor:
         if result.error and result.error.startswith("timeout"):
             self._event("limit.hit", f"{step.node_name} timed out", limit="check_timeout")
             step.error = RunError(reason="limit:check_timeout", message=result.error, step=step.id)
+        elif result.status == "fail":
+            await self._analyse_failure(step, result, row.path, script)
         return result.status
+
+    async def _analyse_failure(self, step: StepRecord, result: CheckRunResult, check_path: str, script: Path) -> None:
+        """Environment, already failing on the base commit, or code (docs/repo-knowledge.md §6)."""
+        category = classify_failure(result)
+        ref, base = await self._baseline(step, check_path, script)
+        base_env = base is not None and base.status == "fail" and classify_failure(base) == "environment"
+        if category == "environment" or base_env:
+            step.failure_category = "environment"
+            why = "" if category == "environment" else f" (it fails the same way on {self._base_label()})"
+            reason = f"{step.node_name} failed because of the environment, not the code{why}: {step.summary}"
+            self._env_flags[step.id] = (step.node_id, step, reason, self._check_tail(step))
+        elif base is not None and base.status == "fail":
+            step.failure_category = "preexisting"
+        elif category == "code" or (ref is not None and ref.status == "pass"):
+            step.failure_category = "code"
+
+    def _base_label(self) -> str:
+        r = self.record
+        return f"`{r.base_branch or 'the base branch'}` (`{(r.base_sha or '')[:7]}`)"
+
+    async def _baseline(self, step: StepRecord, check_path: str, script: Path) -> tuple[BaselineRef | None, CheckRunResult | None]:
+        """The same check on the base commit (cached per commit); the ref is recorded on the step, None = no service."""
+        r, svc = self.record, self.env.baseline
+        if svc is None or not r.base_sha:
+            return None, None
+        base: CheckRunResult | None = None
+        try:
+            digest = await asyncio.to_thread(repo_profile.script_hash, script)
+            base = await asyncio.wait_for(
+                svc.get(r.base_sha, check_path, digest, env=self._allowed, timeout_s=r.limits.check_timeout_s),
+                timeout=r.limits.check_timeout_s,
+            )
+        except Exception as exc:  # noqa: BLE001 - unavailable: the heuristics decide alone
+            log.info("baseline of %s unavailable: %s", step.node_name, exc)
+        if base is None:
+            step.baseline = BaselineRef(base_sha=r.base_sha, status="unavailable")
+            return step.baseline, None
+        step.baseline = BaselineRef(
+            base_sha=r.base_sha, status=base.status, summary=base.summary,
+            category=classify_failure(base) if base.status == "fail" else None,
+        )
+        self.redactor.write_text(self.paths.step_dir(r.ticket, r.seq, step.id) / BASELINE_JSON, base.model_dump_json(indent=1))
+        return step.baseline, base
+
+    def _check_tail(self, step: StepRecord) -> str:
+        """The failing output of a check step (result details, else its logs), for briefs and reviews."""
+        d = self.paths.step_dir(self.record.ticket, self.record.seq, step.id)
+        try:
+            res = CheckRunResult.model_validate_json((d / RESULT_JSON).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            res = None
+        parts: list[str] = []
+        if res is not None:
+            parts += [str(v) for v in res.details.values() if isinstance(v, str) and v.strip()]
+            parts += [res.error or ""]
+        if not any(p.strip() for p in parts):
+            parts = [_read_text(d / STDERR_LOG), _read_text(d / STDOUT_LOG)]
+        return _tail_text("\n".join(p for p in parts if p.strip()))
+
+    def _no_progress(self, step: StepRecord) -> tuple[str, StepRecord, str, str] | None:
+        """A Coder that ran because a check failed and changed nothing is an environment problem for that check."""
+        if step.role != "coder" or step.commit is not None or step.status != "succeeded":
+            return None
+        parent = self._parent_step(step)
+        if parent is None or parent.node_type != "check" or parent.outcome != "fail" or step.node_id == parent.node_id:
+            return None
+        if not isinstance(self.graph.nodes.get(parent.node_id) if self.graph else None, CheckNode):
+            return None
+        parent.failure_category = "environment"
+        self._save(parent)
+        return parent.node_id, parent, f"The Coder changed nothing after {parent.node_name} failed", self._check_tail(parent)
+
+    # ---- environment problems: repair once, then ask (docs/repo-knowledge.md §6) ---------------------------------
+
+    async def _environment_problem(
+        self, target: str, reason: str, *, failed: StepRecord | None, tail: str = "",
+    ) -> bool:
+        """First time for `target`: a Repair step, whose fix re-activates the check (or re-runs setup). Otherwise, or
+        when the repair finds no fix, an Environment review. True when the target is running again (no review)."""
+        r = self.record
+        diagnosis: str | None = None
+        env_needed: list[str] = []
+        if r.repairs.get(target, 0) == 0:
+            repair, out, fixed = await self._run_repair(target, reason, failed, tail)
+            if fixed:
+                if target != SETUP_TARGET:
+                    r.frontier.append(Activation(node_id=target, parents=[repair.id]))
+                    self._save()
+                return True
+            if out is not None:
+                diagnosis, env_needed = out.diagnosis_md, list(out.env_needed)
+        parts = [reason.strip()] + ([f"```\n{_tail_text(tail)}\n```"] if tail.strip() else [])
+        await self._environment_review(target, failed, diagnosis or "\n\n".join(parts), env_needed)
+        return False
+
+    async def _environment_review(self, target: str, failed: StepRecord | None, diagnosis: str, env_needed: list[str]) -> None:
+        step = self._new_step(
+            Activation(node_id=target, parents=[failed.id] if failed else []), ("review", "Environment problem", None, None)
+        )
+        review = StepReview(
+            kind="environment", source_step=failed.id if failed else None, target=target, diagnosis_md=diagnosis.strip(),
+            env_needed=[n for n in env_needed if n],
+        )
+        await self._wait_for_answer(step, review, render_review_md(review, None))
+
+    def _repair_context(self, target: str, reason: str, failed: StepRecord | None, tail: str) -> RepairBriefContext:
+        r, env = self.record, self.env
+        prof = self._profile()
+        ctx = RepairBriefContext(
+            project=env.project, run=r, target=target, name="Worktree setup" if target == SETUP_TARGET else (
+                failed.node_name if failed else target), reason=reason, output_tail=tail, profile=prof,
+            allowed_env=sorted(self._allowed), worktree=self.worktree, issue=self._issue,
+        )
+        if target == SETUP_TARGET:
+            ctx.command = prof.install.command if prof is not None and prof.install is not None else ""
+        elif failed is not None:
+            ctx.kind, ctx.check_source, ctx.script_path = failed.check_kind, failed.check_source, failed.check_path
+            if failed.check_path:
+                ctx.script_text = _read_text(env.project.checks_dir / failed.check_path, 20_000)
+            try:
+                res = CheckRunResult.model_validate_json(
+                    (self.paths.step_dir(r.ticket, r.seq, failed.id) / RESULT_JSON).read_text(encoding="utf-8")
+                )
+                ctx.command = str(res.details.get("command") or "")
+            except (OSError, ValueError):
+                pass
+            ctx.baseline = failed.baseline
+            if failed.baseline is not None:
+                base = self.paths.step_dir(r.ticket, r.seq, failed.id) / BASELINE_JSON
+                try:
+                    ctx.baseline_tail = _tail_text("\n".join(
+                        str(v) for v in CheckRunResult.model_validate_json(base.read_text(encoding="utf-8")).details.values()
+                        if isinstance(v, str)
+                    ), 1500)
+                except (OSError, ValueError):
+                    pass
+        coder = next((s for s in sorted(r.steps, key=lambda s: s.index, reverse=True) if s.role == "coder"), None)
+        if coder is not None:
+            ctx.coder_summary = _read_text(self.paths.step_dir(r.ticket, r.seq, coder.id) / OUTPUT_MD, 6000)
+        try:
+            ctx.other_env = sorted(c.name for c in envvars.env_candidates(env.project) if c.in_dotenv and not c.allowed)
+        except Exception:  # noqa: BLE001
+            pass
+        return ctx
+
+    async def _run_repair(
+        self, target: str, reason: str, failed: StepRecord | None, tail: str,
+    ) -> tuple[StepRecord, RepairOutput | None, bool]:
+        """The synthetic Repair step. Returns (step, its output, whether a fix was applied and the target can run)."""
+        r, env = self.record, self.env
+        is_setup = target == SETUP_TARGET
+        name = "Repair setup" if is_setup else f"Repair {failed.node_name if failed else target}"
+        step = self._new_step(Activation(node_id=target, parents=[failed.id] if failed else []), ("repair", name, None, None))
+        step.role = "repairer"
+        step.model = env.settings.default_model
+        step_dir = self.paths.step_dir(r.ticket, r.seq, step.id)
+        out: RepairOutput | None = None
+        error: RunFailure | None = None
+        try:
+            result, out = await self._call_agent(
+                step, brief=build_repair_brief(self._repair_context(target, reason, failed, tail)), role="repairer",
+                meta=None, cwd=self.worktree, schema=REPAIR_SCHEMA, parse=_parse_repair, tools=list(REPAIRER_TOOLS),
+            )
+            if out is None:
+                out = RepairOutput(diagnosis_md=result.text or "The repairer returned no structured result.")
+        except RunFailure as f:
+            if f.reason == "limit:run_cost":
+                raise
+            error = f
+            step.error = RunError(reason=f.reason, message=f.message, step=step.id)
+        r.repairs[target] = r.repairs.get(target, 0) + 1
+        await self._discard_repair_changes(step)
+        record = RepairRecord(target=target, output=out)
+        step.repair = record
+        applied = False
+        if out is not None:
+            self.redactor.write_text(step_dir / REPAIR_JSON, out.model_dump_json(indent=1))
+            self.redactor.write_text(step_dir / OUTPUT_MD, out.diagnosis_md)
+            step.files.output = OUTPUT_MD
+            applied = await self._apply_fix(step, step_dir, record, out, failed)
+            self._offer_learnings(step, out)
+        step.outcome = "done"
+        step.summary = (
+            record.applied_summary or (first_line_summary(out.diagnosis_md) if out is not None else "")
+            or (f"The repair agent failed: {error.message}" if error else "")
+        )
+        self._finish_step(step, "failed" if error is not None else "succeeded", step.error)
+        self._check_cost(step)
+        return step, out, applied
+
+    async def _discard_repair_changes(self, step: StepRecord) -> None:
+        """The repairer must not change the repo; whatever it left in the worktree is thrown away."""
+        git = self.env.ports.git
+        if git is None:
+            return
+        try:
+            if await asyncio.to_thread(git.discard_changes, self.worktree):
+                self._event("info", "Discarded changes the repairer left in the worktree", step=step.id)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("could not discard repair changes: %s", exc)
+
+    async def _apply_fix(
+        self, step: StepRecord, step_dir: Path, record: RepairRecord, out: RepairOutput, failed: StepRecord | None,
+    ) -> bool:
+        env = self.env
+        command = (out.command or "").strip()
+        target = record.target
+        try:
+            if out.fix == "check_command" and command and target != SETUP_TARGET and failed is not None:
+                path, diff = await asyncio.to_thread(self._rewrite_check, failed, command)
+                self.redactor.write_text(step_dir / DIFF_PATCH, diff)
+                step.files.diff = DIFF_PATCH
+                record.check_path = path
+                record.applied_summary = f"Rewrote {path}: {command}"
+                record.applied = True
+            elif out.fix == "install_command" and command:
+                await asyncio.to_thread(repo_profile.set_install, env.project, command)
+                record.applied_summary = f"Changed the install command: {command}"
+                record.applied = True
+                self._event("info", record.applied_summary, step=step.id)
+                if (failure := await self._ensure_setup(force=True)) is not None:
+                    self.record.repairs[SETUP_TARGET] = max(self.record.repairs.get(SETUP_TARGET, 0), 1)
+                    record.applied = False
+                    record.applied_summary = f"The new install command failed: {failure[0]}"
+        except Exception as exc:  # noqa: BLE001 - a fix that cannot be applied goes to the person
+            log.warning("could not apply the repair of %s: %s", target, exc)
+            record.applied, record.applied_summary = False, f"Could not apply the fix: {exc}"
+        if record.applied:
+            self._event("info", record.applied_summary, step=step.id)
+        return record.applied
+
+    def _rewrite_check(self, failed: StepRecord, command: str) -> tuple[str, str]:
+        with Session(self.env.engine) as s:
+            return repo_profile.apply_check_fix(
+                self.env.project, s, failed.check_kind, failed.check_path, command, failed.check_source,
+                explorer.repo_name(self.env.project),
+            )
+
+    def _offer_learnings(self, step: StepRecord, out: RepairOutput) -> None:
+        if not out.learnings:
+            return
+        r = self.record
+        try:
+            on_change = getattr(self.env.bus, "knowledge", None)
+            KnowledgeStore(self.env.project, on_change).add_drafts(
+                out.learnings, KnowledgeSource(
+                    ticket=r.ticket, seq=r.seq, step=step.id, node_name=step.node_name,
+                    issue_title=r.issue.title if r.issue else None,
+                ),
+            )
+        except Exception as exc:  # noqa: BLE001 - best effort
+            log.warning("could not store repair learnings: %s", exc)
+
+    # ---- worktree setup (docs/repo-knowledge.md §4) ------------------------------------------------------------
+
+    async def _setup_phase(self) -> bool:
+        """Install in the worktree when needed. True when the run must park (an Environment review is waiting)."""
+        r = self.record
+        if any(a.node_id == SETUP_TARGET for a in r.frontier):  # an interrupted setup repair
+            r.frontier = [a for a in r.frontier if a.node_id != SETUP_TARGET]
+            self._force_setup = True
+        force, self._force_setup = self._force_setup, False
+        failure = await self._ensure_setup(force=force)
+        if failure is None:
+            return False
+        reason, tail = failure
+        return not await self._environment_problem(SETUP_TARGET, reason, failed=None, tail=tail)
+
+    async def _setup_fingerprint(self, prof: Any) -> str:
+        git, r = self.env.ports.git, self.record
+        if git is None:
+            return ""
+        ref = r.branch or f"origin/{r.base_branch or 'main'}"
+        try:
+            return await asyncio.to_thread(repo_profile.setup_fingerprint, git, ref, repo_profile.setup_globs(prof))
+        except Exception as exc:  # noqa: BLE001
+            log.info("could not fingerprint the setup files: %s", exc)
+            return ""
+
+    async def _ensure_setup(self, force: bool = False) -> tuple[str, str] | None:
+        """Run `profile.install` in the worktree unless its marker matches. None = fine, else (reason, log tail)."""
+        r = self.record
+        prof = self._profile()
+        if prof is None or prof.install is None or not prof.install.command.strip():
+            return None
+        command = prof.install.command.strip()
+        fingerprint = await self._setup_fingerprint(prof)
+        marker = self.paths.ticket_dir(r.ticket) / SETUP_MARKER
+        try:
+            known = json.loads(marker.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            known = {}
+        if not force and known.get("fingerprint") == fingerprint and known.get("command") == command:
+            return None
+        rec = SetupRecord(status="running", command=command, started_at=now_iso(), log=SETUP_LOG)
+        r.setup = rec
+        self._event("info", f"Setting up the worktree: {command}")
+        self._save()
+        res = await run_shell(
+            command, cwd=self.worktree, env=self._check_env(self.run_dir), timeout_s=r.limits.check_timeout_s,
+        )
+        self.redactor.write_text(self.run_dir / SETUP_LOG, res.output)
+        rec.exit_code, rec.duration_ms = res.exit_code, res.duration_ms
+        rec.status = "pass" if res.exit_code == 0 and not res.timed_out else "fail"
+        rec.summary = (
+            "Setup finished" if rec.status == "pass" else f"Setup timed out after {r.limits.check_timeout_s}s"
+            if res.timed_out else f"Setup failed (exit code {res.exit_code})" if res.exit_code is not None
+            else f"Setup could not start: {res.error}"
+        )
+        self._event("setup.finished", rec.summary, status=rec.status, exit_code=rec.exit_code)
+        self._save()
+        if rec.status == "pass":
+            self.redactor.write_text(marker, json.dumps({"fingerprint": fingerprint, "command": command}))
+            return None
+        return f"The worktree setup `{command}` failed: {rec.summary}", self.redactor.text(_tail_text(res.output))
+
+    # ---- baselines, re-verify ------------------------------------------------------------------------------
+
+    def _prefetch_baselines(self) -> None:
+        """Start computing the base commit's results for the checks this workflow uses; never blocks the run."""
+        r, svc = self.record, self.env.baseline
+        if svc is None or not r.base_sha or self.graph is None:
+            return
+        try:
+            paths: set[str] = set()
+            with Session(self.env.engine) as s:
+                for n in self.graph.nodes.values():
+                    if not isinstance(n, CheckNode):
+                        continue
+                    row = repo_profile.resolve_check(self.env.project, s, n.check_kind).check if n.check_kind else (
+                        s.get(Check, n.check_id) if n.check_id is not None else None
+                    )
+                    if row is not None:
+                        paths.add(row.path)
+            if paths:
+                svc.prefetch(r.base_sha, sorted(paths), env=self._allowed, timeout_s=r.limits.check_timeout_s)
+        except Exception as exc:  # noqa: BLE001 - an optimisation
+            log.warning("baseline prefetch skipped: %s", exc)
+
+    async def _reverify(self) -> None:
+        if self.env.reverify is None:
+            return
+        try:
+            await self.env.reverify(True)
+        except Exception as exc:  # noqa: BLE001
+            log.info("re-verify check failed: %s", exc)
 
     # ---- step: join ------------------------------------------------------------------------
 
@@ -1192,16 +1701,55 @@ class RunExecutor:
 
     # ---- explore pipeline ------------------------------------------------------------------
 
+    @property
+    def explore_worktree(self) -> Path:
+        return self.paths.worktree(EXPLORE_TICKET)
+
+    async def _prepare_explore_worktree(self) -> Path:
+        """Fetch, then a throwaway worktree detached at `origin/<base>` (the main checkout is never touched)."""
+        r, env = self.record, self.env
+        git, gh = env.ports.git, env.ports.github
+        if git is None:
+            return env.project.root  # not a git repository: read-only exploring, nothing to verify against
+        base = env.settings.base_branch or (await self._gh(gh.repo)).default_branch if gh is not None else (
+            env.settings.base_branch or "main"
+        )
+        async with env.git_lock:
+            await self._git(git.fetch, base)
+            r.base_branch = base
+            r.base_sha = await self._git(git.rev_parse, f"origin/{base}")
+            await self._git(git.ensure_detached_worktree, self.explore_worktree, r.base_sha)
+        self._save()
+        return self.explore_worktree
+
+    async def _remove_explore_worktree(self) -> None:
+        git = self.env.ports.git
+        if git is None or not self.explore_worktree.exists():
+            return
+        try:
+            await asyncio.to_thread(git.remove_worktree, self.explore_worktree)
+        except Exception as exc:  # noqa: BLE001 - best effort
+            log.info("could not remove the explore worktree: %s", exc)
+
+    def _explore_output(self) -> ExplorerOutput:
+        previous = next(s for s in self.record.steps if s.node_id == EXPLORE_NODE and s.status == "succeeded")
+        raw = (self.paths.step_dir(self.record.ticket, self.record.seq, previous.id) / "explorer.json").read_text(encoding="utf-8")
+        return ExplorerOutput.model_validate_json(raw)
+
     async def _run_explore_step(self, step: StepRecord) -> Outcome:
         r = self.record
+        mode = r.explore_mode or "full"
         step_dir = self.paths.step_dir(r.ticket, r.seq, step.id)
         if step.node_id == EXPLORE_NODE:
             meta = load_agent_meta(self.env.project, explorer.EXPLORER_AGENT)
             step.role = "explorer"
             step.model = (meta.model if meta else None) or self.env.settings.default_model
+            cwd = await self._prepare_explore_worktree()
+            brief = explorer.explorer_brief(self.env.project, mode, self._profile())
+            brief = Brief(system_prompt=f"{brief.system_prompt}\n\n{runtime_rules_text(self.env.project)}\n", prompt=brief.prompt)
             result, out = await self._call_agent(
-                step, brief=explorer.explorer_brief(self.env.project), role="explorer", meta=meta,
-                cwd=self.env.project.root, schema=EXPLORER_SCHEMA, parse=_parse_explorer,
+                step, brief=brief, role="explorer", meta=meta, cwd=cwd, schema=EXPLORER_SCHEMA, parse=_parse_explorer,
+                tools=list(EXPLORER_TOOLS),
             )
             if out is None:
                 raise RunFailure("step_error", "The explorer did not return a valid result", step.id)
@@ -1210,16 +1758,80 @@ class RunExecutor:
             step.files.output = OUTPUT_MD
             step.summary = first_line_summary(out.summary_md)
             return "done"
-        previous = next(s for s in r.steps if s.node_id == EXPLORE_NODE and s.status == "succeeded")
-        raw = (self.paths.step_dir(r.ticket, r.seq, previous.id) / "explorer.json").read_text(encoding="utf-8")
-        out = ExplorerOutput.model_validate_json(raw)
+        if step.node_id == VERIFY_NODE:
+            return await self._run_verify(step, step_dir)
+        out = self._explore_output()
+        verified = self._load_verified()
         try:
-            r.explore = await asyncio.to_thread(explorer.materialize, self.env.project, out, self.env.engine, step_dir)
+            r.explore = await asyncio.to_thread(
+                explorer.materialize, self.env.project, out, self.env.engine, step_dir,
+                mode=mode, verified=verified, base_branch=r.base_branch, base_sha=r.base_sha, git=self.env.ports.git,
+            )
         except Exception as exc:
             raise RunFailure("step_error", f"Could not write the explorer results: {exc}", step.id) from exc
-        step.summary = f"Created inactive workflow {r.explore.workflow_id} · {len(r.explore.files)} files"
+        if r.explore.workflow_id:
+            step.summary = f"Created inactive workflow {r.explore.workflow_id} · {len(r.explore.files)} files"
+        else:
+            status = r.explore.profile_status or "unverified"
+            step.summary = f"Updated how this repo runs ({status}) · {len(r.explore.files)} files"
         self.env.bus.workflows()  # the Workflows page lists it right away
+        self.env.bus.profile()
+        if r.explore.knowledge_items:
+            self.env.bus.knowledge()
+        await asyncio.to_thread(self._seed_baselines, verified)
         return "done"
+
+    async def _run_verify(self, step: StepRecord, step_dir: Path) -> Outcome:
+        """Run install and every detected command through the exact scripts materialize will write (§2)."""
+        r = self.record
+        out = self._explore_output()
+        step.role = None
+        worktree = self.explore_worktree if self.env.ports.git is not None else self.env.project.root
+        call = explorer.verify(
+            self.env.project, out, worktree, self.env.ports, dict(self._allowed), step_dir, r.limits.check_timeout_s,
+            mode=r.explore_mode or "full",
+        )
+        verified: list[VerifiedCommand] = await call if inspect.isawaitable(call) else call
+        self.redactor.write_text(
+            step_dir / VERIFY_JSON, json.dumps([v.model_dump(mode="json") for v in verified], indent=1)
+        )
+        counts = {k: sum(1 for v in verified if v.status == k) for k in ("pass", "fail", "error", "skipped")}
+        step.summary = f"{counts['pass']} of {len(verified)} commands pass" + (
+            f" · {counts['fail'] + counts['error']} broken" if counts["fail"] + counts["error"] else ""
+        )
+        return "done"
+
+    def _load_verified(self) -> list[VerifiedCommand]:
+        r = self.record
+        prev = next((s for s in r.steps if s.node_id == VERIFY_NODE and s.status == "succeeded"), None)
+        if prev is None:
+            return []
+        try:
+            raw = json.loads((self.paths.step_dir(r.ticket, r.seq, prev.id) / VERIFY_JSON).read_text(encoding="utf-8"))
+            return [VerifiedCommand.model_validate(v) for v in raw]
+        except (OSError, ValueError):
+            return []
+
+    def _seed_baselines(self, verified: list[VerifiedCommand]) -> None:
+        """Verify ran every check on the base commit: those results are the baselines (§7)."""
+        r, svc = self.record, self.env.baseline
+        if svc is None or not r.base_sha:
+            return
+        for v in verified:
+            if not v.check_path or v.status not in ("pass", "fail"):
+                continue
+            try:
+                digest = repo_profile.script_hash(self.env.project.checks_dir / v.check_path)
+                if not digest:
+                    continue
+                svc.seed(r.base_sha, v.check_path, digest, CheckRunResult(
+                    status="pass" if v.status == "pass" else "fail",
+                    summary=f"{v.kind} {v.status}ed" if v.status == "pass" else f"{v.kind} failed",
+                    details={"command": v.command, "output_tail": v.output_tail},
+                    exit_code=v.exit_code, duration_ms=v.duration_ms or 0,
+                ))
+            except Exception as exc:  # noqa: BLE001 - an optimisation
+                log.info("could not seed the baseline of %s: %s", v.check_path, exc)
 
     # ---- watchdog --------------------------------------------------------------------------
 
@@ -1266,6 +1878,13 @@ class RunExecutor:
         self._save()
         if self.comment is not None:
             await self.comment.flush()
+        if r.kind == "explore":
+            await self._remove_explore_worktree()
+        elif status in ("succeeded", "failed"):
+            try:
+                retro.schedule(self)
+            except Exception:  # noqa: BLE001 - a stub or failing retro never breaks a run
+                log.exception("could not schedule the retro of run %s/%s", r.ticket, r.seq)
 
 
 def _without_risk(held: list[str]) -> list[str]:
@@ -1276,6 +1895,13 @@ def _without_risk(held: list[str]) -> list[str]:
 def _parse_verdict(structured: dict[str, Any] | None) -> VerdictOutput | None:
     try:
         return VerdictOutput.model_validate(structured) if structured is not None else None
+    except ValueError:
+        return None
+
+
+def _parse_repair(structured: dict[str, Any] | None) -> RepairOutput | None:
+    try:
+        return RepairOutput.model_validate(structured) if structured is not None else None
     except ValueError:
         return None
 

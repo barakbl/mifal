@@ -1,5 +1,5 @@
-import { Bot, Flag, FlaskConical, Merge, MessageSquareMore, Play, ShieldCheck, type LucideIcon } from 'lucide-react'
-import type { NodeType, Outcome } from '@/lib/api/types'
+import { Bot, Flag, FlaskConical, Merge, MessageSquareMore, Play, ShieldCheck, Wrench, type LucideIcon } from 'lucide-react'
+import type { CheckKind, NodeType, Outcome, StepNodeType } from '@/lib/api/types'
 
 export interface NodeMeta {
   label: string
@@ -57,6 +57,22 @@ export const NODE_META: Record<NodeType, NodeMeta> = {
     selected: 'border-node-review ring-node-review/25', cssVar: 'var(--node-review)',
   },
 }
+
+/** Run steps include the synthetic Repair step, which has no editor node. */
+export const STEP_META: Record<StepNodeType, NodeMeta> = {
+  ...NODE_META,
+  repair: {
+    label: 'Repair', icon: Wrench,
+    description: 'Diagnoses a failing check or setup and fixes the command.',
+    stripe: 'bg-status-warn', tile: 'bg-status-warn/15 text-status-warn', text: 'text-status-warn',
+    selected: 'border-status-warn ring-status-warn/25', cssVar: 'var(--status-warn)',
+  },
+}
+
+export const CHECK_KIND_LABEL: Record<CheckKind, string> = { test: 'Test', lint: 'Lint', typecheck: 'Typecheck', build: 'Build' }
+
+/** Canvas subtitle of a check node that follows the repo profile: "Test · profile". */
+export const checkKindSubtitle = (kind: CheckKind): string => `${CHECK_KIND_LABEL[kind]} · profile`
 
 export const NODE_TYPES: NodeType[] = ['start', 'agent', 'check', 'join', 'end', 'research', 'review']
 

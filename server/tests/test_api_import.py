@@ -82,7 +82,7 @@ def test_import_default_template_between_seeded_repos(api):
     assert r.status_code == 201 and r.json()["import_skipped"] == []
     target_ids = {c["path"]: c["id"] for c in api.get(f"{OTHER}/checks").json()}
     ids = {n["check_id"] for n in r.json()["latest"]["nodes"] if n["type"] == "check"}
-    assert ids == {target_ids["run-tests.sh"], target_ids["lint.sh"]}
+    assert ids == {target_ids["run-tests.sh"], target_ids["lint.sh"], None}
 
 
 def test_import_errors(api):

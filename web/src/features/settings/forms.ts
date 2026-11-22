@@ -38,6 +38,15 @@ export type FormValues = Record<string, string>
 export type FormErrors = Record<string, string | undefined>
 
 export const INHERIT = '__inherit'
+export const MAX_ENV_ALLOW = 50
+const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
+
+/** env_allow lives in the form as one comma-joined string (names never contain commas). */
+export const envToForm = (names: string[] | undefined): string => (names ?? []).join(',')
+export const envFromForm = (s: string | undefined): string[] => (s ?? '').split(',').map((x) => x.trim()).filter(Boolean)
+/** learn_from_runs: tri-state per repo (INHERIT | 'on' | 'off'), 'on' | 'off' globally. */
+export const learnToForm = (v: boolean | null | undefined): string => (v == null ? INHERIT : v ? 'on' : 'off')
+export const learnFromForm = (s: string | undefined): boolean | null => (s === 'on' ? true : s === 'off' ? false : null)
 export const DEFAULT_REPO_CONCURRENCY = 3
 
 const trim2 = (n: number) => String(Number(n.toFixed(2)))
@@ -107,6 +116,7 @@ export function toGlobalForm(g: GlobalSettings): FormValues {
     port: String(g.port),
     ...modelToForm(g.default_model),
     effort_choice: effortToForm(g.default_effort),
+    learn_from_runs: g.learn_from_runs === false ? 'off' : 'on',
   }
   for (const k of LIMIT_KEYS) v[k] = toDisplay(SPECS[k], g.limits[k])
   return v
@@ -133,6 +143,7 @@ export function fromGlobalForm(v: FormValues, base: GlobalSettings): GlobalSetti
     default_model: modelFromForm(v) ?? base.default_model,
     default_effort: effortFromForm(v),
     limits,
+    learn_from_runs: v.learn_from_runs !== 'off',
     host: v.host.trim(),
     port: Number(v.port),
   }
@@ -148,6 +159,8 @@ export function toRepoForm(o: RepoSettings): FormValues {
     default_workflow: o.default_workflow ?? INHERIT,
     ...modelToForm(o.default_model),
     effort_choice: effortToForm(o.default_effort),
+    learn_from_runs: learnToForm(o.learn_from_runs),
+    env_allow: envToForm(o.env_allow),
   }
   for (const k of LIMIT_KEYS) v[k] = o.limits[k] == null ? '' : toDisplay(SPECS[k], o.limits[k])
   return v
@@ -162,6 +175,9 @@ export function validateRepo(v: FormValues): FormErrors {
   else if (b && !BRANCH_RE.test(b)) e.base_branch = 'Use letters, digits, “.”, “_”, “-” and “/”; it cannot start with “-” or “.”.'
   for (const k of ['max_concurrent', ...LIMIT_KEYS] as const) e[k] = numError(SPECS[k], v[k], true)
   e.custom_model = modelError(v)
+  const names = envFromForm(v.env_allow)
+  if (names.length > MAX_ENV_ALLOW) e.env_allow = `At most ${MAX_ENV_ALLOW} variables.`
+  else if (names.some((n) => !ENV_NAME_RE.test(n))) e.env_allow = 'A variable name uses letters, digits and underscores.'
   return Object.fromEntries(Object.entries(e).filter(([, x]) => x))
 }
 
@@ -176,5 +192,7 @@ export function fromRepoForm(v: FormValues, base: RepoSettings): RepoSettings {
     default_effort: effortFromForm(v),
     limits,
     default_workflow: v.default_workflow && v.default_workflow !== INHERIT ? v.default_workflow : null,
+    env_allow: envFromForm(v.env_allow),
+    learn_from_runs: learnFromForm(v.learn_from_runs),
   }
 }

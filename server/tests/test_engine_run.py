@@ -21,13 +21,14 @@ def test_happy_path_to_pr(tmp_path):
         names = h.step_names(rec)
         assert names[0] == "01-Start" and names[1] == "02-Planner" and names[2] == "03-Coder"
         assert names[3] == "04-Run tests" and names[4] == "05-Lint"
-        assert {s.node_name for s in rec.steps[5:9]} == {"Code review", "UI review", "UX review", "Security review"}
-        assert rec.steps[9].node_name == "All reviews" and rec.steps[9].summary == "4 of 4 approved"
+        assert names[5] == "06-Typecheck" and rec.steps[5].status == "skipped"  # phase 6: no typecheck command here
+        assert {s.node_name for s in rec.steps[6:10]} == {"Code review", "UI review", "UX review", "Security review"}
+        assert rec.steps[10].node_name == "All reviews" and rec.steps[10].summary == "4 of 4 approved"
         assert rec.steps[-1].node_name == "Done"
-        assert all(s.status == "succeeded" for s in rec.steps)
+        assert all(s.status == "succeeded" for s in rec.steps if s.node_name != "Typecheck")
         coder = rec.steps[2]
         assert coder.commit and coder.files.diff
-        assert rec.steps[1].role == "planner" and rec.steps[5].verdict == "approve"
+        assert rec.steps[1].role == "planner" and rec.steps[6].verdict == "approve"
         # PR
         pr = h.gh.state.prs[0]
         assert pr.head == "mifal/issue-%d" % n and pr.base == "main"
@@ -54,7 +55,7 @@ def test_happy_path_to_pr(tmp_path):
         # files
         d = h.paths.step_dir(str(n), 1, rec.steps[1].id)
         assert (d / "prompt.md").is_file() and (d / "output.md").is_file() and (d / "trace.jsonl").is_file()
-        assert (h.paths.step_dir(str(n), 1, rec.steps[5].id) / "verdict.json").is_file()
+        assert (h.paths.step_dir(str(n), 1, rec.steps[6].id) / "verdict.json").is_file()
         assert (h.paths.step_dir(str(n), 1, rec.steps[3].id) / "result.json").is_file()
         assert h.paths.run_workflow(str(n), 1).is_file() and h.paths.issue_json(str(n)).is_file()
         st = h.rt.status()
@@ -235,6 +236,19 @@ def test_reviewer_repair_retry(tmp_path):
 def test_missing_check_script_is_a_fail_outcome(tmp_path):
     async def main():
         h = Harness(tmp_path)
+        from sqlmodel import Session
+
+        from mifal.checks import scan_checks
+        from mifal.workflows import WorkflowStore  # phase 6: only a script pinned by `check_id` can be "missing"
+
+        with Session(h.engine) as sess:
+            check_id = next(c.id for c in scan_checks(h.project, sess) if c.path == "run-tests.sh")
+        store = WorkflowStore(h.project)
+        graph = store.latest("default").graph.model_copy(deep=True)
+        for node in graph.nodes:
+            if node.type == "check" and node.name == "Run tests":
+                node.check_kind, node.check_id = None, check_id
+        store.set_active("default", store.publish("default", graph).version)
         (h.project.checks_dir / "run-tests.sh").unlink()
         await h.rt.start()
         n = h.issue()

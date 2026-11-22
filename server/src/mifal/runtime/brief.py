@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
+from .. import claude_memory
 from ..config import Project
 from ..schemas import (
     MAX_PLANNER_QUESTIONS,
     AgentNode,
     AgentRole,
+    BaselineRef,
     CheckRunResult,
     Finding,
+    RepoProfile,
     RunRecord,
     StepRecord,
     VerdictOutput,
@@ -135,12 +138,40 @@ def _planner_contract(ctx: BriefContext) -> str:
     return "\n".join(lines)
 
 
+LEARNINGS_RULE = (
+    "If you learned something reusable about working in this repo (how to run, test or set it up, traps to "
+    "avoid), add a `## Learnings` section (bullets) to your final summary."
+)
+
+
+def memory_rules(project: Project) -> list[str]:
+    """Phase 6 runtime rules every brief carries: the Claude Code memory folder (read only) and `## Learnings`."""
+    rules: list[str] = []
+    try:
+        memory = claude_memory.memory_dir(project.root)
+    except Exception:  # noqa: BLE001 - the rule is a courtesy; never fail a brief over it
+        memory = None
+    if memory is not None:
+        rules.append(
+            f"The repository's Claude Code memory folder is `{memory}`. You may read it (it holds notes about this "
+            "repo) but never write to it."
+        )
+    rules.append(LEARNINGS_RULE)
+    return rules
+
+
+def runtime_rules_text(project: Project) -> str:
+    """The memory and Learnings rules as a `## Runtime rules` block, for briefs built elsewhere (the explorer)."""
+    return "## Runtime rules\n\n" + "\n".join(f"- {r}" for r in memory_rules(project))
+
+
 def _system_prompt(ctx: BriefContext) -> str:
     rules = [
         "The working directory is the repository checkout (a git worktree); all paths are relative to it.",
         "Do not push, open pull requests, change issue labels, or touch the `.mifal/` directory. "
         "The runtime handles all of that.",
         _ROLE_RULES[ctx.role],
+        *memory_rules(ctx.project),
     ]
     body = ctx.agent_body.strip()
     section = "## Runtime rules\n\n" + "\n".join(f"- {r}" for r in rules)
@@ -202,6 +233,9 @@ def _progress_entry(ctx: BriefContext, step: StepRecord) -> tuple[str, str]:
             r = CheckRunResult.model_validate_json(result_path.read_text(encoding="utf-8"))
             details = json.dumps(r.details, indent=2, ensure_ascii=False) if r.details else ""
             body = f"Status: **{r.status}**\n\n{r.summary}"
+            note = _preexisting_note(ctx, step, step_dir)
+            if note:
+                body += f"\n\n{note}"
             if details:
                 body += f"\n\nDetails (tail):\n```json\n{_tail(details, _CHECK_CAP)}\n```"
             return f"{head}\n\n{body}\n\nFull result: `{result_path}`", short
@@ -222,6 +256,23 @@ def _progress_entry(ctx: BriefContext, step: StepRecord) -> tuple[str, str]:
     except (OSError, ValueError):
         pass
     return f"{head}\n\n{step.summary or step.status}", short
+
+
+def _preexisting_note(ctx: BriefContext, step: StepRecord, step_dir: Path) -> str:
+    """For a check that also fails on the base commit: tell the coder so it does not chase that failure (§6)."""
+    base = step.baseline
+    if step.failure_category != "preexisting" or base is None:
+        return ""
+    where = ctx.run.base_branch or "the base branch"
+    note = f"This check also fails on `{where}` (`{base.base_sha[:7]}`) before your change: {base.summary}".rstrip()
+    try:
+        r = CheckRunResult.model_validate_json((step_dir / "baseline.json").read_text(encoding="utf-8"))
+        details = json.dumps(r.details, indent=2, ensure_ascii=False) if r.details else ""
+        if details:
+            note += f"\n\n```json\n{_tail(details, _CHECK_CAP // 2)}\n```"
+    except (OSError, ValueError):
+        pass
+    return note + "\n\nFix only what your change breaks; do not try to fix the failure that was already there."
 
 
 def _review_text(step: StepRecord) -> str:
@@ -251,7 +302,7 @@ def _progress(ctx: BriefContext) -> list[tuple[str, str]]:
             finished = True  # answered; the executor may not have closed the step yet
         kinds = ("agent", "check", "review") if ctx.role == "planner" else ("agent", "check", "research", "review")
         if s.index < ctx.step.index and finished and s.node_type in kinds:
-            latest[s.node_id] = s
+            latest[f"{s.node_type}:{s.node_id}"] = s
     return [_progress_entry(ctx, s) for s in sorted(latest.values(), key=lambda s: s.index)]
 
 
@@ -384,6 +435,7 @@ def build_research_brief(ctx: ResearchBriefContext) -> Brief:
         "Do not push, open pull requests, change issue labels, or touch the `.mifal/` directory.",
         _ROLE_RULES["researcher"],
         "Use only read access to the repository.",
+        *memory_rules(ctx.project),
         (
             "`curl` is available: use GET or HEAD requests only, never POST, PUT, PATCH or DELETE."
             if ctx.allow_curl else "Use WebSearch and WebFetch for the web; shell network tools are not available."
@@ -415,3 +467,96 @@ def build_research_brief(ctx: ResearchBriefContext) -> Brief:
         context = _cap(context, room, " to fit the prompt limit")
     prompt = (context + "\n\n" if context else "") + closing
     return Brief(system_prompt=system, prompt=prompt)
+
+
+# ---- phase 6: repair step (docs/repo-knowledge.md §6) ----------------------------------------------------------
+
+
+@dataclass
+class RepairBriefContext:
+    project: Project
+    run: RunRecord
+    target: str  # check node id | SETUP_TARGET
+    name: str  # the check node's name, or "setup"
+    reason: str  # why this is an environment problem
+    kind: str | None = None  # test | lint | typecheck | build
+    check_source: str | None = None  # profile | generic | pinned
+    script_path: str | None = None
+    script_text: str = ""
+    command: str = ""  # the command the check or setup ran
+    output_tail: str = ""
+    baseline: BaselineRef | None = None
+    baseline_tail: str = ""
+    profile: RepoProfile | None = None
+    allowed_env: list[str] = field(default_factory=list)  # names only
+    other_env: list[str] = field(default_factory=list)  # names in the main checkout's .env that are not allowed
+    coder_summary: str = ""
+    worktree: Path | None = None
+    issue: GhIssueDetail | None = None
+
+
+_REPAIR_RULES = (
+    "Something about the environment, not the repository code, broke a check or the worktree setup. Find the "
+    "command that works. Never edit repository files; you may run commands (in the worktree, which is a throwaway "
+    "copy: anything you change there is discarded afterwards). Report the working command in the structured result."
+)
+_REPAIR_CONTRACT = (
+    "Return the structured result (`RepairOutput`):\n\n"
+    "- `diagnosis_md`: what is wrong and why, in a few sentences.\n"
+    "- `cause`: `environment`, `check_script`, `setup`, `code` or `unknown`.\n"
+    "- `fix`: `check_command` (the check's command must change; put the full working command in `command`), "
+    "`install_command` (the install step must change; put it in `command`), `env_vars` (names the person must allow, "
+    "in `env_needed`), `code` (the repository code is at fault) or `none`.\n"
+    "- `verified`: true only when you ran `command` yourself and it passed.\n"
+    "- `learnings`: reusable facts about running this repo (title, body, destination `memory` for anything private)."
+)
+
+
+def build_repair_brief(ctx: RepairBriefContext) -> Brief:
+    rules = [
+        "The working directory is the repository checkout (a git worktree); all paths are relative to it.",
+        "Do not push, open pull requests, change issue labels, or touch the `.mifal/` directory.",
+        _REPAIR_RULES,
+        *memory_rules(ctx.project),
+    ]
+    system = "## Runtime rules\n\n" + "\n".join(f"- {r}" for r in rules) + "\n"
+    parts = [f"# Environment problem: {ctx.name}", "", ctx.reason.strip()]
+    if ctx.issue is not None:
+        parts += ["", f"The run works on issue #{ctx.issue.number}: {ctx.issue.title}", "", _cap(ctx.issue.body, 1024)]
+    what = [f"- Target: `{ctx.target}`"]
+    if ctx.kind:
+        what.append(f"- Check kind: {ctx.kind}" + (f" (script source: {ctx.check_source})" if ctx.check_source else ""))
+    if ctx.script_path:
+        what.append(f"- Script: `{ctx.script_path}`")
+    if ctx.command:
+        what.append(f"- Command: `{ctx.command}`")
+    parts += ["", "## What failed", "", *what]
+    if ctx.script_text.strip():
+        parts += ["", "### Script", "", "```bash", _cap(ctx.script_text, _CHECK_CAP), "```"]
+    if ctx.output_tail.strip():
+        parts += ["", "### Output (tail)", "", "```", _tail(ctx.output_tail, _CHECK_CAP), "```"]
+    if ctx.baseline is not None:
+        parts += ["", "## Baseline", "", f"The same check on the base commit `{ctx.baseline.base_sha[:7]}`: "
+                  f"**{ctx.baseline.status}**. {ctx.baseline.summary}".rstrip()]
+        if ctx.baseline_tail.strip():
+            parts += ["", "```", _tail(ctx.baseline_tail, _CHECK_CAP // 2), "```"]
+    if ctx.profile is not None:
+        lines = [f"Profile status: {ctx.profile.status}."]
+        if ctx.profile.install is not None:
+            lines.append(f"- install: `{ctx.profile.install.command}` ({ctx.profile.install.status})")
+        for kind, c in ctx.profile.commands.items():
+            lines.append(f"- {kind}: `{c.command}` ({c.status})" + (f", script `{c.check_path}`" if c.check_path else ""))
+        parts += ["", "## Repo profile", "", *lines]
+    env_lines = [
+        "Environment variables passed to checks and agents: " + (", ".join(f"`{n}`" for n in ctx.allowed_env) or "none") + ".",
+    ]
+    if ctx.other_env:
+        env_lines.append(
+            "Names in the repo's `.env` that are not allowed (the person can allow them): "
+            + ", ".join(f"`{n}`" for n in ctx.other_env) + "."
+        )
+    parts += ["", "## Environment", "", *env_lines]
+    if ctx.coder_summary.strip():
+        parts += ["", "## The Coder's last summary", "", _cap(ctx.coder_summary, _OUTPUT_CAP)]
+    parts += ["", "## Your step", "", "- Role: repairer", "", _REPAIR_CONTRACT]
+    return Brief(system_prompt=system, prompt="\n".join(parts) + "\n")

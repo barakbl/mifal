@@ -130,6 +130,15 @@ def plan_resume(old: RunRecord, workflow: WorkflowGraph | None) -> ResumePlan:
             plan.frontier.append(act)
 
     for s in copied:
+        if s.node_type == "check" and s.failure_category == "environment":
+            continue  # phase 6: an environment problem never traversed an edge; the repair or retry re-runs the check
+        env_review = s.node_type == "review" and s.review is not None and s.review.kind == "environment"
+        if s.node_type == "repair" or env_review:
+            # a finished repair or an answered environment review re-activated its target (a check node, or setup)
+            target = s.review.target if env_review and s.review is not None else s.node_id
+            if target and (s.id, target) not in consumed:
+                push(Activation(node_id=target, parents=[s.id]))
+            continue
         edges = [e for e in graph.out.get(s.node_id, []) if e.outcome == s.outcome]
         group = f"{s.id}:{s.outcome}" if len(edges) > 1 else None
         for e in edges:

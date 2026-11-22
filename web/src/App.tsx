@@ -17,6 +17,7 @@ import { legacyWorkflowId } from '@/features/workflows/hooks'
 import { AddRepoDialog } from '@/features/repos/AddRepoDialog'
 import { RelocateRepoDialog } from '@/features/repos/RelocateRepoDialog'
 import BoardPage from '@/features/board/BoardPage'
+import { KnowledgeCommands } from '@/features/knowledge/KnowledgeCommands'
 import { HttpError } from '@/lib/api/client'
 import { useServerEvents } from '@/lib/api/events'
 import { cn } from '@/lib/utils'
@@ -26,6 +27,7 @@ const EditorPage = lazy(() => import('@/features/editor/EditorPage'))
 const RunPage = lazy(() => import('@/features/runs/RunPage'))
 const OverviewPage = lazy(() => import('@/features/overview/OverviewPage'))
 const RepoSettingsPage = lazy(() => import('@/features/settings/RepoSettingsPage'))
+const KnowledgePage = lazy(() => import('@/features/knowledge/KnowledgePage'))
 const GlobalSettingsPage = lazy(() => import('@/features/settings/GlobalSettingsPage'))
 
 const queryClient = new QueryClient({
@@ -49,6 +51,7 @@ function RootLayout() {
       </div>
       <MobileTabBar />
       <GlobalCommands />
+      <KnowledgeCommands />
       <CommandPalette />
       <NewWorkflowDialog />
       <ImportWorkflowDialog />
@@ -95,6 +98,10 @@ const router = createBrowserRouter([
           {
             path: 'runs/:ticket/:seq',
             element: <Suspense fallback={<PageFallback label="Loading run" />}><RunPage /></Suspense>,
+          },
+          {
+            path: 'knowledge',
+            element: <Suspense fallback={<PageFallback label="Loading knowledge" />}><KnowledgePage /></Suspense>,
           },
           {
             path: 'settings',

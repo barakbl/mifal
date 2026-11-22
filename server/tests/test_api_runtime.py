@@ -284,7 +284,7 @@ def test_run_detail(api, run):
     body = api.get(f"{R}/runs/42/1").json()
     assert body["record"]["ticket"] == "42"
     assert body["record"]["workflow_id"] == "default" and body["record"]["workflow_version"] == 1
-    assert len(body["workflow"]["nodes"]) == 14
+    assert len(body["workflow"]["nodes"]) == 15
     assert [c["title"] for c in body["columns"]][-1] == "All reviews · 4"
     assert body["run_dir"] == ".mifal/runtime/42/runs/1"
     explore = api.get(f"{R}/runs/explore/1").json()

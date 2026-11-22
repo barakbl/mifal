@@ -108,6 +108,13 @@ export function applyServerEvent(qc: QueryClient, e: ServerEvent) {
       queue(qc, qk.step(repo, e.ticket, e.seq, e.step)) // prefix: the step detail and its files
       queue(qc, qk.run(repo, e.ticket, e.seq), true)
       break
+    case 'knowledge':
+      queue(qc, qk.knowledge(repo))
+      queue(qc, qk.repos) // the nav badge
+      break
+    case 'profile':
+      queue(qc, qk.profile(repo))
+      break
     case 'trace':
       for (const l of traceListeners) l(e)
       break
