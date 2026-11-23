@@ -51,10 +51,14 @@ def test_routing_by_repo(home):
     assert entry["message"] == "for tvil" and entry["repo"] == "tvil"
 
 
-def test_access_lines_route_by_url(home, monkeypatch):
+def test_access_lines_route_by_url(home, request):
     logs.setup(home)
     access = logging.getLogger("uvicorn.access")
-    monkeypatch.setattr(access, "level", logging.INFO)  # uvicorn sets this when it serves
+    old_level = access.level
+    # uvicorn sets INFO when it serves. setLevel (not a plain attribute set) also clears the logger's isEnabledFor
+    # cache, which earlier tests that start uvicorn can leave holding "INFO disabled"
+    access.setLevel(logging.INFO)
+    request.addfinalizer(lambda: access.setLevel(old_level))
     access.info('%s - "%s %s HTTP/%s" %d', "127.0.0.1:1", "GET", "/api/repos/tvil/logs?level=INFO", "1.1", 200)
     access.info('%s - "%s %s HTTP/%s" %d', "127.0.0.1:1", "GET", "/api/repos", "1.1", 200)
     access.info('%s - "%s %s HTTP/%s" %d', "127.0.0.1:1", "GET", "/api/repos/..%2Fevil/x", "1.1", 200)
