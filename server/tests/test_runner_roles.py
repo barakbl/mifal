@@ -50,7 +50,7 @@ def test_resolve_role() -> None:
 def test_tools_and_write_role() -> None:
     assert roles.tools_for("coder", None) == roles.WRITE_TOOLS
     assert roles.tools_for("reviewer", None) == roles.READ_ONLY_TOOLS
-    assert roles.tools_for("planner", meta(tools=["Read"])) == ["Read"]
+    assert roles.tools_for("planner", meta(tools=["Read"])) == ["Read", "Write", "Edit"]  # + plan.md tools
     assert roles.tools_for("coder", meta(tools=[])) == roles.WRITE_TOOLS
     assert roles.is_write_role("coder")
     assert not any(roles.is_write_role(r) for r in ("planner", "reviewer", "explorer"))  # type: ignore[arg-type]

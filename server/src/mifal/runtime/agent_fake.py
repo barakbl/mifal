@@ -157,7 +157,11 @@ class FakeAgentRunner:
         if structured is None and req.output_schema is not None:
             structured = base.structured or generate_from_schema(req.output_schema)
         if text is None:
-            text = _structured_text(structured) if structured is not None else base.text
+            from_base = structured is base.structured and base.plan_file is not None
+            text = base.text if from_base else _structured_text(structured) if structured is not None else base.text
+        if structured is base.structured and base.plan_file is not None:  # the planner's plan.md (not for scripted rules)
+            req.step_dir.mkdir(parents=True, exist_ok=True)
+            (req.step_dir / "plan.md").write_text(base.plan_file, encoding="utf-8")
         edits = merged["edits"] if "edits" in merged else base.edits
         tool_calls = merged["tool_calls"] if "tool_calls" in merged else base.tool_calls
         subst = {"{ticket}": req.ticket, "{attempt}": str(req.attempt), "{node}": req.node_name}
@@ -267,6 +271,7 @@ class _Base:
     structured: dict[str, Any] | None = None
     edits: list[dict[str, Any]] | None = None
     tool_calls: list[dict[str, Any]] | None = None
+    plan_file: str | None = None  # planner default: written to plan.md in the step folder
 
     def __post_init__(self) -> None:
         self.edits = self.edits or []
@@ -306,7 +311,7 @@ def _role_default(req: AgentRequest) -> _Base:
         )
     if req.role == "reviewer":
         verdict = VerdictOutput(
-            verdict="approve", summary="Looks good.",
+            verdict="approve", summary="Looks good: the change matches the plan and the tests cover it.",
             findings=[Finding(severity="nice_to_have", summary="Consider adding a short note to the docs.")],
         )
         return _Base(text="", structured=verdict.model_dump(mode="json", exclude_none=True),
@@ -325,11 +330,11 @@ def _repairer_default(req: AgentRequest) -> _Base:
     m = _REPAIR_RE.search(req.prompt)
     if m:
         out = RepairOutput(
-            diagnosis_md=f"The check command is wrong; `{m.group(1).strip()}` works.", cause="check_script",
+            diagnosis_md=f"The check command is wrong, so the check could not run in this environment; the command `{m.group(1).strip()}` works instead.", cause="check_script",
             fix="check_command", command=m.group(1).strip(), verified=True,
         )
     else:
-        out = RepairOutput(diagnosis_md="Could not find a fix for this environment problem.", cause="unknown", fix="none")
+        out = RepairOutput(diagnosis_md="Could not find a fix for this environment problem after trying the usual suspects.", cause="unknown", fix="none")
     return _Base(
         text="", structured=out.model_dump(mode="json"),
         tool_calls=[{"tool": "Bash", "input": {"command": "which python3"}, "output": "/usr/bin/python3"}],
@@ -420,7 +425,7 @@ def _draft_chat_default(req: AgentRequest) -> dict[str, Any]:
 def _planner_default(req: AgentRequest, title: str) -> _Base:
     plan = (
         f"## Goal\n\nDeliver: {title}.\n\n## Approach\n\nMake the smallest change that satisfies the "
-        "issue, following existing conventions.\n\n## Steps\n\n1. Locate the code the issue touches.\n"
+        "issue, following existing conventions. Keep the diff focused and avoid unrelated edits.\n\n## Steps\n\n1. Locate the code the issue touches.\n"
         "2. Implement the change.\n3. Add or update tests.\n\n## Tests\n\nRun the project's test "
         "suite.\n\n## Open questions\n\nNone.\n"
     )
@@ -435,19 +440,30 @@ def _planner_default(req: AgentRequest, title: str) -> _Base:
     m = _RISK_RE.search(req.prompt)
     level = m.group(1) if m else "low"
     note = {"low": "Small, local change.", "medium": "Touches shared code.", "high": "Large blast radius."}[level]
-    out: dict[str, Any] = {"plan_md": plan, "risk": {"level": level, "note": note}, "next": "code"}
+    out: dict[str, Any] = {"risk": {"level": level, "note": note}, "next": "code"}
+    retried = "previous structured output was invalid" in req.prompt
+    if "[fake:stub]" in req.prompt or ("[fake:stub-once]" in req.prompt and not retried):
+        out["plan_md"] = "placeholder"  # stub modes (tests): a placeholder instead of a plan
+        return _Base(text="placeholder", structured=out, tool_calls=calls)
+    old_style = "[fake:plan-md]" in req.prompt  # old runs: the plan travels in the structured `plan_md`
     options = _next_options(req)
     if "[fake:research]" in req.prompt and "research" in options and "Research findings" not in req.prompt:
         out.update(
-            next="research", plan_md=plan.replace("None.", "Needs research."),
+            next="research", plan=plan.replace("None.", "Needs research."),
             research_questions=[f"Fake research question {n} for {title}?" for n in (1, 2, 3)],
         )
     elif "[fake:ask]" in req.prompt and "ask" in options and "Answer:" not in req.prompt:
         out.update(
-            next="ask", plan_md=plan.replace("None.", "Needs answers."),
+            next="ask", plan=plan.replace("None.", "Needs answers."),
             questions=[f"Fake question {n} about {title}?" for n in (1, 2)],
         )
-    return _Base(text=out["plan_md"], structured=out, tool_calls=calls)
+    plan = out.pop("plan", plan)
+    if old_style:
+        out["plan_md"] = plan
+    else:  # the plan goes to plan.md in the step folder; only the small fields are structured
+        calls = [*calls, {"tool": "Write", "input": {"file_path": str(req.step_dir / "plan.md")}, "output": "ok"}]
+        return _Base(text=plan, structured=out, tool_calls=calls, plan_file=plan)
+    return _Base(text=plan, structured=out, tool_calls=calls)
 
 
 def _explorer_output(cwd: Path) -> ExplorerOutput:

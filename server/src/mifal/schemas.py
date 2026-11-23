@@ -188,7 +188,7 @@ STEP_ID_PATTERN = r"^[0-9]{2,3}-[a-z0-9-]{1,48}$"
 #: error.reason values (open set; these are the ones the runtime emits)
 ERROR_REASONS = (
     "retries_exhausted", "step_error", "cancelled", "no_changes", "git_error", "github_error",
-    "interrupted", "invalid_workflow",
+    "interrupted", "invalid_workflow", "invalid_output",
     "limit:agent_timeout", "limit:agent_turns", "limit:check_timeout", "limit:run_cost",
     "limit:run_duration",
 )
@@ -504,7 +504,7 @@ class Risk(BaseModel):
 class PlannerOutput(BaseModel):
     """Structured output of every planner step (`planner.json`; `plan_md` also goes to output.md)."""
 
-    plan_md: str
+    plan_md: str = ""  # optional: the plan normally lives in plan.md in the step folder
     risk: Risk
     next: PlannerNext = "code"
     research_questions: list[str] = Field(default_factory=list)  # next=research: 1..max_agents

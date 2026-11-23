@@ -220,6 +220,11 @@ Seeding a new repo creates workflow `default` (name "Development", type `dev`, d
 review GitHub issues", v1 from the dev template). Adding a repo activates `default` v1 when no workflow is active
 (phase 3 behaviour, renamed).
 
+A planner node's plan is a file, `plan.md` in the step folder, not a JSON string; the structured output only carries
+`risk`, `next` and the question lists (`plan_md` is still read for older runs). A plan, reviewer summary or repair
+diagnosis that is a stub (`placeholder`, too short) is retried once, then fails the step with `invalid_output`; see
+`docs/phase2.md`.
+
 ## 9. Tests
 
 Fakes only, tmp `MIFAL_HOME`. Server: store (immutability, numbering, drafts, restore), types API (built-ins, in-use

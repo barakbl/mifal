@@ -88,7 +88,7 @@ def reviewer(node: str, verdict: str = "request_changes", **extra: Any) -> dict[
     rule: dict[str, Any] = {
         "match": {"node": node, **{k: v for k, v in extra.items() if k == "attempt"}},
         "structured": {
-            "verdict": verdict, "summary": f"{node} says {verdict}",
+            "verdict": verdict, "summary": f"{node} says {verdict} after reading the whole diff and the tests",
             "findings": findings if verdict == "request_changes" else [],
         },
     }

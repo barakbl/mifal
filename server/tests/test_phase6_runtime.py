@@ -36,6 +36,9 @@ EIFO = (
 )
 
 
+
+PAD = "\n\n" + "Detail of the plan. " * 20  # plans under 300 chars are stubs
+
 def run(coro):
     return asyncio.run(coro)
 
@@ -444,7 +447,7 @@ def test_empty_answers_are_only_allowed_for_environment_reviews(tmp_path):
     async def main():
         h = harness(tmp_path, {"run-tests.sh": ["env"]}, responses=[
             {"match": {"role": "planner"}, "structured": {
-                "plan_md": "p", "risk": {"level": "low", "note": ""}, "next": "ask", "questions": ["Which one?"]}},
+                "plan_md": "p" + PAD, "risk": {"level": "low", "note": ""}, "next": "ask", "questions": ["Which one?"]}},
         ])
         await h.rt.start()
         n = h.issue()
@@ -539,7 +542,7 @@ def test_repair_learnings_reach_the_inbox_and_failures_do_not_matter(tmp_path):
         learning = {"title": "Run tests with uv", "body_md": "Use `uv run pytest`.", "destination": "claude_md"}
         h = harness(tmp_path, {"run-tests.sh": ["env", "pass"]}, responses=[
             {"match": {"role": "repairer"}, "structured": {
-                "diagnosis_md": "pytest outside uv", "cause": "check_script", "fix": "check_command",
+                "diagnosis_md": "pytest outside uv: the check script calls pytest directly but the project needs uv run pytest", "cause": "check_script", "fix": "check_command",
                 "command": "uv run pytest", "verified": True, "learnings": [learning]}},
         ])
         await h.rt.start()
@@ -636,7 +639,7 @@ def test_install_fix_by_the_repairer_reruns_setup_and_continues(tmp_path):
     async def main():
         h = harness(tmp_path, responses=[
             {"match": {"role": "repairer"}, "structured": {
-                "diagnosis_md": "wrong installer", "cause": "setup", "fix": "install_command", "command": "echo fixed-install"}},
+                "diagnosis_md": "wrong installer: the project uses uv and the setup command called pip, which is not installed here", "cause": "setup", "fix": "install_command", "command": "echo fixed-install"}},
         ])
         install_profile(h, "exit 1")
         await h.rt.start()

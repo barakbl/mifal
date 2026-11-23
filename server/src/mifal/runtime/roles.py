@@ -59,7 +59,18 @@ def resolve_role(node: AgentNode, graph: WorkflowGraph | None, meta: AgentMeta |
     return "coder"
 
 
+#: the planner writes its plan to plan.md in its step folder (the path guard allows exactly that file)
+PLANNER_PLAN_TOOLS: list[str] = ["Write", "Edit"]
+
+
 def tools_for(role: AgentRole, meta: AgentMeta | None) -> list[str]:
+    tools = _base_tools_for(role, meta)
+    if role == "planner":
+        tools += [t for t in PLANNER_PLAN_TOOLS if t not in tools]
+    return tools
+
+
+def _base_tools_for(role: AgentRole, meta: AgentMeta | None) -> list[str]:
     if meta is not None and meta.tools:
         return list(meta.tools)
     if role == "researcher":
@@ -232,8 +243,29 @@ def normalize_planner(out: Any, options: list[str], max_research: int) -> tuple[
     return fixed, note
 
 
+PLAN_MIN = 300
+SUMMARY_MIN = 40
+DIAGNOSIS_MIN = 80
+_STUB_RE = re.compile(r"(?:placeholder|todo|tbd|n/a|\.\.\.|…|see above|same as before)[\s.!]*", re.IGNORECASE)
+
+#: one rule for every structured-output role's system prompt
+STRUCTURED_RULE = (
+    "If your structured output is rejected as invalid, resend the same complete content with valid JSON. "
+    "Never replace it with a placeholder or a shorter stub."
+)
+
+
+def is_stub(text: str | None, min_len: int = 1) -> bool:
+    """True when `text` is missing: shorter than `min_len` after trimming, or just a stub word like `placeholder`."""
+    t = (text or "").strip()
+    return len(t) < min_len or _STUB_RE.fullmatch(t) is not None
+
+
 def fallback_planner(text: str) -> Any:
-    """PlannerOutput when the planner returned no valid structured output: plan_md = text, risk medium, next code."""
+    """PlannerOutput when the planner returned no valid structured output: plan_md = text, risk medium, next code.
+    None when `text` is a stub (never wrap a placeholder as a plan)."""
+    if is_stub(text, PLAN_MIN):
+        return None
     return PlannerOutput(
         plan_md=text, risk=Risk(level="medium", note="The planner did not return a risk rank"), next="code",
     )
