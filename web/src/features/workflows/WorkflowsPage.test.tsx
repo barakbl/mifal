@@ -65,6 +65,12 @@ beforeEach(() => {
     ])
 })
 
+async function clickWhenInteractive(testId: string) {
+  const el = await screen.findByTestId(testId)
+  await waitFor(() => expect(getComputedStyle(el).pointerEvents).not.toBe('none'))
+  await userEvent.click(el)
+}
+
 describe('WorkflowsPage', () => {
   it('renders cards with type, active/inactive badge, latest version, draft dot and issues warning', async () => {
     page()
@@ -211,7 +217,7 @@ describe('NewWorkflowDialog', () => {
     await screen.findAllByTestId('workflow-card')
     await userEvent.click(screen.getByTestId('new-workflow-button'))
     await userEvent.click(await screen.findByTestId('new-workflow-type'))
-    await userEvent.click(await screen.findByTestId('type-option-new'))
+    await clickWhenInteractive('type-option-new')
     await userEvent.type(await screen.findByTestId('new-type-name'), 'QA')
     await userEvent.click(screen.getByTestId('type-icon-flask-conical'))
     await userEvent.click(screen.getByTestId('type-color-green'))
@@ -231,7 +237,7 @@ describe('NewWorkflowDialog', () => {
     await screen.findAllByTestId('workflow-card')
     await userEvent.click(screen.getByTestId('new-workflow-button'))
     await userEvent.click(await screen.findByTestId('new-workflow-type'))
-    await userEvent.click(await screen.findByTestId('type-option-bugs'))
+    await clickWhenInteractive('type-option-bugs')
     expect(await screen.findByTestId('no-templates')).toHaveTextContent('No templates for this type yet')
     expect(screen.getByTestId('new-workflow-source-empty')).toHaveAttribute('aria-checked', 'true')
     expect(screen.queryByTestId('template-list')).not.toBeInTheDocument()
