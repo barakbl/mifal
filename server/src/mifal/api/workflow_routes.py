@@ -390,11 +390,12 @@ async def move_issue(number: IssueParam, body: MoveIssueRequest, request: Reques
         raise _inactive(exc) from exc
 
 
-@router.post("/issues")
-async def create_issue(body: CreateIssueRequest, request: Request) -> CreatedIssue:
-    """The board's "New ticket": opens the issue, then (start) claims it for the workflow so it lands in Ready."""
-    ctx = ctx_of(request)
-    runtime = _runtime(request)
+async def create_ticket(ctx: RepoContext, body: CreateIssueRequest) -> CreatedIssue:
+    """Opens the issue, then (start) claims it for the workflow so it lands in Ready. Raises HTTPException; shared by
+    the board's "New ticket" route and the chat integration."""
+    runtime = ctx.runtime
+    if runtime is None:
+        raise HTTPException(503, "the runtime is disabled")
     remote = runtime.ports.github
     if remote is None:
         raise HTTPException(409, "GitHub is not configured for this repo")
@@ -431,6 +432,12 @@ async def create_issue(body: CreateIssueRequest, request: Request) -> CreatedIss
                 f"Created issue #{issue.number}, but could not start it: {resp.detail}",
             ) from exc
     return CreatedIssue(number=issue.number, url=issue.url, started=body.start, workflow=workflow)
+
+
+@router.post("/issues")
+async def create_issue(body: CreateIssueRequest, request: Request) -> CreatedIssue:
+    """The board's "New ticket": opens the issue, then (start) claims it for the workflow so it lands in Ready."""
+    return await create_ticket(ctx_of(request), body)
 
 
 @router.post("/issues/draft/chat")

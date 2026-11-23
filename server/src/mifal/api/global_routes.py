@@ -20,6 +20,7 @@ from ..schemas import (
     TYPE_ID_PATTERN,
     AddRepoRequest,
     AddRepoResult,
+    ChatStatus,
     CreateWorkflowTypeRequest,
     DoctorReport,
     GlobalSettings,
@@ -176,7 +177,13 @@ async def put_settings(body: GlobalSettings, request: Request) -> GlobalSettings
     for ctx in hub.contexts():
         ctx.bus.runtime()
     hub.bus.repos()
+    await hub.chat.reload()  # the Telegram toggle takes effect now
     return saved
+
+
+@router.get("/chat/status")
+def chat_status(request: Request) -> ChatStatus:
+    return get_hub(request).chat.status()
 
 
 class ApplyUpdateRequest(BaseModel):

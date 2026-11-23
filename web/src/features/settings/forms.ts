@@ -118,6 +118,7 @@ export function toGlobalForm(g: GlobalSettings): FormValues {
     effort_choice: effortToForm(g.default_effort),
     learn_from_runs: g.learn_from_runs === false ? 'off' : 'on',
     self_update: g.self_update ?? 'notify',
+    telegram_enabled: g.chat?.telegram_enabled ? 'on' : 'off',
   }
   for (const k of LIMIT_KEYS) v[k] = toDisplay(SPECS[k], g.limits[k])
   return v
@@ -149,6 +150,7 @@ export function fromGlobalForm(v: FormValues, base: GlobalSettings): GlobalSetti
     port: Number(v.port),
     self_update: (['off', 'notify', 'auto'] as const).find((m) => m === v.self_update) ?? base.self_update,
     self_update_interval_s: base.self_update_interval_s,
+    chat: { ...base.chat, telegram_enabled: v.telegram_enabled === 'on' },
   }
 }
 

@@ -1,0 +1,72 @@
+# Chat integration
+
+Control mifal from a chat: pick the repo to work on, see task status, create a task, retry a failed one. One bot
+serves every repo. Telegram is the only service today; the core logic sits behind a small interface so another can be
+added without touching it.
+
+## Setup (Telegram)
+
+1. Talk to [@BotFather](https://t.me/BotFather), send `/newbot` and copy the token it gives you.
+2. Find your numeric Telegram ID (message [@userinfobot](https://t.me/userinfobot), or message your bot while it is
+   enabled: an unauthorised user is told their ID).
+3. Put both in the environment of `mifal ui`, or in `<MIFAL_HOME>/.env` (default `~/.mifal/.env`):
+
+   ```
+   MIFAL_TELEGRAM_BOT_TOKEN=123456:abc...
+   MIFAL_TELEGRAM_ALLOWED_IDS=111111111,222222222
+   ```
+
+   The process environment wins over the file. The file is re-read on every settings save, so no restart is needed.
+4. Settings → Chat → turn on **Telegram bot**, then Save. The badge shows `Connected` once it polls.
+
+The token is a secret, so it is never stored in the settings database or returned by the API. Only the on/off flag
+(`chat.telegram_enabled` in the global settings) lives in the UI. `GET /api/chat/status` returns the state, whether a
+token is set and how many IDs are allowed, never their values.
+
+**Authorisation.** Only IDs in `MIFAL_TELEGRAM_ALLOWED_IDS` are served (matched on the message sender, also in group
+chats). An empty list denies everyone. Anyone else gets one reply, `Not authorized (your Telegram ID: N)`, nothing is
+run, and the attempt is logged.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `/repos` | list the registered repos, marking the one you chose |
+| `/repo <id>` | choose the repo to work on (kept per user across restarts; a single repo is chosen for you) |
+| `/status` | per active workflow: tasks per column, plus the failed and running ones |
+| `/status <n>` | the latest run of issue `n`: status, current step, error, PR |
+| `/new <title>` | create an issue and start it in the first active workflow; extra lines become the description |
+| `/retry <n> [scratch]` | retry a failed or cancelled task; resumes by default, `scratch` starts over |
+| `/help` | usage |
+
+## The `ChatService` contract
+
+All in `server/src/mifal/chat/`:
+
+- `base.py`: `ChatService` (abstract), `IncomingMessage(service, chat_id, user_id, text)`, `register_service`.
+- `core.py`: `ChatController`, service-agnostic: authorisation, commands, repo selection, calls into the hub.
+- `manager.py`: `ChatManager` reads the settings, builds and starts enabled services, and reloads on settings save.
+- `telegram.py`: the Telegram implementation (long polling with stdlib `urllib`, no extra dependency).
+
+```python
+class ChatService(ABC):
+    name: str                                  # unique key, e.g. "telegram"
+    async def start(self, handler) -> None     # begin receiving; return quickly (run a background task)
+    async def stop(self) -> None               # end it; safe to call twice
+    async def send(self, chat_id: str, text: str) -> None
+```
+
+`handler` is `async (IncomingMessage) -> str | None`. The service calls it for each text message and sends back the
+returned text (nothing for `None`). It must split replies the service cannot carry in one message, advance its own
+receive cursor, survive network errors (back off and retry) and never log credentials.
+
+## Adding a service
+
+1. Implement `ChatService` in `chat/<name>.py`.
+2. Register a factory in `chat/manager.py`: `register_service("<name>", factory)`. The factory gets the merged env
+   mapping and returns the service, or `None` when it cannot run (for example no token).
+3. Add `<name>_enabled: bool = False` to `ChatSettings` in `schemas.py` (and the types in `web/src/lib/api/types.ts`).
+4. Add its token and allow-list env var names to `_TOKEN_ENV` / `_ALLOWED_ENV` in `manager.py`, and a row in
+   `web/src/features/settings/ChatSection.tsx`.
+
+The controller identifies users as `(service, user_id)`, so nothing in `core.py` changes.
