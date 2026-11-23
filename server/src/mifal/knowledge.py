@@ -297,6 +297,28 @@ class KnowledgeStore:
         self._changed()
         return item.id
 
+    def promote_team_notes(self, notes: list[tuple[str, str]]) -> list[KnowledgeItem]:
+        """Brain notes marked `team: true` (title, body) → approved CLAUDE.md items, ready for `open_claude_md_pr`.
+        Titles already known (CLAUDE.md, open items) are skipped."""
+        created: list[KnowledgeItem] = []
+        with _lock:
+            known = self._known_keys()
+            for title, body in notes:
+                key = normalize_title(title)
+                if not title.strip() or not body.strip() or (key and key in known):
+                    continue
+                item = self._new_item(
+                    kind="learning", title=title, body=body[:8000], destination="claude_md", section=None,
+                    memory_type="project", description="", source=None,
+                )
+                item.status, item.decided_at = "approved", _iso(_now())
+                self._save(item)
+                created.append(item)
+                known.add(key)
+        if created:
+            self._changed()
+        return created
+
     # ---- editing -----------------------------------------------------------------------------
 
     def update(self, item_id: str, req: UpdateKnowledgeRequest) -> KnowledgeItem:

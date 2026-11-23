@@ -1,0 +1,219 @@
+"""The librarian: a runtime-owned agent task that compiles raw entries into notes on the brain's pending branch.
+
+docs/brain.md §4, §7. One repo at a time (a lock per repo), never runs an agent when nothing is waiting, writes only in
+its own vault worktree (the path guard's cwd) and reads raw entries through `read_dirs`.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from .. import brain, brain_index, envvars
+from ..brain import HUB_MAX_WORDS, Vault
+from ..schemas import BrainRawEntry
+from ..util import utc_now_iso
+from .paths import OUTPUT_MD, PROMPT_MD
+from .ports import AgentRequest, AgentResult
+from .redact import Redactor, allowed_values
+from .trace import TraceWriter
+
+if TYPE_CHECKING:  # pragma: no cover
+    from .executor import ExecEnv
+
+log = logging.getLogger("mifal.librarian")
+
+LIBRARIAN_MAX_TURNS = 30
+LIBRARIAN_TIMEOUT_S = 900
+LIBRARIAN_BUDGET_USD = 2.0
+LIBRARIAN_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep"]
+_CAP_RAW = 6000
+_CAP_TOTAL = 40_000
+
+_tasks: set[asyncio.Task[Any]] = set()
+_locks: dict[str, asyncio.Lock] = {}
+
+SYSTEM_PROMPT = (
+    "You are the librarian of a knowledge vault (an Obsidian-style folder of markdown notes). You compile new raw "
+    "entries into linked notes. Your working directory IS the vault: edit files there.\n\n"
+    "Rules:\n"
+    "- Follow BRAIN.md (conventions, frontmatter: type, repos, sources, verified, updated, team).\n"
+    "- Raw entries are sources, not notes: read them from the brief, never edit them.\n"
+    "- One fact per note under repos/<owner>/<name>/{gotchas,conventions,decisions}/ or topics/. Merge with an existing "
+    "note instead of duplicating it. Put the raw entry ids in `sources`.\n"
+    "- Keep repos/<owner>/<name>/_hub.md (the briefing agents read first) UNDER 1,500 words: rewrite it, do not append.\n"
+    "- Every note must be linked from index.md (`[[link]]`, type, one-line summary) and have at least one backlink.\n"
+    "- Append one line to log.md for what you changed and why.\n"
+    "- Never write secrets, tokens or values of environment variables. Never touch how-to-run.md (generated).\n"
+    "- Notes about rejected earlier notes (feedback entries) tell you what the user did not want: respect them.\n"
+    "Finish with a short summary of what you changed."
+)
+
+
+@dataclass
+class LibrarianResult:
+    status: str  # "skipped" | "updated" | "unchanged" | "failed"
+    detail: str = ""
+
+
+def repo_lock(repo: str) -> asyncio.Lock:
+    return _locks.setdefault(repo, asyncio.Lock())
+
+
+def repo_name(env: ExecEnv) -> str | None:
+    """owner/name of the repo: the configured one, else from the remote host."""
+    if env.settings.repo:
+        return env.settings.repo
+    remote = env.ports.github
+    if remote is None:
+        return None
+    try:
+        return remote.repo().full_name
+    except Exception as exc:  # noqa: BLE001
+        log.info("librarian: cannot tell the repo: %s", exc)
+        return None
+
+
+def vault_of(env: ExecEnv) -> Vault:
+    return Vault(brain.brain_dir(env.settings.brain_dir))
+
+
+def _redactor(env: ExecEnv) -> Redactor:
+    try:
+        return Redactor(extra_values=allowed_values(envvars.allowed_env(env.project)))
+    except Exception:  # noqa: BLE001
+        return Redactor()
+
+
+def build_brief(vault: Vault, repo: str, entries: list[BrainRawEntry], problems: list[str]) -> str:
+    hub = vault.read_note(f"repos/{repo}/_hub.md")
+    parts = [f"# Update the brain for {repo}", f"Repo: {repo}", f"Hub: repos/{repo}/_hub.md ({HUB_MAX_WORDS} words max)"]
+    parts.append("## BRAIN.md\n" + vault.read_note("BRAIN.md")[:4000])
+    parts.append("## index.md\n" + vault.read_note("index.md")[:8000])
+    parts.append("## Current _hub.md\n" + (hub[:8000] or "(none yet: create it)"))
+    if problems:
+        parts.append("## Lint problems to fix\n" + "\n".join(f"- {p}" for p in problems[:60]))
+    used = 0
+    raw_parts = []
+    for e in entries:
+        text = f"### RAW {e.id}\nkind: {e.kind}\ntitle: {e.title}\n\n{e.body_md[:_CAP_RAW]}"
+        used += len(text)
+        if used > _CAP_TOTAL:
+            raw_parts.append(f"### RAW {e.id}\n(too long for this batch; it stays waiting)")
+            break
+        raw_parts.append(text)
+    parts.append("## New raw entries\n" + ("\n\n".join(raw_parts) or "(none: lint only)"))
+    parts.append("Compile them now.")
+    return "\n\n".join(parts)
+
+
+def _hub_words(wt: Path, repo: str) -> int:
+    try:
+        return brain.word_count((wt / "repos" / repo / "_hub.md").read_text(encoding="utf-8"))
+    except OSError:
+        return 0
+
+
+def _redact_changed(vault: Vault, wt: Path, red: Redactor) -> None:
+    for line in vault.git("status", "--porcelain", "-uall", cwd=wt).splitlines():
+        rel = line[3:].strip().strip('"')
+        if rel.endswith(".md") and (wt / rel).is_file():
+            text = (wt / rel).read_text(encoding="utf-8", errors="replace")
+            clean = red.text(text)
+            if clean != text:
+                (wt / rel).write_text(clean, encoding="utf-8")
+
+
+def _enforce_hub_cap(wt: Path, repo: str) -> None:
+    hub = wt / "repos" / repo / "_hub.md"
+    if not hub.is_file() or _hub_words(wt, repo) <= HUB_MAX_WORDS:
+        return
+    meta, body = brain.split_frontmatter(hub.read_text(encoding="utf-8"))
+    cut = brain.truncate_words(body, HUB_MAX_WORDS - 20)
+    hub.write_text(brain.make_note(meta, cut) if meta else cut, encoding="utf-8")
+
+
+async def run_librarian(env: ExecEnv, repo: str, mode: str = "ingest") -> LibrarianResult:
+    """Compile the waiting raw entries of `repo` (mode "ingest") or fix lint problems ("lint")."""
+    vault = vault_of(env)
+    async with repo_lock(repo):
+        try:
+            await asyncio.to_thread(vault.ensure)
+            entries = await asyncio.to_thread(vault.waiting, repo)
+            problems: list[str] = []
+            if mode == "lint":
+                found = await asyncio.to_thread(brain_index.lint, vault)
+                problems = [p for p in found if f"repos/{repo}/" in p or "index.md" in p or "topics/" in p]
+            if not entries and not problems:
+                return LibrarianResult("skipped", "nothing new")
+            wt = await asyncio.to_thread(vault.ensure_pending)
+            run_dir = env.project.root / ".mifal" / "runtime" / "librarian" / utc_now_iso().replace(":", "")
+            run_dir.mkdir(parents=True, exist_ok=True)
+            red = _redactor(env)
+            prompt = build_brief(vault, repo, entries, problems)
+            red.write_text(run_dir / PROMPT_MD, SYSTEM_PROMPT + "\n\n---\n\n" + prompt)
+            writer = TraceWriter(run_dir, red)
+            try:
+                for attempt in (1, 2):
+                    req = AgentRequest(
+                        step_dir=run_dir, cwd=wt, role="librarian", agent_file=None, node_name="Librarian",
+                        system_prompt=SYSTEM_PROMPT, prompt=prompt, model=env.settings.default_model,
+                        tools=list(LIBRARIAN_TOOLS), max_turns=LIBRARIAN_MAX_TURNS, timeout_s=LIBRARIAN_TIMEOUT_S,
+                        max_budget_usd=LIBRARIAN_BUDGET_USD, read_dirs=[vault.path / "raw"], effort="low",
+                        attempt=attempt, ticket=f"brain-{repo}",
+                    )
+                    result: AgentResult = await env.ports.agents.run(req, writer.sink)
+                    if result.status != "ok":
+                        raise RuntimeError(result.error or f"The librarian ended with status {result.status}")
+                    red.write_text(run_dir / OUTPUT_MD, result.text)
+                    if _hub_words(wt, repo) <= HUB_MAX_WORDS:
+                        break
+                    prompt += f"\n\nThe _hub.md you wrote is over {HUB_MAX_WORDS} words. Shorten it now."
+            finally:
+                writer.close()
+            await asyncio.to_thread(_enforce_hub_cap, wt, repo)
+            await asyncio.to_thread(_redact_changed, vault, wt, red)
+            committed = await asyncio.to_thread(vault.commit_pending, f"Librarian: {repo} ({len(entries)} raw entries)")
+            await asyncio.to_thread(vault.mark_ingested, [e.id for e in entries])
+            if not committed:
+                pend = await asyncio.to_thread(vault.pending)
+                if not pend.notes:
+                    await asyncio.to_thread(vault.discard_pending)
+            return LibrarianResult("updated" if committed else "unchanged")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - the librarian never fails a run
+            log.warning("librarian for %s failed: %s", repo, exc)
+            return LibrarianResult("failed", str(exc) or type(exc).__name__)
+        finally:
+            try:
+                env.bus.brain()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def schedule(env: ExecEnv, repo: str | None = None, mode: str = "ingest") -> asyncio.Task[LibrarianResult] | None:
+    """Run the librarian in a background task tied to the runtime (like the retro)."""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return None
+    name = repo or repo_name(env)
+    if not name:
+        return None
+    task = loop.create_task(run_librarian(env, name, mode), name=f"librarian-{name}")
+    _tasks.add(task)
+    task.add_done_callback(_tasks.discard)
+    owner = getattr(env, "background", None)
+    if owner is not None:
+        owner.add(task)
+        task.add_done_callback(owner.discard)
+    return task
+
+
+async def wait_idle() -> None:
+    while _tasks:
+        await asyncio.gather(*list(_tasks), return_exceptions=True)

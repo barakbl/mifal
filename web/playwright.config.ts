@@ -1,6 +1,6 @@
 import { defineConfig, devices } from '@playwright/test'
 import path from 'node:path'
-import { E2E_AGENT, E2E_CLAUDE_DIR, E2E_HOME, E2E_PORT } from './e2e/global-setup'
+import { E2E_AGENT, E2E_BRAIN_DIR, E2E_CLAUDE_DIR, E2E_HOME, E2E_PORT } from './e2e/global-setup'
 
 const webDist = path.resolve(process.cwd(), 'dist')
 
@@ -27,6 +27,8 @@ export default defineConfig({
       MIFAL_HOME: E2E_HOME,
       // memory notes (Knowledge → Approve to memory) go to a tmp dir under the e2e root, never to ~/.claude
       MIFAL_CLAUDE_DIR: E2E_CLAUDE_DIR,
+      // the brain vault of the e2e server, never ~/dev/mifal/.mifal/brain
+      MIFAL_BRAIN_DIR: E2E_BRAIN_DIR,
       MIFAL_FAKE_AGENT: E2E_AGENT,
       MIFAL_POLL_INTERVAL_S: '1',
     },

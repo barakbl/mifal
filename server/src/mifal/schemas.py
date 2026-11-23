@@ -179,7 +179,7 @@ StepStatus = Literal["pending", "running", "waiting", "succeeded", "failed", "ca
 RunKind = Literal["issue", "feedback", "explore"]
 Verdict = Literal["approve", "request_changes"]
 FindingSeverity = Literal["blocking", "should_fix", "nice_to_have"]
-AgentRole = Literal["planner", "coder", "reviewer", "explorer", "researcher", "repairer", "retro"]
+AgentRole = Literal["planner", "coder", "reviewer", "explorer", "researcher", "repairer", "retro", "librarian"]
 RuntimeState = Literal["running", "paused", "external", "stopped"]
 
 TICKET_PATTERN = r"^(explore|[0-9]{1,9})$"
@@ -616,6 +616,8 @@ class RuntimeSettings(BaseModel):
     #: phase 6 (docs/repo-knowledge.md §8, §9)
     env_allow: list[str] = Field(default_factory=list)
     learn_from_runs: bool = True
+    #: phase 7 (docs/brain.md): the brain vault ("" = <mifal home>/brain; $MIFAL_BRAIN_DIR overrides)
+    brain_dir: str = ""
 
 
 class FindingCounts(BaseModel):
@@ -1036,7 +1038,7 @@ class DoctorReport(BaseModel):
 
 
 class ServerEvent(BaseModel):
-    type: Literal["board", "run", "step", "trace", "runtime", "repos", "workflows", "types", "knowledge", "profile"]
+    type: Literal["board", "run", "step", "trace", "runtime", "repos", "workflows", "types", "knowledge", "profile", "brain"]
     #: phase 4: `board` events: the workflow whose board changed (None = every board of the repo)
     workflow: str | None = None
     #: phase 3: the repo id the event belongs to (None only for the global `repos` event)
@@ -1079,6 +1081,7 @@ class GlobalSettings(BaseModel):
     default_effort: Effort | None = None  # phase 5
     limits: RuntimeLimits = Field(default_factory=RuntimeLimits)
     learn_from_runs: bool = True  # phase 6: the post-run retro proposes learnings
+    brain_dir: str = Field("", max_length=1000)  # phase 7: "" = <mifal home>/brain
     #: read by `mifal ui` at start (changing them needs a restart)
     host: str = Field("127.0.0.1", min_length=1, max_length=255)
     port: int = Field(8765, ge=1, le=65535)
@@ -1440,3 +1443,85 @@ RepoSummary.model_rebuild()
 RunDetail.model_rebuild()
 RepoList.model_rebuild()
 AddRepoResult.model_rebuild()
+
+
+# -- phase 7: the brain (docs/brain.md) -------------------------------------------------------------
+
+BrainNoteType = Literal["hub", "how-to-run", "gotcha", "convention", "decision", "topic", "note"]
+BrainRawKind = Literal["run", "session", "feedback", "inbox", "memory"]
+BrainChange = Literal["added", "modified", "deleted"]
+
+
+class BrainNote(BaseModel):
+    """One merged note of the vault, derived from its file (`.index.db`)."""
+
+    id: str  # vault-relative path without `.md`: "repos/acme/app/gotchas/uv-sync"
+    path: str  # vault-relative file path
+    title: str
+    type: str = "note"
+    repos: list[str] = Field(default_factory=list)
+    sources: list[str] = Field(default_factory=list)
+    verified: str | None = None
+    updated: str | None = None
+    team: bool = False
+    summary: str = ""
+    backlinks: int = 0
+    orphan: bool = False
+    stale: bool = False
+    obsidian_url: str | None = None
+
+
+class BrainRawEntry(BaseModel):
+    """A raw source: written once, never edited."""
+
+    id: str  # "runs/2026-11-22-acme-app-12" (kind folder + file stem)
+    kind: BrainRawKind
+    repo: str | None = None  # "owner/name"
+    created_at: str
+    title: str = ""
+    body_md: str = ""
+
+
+class BrainPendingNote(BaseModel):
+    """One note (file) of the pending diff; the unit of approval."""
+
+    id: str  # vault-relative path without `.md`
+    path: str
+    change: BrainChange
+    title: str
+    type: str = "note"
+    team: bool = False
+    diff: str = ""  # unified diff against the merged vault
+    body_md: str = ""  # the new content ("" when deleted)
+
+
+class BrainPending(BaseModel):
+    branch: str | None = None
+    base: str | None = None
+    notes: list[BrainPendingNote] = Field(default_factory=list)
+    created_at: str | None = None
+    updating: bool = False
+    error: str | None = None
+
+
+class BrainApproveRequest(BaseModel):
+    accepted: list[str] = Field(default_factory=list, max_length=500)  # BrainPendingNote.id
+    #: rejected note id → why (saved to raw/feedback/)
+    reasons: dict[str, str] = Field(default_factory=dict)
+
+
+class BrainSearchHit(BaseModel):
+    id: str
+    path: str
+    title: str
+    type: str = "note"
+    snippet: str = ""
+    score: float = 0.0
+
+
+class BrainView(BaseModel):
+    brain_dir: str
+    pending: BrainPending
+    notes: list[BrainNote] = Field(default_factory=list)
+    raw_waiting: int = 0
+    lint: list[str] = Field(default_factory=list)

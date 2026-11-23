@@ -16,11 +16,13 @@ from pathlib import Path
 from engine_stubs import Harness, sh
 from sqlmodel import Session
 
+from mifal import brain
 from mifal import profile as repo_profile
+from mifal.brain import Vault
 from mifal.checks import scan_checks
 from mifal.explorer import check_script
 from mifal.knowledge import KnowledgeStore
-from mifal.runtime import retro
+from mifal.runtime import librarian, retro
 from mifal.runtime.baseline import BaselineService
 from mifal.runtime.checks_runner import ScriptCheckRunner
 from mifal.schemas import (
@@ -328,33 +330,35 @@ def test_agent_learnings_are_redacted_before_they_reach_the_inbox(project):
 
 
 def test_retro_end_to_end_with_the_fake_agent(tmp_path, web_dist):
+    """Phase 7: the retro writes a raw run digest into the brain instead of inbox items."""
     async def main() -> tuple[Harness, int]:
         h = Harness(tmp_path)
         await h.rt.start()
         n = h.issue("Speed up imports [fake:learn]")
         await h.run_to_idle(60)
         await retro.wait_idle()
+        await librarian.wait_idle()
         await h.rt.stop()
         return h, n
 
     h, n = run(main())
     rec = h.record(n)
     assert rec.status == "succeeded" and rec.retro is not None and rec.retro.status == "succeeded", rec.retro
-    assert len(rec.retro.items) == 1
+    assert rec.retro.items == []
     retro_dir = h.paths.run_dir(str(n), 1) / "retro"
     assert (retro_dir / "prompt.md").is_file() and (retro_dir / "output.md").is_file()
-    item = KnowledgeStore(h.project).get(rec.retro.items[0])
-    assert item.status == "pending" and item.title.startswith("Learning from Speed up imports")
-    assert item.source is not None and item.source.ticket == str(n) and item.source.seq == 1
+    assert KnowledgeStore(h.project).list() == []
+    vault = Vault(brain.brain_dir(""))
+    raw = [e for e in vault.list_raw() if e.kind == "run"]
+    assert len(raw) == 1 and "Learning from Speed up imports" in raw[0].body_md and "## Steps" in raw[0].body_md
 
     from api_helpers import app_client, stub_factory
 
     with app_client(h.project, web_dist, runtime_factory=stub_factory()) as c:
         view = c.get("/api/repos/test/knowledge").json()
-        assert view["counts"]["pending"] == 1 and view["items"][0]["id"] == item.id
-        assert c.get("/api/repos").json()["repos"][0]["knowledge_pending"] == 1
+        assert view["counts"]["pending"] == 0
         run_view = c.get(f"/api/repos/test/runs/{n}/1").json()
-        assert run_view["record"]["retro"]["status"] == "succeeded" and run_view["record"]["retro"]["items"] == [item.id]
+        assert run_view["record"]["retro"]["status"] == "succeeded" and run_view["record"]["retro"]["items"] == []
 
 
 def test_runtime_stop_cancels_a_running_retro(tmp_path):

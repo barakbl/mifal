@@ -32,6 +32,10 @@ class _Helpers:
         """Phase 6: knowledge items changed (inbox, counts)."""
         self.publish({"type": "knowledge"})
 
+    def brain(self) -> None:
+        """Phase 7: the pending diff or the merged notes of the brain changed."""
+        self.publish({"type": "brain"})
+
     def profile(self) -> None:
         """Phase 6: the repo profile (or its verifying/stale state) changed."""
         self.publish({"type": "profile"})

@@ -1,16 +1,16 @@
 // Phase 6 end to end (docs/repo-knowledge.md) on repo `zeta`, a pyproject repo shaped like eifo#174: its generic
 // test check dies with `ImportError while loading conftest … No module named 'zeta_core'` (pytest exit 4), on main too.
 // The steps share one repo and build on each other, so they run in order:
-//   1 Knowledge inbox: approve to memory (file in the e2e Claude dir), reject, edit, destination flip + public warning,
-//     approve to CLAUDE.md, Open PR (fake GitHub); the nav badge follows the pending count
+//   1 Knowledge: the brain's pending diff (checkbox + reason per note), partial approve (files in the e2e vault), the
+//     notes list with Obsidian links, promote a team note to CLAUDE.md (fake GitHub PR); the nav badge follows
 //   2 Repo Settings: the env allow-list (names from .env; values never leave the server)
 //   3 issue 1: Environment problem → Retry check re-runs the check → Close
-//   4 issue 2 [fake:repair:true] [fake:learn]: repaired (diff), check passes, reviews, PR; the retro proposes a learning
+//   4 issue 2 [fake:repair:true] [fake:learn]: repaired (diff), check passes, reviews, PR; the librarian compiles the run into a pending note
 //   5 Re-verify: the profile card; 6 issue 3: the setup row and profile checks; 7 editor: the check-kind select
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
-import { E2E_CLAUDE_DIR, ZETA } from './global-setup'
+import { E2E_BRAIN_DIR, ZETA } from './global-setup'
 import { api, card, createWorkflow, deleteWorkflow, openEditor, readFakeGithub, rp, wp } from './helpers'
 
 const R = ZETA.id
@@ -38,100 +38,64 @@ async function record(request: APIRequestContext, ticket: number | string, seq =
   return ((await (await request.get(`${api(R)}/runs/${ticket}/${seq}`)).json()) as { record: Rec }).record
 }
 const named = (rec: Rec, name: string) => rec.steps.filter((s) => s.node_name === name)
-const item = (page: Page, title: string | RegExp) => page.locator('[data-testid^="item-k"]').filter({ has: page.getByRole('heading', { name: title }) })
-const memoryDir = () => path.join(E2E_CLAUDE_DIR, 'projects', fs.realpathSync(ZETA.dir).replace(/[^A-Za-z0-9]/g, '-'), 'memory')
+const pending = (page: Page, title: string | RegExp) => page.locator('[data-testid^="pending-repos/"]').filter({ hasText: title })
+const vaultFile = (rel: string) => path.join(E2E_BRAIN_DIR, 'repos', ZETA.slug, rel)
 
 test.describe.configure({ mode: 'serial' })
 
 test.describe('phase 6', () => {
   test.skip(({ isMobile }) => isMobile, 'desktop')
 
-  test('Knowledge: no profile yet; approve, reject, edit, destination flip, Open PR; the nav badge follows', async ({ page, request }) => {
+  test('Knowledge: no profile yet; pending diff, partial approve with a reason, notes list, promote a team note; the nav badge follows', async ({ page, request }) => {
     await page.goto(rp('/knowledge', R))
     await expect(page.getByRole('heading', { name: 'Knowledge', level: 1 })).toBeVisible()
     const profile = page.getByTestId('profile-card')
     await expect(profile.getByTestId('profile-empty')).toContainText('hasn’t verified how to run this repo')
     await expect(profile.getByTestId('profile-reverify')).toHaveText(/Verify/)
     const badge = page.getByTestId('nav-knowledge').getByTestId('nav-badge')
-    await expect(badge).toHaveText('4')
-    await expect(page.getByTestId('tab-count-pending')).toHaveText('4')
-
-    // memory: approve writes a note into the (tmp) Claude dir, nothing else
-    const deploy = item(page, 'Deploys go through the staging host')
-    await expect(deploy.getByTestId('item-dest-memory')).toHaveAttribute('aria-checked', 'true')
-    await expect(deploy.getByTestId('public-warning')).toHaveCount(0)
-    await expect(deploy.getByTestId('item-type')).toContainText('Reference')
-    await deploy.getByTestId('item-approve').click()
-    await expect(page.getByText('Saved to memory')).toBeVisible()
-    await expect(deploy).toHaveCount(0)
     await expect(badge).toHaveText('3')
-    await expect.poll(() => fs.existsSync(path.join(memoryDir(), 'mifal-deploys-go-through-the-staging-host.md'))).toBe(true)
-    const note = fs.readFileSync(path.join(memoryDir(), 'mifal-deploys-go-through-the-staging-host.md'), 'utf8')
-    expect(note).toContain('source: mifal')
-    expect(note).toContain('type: reference')
-    expect(fs.readFileSync(path.join(memoryDir(), 'MEMORY.md'), 'utf8')).toContain('(mifal-deploys-go-through-the-staging-host.md)')
 
-    // keyboard: select a card, `x` rejects it
-    const prod = item(page, 'Ask before touching production data')
-    await prod.getByRole('heading').click()
-    await expect(prod).toHaveAttribute('data-selected', 'true')
-    await page.keyboard.press('x')
-    await expect(prod).toHaveCount(0)
-    await expect(badge).toHaveText('2')
+    // three notes wait, every one ticked; nothing is merged yet, so nothing is in the vault's main
+    await expect(page.getByTestId('empty-notes')).toBeVisible()
+    await expect(page.getByTestId('approve-summary')).toHaveText('3 of 3 notes will be merged')
+    const deploy = pending(page, 'Deploys go through the staging host')
+    await expect(deploy.getByTestId('note-check')).toBeChecked()
+    await deploy.getByText('Show changes').click()
+    await expect(deploy.getByTestId('note-diff')).toContainText('make deploy')
+    expect(fs.existsSync(vaultFile('gotchas/deploys-go-through-staging.md'))).toBe(false) // the pending branch lives in its worktree
 
-    // CLAUDE.md on a public repo: the warning; flipping to Memory hides it and says what the agent suggested
-    const uv = item(page, 'Run the tests with uv')
-    await expect(uv.getByTestId('item-dest-claude_md')).toHaveAttribute('aria-checked', 'true')
-    await expect(uv.getByTestId('public-warning')).toContainText('This repo is public')
-    await expect(uv.getByTestId('item-section')).toContainText('Testing')
-    await uv.getByTestId('item-dest-memory').click()
-    await expect(uv.getByTestId('public-warning')).toHaveCount(0)
-    await expect(uv.getByTestId('item-flipped')).toHaveText('Agent suggested CLAUDE.md')
-    await expect(uv.getByTestId('item-type')).toBeVisible()
-    await uv.getByTestId('item-dest-claude_md').click()
-    await expect(uv.getByTestId('public-warning')).toBeVisible()
-    await expect(uv.getByTestId('item-flipped')).toHaveCount(0)
-
-    // edit (keyboard `e` opens the form on the selected card; Esc cancels, ⌘/Ctrl+Enter saves)
-    const lint = item(page, 'Lint before pushing')
-    await lint.getByRole('heading').click()
-    await expect(lint).toHaveAttribute('data-selected', 'true')
-    await page.keyboard.press('e')
-    await expect(lint.getByTestId('edit-title')).toBeFocused()
-    await page.keyboard.press('Escape')
-    await expect(lint.getByTestId('item-edit')).toHaveCount(0)
-    await lint.getByTestId('item-edit-btn').click()
-    await lint.getByTestId('edit-title').fill('Lint with ruff before pushing')
-    await lint.getByTestId('edit-body').fill('`uv run ruff check .` must be clean before every push.')
-    await lint.getByTestId('edit-save').click()
-    const linted = item(page, 'Lint with ruff before pushing')
-    await expect(linted.getByTestId('item-body')).toContainText('before every push')
-    await page.reload()
-    await expect(item(page, 'Lint with ruff before pushing')).toBeVisible()
-
-    // approve both CLAUDE.md notes (button and `a`): they wait in "For CLAUDE.md" for one PR
-    await item(page, 'Lint with ruff before pushing').getByTestId('item-approve').click()
-    await expect(page.getByTestId('tab-count-pending')).toHaveText('1')
-    await item(page, 'Run the tests with uv').getByRole('heading').click()
-    await expect(item(page, 'Run the tests with uv')).toHaveAttribute('data-selected', 'true')
-    await page.keyboard.press('a')
+    // untick one with a reason: the rest is merged, the reason is saved for the librarian
+    const prod = pending(page, 'Ask before touching production data')
+    await prod.getByTestId('note-check').uncheck()
+    await expect(page.getByTestId('approve-summary')).toHaveText('2 of 3 notes will be merged')
+    await prod.getByTestId('note-reason').fill('Too obvious to keep')
+    await page.getByTestId('approve').click()
+    await expect(page.getByText('Brain updated')).toBeVisible()
+    await expect(page.getByTestId('brain-pending')).toHaveCount(0)
     await expect(page.getByTestId('empty-pending')).toBeVisible()
     await expect(badge).toHaveCount(0)
-    await page.getByTestId('tab-claude_md').click()
-    await expect(page.getByTestId('tab-count-claude_md')).toHaveText('2')
-    await expect(page.getByTestId('pr-bar')).toContainText('2 approved notes ready')
-    await expect(page.getByTestId('pr-bar')).toContainText('creates one')
-    await page.getByTestId('open-pr').click()
+    expect(fs.existsSync(vaultFile('gotchas/deploys-go-through-staging.md'))).toBe(true)
+    expect(fs.existsSync(vaultFile('decisions/ask-before-touching-production-data.md'))).toBe(false)
+    const feedbackDir = path.join(E2E_BRAIN_DIR, 'raw', 'feedback')
+    expect(fs.readdirSync(feedbackDir).map((f) => fs.readFileSync(path.join(feedbackDir, f), 'utf8')).join('\n')).toContain('Too obvious to keep')
+
+    // the merged notes: Obsidian links; the convention is linked from the gotcha, the gotcha from nothing (an orphan)
+    const notes = page.getByRole('list', { name: 'Notes' })
+    await expect(notes.getByTestId('open-obsidian')).toHaveCount(2)
+    await expect(notes.getByTestId('open-obsidian').first()).toHaveAttribute('href', /^obsidian:\/\/open\?path=/)
+    await expect(notes.getByTestId('badge-orphan')).toHaveCount(1)
+    await page.getByRole('searchbox', { name: 'Filter notes' }).fill('Run the tests')
+    await expect(notes.locator('li')).toHaveCount(1)
+    await page.getByRole('searchbox', { name: 'Filter notes' }).fill('')
+
+    // the team note becomes one CLAUDE.md pull request
+    await page.getByTestId('promote-team').click()
     await expect(page.getByText('Pull request opened')).toBeVisible()
-    await expect(page.getByTestId('empty-claude_md')).toBeVisible()
-    await expect(page.getByTestId('open-pr-link')).toContainText(/PR #\d+ is open/)
     const prs = (readFakeGithub(ZETA) as unknown as { prs: { head: string; title: string }[] }).prs
     expect(prs.some((p) => p.head.startsWith('mifal/knowledge-') && p.title.includes('CLAUDE.md'))).toBe(true)
-    await page.getByTestId('tab-history').click()
-    const history = page.getByRole('list', { name: 'History' })
-    await expect(history.locator('[data-status="applied"]')).toHaveCount(3)
-    await expect(history.locator('[data-status="rejected"]')).toHaveCount(1)
-    await expect(item(page, 'Run the tests with uv')).toContainText(/PR #\d+/)
+    await page.reload()
+    await expect(page.getByTestId('knowledge-brain')).toBeVisible()
+    await expect(badge).toHaveCount(0)
   })
 
   test('Repo Settings: the env allow-list shows .env names and saves names only', async ({ page, request }) => {
@@ -206,7 +170,7 @@ test.describe('phase 6', () => {
     await expect(card(page, 1)).toHaveCount(0, { timeout: 30_000 })
   })
 
-  test('issue 2 (eifo#174): environment, not code → Repair rewrites the check (diff) → passes → reviews → PR; the retro proposes a learning', async ({ page, request }) => {
+  test('issue 2 (eifo#174): environment, not code → Repair rewrites the check (diff) → passes → reviews → PR; the librarian compiles the run into a pending note', async ({ page, request }) => {
     await ready(request, 2)
     await waitForStatus(request, 2, 'succeeded')
     const rec = await record(request, 2)
@@ -231,16 +195,22 @@ test.describe('phase 6', () => {
     await expect(diff).toContainText(repair.repair!.check_path!)
     await expect(diff).toContainText('default_cmd=true')
 
-    // the retro: "1 learning proposed" in the header, linking to the inbox, where the item links back to the run
-    await expect(page.getByTestId('run-learnings')).toHaveText('1 learning proposed', { timeout: 60_000 })
-    await expect(page.getByTestId('nav-knowledge').getByTestId('nav-badge')).toHaveText('1')
-    await page.getByTestId('run-learnings').click()
-    await expect(page).toHaveURL(/\/r\/zeta\/knowledge$/)
-    const learned = item(page, /Learning from Add the CSV export/)
+    // the retro writes a raw digest, the librarian (fake agent) compiles it into a pending note for this repo
+    await expect.poll(async () => {
+      const v = (await (await request.get(`${api(R)}/brain`)).json()) as { pending: { notes: { title: string }[] } }
+      return v.pending.notes.some((n) => n.title.includes('Add the CSV export'))
+    }, { timeout: 60_000 }).toBe(true)
+    await page.goto(rp('/knowledge', R))
+    const learned = pending(page, /Add the CSV export/)
     await expect(learned).toBeVisible()
-    await expect(learned.getByTestId('item-source')).toHaveText('From #2 · run 1')
-    await learned.getByTestId('item-reject').click()
-    await expect(learned).toHaveCount(0)
+    await expect(page.getByTestId('nav-knowledge').getByTestId('nav-badge')).toBeVisible()
+    await page.getByTestId('approve').click()
+    await expect(page.getByText('Brain updated')).toBeVisible()
+    await expect(page.getByTestId('brain-pending')).toHaveCount(0)
+    await expect(page.getByRole('list', { name: 'Notes' }).getByText(/Add the CSV export/).first()).toBeVisible()
+    // the vault now holds the raw digest of the run (redacted, never edited) and a briefing for the next run
+    expect(fs.readdirSync(path.join(E2E_BRAIN_DIR, 'raw', 'runs')).some((f) => f.endsWith('-2-1.md'))).toBe(true)
+    expect(fs.existsSync(vaultFile('_hub.md'))).toBe(true)
   })
 
   test('Re-verify: the profile card checks, then lists install and the commands', async ({ page, request }) => {

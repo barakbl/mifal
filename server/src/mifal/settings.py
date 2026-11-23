@@ -64,6 +64,7 @@ def effective_settings(global_: GlobalSettings, repo: RepoSettings) -> RuntimeSe
         limits=limits,
         env_allow=list(dict.fromkeys(repo.env_allow)),
         learn_from_runs=repo.learn_from_runs if repo.learn_from_runs is not None else global_.learn_from_runs,
+        brain_dir=global_.brain_dir,
     )
 
 

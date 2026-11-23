@@ -1,0 +1,6 @@
+{
+  "name": "mifal-brain",
+  "version": "0.1.0",
+  "description": "Use the mifal brain (a local Obsidian-style knowledge vault) from Claude Code: a briefing at session start, a navigation skill, and a pointer to every session for the librarian.",
+  "author": { "name": "mifal" }
+}

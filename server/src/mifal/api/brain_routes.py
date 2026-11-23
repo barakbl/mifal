@@ -1,0 +1,134 @@
+"""The brain under `/api/repos/{repo}/brain`: pending diff, partial approve, notes, search, update (docs/brain.md §8)."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query, Request
+
+from .. import brain, brain_index, knowledge
+from ..hub import RepoContext
+from ..runtime import librarian
+from ..schemas import (
+    BrainApproveRequest,
+    BrainNote,
+    BrainPending,
+    BrainSearchHit,
+    BrainView,
+    KnowledgeItem,
+)
+from ..settings import load_settings
+from .deps import ApiError, ctx_of, resolve_ctx
+
+log = logging.getLogger("mifal.api")
+router = APIRouter(prefix="/api/repos/{repo}/brain", dependencies=[Depends(resolve_ctx)])
+
+
+def vault_of(ctx: RepoContext) -> brain.Vault:
+    return brain.Vault(brain.brain_dir(load_settings(ctx.project).brain_dir))
+
+
+def _repo_name(ctx: RepoContext) -> str | None:
+    if ctx.runtime is None:
+        return load_settings(ctx.project).repo
+    return librarian.repo_name(ctx.runtime._exec_env())  # type: ignore[attr-defined]  # noqa: SLF001
+
+
+def _view(ctx: RepoContext) -> BrainView:
+    vault = vault_of(ctx)
+    repo = _repo_name(ctx)
+    if not (vault.path / ".git").exists():
+        return BrainView(brain_dir=str(vault.path), pending=BrainPending())
+    pending = vault.pending(repo)
+    pending.updating = bool(repo and librarian.repo_lock(repo).locked())
+    notes = brain_index.list_notes(vault, repo) if repo else []
+    return BrainView(
+        brain_dir=str(vault.path), pending=pending, notes=notes,
+        raw_waiting=len(vault.waiting(repo)) if repo else 0,
+        lint=brain_index.lint(vault) if repo else [],
+    )
+
+
+def _changed(ctx: RepoContext) -> None:
+    ctx.bus.brain()
+    ctx.bus.knowledge()
+
+
+@router.get("")
+async def get_brain(request: Request) -> BrainView:
+    return await asyncio.to_thread(_view, ctx_of(request))
+
+
+@router.get("/pending")
+async def get_pending(request: Request) -> BrainPending:
+    return await asyncio.to_thread(lambda: vault_of(ctx_of(request)).pending(_repo_name(ctx_of(request))))
+
+
+@router.get("/notes")
+async def get_notes(request: Request) -> list[BrainNote]:
+    ctx = ctx_of(request)
+    vault, repo = vault_of(ctx), _repo_name(ctx)
+    if not (vault.path / ".git").exists():
+        return []
+    return await asyncio.to_thread(brain_index.list_notes, vault, repo)
+
+
+@router.get("/search")
+async def search(request: Request, q: Annotated[str, Query(min_length=1, max_length=200)]) -> list[BrainSearchHit]:
+    ctx = ctx_of(request)
+    vault, repo = vault_of(ctx), _repo_name(ctx)
+    if not (vault.path / ".git").exists():
+        return []
+    return await asyncio.to_thread(brain_index.search, vault, q, repo)
+
+
+@router.post("/approve")
+async def approve(body: BrainApproveRequest, request: Request) -> BrainView:
+    """Merge the pending branch minus the notes that are not in `accepted` (their reasons go to raw/feedback/)."""
+    ctx = ctx_of(request)
+    vault = vault_of(ctx)
+    try:
+        await asyncio.to_thread(vault.approve, body, _repo_name(ctx))
+    except brain.BrainError as exc:
+        raise ApiError(409, str(exc), "nothing_pending") from exc
+    _changed(ctx)
+    return await asyncio.to_thread(_view, ctx)
+
+
+@router.post("/reject")
+async def reject(body: BrainApproveRequest, request: Request) -> BrainView:
+    ctx = ctx_of(request)
+    await asyncio.to_thread(vault_of(ctx).reject, body.reasons, _repo_name(ctx))
+    _changed(ctx)
+    return await asyncio.to_thread(_view, ctx)
+
+
+@router.post("/update", status_code=202)
+async def update_now(request: Request) -> dict[str, bool]:
+    """"Update brain now": run the librarian (and a lint) for this repo."""
+    ctx = ctx_of(request)
+    if ctx.runtime is None:
+        raise ApiError(503, "the runtime is disabled", "runtime_disabled")
+    env = ctx.runtime._exec_env()  # type: ignore[attr-defined]  # noqa: SLF001
+    repo = await asyncio.to_thread(librarian.repo_name, env)
+    if repo is None:
+        raise ApiError(409, "This repo has no GitHub remote configured", "github_not_configured")
+    started = librarian.schedule(env, repo, "lint") is not None
+    return {"started": started}
+
+
+@router.post("/promote")
+async def promote(request: Request) -> list[KnowledgeItem]:
+    """Team notes (`team: true`) become approved CLAUDE.md items; the existing "Open pull request" then ships them."""
+    ctx = ctx_of(request)
+    vault, repo = vault_of(ctx), _repo_name(ctx)
+    if repo is None or not (vault.path / ".git").exists():
+        return []
+    notes = [n for n in await asyncio.to_thread(brain_index.list_notes, vault, repo) if n.team]
+    pairs = [
+        (n.title, brain.split_frontmatter(vault.read_note(n.path))[1].strip()) for n in notes
+    ]
+    store = knowledge.KnowledgeStore(ctx.project, lambda: _changed(ctx))
+    return await asyncio.to_thread(store.promote_team_notes, pairs)

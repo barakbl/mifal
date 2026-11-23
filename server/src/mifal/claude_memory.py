@@ -109,3 +109,27 @@ def index_titles(root: Path) -> list[str]:
     except OSError:
         return []
     return [m.group(1) for line in text.splitlines() if (m := _INDEX_LINE_RE.match(line))]
+
+
+POINTER_MARK = "(mifal brain)"
+
+
+def write_brain_pointer(root: Path, hub: Path) -> bool:
+    """Append ONE line to MEMORY.md pointing at the repo's brain hub (docs/brain.md §2). False when it is there already.
+    Nothing else is ever written or edited."""
+    if os.environ.get("PYTEST_CURRENT_TEST") and not os.environ.get(ENV_DIR):
+        raise RuntimeError(f"refusing to write Claude memory under pytest without {ENV_DIR} (would touch the real dir)")
+    folder = memory_dir(root)
+    index = folder / INDEX
+    existing = index.read_text(encoding="utf-8", errors="replace") if index.exists() else ""
+    if POINTER_MARK in existing:
+        return False
+    folder.mkdir(parents=True, exist_ok=True)
+    line = f"- [Brain briefing]({hub}) — everything learned about this repo; read it first {POINTER_MARK}\n"
+    with index.open("a", encoding="utf-8") as fh:
+        if not existing:
+            fh.write(_INDEX_HEADER)
+        elif not existing.endswith("\n"):
+            fh.write("\n")
+        fh.write(line)
+    return True

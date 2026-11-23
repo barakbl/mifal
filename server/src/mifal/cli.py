@@ -38,6 +38,9 @@ def _active_workflow_labels(project, ids: list[str]) -> list[str]:
 repo_app = typer.Typer(help="Register and manage repos.", no_args_is_help=True)
 app.add_typer(repo_app, name="repo")
 
+brain_app = typer.Typer(help="Search the brain (the local knowledge vault).", no_args_is_help=True)
+app.add_typer(brain_app, name="brain")
+
 HomeOpt = Annotated[
     Optional[Path],
     typer.Option("--home", help="mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal)."),
@@ -430,3 +433,39 @@ def doctor(
 
 if __name__ == "__main__":
     app()
+
+
+@brain_app.command("search")
+def brain_search(
+    query: Annotated[str, typer.Argument(help="Words to search for.")],
+    repo: Annotated[Optional[str], typer.Option("--repo", help="owner/name: only that repo's notes and topics/.")] = None,
+    limit: Annotated[int, typer.Option(help="Maximum hits.")] = 8,
+    home: HomeOpt = None,
+) -> None:
+    """Full-text search of the merged notes; with --repo only its folder, topics/ and index.md are searched."""
+    from . import brain, brain_index
+
+    setting = ""
+    try:
+        setting = load_global_settings(_open_home(home)).brain_dir
+    except Exception:  # noqa: BLE001 - no home yet: the env var or default decides
+        pass
+    vault = brain.Vault(brain.brain_dir(setting))
+    if not (vault.path / ".git").exists():
+        typer.echo(f"No brain at {vault.path} yet.", err=True)
+        raise typer.Exit(1)
+    for hit in brain_index.search(vault, query, repo, limit):
+        typer.echo(f"{hit.path}: {hit.title}\n    {hit.snippet}")
+
+
+@brain_app.command("path")
+def brain_path(home: HomeOpt = None) -> None:
+    """Print the brain folder ($MIFAL_BRAIN_DIR, else the brain_dir setting, else <mifal home>/brain)."""
+    from . import brain
+
+    setting = ""
+    try:
+        setting = load_global_settings(_open_home(home)).brain_dir
+    except Exception:  # noqa: BLE001
+        pass
+    typer.echo(str(brain.brain_dir(setting)))

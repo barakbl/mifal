@@ -1,4 +1,4 @@
-// Phase 6 on a 390 px phone (repo `eta`, shaped like eifo#174; see global-setup.ts): the Knowledge page and an
+// Phase 6 on a 390 px phone (repo `eta`, shaped like eifo#174; see global-setup.ts): the Knowledge page (the brain's pending diff) and an
 // Environment problem answered from the board's Review column.
 import { expect, test } from '@playwright/test'
 import { ETA } from './global-setup'
@@ -12,29 +12,40 @@ test.describe.configure({ mode: 'serial' })
 test.describe('phase 6 (mobile)', () => {
   test.skip(({ isMobile }) => !isMobile, 'mobile only')
 
-  test('Knowledge: profile card, inbox cards and touch-sized actions; More shows the pending count', async ({ page }) => {
+  test('Knowledge: profile card, pending diff cards and touch-sized controls; More shows the pending count', async ({ page }) => {
     await page.goto(rp('/knowledge', R))
     await expect(page.getByTestId('profile-card').getByTestId('profile-empty')).toBeVisible()
-    await expect(page.getByTestId('tab-count-pending')).toHaveText('4')
-    expect(await noHorizontalScroll(page)).toBe(true)
-    const uv = page.locator('[data-testid^="item-k"]').filter({ hasText: 'Run the tests with uv' })
-    await expect(uv.getByTestId('public-warning')).toBeVisible()
-    for (const id of ['item-approve', 'item-reject', 'item-edit-btn']) {
-      const b = (await uv.getByTestId(id).boundingBox())!
-      expect(b.height).toBeGreaterThanOrEqual(40)
-      expect(b.x + b.width).toBeLessThanOrEqual(390)
-    }
-    const dest = (await uv.getByTestId('item-dest').boundingBox())!
-    expect(dest.x + dest.width).toBeLessThanOrEqual(390)
-    // flip to Memory and approve: the note is saved, the card leaves Pending
-    await uv.getByTestId('item-dest-memory').tap()
-    await expect(uv.getByTestId('public-warning')).toHaveCount(0)
-    await uv.getByTestId('item-approve').tap()
-    await expect(page.getByText('Saved to memory')).toBeVisible()
-    await expect(page.getByTestId('tab-count-pending')).toHaveText('3')
+    await expect(page.getByTestId('approve-summary')).toHaveText('3 of 3 notes will be merged')
     expect(await noHorizontalScroll(page)).toBe(true)
     // the mobile tab bar's More entry carries the badge
     await expect(page.getByTestId('mobile-tab-bar')).toContainText('3')
+    const uv = page.locator('[data-testid^="pending-repos/"]').filter({ hasText: 'Run the tests with uv' })
+    await expect(uv.getByText('team', { exact: true })).toBeVisible()
+    const check = (await uv.getByTestId('note-check').boundingBox())!
+    expect(check.width).toBeGreaterThanOrEqual(24)
+    expect(check.x + check.width).toBeLessThanOrEqual(390)
+    // untick one: the reason field appears inside the viewport
+    const prod = page.locator('[data-testid^="pending-repos/"]').filter({ hasText: 'Ask before touching production data' })
+    await prod.getByTestId('note-check').uncheck()
+    const reason = prod.getByTestId('note-reason')
+    await reason.fill('Not for this repo')
+    const rb = (await reason.boundingBox())!
+    expect(rb.x).toBeGreaterThanOrEqual(0)
+    expect(rb.x + rb.width).toBeLessThanOrEqual(390)
+    expect(await noHorizontalScroll(page)).toBe(true)
+    // the approve bar is reachable above the tab bar, with touch-sized buttons
+    const approve = page.getByTestId('approve')
+    await approve.scrollIntoViewIfNeeded()
+    const ab = (await approve.boundingBox())!
+    expect(ab.height).toBeGreaterThanOrEqual(44)
+    expect(ab.x + ab.width).toBeLessThanOrEqual(390)
+    await approve.tap()
+    await expect(page.getByText('Brain updated')).toBeVisible()
+    await expect(page.getByTestId('empty-pending')).toBeVisible()
+    const obsidian = page.getByRole('list', { name: 'Notes' }).getByTestId('open-obsidian').first()
+    await expect(obsidian).toBeVisible()
+    expect((await obsidian.boundingBox())!.height).toBeGreaterThanOrEqual(40)
+    expect(await noHorizontalScroll(page)).toBe(true)
   })
 
   test('Environment problem: the Review chip, Retry check… on the card, Retry check in the sheet', async ({ page, request }) => {
