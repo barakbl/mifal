@@ -86,7 +86,7 @@ describe('BoardPage', () => {
     expect(within(screen.getByTestId('column-group:reviews')).getByLabelText(/Code review: approved/)).toBeInTheDocument()
   })
 
-  it('the New ticket button opens the ticket dialog', async () => {
+  it('the + Task button opens the ticket dialog', async () => {
     setup(makeBoard())
     await userEvent.click(await screen.findByTestId('board-new-ticket'))
     expect(await screen.findByTestId('new-ticket-dialog')).toBeInTheDocument()
@@ -243,7 +243,7 @@ describe('BoardPage', () => {
     expect(within(tabs).getAllByRole('tab').map((t) => t.getAttribute('data-workflow'))).toEqual(['default', 'bugs']) // inactive: no tab
     expect(screen.getByTestId('workflow-tab-default')).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByTestId('workflow-tab-count-default')).toHaveTextContent('3') // ready + running
-    expect(screen.getByTestId('new-workflow-tab')).toBeInTheDocument()
+    expect(screen.queryByTestId('new-workflow-tab')).not.toBeInTheDocument()
   })
 
   it('arrow keys move between tabs and open that board', async () => {

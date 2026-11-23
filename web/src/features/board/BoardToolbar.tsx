@@ -64,14 +64,15 @@ export function BoardToolbar({ board, summary }: { board: Board; summary?: Workf
         </span>
       )}
       <Button
+        variant="outline"
         size="sm"
         data-testid="board-new-ticket"
-        aria-label="New ticket"
+        aria-label="New task"
         onClick={() => setNewOpen(true)}
         className="h-8 max-md:size-11 max-md:px-0"
       >
         <PlusIcon />
-        <span className="max-md:sr-only">New ticket</span>
+        <span className="max-md:sr-only">Task</span>
       </Button>
       <Button
         variant="outline"
