@@ -11,7 +11,7 @@ import contextlib
 import json
 import logging
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from datetime import datetime, timezone
 from typing import Any, Literal
 
@@ -200,6 +200,8 @@ class Runtime:
         self._issue_touched: dict[int, float] = {}
         self._syncer = Syncer(self)
         self._sync_error: str | None = None
+        #: set by the hub: a sync pass saw an issue close (usually a merged PR) -> self-update looks for new commits
+        self.on_issue_closed: Callable[[], None] | None = None
         self._workflow_error: str | None = None
         self._repo: str | None = None
         self._git_lock = asyncio.Lock()

@@ -1,0 +1,54 @@
+# Self-update
+
+When a PR is merged into mifal's own `main`, the local mifal server picks it up by itself: it pulls `main` into the
+checkout it runs from, rebuilds what changed and restarts. It never interrupts a run and never touches local changes.
+
+## How it works
+
+- **Detection.** There is no GitHub webhook (GitHub can't reach `127.0.0.1`). Every `self_update_interval_s` (default
+  120 s) the server runs `git fetch origin <base>` in its own checkout. A sync pass that sees an issue close (usually a
+  merged PR) triggers a check right away.
+- **Which checkout.** Only the git top-level of the running `mifal` package. Other registered repos are never pulled.
+  If mifal is not running from a git checkout (a normal install), self-update is unavailable and the banner says why.
+- **Modes** (Settings → Self-update, `self_update` in the global settings):
+  - `off`: nothing happens.
+  - `notify` (default): a banner "mifal update available: N commits" with the commit subjects and an
+    **Update & restart** button.
+  - `auto`: does the same steps on its own as soon as it is safe.
+  - It is always off with `mifal ui --reload` (as `scripts/dev.sh` runs it), because uvicorn reloads the code already.
+- **Preconditions.** Otherwise it does nothing and the banner shows the reason:
+  the checkout is on the base branch (`main`); tracked files have no uncommitted changes; local `main` has no commits
+  that `origin/main` lacks; the change is a fast-forward. Only `git merge --ff-only` is used: never a reset, stash or
+  checkout. Untracked files are ignored.
+- **Runs are never interrupted.** Applying pauses every repo's runtime (no new launches), then waits until no run is
+  `running` ("update waits for N running runs"). Runs waiting at a User review step are persisted and don't count.
+  **Update now** restarts anyway (interrupted runs are recovered on start, as after Ctrl+C). If any step fails, the
+  runtimes are resumed and the error is shown.
+- **Rebuild only what changed** between the old and new commit:
+  - `web/package-lock.json` → `npm ci` in `web/`.
+  - anything in `web/` → `npm run build` into a temporary folder, swapped into `web/dist` only on success (a failed
+    build never breaks the served UI). A web-only change needs no restart; the banner asks to reload the page.
+  - `server/pyproject.toml` or `server/uv.lock` → reinstall the way this install was made: `uv sync` for a project
+    `.venv`, `uv tool install --editable ./server --force` for a uv tool install. If the install method can't be
+    detected the update is not applied automatically and the banner gives the command.
+  - anything in `server/` → restart.
+- **Restart** is a re-exec. First the new code is smoke-checked in a subprocess (`python -c "import mifal.app"` with
+  the same interpreter); if that fails there is no restart, the code stays pulled, the old process keeps running and
+  the banner shows the error and the commit. Otherwise the server shuts down gracefully (like Ctrl+C) and `os.execv`s
+  the same interpreter with the same arguments, so it works for `mifal ui` started in a terminal without a supervisor.
+  Before restarting, the repos this update paused are recorded in `<MIFAL_HOME>/self-update.json`; the new process
+  resumes them on start (a crash in between can't leave repos paused forever) and logs `self-update: <old> -> <new>`.
+  Repos you had paused yourself stay paused.
+
+## API
+
+- `GET /api/update`: `{status, mode, reason, blocker, command, behind, commits, current, target, needs_restart,
+  needs_reload, running, step, error}`; `status` is one of `unavailable | up_to_date | available | blocked | waiting |
+  applying | failed | done`.
+- `POST /api/update/apply` with `{force: bool}`; `force` is **Update now**. 409 when there is nothing to apply.
+- Live event `{"type": "update"}` on `GET /api/events`.
+
+## Turning it off
+
+Set Self-update to **Off** in Settings, or `"self_update": "off"` in the global settings. Update by hand as before:
+`git pull`, `cd web && npm run build`, and restart `mifal ui` when `server/` changed.

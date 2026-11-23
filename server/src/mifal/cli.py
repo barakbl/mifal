@@ -13,7 +13,7 @@ from typing import Annotated, Any, Optional
 
 import typer
 
-from . import __version__
+from . import __version__, self_update
 from .app import BIND_HOST_ENV
 from .home import HOME_ENV, Home, load_global_settings, open_home
 from .hub import Hub, RepoConflictError, RepoInvalid, RepoNotFound
@@ -80,19 +80,27 @@ def ui(
     bind_port = port or settings.port
     os.environ[HOME_ENV] = str(h.root)
     os.environ[BIND_HOST_ENV] = bind_host
+    os.environ[self_update.HOST_ENV] = "1"  # this process may update itself (docs/self-update.md)
+    if reload:
+        os.environ[self_update.RELOAD_ENV] = "1"
 
     url = f"http://{'localhost' if bind_host in ('0.0.0.0', '::') else bind_host}:{bind_port}"
     typer.echo(f"mifal serving {h.root} at {url}")
     if open_browser:
         threading.Timer(1.0, webbrowser.open, args=(url,)).start()
-    uvicorn.run(
-        "mifal.app:app_factory",
-        factory=True,
-        host=bind_host,
-        port=bind_port,
-        reload=reload,
-        log_level="info",
-    )
+    try:
+        uvicorn.run(
+            "mifal.app:app_factory",
+            factory=True,
+            host=bind_host,
+            port=bind_port,
+            reload=reload,
+            log_level="info",
+        )
+    except KeyboardInterrupt:
+        if not self_update.restart_requested():
+            raise
+    self_update.reexec_if_requested()  # a self-update asked for a restart: same interpreter, same argv
 
 
 # -- mifal run: the headless engine -------------------------------------------------------------

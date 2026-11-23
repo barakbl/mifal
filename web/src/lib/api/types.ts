@@ -671,6 +671,8 @@ export type ServerEvent =
   | { type: 'profile'; repo: string }
   /** phase 7 */
   | { type: 'brain'; repo: string }
+  /** self-update state changed (global) */
+  | { type: 'update' }
 
 // =============================================================================================
 // Phase 3: multi-repo (docs/multirepo.md) — mirrors server/src/mifal/schemas.py
@@ -691,6 +693,36 @@ export interface GlobalSettings {
   /** read by `mifal ui` at start (restart needed) */
   host: string
   port: number
+  /** self-update of mifal's own checkout (docs/self-update.md) */
+  self_update: SelfUpdateMode
+  self_update_interval_s: number
+}
+
+export type SelfUpdateMode = 'off' | 'notify' | 'auto'
+
+export interface UpdateCommit {
+  sha: string
+  subject: string
+}
+
+/** `GET /api/update` */
+export interface UpdateState {
+  status: 'unavailable' | 'up_to_date' | 'available' | 'blocked' | 'waiting' | 'applying' | 'failed' | 'done'
+  mode: SelfUpdateMode
+  reason: string | null
+  /** blocked: not_on_base | dirty | local_commits | manual_deps */
+  blocker: string | null
+  /** blocked (manual_deps): the command to run by hand */
+  command: string | null
+  behind: number
+  commits: UpdateCommit[]
+  current: string | null
+  target: string | null
+  needs_restart: boolean
+  needs_reload: boolean
+  running: number
+  step: string | null
+  error: string | null
 }
 
 /** null = inherit the global value */

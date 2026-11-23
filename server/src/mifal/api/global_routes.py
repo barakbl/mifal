@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from typing import Annotated
 
+from pydantic import BaseModel
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi import Path as PathParam
 from fastapi.responses import StreamingResponse
@@ -14,6 +15,7 @@ from .. import doctor as doctor_mod
 from .. import home as home_mod
 from .. import hub as hub_mod
 from .. import templates as templates_mod
+from ..self_update import SelfUpdater
 from ..schemas import (
     TYPE_ID_PATTERN,
     AddRepoRequest,
@@ -28,6 +30,7 @@ from ..schemas import (
     RepoList,
     RepoSummary,
     UpdateRepoRequest,
+    UpdateState,
     UpdateWorkflowTypeRequest,
     WorkflowTemplateInfo,
     WorkflowType,
@@ -174,6 +177,26 @@ async def put_settings(body: GlobalSettings, request: Request) -> GlobalSettings
         ctx.bus.runtime()
     hub.bus.repos()
     return saved
+
+
+class ApplyUpdateRequest(BaseModel):
+    #: "Update now": restart even though runs are running (interrupted runs are recovered on start)
+    force: bool = False
+
+
+@router.get("/update")
+def get_update(request: Request) -> UpdateState:
+    return get_hub(request).updater.state()
+
+
+@router.post("/update/apply", status_code=202)
+async def apply_update(body: ApplyUpdateRequest, request: Request) -> UpdateState:
+    updater = get_hub(request).updater
+    try:
+        await updater.apply(force=body.force)
+    except SelfUpdater.NotApplicable as exc:
+        raise ApiError(409, str(exc), "no_update") from exc
+    return updater.state()
 
 
 @router.get("/doctor")

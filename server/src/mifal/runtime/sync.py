@@ -247,7 +247,9 @@ class Syncer:
     async def _refresh_closed(self, gh: GitHub, open_numbers: set[int]) -> None:
         """Cached rows that are no longer open: keep them (as closed) only when they have runs."""
         with Session(self.rt.engine) as s:
-            stale = [r.number for r in s.exec(select(IssueRow)).all() if r.number not in open_numbers]
+            rows = [r for r in s.exec(select(IssueRow)).all() if r.number not in open_numbers]
+            stale = [r.number for r in rows]
+            newly_closed = any(r.state != "closed" for r in rows if self._may_touch(r.number))
         for number in stale:
             if not self._may_touch(number):
                 continue
@@ -285,6 +287,9 @@ class Syncer:
                     row.queue_pos = None
                     s.add(row)
                 s.commit()
+        notify = getattr(self.rt, "on_issue_closed", None)
+        if newly_closed and notify is not None:  # usually a merged PR: let self-update look for new commits
+            notify()
 
     def _refresh_snapshots(self, issues: list[GhIssue]) -> None:
         """Update issue.json of tickets that have runs, keeping the comments saved at run creation."""

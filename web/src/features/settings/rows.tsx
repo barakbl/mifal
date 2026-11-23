@@ -261,3 +261,29 @@ export function LearnRow({ values, set, inheritLabel }: {
     </SettingRow>
   )
 }
+
+const SELF_UPDATE_ITEMS = [
+  { value: 'off', label: 'Off' },
+  { value: 'notify', label: 'Notify' },
+  { value: 'auto', label: 'Automatic' },
+]
+const SELF_UPDATE_HELP =
+  'When a PR is merged into mifal’s own main, Notify shows a banner with an Update & restart button; Automatic updates by itself once no run is running. Never touches local changes. Off with --reload.'
+
+/** Global "Self-update" mode: off | notify | auto. */
+export function SelfUpdateRow({ values, set }: { values: FormValues; set: (k: string, v: string) => void }) {
+  const f = useFieldIds()
+  const value = values.self_update ?? 'notify'
+  return (
+    <SettingRow label="Self-update" htmlFor={f.id} descId={f.descId} testId="row-self-update" help={SELF_UPDATE_HELP}>
+      <Select value={value} items={SELF_UPDATE_ITEMS} onValueChange={(v) => set('self_update', v as string)}>
+        <SelectTrigger id={f.id} data-testid="settings-self-update" aria-describedby={describedBy(f.descId, true, false)} className={cn('w-full', controlCls)}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent alignItemWithTrigger={false}>
+          {SELF_UPDATE_ITEMS.map((m) => <SelectItem key={m.value} value={m.value} className="min-h-11 md:min-h-0">{m.label}</SelectItem>)}
+        </SelectContent>
+      </Select>
+    </SettingRow>
+  )
+}

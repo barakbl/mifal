@@ -36,6 +36,7 @@ from .runtime.paths import RuntimePaths
 from .runtime.requests import lock_is_alive, read_lock
 from .runtime.runindex import RunIndex, is_review_run
 from .runtime.slots import RunSlots
+from .self_update import SelfUpdater
 from .schemas import (
     REPO_ID_RE,
     AddRepoRequest,
@@ -251,6 +252,7 @@ class Hub:
         start_runtime: bool = True,
         only: set[str] | None = None,
         bus: EventBus | None = None,
+        updater: SelfUpdater | None = None,
     ) -> None:
         self.home = home
         self.mode = mode
@@ -270,6 +272,7 @@ class Hub:
         self._pool: ThreadPoolExecutor | None = None
         self._kick: asyncio.Task[None] | None = None
         self._home_engine = home_engine(home)
+        self.updater = updater or SelfUpdater(self)
 
     def _total_slots(self) -> int:
         return load_global_settings(self.home).max_concurrent_total
@@ -324,6 +327,8 @@ class Hub:
                 ctx.runtime = Runtime(
                     ctx.project, ctx.engine, ctx.bus, mode=self.mode, slots=self.slots, repo_id=ctx.id
                 )
+            if ctx.runtime is not None:  # a closed issue usually means a merged PR: look for a self-update
+                ctx.runtime.on_issue_closed = lambda: self.updater.issue_closed(ctx.project.root)  # type: ignore[attr-defined]
         return ctx
 
     async def _activate(self, row: RepoRow) -> RepoContext | None:
@@ -471,6 +476,8 @@ class Hub:
         if self._profile_task is None:
             self._profile_task = asyncio.create_task(self._profile_loop(), name="mifal-hub-profile")
         self.bus.repos()
+        await self.updater.finish_restart()
+        self.updater.start()
 
     async def _health_loop(self) -> None:
         while True:
@@ -483,6 +490,7 @@ class Hub:
     async def stop(self) -> None:
         """Stop every runtime (runs become `interrupted` and resume next start) and dispose per-repo engines."""
         self._started = False
+        await self.updater.stop()
         for task in (self._health_task, self._profile_task, self._kick):
             if task is not None:
                 task.cancel()
