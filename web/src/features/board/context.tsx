@@ -11,6 +11,8 @@ export interface PendingConfirm {
 export interface BoardCtxValue {
   /** the workflow whose board this is */
   workflow: string
+  /** owner/name of the board's repo (null before the first sync) */
+  repo?: string | null
   columns: Map<string, BoardColumn>
   actions: BoardActions
   /** open the run sheet / issue preview for a card */

@@ -24,6 +24,7 @@ from .runtime.labels import trigger_label
 from .runtime.runindex import is_review_run, run_duration_ms
 from .runtime.status_comment import review_comment_url
 from .schemas import (
+    BlockerRef,
     Board,
     BoardCard,
     BoardColumn,
@@ -44,6 +45,33 @@ from .workflows import WorkflowInvalid, WorkflowStore
 _LIVE = ("queued", "running", "interrupted")
 #: run statuses that need run.json for the card (current nodes, branches, error message)
 _NEEDS_RECORD = (*_LIVE, "waiting", "failed", "cancelled")
+
+
+def open_blockers(blocked_by_json: str) -> list[BlockerRef]:
+    """The still-open issues among an issue row's cached GitHub blockers."""
+    try:
+        raw = json.loads(blocked_by_json or "[]")
+        found = [BlockerRef.model_validate(b) for b in raw]
+    except (ValueError, TypeError):
+        return []
+    return [b for b in found if b.state == "open"]
+
+
+def _unstarted_issue_run(row: RunRow | None) -> bool:
+    """The card's latest run is a fresh issue run the scheduler may be holding back."""
+    return row is not None and row.kind == "issue" and row.status == "queued" and not row.started_at
+
+
+def _flag_dependency_loops(cards: list[BoardCard], issues: list[IssueRow], repo: str | None) -> None:
+    """A blocked by B and B by A, both open (same repo): neither can start. Flags both cards."""
+    here = (repo or "").lower()
+    graph: dict[int, set[int]] = {}
+    for issue in issues:
+        if issue.state != "open":
+            continue
+        graph[issue.number] = {b.number for b in open_blockers(issue.blocked_by_json) if b.repo.lower() == here}
+    for card in cards:
+        card.dependency_loop = any(card.number in graph.get(other, ()) for other in graph.get(card.number, ()))
 
 
 class _RunIndex(Protocol):
@@ -327,9 +355,12 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
 
         if not mine:
             record = None
+        blockers = open_blockers(issue.blocked_by_json)
         ready_since[issue.number] = issue.ready_since
         cards.append(
             BoardCard(
+                blocked_by=blockers,
+                blocked_waiting=column_id == "ready" and bool(blockers) and _unstarted_issue_run(row),
                 number=issue.number,
                 title=issue.title,
                 url=issue.url,
@@ -348,6 +379,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
             )
         )
 
+    _flag_dependency_loops(cards, issues, status.repo)
     ready = sorted((c for c in cards if c.column == "ready"), key=lambda c: _ready_key(c, ready_since))
     others = sorted((c for c in cards if c.column != "ready"), key=lambda c: c.updated_at, reverse=True)
     cards = [*ready, *others]

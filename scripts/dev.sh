@@ -132,6 +132,8 @@ out = {
     ],
     "labels": colors,
     "prs": [], "reviews": {}, "review_comments": {}, "next_id": 1000, "calls": [],
+    # "Export widgets as CSV" (#7) is blocked by "Add a search box to the widget list" (#1)
+    "blocked_by": {"7": [1]},
 }
 with open(sys.argv[1], "w", encoding="utf-8") as fh:
     json.dump(out, fh, indent=2)

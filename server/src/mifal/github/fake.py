@@ -16,6 +16,7 @@ from typing import Any
 
 from ..runtime.ports import (
     FakeGitHubState,
+    GhBlocker,
     GhComment,
     GhIssue,
     GhIssueDetail,
@@ -136,11 +137,39 @@ class FakeGitHub:
         with self._locked():
             opened = [i for i in self._state.issues if i.state == "open"]
             opened.sort(key=lambda i: (i.created_at, i.number), reverse=True)
-            return [GhIssue(**i.model_dump(exclude={"comments"})) for i in opened[:limit]]
+            return [
+                GhIssue(**{**i.model_dump(exclude={"comments"}), "blocked_by_total": len(self._state.blocked_by.get(i.number, []))})
+                for i in opened[:limit]
+            ]
 
     def get_issue(self, number: int) -> GhIssueDetail:
         with self._locked():
-            return self._issue(self._state, number).model_copy(deep=True)
+            issue = self._issue(self._state, number).model_copy(deep=True)
+            issue.blocked_by_total = len(self._state.blocked_by.get(number, []))
+            return issue
+
+    def list_blocked_by(self, number: int) -> list[GhBlocker]:
+        with self._mutate(f"list_blocked_by {number}") as s:
+            self._issue(s, number)
+            repo = f"{s.repo.owner}/{s.repo.name}"
+            found: dict[int, GhIssueDetail] = {i.number: i for i in s.issues}
+            out: list[GhBlocker] = []
+            for n in s.blocked_by.get(number, []):
+                blocker = found.get(n)
+                out.append(GhBlocker(
+                    repo=repo, number=n, state=blocker.state if blocker else "closed",  # unknown number = gone = closed
+                    url=self._url(s, "issues", n), title=blocker.title if blocker else "",
+                ))
+            return out
+
+    def set_blockers(self, number: int, blockers: list[int]) -> None:
+        """Test / seed helper: replace the same-repo issues that block `number`."""
+        with self._mutate(f"set_blockers {number} {' '.join(map(str, blockers))}".rstrip()) as s:
+            self._issue(s, number)
+            if blockers:
+                s.blocked_by[number] = list(blockers)
+            else:
+                s.blocked_by.pop(number, None)
 
     def ensure_labels(self, labels: list[LabelSpec]) -> None:
         with self._mutate("ensure_labels " + " ".join(name for name, _, _ in labels)) as s:

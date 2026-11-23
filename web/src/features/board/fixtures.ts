@@ -36,6 +36,9 @@ export function card(number: number, column: string, extra: Partial<BoardCard> =
     feedback_pending: false,
     workflow_id: null,
     needs_workflow: false,
+    blocked_by: [],
+    blocked_waiting: false,
+    dependency_loop: false,
     ...extra,
   }
 }

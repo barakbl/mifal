@@ -1,5 +1,5 @@
 // Pure board logic: grouping, filtering, drag rules, optimistic updates. No React.
-import type { Board, BoardCard, BoardColumn } from '@/lib/api/types'
+import type { BlockerRef, Board, BoardCard, BoardColumn } from '@/lib/api/types'
 
 export const BACKLOG = 'backlog'
 export const READY = 'ready'
@@ -237,4 +237,9 @@ export function optimisticBacklog(board: Board, number: number): Board {
 export function optimisticRemove(board: Board, number: number): Board {
   const cards = board.cards.filter((c) => c.number !== number)
   return { ...board, cards, columns: recount(board.columns, cards) }
+}
+
+/** "#12" for a blocker in this board's repo, "owner/repo#3" for another one. */
+export function blockerLabel(b: BlockerRef, repo: string | null | undefined): string {
+  return repo && b.repo.toLowerCase() === repo.toLowerCase() ? `#${b.number}` : `${b.repo}#${b.number}`
 }

@@ -637,13 +637,27 @@ class Runtime:
         since = row.ready_since.timestamp() if row and row.ready_since else _FAR
         return (2, pos, since, int(record.ticket))
 
+    @staticmethod
+    def _blocked(record: RunRecord, rows: dict[int, IssueRow]) -> bool:
+        """A fresh issue run waits while a GitHub blocker is open. Started, recovered and answered runs and feedback
+        re-runs are never held back."""
+        if record.kind != "issue" or record.status in ("running", "interrupted") or record.started_at:
+            return False
+        row = rows.get(int(record.ticket)) if record.ticket.isdigit() else None
+        return row is not None and row.blocked_open > 0
+
     def _schedule(self) -> None:
         key = self.repo_key
         if self.is_paused():
             self.slots.acquire(key, 0)  # not waiting for slots while paused
             return
         room = load_settings(self.project).max_concurrent - len(self._run_tasks)
-        candidates = [r for r in self.index.active() if (r.ticket, r.seq) not in self._run_tasks]
+        with Session(self.engine) as s:
+            rows = {r.number: r for r in s.exec(select(IssueRow)).all()}
+        candidates = [
+            r for r in self.index.active()
+            if (r.ticket, r.seq) not in self._run_tasks and not self._blocked(r, rows)
+        ]
         wanted = min(len(candidates), room)
         if wanted <= 0:
             self.slots.acquire(key, 0)
@@ -651,8 +665,6 @@ class Runtime:
         granted = self.slots.acquire(key, wanted)
         if granted <= 0:
             return
-        with Session(self.engine) as s:
-            rows = {r.number: r for r in s.exec(select(IssueRow)).all()}
         for record in sorted(candidates, key=lambda r: self._priority(r, rows))[:granted]:
             if not self._launch(record):
                 self.slots.release(key)  # nothing was started, so the slot goes back

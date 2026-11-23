@@ -147,3 +147,21 @@ def test_explicit_state_is_written(tmp_path: Path):
     gh = FakeGitHub(tmp_path / "s.json", state=st)
     gh.add_issue("a")
     assert FakeGitHubState.model_validate_json((tmp_path / "s.json").read_text()).issues[0].title == "a"
+
+
+def test_blockers_follow_current_issue_states():
+    gh = FakeGitHub()
+    a, b, c = (gh.add_issue(t).number for t in "abc")
+    assert gh.get_issue(a).blocked_by_total == 0
+    gh.set_blockers(c, [a, b, 99])
+    assert {i.number: i.blocked_by_total for i in gh.list_open_issues()} == {a: 0, b: 0, c: 3}
+    assert gh.get_issue(c).blocked_by_total == 3
+    got = gh.list_blocked_by(c)
+    assert [(x.repo, x.number, x.state) for x in got] == [("acme/widgets", a, "open"), ("acme/widgets", b, "open"), ("acme/widgets", 99, "closed")]
+    assert got[0].url == "https://github.com/acme/widgets/issues/1" and got[0].title == "a"
+    gh.close_issue(a)
+    assert [x.state for x in gh.list_blocked_by(c)] == ["closed", "open", "closed"]
+    gh.set_blockers(c, [])
+    assert gh.get_issue(c).blocked_by_total == 0 and gh.list_blocked_by(c) == []
+    with pytest.raises(GitHubError):
+        gh.list_blocked_by(1234)

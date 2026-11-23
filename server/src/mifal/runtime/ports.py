@@ -62,6 +62,18 @@ class GhIssue(BaseModel):
     comments_count: int = 0
     created_at: str = ""
     updated_at: str = ""
+    #: GitHub's `issue_dependencies_summary.total_blocked_by` (open and closed blockers alike)
+    blocked_by_total: int = 0
+
+
+class GhBlocker(BaseModel):
+    """One issue that blocks another (GitHub issue dependencies, possibly in another repo)."""
+
+    repo: str  # owner/name
+    number: int
+    state: Literal["open", "closed"] = "open"
+    url: str = ""
+    title: str = ""
 
 
 class GhIssueDetail(GhIssue):
@@ -107,6 +119,10 @@ class GitHub(Protocol):
         ...
 
     def get_issue(self, number: int) -> GhIssueDetail: ...
+
+    def list_blocked_by(self, number: int) -> list[GhBlocker]:
+        """Issues that block `number` (GitHub "blocked by"), with their current state; may include closed ones."""
+        ...
 
     def ensure_labels(self, labels: list[LabelSpec]) -> None:
         """Create missing labels (existing ones are left untouched)."""
@@ -154,6 +170,7 @@ class FakeGitHubState(BaseModel):
     reviews: dict[str, list[GhReview]] = Field(default_factory=dict)  # str(pr number) -> reviews
     review_comments: dict[str, list[GhReviewComment]] = Field(default_factory=dict)  # str(review id)
     pr_comments: dict[str, list[GhComment]] = Field(default_factory=dict)  # str(pr number) -> conversation comments
+    blocked_by: dict[int, list[int]] = Field(default_factory=dict)  # issue number -> blocker numbers (same repo)
     next_id: int = 1000  # comment / review / PR id allocator
     calls: list[str] = Field(default_factory=list)  # audit log, e.g. "add_labels 7 mifal:in-progress"
 

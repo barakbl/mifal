@@ -249,3 +249,26 @@ def test_doctor_helpers(h):
     h.route("user", stderr="To get started, please run: gh auth login\n", code=1)
     ok, login, detail = gh_auth_login(str(h.gh))
     assert (ok, login) == (False, None) and "gh auth login" in detail
+
+
+def test_blocked_by_total_parsed_and_missing_summary_is_zero(h):
+    h.route("GET repos/acme/widgets/issues?state=open&per_page=100", [
+        issue(1, "2026-01-01", issue_dependencies_summary={"blocked_by": 1, "total_blocked_by": 2, "blocking": 0, "total_blocking": 0}),
+        issue(2, "2026-01-02"),
+        issue(3, "2026-01-03", issue_dependencies_summary=None),
+    ])
+    assert {i.number: i.blocked_by_total for i in h.client().list_open_issues()} == {1: 2, 2: 0, 3: 0}
+
+
+def test_list_blocked_by_paginates_and_derives_the_repo(h):
+    path = "repos/acme/widgets/issues/7/dependencies/blocked_by?per_page=100"
+    first = [{"number": 3, "state": "open", "html_url": "https://github.com/other/repo/issues/3", "title": "far",
+              "repository_url": "https://api.github.com/repos/other/repo"}]
+    second = [{"number": 4, "state": "closed", "html_url": "u4", "title": "near"}]  # no repository_url: this repo
+    h.route(f"GET {path}", json.dumps(first) + json.dumps(second))
+    got = h.client().list_blocked_by(7)
+    assert [(b.repo, b.number, b.state, b.url, b.title) for b in got] == [
+        ("other/repo", 3, "open", "https://github.com/other/repo/issues/3", "far"),
+        ("acme/widgets", 4, "closed", "u4", "near"),
+    ]
+    assert "--paginate" in h.log()[0]["args"]

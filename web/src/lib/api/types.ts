@@ -509,6 +509,15 @@ export interface CardRun {
   research?: [number, number] | null
 }
 
+/** An open issue blocking another one (GitHub "blocked by"; may live in another repo). */
+export interface BlockerRef {
+  repo: string
+  number: number
+  state: 'open' | 'closed'
+  url: string
+  title: string
+}
+
 export interface BoardCard {
   number: number
   title: string
@@ -527,6 +536,12 @@ export interface BoardCard {
   workflow_id: string | null
   /** bare trigger label, no workflow could be chosen */
   needs_workflow: boolean
+  /** open blockers (GitHub "blocked by") */
+  blocked_by?: BlockerRef[]
+  /** its queued run is held back by them */
+  blocked_waiting?: boolean
+  /** A blocked by B and B by A, both open */
+  dependency_loop?: boolean
 }
 
 export type SetupNeed =
@@ -574,6 +589,7 @@ export interface IssueDetail {
   updated_at: string
   comments: IssueComment[]
   runs: RunSummary[]
+  blocked_by?: BlockerRef[]
 }
 
 export interface RunDetail {

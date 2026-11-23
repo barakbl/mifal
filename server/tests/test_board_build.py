@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 
 import api_helpers
@@ -256,3 +257,60 @@ def test_needs_workflow_flag_on_unclaimed_card(project, engine, runtime):
     add_issue(engine, 1, workflow_id=None, labels=["mifal:ready"], needs_workflow=True)
     card = cards_by_number(build_board(project, engine, runtime, "default"))[1]
     assert card.needs_workflow and card.column == "backlog"
+
+
+def _block(engine, number: int, blockers: list[dict]) -> None:
+    with Session(engine) as s:
+        row = s.get(IssueRow, number)
+        row.blocked_by_json = json.dumps(blockers)
+        row.blocked_open = sum(1 for b in blockers if b["state"] == "open")
+        s.add(row)
+        s.commit()
+
+
+def _ref(number: int, state: str = "open", repo: str = "acme/widgets") -> dict:
+    return {"repo": repo, "number": number, "state": state, "url": f"https://github.com/{repo}/issues/{number}", "title": f"B{number}"}
+
+
+def test_blocked_cards_show_open_blockers_and_waiting_state(project, engine, runtime):
+    factory = save_workflow(project, engine, activate=True)
+    add_issue(engine, 90, labels=["mifal:ready"])
+    write_run(project, engine, "90", 1, status="queued", workflow=factory, workflow_id="default", workflow_version=1)
+    _block(engine, 90, [_ref(5), _ref(6, "closed"), _ref(3, repo="other/repo")])
+    add_issue(engine, 91)  # a Backlog issue shows the chip but is not "waiting"
+    _block(engine, 91, [_ref(5)])
+    add_issue(engine, 92, labels=["mifal:ready"])
+    write_run(project, engine, "92", 1, status="queued", workflow=factory, workflow_id="default", workflow_version=1)
+    _block(engine, 92, [_ref(6, "closed")])  # all closed: nothing to show
+    cards = cards_by_number(build_board(project, engine, runtime, "default"))
+    assert cards[90].column == "ready" and cards[90].blocked_waiting is True
+    assert [(b.repo, b.number) for b in cards[90].blocked_by] == [("acme/widgets", 5), ("other/repo", 3)]
+    assert cards[91].blocked_by[0].number == 5 and cards[91].blocked_waiting is False
+    assert cards[92].blocked_by == [] and cards[92].blocked_waiting is False
+    assert cards[90].dependency_loop is False
+
+
+def test_a_started_run_is_not_waiting_on_its_blockers(project, engine, runtime):
+    factory = save_workflow(project, engine, activate=True)
+    add_issue(engine, 93, labels=["mifal:ready"])
+    write_run(project, engine, "93", 1, status="running", workflow=factory, workflow_id="default", workflow_version=1,
+              active=["n_code"], started_at=iso_ago(5))
+    _block(engine, 93, [_ref(5)])
+    card = cards_by_number(build_board(project, engine, runtime, "default"))[93]
+    assert card.blocked_by and card.blocked_waiting is False
+
+
+def test_dependency_loop_flags_both_cards(project, engine, runtime):
+    save_workflow(project, engine, activate=True)
+    for n in (70, 71, 72):
+        add_issue(engine, n)
+    _block(engine, 70, [_ref(71)])
+    _block(engine, 71, [_ref(70)])
+    _block(engine, 72, [_ref(70)])  # blocked by a loop member, but not part of it
+    cards = cards_by_number(build_board(project, engine, runtime, "default"))
+    assert cards[70].dependency_loop and cards[71].dependency_loop
+    assert not cards[72].dependency_loop
+    # a closed blocker is no loop
+    _block(engine, 71, [_ref(70, "closed")])
+    cards = cards_by_number(build_board(project, engine, runtime, "default"))
+    assert not cards[70].dependency_loop and not cards[71].dependency_loop
