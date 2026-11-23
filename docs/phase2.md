@@ -371,3 +371,7 @@ with dirty state; validation inline.
 | W1 shell/board | `web/src/App.tsx`, header/nav, `features/board/`, `lib/api/events.ts`, e2e infra + board specs |
 | W2 run view | `web/src/features/runs/` + runs specs |
 | W3 settings/factories | `features/settings/`, factories active state, explore entry, editor `feedback_target` + settings specs |
+
+## Billing: credits vs subscription
+
+The SDK's `init` message carries `apiKeySource`. `"none"` (no API key, i.e. a claude.ai login) is recorded as `billing: "subscription"` on the run; any other value (`ANTHROPIC_API_KEY`, `apiKeyHelper`, ...) is `"api"`. Bedrock/Vertex also report `"none"` and are shown as a subscription. A run that mixes both counts as a subscription. In subscription mode `cost_usd` stays the SDK's API-equivalent estimate; the run header shows a "Subscription" badge and the token usage, plus an info icon whose tooltip gives that price. On credits the header is unchanged. Fake mode: set `billing: subscription` in a response rule of the fake script.

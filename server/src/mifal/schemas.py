@@ -740,6 +740,7 @@ class RunRecord(BaseModel):
     finished_at: str | None = None
     duration_ms: int | None = None
     cost_usd: float = 0.0
+    billing: Literal["api", "subscription"] | None = None  # how Claude billed the run; cost_usd is the API-equivalent price
     tokens: TokenUsage = Field(default_factory=TokenUsage)
     steps: list[StepRecord] = Field(default_factory=list)
     active: list[str] = Field(default_factory=list)  # node ids running now

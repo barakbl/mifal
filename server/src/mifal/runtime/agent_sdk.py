@@ -11,7 +11,7 @@ import time
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from claude_agent_sdk import (
     AssistantMessage,
@@ -327,6 +327,19 @@ def _brain_plugins() -> list[Any]:
 class _State:
     last_text: str = ""
     model: str | None = None
+    billing: Literal["api", "subscription"] | None = None
+
+
+def billing_from_key_source(src: Any) -> Literal["api", "subscription"] | None:
+    """Map the init message's `apiKeySource` to a billing mode.
+
+    "none" means no API key is in use (claude.ai login, so a subscription). Note it is also what Bedrock/Vertex
+    report; we cannot tell those apart and treat them as a subscription. Any other value names the key source
+    (ANTHROPIC_API_KEY, apiKeyHelper, ...), so the run is billed to API credits.
+    """
+    if not isinstance(src, str) or not src.strip():
+        return None
+    return "subscription" if src.strip().lower() == "none" else "api"
 
 
 class SdkAgentRunner:
@@ -361,6 +374,8 @@ class SdkAgentRunner:
             await client.connect()
             await client.query(req.prompt)
             async for msg in client.receive_response():
+                if isinstance(msg, SystemMessage) and msg.subtype == "init":
+                    state.billing = billing_from_key_source((msg.data or {}).get("apiKeySource")) or state.billing
                 if isinstance(msg, AssistantMessage):
                     state.model = msg.model or state.model
                     texts = [b.text for b in msg.content if isinstance(b, TextBlock)]
@@ -395,6 +410,7 @@ class SdkAgentRunner:
             status="ok", text=state.last_text, model=state.model,
         )
         base.status, base.limit, base.error, base.structured = "limit", "agent_timeout", msg, None
+        base.billing = state.billing
         base.duration_ms = base.duration_ms or int((time.monotonic() - started) * 1000)
         return base
 
@@ -411,13 +427,14 @@ class SdkAgentRunner:
         elif result.status == "error":
             on_trace(TraceEntry(seq=0, ts="", kind="error", text=result.error))
         result.duration_ms = result.duration_ms or int((time.monotonic() - started) * 1000)
+        result.billing = state.billing
         return result
 
     def _fail(self, message: str, on_trace: TraceSink, started: float, state: _State) -> AgentResult:
         on_trace(TraceEntry(seq=0, ts="", kind="error", text=message))
         return AgentResult(
             status="error", error=message, text=state.last_text, model=state.model,
-            duration_ms=int((time.monotonic() - started) * 1000),
+            duration_ms=int((time.monotonic() - started) * 1000), billing=state.billing,
         )
 
     @staticmethod

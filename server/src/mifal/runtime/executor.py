@@ -296,6 +296,11 @@ def _read_text(path: Path, limit: int = 200_000) -> str:
         return ""
 
 
+def _pick_billing(a: str | None, b: str | None) -> Any:
+    """A subscription wins over api (a run mixing both still shows the subscription); None never overwrites."""
+    return "subscription" if "subscription" in (a, b) else (b or a)
+
+
 def _merge_results(a: AgentResult, b: AgentResult) -> AgentResult:
     """Sum of two attempts of one step (repair retry): usage adds up, the later attempt decides the rest."""
     tokens = TokenUsage(
@@ -307,6 +312,7 @@ def _merge_results(a: AgentResult, b: AgentResult) -> AgentResult:
         status=b.status, text=b.text, structured=b.structured, limit=b.limit, error=b.error,
         cost_usd=a.cost_usd + b.cost_usd, tokens=tokens, num_turns=turns, session_id=b.session_id or a.session_id,
         duration_ms=a.duration_ms + b.duration_ms, model=b.model or a.model,
+        billing=_pick_billing(a.billing, b.billing),
     )
 
 
@@ -1036,6 +1042,7 @@ class RunExecutor:
             target.cache_read += result.tokens.cache_read
             target.cache_write += result.tokens.cache_write
         r.cost_usd += result.cost_usd
+        r.billing = _pick_billing(r.billing, result.billing)
         if agent is None:
             step.model = result.model or step.model
 

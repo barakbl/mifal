@@ -80,6 +80,7 @@ class _Plan:
     turns: int
     error: str | None
     limit: str | None
+    billing: str = "api"
 
 
 class FakeAgentRunner:
@@ -125,6 +126,7 @@ class FakeAgentRunner:
         common: dict[str, Any] = {
             "cost_usd": plan.cost_usd, "tokens": usage, "num_turns": plan.turns, "session_id": "fake-session",
             "duration_ms": int(plan.delay_s * 1000), "model": req.model, "text": final_text,
+            "billing": plan.billing,
         }
         failure = plan.error or edit_error
         if failure:
@@ -164,6 +166,7 @@ class FakeAgentRunner:
             edits=[{k: _fill(v, subst) if isinstance(v, str) else v for k, v in e.items()} for e in edits],
             tool_calls=tool_calls, delay_s=float(merged["delay_s"]), cost_usd=float(merged["cost_usd"]),
             turns=int(merged["turns"]), error=merged.get("error"), limit=limit,
+            billing="subscription" if merged.get("billing") == "subscription" else "api",
         )
 
 

@@ -159,6 +159,25 @@ describe('RunView', () => {
   })
 })
 
+describe('billing', () => {
+  it('shows the cost and no badge on API credits', async () => {
+    setup(buildRun({ billing: 'api' }))
+    await screen.findByRole('heading', { level: 1 })
+    expect(screen.getByText('$1.37')).toBeInTheDocument()
+    expect(screen.queryByTestId('run-billing')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('run-billing-info')).not.toBeInTheDocument()
+  })
+
+  it('shows the subscription, the usage and the API price on hover', async () => {
+    setup(buildRun({ billing: 'subscription' }))
+    expect(await screen.findByTestId('run-billing')).toHaveTextContent('Subscription')
+    expect(screen.getByLabelText(/^Tokens: 98000 input/)).toBeInTheDocument()
+    expect(screen.queryByText('$1.37')).not.toBeInTheDocument()
+    await userEvent.hover(screen.getByTestId('run-billing-info'))
+    expect(await screen.findByText(/Would have cost \$1\.37 on the API usage plan/)).toBeInTheDocument()
+  })
+})
+
 describe('failed runs', () => {
   it('shows the error banner and retry actions, expanding the failed step', async () => {
     const { onSelectSeq } = setup(buildFailedRun())
