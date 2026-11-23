@@ -12,3 +12,5 @@ playwright-report/
 .sandbox-fake*
 .sandbox-home*/
 .mifal/
+web/.dist-next/
+web/.dist-old/

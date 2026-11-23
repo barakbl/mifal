@@ -23,7 +23,7 @@ vi.mock('@/lib/api/client', async (orig) => {
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
 const global: GlobalSettings = {
-  poll_interval_s: 30, max_concurrent_total: 5, default_model: 'claude-sonnet-5-5', default_effort: null, host: '127.0.0.1', port: 8765, learn_from_runs: true,
+  poll_interval_s: 30, max_concurrent_total: 5, default_model: 'claude-sonnet-5-5', default_effort: null, host: '127.0.0.1', port: 8765, learn_from_runs: true, self_update: 'notify', self_update_interval_s: 120,
   limits: { agent_timeout_s: 1200, agent_max_turns: 60, check_timeout_s: 600, run_max_cost_usd: 5, run_max_duration_s: 7200 },
 }
 const doctor: DoctorReport = { ok: true, checks: [{ id: 'git', label: 'Git', status: 'ok', detail: 'git 2.45', fix: null }] }
@@ -164,6 +164,21 @@ describe('GlobalSettingsPage', () => {
     await userEvent.click(screen.getByTestId('settings-save'))
     await waitFor(() => expect(m.saveGlobalSettings).toHaveBeenCalled())
     expect((m.saveGlobalSettings.mock.calls[0][0] as GlobalSettings).learn_from_runs).toBe(false)
+  })
+
+  it('has a Self-update mode select (Notify by default) and saves the choice', async () => {
+    m.saveGlobalSettings.mockImplementation(async (b: GlobalSettings) => b)
+    renderApp(<GlobalSettingsPage />, { path: '/settings', route: '/settings' })
+    const trigger = await screen.findByTestId('settings-self-update')
+    expect(trigger).toHaveTextContent('Notify')
+    await userEvent.click(trigger)
+    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['Off', 'Notify', 'Automatic'])
+    await userEvent.click(screen.getByRole('option', { name: 'Automatic' }))
+    await userEvent.click(screen.getByTestId('settings-save'))
+    await waitFor(() => expect(m.saveGlobalSettings).toHaveBeenCalled())
+    const saved = m.saveGlobalSettings.mock.calls[0][0] as GlobalSettings
+    expect(saved.self_update).toBe('auto')
+    expect(saved.self_update_interval_s).toBe(120)
   })
 
   it('blocks saving invalid values', async () => {

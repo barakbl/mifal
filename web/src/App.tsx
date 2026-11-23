@@ -7,6 +7,7 @@ import NotFound from '@/app/NotFound'
 import { LegacyRedirect, LegacyWorkflowRedirect, RepoIndexRedirect, RepoLayout } from '@/app/RepoLayout'
 import { ThemeProvider } from '@/app/theme'
 import { MobileTabBar, TAB_BAR_PAD, hasOwnMobileChrome } from '@/components/mobile-tab-bar'
+import { UpdateBanner } from '@/components/update-banner'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { ActivationIssuesDialog, DeactivateDialog } from '@/features/workflows/activation'
@@ -46,6 +47,7 @@ function RootLayout() {
   const { pathname } = useLocation()
   return (
     <>
+      <UpdateBanner />
       {/* reserve room for the mobile tab bar (the editor has its own chrome) */}
       <div className={cn(!hasOwnMobileChrome(pathname) && TAB_BAR_PAD)}>
         <Outlet />

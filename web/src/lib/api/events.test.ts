@@ -123,4 +123,13 @@ describe('applyServerEvent', () => {
     await vi.advanceTimersByTimeAsync(200)
     expect(spy.mock.calls.map((c) => c[0]?.queryKey)).toEqual([qk.profile('a'), qk.envCandidates('a'), ['repo', 'a', 'workflow']])
   })
+
+  it('an update event refreshes the self-update state only', async () => {
+    vi.useFakeTimers()
+    const qc = new QueryClient()
+    const spy = vi.spyOn(qc, 'invalidateQueries').mockResolvedValue()
+    applyServerEvent(qc, { type: 'update' })
+    await vi.advanceTimersByTimeAsync(200)
+    expect(spy.mock.calls.map((c) => c[0]?.queryKey)).toEqual([qk.update])
+  })
 })

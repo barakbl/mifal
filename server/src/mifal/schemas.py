@@ -1054,7 +1054,7 @@ class DoctorReport(BaseModel):
 
 
 class ServerEvent(BaseModel):
-    type: Literal["board", "run", "step", "trace", "runtime", "repos", "workflows", "types", "knowledge", "profile", "brain"]
+    type: Literal["board", "run", "step", "trace", "runtime", "repos", "workflows", "types", "knowledge", "profile", "brain", "update"]
     #: phase 4: `board` events: the workflow whose board changed (None = every board of the repo)
     workflow: str | None = None
     #: phase 3: the repo id the event belongs to (None only for the global `repos` event)
@@ -1101,6 +1101,39 @@ class GlobalSettings(BaseModel):
     #: read by `mifal ui` at start (changing them needs a restart)
     host: str = Field("127.0.0.1", min_length=1, max_length=255)
     port: int = Field(8765, ge=1, le=65535)
+    #: self-update of mifal's own checkout (docs/self-update.md): off | notify (banner) | auto (when idle)
+    self_update: Literal["off", "notify", "auto"] = "notify"
+    self_update_interval_s: int = Field(120, ge=30, le=86400)
+
+
+class UpdateCommit(BaseModel):
+    sha: str
+    subject: str
+
+
+class UpdateState(BaseModel):
+    """`GET /api/update`: where the self-update of mifal's own checkout stands."""
+
+    status: Literal["unavailable", "up_to_date", "available", "blocked", "waiting", "applying", "failed", "done"]
+    mode: Literal["off", "notify", "auto"] = "notify"
+    #: unavailable / blocked: why
+    reason: str | None = None
+    #: blocked: not_on_base | dirty | local_commits | manual_deps
+    blocker: str | None = None
+    #: blocked (manual_deps): the command to run by hand
+    command: str | None = None
+    behind: int = 0
+    commits: list[UpdateCommit] = Field(default_factory=list)
+    current: str | None = None
+    target: str | None = None
+    #: the pending change touches server/ (a restart is needed) / only web/ (reload the page afterwards)
+    needs_restart: bool = False
+    needs_reload: bool = False
+    #: waiting: runs still running
+    running: int = 0
+    #: applying: the current step
+    step: str | None = None
+    error: str | None = None
 
 
 class RuntimeLimitsOverride(BaseModel):

@@ -78,6 +78,10 @@ export function applyServerEvent(qc: QueryClient, e: ServerEvent) {
     queue(qc, qk.workflowTypes)
     return
   }
+  if (e.type === 'update') {
+    queue(qc, qk.update)
+    return
+  }
   const repo = e.repo
   if (e.type === 'workflows') {
     queue(qc, qk.workflows(repo))
