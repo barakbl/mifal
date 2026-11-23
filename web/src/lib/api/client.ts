@@ -170,7 +170,7 @@ export const api = {
   getBrain: (repo: string) => req<BrainView>('GET', r(repo, '/brain')),
   approveBrain: (repo: string, body: BrainApproveRequest) => req<BrainView>('POST', r(repo, '/brain/approve'), body),
   rejectBrain: (repo: string) => req<BrainView>('POST', r(repo, '/brain/reject'), { accepted: [], reasons: {} }),
-  updateBrain: (repo: string) => req<{ started: boolean }>('POST', r(repo, '/brain/update')),
+  updateBrain: (repo: string) => req<{ started: boolean; reason?: string | null }>('POST', r(repo, '/brain/update')),
   promoteBrain: (repo: string) => req<KnowledgeItem[]>('POST', r(repo, '/brain/promote')),
   openClaudeMdPr: (repo: string) => req<KnowledgePrResult>('POST', r(repo, '/knowledge/claude-md/pr')),
   /** raw setup.log of a run */

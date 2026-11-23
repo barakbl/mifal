@@ -17,6 +17,12 @@ from .schemas import BrainNote, BrainSearchHit
 DB_NAME = ".index.db"
 STALE_DAYS = 90
 _LINK_RE = re.compile(r"\[\[([^\]|#]+)(?:[#|][^\]]*)?\]\]")
+_CODE_RE = re.compile(r"```.*?```|`[^`\n]*`", re.DOTALL)  # fenced blocks and inline code spans
+
+
+def links_in(text: str) -> list[str]:
+    """Wikilink targets of a note, ignoring code: "`[[link]]`" documents the syntax (index.md's own header does)."""
+    return _LINK_RE.findall(_CODE_RE.sub("", text))
 _SKIP_DIRS = {".git", ".pending", "raw"}
 _SPECIAL = {"index.md", "log.md", "BRAIN.md"}
 
@@ -51,12 +57,27 @@ def _summary(body: str) -> str:
     return ""
 
 
-def _resolve(target: str, ids: dict[str, str]) -> str | None:
-    """A wikilink target → note id: a path id, or a unique file stem."""
+def _scope(nid: str) -> str:
+    """The folder a note's bare links resolve in first: `repos/<owner>/<name>/` for repo notes, else ""."""
+    parts = nid.split("/")
+    return "/".join(parts[:3]) + "/" if len(parts) > 3 and parts[0] == "repos" else ""
+
+
+def _resolve(target: str, ids: set[str], by_stem: dict[str, list[str]], src: str = "") -> str | None:
+    """A wikilink target → note id, or None (broken or ambiguous).
+
+    An exact path id always wins. Otherwise the file stem: unique in the vault, or else the one note with that stem in
+    the linking note's own repo folder (eifo and mifal both have `_hub` and `how-to-run`). Several candidates and none
+    in the linking note's folder = ambiguous."""
     t = target.strip().removesuffix(".md")
-    if t in ids.values():
+    if t in ids:
         return t
-    return ids.get(t.rsplit("/", 1)[-1])
+    candidates = by_stem.get(t.rsplit("/", 1)[-1], [])
+    if len(candidates) == 1:
+        return candidates[0]
+    scope = _scope(src)
+    local = [c for c in candidates if scope and c.startswith(scope)]
+    return local[0] if len(local) == 1 else None
 
 
 def rebuild(vault: Vault) -> None:
@@ -70,9 +91,9 @@ def rebuild(vault: Vault) -> None:
             Path(str(path) + suffix).unlink(missing_ok=True)
         files = note_files(vault)
         ids = {p.relative_to(vault.path).with_suffix("").as_posix(): p for p in files}
-        by_stem: dict[str, str] = {}
+        by_stem: dict[str, list[str]] = {}
         for nid in ids:
-            by_stem.setdefault(nid.rsplit("/", 1)[-1], nid)
+            by_stem.setdefault(nid.rsplit("/", 1)[-1], []).append(nid)
         con = sqlite3.connect(path)
         try:
             con.executescript(_SCHEMA)
@@ -91,10 +112,10 @@ def rebuild(vault: Vault) -> None:
                 )
                 con.execute("INSERT INTO fts(id, title, body) VALUES(?,?,?)", (nid, title, body))
                 con.executemany("INSERT INTO note_sources VALUES(?,?)", [(nid, s) for s in sources])
-                for target in set(_LINK_RE.findall(body)):
-                    dst = _resolve(target, by_stem) or (target.strip().removesuffix(".md") if target.strip() in ids else None)
+                for target in set(links_in(body)):
+                    dst = _resolve(target, set(ids), by_stem, nid)
                     if dst is None:
-                        dst = f"?{target.strip()}"  # broken link, kept for lint
+                        dst = f"?{target.strip()}"  # broken or ambiguous link, kept for lint
                     con.execute("INSERT INTO links VALUES(?,?)", (nid, dst))
             con.commit()
         finally:
@@ -187,6 +208,12 @@ def sources_of(vault: Vault, note_id: str) -> list[str]:
         con.close()
 
 
+def _in_layout(path: str) -> bool:
+    """`repos/<owner>/<name>/...` or `topics/...`: the folders agents read (Vault.read_scope)."""
+    parts = path.split("/")
+    return (parts[0] == "repos" and len(parts) >= 4) or (parts[0] == "topics" and len(parts) >= 2)
+
+
 def lint(vault: Vault) -> list[str]:
     """Problems found in the merged vault: index.md mismatches, broken links, orphans, an over-long hub."""
     problems: list[str] = []
@@ -194,7 +221,7 @@ def lint(vault: Vault) -> list[str]:
     try:
         notes = {r["id"]: r for r in con.execute("SELECT * FROM notes")}
         index_text = vault.read_note("index.md")
-        index_links = {t.strip().removesuffix(".md") for t in _LINK_RE.findall(index_text)}
+        index_links = {t.strip().removesuffix(".md") for t in links_in(index_text)}
         stems = {nid.rsplit("/", 1)[-1] for nid in notes}
         special = {"index", "log", "BRAIN"}
         for nid, r in notes.items():
@@ -205,10 +232,25 @@ def lint(vault: Vault) -> list[str]:
         for t in sorted(index_links):
             if t not in notes and t.rsplit("/", 1)[-1] not in stems and t not in special:
                 problems.append(f"index.md links to a missing note: [[{t}]]")
-        for row in con.execute("SELECT src, dst FROM links WHERE dst LIKE '?%'"):
-            problems.append(f"{notes[row['src']]['path']} has a broken link: [[{row['dst'][1:]}]]")
+        stem_count: dict[str, int] = {}
+        for nid in notes:
+            stem_count[nid.rsplit("/", 1)[-1]] = stem_count.get(nid.rsplit("/", 1)[-1], 0) + 1
+        for row in con.execute("SELECT src, dst FROM links WHERE dst LIKE '?%' AND src != 'log'"):  # log.md is history
+            target = row["dst"][1:]
+            if stem_count.get(target.removesuffix(".md").rsplit("/", 1)[-1], 0) > 1:
+                problems.append(
+                    f"{notes[row['src']]['path']} has an ambiguous link: [[{target}]] "
+                    "(several notes have that name: link the full path, e.g. [[repos/<owner>/<name>/<note>]])"
+                )
+            else:
+                problems.append(f"{notes[row['src']]['path']} has a broken link: [[{target}]]")
         back = {r[0] for r in con.execute("SELECT dst FROM links WHERE src NOT IN ('index','log','BRAIN')")}
         for nid, r in notes.items():
+            if r["path"] not in _SPECIAL and not _in_layout(r["path"]):
+                problems.append(
+                    f"{r['path']} is outside the vault layout: agents never read it. Move it under "
+                    "repos/<owner>/<name>/{gotchas,conventions,decisions}/ or topics/"
+                )
             if nid not in back and r["path"] not in _SPECIAL and not r["path"].endswith("/_hub.md"):
                 problems.append(f"{r['path']} has no backlinks (orphan)")
             if r["path"].endswith("/_hub.md") and word_count(r["body"]) > HUB_MAX_WORDS + 50:

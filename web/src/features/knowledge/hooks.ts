@@ -16,7 +16,7 @@ export function useBrain() {
   return useQuery({ queryKey: qk.brain(repo), queryFn: () => api.getBrain(repo) })
 }
 
-/** Approve (partial), reject, "Update brain now" and promote team notes to CLAUDE.md. */
+/** Approve (partial), reject, "Run librarian" and promote team notes to CLAUDE.md. */
 export function useBrainActions() {
   const repo = useRepoId()
   const qc = useQueryClient()
@@ -42,7 +42,11 @@ export function useBrainActions() {
   })
   const update = useMutation({
     mutationFn: () => api.updateBrain(repo),
-    onSuccess: (r) => toast.success(r.started ? 'The librarian is updating the brain' : 'The librarian is already running'),
+    onSuccess: (r) => {
+      if (r.started) toast.success('The librarian is running', { description: 'New notes show up here for review when it finishes.' })
+      else if (r.reason) toast.info('Nothing for the librarian to do', { description: r.reason })
+      else toast.info('The librarian is already running')
+    },
     onError: (e) => toast.error('Could not update the brain', { description: errMsg(e) }),
     onSettled: settle,
   })
