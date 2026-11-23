@@ -106,8 +106,9 @@ async def reject(body: BrainApproveRequest, request: Request) -> BrainView:
 
 
 @router.post("/update", status_code=202)
-async def update_now(request: Request) -> dict[str, bool]:
-    """"Update brain now": run the librarian (and a lint) for this repo."""
+async def update_now(request: Request) -> dict[str, bool | str | None]:
+    """"Run librarian": compile waiting raw entries and fix lint problems for this repo. `started` is False, with a
+    `reason`, when there is nothing for an agent to do (`librarian.plan`): no agent run is spent then."""
     ctx = ctx_of(request)
     if ctx.runtime is None:
         raise ApiError(503, "the runtime is disabled", "runtime_disabled")
@@ -115,8 +116,11 @@ async def update_now(request: Request) -> dict[str, bool]:
     repo = await asyncio.to_thread(librarian.repo_name, env)
     if repo is None:
         raise ApiError(409, "This repo has no GitHub remote configured", "github_not_configured")
+    _entries, _problems, skip = await asyncio.to_thread(librarian.plan, librarian.vault_of(env), repo, "lint")
+    if skip is not None:
+        return {"started": False, "reason": skip}
     started = librarian.schedule(env, repo, "lint") is not None
-    return {"started": started}
+    return {"started": started, "reason": None}
 
 
 @router.post("/promote")

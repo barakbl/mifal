@@ -118,14 +118,25 @@ describe('Knowledge page: the pending diff', () => {
     expect(screen.getByTestId('empty-notes')).toBeInTheDocument()
   })
 
-  it('shows the librarian working and "Update brain now"', async () => {
+  it('starts the librarian from "Run librarian"', async () => {
     const user = userEvent.setup()
-    m.updateBrain.mockResolvedValue({ started: true })
+    m.updateBrain.mockResolvedValue({ started: true, reason: null })
     const v = view([])
     renderPage(v)
-    await user.click(await screen.findByTestId('update-brain'))
+    const button = await screen.findByTestId('update-brain')
+    expect(button).toHaveTextContent('Run librarian')
+    await user.click(button)
     await waitFor(() => expect(m.updateBrain).toHaveBeenCalledTimes(1))
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('The librarian is updating the brain'))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('The librarian is running', expect.anything()))
+  })
+
+  it('says why when the librarian has nothing to do', async () => {
+    const user = userEvent.setup()
+    const reason = 'Nothing new: the only lint problems are the ones the last run already tried to fix (1).'
+    m.updateBrain.mockResolvedValue({ started: false, reason })
+    renderPage(view([]))
+    await user.click(await screen.findByTestId('update-brain'))
+    await waitFor(() => expect(toast.info).toHaveBeenCalledWith('Nothing for the librarian to do', { description: reason }))
   })
 
   it('shows the updating banner while the librarian runs', async () => {

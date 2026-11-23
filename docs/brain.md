@@ -97,7 +97,11 @@ An agent working in a repo may read, read-only, only `repos/<owner>/<name>/`, `t
 - `Runtime.maybe_brain` (called from the hub's profile loop, de-duplicated with `brain.claim` like `maybe_reverify`):
   a daily sweep for repos with session notes waiting, a weekly lint, and a lint (plus a regenerated `how-to-run.md`)
   when the profile's setup fingerprint changes. Lints only run for a repo that already has a merged note. Lint fixes go into the same pending diff.
-- `POST /brain/update` ("Update brain now") runs the librarian and a lint for the repo.
+- `POST /brain/update` ("Run librarian" on the Knowledge page) runs the librarian and a lint for the repo. It is
+  not needed after approving: merged notes are live at once. `librarian.plan` decides first, and the route returns
+  `{started: false, reason}` without spending an agent run when nothing is waiting and the brain lints clean, or when
+  the only lint problems are exactly those the last finished lint run was given (`raw/.lint-last.json`; retried after
+  `LINT_RETRY_S`, 7 days, or as soon as new entries arrive or the problems change). A failed run is not remembered.
 
 ## 8. Generated index and search
 
@@ -105,7 +109,14 @@ On every merge `brain_index.rebuild` rebuilds `<brain>/.index.db` from the files
 `notes` (frontmatter), `links` (backlinks, orphans, broken links), `note_sources` (which raw entries a note came
 from) and an FTS5 table. `mifal brain search "<q>" --repo <owner/name>` (and `GET /brain/search`) searches only that
 repo's folder, `topics/` and `index.md`. `brain_index.lint` reports notes missing from `index.md`, index links to
-missing notes, broken links, orphans, an over-long hub and stale (`verified` > 90 days) notes. No embeddings.
+missing notes, broken and ambiguous links, orphans, notes outside the layout (not under `repos/<owner>/<name>/` or
+`topics/`: agents never read them), an over-long hub and stale (`verified` > 90 days) notes. No embeddings.
+
+**Links** (`brain_index._resolve`): `[[repos/acme/app/how-to-run]]` (an exact path) always resolves to that note. A bare
+name resolves when it is unique in the vault; every repo has `_hub` and `how-to-run`, so a shared name resolves to the
+note in the linking note's own `repos/<owner>/<name>/` folder, and is reported as ambiguous otherwise (e.g. from
+`topics/`). Wikilinks inside code (`` `[[link]]` ``, fenced blocks) are examples, not links, and links in `log.md`
+(history) are never reported as broken.
 
 ## 9. API and UI
 

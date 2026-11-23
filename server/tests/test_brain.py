@@ -356,3 +356,143 @@ def test_librarian_that_writes_nothing_keeps_entries_waiting(vault: Vault, tmp_p
     res = asyncio.run(librarian.run_librarian(make_env(tmp_path, Idle()), REPO))  # type: ignore[arg-type]
     assert res.status == "unchanged" and "still waiting" in res.detail
     assert len(vault.waiting(REPO)) == 1 and not vault.has_pending()
+
+
+# ---- links between notes that share a file name (every repo has _hub and how-to-run) ------------------------------
+
+OTHER = "other/repo"
+
+
+def _two_repos(vault: Vault, hub_body: str, extra: dict[str, str] | None = None) -> None:
+    _merge(vault, {
+        f"repos/{REPO}/_hub.md": fm("App hub", hub_body, type="hub"),
+        f"repos/{REPO}/how-to-run.md": fm("App how-to-run", "uv sync", type="how-to-run"),
+        f"repos/{OTHER}/_hub.md": fm("Other hub", f"[[repos/{OTHER}/how-to-run]]", type="hub", repos=[OTHER]),
+        f"repos/{OTHER}/how-to-run.md": fm("Other how-to-run", "npm ci", type="how-to-run", repos=[OTHER]),
+        "index.md": (f"# Index\n- [[repos/{REPO}/_hub]] a\n- [[repos/{REPO}/how-to-run]] b\n"
+                     f"- [[repos/{OTHER}/_hub]] c\n- [[repos/{OTHER}/how-to-run]] d\n"),
+        **(extra or {}),
+    })
+
+
+def test_a_path_link_resolves_to_that_note_even_when_another_repo_shares_the_name(vault: Vault) -> None:
+    """The live loop: `[[repos/barakbl/mifal/how-to-run]]` resolved to eifo's how-to-run (the first note with that
+    file name), so mifal's stayed an orphan and every lint run rewrote the hub link again."""
+    _two_repos(vault, f"Run: [[repos/{REPO}/how-to-run|how-to-run]]")
+    notes = {n.id: n for n in brain_index.list_notes(vault)}
+    assert notes[f"repos/{REPO}/how-to-run"].backlinks == 1 and not notes[f"repos/{REPO}/how-to-run"].orphan
+    assert notes[f"repos/{OTHER}/how-to-run"].backlinks == 1
+    assert not [p for p in brain_index.lint(vault) if "how-to-run" in p]
+
+
+def test_a_bare_shared_name_resolves_in_the_linking_notes_repo(vault: Vault) -> None:
+    _two_repos(vault, "Run: [[how-to-run]]")
+    notes = {n.id: n for n in brain_index.list_notes(vault)}
+    assert notes[f"repos/{REPO}/how-to-run"].backlinks == 1
+    assert notes[f"repos/{OTHER}/how-to-run"].backlinks == 1  # its own hub only, not the app hub's bare link
+    assert not [p for p in brain_index.lint(vault) if "how-to-run" in p]
+
+
+def test_a_bare_shared_name_outside_a_repo_folder_is_ambiguous(vault: Vault) -> None:
+    _two_repos(vault, f"[[repos/{REPO}/how-to-run]] [[shared-topic]]", {
+        "topics/shared-topic.md": fm("Shared", "see [[how-to-run]]", type="topic"),
+    })
+    problems = "\n".join(brain_index.lint(vault))
+    assert "topics/shared-topic.md has an ambiguous link: [[how-to-run]]" in problems
+    assert "broken link: [[how-to-run]]" not in problems
+
+
+def test_unique_stems_still_resolve_from_anywhere(vault: Vault) -> None:
+    _merge(vault, {
+        f"repos/{REPO}/gotchas/uv.md": fm("Use uv", "see [[pytest-topic]]"),
+        "topics/pytest-topic.md": fm("Pytest", f"back to [[repos/{REPO}/gotchas/uv]] and [[uv]]", type="topic"),
+    })
+    notes = {n.id: n for n in brain_index.list_notes(vault)}
+    assert notes["topics/pytest-topic"].backlinks == 1 and notes[f"repos/{REPO}/gotchas/uv"].backlinks >= 1
+
+
+# ---- the librarian never re-runs an agent on lint problems it already tried ---------------------------------------
+
+
+def _orphan_vault(vault: Vault) -> None:
+    _merge(vault, {
+        f"repos/{REPO}/_hub.md": fm("Hub", "nothing linked", type="hub"),
+        f"repos/{REPO}/gotchas/lonely.md": fm("Lonely", "nobody links here"),
+        "index.md": f"# Index\n- [[repos/{REPO}/_hub]] h\n- [[lonely]] l\n",
+    })
+
+
+class _Idle(FakeAgentRunner):
+    def __init__(self) -> None:
+        super().__init__()
+        self.calls = 0
+
+    async def run(self, req, on_trace):  # type: ignore[no-untyped-def]
+        from mifal.runtime.ports import AgentResult
+
+        self.calls += 1
+        return AgentResult(status="ok", text="could not fix it")
+
+
+def test_lint_with_the_same_problems_as_last_time_does_not_run_an_agent(vault: Vault, tmp_path: Path) -> None:
+    _orphan_vault(vault)
+    runner = _Idle()
+    env = make_env(tmp_path, runner)
+    assert asyncio.run(librarian.run_librarian(env, REPO, "lint")).status == "unchanged"  # type: ignore[arg-type]
+    res = asyncio.run(librarian.run_librarian(env, REPO, "lint"))  # type: ignore[arg-type]
+    assert res.status == "skipped" and "already tried" in res.detail and runner.calls == 1
+
+
+def test_lint_runs_again_when_problems_change_entries_arrive_or_the_memo_is_old(
+    vault: Vault, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _orphan_vault(vault)
+    runner = _Idle()
+    env = make_env(tmp_path, runner)
+    asyncio.run(librarian.run_librarian(env, REPO, "lint"))  # type: ignore[arg-type]
+    vault.write_raw("run", "x", "new learning", repo=REPO, stem="new")  # new entry: runs
+    asyncio.run(librarian.run_librarian(env, REPO, "lint"))  # type: ignore[arg-type]
+    assert runner.calls == 2
+    vault.mark_ingested([e.id for e in vault.waiting(REPO)])
+    _merge(vault, {f"repos/{REPO}/gotchas/lonely2.md": fm("Lonely 2", "also alone")})  # different problems: runs
+    asyncio.run(librarian.run_librarian(env, REPO, "lint"))  # type: ignore[arg-type]
+    assert runner.calls == 3
+    real_time = librarian.time.time
+    monkeypatch.setattr(librarian.time, "time", lambda: real_time() + librarian.LINT_RETRY_S + 1)  # memo expired
+    asyncio.run(librarian.run_librarian(env, REPO, "lint"))  # type: ignore[arg-type]
+    assert runner.calls == 4
+
+
+def test_a_failed_lint_run_is_not_remembered(vault: Vault, tmp_path: Path) -> None:
+    from mifal.runtime.ports import AgentResult
+
+    class Broken(FakeAgentRunner):
+        async def run(self, req, on_trace):  # type: ignore[no-untyped-def]
+            return AgentResult(status="error", error="boom")
+
+    _orphan_vault(vault)
+    env = make_env(tmp_path, Broken())
+    assert asyncio.run(librarian.run_librarian(env, REPO, "lint")).status == "failed"  # type: ignore[arg-type]
+    _e, _p, skip = librarian.plan(vault, REPO, "lint")
+    assert skip is None  # still worth a retry
+
+
+def test_a_new_vault_has_no_lint_problems(vault: Vault) -> None:
+    """index.md's header documents the syntax as `[[link]]`: code is not a link, so a fresh vault lints clean."""
+    brain_index.rebuild(vault)
+    assert brain_index.lint(vault) == []
+    assert brain_index.links_in("see `[[x]]` and ```\n[[y]]\n``` but [[z|Z]]") == ["z"]
+
+
+def test_lint_flags_notes_outside_the_layout_and_ignores_links_in_the_log(vault: Vault) -> None:
+    _merge(vault, {
+        f"repos/{REPO}/_hub.md": fm("Hub", "[[stray]]", type="hub"),
+        "gotchas/stray.md": fm("Stray", "written at the vault root by mistake"),
+        "index.md": f"# Index\n- [[repos/{REPO}/_hub]] h\n- [[stray]] s\n",
+        "log.md": "# Log\n\n- replaced broken [[old-name]] links\n",
+    })
+    problems = "\n".join(brain_index.lint(vault))
+    assert "gotchas/stray.md is outside the vault layout" in problems
+    assert "old-name" not in problems
+    _e, found, _s = librarian.plan(vault, REPO, "lint")  # the librarian of any repo is asked to move it
+    assert any("outside the vault layout" in p for p in found)

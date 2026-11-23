@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
+import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,6 +35,10 @@ log = logging.getLogger("mifal.librarian")
 LIBRARIAN_MAX_TURNS = 30
 LIBRARIAN_TIMEOUT_S = 900
 LIBRARIAN_BUDGET_USD = 2.0
+#: a lint run whose problems are exactly the ones the last lint run was given (and nothing new is waiting) is skipped
+#: for this long: the librarian could not fix them, so another agent run would only rewrite the same notes again
+LINT_RETRY_S = 7 * 86400
+LINT_MEMO = ".lint-last.json"  # under raw/ (untracked): {repo: {"problems": [...], "at": epoch seconds}}
 LIBRARIAN_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep"]
 _CAP_RAW = 6000
 _CAP_TOTAL = 40_000
@@ -175,14 +181,51 @@ async def run_librarian(env: ExecEnv, repo: str, mode: str = "ingest") -> Librar
                 pass
 
 
-async def _run_locked(env: ExecEnv, vault: Vault, repo: str, mode: str) -> LibrarianResult:
-    entries = await asyncio.to_thread(vault.waiting, repo)
+def _memo_path(vault: Vault) -> Path:
+    return vault.path / "raw" / LINT_MEMO
+
+
+def _read_memo(vault: Vault) -> dict[str, Any]:
+    try:
+        data = json.loads(_memo_path(vault).read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _remember_lint(vault: Vault, repo: str, problems: list[str]) -> None:
+    memo = _read_memo(vault)
+    memo[repo] = {"problems": sorted(problems), "at": time.time()}
+    try:
+        _memo_path(vault).parent.mkdir(parents=True, exist_ok=True)
+        _memo_path(vault).write_text(json.dumps(memo, indent=1), encoding="utf-8")
+    except OSError as exc:  # best effort: without the memo the next lint just runs
+        log.info("librarian: cannot write the lint memo: %s", exc)
+
+
+def plan(vault: Vault, repo: str, mode: str) -> tuple[list[BrainRawEntry], list[str], str | None]:
+    """What a run would do: (waiting entries, lint problems, skip reason or None)."""
+    entries = vault.waiting(repo)
     problems: list[str] = []
     if mode == "lint":
-        found = await asyncio.to_thread(brain_index.lint, vault)
-        problems = [p for p in found if f"repos/{repo}/" in p or "index.md" in p or "topics/" in p]
+        found = brain_index.lint(vault)
+        problems = [p for p in found if f"repos/{repo}/" in p or "index.md" in p or "topics/" in p or "outside the vault layout" in p]
     if not entries and not problems:
-        return LibrarianResult("skipped", "nothing new")
+        return entries, problems, "Nothing new: no raw entries are waiting and the brain has no lint problems."
+    if not entries:
+        last = _read_memo(vault).get(repo) or {}
+        if last.get("problems") == sorted(problems) and time.time() - float(last.get("at") or 0) < LINT_RETRY_S:
+            return entries, problems, (
+                "Nothing new: the only lint problems are the ones the last run already tried to fix "
+                f"({len(problems)}). It runs again when new entries arrive or the problems change."
+            )
+    return entries, problems, None
+
+
+async def _run_locked(env: ExecEnv, vault: Vault, repo: str, mode: str) -> LibrarianResult:
+    entries, problems, skip = await asyncio.to_thread(plan, vault, repo, mode)
+    if skip is not None:
+        return LibrarianResult("skipped", skip)
     wt = await asyncio.to_thread(vault.ensure_pending)
     run_dir = env.project.root / ".mifal" / "runtime" / "librarian" / utc_now_iso().replace(":", "")
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -211,6 +254,8 @@ async def _run_locked(env: ExecEnv, vault: Vault, repo: str, mode: str) -> Libra
     await asyncio.to_thread(_enforce_hub_cap, wt, repo)
     await asyncio.to_thread(_redact_changed, vault, wt, red)
     committed = await asyncio.to_thread(vault.commit_pending, f"Librarian: {repo} ({len(entries)} raw entries)")
+    if problems:  # the agent finished: remember what it was asked to fix (a failed run is retried)
+        await asyncio.to_thread(_remember_lint, vault, repo, problems)
     if committed:
         await asyncio.to_thread(vault.mark_ingested, [e.id for e in entries])
         return LibrarianResult("updated")

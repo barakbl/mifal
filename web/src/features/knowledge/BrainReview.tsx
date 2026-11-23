@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangleIcon, CheckIcon, ExternalLinkIcon, LoaderCircleIcon, RefreshCwIcon, SparklesIcon, UnlinkIcon, ClockIcon, GitPullRequestIcon } from 'lucide-react'
+import { AlertTriangleIcon, CheckIcon, ExternalLinkIcon, LoaderCircleIcon, BotIcon, SparklesIcon, UnlinkIcon, ClockIcon, GitPullRequestIcon } from 'lucide-react'
 import { ABOVE_TAB_BAR } from '@/components/mobile-tab-bar'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -228,10 +228,18 @@ function BrainBody({ view }: { view: BrainView }) {
       <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
         <div className="min-w-0 flex-1 basis-64">
           <h2 id="brain-title" className="text-base font-semibold tracking-tight">Brain</h2>
-          <p className="mt-0.5 text-sm text-muted-foreground">What agents learned, compiled into notes. Agents read a note only after you approve it.</p>
+          <p className="mt-0.5 text-sm text-muted-foreground">What agents learned, compiled into notes. Agents read a note only after you approve it, and approved notes are live right away.</p>
         </div>
-        <Button type="button" variant="outline" className="max-md:h-11 max-md:w-full" disabled={updating} onClick={() => update.mutate()} data-testid="update-brain">
-          {updating ? <LoaderCircleIcon className="animate-spin" /> : <RefreshCwIcon />} {updating ? 'Updating…' : 'Update brain now'}
+        <Button
+          type="button"
+          variant="outline"
+          className="max-md:h-11 max-md:w-full"
+          disabled={updating}
+          onClick={() => update.mutate()}
+          data-testid="update-brain"
+          title="Starts a librarian agent run: compiles new raw entries and fixes lint problems. Not needed after approving."
+        >
+          {updating ? <LoaderCircleIcon className="animate-spin" /> : <BotIcon />} {updating ? 'Librarian running…' : 'Run librarian'}
         </Button>
       </div>
 
