@@ -316,9 +316,36 @@ class Vault:
                 self.git("merge", "-q", "--no-edit", MAIN, cwd=wt, check=False)
             return wt
 
+    @property
+    def run_lock_path(self) -> Path:
+        """The file every librarian run holds an exclusive flock on: the pending worktree is one for the whole vault,
+        shared by every repo and every mifal process that uses this vault."""
+        return self.path / ".pending" / "run.lock"
+
+    def try_run_lock(self) -> int | None:
+        """Take the vault's run lock without waiting: the open fd (release with `release_run_lock`), else None."""
+        import fcntl
+
+        self.run_lock_path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(self.run_lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            os.close(fd)
+            return None
+        return fd
+
+    @staticmethod
+    def release_run_lock(fd: int) -> None:
+        os.close(fd)  # closing the fd drops the flock
+
     def commit_pending(self, message: str) -> bool:
         with self.lock:
             _guard(self.path)
+            if not (self.worktree / ".git").is_file():
+                # without it `git -C <wt>` walks up to the vault's own repo, where .pending/ is ignored: the commit
+                # would silently find nothing and the notes would be lost
+                raise BrainError(f"The pending worktree at {self.worktree} is gone (removed while the librarian ran)")
             return self._commit_all(message, cwd=self.worktree)
 
     def discard_pending(self) -> None:
