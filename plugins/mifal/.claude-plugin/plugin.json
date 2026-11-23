@@ -1,0 +1,6 @@
+{
+  "name": "mifal",
+  "version": "0.1.0",
+  "description": "Watch and drive a mifal board card's run from Claude Code: follow it live, answer its User review questions, approve or close, cancel or retry.",
+  "author": { "name": "mifal" }
+}

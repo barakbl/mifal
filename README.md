@@ -42,8 +42,12 @@ mifal run                            # headless engine for all repos; --repo ID 
 mifal run --repo my-project --once   # process the queue, then exit (progress lines are prefixed with the repo id;
                                      # paused repos are skipped)
 mifal doctor [--repo ID]             # machine checks (git, gh, Claude), plus the repo's checks with --repo
+mifal issue watch 12                 # follow the run behind card #12 (needs `mifal ui`); see docs/cli-runs.md
 mifal version
 ```
+
+To watch and drive a card's run from Claude Code (answer its review questions, approve, cancel, retry), install the
+plugin: `/plugin install mifal@mifal`. See [docs/cli-runs.md](docs/cli-runs.md).
 
 Needs `git`, an authenticated `gh` (`gh auth login`) and Claude credentials for the Agent SDK. A repo must be a
 git top level; GitHub is detected from `origin` (connect it later in the repo's settings when missing).
