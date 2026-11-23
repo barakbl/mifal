@@ -17,6 +17,7 @@ from . import home as home_mod
 from . import hub as hub_mod
 from . import logs as logs_mod
 from .api.deps import ApiError
+from .api.brain_routes import router as brain_router
 from .api.global_routes import router as global_router
 from .api.knowledge_routes import router as knowledge_router
 from .api.log_routes import router as log_router
@@ -204,6 +205,7 @@ def create_app(
     app.include_router(workflow_router)
     app.include_router(runtime_router)
     app.include_router(knowledge_router)
+    app.include_router(brain_router)
     app.include_router(log_router)
 
     catch_all = APIRouter(prefix="/api")

@@ -1,19 +1,24 @@
-import type { KnowledgeItem, KnowledgeView, RepoProfile, RepoProfileView, VerifiedCommand } from '@/lib/api/types'
+import type { BrainNote, BrainPendingNote, BrainView, RepoProfile, RepoProfileView, VerifiedCommand } from '@/lib/api/types'
 
-export function item(over: Partial<KnowledgeItem> = {}): KnowledgeItem {
+export function pnote(over: Partial<BrainPendingNote> = {}): BrainPendingNote {
   return {
-    schema_version: 1, id: 'k1', kind: 'learning', title: 'Run tests with uv', body_md: 'Use `uv run pytest`, not bare **pytest**.',
-    suggested_destination: 'claude_md', destination: 'claude_md', section: 'Testing', memory_type: 'project', name: 'tests-uv',
-    description: 'tests', status: 'pending', created_at: '2026-11-22T10:00:00Z', decided_at: null, applied_at: null, applied_ref: null,
-    pr: null, error: null, source: { ticket: '174', seq: 1, step: '05-coder', node_name: 'Coder', issue_title: 'Fix it' }, ...over,
+    id: 'repos/acme/widgets/gotchas/uv', path: 'repos/acme/widgets/gotchas/uv.md', change: 'added', title: 'Run tests with uv', type: 'gotcha',
+    team: false, diff: '--- /dev/null\n+++ b/repos/acme/widgets/gotchas/uv.md\n@@ -0,0 +1,2 @@\n+# Run tests with uv\n+Use `uv run pytest`.\n', body_md: '# Run tests with uv', ...over,
   }
 }
 
-export function view(items: KnowledgeItem[], over: Partial<KnowledgeView> = {}): KnowledgeView {
+export function bnote(over: Partial<BrainNote> = {}): BrainNote {
   return {
-    items,
-    counts: { pending: items.filter((i) => i.status === 'pending').length, approved: items.filter((i) => i.status === 'approved').length, applied: 0 },
-    claude_md_exists: true, claude_md_pr: null, memory_dir: '/home/me/.claude/projects/-x/memory', repo_public: false, ...over,
+    id: 'repos/acme/widgets/gotchas/uv', path: 'repos/acme/widgets/gotchas/uv.md', title: 'Run tests with uv', type: 'gotcha', repos: ['acme/widgets'],
+    sources: [], verified: '2026-11-01', updated: '2026-11-01', team: false, summary: 'Use uv run pytest.', backlinks: 1, orphan: false, stale: false,
+    obsidian_url: 'obsidian://open?path=%2Fvault%2Frepos%2Facme%2Fwidgets%2Fgotchas%2Fuv.md', ...over,
+  }
+}
+
+export function view(notes: BrainPendingNote[], over: Partial<BrainView> = {}): BrainView {
+  return {
+    brain_dir: '/vault', pending: { branch: notes.length ? 'pending' : null, base: 'main', notes, created_at: '2026-11-22T10:00:00Z', updating: false, error: null },
+    notes: [], raw_waiting: 0, lint: [], ...over,
   }
 }
 

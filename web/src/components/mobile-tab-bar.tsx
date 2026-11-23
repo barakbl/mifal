@@ -55,3 +55,5 @@ export function MobileTabBar() {
 
 /** Bottom padding that keeps content clear of the tab bar on mobile. */
 export const TAB_BAR_PAD = 'max-md:pb-[calc(3.5rem+env(safe-area-inset-bottom))]'
+/** Sticky bars that float above the tab bar on phones: its height (h-14, 3.5rem) plus a 1rem gap. */
+export const ABOVE_TAB_BAR = 'max-md:bottom-[calc(4.5rem+env(safe-area-inset-bottom))]'

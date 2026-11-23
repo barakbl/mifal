@@ -10,6 +10,8 @@ export const E2E_HOME = path.join(E2E_ROOT, 'home')
 export const E2E_AGENT = path.join(E2E_ROOT, 'agent.yaml')
 /** The Claude config dir of the e2e server (memory notes land here, never in the real ~/.claude). */
 export const E2E_CLAUDE_DIR = path.join(E2E_ROOT, 'claude')
+/** The brain vault of the e2e server (never the real one). */
+export const E2E_BRAIN_DIR = path.join(E2E_ROOT, 'brain')
 
 export interface E2ERepo { id: string; name: string; dir: string; origin: string; owner: string; repoName: string; slug: string; fakeGithub: string }
 function repoDef(id: string, owner: string, repoName: string): E2ERepo {
@@ -27,7 +29,7 @@ export const EPSILON = repoDef('epsilon', 'hooli', 'epsilons')
  * Phase 6 (docs/repo-knowledge.md): pyproject repos shaped like eifo#174, registered at startup. Their test check
  * dies with `ImportError while loading conftest … No module named 'zeta_core'` (pytest exit 4), on the base commit too.
  * zeta = phase6.spec.ts (desktop, serial), eta = mobile-phase6.spec.ts. Both have a `.env` (names for the allow-list),
- * seeded Knowledge inbox items and a public fake GitHub repo (the "This repo is public" warning).
+ * a seeded brain with a pending diff and a public fake GitHub repo (the "This repo is public" warning).
  */
 export const ZETA = repoDef('zeta', 'initrode', 'zeta-svc')
 export const ETA = repoDef('eta', 'vandelay', 'eta-svc')
@@ -187,7 +189,7 @@ export default async function globalSetup() {
   seedFakeGithub(EPSILON, BETA_TITLES)
 
   const server = path.resolve(process.cwd(), '../server')
-  const env = { ...process.env, MIFAL_FAKE: '1', MIFAL_HOME: E2E_HOME, MIFAL_CLAUDE_DIR: E2E_CLAUDE_DIR }
+  const env = { ...process.env, MIFAL_FAKE: '1', MIFAL_HOME: E2E_HOME, MIFAL_CLAUDE_DIR: E2E_CLAUDE_DIR, MIFAL_BRAIN_DIR: E2E_BRAIN_DIR }
   const addRepo = (r: E2ERepo) => {
     execFileSync('uv', ['run', 'mifal', 'repo', 'add', r.dir, '--id', r.id, '--no-explore', '--home', E2E_HOME], { cwd: server, stdio: 'inherit', env })
     // The origin is a local bare repo (so runs can push), which carries no GitHub slug: name it as an override.
@@ -242,7 +244,7 @@ c.execute("INSERT OR REPLACE INTO settings(key, value_json) VALUES('active_facto
   addRepo(LEGACY)
 
   // phase 6: zeta and eta. The generic test check (run-tests.sh, source "generic" as in eifo#174) runs the failing
-  // shim; lint passes. Each inbox starts with three proposals (memory, CLAUDE.md, CLAUDE.md with a section).
+  // shim; lint passes. Each repo's brain starts with a pending diff of three notes (a gotcha, a team convention, a decision).
   for (const r of [ZETA, ETA]) {
     makePyRepo(r)
     addRepo(r)
@@ -250,18 +252,22 @@ c.execute("INSERT OR REPLACE INTO settings(key, value_json) VALUES('active_facto
       `import sys,pathlib
 from mifal.config import load_project
 from mifal.explorer import check_script
-from mifal.knowledge import KnowledgeStore
-from mifal.schemas import LearningDraft
+from mifal import brain
 root=pathlib.Path(sys.argv[1]); p=load_project(root)
 for name,kind,cmd in (('run-tests.sh','test','bash pytest-shim.sh'),('lint.sh','lint','true')):
     f=p.checks_dir/name; f.write_text(check_script(kind,cmd,root.name)); f.chmod(0o755)
-KnowledgeStore(p).add_drafts([
-    LearningDraft(title='Deploys go through the staging host', body_md='Deploy with \`make deploy\` from the **staging** box; never from a laptop.', destination='memory', memory_type='reference'),
-    LearningDraft(title='Run the tests with uv', body_md='Use \`uv run pytest -q\`: a bare \`python3 -m pytest\` cannot import the package.', destination='claude_md', section='Testing'),
-    LearningDraft(title='Lint before pushing', body_md='\`uv run ruff check .\` must be clean.', destination='claude_md'),
-    LearningDraft(title='Ask before touching production data', body_md='The prod database is shared; ask first.', destination='memory', memory_type='feedback'),
-], None)`,
+repo=sys.argv[2]
+v=brain.Vault(brain.brain_dir()).ensure()
+wt=v.ensure_pending()
+def note(rel,typ,title,body,team=False):
+    f=wt/'repos'/repo/rel; f.parent.mkdir(parents=True,exist_ok=True)
+    f.write_text(brain.make_note({'type':typ,'repos':[repo],'sources':[],'verified':'2026-11-22','updated':'2026-11-22','team':team},'# '+title+'\\n\\n'+body+'\\n'))
+note('gotchas/deploys-go-through-staging.md','gotcha','Deploys go through the staging host','Deploy with \`make deploy\` from the **staging** box; never from a laptop. See [[run-the-tests-with-uv]].')
+note('conventions/run-the-tests-with-uv.md','convention','Run the tests with uv','Use \`uv run pytest -q\`: a bare \`python3 -m pytest\` cannot import the package.',True)
+note('decisions/ask-before-touching-production-data.md','decision','Ask before touching production data','The prod database is shared; ask first.')
+v.commit_pending('seed')`,
       r.dir,
+      r.slug,
     )
   }
 

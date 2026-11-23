@@ -13,6 +13,9 @@ if not os.environ.get("MIFAL_HOME"):
 if not os.environ.get("MIFAL_CLAUDE_DIR"):
     os.environ["MIFAL_CLAUDE_DIR"] = tempfile.mkdtemp(prefix="mifal-test-claude-")
 
+if not os.environ.get("MIFAL_BRAIN_DIR"):
+    os.environ["MIFAL_BRAIN_DIR"] = tempfile.mkdtemp(prefix="mifal-test-brain-")
+
 import pytest
 from api_helpers import app_client
 
@@ -35,6 +38,14 @@ def claude_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Every test gets its own Claude config dir; the real ~/.claude is never written (docs/repo-knowledge.md §9)."""
     d = tmp_path / "claude-config"
     monkeypatch.setenv("MIFAL_CLAUDE_DIR", str(d))
+    return d
+
+
+@pytest.fixture(autouse=True)
+def brain_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Every test gets its own brain vault; the real one is never written (docs/brain.md; brain.py refuses otherwise)."""
+    d = tmp_path / "brain-vault"
+    monkeypatch.setenv("MIFAL_BRAIN_DIR", str(d))
     return d
 
 

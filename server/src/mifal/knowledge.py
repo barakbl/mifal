@@ -247,8 +247,12 @@ class KnowledgeStore:
         from . import profile as profile_mod
 
         title, body = profile_mod.redact_text(self.project, title), profile_mod.redact_text(self.project, body)
+        # ids are second + 2 random bytes: many items in one second can collide, which would overwrite an item
+        item_id = _new_id()
+        while self._path(item_id).exists():
+            item_id = _new_id()
         return KnowledgeItem(
-            id=_new_id(), kind=kind, title=title.strip()[:120], body_md=body.strip(),  # type: ignore[arg-type]
+            id=item_id, kind=kind, title=title.strip()[:120], body_md=body.strip(),  # type: ignore[arg-type]
             suggested_destination=destination, destination=destination,  # type: ignore[arg-type]
             section=section, memory_type=memory_type,  # type: ignore[arg-type]
             name=_slug(title), description=description, created_at=_iso(_now()), source=source,
@@ -296,6 +300,28 @@ class KnowledgeStore:
             self._save(item)
         self._changed()
         return item.id
+
+    def promote_team_notes(self, notes: list[tuple[str, str]]) -> list[KnowledgeItem]:
+        """Brain notes marked `team: true` (title, body) → approved CLAUDE.md items, ready for `open_claude_md_pr`.
+        Titles already known (CLAUDE.md, open items) are skipped."""
+        created: list[KnowledgeItem] = []
+        with _lock:
+            known = self._known_keys()
+            for title, body in notes:
+                key = normalize_title(title)
+                if not title.strip() or not body.strip() or (key and key in known):
+                    continue
+                item = self._new_item(
+                    kind="learning", title=title, body=body[:8000], destination="claude_md", section=None,
+                    memory_type="project", description="", source=None,
+                )
+                item.status, item.decided_at = "approved", _iso(_now())
+                self._save(item)
+                created.append(item)
+                known.add(key)
+        if created:
+            self._changed()
+        return created
 
     # ---- editing -----------------------------------------------------------------------------
 

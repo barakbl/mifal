@@ -1,0 +1,117 @@
+# The brain (phase 7)
+
+One local markdown vault, an Obsidian-style folder, that every run (and the user's own Claude Code sessions) learns
+into. It follows Andrej Karpathy's "LLM knowledge base" pattern: **raw sources** arrive and are never edited; a
+**librarian agent** compiles them into linked notes plus `index.md` and `log.md`; **agents query** the brain by reading
+the briefing and index and following links; a periodic **lint** keeps it consistent.
+
+It extends phase 6 (`docs/repo-knowledge.md`): `knowledge.py`, `claude_memory.py`, `runtime/retro.py` and the Knowledge
+page. The pending diff replaces the phase 6 inbox.
+
+## 1. Location
+
+`brain_dir` (global setting; `""` = `<mifal home>/brain`). `$MIFAL_BRAIN_DIR` overrides it. The vault is its own git
+repo (branch `main` = merged notes). `.mifal/` is in this repo's `.gitignore`. Tests set `MIFAL_BRAIN_DIR` to a temp
+folder; under pytest `brain.py` refuses any other location (like `claude_memory.write_note`).
+
+```
+<brain_dir>/
+  BRAIN.md   index.md   log.md
+  topics/<topic>.md
+  repos/<owner>/<name>/{_hub.md, how-to-run.md, gotchas/, conventions/, decisions/}
+  raw/{runs,sessions,feedback,inbox,memory}/   untracked; raw/.ingested.json marks compiled entries
+  .index.db                                    untracked, derived
+  .pending/wt                                  untracked: the git worktree of the pending branch
+```
+
+Note frontmatter: `type` (hub, how-to-run, gotcha, convention, decision, topic, note), `repos`, `sources` (raw ids),
+`verified`, `updated`, `team`. Notes link with `[[wikilinks]]`.
+
+## 2. The brain is the source of truth
+
+All learnings go in, private ones included. Claude Code memory (`MEMORY.md`) only gets one pointer line to the repo's
+`_hub.md` (`claude_memory.write_brain_pointer`). A note with `team: true` can be promoted to the repo's CLAUDE.md:
+`POST /brain/promote` turns them into approved CLAUDE.md knowledge items and the existing "Open pull request" flow
+(`KnowledgeStore.open_claude_md_pr`) ships them.
+
+## 3. Writing and approval
+
+Raw entries (`Vault.write_raw`) are written once, redacted with the values of the repo's allowed `.env` variables
+(`runtime/redact.Redactor`), never edited. `runtime/retro.py` writes one raw run digest per finished run (steps, check
+failures, repairs, review answers, proposed learnings) instead of inbox items.
+
+Only the **librarian** (`runtime/librarian.py`, role `librarian`) writes notes. It works in the vault worktree on the
+single **pending branch** and commits there. `GET /brain/pending` returns the per-note diff (`BrainPending`, one
+`BrainPendingNote` per changed `.md` file except the shared `index.md`, `log.md` and `BRAIN.md`, which every librarian run touches: they are never listed or ticked, they merge together with the approved notes. `_hub.md` is listed). `POST /brain/approve` takes
+`accepted` note ids and `reasons`: unticked notes are reverted on the branch, the rest is merged (`--no-ff`), the
+branch and worktree are removed, reasons are saved to `raw/feedback/` (the next librarian run reads them) and the index
+is rebuilt. `POST /brain/reject` discards the branch. Agents read merged notes only.
+
+The branch is one for the whole vault, but a repo's Knowledge page decides only on **its own** notes
+(`repos/<owner>/<name>/**`) and `topics/**`: `Vault.pending(repo)`,
+`Vault.approve(req, repo)` and `Vault.reject(reasons, repo)`. Other repos' pending notes are never merged by it: they
+are put back on a fresh pending branch after the merge. The Knowledge nav badge is `Vault.pending_count(repo)` (its
+pending notes) plus the phase 6 inbox items still waiting (those are only the ones nothing migrated yet).
+
+## 4. The librarian
+
+A runtime-owned task like the retro and baseline tasks (`librarian.schedule`, tracked in the runtime's background
+set, cancelled on stop). One repo at a time (a lock per repo). Nothing waiting (no new raw entries, and in lint mode no
+problems) means **no agent runs**. Its brief holds BRAIN.md, `index.md`, the current hub, the raw entries (capped) and,
+for lint, the problems. Tools: Read, Edit, Write, Glob, Grep; cwd is the vault worktree (the only place it can write,
+by the path guard); `raw/` is readable via `read_dirs`. `_hub.md` is capped at 1,500 words: one retry, then truncation.
+Everything it changed is redacted again before the commit.
+
+## 5. Sharing with Claude Code: the `mifal-brain` plugin
+
+`plugins/mifal-brain/`: a `brain` skill (navigate; `mifal brain search` before grep), a SessionStart hook (repo from the
+git remote, prints `repos/<owner>/<name>/_hub.md`) and a SessionEnd hook (writes `raw/sessions/<id>.md`: the repo and a
+pointer to the transcript). mifal's agents load it through the Agent SDK `plugins` option
+(`agent_sdk._brain_plugins`, claude-agent-sdk 0.2.183).
+
+**Do SDK-launched agents fire plugin hooks?** Not verified here (tests never call a real Claude). mifal therefore does
+not depend on it: `executor._brain_hub` injects the merged `_hub.md` into every agent prompt itself
+(`BriefContext.brain_hub`), and the hooks serve the user's interactive Claude Code. In case the hooks do fire for SDK
+agents, mifal sets `MIFAL_AGENT=1` in every agent's environment (`agent_sdk.build_options`) and both hook scripts exit
+at once when it is set. That avoids a second briefing in the prompt, and `raw/sessions/` pointers to mifal's own
+planner, coder and reviewer sessions.
+
+**Install for interactive Claude Code:** `/plugin marketplace add <path to this repo>` is not needed; use a local
+plugin directory: start Claude Code with `claude --plugin-dir <this repo>/plugins/mifal-brain`, or add the folder as a
+local marketplace and `/plugin install mifal-brain`. The hooks find the vault via `$MIFAL_BRAIN_DIR`, else
+`mifal brain path`, else `~/.mifal/brain`.
+
+## 6. Read scope
+
+An agent working in a repo may read, read-only, only `repos/<owner>/<name>/`, `topics/` and `index.md`
+(`Vault.read_scope` → `AgentRequest.read_dirs` in `executor._read_dirs`). Everything else under `MIFAL_HOME` and
+`.mifal/` stays blocked by the path guard. Only the librarian can write, and only in its vault worktree.
+
+## 7. Cadence
+
+- After each run (retro): the digest is written and the librarian is scheduled (batched with waiting session notes).
+- `Runtime.maybe_brain` (called from the hub's profile loop, de-duplicated with `brain.claim` like `maybe_reverify`):
+  a daily sweep for repos with session notes waiting, a weekly lint, and a lint (plus a regenerated `how-to-run.md`)
+  when the profile's setup fingerprint changes. Lints only run for a repo that already has a merged note. Lint fixes go into the same pending diff.
+- `POST /brain/update` ("Update brain now") runs the librarian and a lint for the repo.
+
+## 8. Generated index and search
+
+On every merge `brain_index.rebuild` rebuilds `<brain>/.index.db` from the files (it can be deleted at any time):
+`notes` (frontmatter), `links` (backlinks, orphans, broken links), `note_sources` (which raw entries a note came
+from) and an FTS5 table. `mifal brain search "<q>" --repo <owner/name>` (and `GET /brain/search`) searches only that
+repo's folder, `topics/` and `index.md`. `brain_index.lint` reports notes missing from `index.md`, index links to
+missing notes, broken links, orphans, an over-long hub and stale (`verified` > 90 days) notes. No embeddings.
+
+## 9. API and UI
+
+`GET /api/repos/{repo}/brain` (view: pending diff, notes, waiting raw count, lint), `/pending`, `/notes`, `/search?q=`,
+`POST /approve`, `/reject`, `/update`, `/promote`. SSE event `brain`. The Knowledge page shows the pending diff with a
+checkbox per note (an unticked note takes a reason), an approve bar, the note list with stale/orphan markers and
+`obsidian://open?path=…` links; browsing happens in Obsidian.
+
+## 10. Migration
+
+Marker `.mifal/.migrations/brain` (`brain_migration.migrate_brain`, run when a repo's runtime starts): inbox items and
+`mifal-*.md` memory notes become raw entries, MEMORY.md gets one pointer line (the user's notes are never edited or
+deleted), `how-to-run.md` is generated for a repo with a profile.

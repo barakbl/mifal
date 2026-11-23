@@ -66,6 +66,7 @@ from ..schemas import (
     WorkflowEdge,
     WorkflowGraph,
 )
+from .. import brain
 from . import retro
 from .agent_sdk import claude_temp_dirs
 from .brief import (
@@ -914,7 +915,34 @@ class RunExecutor:
         except Exception:  # noqa: BLE001
             pass
         dirs += claude_temp_dirs()
+        dirs += self._brain_read_dirs()
         return dirs
+
+    def _brain_repo(self) -> str | None:
+        try:
+            return self.env.settings.repo or (self.env.ports.github.repo().full_name if self.env.ports.github else None)
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _brain_hub(self) -> str:
+        repo = self._brain_repo()
+        if repo is None:
+            return ""
+        try:
+            return brain.hub_for_repo(brain.Vault(brain.brain_dir(self.env.settings.brain_dir)), repo)
+        except Exception:  # noqa: BLE001
+            return ""
+
+    def _brain_read_dirs(self) -> list[Path]:
+        """docs/brain.md §5: only this repo's brain folder, topics/ and index.md, read-only."""
+        repo = self._brain_repo()
+        if repo is None:
+            return []
+        try:
+            vault = brain.Vault(brain.brain_dir(self.env.settings.brain_dir))
+            return vault.read_scope(repo) if (vault.path / ".git").exists() else []
+        except Exception:  # noqa: BLE001
+            return []
 
     def _check_env(self, step_dir: Path) -> dict[str, str]:
         r = self.record
@@ -1046,6 +1074,7 @@ class RunExecutor:
             agent_body=meta.body if meta else "", issue=self._issue, worktree=self.worktree, reason=reason,
             findings=findings, feedback=self._feedback_brief(),
             planner_options=options, research_left=research_left, max_research=max_research,
+            brain_hub=self._brain_hub(),
         ))
         reviewer = role == "reviewer"
         schema = VERDICT_SCHEMA if reviewer else planner_schema(options, max_research) if planner and options else None
@@ -1855,15 +1884,15 @@ class RunExecutor:
 
     async def _finish(self, status: str, failure: RunFailure | None = None) -> None:
         r = self.record
+        for s in r.steps:  # first: the cancelled run's error names the step that was cancelled
+            if s.status in ("running", "waiting"):
+                self._finish_step(s, "cancelled")
         if failure is not None:
             r.error = RunError(reason=failure.reason, message=failure.message, step=failure.step)
             if failure.reason == "cancelled":
                 r.error.step = min((s.id for s in r.steps if s.status == "cancelled"), default=None)
             elif r.error.step is None:
                 r.error.step = next((s.id for s in sorted(r.steps, key=lambda s: s.index) if s.error), None)
-        for s in r.steps:
-            if s.status in ("running", "waiting"):
-                self._finish_step(s, "cancelled")
         r.waiting_step = None
         r.status = status  # type: ignore[assignment]
         end_wait(r)

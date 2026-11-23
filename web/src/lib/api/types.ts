@@ -30,6 +30,7 @@ export const ROLE_OUTCOMES: Record<AgentRole, Outcome[]> = {
   /** phase 6: synthetic steps only, never on a node */
   repairer: ['done'],
   retro: ['done'],
+  librarian: ['done'],
 }
 
 /** phase 5: reasoning effort (Agent SDK EffortLevel); null = not passed (model default) */
@@ -155,7 +156,7 @@ export type StepStatus =
 export type RunKind = 'issue' | 'feedback' | 'explore'
 export type Verdict = 'approve' | 'request_changes'
 export type FindingSeverity = 'blocking' | 'should_fix' | 'nice_to_have'
-export type AgentRole = 'planner' | 'coder' | 'reviewer' | 'explorer' | 'researcher' | 'repairer' | 'retro'
+export type AgentRole = 'planner' | 'coder' | 'reviewer' | 'explorer' | 'researcher' | 'repairer' | 'retro' | 'librarian'
 export type RuntimeState = 'running' | 'paused' | 'external' | 'stopped'
 
 export const TICKET_RE = /^(explore|[0-9]{1,9})$/
@@ -638,6 +639,8 @@ export type ServerEvent =
   /** phase 6 */
   | { type: 'knowledge'; repo: string }
   | { type: 'profile'; repo: string }
+  /** phase 7 */
+  | { type: 'brain'; repo: string }
 
 // =============================================================================================
 // Phase 3: multi-repo (docs/multirepo.md) — mirrors server/src/mifal/schemas.py
@@ -1057,6 +1060,50 @@ export interface KnowledgeView {
   memory_dir: string
   /** null = unknown */
   repo_public: boolean | null
+}
+/** Phase 7: the brain (docs/brain.md) — mirrors schemas.py */
+export type BrainChange = 'added' | 'modified' | 'deleted'
+export interface BrainNote {
+  id: string
+  path: string
+  title: string
+  type: string
+  repos: string[]
+  sources: string[]
+  verified: string | null
+  updated: string | null
+  team: boolean
+  summary: string
+  backlinks: number
+  orphan: boolean
+  stale: boolean
+  obsidian_url: string | null
+}
+export interface BrainPendingNote {
+  id: string
+  path: string
+  change: BrainChange
+  title: string
+  type: string
+  team: boolean
+  diff: string
+  body_md: string
+}
+export interface BrainPending {
+  branch: string | null
+  base: string | null
+  notes: BrainPendingNote[]
+  created_at: string | null
+  updating: boolean
+  error: string | null
+}
+export interface BrainApproveRequest { accepted: string[]; reasons: Record<string, string> }
+export interface BrainView {
+  brain_dir: string
+  pending: BrainPending
+  notes: BrainNote[]
+  raw_waiting: number
+  lint: string[]
 }
 export interface KnowledgePrResult { pr: PrRef; items: string[] }
 export interface EnvCandidate {

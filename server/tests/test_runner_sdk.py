@@ -128,7 +128,7 @@ def test_build_options(tmp_path: Path) -> None:
     assert o.system_prompt == {"type": "preset", "preset": "claude_code", "append": "sys"} and o.cwd == str(req.cwd) and o.model == "m"
     assert o.allowed_tools == ["Read", "Grep"] and o.disallowed_tools == DENIED_TOOLS
     assert o.permission_mode == "dontAsk" and o.max_turns == 5 and o.max_budget_usd == 1.0
-    assert o.setting_sources == ["project"] and o.env == {"A": "b"}
+    assert o.setting_sources == ["project"] and o.env == {"A": "b", "MIFAL_AGENT": "1"}
     assert o.output_format == {"type": "json_schema", "schema": VERDICT_SCHEMA}
     assert o.hooks and o.hooks["PreToolUse"][0].hooks
     assert build_options(agent_request(tmp_path)).output_format is None

@@ -13,11 +13,12 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
 
+from .. import brain
 from ..knowledge import KnowledgeStore
-from ..schemas import KnowledgeSource, RetroOutput, RetroRecord, RunRecord
+from ..schemas import RetroOutput, RetroRecord, RunRecord
 from ..settings import load_settings
 from ..util import utc_now_iso
-from . import roles
+from . import librarian, roles
 from .brief import Brief
 from .paths import OUTPUT_MD, PROMPT_MD, RuntimePaths
 from .ports import AgentRequest, AgentResult
@@ -155,19 +156,54 @@ def _retro_schema() -> dict[str, Any]:
     return ready if isinstance(ready, dict) else roles._schema_of(RetroOutput)  # noqa: SLF001
 
 
+def run_digest(record: RunRecord, run_dir: Path, learnings: list[Any]) -> str:
+    """The raw digest of a run (docs/brain.md §3): steps, check failures, repairs, review summaries, learnings."""
+    steps, fails, learn = _step_lines(record, run_dir)
+    reviews = [
+        f"- {s.node_name}: {' '.join(s.summary.split())[:_CAP_SUMMARY]}"
+        for s in sorted(record.steps, key=lambda s: s.index) if s.node_type == "reviewer" and s.summary
+    ]
+    title = record.issue.title if record.issue else "(no issue)"
+    parts = [f"# Run {record.ticket}/{record.seq} ({record.kind}, {record.status})", f"Issue: {title}",
+             "## Steps\n" + ("\n".join(steps) or "(none)")]
+    if record.error is not None:
+        parts.append(f"## Run error\n{record.error.message[:_CAP_SUMMARY]}")
+    if fails:
+        parts.append("## Check failures and repairs\n" + "\n\n".join(fails))
+    if reviews:
+        parts.append("## Review answers\n" + "\n".join(reviews))
+    if learn:
+        parts.append("## Learnings the agents wrote down\n" + "\n\n".join(learn))
+    if learnings:
+        parts.append("## Proposed learnings\n" + "\n\n".join(
+            f"### {d.title} ({d.destination})\n{d.body_md}" for d in learnings))
+    return "\n\n".join(parts)
+
+
+def write_run_digest(executor: RunExecutor, learnings: list[Any], redactor: Redactor, *, wake: bool = True) -> None:
+    """Write the run's raw digest into the brain (redacted) and, with `wake`, wake the librarian. Never raises."""
+    r, env = executor.record, executor.env
+    try:
+        repo = librarian.repo_name(env)
+        vault = librarian.vault_of(env)
+        body = run_digest(r, executor.paths.run_dir(r.ticket, r.seq), learnings)
+        vault.write_raw(
+            "run", f"{r.ticket} {r.issue.title if r.issue else r.kind}", body, repo=repo, redactor=redactor,
+            stem=f"{(r.finished_at or utc_now_iso())[:10]}-{brain.repo_slug(repo or 'repo')}-{r.ticket}-{r.seq}",
+        )
+        env.bus.brain()
+        if wake:
+            librarian.schedule(env, repo)
+    except Exception:  # noqa: BLE001 - the brain never fails the retro
+        log.exception("could not write the raw digest of run %s/%s", r.ticket, r.seq)
+
+
 def _persist(executor: RunExecutor) -> None:
     """Save the record without touching the GitHub status comment (the run is already finished)."""
     r = executor.record
     save_record(executor.paths, r)
     executor.env.index.upsert(r)
     executor.env.bus.run(r.ticket, r.seq)
-
-
-def _source(record: RunRecord) -> KnowledgeSource:
-    return KnowledgeSource(
-        ticket=record.ticket, seq=record.seq, step=None, node_name=None,
-        issue_title=record.issue.title if record.issue else None,
-    )
 
 
 async def run_retro(executor: RunExecutor) -> None:
@@ -180,6 +216,8 @@ async def run_retro(executor: RunExecutor) -> None:
     if r.retro is None or r.retro.status != "running":
         r.retro = RetroRecord(status="running")
         _persist(executor)
+    # the digest is built from the run record, so every finished run gets one; only its learnings need the agent
+    digested = False
     try:
         retro_dir.mkdir(parents=True, exist_ok=True)
         brief = build_retro_brief(r, paths.run_dir(r.ticket, r.seq), store.existing_titles())
@@ -202,19 +240,26 @@ async def run_retro(executor: RunExecutor) -> None:
         parsed = parse_retro(result.structured)
         if parsed is None:
             raise RuntimeError("The retro returned no valid structured result")
-        ids = store.add_drafts(parsed.learnings[:MAX_LEARNINGS], _source(r))
+        learnings = parsed.learnings[:MAX_LEARNINGS]
+        write_run_digest(executor, learnings, redactor)
+        digested = True
+        ids: list[str] = []
         redactor.write_text(
             retro_dir / OUTPUT_MD,
             (result.text.strip() + "\n\n" if result.text.strip() else "")
-            + "\n".join(f"- {d.title} ({d.destination})" for d in parsed.learnings) + "\n",
+            + "\n".join(f"- {d.title} ({d.destination})" for d in learnings) + "\n",
         )
         r.retro.status, r.retro.items = "succeeded", ids
     except asyncio.CancelledError:
         r.retro.status, r.retro.error = "failed", "Interrupted before it finished"
+        if not digested:  # shutting down: keep the digest, but don't start the librarian now
+            write_run_digest(executor, [], redactor, wake=False)
         raise
     except Exception as exc:  # noqa: BLE001 - a retro never fails the run
         log.warning("retro of run %s/%s failed: %s", r.ticket, r.seq, exc)
         r.retro.status, r.retro.error = "failed", str(exc) or type(exc).__name__
+        if not digested:
+            write_run_digest(executor, [], redactor)
     finally:
         if r.retro is not None:
             r.retro.finished_at = utc_now_iso()

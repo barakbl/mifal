@@ -62,6 +62,8 @@ class BriefContext:
     planner_options: list[str] | None = None
     research_left: int = 0
     max_research: int = 10
+    #: phase 7: the merged `_hub.md` of the repo's brain folder ("" = none; docs/brain.md §6)
+    brain_hub: str = ""
 
 
 @dataclass
@@ -372,7 +374,13 @@ def build_brief(ctx: BriefContext) -> Brief:
         + "\n".join(_finding_line(i, f) for i, f in enumerate(ordered, 1))
         if ordered else ""
     )
-    head = [x for x in (_issue_section(ctx.issue), _repo_context(ctx.project)) if x]
+    brain_section = (
+        "## Brain briefing (what earlier runs learned about this repo)\n\n" + ctx.brain_hub
+        + "\n\nMore notes: repos/<owner>/<name>/ and topics/ in the brain (read-only); "
+        "`mifal brain search \"<words>\" --repo <owner/name>` before grep."
+        if ctx.brain_hub else ""
+    )
+    head = [x for x in (_issue_section(ctx.issue), _repo_context(ctx.project), brain_section) if x]
     tail = [x for x in (requested, _feedback_section(ctx.feedback), _step_section(ctx)) if x]
     progress = _progress(ctx)
     research = [x for x in (_research_section(ctx),) if x]

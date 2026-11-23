@@ -341,6 +341,7 @@ class Hub:
         self._states[row.id] = ("ok", None)
         if ctx.runtime is not None:
             await self._migrate_phase6(ctx)
+            await self._migrate_brain(ctx)
             try:
                 await ctx.runtime.start()
             except Exception:
@@ -358,6 +359,39 @@ class Hub:
             return
         for change in changes or []:
             log.info("repo %s: %s", ctx.id, change, extra={"repo": ctx.id})
+
+    @staticmethod
+    def _brain_pending(ctx: RepoContext, repo: str | None) -> int:
+        """Notes of the brain's pending diff under this repo's folder (the Knowledge nav badge)."""
+        from . import brain
+        from .settings import load_settings
+
+        if not repo:
+            return 0
+        return brain.Vault(brain.brain_dir(load_settings(ctx.project).brain_dir)).pending_count(repo)
+
+    async def _migrate_brain(self, ctx: RepoContext) -> None:
+        """Phase 7 (docs/brain.md §10): marker-guarded migration of the inbox and memory notes into the brain."""
+        from . import brain, brain_migration
+        from .runtime import librarian
+        from .settings import load_settings
+
+        if ctx.runtime is None:
+            return
+        try:
+            exec_env = ctx.runtime._exec_env()  # noqa: SLF001
+            repo = await asyncio.to_thread(librarian.repo_name, exec_env)
+            if repo is None:  # no GitHub remote yet: retried at the next start
+                return
+            vault = brain.Vault(brain.brain_dir(load_settings(ctx.project).brain_dir))
+            changes = await asyncio.to_thread(brain_migration.migrate_brain, ctx.project, vault, repo)
+        except Exception:  # a failed migration must never keep the runtime from starting
+            log.exception("repo %s: brain migration failed", ctx.id)
+            return
+        for change in changes:
+            log.info("repo %s: brain: %s", ctx.id, change)
+        if changes:
+            librarian.schedule(exec_env, repo)
 
     async def _profile_loop(self) -> None:
         """Every REVERIFY_INTERVAL_S, per repo this process owns: fetch the base branch, refresh the cached stale
@@ -395,6 +429,9 @@ class Hub:
         reverify = getattr(runtime, "maybe_reverify", None)
         if reverify is not None:
             await reverify(git_fetched=True)
+        upkeep = getattr(runtime, "maybe_brain", None)
+        if upkeep is not None:
+            await upkeep()
 
     async def _close(self, repo_id: str) -> None:
         ctx = self._contexts.pop(repo_id, None)
@@ -667,6 +704,7 @@ class Hub:
             out.counts, out.workflows = self._counts(ctx)
             out.live = self._live(ctx)
             out.knowledge_pending = KnowledgeStore(ctx.project).counts().pending
+            out.knowledge_pending += self._brain_pending(ctx, out.github)
         except Exception:
             log.exception("could not summarize repo %s", row.id, extra={"repo": row.id})
         if ctx.runtime is not None:

@@ -107,6 +107,9 @@ SCHEDULER_TICK_S = 1.0
 #: phase 6: an automatic re-verify for the same setup files runs at most once per this many seconds, so a verify that
 #: fails (or cannot fingerprint) never turns every issue run start into another explore run
 REVERIFY_RETRY_S = 6 * 3600.0
+BRAIN_MARKER = "brain-upkeep.json"  # .mifal/runtime/brain-upkeep.json: {job key: epoch s}
+BRAIN_SWEEP_S = 24 * 3600.0
+BRAIN_LINT_S = 7 * 24 * 3600.0
 REVERIFY_MARKER = "reverify.json"  # .mifal/runtime/reverify.json: {"target": <fingerprint>, "at": <epoch s>}
 OBSERVER_POLL_S = 2.0
 _FAR = float("inf")
@@ -667,13 +670,7 @@ class Runtime:
                 self._bg.add(task)
                 task.add_done_callback(self._bg.discard)
                 return False
-        env = ExecEnv(
-            project=self.project, engine=self.engine, bus=self.bus, ports=self.ports, index=self.index,
-            settings=load_settings(self.project), is_paused=self.is_paused,
-            comment_debounce_s=self.comment_debounce_s, watch_interval_s=self.watch_interval_s,
-            git_lock=self._git_lock, baseline=self.baseline, reverify=self.maybe_reverify,
-            background=self._background,
-        )
+        env = self._exec_env()
         executor = RunExecutor(env, record, graph)
         task = asyncio.create_task(self._supervise(executor), name=f"run-{record.ticket}-{record.seq}")
         self._executors[key] = executor
@@ -916,6 +913,50 @@ class Runtime:
         except Exception as exc:  # noqa: BLE001 - best effort; the next run start or sync tries again
             log.info("re-verify check failed: %s", exc)
             return None
+
+    async def maybe_brain(self) -> list[str]:
+        """Brain upkeep (docs/brain.md §7): re-generate how-to-run.md and lint when the setup fingerprint changed, a
+        daily sweep for session notes waiting for this repo, a weekly lint. De-duplicated by `brain.claim`.
+        Returns what it started."""
+        if self._external is not None or not self._started:
+            return []
+        from .. import brain
+        from . import librarian
+
+        started: list[str] = []
+        try:
+            env = self._exec_env()
+            repo = await asyncio.to_thread(librarian.repo_name, env)
+            if repo is None:
+                return []
+            vault = librarian.vault_of(env)
+            marker = self.paths.root / BRAIN_MARKER
+            prof = repo_profile.load_profile(self.project)
+            # a repo whose brain holds no merged note yet has nothing to lint
+            has_notes = await asyncio.to_thread(vault.has_notes, repo)
+            if prof is not None and prof.setup_fingerprint:
+                changed = await asyncio.to_thread(vault.sync_how_to_run, repo, prof)
+                if changed and has_notes and brain.claim(marker, f"fingerprint:{prof.setup_fingerprint}", 10 * 365 * 86400):
+                    if librarian.schedule(env, repo, "lint"):
+                        started.append("lint:setup")
+            if has_notes and brain.claim(marker, "lint:weekly", BRAIN_LINT_S) and librarian.schedule(env, repo, "lint"):
+                started.append("lint:weekly")
+            if brain.claim(marker, "sweep:daily", BRAIN_SWEEP_S):
+                waiting = await asyncio.to_thread(vault.waiting, repo, ("session",))
+                if waiting and librarian.schedule(env, repo, "ingest"):
+                    started.append("sweep")
+        except Exception as exc:  # noqa: BLE001 - best effort; the next profile check tries again
+            log.info("brain upkeep failed: %s", exc)
+        return started
+
+    def _exec_env(self) -> ExecEnv:
+        return ExecEnv(
+            project=self.project, engine=self.engine, bus=self.bus, ports=self.ports, index=self.index,
+            settings=load_settings(self.project), is_paused=self.is_paused,
+            comment_debounce_s=self.comment_debounce_s, watch_interval_s=self.watch_interval_s,
+            git_lock=self._git_lock, baseline=self.baseline, reverify=self.maybe_reverify,
+            background=self._background,
+        )
 
     def _claim_reverify(self, target: str) -> bool:
         """True (and recorded) unless an automatic re-verify for these same setup files started in the last

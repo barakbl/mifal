@@ -7,7 +7,7 @@ import type {
   ClaimIssueRequest, CreateWorkflowRequest, CreateWorkflowTypeRequest, PublishRequest, SetActiveVersionRequest,
   UpdateWorkflowRequest, UpdateWorkflowTypeRequest, WorkflowDetail, WorkflowGraph, WorkflowSummary, WorkflowType,
   WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo,
-  EnvCandidate, ExploreRequest, KnowledgeItem, LogsParams, LogsView, KnowledgePrResult, KnowledgeView, RepoProfileView, UpdateKnowledgeRequest,
+  BrainApproveRequest, BrainView, EnvCandidate, ExploreRequest, KnowledgeItem, KnowledgePrResult, KnowledgeView, LogsParams, LogsView, RepoProfileView, UpdateKnowledgeRequest,
 } from './types'
 
 export class HttpError extends Error {
@@ -162,6 +162,11 @@ export const api = {
   approveKnowledge: (repo: string, id: string) => req<KnowledgeItem>('POST', r(repo, `/knowledge/${enc(id)}/approve`)),
   rejectKnowledge: (repo: string, id: string) => req<KnowledgeItem>('POST', r(repo, `/knowledge/${enc(id)}/reject`)),
   /** 409 nothing_approved; 502 git/GitHub failure */
+  getBrain: (repo: string) => req<BrainView>('GET', r(repo, '/brain')),
+  approveBrain: (repo: string, body: BrainApproveRequest) => req<BrainView>('POST', r(repo, '/brain/approve'), body),
+  rejectBrain: (repo: string) => req<BrainView>('POST', r(repo, '/brain/reject'), { accepted: [], reasons: {} }),
+  updateBrain: (repo: string) => req<{ started: boolean }>('POST', r(repo, '/brain/update')),
+  promoteBrain: (repo: string) => req<KnowledgeItem[]>('POST', r(repo, '/brain/promote')),
   openClaudeMdPr: (repo: string) => req<KnowledgePrResult>('POST', r(repo, '/knowledge/claude-md/pr')),
   /** raw setup.log of a run */
   getSetupLog: async (repo: string, ticket: string, seq: number): Promise<string> => {
@@ -216,6 +221,7 @@ export const qk = {
   // phase 6
   profile: (repo: string) => ['repo', repo, 'profile'] as const,
   envCandidates: (repo: string) => ['repo', repo, 'env'] as const,
+  brain: (repo: string) => ['repo', repo, 'brain'] as const,
   logs: (repo: string, p: object = {}) => ['repo', repo, 'logs', p] as const,
   knowledge: (repo: string) => ['repo', repo, 'knowledge'] as const,
   setupLog: (repo: string, ticket: string, seq: number) => ['repo', repo, 'run', ticket, seq, 'setup-log'] as const,

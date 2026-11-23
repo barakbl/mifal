@@ -312,6 +312,8 @@ def _role_default(req: AgentRequest) -> _Base:
         return _repairer_default(req)
     if req.role == "retro":
         return _retro_default(req)
+    if req.role == "librarian":
+        return _librarian_default(req)
     return _Base(text="", structured=_explorer_output(req.cwd).model_dump(mode="json"),
                  tool_calls=[{"tool": "Glob", "input": {"pattern": "*"}, "output": "README.md"}])
 
@@ -329,6 +331,47 @@ def _repairer_default(req: AgentRequest) -> _Base:
         text="", structured=out.model_dump(mode="json"),
         tool_calls=[{"tool": "Bash", "input": {"command": "which python3"}, "output": "/usr/bin/python3"}],
     )
+
+
+_RAW_RE = re.compile(r"^### RAW (\S+)\nkind: \S+\ntitle: (.*)$", re.MULTILINE)
+_LIB_REPO_RE = re.compile(r"^Repo: (\S+/\S+)$", re.MULTILINE)
+
+
+def _librarian_default(req: AgentRequest) -> _Base:
+    """Compile each raw entry of the brief into one note, then rewrite the hub, index.md and log.md in `req.cwd`."""
+    m = _LIB_REPO_RE.search(req.prompt)
+    repo = m.group(1) if m else "fake/repo"
+    entries = _RAW_RE.findall(req.prompt)
+    links: list[str] = []
+    for raw_id, title in entries:
+        stem = re.sub(r"[^a-z0-9]+", "-", raw_id.lower()).strip("-")
+        note = req.cwd / "repos" / repo / "gotchas" / f"{stem}.md"
+        note.parent.mkdir(parents=True, exist_ok=True)
+        note.write_text(
+            f"---\ntype: gotcha\nrepos: [{repo}]\nsources: [{raw_id}]\nverified: 2026-11-22\nupdated: 2026-11-22\n"
+            f"team: false\n---\n\n# {title or stem}\n\nFake librarian note compiled from {raw_id}.\n\nBack to [[_hub]].\n",
+            encoding="utf-8",
+        )
+        links.append(stem)
+    hub = req.cwd / "repos" / repo / "_hub.md"
+    hub.parent.mkdir(parents=True, exist_ok=True)
+    body = "\n".join(f"- [[{s}]]" for s in links)
+    prev = hub.read_text(encoding="utf-8") if hub.exists() else ""
+    old = "\n".join(ln for ln in prev.splitlines() if ln.startswith("- [["))
+    hub.write_text(
+        f"---\ntype: hub\nrepos: [{repo}]\nsources: []\nupdated: 2026-11-22\nteam: false\n---\n\n# {repo} briefing\n\n"
+        f"Fake briefing for {repo}.\n\n{(old + chr(10) if old else '')}{body}\n",
+        encoding="utf-8",
+    )
+    index = req.cwd / "index.md"
+    text = index.read_text(encoding="utf-8") if index.exists() else "# Index\n"
+    text += "".join(f"- [[{s}]] gotcha: fake note\n" for s in links)
+    if "[[_hub]]" not in text:
+        text += "- [[_hub]] hub: briefing\n"
+    index.write_text(text, encoding="utf-8")
+    log = req.cwd / "log.md"
+    log.write_text((log.read_text(encoding="utf-8") if log.exists() else "# Log\n") + f"- fake librarian: {len(entries)} entries\n", encoding="utf-8")
+    return _Base(text=f"Compiled {len(entries)} raw entries.", tool_calls=[{"tool": "Write", "input": {"file_path": str(hub)}, "output": ""}])
 
 
 def _retro_default(req: AgentRequest) -> _Base:

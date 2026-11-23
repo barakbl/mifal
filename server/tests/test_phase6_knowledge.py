@@ -413,7 +413,7 @@ def _executor(project, tmp_path, structured, *, status: str = "succeeded", agent
 
 
 @aio
-async def test_retro_creates_items_and_cost(project, tmp_path) -> None:
+async def test_retro_writes_raw_digest_and_cost(project, tmp_path) -> None:
     ex, events = _executor(project, tmp_path, {"learnings": [
         {"title": "Use uv run", "body_md": "Run `uv run pytest`.", "destination": "claude_md", "section": "Testing"},
         {"title": "Deploy box", "body_md": "ssh prod", "destination": "memory"},
@@ -422,11 +422,15 @@ async def test_retro_creates_items_and_cost(project, tmp_path) -> None:
     assert task is not None and ex.record.retro is not None and ex.record.retro.status in ("running", "succeeded")
     await retro.wait_idle()
     r = ex.record.retro
-    assert r is not None and r.status == "succeeded" and len(r.items) == 2 and r.cost_usd == pytest.approx(0.02)
+    assert r is not None and r.status == "succeeded" and r.items == [] and r.cost_usd == pytest.approx(0.02)
     assert ex.record.cost_usd == pytest.approx(0.52) and r.finished_at
-    items = KnowledgeStore(project).list()
-    assert {i.title for i in items} == {"Use uv run", "Deploy box"}
-    assert all(i.source and i.source.ticket == "9" and i.source.issue_title == "Fix login" for i in items)
+    assert KnowledgeStore(project).list() == []  # the inbox is replaced by the brain's pending diff
+    from mifal import brain
+
+    raws = brain.Vault(brain.brain_dir(ex.env.settings.brain_dir)).list_raw()
+    assert len(raws) == 1
+    digest = brain.Vault(brain.brain_dir(ex.env.settings.brain_dir)).read_raw(raws[0].id)
+    assert digest is not None and "Use uv run" in digest.body_md and "Deploy box" in digest.body_md
     d = ex.paths.run_dir("9", 1) / "retro"
     assert (d / "prompt.md").is_file() and (d / "trace.jsonl").is_file() and (d / "output.md").is_file()
     prompt = (d / "prompt.md").read_text()
@@ -453,6 +457,11 @@ async def test_retro_failure_never_fails_the_run(project, tmp_path) -> None:
     await retro.wait_idle()
     assert ex.record.retro.status == "failed" and "boom" in (ex.record.retro.error or "")
     assert ex.record.status == "succeeded"
+    from mifal import brain
+
+    vault = brain.Vault(brain.brain_dir(ex.env.settings.brain_dir))
+    raws = vault.list_raw()  # the digest needs no agent: a failed retro still feeds the brain
+    assert len(raws) == 1 and "pytest broke" in (vault.read_raw(raws[0].id).body_md or "")
     bad, _ = _executor(project, tmp_path, {"learnings": "nope"})
     retro.schedule(bad)
     await retro.wait_idle()
@@ -800,3 +809,17 @@ def test_environment_review_on_the_card(project, api) -> None:
     again = build_board(project, engine, StubRuntime(project, engine, EventBus()), "p6")
     assert again.cards[0].column in {c.id for c in again.columns}
     assert GlobalSettings().learn_from_runs is True
+
+
+def test_ids_never_collide_within_one_second(project, monkeypatch) -> None:
+    import itertools
+
+    from mifal import knowledge
+
+    suffixes = itertools.chain(["aaaa", "aaaa", "aaaa"], itertools.repeat("bbbb"))
+    monkeypatch.setattr(knowledge.secrets, "token_hex", lambda n: next(suffixes) if n == 2 else "x" * (2 * n))
+    frozen = knowledge._now()
+    monkeypatch.setattr(knowledge, "_now", lambda: frozen)
+    store = KnowledgeStore(project)
+    ids = store.add_drafts([draft("One"), draft("Two")], None)
+    assert len(set(ids)) == 2 and len(store.list()) == 2  # the second draft drew a used id and retried

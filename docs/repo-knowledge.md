@@ -2,6 +2,10 @@
 
 Status: contract. Builds on docs/phase2.md (runtime), docs/workflows.md and docs/research-review.md (phase 5).
 
+> **Phase 7 (docs/brain.md) replaced the Knowledge inbox**: the retro now writes a raw run digest into the brain, the
+> librarian compiles notes, and the Knowledge page reviews the pending diff. The inbox store survives only for the
+> migration and the CLAUDE.md pull request flow.
+
 **Motivating case: eifo#174, run 1, which failed with `retries_exhausted`.**
 
 - The research, plan and code were fine.

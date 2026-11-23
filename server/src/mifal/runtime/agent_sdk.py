@@ -303,11 +303,19 @@ def build_options(req: AgentRequest) -> ClaudeAgentOptions:
         max_turns=req.max_turns,
         max_budget_usd=req.max_budget_usd,
         setting_sources=["project"],
-        env=dict(req.env),
+        plugins=_brain_plugins(),
+        # MIFAL_AGENT: the mifal-brain hooks skip mifal's agents (the briefing is in the prompt already)
+        env={**req.env, "MIFAL_AGENT": "1"},
         hooks={"PreToolUse": [HookMatcher(matcher=_HOOK_MATCHER, hooks=[make_pre_tool_use_hook(req.cwd, req.read_dirs)])]},
         output_format={"type": "json_schema", "schema": req.output_schema} if req.output_schema else None,
         **extra,
     )
+
+
+def _brain_plugins() -> list[Any]:
+    """The `mifal-brain` plugin (docs/brain.md §5), loaded for every agent when it ships next to the server."""
+    path = Path(__file__).resolve().parents[4] / "plugins" / "mifal-brain"
+    return [{"type": "local", "path": str(path)}] if (path / ".claude-plugin" / "plugin.json").is_file() else []
 
 
 # --------------------------------------------------------------------------------------------

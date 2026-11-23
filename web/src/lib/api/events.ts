@@ -112,6 +112,10 @@ export function applyServerEvent(qc: QueryClient, e: ServerEvent) {
       queue(qc, qk.knowledge(repo))
       queue(qc, qk.repos) // the nav badge
       break
+    case 'brain':
+      queue(qc, qk.brain(repo))
+      queue(qc, qk.repos) // the nav badge counts pending notes
+      break
     case 'profile':
       queue(qc, qk.profile(repo))
       queue(qc, qk.envCandidates(repo)) // the explorer's env names are the settings' suggestions
