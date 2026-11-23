@@ -260,3 +260,45 @@ def lint(vault: Vault) -> list[str]:
     finally:
         con.close()
     return problems
+
+
+MENU_MAX_LINES = 60
+MENU_MAX_CHARS = 3000
+_MENU_ORDER = ("gotchas", "decisions", "conventions", "topics")
+
+
+def _menu_rank(path: str) -> int:
+    parts = path.split("/")
+    if parts[0] == "topics":
+        return _MENU_ORDER.index("topics")
+    folder = parts[3] if len(parts) > 4 and parts[0] == "repos" else ""
+    return _MENU_ORDER.index(folder) if folder in _MENU_ORDER[:3] else len(_MENU_ORDER)
+
+
+def note_menu(vault: Vault, repo: str) -> str:
+    """One line per merged note of `repo` and `topics/`: `- [[id]] (type): summary · <absolute path>`.
+
+    Gotchas first, then decisions, conventions and topics. Never the hub, `how-to-run`, another repo's notes or
+    `raw/`. Capped at MENU_MAX_LINES lines and MENU_MAX_CHARS characters, ending with "…and N more". "" when empty."""
+    try:
+        notes = list_notes(vault, repo)
+    except (sqlite3.Error, OSError):
+        return ""
+    keep = [
+        n for n in notes
+        if _in_scope(n.path, repo) and n.path != "index.md"
+        and Path(n.path).name not in ("_hub.md", "how-to-run.md")
+    ]
+    keep.sort(key=lambda n: (_menu_rank(n.path), n.path))
+    lines: list[str] = []
+    used = 0
+    for n in keep:
+        summary = " ".join((n.summary or n.title).split())[:80]
+        line = f"- [[{n.id}]] ({n.type}): {summary} · {vault.path / n.path}"
+        if len(lines) >= MENU_MAX_LINES - 1 or used + len(line) + 1 > MENU_MAX_CHARS - 120:
+            break
+        lines.append(line)
+        used += len(line) + 1
+    if len(lines) < len(keep):
+        lines.append(f"…and {len(keep) - len(lines)} more: search with the command above")
+    return "\n".join(lines)

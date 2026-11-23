@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -64,6 +65,10 @@ class BriefContext:
     max_research: int = 10
     #: phase 7: the merged `_hub.md` of the repo's brain folder ("" = none; docs/brain.md §6)
     brain_hub: str = ""
+    #: issue #19: the note menu, the vault path and the repo (owner/name) behind the hub ("" = no brain)
+    brain_menu: str = ""
+    brain_vault: str = ""
+    brain_repo: str = ""
 
 
 @dataclass
@@ -116,6 +121,43 @@ _STEP_CONTRACT: dict[str, str] = {
     ),
     "explorer": "Explore the repository and return the structured exploration result.",
 }
+
+
+_BRAIN_GUIDANCE: dict[str, str] = {
+    "planner": (
+        "Before asking the person a question, check the `decisions/` and `conventions/` notes in the menu, and do "
+        "not ask about anything a note answers."
+    ),
+    "coder": (
+        "Before running checks or changing setup, read the gotchas in the menu that match the files or commands "
+        "you are about to use."
+    ),
+    "repairer": (
+        "Before diagnosing, search the brain for the failing command and the key error text, and cite the note "
+        "if one matches."
+    ),
+}
+
+
+def brain_section(*, role: str, hub: str, menu: str, vault: str, repo: str) -> str:
+    """The brain part of a brief (docs/brain.md §6): the hub, the note menu, the real path and search command, and
+    one or two sentences of guidance for planner, coder and repairer. "" when there is neither hub nor menu."""
+    if not hub and not menu:
+        return ""
+    parts = ["## Brain briefing (what earlier runs learned about this repo)"]
+    if hub:
+        parts.append(hub)
+    if vault and repo:
+        cmd = f'MIFAL_BRAIN_DIR="{vault}" "{sys.executable}" -m mifal brain search "<words>" --repo {repo}'
+        parts.append(
+            f"The brain is at `{vault}`; this repo's notes are in `{vault}/repos/{repo}/`, shared ones in "
+            f"`{vault}/topics/` (read-only; `Read` a path below directly). Search it before grep:\n`{cmd}`"
+        )
+    if menu:
+        parts.append("### Notes\n\n" + menu)
+    if role in _BRAIN_GUIDANCE:
+        parts.append(_BRAIN_GUIDANCE[role])
+    return "\n\n".join(parts)
 
 
 def _planner_contract(ctx: BriefContext) -> str:
@@ -374,13 +416,10 @@ def build_brief(ctx: BriefContext) -> Brief:
         + "\n".join(_finding_line(i, f) for i, f in enumerate(ordered, 1))
         if ordered else ""
     )
-    brain_section = (
-        "## Brain briefing (what earlier runs learned about this repo)\n\n" + ctx.brain_hub
-        + "\n\nMore notes: repos/<owner>/<name>/ and topics/ in the brain (read-only); "
-        "`mifal brain search \"<words>\" --repo <owner/name>` before grep."
-        if ctx.brain_hub else ""
+    brain = brain_section(
+        role=ctx.role, hub=ctx.brain_hub, menu=ctx.brain_menu, vault=ctx.brain_vault, repo=ctx.brain_repo
     )
-    head = [x for x in (_issue_section(ctx.issue), _repo_context(ctx.project), brain_section) if x]
+    head = [x for x in (_issue_section(ctx.issue), _repo_context(ctx.project), brain) if x]
     tail = [x for x in (requested, _feedback_section(ctx.feedback), _step_section(ctx)) if x]
     progress = _progress(ctx)
     research = [x for x in (_research_section(ctx),) if x]
@@ -501,6 +540,10 @@ class RepairBriefContext:
     coder_summary: str = ""
     worktree: Path | None = None
     issue: GhIssueDetail | None = None
+    brain_hub: str = ""
+    brain_menu: str = ""
+    brain_vault: str = ""
+    brain_repo: str = ""
 
 
 _REPAIR_RULES = (
@@ -566,5 +609,10 @@ def build_repair_brief(ctx: RepairBriefContext) -> Brief:
     parts += ["", "## Environment", "", *env_lines]
     if ctx.coder_summary.strip():
         parts += ["", "## The Coder's last summary", "", _cap(ctx.coder_summary, _OUTPUT_CAP)]
+    brain = brain_section(
+        role="repairer", hub=ctx.brain_hub, menu=ctx.brain_menu, vault=ctx.brain_vault, repo=ctx.brain_repo
+    )
+    if brain:
+        parts += ["", brain]
     parts += ["", "## Your step", "", "- Role: repairer", "", _REPAIR_CONTRACT]
     return Brief(system_prompt=system, prompt="\n".join(parts) + "\n")

@@ -6,6 +6,7 @@ S1 calls `schedule(executor)` right after `_finish` (issue/feedback runs that su
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 from pathlib import Path
@@ -20,7 +21,7 @@ from ..settings import load_settings
 from ..util import utc_now_iso
 from . import librarian, roles
 from .brief import Brief
-from .paths import OUTPUT_MD, PROMPT_MD, RuntimePaths
+from .paths import OUTPUT_MD, PROMPT_MD, TRACE_JSONL, RuntimePaths
 from .ports import AgentRequest, AgentResult
 from .redact import Redactor, default_redactor
 from .runindex import save_record
@@ -156,7 +157,54 @@ def _retro_schema() -> dict[str, Any]:
     return ready if isinstance(ready, dict) else roles._schema_of(RetroOutput)  # noqa: SLF001
 
 
-def run_digest(record: RunRecord, run_dir: Path, learnings: list[Any]) -> str:
+_SEARCH_MARK = "brain search"
+
+
+def brain_use(trace: Path, vault: Path | None) -> tuple[int, int, list[str]]:
+    """(vault reads, brain searches, notes read) of one step trace: tool calls whose input mentions the vault path
+    or `mifal brain search`. A missing or unreadable trace counts as no use."""
+    forms = {str(vault), str(vault.resolve())} if vault is not None else set()
+    reads = searches = 0
+    notes: list[str] = []
+    try:
+        lines = trace.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return 0, 0, []
+    for line in lines:
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(e, dict) or e.get("kind") != "tool_use" or not isinstance(e.get("input"), dict):
+            continue
+        text = json.dumps(e["input"], ensure_ascii=False)
+        if _SEARCH_MARK in text and "mifal" in text:
+            searches += 1
+        elif any(f in text for f in forms):
+            reads += 1
+            for key in ("file_path", "path"):
+                value = e["input"].get(key)
+                if isinstance(value, str):
+                    for f in forms:
+                        if value.startswith(f):
+                            note = value[len(f):].lstrip("/")
+                            if note and note not in notes:
+                                notes.append(note)
+    return reads, searches, notes
+
+
+def _brain_use_lines(record: RunRecord, run_dir: Path, vault: Path | None) -> list[str]:
+    out: list[str] = []
+    for s in sorted(record.steps, key=lambda s: s.index):
+        if s.node_type != "agent":
+            continue
+        reads, searches, notes = brain_use(run_dir / "steps" / s.id / (s.files.trace or TRACE_JSONL), vault)
+        line = f"- {s.node_name}: {reads} vault read(s), {searches} brain search(es)"
+        out.append(line + (f"; notes: {', '.join(notes[:10])}" if notes else ""))
+    return out
+
+
+def run_digest(record: RunRecord, run_dir: Path, learnings: list[Any], vault: Path | None = None) -> str:
     """The raw digest of a run (docs/brain.md §3): steps, check failures, repairs, review summaries, learnings."""
     steps, fails, learn = _step_lines(record, run_dir)
     reviews = [
@@ -174,6 +222,9 @@ def run_digest(record: RunRecord, run_dir: Path, learnings: list[Any]) -> str:
         parts.append("## Review answers\n" + "\n".join(reviews))
     if learn:
         parts.append("## Learnings the agents wrote down\n" + "\n\n".join(learn))
+    use = _brain_use_lines(record, run_dir, vault)
+    if use:
+        parts.append("## Brain use\n" + "\n".join(use))
     if learnings:
         parts.append("## Proposed learnings\n" + "\n\n".join(
             f"### {d.title} ({d.destination})\n{d.body_md}" for d in learnings))
@@ -186,7 +237,7 @@ def write_run_digest(executor: RunExecutor, learnings: list[Any], redactor: Reda
     try:
         repo = librarian.repo_name(env)
         vault = librarian.vault_of(env)
-        body = run_digest(r, executor.paths.run_dir(r.ticket, r.seq), learnings)
+        body = run_digest(r, executor.paths.run_dir(r.ticket, r.seq), learnings, vault.path)
         vault.write_raw(
             "run", f"{r.ticket} {r.issue.title if r.issue else r.kind}", body, repo=repo, redactor=redactor,
             stem=f"{(r.finished_at or utc_now_iso())[:10]}-{brain.repo_slug(repo or 'repo')}-{r.ticket}-{r.seq}",

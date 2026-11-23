@@ -1,6 +1,6 @@
 ---
 name: brain
-description: Navigate and search the mifal brain, the local knowledge vault of what earlier runs and sessions learned about a repo. Use it before exploring an unfamiliar part of a repo, when a command or setup fails, or when you wonder whether a decision was already made.
+description: Search the mifal brain, the vault of what earlier runs learned about a repo. Use it when a command, check or setup failed (search the command and the error text), before asking the user a question (a decision or convention may already answer it), and before touching setup, env or tests (gotchas live there).
 ---
 
 # The brain
@@ -17,6 +17,10 @@ A markdown vault (open it in Obsidian). Notes are compiled by a librarian from r
 ## Search (before grep)
 ```
 mifal brain search "<words>" --repo <owner/name>
+```
+Without `mifal` on PATH (agents), run the module with the absolute interpreter and vault:
+```
+MIFAL_BRAIN_DIR="<vault>" "<python>" -m mifal brain search "<words>" --repo <owner/name>
 ```
 It searches the merged notes of that repo, `topics/` and `index.md` (full text, ranked). Use it before grepping files.
 
