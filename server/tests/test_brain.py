@@ -270,3 +270,89 @@ def test_json_roundtrip_of_ingested(vault: Vault) -> None:
     vault.mark_ingested(["runs/a"])
     vault.mark_ingested(["runs/b"])
     assert json.loads((vault.path / "raw" / ".ingested.json").read_text()) == ["runs/a", "runs/b"]
+
+
+# ---- one librarian run per vault (two repos, or two mifal processes, share the pending worktree) -----------------
+
+
+def test_concurrent_runs_of_two_repos_do_not_lose_notes(vault: Vault, tmp_path: Path) -> None:
+    """The race seen live: repo B's run ends with nothing written and discards the pending worktree while repo A's
+    librarian is still writing into it; A's notes then land in a plain folder and are never committed."""
+    other = "acme/other"
+    vault.write_raw("run", "a", "learned in A", repo=REPO, stem="ra")
+    vault.write_raw("run", "b", "learned in B", repo=other, stem="rb")
+
+    from mifal.runtime.ports import AgentResult
+
+    class Runner(FakeAgentRunner):
+        async def run(self, req, on_trace):  # type: ignore[no-untyped-def]
+            if f"Repo: {other}" in req.prompt:
+                return AgentResult(status="ok", text="nothing to add")  # writes nothing
+            await asyncio.sleep(0.2)  # B's run ends meanwhile
+            return await super().run(req, on_trace)
+
+    env_a, env_b = make_env(tmp_path, Runner()), make_env(tmp_path, Runner())
+    env_b.settings = RuntimeSettings(repo=other)
+
+    async def both():  # type: ignore[no-untyped-def]
+        a = asyncio.create_task(librarian.run_librarian(env_a, REPO))  # type: ignore[arg-type]
+        await asyncio.sleep(0.05)
+        b = asyncio.create_task(librarian.run_librarian(env_b, other))  # type: ignore[arg-type]
+        return await a, await b
+
+    res_a, res_b = asyncio.run(both())
+    assert res_a.status == "updated" and res_b.status == "unchanged"
+    assert any(f"repos/{REPO}/gotchas/" in n.path for n in vault.pending().notes)
+    assert vault.waiting(REPO) == []
+    assert [e.id for e in vault.waiting(other)] != []  # B wrote nothing: its entry is still waiting
+
+
+def test_run_lock_excludes_another_holder(vault: Vault) -> None:
+    vault.ensure()
+    fd = vault.try_run_lock()
+    assert fd is not None
+    assert vault.try_run_lock() is None  # a second open file description (another process) cannot take it
+    vault.release_run_lock(fd)
+    fd2 = vault.try_run_lock()
+    assert fd2 is not None
+    vault.release_run_lock(fd2)
+
+
+def test_librarian_waits_for_the_run_lock_of_another_process(vault: Vault, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(librarian, "RUN_LOCK_POLL_S", 0.01)
+    vault.write_raw("run", "x", "learned", repo=REPO, stem="rx")
+    vault.ensure()
+    held = vault.try_run_lock()  # "the other process"
+    assert held is not None
+    env = make_env(tmp_path)
+
+    async def go():  # type: ignore[no-untyped-def]
+        task = asyncio.create_task(librarian.run_librarian(env, REPO))  # type: ignore[arg-type]
+        await asyncio.sleep(0.1)
+        assert not task.done() and not vault.has_pending()
+        vault.release_run_lock(held)
+        return await task
+
+    assert asyncio.run(go()).status == "updated"
+
+
+def test_commit_pending_refuses_a_vanished_worktree(vault: Vault) -> None:
+    vault.ensure_pending()
+    vault.discard_pending()
+    (vault.worktree / "repos").mkdir(parents=True)  # a Write recreating the folder after the worktree went away
+    (vault.worktree / "repos" / "n.md").write_text("x")
+    with pytest.raises(brain.BrainError):
+        vault.commit_pending("x")
+
+
+def test_librarian_that_writes_nothing_keeps_entries_waiting(vault: Vault, tmp_path: Path) -> None:
+    from mifal.runtime.ports import AgentResult
+
+    class Idle(FakeAgentRunner):
+        async def run(self, req, on_trace):  # type: ignore[no-untyped-def]
+            return AgentResult(status="ok", text="Bash was denied, so I wrote nothing.")
+
+    vault.write_raw("run", "x", "learned", repo=REPO, stem="rx")
+    res = asyncio.run(librarian.run_librarian(make_env(tmp_path, Idle()), REPO))  # type: ignore[arg-type]
+    assert res.status == "unchanged" and "still waiting" in res.detail
+    assert len(vault.waiting(REPO)) == 1 and not vault.has_pending()

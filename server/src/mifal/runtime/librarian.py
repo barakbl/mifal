@@ -1,13 +1,17 @@
 """The librarian: a runtime-owned agent task that compiles raw entries into notes on the brain's pending branch.
 
-docs/brain.md §4, §7. One repo at a time (a lock per repo), never runs an agent when nothing is waiting, writes only in
-its own vault worktree (the path guard's cwd) and reads raw entries through `read_dirs`.
+docs/brain.md §4, §7. One run per vault at a time: the pending worktree is shared by every repo and by every mifal
+process using the vault, so a run holds the vault's asyncio lock and its file lock (`Vault.try_run_lock`) throughout.
+Never runs an agent when nothing is waiting, writes only in its own vault worktree (the path guard's cwd) and reads raw
+entries through `read_dirs`. Raw entries count as ingested only once their notes are committed to the pending branch.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -35,6 +39,8 @@ _CAP_TOTAL = 40_000
 
 _tasks: set[asyncio.Task[Any]] = set()
 _locks: dict[str, asyncio.Lock] = {}
+_vault_locks: dict[str, asyncio.Lock] = {}
+RUN_LOCK_POLL_S = 1.0
 
 SYSTEM_PROMPT = (
     "You are the librarian of a knowledge vault (an Obsidian-style folder of markdown notes). You compile new raw "
@@ -47,6 +53,7 @@ SYSTEM_PROMPT = (
     "- Keep repos/<owner>/<name>/_hub.md (the briefing agents read first) UNDER 1,500 words: rewrite it, do not append.\n"
     "- Every note must be linked from index.md (`[[link]]`, type, one-line summary) and have at least one backlink.\n"
     "- Append one line to log.md for what you changed and why.\n"
+    "- You have no shell: look with Read, Glob and Grep, change files with Write and Edit (one call per file).\n"
     "- Never write secrets, tokens or values of environment variables. Never touch how-to-run.md (generated).\n"
     "- Notes about rejected earlier notes (feedback entries) tell you what the user did not want: respect them.\n"
     "Finish with a short summary of what you changed."
@@ -61,6 +68,18 @@ class LibrarianResult:
 
 def repo_lock(repo: str) -> asyncio.Lock:
     return _locks.setdefault(repo, asyncio.Lock())
+
+
+@contextlib.asynccontextmanager
+async def vault_run_lock(vault: Vault) -> AsyncIterator[None]:
+    """Exclusive use of the vault's pending worktree: in this process (asyncio lock) and across processes (flock)."""
+    async with _vault_locks.setdefault(str(vault.path.resolve()), asyncio.Lock()):
+        while (fd := await asyncio.to_thread(vault.try_run_lock)) is None:
+            await asyncio.sleep(RUN_LOCK_POLL_S)
+        try:
+            yield
+        finally:
+            vault.release_run_lock(fd)
 
 
 def repo_name(env: ExecEnv) -> str | None:
@@ -142,47 +161,8 @@ async def run_librarian(env: ExecEnv, repo: str, mode: str = "ingest") -> Librar
     async with repo_lock(repo):
         try:
             await asyncio.to_thread(vault.ensure)
-            entries = await asyncio.to_thread(vault.waiting, repo)
-            problems: list[str] = []
-            if mode == "lint":
-                found = await asyncio.to_thread(brain_index.lint, vault)
-                problems = [p for p in found if f"repos/{repo}/" in p or "index.md" in p or "topics/" in p]
-            if not entries and not problems:
-                return LibrarianResult("skipped", "nothing new")
-            wt = await asyncio.to_thread(vault.ensure_pending)
-            run_dir = env.project.root / ".mifal" / "runtime" / "librarian" / utc_now_iso().replace(":", "")
-            run_dir.mkdir(parents=True, exist_ok=True)
-            red = _redactor(env)
-            prompt = build_brief(vault, repo, entries, problems)
-            red.write_text(run_dir / PROMPT_MD, SYSTEM_PROMPT + "\n\n---\n\n" + prompt)
-            writer = TraceWriter(run_dir, red)
-            try:
-                for attempt in (1, 2):
-                    req = AgentRequest(
-                        step_dir=run_dir, cwd=wt, role="librarian", agent_file=None, node_name="Librarian",
-                        system_prompt=SYSTEM_PROMPT, prompt=prompt, model=env.settings.default_model,
-                        tools=list(LIBRARIAN_TOOLS), max_turns=LIBRARIAN_MAX_TURNS, timeout_s=LIBRARIAN_TIMEOUT_S,
-                        max_budget_usd=LIBRARIAN_BUDGET_USD, read_dirs=[vault.path / "raw"], effort="low",
-                        attempt=attempt, ticket=f"brain-{repo}",
-                    )
-                    result: AgentResult = await env.ports.agents.run(req, writer.sink)
-                    if result.status != "ok":
-                        raise RuntimeError(result.error or f"The librarian ended with status {result.status}")
-                    red.write_text(run_dir / OUTPUT_MD, result.text)
-                    if _hub_words(wt, repo) <= HUB_MAX_WORDS:
-                        break
-                    prompt += f"\n\nThe _hub.md you wrote is over {HUB_MAX_WORDS} words. Shorten it now."
-            finally:
-                writer.close()
-            await asyncio.to_thread(_enforce_hub_cap, wt, repo)
-            await asyncio.to_thread(_redact_changed, vault, wt, red)
-            committed = await asyncio.to_thread(vault.commit_pending, f"Librarian: {repo} ({len(entries)} raw entries)")
-            await asyncio.to_thread(vault.mark_ingested, [e.id for e in entries])
-            if not committed:
-                pend = await asyncio.to_thread(vault.pending)
-                if not pend.notes:
-                    await asyncio.to_thread(vault.discard_pending)
-            return LibrarianResult("updated" if committed else "unchanged")
+            async with vault_run_lock(vault):
+                return await _run_locked(env, vault, repo, mode)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - the librarian never fails a run
@@ -193,6 +173,53 @@ async def run_librarian(env: ExecEnv, repo: str, mode: str = "ingest") -> Librar
                 env.bus.brain()
             except Exception:  # noqa: BLE001
                 pass
+
+
+async def _run_locked(env: ExecEnv, vault: Vault, repo: str, mode: str) -> LibrarianResult:
+    entries = await asyncio.to_thread(vault.waiting, repo)
+    problems: list[str] = []
+    if mode == "lint":
+        found = await asyncio.to_thread(brain_index.lint, vault)
+        problems = [p for p in found if f"repos/{repo}/" in p or "index.md" in p or "topics/" in p]
+    if not entries and not problems:
+        return LibrarianResult("skipped", "nothing new")
+    wt = await asyncio.to_thread(vault.ensure_pending)
+    run_dir = env.project.root / ".mifal" / "runtime" / "librarian" / utc_now_iso().replace(":", "")
+    run_dir.mkdir(parents=True, exist_ok=True)
+    red = _redactor(env)
+    prompt = build_brief(vault, repo, entries, problems)
+    red.write_text(run_dir / PROMPT_MD, SYSTEM_PROMPT + "\n\n---\n\n" + prompt)
+    writer = TraceWriter(run_dir, red)
+    try:
+        for attempt in (1, 2):
+            req = AgentRequest(
+                step_dir=run_dir, cwd=wt, role="librarian", agent_file=None, node_name="Librarian",
+                system_prompt=SYSTEM_PROMPT, prompt=prompt, model=env.settings.default_model,
+                tools=list(LIBRARIAN_TOOLS), max_turns=LIBRARIAN_MAX_TURNS, timeout_s=LIBRARIAN_TIMEOUT_S,
+                max_budget_usd=LIBRARIAN_BUDGET_USD, read_dirs=[vault.path / "raw"], effort="low",
+                attempt=attempt, ticket=f"brain-{repo}",
+            )
+            result: AgentResult = await env.ports.agents.run(req, writer.sink)
+            if result.status != "ok":
+                raise RuntimeError(result.error or f"The librarian ended with status {result.status}")
+            red.write_text(run_dir / OUTPUT_MD, result.text)
+            if _hub_words(wt, repo) <= HUB_MAX_WORDS:
+                break
+            prompt += f"\n\nThe _hub.md you wrote is over {HUB_MAX_WORDS} words. Shorten it now."
+    finally:
+        writer.close()
+    await asyncio.to_thread(_enforce_hub_cap, wt, repo)
+    await asyncio.to_thread(_redact_changed, vault, wt, red)
+    committed = await asyncio.to_thread(vault.commit_pending, f"Librarian: {repo} ({len(entries)} raw entries)")
+    if committed:
+        await asyncio.to_thread(vault.mark_ingested, [e.id for e in entries])
+        return LibrarianResult("updated")
+    # nothing written: keep the entries waiting so the next run sees them again (an agent that wrote nothing,
+    # for whatever reason, must not make them count as compiled)
+    pend = await asyncio.to_thread(vault.pending)
+    if not pend.notes:
+        await asyncio.to_thread(vault.discard_pending)
+    return LibrarianResult("unchanged", f"{len(entries)} raw entries still waiting" if entries else "")
 
 
 def schedule(env: ExecEnv, repo: str | None = None, mode: str = "ingest") -> asyncio.Task[LibrarianResult] | None:

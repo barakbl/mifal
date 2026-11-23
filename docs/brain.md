@@ -56,7 +56,10 @@ pending notes) plus the phase 6 inbox items still waiting (those are only the on
 ## 4. The librarian
 
 A runtime-owned task like the retro and baseline tasks (`librarian.schedule`, tracked in the runtime's background
-set, cancelled on stop). One repo at a time (a lock per repo). Nothing waiting (no new raw entries, and in lint mode no
+set, cancelled on stop). One run per vault at a time: the pending worktree is shared by every repo and by every mifal
+process using the vault, so a run holds an asyncio lock and a flock on `.pending/run.lock` throughout
+(`librarian.vault_run_lock`). Raw entries are marked in `raw/.ingested.json` only once their notes are committed to
+the pending branch; a run that writes nothing leaves them waiting. Nothing waiting (no new raw entries, and in lint mode no
 problems) means **no agent runs**. Its brief holds BRAIN.md, `index.md`, the current hub, the raw entries (capped) and,
 for lint, the problems. Tools: Read, Edit, Write, Glob, Grep; cwd is the vault worktree (the only place it can write,
 by the path guard); `raw/` is readable via `read_dirs`. `_hub.md` is capped at 1,500 words: one retry, then truncation.
@@ -76,9 +79,10 @@ agents, mifal sets `MIFAL_AGENT=1` in every agent's environment (`agent_sdk.buil
 at once when it is set. That avoids a second briefing in the prompt, and `raw/sessions/` pointers to mifal's own
 planner, coder and reviewer sessions.
 
-**Install for interactive Claude Code:** `/plugin marketplace add <path to this repo>` is not needed; use a local
-plugin directory: start Claude Code with `claude --plugin-dir <this repo>/plugins/mifal-brain`, or add the folder as a
-local marketplace and `/plugin install mifal-brain`. The hooks find the vault via `$MIFAL_BRAIN_DIR`, else
+**Install for interactive Claude Code:** the repo root is a local marketplace (`.claude-plugin/marketplace.json`).
+Run `/plugin marketplace add <path to this repo>`, then `/plugin install mifal-brain@mifal`; it then loads in every
+session. For a single session without installing, start Claude Code with
+`claude --plugin-dir <this repo>/plugins/mifal-brain`. The hooks find the vault via `$MIFAL_BRAIN_DIR`, else
 `mifal brain path`, else `~/.mifal/brain`.
 
 ## 6. Read scope

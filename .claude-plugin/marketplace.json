@@ -1,0 +1,12 @@
+{
+  "name": "mifal",
+  "owner": { "name": "mifal" },
+  "plugins": [
+    {
+      "name": "mifal-brain",
+      "source": "./plugins/mifal-brain",
+      "description": "Use the mifal brain (a local Obsidian-style knowledge vault) from Claude Code: a briefing at session start, a navigation skill, and a pointer to every session for the librarian.",
+      "version": "0.1.0"
+    }
+  ]
+}
