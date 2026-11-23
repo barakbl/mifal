@@ -15,19 +15,26 @@ from .. import board as board_mod
 from .. import checks, graph, templates
 from .. import home as home_mod
 from ..db import IssueRow
+from .. import settings as settings_mod
+from ..draft_chat import DraftChatError, run_draft_chat
 from ..hub import RepoContext
 from ..importer import import_workflow
 from ..runtime.engine import ActivationFailed, WorkflowInactive
+from ..runtime.ports import GitHubError
 from ..schemas import (
     WORKFLOW_ID_PATTERN,
     ActivationError,
     Board,
     ClaimIssueRequest,
+    CreatedIssue,
+    CreateIssueRequest,
     CreateWorkflowCopy,
     CreateWorkflowEmpty,
     CreateWorkflowImport,
     CreateWorkflowRequest,
     CreateWorkflowTemplate,
+    DraftChatRequest,
+    DraftChatResponse,
     DraftSaved,
     MoveIssueRequest,
     PublishRequest,
@@ -381,6 +388,60 @@ async def move_issue(number: IssueParam, body: MoveIssueRequest, request: Reques
         return await asyncio.to_thread(board_mod.build_board, ctx.project, ctx.engine, runtime, wf)
     except WorkflowInactive as exc:  # returned from a workflow that is draining: the move happened, it has no board
         raise _inactive(exc) from exc
+
+
+@router.post("/issues")
+async def create_issue(body: CreateIssueRequest, request: Request) -> CreatedIssue:
+    """The board's "New ticket": opens the issue, then (start) claims it for the workflow so it lands in Ready."""
+    ctx = ctx_of(request)
+    runtime = _runtime(request)
+    remote = runtime.ports.github
+    if remote is None:
+        raise HTTPException(409, "GitHub is not configured for this repo")
+    title = " ".join(body.title.split())
+    if not title:
+        raise HTTPException(422, "the title is required")
+    workflow = body.workflow
+    if workflow is None and body.start:
+        active = runtime.active_workflows()
+        if not active:
+            raise HTTPException(409, "no workflow is active: activate one to start a ticket")
+        workflow = active[0].id
+    labels: list[str] = []
+    if workflow is not None:
+        if not ctx.workflows.exists(workflow):
+            raise HTTPException(404, f"workflow {workflow!r} not found")
+        labels = list(ctx.workflows.meta(workflow).filter_labels)  # so it shows in this board's Backlog
+    try:
+        issue = await asyncio.to_thread(remote.create_issue, title, body.body.strip(), labels)
+    except GitHubError as exc:
+        raise HTTPException(502, f"GitHub refused the new issue: {exc}") from exc
+    await runtime.sync_now()  # the card exists in the cache before it is claimed
+    if body.start:
+        assert workflow is not None
+        try:
+            await runtime.move_issue(issue.number, MoveIssueRequest(to="ready", workflow=workflow))
+        except Exception as exc:  # noqa: BLE001 - mapped below, re-raised when unknown
+            resp = issue_error_response(exc, issue.number)
+            if resp is None:
+                raise
+            # the issue exists: say so, the person can still start it from the board
+            raise HTTPException(
+                getattr(resp, "status_code", None) or getattr(resp, "status", 409),
+                f"Created issue #{issue.number}, but could not start it: {resp.detail}",
+            ) from exc
+    return CreatedIssue(number=issue.number, url=issue.url, started=body.start, workflow=workflow)
+
+
+@router.post("/issues/draft/chat")
+async def draft_chat(body: DraftChatRequest, request: Request) -> DraftChatResponse:
+    ctx = ctx_of(request)
+    runtime = _runtime(request)
+    settings = settings_mod.load_settings(ctx.project)
+    try:
+        return await run_draft_chat(ctx.project, settings, runtime.ports.agents, body)
+    except DraftChatError as exc:
+        raise HTTPException(502, f"The planner could not answer: {exc}") from exc
 
 
 @router.post("/issues/{number}/claim", status_code=204)

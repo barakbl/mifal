@@ -1,0 +1,153 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter, Route, Routes } from 'react-router'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { TooltipProvider } from '@/components/ui/tooltip'
+import { api } from '@/lib/api/client'
+import { NewTicketDialog } from './NewTicketDialog'
+import { buildBody, draftFromProposal, isDirty } from './ticket-template'
+
+vi.mock('@/lib/api/client', async (orig) => {
+  const mod = await orig<typeof import('@/lib/api/client')>()
+  return { ...mod, api: { createIssue: vi.fn(), draftChat: vi.fn() } }
+})
+const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
+
+function setup(onOpenChange = vi.fn()) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+  render(
+    <QueryClientProvider client={qc}>
+      <TooltipProvider>
+        <MemoryRouter initialEntries={['/r/test/w/default']}>
+          <Routes>
+            <Route path="/r/:repo/w/:workflow" element={<NewTicketDialog open onOpenChange={onOpenChange} workflow="default" />} />
+          </Routes>
+        </MemoryRouter>
+      </TooltipProvider>
+    </QueryClientProvider>,
+  )
+  return { onOpenChange }
+}
+
+beforeEach(() => {
+  vi.resetAllMocks()
+})
+
+describe('ticket template', () => {
+  it('builds the markdown body and skips empty sections', () => {
+    const body = buildBody({ title: 't', summary: ' Login breaks ', acceptance: ['Works', ' ', 'Tested'], context: '' })
+    expect(body).toBe('## Summary\n\nLogin breaks\n\n## Acceptance criteria\n\n- [ ] Works\n- [ ] Tested')
+    expect(buildBody({ title: 't', summary: '', acceptance: [''], context: 'see #3' })).toBe('## Context\n\nsee #3')
+  })
+  it('turns a proposal into form values and detects dirt', () => {
+    const d = draftFromProposal({ title: 'T', summary: 'S', acceptance: [], context: '' })
+    expect(d.acceptance).toEqual([''])
+    expect(isDirty(d)).toBe(true)
+    expect(isDirty({ title: ' ', summary: '', acceptance: [''], context: '' })).toBe(false)
+  })
+})
+
+describe('NewTicketDialog', () => {
+  it('disables both save buttons until there is a title', async () => {
+    const user = userEvent.setup()
+    setup()
+    expect(screen.getByTestId('ticket-save-start')).toBeDisabled()
+    expect(screen.getByTestId('ticket-save-later')).toBeDisabled()
+    await user.type(screen.getByTestId('ticket-title'), 'Fix login')
+    expect(screen.getByTestId('ticket-save-start')).toBeEnabled()
+    expect(screen.getByTestId('ticket-save-later')).toBeEnabled()
+  })
+
+  it('"Save & start" sends the body with start=true and closes', async () => {
+    m.createIssue.mockResolvedValue({ number: 9, url: '', started: true, workflow: 'default' })
+    const user = userEvent.setup()
+    const { onOpenChange } = setup()
+    await user.type(screen.getByTestId('ticket-title'), 'Fix login')
+    await user.type(screen.getByTestId('ticket-summary'), 'It breaks')
+    await user.type(screen.getByLabelText('Acceptance criterion 1'), 'Login works{Enter}')
+    await waitFor(() => expect(screen.getByLabelText('Acceptance criterion 2')).toHaveFocus())
+    await user.keyboard('Tests pass')
+    await user.click(screen.getByTestId('ticket-save-start'))
+    await waitFor(() => expect(m.createIssue).toHaveBeenCalled())
+    expect(m.createIssue.mock.calls[0]).toEqual([
+      'test',
+      {
+        title: 'Fix login', start: true, workflow: 'default',
+        body: '## Summary\n\nIt breaks\n\n## Acceptance criteria\n\n- [ ] Login works\n- [ ] Tests pass',
+      },
+    ])
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
+  })
+
+  it('"Save for later" sends start=false', async () => {
+    m.createIssue.mockResolvedValue({ number: 10, url: '', started: false, workflow: 'default' })
+    const user = userEvent.setup()
+    setup()
+    await user.type(screen.getByTestId('ticket-title'), 'Later')
+    await user.click(screen.getByTestId('ticket-save-later'))
+    await waitFor(() => expect(m.createIssue).toHaveBeenCalled())
+    expect(m.createIssue.mock.calls[0][1]).toMatchObject({ title: 'Later', start: false, body: '' })
+  })
+
+  it('keeps the dialog open and the form intact when saving fails', async () => {
+    m.createIssue.mockRejectedValue(new Error('GitHub said no'))
+    const user = userEvent.setup()
+    const { onOpenChange } = setup()
+    await user.type(screen.getByTestId('ticket-title'), 'Keep me')
+    await user.click(screen.getByTestId('ticket-save-later'))
+    await waitFor(() => expect(m.createIssue).toHaveBeenCalled())
+    await waitFor(() => expect(screen.getByTestId('ticket-save-later')).toBeEnabled())
+    expect(onOpenChange).not.toHaveBeenCalled()
+    expect(screen.getByTestId('ticket-title')).toHaveValue('Keep me')
+  })
+
+  it('asks before discarding a written ticket', async () => {
+    const user = userEvent.setup()
+    const { onOpenChange } = setup()
+    await user.type(screen.getByTestId('ticket-title'), 'Draft')
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(onOpenChange).not.toHaveBeenCalled()
+    await user.click(await screen.findByTestId('ticket-discard'))
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  it('closes an empty form without asking', async () => {
+    const user = userEvent.setup()
+    const { onOpenChange } = setup()
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  it('chat: sends the draft, shows the suggestion, and Apply fills the form', async () => {
+    m.draftChat.mockResolvedValue({
+      reply: 'Fixed the typo.',
+      proposal: { title: 'Fix the login', summary: 'Login fails', acceptance: ['Login works'], context: 'see #2' },
+    })
+    const user = userEvent.setup()
+    setup()
+    await user.type(screen.getByTestId('ticket-title'), 'fix teh login')
+    await user.click(screen.getByTestId('ticket-chat-toggle'))
+    await user.click(screen.getByTestId('ticket-chat-review'))
+    await screen.findByText('Fixed the typo.')
+    expect(m.draftChat.mock.calls[0][1]).toMatchObject({
+      title: 'fix teh login', messages: [{ role: 'user', content: 'Please review my draft.' }],
+    })
+    await user.click(screen.getByTestId('ticket-apply'))
+    expect(screen.getByTestId('ticket-title')).toHaveValue('Fix the login')
+    expect(screen.getByTestId('ticket-summary')).toHaveValue('Login fails')
+    expect(screen.getByLabelText('Acceptance criterion 1')).toHaveValue('Login works')
+    expect(screen.getByTestId('ticket-context')).toHaveValue('see #2')
+    expect(screen.getByTestId('ticket-apply')).toBeDisabled()
+  })
+
+  it('chat: a failing planner shows an error message in the thread', async () => {
+    m.draftChat.mockRejectedValue(new Error('boom'))
+    const user = userEvent.setup()
+    setup()
+    await user.type(screen.getByTestId('ticket-title'), 'x')
+    await user.click(screen.getByTestId('ticket-chat-toggle'))
+    await user.type(screen.getByTestId('ticket-chat-input'), 'hello{Enter}')
+    expect(await screen.findByText(/The planner could not answer: boom/)).toBeInTheDocument()
+  })
+})

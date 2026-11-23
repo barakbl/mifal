@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api, qk } from '@/lib/api/client'
-import type { RuntimeStatus } from '@/lib/api/types'
+import type { CreatedIssue, CreateIssueRequest, DraftChatRequest, RuntimeStatus } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
 
 /** Runtime status, kept fresh by SSE `runtime` events (and a slow poll as a fallback). */
@@ -24,6 +24,26 @@ export function useSyncNow() {
     },
     onError: (e: Error) => toast.error('Sync failed', { description: e.message }),
   })
+}
+
+/** "New ticket": opens the GitHub issue (optionally starting it) and refreshes every board. */
+export function useCreateIssue() {
+  const qc = useQueryClient()
+  const repo = useRepoId()
+  return useMutation({
+    mutationFn: (body: CreateIssueRequest) => api.createIssue(repo, body),
+    onSuccess: (issue: CreatedIssue) => {
+      void qc.invalidateQueries({ queryKey: ['repo', repo, 'workflow'] }) // every workflow's board
+      toast.success(issue.started ? `Ticket #${issue.number} created and started` : `Ticket #${issue.number} saved for later`)
+    },
+    onError: (e: Error) => toast.error('Could not create the ticket', { description: e.message }),
+  })
+}
+
+/** Chat with the planner about a ticket draft (stateless: the dialog sends the draft and the history). */
+export function useDraftChat() {
+  const repo = useRepoId()
+  return useMutation({ mutationFn: (body: DraftChatRequest) => api.draftChat(repo, body) })
 }
 
 /** Pause / resume the runtime (pausing stops new runs from starting). */

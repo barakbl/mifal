@@ -1,0 +1,466 @@
+import { useEffect, useRef, useState } from 'react'
+import { BotMessageSquareIcon, CheckIcon, ClockIcon, LoaderCircleIcon, PlayIcon, PlusIcon, SendIcon, SparklesIcon, XIcon } from 'lucide-react'
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
+  AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Textarea } from '@/components/ui/textarea'
+import { useCreateIssue, useDraftChat } from '@/hooks/use-runtime'
+import { MOD_LABEL } from '@/hooks/use-hotkey'
+import type { DraftProposal } from '@/lib/api/types'
+import { cn } from '@/lib/utils'
+import { buildBody, draftFromProposal, EMPTY_DRAFT, isDirty, type TicketDraft } from './ticket-template'
+
+interface ChatItem {
+  role: 'user' | 'assistant'
+  content: string
+  proposal?: DraftProposal | null
+  applied?: boolean
+  error?: boolean
+}
+
+const MAX_TITLE = 256
+
+/** The board's "New ticket": a template form, three ways to save it and a chat with the planner. */
+export function NewTicketDialog({
+  open, onOpenChange, workflow,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  /** the board's workflow: "Save & start" claims the ticket for it */
+  workflow: string | null
+}) {
+  const [draft, setDraft] = useState<TicketDraft>(EMPTY_DRAFT)
+  const [chatOpen, setChatOpen] = useState(false)
+  const [pane, setPane] = useState<'form' | 'chat'>('form') // below lg only one pane shows
+  const [items, setItems] = useState<ChatItem[]>([])
+  const [confirmClose, setConfirmClose] = useState(false)
+  const create = useCreateIssue()
+  const chat = useDraftChat()
+  const titleOk = draft.title.trim().length > 0
+  const busy = create.isPending
+
+  // a fresh form every time the dialog opens
+  useEffect(() => {
+    if (open) {
+      setDraft(EMPTY_DRAFT)
+      setItems([])
+      setChatOpen(false)
+      setPane('form')
+      create.reset()
+      chat.reset()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open])
+
+  const close = () => onOpenChange(false)
+  const requestClose = () => (isDirty(draft) && !busy ? setConfirmClose(true) : close())
+
+  const save = (start: boolean) => {
+    if (!titleOk || busy) return
+    create.mutate(
+      { title: draft.title.trim(), body: buildBody(draft), start, workflow },
+      { onSuccess: close },
+    )
+  }
+
+  const send = (text: string) => {
+    const message = text.trim()
+    if (!message || chat.isPending) return
+    const history: ChatItem[] = [...items, { role: 'user', content: message }]
+    setItems(history)
+    chat.mutate(
+      {
+        ...draft,
+        acceptance: draft.acceptance.filter((a) => a.trim()),
+        messages: history.filter((i) => !i.error).map(({ role, content }) => ({ role, content })),
+      },
+      {
+        onSuccess: (res) => setItems((cur) => [...cur, { role: 'assistant', content: res.reply, proposal: res.proposal }]),
+        onError: (e) => setItems((cur) => [...cur, { role: 'assistant', content: `The planner could not answer: ${e.message}`, error: true }]),
+      },
+    )
+  }
+
+  const apply = (index: number) => {
+    const proposal = items[index]?.proposal
+    if (!proposal) return
+    setDraft(draftFromProposal(proposal))
+    setItems((cur) => cur.map((it, i) => (i === index ? { ...it, applied: true } : it)))
+    setPane('form')
+  }
+
+  const toggleChat = () => {
+    setChatOpen((v) => !v)
+    setPane('chat')
+  }
+
+  return (
+    <>
+      <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : requestClose())}>
+        <DialogContent
+          showCloseButton
+          data-testid="new-ticket-dialog"
+          className={cn(
+            'flex max-h-dvh flex-col gap-0 overflow-hidden p-0 sm:max-h-[90dvh] sm:max-w-2xl',
+            chatOpen && 'lg:max-w-5xl',
+            'max-sm:top-0 max-sm:left-0 max-sm:h-dvh max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none',
+          )}
+          onKeyDown={(e) => {
+            if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !(e.target as HTMLElement).closest('[data-chat-input]')) {
+              e.preventDefault()
+              save(true)
+            }
+          }}
+        >
+          <DialogHeader className="gap-1 border-b p-4 pr-12 sm:p-5 sm:pr-14">
+            <DialogTitle className="text-base font-semibold">New ticket</DialogTitle>
+            <DialogDescription>
+              Describe the work. Save it to start now, keep it for later, or ask the planner to tighten it up.
+            </DialogDescription>
+          </DialogHeader>
+
+          {chatOpen && (
+            <div role="tablist" aria-label="Pane" className="flex gap-1 border-b px-4 py-2 lg:hidden">
+              {(['form', 'chat'] as const).map((p) => (
+                <button
+                  key={p}
+                  role="tab"
+                  type="button"
+                  aria-selected={pane === p}
+                  onClick={() => setPane(p)}
+                  className={cn(
+                    'h-9 flex-1 rounded-md text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                    pane === p ? 'bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted/50',
+                  )}
+                >
+                  {p === 'form' ? 'Ticket' : 'Planner chat'}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className={cn('grid min-h-0 flex-1', chatOpen && 'lg:grid-cols-[minmax(0,1fr)_22rem]')}>
+            <div className={cn('min-h-0 overflow-y-auto p-4 sm:p-5', chatOpen && pane === 'chat' && 'max-lg:hidden')}>
+              <TicketForm draft={draft} onChange={setDraft} disabled={busy} />
+            </div>
+            {chatOpen && (
+              <ChatPanel
+                className={cn('border-t lg:border-t-0 lg:border-l', pane === 'form' && 'max-lg:hidden')}
+                items={items}
+                pending={chat.isPending}
+                canReview={titleOk || isDirty(draft)}
+                onSend={send}
+                onApply={apply}
+              />
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 border-t bg-muted/30 p-3 sm:p-4" data-testid="new-ticket-footer">
+            <Button
+              type="button"
+              variant={chatOpen ? 'secondary' : 'ghost'}
+              onClick={toggleChat}
+              data-testid="ticket-chat-toggle"
+              aria-pressed={chatOpen}
+              className="max-sm:h-11"
+            >
+              <BotMessageSquareIcon /> Chat with planner
+            </Button>
+            <div className="flex-1" />
+            <Button type="button" variant="ghost" onClick={requestClose} disabled={busy} className="max-sm:h-11">
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => save(false)}
+              disabled={!titleOk || busy}
+              data-testid="ticket-save-later"
+              className="max-sm:h-11"
+            >
+              {busy && create.variables?.start === false ? <LoaderCircleIcon className="animate-spin" /> : <ClockIcon />}
+              Save for later
+            </Button>
+            <Button
+              type="button"
+              onClick={() => save(true)}
+              disabled={!titleOk || busy}
+              data-testid="ticket-save-start"
+              title={`${MOD_LABEL}+Enter`}
+              className="max-sm:h-11"
+            >
+              {busy && create.variables?.start === true ? <LoaderCircleIcon className="animate-spin" /> : <PlayIcon />}
+              Save &amp; start
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <AlertDialog open={confirmClose} onOpenChange={setConfirmClose}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Discard this ticket?</AlertDialogTitle>
+            <AlertDialogDescription>What you wrote will be lost.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep editing</AlertDialogCancel>
+            <AlertDialogAction
+              data-testid="ticket-discard"
+              onClick={() => {
+                setConfirmClose(false)
+                close()
+              }}
+            >
+              Discard
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  )
+}
+
+function TicketForm({ draft, onChange, disabled }: { draft: TicketDraft; onChange: (d: TicketDraft) => void; disabled: boolean }) {
+  const set = <K extends keyof TicketDraft>(key: K, value: TicketDraft[K]) => onChange({ ...draft, [key]: value })
+  const rows = useRef<(HTMLInputElement | null)[]>([])
+  const setFocusRow = (i: number) => requestAnimationFrame(() => rows.current[i]?.focus()) // after the row renders
+
+  const setItem = (i: number, value: string) => set('acceptance', draft.acceptance.map((a, j) => (j === i ? value : a)))
+  const addAfter = (i: number) => {
+    const next = [...draft.acceptance]
+    next.splice(i + 1, 0, '')
+    set('acceptance', next)
+    setFocusRow(i + 1)
+  }
+  const remove = (i: number) => {
+    const next = draft.acceptance.filter((_, j) => j !== i)
+    set('acceptance', next.length ? next : [''])
+    setFocusRow(Math.max(0, i - 1))
+  }
+
+  return (
+    <div className="flex flex-col gap-5" data-testid="ticket-form">
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="ticket-title">Title</Label>
+        <Input
+          id="ticket-title"
+          data-testid="ticket-title"
+          autoFocus
+          value={draft.title}
+          maxLength={MAX_TITLE}
+          disabled={disabled}
+          placeholder="Short and specific: what should change?"
+          onChange={(e) => set('title', e.target.value)}
+          className="h-10 text-base sm:h-9 sm:text-sm"
+        />
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="ticket-summary">Summary</Label>
+        <Textarea
+          id="ticket-summary"
+          data-testid="ticket-summary"
+          value={draft.summary}
+          disabled={disabled}
+          placeholder="What is wrong or missing, and why does it matter?"
+          onChange={(e) => set('summary', e.target.value)}
+          className="min-h-24"
+        />
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="ticket-ac-0">Acceptance criteria</Label>
+        <p className="text-xs text-muted-foreground">One checkable outcome per line. Press Enter for the next one.</p>
+        <ul className="flex flex-col gap-1.5" data-testid="ticket-checklist">
+          {draft.acceptance.map((item, i) => (
+            <li key={i} className="flex items-center gap-2">
+              <span aria-hidden className="size-4 shrink-0 rounded-[4px] border border-input bg-background" />
+              <Input
+                id={`ticket-ac-${i}`}
+                ref={(el) => { rows.current[i] = el }}
+                value={item}
+                disabled={disabled}
+                placeholder={i === 0 ? 'e.g. Users can reset their password by email' : 'Another outcome'}
+                aria-label={`Acceptance criterion ${i + 1}`}
+                onChange={(e) => setItem(i, e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey) {
+                    e.preventDefault()
+                    if (item.trim()) addAfter(i)
+                  } else if (e.key === 'Backspace' && !item && draft.acceptance.length > 1) {
+                    e.preventDefault()
+                    remove(i)
+                  }
+                }}
+                className="h-10 sm:h-8"
+              />
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label={`Remove criterion ${i + 1}`}
+                disabled={disabled || (draft.acceptance.length === 1 && !item)}
+                onClick={() => remove(i)}
+                className="max-sm:size-10"
+              >
+                <XIcon />
+              </Button>
+            </li>
+          ))}
+        </ul>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="-ml-1 w-fit text-muted-foreground max-sm:h-10"
+          disabled={disabled}
+          onClick={() => addAfter(draft.acceptance.length - 1)}
+        >
+          <PlusIcon /> Add criterion
+        </Button>
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="ticket-context">
+          Context <span className="font-normal text-muted-foreground">(optional)</span>
+        </Label>
+        <Textarea
+          id="ticket-context"
+          data-testid="ticket-context"
+          value={draft.context}
+          disabled={disabled}
+          placeholder="Links, constraints, repro steps, related issues"
+          onChange={(e) => set('context', e.target.value)}
+        />
+      </div>
+    </div>
+  )
+}
+
+function ChatPanel({
+  items, pending, canReview, onSend, onApply, className,
+}: {
+  items: ChatItem[]
+  pending: boolean
+  canReview: boolean
+  onSend: (text: string) => void
+  onApply: (index: number) => void
+  className?: string
+}) {
+  const [text, setText] = useState('')
+  const end = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    end.current?.scrollIntoView?.({ block: 'end' })
+  }, [items.length, pending])
+  const submit = () => {
+    onSend(text)
+    setText('')
+  }
+  return (
+    <section className={cn('flex min-h-0 flex-col bg-muted/20', className)} data-testid="ticket-chat" aria-label="Planner chat">
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4" aria-live="polite">
+        {items.length === 0 && (
+          <div className="flex flex-col items-start gap-3 text-sm text-muted-foreground">
+            <p>
+              The planner reads your draft, fixes typos, points out what is missing and suggests a cleaner version.
+              You decide whether to apply it.
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!canReview || pending}
+              onClick={() => onSend('Please review my draft.')}
+              data-testid="ticket-chat-review"
+              className="max-sm:h-10"
+            >
+              <SparklesIcon /> Review my draft
+            </Button>
+          </div>
+        )}
+        {items.map((it, i) => (
+          <div key={i} className={cn('flex flex-col gap-2', it.role === 'user' ? 'items-end' : 'items-start')}>
+            <p
+              className={cn(
+                'max-w-[92%] rounded-xl px-3 py-2 text-sm break-words whitespace-pre-wrap',
+                it.role === 'user' ? 'bg-primary text-primary-foreground' : 'bg-card ring-1 ring-border',
+                it.error && 'text-status-fail',
+              )}
+            >
+              {it.content}
+            </p>
+            {it.proposal && <ProposalCard proposal={it.proposal} applied={Boolean(it.applied)} onApply={() => onApply(i)} />}
+          </div>
+        ))}
+        {pending && (
+          <p className="inline-flex items-center gap-2 text-sm text-muted-foreground" data-testid="ticket-chat-pending">
+            <LoaderCircleIcon className="size-4 animate-spin" aria-hidden /> The planner is reading…
+          </p>
+        )}
+        <div ref={end} />
+      </div>
+      <form
+        className="flex items-end gap-2 border-t p-3"
+        onSubmit={(e) => {
+          e.preventDefault()
+          submit()
+        }}
+      >
+        <Textarea
+          data-chat-input
+          data-testid="ticket-chat-input"
+          aria-label="Message the planner"
+          value={text}
+          rows={1}
+          placeholder="Ask or answer the planner…"
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault()
+              submit()
+            }
+          }}
+          className="max-h-32 min-h-10 resize-none"
+        />
+        <Button type="submit" size="icon" aria-label="Send" disabled={!text.trim() || pending} className="size-10 sm:size-8">
+          <SendIcon />
+        </Button>
+      </form>
+    </section>
+  )
+}
+
+function ProposalCard({ proposal, applied, onApply }: { proposal: DraftProposal; applied: boolean; onApply: () => void }) {
+  return (
+    <div className="w-full rounded-xl border bg-card p-3 text-sm shadow-xs" data-testid="ticket-proposal">
+      <p className="mb-1.5 text-xs font-medium tracking-wide text-muted-foreground uppercase">Suggested edit</p>
+      <p className="font-medium break-words">{proposal.title}</p>
+      {proposal.summary && <p className="mt-1 break-words whitespace-pre-wrap text-muted-foreground">{proposal.summary}</p>}
+      {proposal.acceptance.length > 0 && (
+        <ul className="mt-2 space-y-1">
+          {proposal.acceptance.map((a, i) => (
+            <li key={i} className="flex items-start gap-2">
+              <span aria-hidden className="mt-0.5 size-4 shrink-0 rounded-[4px] border border-input" />
+              <span className="break-words">{a}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {proposal.context && <p className="mt-2 break-words whitespace-pre-wrap text-xs text-muted-foreground">{proposal.context}</p>}
+      <Button
+        type="button"
+        size="sm"
+        variant={applied ? 'secondary' : 'default'}
+        disabled={applied}
+        onClick={onApply}
+        data-testid="ticket-apply"
+        className="mt-3 max-sm:h-10"
+      >
+        {applied ? <CheckIcon /> : <SparklesIcon />}
+        {applied ? 'Applied' : 'Apply to form'}
+      </Button>
+    </div>
+  )
+}

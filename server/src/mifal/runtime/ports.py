@@ -128,6 +128,10 @@ class GitHub(Protocol):
         """Create missing labels (existing ones are left untouched)."""
         ...
 
+    def create_issue(self, title: str, body: str, labels: list[str]) -> GhIssue:
+        """Open a new issue with these labels (which must exist)."""
+        ...
+
     def add_labels(self, number: int, labels: list[str]) -> None: ...
 
     def remove_labels(self, number: int, labels: list[str]) -> None:

@@ -1399,6 +1399,56 @@ class ClaimIssueRequest(BaseModel):
     workflow: WorkflowId
 
 
+MAX_NEW_ISSUE_TITLE = 256
+MAX_NEW_ISSUE_BODY = 60_000
+
+
+class CreateIssueRequest(BaseModel):
+    """`POST /issues` body: a new GitHub issue from the board's "New ticket" dialog."""
+
+    title: str = Field(min_length=1, max_length=MAX_NEW_ISSUE_TITLE)
+    body: str = Field("", max_length=MAX_NEW_ISSUE_BODY)
+    #: True: claim it for `workflow` and queue a run (lands in Ready); False: leave it in the Backlog
+    start: bool = False
+    workflow: WorkflowId | None = None  # the board it is created from (default: the first active workflow)
+
+
+class CreatedIssue(BaseModel):
+    number: int
+    url: str = ""
+    started: bool = False
+    workflow: str | None = None
+
+
+class DraftChatMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(max_length=20_000)
+
+
+class DraftProposal(BaseModel):
+    """A suggested rewrite of the ticket draft (the planner's structured output)."""
+
+    title: str = Field(max_length=MAX_NEW_ISSUE_TITLE)
+    summary: str = ""
+    acceptance: list[str] = Field(default_factory=list)
+    context: str = ""
+
+
+class DraftChatRequest(BaseModel):
+    """`POST /issues/draft/chat` body: stateless; the client sends the draft and the conversation so far."""
+
+    title: str = Field("", max_length=MAX_NEW_ISSUE_TITLE)
+    summary: str = Field("", max_length=MAX_NEW_ISSUE_BODY)
+    acceptance: list[str] = Field(default_factory=list, max_length=50)
+    context: str = Field("", max_length=MAX_NEW_ISSUE_BODY)
+    messages: list[DraftChatMessage] = Field(default_factory=list, max_length=30)
+
+
+class DraftChatResponse(BaseModel):
+    reply: str
+    proposal: DraftProposal | None = None
+
+
 class MoveIssueRequest(BaseModel):
     """`POST /issues/{n}/move` body (docs/workflows.md §4)."""
 

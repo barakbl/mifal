@@ -1,0 +1,142 @@
+"""The board's "New ticket" chat: a one-shot planner-style agent that reviews a ticket draft and proposes a better one.
+
+Stateless: the client sends the draft and the conversation so far; nothing is stored except a trace in a scratch dir.
+The agent has no tools and no access to the repo (cheap, and nothing it reads can leak into a ticket)."""
+
+from __future__ import annotations
+
+import logging
+import re
+import uuid
+from typing import Any
+
+from pydantic import BaseModel, Field, ValidationError
+
+from . import envvars
+from .config import Project
+from .runtime.paths import OUTPUT_MD, PROMPT_MD
+from .runtime.ports import AgentRequest, AgentResult, AgentRunner
+from .runtime.redact import Redactor, allowed_values
+from .runtime.roles import _schema_of
+from .runtime.trace import TraceWriter
+from .schemas import DraftChatRequest, DraftChatResponse, DraftProposal, RuntimeSettings
+
+log = logging.getLogger("mifal.draft_chat")
+
+DRAFT_MAX_TURNS = 3
+DRAFT_TIMEOUT_S = 120
+DRAFT_BUDGET_USD = 0.25
+_KEEP_RUNS = 20
+
+SYSTEM_PROMPT = (
+    "You are the planner of a software team, helping a person write a good ticket (a GitHub issue) before it is "
+    "queued for an AI coding workflow. The ticket template has: a title, a summary, a checklist of acceptance "
+    "criteria (each item one verifiable outcome) and optional context (links, constraints, repro steps).\n\n"
+    "Each turn you get the current draft and the conversation. Then:\n"
+    "- Fix typos and grammar, keep the author's meaning and language.\n"
+    "- Find what is missing for someone to do the work (scope, expected behaviour, repro steps for a bug, "
+    "acceptance criteria) and say so in `reply`. Ask at most two short questions when you really cannot guess.\n"
+    "- Reformat into the template, and summarize rambling text. Make the title short and specific.\n"
+    "- Never invent facts, file names or requirements the author did not give; flag gaps instead.\n"
+    "- `proposal` is the complete improved ticket (title, summary, acceptance items, context) that replaces the "
+    "form if the person accepts it. Use null when the draft is already good or when you only ask a question.\n"
+    "- `reply` is a short, friendly message (a few lines) explaining what you changed or need.\n"
+    "Answer only through the structured output."
+)
+
+
+class _Output(BaseModel):
+    reply: str
+    proposal: DraftProposal | None = Field(default=None)
+
+
+OUTPUT_SCHEMA: dict[str, Any] = _schema_of(_Output)
+
+
+class DraftChatError(RuntimeError):
+    """The agent run failed or returned something unusable."""
+
+
+def build_prompt(req: DraftChatRequest) -> str:
+    items = "\n".join(f"- [ ] {a}" for a in req.acceptance if a.strip()) or "(none)"
+    parts = [
+        "# Current draft",
+        f"Title: {req.title.strip() or '(empty)'}",
+        f"## Summary\n{req.summary.strip() or '(empty)'}",
+        f"## Acceptance criteria\n{items}",
+        f"## Context\n{req.context.strip() or '(empty)'}",
+    ]
+    if req.messages:
+        parts.append("# Conversation")
+        parts += [f"{'Person' if m.role == 'user' else 'Planner'}: {m.content}" for m in req.messages]
+    else:
+        parts.append("The person opened the chat without a message: review the draft and propose improvements.")
+    return "\n\n".join(parts)
+
+
+def _redactor(project: Project, settings: RuntimeSettings) -> Redactor:
+    try:
+        return Redactor(extra_values=allowed_values(envvars.allowed_env(project)))
+    except Exception:  # noqa: BLE001
+        return Redactor()
+
+
+def _prune(root: Any) -> None:
+    runs = sorted((p for p in root.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime)
+    for old in runs[:-_KEEP_RUNS]:
+        for f in sorted(old.rglob("*"), reverse=True):
+            f.unlink() if f.is_file() else f.rmdir()
+        old.rmdir()
+
+
+_WS_RE = re.compile(r"\s+")
+
+
+def _clean(proposal: DraftProposal) -> DraftProposal:
+    return proposal.model_copy(update={
+        "title": _WS_RE.sub(" ", proposal.title).strip(),
+        "summary": proposal.summary.strip(),
+        "acceptance": [a.strip() for a in proposal.acceptance if a.strip()],
+        "context": proposal.context.strip(),
+    })
+
+
+async def run_draft_chat(
+    project: Project, settings: RuntimeSettings, agents: AgentRunner, req: DraftChatRequest
+) -> DraftChatResponse:
+    """One agent call. Raises `DraftChatError` when the agent fails or its output does not validate."""
+    root = project.root / ".mifal" / "runtime" / "draft-chat"
+    run_dir = root / uuid.uuid4().hex[:12]
+    run_dir.mkdir(parents=True, exist_ok=True)
+    red = _redactor(project, settings)
+    prompt = build_prompt(req)
+    red.write_text(run_dir / PROMPT_MD, SYSTEM_PROMPT + "\n\n---\n\n" + prompt)
+    writer = TraceWriter(run_dir, red)
+    try:
+        areq = AgentRequest(
+            step_dir=run_dir, cwd=run_dir, role="planner", agent_file=None, node_name="Draft chat",
+            system_prompt=SYSTEM_PROMPT, prompt=prompt, model=settings.default_model, tools=[],
+            max_turns=DRAFT_MAX_TURNS, timeout_s=DRAFT_TIMEOUT_S, max_budget_usd=DRAFT_BUDGET_USD,
+            output_schema=OUTPUT_SCHEMA, effort="low", ticket="draft-chat",
+        )
+        result: AgentResult = await agents.run(areq, writer.sink)
+    finally:
+        writer.close()
+    try:
+        _prune(root)
+    except OSError as exc:  # housekeeping only
+        log.info("draft chat: cannot prune old runs: %s", exc)
+    if result.status != "ok":
+        raise DraftChatError(result.error or f"The planner ended with status {result.status}")
+    try:
+        out = _Output.model_validate(result.structured or {})
+    except ValidationError as exc:
+        raise DraftChatError("The planner returned an answer that could not be read") from exc
+    red.write_text(run_dir / OUTPUT_MD, out.reply)
+    reply = red.text(out.reply).strip()
+    proposal = _clean(out.proposal) if out.proposal is not None else None
+    if proposal is not None:
+        proposal = DraftProposal.model_validate_json(red.text(proposal.model_dump_json()))
+        if not proposal.title:
+            proposal = None
+    return DraftChatResponse(reply=reply or "Here is a suggestion.", proposal=proposal)
