@@ -364,6 +364,8 @@ export interface RunRecord {
   started_at: string | null
   finished_at: string | null
   duration_ms: number | null
+  /** how Claude billed the run; null/absent = unknown (shown like credits). `cost_usd` is then the API-equivalent price */
+  billing?: 'api' | 'subscription' | null
   cost_usd: number
   tokens: TokenUsage
   steps: StepRecord[]

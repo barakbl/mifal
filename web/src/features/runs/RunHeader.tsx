@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   BookOpenIcon, ChevronDownIcon, CircleAlertIcon, ClockIcon, CoinsIcon, ExternalLinkIcon, FolderIcon, GitBranchIcon, GitPullRequestIcon,
-  HourglassIcon, MessageSquareReplyIcon, PlayIcon, RotateCcwIcon, SquareIcon, StepForwardIcon, TimerIcon,
+  HourglassIcon, InfoIcon, MessageSquareReplyIcon, PlayIcon, RotateCcwIcon, SquareIcon, StepForwardIcon, TimerIcon,
 } from 'lucide-react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
@@ -131,6 +131,7 @@ export function RunHeader({
   const waited = runWaitedMs(r, now)
   const t = r.tokens
   const totalTokens = t.input + t.output
+  const subscription = r.billing === 'subscription'
   const kind = KIND_LABEL[r.kind]
   const err = r.error ? describeError(r.error) : null
   const terminal = r.status === 'failed' || r.status === 'cancelled'
@@ -196,7 +197,13 @@ export function RunHeader({
             <span data-testid="run-waited">{formatDuration(waited)}</span>
           </Stat>
         )}
-        <Stat icon={CoinsIcon} label="Cost">{formatCost(r.cost_usd)}</Stat>
+        {subscription ? (
+          <Stat icon={CoinsIcon} label="Billing">
+            <Badge variant="secondary" data-testid="run-billing">Subscription</Badge>
+          </Stat>
+        ) : (
+          <Stat icon={CoinsIcon} label="Cost">{formatCost(r.cost_usd)}</Stat>
+        )}
         <Tip label={
           <span className="grid grid-cols-[auto_auto] gap-x-3 font-mono">
             <span>input</span><span className="text-right">{t.input.toLocaleString()}</span>
@@ -209,6 +216,16 @@ export function RunHeader({
             <span className="font-mono text-foreground/90 tabular-nums">{formatTokens(totalTokens)}</span> tokens
           </span>
         </Tip>
+        {subscription && (
+          <Tip label={<span data-testid="run-billing-tip">Would have cost {formatCost(r.cost_usd)} on the API usage plan</span>}>
+            <span
+              tabIndex={0} role="img" data-testid="run-billing-info" aria-label={`API price: ${formatCost(r.cost_usd)}`}
+              className="inline-flex cursor-default items-center rounded text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+            >
+              <InfoIcon className="size-3.5" aria-hidden />
+            </span>
+          </Tip>
+        )}
         {r.branch && (
           <span className="inline-flex min-w-0 items-center gap-1 text-sm text-muted-foreground">
             <GitBranchIcon className="size-3.5 shrink-0" aria-hidden />

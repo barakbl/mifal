@@ -295,6 +295,7 @@ class AgentResult:
     session_id: str | None = None
     duration_ms: int = 0
     model: str | None = None
+    billing: Literal["api", "subscription"] | None = None  # how Claude billed this step (None = unknown)
 
 
 #: called for every trace entry, in order. The sink (runtime.trace.TraceWriter) assigns `seq`/`ts` if unset,
