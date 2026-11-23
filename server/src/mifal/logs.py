@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextvars
 import json
 import logging
+import re
 import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -41,12 +42,25 @@ def repo_context(repo_id: str | None) -> Iterator[None]:
         current_repo.reset(token)
 
 
+#: `/api/repos/<id>/…` request paths name their repo
+_REPO_PATH_RE = re.compile(r"^/api/repos/([^/?#]+)")
+
+
+def _repo_of_access(record: logging.LogRecord) -> str | None:
+    """The repo of a uvicorn access line (args: client, method, path, http version, status), from its URL."""
+    args = record.args
+    if record.name != "uvicorn.access" or not isinstance(args, tuple) or len(args) < 3:
+        return None
+    m = _REPO_PATH_RE.match(str(args[2]))
+    return m.group(1) if m else None
+
+
 class RepoFilter(logging.Filter):
-    """Stamps `record.repo` from `current_repo` (unless a caller already set it via `extra=`)."""
+    """Stamps `record.repo`: a caller's `extra=`, else `current_repo`, else (request lines) the repo in the URL."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         if getattr(record, "repo", None) is None:
-            record.repo = current_repo.get()
+            record.repo = current_repo.get() or _repo_of_access(record)
         return True
 
 

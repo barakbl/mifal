@@ -51,6 +51,45 @@ def test_routing_by_repo(home):
     assert entry["message"] == "for tvil" and entry["repo"] == "tvil"
 
 
+def test_access_lines_route_by_url(home, monkeypatch):
+    logs.setup(home)
+    access = logging.getLogger("uvicorn.access")
+    monkeypatch.setattr(access, "level", logging.INFO)  # uvicorn sets this when it serves
+    access.info('%s - "%s %s HTTP/%s" %d', "127.0.0.1:1", "GET", "/api/repos/tvil/logs?level=INFO", "1.1", 200)
+    access.info('%s - "%s %s HTTP/%s" %d', "127.0.0.1:1", "GET", "/api/repos", "1.1", 200)
+    access.info('%s - "%s %s HTTP/%s" %d', "127.0.0.1:1", "GET", "/api/repos/..%2Fevil/x", "1.1", 200)
+    tvil = _lines(home / "logs" / "tvil.log")
+    assert len(tvil) == 1 and "/api/repos/tvil/logs" in tvil[0]["message"] and tvil[0]["repo"] == "tvil"
+    server = _lines(home / "logs" / "server.log")
+    assert len(server) == 2 and all(e["repo"] is None for e in server)  # list endpoint + invalid id
+    assert sorted(f.name for f in (home / "logs").iterdir()) == ["server.log", "tvil.log"]
+
+
+def test_explicit_repo_extra_wins(home):
+    logs.setup(home)
+    with logs.repo_context("tvil"):
+        logging.getLogger("mifal.hub").info("repo %s: x", "web", extra={"repo": "web"})
+    assert _lines(home / "logs" / "web.log")[0]["message"] == "repo web: x"
+    assert not (home / "logs" / "tvil.log").exists()
+
+
+def test_run_events_reach_the_repo_log(home, project):
+    from mifal.runtime.paths import RuntimePaths
+    from mifal.runtime.runindex import append_event
+
+    logs.setup(home)
+    paths = RuntimePaths(project)
+    with logs.repo_context("tvil"):
+        append_event(paths, "7", 2, "step.finished", "Coder finished")
+        append_event(paths, "7", 2, "limit.hit", "Agent hit its turn limit")
+    entries = _lines(home / "logs" / "tvil.log")
+    assert [(e["logger"], e["level"], e["message"]) for e in entries] == [
+        ("mifal.run", "INFO", "#7 run 2: step.finished: Coder finished"),
+        ("mifal.run", "WARNING", "#7 run 2: limit.hit: Agent hit its turn limit"),
+    ]
+    assert len(paths.events("7", 2).read_text().splitlines()) == 2  # events.jsonl unchanged
+
+
 def test_setup_is_idempotent(home):
     logs.setup(home)
     logs.setup(home)

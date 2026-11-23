@@ -5,7 +5,8 @@ mifal writes structured, rotating logs. The webapp shows them under **Logs** in 
 ## Files
 
 - `<MIFAL_HOME>/logs/<repo-id>.log` has the records that belong to a repo (`mifal.log`, `tvil.log`, ...).
-- `<MIFAL_HOME>/logs/server.log` has everything else, including uvicorn's own `uvicorn.error` and `uvicorn.access`.
+- `<MIFAL_HOME>/logs/server.log` has everything else, including `uvicorn.error` and the `uvicorn.access` lines of
+  requests that aren't for one repo.
 - Each file rotates at 5 MB and keeps 5 backups (`<name>.log.1` is the newest).
 
 Logs live in the home folder rather than in `<repo>/.mifal/`, so they survive removing or moving a repo.
@@ -25,9 +26,22 @@ One JSON object per line (UTF-8):
 
 ## Attribution
 
-Loggers are shared, so the repo comes from the `mifal.logs.current_repo` context variable. The runtime sets it when a
-repo's engine starts (its loops and runs inherit it) and the repo-scoped API dependency sets it for each request.
-Records logged outside both go to `server.log`.
+Loggers are shared, so a record's repo is resolved in this order:
+
+1. an explicit `extra={"repo": id}` (the hub's per-repo lines use this);
+2. the `mifal.logs.current_repo` context variable. The runtime sets it for its whole start (reindex, recovery, the
+   startup line) and its loops and runs inherit it; the repo-scoped API dependency sets it for each request;
+3. for a `uvicorn.access` line, the repo in the request path (`/api/repos/<id>/…`).
+
+Records with none of these go to `server.log`.
+
+## What a repo's log contains
+
+- the runtime's own lines: start, recovery, sync and scheduler warnings and errors;
+- one line per run event (logger `mifal.run`): `#<ticket> run <seq>: <type>: <message>`, at `WARNING` for `error` and
+  `limit.hit` and `INFO` otherwise. The message is redacted like `events.jsonl`, which stays the full record of a run;
+- the hub's per-repo lines (migrations, profile checks, fetch failures);
+- the API requests for that repo.
 
 ## API
 

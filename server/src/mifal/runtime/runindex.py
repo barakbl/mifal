@@ -17,6 +17,8 @@ from .paths import STEP_JSON, RuntimePaths
 from .redact import project_redactor
 
 log = logging.getLogger("mifal.runtime")
+event_log = logging.getLogger("mifal.run")
+_WARN_EVENTS = frozenset({"error", "limit.hit"})
 
 
 def now_iso() -> str:
@@ -38,8 +40,12 @@ def append_event(paths: RuntimePaths, ticket: str, seq: int, type_: str, message
     ev = RunEvent(ts=now_iso(), type=type_, message=message, data=data)  # type: ignore[arg-type]
     path = paths.events(ticket, seq)
     path.parent.mkdir(parents=True, exist_ok=True)
+    redactor = project_redactor(paths.project)
     with path.open("a", encoding="utf-8") as fh:
-        fh.write(project_redactor(paths.project).text(ev.model_dump_json()) + "\n")
+        fh.write(redactor.text(ev.model_dump_json()) + "\n")
+    # the repo's log gets one line per run event (the repo comes from the caller's log context)
+    level = logging.WARNING if type_ in _WARN_EVENTS else logging.INFO
+    event_log.log(level, "#%s run %s: %s: %s", ticket, seq, type_, redactor.text(message))
 
 
 def is_review_run(status: str, started_at: object) -> bool:

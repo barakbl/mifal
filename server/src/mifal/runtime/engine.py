@@ -248,18 +248,18 @@ class Runtime:
             except Exception:  # noqa: BLE001 - best effort; the sync loop resolves it properly
                 self._repo = None
         owner, info = await asyncio.to_thread(acquire_lock, self.paths, self.mode)
-        if owner:
-            self._lock_info = info
-            await asyncio.to_thread(self.index.reindex)
-            recover_interrupted(self.paths, self.index)
-            with repo_context(self.repo_key):  # the loops (and the runs they spawn) inherit the repo for logging
+        # everything the start logs, and the loops (and the runs they spawn), belong to this repo's log
+        with repo_context(self.repo_key):
+            if owner:
+                self._lock_info = info
+                await asyncio.to_thread(self.index.reindex)
+                recover_interrupted(self.paths, self.index)
                 self._loops = [asyncio.create_task(self._sync_loop()), asyncio.create_task(self._scheduler_loop())]
-            log.info("runtime started (%s) for %s", self.mode, self.project.root)
-        else:
-            self._external = info
-            with repo_context(self.repo_key):
+                log.info("runtime started (%s) for %s", self.mode, self.project.root)
+            else:
+                self._external = info
                 self._loops = [asyncio.create_task(self._observer_loop())]
-            log.info("runtime is an observer; owner: %s", info.describe())
+                log.info("runtime is an observer; owner: %s", info.describe())
         self.bus.runtime()
         self.bus.board()
 
