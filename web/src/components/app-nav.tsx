@@ -1,9 +1,9 @@
-import { BookOpenIcon, KanbanSquareIcon, LayoutGridIcon, SettingsIcon, WorkflowIcon, type LucideIcon } from 'lucide-react'
+import { BookOpenIcon, KanbanSquareIcon, ScrollTextIcon, LayoutGridIcon, SettingsIcon, WorkflowIcon, type LucideIcon } from 'lucide-react'
 import { Link, useLocation } from 'react-router'
 import { repoPath, useOptionalRepoId, useRepos } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 
-export type NavKey = 'overview' | 'board' | 'workflows' | 'knowledge' | 'settings'
+export type NavKey = 'overview' | 'board' | 'workflows' | 'knowledge' | 'logs' | 'settings'
 
 export interface NavItem {
   key: NavKey
@@ -23,6 +23,7 @@ export function navKeyOf(pathname: string): NavKey | null {
   const rest = m[1] ?? ''
   if (rest.startsWith('/workflows') || rest.startsWith('/factories') || rest.startsWith('/f/')) return 'workflows'
   if (rest.startsWith('/knowledge')) return 'knowledge'
+  if (rest.startsWith('/logs')) return 'logs'
   if (rest.startsWith('/settings')) return 'settings'
   return 'board'
 }
@@ -34,6 +35,7 @@ export function repoNavItems(repo: string | null, pending = 0): NavItem[] {
       { key: 'board', to: repoPath(repo), label: 'Board', icon: KanbanSquareIcon },
       { key: 'workflows', to: repoPath(repo, '/workflows'), label: 'Workflows', icon: WorkflowIcon },
       { key: 'knowledge', to: repoPath(repo, '/knowledge'), label: 'Knowledge', icon: BookOpenIcon, badge: pending },
+      { key: 'logs', to: repoPath(repo, '/logs'), label: 'Logs', icon: ScrollTextIcon },
       { key: 'settings', to: repoPath(repo, '/settings'), label: 'Settings', icon: SettingsIcon },
     ]
   }
@@ -51,8 +53,8 @@ export function tabBarItems(repo: string | null, lastRepo: string | null, pendin
   const target = repo ?? lastRepo
   const overview: NavItem = { key: 'overview', to: '/', label: 'Repos', icon: LayoutGridIcon }
   if (!target) return [overview, { key: 'settings', to: '/settings', label: 'Settings', icon: SettingsIcon }]
-  const [board, workflows, knowledge, settings] = repoNavItems(target, pending)
-  return [overview, board, workflows, knowledge, repo ? settings : { ...settings, to: '/settings' }]
+  const [board, workflows, knowledge, logs, settings] = repoNavItems(target, pending)
+  return [overview, board, workflows, knowledge, logs, repo ? settings : { ...settings, to: '/settings' }]
 }
 
 /** Last-used repo if it still exists, else null. */

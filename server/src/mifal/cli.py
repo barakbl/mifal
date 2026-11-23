@@ -154,6 +154,9 @@ class _ProgressLogger:
 async def _run_headless(home: Home, repos: list[str] | None, once: bool, timeout_s: float) -> int:
     from .hub import Hub
 
+    from . import logs
+
+    logs.setup(home.root)
     hub = Hub(home, mode="headless", only=set(repos) if repos else None)
     hub.bus.bind_loop(asyncio.get_running_loop())
     if repos:
