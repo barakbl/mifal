@@ -1,0 +1,66 @@
+---
+name: run
+description: Watch and drive a mifal run from Claude Code. Use when the user wants to follow the run behind a mifal board card or issue, answer the questions its User review step asks, approve or close it, cancel it or retry it.
+---
+
+# Watch and drive a mifal run
+
+This skill drives the run behind a mifal board card through the `mifal issue` CLI. The CLI talks to a running `mifal ui` server and never starts one. If a command says the server is unreachable, tell the user to run `mifal ui` and stop.
+
+Run the commands from inside the repo (it is detected from the current directory), or pass `--repo ID` (see `mifal repo list`).
+
+## 1. Find the issue and its state
+
+Ask the user for the issue number if they did not give one. Then:
+
+```
+mifal issue status <n>
+```
+
+It prints the latest run: status, every step with its status, and, if the run is waiting, the review kind, the instructions and the numbered questions. `--json` prints the raw run detail. `--step <id>` prints one step's output.
+
+## 2. Watch it
+
+Start the watcher with the **Monitor** tool (not a Bash loop, and do not poll):
+
+```
+mifal issue watch <n>
+```
+
+Use a long timeout. When the monitor expires and the run has not ended, start it again. Every stdout line is a notification:
+
+- `state: …` the state when the watch starts (or `reconnected: …` after the server dropped).
+- `step <id> (<name>) started | passed | failed: …`
+- `run #<n>/<seq> waiting at <step> (review: <kind>)`, followed by indented lines with the instructions and numbered questions.
+- `PR opened: <url>`
+- `run #<n>/<seq> succeeded | failed: … | cancelled`, then the watcher exits (0 for succeeded, 1 otherwise). A retry starts a new run; the watcher follows it.
+- `mifal server unreachable …` it is retrying by itself; no action needed unless it lasts.
+
+Add `--trace` only if the user wants to see what the agent is doing (one tool-call line every 2 seconds at most).
+
+## 3. When the run waits
+
+Read the review kind from the wait lines, then act:
+
+- **questions**: show the numbered questions to the user and collect their answers, then answer. If the user asked you to answer yourself, answer from the code, and say what you answered. Otherwise confirm the answers with the user first.
+
+  ```
+  mifal issue answer <n> --answer "first" --answer "" --answer "third" --note "optional note"
+  ```
+
+  One `--answer` per question, in order; `""` skips a question.
+- **verify** and **approval**: first summarize what is being reviewed. The wait lines give a `source step`; read its output with `mifal issue status <n> --step <source step>`. Then, after confirming with the user, either answer with a note (`mifal issue answer <n> --note "…"`, for example what to change) or close it (`mifal issue close <n> --note "…"`).
+- **environment**: explain the problem (the diagnosis and the env names it needs) and what the user can do about it. An empty answer (`mifal issue answer <n>`) means "Retry".
+
+If `answer` or `close` exits with code 2 the run is not waiting (somebody answered elsewhere); run `mifal issue status <n>` and carry on from there.
+
+## 4. When it ends
+
+On the final line, report the result: succeeded, failed (with the error) or cancelled, and the PR URL if there is one. For a failed run offer `mifal issue retry <n> --mode resume` (continue at the failed step) or `--mode scratch` (a fresh run).
+
+## Safety rules
+
+- **Confirm with the user before `mifal issue cancel` or `mifal issue close`.** Always.
+- Confirm before answering a review on the user's behalf, unless they asked you to answer.
+- Never run `answer`, `close`, `cancel` or `retry` unless the user asked you to drive the run. `status` and `watch` are always fine.
+- Inside mifal's own agents (`MIFAL_AGENT=1`) the CLI refuses those four commands (exit code 3). Do not try to get around it: an agent must not answer its own review.

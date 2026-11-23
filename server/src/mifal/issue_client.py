@@ -1,0 +1,444 @@
+"""Client side of `mifal issue …`: talk to a running `mifal ui` server, watch a run, format its state.
+
+Standard library only (`urllib`, a hand-written event-stream reader). The formatting is pure: run detail ->
+lines (`format_status`), previous run + current run -> lines (`diff_lines`), so it is tested without a server.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any, TextIO
+
+FINAL_STATUSES = ("succeeded", "failed", "cancelled")
+#: at most one `--trace` line this often (seconds)
+TRACE_INTERVAL_S = 2.0
+#: connect/read timeout for plain requests; the event stream has no read timeout beyond the server heartbeat
+REQUEST_TIMEOUT_S = 15.0
+STREAM_TIMEOUT_S = 60.0  # the server pings every 15 s; silence for this long means the connection is dead
+
+
+class ServerUnreachable(Exception):
+    """The mifal server did not answer (connection refused, dropped, timed out)."""
+
+
+class ApiError(Exception):
+    """The server answered with an error status."""
+
+    def __init__(self, status: int, detail: str, reason: str | None = None) -> None:
+        super().__init__(detail)
+        self.status = status
+        self.detail = detail
+        self.reason = reason
+
+
+class RepoSelectionError(Exception):
+    """No repo, or more than one, matched."""
+
+
+# -- repo + url -----------------------------------------------------------------------------------
+
+
+def server_url(port: int, override: str | None = None) -> str:
+    return (override or f"http://127.0.0.1:{port}").rstrip("/")
+
+
+def resolve_repo(repos: list[tuple[str, str]], cwd: Path, explicit: str | None = None) -> str:
+    """The repo id: `explicit`, else the one registered repo whose path contains `cwd`. `repos` = (id, path)."""
+    if explicit:
+        return explicit
+    here = cwd.resolve()
+    matches: list[str] = []
+    for repo_id, path in repos:
+        root = Path(path).resolve()
+        if here == root or root in here.parents:
+            matches.append(repo_id)
+    if not matches:
+        raise RepoSelectionError(
+            f"No registered repo contains {here}: run it inside a repo from `mifal repo list`, or pass --repo ID."
+        )
+    if len(matches) > 1:
+        raise RepoSelectionError(f"Several repos contain {here} ({', '.join(sorted(matches))}): pass --repo ID.")
+    return matches[0]
+
+
+# -- HTTP -----------------------------------------------------------------------------------------
+
+
+class Client:
+    def __init__(self, base_url: str, repo: str) -> None:
+        self.base = base_url.rstrip("/")
+        self.repo = repo
+
+    def _url(self, path: str) -> str:
+        return f"{self.base}/api/repos/{urllib.parse.quote(self.repo)}{path}"
+
+    def request(self, method: str, path: str, body: Any = None) -> Any:
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(self._url(path), data=data, method=method)
+        req.add_header("Accept", "application/json")
+        if data is not None:
+            req.add_header("Content-Type", "application/json")
+        try:
+            with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT_S) as resp:
+                raw = resp.read()
+        except urllib.error.HTTPError as exc:
+            raise _api_error(exc) from exc
+        except (urllib.error.URLError, OSError) as exc:
+            raise ServerUnreachable(str(getattr(exc, "reason", exc))) from exc
+        return json.loads(raw) if raw else None
+
+    def get(self, path: str) -> Any:
+        return self.request("GET", path)
+
+    def post(self, path: str, body: Any = None) -> Any:
+        return self.request("POST", path, body if body is not None else {})
+
+    def latest_run(self, number: int) -> dict[str, Any] | None:
+        """The run detail of the issue's newest run (highest seq), or None when it has no run yet."""
+        runs = self.get(f"/runs?ticket={number}")
+        if not runs:
+            return None
+        seq = max(int(r["seq"]) for r in runs)
+        return self.get(f"/runs/{number}/{seq}")
+
+    def events(self) -> Iterator[dict[str, Any]]:
+        """Connect to the global event stream (`GET /api/events`) now; the iterator ends when the connection ends."""
+        req = urllib.request.Request(f"{self.base}/api/events", headers={"Accept": "text/event-stream"})
+        try:
+            resp = urllib.request.urlopen(req, timeout=STREAM_TIMEOUT_S)
+        except urllib.error.HTTPError as exc:
+            raise _api_error(exc) from exc
+        except (urllib.error.URLError, OSError) as exc:
+            raise ServerUnreachable(str(getattr(exc, "reason", exc))) from exc
+        return _read_events(resp)
+
+
+def _read_events(resp: Any) -> Iterator[dict[str, Any]]:
+    with resp:
+        try:
+            yield from parse_sse(iter(resp.readline, b""))
+        except (OSError, ValueError) as exc:  # reset / timeout / closed mid-read
+            raise ServerUnreachable(str(exc)) from exc
+
+
+def _api_error(exc: urllib.error.HTTPError) -> ApiError:
+    detail, reason = exc.reason or f"HTTP {exc.code}", None
+    try:
+        body = json.loads(exc.read() or b"{}")
+        if isinstance(body, dict):
+            raw = body.get("detail")
+            detail = raw if isinstance(raw, str) else (json.dumps(raw) if raw is not None else detail)
+            reason = body.get("reason")
+    except (ValueError, OSError):
+        pass
+    return ApiError(exc.code, str(detail), reason)
+
+
+def parse_sse(lines: Iterator[bytes]) -> Iterator[dict[str, Any]]:
+    """Decode `data:` frames (JSON objects) from raw event-stream lines; comments and bad frames are skipped."""
+    data: list[str] = []
+    for raw in lines:
+        line = raw.decode("utf-8", "replace").rstrip("\r\n")
+        if line == "":  # end of a frame
+            if data:
+                try:
+                    event = json.loads("\n".join(data))
+                except ValueError:
+                    event = None
+                if isinstance(event, dict):
+                    yield event
+            data = []
+        elif line.startswith("data:"):
+            data.append(line[5:].removeprefix(" "))
+        # ": ping" comments and other fields are ignored
+
+
+# -- formatting (pure) ----------------------------------------------------------------------------
+
+
+def _record(detail: dict[str, Any]) -> dict[str, Any]:
+    return detail["record"] if "record" in detail else detail
+
+
+def _one_line(text: str, limit: int = 160) -> str:
+    flat = " ".join(str(text).split())
+    return flat if len(flat) <= limit else flat[: limit - 1] + "…"
+
+
+def _label(rec: dict[str, Any]) -> str:
+    return f"run #{rec['ticket']}/{rec['seq']}"
+
+
+def _step_name(step: dict[str, Any]) -> str:
+    name = step.get("node_name")
+    return f"{step['id']} ({name})" if name else step["id"]
+
+
+def _waiting_step(rec: dict[str, Any]) -> dict[str, Any] | None:
+    wanted = rec.get("waiting_step")
+    steps = rec.get("steps") or []
+    if wanted:
+        for s in steps:
+            if s.get("id") == wanted:
+                return s
+    for s in reversed(steps):
+        if s.get("status") == "waiting" and s.get("review"):
+            return s
+    return None
+
+
+def review_lines(step: dict[str, Any], indent: str = "  ") -> list[str]:
+    """What a waiting User review asks: kind, instructions, the numbered questions."""
+    review = step.get("review") or {}
+    kind = review.get("kind", "?")
+    lines = [f"{indent}review: {kind}"]
+    if review.get("instructions"):
+        lines.append(f"{indent}instructions: {_one_line(review['instructions'], 400)}")
+    if review.get("source_step"):
+        lines.append(f"{indent}source step: {review['source_step']}")
+    if kind == "environment":
+        if review.get("env_needed"):
+            lines.append(f"{indent}env needed: {', '.join(review['env_needed'])}")
+        if review.get("diagnosis_md"):
+            lines.append(f"{indent}diagnosis: {_one_line(review['diagnosis_md'], 400)}")
+    for i, q in enumerate(review.get("questions") or [], 1):
+        lines.append(f"{indent}{i}. {_one_line(q, 400)}")
+    return lines
+
+
+def _error_text(err: dict[str, Any] | None) -> str:
+    if not err:
+        return ""
+    msg = _one_line(err.get("message") or "")
+    return f"{err.get('reason', 'error')}: {msg}" if msg else str(err.get("reason", "error"))
+
+
+def format_status(detail: dict[str, Any]) -> list[str]:
+    """`mifal issue status`: the run, its steps and, when waiting, the review it waits at."""
+    rec = _record(detail)
+    issue = rec.get("issue") or {}
+    head = f"{_label(rec)}: {rec['status']}"
+    if issue.get("title"):
+        head += f" - {issue['title']}"
+    lines = [head]
+    if rec.get("workflow_id"):
+        lines.append(f"workflow: {rec['workflow_id']} v{rec.get('workflow_version') or '?'}")
+    if rec.get("pr"):
+        lines.append(f"PR: {rec['pr']['url']}")
+    if rec.get("error"):
+        lines.append(f"error: {_error_text(rec['error'])}")
+    steps = rec.get("steps") or []
+    if steps:
+        lines.append("steps:")
+    for s in steps:
+        extra = ""
+        if s["status"] == "failed" and s.get("error"):
+            extra = f" - {_error_text(s['error'])}"
+        elif s.get("summary") and s["status"] != "waiting":
+            extra = f" - {_one_line(s['summary'], 100)}"
+        lines.append(f"  {_step_name(s)}: {s['status']}{extra}")
+    if rec["status"] == "waiting":
+        waiting = _waiting_step(rec)
+        if waiting is not None:
+            lines.append(f"waiting at {_step_name(waiting)}")
+            lines.extend(review_lines(waiting))
+        else:
+            lines.append("waiting")
+    return lines
+
+
+def state_lines(detail: dict[str, Any], *, header: str = "state") -> list[str]:
+    """What `watch` prints on start and after a reconnect: one summary line (+ the wait, if waiting)."""
+    rec = _record(detail)
+    steps = rec.get("steps") or []
+    current = [s for s in steps if s["status"] == "running"]
+    done = sum(1 for s in steps if s["status"] == "succeeded")
+    if rec["status"] in FINAL_STATUSES:
+        return final_lines(rec)
+    bits = [f"{header}: {_label(rec)} {rec['status']}"]
+    if current:
+        bits.append("at " + ", ".join(_step_name(s) for s in current))
+    if steps:
+        bits.append(f"{done}/{len(steps)} steps done")
+    lines = [" · ".join(bits)]
+    if rec.get("pr"):
+        lines.append(f"PR opened: {rec['pr']['url']}")
+    if rec["status"] == "waiting":
+        lines.extend(wait_lines(rec))
+    return lines
+
+
+def wait_lines(rec: dict[str, Any]) -> list[str]:
+    waiting = _waiting_step(rec)
+    if waiting is None:
+        return [f"{_label(rec)} waiting"]
+    review = waiting.get("review") or {}
+    lines = [f"{_label(rec)} waiting at {_step_name(waiting)} (review: {review.get('kind', '?')})"]
+    rest = review_lines(waiting)[1:]  # the kind is on the first line
+    lines.extend(rest)
+    return lines
+
+
+def final_lines(rec: dict[str, Any]) -> list[str]:
+    status = rec["status"]
+    line = f"{_label(rec)} {status}"
+    if status != "succeeded" and rec.get("error"):
+        line += f": {_error_text(rec['error'])}"
+    out = [line]
+    if rec.get("pr"):
+        out.append(f"PR: {rec['pr']['url']}")
+    return out
+
+
+def diff_lines(prev: dict[str, Any] | None, cur: dict[str, Any]) -> list[str]:
+    """The meaningful changes from `prev` to `cur` (both run records or run details), one short line each.
+
+    `prev` is None or another run (a retry's new seq): then nothing is diffed; the caller prints the state.
+    """
+    c = _record(cur)
+    p = _record(prev) if prev is not None else None
+    if p is None or p["seq"] != c["seq"] or p["ticket"] != c["ticket"]:
+        return []
+    lines: list[str] = []
+    before = {s["id"]: s["status"] for s in p.get("steps") or []}
+    for s in c.get("steps") or []:
+        old, new = before.get(s["id"]), s["status"]
+        if old == new:
+            continue
+        name = _step_name(s)
+        if new == "running":
+            lines.append(f"step {name} started")
+        elif new == "succeeded":
+            lines.append(f"step {name} passed")
+        elif new == "failed":
+            err = _error_text(s.get("error"))
+            lines.append(f"step {name} failed" + (f": {err}" if err else ""))
+        elif new in ("cancelled", "interrupted"):
+            lines.append(f"step {name} {new}")
+    if c["status"] == "waiting" and (p["status"] != "waiting" or p.get("waiting_step") != c.get("waiting_step")):
+        lines.extend(wait_lines(c))
+    elif c["status"] == "interrupted" and p["status"] != "interrupted":
+        lines.append(f"{_label(c)} interrupted (`mifal issue retry` starts it again)")
+    if c.get("pr") and not p.get("pr"):
+        lines.append(f"PR opened: {c['pr']['url']}")
+    if c["status"] in FINAL_STATUSES and p["status"] != c["status"]:
+        lines.extend(final_lines(c))
+    return lines
+
+
+def tool_summary(entry: dict[str, Any]) -> str | None:
+    """A one-line summary of a trace entry that is a tool call, else None."""
+    if entry.get("kind") != "tool_use":
+        return None
+    tool = entry.get("tool") or "tool"
+    inp = entry.get("input") or {}
+    for key in ("command", "file_path", "path", "pattern", "url", "description"):
+        if inp.get(key):
+            return f"tool: {tool} {_one_line(str(inp[key]), 100)}"
+    return f"tool: {tool}"
+
+
+# -- watch ----------------------------------------------------------------------------------------
+
+
+def exit_code_for(status: str) -> int:
+    return 0 if status == "succeeded" else 1
+
+
+def watch(
+    client: Client,
+    number: int,
+    out: TextIO,
+    *,
+    trace: bool = False,
+    backoff: tuple[float, ...] = (1.0, 2.0, 5.0, 10.0),
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> int:
+    """Print one line per meaningful change of the issue's run until it reaches a final status.
+
+    Returns 0 for `succeeded`, 1 for `failed`/`cancelled`. Reconnects (with backoff) when the server or the
+    stream drops, and follows a retry to the issue's new run.
+    """
+    ticket = str(number)
+
+    def emit(lines: list[str]) -> None:
+        for line in lines:
+            out.write(line + "\n")
+        out.flush()
+
+    prev: dict[str, Any] | None = None
+    announced_down = False
+    failures = 0
+    first = True
+    while True:
+        try:
+            # subscribe first, then read the state, so no change falls in between
+            events = client.events()
+            detail = client.latest_run(number)
+            announced_down, failures = False, 0
+            header = "state" if first else "reconnected"
+            first = False
+            if detail is None:
+                emit([f"state: issue #{number} has no run yet"])
+                prev = None
+            else:
+                rec = _record(detail)
+                if prev is not None and (prev["seq"], prev["ticket"]) != (rec["seq"], rec["ticket"]):
+                    emit([f"new run: {_label(rec)} (a retry)"])
+                    emit(state_lines(detail, header="state")[1:])
+                else:
+                    emit(state_lines(detail, header=header))
+                prev = rec
+                if rec["status"] in FINAL_STATUSES:
+                    return exit_code_for(rec["status"])
+            offsets: dict[str, int] = {}
+            last_trace = -TRACE_INTERVAL_S
+            for event in events:
+                if event.get("repo") not in (None, client.repo) or str(event.get("ticket", ticket)) != ticket:
+                    continue
+                kind = event.get("type")
+                if kind in ("run", "step"):
+                    detail = client.latest_run(number)
+                    if detail is None:
+                        continue
+                    rec = _record(detail)
+                    if prev is None or (prev["seq"], prev["ticket"]) != (rec["seq"], rec["ticket"]):
+                        if prev is not None:
+                            emit([f"new run: {_label(rec)} (a retry)"])
+                        emit(state_lines(detail, header="state")[1:] if prev is not None else state_lines(detail))
+                    else:
+                        emit(diff_lines(prev, rec))
+                    prev = rec
+                    if rec["status"] in FINAL_STATUSES:
+                        return exit_code_for(rec["status"])
+                elif kind == "trace" and trace and prev is not None and "step" in event:
+                    now = clock()
+                    if now - last_trace < TRACE_INTERVAL_S or event.get("agent") is not None:
+                        continue
+                    step, seq = event["step"], event.get("seq", prev["seq"])
+                    if seq != prev["seq"]:
+                        continue
+                    start = offsets.get(step, max(int(event.get("offset", 0)) - 1, 0))
+                    page = client.get(f"/runs/{ticket}/{seq}/steps/{step}/trace?offset={start}")
+                    offsets[step] = int(page.get("next_offset", start))
+                    summaries = [s for s in map(tool_summary, page.get("entries") or []) if s]
+                    if summaries:
+                        last_trace = now
+                        emit([summaries[-1]])
+            raise ServerUnreachable("event stream ended")
+        except (ServerUnreachable, ApiError) as exc:
+            if isinstance(exc, ApiError) and exc.status in (400, 401, 403, 404):
+                emit([f"error: {exc.detail}"])
+                return 1
+            if not announced_down:
+                emit([f"mifal server unreachable ({exc}); retrying (is `mifal ui` running?)"])
+                announced_down = True
+            sleep(backoff[min(failures, len(backoff) - 1)])
+            failures += 1

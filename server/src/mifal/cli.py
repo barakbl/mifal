@@ -41,6 +41,9 @@ app.add_typer(repo_app, name="repo")
 brain_app = typer.Typer(help="Search the brain (the local knowledge vault).", no_args_is_help=True)
 app.add_typer(brain_app, name="brain")
 
+issue_app = typer.Typer(help="Watch and drive the run behind a board card (talks to a running `mifal ui`).", no_args_is_help=True)
+app.add_typer(issue_app, name="issue")
+
 HomeOpt = Annotated[
     Optional[Path],
     typer.Option("--home", help="mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal)."),
@@ -472,3 +475,164 @@ def brain_path(home: HomeOpt = None) -> None:
     except Exception:  # noqa: BLE001
         pass
     typer.echo(str(brain.brain_dir(setting)))
+
+
+# -- mifal issue ---------------------------------------------------------------------------------
+
+AGENT_ENV = "MIFAL_AGENT"
+EXIT_NOT_WAITING = 2
+EXIT_AGENT_REFUSED = 3
+
+IssueArg = Annotated[int, typer.Argument(metavar="N", help="Issue number.")]
+IssueRepoOpt = Annotated[Optional[str], typer.Option("--repo", "-r", help="Repo id (default: the registered repo containing the current directory).")]
+UrlOpt = Annotated[Optional[str], typer.Option("--url", help="Server URL (default: http://127.0.0.1:<port from the global settings>).")]
+
+
+def _refuse_for_agents(action: str) -> None:
+    if os.environ.get(AGENT_ENV) == "1":
+        typer.echo(f"`mifal issue {action}` is refused inside a mifal agent ({AGENT_ENV}=1): only a person drives a run.", err=True)
+        raise typer.Exit(EXIT_AGENT_REFUSED)
+
+
+def _issue_client(repo: str | None, url: str | None, home: Path | None):
+    from . import issue_client as ic
+
+    h = _open_home(home)
+    try:
+        repos = [(r.id, r.path) for r in Hub(h, mode="headless", start_runtime=False).summaries().repos]
+        repo_id = ic.resolve_repo(repos, Path.cwd(), repo)
+    except ic.RepoSelectionError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1) from e
+    return ic.Client(ic.server_url(load_global_settings(h).port, url), repo_id)
+
+
+def _issue_call(fn):
+    """Run `fn()`; turn a server that is down or an API error into a clear message and exit code 1."""
+    from . import issue_client as ic
+
+    try:
+        return fn()
+    except ic.ServerUnreachable as e:
+        typer.echo(f"Cannot reach the mifal server ({e}): start it with `mifal ui`.", err=True)
+        raise typer.Exit(1) from e
+    except ic.ApiError as e:
+        if e.reason == "not_waiting":
+            typer.echo(f"The run is not waiting for a review: {e.detail}", err=True)
+            raise typer.Exit(EXIT_NOT_WAITING) from e
+        typer.echo(f"Server error {e.status}: {e.detail}", err=True)
+        raise typer.Exit(1) from e
+
+
+def _status_line(summary: dict[str, Any]) -> str:
+    return f"run #{summary['ticket']}/{summary['seq']}: {summary['status']}"
+
+
+@issue_app.command("status")
+def issue_status(
+    number: IssueArg,
+    as_json: Annotated[bool, typer.Option("--json", help="Print the raw run detail.")] = False,
+    step: Annotated[Optional[str], typer.Option("--step", help="Print this step's output instead (e.g. the step a review reads).")] = None,
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """Print the latest run of an issue: status, steps and, when waiting, the review's questions."""
+    import json
+
+    from . import issue_client as ic
+
+    client = _issue_client(repo, url, home)
+    detail = _issue_call(lambda: client.latest_run(number))
+    if detail is None:
+        typer.echo(f"Issue #{number} has no run yet.", err=True)
+        raise typer.Exit(1)
+    if step:
+        rec = detail["record"]
+        sd = _issue_call(lambda: client.get(f"/runs/{rec['ticket']}/{rec['seq']}/steps/{step}"))
+        typer.echo(json.dumps(sd, indent=2) if as_json else (sd.get("output") or "(no output)"))
+        return
+    if as_json:
+        typer.echo(json.dumps(detail, indent=2))
+        return
+    for line in ic.format_status(detail):
+        typer.echo(line)
+
+
+@issue_app.command("watch")
+def issue_watch(
+    number: IssueArg,
+    trace: Annotated[bool, typer.Option("--trace", help="Also print tool-call summaries (at most one line every 2 s).")] = False,
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """Print one line per change of the issue's run until it ends (exit 0 succeeded, 1 failed/cancelled). For Claude Code's Monitor tool."""
+    import sys
+
+    from . import issue_client as ic
+
+    client = _issue_client(repo, url, home)
+    try:
+        code = ic.watch(client, number, sys.stdout, trace=trace)
+    except KeyboardInterrupt:
+        code = 130
+    raise typer.Exit(code)
+
+
+@issue_app.command("answer")
+def issue_answer(
+    number: IssueArg,
+    answer: Annotated[Optional[list[str]], typer.Option("--answer", "-a", help='One per question, in order (repeatable; "" skips one).')] = None,
+    note: Annotated[str, typer.Option("--note", help="A note for the run.")] = "",
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """Answer the User review a run waits at."""
+    _refuse_for_agents("answer")
+    client = _issue_client(repo, url, home)
+    summary = _issue_call(lambda: client.post(f"/issues/{number}/review/answer", {"answers": list(answer or []), "note": note}))
+    typer.echo(f"Answered. {_status_line(summary)}")
+
+
+@issue_app.command("close")
+def issue_close(
+    number: IssueArg,
+    note: Annotated[str, typer.Option("--note", help="Why nothing is left to do.")] = "",
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """Close the review a run waits at ("nothing to do") and the issue."""
+    _refuse_for_agents("close")
+    client = _issue_client(repo, url, home)
+    summary = _issue_call(lambda: client.post(f"/issues/{number}/review/close", {"note": note}))
+    typer.echo(f"Closed. {_status_line(summary)}")
+
+
+@issue_app.command("cancel")
+def issue_cancel(number: IssueArg, repo: IssueRepoOpt = None, url: UrlOpt = None, home: HomeOpt = None) -> None:
+    """Cancel the issue's active run."""
+    _refuse_for_agents("cancel")
+    client = _issue_client(repo, url, home)
+    summary = _issue_call(lambda: client.post(f"/issues/{number}/cancel"))
+    typer.echo(f"Cancelled. {_status_line(summary)}")
+
+
+@issue_app.command("retry")
+def issue_retry(
+    number: IssueArg,
+    mode: Annotated[str, typer.Option("--mode", help="resume (from the failed step) or scratch (a fresh run).")] = "resume",
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """Retry the issue's last run."""
+    _refuse_for_agents("retry")
+    if mode not in ("resume", "scratch"):
+        typer.echo("--mode must be `resume` or `scratch`.", err=True)
+        raise typer.Exit(2)
+    client = _issue_client(repo, url, home)
+    summary = _issue_call(lambda: client.post(f"/issues/{number}/retry", {"mode": mode}))
+    typer.echo(f"Retry started. {_status_line(summary)}")
