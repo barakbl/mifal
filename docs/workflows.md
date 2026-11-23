@@ -105,6 +105,28 @@ binding; this file is the contract every builder works against.
 - Concurrency: the repo cap (`max_concurrent`) and the global cap are shared by all workflows of a repo. Scheduler
   order across workflows: queue position (one repo-wide Ready order), then ready_since.
 
+## Dependencies (task waits for other tasks)
+An issue can wait for others using GitHub's own **"blocked by"** relationship (issue page → Relationships → "Mark as
+blocked by"). There is no body syntax and nothing is stored only in mifal.
+- **Done = closed.** A blocker counts as done when its issue is closed (normally because its PR merged), since the run's
+  branch is cut from the base branch and needs the blocker's code merged. An open PR does not unblock; there are no
+  stacked branches. Blockers in other repos gate the same way.
+- **The gate is at scheduling, not at Ready.** A blocked issue can still be moved to Ready and its run is queued as
+  usual, but the scheduler leaves it out while any blocker is open, before slots are handed out, so a waiting run never
+  holds a slot and the issues behind it start. Never held back: runs that already started (running, interrupted,
+  recovered), answered reviews, and PR-feedback re-runs.
+- **Sync** reads `issue_dependencies_summary.total_blocked_by` from the issue list it already fetches and calls
+  `GET /repos/{owner}/{repo}/issues/{n}/dependencies/blocked_by` only for issues where it is above 0. The open blockers
+  are counted from each blocker's own `state`. They are cached on the issue (`blocked_by_json`, `blocked_open`). A failed
+  call keeps the last known values and is logged once per pass; the pass still succeeds. When the last open blocker
+  closes, the next sync clears the gate and wakes the scheduler: the run starts without any user action.
+- **Board / API.** Cards and `GET /issues/{n}` carry `blocked_by: [{repo, number, state, url, title}]` (open blockers
+  only). `BoardCard.blocked_waiting` is true for a Ready card whose run is held back. `BoardCard.dependency_loop` flags
+  both cards when two open issues of the repo block each other (longer cycles are not detected); the scheduler simply
+  never starts either one.
+- **Fake GitHub.** `FakeGitHubState.blocked_by` (`{issue: [blocker numbers]}`, same repo only) and
+  `FakeGitHub.set_blockers(n, [..])`; `scripts/dev.sh --fake` seeds issue #7 blocked by #1.
+
 ## 6. HTTP API (per repo, under `/api/repos/{repo}`)
 
 | Method | Path | Body → Response |
@@ -159,7 +181,9 @@ Error bodies are `{detail, reason?, …}`; 409 reasons: `workflow_exists`, `work
 - **Tab strip**: one tab per active workflow (type icon in its color, name, Ready+running count badge), "+"
   → New workflow; horizontally scrollable on mobile; keyboard arrows.
 - **Board card actions**: Ready (claims for this workflow), Return to backlog, Move to workflow… (submenu of other
-  active workflows). Backlog shows "needs a workflow" and "claimed" chips.
+  active workflows). Backlog shows "needs a workflow" and "claimed" chips. A card with open blockers shows a "Blocked by
+  #12, owner/repo#3" chip (each reference links to the issue; same-repo ones as `#n`); a held-back Ready card reads
+  "Waiting on blockers" and a two-issue loop is flagged "dependency loop" (see Dependencies).
 - **Editor**: top-bar version menu (`Draft` / `v3 · active`), history (version, created_at, note, Active badge),
   read-only old version view with `Activate vN`, `Restore to draft`, `Compare with active` (client-side diff:
   nodes/edges added, removed, changed). Save → "Publish vN" dialog: optional note + "Activate now" (checked when the

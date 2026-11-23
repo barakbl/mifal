@@ -218,6 +218,7 @@ def _issue_from_cache(engine: Engine, number: int) -> IssueDetail | None:
         number=row.number, title=row.title, body=row.body, url=row.url, state=row.state,  # type: ignore[arg-type]
         labels=json.loads(row.labels_json), author=row.author, assignees=json.loads(row.assignees_json),
         created_at=row.created_at, updated_at=row.updated_at,
+        blocked_by=board_mod.open_blockers(row.blocked_by_json),
     )
 
 
@@ -236,6 +237,9 @@ async def get_issue(number: IssueParam, request: Request) -> IssueDetail:
     if detail is None:
         raise HTTPException(404, f"issue #{number} not found")
     detail.runs = runtime.index.list(ticket=str(number))
+    if not detail.blocked_by:  # GitHub detail carries no blockers: use what the last sync saw
+        cached = _issue_from_cache(_engine(request), number)
+        detail.blocked_by = cached.blocked_by if cached else []
     return detail
 
 

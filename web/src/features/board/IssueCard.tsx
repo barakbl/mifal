@@ -1,5 +1,5 @@
 import { memo, type CSSProperties, type HTMLAttributes, type Ref } from 'react'
-import { CheckIcon, CircleHelpIcon, ExternalLinkIcon, FlaskConicalIcon, HandIcon, LockIcon, GitPullRequestIcon, MessageSquareReplyIcon, RotateCcwIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
+import { BanIcon, CheckIcon, CircleHelpIcon, HourglassIcon, RepeatIcon, ExternalLinkIcon, FlaskConicalIcon, HandIcon, LockIcon, GitPullRequestIcon, MessageSquareReplyIcon, RotateCcwIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
 import { StatusDot } from '@/components/run-status'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -10,7 +10,7 @@ import { RiskBadge } from '@/features/review/RiskBadge'
 import { formatWaiting, reviewBadgeText } from '@/features/review/lib'
 import { CardMenu } from './CardMenu'
 import { useBoardCtx } from './context'
-import { failReason, isDraggable, isMifalLabel } from './lib'
+import { blockerLabel, failReason, isDraggable, isMifalLabel } from './lib'
 
 const MAX_LABELS = 3
 
@@ -24,6 +24,32 @@ function Elapsed({ startedAt, waitedMs = 0 }: { startedAt: string | null; waited
 function Waiting({ since }: { since: string | null }) {
   const now = useNow(true, 30_000)
   return <span className="tabular-nums" data-testid="review-waiting">{formatWaiting(since, now)}</span>
+}
+
+function BlockedBy({ card, repo }: { card: BoardCard; repo: string | null | undefined }) {
+  const blockers = card.blocked_by ?? []
+  return (
+    <div data-testid={`blocked-by-${card.number}`} className="flex flex-wrap items-center gap-x-1.5 gap-y-1 px-3 pb-3 text-[11px] text-muted-foreground">
+      <span className="inline-flex items-center gap-1 font-medium text-status-warn">
+        <BanIcon className="size-3" aria-hidden /> Blocked by
+      </span>
+      {blockers.map((b, i) => (
+        <span key={`${b.repo}#${b.number}`}>
+          <a
+            href={b.url}
+            target="_blank"
+            rel="noreferrer noopener"
+            title={b.title ? `${b.title} (${b.repo}#${b.number})` : `${b.repo}#${b.number}`}
+            data-testid={`blocker-${card.number}-${b.repo}-${b.number}`}
+            className="inline-flex min-h-5 items-center rounded px-0.5 font-mono underline-offset-2 hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none max-md:min-h-8 max-md:px-1.5"
+          >
+            {blockerLabel(b, repo)}
+          </a>
+          {i < blockers.length - 1 && ','}
+        </span>
+      ))}
+    </div>
+  )
 }
 
 function Avatar({ login }: { login: string | null }) {
@@ -231,8 +257,23 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
           </span>
         )}
         {run && run.status === 'queued' && !review?.answered && (
-          <span className="flex items-center gap-2 text-xs text-muted-foreground">
-            <StatusDot status="queued" /> Queued
+          card.blocked_waiting ? (
+            <span data-testid={`waiting-blockers-${card.number}`} className="flex items-center gap-2 text-xs text-muted-foreground">
+              <HourglassIcon className="size-3.5 text-status-warn" aria-hidden /> Waiting on blockers
+            </span>
+          ) : (
+            <span className="flex items-center gap-2 text-xs text-muted-foreground">
+              <StatusDot status="queued" /> Queued
+            </span>
+          )
+        )}
+        {card.dependency_loop && (
+          <span
+            data-testid={`dependency-loop-${card.number}`}
+            title="These issues block each other, so neither will start. Remove one 'blocked by' on GitHub."
+            className="inline-flex w-fit items-center gap-1 rounded-full bg-status-fail/8 px-1.5 py-px text-[11px] font-medium text-status-fail ring-1 ring-status-fail/25 ring-inset"
+          >
+            <RepeatIcon className="size-3" aria-hidden /> dependency loop
           </span>
         )}
         {column?.kind === 'group' && run && <Branches branches={run.branches} />}
@@ -259,6 +300,8 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
           <time dateTime={card.updated_at} title={new Date(card.updated_at).toLocaleString()}>{formatRelative(card.updated_at)}</time>
         </span>
       </button>
+
+      {(card.blocked_by?.length ?? 0) > 0 && <BlockedBy card={card} repo={ctx.repo} />}
 
       {!overlay && <CardMenu card={card} column={column} className="absolute top-1.5 right-1.5" />}
 

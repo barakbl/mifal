@@ -20,7 +20,7 @@ from ..util import atomic_write
 from ..workflows import WorkflowNotFound, claim_label, claimed_workflow
 from .labels import required_labels, trigger_label
 from .paths import issue_branch
-from .ports import GhComment, GhIssue, GhIssueDetail, GitError, GitHub
+from .ports import GhBlocker, GhComment, GhIssue, GhIssueDetail, GitError, GitHub
 from .redact import project_redactor
 from .runindex import is_review_run
 from .status_comment import is_mifal_comment
@@ -77,6 +77,7 @@ class Syncer:
         self._started = time.monotonic()
         issues = await asyncio.to_thread(gh.list_open_issues, 200)
         claim_adds = self._upsert(issues, active)
+        await self._refresh_blockers(gh, issues)
         await self._cancel_closed_waiting({i.number for i in issues})
         await self._refresh_closed(gh, {i.number for i in issues})
         self._refresh_snapshots(issues)
@@ -89,6 +90,45 @@ class Syncer:
             await self._queue_ready(gh, issues, active)
             await self._queue_feedback(gh, active)
         await self._cleanup(gh)
+
+    async def _refresh_blockers(self, gh: GitHub, issues: list[GhIssue]) -> None:
+        """Cache each open issue's GitHub "blocked by" list and its open count (the scheduler's gate). Issues without
+        blockers cost no call; a failing call keeps the last known values and is logged once per pass."""
+        fetched: dict[int, list[GhBlocker]] = {}
+        failed: list[str] = []
+        for issue in issues:
+            if issue.blocked_by_total <= 0 or not self._may_touch(issue.number):
+                continue
+            try:
+                fetched[issue.number] = await asyncio.to_thread(gh.list_blocked_by, issue.number)
+            except Exception as exc:  # noqa: BLE001 - dependencies must never fail the pass
+                failed.append(f"#{issue.number}: {exc}")
+        if failed:
+            log.warning("could not read blockers of %d issue(s), keeping the last known state: %s", len(failed), "; ".join(failed))
+        unblocked = False
+        with Session(self.rt.engine) as s:
+            rows = {r.number: r for r in s.exec(select(IssueRow)).all()}
+            for issue in issues:
+                row = rows.get(issue.number)
+                if row is None or not self._may_touch(issue.number):
+                    continue
+                if issue.blocked_by_total <= 0:
+                    blockers: list[GhBlocker] = []
+                elif issue.number in fetched:
+                    blockers = fetched[issue.number]
+                else:
+                    continue  # the call failed: keep what we had
+                open_count = sum(1 for b in blockers if b.state == "open")
+                payload = json.dumps([b.model_dump() for b in blockers])
+                if row.blocked_open > 0 and open_count == 0:
+                    unblocked = True
+                if row.blocked_by_json != payload or row.blocked_open != open_count:
+                    row.blocked_by_json = payload
+                    row.blocked_open = open_count
+                    s.add(row)
+            s.commit()
+        if unblocked:
+            self.rt._wake.set()
 
     async def _cancel_closed_waiting(self, open_numbers: set[int]) -> None:
         """An issue closed on GitHub while its run waits for an answer (or was answered and has not continued yet):

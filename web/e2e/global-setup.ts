@@ -43,7 +43,7 @@ export const E2E_FAKE_GITHUB = ALPHA.fakeGithub
  *   board.spec.ts            1-6   (desktop project: 1-3, mobile project: 4-6)
  *   runs specs               7-9
  *   onboarding / settings    10-12
- *   isolation / overview     13-16
+ *   isolation / overview     13-16 (#16 is shown by dependencies.spec.ts: blocked by #12, never moved)
  *   phase5.spec.ts           17-21 (desktop), mobile-review.spec.ts 22 (mobile): titles carry the fake agent's
  *                            markers ([fake:ask], [fake:research], [fake:noop], [fake:risk:high])
  * Issue 5's "Code review" step requests changes on attempt 1 (see the agent script below).
@@ -106,6 +106,8 @@ function fakeState(r: E2ERepo, titles: [string, string, string[]][]) {
   return {
     repo: { owner: r.owner, name: r.repoName, default_branch: 'main', viewer_login: 'mifal-bot', url: `https://github.com/${r.slug}` },
     issues, labels: {}, prs: [], reviews: {}, review_comments: {}, next_id: 1000, calls: [],
+    // alpha's #16 (Drop Node 18 support) is blocked by #12 (Upgrade the linter)
+    blocked_by: r === ALPHA ? { 16: [12] } : {},
   }
 }
 

@@ -63,6 +63,10 @@ class IssueRow(SQLModel, table=True):
     workflow_id: str | None = Field(default=None, index=True)
     #: phase 4: bare trigger label but no workflow could be chosen (docs/workflows.md §4)
     needs_workflow: bool = False
+    #: dependencies: the issues blocking this one as last seen (JSON list of {repo, number, state, url, title})
+    blocked_by_json: str = "[]"
+    #: how many of those are still open; > 0 holds the unstarted run back in the scheduler
+    blocked_open: int = 0
 
 
 class RunRow(SQLModel, table=True):

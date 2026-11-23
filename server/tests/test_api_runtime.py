@@ -20,7 +20,10 @@ from api_helpers import (
 )
 from conftest import minimal_graph, wf_body
 
+from sqlmodel import Session
+
 from mifal.config import Project
+from mifal.db import IssueRow
 from mifal.runtime.paths import RuntimePaths
 from mifal.schemas import ActivationError, WorkflowGraph
 from mifal.workflows import WorkflowStore
@@ -119,6 +122,20 @@ def test_issue_detail_falls_back_to_cache_and_lists_runs(api, rt, project, engin
     body = api.get(f"{R}/issues/8").json()
     assert body["title"] == "Cached" and body["labels"] == ["bug"] and body["comments"] == []
     assert [r["seq"] for r in body["runs"]] == [1]
+
+
+def test_issue_detail_lists_open_blockers_from_the_cache(api, rt, project, engine):
+    add_issue(engine, 9, title="Blocked")
+    with Session(engine) as s:
+        row = s.get(IssueRow, 9)
+        row.blocked_by_json = json.dumps([
+            {"repo": "acme/widgets", "number": 2, "state": "open", "url": "u2", "title": "B2"},
+            {"repo": "o/r", "number": 3, "state": "closed", "url": "u3", "title": "B3"},
+        ])
+        s.add(row)
+        s.commit()
+    body = api.get(f"{R}/issues/9").json()
+    assert [(b["repo"], b["number"]) for b in body["blocked_by"]] == [("acme/widgets", 2)]
 
 
 def test_issue_detail_404_and_validation(api):

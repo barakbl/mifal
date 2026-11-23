@@ -905,6 +905,16 @@ class CardRun(BaseModel):
     research: tuple[int, int] | None = None
 
 
+class BlockerRef(BaseModel):
+    """An open issue blocking another one (GitHub "blocked by"; may live in another repo)."""
+
+    repo: str  # owner/name
+    number: int
+    state: Literal["open", "closed"] = "open"
+    url: str = ""
+    title: str = ""
+
+
 class BoardCard(BaseModel):
     number: int
     title: str
@@ -922,6 +932,11 @@ class BoardCard(BaseModel):
     #: phase 4: the claiming workflow (None = unclaimed); `needs_workflow`: bare trigger label, no workflow chosen
     workflow_id: str | None = None
     needs_workflow: bool = False
+    #: dependencies: the open issues blocking this one, and whether its queued run is being held back by them
+    blocked_by: list[BlockerRef] = Field(default_factory=list)
+    blocked_waiting: bool = False
+    #: A is blocked by B and B by A (both open): neither can ever start
+    dependency_loop: bool = False
 
 
 class RuntimeStatus(BaseModel):
@@ -974,6 +989,7 @@ class IssueDetail(BaseModel):
     updated_at: str
     comments: list[IssueComment] = Field(default_factory=list)
     runs: list[RunSummary] = Field(default_factory=list)
+    blocked_by: list[BlockerRef] = Field(default_factory=list)  # open blockers only
 
 
 class RunDetail(BaseModel):

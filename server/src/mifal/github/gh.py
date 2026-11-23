@@ -10,6 +10,7 @@ from typing import Any
 from urllib.parse import quote
 
 from ..runtime.ports import (
+    GhBlocker,
     GhComment,
     GhIssue,
     GhIssueDetail,
@@ -152,6 +153,19 @@ class GhCliGitHub:
             comments_count=d.get("comments") or 0,
             created_at=d.get("created_at") or "",
             updated_at=d.get("updated_at") or "",
+            blocked_by_total=int((d.get("issue_dependencies_summary") or {}).get("total_blocked_by") or 0),
+        )
+
+    def _blocker(self, d: dict[str, Any]) -> GhBlocker:
+        repo_url = d.get("repository_url") or ""
+        marker = "/repos/"
+        repo = repo_url.split(marker, 1)[1] if marker in repo_url else self._repo
+        return GhBlocker(
+            repo=repo,
+            number=d["number"],
+            state="closed" if d.get("state") == "closed" else "open",
+            url=d.get("html_url") or "",
+            title=d.get("title") or "",
         )
 
     @staticmethod
@@ -205,6 +219,10 @@ class GhCliGitHub:
         issue = self._issue(self._get(self._repo_path(f"issues/{number}")))
         comments = self._latest_comments(number, issue.comments_count)
         return GhIssueDetail(**issue.model_dump(), comments=comments)
+
+    def list_blocked_by(self, number: int) -> list[GhBlocker]:
+        raw = self._get(self._repo_path(f"issues/{number}/dependencies/blocked_by?per_page={_PER_PAGE}"), paginate=True)
+        return [self._blocker(d) for d in raw if isinstance(d, dict) and "number" in d]
 
     def _latest_comments(self, number: int, count: int) -> list[GhComment]:
         if count <= 0:
