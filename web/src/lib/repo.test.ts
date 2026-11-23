@@ -9,6 +9,7 @@ describe('repoPageOf (switching repos keeps the page kind)', () => {
     expect(repoPageOf('/r/web/workflows/dev')).toBe('workflows')
     expect(repoPageOf('/r/web/settings')).toBe('settings')
     expect(repoPageOf('/r/web/knowledge')).toBe('knowledge')
+    expect(repoPageOf('/r/web/logs')).toBe('logs')
   })
   it('builds the same page in another repo', () => {
     expect(repoPagePath('api', repoPageOf('/r/web/knowledge'))).toBe('/r/api/knowledge')
