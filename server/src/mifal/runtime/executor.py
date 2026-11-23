@@ -1884,15 +1884,15 @@ class RunExecutor:
 
     async def _finish(self, status: str, failure: RunFailure | None = None) -> None:
         r = self.record
+        for s in r.steps:  # first: the cancelled run's error names the step that was cancelled
+            if s.status in ("running", "waiting"):
+                self._finish_step(s, "cancelled")
         if failure is not None:
             r.error = RunError(reason=failure.reason, message=failure.message, step=failure.step)
             if failure.reason == "cancelled":
                 r.error.step = min((s.id for s in r.steps if s.status == "cancelled"), default=None)
             elif r.error.step is None:
                 r.error.step = next((s.id for s in sorted(r.steps, key=lambda s: s.index) if s.error), None)
-        for s in r.steps:
-            if s.status in ("running", "waiting"):
-                self._finish_step(s, "cancelled")
         r.waiting_step = None
         r.status = status  # type: ignore[assignment]
         end_wait(r)
