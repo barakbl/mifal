@@ -76,9 +76,10 @@ agents, mifal sets `MIFAL_AGENT=1` in every agent's environment (`agent_sdk.buil
 at once when it is set. That avoids a second briefing in the prompt, and `raw/sessions/` pointers to mifal's own
 planner, coder and reviewer sessions.
 
-**Install for interactive Claude Code:** `/plugin marketplace add <path to this repo>` is not needed; use a local
-plugin directory: start Claude Code with `claude --plugin-dir <this repo>/plugins/mifal-brain`, or add the folder as a
-local marketplace and `/plugin install mifal-brain`. The hooks find the vault via `$MIFAL_BRAIN_DIR`, else
+**Install for interactive Claude Code:** the repo root is a local marketplace (`.claude-plugin/marketplace.json`).
+Run `/plugin marketplace add <path to this repo>`, then `/plugin install mifal-brain@mifal`; it then loads in every
+session. For a single session without installing, start Claude Code with
+`claude --plugin-dir <this repo>/plugins/mifal-brain`. The hooks find the vault via `$MIFAL_BRAIN_DIR`, else
 `mifal brain path`, else `~/.mifal/brain`.
 
 ## 6. Read scope
