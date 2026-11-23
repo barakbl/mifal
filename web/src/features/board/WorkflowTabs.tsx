@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { HandIcon, PlusIcon } from 'lucide-react'
+import { HandIcon } from 'lucide-react'
 import { Link, useNavigate } from 'react-router'
 import { busyCount } from '@/features/workflows/hooks'
-import { openNewWorkflow } from '@/features/workflows/NewWorkflowDialog'
 import type { WorkflowSummary, WorkflowType } from '@/lib/api/types'
 import { useRepoId, workflowBoardPath } from '@/lib/repo'
 import { cn } from '@/lib/utils'
@@ -12,7 +11,7 @@ import { WorkflowTypeIcon } from '@/lib/workflow-style'
 let pendingFocus: string | null = null
 
 /**
- * One tab per active workflow (type icon, name, Ready + running count) and a "+" for a new workflow.
+ * One tab per active workflow (type icon, name, Ready + running count).
  * Left/Right (and Home/End) move between tabs and open that board; the row scrolls sideways with fade edges.
  */
 export function WorkflowTabs({ workflows, current, types }: {
@@ -133,16 +132,6 @@ export function WorkflowTabs({ workflows, current, types }: {
         <span aria-hidden className={cn('pointer-events-none absolute inset-y-0 left-0 w-6 bg-gradient-to-r from-background to-transparent transition-opacity', edges.left ? 'opacity-100' : 'opacity-0')} />
         <span aria-hidden className={cn('pointer-events-none absolute inset-y-0 right-0 w-6 bg-gradient-to-l from-background to-transparent transition-opacity', edges.right ? 'opacity-100' : 'opacity-0')} />
       </div>
-      <button
-        type="button"
-        data-testid="new-workflow-tab"
-        aria-label="New workflow"
-        title="New workflow"
-        onClick={() => openNewWorkflow()}
-        className="mb-px inline-flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring max-md:size-11"
-      >
-        <PlusIcon className="size-4" aria-hidden />
-      </button>
     </div>
   )
 }

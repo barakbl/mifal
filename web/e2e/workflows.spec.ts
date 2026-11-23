@@ -13,7 +13,7 @@ test.describe('workflows (boards, claims, drain)', () => {
     await expect(tabs).toBeVisible()
     await expect(page.getByTestId('workflow-tab-default')).toHaveAttribute('aria-selected', 'true')
     await expect(page.getByTestId('workflow-tab-security')).toBeVisible()
-    await expect(page.getByTestId('new-workflow-tab')).toBeVisible()
+    await expect(page.getByTestId('new-workflow-tab')).toHaveCount(0)
     await expect(card(page, 2)).toBeVisible()
 
     await page.getByTestId('workflow-tab-security').click()
@@ -26,10 +26,6 @@ test.describe('workflows (boards, claims, drain)', () => {
     await page.getByTestId('workflow-tab-default').click()
     await expect(page).toHaveURL(/\/r\/alpha\/w\/default$/)
     await expect(page.getByTestId('active-workflow-chip')).toContainText('Development')
-
-    // the "+" tab opens the New workflow dialog
-    await page.getByTestId('new-workflow-tab').click()
-    await expect(page.getByTestId('new-workflow-name')).toBeVisible()
   })
 
   test('/r/alpha opens the last used board', async ({ page }) => {
