@@ -153,6 +153,13 @@ def test_add_and_remove_labels_encoding_and_404(h):
     ]
 
 
+def test_create_issue(h):
+    h.route("POST repos/acme/widgets/issues", issue(9, "2026-02-01", title="New one", labels=[{"name": "ui"}]))
+    created = h.client().create_issue("New one", "body", ["ui"])
+    assert (created.number, created.title, created.labels) == (9, "New one", ["ui"])
+    assert json.loads(h.log()[0]["stdin"]) == {"title": "New one", "body": "body", "labels": ["ui"]}
+
+
 def test_remove_labels_other_errors_propagate(h):
     h.route("DELETE repos/acme/widgets/issues/5/labels/x", stderr="gh: Forbidden (HTTP 403)\n", code=1)
     with pytest.raises(GitHubError, match="403"):

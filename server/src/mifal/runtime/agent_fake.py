@@ -393,6 +393,27 @@ def _next_options(req: AgentRequest) -> list[str]:
         return []
 
 
+_DRAFT_TITLE_RE = re.compile(r"^Title: (.*)$", re.MULTILINE)
+
+
+def _draft_chat_default(req: AgentRequest) -> dict[str, Any]:
+    m = _DRAFT_TITLE_RE.search(req.prompt)
+    title = (m.group(1).strip() if m else "") or "Untitled ticket"
+    if title == "(empty)":
+        title = "Untitled ticket"
+    if "[fake:good]" in req.prompt:
+        return {"reply": "This ticket looks complete. Nothing to change.", "proposal": None}
+    return {
+        "reply": "I tidied the title and added acceptance criteria. Please check them.",
+        "proposal": {
+            "title": f"{title} (reviewed)",
+            "summary": f"Fake planner summary for: {title}.",
+            "acceptance": ["The change works as described", "Tests cover the new behaviour"],
+            "context": "",
+        },
+    }
+
+
 def _planner_default(req: AgentRequest, title: str) -> _Base:
     plan = (
         f"## Goal\n\nDeliver: {title}.\n\n## Approach\n\nMake the smallest change that satisfies the "
@@ -404,6 +425,8 @@ def _planner_default(req: AgentRequest, title: str) -> _Base:
         {"tool": "Glob", "input": {"pattern": "**/*"}, "output": "README.md\nsrc/"},
         {"tool": "Read", "input": {"file_path": "README.md"}, "output": "# Project\n"},
     ]
+    if "proposal" in (req.output_schema or {}).get("properties", {}):  # the board's "New ticket" chat
+        return _Base(text="", structured=_draft_chat_default(req))
     if not (req.output_schema or {}).get("properties", {}).get("plan_md"):
         return _Base(text=plan, tool_calls=calls)
     m = _RISK_RE.search(req.prompt)

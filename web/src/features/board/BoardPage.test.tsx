@@ -86,6 +86,13 @@ describe('BoardPage', () => {
     expect(within(screen.getByTestId('column-group:reviews')).getByLabelText(/Code review: approved/)).toBeInTheDocument()
   })
 
+  it('the New ticket button opens the ticket dialog', async () => {
+    setup(makeBoard())
+    await userEvent.click(await screen.findByTestId('board-new-ticket'))
+    expect(await screen.findByTestId('new-ticket-dialog')).toBeInTheDocument()
+    expect(screen.getByTestId('ticket-save-start')).toBeDisabled()
+  })
+
   it('shows friendly empty states', async () => {
     const b = makeBoard()
     setup({ ...b, cards: [] })

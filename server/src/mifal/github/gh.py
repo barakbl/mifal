@@ -226,6 +226,10 @@ class GhCliGitHub:
             self._run("POST", self._repo_path("labels"), body)
             existing.add(name.lower())
 
+    def create_issue(self, title: str, body: str, labels: list[str]) -> GhIssue:
+        data = self._run("POST", self._repo_path("issues"), {"title": title, "body": body, "labels": labels})
+        return self._issue(data)
+
     def add_labels(self, number: int, labels: list[str]) -> None:
         if labels:
             self._run("POST", self._repo_path(f"issues/{number}/labels"), {"labels": labels})

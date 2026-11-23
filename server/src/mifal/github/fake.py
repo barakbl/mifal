@@ -147,6 +147,17 @@ class FakeGitHub:
             for name, color, _description in labels:
                 s.labels.setdefault(name, color.lstrip("#"))
 
+    def create_issue(self, title: str, body: str, labels: list[str]) -> GhIssue:
+        with self._mutate() as s:
+            n = self._next_number(s)
+            now = _now()
+            issue = GhIssueDetail(number=n, title=title, body=body, state="open", url=self._url(s, "issues", n),
+                                  author=s.repo.viewer_login, labels=list(labels), created_at=now, updated_at=now)
+            s.issues.append(issue)
+            s.calls.append(f"create_issue {n} {' '.join(labels)}".rstrip())
+            del s.calls[:-_MAX_CALLS]
+            return GhIssue(**issue.model_dump(exclude={"comments"}))
+
     def add_labels(self, number: int, labels: list[str]) -> None:
         with self._mutate(f"add_labels {number} {' '.join(labels)}") as s:
             issue = self._issue(s, number)

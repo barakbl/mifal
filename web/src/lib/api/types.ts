@@ -605,6 +605,20 @@ export interface TracePage { entries: TraceEntry[]; next_offset: number; done: b
 /** phase 4: `workflow` is required for 'ready' (the claiming workflow) */
 export interface MoveIssueRequest { to: 'backlog' | 'ready'; workflow?: string | null; before?: number | null }
 export interface ClaimIssueRequest { workflow: string }
+
+/** "New ticket" on the board: `start` claims it for `workflow` (lands in Ready), otherwise it stays in the Backlog */
+export interface CreateIssueRequest { title: string; body: string; start: boolean; workflow?: string | null }
+export interface CreatedIssue { number: number; url: string; started: boolean; workflow: string | null }
+export interface DraftChatMessage { role: 'user' | 'assistant'; content: string }
+export interface DraftProposal { title: string; summary: string; acceptance: string[]; context: string }
+export interface DraftChatRequest {
+  title: string
+  summary: string
+  acceptance: string[]
+  context: string
+  messages: DraftChatMessage[]
+}
+export interface DraftChatResponse { reply: string; proposal: DraftProposal | null }
 export interface RetryRequest { mode: 'scratch' | 'resume' }
 
 export interface ValidationIssue {

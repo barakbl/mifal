@@ -1,4 +1,5 @@
-import { GitBranchIcon, LoaderCircleIcon, PencilIcon, RefreshCwIcon } from 'lucide-react'
+import { useState } from 'react'
+import { GitBranchIcon, LoaderCircleIcon, PencilIcon, PlusIcon, RefreshCwIcon } from 'lucide-react'
 import { Link } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -8,6 +9,7 @@ import type { Board, WorkflowSummary } from '@/lib/api/types'
 import { formatRelative, useNow } from '@/lib/format-run'
 import { useRepoId, workflowEditorPath } from '@/lib/repo'
 import { cn } from '@/lib/utils'
+import { NewTicketDialog } from './NewTicketDialog'
 
 function LiveIndicator() {
   const connected = useLiveStatus((s) => s.connected)
@@ -26,6 +28,7 @@ function LiveIndicator() {
 
 export function BoardToolbar({ board, summary }: { board: Board; summary?: WorkflowSummary }) {
   const sync = useSyncNow()
+  const [newOpen, setNewOpen] = useState(false)
   const repo = useRepoId()
   const now = useNow(true, 15_000)
   const workflow = board.workflow
@@ -61,6 +64,16 @@ export function BoardToolbar({ board, summary }: { board: Board; summary?: Workf
         </span>
       )}
       <Button
+        size="sm"
+        data-testid="board-new-ticket"
+        aria-label="New ticket"
+        onClick={() => setNewOpen(true)}
+        className="h-8 max-md:size-11 max-md:px-0"
+      >
+        <PlusIcon />
+        <span className="max-md:sr-only">New ticket</span>
+      </Button>
+      <Button
         variant="outline"
         size="sm"
         data-testid="board-sync"
@@ -72,6 +85,7 @@ export function BoardToolbar({ board, summary }: { board: Board; summary?: Workf
         {sync.isPending ? <LoaderCircleIcon className="animate-spin" /> : <RefreshCwIcon />}
         <span className="max-md:sr-only">Sync</span>
       </Button>
+      <NewTicketDialog open={newOpen} onOpenChange={setNewOpen} workflow={workflow ?? null} />
     </div>
   )
 }
