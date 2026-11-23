@@ -72,12 +72,30 @@ git remote, prints `repos/<owner>/<name>/_hub.md`) and a SessionEnd hook (writes
 pointer to the transcript). mifal's agents load it through the Agent SDK `plugins` option
 (`agent_sdk._brain_plugins`, claude-agent-sdk 0.2.183).
 
-**Do SDK-launched agents fire plugin hooks?** Not verified here (tests never call a real Claude). mifal therefore does
-not depend on it: `executor._brain_hub` injects the merged `_hub.md` into every agent prompt itself
-(`BriefContext.brain_hub`), and the hooks serve the user's interactive Claude Code. In case the hooks do fire for SDK
-agents, mifal sets `MIFAL_AGENT=1` in every agent's environment (`agent_sdk.build_options`) and both hook scripts exit
-at once when it is set. That avoids a second briefing in the prompt, and `raw/sessions/` pointers to mifal's own
-planner, coder and reviewer sessions.
+**How agents use the brain.** mifal does not rely on plugin hooks firing for SDK-launched agents (tests never call a
+real Claude; mifal sets `MIFAL_AGENT=1` in every agent's environment and both hook scripts exit at once when it is
+set). Instead the brief carries a brain section (`brief.brain_section`, used by `build_brief` and `build_repair_brief`;
+the executor computes it once per step in `_brain_context`, and leaves it out when the vault does not exist or has no
+merged notes):
+
+- **The hub:** the merged `_hub.md`, unchanged, capped at 1,500 words.
+- **A note menu** (`brain_index.note_menu`, built from `list_notes`, merged notes only): one line per note of the repo's
+  folder and `topics/`, `- [[id]] (type): summary · <absolute path>`, so an agent can `Read` a note directly. Order:
+  gotchas, decisions, conventions, topics, then the rest. The hub, `how-to-run`, other repos' notes and `raw/` are never
+  listed. Capped at 60 lines and 3,000 characters, ending with "…and N more: search with the command above".
+- **The real path and a search command** that needs nothing on PATH:
+  `MIFAL_BRAIN_DIR="<vault>" "<python>" -m mifal brain search "<words>" --repo <owner/name>` (`python -m mifal` is
+  `mifal/__main__.py`). The path guard allows it and allows `Read` of the repo's folder and `topics/`, never another repo's.
+- **Role guidance**, one or two sentences: the planner checks `decisions/` and `conventions/` before asking the person
+  and does not ask what a note answers; the coder reads the gotchas that match the files or commands involved before
+  running checks or changing setup; the repairer searches the brain for the failing command and key error text before
+  diagnosing and cites a matching note. Reviewers get none: the hub is enough.
+
+Everything added besides the hub stays under 4,000 characters. The repair brief gets the same section.
+
+**Measuring use.** The run digest (`retro.run_digest`) has a "Brain use" line per agent step: vault `Read`s and brain
+searches counted from the step's trace (tool calls whose input mentions the vault path or `mifal brain search`), and
+which notes were read. There is no embedding search and no automatic per-task note retrieval.
 
 **Install for interactive Claude Code:** the repo root is a local marketplace (`.claude-plugin/marketplace.json`).
 Run `/plugin marketplace add <path to this repo>`, then `/plugin install mifal-brain@mifal`; it then loads in every

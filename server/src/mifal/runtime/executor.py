@@ -66,7 +66,7 @@ from ..schemas import (
     WorkflowEdge,
     WorkflowGraph,
 )
-from .. import brain
+from .. import brain, brain_index
 from . import retro
 from .agent_sdk import claude_temp_dirs
 from .brief import (
@@ -939,6 +939,31 @@ class RunExecutor:
         except Exception:  # noqa: BLE001
             return ""
 
+    def _brain_vault(self) -> brain.Vault | None:
+        """The vault, or None when it does not exist yet (no git repo) or the repo is unknown."""
+        if self._brain_repo() is None:
+            return None
+        try:
+            vault = brain.Vault(brain.brain_dir(self.env.settings.brain_dir))
+            return vault if (vault.path / ".git").exists() else None
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _brain_context(self) -> dict[str, str]:
+        """issue #19: the hub, note menu, vault path and repo for a brief; all empty without notes (docs/brain.md §6)."""
+        repo, vault = self._brain_repo(), self._brain_vault()
+        empty = {"brain_hub": "", "brain_menu": "", "brain_vault": "", "brain_repo": ""}
+        if repo is None or vault is None:
+            return empty
+        try:
+            hub = brain.hub_for_repo(vault, repo)
+            menu = brain_index.note_menu(vault, repo)
+        except Exception:  # noqa: BLE001
+            return empty
+        if not hub and not menu:
+            return empty
+        return {"brain_hub": hub, "brain_menu": menu, "brain_vault": str(vault.path), "brain_repo": repo}
+
     def _brain_read_dirs(self) -> list[Path]:
         """docs/brain.md §5: only this repo's brain folder, topics/ and index.md, read-only."""
         repo = self._brain_repo()
@@ -1081,7 +1106,7 @@ class RunExecutor:
             agent_body=meta.body if meta else "", issue=self._issue, worktree=self.worktree, reason=reason,
             findings=findings, feedback=self._feedback_brief(),
             planner_options=options, research_left=research_left, max_research=max_research,
-            brain_hub=self._brain_hub(),
+            **self._brain_context(),
         ))
         reviewer = role == "reviewer"
         schema = VERDICT_SCHEMA if reviewer else planner_schema(options, max_research) if planner and options else None
@@ -1478,7 +1503,7 @@ class RunExecutor:
         ctx = RepairBriefContext(
             project=env.project, run=r, target=target, name="Worktree setup" if target == SETUP_TARGET else (
                 failed.node_name if failed else target), reason=reason, output_tail=tail, profile=prof,
-            allowed_env=sorted(self._allowed), worktree=self.worktree, issue=self._issue,
+            allowed_env=sorted(self._allowed), worktree=self.worktree, issue=self._issue, **self._brain_context(),
         )
         if target == SETUP_TARGET:
             ctx.command = prof.install.command if prof is not None and prof.install is not None else ""
