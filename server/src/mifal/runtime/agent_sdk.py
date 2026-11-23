@@ -304,7 +304,8 @@ def build_options(req: AgentRequest) -> ClaudeAgentOptions:
         max_budget_usd=req.max_budget_usd,
         setting_sources=["project"],
         plugins=_brain_plugins(),
-        env=dict(req.env),
+        # MIFAL_AGENT: the mifal-brain hooks skip mifal's agents (the briefing is in the prompt already)
+        env={**req.env, "MIFAL_AGENT": "1"},
         hooks={"PreToolUse": [HookMatcher(matcher=_HOOK_MATCHER, hooks=[make_pre_tool_use_hook(req.cwd, req.read_dirs)])]},
         output_format={"type": "json_schema", "schema": req.output_schema} if req.output_schema else None,
         **extra,

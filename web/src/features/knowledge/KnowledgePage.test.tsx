@@ -57,7 +57,9 @@ describe('Knowledge page: the pending diff', () => {
     const deploy = await screen.findByTestId(`pending-${DEPLOY.id}`)
     expect(within(deploy).queryByTestId('note-reason')).toBeNull()
     await user.click(within(deploy).getByRole('checkbox'))
-    expect(screen.getByTestId('approve-summary')).toHaveTextContent('1 of 2 notes will be merged')
+    expect(screen.getByTestId('approve-summary')).toHaveTextContent('1 of 2 notes will be merged, 1 dropped')
+    expect(within(deploy).getByTestId('note-reason')).toHaveFocus()  // unticking moves focus to the reason
+    expect(screen.getByTestId('approve')).toHaveTextContent('Merge 1 note')
     await user.type(within(deploy).getByTestId('note-reason'), '  too vague ')
     await user.click(screen.getByTestId('approve'))
     await waitFor(() => expect(m.approveBrain).toHaveBeenCalledTimes(1))
@@ -65,13 +67,40 @@ describe('Knowledge page: the pending diff', () => {
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Brain updated', expect.anything()))
   })
 
-  it('disables Approve when every note is unticked, and discards everything on request', async () => {
+  it('disables Merge when every note is unticked and says why', async () => {
     const user = userEvent.setup()
-    m.rejectBrain.mockResolvedValue(view([]))
     renderPage(view([UV]))
     await user.click(await screen.findByRole('checkbox'))
     expect(screen.getByTestId('approve')).toBeDisabled()
+    expect(screen.getByTestId('approve-hint')).toHaveTextContent('Tick at least one note')
+  })
+
+  it('keeps a typed reason when a note is ticked again', async () => {
+    const user = userEvent.setup()
+    renderPage(view([UV]))
+    const box = await screen.findByRole('checkbox')
+    await user.click(box)
+    await user.type(screen.getByTestId('note-reason'), 'meh')
+    await user.click(box)
+    expect(screen.queryByTestId('note-reason')).toBeNull()
+    expect(screen.getByTestId('reason-kept')).toBeInTheDocument()
+    await user.click(box)
+    expect(screen.getByTestId('note-reason')).toHaveValue('meh')
+  })
+
+  it('asks before discarding everything, and Keep them cancels', async () => {
+    const user = userEvent.setup()
+    m.rejectBrain.mockResolvedValue(view([]))
+    renderPage(view([UV, DEPLOY]))
+    await user.click(await screen.findByTestId('discard-all'))
+    expect(m.rejectBrain).not.toHaveBeenCalled()
+    expect(screen.getByTestId('discard-confirm')).toHaveTextContent('Discard all 2 pending notes?')
+    expect(screen.getByTestId('discard-cancel')).toHaveFocus()
+    await user.click(screen.getByTestId('discard-cancel'))
+    expect(screen.getByTestId('approve')).toBeInTheDocument()
+    expect(m.rejectBrain).not.toHaveBeenCalled()
     await user.click(screen.getByTestId('discard-all'))
+    await user.click(screen.getByTestId('discard-confirm-button'))
     await waitFor(() => expect(m.rejectBrain).toHaveBeenCalledTimes(1))
   })
 

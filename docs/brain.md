@@ -71,7 +71,10 @@ pointer to the transcript). mifal's agents load it through the Agent SDK `plugin
 
 **Do SDK-launched agents fire plugin hooks?** Not verified here (tests never call a real Claude). mifal therefore does
 not depend on it: `executor._brain_hub` injects the merged `_hub.md` into every agent prompt itself
-(`BriefContext.brain_hub`), and the hooks serve the user's interactive Claude Code.
+(`BriefContext.brain_hub`), and the hooks serve the user's interactive Claude Code. In case the hooks do fire for SDK
+agents, mifal sets `MIFAL_AGENT=1` in every agent's environment (`agent_sdk.build_options`) and both hook scripts exit
+at once when it is set. That avoids a second briefing in the prompt, and `raw/sessions/` pointers to mifal's own
+planner, coder and reviewer sessions.
 
 **Install for interactive Claude Code:** `/plugin marketplace add <path to this repo>` is not needed; use a local
 plugin directory: start Claude Code with `claude --plugin-dir <this repo>/plugins/mifal-brain`, or add the folder as a

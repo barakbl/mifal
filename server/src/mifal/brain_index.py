@@ -155,20 +155,28 @@ def search(vault: Vault, q: str, repo: str | None = None, limit: int = 10) -> li
     query = _fts_query(q)
     if not query:
         return []
+    sql = (
+        "SELECT n.id, n.path, n.title, n.type, snippet(fts, 2, '[', ']', '…', 12) AS snip, bm25(fts) AS score "
+        "FROM fts JOIN notes n ON n.id = fts.id WHERE fts MATCH ?"
+    )
+    params: list[object] = [query]
+    if repo is not None:
+        # the scope is applied before LIMIT, so notes of other repos can't crowd out in-scope hits
+        # (prefix compare, not LIKE: a repo name may contain LIKE wildcards such as `_`)
+        prefix = f"repos/{repo}/"
+        sql += " AND (substr(n.path, 1, ?) = ? OR substr(n.path, 1, 7) = 'topics/' OR n.path = 'index.md')"
+        params += [len(prefix), prefix]
+    sql += " ORDER BY score LIMIT ?"
+    params.append(limit)
     con = _connect(vault)
     try:
-        rows = con.execute(
-            "SELECT n.id, n.path, n.title, n.type, snippet(fts, 2, '[', ']', '…', 12) AS snip, bm25(fts) AS score "
-            "FROM fts JOIN notes n ON n.id = fts.id WHERE fts MATCH ? ORDER BY score LIMIT ?",
-            (query, limit * 5),
-        ).fetchall()
+        rows = con.execute(sql, params).fetchall()
     finally:
         con.close()
-    hits = [
+    return [
         BrainSearchHit(id=r["id"], path=r["path"], title=r["title"], type=r["type"], snippet=r["snip"], score=-r["score"])
         for r in rows if repo is None or _in_scope(r["path"], repo)
     ]
-    return hits[:limit]
 
 
 def sources_of(vault: Vault, note_id: str) -> list[str]:

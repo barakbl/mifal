@@ -13,6 +13,8 @@ import brainlib  # noqa: E402
 
 
 def main() -> int:
+    if brainlib.is_mifal_agent():  # mifal injects the briefing itself; its sessions aren't raw material
+        return 0
     event = brainlib.read_event()
     cwd = str(event.get("cwd") or Path.cwd())
     repo, vault = brainlib.repo_of(cwd), brainlib.brain_dir()

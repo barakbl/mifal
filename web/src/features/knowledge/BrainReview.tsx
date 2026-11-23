@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangleIcon, CheckIcon, ExternalLinkIcon, LoaderCircleIcon, RefreshCwIcon, SparklesIcon, UnlinkIcon, ClockIcon, GitPullRequestIcon } from 'lucide-react'
+import { ABOVE_TAB_BAR } from '@/components/mobile-tab-bar'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import type { BrainNote, BrainPendingNote, BrainView } from '@/lib/api/types'
@@ -42,11 +43,21 @@ function PendingCard({ note, accepted, reason, onToggle, onReason }: {
   note: BrainPendingNote; accepted: boolean; reason: string; onToggle: () => void; onReason: (v: string) => void
 }) {
   const id = `pending-${note.id.replace(/[^a-z0-9]+/gi, '-')}`
+  const reasonId = `${id}-reason`
+  const reasonRef = useRef<HTMLTextAreaElement>(null)
+  const focusReason = useRef(false)
+  // unticking by hand moves focus to the reason, so keyboard and screen-reader users land on the new field
+  useEffect(() => {
+    if (!accepted && focusReason.current) reasonRef.current?.focus()
+    focusReason.current = false
+  }, [accepted])
   return (
     <li data-testid={`pending-${note.id}`} className={cn('rounded-xl border bg-card p-4 shadow-[var(--shadow-card)] transition-colors', !accepted && 'border-dashed bg-card/60')}>
       <div className="flex items-start gap-3">
         <input
-          id={id} type="checkbox" checked={accepted} onChange={onToggle}
+          id={id} type="checkbox" checked={accepted}
+          onChange={() => { focusReason.current = accepted; onToggle() }}
+          aria-controls={accepted ? undefined : reasonId}
           aria-label={`Accept ${note.title}`} data-testid="note-check"
           className="mt-1 size-5 shrink-0 cursor-pointer accent-foreground max-md:size-6"
         />
@@ -62,10 +73,14 @@ function PendingCard({ note, accepted, reason, onToggle, onReason }: {
             <summary className="cursor-pointer text-xs font-medium text-muted-foreground select-none hover:text-foreground">Show changes</summary>
             <div className="mt-2"><DiffView diff={note.diff} /></div>
           </details>
+          {accepted && reason.trim() !== '' && (
+            <p className="mt-2 text-xs text-muted-foreground" data-testid="reason-kept">Your reason is kept if you untick it again.</p>
+          )}
           {!accepted && (
             <label className="mt-3 block text-xs font-medium">
               Why not? <span className="font-normal text-muted-foreground">The librarian reads this next time.</span>
               <textarea
+                id={reasonId} ref={reasonRef}
                 value={reason} onChange={(e) => onReason(e.target.value)} rows={2} maxLength={500}
                 data-testid="note-reason" placeholder="Optional reason"
                 className="mt-1 block w-full resize-y rounded-lg border bg-background px-3 py-2 text-sm font-normal outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -85,6 +100,8 @@ function Pending({ view }: { view: BrainView }) {
   const [reasons, setReasons] = useState<Record<string, string>>({})
   const accepted = notes.filter((n) => !rejected.has(n.id))
   const busy = approve.isPending || reject.isPending
+  const [confirmDiscard, setConfirmDiscard] = useState(false)
+  const noun = (n: number) => (n === 1 ? 'note' : 'notes')
 
   const toggle = (id: string) =>
     setRejected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
@@ -101,16 +118,41 @@ function Pending({ view }: { view: BrainView }) {
           <PendingCard key={n.id} note={n} accepted={!rejected.has(n.id)} reason={reasons[n.id] ?? ''} onToggle={() => toggle(n.id)} onReason={(v) => setReasons((r) => ({ ...r, [n.id]: v }))} />
         ))}
       </ul>
-      <div data-testid="approve-bar" className="sticky bottom-3 z-10 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border bg-card/95 px-4 py-3 shadow-lg backdrop-blur max-md:bottom-[calc(4.5rem+env(safe-area-inset-bottom))]">
-        <p className="min-w-0 flex-1 basis-40 text-sm font-medium" data-testid="approve-summary">
-          {accepted.length} of {notes.length} {notes.length === 1 ? 'note' : 'notes'} will be merged
-        </p>
-        <Button type="button" variant="outline" className="max-md:h-11 max-md:flex-1" disabled={busy} onClick={() => reject.mutate()} data-testid="discard-all">
-          Discard all
-        </Button>
-        <Button type="button" className="max-md:h-11 max-md:flex-1" disabled={busy || accepted.length === 0} onClick={submit} data-testid="approve">
-          {approve.isPending ? <LoaderCircleIcon className="animate-spin" /> : <CheckIcon />} Approve {accepted.length}
-        </Button>
+      <div data-testid="approve-bar" className={cn('sticky bottom-3 z-10 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border bg-card/95 px-4 py-3 shadow-lg backdrop-blur', ABOVE_TAB_BAR)}>
+        {confirmDiscard ? (
+          <>
+            <p className="min-w-0 flex-1 basis-48 text-sm font-medium" role="alert" data-testid="discard-confirm">
+              Discard all {notes.length} pending {noun(notes.length)}? The librarian starts over on the next run.
+            </p>
+            <Button type="button" variant="outline" className="max-md:h-11 max-md:flex-1" disabled={busy} onClick={() => setConfirmDiscard(false)} data-testid="discard-cancel" autoFocus>
+              Keep them
+            </Button>
+            <Button
+              type="button" variant="destructive" className="max-md:h-11 max-md:flex-1" disabled={busy} data-testid="discard-confirm-button"
+              onClick={() => reject.mutate(undefined, { onSettled: () => setConfirmDiscard(false) })}
+            >
+              {reject.isPending && <LoaderCircleIcon className="animate-spin" />} Discard all
+            </Button>
+          </>
+        ) : (
+          <>
+            <div className="min-w-0 flex-1 basis-40">
+              <p className="text-sm font-medium" data-testid="approve-summary">
+                {accepted.length} of {notes.length} {noun(notes.length)} will be merged
+                {rejected.size > 0 && <span className="font-normal text-muted-foreground">, {rejected.size} dropped</span>}
+              </p>
+              {accepted.length === 0 && (
+                <p className="text-xs text-muted-foreground" data-testid="approve-hint">Tick at least one note, or discard them all.</p>
+              )}
+            </div>
+            <Button type="button" variant="ghost" className="text-muted-foreground max-md:h-11 max-md:order-last max-md:basis-full" disabled={busy} onClick={() => setConfirmDiscard(true)} data-testid="discard-all">
+              Discard all…
+            </Button>
+            <Button type="button" className="max-md:h-11 max-md:flex-1" disabled={busy || accepted.length === 0} onClick={submit} data-testid="approve">
+              {approve.isPending ? <LoaderCircleIcon className="animate-spin" /> : <CheckIcon />} Merge {accepted.length} {noun(accepted.length)}
+            </Button>
+          </>
+        )}
       </div>
     </div>
   )

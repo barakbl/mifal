@@ -180,8 +180,8 @@ def run_digest(record: RunRecord, run_dir: Path, learnings: list[Any]) -> str:
     return "\n\n".join(parts)
 
 
-def write_run_digest(executor: RunExecutor, learnings: list[Any], redactor: Redactor) -> None:
-    """Write the run's raw digest into the brain (redacted) and wake the librarian. Never raises."""
+def write_run_digest(executor: RunExecutor, learnings: list[Any], redactor: Redactor, *, wake: bool = True) -> None:
+    """Write the run's raw digest into the brain (redacted) and, with `wake`, wake the librarian. Never raises."""
     r, env = executor.record, executor.env
     try:
         repo = librarian.repo_name(env)
@@ -192,7 +192,8 @@ def write_run_digest(executor: RunExecutor, learnings: list[Any], redactor: Reda
             stem=f"{(r.finished_at or utc_now_iso())[:10]}-{brain.repo_slug(repo or 'repo')}-{r.ticket}-{r.seq}",
         )
         env.bus.brain()
-        librarian.schedule(env, repo)
+        if wake:
+            librarian.schedule(env, repo)
     except Exception:  # noqa: BLE001 - the brain never fails the retro
         log.exception("could not write the raw digest of run %s/%s", r.ticket, r.seq)
 
@@ -215,6 +216,8 @@ async def run_retro(executor: RunExecutor) -> None:
     if r.retro is None or r.retro.status != "running":
         r.retro = RetroRecord(status="running")
         _persist(executor)
+    # the digest is built from the run record, so every finished run gets one; only its learnings need the agent
+    digested = False
     try:
         retro_dir.mkdir(parents=True, exist_ok=True)
         brief = build_retro_brief(r, paths.run_dir(r.ticket, r.seq), store.existing_titles())
@@ -239,6 +242,7 @@ async def run_retro(executor: RunExecutor) -> None:
             raise RuntimeError("The retro returned no valid structured result")
         learnings = parsed.learnings[:MAX_LEARNINGS]
         write_run_digest(executor, learnings, redactor)
+        digested = True
         ids: list[str] = []
         redactor.write_text(
             retro_dir / OUTPUT_MD,
@@ -248,10 +252,14 @@ async def run_retro(executor: RunExecutor) -> None:
         r.retro.status, r.retro.items = "succeeded", ids
     except asyncio.CancelledError:
         r.retro.status, r.retro.error = "failed", "Interrupted before it finished"
+        if not digested:  # shutting down: keep the digest, but don't start the librarian now
+            write_run_digest(executor, [], redactor, wake=False)
         raise
     except Exception as exc:  # noqa: BLE001 - a retro never fails the run
         log.warning("retro of run %s/%s failed: %s", r.ticket, r.seq, exc)
         r.retro.status, r.retro.error = "failed", str(exc) or type(exc).__name__
+        if not digested:
+            write_run_digest(executor, [], redactor)
     finally:
         if r.retro is not None:
             r.retro.finished_at = utc_now_iso()

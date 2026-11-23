@@ -13,6 +13,7 @@ from . import profile as profile_mod
 from .brain import Vault, make_note, split_frontmatter
 from .config import Project
 from .knowledge import KnowledgeStore
+from .runtime.redact import project_redactor
 
 log = logging.getLogger("mifal.brain")
 MARKER = "brain"
@@ -25,6 +26,7 @@ def migrate_brain(project: Project, vault: Vault, repo: str) -> list[str]:
         return []
     changes: list[str] = []
     vault.ensure()
+    redactor = project_redactor(project)  # allowed .env values never reach raw/ (docs/brain.md)
     for item in KnowledgeStore(project).list():
         if item.status == "rejected":
             continue
@@ -32,7 +34,7 @@ def migrate_brain(project: Project, vault: Vault, repo: str) -> list[str]:
             continue
         vault.write_raw(
             "inbox", item.title, f"{item.body_md}\n\n(destination: {item.destination}, status: {item.status})",
-            repo=repo, stem=item.id,
+            repo=repo, stem=item.id, redactor=redactor,
         )
         changes.append(f"inbox item {item.id} -> raw/inbox")
     folder = claude_memory.memory_dir(project.root)
@@ -40,7 +42,7 @@ def migrate_brain(project: Project, vault: Vault, repo: str) -> list[str]:
         if (vault.path / "raw" / "memory" / f"{path.stem}.md").exists():
             continue
         meta, body = split_frontmatter(path.read_text(encoding="utf-8", errors="replace"))
-        vault.write_raw("memory", str(meta.get("name") or path.stem), body, repo=repo, stem=path.stem)
+        vault.write_raw("memory", str(meta.get("name") or path.stem), body, repo=repo, stem=path.stem, redactor=redactor)
         changes.append(f"memory note {path.name} -> raw/memory")
     hub = vault.repo_dir(repo) / "_hub.md"
     if claude_memory.write_brain_pointer(project.root, hub):

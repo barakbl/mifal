@@ -457,6 +457,11 @@ async def test_retro_failure_never_fails_the_run(project, tmp_path) -> None:
     await retro.wait_idle()
     assert ex.record.retro.status == "failed" and "boom" in (ex.record.retro.error or "")
     assert ex.record.status == "succeeded"
+    from mifal import brain
+
+    vault = brain.Vault(brain.brain_dir(ex.env.settings.brain_dir))
+    raws = vault.list_raw()  # the digest needs no agent: a failed retro still feeds the brain
+    assert len(raws) == 1 and "pytest broke" in (vault.read_raw(raws[0].id).body_md or "")
     bad, _ = _executor(project, tmp_path, {"learnings": "nope"})
     retro.schedule(bad)
     await retro.wait_idle()

@@ -12,6 +12,14 @@ from pathlib import Path
 _REMOTE_RE = re.compile(r"[:/]([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$")
 
 
+#: set by mifal for the agents it runs: mifal already gives them the briefing, and their sessions are not the user's
+MIFAL_AGENT_ENV = "MIFAL_AGENT"
+
+
+def is_mifal_agent() -> bool:
+    return bool(os.environ.get(MIFAL_AGENT_ENV))
+
+
 def read_event() -> dict:
     try:
         data = json.loads(sys.stdin.read() or "{}")
