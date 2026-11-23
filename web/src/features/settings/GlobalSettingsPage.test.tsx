@@ -14,7 +14,7 @@ vi.mock('@/lib/api/client', async (orig) => {
   return {
     ...mod,
     api: {
-      listRepos: vi.fn(), getGlobalSettings: vi.fn(), saveGlobalSettings: vi.fn(), getMachineDoctor: vi.fn(),
+      listRepos: vi.fn(), getGlobalSettings: vi.fn(), saveGlobalSettings: vi.fn(), getMachineDoctor: vi.fn(), getChatStatus: vi.fn(),
       updateRepo: vi.fn(), removeRepo: vi.fn(), pauseRuntime: vi.fn(), cancelIssue: vi.fn(), cancelExplore: vi.fn(),
       listRuns: vi.fn(), listWorkflowTypes: vi.fn(), createWorkflowType: vi.fn(), updateWorkflowType: vi.fn(), deleteWorkflowType: vi.fn(),
     },
@@ -23,7 +23,7 @@ vi.mock('@/lib/api/client', async (orig) => {
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
 const global: GlobalSettings = {
-  poll_interval_s: 30, max_concurrent_total: 5, default_model: 'claude-sonnet-5-5', default_effort: null, host: '127.0.0.1', port: 8765, learn_from_runs: true, self_update: 'notify', self_update_interval_s: 120,
+  poll_interval_s: 30, max_concurrent_total: 5, default_model: 'claude-sonnet-5-5', default_effort: null, host: '127.0.0.1', port: 8765, learn_from_runs: true, self_update: 'notify', self_update_interval_s: 120, chat: { telegram_enabled: false },
   limits: { agent_timeout_s: 1200, agent_max_turns: 60, check_timeout_s: 600, run_max_cost_usd: 5, run_max_duration_s: 7200 },
 }
 const doctor: DoctorReport = { ok: true, checks: [{ id: 'git', label: 'Git', status: 'ok', detail: 'git 2.45', fix: null }] }
@@ -164,6 +164,36 @@ describe('GlobalSettingsPage', () => {
     await userEvent.click(screen.getByTestId('settings-save'))
     await waitFor(() => expect(m.saveGlobalSettings).toHaveBeenCalled())
     expect((m.saveGlobalSettings.mock.calls[0][0] as GlobalSettings).learn_from_runs).toBe(false)
+  })
+
+  it('has a Chat section: Telegram status hints and a toggle that saves chat.telegram_enabled', async () => {
+    m.getChatStatus.mockResolvedValue({
+      services: [{ name: 'telegram', enabled: false, state: 'disabled', token_configured: true, allowed_count: 2, error: null }],
+      env_file: '/home/me/.mifal/.env', token_env: 'MIFAL_TELEGRAM_BOT_TOKEN', allowed_env: 'MIFAL_TELEGRAM_ALLOWED_IDS',
+    })
+    m.saveGlobalSettings.mockImplementation(async (b: GlobalSettings) => b)
+    renderApp(<GlobalSettingsPage />, { path: '/settings', route: '/settings' })
+    const sw = await screen.findByRole('switch', { name: 'Telegram bot' })
+    expect(sw).not.toBeChecked()
+    expect(await screen.findByTestId('chat-state')).toHaveTextContent('Off')
+    expect(screen.getByTestId('chat-token-hint')).toHaveTextContent('set')
+    expect(screen.getByTestId('chat-allowed-hint')).toHaveTextContent('2 allowed')
+    expect(screen.getByTestId('chat-hints')).toHaveTextContent('/home/me/.mifal/.env')
+    await userEvent.click(sw)
+    await userEvent.click(screen.getByTestId('settings-save'))
+    await waitFor(() => expect(m.saveGlobalSettings).toHaveBeenCalled())
+    expect((m.saveGlobalSettings.mock.calls[0][0] as GlobalSettings).chat).toEqual({ telegram_enabled: true })
+  })
+
+  it('shows a missing token and an empty allow-list in the Chat section', async () => {
+    m.getChatStatus.mockResolvedValue({
+      services: [{ name: 'telegram', enabled: true, state: 'missing_token', token_configured: false, allowed_count: 0, error: null }],
+      env_file: '~/.mifal/.env', token_env: 'MIFAL_TELEGRAM_BOT_TOKEN', allowed_env: 'MIFAL_TELEGRAM_ALLOWED_IDS',
+    })
+    renderApp(<GlobalSettingsPage />, { path: '/settings', route: '/settings' })
+    expect(await screen.findByTestId('chat-state')).toHaveTextContent('Token missing')
+    expect(screen.getByTestId('chat-token-hint')).toHaveTextContent('not set')
+    expect(screen.getByTestId('chat-allowed-hint')).toHaveTextContent('nobody can use the bot')
   })
 
   it('has a Self-update mode select (Notify by default) and saves the choice', async () => {

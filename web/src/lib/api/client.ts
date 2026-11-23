@@ -1,7 +1,7 @@
 // SHARED CONTRACT — thin typed fetch client. Query keys: see `qk` below. Phase 3: repo-scoped calls take `repo` first.
 import type {
   AddRepoRequest, AddRepoResult, AgentDetail, AgentSummary, Board, CheckDetail, CheckSummary,
-  DoctorReport, GlobalSettings, UpdateState, IssueDetail, MoveIssueRequest, PathCompletion,
+  ChatStatus, DoctorReport, GlobalSettings, UpdateState, IssueDetail, MoveIssueRequest, PathCompletion,
   PathInspection, RepoList, RepoSettings, RepoSettingsView, RepoSummary, RetryRequest, RunDetail, RunEvent, RunSummary,
   RuntimeStatus, StepDetail, TracePage, UpdateRepoRequest,
   ClaimIssueRequest, CreateWorkflowRequest, CreateWorkflowTypeRequest, PublishRequest, SetActiveVersionRequest,
@@ -57,6 +57,7 @@ export const api = {
   completePath: (prefix: string) => req<PathCompletion>('GET', `/api/fs/complete?prefix=${enc(prefix)}`),
   inspectPath: (path: string) => req<PathInspection>('GET', `/api/fs/inspect?path=${enc(path)}`),
   getGlobalSettings: () => req<GlobalSettings>('GET', '/api/settings'),
+  getChatStatus: () => req<ChatStatus>('GET', '/api/chat/status'),
   saveGlobalSettings: (body: GlobalSettings) => req<GlobalSettings>('PUT', '/api/settings', body),
   /** machine checks only (git, gh, gh auth, sdk, claude auth) */
   getUpdate: () => req<UpdateState>('GET', '/api/update'),
@@ -193,6 +194,7 @@ export const qk = {
   repos: ['repos'] as const,
   globalSettings: ['global-settings'] as const,
   machineDoctor: ['machine-doctor'] as const,
+  chatStatus: ['chat-status'] as const,
   update: ['update'] as const,
   fsComplete: (prefix: string) => ['fs', 'complete', prefix] as const,
   fsInspect: (path: string) => ['fs', 'inspect', path] as const,

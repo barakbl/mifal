@@ -1088,6 +1088,32 @@ PHASE2_DEFAULTS: dict[str, object] = {
 DEFAULT_REPO_MAX_CONCURRENT = 3
 
 
+class ChatSettings(BaseModel):
+    """Chat integrations (docs/chat.md). Secrets (the bot token) and the allow-list live in the env, not here."""
+
+    telegram_enabled: bool = False
+
+
+class ChatServiceStatus(BaseModel):
+    name: str
+    enabled: bool
+    #: disabled | running | missing_token | error
+    state: Literal["disabled", "running", "missing_token", "error"]
+    token_configured: bool = False
+    allowed_count: int = 0
+    error: str | None = None
+
+
+class ChatStatus(BaseModel):
+    """`GET /api/chat/status`: never carries the token or the allowed ids."""
+
+    services: list[ChatServiceStatus] = Field(default_factory=list)
+    #: env var names and the dotenv file the integration reads (for the settings page hint)
+    env_file: str = ""
+    token_env: str = ""
+    allowed_env: str = ""
+
+
 class GlobalSettings(BaseModel):
     """Global defaults (`settings.global_settings` in ~/.mifal/mifal.db)."""
 
@@ -1105,6 +1131,7 @@ class GlobalSettings(BaseModel):
     #: self-update of mifal's own checkout (docs/self-update.md): off | notify (banner) | auto (when idle)
     self_update: Literal["off", "notify", "auto"] = "notify"
     self_update_interval_s: int = Field(120, ge=30, le=86400)
+    chat: ChatSettings = Field(default_factory=ChatSettings)
 
 
 class UpdateCommit(BaseModel):

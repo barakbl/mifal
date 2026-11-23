@@ -1,0 +1,133 @@
+"""Starts and stops the enabled chat services from the global settings; the env file supplies secrets."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from ..envvars import parse_dotenv
+from ..home import load_global_settings
+from ..schemas import ChatServiceStatus, ChatStatus
+from . import telegram as telegram_mod
+from .base import ChatService, register_service, registered_services
+from .core import ChatController
+
+if TYPE_CHECKING:
+    from ..hub import Hub
+
+log = logging.getLogger("mifal.chat")
+
+TELEGRAM_TOKEN_ENV = "MIFAL_TELEGRAM_BOT_TOKEN"
+TELEGRAM_ALLOWED_ENV = "MIFAL_TELEGRAM_ALLOWED_IDS"
+
+
+def parse_allowed_ids(raw: str | None) -> frozenset[str]:
+    """'12, 34;56' -> {'12','34','56'}; anything that is not an integer is dropped."""
+    out: set[str] = set()
+    for part in (raw or "").replace(";", ",").replace(" ", ",").split(","):
+        part = part.strip()
+        if part.lstrip("-").isdigit():
+            out.add(str(int(part)))
+    return frozenset(out)
+
+
+def load_chat_env(home_root: Path) -> dict[str, str]:
+    """`<home>/.env` overlaid by the process env (the process wins). Re-read on every call."""
+    try:
+        merged = parse_dotenv((home_root / ".env").read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        merged = {}
+    for name in (TELEGRAM_TOKEN_ENV, TELEGRAM_ALLOWED_ENV):
+        if name in os.environ:
+            merged[name] = os.environ[name]
+    return merged
+
+
+def _telegram_factory(env: dict[str, str]) -> ChatService | None:
+    token = env.get(TELEGRAM_TOKEN_ENV, "").strip()
+    return telegram_mod.TelegramService(token) if token else None
+
+
+register_service("telegram", _telegram_factory)
+
+_ALLOWED_ENV = {"telegram": TELEGRAM_ALLOWED_ENV}
+_TOKEN_ENV = {"telegram": TELEGRAM_TOKEN_ENV}
+
+
+class ChatManager:
+    def __init__(self, hub: Hub) -> None:
+        self.hub = hub
+        self.controller = ChatController(hub, self._allowed)
+        self._running: dict[str, ChatService] = {}
+        self._errors: dict[str, str] = {}
+        self._lock = asyncio.Lock()
+
+    def _env(self) -> dict[str, str]:
+        return load_chat_env(self.hub.home.root)
+
+    def _allowed(self, service: str) -> frozenset[str]:
+        name = _ALLOWED_ENV.get(service)
+        return parse_allowed_ids(self._env().get(name)) if name else frozenset()
+
+    def _enabled(self, service: str) -> bool:
+        return bool(getattr(load_global_settings(self.hub.home).chat, f"{service}_enabled", False))
+
+    async def reload(self) -> None:
+        """Make the running services match the settings and env (start, stop or restart on a new token)."""
+        async with self._lock:
+            env = self._env()
+            self._errors.clear()
+            for name, factory in registered_services().items():
+                running = self._running.pop(name, None)
+                if running is not None:
+                    await running.stop()
+                if not self._enabled(name):
+                    continue
+                try:
+                    service = factory(env)
+                    if service is None:
+                        continue
+                    await service.start(self.controller.handle)
+                except Exception as exc:  # noqa: BLE001 - a broken bot must not stop the server
+                    log.warning("chat service %s failed to start: %s", name, type(exc).__name__)
+                    self._errors[name] = f"{type(exc).__name__}: {exc}"[:200]
+                    continue
+                self._running[name] = service
+
+    async def stop(self) -> None:
+        async with self._lock:
+            for name, service in list(self._running.items()):
+                try:
+                    await service.stop()
+                except Exception:  # noqa: BLE001
+                    log.exception("chat service %s did not stop cleanly", name)
+            self._running.clear()
+
+    def status(self) -> ChatStatus:
+        env = self._env()
+        out: list[ChatServiceStatus] = []
+        for name in registered_services():
+            enabled = self._enabled(name)
+            token = bool(env.get(_TOKEN_ENV.get(name, ""), "").strip())
+            if not enabled:
+                state = "disabled"
+            elif name in self._errors:
+                state = "error"
+            elif name in self._running:
+                state = "running"
+            elif not token:
+                state = "missing_token"
+            else:
+                state = "error"
+            out.append(ChatServiceStatus(
+                name=name, enabled=enabled, state=state, token_configured=token,
+                allowed_count=len(parse_allowed_ids(env.get(_ALLOWED_ENV.get(name, "")))),
+                error=self._errors.get(name),
+            ))
+        return ChatStatus(
+            services=out, env_file=str(self.hub.home.root / ".env"),
+            token_env=TELEGRAM_TOKEN_ENV, allowed_env=TELEGRAM_ALLOWED_ENV,
+        )

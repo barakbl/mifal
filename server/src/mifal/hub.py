@@ -273,6 +273,9 @@ class Hub:
         self._kick: asyncio.Task[None] | None = None
         self._home_engine = home_engine(home)
         self.updater = updater or SelfUpdater(self)
+        from .chat.manager import ChatManager  # chat.core imports this module
+
+        self.chat = ChatManager(self)
 
     def _total_slots(self) -> int:
         return load_global_settings(self.home).max_concurrent_total
@@ -478,6 +481,8 @@ class Hub:
         self.bus.repos()
         await self.updater.finish_restart()
         self.updater.start()
+        if self.mode == "ui":
+            await self.chat.reload()
 
     async def _health_loop(self) -> None:
         while True:
@@ -491,6 +496,7 @@ class Hub:
         """Stop every runtime (runs become `interrupted` and resume next start) and dispose per-repo engines."""
         self._started = False
         await self.updater.stop()
+        await self.chat.stop()
         for task in (self._health_task, self._profile_task, self._kick):
             if task is not None:
                 task.cancel()
