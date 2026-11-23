@@ -809,3 +809,17 @@ def test_environment_review_on_the_card(project, api) -> None:
     again = build_board(project, engine, StubRuntime(project, engine, EventBus()), "p6")
     assert again.cards[0].column in {c.id for c in again.columns}
     assert GlobalSettings().learn_from_runs is True
+
+
+def test_ids_never_collide_within_one_second(project, monkeypatch) -> None:
+    import itertools
+
+    from mifal import knowledge
+
+    suffixes = itertools.chain(["aaaa", "aaaa", "aaaa"], itertools.repeat("bbbb"))
+    monkeypatch.setattr(knowledge.secrets, "token_hex", lambda n: next(suffixes) if n == 2 else "x" * (2 * n))
+    frozen = knowledge._now()
+    monkeypatch.setattr(knowledge, "_now", lambda: frozen)
+    store = KnowledgeStore(project)
+    ids = store.add_drafts([draft("One"), draft("Two")], None)
+    assert len(set(ids)) == 2 and len(store.list()) == 2  # the second draft drew a used id and retried

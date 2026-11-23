@@ -882,6 +882,29 @@ export interface UpdateWorkflowTypeRequest { name?: string; icon?: WorkflowIcon;
 export interface TypeUsage { repo: string; workflow: string }
 
 // =============================================================================================
+// Server logs (docs/logging.md)
+export type LogLevel = 'DEBUG' | 'INFO' | 'WARNING' | 'ERROR' | 'CRITICAL'
+
+export interface LogEntry {
+  ts: string
+  level: LogLevel | string
+  logger: string
+  message: string
+  repo: string | null
+  exc?: string | null
+}
+
+export interface LogsView {
+  entries: LogEntry[]
+  truncated: boolean
+}
+
+export interface LogsParams {
+  level?: LogLevel
+  q?: string
+  limit?: number
+}
+
 // Phase 6: repo knowledge, verified checks, environment repair (docs/repo-knowledge.md)
 // =============================================================================================
 

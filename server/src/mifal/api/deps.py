@@ -7,6 +7,7 @@ from typing import Annotated
 from fastapi import Depends, Request
 from fastapi import Path as PathParam
 
+from .. import logs
 from ..hub import Hub, RepoContext
 from ..schemas import REPO_ID_PATTERN
 
@@ -17,10 +18,12 @@ def get_hub(request: Request) -> Hub:
     return request.app.state.hub
 
 
-def resolve_ctx(request: Request, repo: RepoParam) -> RepoContext:
-    """Router-level dependency: the open repo context (404 unknown, 409 missing), also kept on `request.state`."""
+async def resolve_ctx(request: Request, repo: RepoParam) -> RepoContext:
+    """Router-level dependency: the open repo context (404 unknown, 409 missing), also kept on `request.state`.
+    Async so the repo it binds for logging (see `logs.current_repo`) reaches the endpoint's own task / thread."""
     ctx = get_hub(request).get(repo)
     request.state.ctx = ctx
+    logs.current_repo.set(repo)
     return ctx
 
 

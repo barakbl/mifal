@@ -308,9 +308,9 @@ class Hub:
         create_tables(engine)
         try:
             for note in migrate_factories(project, engine):
-                log.info("repo %s: %s", row.id, note)
+                log.info("repo %s: %s", row.id, note, extra={"repo": row.id})
         except Exception:  # a failed migration must never keep the repo from opening
-            log.exception("repo %s: factories -> workflows migration failed", row.id)
+            log.exception("repo %s: factories -> workflows migration failed", row.id, extra={"repo": row.id})
         ctx = RepoContext(
             id=row.id, name=row.name, project=project, engine=engine, workflows=WorkflowStore(project),
             bus=self.bus.scoped(row.id),
@@ -333,7 +333,7 @@ class Hub:
         try:
             ctx = self._open(row)
         except Exception as exc:
-            log.exception("repo %s could not be opened", row.id)
+            log.exception("repo %s could not be opened", row.id, extra={"repo": row.id})
             self._open_errors[row.id] = f"{_display(row.path)} could not be opened: {exc}"
             return None
         self._open_errors.pop(row.id, None)
@@ -345,7 +345,7 @@ class Hub:
             try:
                 await ctx.runtime.start()
             except Exception:
-                log.exception("runtime of repo %s failed to start", row.id)
+                log.exception("runtime of repo %s failed to start", row.id, extra={"repo": row.id})
         return ctx
 
     async def _migrate_phase6(self, ctx: RepoContext) -> None:
@@ -355,10 +355,10 @@ class Hub:
         try:
             changes = await asyncio.to_thread(profile_mod.migrate_phase6, ctx.project, ctx.workflows, ctx.engine)
         except Exception:  # a failed migration must never keep the runtime from starting
-            log.exception("repo %s: phase 6 migration failed", ctx.id)
+            log.exception("repo %s: phase 6 migration failed", ctx.id, extra={"repo": ctx.id})
             return
         for change in changes or []:
-            log.info("repo %s: %s", ctx.id, change)
+            log.info("repo %s: %s", ctx.id, change, extra={"repo": ctx.id})
 
     @staticmethod
     def _brain_pending(ctx: RepoContext, repo: str | None) -> int:
@@ -402,7 +402,7 @@ class Hub:
                 try:
                     await self._check_profile(ctx)
                 except Exception:
-                    log.exception("repo %s: profile check failed", ctx.id)
+                    log.exception("repo %s: profile check failed", ctx.id, extra={"repo": ctx.id})
             await asyncio.sleep(REVERIFY_INTERVAL_S)
 
     async def _check_profile(self, ctx: RepoContext) -> None:
@@ -422,7 +422,7 @@ class Hub:
             else:
                 await asyncio.to_thread(git.fetch, base)
         except Exception as exc:  # offline / no remote: the stale flag keeps its last value
-            log.info("repo %s: could not fetch %s: %s", ctx.id, base, exc)
+            log.info("repo %s: could not fetch %s: %s", ctx.id, base, exc, extra={"repo": ctx.id})
             return
         await asyncio.to_thread(refresh_staleness, ctx.extra, ctx.project, git, ports.github, force=True)
         ctx.bus.profile()
@@ -441,7 +441,7 @@ class Hub:
             try:
                 await ctx.runtime.stop()
             except Exception:
-                log.exception("runtime of repo %s failed to stop", repo_id)
+                log.exception("runtime of repo %s failed to stop", repo_id, extra={"repo": repo_id})
         ctx.engine.dispose()
         self.slots.forget(repo_id)
 
@@ -706,12 +706,12 @@ class Hub:
             out.knowledge_pending = KnowledgeStore(ctx.project).counts().pending
             out.knowledge_pending += self._brain_pending(ctx, out.github)
         except Exception:
-            log.exception("could not summarize repo %s", row.id)
+            log.exception("could not summarize repo %s", row.id, extra={"repo": row.id})
         if ctx.runtime is not None:
             try:
                 out.runtime = ctx.runtime.status()
             except Exception:
-                log.exception("could not read the runtime status of repo %s", row.id)
+                log.exception("could not read the runtime status of repo %s", row.id, extra={"repo": row.id})
             # what the engine actually talks to (e.g. the fake GitHub of `dev.sh --fake`, whose origin is a path)
             out.github = out.github or (out.runtime.repo if out.runtime else None)
         return out
@@ -784,7 +784,7 @@ class Hub:
                     try:
                         explore_run = await ctx.runtime.start_explore()
                     except Exception as exc:
-                        log.exception("explorer of repo %s failed to start", repo_id)
+                        log.exception("explorer of repo %s failed to start", repo_id, extra={"repo": repo_id})
                         notes.append(f"Could not start the explorer run: {exc}")
         self._publish()
         return AddRepoResult(repo=self.summary(repo_id), explore_run=explore_run, notes=notes)

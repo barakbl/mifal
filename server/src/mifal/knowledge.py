@@ -247,8 +247,12 @@ class KnowledgeStore:
         from . import profile as profile_mod
 
         title, body = profile_mod.redact_text(self.project, title), profile_mod.redact_text(self.project, body)
+        # ids are second + 2 random bytes: many items in one second can collide, which would overwrite an item
+        item_id = _new_id()
+        while self._path(item_id).exists():
+            item_id = _new_id()
         return KnowledgeItem(
-            id=_new_id(), kind=kind, title=title.strip()[:120], body_md=body.strip(),  # type: ignore[arg-type]
+            id=item_id, kind=kind, title=title.strip()[:120], body_md=body.strip(),  # type: ignore[arg-type]
             suggested_destination=destination, destination=destination,  # type: ignore[arg-type]
             section=section, memory_type=memory_type,  # type: ignore[arg-type]
             name=_slug(title), description=description, created_at=_iso(_now()), source=source,

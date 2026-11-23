@@ -7,7 +7,7 @@ import type {
   ClaimIssueRequest, CreateWorkflowRequest, CreateWorkflowTypeRequest, PublishRequest, SetActiveVersionRequest,
   UpdateWorkflowRequest, UpdateWorkflowTypeRequest, WorkflowDetail, WorkflowGraph, WorkflowSummary, WorkflowType,
   WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo,
-  BrainApproveRequest, BrainView, EnvCandidate, ExploreRequest, KnowledgeItem, KnowledgePrResult, KnowledgeView, RepoProfileView, UpdateKnowledgeRequest,
+  BrainApproveRequest, BrainView, EnvCandidate, ExploreRequest, KnowledgeItem, KnowledgePrResult, KnowledgeView, LogsParams, LogsView, RepoProfileView, UpdateKnowledgeRequest,
 } from './types'
 
 export class HttpError extends Error {
@@ -147,6 +147,14 @@ export const api = {
   getProfile: (repo: string) => req<RepoProfileView>('GET', r(repo, '/profile')),
   /** names only; values never leave the server */
   listEnvCandidates: (repo: string) => req<EnvCandidate[]>('GET', r(repo, '/env')),
+  getLogs: (repo: string, p: LogsParams = {}) => {
+    const qs = new URLSearchParams()
+    if (p.level) qs.set('level', p.level)
+    if (p.q) qs.set('q', p.q)
+    if (p.limit) qs.set('limit', String(p.limit))
+    const s = qs.toString()
+    return req<LogsView>('GET', r(repo, `/logs${s ? `?${s}` : ''}`))
+  },
   getKnowledge: (repo: string) => req<KnowledgeView>('GET', r(repo, '/knowledge')),
   /** 409 wrong_status */
   updateKnowledge: (repo: string, id: string, body: UpdateKnowledgeRequest) =>
@@ -214,6 +222,7 @@ export const qk = {
   profile: (repo: string) => ['repo', repo, 'profile'] as const,
   envCandidates: (repo: string) => ['repo', repo, 'env'] as const,
   brain: (repo: string) => ['repo', repo, 'brain'] as const,
+  logs: (repo: string, p: object = {}) => ['repo', repo, 'logs', p] as const,
   knowledge: (repo: string) => ['repo', repo, 'knowledge'] as const,
   setupLog: (repo: string, ticket: string, seq: number) => ['repo', repo, 'run', ticket, seq, 'setup-log'] as const,
 }

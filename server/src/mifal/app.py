@@ -15,10 +15,12 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from . import __version__
 from . import home as home_mod
 from . import hub as hub_mod
+from . import logs as logs_mod
 from .api.deps import ApiError
 from .api.brain_routes import router as brain_router
 from .api.global_routes import router as global_router
 from .api.knowledge_routes import router as knowledge_router
+from .api.log_routes import router as log_router
 from .api.repo_routes import router as repo_router
 from .api.runtime_routes import router as runtime_router
 from .api.sse import install_server_exit_hook
@@ -105,6 +107,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        logs_mod.setup(hub.home.root)
         hub.bus.bind_loop(asyncio.get_running_loop())
         app.state.stopping = asyncio.Event()
         install_server_exit_hook()
@@ -114,6 +117,7 @@ def create_app(
         finally:
             app.state.stopping.set()  # ends open SSE streams
             await hub.stop()
+            logs_mod.teardown()
 
     app = FastAPI(title="mifal", version=__version__, lifespan=lifespan)
     app.state.hub = hub
@@ -202,6 +206,7 @@ def create_app(
     app.include_router(runtime_router)
     app.include_router(knowledge_router)
     app.include_router(brain_router)
+    app.include_router(log_router)
 
     catch_all = APIRouter(prefix="/api")
 
