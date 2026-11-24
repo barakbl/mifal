@@ -105,6 +105,16 @@ binding; this file is the contract every builder works against.
 - Concurrency: the repo cap (`max_concurrent`) and the global cap are shared by all workflows of a repo. Scheduler
   order across workflows: queue position (one repo-wide Ready order), then ready_since.
 
+## Run an agent node only when some paths change (`paths`, issue #25)
+
+An agent node may set `paths: ["web/**"]` (optional list of git pathspec globs; the editor's node panel calls it "Run
+only when these paths change"). `*` matches across `/`, `dir/**` matches everything under `dir/`, `**/x` matches `x`
+at any depth. Before the node runs, the run's diff against its base is checked: if no changed file matches, the step
+ends `skipped` with the summary "No changes under web/**", costs nothing, follows its `done` edge, and a join counts
+it as approved. Empty or absent = always run. Seed workflows (`seeds/templates/dev/standard.yaml` and the explorer's
+tailored graph) set `paths: ["web/**"]` on the UI and UX reviewers only; Code and Security review always run.
+Existing workflows are not rewritten. Reviewers that read too little are retried, see `docs/phase2.md` §6.
+
 ## Dependencies (task waits for other tasks)
 An issue can wait for others using GitHub's own **"blocked by"** relationship (issue page → Relationships → "Mark as
 blocked by"). There is no body syntax and nothing is stored only in mifal.

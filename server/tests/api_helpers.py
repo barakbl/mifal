@@ -149,8 +149,8 @@ class StubRuntime:
         self._maybe_raise("cancel")
         return self._summary(str(number))
 
-    async def retry_issue(self, number: int, mode: str) -> RunSummary:
-        self.calls.append(("retry", (number, mode)))
+    async def retry_issue(self, number: int, mode: str, from_seq: int | None = None) -> RunSummary:
+        self.calls.append(("retry", (number, mode) if from_seq is None else (number, mode, from_seq)))
         self._maybe_raise("retry")
         return self._summary(str(number))
 

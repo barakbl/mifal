@@ -13,6 +13,10 @@ if not os.environ.get("MIFAL_HOME"):
 if not os.environ.get("MIFAL_CLAUDE_DIR"):
     os.environ["MIFAL_CLAUDE_DIR"] = tempfile.mkdtemp(prefix="mifal-test-claude-")
 
+# Typer forces a colour terminal under GITHUB_ACTIONS/FORCE_COLOR: help text then carries ANSI codes and the CLI
+# tests can't match plain option names. Read once, when typer.rich_utils is imported, so set it before mifal is.
+os.environ["_TYPER_FORCE_DISABLE_TERMINAL"] = "1"
+
 if not os.environ.get("MIFAL_BRAIN_DIR"):
     os.environ["MIFAL_BRAIN_DIR"] = tempfile.mkdtemp(prefix="mifal-test-brain-")
 
@@ -22,6 +26,16 @@ from api_helpers import app_client
 from mifal import home as home_mod
 from mifal.config import Project, load_project
 from mifal.initialize import seed_repo
+
+
+@pytest.fixture(autouse=True)
+def no_ui_process_markers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests started from inside `mifal ui` (a check or an agent on this repo) must not inherit its process markers:
+    with them the test apps start the self-updater and the Host check. Tests that need one set it themselves."""
+    from mifal.runtime.childenv import PROCESS_MARKERS
+
+    for name in PROCESS_MARKERS:
+        monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture(autouse=True)

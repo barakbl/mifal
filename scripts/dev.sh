@@ -28,7 +28,8 @@ done
 API_PORT=8765
 if [ -n "$HOME_DIR" ]; then
   [ -d "$HOME_DIR" ] || die "no such home: $HOME_DIR"
-  export MIFAL_HOME="$(cd "$HOME_DIR" && pwd -P)"
+  MIFAL_HOME="$(cd "$HOME_DIR" && pwd -P)"
+  export MIFAL_HOME
 elif [ "$FAKE" = 1 ]; then
   export MIFAL_HOME="$REPO_ROOT/.sandbox-fake-home"
 else

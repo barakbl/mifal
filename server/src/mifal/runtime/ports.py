@@ -327,6 +327,10 @@ class CheckRequest:
     step_dir: Path  # stdout.log / stderr.log are written here
     timeout_s: int
     env: dict[str, str] = field(default_factory=dict)
+    #: machine-wide check slots (runtime/check_slots.py): None = no limit. The timeout starts once a slot is held.
+    slots_dir: Path | None = None
+    max_parallel: int = 0
+    on_wait: Callable[[], None] | None = None
 
 
 @runtime_checkable

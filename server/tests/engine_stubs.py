@@ -104,6 +104,8 @@ class Harness:
     runtime_settings: dict[str, Any] = field(default_factory=dict)
     #: workflow to activate (version 1) on creation; None = leave every workflow inactive
     workflow: str | None = "default"
+    #: keep the seed's `paths` filters (UI/UX reviewers only run for web/** changes); off so every reviewer runs
+    keep_paths: bool = False
 
     def __post_init__(self) -> None:
         self.root = self.tmp / "proj"
@@ -122,9 +124,24 @@ class Harness:
         self.agents = FakeAgentRunner(script)
         self.git = GitCli(self.root)
         self.ports = Ports(github=self.gh, git=self.git, agents=self.agents, checks=self.checks, fake=True)  # type: ignore[arg-type]
+        if not self.keep_paths:
+            self._drop_paths()
         if self.workflow is not None:
             WorkflowStore(self.project).set_active(self.workflow, 1)
         self.rt = self.make_runtime()
+
+    def _drop_paths(self) -> None:
+        """Rewrite version 1 of every workflow without agent `paths`, so engine tests run all four reviewers."""
+        from mifal.util import atomic_write
+        from mifal.workflows import _dump, version_file_name
+
+        store = WorkflowStore(self.project)
+        for wf_id in store.ids():
+            v = store.version(wf_id, 1)
+            for node in v.graph.nodes:
+                if node.type == "agent":
+                    node.paths = None
+            atomic_write(store._versions_dir(wf_id) / version_file_name(1), _dump(v.model_dump(mode="json")))
 
     def make_runtime(self, mode: str = "ui") -> Runtime:
         rt = Runtime(self.project, self.engine, self.bus, mode=mode, ports=self.ports)  # type: ignore[arg-type]

@@ -104,6 +104,14 @@ describe('VerdictView', () => {
     expect(screen.getByText(/Reject malformed cursors/)).toBeInTheDocument()
     expect(screen.getByText('src/api/comments.py:41')).toBeInTheDocument()
   })
+  it('shows the evidence lists, and nothing for a verdict recorded before them', () => {
+    const { unmount } = renderWithProviders(<VerdictView verdict={verdict} />)
+    expect(screen.queryByTestId('verdict-evidence')).not.toBeInTheDocument()
+    unmount()
+    renderWithProviders(<VerdictView verdict={{ ...verdict, files_read: ['src/pipeline.py'], claims_checked: ['Retry is bounded: read http.py'] }} />)
+    expect(within(screen.getByTestId('verdict-files-read')).getByText('src/pipeline.py')).toBeInTheDocument()
+    expect(within(screen.getByTestId('verdict-claims')).getByText('Retry is bounded: read http.py')).toBeInTheDocument()
+  })
   it('handles an approval without findings', () => {
     renderWithProviders(<VerdictView verdict={{ verdict: 'approve', summary: 'LGTM', findings: [] }} />)
     expect(screen.getByText('Approved')).toBeInTheDocument()

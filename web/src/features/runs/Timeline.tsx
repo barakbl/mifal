@@ -11,7 +11,7 @@ import { RoleChip } from './common'
 import { availableTabs, buildTimeline, type AxisTick, type OutcomeChip, type TimelineRow } from './lib/model'
 import { SetupRow } from './SetupRow'
 import { StepDetailPanel } from './StepDetailPanel'
-import { VerdictChip } from './VerdictView'
+import { ShallowBadge, VerdictChip } from './VerdictView'
 
 const TRACK = '@2xl:grid-cols-[minmax(0,1fr)_15rem]'
 
@@ -172,6 +172,10 @@ const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, tick
               {step.node_type === 'check' && !skipped && <CheckSourceChip step={step} className="max-sm:hidden" />}
               {step.node_type === 'check' && <FailureCategoryBadge category={step.failure_category} base={base} />}
               <span className="ml-auto flex shrink-0 items-center gap-2">
+                {step.shallow && <ShallowBadge />}
+                {skipped && step.node_type === 'agent' && (
+                  <Badge data-testid="skipped-badge" variant="outline" className="h-[18px] px-1.5 text-[10.5px] font-normal text-muted-foreground">skipped</Badge>
+                )}
                 {step.verdict ? <VerdictChip verdict={step.verdict} /> : row.chip ? <Chip chip={row.chip} /> : null}
                 {expandable && <ChevronRightIcon className={cn('size-4 text-muted-foreground transition-transform motion-reduce:transition-none', expanded && 'rotate-90')} aria-hidden />}
               </span>

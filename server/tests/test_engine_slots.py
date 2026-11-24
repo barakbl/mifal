@@ -6,6 +6,8 @@ from engine_stubs import Harness, slow, wait_for
 
 from mifal.runtime.engine import Runtime
 from mifal.runtime.slots import RunSlots
+from mifal.schemas import RepoSettings
+from mifal.settings import save_repo_settings
 
 
 def test_two_runtimes_share_one_slot(tmp_path):
@@ -59,6 +61,7 @@ def test_stop_with_runs_in_flight_returns_every_slot(tmp_path):
     async def main():
         slots = RunSlots(lambda: 5)
         h = Harness(tmp_path / "a", defaults={}, responses=[slow("Planner", 30)])
+        save_repo_settings(h.project, RepoSettings(max_concurrent=2))  # the default is one run per repo
         rt = _runtime(h, slots, "a")
         await rt.start()
         h.issue("one")

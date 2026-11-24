@@ -22,11 +22,13 @@ from mifal.runtime.recovery import plan_resume
 from mifal.schemas import (
     SETUP_TARGET,
     AnswerReviewRequest,
+    RepairRecord,
     CheckRunResult,
     RepoProfile,
     RunError,
     RunRecord,
     StepRecord,
+    StepReview,
     VerifiedCommand,
 )
 
@@ -249,6 +251,20 @@ def test_every_brief_carries_memory_and_learnings_rules(project):
     brief = build_repair_brief(RepairBriefContext(project=project, run=_rec(), target="n1", name="Run tests", reason="boom"))
     assert "## Learnings" in brief.system_prompt and "memory folder" in brief.system_prompt
     assert "Never edit repository files" in brief.system_prompt and "boom" in brief.prompt
+    assert "full check command at most once" in brief.system_prompt
+
+
+def test_coders_and_reviewers_are_told_not_to_rerun_the_whole_suite(project):
+    from types import SimpleNamespace
+
+    from mifal.runtime.brief import _system_prompt
+
+    def system(role: str) -> str:
+        return _system_prompt(SimpleNamespace(role=role, project=project, agent_body="", node=None))  # type: ignore[arg-type]
+
+    assert "Run only the tests that cover what you changed" in system("coder")
+    assert "Do not run the test suite" in system("reviewer")
+    assert "whole suite" not in system("planner") and "Do not run the test suite" not in system("planner")
 
 
 def _rec() -> RunRecord:
@@ -893,3 +909,50 @@ def test_resume_tolerates_repair_steps_and_synthetic_node_ids(tmp_path):
     # the environment-failed check never traversed its fail edge, so no Coder activation comes from it
     assert all(a.node_id != "n_code" or a.via_edge != "e_tests_code" for a in plan.frontier)
     assert [a.node_id for a in plan.frontier].count("n_tests") >= 1
+
+
+def test_resume_after_timed_out_checks_runs_the_check_once(tmp_path):
+    """Run #26: two checks timed out (not copied), Coders changed nothing, a repair fixed nothing. Resuming from the
+    environment review re-ran the test check once per edge that ever led into it (5 at once). It must run once."""
+    h = harness(tmp_path)
+    graph = h.rt.store.latest("default").graph
+    timeout = RunError(reason="limit:check_timeout", message="timeout after 600s", step="x")
+    coder = _step(3, "n_code", "agent", outcome="done", parents=["02-x"], role="coder", commit="abc")
+    check1 = _step(4, "n_tests", "check", outcome="fail", failure_category="environment", parents=["03-x"], error=timeout)
+    check1.status = "failed"
+    idle1 = _step(5, "n_code", "agent", outcome="done", parents=["04-x"], role="coder", via_edge="e_tests_code")
+    repair = _step(6, "n_tests", "repair", outcome="done", parents=["04-x"])
+    answered = _step(7, "n_tests", "review", outcome="answered", parents=["04-x"],
+                     review=StepReview(kind="environment", target="n_tests"))
+    check2 = _step(8, "n_tests", "check", outcome="fail", failure_category="environment", parents=["07-x"], error=timeout)
+    check2.status = "failed"
+    idle2 = _step(9, "n_code", "agent", outcome="done", parents=["08-x"], role="coder", via_edge="e_tests_code")
+    waiting = _step(10, "n_tests", "review", parents=["08-x"], review=StepReview(kind="environment", target="n_tests"))
+    waiting.status = "cancelled"
+    old = RunRecord(
+        ticket="1", seq=1, kind="issue", created_at="2026-01-01T00:00:00+00:00",
+        steps=[_step(1, "n_start", "start", outcome="done"), _step(2, "n_plan", "agent", outcome="done", parents=["01-x"]),
+               coder, check1, idle1, repair, answered, check2, idle2, waiting],
+        error=RunError(reason="cancelled", message="Cancelled", step="10-x"),
+    )
+    plan = plan_resume(old, graph)
+    assert plan.failed.id == "10-x"
+    assert [(a.node_id, a.parents) for a in plan.frontier] == [("n_tests", ["08-x"])]
+
+
+def test_resume_after_an_applied_repair_reruns_the_check_once(tmp_path):
+    h = harness(tmp_path)
+    graph = h.rt.store.latest("default").graph
+    check = _step(4, "n_tests", "check", outcome="fail", failure_category="environment", parents=["03-x"])
+    repair = _step(5, "n_tests", "repair", outcome="done", parents=["04-x"],
+                   repair=RepairRecord(target="n_tests", applied=True))
+    rerun = _step(6, "n_tests", "check", parents=["05-x"])
+    rerun.status = "interrupted"
+    old = RunRecord(
+        ticket="1", seq=1, kind="issue", created_at="2026-01-01T00:00:00+00:00",
+        steps=[_step(1, "n_start", "start", outcome="done"), _step(2, "n_plan", "agent", outcome="done", parents=["01-x"]),
+               _step(3, "n_code", "agent", outcome="done", parents=["02-x"], role="coder", commit="abc"), check, repair, rerun],
+    )
+    plan = plan_resume(old, graph)
+    assert plan.failed.id == "06-x"
+    assert [(a.node_id, a.parents) for a in plan.frontier] == [("n_tests", ["05-x"])]
