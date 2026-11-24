@@ -46,7 +46,7 @@ export function useBoardActions(workflow: string): BoardActions {
       patch: ((b: Board) => Board) | null,
       call: () => Promise<Board | RunSummary | void>,
       failTitle: string,
-      okMessage?: string,
+      okMessage?: string | { title: string; description: string },
     ) => {
       await qc.cancelQueries({ queryKey: key })
       const prev = qc.getQueryData<Board>(key)
@@ -55,7 +55,8 @@ export function useBoardActions(workflow: string): BoardActions {
         const res = await call()
         // the answer is the board of `workflow`, or (return to backlog) of the previous owner: only ours is cached here
         if (res && 'columns' in res && (!res.workflow || res.workflow === workflow)) qc.setQueryData<Board>(key, res)
-        if (okMessage) toast.success(okMessage)
+        if (typeof okMessage === 'string') toast.success(okMessage)
+        else if (okMessage) toast.success(okMessage.title, { description: okMessage.description })
       } catch (e) {
         if (prev) qc.setQueryData<Board>(key, prev)
         const reason = conflictReason(e)
@@ -113,7 +114,9 @@ export function useBoardActions(workflow: string): BoardActions {
           (b) => ({ ...b, cards: b.cards.map((c) => (c.number === n ? { ...c, merge_reviewed: reviewed } : c)) }),
           () => api.setReviewed(repo, n, reviewed),
           `Could not update #${n}`,
-          reviewed ? `#${n} marked as reviewed` : `#${n} is no longer marked as reviewed`,
+          reviewed
+            ? { title: `#${n} marked as reviewed`, description: 'It is not merged yet: the next merge run merges it (Merge in the toolbar).' }
+            : `#${n} is no longer marked as reviewed`,
         ),
     }),
     [optimistic, repo, workflow],

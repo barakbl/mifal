@@ -391,7 +391,15 @@ async def set_issue_reviewed(number: IssueParam, body: ReviewedRequest, request:
         issue = session.get(IssueRow, number)
     if issue is None or issue.workflow_id is None:
         raise HTTPException(404, f"issue #{number} is not on a board")
-    merge_manager.mark_reviewed(ctx.engine, number, body.reviewed)
+    try:
+        await asyncio.to_thread(merge_manager.mark_reviewed, ctx.engine, runtime.ports.github, number,
+                                issue.workflow_id, body.reviewed)
+    except merge_manager.NothingToReview as exc:
+        raise ApiError(409, str(exc), "no_pr") from exc
+    except merge_manager.MergeUnavailable as exc:
+        raise ApiError(409, str(exc), "no_repo") from exc
+    except GitHubError as exc:
+        raise HTTPException(502, f"GitHub could not read the PR: {exc}") from exc
     ctx.bus.board()
     try:
         return await asyncio.to_thread(board_mod.build_board, ctx.project, ctx.engine, runtime, issue.workflow_id)

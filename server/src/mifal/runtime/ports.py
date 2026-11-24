@@ -88,6 +88,8 @@ class GhPr(BaseModel):
     base: str
     title: str = ""
     body: str = ""
+    #: the commit the PR's branch points at (a review mark is tied to it)
+    head_sha: str = ""
     #: only set by `get_pr`: None = GitHub is still computing it
     mergeable: bool | None = None
     #: only set by `get_pr`: clean | dirty (conflicts) | blocked | behind | unstable | draft | has_hooks | unknown

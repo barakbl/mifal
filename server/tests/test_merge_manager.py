@@ -162,11 +162,116 @@ def test_github_refusal_is_reported_not_raised(live, monkeypatch):
 
 
 def test_busy_run_is_rejected(live):
-    assert merge_manager._lock.acquire(blocking=False)
+    lock = merge_manager.run_lock(ctx_of(live).project)
+    assert lock.acquire(blocking=False)
     try:
         assert live.post(f"{R}/workflows/default/merge", json={}).status_code == 409
     finally:
-        merge_manager._lock.release()
+        lock.release()
+
+
+def test_a_run_in_another_repo_does_not_block(live, tmp_path):
+    from types import SimpleNamespace
+
+    other = merge_manager.run_lock(SimpleNamespace(root=tmp_path / "elsewhere"))  # type: ignore[arg-type]
+    assert other is not merge_manager.run_lock(ctx_of(live).project)
+    seed(live, 22, "low")
+    assert other.acquire(blocking=False)
+    try:
+        assert merge(live) == {22: "merged"}
+    finally:
+        other.release()
+
+
+def push(live, pr: int) -> None:
+    """A new commit lands on the PR's branch."""
+    with fake(live)._mutate() as s:
+        p = next(p for p in s.prs if p.number == pr)
+        p.head_sha = p.head_sha + "b"
+
+
+def reviewed_flag(live, number: int) -> bool:
+    cards = live.get(f"{R}/workflows/default/board").json()["cards"]
+    return next(c for c in cards if c["number"] == number)["merge_reviewed"]
+
+
+def test_new_commits_after_the_mark_need_a_new_review(live):
+    pr = seed(live, 40, "medium")
+    live.post(f"{R}/issues/40/reviewed", json={"reviewed": True})
+    push(live, pr)
+    r = live.post(f"{R}/workflows/default/merge", json={"number": 40}).json()["outcomes"]
+    assert [o["outcome"] for o in r] == ["needs_review"] and "changed" in r[0]["detail"]
+    assert state_of(live, pr) == "open"
+    assert reviewed_flag(live, 40) is False  # the stale mark is dropped
+    live.post(f"{R}/issues/40/reviewed", json={"reviewed": True})
+    assert merge(live, 40) == {40: "merged"}
+
+
+def test_a_new_run_makes_the_mark_stale(live):
+    pr = seed(live, 41, "high")
+    live.post(f"{R}/issues/41/reviewed", json={"reviewed": True})
+    assert reviewed_flag(live, 41) is True
+    with Session(ctx_of(live).engine) as s:  # a retry: same PR, new run
+        s.add(RunRow(ticket="41", seq=2, kind="issue", status="succeeded", issue_number=41, pr_number=pr,
+                     pr_url="", risk_json='{"level": "high", "note": ""}', workflow_id="default"))
+        s.commit()
+    assert reviewed_flag(live, 41) is False
+    assert merge(live, 41) == {41: "needs_review"} and state_of(live, pr) == "open"
+
+
+def test_a_merge_drops_the_mark(live):
+    seed(live, 42, "medium")
+    live.post(f"{R}/issues/42/reviewed", json={"reviewed": True})
+    assert merge(live, 42) == {42: "merged"}
+    assert 42 not in merge_manager.review_marks(ctx_of(live).engine)
+
+
+def test_a_task_without_a_pr_cannot_be_marked(live):
+    fake(live).add_issue("No PR", number=43)
+    with Session(ctx_of(live).engine) as s:
+        s.add(IssueRow(number=43, title="No PR", labels_json="[]", workflow_id="default"))
+        s.commit()
+    r = live.post(f"{R}/issues/43/reviewed", json={"reviewed": True})
+    assert r.status_code == 409 and r.json()["reason"] == "no_pr"
+    assert 43 not in merge_manager.review_marks(ctx_of(live).engine)
+
+
+def test_old_list_marks_count_as_unreviewed(live):
+    pr = seed(live, 44, "medium")
+    from mifal.settings import set_setting
+    set_setting(ctx_of(live).engine, merge_manager.REVIEWED_KEY, [44])
+    assert reviewed_flag(live, 44) is False
+    assert merge(live, 44) == {44: "needs_review"} and state_of(live, pr) == "open"
+
+
+def test_concurrent_marks_are_not_lost(live):
+    from concurrent.futures import ThreadPoolExecutor
+
+    numbers = list(range(50, 58))
+    for n in numbers:
+        seed(live, n, "high")
+    ctx = ctx_of(live)
+    gh = ctx.runtime.ports.github
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(lambda n: merge_manager.mark_reviewed(ctx.engine, gh, n, "default"), numbers))
+    assert set(merge_manager.review_marks(ctx.engine)) >= set(numbers)
+
+
+def test_a_mark_withdrawn_during_the_run_blocks_the_merge(live, monkeypatch):
+    pr = seed(live, 45, "medium")
+    live.post(f"{R}/issues/45/reviewed", json={"reviewed": True})
+    engine = ctx_of(live).engine
+    real = merge_manager.review_marks
+    reads: list[int] = []
+
+    def withdrawn_after_first_read(e):
+        reads.append(1)
+        if len(reads) == 2:
+            merge_manager._write_mark(engine, 45, None)
+        return real(e)
+
+    monkeypatch.setattr(merge_manager, "review_marks", withdrawn_after_first_read)
+    assert merge(live, 45) == {45: "needs_review"} and state_of(live, pr) == "open"
 
 
 def test_reviewed_needs_a_task_on_a_board(live):
@@ -200,6 +305,31 @@ def test_chat_merge_and_reviewed(live, chat):
     assert "merged" in chat("/merge 31") and state_of(live, medium) == "merged"
     assert "not a known task" in chat("/reviewed 4040")
     assert chat("/reviewed").startswith("Usage")
+
+
+def test_chat_merge_reports_a_busy_run(live, chat):
+    seed(live, 33, "low")
+    chat("/repo test")
+    lock = merge_manager.run_lock(ctx_of(live).project)
+    assert lock.acquire(blocking=False)
+    try:
+        assert "already in progress" in chat("/merge")
+    finally:
+        lock.release()
+
+
+def test_chat_merge_of_an_unknown_task(live, chat):
+    chat("/repo test")
+    assert "has no finished PR" in chat("/merge 4040")
+
+
+def test_chat_reviewed_needs_a_pr(live, chat):
+    fake(live).add_issue("No PR", number=34)
+    with Session(ctx_of(live).engine) as s:
+        s.add(IssueRow(number=34, title="No PR", labels_json="[]", workflow_id="default"))
+        s.commit()
+    chat("/repo test")
+    assert "no PR yet" in chat("/reviewed 34")
 
 
 def test_chat_merge_rejects_unlisted_users(live, chat):

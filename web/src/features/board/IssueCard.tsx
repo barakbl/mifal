@@ -9,18 +9,11 @@ import { cn } from '@/lib/utils'
 import { RiskBadge } from '@/features/review/RiskBadge'
 import { formatWaiting, reviewBadgeText } from '@/features/review/lib'
 import { CardMenu } from './CardMenu'
-import { MERGE_OUTCOME } from './merge'
+import { MERGE_OUTCOME, MERGE_TONE } from './merge'
 import { useBoardCtx } from './context'
-import { blockerLabel, failReason, isDraggable, isMifalLabel } from './lib'
+import { blockerLabel, canMarkReviewed, failReason, isDraggable, isMifalLabel } from './lib'
 
 const MAX_LABELS = 3
-
-const MERGE_TONE = {
-  ok: 'bg-status-ok/12 text-status-ok ring-status-ok/25',
-  warn: 'bg-status-warn/12 text-status-warn ring-status-warn/25',
-  fail: 'bg-status-fail/8 text-status-fail ring-status-fail/25',
-  muted: 'bg-muted text-muted-foreground ring-border',
-} as const
 
 function Elapsed({ startedAt, waitedMs = 0 }: { startedAt: string | null; waitedMs?: number }) {
   const now = useNow(true)
@@ -226,6 +219,9 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
             <span
               data-testid={`merge-state-${card.number}`}
               data-state={card.merge_state}
+              title={card.merge_reviewed && card.merge_state === 'needs_review'
+                ? 'Reviewed: the next merge run merges it'
+                : 'From the last merge run'}
               className={cn(
                 'inline-flex items-center gap-1 rounded-full px-1.5 py-px text-[11px] font-medium ring-1 ring-inset',
                 MERGE_TONE[MERGE_OUTCOME[card.merge_state].tone],
@@ -339,7 +335,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
               <GitPullRequestIcon /> PR #{run.pr.number} <ExternalLinkIcon className="size-3 text-muted-foreground" />
             </a>
           )}
-          {isDone && run?.pr && card.merge_state === 'needs_review' && !card.merge_reviewed && (
+          {isDone && run?.pr && canMarkReviewed(card) && (
             <Button variant="outline" size="sm" className="max-md:h-11" data-testid={`mark-reviewed-${card.number}`} onClick={() => ctx.actions.setReviewed(card.number, true)}>
               <CircleCheckBigIcon /> Mark reviewed
             </Button>

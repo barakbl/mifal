@@ -16,6 +16,7 @@ from ..db import IssueRow
 from ..home import home_engine
 from ..hub import RepoNotFound, RepoUnavailable
 from ..runtime.engine import WorkflowInactive
+from ..runtime.ports import GitHubError
 from ..schemas import BoardCard, CreateIssueRequest, RunSummary
 from ..settings import get_setting, set_setting
 from .base import IncomingMessage
@@ -206,7 +207,8 @@ class ChatController:
     # ---- merge manager -------------------------------------------------------------------------
 
     async def _merge(self, msg: IncomingMessage, arg: str) -> str:
-        from ..api.workflow_routes import run_merge_manager  # api imports hub: import late
+        from ..api.deps import ApiError  # api imports hub: import late
+        from ..api.workflow_routes import run_merge_manager
 
         only = _number(arg) if arg.strip() else None
         ctx = self._ctx(msg)
@@ -217,9 +219,19 @@ class ChatController:
             return f"{ctx.id}: no workflow is active."
         out: list[str] = []
         for wf in active:
-            result = await run_merge_manager(ctx, wf.id, only)
+            name = wf.name or wf.id
+            try:
+                result = await run_merge_manager(ctx, wf.id, only)
+            except (ApiError, HTTPException, WorkflowInactive) as exc:  # one board failing keeps the others' results
+                detail = exc.detail if isinstance(exc, (ApiError, HTTPException)) else str(exc)
+                out += [f"{name}:", f"not run - {detail}"]
+                continue
+            if only is not None and not result.outcomes:
+                continue  # #n is not on this board
             lines = [f"#{o.number} PR #{o.pr}: {o.outcome} - {o.detail}" for o in result.outcomes]
-            out += [f"{wf.name or wf.id}:", *(lines or ["no PRs to merge"])]
+            out += [f"{name}:", *(lines or ["no PRs to merge"])]
+        if not out:
+            return f"#{only} has no finished PR to merge on an active board."
         return "\n".join(out)
 
     async def _reviewed(self, msg: IncomingMessage, arg: str) -> str:
@@ -228,9 +240,18 @@ class ChatController:
         number = _number(arg)
         ctx = self._ctx(msg)
         with Session(ctx.engine) as session:
-            if session.get(IssueRow, number) is None:
-                return f"#{number} is not a known task of {ctx.id}."
-        merge_manager.mark_reviewed(ctx.engine, number, True)
+            issue = session.get(IssueRow, number)
+        if issue is None:
+            return f"#{number} is not a known task of {ctx.id}."
+        if issue.workflow_id is None:
+            return f"#{number} is not on a board."
+        gh = ctx.runtime.ports.github if ctx.runtime is not None else None
+        try:
+            await asyncio.to_thread(merge_manager.mark_reviewed, ctx.engine, gh, number, issue.workflow_id, True)
+        except (merge_manager.NothingToReview, merge_manager.MergeUnavailable) as exc:
+            return str(exc)
+        except GitHubError as exc:
+            return f"GitHub could not read the PR of #{number}: {exc}"
         ctx.bus.board()
         return f"#{number} is marked as reviewed. Send /merge {number} to merge it."
 

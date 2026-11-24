@@ -5,27 +5,30 @@ import { MemoryRouter, Route, Routes } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { api } from '@/lib/api/client'
-import type { MergeRules } from '@/lib/api/types'
+import type { BoardCard, MergeRules } from '@/lib/api/types'
 import { IssueCardView } from './IssueCard'
 import { BoardCtx, type BoardCtxValue } from './context'
 import { card, COLUMNS, run } from './fixtures'
+import { canMarkReviewed } from './lib'
+import { toast } from 'sonner'
 import { MergeDialog } from './MergeDialog'
 
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
   return { ...mod, api: { getMergeRules: vi.fn(), putMergeRules: vi.fn(), runMerge: vi.fn() } }
 })
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
 const RULES: MergeRules = { method: 'squash', levels: { low: 'auto', medium: 'review', high: 'review' } }
 
-function setup() {
+function setup(cards?: BoardCard[]) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   render(
     <QueryClientProvider client={qc}>
       <MemoryRouter initialEntries={['/r/test/w/default']}>
         <Routes>
-          <Route path="/r/:repo/w/:workflow" element={<MergeDialog open onOpenChange={vi.fn()} workflow="default" />} />
+          <Route path="/r/:repo/w/:workflow" element={<MergeDialog open onOpenChange={vi.fn()} workflow="default" cards={cards} />} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -71,6 +74,43 @@ describe('MergeDialog', () => {
     expect(m.runMerge).toHaveBeenCalledWith('test', 'default', undefined)
   })
 
+  it('says what a run covers and shows task titles in the results', async () => {
+    const pr = { number: 31, url: 'https://x/pull/31' }
+    const cards = [
+      card(4, 'done', { title: 'Add the thing', run: run({ ticket: '4', status: 'succeeded', current: [], pr }) }),
+      card(5, 'done', { run: run({ ticket: '5', status: 'succeeded', current: [], pr }), merge_state: 'merged' }),
+      card(6, 'coding'),
+    ]
+    m.runMerge.mockResolvedValue({ workflow: 'default', outcomes: [{ number: 4, pr: 31, outcome: 'merged', detail: '' }] })
+    setup(cards)
+    expect(await screen.findByTestId('merge-scope')).toHaveTextContent('the 1 finished task')
+    expect(screen.getByTestId('merge-scope')).toHaveTextContent("can't be undone")
+    await userEvent.click(screen.getByRole('button', { name: /merge pull requests now/i }))
+    expect(await screen.findByTestId('merge-outcome-4')).toHaveTextContent('Add the thing')
+    expect(screen.getByRole('status', { name: '' })).toContainElement(screen.getByTestId('merge-outcomes'))
+  })
+
+  it('shows a loading state, then a retry when the rules fail to load', async () => {
+    let fail: (e: Error) => void = () => {}
+    m.getMergeRules.mockReturnValueOnce(new Promise((_, rej) => { fail = rej }))
+    setup()
+    expect(screen.getByTestId('merge-rules-loading')).toHaveTextContent('Loading rules')
+    expect(screen.getByTestId('merge-run')).toBeDisabled()
+    fail(new Error('boom'))
+    await userEvent.click(await screen.findByTestId('merge-rules-retry'))
+    expect(await screen.findByTestId('rule-low')).toBeInTheDocument()
+    expect(screen.getByTestId('merge-run')).toBeEnabled()
+  })
+
+  it('reports a failed save on its own and does not run', async () => {
+    m.putMergeRules.mockRejectedValue(new Error('nope'))
+    setup()
+    await userEvent.click(await screen.findByTestId('rule-high-auto'))
+    await userEvent.click(screen.getByTestId('merge-run'))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Could not save the merge rules', expect.anything()))
+    expect(m.runMerge).not.toHaveBeenCalled()
+  })
+
   it('says so when there is nothing to merge', async () => {
     m.runMerge.mockResolvedValue({ workflow: 'default', outcomes: [] })
     setup()
@@ -107,6 +147,21 @@ describe('card merge badge', () => {
     expect(screen.getByTestId('merge-state-7')).toHaveTextContent('Needs review')
     await userEvent.click(screen.getByTestId('mark-reviewed-7'))
     expect(ctx.actions.setReviewed).toHaveBeenCalledWith(7, true)
+  })
+
+  it('offers the mark button before any merge run', async () => {
+    const ctx = renderCard({ merge_state: null, merge_reviewed: false })
+    await userEvent.click(screen.getByTestId('mark-reviewed-7'))
+    expect(ctx.actions.setReviewed).toHaveBeenCalledWith(7, true)
+  })
+
+  it('hides the mark button once reviewed or merged', () => {
+    const base = card(7, 'done', { state: 'open', run: run({ ticket: '7', status: 'succeeded', current: [], pr: { number: 31, url: '' } }) })
+    expect(canMarkReviewed(base)).toBe(true)
+    expect(canMarkReviewed({ ...base, merge_reviewed: true })).toBe(false)
+    expect(canMarkReviewed({ ...base, merge_state: 'merged' })).toBe(false)
+    expect(canMarkReviewed({ ...base, state: 'closed' })).toBe(false)
+    expect(canMarkReviewed({ ...base, run: null })).toBe(false)
   })
 
   it('shows a conflict without the mark button', () => {

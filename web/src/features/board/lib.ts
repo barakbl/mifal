@@ -108,6 +108,13 @@ export type CardAction =
   | 'send_ready' | 'move_backlog' | 'move_workflow' | 'cancel_run' | 'retry_scratch' | 'resume' | 'open_github' | 'open_run'
   | 'open_pr' | 'answer' | 'rerun_reviews' | 'mark_reviewed' | 'unmark_reviewed'
 
+/** The quick "Mark reviewed" button: a finished, open PR nobody marked yet. Not for a merged PR, and not for a
+ * conflicting one (it must be fixed before a review means anything). The board does not know the risk rule. */
+export function canMarkReviewed(card: BoardCard): boolean {
+  return !!card.run?.pr && card.run.status === 'succeeded' && card.run.kind !== 'explore' && card.state !== 'closed'
+    && !card.merge_reviewed && card.merge_state !== 'merged' && card.merge_state !== 'conflict'
+}
+
 /** Actions that make sense for a card in its current state (menu + keyboard). */
 export function availableActions(card: BoardCard, column: BoardColumn | undefined): CardAction[] {
   const out: CardAction[] = []

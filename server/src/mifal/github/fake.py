@@ -243,7 +243,7 @@ class FakeGitHub:
                 raise GitHubError(f"GitHub returned HTTP 422 for POST pulls: a pull request for {head} already exists")
             number = self._next_number(s)
             pr = GhPr(number=number, url=self._url(s, "pull", number), state="open", head=head, base=base,
-                      title=title, body=body)
+                      title=title, body=body, head_sha=f"fake{number:04d}a")
             s.prs.append(pr)
             return pr.model_copy()
 
