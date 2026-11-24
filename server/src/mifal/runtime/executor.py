@@ -80,6 +80,7 @@ from .brief import (
     build_research_brief,
     runtime_rules_text,
 )
+from .check_slots import slots_dir, worker_env
 from .checks_runner import run_shell
 from .envcheck import classify_failure
 from .bus import Bus
@@ -920,7 +921,10 @@ class RunExecutor:
             default_ms, max_ms = repo_profile.bash_timeouts(self._profile(), limits)
         except Exception:  # noqa: BLE001
             default_ms, max_ms = 300_000, min(max(limits.agent_timeout_s * 1000, 600_000), 3_600_000)
-        return {**self._allowed, "BASH_DEFAULT_TIMEOUT_MS": str(default_ms), "BASH_MAX_TIMEOUT_MS": str(max_ms)}
+        return {
+            **self._allowed, **worker_env(self._allowed),
+            "BASH_DEFAULT_TIMEOUT_MS": str(default_ms), "BASH_MAX_TIMEOUT_MS": str(max_ms),
+        }
 
     def _read_dirs(self) -> list[Path]:
         """Read-only roots besides the worktree: the repo's Claude Code memory and Claude Code's temp dirs (§5)."""
@@ -987,7 +991,7 @@ class RunExecutor:
     def _check_env(self, step_dir: Path) -> dict[str, str]:
         r = self.record
         return {
-            **self._allowed,
+            **self._allowed, **worker_env(self._allowed),
             "MIFAL_PROJECT": str(self.env.project.root), "MIFAL_TICKET": r.ticket, "MIFAL_RUN_DIR": str(self.run_dir),
             "MIFAL_STEP_DIR": str(step_dir), "MIFAL_WORKTREE": str(self.worktree),
         }
@@ -1400,7 +1404,9 @@ class RunExecutor:
             return "fail"
         request = CheckRequest(
             script=script.resolve(), cwd=self.worktree, step_dir=step_dir, timeout_s=r.limits.check_timeout_s,
-            env=self._check_env(step_dir),
+            env=self._check_env(step_dir), slots_dir=slots_dir(env.project.home),
+            max_parallel=env.settings.max_concurrent_checks,
+            on_wait=lambda: self._event("info", f"{step.node_name}: waiting for another check to finish", step=step.id),
         )
         started = datetime.now(timezone.utc)
         result = await env.ports.checks.run(request)

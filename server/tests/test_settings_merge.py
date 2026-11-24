@@ -33,7 +33,7 @@ def test_effective_merge(tmp_path):
         home, p = _project(tmp_path)
         save_global_settings(home, GlobalSettings(poll_interval_s=60, default_model="claude-opus-4-5"))
         s = load_settings(p, apply_env=False)
-        assert s.poll_interval_s == 60 and s.default_model == "claude-opus-4-5" and s.max_concurrent == 3
+        assert s.poll_interval_s == 60 and s.default_model == "claude-opus-4-5" and s.max_concurrent == 1
         save_repo_settings(p, RepoSettings(max_concurrent=2, limits=RuntimeLimitsOverride(agent_max_turns=7)))
         s = load_settings(p, apply_env=False)
         assert s.max_concurrent == 2 and s.limits.agent_max_turns == 7

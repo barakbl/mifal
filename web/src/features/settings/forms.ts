@@ -4,7 +4,7 @@ import { EFFORTS, type Effort, type GlobalSettings, type RepoSettings, type Runt
 import { CUSTOM_MODEL, MODEL_PRESETS, REPO_RE } from './model'
 
 export type NumKey =
-  | 'poll_interval_s' | 'max_concurrent_total' | 'max_concurrent'
+  | 'poll_interval_s' | 'max_concurrent_total' | 'max_concurrent_checks' | 'max_concurrent'
   | 'agent_timeout_s' | 'agent_max_turns' | 'check_timeout_s' | 'run_max_cost_usd' | 'run_max_duration_s'
 
 export interface NumSpec {
@@ -24,6 +24,7 @@ export interface NumSpec {
 export const SPECS: Record<NumKey, NumSpec> = {
   poll_interval_s: { key: 'poll_interval_s', label: 'Poll interval', unit: 'seconds', factor: 1, min: 5, max: 3600, int: true, testId: 'poll', help: 'How often GitHub is checked for new and changed issues.' },
   max_concurrent_total: { key: 'max_concurrent_total', label: 'Max concurrent runs (all repos)', unit: 'runs', factor: 1, min: 1, max: 50, int: true, testId: 'max-total', help: 'Runs in progress at once across every repo. Repos share this cap fairly.' },
+  max_concurrent_checks: { key: 'max_concurrent_checks', label: 'Max concurrent checks (all repos)', unit: 'checks', factor: 1, min: 1, max: 20, int: true, testId: 'max-checks', help: 'Check scripts such as test suites and builds that run at once on this machine. Others wait for a free slot.' },
   max_concurrent: { key: 'max_concurrent', label: 'Max concurrent runs', unit: 'runs', factor: 1, min: 1, max: 10, int: true, testId: 'max-concurrent', help: 'Runs at once in this repo, within the global cap.' },
   agent_timeout_s: { key: 'agent_timeout_s', label: 'Agent step timeout', unit: 'minutes', factor: 60, min: 30, max: 86400, int: true, testId: 'agent-timeout', help: 'The longest a single agent step may take before it is stopped.' },
   agent_max_turns: { key: 'agent_max_turns', label: 'Agent max turns', unit: 'turns', factor: 1, min: 1, max: 1000, int: true, testId: 'agent-turns', help: 'Conversation turns an agent may take in one step.' },
@@ -47,7 +48,7 @@ export const envFromForm = (s: string | undefined): string[] => (s ?? '').split(
 /** learn_from_runs: tri-state per repo (INHERIT | 'on' | 'off'), 'on' | 'off' globally. */
 export const learnToForm = (v: boolean | null | undefined): string => (v == null ? INHERIT : v ? 'on' : 'off')
 export const learnFromForm = (s: string | undefined): boolean | null => (s === 'on' ? true : s === 'off' ? false : null)
-export const DEFAULT_REPO_CONCURRENCY = 3
+export const DEFAULT_REPO_CONCURRENCY = 1
 
 const trim2 = (n: number) => String(Number(n.toFixed(2)))
 export const toDisplay = (spec: NumSpec, raw: number) => trim2(raw / spec.factor)
@@ -112,6 +113,7 @@ export function toGlobalForm(g: GlobalSettings): FormValues {
   const v: FormValues = {
     poll_interval_s: String(g.poll_interval_s),
     max_concurrent_total: String(g.max_concurrent_total),
+    max_concurrent_checks: String(g.max_concurrent_checks),
     host: g.host,
     port: String(g.port),
     ...modelToForm(g.default_model),
@@ -126,7 +128,7 @@ export function toGlobalForm(g: GlobalSettings): FormValues {
 
 export function validateGlobal(v: FormValues): FormErrors {
   const e: FormErrors = {}
-  for (const k of ['poll_interval_s', 'max_concurrent_total', ...LIMIT_KEYS] as const) e[k] = numError(SPECS[k], v[k], false)
+  for (const k of ['poll_interval_s', 'max_concurrent_total', 'max_concurrent_checks', ...LIMIT_KEYS] as const) e[k] = numError(SPECS[k], v[k], false)
   if (v.model_choice === INHERIT) e.custom_model = 'Pick a model.'
   else e.custom_model = modelError(v)
   const host = v.host.trim()
@@ -142,6 +144,7 @@ export function fromGlobalForm(v: FormValues, base: GlobalSettings): GlobalSetti
   return {
     poll_interval_s: Number(v.poll_interval_s),
     max_concurrent_total: Number(v.max_concurrent_total),
+    max_concurrent_checks: Number(v.max_concurrent_checks),
     default_model: modelFromForm(v) ?? base.default_model,
     default_effort: effortFromForm(v),
     limits,

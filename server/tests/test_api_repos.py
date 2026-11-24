@@ -180,7 +180,7 @@ def test_fs_inspect(two, project, tmp_path):
 
 def test_global_settings_roundtrip_and_events(two):
     got = two.get("/api/settings").json()
-    assert got["max_concurrent_total"] == 5 and got["poll_interval_s"] == 30 and got["port"] == 8765
+    assert got["max_concurrent_total"] == 2 and got["max_concurrent_checks"] == 2 and got["poll_interval_s"] == 30 and got["port"] == 8765
     q = two.app.state.hub.bus.subscribe()
     r = two.put("/api/settings", json={**got, "max_concurrent_total": 7, "poll_interval_s": 60})
     assert r.status_code == 200 and r.json()["max_concurrent_total"] == 7
@@ -203,7 +203,7 @@ def test_repo_settings_view_and_overrides(two):
     other = two.get("/api/repos/other/settings").json()
     assert other["overrides"]["default_model"] is None and other["effective"]["default_model"] == "claude-opus-4-1"
     cleared = two.put(f"{R}/settings", json={}).json()
-    assert cleared["overrides"]["default_model"] is None and cleared["effective"]["max_concurrent"] == 3
+    assert cleared["overrides"]["default_model"] is None and cleared["effective"]["max_concurrent"] == 1
 
 
 def test_machine_doctor_is_global(api, monkeypatch):
