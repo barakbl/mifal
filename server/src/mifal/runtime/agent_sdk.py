@@ -30,6 +30,7 @@ from claude_agent_sdk import (
 )
 
 from ..schemas import TokenUsage, TraceEntry, TraceResultData
+from .childenv import masked_markers
 from .ports import AgentRequest, AgentResult, TraceSink
 from .roles import DENIED_TOOLS
 
@@ -327,7 +328,7 @@ def build_options(req: AgentRequest) -> ClaudeAgentOptions:
         setting_sources=["project"],
         plugins=_brain_plugins(),
         # MIFAL_AGENT: the mifal-brain hooks skip mifal's agents (the briefing is in the prompt already)
-        env={**req.env, "MIFAL_AGENT": "1"},
+        env={**masked_markers(), **req.env, "MIFAL_AGENT": "1"},
         hooks={"PreToolUse": [HookMatcher(matcher=_HOOK_MATCHER, hooks=[make_pre_tool_use_hook(req.cwd, req.read_dirs, plan_path)])]},
         output_format={"type": "json_schema", "schema": req.output_schema} if req.output_schema else None,
         **extra,
