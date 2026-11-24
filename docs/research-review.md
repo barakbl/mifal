@@ -59,10 +59,13 @@ output, yet the run carried on to Run tests anyway.
 A planner step is an agent step whose resolved role is `planner`. It now always returns `PlannerOutput`:
 
 ```json
-{ "plan_md": "...", "risk": {"level": "low|medium|high", "note": "≤300 chars"},
+{ "risk": {"level": "low|medium|high", "note": "≤300 chars"},
   "next": "code|research|ask", "research_questions": ["..."], "questions": ["..."] }
 ```
 
+- The plan itself is not part of the structured output. The planner writes it with the Write tool to `plan.md` in its
+  step folder (the absolute path is in the brief), then submits these small fields. `plan_md` is still accepted
+  (optional, old runs and old-style agents); the plan is read from `plan.md` when it exists, else from `plan_md`.
 - The JSON schema given to the agent is built per step (`roles.planner_schema(options, max_research)`).
   - `next.enum` holds only the options available to this step, and `code` is always available.
   - `research` is available when the node has a `research` edge and the target Research node has rounds left: fewer
@@ -74,10 +77,11 @@ A planner step is an agent step whose resolved role is `planner`. It now always 
 - Outcome mapping: code becomes `done`, research becomes `research`, ask becomes `ask`.
   - An output with an unavailable `next` (or an empty list for research/ask) is treated as `code` and an `info`
     event is logged.
-  - When the structured output is invalid after the repair retry, `plan_md` is taken from the text with risk
-    `medium`, note "The planner did not return a risk rank", and next `code`.
+  - When the structured output is invalid after the repair retry, the plan is taken from the text (only if it is not a
+    stub, see below) with risk `medium`, note "The planner did not return a risk rank", and next `code`.
 - Files:
-  - `plan_md` goes to `output.md`, so the Coder brief is unchanged.
+  - The plan (from `plan.md`, else `plan_md`) goes to `output.md`, so the Coder brief is unchanged, and into
+    `planner.json` as `plan_md`.
   - The full object goes to `planner.json` (`StepFiles.planner`).
   - The step gets `risk` and `summary` (first line of the plan).
 - Risk is shown everywhere and has no effect on the flow.
@@ -312,7 +316,9 @@ Coder ─no_changes→ Verify task (review) ─answered→ Start          (a fre
 
 ## 10. Fake agent runner (tests, `dev.sh --fake`)
 
-- The planner default is structured: `{plan_md, risk: low, next: code}`.
+- The planner default writes `plan.md` into its step folder and returns the small fields `{risk: low, next: code}`.
+  `[fake:plan-md]` returns the plan in `plan_md` instead (old style). `[fake:stub]` always returns `placeholder`,
+  `[fake:stub-once]` only on the first attempt (it plans properly once the retry note is in the brief).
   - When the issue text contains `[fake:research]` and research is in the schema's `next` enum, it returns research
     with 3 questions, once per run (it codes after the findings).
   - `[fake:ask]` asks 2 questions the first time and codes once an answer is in the brief.

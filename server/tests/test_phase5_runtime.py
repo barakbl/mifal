@@ -11,12 +11,15 @@ from engine_stubs import Harness, wait_for
 from mifal.schemas import AnswerReviewRequest, CloseReviewRequest
 
 
+
+PAD = "\n\n" + "Detail of the plan. " * 20  # plans under 300 chars are stubs
+
 def run(coro):
     return asyncio.run(coro)
 
 
 def planner_rule(**structured: Any) -> dict[str, Any]:
-    base = {"plan_md": "## Plan\n\nDo it.", "risk": {"level": "low", "note": ""}, "next": "code"}
+    base = {"plan_md": "## Plan\n\nDo it." + PAD, "risk": {"level": "low", "note": ""}, "next": "code"}
     return {"match": {"role": "planner"}, "structured": {**base, **structured}}
 
 
@@ -28,9 +31,9 @@ def research_then_code() -> list[dict[str, Any]]:
     """Planner asks for research in its first round only (the findings are in the brief afterwards)."""
     return [
         {"match": {"role": "planner", "attempt": 1}, "structured": {
-            "plan_md": "## First plan", "risk": {"level": "medium", "note": "unknown API"}, "next": "research",
+            "plan_md": "## First plan" + PAD, "risk": {"level": "medium", "note": "unknown API"}, "next": "research",
             "research_questions": ["What is X?", "What is Y?", "What is Z?"]}},
-        planner_rule(plan_md="## Final plan", risk={"level": "low", "note": ""}),
+        planner_rule(plan_md="## Final plan" + PAD, risk={"level": "low", "note": ""}),
     ]
 
 
@@ -108,7 +111,7 @@ def test_max_rounds_exhaustion_removes_research_option(tmp_path):
     async def main():
         h = Harness(tmp_path, responses=[
             {"match": {"role": "planner"}, "structured": {
-                "plan_md": "## Plan", "risk": {"level": "low", "note": ""}, "next": "research",
+                "plan_md": "## Plan" + PAD, "risk": {"level": "low", "note": ""}, "next": "research",
                 "research_questions": ["Only one?"]}},
         ])
         await h.rt.start()
@@ -175,9 +178,9 @@ def test_effort_and_denied_tools_reach_the_agent(tmp_path):
 def ask_rules() -> list[dict[str, Any]]:
     return [
         {"match": {"role": "planner", "attempt": 1}, "structured": {
-            "plan_md": "## Need input", "risk": {"level": "high", "note": "unclear"}, "next": "ask",
+            "plan_md": "## Need input" + PAD, "risk": {"level": "high", "note": "unclear"}, "next": "ask",
             "questions": ["Which date format?", "Which timezone?"]}},
-        planner_rule(plan_md="## Plan with answers"),
+        planner_rule(plan_md="## Plan with answers" + PAD),
     ]
 
 
@@ -467,7 +470,7 @@ def test_research_trace_events_name_the_agent(tmp_path):
 def test_planner_without_structured_output_falls_back_to_code(tmp_path):
     async def main():
         h = Harness(tmp_path, responses=[
-            {"match": {"role": "planner"}, "structured": {"bogus": True}, "text": "## Plan from text\n\nJust do it."},
+            {"match": {"role": "planner"}, "structured": {"bogus": True}, "text": "## Plan from text\n\nJust do it." + PAD},
         ])
         await h.rt.start()
         n = h.issue()
@@ -512,12 +515,12 @@ def test_planner_brief_lists_every_research_round_newest_first(tmp_path):
                 "answer_md": "ANSWER TWO", "sources": [{"title": "t", "url": "https://example.invalid/2"}],
                 "confidence": "high"}},
             {"match": {"role": "planner", "attempt": 1}, "structured": {
-                "plan_md": "## P1", "risk": {"level": "low", "note": ""}, "next": "research",
+                "plan_md": "## P1" + PAD, "risk": {"level": "low", "note": ""}, "next": "research",
                 "research_questions": ["round one?"]}},
             {"match": {"role": "planner", "attempt": 2}, "structured": {
-                "plan_md": "## P2", "risk": {"level": "low", "note": ""}, "next": "research",
+                "plan_md": "## P2" + PAD, "risk": {"level": "low", "note": ""}, "next": "research",
                 "research_questions": ["round two?"]}},
-            planner_rule(plan_md="## P3"),
+            planner_rule(plan_md="## P3" + PAD),
         ])
         await h.rt.start()
         n = h.issue()

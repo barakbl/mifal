@@ -25,7 +25,7 @@ from ..schemas import (
 )
 from .paths import OUTPUT_MD, RESULT_JSON, VERDICT_JSON, RuntimePaths
 from .ports import GhIssueDetail, GhReviewComment
-from .roles import render_review_md, render_verdict_md
+from .roles import STRUCTURED_RULE, render_review_md, render_verdict_md
 
 MAX_PROMPT_BYTES = 60 * 1024
 _MAX_COMMENTS = 20
@@ -69,6 +69,8 @@ class BriefContext:
     #: issue #19: the note menu, the vault path and the repo (owner/name) behind the hub ("" = no brain)
     brain_menu: str = ""
     brain_vault: str = ""
+    #: issue #21 (planner steps): absolute path of the plan.md the planner writes in its step folder
+    plan_path: Path | None = None
     brain_repo: str = ""
     #: reviewers: the full `git diff <base>..HEAD` of the change ("" = not available; the step says how to read it)
     review_diff: str = ""
@@ -82,8 +84,9 @@ class Brief:
 
 _ROLE_RULES: dict[str, str] = {
     "planner": (
-        "You only read and plan; never modify files. Reply with the structured result: `plan_md` (the plan as "
-        "Markdown), `risk` (`level` low, medium or high, and a `note` of one short sentence saying why) and `next` "
+        "You only read and plan; never modify repository files. Write your plan as Markdown to the `plan.md` path "
+        "named in your step, with the Write tool, before anything else. Then reply with the small structured result: "
+        "`risk` (`level` low, medium or high, and a `note` of one short sentence saying why) and `next` "
         "(what happens after this plan; the step description below lists your options). Rank the risk by blast "
         "radius and uncertainty: low = small, local and well covered; medium = shared code, some unknowns or new "
         "tests needed; high = migrations, security, payments, data loss or a public interface."
@@ -123,7 +126,7 @@ _ROLE_RULES: dict[str, str] = {
 }
 
 _STEP_CONTRACT: dict[str, str] = {
-    "planner": "Produce an implementation plan as Markdown (`plan_md`).",
+    "planner": "Produce an implementation plan as Markdown and write it to `plan.md` (see below).",
     "researcher": "Answer your question and return the structured result.",
     "coder": "Implement the work described above in the working directory, then summarise what you did.",
     "reviewer": (
@@ -173,7 +176,15 @@ def brain_section(*, role: str, hub: str, menu: str, vault: str, repo: str) -> s
 
 def _planner_contract(ctx: BriefContext) -> str:
     options = ctx.planner_options or ["code"]
-    lines = [_STEP_CONTRACT["planner"], "", "Set `next` to one of:", ""]
+    lines = [_STEP_CONTRACT["planner"], ""]
+    if ctx.plan_path is not None:
+        lines += [
+            f"Write the complete plan to `{ctx.plan_path}` with the Write tool first (that one file is the only "
+            "file outside the repository you may write), then submit the small structured fields. Do not put the "
+            "plan in the structured output.",
+            "",
+        ]
+    lines += ["Set `next` to one of:", ""]
     lines.append("- `code`: the plan is ready and the Coder implements it.")
     if "research" in options:
         n = max(ctx.max_research, 1)
@@ -189,7 +200,7 @@ def _planner_contract(ctx: BriefContext) -> str:
             "ambiguous or you need information you cannot get. The run waits for their answer, then you plan again."
         )
     if len(options) > 1:
-        lines += ["", "Still write your plan so far in `plan_md` when you choose research or ask."]
+        lines += ["", "Still write your plan so far to `plan.md` when you choose research or ask."]
     return "\n".join(lines)
 
 
@@ -220,12 +231,16 @@ def runtime_rules_text(project: Project) -> str:
     return "## Runtime rules\n\n" + "\n".join(f"- {r}" for r in memory_rules(project))
 
 
+_STRUCTURED_ROLES = ("planner", "reviewer", "researcher", "explorer")
+
+
 def _system_prompt(ctx: BriefContext) -> str:
     rules = [
         "The working directory is the repository checkout (a git worktree); all paths are relative to it.",
         "Do not push, open pull requests, change issue labels, or touch the `.mifal/` directory. "
         "The runtime handles all of that.",
         _ROLE_RULES[ctx.role],
+        *([STRUCTURED_RULE] if ctx.role in _STRUCTURED_ROLES else []),
         *memory_rules(ctx.project),
     ]
     body = ctx.agent_body.strip()
@@ -648,6 +663,7 @@ def build_repair_brief(ctx: RepairBriefContext) -> Brief:
         "The working directory is the repository checkout (a git worktree); all paths are relative to it.",
         "Do not push, open pull requests, change issue labels, or touch the `.mifal/` directory.",
         _REPAIR_RULES,
+        STRUCTURED_RULE,
         *memory_rules(ctx.project),
     ]
     system = "## Runtime rules\n\n" + "\n".join(f"- {r}" for r in rules) + "\n"

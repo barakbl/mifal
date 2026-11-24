@@ -199,10 +199,20 @@ hook returns `hookSpecificOutput.permissionDecision = "deny"` with a reason.
 
 | Role | Tools | Output |
 |---|---|---|
-| `planner` | Read, Grep, Glob, read-only git Bash (`git log/diff/show/status`) | plan markdown |
+| `planner` | Read, Grep, Glob, read-only git Bash (`git log/diff/show/status`), Write/Edit on its `plan.md` only | `plan.md` in its step folder (the only file it may write or edit, inside the worktree or out; it may also Read it, so a retry can overwrite it) + small structured fields |
 | `coder` | Read, Edit, Write, Glob, Grep, Bash | summary markdown; runtime commits changes |
 | `reviewer` | same as planner | `VerdictOutput` via structured output (one repair retry if missing) |
 | `explorer` | same as planner | `ExplorerOutput` via structured output |
+
+**Stub rule (issue #21).** A stub never counts as output. `roles.is_stub(text, min_len)` is true for text shorter
+than `min_len` after trimming (plan 300, repair diagnosis 80; a reviewer summary only needs to be non-empty, since a
+real verdict can be terse, e.g. "No UI changes.") or a whole text that is
+`placeholder`, `todo`, `tbd`, `n/a`, `...`, `…`, `see above` or `same as before` (case-insensitive). The step is
+retried once (the planner's retry note names its `plan.md`); if the output is still a stub the step fails with reason
+`invalid_output`. When the planner's structured fields fail twice but `plan.md` holds a real plan, that plan is used
+(risk medium, next code), not the agent's final message. A PR that still gets no plan says "No plan: the planner's output was invalid (step NN)." Every
+structured role's system prompt tells it to resend the same complete content when its output is rejected, never a
+placeholder.
 
 Frontmatter may also set `tools: [...]` (replaces the role default), `max_turns`, `timeout_s`.
 

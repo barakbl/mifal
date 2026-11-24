@@ -227,9 +227,8 @@ def test_reviewer_repair_retry(tmp_path):
         await h.run_to_idle()
         rec = h.record(n)
         step = next(s for s in rec.steps if s.node_name == "Code review")
-        assert step.verdict == "request_changes" and "approve" not in step.summary
-        assert "Reviewer did not return a verdict" in (h.paths.step_dir(str(n), 1, step.id) / "output.md").read_text()
-        assert rec.status == "failed" and rec.error.reason == "retries_exhausted"  # blocks the join every round
+        assert step.status == "failed" and step.error.reason == "invalid_output" and step.verdict is None
+        assert rec.status == "failed" and rec.error.reason == "invalid_output"  # no invented verdict (issue #21)
         await h.rt.stop()
 
     run(main())

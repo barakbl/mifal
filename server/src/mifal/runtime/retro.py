@@ -57,6 +57,7 @@ SYSTEM_PROMPT = (
     "- Each learning has a short title, a body in Markdown (a few lines), and a destination: `memory` for anything "
     "private (hosts, deploy steps, personal config, the existence of secrets), `claude_md` otherwise.\n"
     "- Never include secret values, tokens or passwords.\n"
+    f"- {roles.STRUCTURED_RULE}\n"
     "Reply with the structured result only."
 )
 

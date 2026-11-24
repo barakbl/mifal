@@ -81,11 +81,23 @@ def _under(path: Path, roots: Iterable[Path]) -> bool:
     return False
 
 
-def path_denial(tool_name: str, tool_input: dict[str, Any], cwd: Path, read_dirs: Sequence[Path] = ()) -> str | None:
+_PLAN_WRITE_TOOLS = ("Write", "Edit")
+#: tools that change files: with `allow_write` set (the planner) they may touch only that one file
+_WRITE_PATH_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
+
+
+def path_denial(
+    tool_name: str, tool_input: dict[str, Any], cwd: Path, read_dirs: Sequence[Path] = (),
+    allow_write: Path | None = None,
+) -> str | None:
     """Reason to deny a file tool call, or None when it stays inside `cwd` and out of `.mifal/`.
 
-    Read-only tools (Read, Glob, Grep) may also read anywhere under `read_dirs`."""
+    Read-only tools (Read, Glob, Grep) may also read anywhere under `read_dirs`. With `allow_write` (the planner's
+    plan.md), `Write`, `Edit` and `Read` may touch exactly that file, and no file-changing tool may touch any other
+    file, inside the worktree or out: the planner plans, it never edits the repository. `Read` is allowed so a retry
+    can overwrite the plan (Claude Code refuses to overwrite a file the session has not read)."""
     root = cwd.resolve()
+    allowed = allow_write.resolve() if allow_write is not None else None
     candidates = [str(tool_input[k]) for k in _PATH_KEYS if tool_input.get(k)]
     pattern = tool_input.get("pattern")
     if tool_name == "Glob" and isinstance(pattern, str) and (os.path.isabs(pattern) or ".." in Path(pattern).parts):
@@ -93,6 +105,11 @@ def path_denial(tool_name: str, tool_input: dict[str, Any], cwd: Path, read_dirs
     for raw in candidates:
         p = Path(os.path.expanduser(raw))
         resolved = (p if p.is_absolute() else root / p).resolve()
+        if allowed is not None:
+            if resolved == allowed and tool_name in (*_PLAN_WRITE_TOOLS, "Read"):
+                continue
+            if tool_name in _WRITE_PATH_TOOLS:
+                return f"{tool_name} path {raw!r}: the planner never edits files; it may write only its plan, {allowed}."
         try:
             rel = resolved.relative_to(root)
         except ValueError:
@@ -118,20 +135,24 @@ def bash_denial(command: str, cwd: Path | None = None) -> str | None:
     return None
 
 
-def tool_denial(tool_name: str, tool_input: dict[str, Any], cwd: Path, read_dirs: Sequence[Path] = ()) -> str | None:
+def tool_denial(
+    tool_name: str, tool_input: dict[str, Any], cwd: Path, read_dirs: Sequence[Path] = (),
+    allow_write: Path | None = None,
+) -> str | None:
     if tool_name in _SHELL_TOOLS:
         return bash_denial(str(tool_input.get("command", "")), cwd)
     if tool_name in _PATH_TOOLS:
-        return path_denial(tool_name, tool_input, cwd, read_dirs)
+        return path_denial(tool_name, tool_input, cwd, read_dirs, allow_write)
     return None
 
 
-def make_pre_tool_use_hook(cwd: Path, read_dirs: Sequence[Path] = ()) -> Any:
+def make_pre_tool_use_hook(cwd: Path, read_dirs: Sequence[Path] = (), allow_write: Path | None = None) -> Any:
     """A `PreToolUse` hook callback that denies tool calls rejected by `tool_denial`."""
 
     async def hook(input_data: Any, tool_use_id: str | None, context: Any) -> dict[str, Any]:
         reason = tool_denial(
-            str(input_data.get("tool_name", "")), input_data.get("tool_input") or {}, cwd, read_dirs
+            str(input_data.get("tool_name", "")), input_data.get("tool_input") or {}, cwd, read_dirs,
+            allow_write,
         )
         if reason is None:
             return {}
@@ -292,6 +313,7 @@ def exception_message(exc: BaseException) -> str:
 
 def build_options(req: AgentRequest) -> ClaudeAgentOptions:
     extra: dict[str, Any] = {"effort": req.effort} if req.effort is not None else {}
+    plan_path = req.step_dir / "plan.md" if req.role == "planner" else None
     return ClaudeAgentOptions(
         # Claude Code's own system prompt (tool use, editing and git conventions) + the agent's instructions
         system_prompt={"type": "preset", "preset": "claude_code", "append": req.system_prompt},
@@ -306,7 +328,7 @@ def build_options(req: AgentRequest) -> ClaudeAgentOptions:
         plugins=_brain_plugins(),
         # MIFAL_AGENT: the mifal-brain hooks skip mifal's agents (the briefing is in the prompt already)
         env={**req.env, "MIFAL_AGENT": "1"},
-        hooks={"PreToolUse": [HookMatcher(matcher=_HOOK_MATCHER, hooks=[make_pre_tool_use_hook(req.cwd, req.read_dirs)])]},
+        hooks={"PreToolUse": [HookMatcher(matcher=_HOOK_MATCHER, hooks=[make_pre_tool_use_hook(req.cwd, req.read_dirs, plan_path)])]},
         output_format={"type": "json_schema", "schema": req.output_schema} if req.output_schema else None,
         **extra,
     )

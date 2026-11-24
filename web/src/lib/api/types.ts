@@ -169,7 +169,7 @@ export interface TokenUsage {
 }
 
 /** reason: retries_exhausted | step_error | cancelled | no_changes | git_error | github_error | interrupted |
- * invalid_workflow | limit:agent_timeout | limit:agent_turns | limit:check_timeout |
+ * invalid_workflow | invalid_output | limit:agent_timeout | limit:agent_turns | limit:check_timeout |
  * limit:run_cost | limit:run_duration (open set) */
 export interface RunError {
   reason: string

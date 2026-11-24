@@ -128,14 +128,19 @@ from .ports import (
 from .redact import Redactor, allowed_values
 from .roles import (
     EXPLORER_SCHEMA,
+    DIAGNOSIS_MIN,
     EXPLORER_TOOLS,
+    PLAN_MIN,
     REPAIR_SCHEMA,
     REPAIRER_TOOLS,
     RESEARCH_SCHEMA,
+    STRUCTURED_RULE,
+    SUMMARY_MIN,
     VERDICT_SCHEMA,
     denied_tools_for,
     fallback_planner,
     first_line_summary,
+    is_stub,
     is_write_role,
     merge_findings,
     normalize_planner,
@@ -175,6 +180,10 @@ VERIFY_JSON = "verify.json"
 _TAIL_CHARS = 3000
 PROMPT_SEPARATOR = "\n\n---\n\n"
 _PLANNER_OUTCOMES: dict[str, Outcome] = {"code": "done", "research": "research", "ask": "ask"}
+PLAN_MD = "plan.md"
+PLANNER_INVALID = "The planner returned no usable plan (its output was invalid or a placeholder)."
+REVIEWER_INVALID = "The reviewer returned no usable verdict (its output was invalid or a placeholder)."
+REPAIR_INVALID = "The repairer returned no usable diagnosis (its output was invalid or a placeholder)."
 REPAIR_NOTE = (
     "\n\n## Repair\n\nYour previous reply did not contain a valid structured result. Reply again, this time "
     "returning only the required structured output that matches the schema."
@@ -987,9 +996,11 @@ class RunExecutor:
         self, step: StepRecord, *, brief: Brief, role: AgentRole, meta: AgentMeta | None, cwd: Path,
         schema: dict[str, Any] | None, parse: Callable[[dict[str, Any] | None], Any | None],
         agent: ResearchAgentRecord | None = None, tools: list[str] | None = None,
-        disallowed: list[str] | None = None,
+        disallowed: list[str] | None = None, retry_note: str = REPAIR_NOTE, invalid_message: str | None = None,
     ) -> tuple[AgentResult, Any | None]:
         """Run the agent (with one repair retry when a structured result is required but invalid).
+
+        With `invalid_message`, a result that is still invalid after the retry fails the step with `invalid_output`.
 
         `agent` targets a research sub-agent of `step`: its own folder, trace and accounting (also summed into the
         step and the run)."""
@@ -1031,7 +1042,7 @@ class RunExecutor:
             parsed = parse(result.structured) if schema and result.status == "ok" else None
             if schema and result.status == "ok" and parsed is None:
                 self._event("info", f"{node_name} returned no valid structured result; retrying once")
-                result = _merge_results(result, await once(REPAIR_NOTE))
+                result = _merge_results(result, await once(retry_note))
                 parsed = parse(result.structured) if result.status == "ok" else None
         finally:
             writer.close()
@@ -1048,6 +1059,8 @@ class RunExecutor:
             raise RunFailure(f"limit:{reason}", result.error or f"The agent hit the {reason} limit", step.id)
         if result.status == "error":
             raise RunFailure("step_error", result.error or "The agent failed", step.id)
+        if schema and parsed is None and invalid_message:
+            raise RunFailure("invalid_output", invalid_message, step.id)
         return result, parsed
 
     def _account(self, step: StepRecord, result: AgentResult, agent: ResearchAgentRecord | None = None) -> None:
@@ -1112,29 +1125,34 @@ class RunExecutor:
         reason, findings = self._upstream(step)
         planner = role == "planner"
         options, research_left, max_research = self._planner_options(node) if planner else (None, 0, 10)
+        plan_path = self.paths.step_dir(r.ticket, r.seq, step.id) / PLAN_MD if planner else None
         review_diff = await self._review_diff() if role == "reviewer" else ""
         brief = build_brief(BriefContext(
             project=env.project, run=r, run_dir=self.run_dir, workflow=self.workflow, node=node, step=step, role=role,
             agent_body=meta.body if meta else "", issue=self._issue, worktree=self.worktree, reason=reason,
             findings=findings, feedback=self._feedback_brief(),
-            planner_options=options, research_left=research_left, max_research=max_research,
+            planner_options=options, research_left=research_left, max_research=max_research, plan_path=plan_path,
             review_diff=review_diff, **self._brain_context(),
         ))
         reviewer = role == "reviewer"
         schema = VERDICT_SCHEMA if reviewer else planner_schema(options, max_research) if planner and options else None
+        extra: dict[str, Any] = {}
+        if planner:
+            assert plan_path is not None
+            parse: Callable[[dict[str, Any] | None], Any | None] = lambda st: _parse_planner(st, plan_path)  # noqa: E731
+            extra = {"retry_note": _plan_retry_note(plan_path)}  # _finish_planner fails the step on a stub
+        elif reviewer:
+            parse = _parse_verdict
+            extra = {"invalid_message": REVIEWER_INVALID}
+        else:
+            parse = _parse_planner
         result, parsed = await self._call_agent(
-            step, brief=brief, role=role, meta=meta, cwd=self.worktree,
-            schema=schema, parse=_parse_verdict if reviewer else _parse_planner,
+            step, brief=brief, role=role, meta=meta, cwd=self.worktree, schema=schema, parse=parse, **extra,
         )
         step_dir = self.paths.step_dir(r.ticket, r.seq, step.id)
         outcome: Outcome = "done"
         if reviewer:
-            verdict: VerdictOutput | None = parsed
-            if verdict is None:
-                verdict = VerdictOutput(
-                    verdict="request_changes", summary="The reviewer did not return a verdict.",
-                    findings=[Finding(severity="blocking", summary="Reviewer did not return a verdict")],
-                )
+            verdict: VerdictOutput = parsed
             step.verdict = verdict.verdict
             step.findings = _finding_counts(verdict)
             self.redactor.write_text(step_dir / VERDICT_JSON, verdict.model_dump_json(indent=1))
@@ -1165,8 +1183,10 @@ class RunExecutor:
     ) -> Outcome:
         """Planner output: plan_md to output.md, the object to planner.json, the risk everywhere, `next` as outcome."""
         if parsed is None:
-            self._event("info", f"{step.node_name} returned no valid structured result; using its text as the plan")
-            plan = fallback_planner(result.text)
+            plan, source = fallback_plan(step_dir / PLAN_MD, result.text)
+            self._event("info", f"{step.node_name} returned no valid structured result; using {source} as the plan")
+            if plan is None:
+                raise RunFailure("invalid_output", PLANNER_INVALID, step.id)
         else:
             plan, note = normalize_planner(parsed, options, max_research)
             if note:
@@ -1566,9 +1586,8 @@ class RunExecutor:
             result, out = await self._call_agent(
                 step, brief=build_repair_brief(self._repair_context(target, reason, failed, tail)), role="repairer",
                 meta=None, cwd=self.worktree, schema=REPAIR_SCHEMA, parse=_parse_repair, tools=list(REPAIRER_TOOLS),
+                invalid_message=REPAIR_INVALID,
             )
-            if out is None:
-                out = RepairOutput(diagnosis_md=result.text or "The repairer returned no structured result.")
         except RunFailure as f:
             if f.reason == "limit:run_cost":
                 raise
@@ -1819,7 +1838,7 @@ class RunExecutor:
             step.model = (meta.model if meta else None) or self.env.settings.default_model
             cwd = await self._prepare_explore_worktree()
             brief = explorer.explorer_brief(self.env.project, mode, self._profile())
-            brief = Brief(system_prompt=f"{brief.system_prompt}\n\n{runtime_rules_text(self.env.project)}\n", prompt=brief.prompt)
+            brief = Brief(system_prompt=f"{brief.system_prompt}\n\n{runtime_rules_text(self.env.project)}\n- {STRUCTURED_RULE}\n", prompt=brief.prompt)
             result, out = await self._call_agent(
                 step, brief=brief, role="explorer", meta=meta, cwd=cwd, schema=EXPLORER_SCHEMA, parse=_parse_explorer,
                 tools=list(EXPLORER_TOOLS),
@@ -1960,23 +1979,43 @@ class RunExecutor:
                 log.exception("could not schedule the retro of run %s/%s", r.ticket, r.seq)
 
 
+def fallback_plan(plan_path: Path, text: str) -> tuple[PlannerOutput | None, str]:
+    """The plan when the structured fields failed twice: plan.md when it holds a real plan (the JSON can fail while
+    the file is fine, the failure #21 is about), else the agent's final text; None when neither is a plan."""
+    written = read_plan_file(plan_path)
+    if not is_stub(written, PLAN_MIN):
+        return fallback_planner(written), "plan.md"
+    return fallback_planner(text), "its text"
+
+
+def read_plan_file(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return ""
+
+
 def _without_risk(held: list[str]) -> list[str]:
     """Risk labels describe the issue and outlive the run: end-of-run label changes never remove them."""
     return [h for h in held if not h.startswith(RISK_PREFIX)]
 
 
 def _parse_verdict(structured: dict[str, Any] | None) -> VerdictOutput | None:
+    """The verdict, or None when it is invalid or its summary is a stub."""
     try:
-        return VerdictOutput.model_validate(structured) if structured is not None else None
+        out = VerdictOutput.model_validate(structured) if structured is not None else None
     except ValueError:
         return None
+    return None if out is None or is_stub(out.summary, SUMMARY_MIN) else out
 
 
 def _parse_repair(structured: dict[str, Any] | None) -> RepairOutput | None:
+    """The repair result, or None when it is invalid or its diagnosis is a stub."""
     try:
-        return RepairOutput.model_validate(structured) if structured is not None else None
+        out = RepairOutput.model_validate(structured) if structured is not None else None
     except ValueError:
         return None
+    return None if out is None or is_stub(out.diagnosis_md, DIAGNOSIS_MIN) else out
 
 
 def _parse_explorer(structured: dict[str, Any] | None) -> ExplorerOutput | None:
@@ -1986,11 +2025,28 @@ def _parse_explorer(structured: dict[str, Any] | None) -> ExplorerOutput | None:
         return None
 
 
-def _parse_planner(structured: dict[str, Any] | None) -> PlannerOutput | None:
+def _plan_retry_note(plan_path: Path) -> str:
+    return (
+        "\n\n## Repair\n\nYour previous structured output was invalid or a placeholder. Write the complete plan to "
+        f"`{plan_path}`, then submit the small structured fields. Never submit placeholder text."
+    )
+
+
+def _parse_planner(structured: dict[str, Any] | None, plan_path: Path | None = None) -> PlannerOutput | None:
+    """The planner's output with `plan_md` filled from `plan.md` (else the structured `plan_md`); None when the
+    structured part is invalid or no real plan (a stub, or under PLAN_MIN characters) came from either source."""
     try:
-        return PlannerOutput.model_validate(structured) if structured is not None else None
+        out = PlannerOutput.model_validate(structured) if structured is not None else None
     except ValueError:
         return None
+    if out is None:
+        return None
+    plan = read_plan_file(plan_path) if plan_path is not None else ""
+    if is_stub(plan, PLAN_MIN):
+        plan = out.plan_md.strip()
+    if is_stub(plan, PLAN_MIN):
+        return None
+    return out.model_copy(update={"plan_md": plan})
 
 
 def _parse_research(structured: dict[str, Any] | None) -> ResearchFinding | None:

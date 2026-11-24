@@ -14,6 +14,7 @@ export function isFlowColumn(col: Pick<BoardColumn, 'kind'> | undefined): boolea
 const REASONS: Record<string, string> = {
   retries_exhausted: 'Retries exhausted',
   step_error: 'A step failed',
+  invalid_output: 'An agent returned no usable output',
   cancelled: 'Cancelled',
   no_changes: 'No changes to deliver',
   git_error: 'Git error',

@@ -73,8 +73,9 @@ def test_planner_schema_and_normalize() -> None:
     assert fixed.next == "code" and fixed.research_questions == [] and note
     empty = out.model_copy(update={"research_questions": []})
     assert roles.normalize_planner(empty, ["research"], 2)[0].next == "code"
-    fb = roles.fallback_planner("text")
-    assert fb.plan_md == "text" and fb.risk.level == "medium" and fb.risk.note == "The planner did not return a risk rank"
+    assert roles.fallback_planner("text") is None and roles.fallback_planner("placeholder") is None
+    fb = roles.fallback_planner("text " * 80)
+    assert fb.plan_md.startswith("text") and fb.risk.level == "medium" and fb.risk.note == "The planner did not return a risk rank"
 
 
 def test_research_tools_and_denied() -> None:
@@ -257,7 +258,8 @@ def test_fake_planner_markers(tmp_path: Path) -> None:
     fake = FakeAgentRunner()
     plain, _ = run(fake, _planner_req(tmp_path, "# Issue #7: Add\n\nbody"))
     assert plain.structured["next"] == "code" and plain.structured["risk"]["level"] == "low"
-    assert plain.text == plain.structured["plan_md"]
+    plan_file = tmp_path / "step" / "plan.md"
+    assert plain.text == plan_file.read_text() and "plan_md" not in plain.structured and len(plain.text) >= roles.PLAN_MIN
     res, _ = run(fake, _planner_req(tmp_path, "# Issue #7: Add [fake:research]\n"))
     assert res.structured["next"] == "research" and len(res.structured["research_questions"]) == 3
     jsonschema.validate(res.structured, _SCHEMA)
