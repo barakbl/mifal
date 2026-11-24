@@ -698,6 +698,31 @@ export interface GlobalSettings {
   /** self-update of mifal's own checkout (docs/self-update.md) */
   self_update: SelfUpdateMode
   self_update_interval_s: number
+  /** chat integrations (docs/chat.md); the bot token and allow-list live in the env, not here */
+  chat: ChatSettings
+}
+
+export interface ChatSettings {
+  telegram_enabled: boolean
+}
+
+export type ChatServiceState = 'disabled' | 'running' | 'missing_token' | 'error'
+
+export interface ChatServiceStatus {
+  name: string
+  enabled: boolean
+  state: ChatServiceState
+  token_configured: boolean
+  allowed_count: number
+  error: string | null
+}
+
+/** `GET /api/chat/status`: never carries the token or the allowed ids */
+export interface ChatStatus {
+  services: ChatServiceStatus[]
+  env_file: string
+  token_env: string
+  allowed_env: string
 }
 
 export type SelfUpdateMode = 'off' | 'notify' | 'auto'

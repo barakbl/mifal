@@ -56,6 +56,9 @@ def test_happy_path_to_pr(tmp_path):
         d = h.paths.step_dir(str(n), 1, rec.steps[1].id)
         assert (d / "prompt.md").is_file() and (d / "output.md").is_file() and (d / "trace.jsonl").is_file()
         assert (h.paths.step_dir(str(n), 1, rec.steps[6].id) / "verdict.json").is_file()
+        review_prompt = (h.paths.step_dir(str(n), 1, rec.steps[6].id) / "prompt.md").read_text()
+        assert "## The change" in review_prompt and "```diff\ndiff --git" in review_prompt  # the real worktree diff
+        assert "## The change" not in (d / "prompt.md").read_text()  # the planner gets none
         assert (h.paths.step_dir(str(n), 1, rec.steps[3].id) / "result.json").is_file()
         assert h.paths.run_workflow(str(n), 1).is_file() and h.paths.issue_json(str(n)).is_file()
         st = h.rt.status()

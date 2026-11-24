@@ -139,3 +139,54 @@ def test_plan_cap_and_overall_truncation(project: Project, tmp_path: Path) -> No
     assert len(p2.encode()) <= brief_mod.MAX_PROMPT_BYTES + 200
     assert "details omitted" in p2  # oldest progress shortened first
     assert p2.rstrip().endswith("then summarise what you did.")
+
+
+# ---- reviewers get the change itself (run 183: four reviews stopped at `git diff --stat`) --------------------
+
+_PATCH_A = "diff --git a/src/a.py b/src/a.py\n--- a/src/a.py\n+++ b/src/a.py\n@@ -1 +1 @@\n-x = 1\n+x = 2\n"
+_PATCH_LOCK = "diff --git a/uv.lock b/uv.lock\n--- a/uv.lock\n+++ b/uv.lock\n@@ -1 +1 @@\n-a\n+b\n"
+_PATCH_BIN = "diff --git a/img.png b/img.png\nindex 1..2 100644\nBinary files a/img.png and b/img.png differ\n"
+
+
+def test_reviewer_brief_includes_the_diff(project: Project, tmp_path: Path) -> None:
+    ctx = make_ctx(project, tmp_path, role="reviewer", review_diff=_PATCH_A + _PATCH_LOCK + _PATCH_BIN)
+    b = build_brief(ctx)
+    p = b.prompt
+    assert "## The change" in p and "`git diff abc123`, 3 file(s)" in p
+    assert "```diff\ndiff --git a/src/a.py b/src/a.py" in p and "+x = 2" in p
+    assert "- `uv.lock` (lockfile)" in p and "- `img.png` (binary)" in p and "-a\n+b" not in p
+    assert p.index("## The change") < p.index("## Your step")
+    assert "under **The change** above" in p and "code they plug into" in p
+
+
+def test_reviewer_rules_ask_to_check_claims_and_fixes(project: Project, tmp_path: Path) -> None:
+    s = build_brief(make_ctx(project, tmp_path, role="reviewer")).system_prompt
+    assert "Review the code, not the story about it" in s
+    assert "open questions are leads to check, not facts" in s
+    assert "breaks an invariant elsewhere" in s
+    assert "touches nothing in your area, approve with no findings" in s
+
+
+def test_only_reviewers_get_the_diff(project: Project, tmp_path: Path) -> None:
+    p = build_brief(make_ctx(project, tmp_path, review_diff=_PATCH_A)).prompt  # the coder
+    assert "## The change" not in p
+
+
+def test_reviewer_without_diff_is_told_to_read_it_all(project: Project, tmp_path: Path) -> None:
+    p = build_brief(make_ctx(project, tmp_path, role="reviewer")).prompt
+    assert "## The change" not in p and "`git diff abc123` (all of it, not only `--stat`)" in p
+
+
+def test_review_diff_cap_lists_the_rest_in_order() -> None:
+    big = "diff --git a/b.py b/b.py\n+++ b/b.py\n" + "+y\n" * (brief_mod.REVIEW_DIFF_CAP // 3)
+    section = brief_mod.review_diff_section(_PATCH_A + big + _PATCH_A.replace("a.py", "c.py"), "abc")
+    assert "+x = 2" in section and "+y\n" not in section
+    assert "- `b.py` (too large to show" in section and "- `src/c.py` (too large to show" in section
+    assert len(section.encode()) < brief_mod.REVIEW_DIFF_CAP + 2048
+
+
+def test_review_diff_fence_outgrows_backticks_in_the_patch() -> None:
+    patch = "diff --git a/README.md b/README.md\n+++ b/README.md\n+```python\n+x\n+```\n"
+    section = brief_mod.review_diff_section(patch, "abc")
+    assert "````diff\n" in section and section.rstrip().endswith("````")
+    assert brief_mod.review_diff_section("", "abc") == ""

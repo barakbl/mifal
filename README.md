@@ -10,7 +10,8 @@ workflows on your GitHub issues with real Claude agents and check scripts, a kan
 UI and engine for every local repo you register. Specs: [`docs/phase1.md`](docs/phase1.md) (editor),
 [`docs/phase2.md`](docs/phase2.md) (runtime), [`docs/multirepo.md`](docs/multirepo.md) (multi-repo),
 [`docs/workflows.md`](docs/workflows.md) (workflows, versions, claims),
-[`docs/self-update.md`](docs/self-update.md) (self-update: pull merged `main`, rebuild, restart when idle).
+[`docs/self-update.md`](docs/self-update.md) (self-update: pull merged `main`, rebuild, restart when idle),
+[`docs/chat.md`](docs/chat.md) (drive mifal from a Telegram chat; add other chat services).
 
 ## Install
 

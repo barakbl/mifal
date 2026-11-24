@@ -218,8 +218,16 @@ Frontmatter may also set `tools: [...]` (replaces the role default), `max_turns`
 present; "Progress so far": the latest finished output of each earlier node (a check that *failed* counts, so the
 fixing coder sees its details) (plan in full up to 12 KB, check results as
 status + summary + details tail, reviewer findings merged, blocking first), each with the path of its full file;
-feedback runs add the PR review body and review comments (`path:line — body`); finally "Your step": node name,
+feedback runs add the PR review body and review comments (`path:line — body`); reviewers get "The change": the
+full `git diff <base>..HEAD` of the worktree, capped at 28 KB, with lockfiles, binaries and whatever does not fit
+listed by path to read with `git diff <base> -- <path>`; finally "Your step": node name,
 attempt `n of max`, why it runs ("Run tests failed: 3 tests failing"), and the role's output instructions.
+
+The reviewer's runtime rules also say how to review: read the change and the code it plugs into (callers, and
+what happens on an error or a partial result); treat the coder's summary and open questions as claims to check,
+never as findings; for each `fix`, check what else it changes; and approve with no findings when the change
+touches nothing in the reviewer's area. Run 183 in eifo is why: four reviewers each read only `git diff --stat`
+and one file, and three of them proposed a fix that would have let a flaky page retire a section's offers.
 
 `FakeAgentRunner` (`runtime/agent_fake.py`), enabled by env `MIFAL_FAKE_AGENT=<yaml path>` (or `MIFAL_FAKE=1` for the
 built-in default script): scripted responses matched by `issue`, `node` (name or agent file), `role`, `attempt`;

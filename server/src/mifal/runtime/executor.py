@@ -1101,6 +1101,17 @@ class RunExecutor:
             options.append("ask")
         return options, research_left, max_research
 
+    async def _review_diff(self) -> str:
+        """`git diff <base>..HEAD` of the worktree for a reviewer's brief; "" when unavailable (no git, no base)."""
+        git, base = self.env.ports.git, self.record.base_sha
+        if git is None or not base or not hasattr(git, "diff_patch"):
+            return ""
+        try:  # read-only, so not under the repository lock: parallel reviewers do not queue for it
+            return str(await asyncio.to_thread(git.diff_patch, self.worktree, base))
+        except Exception as exc:  # noqa: BLE001 - the brief falls back to "inspect with git diff"
+            log.warning("could not read the diff for the review brief: %s", exc)
+            return ""
+
     async def _run_agent(self, step: StepRecord, node: AgentNode) -> Outcome:
         r, env = self.record, self.env
         assert self.workflow is not None
@@ -1115,12 +1126,13 @@ class RunExecutor:
         planner = role == "planner"
         options, research_left, max_research = self._planner_options(node) if planner else (None, 0, 10)
         plan_path = self.paths.step_dir(r.ticket, r.seq, step.id) / PLAN_MD if planner else None
+        review_diff = await self._review_diff() if role == "reviewer" else ""
         brief = build_brief(BriefContext(
             project=env.project, run=r, run_dir=self.run_dir, workflow=self.workflow, node=node, step=step, role=role,
             agent_body=meta.body if meta else "", issue=self._issue, worktree=self.worktree, reason=reason,
             findings=findings, feedback=self._feedback_brief(),
             planner_options=options, research_left=research_left, max_research=max_research, plan_path=plan_path,
-            **self._brain_context(),
+            review_diff=review_diff, **self._brain_context(),
         ))
         reviewer = role == "reviewer"
         schema = VERDICT_SCHEMA if reviewer else planner_schema(options, max_research) if planner and options else None

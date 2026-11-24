@@ -18,6 +18,7 @@ import { api, qk } from '@/lib/api/client'
 import type { GlobalSettings, RepoList, RepoSummary } from '@/lib/api/types'
 import { repoPath, useRepos } from '@/lib/repo'
 import { cn } from '@/lib/utils'
+import { ChatSection } from './ChatSection'
 import { DoctorPanel } from './DoctorPanel'
 import {
   fromGlobalForm, isDirty, LIMIT_KEYS, SPECS, toGlobalForm, validateGlobal, type FormValues,
@@ -30,6 +31,7 @@ const SECTIONS = [
   { id: 'repos', label: 'Repos' },
   { id: 'types', label: 'Workflow types' },
   { id: 'defaults', label: 'Defaults' },
+  { id: 'chat', label: 'Chat' },
   { id: 'health', label: 'Machine health' },
 ] as const
 
@@ -150,6 +152,7 @@ function DefaultsForm({ data, children }: { data: GlobalSettings; children?: Rea
     onSuccess: (res) => {
       qc.setQueryData(qk.globalSettings, res)
       void qc.invalidateQueries({ queryKey: qk.repos })
+      void qc.invalidateQueries({ queryKey: qk.chatStatus })
       setSeen(res)
       setValues(toGlobalForm(res))
       setShowErrors(false)
@@ -193,6 +196,7 @@ function DefaultsForm({ data, children }: { data: GlobalSettings; children?: Rea
             <TextRow name="host" label="Host" testId="settings-host" values={values} set={set} errors={errors} help="Address mifal ui listens on. Applies after a restart." />
             <TextRow name="port" label="Port" testId="settings-port" values={values} set={set} errors={errors} help="Port mifal ui listens on. Applies after a restart." />
           </SectionCard>
+          <ChatSection values={values} set={set} />
           <DoctorPanel id="health" title="Machine health" description="What mifal needs on this machine, whatever the repo." queryKey={qk.machineDoctor} queryFn={api.getMachineDoctor} />
         </div>
       </div>

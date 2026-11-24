@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -71,6 +72,8 @@ class BriefContext:
     #: issue #21 (planner steps): absolute path of the plan.md the planner writes in its step folder
     plan_path: Path | None = None
     brain_repo: str = ""
+    #: reviewers: the full `git diff <base>..HEAD` of the change ("" = not available; the step says how to read it)
+    review_diff: str = ""
 
 
 @dataclass
@@ -98,7 +101,15 @@ _ROLE_RULES: dict[str, str] = {
         "before merge), `should_fix` (should be fixed) or `nice_to_have` (optional). Use request_changes if and "
         "only if there is at least one blocking finding. Security reviewers map critical/high to blocking, "
         "medium to should_fix and low to nice_to_have. Reference `file` and `line` and give a concrete `fix` "
-        "whenever you can."
+        "whenever you can. "
+        "Review the code, not the story about it. Read the whole change and the tests it changes, then the code it "
+        "plugs into: who calls what changed, and what happens on an error, a partial result or an empty one. "
+        "The coder's summary, its claims and its open questions are leads to check, not facts: verify each one you "
+        "rely on in the code, and never turn an open question into a finding without checking it. "
+        "For every `fix`, say what else it changes and check it against the rules around it (docstrings, guards, "
+        "what callers assume); a fix that breaks an invariant elsewhere is worse than the problem. "
+        "When something can only be verified outside the repository (a live site, a service), say so in the "
+        "finding instead of guessing. If the change touches nothing in your area, approve with no findings."
     ),
     "researcher": (
         "You only read; never modify files, and never send anything that changes state anywhere. Answer your one "
@@ -120,7 +131,7 @@ _STEP_CONTRACT: dict[str, str] = {
     "coder": "Implement the work described above in the working directory, then summarise what you did.",
     "reviewer": (
         "Review the current state of the changes and return the structured verdict. Inspect the diff with "
-        "`git diff {base}` and read the changed files."
+        "`git diff {base}` (all of it, not only `--stat`), read the changed files in full and the code they plug into."
     ),
     "explorer": "Explore the repository and return the structured exploration result.",
 }
@@ -419,9 +430,75 @@ def _step_section(ctx: BriefContext) -> str:
         lines.append(f"- Why this step runs: {ctx.reason}")
     if ctx.role == "planner":
         contract = _planner_contract(ctx)
+    elif ctx.role == "reviewer" and ctx.review_diff.strip():
+        contract = (
+            "Review the current state of the changes and return the structured verdict. The change is under "
+            "**The change** above: read all of it, then the changed files in full and the code they plug into."
+        )
     else:
         contract = _STEP_CONTRACT[ctx.role].format(base=ctx.run.base_sha or "HEAD~1")
     return "\n".join(lines) + f"\n\n{contract}"
+
+
+#: reviewers get the change itself (a review used to stop at `git diff --stat`); the rest is listed by path
+REVIEW_DIFF_CAP = 28 * 1024
+_LOCKFILES = frozenset({
+    "uv.lock", "poetry.lock", "Pipfile.lock", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "bun.lockb",
+    "Cargo.lock", "Gemfile.lock", "composer.lock", "go.sum",
+})
+_DIFF_HEADER_RE = re.compile(r"^diff --git a/(?:.+?) b/(.+)$")
+
+
+def _diff_blocks(patch: str) -> list[tuple[str, str]]:
+    """[(path, that file's part of the patch)] in patch order."""
+    blocks: list[tuple[str, list[str]]] = []
+    for line in patch.splitlines(keepends=True):
+        m = _DIFF_HEADER_RE.match(line.rstrip("\n"))
+        if m:
+            blocks.append((m.group(1), [line]))
+        elif blocks:
+            blocks[-1][1].append(line)
+    return [(path, "".join(lines)) for path, lines in blocks]
+
+
+def _fence(text: str) -> str:
+    longest = max((len(m) for m in re.findall(r"`+", text)), default=0)
+    return "`" * max(3, longest + 1)
+
+
+def review_diff_section(patch: str, base: str) -> str:
+    """`## The change`: the diff (lockfiles and binaries left out, capped at REVIEW_DIFF_CAP), then what was left out."""
+    blocks = _diff_blocks(patch)
+    if not blocks:
+        return ""
+    shown: list[str] = []
+    left_out: list[tuple[str, str]] = []
+    used, full = 0, False
+    for path, block in blocks:
+        size = len(block.encode("utf-8"))
+        if Path(path).name in _LOCKFILES:
+            left_out.append((path, "lockfile"))
+        elif "\nBinary files " in block or "\nGIT binary patch" in block:
+            left_out.append((path, "binary"))
+        elif full or used + size > REVIEW_DIFF_CAP:
+            full = True  # keep patch order: once one file does not fit, the rest are listed, not interleaved
+            left_out.append((path, f"too large to show, {max(size // 1024, 1)} KB"))
+        else:
+            shown.append(block)
+            used += size
+    parts = [
+        "## The change",
+        "",
+        f"`git diff {base}`, {len(blocks)} file(s). Read every hunk, then the code it plugs into.",
+    ]
+    if shown:
+        body = "".join(shown).rstrip("\n")
+        fence = _fence(body)
+        parts += ["", f"{fence}diff", body, fence]
+    if left_out:
+        parts += ["", f"Not shown above (read each with `git diff {base} -- <path>`):", ""]
+        parts += [f"- `{path}` ({why})" for path, why in left_out]
+    return "\n".join(parts)
 
 
 def build_brief(ctx: BriefContext) -> Brief:
@@ -435,7 +512,10 @@ def build_brief(ctx: BriefContext) -> Brief:
         role=ctx.role, hub=ctx.brain_hub, menu=ctx.brain_menu, vault=ctx.brain_vault, repo=ctx.brain_repo
     )
     head = [x for x in (_issue_section(ctx.issue), _repo_context(ctx.project), brain) if x]
-    tail = [x for x in (requested, _feedback_section(ctx.feedback), _step_section(ctx)) if x]
+    change = (
+        review_diff_section(ctx.review_diff, ctx.run.base_sha or "HEAD~1") if ctx.role == "reviewer" else ""
+    )
+    tail = [x for x in (requested, _feedback_section(ctx.feedback), change, _step_section(ctx)) if x]
     progress = _progress(ctx)
     research = [x for x in (_research_section(ctx),) if x]
 
