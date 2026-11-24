@@ -148,6 +148,10 @@ class GitHub(Protocol):
         """Phase 5: close the issue as completed, optionally commenting first ("Close: nothing to do")."""
         ...
 
+    def update_issue(self, number: int, title: str, body: str) -> None:
+        """Replace the issue's title and body (the planner chat's "Edit ticket")."""
+        ...
+
     def find_pr(self, head: str) -> GhPr | None:
         """Most recent PR (any state) whose head branch is `head`."""
         ...

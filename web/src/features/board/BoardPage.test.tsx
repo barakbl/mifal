@@ -193,6 +193,9 @@ describe('BoardPage', () => {
     await waitFor(() => expect(screen.getByTestId('issue-sheet-title')).toHaveTextContent('Add dark mode toggle'))
     expect(await screen.findByText('Sounds good')).toBeInTheDocument()
     expect(screen.getByTestId('issue-sheet-send')).toBeInTheDocument()
+    await userEvent.click(screen.getByTestId('issue-sheet-edit'))
+    expect(await screen.findByText('Edit ticket #1')).toBeInTheDocument()
+    expect(screen.getByTestId('ticket-title')).toHaveValue('Add dark mode toggle to the settings page')
   })
 
   it('backlog search narrows the column', async () => {

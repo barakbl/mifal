@@ -646,6 +646,7 @@ export interface ClaimIssueRequest { workflow: string }
 
 /** "New ticket" on the board: `start` claims it for `workflow` (lands in Ready), otherwise it stays in the Backlog */
 export interface CreateIssueRequest { title: string; body: string; start: boolean; workflow?: string | null }
+export interface UpdateIssueRequest { title: string; body: string }
 export interface CreatedIssue { number: number; url: string; started: boolean; workflow: string | null }
 export interface DraftChatMessage { role: 'user' | 'assistant'; content: string }
 export interface DraftProposal { title: string; summary: string; acceptance: string[]; context: string }

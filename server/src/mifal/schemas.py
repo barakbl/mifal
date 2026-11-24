@@ -1501,6 +1501,13 @@ class CreateIssueRequest(BaseModel):
     workflow: WorkflowId | None = None  # the board it is created from (default: the first active workflow)
 
 
+class UpdateIssueRequest(BaseModel):
+    """`PATCH /issues/{number}` body: the edited title and body of an existing issue."""
+
+    title: str = Field(min_length=1, max_length=MAX_NEW_ISSUE_TITLE)
+    body: str = Field("", max_length=MAX_NEW_ISSUE_BODY)
+
+
 class CreatedIssue(BaseModel):
     number: int
     url: str = ""

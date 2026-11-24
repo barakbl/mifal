@@ -225,6 +225,13 @@ class FakeGitHub:
                         return
             raise GitHubError(f"GitHub returned HTTP 404 for comment {comment_id}: Not Found")
 
+    def update_issue(self, number: int, title: str, body: str) -> None:
+        with self._mutate(f"update_issue {number}") as s:
+            issue = self._issue(s, number)
+            issue.title = title
+            issue.body = body
+            self._touch(issue)
+
     def find_pr(self, head: str) -> GhPr | None:
         with self._locked():
             matches = [p for p in self._state.prs if p.head == head]

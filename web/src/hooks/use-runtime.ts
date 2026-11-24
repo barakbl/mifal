@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api, qk } from '@/lib/api/client'
-import type { CreatedIssue, CreateIssueRequest, DraftChatRequest, RuntimeStatus } from '@/lib/api/types'
+import type { CreatedIssue, CreateIssueRequest, DraftChatRequest, RuntimeStatus, UpdateIssueRequest } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
 
 /** Runtime status, kept fresh by SSE `runtime` events (and a slow poll as a fallback). */
@@ -37,6 +37,21 @@ export function useCreateIssue() {
       toast.success(issue.started ? `Ticket #${issue.number} created and started` : `Ticket #${issue.number} saved for later`)
     },
     onError: (e: Error) => toast.error('Could not create the ticket', { description: e.message }),
+  })
+}
+
+/** "Edit ticket": rewrites an existing issue's title and body in place and refreshes its sheet and the boards. */
+export function useUpdateIssue() {
+  const qc = useQueryClient()
+  const repo = useRepoId()
+  return useMutation({
+    mutationFn: ({ number, ...body }: UpdateIssueRequest & { number: number }) => api.updateIssue(repo, number, body),
+    onSuccess: (_res, vars) => {
+      void qc.invalidateQueries({ queryKey: qk.issue(repo, vars.number) })
+      void qc.invalidateQueries({ queryKey: ['repo', repo, 'workflow'] })
+      toast.success(`Ticket #${vars.number} updated`)
+    },
+    onError: (e: Error) => toast.error('Could not update the ticket', { description: e.message }),
   })
 }
 
