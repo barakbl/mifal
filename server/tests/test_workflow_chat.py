@@ -57,3 +57,18 @@ def test_prompt_has_the_graph_the_names_and_the_conversation():
     req = WorkflowChatRequest(graph=empty_graph(), messages=[DraftChatMessage(role="user", content="hi")])
     prompt = build_prompt(req, ["agent-coder.md"], ["lint"])
     assert "n_start" in prompt and "agent-coder.md" in prompt and "lint" in prompt and "Person: hi" in prompt
+
+
+def test_proposal_with_an_unknown_agent_is_dropped():
+    from mifal.workflow_chat import _usable_proposal
+
+    g = empty_graph().model_dump(mode="json")
+    g["nodes"].append({"id": "a1", "type": "agent", "name": "Ghost", "agent": "ghost.md", "position": {"x": 0, "y": 200}})
+    g["edges"].append({"id": "e9", "source": g["nodes"][0]["id"], "target": "a1", "outcome": "done"})
+    assert _usable_proposal(g, None, {"agent-coder.md"}, None) is None
+
+
+def test_oversized_graph_is_rejected(live):
+    g = _graph()
+    g["nodes"] = g["nodes"] + [{**g["nodes"][0], "id": f"n{i}", "name": f"n{i}"} for i in range(201)]
+    assert live.post(f"{R}/workflows/default/chat", json={"graph": g, "messages": []}).status_code == 422

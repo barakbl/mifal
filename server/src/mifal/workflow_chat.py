@@ -96,25 +96,31 @@ def _prune(root: Any) -> None:
         old.rmdir()
 
 
-def _names(project: Project, engine: Any) -> tuple[list[str], list[str]]:
-    """Agent file names and check names to offer the planner; empty when they cannot be read."""
+def _registered(project: Project, engine: Any) -> tuple[list[Any] | None, set[str] | None, dict[str, Any] | None]:
+    """The registered checks, agent file names and agent roles; None for what cannot be read (existence is then not verified)."""
     try:
-        agent_names = sorted(a.file for a in agents_mod.list_agents(project))
+        listed = agents_mod.list_agents(project)
+        agent_files: set[str] | None = {a.file for a in listed}
+        roles: dict[str, Any] | None = {a.file: a.role for a in listed}
     except Exception:  # noqa: BLE001
         log.info("workflow chat: cannot list agents", exc_info=True)
-        agent_names = []
-    check_names: list[str] = []
+        agent_files, roles = None, None
+    summaries: list[Any] | None = None
     if engine is not None:
         try:
             with Session(engine) as session:
-                check_names = sorted(c.path for c in checks_mod.scan_checks(project, session))
+                summaries = [checks_mod.to_summary(c) for c in checks_mod.scan_checks(project, session)]
         except Exception:  # noqa: BLE001
             log.info("workflow chat: cannot list checks", exc_info=True)
-    return agent_names, check_names
+    return summaries, agent_files, roles
 
 
-def _usable_proposal(raw: dict[str, Any] | None) -> WorkflowGraph | None:
-    """The proposal as a graph, or None when it does not parse or has editor errors (the reply is kept)."""
+def _usable_proposal(
+    raw: dict[str, Any] | None, checks: list[Any] | None = None, agents: set[str] | None = None, roles: dict[str, Any] | None = None
+) -> WorkflowGraph | None:
+    """The proposal as a graph, or None when it does not parse or has errors (the reply is kept).
+
+    Agent files and checks that do not exist count as errors when the lists could be read."""
     if raw is None:
         return None
     try:
@@ -124,7 +130,7 @@ def _usable_proposal(raw: dict[str, Any] | None) -> WorkflowGraph | None:
         return None
     if not proposal.nodes:
         return None
-    if any(i.severity == "error" for i in graph_mod.validate_graph(proposal)):
+    if any(i.severity == "error" for i in graph_mod.validate_graph(proposal, checks, agents, roles)):
         log.info("workflow chat: dropping a proposal with validation errors")
         return None
     return proposal
@@ -138,7 +144,9 @@ async def run_workflow_chat(
     run_dir = root / uuid.uuid4().hex[:12]
     run_dir.mkdir(parents=True, exist_ok=True)
     red = _redactor(project)
-    agent_names, check_names = _names(project, engine)
+    checks, agent_files, roles = _registered(project, engine)
+    agent_names = sorted(agent_files or [])
+    check_names = sorted(c.path for c in checks or [])
     prompt = build_prompt(req, agent_names, check_names)
     red.write_text(run_dir / PROMPT_MD, SYSTEM_PROMPT + "\n\n---\n\n" + prompt)
     writer = TraceWriter(run_dir, red)
@@ -164,7 +172,7 @@ async def run_workflow_chat(
         raise WorkflowChatError("The planner returned an answer that could not be read") from exc
     red.write_text(run_dir / OUTPUT_MD, out.reply)
     reply = red.text(out.reply).strip()
-    proposal = _usable_proposal(out.proposal)
+    proposal = _usable_proposal(out.proposal, checks, agent_files, roles)
     if out.proposal is not None and proposal is None:
         reply = (reply + "\n\n(I could not produce a valid edit for this. Try asking again.)").strip()
     return WorkflowChatResponse(reply=reply or "Here is a suggestion.", proposal=proposal)

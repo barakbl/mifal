@@ -362,6 +362,41 @@ describe('editor: chat panel', () => {
     expect(screen.getByTestId('editor-root')).toHaveAttribute('data-node-count', String(withExtra().nodes.length))
   })
 
+  it('still shows a reply that arrives after an earlier proposal was applied', async () => {
+    const user = userEvent.setup()
+    let resolve!: (v: { reply: string; proposal: null }) => void
+    m.workflowChat
+      .mockResolvedValueOnce({ reply: 'First.', proposal: proposal() })
+      .mockReturnValueOnce(new Promise((r) => { resolve = r }))
+    renderEditor()
+    await user.click(await screen.findByTestId('chat-button'))
+    await user.type(await screen.findByTestId('chat-input'), 'one{Enter}')
+    await screen.findByText('First.')
+    await user.type(screen.getByTestId('chat-input'), 'two{Enter}')
+    expect(await screen.findByTestId('chat-pending')).toBeInTheDocument()
+    await user.click(screen.getByTestId('chat-apply'))
+    resolve({ reply: 'Second.', proposal: null })
+    expect(await screen.findByText('Second.')).toBeInTheDocument()
+    expect(screen.queryByTestId('chat-pending')).not.toBeInTheDocument()
+    expect(screen.getByTestId('chat-input')).toBeEnabled()
+  })
+
+  it('marks a proposal stale after the graph changed and clears with New chat', async () => {
+    const user = userEvent.setup()
+    m.workflowChat.mockResolvedValue({ reply: 'Try this.', proposal: proposal() })
+    renderEditor()
+    await user.click(await screen.findByTestId('chat-button'))
+    await user.type(await screen.findByTestId('chat-input'), 'a{Enter}')
+    await waitFor(() => expect(screen.getAllByText('Try this.')).toHaveLength(1))
+    await user.type(screen.getByTestId('chat-input'), 'b{Enter}')
+    await waitFor(() => expect(screen.getAllByText('Try this.')).toHaveLength(2))
+    expect(screen.queryByTestId('chat-proposal-stale')).not.toBeInTheDocument()
+    await user.click(screen.getAllByTestId('chat-apply')[0])
+    expect(screen.getByTestId('chat-proposal-stale')).toBeInTheDocument()
+    await user.click(screen.getByTestId('chat-clear'))
+    expect(screen.queryByText('Try this.')).not.toBeInTheDocument()
+  })
+
   it('shows an error with a retry that resends without the error message', async () => {
     const user = userEvent.setup()
     m.workflowChat.mockRejectedValueOnce(new Error('boom')).mockResolvedValueOnce({ reply: 'All good.', proposal: null })

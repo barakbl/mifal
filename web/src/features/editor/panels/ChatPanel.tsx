@@ -11,6 +11,7 @@ import { diffGraphs, type GraphDiff } from '../lib/diff'
 import { useEditorUi, type ChatItem } from '../lib/ui-store'
 import { usePersistence } from '../persistence'
 
+const MAX_MESSAGES = 30 // the server's limit per request
 const STARTERS = ['Review this workflow', 'Any improvements?', 'What happens when a check fails?']
 
 /** "+2 nodes · 1 node changed · +1 connection" for a proposal. */
@@ -44,23 +45,28 @@ export function ChatPanel({ className }: { className?: string }) {
 
   const ask = async (history: ChatItem[]) => {
     const send = history.filter((i) => !i.error).map(({ role, content }) => ({ role, content }))
+    const session = useEditorUi.getState().chatSession
+    const sent = storeApi.getState().graph
     set({ chat: history, chatPending: true })
-    const base = history
+    const append = (item: ChatItem) => {
+      const st = useEditorUi.getState()
+      if (st.chatSession !== session) return // the chat was cleared or the editor reset while waiting
+      set({ chat: [...st.chat, item], chatPending: false })
+    }
     try {
-      const res = await chat.mutateAsync({ graph: storeApi.getState().graph, messages: send })
-      const cur = useEditorUi.getState().chat
-      if (cur !== base) return // the history changed (editor reset) while waiting
-      set({ chat: [...base, { role: 'assistant', content: res.reply, proposal: res.proposal }], chatPending: false })
+      const res = await chat.mutateAsync({ graph: sent, messages: send })
+      append({ role: 'assistant', content: res.reply, proposal: res.proposal, baseGraph: sent })
     } catch (e) {
-      if (useEditorUi.getState().chat !== base) return
       const msg = e instanceof Error ? e.message : 'Unknown error'
-      set({ chat: [...base, { role: 'assistant', content: `Could not get an answer: ${msg}`, error: true }], chatPending: false })
+      append({ role: 'assistant', content: `Could not get an answer: ${msg}`, error: true })
     }
   }
+  const clear = () => set({ chat: [], chatPending: false, chatSession: useEditorUi.getState().chatSession + 1 })
+  const full = items.filter((i) => !i.error).length >= MAX_MESSAGES
 
   const sendText = (t: string) => {
     const content = t.trim()
-    if (!content || pending) return
+    if (!content || pending || full) return
     void ask([...items.filter((i) => !i.error), { role: 'user', content }])
   }
   const submit = () => {
@@ -77,12 +83,19 @@ export function ChatPanel({ className }: { className?: string }) {
 
   return (
     <section className={cn('flex min-h-0 flex-col bg-background', className)} data-testid="workflow-chat" aria-label="Workflow chat">
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4" aria-live="polite" data-testid="chat-messages">
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4" role="log" aria-label="Messages" data-testid="chat-messages">
+        {items.length > 0 && (
+          <div className="flex justify-end">
+            <Button type="button" variant="ghost" size="sm" onClick={clear} data-testid="chat-clear" className="text-muted-foreground max-md:min-h-11">
+              New chat
+            </Button>
+          </div>
+        )}
         {items.length === 0 && (
           <div className="flex flex-col items-start gap-3 text-sm text-muted-foreground">
             <p>
               Ask about this workflow. The planner sees the graph you are editing, gives tips and can suggest edits.
-              Nothing changes until you apply it.
+              Nothing changes until you apply it. The conversation is not saved.
             </p>
             <div className="flex flex-wrap gap-2">
               {STARTERS.map((s) => (
@@ -110,12 +123,12 @@ export function ChatPanel({ className }: { className?: string }) {
                 <RotateCcwIcon /> Retry
               </Button>
             )}
-            {it.proposal && <ProposalCard base={graph} proposal={it.proposal} applied={Boolean(it.applied)} onApply={() => apply(i)} />}
+            {it.proposal && <ProposalCard base={graph} stale={Boolean(it.baseGraph) && it.baseGraph !== graph} proposal={it.proposal} applied={Boolean(it.applied)} onApply={() => apply(i)} />}
           </div>
         ))}
         {pending && (
           <p className="inline-flex items-center gap-2 text-sm text-muted-foreground" data-testid="chat-pending">
-            <LoaderCircleIcon className="size-4 animate-spin" aria-hidden /> The planner is reading…
+            <LoaderCircleIcon className="size-4 animate-spin motion-reduce:animate-none" aria-hidden /> The planner is reading…
           </p>
         )}
         <div ref={end} />
@@ -132,7 +145,8 @@ export function ChatPanel({ className }: { className?: string }) {
           aria-label="Message the planner"
           value={text}
           rows={1}
-          placeholder="Ask about this workflow…"
+          placeholder={full ? 'This chat is full. Start a new chat.' : 'Ask about this workflow…'}
+          disabled={full}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -142,7 +156,7 @@ export function ChatPanel({ className }: { className?: string }) {
           }}
           className="max-h-32 min-h-10 resize-none"
         />
-        <Button type="submit" size="icon" aria-label="Send" data-testid="chat-send" disabled={!text.trim() || pending} className="size-11 md:size-8">
+        <Button type="submit" size="icon" aria-label="Send" data-testid="chat-send" disabled={!text.trim() || pending || full} className="size-11 md:size-8">
           <SendIcon />
         </Button>
       </form>
@@ -150,12 +164,17 @@ export function ChatPanel({ className }: { className?: string }) {
   )
 }
 
-function ProposalCard({ base, proposal, applied, onApply }: { base: WorkflowGraph; proposal: WorkflowGraph; applied: boolean; onApply: () => void }) {
+function ProposalCard({ base, stale, proposal, applied, onApply }: { base: WorkflowGraph; stale: boolean; proposal: WorkflowGraph; applied: boolean; onApply: () => void }) {
   const summary = applied ? 'Applied to the editor. Undo reverts it.' : summarizeDiff(diffGraphs(base, proposal))
   return (
     <div className="w-full rounded-xl border bg-card p-3 text-sm shadow-xs" data-testid="chat-proposal">
       <p className="mb-1 text-xs font-medium tracking-wide text-muted-foreground uppercase">Suggested edit</p>
       <p className="break-words text-muted-foreground" data-testid="chat-proposal-summary">{summary}</p>
+      {stale && !applied && (
+        <p className="mt-1 text-xs text-status-fail" data-testid="chat-proposal-stale">
+          The workflow changed since this suggestion. Applying replaces your newer edits (Undo reverts it).
+        </p>
+      )}
       <Button
         type="button"
         size="sm"
@@ -166,7 +185,7 @@ function ProposalCard({ base, proposal, applied, onApply }: { base: WorkflowGrap
         className="mt-3 max-md:min-h-11"
       >
         {applied ? <CheckIcon /> : <SparklesIcon />}
-        {applied ? 'Applied' : 'Apply to workflow'}
+        {applied ? 'Applied' : stale ? 'Apply anyway' : 'Apply to workflow'}
       </Button>
     </div>
   )
@@ -176,7 +195,7 @@ function ProposalCard({ base, proposal, applied, onApply }: { base: WorkflowGrap
 export function ChatAside() {
   const set = useEditorUi((s) => s.set)
   return (
-    <aside data-testid="chat-panel" aria-label="Workflow chat" className="flex w-80 shrink-0 flex-col border-l bg-background lg:w-96">
+    <aside data-testid="chat-panel" aria-label="Workflow chat" className="flex w-80 shrink-0 flex-col border-l bg-background xl:w-96">
       <div className="flex h-11 shrink-0 items-center justify-between border-b pr-1.5 pl-4">
         <h2 className="text-sm font-medium">Chat</h2>
         <Button variant="ghost" size="icon" aria-label="Close chat" data-testid="chat-close" onClick={() => set({ chatOpen: false })}>
