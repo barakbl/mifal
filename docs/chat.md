@@ -16,7 +16,8 @@ added without touching it.
    MIFAL_TELEGRAM_ALLOWED_IDS=111111111,222222222
    ```
 
-   The process environment wins over the file. The file is re-read on every settings save, so no restart is needed.
+   The process environment wins over the file. The file is re-read on every settings save and on **Reload & test**
+   (Settings → Chat), so no restart is needed.
 4. Settings → Chat → turn on **Telegram bot**, then Save. The badge shows `Connected` once it polls.
 
 The token is a secret, so it is never stored in the settings database or returned by the API. Only the on/off flag
@@ -26,6 +27,21 @@ token is set and how many IDs are allowed, never their values.
 **Authorisation.** Only IDs in `MIFAL_TELEGRAM_ALLOWED_IDS` are served (matched on the message sender, also in group
 chats). An empty list denies everyone. Anyone else gets one reply, `Not authorized (your Telegram ID: N)`, nothing is
 run, and the attempt is logged.
+
+## Troubleshooting
+
+**Reload & test** (Settings → Chat, `POST /api/chat/reload`) re-reads the env file, restarts the bot without touching
+any other setting, calls Telegram's `getMe` and shows the bot's `@username`, so you can check you are messaging the
+right bot. The badge shows **Error**, with Telegram's description, when the last poll failed, and goes back to
+`Connected` on the next good one.
+
+- **`HTTP 429, retry after Ns`**: Telegram is rate-limiting the token. mifal waits at least that long before polling
+  again, also across settings saves and reloads, so retrying does not make it worse. Wait it out, or send `/revoke`
+  to [@BotFather](https://t.me/BotFather), put the new token in `.env` and click **Reload & test**.
+- **`HTTP 401`**: the token is wrong or revoked. Fix `.env` and reload.
+- **Connected but the bot stays silent**: check the bot username matches the bot you message, that your ID is in
+  `MIFAL_TELEGRAM_ALLOWED_IDS`, and that no other client polls the same token. Each received update logs one
+  `telegram update from sender <id>` line (never the text) in `~/.mifal/logs/server.log`.
 
 ## Commands
 
@@ -54,6 +70,7 @@ class ChatService(ABC):
     async def start(self, handler) -> None     # begin receiving; return quickly (run a background task)
     async def stop(self) -> None               # end it; safe to call twice
     async def send(self, chat_id: str, text: str) -> None
+    # optional, with defaults: last_error, last_ok_at, identity, retry_after_s(), async check()
 ```
 
 `handler` is `async (IncomingMessage) -> str | None`. The service calls it for each text message and sends back the

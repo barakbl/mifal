@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -22,6 +23,7 @@ log = logging.getLogger("mifal.chat")
 
 TELEGRAM_TOKEN_ENV = "MIFAL_TELEGRAM_BOT_TOKEN"
 TELEGRAM_ALLOWED_ENV = "MIFAL_TELEGRAM_ALLOWED_IDS"
+CHECK_TIMEOUT_S = 15.0
 
 
 def parse_allowed_ids(raw: str | None) -> frozenset[str]:
@@ -97,6 +99,18 @@ class ChatManager:
                     continue
                 self._running[name] = service
 
+    async def reload_and_check(self) -> ChatStatus:
+        """Re-read the env, restart the services, then test each one (the result lands in `status()`)."""
+        await self.reload()
+        for name, service in list(self._running.items()):
+            try:
+                await asyncio.wait_for(service.check(), CHECK_TIMEOUT_S)
+            except Exception as exc:  # noqa: BLE001 - reported through status(); never fails the request
+                if not service.last_error:
+                    service.last_error = f"{type(exc).__name__}: {exc}"[:200]
+                log.warning("chat service %s check failed: %s", name, service.last_error)
+        return self.status()
+
     async def stop(self) -> None:
         async with self._lock:
             for name, service in list(self._running.items()):
@@ -117,15 +131,20 @@ class ChatManager:
             elif name in self._errors:
                 state = "error"
             elif name in self._running:
-                state = "running"
+                state = "error" if self._running[name].last_error else "running"
             elif not token:
                 state = "missing_token"
             else:
                 state = "error"
+            service = self._running.get(name) if enabled else None
+            last_ok = service.last_ok_at if service else None
             out.append(ChatServiceStatus(
                 name=name, enabled=enabled, state=state, token_configured=token,
                 allowed_count=len(parse_allowed_ids(env.get(_ALLOWED_ENV.get(name, "")))),
-                error=self._errors.get(name),
+                error=self._errors.get(name) or (service.last_error if service else None),
+                bot_username=service.identity if service else None,
+                last_ok_at=datetime.fromtimestamp(last_ok, UTC).isoformat() if last_ok else None,
+                retry_after_s=service.retry_after_s() if service else None,
             ))
         return ChatStatus(
             services=out, env_file=str(self.hub.home.root / ".env"),

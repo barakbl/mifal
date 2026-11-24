@@ -737,6 +737,12 @@ export interface ChatServiceStatus {
   token_configured: boolean
   allowed_count: number
   error: string | null
+  /** "@username", once `POST /api/chat/reload` has tested the connection */
+  bot_username?: string | null
+  /** ISO time of the last successful call */
+  last_ok_at?: string | null
+  /** seconds Telegram asked us to wait (rate limit) */
+  retry_after_s?: number | null
 }
 
 /** `GET /api/chat/status`: never carries the token or the allowed ids */

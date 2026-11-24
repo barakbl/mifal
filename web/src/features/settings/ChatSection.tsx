@@ -1,5 +1,7 @@
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { api, qk } from '@/lib/api/client'
 import type { ChatServiceState, ChatServiceStatus } from '@/lib/api/types'
@@ -27,6 +29,14 @@ function StateBadge({ state }: { state: ChatServiceState }) {
   )
 }
 
+/** "3 min" / "2 h 5 min": how long ago an ISO time was. */
+function since(iso: string, now = Date.now()): string {
+  const min = Math.max(0, Math.round((now - new Date(iso).getTime()) / 60000))
+  if (min < 1) return 'under a minute'
+  if (min < 60) return `${min} min`
+  return `${Math.floor(min / 60)} h ${min % 60} min`
+}
+
 function hints(s: ChatServiceStatus | undefined, tokenEnv: string, allowedEnv: string, envFile: string) {
   return (
     <ul data-testid="chat-hints" className="mt-1 list-disc space-y-0.5 pl-4">
@@ -36,8 +46,17 @@ function hints(s: ChatServiceStatus | undefined, tokenEnv: string, allowedEnv: s
       <li data-testid="chat-allowed-hint">
         Allowed Telegram IDs (<code className="font-mono">{allowedEnv}</code>): {s ? (s.allowed_count === 0 ? 'none, so nobody can use the bot' : `${s.allowed_count} allowed`) : 'checking…'}
       </li>
-      <li>Set them in the environment or in <code className="font-mono break-all">{envFile}</code>; saving this page reloads them.</li>
-      {s?.error && <li className="text-destructive">{s.error}</li>}
+      <li>Set them in the environment or in <code className="font-mono break-all">{envFile}</code>; saving this page, or <b>Reload &amp; test</b>, reloads them.</li>
+      {s?.state === 'running' && s.bot_username && (
+        <li data-testid="chat-bot-username">Bot: <span className="font-mono">{s.bot_username}</span></li>
+      )}
+      {s?.error && (
+        <li className="text-destructive" data-testid="chat-error">
+          {s.error}
+          {s.retry_after_s ? ` (rate limited, retrying in about ${s.retry_after_s}s)` : ''}
+          {s.last_ok_at ? ` Last worked ${since(s.last_ok_at)} ago.` : s.state === 'error' && s.enabled ? ' It has not connected yet.' : ''}
+        </li>
+      )}
     </ul>
   )
 }
@@ -47,6 +66,18 @@ export function ChatSection({ values, set }: { values: FormValues; set: (k: stri
   const f = useFieldIds()
   const status = useQuery({ queryKey: qk.chatStatus, queryFn: api.getChatStatus })
   const tg = status.data?.services.find((s) => s.name === 'telegram')
+  const qc = useQueryClient()
+  const reload = useMutation({
+    mutationFn: api.reloadChat,
+    onSuccess: (data) => {
+      qc.setQueryData(qk.chatStatus, data)
+      const t = data.services.find((x) => x.name === 'telegram')
+      if (t?.state === 'error') toast.error(t.error ?? 'Telegram check failed')
+      else if (t?.bot_username) toast.success(`Connected as ${t.bot_username}`)
+      else toast.success('Reloaded')
+    },
+    onError: (e: Error) => toast.error(e.message),
+  })
   const on = values.telegram_enabled === 'on'
   return (
     <SectionCard id="chat" title="Chat" description="Control mifal from a chat: pick a repo, see tasks, create and retry them. One bot for every repo.">
@@ -68,6 +99,12 @@ export function ChatSection({ values, set }: { values: FormValues; set: (k: stri
             onCheckedChange={(v) => set('telegram_enabled', v ? 'on' : 'off')}
           />
           <span className="text-sm text-muted-foreground">{on ? 'On' : 'Off'}</span>
+          <Button
+            type="button" variant="outline" size="sm" className="ml-auto max-md:h-11" data-testid="chat-reload"
+            disabled={reload.isPending} onClick={() => reload.mutate()}
+          >
+            {reload.isPending ? 'Testing…' : 'Reload & test'}
+          </Button>
         </div>
       </SettingRow>
     </SectionCard>

@@ -129,3 +129,175 @@ def test_real_transport_error_hides_the_token(monkeypatch):
     with pytest.raises(TelegramError) as ei:
         make_transport("SECRET")("getMe", {}, 1)
     assert "SECRET" not in str(ei.value) and "SECRET" not in repr(ei.value.__cause__)
+
+
+@pytest.fixture(autouse=True)
+def _clear_blocks():
+    from mifal.chat import telegram as tg
+
+    tg._BLOCKED_UNTIL.clear()
+    yield
+    tg._BLOCKED_UNTIL.clear()
+
+
+def test_real_transport_parses_a_429_body_without_the_url(monkeypatch):
+    import io
+    import json
+    import urllib.error
+    import urllib.request
+
+    body = json.dumps({"ok": False, "error_code": 429, "description": "Too Many Requests: retry after 32",
+                       "parameters": {"retry_after": 32}}).encode()
+
+    def boom(req, timeout):
+        raise urllib.error.HTTPError(req.full_url, 429, "Too Many Requests", {}, io.BytesIO(body))
+
+    monkeypatch.setattr(urllib.request, "urlopen", boom)
+    with pytest.raises(TelegramError) as ei:
+        make_transport("SECRET")("getUpdates", {}, 1)
+    assert ei.value.retry_after == 32
+    assert "HTTP 429" in str(ei.value) and "retry after 32s" in str(ei.value)
+    assert "SECRET" not in str(ei.value) and "api.telegram.org" not in str(ei.value)
+
+
+def test_real_transport_http_error_without_a_body(monkeypatch):
+    import io
+    import urllib.error
+    import urllib.request
+
+    def boom(req, timeout):
+        raise urllib.error.HTTPError(req.full_url, 502, "Bad Gateway", {}, io.BytesIO(b"<html>"))
+
+    monkeypatch.setattr(urllib.request, "urlopen", boom)
+    with pytest.raises(TelegramError) as ei:
+        make_transport("SECRET")("getUpdates", {}, 1)
+    assert str(ei.value) == "getUpdates: HTTP 502" and ei.value.retry_after is None
+
+
+class _Clock:
+    """A fake monotonic clock that the fake sleep advances."""
+
+    def __init__(self):
+        self.now = 1000.0
+        self.slept: list[float] = []
+
+    def __call__(self):
+        return self.now
+
+    async def sleep(self, s):
+        self.slept.append(s)
+        self.now += s
+        await asyncio.sleep(0)
+
+
+def _rate_limited(secs=32):
+    return TelegramError(f"getUpdates: HTTP 429, retry after {secs}s", secs)
+
+
+def test_retry_after_is_honoured_and_status_recovers():
+    asyncio.run(_retry_after_is_honoured_and_status_recovers())
+
+
+async def _retry_after_is_honoured_and_status_recovers():
+    clock = _Clock()
+    t = Fake([_rate_limited(32), [_update(1, "x")]])
+    got: list[str] = []
+
+    async def handler(m):
+        got.append(m.text)
+
+    seen: list[tuple[str | None, int | None]] = []
+
+    async def sleep(s):  # what the status would show while the poller waits
+        seen.append((svc.last_error, svc.retry_after_s()))
+        await clock.sleep(s)
+
+    svc = TelegramService("tok-a", transport=t, backoff_start=2.0, clock=clock, sleep=sleep, jitter=lambda: 0.5)
+    await svc.start(handler)
+    await _until(lambda: got == ["x"])
+    await svc.stop()
+    assert clock.slept[0] >= 32  # not the 2s backoff
+    assert "429" in seen[0][0] and seen[0][1] in (32, 33)
+    assert svc.last_error is None and svc.last_ok_at is not None and svc.retry_after_s() is None
+
+
+def test_a_rebuilt_service_keeps_waiting_for_the_rate_limit():
+    asyncio.run(_a_rebuilt_service_keeps_waiting_for_the_rate_limit())
+
+
+async def _a_rebuilt_service_keeps_waiting_for_the_rate_limit():
+    clock = _Clock()
+    async def never(_s):  # the first service is still waiting when the settings are saved
+        await asyncio.sleep(3600)
+
+    first = TelegramService("tok-b", transport=Fake([_rate_limited(30)]), clock=clock, sleep=never, jitter=lambda: 0)
+
+    async def handler(m):
+        return None
+
+    await first.start(handler)
+    await _until(lambda: first.last_error is not None)
+    await first.stop()
+    # a settings save builds a new service for the same token: it must not poll before the block is over
+    t2 = Fake([[_update(1, "x")]])
+    clock2 = _Clock()
+    clock2.now = clock.now  # same timeline, nothing elapsed
+    second = TelegramService("tok-b", transport=t2, clock=clock2, sleep=clock2.sleep, jitter=lambda: 0)
+    assert second.retry_after_s() is not None
+    await second.start(handler)
+    await _until(lambda: any(c[0] == "getUpdates" for c in t2.calls))
+    await second.stop()
+    assert clock2.slept and clock2.slept[0] > 20  # waited the remainder, not 2s
+    other = TelegramService("tok-other", transport=Fake([]), clock=clock2)
+    assert other.retry_after_s() is None  # another token is unaffected
+
+
+def test_check_learns_the_username_and_reports_failures():
+    asyncio.run(_check_learns_the_username_and_reports_failures())
+
+
+async def _check_learns_the_username_and_reports_failures():
+    def ok(method, params, timeout):
+        assert method == "getMe"
+        return {"id": 1, "username": "my_bot"}
+
+    svc = TelegramService("tok-c", transport=ok)
+    await svc.check()
+    assert svc.identity == "@my_bot" and svc.last_error is None and svc.last_ok_at is not None
+
+    def limited(method, params, timeout):
+        raise _rate_limited(10)
+
+    bad = TelegramService("tok-d", transport=limited)
+    with pytest.raises(TelegramError):
+        await bad.check()
+    assert "429" in bad.last_error and bad.retry_after_s() is not None
+    calls: list[str] = []
+
+    def spy(method, params, timeout):
+        calls.append(method)
+        return {}
+
+    again = TelegramService("tok-d", transport=spy)
+    with pytest.raises(TelegramError):
+        await again.check()  # still blocked: no call to Telegram
+    assert calls == [] and "rate limited" in again.last_error
+
+
+def test_updates_are_logged_by_sender_id_only(caplog):
+    asyncio.run(_updates_are_logged_by_sender_id_only(caplog))
+
+
+async def _updates_are_logged_by_sender_id_only(caplog):
+    caplog.set_level(logging.INFO)
+    t = Fake([[_update(1, "my secret text", user=4242)]])
+    done = []
+
+    async def handler(m):
+        done.append(1)
+
+    svc = TelegramService("tok-e", transport=t)
+    await svc.start(handler)
+    await _until(lambda: done)
+    await svc.stop()
+    assert "4242" in caplog.text and "my secret text" not in caplog.text

@@ -1127,6 +1127,12 @@ class ChatServiceStatus(BaseModel):
     token_configured: bool = False
     allowed_count: int = 0
     error: str | None = None
+    #: "@username" of the bot, once a check (`POST /api/chat/reload`) has seen it
+    bot_username: str | None = None
+    #: ISO time of the last successful call; with `error` set it says how long the service has been failing
+    last_ok_at: str | None = None
+    #: seconds the service is rate-limited for (Telegram's retry_after), when it is
+    retry_after_s: int | None = None
 
 
 class ChatStatus(BaseModel):

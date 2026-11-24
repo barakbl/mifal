@@ -19,6 +19,10 @@ class Dummy(ChatService):
     def __init__(self):
         self.started = False
         self.stopped = False
+        self.last_error = None
+        self.last_ok_at = None
+        self.identity = None
+        self.token = None
 
     async def start(self, handler):
         self.started = True
@@ -29,6 +33,9 @@ class Dummy(ChatService):
     async def send(self, chat_id, text):
         pass
 
+    async def check(self):
+        self.identity = f"@bot_{self.token}"
+
 
 @pytest.fixture
 def dummy(monkeypatch):
@@ -38,6 +45,7 @@ def dummy(monkeypatch):
         if not env.get("MIFAL_TELEGRAM_BOT_TOKEN"):
             return None
         made.append(Dummy())
+        made[-1].token = env["MIFAL_TELEGRAM_BOT_TOKEN"]
         return made[-1]
 
     monkeypatch.setitem(chat_base._REGISTRY, "telegram", factory)
@@ -108,3 +116,42 @@ def test_a_service_that_fails_to_start_reports_error(client, monkeypatch):
     _put(client, True)
     st = client.get("/api/chat/status").json()["services"][0]
     assert st["state"] == "error" and "nope" in st["error"]
+
+
+def test_a_failing_poll_is_reported_as_error_and_clears(client, dummy, monkeypatch):
+    monkeypatch.setenv("MIFAL_TELEGRAM_BOT_TOKEN", "t")
+    _put(client, True)
+    dummy[0].last_error = "getUpdates: HTTP 429, retry after 32s"
+    st = client.get("/api/chat/status").json()["services"][0]
+    assert st["state"] == "error" and st["error"] == "getUpdates: HTTP 429, retry after 32s"
+    dummy[0].last_error = None
+    assert client.get("/api/chat/status").json()["services"][0]["state"] == "running"
+
+
+def test_reload_rereads_the_env_and_reports_the_bot(client, dummy, monkeypatch):
+    monkeypatch.delenv("MIFAL_TELEGRAM_BOT_TOKEN", raising=False)
+    env = client.app.state.hub.home.root / ".env"
+    env.write_text("MIFAL_TELEGRAM_BOT_TOKEN=old\n")
+    _put(client, True)
+    before = client.get("/api/settings").json()
+    env.write_text("MIFAL_TELEGRAM_BOT_TOKEN=new\n")
+    res = client.post("/api/chat/reload")
+    assert res.status_code == 200, res.text
+    st = res.json()["services"][0]
+    assert st["state"] == "running" and st["bot_username"] == "@bot_new"
+    assert len(dummy) == 2 and dummy[0].stopped and dummy[1].started
+    assert "new" not in res.text.replace("@bot_new", "")
+    assert client.get("/api/settings").json() == before  # no setting touched
+
+
+def test_reload_reports_a_failed_check_and_a_disabled_service(client, dummy, monkeypatch):
+    monkeypatch.setenv("MIFAL_TELEGRAM_BOT_TOKEN", "t")
+    assert client.post("/api/chat/reload").json()["services"][0]["state"] == "disabled"
+    _put(client, True)
+
+    async def bad_check(self=None):
+        raise RuntimeError("getMe: HTTP 429")
+
+    monkeypatch.setattr(Dummy, "check", lambda self: bad_check())
+    st = client.post("/api/chat/reload").json()["services"][0]
+    assert st["state"] == "error" and "HTTP 429" in st["error"]
