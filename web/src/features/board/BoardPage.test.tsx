@@ -216,6 +216,16 @@ describe('BoardPage', () => {
     expect(screen.getByTestId('banner-resume')).toBeInTheDocument()
   })
 
+  it('shows a used-up GitHub rate limit as a pause, not a failure', async () => {
+    const b = makeBoard()
+    const msg = "GitHub's API rate limit is used up. Syncing pauses and resumes at 00:17. The limit is shared with your own gh commands and the agents."
+    setup({ ...b, runtime: { ...RUNTIME, sync_error: msg } })
+    expect(await screen.findByText('GitHub sync paused.')).toBeInTheDocument()
+    expect(screen.getByText(/resumes at 00:17/)).toBeInTheDocument()
+    expect(screen.queryByText('GitHub sync failed.')).not.toBeInTheDocument()
+    expect(screen.queryByText('Open settings')).not.toBeInTheDocument()
+  })
+
   it('shows onboarding when no workflow is active, and sets up the Development template', async () => {
     const b = makeBoard()
     const empty = { ...b, cards: [], runtime: { ...RUNTIME, active_workflows: [], needs_setup: ['no_active_workflow' as const] } }
