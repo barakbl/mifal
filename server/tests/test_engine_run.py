@@ -20,8 +20,8 @@ def test_happy_path_to_pr(tmp_path):
         assert rec.pr and rec.pr.number
         names = h.step_names(rec)
         assert names[0] == "01-Start" and names[1] == "02-Planner" and names[2] == "03-Coder"
-        assert names[3] == "04-Run tests" and names[4] == "05-Lint"
-        assert names[5] == "06-Typecheck" and rec.steps[5].status == "skipped"  # phase 6: no typecheck command here
+        assert names[3] == "04-Lint" and names[4] == "05-Typecheck" and rec.steps[4].status == "skipped"  # phase 6: no typecheck command here
+        assert names[5] == "06-Run tests"
         assert {s.node_name for s in rec.steps[6:10]} == {"Code review", "UI review", "UX review", "Security review"}
         assert rec.steps[10].node_name == "All reviews" and rec.steps[10].summary == "4 of 4 approved"
         assert rec.steps[-1].node_name == "Done"
@@ -85,6 +85,25 @@ def test_tests_fail_once_then_pass(tmp_path):
         assert "Run tests failed" in prompt
         assert any("mifal:fixing" in c for c in h.gh.state.calls)
         assert coders[1].via_edge == "e_tests_code"
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_lint_fail_returns_to_coder_before_tests_run(tmp_path):
+    async def main():
+        checks = ScriptedChecks({"lint.sh": ["fail", "pass"]})
+        h = Harness(tmp_path, checks=checks)
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert rec.status == "succeeded", rec.error
+        names = [s.node_name for s in rec.steps]
+        assert names.index("Lint") < names.index("Typecheck") < names.index("Run tests")
+        assert names[:4] == ["Start", "Planner", "Coder", "Lint"] and names[4] == "Coder"  # failed lint: no tests yet
+        assert [c.script.name for c in checks.calls][:2] == ["lint.sh", "lint.sh"]  # tests only after lint passed
+        assert rec.retries == {"e_lint_code": 1}
         await h.rt.stop()
 
     run(main())

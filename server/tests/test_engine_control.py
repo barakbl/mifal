@@ -239,7 +239,7 @@ def test_retry_resume_copies_finished_steps(tmp_path):
         new = h.record(n)
         assert new.status == "succeeded", new.error
         assert new.resume_of.seq == 1 and new.resume_of.from_step == failed_id
-        assert [s.node_name for s in new.steps[:5]] == ["Start", "Planner", "Coder", "Run tests", "Lint"]
+        assert [s.node_name for s in new.steps[:5]] == ["Start", "Planner", "Coder", "Lint", "Typecheck"]
         assert [s.commit for s in new.steps[:3]] == [s.commit for s in old.steps[:3]]
         assert (h.paths.step_dir(str(n), 2, new.steps[1].id) / "output.md").is_file()
         assert len([s for s in new.steps if s.node_name == "Planner"]) == 1  # not re-run

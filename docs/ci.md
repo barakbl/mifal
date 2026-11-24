@@ -5,7 +5,7 @@
 | Job | Runs | Locally |
 |---|---|---|
 | `lint` | web lint and typecheck | `cd web && npm run lint && npm run typecheck` |
-| `test` | server pytest, web vitest | `cd server && env -u MIFAL_BIND_HOST uv run pytest -q`, then `cd web && npm test` |
+| `test` | server pytest, web vitest | `cd server && env -u MIFAL_BIND_HOST uv run pytest -q -n auto`, then `cd web && npm test` |
 
 Python has no linter configured, and e2e (Playwright) is not part of CI.
 

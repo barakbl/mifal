@@ -87,7 +87,8 @@ class ResumePlan:
 
 
 def _is_finished(step: StepRecord) -> bool:
-    return step.status == "succeeded" or (step.status == "failed" and step.outcome is not None and step.error is None)
+    # a skipped check (no command for its kind) passed through: its outgoing edge was followed
+    return step.status == "succeeded" or (step.status == "skipped" and step.outcome is not None) or (step.status == "failed" and step.outcome is not None and step.error is None)
 
 
 def failed_step(old: RunRecord) -> StepRecord | None:
