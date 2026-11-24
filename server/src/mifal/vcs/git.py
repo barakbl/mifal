@@ -186,6 +186,9 @@ class GitCli:
             stats.append((name, int(added) if added.isdigit() else 0, int(deleted) if deleted.isdigit() else 0))
         return stats
 
+    def diff_patch(self, worktree: Path, base: str, head: str = "HEAD") -> str:
+        return self._out(["diff", "--no-color", "--no-ext-diff", f"{base}..{head}"], cwd=worktree)
+
     def has_diff(self, worktree: Path, base: str) -> bool:
         if self.rev_parse("HEAD", cwd=worktree) == self.rev_parse(base, cwd=worktree):
             return False

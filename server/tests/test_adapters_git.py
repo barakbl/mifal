@@ -179,6 +179,8 @@ def test_commit_patch_stat_diff_push(repo):
 
     patch = git.show_patch(path, sha)
     assert patch.startswith("diff --git") and "+3" in patch
+    full = git.diff_patch(path, base)
+    assert "diff --git a/a.txt b/a.txt" in full and "+3" in full and "-changed" not in full and "+changed" in full
     stat = dict((p, (a, d)) for p, a, d in git.diff_stat(path, base))
     assert stat == {"a.txt": (3, 0), "README.md": (1, 1), "bin.dat": (0, 0)}
 
