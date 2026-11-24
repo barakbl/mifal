@@ -250,6 +250,36 @@ def test_retry_resume_copies_finished_steps(tmp_path):
     run(main())
 
 
+def test_retry_can_resume_an_earlier_run(tmp_path):
+    """A messy latest run (the old resume fan-out) can be skipped: resume a clean earlier one instead."""
+
+    async def main():
+        h = Harness(tmp_path, responses=[{"match": {"node": "UX review"}, "error": "boom"}])
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        await h.rt.retry_issue(n, "resume")
+        await h.rt.run_until_idle(30)
+        assert h.record(n).seq == 2 and h.record(n).status == "failed"
+
+        with pytest.raises(ValueError, match="Only a resume"):
+            await h.rt.retry_issue(n, "scratch", from_seq=1)
+        with pytest.raises(LookupError, match="no run 9"):
+            await h.rt.retry_issue(n, "resume", from_seq=9)
+
+        h.ports.agents = FakeAgentRunner(None)
+        summary = await h.rt.retry_issue(n, "resume", from_seq=1)
+        assert summary.seq == 3
+        await h.rt.run_until_idle(30)
+        new = h.record(n)
+        assert new.status == "succeeded", new.error
+        assert new.resume_of.seq == 1
+        assert len([s for s in new.steps if s.node_name == "Planner"]) == 1  # copied from run 1, not re-run
+        await h.rt.stop()
+
+    run(main())
+
+
 def test_cancel_queued_run_while_paused(tmp_path):
     async def main():
         h = Harness(tmp_path)
