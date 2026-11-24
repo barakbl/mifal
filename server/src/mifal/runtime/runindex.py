@@ -168,7 +168,20 @@ class RunIndex:
         return [summarize(r) for r in self._load_rows(rows)]
 
     def latest_for_issue(self, number: int) -> RunRecord | None:
-        q = select(RunRow).where(RunRow.ticket == str(number)).order_by(col(RunRow.seq).desc()).limit(1)
+        """The issue's latest run that carries its state. A `review` run (rerun reviews) never does: it leaves the
+        issue's status, board column and retry eligibility as they were."""
+        q = select(RunRow).where(RunRow.ticket == str(number), RunRow.kind != "review")
+        q = q.order_by(col(RunRow.seq).desc()).limit(1)
+        with Session(self.engine) as s:
+            row = s.exec(q).first()
+        return self._load_rows([row])[0] if row else None
+
+    def active_review(self, number: int) -> RunRecord | None:
+        """The issue's queued, running or interrupted `review` run, if any."""
+        q = select(RunRow).where(
+            RunRow.ticket == str(number), RunRow.kind == "review",
+            col(RunRow.status).in_(("queued", "running", "interrupted")),
+        ).order_by(col(RunRow.seq).desc()).limit(1)
         with Session(self.engine) as s:
             row = s.exec(q).first()
         return self._load_rows([row])[0] if row else None

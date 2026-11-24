@@ -1,6 +1,6 @@
 import {
   ArrowRightIcon, ArrowRightLeftIcon, ExternalLinkIcon, GitPullRequestIcon, InboxIcon, MessageSquareReplyIcon, MoreHorizontalIcon, PlayIcon, RotateCcwIcon,
-  SquareArrowOutUpRightIcon, StepForwardIcon, XIcon, type LucideIcon,
+  ScanSearchIcon, SquareArrowOutUpRightIcon, StepForwardIcon, XIcon, type LucideIcon,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
@@ -20,6 +20,7 @@ export const ACTION_META: Record<CardAction, { label: string; icon: LucideIcon; 
   move_backlog: { label: 'Return to backlog', icon: InboxIcon },
   move_workflow: { label: 'Move to workflow…', icon: ArrowRightLeftIcon },
   cancel_run: { label: 'Cancel run', icon: XIcon, destructive: true },
+  rerun_reviews: { label: 'Rerun reviews', icon: ScanSearchIcon },
   retry_scratch: { label: 'Retry from scratch', icon: RotateCcwIcon },
   resume: { label: 'Resume from failed step', icon: StepForwardIcon },
   open_run: { label: 'Open run', icon: PlayIcon },

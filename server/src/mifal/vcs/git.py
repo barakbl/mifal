@@ -155,6 +155,12 @@ class GitCli:
         else:
             self._run(["worktree", "add", "-b", branch, str(path), base_ref])
 
+    def merge_base(self, a: str, b: str, cwd: Path | None = None) -> str:
+        return self._out(["merge-base", a, b], cwd=cwd).strip()
+
+    def fast_forward(self, worktree: Path, branch: str) -> None:
+        self._run(["merge", "--ff-only", f"origin/{branch}"], cwd=worktree)
+
     def remove_worktree(self, path: Path, delete_branch: str | None = None) -> None:
         path = path.absolute()
         self._run(["worktree", "remove", "--force", str(path)], check=False)

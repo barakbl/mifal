@@ -212,6 +212,15 @@ class Git(Protocol):
 
     def remove_worktree(self, path: Path, delete_branch: str | None = None) -> None: ...
 
+    def merge_base(self, a: str, b: str, cwd: Path | None = None) -> str:
+        """The best common ancestor of `a` and `b` (`git merge-base`); GitError when there is none."""
+        ...
+
+    def fast_forward(self, worktree: Path, branch: str) -> None:
+        """Move the worktree's checked-out branch to `origin/<branch>` with `git merge --ff-only` (never a reset).
+        GitError when the branch diverged or the worktree has conflicting local changes."""
+        ...
+
     # ---- phase 6 (docs/repo-knowledge.md §2, §6, §7) ----
 
     def ensure_detached_worktree(self, path: Path, ref: str) -> None:

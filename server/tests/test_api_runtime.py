@@ -177,6 +177,17 @@ def test_cancel_and_retry(api, rt):
     assert api.post(f"{R}/issues/5/retry", json={"mode": "resume"}).status_code == 409
 
 
+
+def test_rerun_reviews_route(api, rt):
+    assert api.post(f"{R}/issues/5/rerun-reviews").json()["status"] == "queued"
+    assert rt.calls[-1] == ("rerun_reviews", 5)
+    rt.errors["rerun_reviews"] = ValueError("The latest run of #5 has no pull request to review")
+    r = api.post(f"{R}/issues/5/rerun-reviews")
+    assert r.status_code == 409 and "no pull request" in r.text
+    rt.errors["rerun_reviews"] = LookupError("Issue #5 has no runs")
+    assert api.post(f"{R}/issues/5/rerun-reviews").status_code == 404
+
+
 def test_explore(api, rt):
     assert api.post(f"{R}/explore").json()["ticket"] == "explore"
     rt.errors["explore"] = ValueError("an exploration is already running")

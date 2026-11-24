@@ -154,6 +154,11 @@ class StubRuntime:
         self._maybe_raise("retry")
         return self._summary(str(number))
 
+    async def rerun_reviews(self, number: int) -> RunSummary:
+        self.calls.append(("rerun_reviews", number))
+        self._maybe_raise("rerun_reviews")
+        return self._summary(str(number))
+
     async def start_explore(self) -> RunSummary:
         self.calls.append(("explore", None))
         self._maybe_raise("explore")

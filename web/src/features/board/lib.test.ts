@@ -52,6 +52,20 @@ describe('availableActions', () => {
     expect(availableActions(byNum(8), col('failed'))).toContain('resume')
     expect(availableActions(byNum(9), col('failed'))).not.toContain('resume') // cancelled: nothing to resume
   })
+
+  it('offers Rerun reviews only for an open issue whose run succeeded or waits with a PR', () => {
+    const pr = { number: 31, url: 'https://github.com/acme/widgets/pull/31' }
+    const open = (status: 'succeeded' | 'waiting' | 'failed' | 'running', extra = {}) =>
+      card(7, 'done', { state: 'open', run: run({ ticket: '7', status, current: [], pr, ...extra }) })
+    expect(availableActions(open('succeeded'), col('done'))).toContain('rerun_reviews')
+    expect(availableActions(open('waiting'), col('review'))).toContain('rerun_reviews')
+    expect(availableActions(open('running'), col('node:coder'))).not.toContain('rerun_reviews')
+    expect(availableActions(open('failed'), col('failed'))).not.toContain('rerun_reviews')
+    expect(availableActions(open('succeeded', { pr: null }), col('done'))).not.toContain('rerun_reviews') // no PR
+    expect(availableActions(open('succeeded', { kind: 'explore' }), col('done'))).not.toContain('rerun_reviews')
+    expect(availableActions(byNum(7), col('done'))).not.toContain('rerun_reviews') // closed: the PR is merged
+    expect(availableActions(byNum(1), col('backlog'))).not.toContain('rerun_reviews')
+  })
 })
 
 describe('planDrop / canDropOn', () => {

@@ -61,7 +61,7 @@ from ..workflows import (
 from .baseline import BaselineService
 from .build import build_ports
 from .bus import Bus
-from .executor import ExecEnv, RunExecutor, initial_frontier, load_allowed_env, redactor_for
+from .executor import ExecEnv, RunExecutor, initial_frontier, load_allowed_env, redactor_for, reviewer_nodes
 from .labels import (
     DEFAULT_TRIGGER,
     FAILED,
@@ -554,7 +554,7 @@ class Runtime:
             ticket=ticket, seq=seq, kind=kind, workflow_id=workflow_id, workflow_version=version, created_at=now_iso(),
             limits=settings.limits, feedback=feedback, explore_mode=(explore_mode or "full") if kind == "explore" else None,
             issue=IssueRef(number=issue.number, title=issue.title, url=issue.url) if issue else None,
-            frontier=initial_frontier(graph, kind),
+            frontier=initial_frontier(graph, kind, self.project),
         )
         plan = None
         if resume is not None:
@@ -742,7 +742,7 @@ class Runtime:
 
     async def _relabel_failed(self, record: RunRecord) -> None:
         gh = self.ports.github
-        if gh is None or record.issue is None:
+        if gh is None or record.issue is None or record.kind == "review":  # a rerun never touches labels
             return
         trigger = self._trigger_for_snapshot(record)
         change = on_failure([h for h in record.labels if not h.startswith(RISK_PREFIX)], trigger)
@@ -774,6 +774,8 @@ class Runtime:
             await self.cancel_explore()
         elif req.action == "retry" and req.number is not None and req.mode is not None:
             await self.retry_issue(req.number, req.mode)
+        elif req.action == "rerun_reviews" and req.number is not None:
+            await self.rerun_reviews(req.number)
         elif req.action == "explore":
             mode = (req.payload or {}).get("mode")
             await self.start_explore("verify" if mode == "verify" else "full")
@@ -804,6 +806,8 @@ class Runtime:
             await asyncio.sleep(0.05)
 
     def _active_run(self, number: int) -> RunRecord | None:
+        if (review := self.index.active_review(number)) is not None:
+            return review  # a rerun of the reviews is in flight: cancel and "is it busy" see it
         latest = self.index.latest_for_issue(number)
         active = ("queued", "running", "waiting", "interrupted")
         return latest if latest is not None and latest.status in active else None
@@ -869,6 +873,49 @@ class Runtime:
                 raise WorkflowInactive("", "No active workflow can take this issue")
             record = self.create_run("issue", str(number), issue, workflow_id=workflow_id, reset=True)
             self._set_claim(number, workflow_id, add=[claim_label(workflow_id)])
+        return summarize(record)
+
+    async def rerun_reviews(self, number: int) -> RunSummary:
+        """Start a `review` run: only the workflow's reviewers and their join, on the PR branch as it is now.
+        Raises LookupError (no runs), WorkflowInactive, or ValueError with the reason for a 409."""
+        latest = self.index.latest_for_issue(number)
+        if latest is None:
+            raise LookupError(f"Issue #{number} has no runs")
+        if self.index.active_review(number) is not None:
+            raise ValueError(f"The reviews of #{number} are already being rerun")
+        if latest.status in ("queued", "running", "interrupted"):
+            raise ValueError(f"Issue #{number} has a run in progress; wait for it to finish")
+        if latest.kind == "explore" or latest.pr is None:
+            raise ValueError(f"The latest run of #{number} has no pull request to review")
+        if latest.status not in ("succeeded", "waiting"):
+            raise ValueError(f"The latest run of #{number} is {latest.status}; only a run with an open PR can be rerun")
+        if not latest.workflow_id:
+            raise ValueError(f"The latest run of #{number} has no workflow")
+        _, wv = self.load_active(latest.workflow_id)  # WorkflowNotFound / WorkflowInactive: the current version
+        if not reviewer_nodes(wv.graph, self.project):
+            raise ValueError(f"The workflow {latest.workflow_id} has no reviewer nodes to rerun")
+        hub = self.ports.github
+        branch = latest.branch or f"mifal/issue-{number}"
+        if hub is not None:
+            try:
+                pr = await asyncio.to_thread(hub.find_pr, branch)
+            except Exception as exc:  # noqa: BLE001
+                raise ValueError(f"Could not check the pull request of #{number}: {exc}") from exc
+            if pr is None or pr.state != "open":
+                raise ValueError(f"The pull request of #{number} is not open")
+        if self._external is not None:
+            write_request(self.paths, "rerun_reviews", number=number)
+            queued = latest.model_copy(update={
+                "seq": self.paths.next_seq(str(number)), "kind": "review", "status": "queued", "error": None, "steps": [],
+            })
+            return summarize(queued)
+        issue = await self._fresh_issue(number)
+        record = self.create_run("review", str(number), issue, workflow_id=latest.workflow_id)
+        record.pr, record.branch = latest.pr, latest.branch
+        record.base_branch, record.worktree = latest.base_branch, latest.worktree
+        save_record(self.paths, record)
+        self.index.upsert(record)
+        self.bus.run(record.ticket, record.seq)
         return summarize(record)
 
     async def _fresh_issue(self, number: int) -> GhIssueDetail:

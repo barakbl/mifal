@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   BookOpenIcon, ChevronDownIcon, CircleAlertIcon, ClockIcon, CoinsIcon, ExternalLinkIcon, FolderIcon, GitBranchIcon, GitPullRequestIcon,
-  HourglassIcon, InfoIcon, MessageSquareReplyIcon, PlayIcon, RotateCcwIcon, SquareIcon, StepForwardIcon, TimerIcon,
+  HourglassIcon, InfoIcon, MessageSquareReplyIcon, PlayIcon, RotateCcwIcon, ScanSearchIcon, SquareIcon, StepForwardIcon, TimerIcon,
 } from 'lucide-react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
@@ -25,9 +25,10 @@ import { formatCost, formatDuration, formatRelative, formatTokens, runWaitedMs, 
 import { repoPath, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { copyText, CopyButton, Tip } from './common'
-import { describeError, outcomeLine } from './lib/model'
+import { RerunReviewsDialog } from './RerunReviewsDialog'
+import { describeError, estimateRerunCost, outcomeLine } from './lib/model'
 
-const KIND_LABEL = { issue: null, feedback: 'PR feedback', explore: 'Explore' } as const
+const KIND_LABEL = { issue: null, feedback: 'PR feedback', explore: 'Explore', review: 'Review rerun' } as const
 
 function Stat({ icon: Icon, children, label }: { icon: typeof ClockIcon; children: React.ReactNode; label: string }) {
   return (
@@ -57,6 +58,7 @@ export function RunPicker({ runs, current, onSelect }: { runs: RunSummary[]; cur
             <StatusDot status={r.status} />
             <span className="font-medium">Run {r.seq}</span>
             {r.kind === 'feedback' && <span className="text-xs text-muted-foreground">feedback</span>}
+            {r.kind === 'review' && <span className="text-xs text-muted-foreground">review rerun</span>}
             <span className="ml-auto text-xs text-muted-foreground">{formatRelative(r.created_at)} · {formatCost(r.cost_usd)}</span>
           </DropdownMenuItem>
         ))}
@@ -92,6 +94,7 @@ export function RunHeader({
   const now = useNow(live || r.status === 'waiting')
   const [confirmCancel, setConfirmCancel] = useState(false)
   const [answering, setAnswering] = useState(false)
+  const [confirmRerun, setConfirmRerun] = useState(false)
   const isIssue = r.kind !== 'explore' && /^\d+$/.test(r.ticket)
   const issueNo = isIssue ? Number(r.ticket) : null
 
@@ -110,6 +113,13 @@ export function RunHeader({
     onSuccess: (run) => { toast.success(`Run ${run.seq} queued`); refresh(); onSelectSeq(run.seq) },
     onError: (e) => toast.error(e instanceof Error ? e.message : 'Could not retry the run'),
   })
+
+  const rerun = useMutation({
+    mutationFn: () => api.rerunReviews(repo, issueNo!),
+    onSuccess: (run) => { toast.success(`Rerunning the reviews (run ${run.seq})`); refresh(); onSelectSeq(run.seq) },
+    onError: (e) => toast.error(e instanceof Error ? e.message : 'Could not rerun the reviews'),
+  })
+  const canRerun = isIssue && !!r.pr && (r.status === 'succeeded' || r.status === 'waiting')
 
   const wf = r.workflow_id
   const wfList = useQuery({ queryKey: qk.workflows(repo), queryFn: () => api.listWorkflows(repo), enabled: !!wf, staleTime: 10_000 })
@@ -267,6 +277,11 @@ export function RunHeader({
             <SquareIcon />Cancel
           </Button>
         )}
+        {canRerun && (
+          <Button size="sm" variant="outline" data-testid="run-rerun-reviews" onClick={() => setConfirmRerun(true)} disabled={rerun.isPending}>
+            <ScanSearchIcon />Rerun reviews
+          </Button>
+        )}
         {terminal && isIssue && (
           <>
             <Button size="sm" variant="outline" onClick={() => retry.mutate('scratch')} disabled={retry.isPending}>
@@ -303,6 +318,16 @@ export function RunHeader({
           seq={r.seq}
           stepId={waitingStep}
           title={r.issue?.title}
+        />
+      )}
+
+      {canRerun && (
+        <RerunReviewsDialog
+          open={confirmRerun}
+          onOpenChange={setConfirmRerun}
+          estimate={estimateRerunCost(r)}
+          pending={rerun.isPending}
+          onConfirm={() => { setConfirmRerun(false); rerun.mutate() }}
         />
       )}
 

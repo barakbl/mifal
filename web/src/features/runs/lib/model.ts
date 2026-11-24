@@ -263,10 +263,22 @@ export function buildFlow(columns: BoardColumn[], steps: StepRecord[], factory: 
     .filter((c) => c.nodes.length > 0)
 }
 
+/** What a rerun of the reviews will cost about: the latest reviewer step per node of the run, summed.
+ * null when the run has no reviewer step (nothing to base an estimate on). */
+export function estimateRerunCost(r: RunRecord): number | null {
+  const latest = new Map<string, StepRecord>()
+  for (const s of [...r.steps].sort((a, b) => a.index - b.index)) {
+    if (s.node_type === 'agent' && s.role === 'reviewer' && (s.status === 'succeeded' || s.status === 'failed')) latest.set(s.node_id, s)
+  }
+  if (latest.size === 0) return null
+  return [...latest.values()].reduce((sum, s) => sum + s.cost_usd, 0)
+}
+
 /** One sentence a newcomer can read first: what this run did, or where it stands. */
 export function outcomeLine(r: RunRecord): string | null {
   const parts: string[] = []
   if (r.resume_of) parts.push(`Resumed run ${r.resume_of.seq}${r.resume_of.from_step ? ` from step ${r.resume_of.from_step}` : ''}; earlier steps were reused.`)
+  if (r.kind === 'review') parts.push('Reran only the reviews on the PR branch as it was; nothing was changed or pushed.')
   if (r.kind === 'feedback' && r.feedback) parts.push(`Addressing the review from @${r.feedback.reviewer} on PR #${r.feedback.pr_number}.`)
   const loops = Object.values(r.retries).reduce((n, x) => n + x, 0)
   const loopText = loops ? `, ${loops} fix loop${loops === 1 ? '' : 's'}` : ''

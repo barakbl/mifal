@@ -51,7 +51,7 @@ function Stat({ label, value, tone }: { label: string; value: number; tone?: 'ac
 function LiveRun({ repo, run, now }: { repo: RepoSummary; run: RunSummary; now: number }) {
   const running = run.status === 'running'
   const ms = running ? elapsedMs(run.started_at ?? run.created_at, null, now) : null
-  const title = run.issue?.title ?? (run.kind === 'explore' ? 'Exploring the repo' : run.kind === 'feedback' ? 'Review feedback' : 'Run')
+  const title = run.issue?.title ?? (run.kind === 'explore' ? 'Exploring the repo' : run.kind === 'feedback' ? 'Review feedback' : run.kind === 'review' ? 'Review rerun' : 'Run')
   return (
     <li>
       <Link

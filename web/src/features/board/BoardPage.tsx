@@ -22,6 +22,7 @@ import { repoPath, setLastWorkflow, useRepoId, workflowEditorPath } from '@/lib/
 import { cn } from '@/lib/utils'
 import { WorkflowTypeIcon } from '@/lib/workflow-style'
 import { ReviewPanel } from '@/features/review/ReviewPanel'
+import { RerunReviewsConfirm } from '@/features/runs/RerunReviewsDialog'
 import { BoardBanners } from './Banners'
 import { BoardColumnView, DragCtx, type DragState } from './BoardColumn'
 import { BoardSkeleton } from './BoardSkeleton'
@@ -236,6 +237,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
           break
         case 'answer': if (card.run?.review) setReviewNumber(n); break
         case 'cancel_run': setConfirm({ kind: 'cancel', number: n }); break
+        case 'rerun_reviews': setConfirm({ kind: 'rerun', number: n }); break
         case 'retry_scratch': void actions.retry(n, 'scratch'); break
         case 'resume': void actions.retry(n, 'resume'); break
         case 'move_workflow': break // a submenu in the card menu
@@ -440,7 +442,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
               </DndContext>
             )}
 
-            <AlertDialog open={confirm !== null} onOpenChange={(o) => !o && setConfirm(null)}>
+            <AlertDialog open={confirm !== null && confirm.kind !== 'rerun'} onOpenChange={(o) => !o && setConfirm(null)}>
               <AlertDialogContent data-testid="cancel-dialog">
                 <AlertDialogHeader>
                   <AlertDialogTitle>Cancel the run for #{confirm?.number}?</AlertDialogTitle>
@@ -467,6 +469,14 @@ function BoardScreen({ workflow }: { workflow: string }) {
                 </AlertDialogFooter>
               </AlertDialogContent>
             </AlertDialog>
+
+            {confirm?.kind === 'rerun' && confirmCard?.run && (
+              <RerunReviewsConfirm
+                run={confirmCard.run}
+                onClose={() => setConfirm(null)}
+                onConfirm={() => { void actions.rerunReviews(confirm.number); setConfirm(null) }}
+              />
+            )}
 
             {reviewNumber != null && reviewCard && reviewRun?.review && (
               <ReviewPanel

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, HttpError } from '@/lib/api/client'
 import type { RunSummary } from '@/lib/api/types'
-import { buildFailedRun, buildRun, checkResult, diffPatch, events, stepDetail, trace, verdict } from './fixtures'
+import { buildFailedRun, buildRun, buildSteps, checkResult, diffPatch, events, stepDetail, trace, verdict } from './fixtures'
 import { RunView } from './RunView'
 import { renderWithProviders } from './testUtils'
 
@@ -13,7 +13,7 @@ vi.mock('@/lib/api/client', async (orig) => {
     ...mod,
     api: {
       getRun: vi.fn(), listRuns: vi.fn(), getRunEvents: vi.fn(), getStep: vi.fn(), getTrace: vi.fn(), getStepFile: vi.fn(),
-      cancelIssue: vi.fn(), retryIssue: vi.fn(), getWorkflowBoard: vi.fn(), listWorkflows: vi.fn(), listWorkflowTypes: vi.fn(),
+      cancelIssue: vi.fn(), retryIssue: vi.fn(), rerunReviews: vi.fn(), getWorkflowBoard: vi.fn(), listWorkflows: vi.fn(), listWorkflowTypes: vi.fn(),
     },
   }
 })
@@ -222,5 +222,42 @@ describe('states', () => {
     m.listWorkflowTypes.mockResolvedValue([{ id: 'dev', name: 'Development', icon: 'code', color: 'blue', builtin: true, has_template: true }])
     renderWithProviders(<RunView ticket="42" seq={2} onSelectSeq={() => {}} />)
     await waitFor(() => expect(screen.getByTestId('run-workflow')).toHaveTextContent(/Development\s*· v1/))
+  })
+})
+
+describe('rerun reviews', () => {
+  const PR = { number: 9, url: 'https://github.com/acme/app/pull/9' }
+
+  it('shows the action for a succeeded run with a PR, and the confirm shows the estimate', async () => {
+    const { onSelectSeq } = setup(buildRun({ status: 'succeeded', pr: PR }, buildSteps().slice(0, 11)))
+    await userEvent.click(await screen.findByTestId('run-rerun-reviews'))
+    expect(await screen.findByTestId('rerun-estimate')).toHaveTextContent('≈ $0.48')
+    expect(m.rerunReviews).not.toHaveBeenCalled()
+    m.rerunReviews.mockResolvedValue({ ...summary(3), kind: 'review', status: 'queued' })
+    await userEvent.click(screen.getByTestId('rerun-confirm'))
+    await waitFor(() => expect(m.rerunReviews).toHaveBeenCalledWith('test', 42))
+    await waitFor(() => expect(onSelectSeq).toHaveBeenCalledWith(3))
+  })
+
+  it('shows it for a run waiting at a User review with a PR', async () => {
+    setup(buildRun({ status: 'waiting', pr: PR }, buildSteps().slice(0, 11)))
+    expect(await screen.findByTestId('run-rerun-reviews')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['no PR', buildRun({ status: 'succeeded', pr: null }, buildSteps().slice(0, 11))],
+    ['a failed run', buildRun({ status: 'failed', pr: PR }, buildSteps().slice(0, 11))],
+    ['an explore run', buildRun({ status: 'succeeded', kind: 'explore', pr: PR }, buildSteps().slice(0, 11))],
+    ['a running run', buildRun({ status: 'running', pr: PR })],
+  ])('hides the action for %s', async (_name, detail) => {
+    setup(detail)
+    await screen.findByTestId('run-header')
+    expect(screen.queryByTestId('run-rerun-reviews')).not.toBeInTheDocument()
+  })
+
+  it('says the estimate is unknown without a previous reviewer', async () => {
+    setup(buildRun({ status: 'succeeded', pr: PR }, buildSteps().slice(0, 7)))
+    await userEvent.click(await screen.findByTestId('run-rerun-reviews'))
+    expect(await screen.findByTestId('rerun-estimate')).toHaveTextContent('unknown')
   })
 })
