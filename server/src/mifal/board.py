@@ -39,6 +39,7 @@ from .schemas import (
     StepRecord,
     WorkflowGraph,
 )
+from .settings import get_setting
 from .workflows import WorkflowInvalid, WorkflowStore
 
 #: run statuses for which the engine still owns the card
@@ -313,6 +314,11 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
         if r.kind == "feedback" and r.status in ("queued", "running", "interrupted"):
             feedback_pending.add(n)
 
+    reviewed_raw = get_setting(engine, "merge_reviewed", [])
+    reviewed = {n for n in reviewed_raw if isinstance(n, int)} if isinstance(reviewed_raw, list) else set()
+    merge_raw = get_setting(engine, "merge_state", {})
+    merge_state = merge_raw if isinstance(merge_raw, dict) else {}
+
     cards: list[BoardCard] = []
     ready_since: dict[int, datetime | None] = {}
     for issue in issues:
@@ -378,6 +384,8 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
                 feedback_pending=issue.number in feedback_pending,
                 workflow_id=issue.workflow_id,
                 needs_workflow=issue.needs_workflow and issue.workflow_id is None,
+                merge_reviewed=issue.number in reviewed,
+                merge_state=merge_state.get(str(issue.number)) if mine else None,
             )
         )
 

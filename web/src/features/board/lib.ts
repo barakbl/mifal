@@ -106,7 +106,7 @@ export function filterOptions(cards: BoardCard[]): { labels: string[]; assignees
 
 export type CardAction =
   | 'send_ready' | 'move_backlog' | 'move_workflow' | 'cancel_run' | 'retry_scratch' | 'resume' | 'open_github' | 'open_run'
-  | 'open_pr' | 'answer' | 'rerun_reviews'
+  | 'open_pr' | 'answer' | 'rerun_reviews' | 'mark_reviewed' | 'unmark_reviewed'
 
 /** Actions that make sense for a card in its current state (menu + keyboard). */
 export function availableActions(card: BoardCard, column: BoardColumn | undefined): CardAction[] {
@@ -135,6 +135,10 @@ export function availableActions(card: BoardCard, column: BoardColumn | undefine
   // an open PR can have its reviews redone without a new plan or code (not while a run is going, nor for failed work)
   if (card.run?.pr && (card.run.status === 'succeeded' || card.run.status === 'waiting') && card.run.kind !== 'explore' && card.state !== 'closed' && kind !== 'failed' && kind !== 'backlog') {
     out.push('rerun_reviews')
+  }
+  // a finished task with an open PR: a person can mark it reviewed for the merge manager
+  if (card.run?.pr && card.run.status === 'succeeded' && card.run.kind !== 'explore' && card.state !== 'closed' && card.merge_state !== 'merged') {
+    out.push(card.merge_reviewed ? 'unmark_reviewed' : 'mark_reviewed')
   }
   // another workflow can take it over (done issues stay where they finished)
   if (kind !== 'done') out.push('move_workflow')

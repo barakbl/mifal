@@ -189,6 +189,8 @@ class GhCliGitHub:
             base=(d.get("base") or {}).get("ref", ""),
             title=d.get("title") or "",
             body=d.get("body") or "",
+            mergeable=d.get("mergeable"),
+            mergeable_state=d.get("mergeable_state") or "",
         )
 
     # ------------------------------------------------------------------ GitHub protocol
@@ -285,6 +287,12 @@ class GhCliGitHub:
     def create_pr(self, head: str, base: str, title: str, body: str) -> GhPr:
         data = self._run("POST", self._repo_path("pulls"), {"head": head, "base": base, "title": title, "body": body})
         return self._pr(data)
+
+    def get_pr(self, number: int) -> GhPr:
+        return self._pr(self._get(self._repo_path(f"pulls/{number}")))
+
+    def merge_pr(self, number: int, method: str = "squash") -> None:
+        self._run("PUT", self._repo_path(f"pulls/{number}/merge"), {"merge_method": method})
 
     def list_prs(self, head_prefix: str = "mifal/issue-", state: str = "all", limit: int = 100) -> list[GhPr]:
         api_state = "closed" if state == "merged" else state

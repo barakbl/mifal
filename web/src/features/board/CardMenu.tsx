@@ -1,6 +1,6 @@
 import {
   ArrowRightIcon, ArrowRightLeftIcon, ExternalLinkIcon, GitPullRequestIcon, InboxIcon, MessageSquareReplyIcon, MoreHorizontalIcon, PlayIcon, RotateCcwIcon,
-  ScanSearchIcon, SquareArrowOutUpRightIcon, StepForwardIcon, XIcon, type LucideIcon,
+  CircleCheckBigIcon, ScanSearchIcon, SquareArrowOutUpRightIcon, StepForwardIcon, XIcon, type LucideIcon,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
@@ -23,6 +23,8 @@ export const ACTION_META: Record<CardAction, { label: string; icon: LucideIcon; 
   rerun_reviews: { label: 'Rerun reviews', icon: ScanSearchIcon },
   retry_scratch: { label: 'Retry from scratch', icon: RotateCcwIcon },
   resume: { label: 'Resume from failed step', icon: StepForwardIcon },
+  mark_reviewed: { label: 'Mark as reviewed', icon: CircleCheckBigIcon },
+  unmark_reviewed: { label: 'Remove reviewed mark', icon: XIcon },
   open_run: { label: 'Open run', icon: PlayIcon },
   open_pr: { label: 'Open pull request', icon: GitPullRequestIcon },
   open_github: { label: 'Open on GitHub', icon: ExternalLinkIcon },

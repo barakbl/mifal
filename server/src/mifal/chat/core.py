@@ -8,8 +8,11 @@ import logging
 from typing import TYPE_CHECKING, Callable
 
 from fastapi import HTTPException
+from sqlmodel import Session
 
 from .. import board as board_mod
+from .. import merge_manager
+from ..db import IssueRow
 from ..home import home_engine
 from ..hub import RepoNotFound, RepoUnavailable
 from ..runtime.engine import WorkflowInactive
@@ -29,6 +32,8 @@ HELP = """mifal chat commands:
 /status <n> - one task's latest run
 /new <title> - create and start a task (extra lines become the description)
 /retry <n> - retry a failed task (resume); `/retry <n> scratch` starts over
+/merge [n] - check PRs for conflicts and merge them (all tasks, or one)
+/reviewed <n> - mark a task as reviewed so its PR can merge
 /help - this text"""
 
 MAX_LIST = 15
@@ -74,6 +79,10 @@ class ChatController:
                 return await self._new(msg, arg)
             if cmd == "retry":
                 return await self._retry(msg, arg)
+            if cmd == "merge":
+                return await self._merge(msg, arg)
+            if cmd == "reviewed":
+                return await self._reviewed(msg, arg)
         except (RepoNotFound, RepoUnavailable) as exc:
             return str(exc) or "That repo is not available."
         except HTTPException as exc:
@@ -193,6 +202,37 @@ class ChatController:
         except ValueError as exc:  # includes WorkflowInactive
             return str(exc)
         return f"Retrying #{number} ({mode}): run {run.seq} is {run.status}."
+
+    # ---- merge manager -------------------------------------------------------------------------
+
+    async def _merge(self, msg: IncomingMessage, arg: str) -> str:
+        from ..api.workflow_routes import run_merge_manager  # api imports hub: import late
+
+        only = _number(arg) if arg.strip() else None
+        ctx = self._ctx(msg)
+        if ctx.runtime is None:
+            return f"{ctx.id}: the runtime is disabled."
+        active = ctx.runtime.active_workflows()
+        if not active:
+            return f"{ctx.id}: no workflow is active."
+        out: list[str] = []
+        for wf in active:
+            result = await run_merge_manager(ctx, wf.id, only)
+            lines = [f"#{o.number} PR #{o.pr}: {o.outcome} - {o.detail}" for o in result.outcomes]
+            out += [f"{wf.name or wf.id}:", *(lines or ["no PRs to merge"])]
+        return "\n".join(out)
+
+    async def _reviewed(self, msg: IncomingMessage, arg: str) -> str:
+        if not arg.strip():
+            return "Usage: /reviewed <n>"
+        number = _number(arg)
+        ctx = self._ctx(msg)
+        with Session(ctx.engine) as session:
+            if session.get(IssueRow, number) is None:
+                return f"#{number} is not a known task of {ctx.id}."
+        merge_manager.mark_reviewed(ctx.engine, number, True)
+        ctx.bus.board()
+        return f"#{number} is marked as reviewed. Send /merge {number} to merge it."
 
 
 def _number(raw: str) -> int:

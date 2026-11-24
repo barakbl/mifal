@@ -939,6 +939,40 @@ class BlockerRef(BaseModel):
     title: str = ""
 
 
+MergeMethod = Literal["merge", "squash", "rebase"]
+MergeRule = Literal["auto", "review"]
+MergeOutcomeKind = Literal["merged", "needs_review", "conflict", "checks", "unknown", "error"]
+
+
+class MergeRules(BaseModel):
+    """Per-board merge rules: what the merge manager does with a PR of each risk level."""
+
+    method: MergeMethod = "squash"
+    levels: dict[RiskLevel, MergeRule] = Field(
+        default_factory=lambda: {"low": "auto", "medium": "review", "high": "review"}
+    )
+
+
+class MergeOutcome(BaseModel):
+    number: int  # issue number
+    pr: int
+    outcome: MergeOutcomeKind
+    detail: str = ""
+
+
+class MergeRunResult(BaseModel):
+    workflow: str
+    outcomes: list[MergeOutcome] = Field(default_factory=list)
+
+
+class ReviewedRequest(BaseModel):
+    reviewed: bool = True
+
+
+class MergeRequest(BaseModel):
+    number: int | None = Field(None, ge=1)  # one task only; None = every task of the board
+
+
 class BoardCard(BaseModel):
     number: int
     title: str
@@ -961,6 +995,10 @@ class BoardCard(BaseModel):
     blocked_waiting: bool = False
     #: A is blocked by B and B by A (both open): neither can ever start
     dependency_loop: bool = False
+    #: merge manager: the task has a PR; `merge_reviewed` = a person marked it reviewed
+    merge_reviewed: bool = False
+    #: last merge-manager outcome for this card's PR (None = never run)
+    merge_state: MergeOutcomeKind | None = None
 
 
 class RuntimeStatus(BaseModel):

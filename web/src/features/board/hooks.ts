@@ -29,6 +29,8 @@ export interface BoardActions {
   retry: (n: number, mode: 'scratch' | 'resume') => Promise<void>
   /** rerun only the reviews of the issue's PR (no re-plan, no re-code) */
   rerunReviews: (n: number) => Promise<void>
+  /** mark (or unmark) the task as reviewed by a person: the merge manager merges review-rule PRs only then */
+  setReviewed: (n: number, reviewed: boolean) => Promise<void>
 }
 
 /** Board mutations with optimistic cache updates, rollback and a toast on failure. */
@@ -105,6 +107,14 @@ export function useBoardActions(workflow: string): BoardActions {
         ),
       rerunReviews: (n) =>
         optimistic(n, null, () => api.rerunReviews(repo, n), `Could not rerun the reviews of #${n}`, `Rerunning the reviews of #${n}`),
+      setReviewed: (n, reviewed) =>
+        optimistic(
+          n,
+          (b) => ({ ...b, cards: b.cards.map((c) => (c.number === n ? { ...c, merge_reviewed: reviewed } : c)) }),
+          () => api.setReviewed(repo, n, reviewed),
+          `Could not update #${n}`,
+          reviewed ? `#${n} marked as reviewed` : `#${n} is no longer marked as reviewed`,
+        ),
     }),
     [optimistic, repo, workflow],
   )

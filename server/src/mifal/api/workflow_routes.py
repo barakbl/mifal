@@ -15,6 +15,7 @@ from .. import board as board_mod
 from .. import checks, graph, templates
 from .. import home as home_mod
 from ..db import IssueRow
+from .. import merge_manager
 from .. import settings as settings_mod
 from ..draft_chat import DraftChatError, run_draft_chat
 from ..hub import RepoContext
@@ -37,7 +38,11 @@ from ..schemas import (
     DraftChatRequest,
     DraftChatResponse,
     DraftSaved,
+    MergeRequest,
+    MergeRules,
+    MergeRunResult,
     MoveIssueRequest,
+    ReviewedRequest,
     PublishRequest,
     SetActiveVersionRequest,
     UpdateWorkflowRequest,
@@ -361,6 +366,61 @@ async def get_workflow_board(workflow_id: WorkflowParam, request: Request) -> Bo
         return await asyncio.to_thread(board_mod.build_board, ctx.project, ctx.engine, runtime, workflow_id)
     except WorkflowInactive as exc:
         raise _inactive(exc) from exc
+
+
+@router.get("/workflows/{workflow_id}/merge-rules")
+def get_merge_rules(workflow_id: WorkflowParam, request: Request) -> MergeRules:
+    ctx = ctx_of(request)
+    ctx.workflows.meta(workflow_id)  # 404
+    return merge_manager.get_rules(ctx.engine, workflow_id)
+
+
+@router.put("/workflows/{workflow_id}/merge-rules")
+def put_merge_rules(workflow_id: WorkflowParam, body: MergeRules, request: Request) -> MergeRules:
+    ctx = ctx_of(request)
+    ctx.workflows.meta(workflow_id)  # 404
+    return merge_manager.set_rules(ctx.engine, workflow_id, body)
+
+
+@router.post("/issues/{number}/reviewed")
+async def set_issue_reviewed(number: IssueParam, body: ReviewedRequest, request: Request) -> Board:
+    """Mark (or unmark) a task as reviewed by a person: the merge manager merges review-rule PRs only then."""
+    ctx = ctx_of(request)
+    runtime = _runtime(request)
+    with Session(ctx.engine) as session:
+        issue = session.get(IssueRow, number)
+    if issue is None or issue.workflow_id is None:
+        raise HTTPException(404, f"issue #{number} is not on a board")
+    merge_manager.mark_reviewed(ctx.engine, number, body.reviewed)
+    ctx.bus.board()
+    try:
+        return await asyncio.to_thread(board_mod.build_board, ctx.project, ctx.engine, runtime, issue.workflow_id)
+    except WorkflowInactive as exc:
+        raise _inactive(exc) from exc
+
+
+async def run_merge_manager(ctx: RepoContext, workflow_id: str, only: int | None = None) -> MergeRunResult:
+    """Shared by the HTTP route and the chat command. Raises ApiError / HTTPException."""
+    runtime = ctx.runtime
+    if runtime is None:
+        raise HTTPException(503, "the runtime is disabled")
+    ctx.workflows.meta(workflow_id)  # 404
+    try:
+        result = await asyncio.to_thread(merge_manager.run, ctx.project, ctx.engine, runtime, workflow_id, only)
+    except merge_manager.MergeBusy as exc:
+        raise ApiError(409, str(exc), "merge_busy") from exc
+    except merge_manager.MergeUnavailable as exc:
+        raise ApiError(409, str(exc), "no_repo") from exc
+    except WorkflowInactive as exc:
+        raise _inactive(exc) from exc
+    if result.outcomes:
+        ctx.bus.board()
+    return result
+
+
+@router.post("/workflows/{workflow_id}/merge")
+async def merge_workflow(workflow_id: WorkflowParam, body: MergeRequest, request: Request) -> MergeRunResult:
+    return await run_merge_manager(ctx_of(request), workflow_id, body.number)
 
 
 def _inactive(exc: Exception) -> ApiError:

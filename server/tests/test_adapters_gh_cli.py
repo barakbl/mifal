@@ -279,3 +279,21 @@ def test_list_blocked_by_paginates_and_derives_the_repo(h):
         ("acme/widgets", 4, "closed", "u4", "near"),
     ]
     assert "--paginate" in h.log()[0]["args"]
+
+
+def test_get_and_merge_pr(h):
+    h.route("GET repos/acme/widgets/pulls/9", {**pr(9, "mifal/issue-1"), "mergeable": False, "mergeable_state": "dirty"})
+    h.route("PUT repos/acme/widgets/pulls/9/merge", {"merged": True})
+    c = h.client()
+    got = c.get_pr(9)
+    assert (got.mergeable, got.mergeable_state) == (False, "dirty")
+    c.merge_pr(9, "rebase")
+    put = h.log()[-1]
+    assert (put["method"], put["path"]) == ("PUT", "repos/acme/widgets/pulls/9/merge")
+    assert json.loads(put["stdin"]) == {"merge_method": "rebase"}
+
+
+def test_merge_pr_refused_raises(h):
+    h.route("PUT repos/acme/widgets/pulls/9/merge", stderr="gh: Pull Request is not mergeable (HTTP 405)\n", code=1)
+    with pytest.raises(GitHubError, match="405"):
+        h.client().merge_pr(9)

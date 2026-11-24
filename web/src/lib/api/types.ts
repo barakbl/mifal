@@ -565,6 +565,28 @@ export interface BoardCard {
   blocked_waiting?: boolean
   /** A blocked by B and B by A, both open */
   dependency_loop?: boolean
+  /** merge manager: a person marked the task reviewed */
+  merge_reviewed?: boolean
+  /** merge manager: outcome of its last check of this card's PR */
+  merge_state?: MergeOutcomeKind | null
+}
+
+export type MergeMethod = 'merge' | 'squash' | 'rebase'
+export type MergeRule = 'auto' | 'review'
+export type MergeOutcomeKind = 'merged' | 'needs_review' | 'conflict' | 'checks' | 'unknown' | 'error'
+export interface MergeRules {
+  method: MergeMethod
+  levels: Record<RiskLevel, MergeRule>
+}
+export interface MergeOutcome {
+  number: number
+  pr: number
+  outcome: MergeOutcomeKind
+  detail: string
+}
+export interface MergeRunResult {
+  workflow: string
+  outcomes: MergeOutcome[]
 }
 
 export type SetupNeed =

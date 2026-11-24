@@ -88,6 +88,10 @@ class GhPr(BaseModel):
     base: str
     title: str = ""
     body: str = ""
+    #: only set by `get_pr`: None = GitHub is still computing it
+    mergeable: bool | None = None
+    #: only set by `get_pr`: clean | dirty (conflicts) | blocked | behind | unstable | draft | has_hooks | unknown
+    mergeable_state: str = ""
 
 
 class GhReview(BaseModel):
@@ -160,6 +164,14 @@ class GitHub(Protocol):
 
     def list_prs(self, head_prefix: str = "mifal/issue-", state: str = "all", limit: int = 100) -> list[GhPr]: ...
 
+    def get_pr(self, number: int) -> GhPr:
+        """One PR with `mergeable` / `mergeable_state` filled in (the list endpoints leave them empty)."""
+        ...
+
+    def merge_pr(self, number: int, method: str = "squash") -> None:
+        """Merge the PR on GitHub (`merge` | `squash` | `rebase`); a refused merge raises GitHubError."""
+        ...
+
     def list_reviews(self, pr_number: int) -> list[GhReview]: ...
 
     def list_review_comments(self, pr_number: int, review_id: int) -> list[GhReviewComment]: ...
@@ -178,6 +190,8 @@ class FakeGitHubState(BaseModel):
     reviews: dict[str, list[GhReview]] = Field(default_factory=dict)  # str(pr number) -> reviews
     review_comments: dict[str, list[GhReviewComment]] = Field(default_factory=dict)  # str(review id)
     pr_comments: dict[str, list[GhComment]] = Field(default_factory=dict)  # str(pr number) -> conversation comments
+    conflicts: list[int] = Field(default_factory=list)  # PR numbers with merge conflicts
+    pr_checks: dict[str, str] = Field(default_factory=dict)  # str(pr number) -> mergeable_state (default clean)
     blocked_by: dict[int, list[int]] = Field(default_factory=dict)  # issue number -> blocker numbers (same repo)
     next_id: int = 1000  # comment / review / PR id allocator
     calls: list[str] = Field(default_factory=list)  # audit log, e.g. "add_labels 7 mifal:in-progress"
