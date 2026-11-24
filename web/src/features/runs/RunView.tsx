@@ -10,6 +10,7 @@ import { scrollToStep } from './common'
 import { FlowStrip } from './FlowStrip'
 import { useRun, useRunList } from './hooks'
 import { buildFlow, defaultExpanded, stepHash, stepIdFromHash } from './lib/model'
+import { RunChat } from './RunChat'
 import { RunHeader } from './RunHeader'
 import { Timeline } from './Timeline'
 
@@ -118,6 +119,7 @@ function RunViewInner({ ticket, seq, onSelectSeq }: RunViewProps) {
   return (
     <div className="@container space-y-5" data-testid="run-view" data-run-status={r.status}>
       <RunHeader detail={detail} runs={runs.data ?? []} onSelectSeq={onSelectSeq} onGotoStep={goto} />
+      {r.kind !== 'explore' && <RunChat ticket={ticket} seq={seq} onSelectSeq={onSelectSeq} />}
       <FlowStrip columns={flow} status={r.status} onSelect={goto} />
       <Tabs value={tab} onValueChange={(v) => setTab(v as 'timeline' | 'activity')}>
         <TabsList variant="line" className="h-8 border-b w-full justify-start rounded-none pb-0.5" aria-label="Run sections">

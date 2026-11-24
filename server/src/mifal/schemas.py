@@ -183,7 +183,7 @@ StepStatus = Literal["pending", "running", "waiting", "succeeded", "failed", "ca
 RunKind = Literal["issue", "feedback", "explore", "review"]
 Verdict = Literal["approve", "request_changes"]
 FindingSeverity = Literal["blocking", "should_fix", "nice_to_have"]
-AgentRole = Literal["planner", "coder", "reviewer", "explorer", "researcher", "repairer", "retro", "librarian"]
+AgentRole = Literal["planner", "coder", "reviewer", "explorer", "researcher", "repairer", "retro", "librarian", "orchestrator"]
 RuntimeState = Literal["running", "paused", "external", "stopped"]
 
 TICKET_PATTERN = r"^(explore|[0-9]{1,9})$"
@@ -1542,6 +1542,41 @@ class DraftChatRequest(BaseModel):
 class DraftChatResponse(BaseModel):
     reply: str
     proposal: DraftProposal | None = None
+
+
+class RunChatMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(max_length=20_000)
+
+
+class RunChatRequest(BaseModel):
+    """`POST /runs/{ticket}/{seq}/chat` body: stateless; the client sends the conversation so far."""
+
+    messages: list[RunChatMessage] = Field(min_length=1, max_length=30)
+
+
+class RetryAction(BaseModel):
+    """Proposed by the orchestrator; runs only when the person confirms it (`POST /issues/{n}/retry`)."""
+
+    type: Literal["retry"] = "retry"
+    mode: Literal["scratch", "resume"] = "resume"
+    from_seq: int | None = Field(None, ge=1)
+
+
+class OpenTicketAction(BaseModel):
+    """Proposed by the orchestrator; runs only when the person confirms it (`POST /issues`, left in the Backlog)."""
+
+    type: Literal["open_ticket"] = "open_ticket"
+    title: str = Field(min_length=1, max_length=MAX_NEW_ISSUE_TITLE)
+    body: str = Field("", max_length=MAX_NEW_ISSUE_BODY)
+
+
+RunChatAction = Annotated[RetryAction | OpenTicketAction, Field(discriminator="type")]
+
+
+class RunChatResponse(BaseModel):
+    reply: str
+    actions: list[RunChatAction] = Field(default_factory=list)
 
 
 class MoveIssueRequest(BaseModel):

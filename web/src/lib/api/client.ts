@@ -6,7 +6,8 @@ import type {
   RuntimeStatus, StepDetail, TracePage, UpdateRepoRequest,
   ClaimIssueRequest, CreateWorkflowRequest, CreateWorkflowTypeRequest, PublishRequest, SetActiveVersionRequest,
   UpdateWorkflowRequest, UpdateWorkflowTypeRequest, WorkflowDetail, WorkflowGraph, WorkflowSummary, WorkflowType,
-  CreatedIssue, CreateIssueRequest, DraftChatRequest, DraftChatResponse, UpdateIssueRequest,
+  CreatedIssue, CreateIssueRequest, DraftChatRequest, DraftChatResponse, RunChatRequest, RunChatResponse,
+  UpdateIssueRequest,
   WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo,
   BrainApproveRequest, BrainView, EnvCandidate, ExploreRequest, KnowledgeItem, KnowledgePrResult, KnowledgeView, LogsParams, LogsView, RepoProfileView, UpdateKnowledgeRequest,
 } from './types'
@@ -112,6 +113,8 @@ export const api = {
   updateIssue: (repo: string, n: number, body: UpdateIssueRequest) =>
     req<CreatedIssue>('PATCH', r(repo, `/issues/${n}`), body),
   draftChat: (repo: string, body: DraftChatRequest) => req<DraftChatResponse>('POST', r(repo, '/issues/draft/chat'), body),
+  runChat: (repo: string, ticket: string, seq: number, body: RunChatRequest) =>
+    req<RunChatResponse>('POST', r(repo, `/runs/${ticket}/${seq}/chat`), body),
   moveIssue: (repo: string, n: number, body: MoveIssueRequest) => req<Board>('POST', r(repo, `/issues/${n}/move`), body),
   cancelIssue: (repo: string, n: number) => req<RunSummary>('POST', r(repo, `/issues/${n}/cancel`)),
   rerunReviews: (repo: string, n: number) => req<RunSummary>('POST', r(repo, `/issues/${n}/rerun-reviews`)),

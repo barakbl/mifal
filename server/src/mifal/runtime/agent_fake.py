@@ -340,6 +340,8 @@ def _role_default(req: AgentRequest) -> _Base:
         return _retro_default(req)
     if req.role == "librarian":
         return _librarian_default(req)
+    if req.role == "orchestrator":
+        return _Base(text="", structured=_orchestrator_default(req))
     return _Base(text="", structured=_explorer_output(req.cwd).model_dump(mode="json"),
                  tool_calls=[{"tool": "Glob", "input": {"pattern": "*"}, "output": "README.md"}])
 
@@ -438,6 +440,36 @@ def _draft_chat_default(req: AgentRequest) -> dict[str, Any]:
             "context": "",
         },
     }
+
+
+def _orchestrator_default(req: AgentRequest) -> dict[str, Any]:
+    """The run chat. Markers in the conversation: `[fake:retry]`, `[fake:ticket]`, `[fake:delegate]` (one call, then
+    the answer once the agent's answer is in the prompt), `[fake:calls]` (always calls, to test the round cap)."""
+    prompt = req.prompt
+    out: dict[str, Any] = {"reply": "", "calls": [], "actions": []}
+    m = re.search(r"^Run: .*?status: (\w+)", prompt, re.MULTILINE)
+    status = m.group(1) if m else "unknown"
+    answered = "Answers from the agents you called" in prompt
+    if "[fake:calls]" in prompt:
+        out["reply"] = "Still looking."
+        out["calls"] = [{"agent": "researcher", "question": "Why did it fail?"}]
+    elif "[fake:delegate]" in prompt and not answered:
+        out["reply"] = "Let me ask the researcher."
+        out["calls"] = [{"agent": "researcher", "question": "What does the failing code do?"}]
+    elif "[fake:delegate]" in prompt:
+        out["reply"] = "The researcher says: " + prompt.split("# Answers from the agents you called", 1)[1].strip()[:300]
+    elif "[fake:badagent]" in prompt:
+        out["reply"] = "Asking someone."
+        out["calls"] = [{"agent": "coder", "question": "Fix it"}]
+    else:
+        out["reply"] = f"This run is {status}."
+    if "[fake:retry]" in prompt:
+        out["reply"] += " I propose to retry it."
+        out["actions"].append({"type": "retry", "mode": "resume"})
+    if "[fake:ticket]" in prompt:
+        out["reply"] += " I propose a research ticket."
+        out["actions"].append({"type": "open_ticket", "title": "Why does this keep failing", "body": "Please investigate."})
+    return out
 
 
 def _planner_default(req: AgentRequest, title: str) -> _Base:
