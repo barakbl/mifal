@@ -271,8 +271,11 @@ class GhCliGitHub:
             self.create_comment(number, comment)
         self._run("PATCH", self._repo_path(f"issues/{number}"), {"state": "closed", "state_reason": "completed"})
 
+    def update_issue(self, number: int, title: str, body: str) -> None:
+        self._run("PATCH", self._repo_path(f"issues/{number}"), {"title": title, "body": body})
+
     def find_pr(self, head: str) -> GhPr | None:
-        raw = self._get(self._repo_path(f"pulls?state=all&per_page={_PER_PAGE}&head={quote(f'{self._owner}:{head}', safe='')}"))
+        raw =self._get(self._repo_path(f"pulls?state=all&per_page={_PER_PAGE}&head={quote(f'{self._owner}:{head}', safe='')}"))
         prs = [d for d in raw or [] if (d.get("head") or {}).get("ref") == head]
         if not prs:
             return None
