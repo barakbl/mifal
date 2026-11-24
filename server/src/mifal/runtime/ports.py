@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, Protocol, runtime_checkable
 
@@ -27,6 +28,17 @@ from ..schemas import AgentRole, CheckRunResult, TokenUsage, TraceEntry
 
 class GitHubError(RuntimeError):
     """Any failure talking to GitHub (gh missing, not authenticated, API error)."""
+
+
+class GitHubRateLimited(GitHubError):
+    """GitHub refused the request because the API rate limit is used up.
+
+    `reset_at` is when the hourly REST quota refills (None: unknown, or a secondary limit that clears in a minute).
+    """
+
+    def __init__(self, message: str, reset_at: datetime | None = None) -> None:
+        super().__init__(message)
+        self.reset_at = reset_at
 
 
 class RepoInfo(BaseModel):
