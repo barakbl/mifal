@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Annotated, Any, Literal, Union
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 NodeType = Literal["start", "agent", "check", "join", "end", "research", "review"]
 #: phase 5 (docs/research-review.md): research / ask (planner), no_changes (coder), answered (review)
@@ -1542,6 +1542,26 @@ class DraftChatRequest(BaseModel):
 class DraftChatResponse(BaseModel):
     reply: str
     proposal: DraftProposal | None = None
+
+
+class WorkflowChatRequest(BaseModel):
+    """`POST /workflows/{id}/chat` body: stateless; the client sends the graph it is editing and the conversation."""
+
+    graph: WorkflowGraph
+    messages: list[DraftChatMessage] = Field(default_factory=list, max_length=30)
+
+    @field_validator("graph")
+    @classmethod
+    def _bounded_graph(cls, g: WorkflowGraph) -> WorkflowGraph:
+        if len(g.nodes) > 200 or len(g.edges) > 600:
+            raise ValueError("the workflow is too large to chat about (200 nodes, 600 connections at most)")
+        return g
+
+
+class WorkflowChatResponse(BaseModel):
+    reply: str
+    #: a complete edited graph the person may apply (validated server-side); None = advice only
+    proposal: WorkflowGraph | None = None
 
 
 class RunChatMessage(BaseModel):

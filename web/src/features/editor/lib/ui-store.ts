@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { Position } from '@/lib/api/types'
+import type { Position, WorkflowGraph } from '@/lib/api/types'
 
 export interface CanvasApi {
   fitView: (opts?: { duration?: number }) => void
@@ -16,7 +16,27 @@ export interface ContextMenuState {
   flow?: Position
 }
 
+export interface ChatItem {
+  /** stable React key */
+  id?: number
+  role: 'user' | 'assistant'
+  content: string
+  /** a failed request: shown with a retry, never sent back to the planner */
+  error?: boolean
+  proposal?: WorkflowGraph | null
+  applied?: boolean
+  /** the graph the planner saw: the proposal is stale once the graph is no longer this one */
+  baseGraph?: WorkflowGraph
+}
+
 interface UiState {
+  /** the workflow chat panel (desktop side panel / mobile sheet) */
+  chatOpen: boolean
+  /** the chat history lives for the editor session only (not saved) */
+  chat: ChatItem[]
+  chatPending: boolean
+  /** bumped when the chat is cleared or the editor resets, so a reply to an older conversation is dropped */
+  chatSession: number
   minimap: boolean
   validationOpen: boolean
   /** mobile inspector drawer */
@@ -42,6 +62,10 @@ function loadMinimap(): boolean {
 }
 
 const initial = () => ({
+  chatOpen: false,
+  chat: [] as ChatItem[],
+  chatPending: false,
+  chatSession: 0,
   minimap: loadMinimap(),
   validationOpen: false,
   inspectorOpen: false,
@@ -64,5 +88,5 @@ export const useEditorUi = create<UiState>((set) => ({
     }
     set(patch)
   },
-  reset: () => set(initial()),
+  reset: () => set((st) => ({ ...initial(), chatSession: st.chatSession + 1 })),
 }))

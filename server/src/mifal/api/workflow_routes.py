@@ -42,6 +42,8 @@ from ..schemas import (
     SetActiveVersionRequest,
     UpdateWorkflowRequest,
     ValidationIssue,
+    WorkflowChatRequest,
+    WorkflowChatResponse,
     WorkflowCounts,
     WorkflowDetail,
     WorkflowGraph,
@@ -50,6 +52,7 @@ from ..schemas import (
     WorkflowVersion,
 )
 from ..util import utc_now_iso
+from ..workflow_chat import WorkflowChatError, run_workflow_chat
 from ..workflows import (
     VersionNotFound,
     WorkflowExists,
@@ -347,6 +350,19 @@ def delete_draft(workflow_id: WorkflowParam, request: Request) -> Response:
     _store(request).delete_draft(workflow_id)
     ctx.bus.workflows()
     return Response(status_code=204)
+
+
+@router.post("/workflows/{workflow_id}/chat")
+async def workflow_chat(workflow_id: WorkflowParam, body: WorkflowChatRequest, request: Request) -> WorkflowChatResponse:
+    """The editor's chat: tips and an optional edit proposal for the graph the client sends. Nothing is saved."""
+    ctx = ctx_of(request)
+    ctx.workflows.meta(workflow_id)  # 404
+    runtime = _runtime(request)
+    settings = settings_mod.load_settings(ctx.project)
+    try:
+        return await run_workflow_chat(ctx.project, settings, runtime.ports.agents, body, ctx.engine)
+    except WorkflowChatError as exc:
+        raise HTTPException(502, f"The planner could not answer: {exc}") from exc
 
 
 # -- board + issues ----------------------------------------------------------------------------
