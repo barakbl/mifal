@@ -26,6 +26,9 @@ Phase 6: the `repairer` role answers `cause=unknown, fix=none` unless its prompt
 prompt contains `[fake:learn]` (otherwise none); the explorer's output also carries `install`, `env` (names from
 `.env.example`) and `setup_files`.
 
+Issue #25: the default reviewer reads nothing but the diff stat on `[fake:shallow]` (`[fake:shallow-once]`: only
+until the retry note asks for more) and reads files outside the diff on `[fake:deep]`.
+
 `node` matches the node name or the agent file. Rules without a matching `text`/`structured` fall back to a
 role-based default (plan, coder summary, approving verdict, repository exploration).
 """
@@ -310,12 +313,27 @@ def _role_default(req: AgentRequest) -> _Base:
             ],
         )
     if req.role == "reviewer":
+        # `[fake:shallow]`: looks at nothing but the diff stat (`-once`: until it is told to read more);
+        # `[fake:deep]`: reads files outside the diff
+        retried = "Your review read only" in req.prompt
+        shallow = "[fake:shallow]" in req.prompt or ("[fake:shallow-once]" in req.prompt and not retried)
+        deep = "[fake:deep]" in req.prompt or ("[fake:shallow-once]" in req.prompt and retried)
         verdict = VerdictOutput(
             verdict="approve", summary="Looks good: the change matches the plan and the tests cover it.",
             findings=[Finding(severity="nice_to_have", summary="Consider adding a short note to the docs.")],
+            files_read=[] if shallow else ["README.md"] if deep else [],
+            claims_checked=[] if shallow else ["The change matches the plan: compared the diff with it"],
         )
-        return _Base(text="", structured=verdict.model_dump(mode="json", exclude_none=True),
-                     tool_calls=[{"tool": "Bash", "input": {"command": "git diff HEAD~1"}, "output": "diff --git"}])
+        if shallow:
+            calls = [{"tool": "Bash", "input": {"command": "git diff --stat"}, "output": " 1 file changed"}]
+        elif deep:
+            calls = [
+                {"tool": "Read", "input": {"file_path": "README.md"}, "output": "# Project\n"},
+                {"tool": "Grep", "input": {"pattern": "def main", "path": "src"}, "output": ""},
+            ]
+        else:
+            calls = [{"tool": "Bash", "input": {"command": "git diff HEAD~1"}, "output": "diff --git"}]
+        return _Base(text="", structured=verdict.model_dump(mode="json", exclude_none=True), tool_calls=calls)
     if req.role == "repairer":
         return _repairer_default(req)
     if req.role == "retro":

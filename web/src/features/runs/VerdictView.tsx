@@ -25,6 +25,20 @@ export function countsText(findings: Finding[]): string {
   return parts.join(' · ')
 }
 
+/** A reviewer that stayed shallow after its retry (issue #25): big diff, nothing read beyond the diff's files. */
+export function ShallowBadge({ className }: { className?: string }) {
+  return (
+    <span
+      data-testid="shallow-badge"
+      title="Big diff, and the reviewer opened nothing beyond the changed files and their tests, even after a retry"
+      className={cn('inline-flex h-[18px] items-center rounded-full bg-status-warn/15 px-1.5 text-[10.5px] font-medium text-status-warn ring-1 ring-inset ring-status-warn/30', className)}
+    >
+      <span className="max-sm:hidden">shallow review</span>
+      <span className="sm:hidden" aria-label="shallow review">shallow</span>
+    </span>
+  )
+}
+
 export function VerdictChip({ verdict, className }: { verdict: 'approve' | 'request_changes'; className?: string }) {
   const ok = verdict === 'approve'
   const Icon = ok ? CircleCheckIcon : MessageSquareWarningIcon
@@ -63,8 +77,23 @@ function FindingCard({ f }: { f: Finding }) {
   )
 }
 
+function EvidenceList({ title, items, mono, testId }: { title: string; items: string[]; mono?: boolean; testId: string }) {
+  return (
+    <section aria-label={title} data-testid={testId} className="space-y-1">
+      <h4 className="text-xs font-semibold text-muted-foreground">{title} <span className="font-normal">{items.length}</span></h4>
+      <ul className="space-y-1">
+        {items.map((x, i) => (
+          <li key={i} className={cn('text-xs leading-snug break-words', mono && 'font-mono text-foreground/80')}>{x}</li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
 export function VerdictView({ verdict }: { verdict: VerdictOutput }) {
   const counts = countBySeverity(verdict.findings)
+  const filesRead = verdict.files_read ?? []
+  const claims = verdict.claims_checked ?? []
   return (
     <div className="space-y-4" data-testid="verdict-view">
       <div className="space-y-2 rounded-lg border bg-card p-3">
@@ -84,6 +113,12 @@ export function VerdictView({ verdict }: { verdict: VerdictOutput }) {
           </ul>
         </section>
       ))}
+      {(filesRead.length > 0 || claims.length > 0) && (
+        <div className="space-y-3 rounded-lg border border-dashed p-3" data-testid="verdict-evidence">
+          {filesRead.length > 0 && <EvidenceList title="Read beyond the diff" items={filesRead} mono testId="verdict-files-read" />}
+          {claims.length > 0 && <EvidenceList title="Claims checked" items={claims} testId="verdict-claims" />}
+        </div>
+      )}
     </div>
   )
 }
