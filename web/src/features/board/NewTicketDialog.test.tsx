@@ -119,6 +119,20 @@ describe('NewTicketDialog', () => {
     expect(m.createIssue).not.toHaveBeenCalled()
     expect(onOpenChange).not.toHaveBeenCalled()
     expect(screen.getByTestId('new-ticket-dialog')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByLabelText('Acceptance criterion 1')).toHaveFocus()) // scrolled into view
+  })
+
+  it('a save blocked from the chat pane switches back to the form so the hint shows', async () => {
+    const user = userEvent.setup()
+    setup()
+    await user.type(screen.getByTestId('ticket-title'), 'From chat')
+    await user.click(screen.getByTestId('ticket-save-later'))
+    await user.click(await screen.findByTestId('ticket-ac-open-chat'))
+    expect(screen.getByRole('tab', { name: 'Planner chat' })).toHaveAttribute('aria-selected', 'true')
+    await user.click(screen.getByTestId('ticket-save-start'))
+    expect(screen.getByRole('tab', { name: 'Ticket' })).toHaveAttribute('aria-selected', 'true')
+    await waitFor(() => expect(screen.getByLabelText('Acceptance criterion 1')).toHaveFocus())
+    expect(m.createIssue).not.toHaveBeenCalled()
   })
 
   it('the hint opens the chat, and a criterion clears it so saving works', async () => {

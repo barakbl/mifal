@@ -58,6 +58,9 @@ export function NewTicketDialog({
   const acceptanceOk = draft.acceptance.some((a) => a.trim())
   const [acceptanceError, setAcceptanceError] = useState(false)
   const showAcceptanceError = acceptanceError && !acceptanceOk
+  // bumped on every blocked save: the form focuses (and so scrolls to) the first criterion, since the Save buttons
+  // sit in the fixed footer and the alert can be out of view
+  const [acceptanceFocus, setAcceptanceFocus] = useState(0)
 
   // a fresh form every time the dialog opens
   useEffect(() => {
@@ -81,6 +84,8 @@ export function NewTicketDialog({
     if (!titleOk || busy) return
     if (!acceptanceOk) {
       setAcceptanceError(true)
+      setPane('form') // below lg the chat pane hides the form, and with it the alert
+      setAcceptanceFocus((n) => n + 1)
       return
     }
     create.mutate(
@@ -180,7 +185,7 @@ export function NewTicketDialog({
 
           <div className={cn('grid min-h-0 flex-1', chatOpen && 'lg:grid-cols-[minmax(0,1fr)_22rem]')}>
             <div className={cn('min-h-0 overflow-y-auto p-4 sm:p-5', chatOpen && pane === 'chat' && 'max-lg:hidden')}>
-              <TicketForm draft={draft} onChange={setDraft} disabled={busy} acceptanceError={showAcceptanceError} onAskChat={openChat} />
+              <TicketForm draft={draft} onChange={setDraft} disabled={busy} acceptanceError={showAcceptanceError} focusAcceptance={acceptanceFocus} onAskChat={openChat} />
             </div>
             {chatOpen && (
               <ChatPanel
@@ -277,17 +282,23 @@ export function NewTicketDialog({
 }
 
 function TicketForm({
-  draft, onChange, disabled, acceptanceError, onAskChat,
+  draft, onChange, disabled, acceptanceError, focusAcceptance = 0, onAskChat,
 }: {
   draft: TicketDraft
   onChange: (d: TicketDraft) => void
   disabled: boolean
   acceptanceError: boolean
+  /** changes each time a save was blocked for missing criteria: focus the first one */
+  focusAcceptance?: number
   onAskChat: () => void
 }) {
   const set = <K extends keyof TicketDraft>(key: K, value: TicketDraft[K]) => onChange({ ...draft, [key]: value })
   const rows = useRef<(HTMLInputElement | null)[]>([])
   const setFocusRow = (i: number) => requestAnimationFrame(() => rows.current[i]?.focus()) // after the row renders
+  useEffect(() => {
+    if (focusAcceptance) setFocusRow(0)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusAcceptance])
 
   const setItem = (i: number, value: string) => set('acceptance', draft.acceptance.map((a, j) => (j === i ? value : a)))
   const addAfter = (i: number) => {
