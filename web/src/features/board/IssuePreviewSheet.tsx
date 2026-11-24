@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowRightIcon, ExternalLinkIcon, MessageSquareIcon, MessageSquareReplyIcon, RotateCwIcon } from 'lucide-react'
+import { ArrowRightIcon, ExternalLinkIcon, MessageSquareIcon, MessageSquareReplyIcon, RotateCwIcon, SparklesIcon } from 'lucide-react'
 import { StatusBadge } from '@/components/run-status'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
@@ -12,6 +12,7 @@ import { formatCost, formatDuration, formatRelative } from '@/lib/format-run'
 import { useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { Labels } from './IssueCard'
+import { NewTicketDialog } from './NewTicketDialog'
 
 /** Lightweight read-only issue view for cards that have no run yet (Backlog / Ready). */
 export function IssuePreviewSheet({
@@ -27,6 +28,7 @@ export function IssuePreviewSheet({
 }) {
   const repo = useRepoId()
   const [answering, setAnswering] = useState(false)
+  const [editing, setEditing] = useState(false)
   const { data, isPending, isError, error, refetch, isFetching } = useQuery({
     queryKey: qk.issue(repo, number),
     queryFn: () => api.getIssue(repo, number),
@@ -34,6 +36,9 @@ export function IssuePreviewSheet({
   })
   // the issue's latest run is parked at a User review: offer the answer panel
   const latest = data?.runs.length ? data.runs.reduce((a, b) => (b.seq > a.seq ? b : a)) : null
+  // the engine reads the body when a run starts, so a ticket is not edited while one is in progress
+  const inProgress = latest?.status === 'running' || latest?.status === 'queued'
+  const canEdit = data?.state === 'open' && !inProgress
   const waiting = latest?.status === 'waiting' && latest.waiting_step ? latest : null
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -147,6 +152,11 @@ export function IssuePreviewSheet({
           >
             <ExternalLinkIcon /> Open on GitHub
           </a>
+          {canEdit && (
+            <Button variant="outline" className="max-md:h-11" data-testid="issue-sheet-edit" onClick={() => setEditing(true)}>
+              <SparklesIcon /> Edit with planner
+            </Button>
+          )}
           {waiting && (
             <Button className="max-md:h-11" data-testid="issue-sheet-answer" onClick={() => setAnswering(true)}>
               <MessageSquareReplyIcon /> Answer
@@ -159,6 +169,7 @@ export function IssuePreviewSheet({
           )}
         </div>
       </SheetContent>
+      {data && <NewTicketDialog open={editing} onOpenChange={setEditing} workflow={null} issue={data} />}
     </Sheet>
   )
 }

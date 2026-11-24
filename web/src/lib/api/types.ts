@@ -31,6 +31,7 @@ export const ROLE_OUTCOMES: Record<AgentRole, Outcome[]> = {
   repairer: ['done'],
   retro: ['done'],
   librarian: ['done'],
+  orchestrator: ['done'],
 }
 
 /** phase 5: reasoning effort (Agent SDK EffortLevel); null = not passed (model default) */
@@ -161,7 +162,7 @@ export type StepStatus =
 export type RunKind = 'issue' | 'feedback' | 'explore' | 'review'
 export type Verdict = 'approve' | 'request_changes'
 export type FindingSeverity = 'blocking' | 'should_fix' | 'nice_to_have'
-export type AgentRole = 'planner' | 'coder' | 'reviewer' | 'explorer' | 'researcher' | 'repairer' | 'retro' | 'librarian'
+export type AgentRole = 'planner' | 'coder' | 'reviewer' | 'explorer' | 'researcher' | 'repairer' | 'retro' | 'librarian' | 'orchestrator'
 export type RuntimeState = 'running' | 'paused' | 'external' | 'stopped'
 
 export const TICKET_RE = /^(explore|[0-9]{1,9})$/
@@ -646,6 +647,7 @@ export interface ClaimIssueRequest { workflow: string }
 
 /** "New ticket" on the board: `start` claims it for `workflow` (lands in Ready), otherwise it stays in the Backlog */
 export interface CreateIssueRequest { title: string; body: string; start: boolean; workflow?: string | null }
+export interface UpdateIssueRequest { title: string; body: string }
 export interface CreatedIssue { number: number; url: string; started: boolean; workflow: string | null }
 export interface DraftChatMessage { role: 'user' | 'assistant'; content: string }
 export interface DraftProposal { title: string; summary: string; acceptance: string[]; context: string }
@@ -660,7 +662,15 @@ export interface DraftChatResponse { reply: string; proposal: DraftProposal | nu
 /** the workflow editor's chat: the client sends the graph it is editing; `proposal` is a complete edited graph to apply */
 export interface WorkflowChatRequest { graph: WorkflowGraph; messages: DraftChatMessage[] }
 export interface WorkflowChatResponse { reply: string; proposal: WorkflowGraph | null }
-export interface RetryRequest { mode: 'scratch' | 'resume' }
+export interface RetryRequest { mode: 'scratch' | 'resume'; from_seq?: number | null }
+
+/** The run page's chat: the orchestrator answers and may propose actions, which the person confirms */
+export interface RunChatMessage { role: 'user' | 'assistant'; content: string }
+export type RunChatAction =
+  | { type: 'retry'; mode: 'scratch' | 'resume'; from_seq: number | null }
+  | { type: 'open_ticket'; title: string; body: string }
+export interface RunChatRequest { messages: RunChatMessage[] }
+export interface RunChatResponse { reply: string; actions: RunChatAction[] }
 
 export interface ValidationIssue {
   severity: 'error' | 'warning'

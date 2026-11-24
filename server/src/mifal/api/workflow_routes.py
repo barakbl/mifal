@@ -28,6 +28,7 @@ from ..schemas import (
     ClaimIssueRequest,
     CreatedIssue,
     CreateIssueRequest,
+    UpdateIssueRequest,
     CreateWorkflowCopy,
     CreateWorkflowEmpty,
     CreateWorkflowImport,
@@ -454,6 +455,28 @@ async def create_ticket(ctx: RepoContext, body: CreateIssueRequest) -> CreatedIs
 async def create_issue(body: CreateIssueRequest, request: Request) -> CreatedIssue:
     """The board's "New ticket": opens the issue, then (start) claims it for the workflow so it lands in Ready."""
     return await create_ticket(ctx_of(request), body)
+
+
+@router.patch("/issues/{number}")
+async def update_issue(number: IssueParam, body: UpdateIssueRequest, request: Request) -> CreatedIssue:
+    """Edits an existing issue's title and body (the planner chat on an existing ticket); creates nothing."""
+    runtime = ctx_of(request).runtime
+    if runtime is None:
+        raise HTTPException(503, "the runtime is disabled")
+    remote = runtime.ports.github
+    if remote is None:
+        raise HTTPException(409, "GitHub is not configured for this repo")
+    title = " ".join(body.title.split())
+    if not title:
+        raise HTTPException(422, "the title is required")
+    try:
+        await asyncio.to_thread(remote.update_issue, number, title, body.body.strip())
+    except GitHubError as exc:
+        if "404" in str(exc):
+            raise HTTPException(404, f"issue #{number} not found") from exc
+        raise HTTPException(502, f"GitHub refused the edit: {exc}") from exc
+    await runtime.sync_now()  # the board card shows the new title
+    return CreatedIssue(number=number, url="")
 
 
 @router.post("/issues/draft/chat")
