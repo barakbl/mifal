@@ -13,6 +13,10 @@ if not os.environ.get("MIFAL_HOME"):
 if not os.environ.get("MIFAL_CLAUDE_DIR"):
     os.environ["MIFAL_CLAUDE_DIR"] = tempfile.mkdtemp(prefix="mifal-test-claude-")
 
+# Typer forces a colour terminal under GITHUB_ACTIONS/FORCE_COLOR: help text then carries ANSI codes and the CLI
+# tests can't match plain option names. Read once, when typer.rich_utils is imported, so set it before mifal is.
+os.environ["_TYPER_FORCE_DISABLE_TERMINAL"] = "1"
+
 if not os.environ.get("MIFAL_BRAIN_DIR"):
     os.environ["MIFAL_BRAIN_DIR"] = tempfile.mkdtemp(prefix="mifal-test-brain-")
 

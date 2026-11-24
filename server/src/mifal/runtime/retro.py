@@ -205,6 +205,22 @@ def _brain_use_lines(record: RunRecord, run_dir: Path, vault: Path | None) -> li
     return out
 
 
+def _review_depth_lines(record: RunRecord) -> list[str]:
+    """Per reviewer: tool calls, files read outside the diff, shallow yes/no (issue #25); skipped ones say so."""
+    out: list[str] = []
+    for s in sorted(record.steps, key=lambda s: s.index):
+        if s.node_type != "agent" or s.role != "reviewer":
+            continue
+        if s.status == "skipped":
+            out.append(f"- {s.node_name}: skipped ({s.summary})")
+        elif s.depth is not None:
+            out.append(
+                f"- {s.node_name}: {s.depth.tool_calls} tool call(s), {len(s.depth.files_outside)} file(s) read "
+                f"outside the diff, shallow: {'yes' if s.shallow else 'no'}"
+            )
+    return out
+
+
 def run_digest(record: RunRecord, run_dir: Path, learnings: list[Any], vault: Path | None = None) -> str:
     """The raw digest of a run (docs/brain.md §3): steps, check failures, repairs, review summaries, learnings."""
     steps, fails, learn = _step_lines(record, run_dir)
@@ -226,6 +242,9 @@ def run_digest(record: RunRecord, run_dir: Path, learnings: list[Any], vault: Pa
     use = _brain_use_lines(record, run_dir, vault)
     if use:
         parts.append("## Brain use\n" + "\n".join(use))
+    depth = _review_depth_lines(record)
+    if depth:
+        parts.append("## Review depth\n" + "\n".join(depth))
     if learnings:
         parts.append("## Proposed learnings\n" + "\n\n".join(
             f"### {d.title} ({d.destination})\n{d.body_md}" for d in learnings))

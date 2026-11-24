@@ -61,6 +61,8 @@ export interface AgentNode extends BaseNode {
   model: string | null
   /** phase 5: null = agent frontmatter `effort`, else the default_effort setting, else the model default */
   effort?: Effort | null
+  /** issue #25: git pathspec globs (e.g. "web/**"); the step is skipped when no changed file matches. null = always */
+  paths?: string[] | null
 }
 export interface CheckNode extends BaseNode {
   type: 'check'
@@ -252,6 +254,10 @@ export interface VerdictOutput {
   verdict: Verdict
   summary: string
   findings: Finding[]
+  /** issue #25: repo paths read beyond the diff; absent in verdicts recorded before */
+  files_read?: string[]
+  /** issue #25: the coder's claims the reviewer verified, with how; absent in older verdicts */
+  claims_checked?: string[]
 }
 
 export interface ExploreResult {
@@ -341,6 +347,17 @@ export interface StepRecord {
   risk?: Risk | null
   agents?: ResearchAgentRecord[]
   review?: StepReview | null
+  /** issue #25: reviewer steps still shallow after the retry, and what the trace showed */
+  shallow?: boolean
+  depth?: ReviewDepth | null
+}
+
+export interface ReviewDepth {
+  tool_calls: number
+  files_outside: string[]
+  files_in_diff: string[]
+  changed_lines: number
+  shallow: boolean
 }
 
 export interface Activation { node_id: string; via_edge: string | null; parents: string[]; group: string | null }

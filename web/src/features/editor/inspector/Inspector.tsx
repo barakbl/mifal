@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, ArrowRight, Cable, Copy, CopyPlus, Loader2, Minus, Plus, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -253,7 +253,7 @@ function FeedbackTargetField({ node, patch, id }: { node: Extract<WorkflowNode, 
   )
 }
 
-function AgentFields({ node, patch, idPrefix }: { node: Extract<WorkflowNode, { type: 'agent' }>; patch: (p: { agent?: string | null; model?: string | null; effort?: Effort | null }) => void; idPrefix: string }) {
+function AgentFields({ node, patch, idPrefix }: { node: Extract<WorkflowNode, { type: 'agent' }>; patch: (p: { agent?: string | null; model?: string | null; effort?: Effort | null; paths?: string[] | null }) => void; idPrefix: string }) {
   const repo = useRepoId()
   const agents = useAgents()
   // explorer agents only run in the fixed explore pipeline, never in a workflow
@@ -297,6 +297,7 @@ function AgentFields({ node, patch, idPrefix }: { node: Extract<WorkflowNode, { 
       <p className="-mt-3 text-xs text-muted-foreground">
         {selected?.model ? `Empty model uses ${selected.model}.` : 'Empty model uses the agent’s default.'} Default effort comes from the agent file, then the Settings default.
       </p>
+      <PathsField value={node.paths ?? null} onChange={(paths) => patch({ paths })} id={`${idPrefix}-paths`} resetKey={node.id} />
       {role === 'planner' && (
         <p data-testid="planner-help" className="rounded-lg border border-node-agent/25 bg-node-agent/6 p-2.5 text-xs leading-relaxed">
           This agent is a Planner. It can finish with <span className="font-mono">done</span>, ask a{' '}
@@ -318,6 +319,35 @@ function AgentFields({ node, patch, idPrefix }: { node: Extract<WorkflowNode, { 
         </section>
       )}
     </>
+  )
+}
+
+/** "Run only when these paths change": comma or line separated globs; empty = always run. Keeps its own text so
+ *  typing a separator is not eaten by the parse. */
+function PathsField({ value, onChange, id, resetKey }: { value: string[] | null; onChange: (v: string[] | null) => void; id: string; resetKey: string }) {
+  const [text, setText] = useState((value ?? []).join(', '))
+  const [key, setKey] = useState(resetKey)
+  if (key !== resetKey) {
+    setKey(resetKey)
+    setText((value ?? []).join(', '))
+  }
+  return (
+    <Field label="Run only when these paths change" htmlFor={id} hint="Git-style globs, comma separated, e.g. web/**. Empty = always run. When no changed file matches, the step is skipped and counts as approved.">
+      <Input
+        id={id}
+        data-testid="inspector-paths"
+        value={text}
+        placeholder="e.g. web/**, docs/**"
+        onChange={(e) => {
+          setText(e.target.value)
+          const list = e.target.value.split(/[,\n]/).map((x) => x.trim()).filter(Boolean)
+          onChange(list.length ? list : null)
+        }}
+        className={cn(inputCls, 'font-mono text-[13px]')}
+        autoComplete="off"
+        spellCheck={false}
+      />
+    </Field>
   )
 }
 

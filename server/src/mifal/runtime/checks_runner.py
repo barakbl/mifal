@@ -53,7 +53,7 @@ class ScriptCheckRunner:
         err_task = asyncio.create_task(_read_capped(proc.stderr))
         try:
             try:
-                await asyncio.wait_for(proc.wait(), timeout=req.timeout_s)
+                await asyncio.wait_for(wait_exited(proc), timeout=req.timeout_s)
             except asyncio.TimeoutError:
                 timed_out = True
                 await _kill_group(proc)
@@ -167,7 +167,7 @@ async def run_shell(command: str, *, cwd: Path, env: dict[str, str], timeout_s: 
     timed_out = False
     try:
         try:
-            await asyncio.wait_for(proc.wait(), timeout=timeout_s)
+            await asyncio.wait_for(wait_exited(proc), timeout=timeout_s)
         except asyncio.TimeoutError:
             timed_out = True
             await _kill_group(proc)
@@ -186,9 +186,19 @@ async def run_shell(command: str, *, cwd: Path, env: dict[str, str], timeout_s: 
     return ShellResult(code, output.decode("utf-8", errors="replace"), timed_out=timed_out, duration_ms=_ms(started))
 
 
+async def wait_exited(proc: asyncio.subprocess.Process, poll_s: float = 0.05) -> int:
+    """Wait until the process itself exits; its return code.
+
+    Not `proc.wait()`: before CPython's gh-119710 fix (3.12, 3.13 and early 3.14) it only returns once the stdout and
+    stderr pipes close too, so a background child that keeps them open (`sleep 60 &`, a dev server) holds it until
+    the timeout. `returncode` is set as soon as the child watcher sees the exit, on every version."""
+    while proc.returncode is None:
+        await asyncio.sleep(poll_s)
+    return proc.returncode
+
+
 async def _kill_group(proc: asyncio.subprocess.Process) -> None:
     """SIGKILL the whole process group and reap the leader."""
     with contextlib.suppress(ProcessLookupError, PermissionError):
         os.killpg(proc.pid, signal.SIGKILL)
-    if proc.returncode is None:
-        await proc.wait()
+    await wait_exited(proc)
