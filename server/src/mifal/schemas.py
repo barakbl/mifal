@@ -1537,6 +1537,19 @@ class DraftChatResponse(BaseModel):
     proposal: DraftProposal | None = None
 
 
+class WorkflowChatRequest(BaseModel):
+    """`POST /workflows/{id}/chat` body: stateless; the client sends the graph it is editing and the conversation."""
+
+    graph: WorkflowGraph
+    messages: list[DraftChatMessage] = Field(default_factory=list, max_length=30)
+
+
+class WorkflowChatResponse(BaseModel):
+    reply: str
+    #: a complete edited graph the person may apply (validated server-side); None = advice only
+    proposal: WorkflowGraph | None = None
+
+
 class MoveIssueRequest(BaseModel):
     """`POST /issues/{n}/move` body (docs/workflows.md §4)."""
 

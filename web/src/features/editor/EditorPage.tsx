@@ -22,6 +22,7 @@ import { AddNodeFab, AddNodeSheet, ConnectSheet, InspectorDrawer, NodeActionShee
 import { createEditorStore } from './model/store'
 import { EditorDialogs } from './panels/Dialogs'
 import { ViewBanner } from './panels/ViewBanner'
+import { ChatAside, ChatDrawer } from './panels/ChatPanel'
 import { Palette } from './panels/Palette'
 import { ShortcutsDialog } from './panels/ShortcutsDialog'
 import { TopBar } from './panels/TopBar'
@@ -159,6 +160,7 @@ function EditorLayout() {
   const nodeCount = useEditor((s) => s.graph.nodes.length)
   const isMobile = useIsMobile()
   const { readOnly, version } = useView()
+  const chatOpen = useEditorUi((s) => s.chatOpen)
   return (
     <div
       className="flex h-dvh min-h-0 flex-col overflow-hidden bg-background"
@@ -176,6 +178,7 @@ function EditorLayout() {
           <ValidationPanel />
           {!readOnly && <AddNodeFab />}
         </main>
+        {!isMobile && !readOnly && chatOpen && <ChatAside />}
         {!isMobile && (
           <aside data-testid="inspector" aria-label="Inspector" className="w-72 shrink-0 overflow-y-auto border-l bg-background p-4 lg:w-80">
             <InspectorBody />
@@ -190,6 +193,7 @@ function EditorLayout() {
         </>
       )}
       <InspectorDrawer />
+      {isMobile && !readOnly && <ChatDrawer />}
       <ShortcutsDialog />
       <EditorDialogs />
     </div>

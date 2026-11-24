@@ -5,6 +5,7 @@ import { makeList, makeRepo, renderApp, stubMatchMedia } from '@/features/repos/
 import { api, HttpError } from '@/lib/api/client'
 import type { WorkflowDetail, WorkflowGraph, WorkflowType, WorkflowVersion } from '@/lib/api/types'
 import { useView } from './lib/context'
+import { useEditorUi } from './lib/ui-store'
 import { sampleGraph } from './model/fixtures'
 import EditorPage from './EditorPage'
 
@@ -24,7 +25,7 @@ vi.mock('@/lib/api/client', async (orig) => {
     api: {
       listRepos: vi.fn(), listAgents: vi.fn(), listChecks: vi.fn(), listWorkflowTypes: vi.fn(),
       getWorkflow: vi.fn(), getWorkflowVersion: vi.fn(), publishWorkflow: vi.fn(), restoreWorkflowVersion: vi.fn(),
-      setActiveVersion: vi.fn(), saveWorkflowDraft: vi.fn(), discardWorkflowDraft: vi.fn(), updateWorkflow: vi.fn(),
+      workflowChat: vi.fn(), setActiveVersion: vi.fn(), saveWorkflowDraft: vi.fn(), discardWorkflowDraft: vi.fn(), updateWorkflow: vi.fn(),
     },
   }
 })
@@ -71,6 +72,7 @@ function renderEditor(path = '/r/widgets/workflows/dev') {
 
 beforeEach(() => {
   vi.resetAllMocks()
+  useEditorUi.getState().reset()
   stubMatchMedia()
   m.listRepos.mockResolvedValue(makeList([makeRepo()]))
   m.listAgents.mockResolvedValue([])
@@ -320,5 +322,74 @@ describe('editor: restore', () => {
     expect(dlg).toHaveTextContent('Replace the draft with v1?')
     await user.click(within(dlg).getByTestId('restore-confirm'))
     await waitFor(() => expect(m.restoreWorkflowVersion).toHaveBeenCalledWith('widgets', 'dev', 1))
+  })
+})
+
+describe('editor: chat panel', () => {
+  const proposal = (): WorkflowGraph => {
+    const g = sampleGraph()
+    return { ...g, nodes: g.nodes.slice(0, 2), edges: [] }
+  }
+
+  it('opens and closes from the top bar', async () => {
+    const user = userEvent.setup()
+    renderEditor()
+    const button = await screen.findByTestId('chat-button')
+    expect(screen.queryByTestId('chat-panel')).not.toBeInTheDocument()
+    await user.click(button)
+    expect(await screen.findByTestId('chat-panel')).toBeInTheDocument()
+    expect(button).toHaveAttribute('aria-pressed', 'true')
+    await user.click(screen.getByTestId('chat-close'))
+    expect(screen.queryByTestId('chat-panel')).not.toBeInTheDocument()
+  })
+
+  it('sends the current graph and history, shows the reply, and applies a proposal undoably', async () => {
+    const user = userEvent.setup()
+    m.workflowChat.mockResolvedValue({ reply: 'Drop the extra nodes.', proposal: proposal() })
+    renderEditor()
+    await user.click(await screen.findByTestId('chat-button'))
+    await user.type(await screen.findByTestId('chat-input'), 'tips?{Enter}')
+    expect(await screen.findByText('Drop the extra nodes.')).toBeInTheDocument()
+    const [repo, id, body] = m.workflowChat.mock.calls[0]
+    expect([repo, id]).toEqual(['widgets', 'dev'])
+    expect(body.messages).toEqual([{ role: 'user', content: 'tips?' }])
+    expect(body.graph.nodes).toHaveLength(withExtra().nodes.length)
+    expect(screen.getByTestId('chat-proposal-summary')).toHaveTextContent('node')
+    await user.click(screen.getByTestId('chat-apply'))
+    expect(screen.getByTestId('editor-root')).toHaveAttribute('data-node-count', '2')
+    expect(screen.getByTestId('chat-apply')).toBeDisabled()
+    await user.click(screen.getByTestId('undo-button'))
+    expect(screen.getByTestId('editor-root')).toHaveAttribute('data-node-count', String(withExtra().nodes.length))
+  })
+
+  it('shows an error with a retry that resends without the error message', async () => {
+    const user = userEvent.setup()
+    m.workflowChat.mockRejectedValueOnce(new Error('boom')).mockResolvedValueOnce({ reply: 'All good.', proposal: null })
+    renderEditor()
+    await user.click(await screen.findByTestId('chat-button'))
+    await user.click(await screen.findByText('Review this workflow'))
+    expect(await screen.findByText(/boom/)).toBeInTheDocument()
+    await user.click(screen.getByTestId('chat-retry'))
+    expect(await screen.findByText('All good.')).toBeInTheDocument()
+    expect(m.workflowChat.mock.calls[1][2].messages).toEqual([{ role: 'user', content: 'Review this workflow' }])
+    expect(screen.queryByTestId('chat-proposal')).not.toBeInTheDocument()
+  })
+
+  it('has no chat button when viewing an old version', async () => {
+    renderEditor('/r/widgets/workflows/dev?v=1')
+    await screen.findByTestId('view-banner')
+    expect(screen.queryByTestId('chat-button')).not.toBeInTheDocument()
+  })
+
+  it('opens as a bottom sheet on mobile', async () => {
+    const user = userEvent.setup()
+    window.matchMedia = ((q: string) => ({
+      matches: q.includes('max-width: 767px'), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {},
+    })) as unknown as typeof window.matchMedia
+    renderEditor()
+    await user.click(await screen.findByTestId('chat-button'))
+    const panel = await screen.findByTestId('chat-panel')
+    expect(panel.className).toContain('dvh')
+    expect(within(panel).getByTestId('chat-input')).toBeInTheDocument()
   })
 })

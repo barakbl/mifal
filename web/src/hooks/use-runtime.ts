@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api, qk } from '@/lib/api/client'
-import type { CreatedIssue, CreateIssueRequest, DraftChatRequest, RuntimeStatus } from '@/lib/api/types'
+import type { CreatedIssue, CreateIssueRequest, DraftChatRequest, RuntimeStatus, WorkflowChatRequest } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
 
 /** Runtime status, kept fresh by SSE `runtime` events (and a slow poll as a fallback). */
@@ -44,6 +44,12 @@ export function useCreateIssue() {
 export function useDraftChat() {
   const repo = useRepoId()
   return useMutation({ mutationFn: (body: DraftChatRequest) => api.draftChat(repo, body) })
+}
+
+/** Chat with the planner about the workflow being edited (stateless: the editor sends the graph and the history). */
+export function useWorkflowChat(id: string) {
+  const repo = useRepoId()
+  return useMutation({ mutationFn: (body: WorkflowChatRequest) => api.workflowChat(repo, id, body) })
 }
 
 /** Pause / resume the runtime (pausing stops new runs from starting). */

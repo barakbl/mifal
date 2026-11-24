@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import {
-  ArrowLeft, CircleAlert, CircleCheck, Keyboard, LayoutDashboard, Map as MapIcon, MoreHorizontal,
+  ArrowLeft, CircleAlert, CircleCheck, Keyboard, LayoutDashboard, Map as MapIcon, MessageSquare, MoreHorizontal,
   Power, Redo2, Settings2, TriangleAlert, Undo2, Undo as RevertIcon, Upload,
 } from 'lucide-react'
 import { ThemeToggle } from '@/components/theme-toggle'
@@ -151,6 +151,8 @@ export function TopBar() {
   const canUndo = useEditor((s) => s.past.length > 0)
   const canRedo = useEditor((s) => s.future.length > 0)
   const minimap = useEditorUi((s) => s.minimap)
+  const chatOpen = useEditorUi((s) => s.chatOpen)
+  const setUi = useEditorUi((s) => s.set)
   const type = useWorkflowType(p.meta.type)
   const ibtn = 'max-md:size-11'
   const listPath = repoPath(repo, '/workflows')
@@ -221,6 +223,21 @@ export function TopBar() {
       <div className="hidden flex-1 md:block" />
 
       <ValidationPill />
+      {!readOnly && (
+        <Tip label={chatOpen ? 'Close chat' : 'Chat about this workflow'}>
+          <Button
+            variant={chatOpen ? 'secondary' : 'ghost'}
+            size="icon"
+            data-testid="chat-button"
+            aria-label="Chat about this workflow"
+            aria-pressed={chatOpen}
+            onClick={() => setUi({ chatOpen: !chatOpen })}
+            className={ibtn}
+          >
+            <MessageSquare />
+          </Button>
+        </Tip>
+      )}
       {!readOnly && undo}
       {!readOnly && !isMobile && redo}
       {!readOnly && !isMobile && (

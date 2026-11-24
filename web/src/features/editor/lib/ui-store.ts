@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { Position } from '@/lib/api/types'
+import type { Position, WorkflowGraph } from '@/lib/api/types'
 
 export interface CanvasApi {
   fitView: (opts?: { duration?: number }) => void
@@ -16,7 +16,21 @@ export interface ContextMenuState {
   flow?: Position
 }
 
+export interface ChatItem {
+  role: 'user' | 'assistant'
+  content: string
+  /** a failed request: shown with a retry, never sent back to the planner */
+  error?: boolean
+  proposal?: WorkflowGraph | null
+  applied?: boolean
+}
+
 interface UiState {
+  /** the workflow chat panel (desktop side panel / mobile sheet) */
+  chatOpen: boolean
+  /** the chat history lives for the editor session only (not saved) */
+  chat: ChatItem[]
+  chatPending: boolean
   minimap: boolean
   validationOpen: boolean
   /** mobile inspector drawer */
@@ -42,6 +56,9 @@ function loadMinimap(): boolean {
 }
 
 const initial = () => ({
+  chatOpen: false,
+  chat: [] as ChatItem[],
+  chatPending: false,
   minimap: loadMinimap(),
   validationOpen: false,
   inspectorOpen: false,
