@@ -78,6 +78,8 @@ _REVIEWERS: dict[str, tuple[str, str, str]] = {
     "ux": ("agent-ux.md", "UX review", "n_rev_ux"),
     "security": ("agent-security.md", "Security review", "n_rev_sec"),
 }
+#: reviewers that run only when these paths change (the others always run)
+_REVIEWER_PATHS: dict[str, list[str]] = {"ui": ["web/**"], "ux": ["web/**"]}
 _COL = 448  # horizontal spacing of the default layout
 
 
@@ -513,7 +515,8 @@ def _tailored_graph(
         _, name, nid = _REVIEWERS[key]
         y = 16 + (i - (n - 1) / 2) * 192
         nodes.append({"id": nid, "type": "agent", "name": name, "position": {"x": x(), "y": y},
-                      "agent": agent_files[key], "model": None})
+                      "agent": agent_files[key], "model": None,
+                      **({"paths": _REVIEWER_PATHS[key]} if key in _REVIEWER_PATHS else {})})
         edge(prev, nid, prev_outcome, "mifal:reviewing" if i == 0 else None)
         edge(nid, "n_join", "done")
     col += 1

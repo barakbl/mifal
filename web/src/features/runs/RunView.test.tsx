@@ -48,6 +48,24 @@ beforeEach(() => {
   window.history.replaceState(null, '', '/')
 })
 
+describe('review depth badges', () => {
+  it('flags a shallow review and a skipped reviewer', async () => {
+    const run = buildRun()
+    const reviewers = run.record.steps.filter((s) => s.role === 'reviewer')
+    reviewers[0].shallow = true
+    reviewers[1].status = 'skipped'
+    reviewers[1].verdict = null
+    reviewers[1].summary = 'No changes under web/**'
+    setup(run)
+    const shallowRow = (await screen.findAllByTestId('step-row')).find((r) => r.getAttribute('data-step') === reviewers[0].id)!
+    expect(within(shallowRow).getByTestId('shallow-badge')).toHaveTextContent('shallow review')
+    const skippedRow = (await screen.findAllByTestId('step-row')).find((r) => r.getAttribute('data-step') === reviewers[1].id)!
+    expect(within(skippedRow).getByTestId('skipped-badge')).toBeInTheDocument()
+    expect(skippedRow).toHaveTextContent('No changes under web/**')
+    expect(screen.getAllByTestId('shallow-badge')).toHaveLength(1)
+  })
+})
+
 describe('RunView', () => {
   it('renders the header, flow strip and steps in order', async () => {
     setup()

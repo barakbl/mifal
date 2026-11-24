@@ -109,7 +109,10 @@ _ROLE_RULES: dict[str, str] = {
         "For every `fix`, say what else it changes and check it against the rules around it (docstrings, guards, "
         "what callers assume); a fix that breaks an invariant elsewhere is worse than the problem. "
         "When something can only be verified outside the repository (a live site, a service), say so in the "
-        "finding instead of guessing. If the change touches nothing in your area, approve with no findings."
+        "finding instead of guessing. If the change touches nothing in your area, approve with no findings. "
+        "Show your work: `files_read` lists the repo paths you opened beyond the diff, and `claims_checked` has one "
+        "line per claim from the coder's summary or the plan that you verified, saying how (it may be empty when "
+        "the coder made no claims). mifal measures your depth from your tool calls, not from these lists."
     ),
     "researcher": (
         "You only read; never modify files, and never send anything that changes state anywhere. Answer your one "

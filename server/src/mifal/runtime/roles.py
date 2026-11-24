@@ -122,6 +122,8 @@ def _schema_of(model: type[BaseModel]) -> dict[str, Any]:
 
 
 VERDICT_SCHEMA: dict[str, Any] = _schema_of(VerdictOutput)
+# the reviewer must show its work; stored verdict.json files without these still parse (defaults)
+VERDICT_SCHEMA["required"] = [*dict.fromkeys([*VERDICT_SCHEMA.get("required", []), "files_read", "claims_checked"])]
 EXPLORER_SCHEMA: dict[str, Any] = _schema_of(ExplorerOutput)
 REPAIR_SCHEMA: dict[str, Any] = _schema_of(RepairOutput)
 

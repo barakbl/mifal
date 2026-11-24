@@ -119,6 +119,18 @@ describe('inspector: agent node', () => {
     expect(node()).toMatchObject({ effort: null })
   })
 
+  it('sets and clears the "run only when these paths change" globs', async () => {
+    const user = userEvent.setup()
+    const { node } = setup('n_plan')
+    const field = await screen.findByTestId('inspector-paths')
+    expect(field).toHaveValue('')
+    await user.type(field, 'web/**, docs/**,')
+    expect(field).toHaveValue('web/**, docs/**,') // the separator is not eaten while typing
+    expect(node()).toMatchObject({ paths: ['web/**', 'docs/**'] })
+    await user.clear(field)
+    expect(node()).toMatchObject({ paths: null })
+  })
+
   it('lists next steps by role: planner research/ask, coder no changes', async () => {
     const { store } = setup('n_plan')
     const next = await screen.findByRole('region', { name: 'Connections' })

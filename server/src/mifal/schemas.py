@@ -68,6 +68,8 @@ class AgentNode(_BaseNode):
     model: str | None = None
     #: phase 5: None = agent frontmatter `effort`, else the `default_effort` setting, else the model default
     effort: Effort | None = None
+    #: git pathspec globs (e.g. ["web/**"]): the step runs only when a changed file matches; None = always
+    paths: list[str] | None = None
 
 
 class CheckNode(_BaseNode):
@@ -246,6 +248,10 @@ class VerdictOutput(BaseModel):
     verdict: Verdict
     summary: str
     findings: list[Finding] = Field(default_factory=list)
+    #: the repo paths the reviewer opened beyond the diff, and the coder's claims it verified (and how);
+    #: required in the schema sent to the agent (roles.VERDICT_SCHEMA), defaulted here so old files load
+    files_read: list[str] = Field(default_factory=list)
+    claims_checked: list[str] = Field(default_factory=list)
 
 
 class DetectedCommand(BaseModel):
@@ -664,6 +670,16 @@ class ResearchAgentRecord(BaseModel):
     sources: int = 0
 
 
+class ReviewDepth(BaseModel):
+    """What a reviewer step did, measured from its trace (runtime/depth.py)."""
+
+    tool_calls: int = 0
+    files_outside: list[str] = Field(default_factory=list)  # read beyond the diff's files and their tests
+    files_in_diff: list[str] = Field(default_factory=list)  # diff files it opened
+    changed_lines: int = 0
+    shallow: bool = False
+
+
 class StepRecord(BaseModel):
     schema_version: Literal[1] = 1
     id: str  # "04-coder"
@@ -706,6 +722,9 @@ class StepRecord(BaseModel):
     risk: Risk | None = None  # phase 5: planner steps
     agents: list[ResearchAgentRecord] = Field(default_factory=list)  # phase 5: research steps
     review: StepReview | None = None  # phase 5: User review steps
+    #: reviewer steps (issue #25): still shallow after the retry; the depth measured from the trace
+    shallow: bool = False
+    depth: ReviewDepth | None = None
 
 
 class Activation(BaseModel):
