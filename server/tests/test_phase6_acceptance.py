@@ -497,7 +497,7 @@ def _tvil_layout(h: Harness) -> tuple[WorkflowStore, dict[str, int]]:
 
     def pinned(paths: dict[str, str], typecheck: bool) -> object:
         g = load_template("dev", {})
-        if not typecheck:  # dev-new came from the phase-5 template: Tests → Lint → reviews
+        if not typecheck:  # dev-new came from the phase-5 template: Lint → Tests → reviews
             g.nodes = [n for n in g.nodes if n.id != "n_typecheck"]
             g.edges = [e for e in g.edges if e.target != "n_typecheck" and not (e.source == "n_typecheck" and e.outcome == "fail")]
             for e in g.edges:
@@ -577,7 +577,7 @@ def test_migration_on_a_tvil_shaped_repo_follows_the_profile(tmp_path):
         assert rec.status == "succeeded", rec.error
         assert rec.workflow_id == "dev-new"
         names = [c.script.name for c in h.checks.calls]
-        assert names[:2] == ["eifo-test.sh", "eifo-lint.sh"] and "run-tests.sh" not in names
+        assert names[:2] == ["eifo-lint.sh", "eifo-test.sh"] and "run-tests.sh" not in names
         await h.rt.stop()
 
     run(main())

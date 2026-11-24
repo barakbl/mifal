@@ -217,7 +217,7 @@ test.describe('editor (desktop)', () => {
     await expectSaved(page)
     const saved = (await (await request.get(`${api()}/workflows/${id}/versions/2`)).json()).graph
     const x = (nid: string) => saved.nodes.find((n: { id: string }) => n.id === nid).position.x
-    const chain = ['n_start', 'n_plan', 'n_code', 'n_tests', 'n_lint', 'n_rev_code', 'n_join', 'n_end']
+    const chain = ['n_start', 'n_plan', 'n_code', 'n_lint', 'n_tests', 'n_rev_code', 'n_join', 'n_end']
     for (let i = 1; i < chain.length; i++) expect(x(chain[i])).toBeGreaterThan(x(chain[i - 1]))
     // the four parallel reviewers share one layer (column)
     const reviewers = ['n_rev_code', 'n_rev_ui', 'n_rev_ux', 'n_rev_sec']

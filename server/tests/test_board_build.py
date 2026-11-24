@@ -52,7 +52,7 @@ def cards_by_number(board):
 def test_default_template_columns(project, engine, runtime):
     board = build_board(project, engine, runtime, "default")
     assert [c.title for c in board.columns] == [
-        "Backlog", "Ready", "Planner", "Research", "Coder", "Review", "Run tests", "Lint", "Typecheck", "All reviews · 4", "Done", "Failed",
+        "Backlog", "Ready", "Planner", "Research", "Coder", "Review", "Lint", "Typecheck", "Run tests", "All reviews · 4", "Done", "Failed",
     ]
     assert [c.id for c in board.columns[:2]] == ["backlog", "ready"]
     assert (board.columns[5].id, board.columns[5].kind) == ("review", "review")

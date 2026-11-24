@@ -57,7 +57,7 @@ jobs:
         run: uv sync --frozen
         working-directory: server
       - name: Server tests
-        run: env -u MIFAL_BIND_HOST uv run pytest -q
+        run: env -u MIFAL_BIND_HOST uv run pytest -q -n auto
         working-directory: server
       - name: Install web dependencies
         run: npm ci

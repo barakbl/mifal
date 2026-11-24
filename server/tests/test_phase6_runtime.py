@@ -331,7 +331,7 @@ def test_profile_check_wins_and_is_recorded(tmp_path):
         rec = h.record(n)
         t = steps(rec, "Run tests")[0]
         assert (t.check_source, t.check_path, t.check_kind) == ("profile", "demo-test.sh", "test")
-        assert [c.script.name for c in h.checks.calls][:1] == ["demo-test.sh"]
+        assert "demo-test.sh" in [c.script.name for c in h.checks.calls]
         await h.rt.stop()
 
     run(main())
@@ -918,41 +918,46 @@ def test_resume_after_timed_out_checks_runs_the_check_once(tmp_path):
     graph = h.rt.store.latest("default").graph
     timeout = RunError(reason="limit:check_timeout", message="timeout after 600s", step="x")
     coder = _step(3, "n_code", "agent", outcome="done", parents=["02-x"], role="coder", commit="abc")
-    check1 = _step(4, "n_tests", "check", outcome="fail", failure_category="environment", parents=["03-x"], error=timeout)
+    lint = _step(4, "n_lint", "check", outcome="pass", parents=["03-x"])
+    typecheck = _step(5, "n_typecheck", "check", outcome="pass", parents=["04-x"])
+    check1 = _step(6, "n_tests", "check", outcome="fail", failure_category="environment", parents=["05-x"], error=timeout)
     check1.status = "failed"
-    idle1 = _step(5, "n_code", "agent", outcome="done", parents=["04-x"], role="coder", via_edge="e_tests_code")
-    repair = _step(6, "n_tests", "repair", outcome="done", parents=["04-x"])
-    answered = _step(7, "n_tests", "review", outcome="answered", parents=["04-x"],
+    idle1 = _step(7, "n_code", "agent", outcome="done", parents=["06-x"], role="coder", via_edge="e_tests_code")
+    repair = _step(8, "n_tests", "repair", outcome="done", parents=["06-x"])
+    answered = _step(9, "n_tests", "review", outcome="answered", parents=["06-x"],
                      review=StepReview(kind="environment", target="n_tests"))
-    check2 = _step(8, "n_tests", "check", outcome="fail", failure_category="environment", parents=["07-x"], error=timeout)
+    check2 = _step(10, "n_tests", "check", outcome="fail", failure_category="environment", parents=["09-x"], error=timeout)
     check2.status = "failed"
-    idle2 = _step(9, "n_code", "agent", outcome="done", parents=["08-x"], role="coder", via_edge="e_tests_code")
-    waiting = _step(10, "n_tests", "review", parents=["08-x"], review=StepReview(kind="environment", target="n_tests"))
+    idle2 = _step(11, "n_code", "agent", outcome="done", parents=["10-x"], role="coder", via_edge="e_tests_code")
+    waiting = _step(12, "n_tests", "review", parents=["10-x"], review=StepReview(kind="environment", target="n_tests"))
     waiting.status = "cancelled"
     old = RunRecord(
         ticket="1", seq=1, kind="issue", created_at="2026-01-01T00:00:00+00:00",
         steps=[_step(1, "n_start", "start", outcome="done"), _step(2, "n_plan", "agent", outcome="done", parents=["01-x"]),
-               coder, check1, idle1, repair, answered, check2, idle2, waiting],
-        error=RunError(reason="cancelled", message="Cancelled", step="10-x"),
+               coder, lint, typecheck, check1, idle1, repair, answered, check2, idle2, waiting],
+        error=RunError(reason="cancelled", message="Cancelled", step="12-x"),
     )
     plan = plan_resume(old, graph)
-    assert plan.failed.id == "10-x"
-    assert [(a.node_id, a.parents) for a in plan.frontier] == [("n_tests", ["08-x"])]
+    assert plan.failed.id == "12-x"
+    assert [(a.node_id, a.parents) for a in plan.frontier] == [("n_tests", ["10-x"])]
 
 
 def test_resume_after_an_applied_repair_reruns_the_check_once(tmp_path):
     h = harness(tmp_path)
     graph = h.rt.store.latest("default").graph
-    check = _step(4, "n_tests", "check", outcome="fail", failure_category="environment", parents=["03-x"])
-    repair = _step(5, "n_tests", "repair", outcome="done", parents=["04-x"],
+    lint = _step(4, "n_lint", "check", outcome="pass", parents=["03-x"])
+    typecheck = _step(5, "n_typecheck", "check", outcome="pass", parents=["04-x"])
+    check = _step(6, "n_tests", "check", outcome="fail", failure_category="environment", parents=["05-x"])
+    repair = _step(7, "n_tests", "repair", outcome="done", parents=["06-x"],
                    repair=RepairRecord(target="n_tests", applied=True))
-    rerun = _step(6, "n_tests", "check", parents=["05-x"])
+    rerun = _step(8, "n_tests", "check", parents=["07-x"])
     rerun.status = "interrupted"
     old = RunRecord(
         ticket="1", seq=1, kind="issue", created_at="2026-01-01T00:00:00+00:00",
         steps=[_step(1, "n_start", "start", outcome="done"), _step(2, "n_plan", "agent", outcome="done", parents=["01-x"]),
-               _step(3, "n_code", "agent", outcome="done", parents=["02-x"], role="coder", commit="abc"), check, repair, rerun],
+               _step(3, "n_code", "agent", outcome="done", parents=["02-x"], role="coder", commit="abc"),
+               lint, typecheck, check, repair, rerun],
     )
     plan = plan_resume(old, graph)
-    assert plan.failed.id == "06-x"
-    assert [(a.node_id, a.parents) for a in plan.frontier] == [("n_tests", ["05-x"])]
+    assert plan.failed.id == "08-x"
+    assert [(a.node_id, a.parents) for a in plan.frontier] == [("n_tests", ["07-x"])]
