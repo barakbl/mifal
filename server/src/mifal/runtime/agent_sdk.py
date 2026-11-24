@@ -82,6 +82,8 @@ def _under(path: Path, roots: Iterable[Path]) -> bool:
 
 
 _PLAN_WRITE_TOOLS = ("Write", "Edit")
+#: tools that change files: with `allow_write` set (the planner) they may touch only that one file
+_WRITE_PATH_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
 
 
 def path_denial(
@@ -90,8 +92,10 @@ def path_denial(
 ) -> str | None:
     """Reason to deny a file tool call, or None when it stays inside `cwd` and out of `.mifal/`.
 
-    Read-only tools (Read, Glob, Grep) may also read anywhere under `read_dirs`. `Write` and `Edit` may also
-    touch exactly the file `allow_write` (the planner's plan.md), nothing else outside the worktree."""
+    Read-only tools (Read, Glob, Grep) may also read anywhere under `read_dirs`. With `allow_write` (the planner's
+    plan.md), `Write`, `Edit` and `Read` may touch exactly that file, and no file-changing tool may touch any other
+    file, inside the worktree or out: the planner plans, it never edits the repository. `Read` is allowed so a retry
+    can overwrite the plan (Claude Code refuses to overwrite a file the session has not read)."""
     root = cwd.resolve()
     allowed = allow_write.resolve() if allow_write is not None else None
     candidates = [str(tool_input[k]) for k in _PATH_KEYS if tool_input.get(k)]
@@ -101,8 +105,11 @@ def path_denial(
     for raw in candidates:
         p = Path(os.path.expanduser(raw))
         resolved = (p if p.is_absolute() else root / p).resolve()
-        if allowed is not None and tool_name in _PLAN_WRITE_TOOLS and resolved == allowed:
-            continue
+        if allowed is not None:
+            if resolved == allowed and tool_name in (*_PLAN_WRITE_TOOLS, "Read"):
+                continue
+            if tool_name in _WRITE_PATH_TOOLS:
+                return f"{tool_name} path {raw!r}: the planner never edits files; it may write only its plan, {allowed}."
         try:
             rel = resolved.relative_to(root)
         except ValueError:

@@ -1183,8 +1183,8 @@ class RunExecutor:
     ) -> Outcome:
         """Planner output: plan_md to output.md, the object to planner.json, the risk everywhere, `next` as outcome."""
         if parsed is None:
-            self._event("info", f"{step.node_name} returned no valid structured result; using its text as the plan")
-            plan = fallback_planner(result.text)
+            plan, source = fallback_plan(step_dir / PLAN_MD, result.text)
+            self._event("info", f"{step.node_name} returned no valid structured result; using {source} as the plan")
             if plan is None:
                 raise RunFailure("invalid_output", PLANNER_INVALID, step.id)
         else:
@@ -1977,6 +1977,15 @@ class RunExecutor:
                 retro.schedule(self)
             except Exception:  # noqa: BLE001 - a stub or failing retro never breaks a run
                 log.exception("could not schedule the retro of run %s/%s", r.ticket, r.seq)
+
+
+def fallback_plan(plan_path: Path, text: str) -> tuple[PlannerOutput | None, str]:
+    """The plan when the structured fields failed twice: plan.md when it holds a real plan (the JSON can fail while
+    the file is fine, the failure #21 is about), else the agent's final text; None when neither is a plan."""
+    written = read_plan_file(plan_path)
+    if not is_stub(written, PLAN_MIN):
+        return fallback_planner(written), "plan.md"
+    return fallback_planner(text), "its text"
 
 
 def read_plan_file(path: Path) -> str:

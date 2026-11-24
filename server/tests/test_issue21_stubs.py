@@ -45,7 +45,7 @@ def test_is_stub_short_real_and_embedded():
     embedded = LONG + "\n\nNo placeholder text is left in this plan, and no todo either."
     assert not roles.is_stub(embedded, roles.PLAN_MIN)
     assert roles.is_stub(None, 1)
-    assert (roles.PLAN_MIN, roles.SUMMARY_MIN, roles.DIAGNOSIS_MIN) == (300, 40, 80)
+    assert (roles.PLAN_MIN, roles.SUMMARY_MIN, roles.DIAGNOSIS_MIN) == (300, 1, 80)
 
 
 def test_fallback_planner_refuses_stubs():
@@ -73,7 +73,10 @@ def test_parsers_reject_stubs(tmp_path: Path):
     assert _parse_planner(small, plan).plan_md == LONG.strip()
     plan.unlink()
     assert _parse_planner({**small, "plan_md": LONG}, plan).plan_md == LONG.strip()  # old style
-    assert _parse_verdict({"verdict": "approve", "summary": "ok"}) is None
+    assert _parse_verdict({"verdict": "approve", "summary": "placeholder"}) is None
+    assert _parse_verdict({"verdict": "approve", "summary": "  "}) is None
+    # a terse real verdict is not a stub: failing the run on it would punish reviewers outside their area
+    assert _parse_verdict({"verdict": "approve", "summary": "No UI changes."}) is not None
     assert _parse_verdict({"verdict": "approve", "summary": "Fine: " + "x" * 40}) is not None
     assert _parse_repair({"diagnosis_md": "wrong"}) is None
     assert _parse_repair({"diagnosis_md": "d" * 80}) is not None
@@ -125,7 +128,8 @@ def test_path_guard_allows_only_the_plan_file(tmp_path: Path):
         assert path_denial(tool, {"file_path": str(other_step / "plan.md")}, cwd, allow_write=plan) is not None
         assert path_denial(tool, {"file_path": str(plan)}, cwd) is not None  # any other role
     assert path_denial("Write", {"file_path": str(step / ".." / "03-coder" / "plan.md")}, cwd, allow_write=plan)
-    assert path_denial("Read", {"file_path": str(plan)}, cwd, allow_write=plan) is not None  # write tools only
+    assert path_denial("Read", {"file_path": str(plan)}, cwd, allow_write=plan) is None  # so a retry can overwrite it
+    assert path_denial("Read", {"file_path": str(step / "other.md")}, cwd, allow_write=plan) is not None
     assert tool_denial("Write", {"file_path": str(plan)}, cwd, allow_write=plan) is None
     assert tool_denial("Write", {"file_path": str(step / "x.md")}, cwd, allow_write=plan) is not None
 
@@ -235,7 +239,7 @@ def test_stub_plan_twice_fails_with_invalid_output(tmp_path: Path):
 
 def test_stub_reviewer_summary_is_retried_then_fails(tmp_path: Path):
     async def main():
-        stub = {"match": {"role": "reviewer"}, "structured": {"verdict": "approve", "summary": "ok", "findings": []}}
+        stub = {"match": {"role": "reviewer"}, "structured": {"verdict": "approve", "summary": "TBD", "findings": []}}
         h = Harness(tmp_path, responses=[stub])
         await h.rt.start()
         n = h.issue()
@@ -292,3 +296,33 @@ def test_pr_never_prints_a_stub_plan(tmp_path: Path):
     body = pr_body(type("Env", (), {"paths": h.paths})(), rec)  # type: ignore[arg-type]
     assert body.count(f"No plan: the planner's output was invalid (step {planner.index:02d}).") == 2  # Plan + Steps
     assert "placeholder" not in body
+
+
+# ---- review of PR #24 -------------------------------------------------------------------------------------
+
+
+def test_planner_never_edits_repository_files(tmp_path: Path):
+    cwd = tmp_path / "worktree"
+    (cwd / "src").mkdir(parents=True)
+    plan = tmp_path / "steps" / "02-planner" / "plan.md"
+    for tool in ("Write", "Edit", "MultiEdit"):
+        assert path_denial(tool, {"file_path": "src/app.py"}, cwd, allow_write=plan) is not None
+        assert path_denial(tool, {"file_path": str(cwd / "src" / "app.py")}, cwd, allow_write=plan) is not None
+        assert path_denial(tool, {"file_path": "src/app.py"}, cwd) is None  # the coder still edits the repo
+    assert path_denial("NotebookEdit", {"notebook_path": "a.ipynb"}, cwd, allow_write=plan) is not None
+    assert path_denial("Read", {"file_path": "src/app.py"}, cwd, allow_write=plan) is None  # it still reads code
+    assert path_denial("Grep", {"path": "src"}, cwd, allow_write=plan) is None
+
+
+def test_fallback_prefers_a_real_plan_file(tmp_path: Path):
+    from mifal.runtime.executor import fallback_plan
+
+    plan = tmp_path / "plan.md"
+    plan.write_text(LONG)
+    out, source = fallback_plan(plan, "I wrote the plan to plan.md. " * 20)  # a long final message, not the plan
+    assert source == "plan.md" and out is not None and out.plan_md == LONG.strip()
+    plan.write_text("placeholder")
+    out, source = fallback_plan(plan, LONG)
+    assert source == "its text" and out is not None and out.plan_md == LONG
+    assert fallback_plan(plan, "placeholder")[0] is None
+    assert fallback_plan(tmp_path / "missing.md", "")[0] is None

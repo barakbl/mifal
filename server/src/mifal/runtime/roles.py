@@ -244,7 +244,8 @@ def normalize_planner(out: Any, options: list[str], max_research: int) -> tuple[
 
 
 PLAN_MIN = 300
-SUMMARY_MIN = 40
+#: a real verdict may be terse ("No UI changes."): only an empty summary or a stub word counts as missing
+SUMMARY_MIN = 1
 DIAGNOSIS_MIN = 80
 _STUB_RE = re.compile(r"(?:placeholder|todo|tbd|n/a|\.\.\.|…|see above|same as before)[\s.!]*", re.IGNORECASE)
 
