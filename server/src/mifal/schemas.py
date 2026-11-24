@@ -1047,6 +1047,8 @@ class TracePage(BaseModel):
 
 class RetryRequest(BaseModel):
     mode: Literal["scratch", "resume"]
+    #: resume only: the earlier run of this issue to resume from (None = the latest run)
+    from_seq: int | None = Field(None, ge=1)
 
 
 class ValidationIssue(BaseModel):
