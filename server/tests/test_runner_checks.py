@@ -143,6 +143,25 @@ def test_lingering_background_child_does_not_hang(tmp_path: Path, monkeypatch: p
     assert res.status == "pass" and time.monotonic() - t < 15
 
 
+def test_lingering_background_child_does_not_hang_shell_or_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Same for worktree setup and the explorer's install: the command's own exit ends the wait, not its pipes."""
+    from mifal.runtime import checks_runner
+    from mifal.runtime.checks_runner import run_shell
+    monkeypatch.setattr(checks_runner, "_DRAIN_TIMEOUT_S", 0.5)
+    t = time.monotonic()
+    res = asyncio.run(run_shell("sleep 60 & echo ready", cwd=tmp_path, env={}, timeout_s=20))
+    assert res.exit_code == 0 and not res.timed_out and "ready" in res.output
+    assert time.monotonic() - t < 15
+
+    from mifal.explorer import run_install
+    t = time.monotonic()
+    code, output, error = asyncio.run(run_install("sleep 60 & echo installed", tmp_path, {}, 20))
+    assert code == 0 and error is None and "installed" in output
+    assert time.monotonic() - t < 15
+
+
 def test_log_cap_keeps_tail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from mifal.runtime import checks_runner
     monkeypatch.setattr(checks_runner, "LOG_CAP_BYTES", 1000)

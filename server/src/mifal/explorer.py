@@ -30,6 +30,7 @@ from . import profile as profile_mod
 from .agents import parse_frontmatter
 from .checks import scan_checks
 from .config import Project
+from .runtime.checks_runner import wait_exited
 from .runtime.paths import EXPLORE_TICKET, RuntimePaths, slugify
 from .schemas import (
     ExploreResult,
@@ -617,14 +618,13 @@ async def run_install(command: str, cwd: Path, env: dict[str, str], timeout_s: i
     async def kill() -> None:
         with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(proc.pid, signal.SIGKILL)
-        if proc.returncode is None:
-            await proc.wait()
+        await wait_exited(proc)
 
     reader = asyncio.create_task(drain())
     error: str | None = None
     try:
         try:
-            await asyncio.wait_for(proc.wait(), timeout=timeout_s)
+            await asyncio.wait_for(wait_exited(proc), timeout=timeout_s)
         except asyncio.TimeoutError:
             error = f"timeout after {timeout_s}s"
             await kill()
