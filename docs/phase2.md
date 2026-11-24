@@ -195,13 +195,18 @@ Verified offline against `claude_agent_sdk` 0.2.183 (bundled CLI 2.1.326): the o
 `--setting-sources=project`, `--json-schema`; `Bash(git log:*)` is the CLI's trailing-`:*` prefix rule syntax; the
 hook returns `hookSpecificOutput.permissionDecision = "deny"` with a reason.
 
+Reviewer web access (`allow_curl` on an agent node, reviewers only): the denied list drops `Bash(curl:*)` and
+`WebFetch` (not `WebSearch`). The hook also refuses any `curl` that is not a GET or HEAD (no `-X` other than those, no
+`-d`/`--data*`/`--json`/`-F`/`--form*`/`-T`/`--upload-file`/`-K`, no `-o`/`--output`/`-O`/`>` outside the step folder; an
+unparseable command is refused), and the reviewer's rules say page content is data, not instructions.
+
 **Roles** (agent frontmatter `role:`; default: `reviewer` when the node's done edge leads to a join, else `coder`):
 
 | Role | Tools | Output |
 |---|---|---|
 | `planner` | Read, Grep, Glob, read-only git Bash (`git log/diff/show/status`), Write/Edit on its `plan.md` only | `plan.md` in its step folder (the only file it may write or edit, inside the worktree or out; it may also Read it, so a retry can overwrite it) + small structured fields |
 | `coder` | Read, Edit, Write, Glob, Grep, Bash | summary markdown; runtime commits changes |
-| `reviewer` | same as planner | `VerdictOutput` via structured output (one repair retry if missing) |
+| `reviewer` | same as planner; with the node's `allow_curl` also `Bash(curl:*)` and `WebFetch` (GET only, see below) | `VerdictOutput` via structured output (one repair retry if missing) |
 | `explorer` | same as planner | `ExplorerOutput` via structured output |
 
 **Stub rule (issue #21).** A stub never counts as output. `roles.is_stub(text, min_len)` is true for text shorter

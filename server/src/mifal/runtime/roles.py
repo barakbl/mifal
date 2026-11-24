@@ -63,8 +63,11 @@ def resolve_role(node: AgentNode, graph: WorkflowGraph | None, meta: AgentMeta |
 PLANNER_PLAN_TOOLS: list[str] = ["Write", "Edit"]
 
 
-def tools_for(role: AgentRole, meta: AgentMeta | None) -> list[str]:
+def tools_for(role: AgentRole, meta: AgentMeta | None, allow_curl: bool = False) -> list[str]:
+    """The role's tools. `allow_curl` is honoured only for the reviewer: it adds `Bash(curl:*)` and `WebFetch`."""
     tools = _base_tools_for(role, meta)
+    if role == "reviewer" and allow_curl:
+        tools += [t for t in (CURL_TOOL, "WebFetch") if t not in tools]
     if role == "planner":
         tools += [t for t in PLANNER_PLAN_TOOLS if t not in tools]
     return tools
@@ -280,7 +283,10 @@ def research_tools(allow_curl: bool) -> list[str]:
 
 
 def denied_tools_for(role: AgentRole, *, allow_curl: bool = False) -> list[str]:
-    """DENIED_TOOLS minus what the role is granted (researcher: web tools, and curl when allowed)."""
+    """DENIED_TOOLS minus what the role is granted (researcher: web tools, and curl when allowed; reviewer: curl and
+    WebFetch when allowed)."""
+    if role == "reviewer" and allow_curl:
+        return [t for t in DENIED_TOOLS if t not in (CURL_TOOL, "WebFetch")]
     if role != "researcher":
         return list(DENIED_TOOLS)
     granted = set(RESEARCH_WEB_TOOLS) | ({CURL_TOOL} if allow_curl else set())

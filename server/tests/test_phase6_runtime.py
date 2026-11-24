@@ -260,7 +260,7 @@ def test_coders_and_reviewers_are_told_not_to_rerun_the_whole_suite(project):
     from mifal.runtime.brief import _system_prompt
 
     def system(role: str) -> str:
-        return _system_prompt(SimpleNamespace(role=role, project=project, agent_body=""))  # type: ignore[arg-type]
+        return _system_prompt(SimpleNamespace(role=role, project=project, agent_body="", node=None))  # type: ignore[arg-type]
 
     assert "Run only the tests that cover what you changed" in system("coder")
     assert "Do not run the test suite" in system("reviewer")

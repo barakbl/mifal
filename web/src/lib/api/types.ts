@@ -61,6 +61,8 @@ export interface AgentNode extends BaseNode {
   model: string | null
   /** phase 5: null = agent frontmatter `effort`, else the default_effort setting, else the model default */
   effort?: Effort | null
+  /** issue #26: read-only web access (curl GET, WebFetch); honoured only for reviewers. Absent in old workflows = false */
+  allow_curl?: boolean
   /** issue #25: git pathspec globs (e.g. "web/**"); the step is skipped when no changed file matches. null = always */
   paths?: string[] | null
 }

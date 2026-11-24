@@ -261,3 +261,15 @@ describe('phase 5 nodes', () => {
     expect(pasted.find((n) => n.type === 'research')).toMatchObject({ max_agents: 10, name: 'Research 2' })
   })
 })
+
+describe('agent node allow_curl', () => {
+  it('keeps the flag on updateNode, and an agent node without the field loads', () => {
+    const store = createEditorStore(sampleGraph())
+    const id = store.getState().graph.nodes.find((n) => n.type === 'agent')!.id
+    expect(store.getState().graph.nodes.find((n) => n.id === id)).not.toHaveProperty('allow_curl')
+    store.getState().updateNode(id, { allow_curl: true })
+    expect(store.getState().graph.nodes.find((n) => n.id === id)).toMatchObject({ allow_curl: true })
+    store.getState().updateNode(id, { allow_curl: false })
+    expect(store.getState().graph.nodes.find((n) => n.id === id)).toMatchObject({ allow_curl: false })
+  })
+})

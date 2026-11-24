@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import os
 import re
+import shlex
 import tempfile
 import time
 from collections.abc import Iterable, Sequence
@@ -122,7 +123,132 @@ def path_denial(
     return None
 
 
-def bash_denial(command: str, cwd: Path | None = None) -> str | None:
+_CURL_WORD_RE = re.compile(r"(?<![\w.-])curl(?![\w-])")
+_CURL_PUNCT = frozenset(";&|()")
+#: short options that take a value (the rest of the cluster, or the next word)
+_CURL_SHORT_VALUE = frozenset("AbcCdDeEFHKmoPQrtTuUwxXyYz")
+#: long options that send a body, run a config file or otherwise stop the call being a plain GET
+_CURL_LONG_DENIED = ("--data", "--json", "--form", "--upload-file", "--config", "--post", "--remote-name")
+#: options whose value is a file curl writes
+_CURL_LONG_OUTPUT = ("--output", "--output-dir", "--dump-header", "--cookie-jar", "--stderr", "--trace", "--libcurl")
+_CURL_READ_ONLY_METHODS = {"GET", "HEAD"}
+
+
+def _curl_write_denial(target: str, step_dir: Path | None, cwd: Path | None) -> str | None:
+    if target in ("-", "/dev/null"):
+        return None
+    if step_dir is None or any(c in target for c in "$`*?"):
+        return f"curl may write only inside the step folder, not to {target!r}."
+    p = Path(os.path.expanduser(target))
+    resolved = (p if p.is_absolute() else (cwd or step_dir) / p).resolve()
+    if _under(resolved, [step_dir]):
+        return None
+    return f"curl may write only inside the step folder ({step_dir}), not to {target!r}."
+
+
+def _curl_method_denial(value: str) -> str | None:
+    if value.upper() in _CURL_READ_ONLY_METHODS:
+        return None
+    return f"curl is read-only here: only GET (or HEAD), not -X {value}."
+
+
+def _curl_args_denial(args: list[str], step_dir: Path | None, cwd: Path | None) -> str | None:
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        i += 1
+        if arg.startswith("--"):
+            name, eq, value = arg.partition("=")
+            if name == "--request":
+                if not eq and i < len(args):
+                    value, i = args[i], i + 1
+                reason = _curl_method_denial(value)
+                if reason:
+                    return reason
+            elif name.startswith(_CURL_LONG_DENIED):
+                return f"curl is read-only here: {name} is not allowed (GET only)."
+            elif name in _CURL_LONG_OUTPUT:
+                if not eq and i < len(args):
+                    value, i = args[i], i + 1
+                reason = _curl_write_denial(value, step_dir, cwd)
+                if reason:
+                    return reason
+            continue
+        if not arg.startswith("-") or arg == "-":
+            continue
+        for pos, ch in enumerate(arg[1:], start=1):
+            if ch == "O":
+                return "curl is read-only here: -O (remote name) is not allowed; use -o inside the step folder."
+            if ch not in _CURL_SHORT_VALUE:
+                continue
+            value = arg[pos + 1:]
+            if not value and i < len(args):
+                value, i = args[i], i + 1
+            if ch in "dFTK":
+                return f"curl is read-only here: -{ch} is not allowed (GET only)."
+            if ch == "X":
+                reason = _curl_method_denial(value)
+            elif ch in "ocD":
+                reason = _curl_write_denial(value, step_dir, cwd)
+            else:
+                reason = None
+            if reason:
+                return reason
+            break  # the rest of the cluster was the value
+    return None
+
+
+def _curl_segments(command: str) -> list[tuple[list[str], list[str]]]:
+    """(words, redirect targets) per simple command; `;`, `&`, `|`, `(`, `)`, newlines and backticks separate them.
+    Raises ValueError when the command cannot be tokenised (an unterminated quote)."""
+    lexer = shlex.shlex(command.replace("\n", " ; ").replace("`", " ( "), posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    segments: list[tuple[list[str], list[str]]] = [([], [])]
+    tokens = list(lexer)
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        i += 1
+        if tok and set(tok) <= _CURL_PUNCT:
+            if segments[-1] != ([], []):
+                segments.append(([], []))
+        elif ">" in tok and set(tok) <= set("<>&"):  # `>`, `>>`, `&>`, `>&`, `2>&1`'s `>&`
+            if i < len(tokens) and not tokens[i].isdigit() and not tokens[i].startswith("&"):
+                segments[-1][1].append(tokens[i])
+            i += 1 if i < len(tokens) else 0
+        else:
+            segments[-1][0].append(tok)
+    return segments
+
+
+def curl_denial(command: str, step_dir: Path | None = None, cwd: Path | None = None) -> str | None:
+    """Reason to deny a shell command that runs `curl` as anything but a GET (or HEAD), else None.
+
+    Refuses `-X` other than GET/HEAD, any request body (`-d`, `--data*`, `--json`, `-F`, `--form*`, `-T`,
+    `--upload-file`), config files (`-K`), and any file write (`-o`, `-O`, `>`) outside `step_dir`. A command it cannot
+    parse is denied. Only meaningful when curl was granted at all: other roles already have it denied."""
+    if not _CURL_WORD_RE.search(command):
+        return None
+    try:
+        segments = _curl_segments(command)
+    except ValueError:
+        return "curl command could not be parsed; write it as a plain GET."
+    for words, redirects in segments:
+        for idx, word in enumerate(words):
+            if " " in word and _CURL_WORD_RE.search(word):  # `bash -c "curl ..."`: look inside the string
+                reason = curl_denial(word, step_dir, cwd)
+            elif word.rsplit("/", 1)[-1] == "curl":
+                reason = _curl_args_denial(words[idx + 1:], step_dir, cwd)
+                for target in redirects:
+                    reason = reason or _curl_write_denial(target, step_dir, cwd)
+            else:
+                continue
+            if reason:
+                return reason
+    return None
+
+
+def bash_denial(command: str, cwd: Path | None = None, curl_dir: Path | None = None) -> str | None:
     if _GIT_PUSH_RE.search(command):
         return "git push is not allowed; the runtime pushes the branch."
     if _GH_RE.search(command):
@@ -133,27 +259,29 @@ def bash_denial(command: str, cwd: Path | None = None) -> str | None:
             scrubbed = scrubbed.replace(form, ".")
     if _MIFAL_WRITE_RE.search(scrubbed):
         return ".mifal/ is managed by the runtime; do not cd into it or write to it."
-    return None
+    return curl_denial(command, curl_dir, cwd)
 
 
 def tool_denial(
     tool_name: str, tool_input: dict[str, Any], cwd: Path, read_dirs: Sequence[Path] = (),
-    allow_write: Path | None = None,
+    allow_write: Path | None = None, curl_dir: Path | None = None,
 ) -> str | None:
     if tool_name in _SHELL_TOOLS:
-        return bash_denial(str(tool_input.get("command", "")), cwd)
+        return bash_denial(str(tool_input.get("command", "")), cwd, curl_dir)
     if tool_name in _PATH_TOOLS:
         return path_denial(tool_name, tool_input, cwd, read_dirs, allow_write)
     return None
 
 
-def make_pre_tool_use_hook(cwd: Path, read_dirs: Sequence[Path] = (), allow_write: Path | None = None) -> Any:
+def make_pre_tool_use_hook(
+    cwd: Path, read_dirs: Sequence[Path] = (), allow_write: Path | None = None, curl_dir: Path | None = None,
+) -> Any:
     """A `PreToolUse` hook callback that denies tool calls rejected by `tool_denial`."""
 
     async def hook(input_data: Any, tool_use_id: str | None, context: Any) -> dict[str, Any]:
         reason = tool_denial(
             str(input_data.get("tool_name", "")), input_data.get("tool_input") or {}, cwd, read_dirs,
-            allow_write,
+            allow_write, curl_dir,
         )
         if reason is None:
             return {}
@@ -329,7 +457,7 @@ def build_options(req: AgentRequest) -> ClaudeAgentOptions:
         plugins=_brain_plugins(),
         # MIFAL_AGENT: the mifal-brain hooks skip mifal's agents (the briefing is in the prompt already)
         env={**masked_markers(), **req.env, "MIFAL_AGENT": "1"},
-        hooks={"PreToolUse": [HookMatcher(matcher=_HOOK_MATCHER, hooks=[make_pre_tool_use_hook(req.cwd, req.read_dirs, plan_path)])]},
+        hooks={"PreToolUse": [HookMatcher(matcher=_HOOK_MATCHER, hooks=[make_pre_tool_use_hook(req.cwd, req.read_dirs, plan_path, req.step_dir)])]},
         output_format={"type": "json_schema", "schema": req.output_schema} if req.output_schema else None,
         **extra,
     )

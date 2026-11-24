@@ -146,6 +146,33 @@ def test_observer_forwards_retry_and_explore(tmp_path):
     run(main())
 
 
+def test_run_until_idle_waits_for_a_taken_request(tmp_path):
+    """take_requests deletes a request's file before it is handled; idle must not be declared in between."""
+    async def main():
+        h = Harness(tmp_path, checks=__import__("engine_stubs").ScriptedChecks({"run-tests.sh": ["fail"]}))
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        h.checks.results = {}
+        handle = h.rt._handle_request
+
+        async def slow_handle(r):
+            await asyncio.sleep(0.5)  # a slow runner: the file is gone, the retry not queued yet
+            await handle(r)
+
+        h.rt._handle_request = slow_handle  # type: ignore[method-assign]
+        obs = h.make_runtime(mode="headless")
+        await obs.start()
+        await obs.retry_issue(n, "scratch")
+        await wait_for(lambda: not list(h.paths.requests_dir.glob("*.json")), 5)
+        await h.rt.run_until_idle(60)
+        assert h.record(n, 2).status == "succeeded"
+        await obs.stop()
+        await h.rt.stop()
+
+    run(main())
+
+
 def test_lock_stale_takeover_and_live_owner(tmp_path):
     from mifal.config import load_project
     from mifal.initialize import seed_repo

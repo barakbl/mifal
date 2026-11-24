@@ -10,7 +10,7 @@ def test_seed_agents_listed(client):
     by_file = {a["file"]: a for a in r.json()}
     assert set(by_file) == {
         "agent-planner.md", "agent-coder.md", "agent-reviewer.md",
-        "agent-ui.md", "agent-ux.md", "agent-security.md", "agent-explorer.md", "agent-researcher.md",
+        "agent-ui.md", "agent-ux.md", "agent-security.md", "agent-explorer.md", "agent-researcher.md", "agent-data.md",
     }
     p = by_file["agent-planner.md"]
     assert p["name"] == "Planner" and p["model"] == "claude-sonnet-5-5" and p["description"]

@@ -188,6 +188,8 @@ class Runtime:
         self._started = False
         self._loops: list[asyncio.Task[None]] = []
         self._run_tasks: dict[tuple[str, int], asyncio.Task[None]] = {}
+        #: control requests taken from disk (their files are gone) but not handled yet
+        self._requests_in_flight = 0
         self._executors: dict[tuple[str, int], RunExecutor] = {}
         self._wake = asyncio.Event()
         #: one sync pass at a time (sync_now). Issue mutations never wait for it (a pass can take a minute of GitHub
@@ -759,13 +761,17 @@ class Runtime:
     # ---- control requests (observer -> owner) ----------------------------------------------
 
     async def _consume_requests(self) -> None:
-        for req in await asyncio.to_thread(take_requests, self.paths):
-            try:
-                await self._handle_request(req)
-            except (LookupError, ValueError) as exc:
-                log.info("control request %s (%s) ignored: %s", req.id, req.action, exc)
-            except Exception:
-                log.exception("control request %s failed", req.id)
+        self._requests_in_flight += 1
+        try:
+            for req in await asyncio.to_thread(take_requests, self.paths):
+                try:
+                    await self._handle_request(req)
+                except (LookupError, ValueError) as exc:
+                    log.info("control request %s (%s) ignored: %s", req.id, req.action, exc)
+                except Exception:
+                    log.exception("control request %s failed", req.id)
+        finally:
+            self._requests_in_flight -= 1
 
     async def _handle_request(self, req: ControlRequest) -> None:
         if req.action == "cancel" and req.number is not None:
@@ -801,7 +807,8 @@ class Runtime:
 
     async def run_until_idle(self, timeout: float = 60) -> None:
         deadline = time.monotonic() + timeout
-        while self.index.active() or self._run_tasks:
+        # a taken request (a retry, an explore) has no run yet: wait for it, or the queue it adds is missed
+        while self.index.active() or self._run_tasks or self._requests_in_flight:
             if time.monotonic() > deadline:
                 raise TimeoutError("runs are still queued or running")
             await asyncio.sleep(0.05)
