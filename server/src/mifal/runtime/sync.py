@@ -245,17 +245,23 @@ class Syncer:
         return to_label
 
     async def _refresh_closed(self, gh: GitHub, open_numbers: set[int]) -> None:
-        """Cached rows that are no longer open: keep them (as closed) only when they have runs."""
+        """Cached rows that are no longer open: keep them (as closed) only when they have runs.
+
+        Only an issue that closed since the last pass is read from GitHub. Re-reading every closed issue cost two
+        calls each on every pass, and with a few dozen closed issues that used up the hourly API quota. The local
+        cleanup (no claim, no queue position) still runs on every pass.
+        """
         with Session(self.rt.engine) as s:
             rows = [r for r in s.exec(select(IssueRow)).all() if r.number not in open_numbers]
             stale = [r.number for r in rows]
-            newly_closed = any(r.state != "closed" for r in rows if self._may_touch(r.number))
+            just_closed = {r.number for r in rows if r.state != "closed"}
+            newly_closed = any(self._may_touch(n) for n in just_closed)
         for number in stale:
             if not self._may_touch(number):
                 continue
             has_runs = bool(self.rt.paths.list_seqs(str(number)))
             detail: GhIssueDetail | None = None
-            if has_runs:
+            if has_runs and number in just_closed:
                 try:
                     detail = await asyncio.to_thread(gh.get_issue, number)
                 except Exception as exc:  # not found / transient: fall back to marking it closed locally

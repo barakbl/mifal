@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { BotMessageSquareIcon, CheckIcon, ClockIcon, LoaderCircleIcon, PlayIcon, PlusIcon, SendIcon, SparklesIcon, XIcon } from 'lucide-react'
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
@@ -9,11 +9,11 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
-import { useCreateIssue, useDraftChat } from '@/hooks/use-runtime'
+import { useCreateIssue, useDraftChat, useUpdateIssue } from '@/hooks/use-runtime'
 import { MOD_LABEL } from '@/hooks/use-hotkey'
 import type { DraftProposal } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
-import { buildBody, draftFromProposal, EMPTY_DRAFT, isDirty, type TicketDraft } from './ticket-template'
+import { buildBody, draftFromIssue, draftFromProposal, EMPTY_DRAFT, isDirty, sameDraft, type TicketDraft } from './ticket-template'
 
 interface ChatItem {
   role: 'user' | 'assistant'
@@ -25,14 +25,21 @@ interface ChatItem {
 
 const MAX_TITLE = 256
 
-/** The board's "New ticket": a template form, three ways to save it and a chat with the planner. */
+/** An existing issue the dialog edits (the planner chat on an existing ticket). */
+export interface EditableIssue { number: number; title: string; body: string }
+
+/**
+ * The board's "New ticket": a template form, three ways to save it and a chat with the planner. With `issue` it
+ * edits that ticket instead: the form starts from its current fields and one "Save changes" updates it in place.
+ */
 export function NewTicketDialog({
-  open, onOpenChange, workflow,
+  open, onOpenChange, workflow, issue,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   /** the board's workflow: "Save & start" claims the ticket for it */
   workflow: string | null
+  issue?: EditableIssue
 }) {
   const [draft, setDraft] = useState<TicketDraft>(EMPTY_DRAFT)
   const [chatOpen, setChatOpen] = useState(false)
@@ -40,9 +47,13 @@ export function NewTicketDialog({
   const [items, setItems] = useState<ChatItem[]>([])
   const [confirmClose, setConfirmClose] = useState(false)
   const create = useCreateIssue()
+  const update = useUpdateIssue()
   const chat = useDraftChat()
+  const editing = issue !== undefined
+  const initial = useMemo(() => (issue ? draftFromIssue(issue.title, issue.body) : EMPTY_DRAFT), [issue?.number, issue?.title, issue?.body])
   const titleOk = draft.title.trim().length > 0
-  const busy = create.isPending
+  const busy = create.isPending || update.isPending
+  const changed = editing ? !sameDraft(draft, initial) : isDirty(draft)
   // blank items are dropped from the body, so only a non-blank criterion counts
   const acceptanceOk = draft.acceptance.some((a) => a.trim())
   const [acceptanceError, setAcceptanceError] = useState(false)
@@ -51,19 +62,20 @@ export function NewTicketDialog({
   // a fresh form every time the dialog opens
   useEffect(() => {
     if (open) {
-      setDraft(EMPTY_DRAFT)
+      setDraft(initial)
       setAcceptanceError(false)
       setItems([])
-      setChatOpen(false)
+      setChatOpen(editing)
       setPane('form')
       create.reset()
+      update.reset()
       chat.reset()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
 
   const close = () => onOpenChange(false)
-  const requestClose = () => (isDirty(draft) && !busy ? setConfirmClose(true) : close())
+  const requestClose = () => (changed && !busy ? setConfirmClose(true) : close())
 
   const save = (start: boolean) => {
     if (!titleOk || busy) return
@@ -75,6 +87,11 @@ export function NewTicketDialog({
       { title: draft.title.trim(), body: buildBody(draft), start, workflow },
       { onSuccess: close },
     )
+  }
+
+  const saveChanges = () => {
+    if (!issue || !titleOk || !changed || busy) return
+    update.mutate({ number: issue.number, title: draft.title.trim(), body: buildBody(draft) }, { onSuccess: close })
   }
 
   const send = (text: string) => {
@@ -127,14 +144,17 @@ export function NewTicketDialog({
           onKeyDown={(e) => {
             if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !(e.target as HTMLElement).closest('[data-chat-input]')) {
               e.preventDefault()
-              save(true)
+              if (editing) saveChanges()
+              else save(true)
             }
           }}
         >
           <DialogHeader className="gap-1 border-b p-4 pr-12 sm:p-5 sm:pr-14">
-            <DialogTitle className="text-base font-semibold">New ticket</DialogTitle>
+            <DialogTitle className="text-base font-semibold">{editing ? `Edit ticket #${issue.number}` : 'New ticket'}</DialogTitle>
             <DialogDescription>
-              Describe the work. Save it to start now, keep it for later, or ask the planner to tighten it up.
+              {editing
+                ? 'Change the fields or ask the planner to. Nothing is saved until you press Save changes.'
+                : 'Describe the work. Save it to start now, keep it for later, or ask the planner to tighten it up.'}
             </DialogDescription>
           </DialogHeader>
 
@@ -168,6 +188,7 @@ export function NewTicketDialog({
                 items={items}
                 pending={chat.isPending}
                 canReview={titleOk || isDirty(draft)}
+                editing={editing}
                 onSend={send}
                 onApply={apply}
               />
@@ -189,6 +210,20 @@ export function NewTicketDialog({
             <Button type="button" variant="ghost" onClick={requestClose} disabled={busy} className="max-sm:h-11">
               Cancel
             </Button>
+            {editing ? (
+              <Button
+                type="button"
+                onClick={saveChanges}
+                disabled={!titleOk || !changed || busy}
+                data-testid="ticket-save-changes"
+                title={`${MOD_LABEL}+Enter`}
+                className="max-sm:h-11"
+              >
+                {busy ? <LoaderCircleIcon className="animate-spin" /> : <CheckIcon />}
+                Save changes
+              </Button>
+            ) : (
+              <>
             <Button
               type="button"
               variant="outline"
@@ -211,6 +246,8 @@ export function NewTicketDialog({
               {busy && create.variables?.start === true ? <LoaderCircleIcon className="animate-spin" /> : <PlayIcon />}
               Save &amp; start
             </Button>
+              </>
+            )}
           </div>
         </DialogContent>
       </Dialog>
@@ -218,8 +255,8 @@ export function NewTicketDialog({
       <AlertDialog open={confirmClose} onOpenChange={setConfirmClose}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Discard this ticket?</AlertDialogTitle>
-            <AlertDialogDescription>What you wrote will be lost.</AlertDialogDescription>
+            <AlertDialogTitle>{editing ? 'Discard your changes?' : 'Discard this ticket?'}</AlertDialogTitle>
+            <AlertDialogDescription>{editing ? 'The ticket stays as it is.' : 'What you wrote will be lost.'}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Keep editing</AlertDialogCancel>
@@ -386,11 +423,12 @@ function TicketForm({
 }
 
 function ChatPanel({
-  items, pending, canReview, onSend, onApply, className,
+  items, pending, canReview, editing, onSend, onApply, className,
 }: {
   items: ChatItem[]
   pending: boolean
   canReview: boolean
+  editing: boolean
   onSend: (text: string) => void
   onApply: (index: number) => void
   className?: string
@@ -410,7 +448,7 @@ function ChatPanel({
         {items.length === 0 && (
           <div className="flex flex-col items-start gap-3 text-sm text-muted-foreground">
             <p>
-              The planner reads your draft, fixes typos, points out what is missing and suggests a cleaner version.
+              The planner reads your {editing ? 'ticket' : 'draft'}, fixes typos, points out what is missing and suggests a cleaner version.
               You decide whether to apply it.
             </p>
             <Button
@@ -418,11 +456,11 @@ function ChatPanel({
               variant="outline"
               size="sm"
               disabled={!canReview || pending}
-              onClick={() => onSend('Please review my draft.')}
+              onClick={() => onSend(editing ? 'Please review this ticket.' : 'Please review my draft.')}
               data-testid="ticket-chat-review"
               className="max-sm:h-10"
             >
-              <SparklesIcon /> Review my draft
+              <SparklesIcon /> {editing ? 'Review this ticket' : 'Review my draft'}
             </Button>
           </div>
         )}

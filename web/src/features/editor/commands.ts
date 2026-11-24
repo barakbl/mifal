@@ -1,6 +1,6 @@
 import { useMemo, useRef } from 'react'
 import {
-  Keyboard, LayoutDashboard, Map as MapIcon, Maximize, Redo2, Settings2, Undo2, Undo as RevertIcon, Upload, LocateFixed,
+  Keyboard, LayoutDashboard, MessageSquare, Map as MapIcon, Maximize, Redo2, Settings2, Undo2, Undo as RevertIcon, Upload, LocateFixed,
 } from 'lucide-react'
 import { useRegisterCommands, type Command } from '@/app/commands'
 import { useEditorActions } from './actions'
@@ -40,6 +40,7 @@ export function useEditorCommands() {
         { id: 'editor.autoLayout', title: 'Auto-layout', group: 'Editor', keywords: ['arrange', 'tidy', 'organize'], shortcut: [MOD_LABEL, '⇧', 'L'], icon: LayoutDashboard, run: () => void a().autoLayout() },
         { id: 'editor.publish', title: 'Publish new version…', group: 'Workflow', keywords: ['save', 'version', 'release'], shortcut: [MOD_LABEL, 'S'], icon: Upload, disabled: !canPublish, run: () => pp().requestPublish() },
         { id: 'editor.discard', title: 'Discard draft…', group: 'Workflow', keywords: ['revert', 'reset'], icon: RevertIcon, disabled: !hasDraft, run: () => pp().setConfirmDiscardOpen(true) },
+        { id: 'editor.chat', title: 'Chat about this workflow', group: 'Editor', keywords: ['ask', 'tips', 'improve', 'assistant', 'planner'], icon: MessageSquare, run: () => useEditorUi.getState().set({ chatOpen: !useEditorUi.getState().chatOpen }) },
         { id: 'editor.undo', title: 'Undo', group: 'Editor', shortcut: [MOD_LABEL, 'Z'], icon: Undo2, run: () => a().undo() },
         { id: 'editor.redo', title: 'Redo', group: 'Editor', shortcut: [MOD_LABEL, '⇧', 'Z'], icon: Redo2, run: () => a().redo() },
       )

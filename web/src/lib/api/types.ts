@@ -647,6 +647,7 @@ export interface ClaimIssueRequest { workflow: string }
 
 /** "New ticket" on the board: `start` claims it for `workflow` (lands in Ready), otherwise it stays in the Backlog */
 export interface CreateIssueRequest { title: string; body: string; start: boolean; workflow?: string | null }
+export interface UpdateIssueRequest { title: string; body: string }
 export interface CreatedIssue { number: number; url: string; started: boolean; workflow: string | null }
 export interface DraftChatMessage { role: 'user' | 'assistant'; content: string }
 export interface DraftProposal { title: string; summary: string; acceptance: string[]; context: string }
@@ -658,6 +659,9 @@ export interface DraftChatRequest {
   messages: DraftChatMessage[]
 }
 export interface DraftChatResponse { reply: string; proposal: DraftProposal | null }
+/** the workflow editor's chat: the client sends the graph it is editing; `proposal` is a complete edited graph to apply */
+export interface WorkflowChatRequest { graph: WorkflowGraph; messages: DraftChatMessage[] }
+export interface WorkflowChatResponse { reply: string; proposal: WorkflowGraph | null }
 export interface RetryRequest { mode: 'scratch' | 'resume'; from_seq?: number | null }
 
 /** The run page's chat: the orchestrator answers and may propose actions, which the person confirms */

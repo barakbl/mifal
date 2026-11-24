@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -18,6 +19,7 @@ from ..runtime.ports import (
     GhReview,
     GhReviewComment,
     GitHubError,
+    GitHubRateLimited,
     LabelSpec,
     RepoInfo,
 )
@@ -90,7 +92,10 @@ class GhCliGitHub:
         except subprocess.TimeoutExpired as e:
             raise GitHubError(f"GitHub request timed out after {self._timeout:g}s ({method} {path})") from e
         if proc.returncode != 0:
-            raise self._error(method, path, proc.stdout, proc.stderr)
+            err = self._error(method, path, proc.stdout, proc.stderr)
+            if isinstance(err, GitHubRateLimited):
+                err.reset_at = self._core_reset()
+            raise err
         text = proc.stdout.strip()
         if not text:
             return None
@@ -125,11 +130,25 @@ class GhCliGitHub:
         text = message or _tail(detail) or "request failed"
         if status == 404:
             return _NotFound(f"GitHub returned HTTP 404 for {method} {path}: {text}")
+        if status in (403, 429, None) and "rate limit" in f"{message} {detail}".lower():
+            return GitHubRateLimited(f"GitHub rate limit exceeded ({method} {path}): {text}")
         if status is not None:
             return GitHubError(f"GitHub returned HTTP {status} for {method} {path}: {text}")
-        if "rate limit" in detail.lower():
-            return GitHubError(f"GitHub rate limit exceeded: {text}")
         return GitHubError(f"gh api {method} {path} failed: {text}")
+
+    def _core_reset(self) -> datetime | None:
+        """When the REST quota refills, if it is used up. `GET rate_limit` itself does not count against it. None when
+        the quota is not empty (a secondary rate limit, which clears within a minute) or the call fails."""
+        try:
+            proc = subprocess.run(
+                [self._gh, "api", "-X", "GET", "rate_limit"], capture_output=True, text=True, timeout=self._timeout, cwd=self._cwd
+            )
+            core = json.loads(proc.stdout)["resources"]["core"]
+            if proc.returncode != 0 or int(core["remaining"]) > 0:
+                return None
+            return datetime.fromtimestamp(int(core["reset"]), timezone.utc)
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+            return None
 
     def _get(self, path: str, paginate: bool = False) -> Any:
         return self._run("GET", path, paginate=paginate)
@@ -271,8 +290,11 @@ class GhCliGitHub:
             self.create_comment(number, comment)
         self._run("PATCH", self._repo_path(f"issues/{number}"), {"state": "closed", "state_reason": "completed"})
 
+    def update_issue(self, number: int, title: str, body: str) -> None:
+        self._run("PATCH", self._repo_path(f"issues/{number}"), {"title": title, "body": body})
+
     def find_pr(self, head: str) -> GhPr | None:
-        raw = self._get(self._repo_path(f"pulls?state=all&per_page={_PER_PAGE}&head={quote(f'{self._owner}:{head}', safe='')}"))
+        raw =self._get(self._repo_path(f"pulls?state=all&per_page={_PER_PAGE}&head={quote(f'{self._owner}:{head}', safe='')}"))
         prs = [d for d in raw or [] if (d.get("head") or {}).get("ref") == head]
         if not prs:
             return None

@@ -61,6 +61,34 @@ def test_unknown_workflow_is_404(live):
     assert live.post(f"{R}/issues", json={"title": "x", "workflow": "nope"}).status_code == 404
 
 
+def test_patch_updates_the_issue_in_place(live):
+    created = live.post(f"{R}/issues", json={"title": "Old", "body": "old body", "workflow": "default"}).json()
+    n = created["number"]
+    count = len(_fake(live).state.issues)
+    res = live.patch(f"{R}/issues/{n}", json={"title": "  New   title ", "body": "## Summary\nnew\n"})
+    assert res.status_code == 200, res.text
+    issue = _fake(live).get_issue(n)
+    assert issue.title == "New title" and issue.body == "## Summary\nnew"
+    assert len(_fake(live).state.issues) == count
+    cards = live.get(f"{R}/workflows/default/board").json()["cards"]
+    assert next(c for c in cards if c["number"] == n)["title"] == "New title"
+
+
+def test_patch_unknown_issue_is_404(live):
+    assert live.patch(f"{R}/issues/9999", json={"title": "x"}).status_code == 404
+
+
+@pytest.mark.parametrize("title", ["", "   "])
+def test_patch_empty_title_is_422(live, title):
+    assert live.patch(f"{R}/issues/1", json={"title": title}).status_code == 422
+
+
+def test_patch_without_github_is_409(live):
+    runtime = ctx_of(live).runtime
+    runtime.ports.github = None
+    assert live.patch(f"{R}/issues/1", json={"title": "x"}).status_code == 409
+
+
 def test_chat_returns_a_proposal_in_fake_mode(live):
     res = live.post(f"{R}/issues/draft/chat", json={"title": "fix teh login", "summary": "it breaks", "messages": []})
     assert res.status_code == 200, res.text
