@@ -1146,8 +1146,10 @@ class RunExecutor:
             extra = {"invalid_message": REVIEWER_INVALID}
         else:
             parse = _parse_planner
+        curl = reviewer and node.allow_curl  # read-only web access, honoured only for reviewers
         result, parsed = await self._call_agent(
-            step, brief=brief, role=role, meta=meta, cwd=self.worktree, schema=schema, parse=parse, **extra,
+            step, brief=brief, role=role, meta=meta, cwd=self.worktree, schema=schema, parse=parse,
+            tools=tools_for(role, meta, allow_curl=curl), disallowed=denied_tools_for(role, allow_curl=curl), **extra,
         )
         step_dir = self.paths.step_dir(r.ticket, r.seq, step.id)
         outcome: Outcome = "done"

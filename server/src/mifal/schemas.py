@@ -68,6 +68,8 @@ class AgentNode(_BaseNode):
     model: str | None = None
     #: phase 5: None = agent frontmatter `effort`, else the `default_effort` setting, else the model default
     effort: Effort | None = None
+    #: read-only web access (curl GET, WebFetch); honoured only for the reviewer role
+    allow_curl: bool = False
 
 
 class CheckNode(_BaseNode):

@@ -4,8 +4,8 @@ import { ReactFlowProvider } from '@xyflow/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeList, makeRepo, renderApp, stubMatchMedia } from '@/features/repos/testUtils'
 import { api } from '@/lib/api/client'
-import { EditorStoreContext } from '../lib/context'
-import { phase5Graph } from '../model/fixtures'
+import { EditorStoreContext, ViewContext } from '../lib/context'
+import { phase5Graph, sampleAgents } from '../model/fixtures'
 import { createEditorStore } from '../model/store'
 import { InspectorBody } from './Inspector'
 
@@ -167,5 +167,52 @@ describe('inspector: check node', () => {
     await user.click(await screen.findByTestId('inspector-check-select-option-2'))
     expect(node()).toMatchObject({ check_kind: null, check_id: 2 })
     expect(screen.queryByTestId('check-kind-note')).toBeNull()
+  })
+})
+
+describe('inspector: reviewer web access', () => {
+  function setupAgent(nodeId: string, agent: string, readOnly = false) {
+    const store = createEditorStore(phase5Graph())
+    store.getState().setAgents(sampleAgents)
+    store.getState().updateNode(nodeId, { agent })
+    store.getState().selectNode(nodeId)
+    renderApp(
+      <EditorStoreContext.Provider value={store}>
+        <ViewContext.Provider value={{ readOnly, version: readOnly ? 2 : null, diff: null, compare: { baseVersion: null, on: false, loading: false, toggle: () => {} } }}>
+          <ReactFlowProvider><InspectorBody /></ReactFlowProvider>
+        </ViewContext.Provider>
+      </EditorStoreContext.Provider>,
+      { path: '/r/widgets/workflows/dev', route: '/r/:repo/workflows/:id' },
+    )
+    return { store, node: () => store.getState().graph.nodes.find((n) => n.id === nodeId)! }
+  }
+
+  it('shows the switch on a reviewer node and toggles allow_curl', async () => {
+    const user = userEvent.setup()
+    const { node } = setupAgent('n_code', 'agent-reviewer.md')
+    const sw = await screen.findByRole('switch', { name: /Allow read-only web access \(curl GET\)/ })
+    expect(sw).not.toBeChecked()
+    expect(screen.getByText(/Reviewers can fetch live pages and APIs with GET/)).toBeInTheDocument()
+    await user.click(sw)
+    expect(node()).toMatchObject({ allow_curl: true })
+    await user.click(screen.getByTestId('inspector-allow-curl'))
+    expect(node()).toMatchObject({ allow_curl: false })
+  })
+
+  it('hides the switch on coder and planner nodes', async () => {
+    setupAgent('n_code', 'agent-coder.md')
+    await screen.findByTestId('inspector-agent-select')
+    expect(screen.queryByTestId('inspector-allow-curl')).not.toBeInTheDocument()
+  })
+
+  it('hides the switch on a planner node', async () => {
+    setupAgent('n_plan', 'agent-planner.md')
+    await screen.findByTestId('planner-help')
+    expect(screen.queryByTestId('inspector-allow-curl')).not.toBeInTheDocument()
+  })
+
+  it('is disabled in the read-only view', async () => {
+    setupAgent('n_code', 'agent-reviewer.md', true)
+    expect(await screen.findByTestId('inspector-allow-curl')).toHaveAttribute('aria-disabled', 'true')
   })
 })

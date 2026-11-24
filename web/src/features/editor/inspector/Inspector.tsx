@@ -19,7 +19,7 @@ import { useWorkflowType } from '../lib/queries'
 import { CHECK_KIND_LABEL, NODE_META, OUTCOME_COLOR } from '../lib/node-meta'
 import { OUTCOME_LABEL } from '../model/connection'
 import { useAgents, useChecks, useIssues } from '../lib/queries'
-import { canConnect, explicitRole, freeOutcomes, outcomesFor } from '../model/connection'
+import { canConnect, explicitRole, freeOutcomes, outcomesFor, resolveRole } from '../model/connection'
 import { countIssues } from '../model/validation'
 import { Combobox, type ComboOption } from './Combobox'
 import { MarkdownPreview } from './MarkdownPreview'
@@ -253,7 +253,8 @@ function FeedbackTargetField({ node, patch, id }: { node: Extract<WorkflowNode, 
   )
 }
 
-function AgentFields({ node, patch, idPrefix }: { node: Extract<WorkflowNode, { type: 'agent' }>; patch: (p: { agent?: string | null; model?: string | null; effort?: Effort | null }) => void; idPrefix: string }) {
+function AgentFields({ node, patch, idPrefix }: { node: Extract<WorkflowNode, { type: 'agent' }>; patch: (p: { agent?: string | null; model?: string | null; effort?: Effort | null; allow_curl?: boolean }) => void; idPrefix: string }) {
+  const { readOnly } = useView()
   const repo = useRepoId()
   const agents = useAgents()
   // explorer agents only run in the fixed explore pipeline, never in a workflow
@@ -270,6 +271,7 @@ function AgentFields({ node, patch, idPrefix }: { node: Extract<WorkflowNode, { 
   })
   const unknown = !!node.agent && !!agents.data && !selected
   const role = useEditor((st) => (node.agent ? explicitRole(node, st.agents) : null))
+  const isReviewer = useEditor((st) => resolveRole(st.graph, node, st.agents) === 'reviewer')
   return (
     <>
       <Field label="Agent" error={unknown ? `${node.agent} was not found in .mifal/agents.` : undefined}>
@@ -308,6 +310,22 @@ function AgentFields({ node, patch, idPrefix }: { node: Extract<WorkflowNode, { 
         <p className="text-xs text-muted-foreground">
           A Coder can also end with <span className="font-mono">no changes</span> when it changed nothing, for example to ask for verification.
         </p>
+      )}
+      {isReviewer && (
+        <div className="flex items-start gap-3 rounded-lg border bg-card p-3">
+          <div className="min-w-0 flex-1">
+            <label id={`${idPrefix}-curl-label`} className="text-sm font-medium">Allow read-only web access (curl GET)</label>
+            <p className="mt-0.5 text-xs text-muted-foreground">Reviewers can fetch live pages and APIs with GET. Off by default.</p>
+          </div>
+          <Switch
+            data-testid="inspector-allow-curl"
+            aria-labelledby={`${idPrefix}-curl-label`}
+            checked={node.allow_curl ?? false}
+            disabled={readOnly}
+            onCheckedChange={(v) => patch({ allow_curl: v })}
+            className="mt-0.5"
+          />
+        </div>
       )}
       {node.agent && (
         <section className="grid gap-1.5" aria-label="Prompt preview">
