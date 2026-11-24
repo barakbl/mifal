@@ -68,6 +68,8 @@ class AgentNode(_BaseNode):
     model: str | None = None
     #: phase 5: None = agent frontmatter `effort`, else the `default_effort` setting, else the model default
     effort: Effort | None = None
+    #: git pathspec globs (e.g. ["web/**"]): the step runs only when a changed file matches; None = always
+    paths: list[str] | None = None
 
 
 class CheckNode(_BaseNode):
@@ -246,6 +248,10 @@ class VerdictOutput(BaseModel):
     verdict: Verdict
     summary: str
     findings: list[Finding] = Field(default_factory=list)
+    #: the repo paths the reviewer opened beyond the diff, and the coder's claims it verified (and how);
+    #: required in the schema sent to the agent (roles.VERDICT_SCHEMA), defaulted here so old files load
+    files_read: list[str] = Field(default_factory=list)
+    claims_checked: list[str] = Field(default_factory=list)
 
 
 class DetectedCommand(BaseModel):
@@ -610,6 +616,8 @@ class RuntimeSettings(BaseModel):
     base_branch: str | None = Field(None, pattern=r"^[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}$")
     poll_interval_s: int = Field(30, ge=5, le=3600)
     max_concurrent: int = Field(3, ge=1, le=10)
+    #: check scripts running at once across every repo on this machine (runtime/check_slots.py)
+    max_concurrent_checks: int = Field(2, ge=1, le=20)
     default_model: str = Field("claude-sonnet-5-5", pattern=r"^[A-Za-z0-9][A-Za-z0-9._:\[\]/-]{0,99}$")
     default_effort: Effort | None = None  # phase 5
     limits: RuntimeLimits = Field(default_factory=RuntimeLimits)
@@ -664,6 +672,16 @@ class ResearchAgentRecord(BaseModel):
     sources: int = 0
 
 
+class ReviewDepth(BaseModel):
+    """What a reviewer step did, measured from its trace (runtime/depth.py)."""
+
+    tool_calls: int = 0
+    files_outside: list[str] = Field(default_factory=list)  # read beyond the diff's files and their tests
+    files_in_diff: list[str] = Field(default_factory=list)  # diff files it opened
+    changed_lines: int = 0
+    shallow: bool = False
+
+
 class StepRecord(BaseModel):
     schema_version: Literal[1] = 1
     id: str  # "04-coder"
@@ -706,6 +724,9 @@ class StepRecord(BaseModel):
     risk: Risk | None = None  # phase 5: planner steps
     agents: list[ResearchAgentRecord] = Field(default_factory=list)  # phase 5: research steps
     review: StepReview | None = None  # phase 5: User review steps
+    #: reviewer steps (issue #25): still shallow after the retry; the depth measured from the trace
+    shallow: bool = False
+    depth: ReviewDepth | None = None
 
 
 class Activation(BaseModel):
@@ -1026,6 +1047,8 @@ class TracePage(BaseModel):
 
 class RetryRequest(BaseModel):
     mode: Literal["scratch", "resume"]
+    #: resume only: the earlier run of this issue to resume from (None = the latest run)
+    from_seq: int | None = Field(None, ge=1)
 
 
 class ValidationIssue(BaseModel):
@@ -1085,7 +1108,7 @@ PHASE2_DEFAULTS: dict[str, object] = {
     "default_model": "claude-sonnet-5-5",
     "limits": RuntimeLimits().model_dump(),
 }
-DEFAULT_REPO_MAX_CONCURRENT = 3
+DEFAULT_REPO_MAX_CONCURRENT = 1
 
 
 class ChatSettings(BaseModel):
@@ -1119,7 +1142,9 @@ class GlobalSettings(BaseModel):
 
     poll_interval_s: int = Field(30, ge=5, le=3600)
     #: cap on concurrently running runs across every repo
-    max_concurrent_total: int = Field(5, ge=1, le=50)
+    max_concurrent_total: int = Field(2, ge=1, le=50)
+    #: check scripts (test suites, builds) running at once across every repo: each one can load every core
+    max_concurrent_checks: int = Field(2, ge=1, le=20)
     default_model: str = Field("claude-sonnet-5-5", pattern=MODEL_PATTERN)
     default_effort: Effort | None = None  # phase 5
     limits: RuntimeLimits = Field(default_factory=RuntimeLimits)
@@ -1235,7 +1260,7 @@ class RepoList(BaseModel):
     last_repo: str | None = None
     #: running runs across all repos vs the global cap
     running_total: int = 0
-    max_concurrent_total: int = 5
+    max_concurrent_total: int = 2
 
 
 class RepoConflict(BaseModel):

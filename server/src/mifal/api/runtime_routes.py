@@ -117,7 +117,7 @@ class RuntimeLike(Protocol):
 
     async def cancel_issue(self, number: int) -> RunSummary: ...
 
-    async def retry_issue(self, number: int, mode: str) -> RunSummary: ...
+    async def retry_issue(self, number: int, mode: str, from_seq: int | None = None) -> RunSummary: ...
     async def rerun_reviews(self, number: int) -> RunSummary: ...
 
     async def answer_review(
@@ -272,7 +272,7 @@ async def cancel_issue(number: IssueParam, request: Request) -> RunSummary:
 @router.post("/issues/{number}/retry")
 async def retry_issue(number: IssueParam, body: RetryRequest, request: Request) -> RunSummary:
     try:
-        return await _runtime(request).retry_issue(number, body.mode)
+        return await _runtime(request).retry_issue(number, body.mode, body.from_seq)
     except WorkflowInactive as exc:  # its workflow was deactivated since: 409 with the reason the web understands
         raise ApiError(409, str(exc), "workflow_inactive") from exc
     except LookupError as exc:

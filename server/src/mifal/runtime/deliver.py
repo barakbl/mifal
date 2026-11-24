@@ -66,9 +66,18 @@ def _read(path: Path) -> str:
 def _latest_per_node(record: RunRecord) -> list[StepRecord]:
     latest: dict[str, StepRecord] = {}
     for s in sorted(record.steps, key=lambda s: s.index):
-        if s.node_type in ("agent", "check") and s.status in ("succeeded", "failed"):
+        if s.node_type in ("agent", "check") and (
+            s.status in ("succeeded", "failed") or (s.status == "skipped" and s.node_type == "agent")
+        ):
             latest[s.node_id] = s
     return sorted(latest.values(), key=lambda s: s.index)
+
+
+def _review_row(env: DeliverEnv, record: RunRecord, s: StepRecord) -> str:
+    if s.status == "skipped":
+        return f"| {_cell(s.node_name)} | skipped · {_cell(s.summary)} | - |"
+    verdict = f"{s.verdict} · shallow review" if s.shallow else s.verdict
+    return f"| {_cell(s.node_name)} | {verdict} | {_blocking(env, record, s)} |"
 
 
 def _cell(text: str) -> str:
@@ -142,10 +151,10 @@ def pr_body(env: DeliverEnv, record: RunRecord) -> str:
         out += ["## Checks", "", "| Check | Result | Summary |", "|---|---|---|"]
         out += [f"| {_cell(s.node_name)} | {s.outcome or s.status} | {_cell(s.summary)} |" for s in checks]
         out.append("")
-    reviews = [s for s in latest if s.verdict is not None]
+    reviews = [s for s in latest if s.verdict is not None or s.status == "skipped"]
     if reviews:
         out += ["## Reviews", "", "| Reviewer | Verdict | Blocking |", "|---|---|---|"]
-        out += [f"| {_cell(s.node_name)} | {s.verdict} | {_blocking(env, record, s)} |" for s in reviews]
+        out += [_review_row(env, record, s) for s in reviews]
         out.append("")
     out += ["## Steps", "", "| # | Step | Duration | Result |", "|---|---|---|---|"]
     for s in sorted(record.steps, key=lambda s: s.index):

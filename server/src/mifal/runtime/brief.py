@@ -82,6 +82,17 @@ class Brief:
     prompt: str
 
 
+#: several agents and checks run at once on one machine: a full test suite per agent oversubscribed every core
+TEST_SCOPE_RULE = (
+    "The runtime runs the repository's full checks (tests, lint, typecheck, build) after your step and puts any "
+    "failure output in the next brief. Run only the tests that cover what you changed (single files or test "
+    "names), never the whole suite."
+)
+TEST_SCOPE_REVIEW_RULE = (
+    "The runtime runs the repository's checks on this change; when they ran before you, their results are in the "
+    "progress above. Do not run the test suite; run a single test file only when you need it to confirm a finding."
+)
+
 _ROLE_RULES: dict[str, str] = {
     "planner": (
         "You only read and plan; never modify repository files. Write your plan as Markdown to the `plan.md` path "
@@ -93,7 +104,8 @@ _ROLE_RULES: dict[str, str] = {
     ),
     "coder": (
         "Make the changes directly in the working directory. The runtime commits your changes after the step; "
-        "you may commit too. Finish with a short Markdown summary of what you changed and how you verified it."
+        "you may commit too. Finish with a short Markdown summary of what you changed and how you verified it. "
+        + TEST_SCOPE_RULE
     ),
     "reviewer": (
         "You only read; never modify files. You must return the structured verdict: `verdict` (approve or "
@@ -109,7 +121,11 @@ _ROLE_RULES: dict[str, str] = {
         "For every `fix`, say what else it changes and check it against the rules around it (docstrings, guards, "
         "what callers assume); a fix that breaks an invariant elsewhere is worse than the problem. "
         "When something can only be verified outside the repository (a live site, a service), say so in the "
-        "finding instead of guessing. If the change touches nothing in your area, approve with no findings."
+        "finding instead of guessing. If the change touches nothing in your area, approve with no findings. "
+        "Show your work: `files_read` lists the repo paths you opened beyond the diff, and `claims_checked` has one "
+        "line per claim from the coder's summary or the plan that you verified, saying how (it may be empty when "
+        "the coder made no claims). mifal measures your depth from your tool calls, not from these lists. "
+        + TEST_SCOPE_REVIEW_RULE
     ),
     "researcher": (
         "You only read; never modify files, and never send anything that changes state anywhere. Answer your one "
@@ -644,7 +660,9 @@ class RepairBriefContext:
 _REPAIR_RULES = (
     "Something about the environment, not the repository code, broke a check or the worktree setup. Find the "
     "command that works. Never edit repository files; you may run commands (in the worktree, which is a throwaway "
-    "copy: anything you change there is discarded afterwards). Report the working command in the structured result."
+    "copy: anything you change there is discarded afterwards). Report the working command in the structured result. "
+    "Reproduce with the narrowest command you can (one test file); run the full check command at most once, to verify "
+    "your fix, never several suites at once."
 )
 _REPAIR_CONTRACT = (
     "Return the structured result (`RepairOutput`):\n\n"

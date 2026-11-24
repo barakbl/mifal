@@ -231,11 +231,34 @@ never as findings; for each `fix`, check what else it changes; and approve with 
 touches nothing in the reviewer's area. Run 183 in eifo is why: four reviewers each read only `git diff --stat`
 and one file, and three of them proposed a fix that would have let a flaky page retire a section's offers.
 
+**Reviews show their work (issue #25).** `VerdictOutput` has two more fields, required in `roles.VERDICT_SCHEMA`
+(what the agent must return) but defaulted to `[]` when a stored `verdict.json` is parsed, so older runs still load:
+`files_read` (repo paths opened beyond the diff) and `claims_checked` (one line per claim from the coder's summary
+or plan that the reviewer verified, with how; empty when the coder made none). The run view lists both under the
+verdict. mifal does not trust them: it measures **depth** from the step's `trace.jsonl` (`runtime/depth.py`). It
+counts `Read`, `Grep` and `Glob` calls and `git show` / `git diff -- <path>` calls in `Bash`, and collects the paths
+they touch. A path counts as *outside* when it is not one of the diff's files (`git diff --numstat`) and not a test
+(under `tests/`, `test/`, `__tests__`, or named `test_*`, `*_test.*`, `*.test.*`, `*.spec.*`). A review is
+**shallow** when the diff has more than 50 changed lines (added + deleted) and nothing outside was opened. A shallow
+review is retried once, in the same step and trace (the cost adds up), with this added to the brief: "Your review read
+only <files>. Read the code the change plugs into (its callers and what consumes its output) and review again."
+The retry is judged on its own trace lines. If it is still shallow its verdict is kept and the step gets
+`shallow: true` (with `depth: {tool_calls, files_outside, files_in_diff, changed_lines, shallow}`); the run view shows
+a "shallow review" badge and the PR's Reviews table says `approve · shallow review`. A retry that returns no valid
+verdict keeps the first one. The retro digest has a "Review depth" section: per reviewer, tool calls, files read
+outside the diff, shallow yes/no (or skipped).
+
+**Skipping by path.** An agent node may set `paths` (git pathspec globs, see `docs/workflows.md`). Before any brief or
+agent call, if the diff of the run (`git diff --numstat <base>..HEAD`) has no file matching one of them, the step ends
+`skipped` with the summary "No changes under <paths>", costs nothing, takes the `done` edge, and the join counts it as
+approved. The PR's Reviews table lists it as `skipped · No changes under web/**`.
+
 `FakeAgentRunner` (`runtime/agent_fake.py`), enabled by env `MIFAL_FAKE_AGENT=<yaml path>` (or `MIFAL_FAKE=1` for the
 built-in default script): scripted responses matched by `issue`, `node` (name or agent file), `role`, `attempt`;
 each response: `text`, `structured`, `edits` (`[{path, content}|{path, append}]` applied in cwd), `delay_s`,
 `cost_usd`, `turns`, `error`, `tool_calls` (fake trace entries). Default: planner → a short plan, coder → appends
-a line to `MIFAL_FAKE.md`, reviewer → approve, explorer → a plausible ExplorerOutput.
+a line to `MIFAL_FAKE.md`, reviewer → approve (`[fake:shallow]` in the issue: it only looks at the diff stat;
+`[fake:shallow-once]`: until the retry note; `[fake:deep]`: it reads files outside the diff), explorer → a plausible ExplorerOutput.
 
 ## 7. Checks
 

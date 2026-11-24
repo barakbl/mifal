@@ -71,7 +71,9 @@ def test_schemas_are_flat_and_validate() -> None:
     v = VerdictOutput(verdict="request_changes", summary="s", findings=[
         Finding(severity="blocking", summary="x", file="a.py", line=3, fix="y")])
     jsonschema.validate(v.model_dump(mode="json"), roles.VERDICT_SCHEMA)
-    jsonschema.validate({"verdict": "approve", "summary": "ok"}, roles.VERDICT_SCHEMA)
+    jsonschema.validate({"verdict": "approve", "summary": "ok", "files_read": [], "claims_checked": []}, roles.VERDICT_SCHEMA)
+    with pytest.raises(jsonschema.ValidationError):  # the agent must show its work
+        jsonschema.validate({"verdict": "approve", "summary": "ok"}, roles.VERDICT_SCHEMA)
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate({"verdict": "maybe", "summary": "ok"}, roles.VERDICT_SCHEMA)
     ex = ExplorerOutput.model_validate({

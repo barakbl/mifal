@@ -15,7 +15,7 @@ import logging
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -51,6 +51,7 @@ from ..schemas import (
     ResearchFinding,
     ResearchItem,
     ResearchNode,
+    ReviewDepth,
     ReviewNode,
     RunError,
     RunRecord,
@@ -68,6 +69,8 @@ from ..schemas import (
 )
 from .. import brain, brain_index
 from . import retro
+from .depth import matches_paths, trace_depth
+from .depth import retry_note as retry_note_fn
 from .agent_sdk import claude_temp_dirs
 from .brief import (
     Brief,
@@ -80,6 +83,7 @@ from .brief import (
     build_research_brief,
     runtime_rules_text,
 )
+from .check_slots import slots_dir, worker_env
 from .checks_runner import run_shell
 from .envcheck import classify_failure
 from .bus import Bus
@@ -984,7 +988,10 @@ class RunExecutor:
             default_ms, max_ms = repo_profile.bash_timeouts(self._profile(), limits)
         except Exception:  # noqa: BLE001
             default_ms, max_ms = 300_000, min(max(limits.agent_timeout_s * 1000, 600_000), 3_600_000)
-        return {**self._allowed, "BASH_DEFAULT_TIMEOUT_MS": str(default_ms), "BASH_MAX_TIMEOUT_MS": str(max_ms)}
+        return {
+            **self._allowed, **worker_env(self._allowed),
+            "BASH_DEFAULT_TIMEOUT_MS": str(default_ms), "BASH_MAX_TIMEOUT_MS": str(max_ms),
+        }
 
     def _read_dirs(self) -> list[Path]:
         """Read-only roots besides the worktree: the repo's Claude Code memory and Claude Code's temp dirs (§5)."""
@@ -1051,7 +1058,7 @@ class RunExecutor:
     def _check_env(self, step_dir: Path) -> dict[str, str]:
         r = self.record
         return {
-            **self._allowed,
+            **self._allowed, **worker_env(self._allowed),
             "MIFAL_PROJECT": str(self.env.project.root), "MIFAL_TICKET": r.ticket, "MIFAL_RUN_DIR": str(self.run_dir),
             "MIFAL_STEP_DIR": str(step_dir), "MIFAL_WORKTREE": str(self.worktree),
         }
@@ -1061,10 +1068,14 @@ class RunExecutor:
         schema: dict[str, Any] | None, parse: Callable[[dict[str, Any] | None], Any | None],
         agent: ResearchAgentRecord | None = None, tools: list[str] | None = None,
         disallowed: list[str] | None = None, retry_note: str = REPAIR_NOTE, invalid_message: str | None = None,
+        depth: Callable[[int], ReviewDepth] | None = None,
     ) -> tuple[AgentResult, Any | None]:
         """Run the agent (with one repair retry when a structured result is required but invalid).
 
         With `invalid_message`, a result that is still invalid after the retry fails the step with `invalid_output`.
+
+        `depth` (reviewers) measures a result's trace from a line offset: a shallow review is retried once with
+        the extra brief text, and stays flagged (`step.shallow`) when the retry is still shallow.
 
         `agent` targets a research sub-agent of `step`: its own folder, trace and accounting (also summed into the
         step and the run)."""
@@ -1102,12 +1113,33 @@ class RunExecutor:
             return await self.env.ports.agents.run(req, writer.sink)
 
         try:
+            start = writer.lines
             result = await once("")
             parsed = parse(result.structured) if schema and result.status == "ok" else None
             if schema and result.status == "ok" and parsed is None:
                 self._event("info", f"{node_name} returned no valid structured result; retrying once")
+                start = writer.lines
                 result = _merge_results(result, await once(retry_note))
                 parsed = parse(result.structured) if result.status == "ok" else None
+            if depth is not None and parsed is not None and result.status == "ok":
+                measured = await asyncio.to_thread(depth, start)
+                if measured.shallow:
+                    self._event("info", f"{node_name} review was shallow; retrying once")
+                    start = writer.lines
+                    again = await once(retry_note_fn(measured))
+                    merged = _merge_results(result, again)
+                    reparsed = parse(again.structured) if again.status == "ok" else None
+                    if reparsed is not None:
+                        result, parsed = merged, reparsed
+                        measured = await asyncio.to_thread(depth, start)
+                    elif again.status in ("cancelled", "limit"):
+                        result, parsed = merged, None
+                    else:  # the retry produced nothing usable: keep the first verdict (and pay for both)
+                        result = replace(
+                            merged, status=result.status, text=result.text, structured=result.structured,
+                            limit=result.limit, error=result.error, session_id=result.session_id,
+                        )
+                step.depth, step.shallow = measured, measured.shallow
         finally:
             writer.close()
             if not writer.lines and agent is None:
@@ -1176,6 +1208,17 @@ class RunExecutor:
             log.warning("could not read the diff for the review brief: %s", exc)
             return ""
 
+    async def _diff_stat(self) -> list[tuple[str, int, int]] | None:
+        """[(path, added, deleted)] of the run's change; None when unavailable (no git, no base)."""
+        git, base = self.env.ports.git, self.record.base_sha
+        if git is None or not base or not hasattr(git, "diff_stat"):
+            return None
+        try:  # read-only, like _review_diff
+            return list(await asyncio.to_thread(git.diff_stat, self.worktree, base))
+        except Exception as exc:  # noqa: BLE001 - no filter / no depth measure rather than a failed run
+            log.warning("could not read the diff stat: %s", exc)
+            return None
+
     async def _run_agent(self, step: StepRecord, node: AgentNode) -> Outcome:
         r, env = self.record, self.env
         assert self.workflow is not None
@@ -1186,6 +1229,12 @@ class RunExecutor:
         step.role = role
         step.model = node.model or (meta.model if meta else None) or env.settings.default_model
         step.effort = resolve_effort(node.effort, meta, env.settings.default_effort)  # type: ignore[assignment]
+        stat = await self._diff_stat() if node.paths or role == "reviewer" else None
+        if node.paths and stat is not None and not any(matches_paths(name, node.paths) for name, _, _ in stat):
+            step.summary = f"No changes under {', '.join(node.paths)}"
+            self._skipped.add(step.id)
+            self._event("info", f"{step.node_name}: {step.summary}", step=step.id)
+            return "done"
         reason, findings = self._upstream(step)
         planner = role == "planner"
         options, research_left, max_research = self._planner_options(node) if planner else (None, 0, 10)
@@ -1208,6 +1257,12 @@ class RunExecutor:
         elif reviewer:
             parse = _parse_verdict
             extra = {"invalid_message": REVIEWER_INVALID}
+            if stat is not None:
+                diff_files, changed = [n for n, _, _ in stat], sum(a + d for _, a, d in stat)
+                trace_file = self.paths.step_dir(r.ticket, r.seq, step.id) / TRACE_JSONL
+                extra["depth"] = lambda start: trace_depth(  # noqa: E731
+                    trace_file, diff_files, changed, worktree=self.worktree, offset=start,
+                )
         else:
             parse = _parse_planner
         result, parsed = await self._call_agent(
@@ -1464,7 +1519,9 @@ class RunExecutor:
             return "fail"
         request = CheckRequest(
             script=script.resolve(), cwd=self.worktree, step_dir=step_dir, timeout_s=r.limits.check_timeout_s,
-            env=self._check_env(step_dir),
+            env=self._check_env(step_dir), slots_dir=slots_dir(env.project.home),
+            max_parallel=env.settings.max_concurrent_checks,
+            on_wait=lambda: self._event("info", f"{step.node_name}: waiting for another check to finish", step=step.id),
         )
         started = datetime.now(timezone.utc)
         result = await env.ports.checks.run(request)

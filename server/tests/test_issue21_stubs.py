@@ -245,8 +245,9 @@ def test_stub_reviewer_summary_is_retried_then_fails(tmp_path: Path):
         n = h.issue()
         await h.run_to_idle()
         rec = h.record(n)
-        rv = next(s for s in rec.steps if s.role == "reviewer")
-        assert rv.status == "failed" and rv.error.reason == "invalid_output"
+        # the first reviewer to fail cancels the others, and which one fails first is a race
+        rv = next(s for s in rec.steps if s.role == "reviewer" and s.status == "failed")
+        assert rv.error.reason == "invalid_output"
         assert "no usable verdict" in rv.error.message
         assert rec.status == "failed" and rec.error.reason == "invalid_output"
         await h.rt.stop()

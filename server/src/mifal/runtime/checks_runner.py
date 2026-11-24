@@ -15,6 +15,8 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from ..schemas import CheckResult, CheckRunResult
+from .check_slots import check_slot
+from .childenv import child_environ
 from .paths import STDERR_LOG, STDOUT_LOG
 from .ports import CheckRequest
 from .redact import Redactor, allowed_values
@@ -31,8 +33,12 @@ class ScriptCheckRunner:
         self._redactor = redactor or Redactor()
 
     async def run(self, req: CheckRequest) -> CheckRunResult:
+        async with check_slot(req.slots_dir, req.max_parallel, req.on_wait):
+            return await self._run(req)
+
+    async def _run(self, req: CheckRequest) -> CheckRunResult:
         started = time.monotonic()
-        env = {**os.environ, **req.env}
+        env = child_environ(req.env)
         try:
             proc = await asyncio.create_subprocess_exec(
                 str(req.script), cwd=str(req.cwd), env=env, stdin=asyncio.subprocess.DEVNULL,
@@ -48,7 +54,7 @@ class ScriptCheckRunner:
         err_task = asyncio.create_task(_read_capped(proc.stderr))
         try:
             try:
-                await asyncio.wait_for(proc.wait(), timeout=req.timeout_s)
+                await asyncio.wait_for(wait_exited(proc), timeout=req.timeout_s)
             except asyncio.TimeoutError:
                 timed_out = True
                 await _kill_group(proc)
@@ -153,7 +159,7 @@ async def run_shell(command: str, *, cwd: Path, env: dict[str, str], timeout_s: 
     started = time.monotonic()
     try:
         proc = await asyncio.create_subprocess_exec(
-            "bash", "-c", command, cwd=str(cwd), env={**os.environ, **env}, stdin=asyncio.subprocess.DEVNULL,
+            "bash", "-c", command, cwd=str(cwd), env=child_environ(env), stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, start_new_session=True, limit=1024 * 1024,
         )
     except OSError as e:
@@ -162,7 +168,7 @@ async def run_shell(command: str, *, cwd: Path, env: dict[str, str], timeout_s: 
     timed_out = False
     try:
         try:
-            await asyncio.wait_for(proc.wait(), timeout=timeout_s)
+            await asyncio.wait_for(wait_exited(proc), timeout=timeout_s)
         except asyncio.TimeoutError:
             timed_out = True
             await _kill_group(proc)
@@ -181,9 +187,19 @@ async def run_shell(command: str, *, cwd: Path, env: dict[str, str], timeout_s: 
     return ShellResult(code, output.decode("utf-8", errors="replace"), timed_out=timed_out, duration_ms=_ms(started))
 
 
+async def wait_exited(proc: asyncio.subprocess.Process, poll_s: float = 0.05) -> int:
+    """Wait until the process itself exits; its return code.
+
+    Not `proc.wait()`: before CPython's gh-119710 fix (3.12, 3.13 and early 3.14) it only returns once the stdout and
+    stderr pipes close too, so a background child that keeps them open (`sleep 60 &`, a dev server) holds it until
+    the timeout. `returncode` is set as soon as the child watcher sees the exit, on every version."""
+    while proc.returncode is None:
+        await asyncio.sleep(poll_s)
+    return proc.returncode
+
+
 async def _kill_group(proc: asyncio.subprocess.Process) -> None:
     """SIGKILL the whole process group and reap the leader."""
     with contextlib.suppress(ProcessLookupError, PermissionError):
         os.killpg(proc.pid, signal.SIGKILL)
-    if proc.returncode is None:
-        await proc.wait()
+    await wait_exited(proc)

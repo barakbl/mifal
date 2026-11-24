@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field, ValidationError
 from ..config import Project
 from ..schemas import CheckRunResult
 from ..util import atomic_write, utc_now_iso
+from .check_slots import slots_dir, worker_env
 from .paths import RuntimePaths
 from .ports import CheckRequest, Ports
 from .redact import Redactor
@@ -152,8 +153,11 @@ class BaselineService:
             self._ready_sha = base_sha
         step_dir = self.paths.root / "baseline" / "logs" / base_sha[:12] / re.sub(r"[^A-Za-z0-9._-]", "_", check_path)
         step_dir.mkdir(parents=True, exist_ok=True)
+        from ..settings import load_settings
+
         result = await self.ports.checks.run(CheckRequest(
-            script=script, cwd=self.worktree, step_dir=step_dir, timeout_s=timeout_s, env=dict(env)))
+            script=script, cwd=self.worktree, step_dir=step_dir, timeout_s=timeout_s, env={**env, **worker_env(env)},
+            slots_dir=slots_dir(self.project.home), max_parallel=load_settings(self.project).max_concurrent_checks))
         if result.error and result.error.startswith("timeout"):
             return None
         result = CheckRunResult.model_validate(self.redactor.obj(result.model_dump(mode="json")))

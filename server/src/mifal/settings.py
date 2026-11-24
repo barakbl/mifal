@@ -58,6 +58,7 @@ def effective_settings(global_: GlobalSettings, repo: RepoSettings) -> RuntimeSe
         repo=repo.repo,
         base_branch=repo.base_branch,
         poll_interval_s=global_.poll_interval_s,
+        max_concurrent_checks=global_.max_concurrent_checks,
         max_concurrent=repo.max_concurrent if repo.max_concurrent is not None else DEFAULT_REPO_MAX_CONCURRENT,
         default_model=repo.default_model or global_.default_model,
         default_effort=repo.default_effort or global_.default_effort,

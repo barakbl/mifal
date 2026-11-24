@@ -773,7 +773,8 @@ class Runtime:
         elif req.action == "cancel":
             await self.cancel_explore()
         elif req.action == "retry" and req.number is not None and req.mode is not None:
-            await self.retry_issue(req.number, req.mode)
+            from_seq = (req.payload or {}).get("from_seq")
+            await self.retry_issue(req.number, req.mode, from_seq if isinstance(from_seq, int) else None)
         elif req.action == "rerun_reviews" and req.number is not None:
             await self.rerun_reviews(req.number)
         elif req.action == "explore":
@@ -854,19 +855,36 @@ class Runtime:
         self._wake.set()
         return summarize(self.index.load(record.ticket, record.seq))
 
-    async def retry_issue(self, number: int, mode: Literal["scratch", "resume"]) -> RunSummary:
+    async def retry_issue(
+        self, number: int, mode: Literal["scratch", "resume"], from_seq: int | None = None,
+    ) -> RunSummary:
+        """`from_seq` (resume only) resumes an earlier run instead of the latest, e.g. when the latest one is a mess
+        a clean earlier one would not reproduce. The latest run must still be failed or cancelled."""
         latest = self.index.latest_for_issue(number)
         if latest is None:
             raise LookupError(f"Issue #{number} has no runs")
         if latest.status not in ("failed", "cancelled"):
             raise ValueError(f"The latest run of #{number} is {latest.status}; only failed or cancelled runs can be retried")
+        source = latest
+        if from_seq is not None and from_seq != latest.seq:
+            if mode != "resume":
+                raise ValueError("Only a resume can start from an earlier run")
+            try:
+                source = self.index.load(str(number), from_seq)
+            except OSError as exc:
+                raise LookupError(f"Issue #{number} has no run {from_seq}") from exc
+            if source.status not in ("failed", "cancelled"):
+                raise ValueError(f"Run {from_seq} of #{number} is {source.status}; only failed or cancelled runs can be resumed")
         if self._external is not None:
-            write_request(self.paths, "retry", number=number, mode=mode)
+            write_request(
+                self.paths, "retry", number=number, mode=mode,
+                payload={"from_seq": source.seq} if source is not latest else None,
+            )
             queued = latest.model_copy(update={"seq": latest.seq + 1, "status": "queued", "error": None, "steps": []})
             return summarize(queued)
         issue = await self._fresh_issue(number)
         if mode == "resume":
-            record = self.create_run("issue", str(number), issue, resume=latest)
+            record = self.create_run("issue", str(number), issue, resume=source)
         else:
             workflow_id = self._owner_of(number) or latest.workflow_id or self.default_workflow()
             if workflow_id is None:
