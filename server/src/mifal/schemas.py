@@ -178,7 +178,7 @@ class CheckResult(BaseModel):
 #: phase 5: `waiting` = parked at a User review node (no slot, no executor; answer → queued again)
 RunStatus = Literal["queued", "running", "waiting", "succeeded", "failed", "cancelled", "interrupted"]
 StepStatus = Literal["pending", "running", "waiting", "succeeded", "failed", "cancelled", "interrupted", "skipped"]
-RunKind = Literal["issue", "feedback", "explore"]
+RunKind = Literal["issue", "feedback", "explore", "review"]
 Verdict = Literal["approve", "request_changes"]
 FindingSeverity = Literal["blocking", "should_fix", "nice_to_have"]
 AgentRole = Literal["planner", "coder", "reviewer", "explorer", "researcher", "repairer", "retro", "librarian"]

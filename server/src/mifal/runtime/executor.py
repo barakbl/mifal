@@ -87,7 +87,7 @@ from .check_slots import slots_dir, worker_env
 from .checks_runner import run_shell
 from .envcheck import classify_failure
 from .bus import Bus
-from .deliver import DeliverEnv, RunFailure, deliver
+from .deliver import DeliverEnv, RunFailure, deliver, post_rerun_comment
 from .labels import (
     RISK_PREFIX,
     LabelChange,
@@ -238,11 +238,26 @@ class RunGraph:
         return agents[1] if len(agents) > 1 else agents[0]
 
 
-def initial_frontier(workflow: WorkflowGraph | None, kind: str) -> list[Activation]:
+def reviewer_nodes(workflow: WorkflowGraph, project: Project | None = None) -> list[AgentNode]:
+    """The agent nodes whose role is `reviewer` (the agent file's role, else an edge into a join), in graph order.
+    The agent files are read live, so a changed role counts."""
+    out: list[AgentNode] = []
+    for node in workflow.nodes:
+        if not isinstance(node, AgentNode):
+            continue
+        meta = load_agent_meta(project, node.agent) if project is not None and node.agent else None
+        if resolve_role(node, workflow, meta) == "reviewer":
+            out.append(node)
+    return out
+
+
+def initial_frontier(workflow: WorkflowGraph | None, kind: str, project: Project | None = None) -> list[Activation]:
     if kind == "explore":
         return [Activation(node_id=EXPLORE_NODE)]
     assert workflow is not None
     graph = RunGraph(workflow)
+    if kind == "review":  # rerun reviews: only the reviewers, in parallel; their join follows through the edges
+        return [Activation(node_id=n.id) for n in reviewer_nodes(workflow, project)]
     if kind == "feedback":
         return [Activation(node_id=graph.feedback_target())]
     return [Activation(node_id=graph.start().id)]
@@ -438,12 +453,14 @@ class RunExecutor:
                 self._begin_resumed()
             watcher = asyncio.create_task(self._watch())
             await self._finish_answered()
-            if r.kind != "explore" and await self._run_inline(self._setup_phase()):
+            if r.kind not in ("explore", "review") and await self._run_inline(self._setup_phase()):
                 await self._park()
                 return
             if await self._walk():
                 await self._park()
                 return
+            if r.kind == "review":
+                await self._post_rerun_comment()
             await self._finish("succeeded")
         except RunFailure as f:
             await self._finish("cancelled" if f.reason == "cancelled" else "failed", f)
@@ -486,8 +503,41 @@ class RunExecutor:
             pass
         return False
 
+    async def _start_review(self) -> None:
+        """Rerun reviews: the issue's worktree and branch as they are, plus whatever was pushed to the PR branch since.
+        Fetch and fast-forward only: never a reset, no labels, no status comment, no setup."""
+        r, ports = self.record, self.env.ports
+        if ports.git is None:
+            raise RunFailure("git_error", "This project is not a git repository")
+        if ports.github is None:
+            raise RunFailure("github_error", "No GitHub repository is configured")
+        git = ports.git
+        assert r.issue is not None
+        base = r.base_branch or self.env.settings.base_branch or (await self._gh(ports.github.repo)).default_branch
+        branch = r.branch or issue_branch(r.issue.number)
+        async with self.env.git_lock:
+            await self._git(git.fetch, base)
+            await self._git(git.fetch, branch)  # unlike feedback, a branch we cannot fetch is fatal
+            await self._git(git.ensure_worktree, self.worktree, branch, f"origin/{base}", False)
+            await self._git(git.fast_forward, self.worktree, branch)
+            r.base_branch, r.branch = base, branch
+            r.base_sha = await self._git(git.merge_base, f"origin/{base}", "HEAD", self.worktree)
+        r.worktree = self.worktree.relative_to(self.env.project.root).as_posix()
+        self._load_issue()
+        r.status = "running"
+        r.started_at = now_iso()
+        self._event("run.started", f"Run {r.seq} started: rerun of the reviews on {branch}")
+        self._save()
+
+    async def _post_rerun_comment(self) -> None:
+        denv = DeliverEnv(paths=self.paths, git=self.env.ports.git, github=self.env.ports.github, emit=self._event)
+        await post_rerun_comment(denv, self.record)
+
     async def _start(self) -> None:
         r, ports = self.record, self.env.ports
+        if r.kind == "review":
+            await self._start_review()
+            return
         if r.kind != "explore":
             if ports.git is None:
                 raise RunFailure("git_error", "This project is not a git repository")
@@ -524,7 +574,9 @@ class RunExecutor:
 
     def _begin_resumed(self) -> None:
         r = self.record
-        if r.kind != "explore" and self.env.ports.github is not None and r.issue is not None:
+        if r.kind == "review":
+            self._load_issue()
+        elif r.kind != "explore" and self.env.ports.github is not None and r.issue is not None:
             self._load_issue()
             self.comment = StatusComment(
                 self.env.ports.github, r.issue.number, lambda: self.record, self._event,
@@ -606,8 +658,8 @@ class RunExecutor:
 
     async def _apply_labels(self, make_change: LabelChange | Callable[[list[str]], LabelChange]) -> None:
         gh, r = self.env.ports.github, self.record
-        if gh is None or r.issue is None or r.kind == "explore":
-            return
+        if gh is None or r.issue is None or r.kind in ("explore", "review"):
+            return  # a rerun of the reviews never changes labels
         async with self._label_lock:
             change = make_change(r.labels) if callable(make_change) else make_change
             if not change:
@@ -675,6 +727,8 @@ class RunExecutor:
             raise self._abort
         if not self._finished and self._waiting_steps():
             return True
+        if r.kind == "review":
+            self._finished = True  # reviewers without a join end the run when the last one is done
         if not self._finished:
             raise RunFailure("step_error", "The run ended without reaching the End node")
         return False
@@ -706,6 +760,9 @@ class RunExecutor:
         state.arrived += [p for p in act.parents if p not in state.arrived]
         by_id = {s.id: s for s in self.record.steps}
         incoming = self.graph.into[act.node_id]
+        if self.record.kind == "review":  # only the reviewers run: other inputs of the join never arrive
+            reviewers = {n.id for n in reviewer_nodes(self.graph.workflow, self.env.project)}
+            incoming = [e for e in incoming if e.source in reviewers]
         # one arrival per incoming *branch* (source node): a check may reach the join on both pass and fail edges
         covered = {
             e.source for e in incoming
@@ -834,7 +891,14 @@ class RunExecutor:
         assert self.graph is not None
         if self._finished:
             return
+        if r.kind == "review" and isinstance(self.graph.nodes.get(step.node_id), JoinNode):
+            self._finished = True  # the join's verdict ends a rerun: no coder, no End step
+            return
         edges = [e for e in self.graph.out[step.node_id] if e.outcome == outcome]
+        if r.kind == "review":  # reviewers reach their join; nothing else is followed
+            edges = [e for e in edges if isinstance(self.graph.nodes.get(e.target), JoinNode)]
+            if not edges:
+                return
         if not edges:
             raise RunFailure("step_error", f"No edge leaves '{step.node_name}' for outcome '{outcome}'", step.id)
         for e in edges:

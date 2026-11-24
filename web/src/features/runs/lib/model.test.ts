@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { buildFailedRun, buildRun, at } from '../fixtures'
 import {
   availableTabs, axisTicks, buildFlow, buildTimeline, defaultExpanded, defaultTab, describeError, outcomeChip, reasonTitle,
-  outcomeLine, stepHash, stepIdFromHash,
+  estimateRerunCost, outcomeLine, stepHash, stepIdFromHash,
 } from './model'
 
 const run = buildRun()
@@ -157,5 +157,25 @@ describe('QA regressions', () => {
     expect(outcomeLine(ok)).toMatch(/^Opened PR #13 after \d+ steps, 1 fix loop\.$/)
     expect(outcomeLine({ ...ok, resume_of: { ticket: '42', seq: 1, from_step: '07-coder' } })).toMatch(/^Resumed run 1 from step 07-coder/)
     expect(outcomeLine({ ...r, status: 'interrupted' as const, retries: {} })).toMatch(/runtime stopped/)
+  })
+})
+
+describe('estimateRerunCost', () => {
+  it('sums the latest step of every reviewer node', () => {
+    expect(estimateRerunCost(run.record)).toBeCloseTo(0.48, 5) // four reviewers at $0.12
+  })
+  it('counts a reviewer that ran twice once (its latest step)', () => {
+    const first = byId('08-security-review')
+    const again = { ...first, id: '14-security-review', index: 14, cost_usd: 0.3 }
+    expect(estimateRerunCost(buildRun({}, [...steps, again]).record)).toBeCloseTo(0.12 * 3 + 0.3, 5)
+  })
+  it('is null without a reviewer step', () => {
+    expect(estimateRerunCost(buildRun({}, steps.filter((s) => s.role !== 'reviewer')).record)).toBeNull()
+  })
+})
+
+describe('outcomeLine of a review rerun', () => {
+  it('says only the reviews ran', () => {
+    expect(outcomeLine(buildRun({ kind: 'review', status: 'running' }).record)).toMatch(/Reran only the reviews/)
   })
 })

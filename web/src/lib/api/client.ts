@@ -112,6 +112,7 @@ export const api = {
   draftChat: (repo: string, body: DraftChatRequest) => req<DraftChatResponse>('POST', r(repo, '/issues/draft/chat'), body),
   moveIssue: (repo: string, n: number, body: MoveIssueRequest) => req<Board>('POST', r(repo, `/issues/${n}/move`), body),
   cancelIssue: (repo: string, n: number) => req<RunSummary>('POST', r(repo, `/issues/${n}/cancel`)),
+  rerunReviews: (repo: string, n: number) => req<RunSummary>('POST', r(repo, `/issues/${n}/rerun-reviews`)),
   retryIssue: (repo: string, n: number, body: RetryRequest) =>
     req<RunSummary>('POST', r(repo, `/issues/${n}/retry`), body),
   /** phase 5: answer the User review the issue's run waits at (409 not_waiting) */

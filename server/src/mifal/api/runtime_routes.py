@@ -118,6 +118,7 @@ class RuntimeLike(Protocol):
     async def cancel_issue(self, number: int) -> RunSummary: ...
 
     async def retry_issue(self, number: int, mode: str, from_seq: int | None = None) -> RunSummary: ...
+    async def rerun_reviews(self, number: int) -> RunSummary: ...
 
     async def answer_review(
         self, number: int, req: AnswerReviewRequest, *, source: str = "ui", author: str | None = None
@@ -276,6 +277,18 @@ async def retry_issue(number: IssueParam, body: RetryRequest, request: Request) 
         raise ApiError(409, str(exc), "workflow_inactive") from exc
     except LookupError as exc:
         raise HTTPException(404, str(exc) or f"issue #{number} has no run to retry") from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/issues/{number}/rerun-reviews")
+async def rerun_reviews(number: IssueParam, request: Request) -> RunSummary:
+    try:
+        return await _runtime(request).rerun_reviews(number)
+    except WorkflowInactive as exc:
+        raise ApiError(409, str(exc), "workflow_inactive") from exc
+    except LookupError as exc:
+        raise HTTPException(404, str(exc) or f"issue #{number} has no run") from exc
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
 

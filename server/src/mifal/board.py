@@ -304,6 +304,8 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
     for r in run_rows:
         n = r.issue_number
         assert n is not None
+        if r.kind == "review":
+            continue  # a rerun of the reviews changes nothing about the card
         if r.workflow_id not in (None, workflow_id):
             continue  # a run of another workflow (the issue was moved here since): not this board's history
         if n not in latest or r.seq > latest[n].seq:

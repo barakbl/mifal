@@ -27,6 +27,8 @@ export interface BoardActions {
   claimTo: (n: number, workflow: string, workflowName?: string) => Promise<void>
   cancelRun: (n: number) => Promise<void>
   retry: (n: number, mode: 'scratch' | 'resume') => Promise<void>
+  /** rerun only the reviews of the issue's PR (no re-plan, no re-code) */
+  rerunReviews: (n: number) => Promise<void>
 }
 
 /** Board mutations with optimistic cache updates, rollback and a toast on failure. */
@@ -101,6 +103,8 @@ export function useBoardActions(workflow: string): BoardActions {
           `Could not retry #${n}`,
           mode === 'resume' ? `Resuming #${n} from the failed step` : `Retrying #${n} from scratch`,
         ),
+      rerunReviews: (n) =>
+        optimistic(n, null, () => api.rerunReviews(repo, n), `Could not rerun the reviews of #${n}`, `Rerunning the reviews of #${n}`),
     }),
     [optimistic, repo, workflow],
   )

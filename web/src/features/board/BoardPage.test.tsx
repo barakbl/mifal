@@ -8,7 +8,8 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { api } from '@/lib/api/client'
 import type { Board } from '@/lib/api/types'
 import BoardPage from './BoardPage'
-import { bigBoard, makeBoard, RUNTIME } from './fixtures'
+import { buildRun, buildSteps } from '@/features/runs/fixtures'
+import { bigBoard, card, makeBoard, run, RUNTIME } from './fixtures'
 import { REPOS } from '@/test/repos'
 
 vi.mock('@/features/runs/RunSheet', () => ({
@@ -19,7 +20,7 @@ vi.mock('@/lib/api/client', async (orig) => {
   return {
     ...mod,
     api: {
-      getWorkflowBoard: vi.fn(), getRuntime: vi.fn(), moveIssue: vi.fn(), cancelIssue: vi.fn(), retryIssue: vi.fn(), sync: vi.fn(),
+      getWorkflowBoard: vi.fn(), getRuntime: vi.fn(), moveIssue: vi.fn(), cancelIssue: vi.fn(), retryIssue: vi.fn(), rerunReviews: vi.fn(), sync: vi.fn(),
       getIssue: vi.fn(), listWorkflows: vi.fn(), listWorkflowTypes: vi.fn(), claimIssue: vi.fn(), setActiveVersion: vi.fn(),
       createWorkflow: vi.fn(), getWorkflow: vi.fn(), listRuns: vi.fn(), explore: vi.fn(), getRun: vi.fn(),
       pauseRuntime: vi.fn(), resumeRuntime: vi.fn(), listRepos: vi.fn(),
@@ -140,6 +141,28 @@ describe('BoardPage', () => {
     expect(m.cancelIssue).not.toHaveBeenCalled()
     await userEvent.click(screen.getByTestId('cancel-confirm'))
     await waitFor(() => expect(m.cancelIssue).toHaveBeenCalledWith('test', 5))
+  })
+
+  it('Rerun reviews asks first with the estimated cost, then reruns', async () => {
+    const board = makeBoard()
+    board.cards.push(card(30, 'done', { title: 'Open PR', state: 'open', run: run({ ticket: '30', status: 'succeeded', current: [], pr: { number: 3, url: 'https://github.com/acme/widgets/pull/3' } }) }))
+    m.getRun.mockResolvedValue(buildRun({ ticket: '30', status: 'succeeded' }, buildSteps().slice(0, 11)))
+    m.rerunReviews.mockResolvedValue({})
+    setup(board)
+    await userEvent.click(await screen.findByTestId('card-menu-30'))
+    await userEvent.click(await screen.findByTestId('action-rerun_reviews'))
+    expect(await screen.findByTestId('rerun-dialog')).toBeInTheDocument()
+    expect(await screen.findByTestId('rerun-estimate')).toHaveTextContent('≈ $0.48')
+    expect(m.rerunReviews).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByTestId('rerun-confirm'))
+    await waitFor(() => expect(m.rerunReviews).toHaveBeenCalledWith('test', 30))
+  })
+
+  it('has no Rerun reviews for a closed issue or a run without a PR', async () => {
+    setup(makeBoard())
+    await userEvent.click(await screen.findByTestId('card-menu-7')) // done, closed: PR merged
+    expect(await screen.findByTestId('action-open_pr')).toBeInTheDocument()
+    expect(screen.queryByTestId('action-rerun_reviews')).not.toBeInTheDocument()
   })
 
   it('Retry button on a failed card retries from scratch', async () => {

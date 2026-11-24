@@ -50,6 +50,11 @@ mifal version
 To watch and drive a card's run from Claude Code (answer its review questions, approve, cancel, retry), install the
 plugin: `/plugin install mifal@mifal`. See [docs/cli-runs.md](docs/cli-runs.md).
 
+Run actions (run header and the board card's ⋯ menu): answer a User review, cancel, retry from scratch, resume from
+the failed step, and **Rerun reviews**. The last redoes only the reviewers of a run with an open PR, on the PR
+branch as it is now (hand-pushed commits included), without re-planning or re-coding; it posts a "Reviews (rerun)"
+comment and changes no labels. See [docs/phase2.md](docs/phase2.md).
+
 Needs `git`, an authenticated `gh` (`gh auth login`) and Claude credentials for the Agent SDK. A repo must be a
 git top level; GitHub is detected from `origin` (connect it later in the repo's settings when missing).
 

@@ -155,7 +155,8 @@ export const FACTORY_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/
 export type RunStatus = 'queued' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted'
 export type StepStatus =
   | 'pending' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted' | 'skipped'
-export type RunKind = 'issue' | 'feedback' | 'explore'
+/** 'review' = a rerun of only the reviews on the PR branch (docs/phase2.md) */
+export type RunKind = 'issue' | 'feedback' | 'explore' | 'review'
 export type Verdict = 'approve' | 'request_changes'
 export type FindingSeverity = 'blocking' | 'should_fix' | 'nice_to_have'
 export type AgentRole = 'planner' | 'coder' | 'reviewer' | 'explorer' | 'researcher' | 'repairer' | 'retro' | 'librarian'

@@ -274,6 +274,31 @@ issue (respects Pause and concurrency). It reuses the worktree (recreated from t
 starts at `feedback_target`, follows the normal graph, and at End pushes to the same branch and replies on the PR.
 The board shows a "PR feedback" badge on the card while queued/running.
 
+### Rerun reviews
+
+A `review` run redoes only a run's reviews, without re-planning or re-coding. Use it when the review prompts or
+reviewer agents got better, or when someone pushed fixes to the PR branch by hand.
+
+- **Start:** `POST /api/issues/{n}/rerun-reviews` (UI: **Rerun reviews** in the run header and the board card's
+  ⋯ menu, with a confirm showing the estimated cost: the previous reviewers' costs, summed). It returns the new
+  `RunSummary` (kind `review`, its own `seq`), or `409` with a reason: no PR (or the PR is not open), a run is queued,
+  running or interrupted (or a rerun is already going), the latest run is failed or cancelled, or the workflow has no
+  reviewer nodes (role `reviewer`). A run `waiting` at a User review is allowed. The run uses the issue's
+  workflow at its **current** active version, so new reviewers and prompts apply; the agent files are read live.
+- **Worktree:** the issue's existing worktree and branch. The run fetches the base and the branch, then
+  fast-forwards the local branch to `origin/<branch>` (`git merge --ff-only`), so commits pushed by hand are in.
+  It never resets, and a diverged branch or a dirty worktree fails the run (`git_error`). It never pushes, and
+  skips the setup phase.
+- **Steps:** only the workflow's reviewer nodes (in parallel, as in a normal run) and their join, each against
+  `git diff <base>..HEAD` where `<base>` is the merge base with `origin/<base_branch>`. Steps are recorded like any
+  run's. The join's verdict ends the run: a blocking verdict does not start a coder, the user decides.
+- **Result:** one new PR comment, "Reviews (rerun)": a table (reviewer, verdict, blocking) and the findings,
+  blocking first. The PR body is not rewritten and **labels do not change**. A failed comment is a run failure
+  (`github_error`) with the steps kept.
+- **State:** a `review` run never counts as the issue's latest run. The board card, the issue's status and retry
+  eligibility stay those of the run it reran (`RunIndex.latest_for_issue` skips `review` runs; the board ignores
+  them). A running rerun can be cancelled, which also leaves labels alone.
+
 ## 9. Explorer
 
 Explore runs (ticket `explore`) are a fixed two-step pipeline, not a factory: **01 Explore** (agent
@@ -298,6 +323,7 @@ lists the factory name and every file written. UI: first open with no active fac
 | `POST /api/issues/{n}/move` | `MoveIssueRequest` | `Board` — `to: "ready"` adds the trigger label (and orders before `before`), `"backlog"` removes it and cancels any active run; `409` with a how-to-fix message when no GitHub repository is configured |
 | `POST /api/issues/{n}/cancel` | | `RunSummary` |
 | `POST /api/issues/{n}/retry` | `RetryRequest` | `RunSummary` of the new queued run |
+| `POST /api/issues/{n}/rerun-reviews` | | `RunSummary` of the new `review` run; `409` with the reason (see "Rerun reviews") |
 | `GET /api/runs?ticket=` | | `RunSummary[]` newest first |
 | `GET /api/runs/{ticket}/{seq}` | | `RunDetail` |
 | `GET /api/runs/{ticket}/{seq}/events` | | `RunEvent[]` |
