@@ -248,6 +248,10 @@ class Git(Protocol):
         """True if HEAD differs from `base` (committed changes)."""
         ...
 
+    def diff_patch(self, worktree: Path, base: str, head: str = "HEAD") -> str:
+        """The full patch of `base..head` (`git diff`), what a reviewer reviews."""
+        ...
+
     def push(self, worktree: Path, branch: str, force_with_lease: bool = True) -> None: ...
 
 
