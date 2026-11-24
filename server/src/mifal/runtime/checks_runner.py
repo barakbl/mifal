@@ -16,6 +16,7 @@ from pydantic import ValidationError
 
 from ..schemas import CheckResult, CheckRunResult
 from .check_slots import check_slot
+from .childenv import child_environ
 from .paths import STDERR_LOG, STDOUT_LOG
 from .ports import CheckRequest
 from .redact import Redactor, allowed_values
@@ -37,7 +38,7 @@ class ScriptCheckRunner:
 
     async def _run(self, req: CheckRequest) -> CheckRunResult:
         started = time.monotonic()
-        env = {**os.environ, **req.env}
+        env = child_environ(req.env)
         try:
             proc = await asyncio.create_subprocess_exec(
                 str(req.script), cwd=str(req.cwd), env=env, stdin=asyncio.subprocess.DEVNULL,
@@ -158,7 +159,7 @@ async def run_shell(command: str, *, cwd: Path, env: dict[str, str], timeout_s: 
     started = time.monotonic()
     try:
         proc = await asyncio.create_subprocess_exec(
-            "bash", "-c", command, cwd=str(cwd), env={**os.environ, **env}, stdin=asyncio.subprocess.DEVNULL,
+            "bash", "-c", command, cwd=str(cwd), env=child_environ(env), stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, start_new_session=True, limit=1024 * 1024,
         )
     except OSError as e:

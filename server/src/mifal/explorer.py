@@ -31,6 +31,7 @@ from .agents import parse_frontmatter
 from .checks import scan_checks
 from .config import Project
 from .runtime.checks_runner import wait_exited
+from .runtime.childenv import child_environ
 from .runtime.paths import EXPLORE_TICKET, RuntimePaths, slugify
 from .schemas import (
     ExploreResult,
@@ -600,7 +601,7 @@ async def run_install(command: str, cwd: Path, env: dict[str, str], timeout_s: i
     """(exit code, combined output, error). Own process group; killed on timeout or cancellation."""
     try:
         proc = await asyncio.create_subprocess_exec(
-            "bash", "-c", command, cwd=str(cwd), env={**os.environ, **env}, stdin=asyncio.subprocess.DEVNULL,
+            "bash", "-c", command, cwd=str(cwd), env=child_environ(env), stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, start_new_session=True,
         )
     except OSError as e:

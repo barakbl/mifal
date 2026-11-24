@@ -29,6 +29,16 @@ from mifal.initialize import seed_repo
 
 
 @pytest.fixture(autouse=True)
+def no_ui_process_markers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests started from inside `mifal ui` (a check or an agent on this repo) must not inherit its process markers:
+    with them the test apps start the self-updater and the Host check. Tests that need one set it themselves."""
+    from mifal.runtime.childenv import PROCESS_MARKERS
+
+    for name in PROCESS_MARKERS:
+        monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
 def mifal_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Every test gets its own MIFAL_HOME; the real ~/.mifal is never touched."""
     home = tmp_path / "mifal-home"
