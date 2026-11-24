@@ -120,7 +120,13 @@ def plan_resume(old: RunRecord, workflow: WorkflowGraph | None) -> ResumePlan:
         ]
         return plan
     graph = RunGraph(workflow)
-    consumed = {(p, s.node_id) for s in copied for p in s.parents}
+    by_id = {s.id: s for s in old.steps}
+    # A step that failed on the way (a check timeout, an environment problem) is not copied, but the steps after it
+    # handled it, so the activation it took is consumed too. Counting only copied steps re-queued the edge into each
+    # such check, and a resume ran several copies of one check at once.
+    has_children = {p for s in old.steps for p in s.parents}
+    handled = [s for s in old.steps if s.index < failed.index and s.status == "failed" and s.id in has_children]
+    consumed = {(p, s.node_id) for s in [*copied, *handled] for p in s.parents}
     seen: set[tuple[str, str | None, tuple[str, ...]]] = set()
 
     def push(act: Activation) -> None:
@@ -132,9 +138,14 @@ def plan_resume(old: RunRecord, workflow: WorkflowGraph | None) -> ResumePlan:
     for s in copied:
         if s.node_type == "check" and s.failure_category == "environment":
             continue  # phase 6: an environment problem never traversed an edge; the repair or retry re-runs the check
+        if _no_progress_coder(s, by_id):
+            continue  # the executor turned it into an environment problem instead of following its edge
         env_review = s.node_type == "review" and s.review is not None and s.review.kind == "environment"
         if s.node_type == "repair" or env_review:
-            # a finished repair or an answered environment review re-activated its target (a check node, or setup)
+            # an applied repair or an answered environment review re-activated its target (a check node, or setup);
+            # a repair that fixed nothing went on to an environment review instead
+            if s.node_type == "repair" and not (s.repair is not None and s.repair.applied):
+                continue
             target = s.review.target if env_review and s.review is not None else s.node_id
             if target and (s.id, target) not in consumed:
                 push(Activation(node_id=target, parents=[s.id]))
@@ -149,7 +160,17 @@ def plan_resume(old: RunRecord, workflow: WorkflowGraph | None) -> ResumePlan:
     if not copied:
         for act in initial_frontier(workflow, old.kind):
             push(act)
+    elif not any(a.node_id == failed.node_id for a in plan.frontier):
+        push(activation_of(failed))  # e.g. an environment review whose check was not copied: run that check again
     return plan
+
+
+def _no_progress_coder(step: StepRecord, by_id: dict[str, StepRecord]) -> bool:
+    """Mirrors RunExecutor._no_progress: a Coder that ran after a failed check and committed nothing."""
+    if step.role != "coder" or step.commit is not None or step.status != "succeeded" or not step.parents:
+        return False
+    parent = by_id.get(step.parents[0])
+    return parent is not None and parent.node_type == "check" and parent.outcome == "fail" and parent.node_id != step.node_id
 
 
 def copy_step_folders(paths: RuntimePaths, old: RunRecord, new: RunRecord, steps: list[StepRecord]) -> None:

@@ -616,6 +616,8 @@ class RuntimeSettings(BaseModel):
     base_branch: str | None = Field(None, pattern=r"^[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}$")
     poll_interval_s: int = Field(30, ge=5, le=3600)
     max_concurrent: int = Field(3, ge=1, le=10)
+    #: check scripts running at once across every repo on this machine (runtime/check_slots.py)
+    max_concurrent_checks: int = Field(2, ge=1, le=20)
     default_model: str = Field("claude-sonnet-5-5", pattern=r"^[A-Za-z0-9][A-Za-z0-9._:\[\]/-]{0,99}$")
     default_effort: Effort | None = None  # phase 5
     limits: RuntimeLimits = Field(default_factory=RuntimeLimits)
@@ -1104,7 +1106,7 @@ PHASE2_DEFAULTS: dict[str, object] = {
     "default_model": "claude-sonnet-5-5",
     "limits": RuntimeLimits().model_dump(),
 }
-DEFAULT_REPO_MAX_CONCURRENT = 3
+DEFAULT_REPO_MAX_CONCURRENT = 1
 
 
 class ChatSettings(BaseModel):
@@ -1138,7 +1140,9 @@ class GlobalSettings(BaseModel):
 
     poll_interval_s: int = Field(30, ge=5, le=3600)
     #: cap on concurrently running runs across every repo
-    max_concurrent_total: int = Field(5, ge=1, le=50)
+    max_concurrent_total: int = Field(2, ge=1, le=50)
+    #: check scripts (test suites, builds) running at once across every repo: each one can load every core
+    max_concurrent_checks: int = Field(2, ge=1, le=20)
     default_model: str = Field("claude-sonnet-5-5", pattern=MODEL_PATTERN)
     default_effort: Effort | None = None  # phase 5
     limits: RuntimeLimits = Field(default_factory=RuntimeLimits)
@@ -1254,7 +1258,7 @@ class RepoList(BaseModel):
     last_repo: str | None = None
     #: running runs across all repos vs the global cap
     running_total: int = 0
-    max_concurrent_total: int = 5
+    max_concurrent_total: int = 2
 
 
 class RepoConflict(BaseModel):

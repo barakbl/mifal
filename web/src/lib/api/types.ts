@@ -703,6 +703,8 @@ export interface GlobalSettings {
   poll_interval_s: number
   /** cap on concurrently running runs across every repo */
   max_concurrent_total: number
+  /** check scripts (test suites, builds) running at once across every repo on this machine */
+  max_concurrent_checks: number
   default_model: string
   /** phase 5 */
   default_effort: Effort | null

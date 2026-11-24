@@ -15,6 +15,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from ..schemas import CheckResult, CheckRunResult
+from .check_slots import check_slot
 from .paths import STDERR_LOG, STDOUT_LOG
 from .ports import CheckRequest
 from .redact import Redactor, allowed_values
@@ -31,6 +32,10 @@ class ScriptCheckRunner:
         self._redactor = redactor or Redactor()
 
     async def run(self, req: CheckRequest) -> CheckRunResult:
+        async with check_slot(req.slots_dir, req.max_parallel, req.on_wait):
+            return await self._run(req)
+
+    async def _run(self, req: CheckRequest) -> CheckRunResult:
         started = time.monotonic()
         env = {**os.environ, **req.env}
         try:
