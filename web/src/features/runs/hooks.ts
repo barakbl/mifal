@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
 import { api, qk } from '@/lib/api/client'
 import { onTrace } from '@/lib/api/events'
-import type { RunDetail, StepDetail, TraceEntry } from '@/lib/api/types'
+import type { RunChatMessage, RunDetail, StepDetail, TraceEntry } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
 import { mergeEntries } from './lib/trace'
 
@@ -116,4 +116,10 @@ export function useTrace(ticket: string, seq: number, step: string, live: boolea
 
   const reload = useCallback(() => { offset.current = 0; setEntries([]); setLoading(true); void pull() }, [pull])
   return { entries, loading, error, reload }
+}
+
+/** One turn of the run chat: sends the conversation, the orchestrator answers (and may propose actions). */
+export function useRunChat(ticket: string, seq: number) {
+  const repo = useRepoId()
+  return useMutation({ mutationFn: (messages: RunChatMessage[]) => api.runChat(repo, ticket, seq, { messages }) })
 }

@@ -22,6 +22,7 @@ from .. import graph
 from .. import settings as settings_mod
 from ..config import Project
 from ..db import IssueRow
+from ..run_chat import RunChatError, run_run_chat
 from ..runtime.bus import ScopedBus
 from ..runtime.engine import (
     GitHubNotConfigured,
@@ -63,6 +64,8 @@ from ..schemas import (
     RepoSettingsView,
     ResearchItem,
     RetryRequest,
+    RunChatRequest,
+    RunChatResponse,
     RunDetail,
     RunEvent,
     RunRecord,
@@ -347,6 +350,22 @@ def get_run(ticket: TicketParam, seq: SeqParam, request: Request) -> RunDetail:
         columns=board_mod.flow_columns(workflow) if workflow else [],
         run_dir=run_dir.as_posix(),
     )
+
+
+@router.post("/runs/{ticket}/{seq}/chat")
+async def run_chat(ticket: TicketParam, seq: SeqParam, body: RunChatRequest, request: Request) -> RunChatResponse:
+    """The run page's chat: the orchestrator answers from the run's state and may propose actions (the web confirms)."""
+    record = _load_record(request, ticket, seq)
+    if record.kind == "explore":
+        raise HTTPException(422, "the chat is not available for explore runs")
+    runtime = _runtime(request)
+    settings = settings_mod.load_settings(_project(request))
+    try:
+        return await run_run_chat(
+            _project(request), settings, runtime.ports.agents, record, body, runtime.index.list(ticket=ticket),
+        )
+    except RunChatError as exc:
+        raise HTTPException(502, f"The orchestrator could not answer: {exc}") from exc
 
 
 @router.get("/runs/{ticket}/{seq}/setup.log")
