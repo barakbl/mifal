@@ -43,11 +43,16 @@ export function NewTicketDialog({
   const chat = useDraftChat()
   const titleOk = draft.title.trim().length > 0
   const busy = create.isPending
+  // blank items are dropped from the body, so only a non-blank criterion counts
+  const acceptanceOk = draft.acceptance.some((a) => a.trim())
+  const [acceptanceError, setAcceptanceError] = useState(false)
+  const showAcceptanceError = acceptanceError && !acceptanceOk
 
   // a fresh form every time the dialog opens
   useEffect(() => {
     if (open) {
       setDraft(EMPTY_DRAFT)
+      setAcceptanceError(false)
       setItems([])
       setChatOpen(false)
       setPane('form')
@@ -62,6 +67,10 @@ export function NewTicketDialog({
 
   const save = (start: boolean) => {
     if (!titleOk || busy) return
+    if (!acceptanceOk) {
+      setAcceptanceError(true)
+      return
+    }
     create.mutate(
       { title: draft.title.trim(), body: buildBody(draft), start, workflow },
       { onSuccess: close },
@@ -92,6 +101,11 @@ export function NewTicketDialog({
     setDraft(draftFromProposal(proposal))
     setItems((cur) => cur.map((it, i) => (i === index ? { ...it, applied: true } : it)))
     setPane('form')
+  }
+
+  const openChat = () => {
+    setChatOpen(true)
+    setPane('chat')
   }
 
   const toggleChat = () => {
@@ -146,7 +160,7 @@ export function NewTicketDialog({
 
           <div className={cn('grid min-h-0 flex-1', chatOpen && 'lg:grid-cols-[minmax(0,1fr)_22rem]')}>
             <div className={cn('min-h-0 overflow-y-auto p-4 sm:p-5', chatOpen && pane === 'chat' && 'max-lg:hidden')}>
-              <TicketForm draft={draft} onChange={setDraft} disabled={busy} />
+              <TicketForm draft={draft} onChange={setDraft} disabled={busy} acceptanceError={showAcceptanceError} onAskChat={openChat} />
             </div>
             {chatOpen && (
               <ChatPanel
@@ -225,7 +239,15 @@ export function NewTicketDialog({
   )
 }
 
-function TicketForm({ draft, onChange, disabled }: { draft: TicketDraft; onChange: (d: TicketDraft) => void; disabled: boolean }) {
+function TicketForm({
+  draft, onChange, disabled, acceptanceError, onAskChat,
+}: {
+  draft: TicketDraft
+  onChange: (d: TicketDraft) => void
+  disabled: boolean
+  acceptanceError: boolean
+  onAskChat: () => void
+}) {
   const set = <K extends keyof TicketDraft>(key: K, value: TicketDraft[K]) => onChange({ ...draft, [key]: value })
   const rows = useRef<(HTMLInputElement | null)[]>([])
   const setFocusRow = (i: number) => requestAnimationFrame(() => rows.current[i]?.focus()) // after the row renders
@@ -285,6 +307,8 @@ function TicketForm({ draft, onChange, disabled }: { draft: TicketDraft; onChang
                 disabled={disabled}
                 placeholder={i === 0 ? 'e.g. Users can reset their password by email' : 'Another outcome'}
                 aria-label={`Acceptance criterion ${i + 1}`}
+                aria-invalid={acceptanceError && i === 0 ? true : undefined}
+                aria-describedby={acceptanceError && i === 0 ? 'ticket-ac-error' : undefined}
                 onChange={(e) => setItem(i, e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey) {
@@ -321,6 +345,28 @@ function TicketForm({ draft, onChange, disabled }: { draft: TicketDraft; onChang
         >
           <PlusIcon /> Add criterion
         </Button>
+        {acceptanceError && (
+          <div
+            id="ticket-ac-error"
+            role="alert"
+            data-testid="ticket-ac-error"
+            className="flex flex-col items-start gap-2 rounded-md border border-status-fail/40 bg-status-fail/5 p-3 text-sm text-status-fail"
+          >
+            <p className="break-words">
+              Add at least one acceptance criterion. Not sure what to write? Ask the planner in the chat for help.
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onAskChat}
+              data-testid="ticket-ac-open-chat"
+              className="max-sm:h-10"
+            >
+              <BotMessageSquareIcon /> Open planner chat
+            </Button>
+          </div>
+        )}
       </div>
       <div className="flex flex-col gap-1.5">
         <Label htmlFor="ticket-context">
