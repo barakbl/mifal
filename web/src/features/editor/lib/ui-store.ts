@@ -17,6 +17,8 @@ export interface ContextMenuState {
 }
 
 export interface ChatItem {
+  /** stable React key */
+  id?: number
   role: 'user' | 'assistant'
   content: string
   /** a failed request: shown with a retry, never sent back to the planner */

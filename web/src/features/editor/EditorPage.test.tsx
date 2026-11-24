@@ -419,12 +419,35 @@ describe('editor: chat panel', () => {
   it('opens as a bottom sheet on mobile', async () => {
     const user = userEvent.setup()
     window.matchMedia = ((q: string) => ({
-      matches: q.includes('max-width: 767px'), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {},
+      matches: q.includes('max-width: 767px') || q.includes('max-width: 1279px'), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {},
     })) as unknown as typeof window.matchMedia
     renderEditor()
     await user.click(await screen.findByTestId('chat-button'))
     const panel = await screen.findByTestId('chat-panel')
     expect(panel.className).toContain('dvh')
     expect(within(panel).getByTestId('chat-input')).toBeInTheDocument()
+  })
+
+  it('opens as a bottom sheet on tablet widths so the canvas keeps its room', async () => {
+    const user = userEvent.setup()
+    window.matchMedia = ((q: string) => ({
+      matches: q.includes('max-width: 1279px'), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {},
+    })) as unknown as typeof window.matchMedia
+    renderEditor()
+    await user.click(await screen.findByTestId('chat-button'))
+    const panel = await screen.findByTestId('chat-panel')
+    expect(panel.className).toContain('dvh')
+    expect(screen.getByTestId('inspector')).toBeInTheDocument()
+  })
+
+  it('keeps the typed text while a reply is pending', async () => {
+    const user = userEvent.setup()
+    stubMatchMedia()
+    m.workflowChat.mockReturnValue(new Promise(() => {}))
+    renderEditor()
+    await user.click(await screen.findByTestId('chat-button'))
+    await user.type(await screen.findByTestId('chat-input'), 'one{Enter}')
+    await user.type(screen.getByTestId('chat-input'), 'two{Enter}')
+    expect(screen.getByTestId('chat-input')).toHaveValue('two')
   })
 })

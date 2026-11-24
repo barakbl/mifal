@@ -11,6 +11,8 @@ import { diffGraphs, type GraphDiff } from '../lib/diff'
 import { useEditorUi, type ChatItem } from '../lib/ui-store'
 import { usePersistence } from '../persistence'
 
+let nextId = 1
+const withId = (item: ChatItem): ChatItem => ({ ...item, id: nextId++ })
 const MAX_MESSAGES = 30 // the server's limit per request
 const STARTERS = ['Review this workflow', 'Any improvements?', 'What happens when a check fails?']
 
@@ -39,9 +41,14 @@ export function ChatPanel({ className }: { className?: string }) {
   const chat = useWorkflowChat(p.id)
   const [text, setText] = useState('')
   const end = useRef<HTMLDivElement>(null)
+  const log = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    end.current?.scrollIntoView?.({ block: 'end' })
-  }, [items.length, pending])
+    const el = log.current
+    const last = items[items.length - 1]
+    // do not yank the view when the user scrolled up to read earlier replies
+    const near = !el || el.scrollHeight - el.scrollTop - el.clientHeight < 120
+    if (near || last?.role === 'user' || pending) end.current?.scrollIntoView?.({ block: 'end' })
+  }, [items.length, pending]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const ask = async (history: ChatItem[]) => {
     const send = history.filter((i) => !i.error).map(({ role, content }) => ({ role, content }))
@@ -55,23 +62,23 @@ export function ChatPanel({ className }: { className?: string }) {
     }
     try {
       const res = await chat.mutateAsync({ graph: sent, messages: send })
-      append({ role: 'assistant', content: res.reply, proposal: res.proposal, baseGraph: sent })
+      append(withId({ role: 'assistant', content: res.reply, proposal: res.proposal, baseGraph: sent }))
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Unknown error'
-      append({ role: 'assistant', content: `Could not get an answer: ${msg}`, error: true })
+      append(withId({ role: 'assistant', content: `Could not get an answer: ${msg}`, error: true }))
     }
   }
   const clear = () => set({ chat: [], chatPending: false, chatSession: useEditorUi.getState().chatSession + 1 })
   const full = items.filter((i) => !i.error).length >= MAX_MESSAGES
 
-  const sendText = (t: string) => {
+  const sendText = (t: string): boolean => {
     const content = t.trim()
-    if (!content || pending || full) return
-    void ask([...items.filter((i) => !i.error), { role: 'user', content }])
+    if (!content || pending || full) return false
+    void ask([...items.filter((i) => !i.error), withId({ role: 'user', content })])
+    return true
   }
   const submit = () => {
-    sendText(text)
-    setText('')
+    if (sendText(text)) setText('') // keep the draft while a reply is pending
   }
   const retry = () => void ask(items.filter((i) => !i.error))
   const apply = (index: number) => {
@@ -83,7 +90,7 @@ export function ChatPanel({ className }: { className?: string }) {
 
   return (
     <section className={cn('flex min-h-0 flex-col bg-background', className)} data-testid="workflow-chat" aria-label="Workflow chat">
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4" role="log" aria-label="Messages" data-testid="chat-messages">
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4" role="log" aria-label="Messages" data-testid="chat-messages" ref={log}>
         {items.length > 0 && (
           <div className="flex justify-end">
             <Button type="button" variant="ghost" size="sm" onClick={clear} data-testid="chat-clear" className="text-muted-foreground max-md:min-h-11">
@@ -107,7 +114,7 @@ export function ChatPanel({ className }: { className?: string }) {
           </div>
         )}
         {items.map((it, i) => (
-          <div key={i} className={cn('flex flex-col gap-2', it.role === 'user' ? 'items-end' : 'items-start')}>
+          <div key={it.id ?? i} className={cn('flex flex-col gap-2', it.role === 'user' ? 'items-end' : 'items-start')}>
             <p
               data-testid={`chat-${it.role}`}
               className={cn(
@@ -123,7 +130,7 @@ export function ChatPanel({ className }: { className?: string }) {
                 <RotateCcwIcon /> Retry
               </Button>
             )}
-            {it.proposal && <ProposalCard base={graph} stale={Boolean(it.baseGraph) && it.baseGraph !== graph} proposal={it.proposal} applied={Boolean(it.applied)} onApply={() => apply(i)} />}
+            {it.proposal && <ProposalCard base={graph} stale={Boolean(it.baseGraph) && it.baseGraph !== graph} proposal={it.proposal} applied={Boolean(it.applied)} onApply={() => apply(i)} label={`Apply suggested edit from message ${i + 1}`} />}
           </div>
         ))}
         {pending && (
@@ -164,12 +171,12 @@ export function ChatPanel({ className }: { className?: string }) {
   )
 }
 
-function ProposalCard({ base, stale, proposal, applied, onApply }: { base: WorkflowGraph; stale: boolean; proposal: WorkflowGraph; applied: boolean; onApply: () => void }) {
+function ProposalCard({ base, stale, proposal, applied, onApply, label }: { label: string; base: WorkflowGraph; stale: boolean; proposal: WorkflowGraph; applied: boolean; onApply: () => void }) {
   const summary = applied ? 'Applied to the editor. Undo reverts it.' : summarizeDiff(diffGraphs(base, proposal))
   return (
-    <div className="w-full rounded-xl border bg-card p-3 text-sm shadow-xs" data-testid="chat-proposal">
+    <div role="group" aria-label="Suggested edit" className="w-full rounded-xl border bg-card p-3 text-sm shadow-xs" data-testid="chat-proposal">
       <p className="mb-1 text-xs font-medium tracking-wide text-muted-foreground uppercase">Suggested edit</p>
-      <p className="break-words text-muted-foreground" data-testid="chat-proposal-summary">{summary}</p>
+      <p role="status" className="break-words text-muted-foreground" data-testid="chat-proposal-summary">{summary}</p>
       {stale && !applied && (
         <p className="mt-1 text-xs text-status-fail" data-testid="chat-proposal-stale">
           The workflow changed since this suggestion. Applying replaces your newer edits (Undo reverts it).
@@ -182,6 +189,7 @@ function ProposalCard({ base, stale, proposal, applied, onApply }: { base: Workf
         disabled={applied}
         onClick={onApply}
         data-testid="chat-apply"
+        aria-label={applied ? undefined : label}
         className="mt-3 max-md:min-h-11"
       >
         {applied ? <CheckIcon /> : <SparklesIcon />}
@@ -195,7 +203,7 @@ function ProposalCard({ base, stale, proposal, applied, onApply }: { base: Workf
 export function ChatAside() {
   const set = useEditorUi((s) => s.set)
   return (
-    <aside data-testid="chat-panel" aria-label="Workflow chat" className="flex w-80 shrink-0 flex-col border-l bg-background xl:w-96">
+    <aside data-testid="chat-panel" aria-label="Workflow chat" onKeyDown={(e) => { if (e.key === 'Escape') set({ chatOpen: false }) }} className="flex w-80 shrink-0 flex-col border-l bg-background xl:w-96">
       <div className="flex h-11 shrink-0 items-center justify-between border-b pr-1.5 pl-4">
         <h2 className="text-sm font-medium">Chat</h2>
         <Button variant="ghost" size="icon" aria-label="Close chat" data-testid="chat-close" onClick={() => set({ chatOpen: false })}>

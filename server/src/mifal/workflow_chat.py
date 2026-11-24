@@ -103,7 +103,7 @@ def _registered(project: Project, engine: Any) -> tuple[list[Any] | None, set[st
         agent_files: set[str] | None = {a.file for a in listed}
         roles: dict[str, Any] | None = {a.file: a.role for a in listed}
     except Exception:  # noqa: BLE001
-        log.info("workflow chat: cannot list agents", exc_info=True)
+        log.warning("workflow chat: cannot list agents", exc_info=True)
         agent_files, roles = None, None
     summaries: list[Any] | None = None
     if engine is not None:
@@ -111,7 +111,7 @@ def _registered(project: Project, engine: Any) -> tuple[list[Any] | None, set[st
             with Session(engine) as session:
                 summaries = [checks_mod.to_summary(c) for c in checks_mod.scan_checks(project, session)]
         except Exception:  # noqa: BLE001
-            log.info("workflow chat: cannot list checks", exc_info=True)
+            log.warning("workflow chat: cannot list checks", exc_info=True)
     return summaries, agent_files, roles
 
 
