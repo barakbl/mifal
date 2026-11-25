@@ -65,6 +65,7 @@ def test_merged_pr_removes_worktree(tmp_path):
         await h.run_to_idle()
         assert h.paths.worktree(str(n)).exists()
         h.gh.merge_pr(h.gh.state.prs[0].number)
+        h.rt._syncer._last_cleanup -= 601  # cleanup runs every 10 minutes
         await h.rt.sync_now()
         assert not h.paths.worktree(str(n)).exists()
         await h.rt.stop()

@@ -102,6 +102,8 @@ class GhPr(BaseModel):
     body: str = ""
     #: the commit the PR's branch points at (a review mark is tied to it)
     head_sha: str = ""
+    #: GitHub's `updated_at`; it changes when the PR gets a review, comment or push ("" = the adapter does not say)
+    updated_at: str = ""
     #: only set by `get_pr`: None = GitHub is still computing it
     mergeable: bool | None = None
     #: only set by `get_pr`: clean | dirty (conflicts) | blocked | behind | unstable | draft | has_hooks | unknown

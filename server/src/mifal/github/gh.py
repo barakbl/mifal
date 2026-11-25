@@ -206,6 +206,7 @@ class GhCliGitHub:
             state=state,
             head=(d.get("head") or {}).get("ref", ""),
             head_sha=(d.get("head") or {}).get("sha", "") or "",
+            updated_at=d.get("updated_at") or "",
             base=(d.get("base") or {}).get("ref", ""),
             title=d.get("title") or "",
             body=d.get("body") or "",
