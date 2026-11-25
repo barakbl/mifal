@@ -74,6 +74,8 @@ class BriefContext:
     brain_repo: str = ""
     #: reviewers: the full `git diff <base>..HEAD` of the change ("" = not available; the step says how to read it)
     review_diff: str = ""
+    #: reviewers, second and later rounds: this reviewer's findings from its previous round
+    previous_findings: list[Finding] = field(default_factory=list)
 
 
 @dataclass
@@ -110,8 +112,9 @@ _ROLE_RULES: dict[str, str] = {
     "reviewer": (
         "You only read; never modify files. You must return the structured verdict: `verdict` (approve or "
         "request_changes), a short `summary`, and `findings`, each with a severity: `blocking` (must be fixed "
-        "before merge), `should_fix` (should be fixed) or `nice_to_have` (optional). Use request_changes if and "
-        "only if there is at least one blocking finding. Security reviewers map critical/high to blocking, "
+        "before merge), `should_fix` (should be fixed) or `nice_to_have` (optional). Use request_changes if there "
+        "is at least one blocking or should_fix finding; approve only when every finding is nice_to_have or "
+        "there are none. Security reviewers map critical/high to blocking, "
         "medium to should_fix and low to nice_to_have. Reference `file` and `line` and give a concrete `fix` "
         "whenever you can. "
         "Review the code, not the story about it. Read the whole change and the tests it changes, then the code it "
@@ -527,9 +530,18 @@ def review_diff_section(patch: str, base: str) -> str:
 def build_brief(ctx: BriefContext) -> Brief:
     ordered = sorted(ctx.findings, key=lambda f: _SEVERITY_ORDER[f.severity])
     requested = (
-        "## Requested changes\n\nAddress these findings, blocking first:\n\n"
+        "## Requested changes\n\nFix every blocking and should-fix finding. Fix nice-to-have items only when it "
+        "is cheap and safe. Blocking first:\n\n"
         + "\n".join(_finding_line(i, f) for i, f in enumerate(ordered, 1))
         if ordered else ""
+    )
+    previous = (
+        "## Your previous review\n\nThis is a re-review. In your last round you reported these findings. Check "
+        "whether each one was fixed, report only what remains or what the new changes broke, and do not invent "
+        "new should-fix items for code you already reviewed:\n\n"
+        + "\n".join(_finding_line(i, f) for i, f in enumerate(
+            sorted(ctx.previous_findings, key=lambda f: _SEVERITY_ORDER[f.severity]), 1))
+        if ctx.role == "reviewer" and ctx.previous_findings else ""
     )
     brain = brain_section(
         role=ctx.role, hub=ctx.brain_hub, menu=ctx.brain_menu, vault=ctx.brain_vault, repo=ctx.brain_repo
@@ -538,7 +550,7 @@ def build_brief(ctx: BriefContext) -> Brief:
     change = (
         review_diff_section(ctx.review_diff, ctx.run.base_sha or "HEAD~1") if ctx.role == "reviewer" else ""
     )
-    tail = [x for x in (requested, _feedback_section(ctx.feedback), change, _step_section(ctx)) if x]
+    tail = [x for x in (requested, previous, _feedback_section(ctx.feedback), change, _step_section(ctx)) if x]
     progress = _progress(ctx)
     research = [x for x in (_research_section(ctx),) if x]
 

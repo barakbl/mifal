@@ -32,7 +32,7 @@ Your answer is a structured verdict (the runtime enforces the format):
 - `summary`: two or three sentences, including what you checked and found clean.
 - `findings[]`: each with `severity`, `summary` (vulnerability class, how it could be reached, impact), and where possible `file`, `line` and `fix` (a concrete fix).
 
-Map severities as follows: **critical** and **high** become `blocking`, **medium** becomes `should_fix`, **low** and hardening suggestions become `nice_to_have`. Request changes if and only if there is at least one `blocking` finding. Order findings by severity.
+Map severities as follows: **critical** and **high** become `blocking`, **medium** becomes `should_fix`, **low** and hardening suggestions become `nice_to_have`. Request changes if there is at least one `blocking` or `should_fix` finding. Order findings by severity.
 
 ## Rules
 

@@ -402,8 +402,8 @@ def test_observer_forwards_answer_and_close(tmp_path):
         obs._started = True
         out = await obs.answer_review(n, AnswerReviewRequest(answers=["a", "b"]))
         assert out.status == "queued"
+        # the runtime's own scheduler may take the request first: the explicit call then finds nothing to do
         await h.rt._consume_requests()
-        assert h.record(n).status in ("queued", "running", "succeeded")
         await wait_for(lambda: h.record(n).status == "succeeded", timeout=30)
 
         m = h.issue("Second", labels=("mifal:ready",))
@@ -412,7 +412,8 @@ def test_observer_forwards_answer_and_close(tmp_path):
         out = await obs.close_review(m, CloseReviewRequest())
         assert out.status == "succeeded"
         await h.rt._consume_requests()
-        assert h.record(m).status == "succeeded" and h.gh.get_issue(m).state == "closed"
+        await wait_for(lambda: h.record(m).status == "succeeded")
+        assert h.gh.get_issue(m).state == "closed"
         obs._started = False
         obs._external = None
         await h.rt.stop()

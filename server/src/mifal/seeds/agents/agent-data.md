@@ -29,7 +29,7 @@ Your answer is a structured verdict (the runtime enforces the format):
 - `summary`: two or three sentences, including what you checked (and against which source) and found clean.
 - `findings[]`: each with `severity`, `summary` (what goes wrong, for which records, and the impact), and where possible `file`, `line` and `fix` (a concrete fix).
 
-Map severities as follows: data loss, wrong retirement or a wrong match that corrupts existing records are `blocking`; wrong kind or missed records that are recoverable are `should_fix`; hardening and polish are `nice_to_have`. Request changes if and only if there is at least one `blocking` finding.
+Map severities as follows: data loss, wrong retirement or a wrong match that corrupts existing records are `blocking`; wrong kind or missed records that are recoverable are `should_fix`; hardening and polish are `nice_to_have`. Request changes if there is at least one `blocking` or `should_fix` finding.
 
 ## Rules
 
