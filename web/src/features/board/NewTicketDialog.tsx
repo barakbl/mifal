@@ -54,11 +54,19 @@ export function NewTicketDialog({
   const titleOk = draft.title.trim().length > 0
   const busy = create.isPending || update.isPending
   const changed = editing ? !sameDraft(draft, initial) : isDirty(draft)
+  // blank items are dropped from the body, so only a non-blank criterion counts
+  const acceptanceOk = draft.acceptance.some((a) => a.trim())
+  const [acceptanceError, setAcceptanceError] = useState(false)
+  const showAcceptanceError = acceptanceError && !acceptanceOk
+  // bumped on every blocked save: the form focuses (and so scrolls to) the first criterion, since the Save buttons
+  // sit in the fixed footer and the alert can be out of view
+  const [acceptanceFocus, setAcceptanceFocus] = useState(0)
 
   // a fresh form every time the dialog opens
   useEffect(() => {
     if (open) {
       setDraft(initial)
+      setAcceptanceError(false)
       setItems([])
       setChatOpen(editing)
       setPane('form')
@@ -74,6 +82,12 @@ export function NewTicketDialog({
 
   const save = (start: boolean) => {
     if (!titleOk || busy) return
+    if (!acceptanceOk) {
+      setAcceptanceError(true)
+      setPane('form') // below lg the chat pane hides the form, and with it the alert
+      setAcceptanceFocus((n) => n + 1)
+      return
+    }
     create.mutate(
       { title: draft.title.trim(), body: buildBody(draft), start, workflow },
       { onSuccess: close },
@@ -109,6 +123,11 @@ export function NewTicketDialog({
     setDraft(draftFromProposal(proposal))
     setItems((cur) => cur.map((it, i) => (i === index ? { ...it, applied: true } : it)))
     setPane('form')
+  }
+
+  const openChat = () => {
+    setChatOpen(true)
+    setPane('chat')
   }
 
   const toggleChat = () => {
@@ -166,7 +185,7 @@ export function NewTicketDialog({
 
           <div className={cn('grid min-h-0 flex-1', chatOpen && 'lg:grid-cols-[minmax(0,1fr)_22rem]')}>
             <div className={cn('min-h-0 overflow-y-auto p-4 sm:p-5', chatOpen && pane === 'chat' && 'max-lg:hidden')}>
-              <TicketForm draft={draft} onChange={setDraft} disabled={busy} />
+              <TicketForm draft={draft} onChange={setDraft} disabled={busy} acceptanceError={showAcceptanceError} focusAcceptance={acceptanceFocus} onAskChat={openChat} />
             </div>
             {chatOpen && (
               <ChatPanel
@@ -262,10 +281,24 @@ export function NewTicketDialog({
   )
 }
 
-function TicketForm({ draft, onChange, disabled }: { draft: TicketDraft; onChange: (d: TicketDraft) => void; disabled: boolean }) {
+function TicketForm({
+  draft, onChange, disabled, acceptanceError, focusAcceptance = 0, onAskChat,
+}: {
+  draft: TicketDraft
+  onChange: (d: TicketDraft) => void
+  disabled: boolean
+  acceptanceError: boolean
+  /** changes each time a save was blocked for missing criteria: focus the first one */
+  focusAcceptance?: number
+  onAskChat: () => void
+}) {
   const set = <K extends keyof TicketDraft>(key: K, value: TicketDraft[K]) => onChange({ ...draft, [key]: value })
   const rows = useRef<(HTMLInputElement | null)[]>([])
   const setFocusRow = (i: number) => requestAnimationFrame(() => rows.current[i]?.focus()) // after the row renders
+  useEffect(() => {
+    if (focusAcceptance) setFocusRow(0)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusAcceptance])
 
   const setItem = (i: number, value: string) => set('acceptance', draft.acceptance.map((a, j) => (j === i ? value : a)))
   const addAfter = (i: number) => {
@@ -322,6 +355,8 @@ function TicketForm({ draft, onChange, disabled }: { draft: TicketDraft; onChang
                 disabled={disabled}
                 placeholder={i === 0 ? 'e.g. Users can reset their password by email' : 'Another outcome'}
                 aria-label={`Acceptance criterion ${i + 1}`}
+                aria-invalid={acceptanceError && i === 0 ? true : undefined}
+                aria-describedby={acceptanceError && i === 0 ? 'ticket-ac-error' : undefined}
                 onChange={(e) => setItem(i, e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey) {
@@ -358,6 +393,28 @@ function TicketForm({ draft, onChange, disabled }: { draft: TicketDraft; onChang
         >
           <PlusIcon /> Add criterion
         </Button>
+        {acceptanceError && (
+          <div
+            id="ticket-ac-error"
+            role="alert"
+            data-testid="ticket-ac-error"
+            className="flex flex-col items-start gap-2 rounded-md border border-status-fail/40 bg-status-fail/5 p-3 text-sm text-status-fail"
+          >
+            <p className="break-words">
+              Add at least one acceptance criterion. Not sure what to write? Ask the planner in the chat for help.
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onAskChat}
+              data-testid="ticket-ac-open-chat"
+              className="max-sm:h-10"
+            >
+              <BotMessageSquareIcon /> Open planner chat
+            </Button>
+          </div>
+        )}
       </div>
       <div className="flex flex-col gap-1.5">
         <Label htmlFor="ticket-context">

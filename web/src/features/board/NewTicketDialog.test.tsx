@@ -96,9 +96,58 @@ describe('NewTicketDialog', () => {
     const user = userEvent.setup()
     setup()
     await user.type(screen.getByTestId('ticket-title'), 'Later')
+    await user.type(screen.getByLabelText('Acceptance criterion 1'), 'It works')
     await user.click(screen.getByTestId('ticket-save-later'))
     await waitFor(() => expect(m.createIssue).toHaveBeenCalled())
-    expect(m.createIssue.mock.calls[0][1]).toMatchObject({ title: 'Later', start: false, body: '' })
+    expect(m.createIssue.mock.calls[0][1]).toMatchObject({
+      title: 'Later', start: false, body: '## Acceptance criteria\n\n- [ ] It works',
+    })
+  })
+
+  it.each([
+    ['ticket-save-later', ''],
+    ['ticket-save-start', ''],
+    ['ticket-save-later', '   '],
+    ['ticket-save-start', '   '],
+  ])('%s is blocked with a chat hint when the criteria are %j', async (button, criterion) => {
+    const user = userEvent.setup()
+    const { onOpenChange } = setup()
+    await user.type(screen.getByTestId('ticket-title'), 'No criteria')
+    if (criterion) await user.type(screen.getByLabelText('Acceptance criterion 1'), criterion)
+    await user.click(screen.getByTestId(button))
+    expect(await screen.findByTestId('ticket-ac-error')).toHaveTextContent(/chat/i)
+    expect(m.createIssue).not.toHaveBeenCalled()
+    expect(onOpenChange).not.toHaveBeenCalled()
+    expect(screen.getByTestId('new-ticket-dialog')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByLabelText('Acceptance criterion 1')).toHaveFocus()) // scrolled into view
+  })
+
+  it('a save blocked from the chat pane switches back to the form so the hint shows', async () => {
+    const user = userEvent.setup()
+    setup()
+    await user.type(screen.getByTestId('ticket-title'), 'From chat')
+    await user.click(screen.getByTestId('ticket-save-later'))
+    await user.click(await screen.findByTestId('ticket-ac-open-chat'))
+    expect(screen.getByRole('tab', { name: 'Planner chat' })).toHaveAttribute('aria-selected', 'true')
+    await user.click(screen.getByTestId('ticket-save-start'))
+    expect(screen.getByRole('tab', { name: 'Ticket' })).toHaveAttribute('aria-selected', 'true')
+    await waitFor(() => expect(screen.getByLabelText('Acceptance criterion 1')).toHaveFocus())
+    expect(m.createIssue).not.toHaveBeenCalled()
+  })
+
+  it('the hint opens the chat, and a criterion clears it so saving works', async () => {
+    m.createIssue.mockResolvedValue({ number: 11, url: '', started: false, workflow: 'default' })
+    const user = userEvent.setup()
+    setup()
+    await user.type(screen.getByTestId('ticket-title'), 'Hinted')
+    await user.click(screen.getByTestId('ticket-save-later'))
+    await user.click(await screen.findByTestId('ticket-ac-open-chat'))
+    expect(screen.getByTestId('ticket-chat')).toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: 'Ticket' }))
+    await user.type(screen.getByLabelText('Acceptance criterion 1'), 'Done')
+    expect(screen.queryByTestId('ticket-ac-error')).not.toBeInTheDocument()
+    await user.click(screen.getByTestId('ticket-save-later'))
+    await waitFor(() => expect(m.createIssue).toHaveBeenCalled())
   })
 
   it('keeps the dialog open and the form intact when saving fails', async () => {
@@ -106,6 +155,7 @@ describe('NewTicketDialog', () => {
     const user = userEvent.setup()
     const { onOpenChange } = setup()
     await user.type(screen.getByTestId('ticket-title'), 'Keep me')
+    await user.type(screen.getByLabelText('Acceptance criterion 1'), 'Kept')
     await user.click(screen.getByTestId('ticket-save-later'))
     await waitFor(() => expect(m.createIssue).toHaveBeenCalled())
     await waitFor(() => expect(screen.getByTestId('ticket-save-later')).toBeEnabled())
