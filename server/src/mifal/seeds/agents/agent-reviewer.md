@@ -24,7 +24,7 @@ Your answer is a structured verdict (the runtime enforces the format):
 - `summary`: two or three sentences on the overall state of the change.
 - `findings[]`: each with `severity` (`blocking`, `should_fix` or `nice_to_have`), `summary`, and where possible `file`, `line` and `fix` (a concrete suggestion).
 
-Request changes if and only if there is at least one `blocking` finding; otherwise approve (you may still attach `should_fix` and `nice_to_have` findings). Order findings most important first.
+Request changes if there is at least one `blocking` or `should_fix` finding; approve only when every finding is `nice_to_have` or there are none. Order findings most important first.
 
 ## Rules
 

@@ -348,6 +348,13 @@ def _finding_counts(v: VerdictOutput) -> FindingCounts:
     return FindingCounts(**{sev: sum(1 for f in v.findings if f.severity == sev) for sev in ("blocking", "should_fix", "nice_to_have")})
 
 
+def _effective_verdict(v: VerdictOutput) -> str:
+    """Findings decide the verdict: any blocking or should-fix finding means `request_changes`."""
+    if any(f.severity in ("blocking", "should_fix") for f in v.findings):
+        return "request_changes"
+    return v.verdict
+
+
 def _verdict_summary(v: VerdictOutput) -> str:
     counts = _finding_counts(v).model_dump()
     parts = [v.verdict.replace("_", " ")]
@@ -907,6 +914,8 @@ class RunExecutor:
             taken = r.retries.get(e.id, 0) + 1
             r.retries[e.id] = taken
             if taken > e.max_retries:
+                if self._deliver_with_open_items(step, outcome):
+                    return await self._traverse_pass_after_retries(step)
                 what = "failed" if outcome == "fail" else outcome
                 raise RunFailure(
                     "retries_exhausted",
@@ -915,6 +924,28 @@ class RunExecutor:
         group = f"{step.id}:{outcome}" if len(edges) > 1 else None
         for e in edges:
             r.frontier.append(Activation(node_id=e.target, via_edge=e.id, parents=[step.id], group=group))
+        self._save()
+        for e in edges:
+            if e.label:
+                await self._apply_labels(lambda held, label=e.label: on_edge(held, label))  # type: ignore[misc]
+
+    def _deliver_with_open_items(self, step: StepRecord, outcome: Outcome) -> bool:
+        """A failed review join out of retries with only should-fix findings left (no blocking) and a `pass` edge."""
+        if self.record.kind == "review" or step.node_type != "join" or outcome != "fail" or self.graph is None:
+            return False
+        if not any(e.outcome == "pass" for e in self.graph.out[step.node_id]):
+            return False
+        findings = self._join_findings(step)
+        return not any(f.severity == "blocking" for f in findings) and any(f.severity == "should_fix" for f in findings)
+
+    async def _traverse_pass_after_retries(self, step: StepRecord) -> None:
+        assert self.graph is not None
+        open_items = sum(1 for f in self._join_findings(step) if f.severity == "should_fix")
+        self._event("info", f"Retries used up; delivering with {open_items} should-fix items open", step=step.id)
+        edges = [e for e in self.graph.out[step.node_id] if e.outcome == "pass"]
+        group = f"{step.id}:pass" if len(edges) > 1 else None
+        for e in edges:
+            self.record.frontier.append(Activation(node_id=e.target, via_edge=e.id, parents=[step.id], group=group))
         self._save()
         for e in edges:
             if e.label:
@@ -936,16 +967,33 @@ class RunExecutor:
         if parent is None or parent.outcome != "fail":
             return None, []
         if parent.node_type == "join":
-            items = []
-            for sid in parent.parents:
-                src = by_id.get(sid)
-                v = self._load_verdict(src) if src else None
-                if src and v:
-                    items.append((src.node_name, v))
-            findings = merge_findings(items)
+            findings = self._join_findings(parent)
             blocking = sum(1 for f in findings if f.severity == "blocking")
-            return f"Reviewers requested changes ({blocking} blocking)", findings
+            should_fix = sum(1 for f in findings if f.severity == "should_fix")
+            return f"Reviewers requested changes ({blocking} blocking, {should_fix} should fix)", findings
         return f"{parent.node_name} failed: {parent.summary}", []
+
+    def _join_findings(self, join: StepRecord) -> list[Finding]:
+        """The merged findings of the reviewers that arrived at a join."""
+        by_id = {s.id: s for s in self.record.steps}
+        items = []
+        for sid in join.parents:
+            src = by_id.get(sid)
+            v = self._load_verdict(src) if src else None
+            if src and v:
+                items.append((src.node_name, v))
+        return merge_findings(items)
+
+    def _previous_findings(self, step: StepRecord) -> list[Finding]:
+        """A reviewer's findings from its latest earlier finished step of the same node (a re-review round)."""
+        earlier = [
+            s for s in self.record.steps
+            if s.node_id == step.node_id and s.index < step.index and s.status == "succeeded"
+        ]
+        if not earlier:
+            return []
+        v = self._load_verdict(max(earlier, key=lambda s: s.index))
+        return list(v.findings) if v else []
 
     # ---- step: agents ----------------------------------------------------------------------
 
@@ -1245,7 +1293,8 @@ class RunExecutor:
             agent_body=meta.body if meta else "", issue=self._issue, worktree=self.worktree, reason=reason,
             findings=findings, feedback=self._feedback_brief(),
             planner_options=options, research_left=research_left, max_research=max_research, plan_path=plan_path,
-            review_diff=review_diff, **self._brain_context(),
+            review_diff=review_diff, previous_findings=self._previous_findings(step) if role == "reviewer" else [],
+            **self._brain_context(),
         ))
         reviewer = role == "reviewer"
         schema = VERDICT_SCHEMA if reviewer else planner_schema(options, max_research) if planner and options else None
@@ -1274,6 +1323,7 @@ class RunExecutor:
         outcome: Outcome = "done"
         if reviewer:
             verdict: VerdictOutput = parsed
+            verdict = verdict.model_copy(update={"verdict": _effective_verdict(verdict)})
             step.verdict = verdict.verdict
             step.findings = _finding_counts(verdict)
             self.redactor.write_text(step_dir / VERDICT_JSON, verdict.model_dump_json(indent=1))
