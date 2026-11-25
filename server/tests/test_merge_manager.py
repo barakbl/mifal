@@ -14,20 +14,21 @@ from mifal.runtime.ports import GitHubError
 from mifal.schemas import MergeRules
 
 ALLOWED = "111"
+ME = "mifal-bot"  # the fake GitHub's viewer: the account mifal runs as
 
 
 def fake(live):
     return ctx_of(live).runtime.ports.github
 
 
-def seed(live, number: int, risk: str | None, *, status: str = "succeeded") -> int:
-    """A task on the default board with a finished run and an open PR; returns the PR number."""
+def seed(live, number: int, risk: str | None, *, status: str = "succeeded", author: str | None = ME) -> int:
+    """A task on the default board (opened by `author`) with a finished run and an open PR; returns the PR number."""
     ctx = ctx_of(live)
-    fake(live).add_issue(f"Task {number}", number=number)
+    fake(live).add_issue(f"Task {number}", number=number, author=author or "ghost")
     pr = fake(live).create_pr(f"mifal/issue-{number}", "main", f"T{number}", "")
     risk_json = f'{{"level": "{risk}", "note": ""}}' if risk else None
     with Session(ctx.engine) as s:
-        s.add(IssueRow(number=number, title=f"Task {number}", labels_json="[]", workflow_id="default"))
+        s.add(IssueRow(number=number, title=f"Task {number}", labels_json="[]", workflow_id="default", author=author))
         s.add(RunRow(ticket=str(number), seq=1, kind="issue", status=status, issue_number=number,
                      pr_number=pr.number, pr_url=pr.url, risk_json=risk_json, workflow_id="default"))
         s.commit()
@@ -97,7 +98,7 @@ def test_turning_it_off_hides_marks_and_badges_and_on_brings_them_back(live):
 
 def test_default_rules_and_validation(live):
     assert live.get(f"{R}/workflows/default/merge-rules").json() == {
-        "method": "squash", "levels": {"low": "auto", "medium": "review", "high": "review"}}
+        "method": "squash", "levels": {"low": "auto", "medium": "review", "high": "review"}, "auto_authors": [ME]}
     r = live.put(f"{R}/workflows/default/merge-rules", json={"method": "rebase", "levels": {"medium": "auto"}})
     assert r.status_code == 200
     assert r.json()["levels"] == {"low": "auto", "medium": "auto", "high": "review"}
@@ -334,6 +335,62 @@ def test_rules_round_trip_in_manager(live):
     saved = merge_manager.set_rules(engine, "default", MergeRules(method="merge", levels={"high": "auto"}))
     assert merge_manager.get_rules(engine, "default") == saved
     assert saved.levels == {"low": "auto", "medium": "review", "high": "auto"}
+
+
+# ---- auto-merge authors ------------------------------------------------------------------------
+
+
+def rules(live) -> dict:
+    return live.get(f"{R}/workflows/default/merge-rules").json()
+
+
+def test_auto_merge_authors_default_to_the_account_mifal_runs_as(live):
+    assert rules(live)["auto_authors"] == [ME]
+    assert merge_manager.get_rules(ctx_of(live).engine, "default").auto_authors == []  # no account known: nobody
+
+
+def test_auto_rule_covers_only_listed_authors(live):
+    mine, theirs = seed(live, 60, "low"), seed(live, 61, "low", author="stranger")
+    r = live.post(f"{R}/workflows/default/merge", json={}).json()["outcomes"]
+    by = {o["number"]: o for o in r}
+    assert by[60]["outcome"] == "merged" and state_of(live, mine) == "merged"
+    assert by[61]["outcome"] == "needs_review" and "@stranger" in by[61]["detail"]
+    assert state_of(live, theirs) == "open"
+    live.post(f"{R}/issues/61/reviewed", json={"reviewed": True})  # a person reviewed it: it merges like any other
+    assert merge(live, 61) == {61: "merged"}
+
+
+def test_an_unknown_author_needs_review(live):
+    seed(live, 62, "low", author=None)
+    r = live.post(f"{R}/workflows/default/merge", json={"number": 62}).json()["outcomes"]
+    assert r[0]["outcome"] == "needs_review" and "unknown author" in r[0]["detail"]
+
+
+def test_the_list_can_be_edited_and_matches_any_case(live):
+    r = live.put(f"{R}/workflows/default/merge-rules", json={**rules(live), "auto_authors": ["Stranger", "stranger", "bot[bot]"]})
+    assert r.status_code == 200 and r.json()["auto_authors"] == ["Stranger", "bot[bot]"]
+    seed(live, 63, "low", author="stranger")
+    seed(live, 64, "low")  # mine: no longer on the list
+    assert merge(live) == {63: "merged", 64: "needs_review"}
+
+
+def test_an_empty_list_means_nothing_auto_merges(live):
+    live.put(f"{R}/workflows/default/merge-rules", json={**rules(live), "auto_authors": []})
+    assert rules(live)["auto_authors"] == []  # saved empty, not back to the default
+    seed(live, 65, "low")
+    assert merge(live) == {65: "needs_review"}
+
+
+def test_a_save_without_the_list_keeps_it(live):
+    live.put(f"{R}/workflows/default/merge-rules", json={"auto_authors": ["someone"]})
+    assert live.put(f"{R}/workflows/default/merge-rules", json={"method": "merge"}).json()["auto_authors"] == ["someone"]
+    assert rules(live)["auto_authors"] == ["someone"]
+
+
+def test_author_logins_are_validated(live):
+    for bad in ["-dash", "has space", "a" * 40, "x@example.com"]:
+        r = live.put(f"{R}/workflows/default/merge-rules", json={"auto_authors": [bad]})
+        assert r.status_code == 422, bad
 
 
 @pytest.fixture

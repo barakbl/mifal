@@ -20,7 +20,7 @@ vi.mock('@/lib/api/client', async (orig) => {
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
-const RULES: MergeRules = { method: 'squash', levels: { low: 'auto', medium: 'review', high: 'review' } }
+const RULES: MergeRules = { method: 'squash', levels: { low: 'auto', medium: 'review', high: 'review' }, auto_authors: ['barakbl'] }
 
 function setup(cards?: BoardCard[]) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
@@ -52,7 +52,31 @@ describe('MergeDialog', () => {
     await userEvent.click(screen.getByTestId('rule-method-rebase'))
     await userEvent.click(screen.getByTestId('merge-save'))
     await waitFor(() => expect(m.putMergeRules).toHaveBeenCalled())
-    expect(m.putMergeRules.mock.calls[0][2]).toEqual({ method: 'rebase', levels: { low: 'auto', medium: 'auto', high: 'review' } })
+    expect(m.putMergeRules.mock.calls[0][2]).toEqual({ method: 'rebase', levels: { low: 'auto', medium: 'auto', high: 'review' }, auto_authors: ['barakbl'] })
+  })
+
+  it('edits who may auto-merge', async () => {
+    m.putMergeRules.mockImplementation(async (_r: string, _w: string, body: MergeRules) => body)
+    setup()
+    expect(await screen.findByTestId('auto-author-barakbl')).toHaveTextContent('@barakbl')
+    const input = screen.getByTestId('auto-author-input')
+    await userEvent.type(input, 'me@example.com{Enter}')
+    expect(screen.getByRole('alert')).toHaveTextContent('not an email')
+    await userEvent.clear(input)
+    await userEvent.type(input, '@octocat{Enter}')
+    await userEvent.type(input, 'OctoCat')
+    await userEvent.click(screen.getByTestId('auto-author-add')) // the same account in another case is not added twice
+    expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['@barakbl', '@octocat'])
+    await userEvent.click(screen.getByTestId('auto-author-remove-barakbl'))
+    await userEvent.click(screen.getByTestId('merge-save'))
+    await waitFor(() => expect(m.putMergeRules).toHaveBeenCalled())
+    expect((m.putMergeRules.mock.calls[0][2] as MergeRules).auto_authors).toEqual(['octocat'])
+  })
+
+  it('warns that nothing auto-merges when the list is empty', async () => {
+    m.getMergeRules.mockResolvedValue({ ...RULES, auto_authors: [] })
+    setup()
+    expect(await screen.findByTestId('auto-authors-empty')).toHaveTextContent('nothing auto-merges')
   })
 
   it('runs the manager and reports each outcome, saving pending rule changes first', async () => {

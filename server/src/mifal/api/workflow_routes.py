@@ -388,14 +388,17 @@ async def get_workflow_board(workflow_id: WorkflowParam, request: Request) -> Bo
 def get_merge_rules(workflow_id: WorkflowParam, request: Request) -> MergeRules:
     ctx = ctx_of(request)
     ctx.workflows.meta(workflow_id)  # 404
-    return merge_manager.get_rules(ctx.engine, workflow_id)
+    gh = ctx.runtime.ports.github if ctx.runtime is not None else None
+    return merge_manager.get_rules(ctx.engine, workflow_id, merge_manager.viewer_login(gh))
 
 
 @router.put("/workflows/{workflow_id}/merge-rules")
 def put_merge_rules(workflow_id: WorkflowParam, body: MergeRules, request: Request) -> MergeRules:
     ctx = ctx_of(request)
     ctx.workflows.meta(workflow_id)  # 404
-    return merge_manager.set_rules(ctx.engine, workflow_id, body)
+    merge_manager.set_rules(ctx.engine, workflow_id, body)
+    gh = ctx.runtime.ports.github if ctx.runtime is not None else None
+    return merge_manager.get_rules(ctx.engine, workflow_id, merge_manager.viewer_login(gh))
 
 
 @router.post("/issues/{number}/reviewed")

@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
-import { CircleAlertIcon, GitMergeIcon, LoaderCircleIcon } from 'lucide-react'
+import { CircleAlertIcon, GitMergeIcon, LoaderCircleIcon, PlusIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
 import type { BoardCard, MergeMethod, MergeRule, MergeRules, MergeRunResult, RiskLevel } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { MERGE_OUTCOME, MERGE_TONE, mergeCandidates, useMergeRules, useRunMerge, useSaveMergeRules } from './merge'
@@ -43,6 +44,73 @@ function Segmented<T extends string>({
           {o.label}
         </button>
       ))}
+    </div>
+  )
+}
+
+/** A GitHub login, as the server accepts it (a bot's ends in "[bot]"). */
+const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?$/
+
+/** The GitHub accounts whose issues may auto-merge: removable chips plus an input to add one. */
+function AuthorList({ authors, onChange }: { authors: string[]; onChange: (authors: string[]) => void }) {
+  const [text, setText] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const add = () => {
+    const login = text.trim().replace(/^@/, '')
+    if (!login) return
+    if (!LOGIN.test(login)) {
+      setError('Enter a GitHub username, such as octocat (not an email).')
+      return
+    }
+    if (!authors.some((a) => a.toLowerCase() === login.toLowerCase())) onChange([...authors, login])
+    setText('')
+    setError(null)
+  }
+  return (
+    <div className="flex flex-col gap-2" data-testid="auto-authors">
+      <label htmlFor="auto-author-input" className="text-sm">Auto-merge only issues opened by</label>
+      {authors.length > 0 ? (
+        <ul aria-label="Auto-merge authors" className="flex flex-wrap gap-1.5">
+          {authors.map((a) => (
+            <li key={a} data-testid={`auto-author-${a}`} className="inline-flex items-center gap-1 rounded-full bg-muted py-0.5 pr-0.5 pl-2.5 text-xs font-medium">
+              @{a}
+              <button
+                type="button"
+                aria-label={`Remove @${a}`}
+                data-testid={`auto-author-remove-${a}`}
+                onClick={() => onChange(authors.filter((x) => x !== a))}
+                className="inline-flex size-5 items-center justify-center rounded-full text-muted-foreground outline-none hover:bg-background hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring max-md:size-8"
+              >
+                <XIcon className="size-3" aria-hidden />
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p data-testid="auto-authors-empty" className="flex items-start gap-2 rounded-md bg-status-warn/8 px-2.5 py-1.5 text-xs">
+          <TriangleAlertIcon className="mt-px size-3.5 shrink-0 text-status-warn" aria-hidden />
+          No one yet, so nothing auto-merges: every task waits for a review mark.
+        </p>
+      )}
+      <div className="flex gap-2">
+        <Input
+          id="auto-author-input"
+          data-testid="auto-author-input"
+          placeholder="GitHub username"
+          autoComplete="off"
+          spellCheck={false}
+          value={text}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? 'auto-author-error' : undefined}
+          onChange={(e) => { setText(e.target.value); setError(null) }}
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add() } }}
+          className="h-8 flex-1 max-md:h-11"
+        />
+        <Button type="button" variant="outline" size="sm" className="h-8 max-md:h-11" data-testid="auto-author-add" disabled={!text.trim()} onClick={add}>
+          <PlusIcon aria-hidden /> Add
+        </Button>
+      </div>
+      {error && <p id="auto-author-error" role="alert" className="text-xs text-status-fail">{error}</p>}
     </div>
   )
 }
@@ -172,6 +240,8 @@ export function MergeDialog({
               </div>
             ))}
             <p className="text-xs text-muted-foreground">“Needs review” waits until someone marks the task reviewed. A task without a risk level counts as high.</p>
+            <AuthorList authors={current.auto_authors ?? []} onChange={(auto_authors) => change({ auto_authors })} />
+            <p className="text-xs text-muted-foreground">“Auto-merge” applies only to these people's issues. Anyone else's task needs a review mark, whatever its risk.</p>
             <div className="flex flex-wrap items-center justify-between gap-2 max-sm:flex-col max-sm:items-stretch">
               <span className="text-sm">Merge method</span>
               <Segmented label="Merge method" testId="rule-method" value={current.method} options={METHODS} onChange={(v) => change({ method: v })} />

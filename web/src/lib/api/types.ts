@@ -577,6 +577,8 @@ export type MergeOutcomeKind = 'merged' | 'needs_review' | 'conflict' | 'checks'
 export interface MergeRules {
   method: MergeMethod
   levels: Record<RiskLevel, MergeRule>
+  /** GitHub logins whose issues may auto-merge; everyone else's need a review mark. Empty = nothing auto-merges */
+  auto_authors: string[]
 }
 export interface MergeOutcome {
   number: number

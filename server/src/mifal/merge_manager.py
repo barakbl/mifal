@@ -83,21 +83,46 @@ def rules_key(workflow_id: str) -> str:
     return f"merge_rules:{workflow_id}"
 
 
-def get_rules(engine: Engine, workflow_id: str) -> MergeRules:
+def viewer_login(gh: GitHub | None) -> str | None:
+    """The GitHub account mifal runs as (the default auto-merge author), or None when GitHub can't say."""
+    if gh is None:
+        return None
+    try:
+        return gh.repo().viewer_login
+    except GitHubError as exc:
+        log.warning("merge: could not read the GitHub account: %s", exc)
+        return None
+
+
+def get_rules(engine: Engine, workflow_id: str, viewer: str | None = None) -> MergeRules:
+    """The board's saved rules over the defaults. `auto_authors` that were never saved default to `viewer` (the
+    account mifal runs as): out of the box only your own issues auto-merge."""
     raw = get_setting(engine, rules_key(workflow_id))
+    default_authors = [viewer] if viewer else []
     if isinstance(raw, dict):
         try:
             parsed = MergeRules.model_validate(raw)
-            return parsed.model_copy(update={"levels": {**MergeRules().levels, **parsed.levels}})
+            update: dict[str, Any] = {"levels": {**MergeRules().levels, **parsed.levels}}
+            if "auto_authors" not in raw:
+                update["auto_authors"] = default_authors
+            return parsed.model_copy(update=update)
         except ValueError:
             log.warning("merge: invalid stored rules for %s, using defaults", workflow_id)
-    return MergeRules()
+    return MergeRules(auto_authors=default_authors)
 
 
 def set_rules(engine: Engine, workflow_id: str, rules: MergeRules) -> MergeRules:
+    """A body without `auto_authors` keeps whatever list the board has (saved, or the default)."""
     complete = rules.model_copy(update={"levels": {**MergeRules().levels, **rules.levels}})
-    set_setting(engine, rules_key(workflow_id), complete.model_dump(mode="json"))
-    return complete
+    data = complete.model_dump(mode="json")
+    if "auto_authors" not in rules.model_fields_set:
+        old = get_setting(engine, rules_key(workflow_id))
+        if isinstance(old, dict) and isinstance(old.get("auto_authors"), list):
+            data["auto_authors"] = old["auto_authors"]
+        else:
+            data.pop("auto_authors")
+    set_setting(engine, rules_key(workflow_id), data)
+    return get_rules(engine, workflow_id)
 
 
 # ---- review marks --------------------------------------------------------------------------------
@@ -195,8 +220,14 @@ def _mark_holds(mark: dict[str, Any] | None, pr: GhPr, run_seq: int) -> bool:
             and mark["sha"] == pr.head_sha)
 
 
+def may_auto_merge(rules: MergeRules, author: str | None) -> bool:
+    """The issue's author is on the board's auto-merge list (GitHub logins are case-insensitive)."""
+    return author is not None and author.lower() in {a.lower() for a in rules.auto_authors}
+
+
 def _decide(
-    gh: GitHub, engine: Engine, rules: MergeRules, number: int, pr_number: int, run_seq: int, level: str
+    gh: GitHub, engine: Engine, rules: MergeRules, number: int, pr_number: int, run_seq: int, level: str,
+    author: str | None = None,
 ) -> tuple[MergeOutcome | None, bool]:
     """(outcome, merged by this call). A None outcome = the PR is closed without merging (nothing to do)."""
 
@@ -212,13 +243,19 @@ def _decide(
         return out("conflict", "The PR has merge conflicts; a person needs to resolve them."), False
     if pr.mergeable is None:
         return out("unknown", "GitHub has not worked out if the PR can merge yet; try again shortly."), False
-    needs_mark = rules.levels.get(level, "review") == "review"  # type: ignore[call-overload]
+    auto = rules.levels.get(level, "review") == "auto"  # type: ignore[call-overload]
+    trusted = may_auto_merge(rules, author)
+    needs_mark = not (auto and trusted)  # an `auto` rule only covers the issues of the listed authors
     if needs_mark:
         mark = review_marks(engine).get(number)
         if not _mark_holds(mark, pr, run_seq):
             if mark is not None:  # stale: new commits, a new run or a new PR since the review
                 _write_mark(engine, number, None)
                 return out("needs_review", "The PR changed after it was marked reviewed; review it again."), False
+            if auto:
+                who = f"@{author}" if author else "an unknown author"
+                return out("needs_review", f"Risk {level} auto-merges only issues of the listed authors; this one is "
+                                           f"by {who}: waiting for a person to mark the task reviewed."), False
             return out("needs_review", f"Risk {level}: waiting for a person to mark the task reviewed."), False
     if pr.mergeable_state not in _OK_STATES:
         return out("checks", f"Not merged: the PR is {pr.mergeable_state or 'not ready'} (checks or branch rules)."), False
@@ -245,7 +282,7 @@ def run(
         raise MergeBusy("a merge run is already in progress")
     try:
         board = board_mod.build_board(project, engine, runtime, workflow_id)
-        rules = get_rules(engine, workflow_id)
+        rules = get_rules(engine, workflow_id, viewer_login(gh))
         outcomes: list[MergeOutcome] = []
         for card in sorted(board.cards, key=lambda c: c.number):
             card_run = card.run
@@ -256,7 +293,8 @@ def run(
             level = card_run.risk.level if card_run.risk else "high"  # no risk level: the safest rule
             merged_now = False
             try:
-                outcome, merged_now = _decide(gh, engine, rules, card.number, card_run.pr.number, card_run.seq, level)
+                outcome, merged_now = _decide(gh, engine, rules, card.number, card_run.pr.number, card_run.seq, level,
+                                              card.author)
             except GitHubError as exc:
                 outcome = MergeOutcome(number=card.number, pr=card_run.pr.number, outcome="error",
                                        detail=str(exc)[:300])

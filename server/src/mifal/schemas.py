@@ -944,6 +944,10 @@ MergeRule = Literal["auto", "review"]
 MergeOutcomeKind = Literal["merged", "needs_review", "conflict", "checks", "unknown", "error"]
 
 
+#: a GitHub login (a bot's ends in "[bot]")
+GitHubLogin = Annotated[str, Field(pattern=r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?$")]
+
+
 class MergeRules(BaseModel):
     """Per-board merge rules: what the merge manager does with a PR of each risk level."""
 
@@ -951,6 +955,20 @@ class MergeRules(BaseModel):
     levels: dict[RiskLevel, MergeRule] = Field(
         default_factory=lambda: {"low": "auto", "medium": "review", "high": "review"}
     )
+    #: GitHub logins whose issues may merge by an `auto` rule. Everyone else's need a review mark at every risk level;
+    #: an empty list means nothing auto-merges. Never saved: the GitHub account mifal runs as
+    auto_authors: list[GitHubLogin] = Field(default_factory=list, max_length=100)
+
+    @field_validator("auto_authors")
+    @classmethod
+    def _dedupe_authors(cls, v: list[str]) -> list[str]:
+        seen: set[str] = set()
+        out: list[str] = []
+        for login in v:
+            if login.lower() not in seen:
+                seen.add(login.lower())
+                out.append(login)
+        return out
 
 
 class MergeOutcome(BaseModel):
