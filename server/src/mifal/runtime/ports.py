@@ -164,6 +164,10 @@ class GitHub(Protocol):
 
     def update_comment(self, comment_id: int, body: str) -> None: ...
 
+    def user_email(self, login: str) -> str | None:
+        """The public email of a GitHub account, None when it has none (or cannot be read)."""
+        ...
+
     def close_issue(self, number: int, comment: str | None = None) -> None:
         """Phase 5: close the issue as completed, optionally commenting first ("Close: nothing to do")."""
         ...

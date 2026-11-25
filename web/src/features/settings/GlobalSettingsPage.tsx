@@ -195,6 +195,8 @@ function DefaultsForm({ data, children }: { data: GlobalSettings; children?: Rea
             <MergeManagerRow values={values} set={set} />
             <SelfUpdateRow values={values} set={set} />
             {LIMIT_KEYS.map((k) => <NumRow key={k} spec={SPECS[k]} values={values} set={set} errors={errors} />)}
+            <TextRow name="node_name" label="Node name" testId="settings-node-name" values={values} set={set} errors={errors} placeholder="host name" help="Names this mifal instance. A task it takes is tagged mifal:node:<name> on GitHub so no other instance takes it." />
+            <TextRow name="auto_take_authors" label="Auto-take from" testId="settings-auto-take" values={values} set={set} errors={errors} help="GitHub logins or public emails, comma separated. Ready tasks created by them are taken automatically while this node has free capacity; all other tasks only run when moved to Ready by hand." />
             <TextRow name="host" label="Host" testId="settings-host" values={values} set={set} errors={errors} help="Address mifal ui listens on. Applies after a restart." />
             <TextRow name="port" label="Port" testId="settings-port" values={values} set={set} errors={errors} help="Port mifal ui listens on. Applies after a restart." />
           </SectionCard>

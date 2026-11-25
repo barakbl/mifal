@@ -1220,6 +1220,12 @@ class GlobalSettings(BaseModel):
     #: the board merge manager (merge_manager.py): off by default, since it merges PRs on GitHub. Off hides it on the
     #: board and the API and chat commands refuse it
     merge_manager: bool = False
+    #: this mifal node's name (docs/multi-node.md): it tags the tasks it takes with `mifal:node:<name>`. "" = the
+    #: machine's host name
+    node_name: str = Field("", pattern=r"^([A-Za-z0-9._-]{1,50})?$")
+    #: tasks created by these GitHub users (login or public email) are taken from Ready automatically; every other
+    #: task is only run when someone moves it to Ready by hand
+    auto_take_authors: list[str] = Field(default_factory=lambda: ["barak.bloch@gmail.com"], max_length=100)
 
 
 class UpdateCommit(BaseModel):

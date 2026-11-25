@@ -18,14 +18,15 @@ def test_two_runtimes_share_one_slot(tmp_path):
         for h, name in zip(hs, ("a", "b")):
             rt = Runtime(h.project, h.engine, h.bus, ports=h.ports, slots=slots, repo_id=name)  # type: ignore[arg-type]
             rt.comment_debounce_s, rt.watch_interval_s, rt.tick_s = 0.0, 0.05, 0.05
+            rt.node_settings = h.rt.node_settings
             rts.append(rt)
             h.rt = rt
         peak = 0
         for rt in rts:
             await rt.start()
         for h in hs:
-            h.issue("one")
-            h.issue("two")
+            h.issue("one", taken=True)
+            h.issue("two", taken=True)
         for h in hs:
             await h.rt.sync_now()
 
@@ -51,6 +52,7 @@ def test_two_runtimes_share_one_slot(tmp_path):
 def _runtime(h: Harness, slots: RunSlots, repo_id: str) -> Runtime:
     rt = Runtime(h.project, h.engine, h.bus, ports=h.ports, slots=slots, repo_id=repo_id)  # type: ignore[arg-type]
     rt.comment_debounce_s, rt.watch_interval_s, rt.tick_s = 0.0, 0.05, 0.05
+    rt.node_settings = h.rt.node_settings
     h.rt = rt
     return rt
 
@@ -64,8 +66,8 @@ def test_stop_with_runs_in_flight_returns_every_slot(tmp_path):
         save_repo_settings(h.project, RepoSettings(max_concurrent=2))  # the default is one run per repo
         rt = _runtime(h, slots, "a")
         await rt.start()
-        h.issue("one")
-        h.issue("two")
+        h.issue("one", taken=True)
+        h.issue("two", taken=True)
         await rt.sync_now()
         await wait_for(lambda: slots.held("a") == 2, timeout=10)
         await rt.stop()
@@ -86,7 +88,7 @@ def test_unlaunchable_run_returns_its_slot(tmp_path):
         rt = _runtime(h, slots, "a")
         await rt.start()
         await rt.pause()
-        h.issue("one")
+        h.issue("one", taken=True)
         await rt.sync_now()
         rec = await wait_for(lambda: next(iter(rt.index.active()), None), timeout=10)
         h.paths.run_workflow(rec.ticket, rec.seq).write_text("nodes: [")  # corrupt snapshot -> _launch fails
@@ -105,11 +107,11 @@ def test_paused_repo_stops_waiting_and_unblocks_others(tmp_path):
         b = Harness(tmp_path / "b", defaults={})
         rta, rtb = _runtime(a, slots, "a"), _runtime(b, slots, "b")
         await rta.start()
-        a.issue("one")
+        a.issue("one", taken=True)
         await rta.sync_now()
         await wait_for(lambda: slots.held("a") == 1, timeout=10)
         await rtb.start()
-        b.issue("two")
+        b.issue("two", taken=True)
         await rtb.sync_now()
         await wait_for(lambda: "b" in slots.waiting(), timeout=10)
         await rtb.pause()

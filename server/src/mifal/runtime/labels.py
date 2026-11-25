@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from ..schemas import EndNode, StartNode, WorkflowGraph
 from ..workflows import claim_label
+from .node_claim import node_label
 from .ports import LabelSpec
 
 IN_PROGRESS = "mifal:in-progress"
@@ -46,9 +47,12 @@ def final_label(graph: WorkflowGraph | None) -> str | None:
     return DEFAULT_FINAL
 
 
-def required_labels(graphs: list[WorkflowGraph], claim_ids: list[str] | None = None) -> list[LabelSpec]:
+def required_labels(
+    graphs: list[WorkflowGraph], claim_ids: list[str] | None = None, node: str | None = None
+) -> list[LabelSpec]:
     """Every label the active workflows can apply, with colours, for `ensure_labels`.
 
+    `node`: this mifal node's name, whose `mifal:node:<name>` label must exist;
     `graphs`: the active versions' graphs ([] still yields the default trigger and the fixed labels);
     `claim_ids`: the workflows whose `mifal:wf:<id>` claim label must exist."""
     specs: dict[str, LabelSpec] = {}
@@ -69,6 +73,8 @@ def required_labels(graphs: list[WorkflowGraph], claim_ids: list[str] | None = N
     add(NEEDS_INPUT, _COLORS["needs_input"], "mifal: waiting for your answer")
     for wid in claim_ids or []:
         add(claim_label(wid), _COLORS["claim"], "mifal: claimed by a workflow")
+    if node:
+        add(node_label(node), _COLORS["claim"], "mifal: taken by a mifal node")
     return list(specs.values())
 
 
