@@ -113,7 +113,7 @@ describe('MergeDialog', () => {
       workflow: 'default',
       outcomes: [
         { number: 4, pr: 9, outcome: 'merged', detail: 'Merged with squash.' },
-        { number: 5, pr: 10, outcome: 'conflict', detail: 'The PR has merge conflicts; a person needs to resolve them.' },
+        { number: 5, pr: 10, outcome: 'conflict', detail: 'The PR has merge conflicts.' },
       ],
     })
     setup()

@@ -676,6 +676,8 @@ class Runtime:
 
         try:
             if not merge_manager.enabled(self.project) or self.ports.github is None:
+                if merge_manager.clear_conflict_hold(self.engine):  # nothing would release the hold any more
+                    self._wake.set()
                 return
             changed = False
             for meta in self.active_workflows():
@@ -691,10 +693,59 @@ class Runtime:
                     log.exception("auto-merge failed for workflow %s", meta.id)
                     continue
                 changed = changed or bool(result.outcomes)
+                for outcome in result.outcomes:
+                    if outcome.outcome == "conflict" and await self._resolve_conflict(meta.id, outcome):
+                        outcome.outcome = "resolving"
+                        outcome.detail = "Resolving the merge conflict automatically."
+                        merge_manager.remember_outcomes(self.engine, [outcome])
             if changed:
                 self.bus.board()
         except Exception:
             log.exception("auto-merge tick failed")
+
+    async def _resolve_conflict(self, workflow_id: str, outcome: Any) -> bool:
+        """Start a conflict run for the task whose PR conflicts. True when one was queued. Never raises."""
+        try:
+            return await self.start_conflict_run(outcome.number, outcome.pr, workflow_id)
+        except Exception:
+            log.exception("could not start the conflict run for #%s", outcome.number)
+            return False
+
+    async def start_conflict_run(self, number: int, pr_number: int, workflow_id: str | None = None) -> bool:
+        """Queue a feedback run of kind `conflict` for the task's PR: the Coder resolves the merge of the base branch,
+        then Lint, Typecheck, Tests and the reviews run again and the result is pushed to the same PR. Holds back
+        fresh queued tasks until the PR is merged (`merge_manager.active_conflict_holds`). Refused (False) when the
+        task's latest run is not finished, the PR head was already tried, or another conflict is being resolved."""
+        from .. import merge_manager
+
+        github = self.ports.github
+        if github is None:
+            return False
+        latest = self.index.latest_for_issue(number)
+        if latest is None or latest.status != "succeeded":
+            return False
+        if merge_manager.active_conflict_holds(self.engine, self.index):
+            return False  # one conflict at a time (a hold of this task means its run has not ended in a merge yet)
+        workflow_id = latest.workflow_id or workflow_id
+        if workflow_id is None:
+            return False
+        head_sha = (await asyncio.to_thread(github.get_pr, pr_number)).head_sha
+        if merge_manager.tried_sha(self.engine, number) == head_sha:
+            return False  # one automatic attempt per PR head: a failed one is for a person to take over
+        detail = await asyncio.to_thread(github.get_issue, number)
+        feedback = FeedbackRef(
+            kind="conflict", pr_number=pr_number, review_id=0, reviewer="mifal merge manager",
+            submitted_at=now_iso(),
+        )
+        async with self.issue_guard(number):
+            try:
+                record = self.create_run("feedback", str(number), detail, workflow_id=workflow_id, feedback=feedback)
+            except (WorkflowInactive, WorkflowNotFound) as exc:
+                log.info("no conflict run for #%s: %s", number, exc)
+                return False
+        merge_manager.remember_try(self.engine, number, head_sha)
+        merge_manager.set_conflict_hold(self.engine, number, pr_number, record.seq)
+        return True
 
     # ---- scheduler ------------------------------------------------------------------------
 
@@ -730,6 +781,11 @@ class Runtime:
         row = rows.get(int(record.ticket)) if record.ticket.isdigit() else None
         return row is not None and row.blocked_open > 0
 
+    @staticmethod
+    def _fresh_issue_run(record: RunRecord) -> bool:
+        """A queued run that has not started yet and would open a new PR (not a feedback, review or resumed run)."""
+        return record.kind == "issue" and record.status == "queued" and not record.started_at
+
     def _schedule(self) -> None:
         key = self.repo_key
         if self.is_paused():
@@ -738,9 +794,13 @@ class Runtime:
         room = load_settings(self.project).max_concurrent - len(self._run_tasks)
         with Session(self.engine) as s:
             rows = {r.number: r for r in s.exec(select(IssueRow)).all()}
+        from .. import merge_manager
+
+        held = merge_manager.active_conflict_holds(self.engine, self.index)
         candidates = [
             r for r in self.index.active()
             if (r.ticket, r.seq) not in self._run_tasks and not self._blocked(r, rows)
+            and not (held and self._fresh_issue_run(r))
         ]
         wanted = min(len(candidates), room)
         if wanted <= 0:

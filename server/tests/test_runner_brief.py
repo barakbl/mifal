@@ -190,3 +190,17 @@ def test_review_diff_fence_outgrows_backticks_in_the_patch() -> None:
     section = brief_mod.review_diff_section(patch, "abc")
     assert "````diff\n" in section and section.rstrip().endswith("````")
     assert brief_mod.review_diff_section("", "abc") == ""
+
+
+def test_conflict_section_lists_the_files_and_what_to_do(project: Project, tmp_path: Path) -> None:
+    fb = FeedbackBrief(review_body="", reviewer="mifal merge manager", comments=[], conflict=True,
+                       conflict_files=["src/a.py", "README.md"], base="main")
+    p = build_brief(make_ctx(project, tmp_path, feedback=fb)).prompt
+    assert "## Merge conflict" in p and "PR review feedback" not in p
+    assert "git merge origin/main" in p and "- `src/a.py`" in p and "- `README.md`" in p
+    assert "git commit --no-edit" in p
+
+
+def test_conflict_section_for_a_clean_merge(project: Project, tmp_path: Path) -> None:
+    fb = FeedbackBrief(review_body="", reviewer="m", comments=[], conflict=True, base="main")
+    assert "the merge was clean" in build_brief(make_ctx(project, tmp_path, feedback=fb)).prompt

@@ -220,8 +220,13 @@ def pr_body(env: DeliverEnv, record: RunRecord) -> str:
 
 def feedback_comment(env: DeliverEnv, record: RunRecord) -> str:
     fb = record.feedback
-    who = f" from @{fb.reviewer}" if fb else ""
-    out = [f"🏭 mifal addressed the review{who} (run {record.seq}).", ""]
+    if fb is not None and fb.kind == "conflict":
+        base = record.base_branch or "the base branch"
+        out = [f"🏭 mifal resolved the merge conflicts with `{base}` and re-ran the checks (run {record.seq}).", ""]
+        who = ""
+    else:
+        who = f" from @{fb.reviewer}" if fb else ""
+        out = [f"🏭 mifal addressed the review{who} (run {record.seq}).", ""]
     commits = [s for s in sorted(record.steps, key=lambda s: s.index) if s.commit]
     if commits:
         out.append("**Changes**")

@@ -385,6 +385,7 @@ class RunExecutor:
         self._t0: dict[str, float] = {}
         self._label_lock = asyncio.Lock()
         self._feedback: FeedbackBrief | None = None
+        self._conflict_files: list[str] | None = None
         self._issue: GhIssueDetail | None = None
         #: step ids that ended `skipped` (no script for the check kind)
         self._skipped: set[str] = set()
@@ -510,6 +511,16 @@ class RunExecutor:
             pass
         return False
 
+    async def _merge_base_in(self, git: Any, branch: str, base: str) -> None:
+        """Conflict run: bring the PR branch up to date, then merge the base into it. Conflict markers stay in the
+        worktree for the Coder; the conflicted files go into its brief."""
+        try:
+            await self._git(git.fast_forward, self.worktree, branch)
+        except RunFailure as exc:
+            log.info("could not fast-forward %s: %s", branch, exc)  # a local-only commit: merge on top of it
+        self._conflict_files = await self._git(git.merge_in, self.worktree, f"origin/{base}")
+        self._event("info", f"Merged {base} into {branch}: {len(self._conflict_files)} conflicted file(s)")
+
     async def _start_review(self) -> None:
         """Rerun reviews: the issue's worktree and branch as they are, plus whatever was pushed to the PR branch since.
         Fetch and fast-forward only: never a reset, no labels, no status comment, no setup."""
@@ -565,6 +576,8 @@ class RunExecutor:
                 r.base_sha = await self._git(git.rev_parse, f"origin/{base}")
                 r.branch = branch
                 await self._git(git.ensure_worktree, self.worktree, branch, f"origin/{base}", self._wants_reset())
+                if r.kind == "feedback" and r.feedback is not None and r.feedback.kind == "conflict":
+                    await self._merge_base_in(git, branch, base)
             r.worktree = self.worktree.relative_to(self.env.project.root).as_posix()
             self._load_issue()
             self._prefetch_baselines()
@@ -1002,6 +1015,12 @@ class RunExecutor:
         gh = self.env.ports.github
         if fb is None or gh is None:
             return None
+        if fb.kind == "conflict":
+            return FeedbackBrief(
+                review_body="", reviewer=fb.reviewer, comments=[], conflict=True,
+                conflict_files=list(self._conflict_files or []),
+                base=self.record.base_branch or "the base branch",
+            )
         if self._feedback is None:
             body, comments = "", []
             try:

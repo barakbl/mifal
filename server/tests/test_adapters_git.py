@@ -218,3 +218,43 @@ def test_commit_uses_fallback_identity_without_config(repo, tmp_path, monkeypatc
     (path / "n.txt").write_text("n")
     sha = git.commit_all(path, "msg")
     assert sh(path, "log", "-1", "--format=%an <%ae>", sha) == "mifal <mifal@users.noreply.github.com>"
+
+
+def _diverge(git: GitCli, project: Path, bare: Path, tmp_path: Path, *, same_file: bool) -> Path:
+    """A worktree on `mifal/issue-7` with one commit, while origin/main moved on (same README line, or another file)."""
+    git.ensure_worktree(wt_path(project), "mifal/issue-7", "origin/main")
+    wt = wt_path(project)
+    (wt / "README.md").write_text("from the branch\n")
+    sh(wt, "commit", "-qam", "branch change")
+    other = tmp_path / "other"
+    sh(tmp_path, "clone", "-q", str(bare), str(other))
+    (other / ("README.md" if same_file else "other.txt")).write_text("from main\n")
+    sh(other, "add", "-A")
+    sh(other, "commit", "-qm", "main change")
+    sh(other, "push", "-q", "origin", "HEAD:main")
+    git.fetch("main")
+    return wt
+
+
+def test_merge_in_leaves_conflicts_for_the_caller(repo, tmp_path):
+    git, project, bare = repo
+    wt = _diverge(git, project, bare, tmp_path, same_file=True)
+    assert git.merge_in(wt, "origin/main") == ["README.md"]
+    assert "<<<<<<<" in (wt / "README.md").read_text()  # left in place, never aborted
+    assert (wt / ".git").exists() and sh(wt, "status", "--porcelain").startswith("UU")
+
+
+def test_merge_in_merges_cleanly_and_is_a_no_op_when_up_to_date(repo, tmp_path):
+    git, project, bare = repo
+    wt = _diverge(git, project, bare, tmp_path, same_file=False)
+    assert git.merge_in(wt, "origin/main") == []
+    assert (wt / "other.txt").read_text() == "from main\n"
+    assert len(sh(wt, "log", "--merges", "--format=%H").splitlines()) == 1  # the merge commit exists
+    assert git.merge_in(wt, "origin/main") == []
+
+
+def test_merge_in_raises_for_an_unknown_ref(repo):
+    git, project, _ = repo
+    git.ensure_worktree(wt_path(project), "mifal/issue-7", "origin/main")
+    with pytest.raises(GitError):
+        git.merge_in(wt_path(project), "origin/nope")

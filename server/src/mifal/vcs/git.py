@@ -161,6 +161,14 @@ class GitCli:
     def fast_forward(self, worktree: Path, branch: str) -> None:
         self._run(["merge", "--ff-only", f"origin/{branch}"], cwd=worktree)
 
+    def merge_in(self, worktree: Path, ref: str) -> list[str]:
+        proc = self._run(["merge", "--no-edit", ref], cwd=worktree, check=False, identity=True)
+        conflicted = self._run(["diff", "--name-only", "--diff-filter=U"], cwd=worktree).stdout.split()
+        if proc.returncode != 0 and not conflicted:
+            tail = "\n".join(proc.stderr.strip().splitlines()[-8:]) or proc.stdout.strip()[-400:]
+            raise GitError(f"`git merge {ref}` failed ({proc.returncode}): {tail}")
+        return conflicted
+
     def remove_worktree(self, path: Path, delete_branch: str | None = None) -> None:
         path = path.absolute()
         self._run(["worktree", "remove", "--force", str(path)], check=False)
