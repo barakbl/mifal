@@ -26,6 +26,7 @@ from ..run_chat import RunChatError, run_run_chat
 from ..runtime.bus import ScopedBus
 from ..runtime.engine import (
     GitHubNotConfigured,
+    IssueClaimedByNode,
     IssueClaimedElsewhere,
     NotWaiting,
     WorkflowInactive,
@@ -253,6 +254,8 @@ def issue_error_response(exc: Exception, number: int) -> HTTPException | ApiErro
         return HTTPException(409, str(exc))
     if isinstance(exc, IssueClaimedElsewhere):
         return ApiError(409, str(exc), "claimed", owner=getattr(exc, "owner", None))
+    if isinstance(exc, IssueClaimedByNode):
+        return ApiError(409, str(exc), "claimed_by_node", node=exc.node)
     if isinstance(exc, WorkflowInactive):
         return ApiError(409, str(exc), "workflow_inactive")
     if isinstance(exc, LookupError):

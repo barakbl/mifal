@@ -15,10 +15,11 @@ from sqlmodel import Session, select
 from ..config import Project
 from ..db import HandledReview, IssueRow, utcnow
 from ..schemas import AnswerReviewRequest, FeedbackRef, WorkflowMeta, WorkflowVersion
-from ..settings import load_repo_settings
+from ..settings import load_repo_settings, load_settings
 from ..util import atomic_write
 from ..workflows import WorkflowNotFound, claim_label, claimed_workflow
 from .labels import required_labels, trigger_label
+from .nodes import claim_issue, may_auto_take, node_claim_state
 from .paths import issue_branch
 from .ports import GhBlocker, GhComment, GhIssue, GhIssueDetail, GitError, GitHub
 from .redact import project_redactor
@@ -329,9 +330,13 @@ class Syncer:
         self, gh: GitHub, issues: list[GhIssue], active: dict[str, tuple[WorkflowMeta, WorkflowVersion]]
     ) -> None:
         with Session(self.rt.engine) as s:
-            claims = {r.number: r.workflow_id for r in s.exec(select(IssueRow)).all()}
-        from .engine import WorkflowInactive
-
+            rows = {r.number: r for r in s.exec(select(IssueRow)).all()}
+            claims = {n: r.workflow_id for n, r in rows.items()}
+            ready_since = {n: r.ready_since.timestamp() if r.ready_since else float("inf") for n, r in rows.items()}
+        settings = load_settings(self.rt.project)
+        node = settings.node_name
+        #: Ready issues no node owns yet: this node may take them, up to its free capacity (docs/workflows.md)
+        unowned: list[tuple[GhIssue, str]] = []
         for issue in issues:
             workflow_id = claims.get(issue.number)
             if workflow_id is None or workflow_id not in active or not self._may_touch(issue.number):
@@ -341,12 +346,44 @@ class Syncer:
             latest = self.rt.index.latest_for_issue(issue.number)
             if latest is not None and latest.status in ACTIVE_STATUSES:
                 continue
-            detail = await asyncio.to_thread(gh.get_issue, issue.number)
-            reset = latest is not None and latest.status in ("failed", "cancelled")
+            if node:
+                owner = node_claim_state(issue.labels, node)
+                if owner == "other":
+                    continue  # another node owns it
+                if owner == "none":
+                    unowned.append((issue, workflow_id))
+                    continue
+            await self._start_run(gh, issue.number, workflow_id, latest)
+        if not node:
+            return
+        free = settings.max_concurrent - len(self.rt.index.active())
+        unowned.sort(key=lambda item: (ready_since.get(item[0].number, float("inf")), item[0].number))
+        for issue, workflow_id in unowned:
+            if free <= 0:
+                break
+            if not may_auto_take(issue.author, settings.auto_take_authors) or not self._may_touch(issue.number):
+                continue  # only moved by hand
             try:
-                self.rt.create_run("issue", str(issue.number), detail, workflow_id=workflow_id, reset=reset)
-            except (WorkflowInactive, WorkflowNotFound):  # deactivated or deleted during this pass
+                won = await asyncio.to_thread(claim_issue, gh, issue.number, node)
+            except Exception as exc:  # noqa: BLE001 - the next pass retries
+                log.warning("could not claim #%s for node %s: %s", issue.number, node, exc)
                 continue
+            if not won:
+                continue
+            latest = self.rt.index.latest_for_issue(issue.number)
+            if await self._start_run(gh, issue.number, workflow_id, latest):
+                free -= 1
+
+    async def _start_run(self, gh: GitHub, number: int, workflow_id: str, latest: object) -> bool:
+        from .engine import WorkflowInactive
+
+        detail = await asyncio.to_thread(gh.get_issue, number)
+        reset = latest is not None and getattr(latest, "status", None) in ("failed", "cancelled")
+        try:
+            self.rt.create_run("issue", str(number), detail, workflow_id=workflow_id, reset=reset)
+        except (WorkflowInactive, WorkflowNotFound):  # deactivated or deleted during this pass
+            return False
+        return True
 
     async def _queue_feedback(
         self, gh: GitHub, active: dict[str, tuple[WorkflowMeta, WorkflowVersion]]
