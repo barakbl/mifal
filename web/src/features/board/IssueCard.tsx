@@ -335,7 +335,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
               <GitPullRequestIcon /> PR #{run.pr.number} <ExternalLinkIcon className="size-3 text-muted-foreground" />
             </a>
           )}
-          {isDone && run?.pr && canMarkReviewed(card) && (
+          {isDone && run?.pr && ctx.merge && canMarkReviewed(card) && (
             <Button variant="outline" size="sm" className="max-md:h-11" data-testid={`mark-reviewed-${card.number}`} onClick={() => ctx.actions.setReviewed(card.number, true)}>
               <CircleCheckBigIcon /> Mark reviewed
             </Button>

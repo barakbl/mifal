@@ -33,7 +33,7 @@ HELP = """mifal chat commands:
 /status <n> - one task's latest run
 /new <title> - create and start a task (extra lines become the description)
 /retry <n> - retry a failed task (resume); `/retry <n> scratch` starts over
-/merge [n] - check PRs for conflicts and merge them (all tasks, or one)
+/merge [n] - check PRs for conflicts and merge them (all tasks, or one; when the merge manager is on)
 /reviewed <n> - mark a task as reviewed so its PR can merge
 /help - this text"""
 
@@ -212,6 +212,8 @@ class ChatController:
 
         only = _number(arg) if arg.strip() else None
         ctx = self._ctx(msg)
+        if not merge_manager.enabled(ctx.project):
+            return merge_manager.OFF_MESSAGE
         if ctx.runtime is None:
             return f"{ctx.id}: the runtime is disabled."
         active = ctx.runtime.active_workflows()
@@ -239,6 +241,8 @@ class ChatController:
             return "Usage: /reviewed <n>"
         number = _number(arg)
         ctx = self._ctx(msg)
+        if not merge_manager.enabled(ctx.project):
+            return merge_manager.OFF_MESSAGE
         with Session(ctx.engine) as session:
             issue = session.get(IssueRow, number)
         if issue is None:

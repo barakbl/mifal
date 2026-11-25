@@ -407,6 +407,8 @@ async def set_issue_reviewed(number: IssueParam, body: ReviewedRequest, request:
         issue = session.get(IssueRow, number)
     if issue is None or issue.workflow_id is None:
         raise HTTPException(404, f"issue #{number} is not on a board")
+    if not merge_manager.enabled(ctx.project):
+        raise ApiError(409, merge_manager.OFF_MESSAGE, "merge_off")
     try:
         await asyncio.to_thread(merge_manager.mark_reviewed, ctx.engine, runtime.ports.github, number,
                                 issue.workflow_id, body.reviewed)
@@ -431,6 +433,8 @@ async def run_merge_manager(ctx: RepoContext, workflow_id: str, only: int | None
     ctx.workflows.meta(workflow_id)  # 404
     try:
         result = await asyncio.to_thread(merge_manager.run, ctx.project, ctx.engine, runtime, workflow_id, only)
+    except merge_manager.MergeOff as exc:
+        raise ApiError(409, str(exc), "merge_off") from exc
     except merge_manager.MergeBusy as exc:
         raise ApiError(409, str(exc), "merge_busy") from exc
     except merge_manager.MergeUnavailable as exc:

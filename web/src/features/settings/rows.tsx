@@ -262,6 +262,30 @@ export function LearnRow({ values, set, inheritLabel }: {
   )
 }
 
+const MERGE_HELP =
+  'Adds a Merge button to each board: it checks the PRs of finished tasks for conflicts and merges them on GitHub, by each board’s risk rules. Also /merge and /reviewed in chat. Off hides it everywhere.'
+
+/** Global on/off switch of the board merge manager. */
+export function MergeManagerRow({ values, set }: { values: FormValues; set: (k: string, v: string) => void }) {
+  const f = useFieldIds()
+  const on = values.merge_manager === 'on'
+  return (
+    <SettingRow label="Merge manager" htmlFor={f.id} descId={f.descId} testId="row-merge-manager" help={MERGE_HELP}>
+      <div className="flex h-10 items-center gap-2.5 md:h-9">
+        <Switch
+          id={f.id}
+          data-testid="settings-merge-manager"
+          aria-label="Merge manager"
+          aria-describedby={describedBy(f.descId, true, false)}
+          checked={on}
+          onCheckedChange={(next) => set('merge_manager', next ? 'on' : 'off')}
+        />
+        <span className="text-sm text-muted-foreground">{on ? 'On' : 'Off'}</span>
+      </div>
+    </SettingRow>
+  )
+}
+
 const SELF_UPDATE_ITEMS = [
   { value: 'off', label: 'Off' },
   { value: 'notify', label: 'Notify' },

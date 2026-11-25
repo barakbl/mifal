@@ -72,12 +72,16 @@ describe('availableActions', () => {
     const pr = { number: 31, url: 'https://github.com/acme/widgets/pull/31' }
     const done = (extra: Partial<BoardCard> = {}, runExtra = {}) =>
       card(7, 'done', { state: 'open', run: run({ ticket: '7', status: 'succeeded', current: [], pr, ...runExtra }), ...extra })
-    expect(availableActions(done(), col('done'))).toContain('mark_reviewed')
-    expect(availableActions(done({ merge_reviewed: true }), col('done'))).toContain('unmark_reviewed')
-    expect(availableActions(done({ merge_reviewed: true }), col('done'))).not.toContain('mark_reviewed')
-    expect(availableActions(done({ merge_state: 'merged' }), col('done'))).not.toContain('mark_reviewed')
-    expect(availableActions(done({}, { pr: null }), col('done'))).not.toContain('mark_reviewed')
-    expect(availableActions(done({}, { status: 'running' }), col('node:coder'))).not.toContain('mark_reviewed')
+    const on = { merge: true }
+    expect(availableActions(done(), col('done'), on)).toContain('mark_reviewed')
+    expect(availableActions(done({ merge_reviewed: true }), col('done'), on)).toContain('unmark_reviewed')
+    expect(availableActions(done({ merge_reviewed: true }), col('done'), on)).not.toContain('mark_reviewed')
+    expect(availableActions(done({ merge_state: 'merged' }), col('done'), on)).not.toContain('mark_reviewed')
+    expect(availableActions(done({}, { pr: null }), col('done'), on)).not.toContain('mark_reviewed')
+    expect(availableActions(done({}, { status: 'running' }), col('node:coder'), on)).not.toContain('mark_reviewed')
+    // the merge manager is off: no reviewed mark at all
+    expect(availableActions(done(), col('done'))).not.toContain('mark_reviewed')
+    expect(availableActions(done({ merge_reviewed: true }), col('done'))).not.toContain('unmark_reviewed')
   })
 })
 

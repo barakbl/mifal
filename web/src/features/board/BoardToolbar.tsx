@@ -76,7 +76,7 @@ export function BoardToolbar({ board, summary }: { board: Board; summary?: Workf
         <PlusIcon />
         <span className="max-md:sr-only">Task</span>
       </Button>
-      {workflow && (
+      {workflow && board.merge_enabled && (
         <Button
           variant="outline"
           size="sm"
@@ -101,7 +101,7 @@ export function BoardToolbar({ board, summary }: { board: Board; summary?: Workf
         {sync.isPending ? <LoaderCircleIcon className="animate-spin" /> : <RefreshCwIcon />}
         <span className="max-md:sr-only">Sync</span>
       </Button>
-      {workflow && <MergeDialog open={mergeOpen} onOpenChange={setMergeOpen} workflow={workflow} cards={board.cards} />}
+      {workflow && board.merge_enabled && <MergeDialog open={mergeOpen} onOpenChange={setMergeOpen} workflow={workflow} cards={board.cards} />}
       <NewTicketDialog open={newOpen} onOpenChange={setNewOpen} workflow={workflow ?? null} />
     </div>
   )

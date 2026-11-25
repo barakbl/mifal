@@ -313,10 +313,11 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
         if r.kind == "feedback" and r.status in ("queued", "running", "interrupted"):
             feedback_pending.add(n)
 
-    from .merge_manager import mark_matches_run, merge_states, review_marks  # it imports this module
+    from .merge_manager import enabled, mark_matches_run, merge_states, review_marks  # it imports this module
 
-    marks = review_marks(engine)
-    merge_state = merge_states(engine)
+    merge_on = enabled(project)  # off: no marks or merge badges, whatever an earlier merge run left
+    marks = review_marks(engine) if merge_on else {}
+    merge_state = merge_states(engine) if merge_on else {}
 
     cards: list[BoardCard] = []
     ready_since: dict[int, datetime | None] = {}
@@ -406,6 +407,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
         cards=cards,
         runtime=status,
         synced_at=status.last_sync_at,
+        merge_enabled=merge_on,
     )
 
 

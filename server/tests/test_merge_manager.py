@@ -44,6 +44,57 @@ def state_of(live, pr: int) -> str:
     return fake(live).get_pr(pr).state
 
 
+def set_merge(live, on: bool) -> None:
+    """The global switch, through the settings API like the Settings page."""
+    settings = live.get("/api/settings").json()
+    r = live.put("/api/settings", json={**settings, "merge_manager": on})
+    assert r.status_code == 200 and r.json()["merge_manager"] is on, r.text
+
+
+@pytest.fixture(autouse=True)
+def merge_on(live):
+    """The manager is off by default; these tests are about it running. The off tests turn it off again."""
+    set_merge(live, True)
+
+
+def board_card(live, number: int) -> dict:
+    return next(c for c in live.get(f"{R}/workflows/default/board").json()["cards"] if c["number"] == number)
+
+
+def test_off_by_default_and_everything_refuses(live, chat):
+    set_merge(live, False)
+    pr = seed(live, 50, "low")
+    assert live.get(f"{R}/workflows/default/board").json()["merge_enabled"] is False
+    r = live.post(f"{R}/workflows/default/merge", json={})
+    assert r.status_code == 409 and "off" in r.text
+    assert live.post(f"{R}/issues/50/reviewed", json={"reviewed": True}).status_code == 409
+    assert chat("/merge") == merge_manager.OFF_MESSAGE
+    assert chat("/reviewed 50") == merge_manager.OFF_MESSAGE
+    assert state_of(live, pr) == "open"
+
+
+def test_a_fresh_home_has_it_off(tmp_path):
+    from mifal.home import load_global_settings
+
+    assert load_global_settings(tmp_path / "nowhere").merge_manager is False
+    assert load_global_settings(None).merge_manager is False
+
+
+def test_turning_it_off_hides_marks_and_badges_and_on_brings_them_back(live):
+    seed(live, 51, "medium")
+    live.post(f"{R}/issues/51/reviewed", json={"reviewed": True})
+    assert merge(live) == {51: "merged"}
+    seed(live, 52, "high")
+    live.post(f"{R}/issues/52/reviewed", json={"reviewed": True})
+    set_merge(live, False)
+    assert board_card(live, 51)["merge_state"] is None
+    assert board_card(live, 52)["merge_reviewed"] is False
+    set_merge(live, True)
+    assert live.get(f"{R}/workflows/default/board").json()["merge_enabled"] is True
+    assert board_card(live, 51)["merge_state"] == "merged"
+    assert board_card(live, 52)["merge_reviewed"] is True  # the mark was kept, only hidden
+
+
 def test_default_rules_and_validation(live):
     assert live.get(f"{R}/workflows/default/merge-rules").json() == {
         "method": "squash", "levels": {"low": "auto", "medium": "review", "high": "review"}}

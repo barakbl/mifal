@@ -94,6 +94,16 @@ describe('BoardPage', () => {
     expect(screen.getByTestId('ticket-save-start')).toBeDisabled()
   })
 
+  it('shows the Merge button only while the merge manager is on', async () => {
+    const { unmount } = setup(makeBoard())
+    expect(await screen.findByTestId('board-new-ticket')).toBeInTheDocument()
+    expect(screen.queryByTestId('board-merge')).toBeNull()
+    expect(screen.queryByTestId('mark-reviewed-7')).toBeNull()
+    unmount()
+    setup({ ...makeBoard(), merge_enabled: true })
+    expect(await screen.findByTestId('board-merge')).toBeInTheDocument()
+  })
+
   it('shows friendly empty states', async () => {
     const b = makeBoard()
     setup({ ...b, cards: [] })

@@ -116,7 +116,7 @@ export function canMarkReviewed(card: BoardCard): boolean {
 }
 
 /** Actions that make sense for a card in its current state (menu + keyboard). */
-export function availableActions(card: BoardCard, column: BoardColumn | undefined): CardAction[] {
+export function availableActions(card: BoardCard, column: BoardColumn | undefined, opts: { merge?: boolean } = {}): CardAction[] {
   const out: CardAction[] = []
   const kind = column?.kind
   if (kind === 'backlog') {
@@ -143,8 +143,8 @@ export function availableActions(card: BoardCard, column: BoardColumn | undefine
   if (card.run?.pr && (card.run.status === 'succeeded' || card.run.status === 'waiting') && card.run.kind !== 'explore' && card.state !== 'closed' && kind !== 'failed' && kind !== 'backlog') {
     out.push('rerun_reviews')
   }
-  // a finished task with an open PR: a person can mark it reviewed for the merge manager
-  if (card.run?.pr && card.run.status === 'succeeded' && card.run.kind !== 'explore' && card.state !== 'closed' && card.merge_state !== 'merged') {
+  // a finished task with an open PR: a person can mark it reviewed for the merge manager (when it is on)
+  if (opts.merge && card.run?.pr && card.run.status === 'succeeded' && card.run.kind !== 'explore' && card.state !== 'closed' && card.merge_state !== 'merged') {
     out.push(card.merge_reviewed ? 'unmark_reviewed' : 'mark_reviewed')
   }
   // another workflow can take it over (done issues stay where they finished)

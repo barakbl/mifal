@@ -618,6 +618,8 @@ export interface Board {
   cards: BoardCard[]
   runtime: RuntimeStatus
   synced_at: string | null
+  /** the merge manager is on (global setting); absent = off */
+  merge_enabled?: boolean
 }
 
 export interface IssueComment { author: string | null; body: string; created_at: string }
@@ -757,6 +759,8 @@ export interface GlobalSettings {
   self_update_interval_s: number
   /** chat integrations (docs/chat.md); the bot token and allow-list live in the env, not here */
   chat: ChatSettings
+  /** the board merge manager; off by default (it merges PRs on GitHub) */
+  merge_manager: boolean
 }
 
 export interface ChatSettings {

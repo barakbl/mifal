@@ -1030,6 +1030,8 @@ class Board(BaseModel):
     cards: list[BoardCard]
     runtime: RuntimeStatus
     synced_at: str | None = None
+    #: the merge manager is on (GlobalSettings.merge_manager)
+    merge_enabled: bool = False
 
 
 class IssueComment(BaseModel):
@@ -1197,6 +1199,9 @@ class GlobalSettings(BaseModel):
     self_update: Literal["off", "notify", "auto"] = "notify"
     self_update_interval_s: int = Field(120, ge=30, le=86400)
     chat: ChatSettings = Field(default_factory=ChatSettings)
+    #: the board merge manager (merge_manager.py): off by default, since it merges PRs on GitHub. Off hides it on the
+    #: board and the API and chat commands refuse it
+    merge_manager: bool = False
 
 
 class UpdateCommit(BaseModel):

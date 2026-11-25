@@ -63,8 +63,8 @@ function MoveToWorkflow({ number }: { number: number }) {
 
 /** The ⋯ menu on a card: every action that is valid for the card's current state. */
 export function CardMenu({ card, column, className }: { card: BoardCard; column: BoardColumn | undefined; className?: string }) {
-  const { runAction } = useBoardCtx()
-  const actions = availableActions(card, column)
+  const { runAction, merge } = useBoardCtx()
+  const actions = availableActions(card, column, { merge })
   const primary = actions.filter((a) => !['open_github', 'open_pr', 'open_run'].includes(a))
   const links = actions.filter((a) => ['open_run', 'open_pr', 'open_github'].includes(a))
   return (

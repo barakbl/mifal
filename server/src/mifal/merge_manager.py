@@ -24,6 +24,7 @@ from sqlmodel import Session, col, select
 from . import board as board_mod
 from .config import Project
 from .db import RunRow
+from .home import load_global_settings
 from .runtime.ports import GhPr, GitHub, GitHubError
 from .schemas import MergeOutcome, MergeRules, MergeRunResult
 from .settings import get_setting, set_setting
@@ -53,6 +54,23 @@ class MergeUnavailable(RuntimeError):
 
 class NothingToReview(ValueError):
     """The task has no open PR, so there is nothing to mark reviewed."""
+
+
+class MergeOff(RuntimeError):
+    """The merge manager is turned off in the global settings."""
+
+
+OFF_MESSAGE = "The merge manager is off. Turn it on in Settings."
+
+
+def enabled(project: Project) -> bool:
+    """The global switch (`GlobalSettings.merge_manager`), off by default."""
+    return load_global_settings(project.home).merge_manager
+
+
+def ensure_enabled(project: Project) -> None:
+    if not enabled(project):
+        raise MergeOff(OFF_MESSAGE)
 
 
 def run_lock(project: Project) -> threading.Lock:
@@ -216,8 +234,9 @@ def _decide(
 def run(
     project: Project, engine: Engine, runtime: Any, workflow_id: str, only: int | None = None
 ) -> MergeRunResult:
-    """Blocking (GitHub calls): callers use `asyncio.to_thread`. Raises MergeBusy, MergeUnavailable and the board's
-    WorkflowNotFound / WorkflowInactive."""
+    """Blocking (GitHub calls): callers use `asyncio.to_thread`. Raises MergeOff, MergeBusy, MergeUnavailable and the
+    board's WorkflowNotFound / WorkflowInactive."""
+    ensure_enabled(project)
     gh = runtime.ports.github
     if gh is None:
         raise MergeUnavailable("this repo is not connected to GitHub")

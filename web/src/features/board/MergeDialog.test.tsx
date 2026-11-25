@@ -120,10 +120,10 @@ describe('MergeDialog', () => {
 })
 
 describe('card merge badge', () => {
-  function renderCard(extra = {}) {
+  function renderCard(extra = {}, merge = true) {
     const ctx = {
       workflow: 'default', columns: new Map(), actions: { setReviewed: vi.fn() }, openCard: vi.fn(), openRun: vi.fn(),
-      openReview: vi.fn(), confirm: vi.fn(), dnd: false, runAction: vi.fn(),
+      openReview: vi.fn(), confirm: vi.fn(), dnd: false, merge, runAction: vi.fn(),
     } as unknown as BoardCtxValue
     const c = card(7, 'done', {
       state: 'open', run: run({ ticket: '7', status: 'succeeded', current: [], pr: { number: 31, url: 'https://x/pull/31' } }), ...extra,
@@ -162,6 +162,11 @@ describe('card merge badge', () => {
     expect(canMarkReviewed({ ...base, merge_state: 'merged' })).toBe(false)
     expect(canMarkReviewed({ ...base, state: 'closed' })).toBe(false)
     expect(canMarkReviewed({ ...base, run: null })).toBe(false)
+  })
+
+  it('has no mark button while the merge manager is off', () => {
+    renderCard({ merge_state: null, merge_reviewed: false }, false)
+    expect(screen.queryByTestId('mark-reviewed-7')).toBeNull()
   })
 
   it('shows a conflict without the mark button', () => {

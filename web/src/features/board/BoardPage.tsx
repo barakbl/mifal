@@ -253,8 +253,8 @@ function BoardScreen({ workflow }: { workflow: string }) {
 
   const dnd = !isMobile
   const ctxValue = useMemo<BoardCtxValue>(
-    () => ({ workflow, repo: board?.runtime.repo, columns: columnsById, actions, openCard, openRun, openReview: setReviewNumber, confirm: setConfirm, dnd, runAction }),
-    [workflow, board?.runtime.repo, columnsById, actions, openCard, openRun, dnd, runAction, setReviewNumber, setConfirm],
+    () => ({ workflow, repo: board?.runtime.repo, columns: columnsById, actions, openCard, openRun, openReview: setReviewNumber, confirm: setConfirm, dnd, merge: !!board?.merge_enabled, runAction }),
+    [workflow, board?.runtime.repo, columnsById, actions, openCard, openRun, dnd, board?.merge_enabled, runAction, setReviewNumber, setConfirm],
   )
 
   // ---- drag & drop ------------------------------------------------------------------------------------------------
