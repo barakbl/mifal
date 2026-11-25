@@ -243,7 +243,7 @@ class FakeGitHub:
                 raise GitHubError(f"GitHub returned HTTP 422 for POST pulls: a pull request for {head} already exists")
             number = self._next_number(s)
             pr = GhPr(number=number, url=self._url(s, "pull", number), state="open", head=head, base=base,
-                      title=title, body=body, head_sha=f"fake{number:04d}a")
+                      title=title, body=body, head_sha=f"fake{number:04d}a", updated_at=self._pr_stamp())
             s.prs.append(pr)
             return pr.model_copy()
 
@@ -262,6 +262,16 @@ class FakeGitHub:
             return [c.model_copy() for c in self._state.review_comments.get(str(review_id), [])]
 
     # ------------------------------------------------------------------ test helpers (not in the Protocol)
+
+    def _pr_stamp(self) -> str:
+        """A PR `updated_at` that changes on every mutation (`_now()` only has one-second resolution)."""
+        self._pr_clock = getattr(self, "_pr_clock", 0) + 1
+        return f"{_now()}#{self._pr_clock:06d}"
+
+    def _bump_pr(self, s: FakeGitHubState, number: int) -> None:
+        for p in s.prs:
+            if p.number == number:
+                p.updated_at = self._pr_stamp()
 
     def _append_comment(self, s: FakeGitHubState, number: int, body: str, author: str | None) -> int:
         comment_id = s.next_id
@@ -310,6 +320,7 @@ class FakeGitHub:
             s.next_id += 1
             review = GhReview(id=review_id, author=author, state=state, body=body, submitted_at=_now())
             s.reviews.setdefault(str(pr_number), []).append(review)
+            self._bump_pr(s, pr_number)
             for c in comments:
                 comment_id = s.next_id
                 s.next_id += 1
@@ -323,6 +334,7 @@ class FakeGitHub:
             for p in s.prs:
                 if p.number == number:
                     p.state = state  # type: ignore[assignment]
+                    p.updated_at = self._pr_stamp()
                     return
             raise GitHubError(f"GitHub returned HTTP 404 for pull request #{number}: Not Found")
 

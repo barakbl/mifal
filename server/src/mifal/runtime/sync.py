@@ -35,6 +35,9 @@ ACTIVE_STATUSES = ("queued", "running", "waiting", "interrupted")
 
 _BRANCH_RE = re.compile(r"^mifal/issue-(\d+)$")
 
+#: worktree cleanup lists every PR of the repo, so it runs this often (and right after an issue closes)
+CLEANUP_INTERVAL_S = 600
+
 
 def apply_issue(row: IssueRow, issue: GhIssue) -> None:
     row.title, row.body, row.state, row.url = issue.title, issue.body, issue.state, issue.url
@@ -62,6 +65,12 @@ class Syncer:
         self._ensured: set[str] = set()
         #: monotonic time the current pass took its GitHub snapshot; issues changed by a mutation since are skipped
         self._started = float("-inf")
+        #: open PR number -> its `updated_at` when its reviews were last handled; reviews are only fetched on a change
+        #: (empty after a restart, so every PR is read once)
+        self._pr_seen: dict[int, str] = {}
+        self._last_cleanup = float("-inf")
+        #: an issue closed: the next pass cleans up worktrees without waiting for the interval
+        self._cleanup_due = False
 
     def _may_touch(self, number: int) -> bool:
         return self.rt.sync_may_touch(number, self._started)
@@ -89,7 +98,10 @@ class Syncer:
         if active:
             await self._queue_ready(gh, issues, active)
             await self._queue_feedback(gh, active)
-        await self._cleanup(gh)
+        if self._cleanup_due or time.monotonic() - self._last_cleanup >= CLEANUP_INTERVAL_S:
+            await self._cleanup(gh)  # raising keeps it due: the next pass retries
+            self._last_cleanup = time.monotonic()
+            self._cleanup_due = False
 
     async def _refresh_blockers(self, gh: GitHub, issues: list[GhIssue]) -> None:
         """Cache each open issue's GitHub "blocked by" list and its open count (the scheduler's gate). Issues without
@@ -294,6 +306,8 @@ class Syncer:
                     s.add(row)
                 s.commit()
         notify = getattr(self.rt, "on_issue_closed", None)
+        if newly_closed:
+            self._cleanup_due = True
         if newly_closed and notify is not None:  # usually a merged PR: let self-update look for new commits
             notify()
 
@@ -343,16 +357,20 @@ class Syncer:
 
         viewer = (await asyncio.to_thread(gh.repo)).viewer_login
         prs = await asyncio.to_thread(gh.list_prs, "mifal/issue-", "open")
+        self._pr_seen = {n: u for n, u in self._pr_seen.items() if n in {p.number for p in prs}}
         for pr in prs:
             m = _BRANCH_RE.match(pr.head)
             if not m:
                 continue
             number = int(m.group(1))
+            if pr.updated_at and self._pr_seen.get(pr.number) == pr.updated_at:
+                continue  # nothing changed since the last pass: no new review
             reviews = await asyncio.to_thread(gh.list_reviews, pr.number)
             with Session(self.rt.engine) as s:
                 handled = {h.review_id for h in s.exec(select(HandledReview).where(HandledReview.pr_number == pr.number)).all()}
             new = [r for r in reviews if r.state == "CHANGES_REQUESTED" and r.author != viewer and r.id not in handled]
             if not new:
+                self._pr_seen[pr.number] = pr.updated_at
                 continue
             latest = self.rt.index.latest_for_issue(number)
             if latest is not None and latest.status in ACTIVE_STATUSES:
@@ -365,6 +383,7 @@ class Syncer:
             workflow_id = (row.workflow_id if row else None) or (latest.workflow_id if latest else None)
             if workflow_id is None or workflow_id not in active:
                 await self._skip_feedback(gh, number, pr.number, new, workflow_id)
+                self._pr_seen[pr.number] = pr.updated_at
                 continue
             detail = await asyncio.to_thread(gh.get_issue, number)
             feedback = FeedbackRef(
@@ -386,6 +405,7 @@ class Syncer:
                         run_ticket=record.ticket, run_seq=record.seq,
                     ))
                 s.commit()
+            self._pr_seen[pr.number] = pr.updated_at
 
     async def _skip_feedback(self, gh: GitHub, number: int, pr_number: int, reviews: list, workflow_id: str | None) -> None:
         who = f"workflow `{workflow_id}`" if workflow_id else "a workflow"
