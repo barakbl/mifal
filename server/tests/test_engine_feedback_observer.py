@@ -219,3 +219,79 @@ def test_reindex_rebuilds_table_from_files(tmp_path):
         await h.rt.stop()
 
     run(main())
+
+
+def test_conflict_run_merges_the_base_in_and_runs_the_checks_again(tmp_path):
+    from engine_stubs import sh
+
+    from mifal import merge_manager
+
+    async def main():
+        h = Harness(tmp_path, responses=[{
+            "match": {"role": "coder"}, "text": "Done.", "edits": [{"path": "MIFAL_FAKE.md", "content": "both\n"}],
+        }])
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        pr = h.gh.state.prs[0]
+        other = tmp_path / "other"  # main moves on and touches the file the Coder added: add/add conflict
+        sh("git", "clone", "-q", str(h.bare), str(other), cwd=tmp_path)
+        sh("git", "config", "user.email", "t@example.com", cwd=other)
+        sh("git", "config", "user.name", "Test", cwd=other)
+        (other / "MIFAL_FAKE.md").write_text("from main\n")
+        sh("git", "add", "-A", cwd=other)
+        sh("git", "commit", "-qm", "main change", cwd=other)
+        sh("git", "fetch", "-q", str(other), "+HEAD:refs/heads/main", cwd=h.bare)  # main moves on in origin
+        sent: list[tuple[int, str]] = []
+        original = h.gh.create_comment
+        h.gh.create_comment = lambda num, body: (sent.append((num, body)), original(num, body))[1]  # type: ignore[method-assign]
+        assert await h.rt.start_conflict_run(n, pr.number, "default") is True
+        assert merge_manager.conflict_holds(h.engine) == {n: {"pr": pr.number, "run": 2}}
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert rec.seq == 2 and rec.kind == "feedback" and rec.feedback.kind == "conflict"
+        assert rec.status == "succeeded", rec.error
+        assert [s.node_name for s in rec.steps][0] == "Coder" and len(h.gh.state.prs) == 1
+        prompt = (h.paths.step_dir(str(n), 2, rec.steps[0].id) / "prompt.md").read_text()
+        assert "## Merge conflict" in prompt and "- `MIFAL_FAKE.md`" in prompt
+        assert any("resolved the merge conflicts with `main`" in b for num, b in sent if num == pr.number)
+        assert any("Merged main into" in e["message"] for e in h.events(n))
+        # the hold stays until the PR is merged: a fresh task would not start meanwhile
+        assert merge_manager.active_conflict_holds(h.engine, h.rt.index) == [n]
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_conflict_run_fails_when_the_coder_leaves_conflict_markers(tmp_path):
+    from engine_stubs import sh
+
+    from mifal import merge_manager
+
+    async def main():
+        h = Harness(tmp_path)
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        pr = h.gh.state.prs[0]
+        other = tmp_path / "other"  # main moves on and touches the file the Coder added: add/add conflict
+        sh("git", "clone", "-q", str(h.bare), str(other), cwd=tmp_path)
+        sh("git", "config", "user.email", "t@example.com", cwd=other)
+        sh("git", "config", "user.name", "Test", cwd=other)
+        (other / "MIFAL_FAKE.md").write_text("from main\n")
+        sh("git", "add", "-A", cwd=other)
+        sh("git", "commit", "-qm", "main change", cwd=other)
+        sh("git", "fetch", "-q", str(other), "+HEAD:refs/heads/main", cwd=h.bare)  # main moves on in origin
+        sent: list[tuple[int, str]] = []
+        original = h.gh.create_comment
+        h.gh.create_comment = lambda num, body: (sent.append((num, body)), original(num, body))[1]  # type: ignore[method-assign]
+        assert await h.rt.start_conflict_run(n, pr.number, "default") is True
+        assert merge_manager.conflict_holds(h.engine) == {n: {"pr": pr.number, "run": 2}}
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert rec.status == "failed" and rec.error.reason == "invalid_output"
+        assert "MIFAL_FAKE.md" in rec.error.message
+        assert merge_manager.active_conflict_holds(h.engine, h.rt.index) == []  # failed: the hold is released
+        await h.rt.stop()
+
+    run(main())

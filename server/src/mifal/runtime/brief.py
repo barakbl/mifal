@@ -43,6 +43,10 @@ class FeedbackBrief:
     review_body: str
     reviewer: str
     comments: list[GhReviewComment]
+    #: the merge manager found the PR in conflict: `base` was merged into the branch, `conflict_files` are unmerged
+    conflict: bool = False
+    conflict_files: list[str] = field(default_factory=list)
+    base: str = ""
 
 
 @dataclass
@@ -439,6 +443,22 @@ def _research_section(ctx: BriefContext) -> str:
 def _feedback_section(fb: FeedbackBrief | None) -> str:
     if fb is None:
         return ""
+    if fb.conflict:
+        parts = [
+            "## Merge conflict",
+            "",
+            f"The PR cannot merge: its branch conflicts with `{fb.base}`. mifal ran `git merge origin/{fb.base}` in the "
+            "worktree and left the conflict in place. Resolve it:",
+            "",
+            "- Edit the conflicted files below, keep the intent of both sides, and remove every conflict marker "
+            "(`<<<<<<<`, `=======`, `>>>>>>>`).",
+            "- Stage them (`git add`) and finish the merge with `git commit --no-edit`.",
+            "- Change nothing else. Do not rebase or reset, and do not push.",
+            "",
+        ]
+        parts += [f"- `{f}`" for f in fb.conflict_files] or ["_(no file is unmerged: the merge was clean; check the "
+                                                              "result and leave the code as it is)_"]
+        return "\n".join(parts)
     parts = ["## PR review feedback", "", f"Review by **{fb.reviewer}**:", "", _cap(fb.review_body, _OUTPUT_CAP) or "_(no summary)_"]
     if fb.comments:
         parts += ["", "Review comments:", ""]

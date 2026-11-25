@@ -186,7 +186,7 @@ export interface RunError {
 export interface IssueRef { number: number; title: string; url: string }
 export interface PrRef { number: number; url: string }
 export interface RunRef { ticket: string; seq: number; from_step: string | null }
-export interface FeedbackRef { pr_number: number; review_id: number; reviewer: string; submitted_at: string }
+export interface FeedbackRef { kind?: 'review' | 'conflict'; pr_number: number; review_id: number; reviewer: string; submitted_at: string }
 
 // ---- phase 5: planner / research / review (docs/research-review.md) ----
 export type RiskLevel = 'low' | 'medium' | 'high'
@@ -574,7 +574,7 @@ export interface BoardCard {
 export type MergeMethod = 'merge' | 'squash' | 'rebase'
 export type MergeRule = 'auto' | 'review'
 export type MergeOutcomeKind =
-  | 'merged' | 'needs_review' | 'conflict' | 'checks' | 'pending' | 'blocked' | 'behind' | 'draft' | 'unknown' | 'error'
+  | 'merged' | 'needs_review' | 'conflict' | 'resolving' | 'checks' | 'pending' | 'blocked' | 'behind' | 'draft' | 'unknown' | 'error'
 export interface MergeRules {
   method: MergeMethod
   levels: Record<RiskLevel, MergeRule>

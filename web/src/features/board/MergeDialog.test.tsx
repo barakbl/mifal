@@ -113,7 +113,7 @@ describe('MergeDialog', () => {
       workflow: 'default',
       outcomes: [
         { number: 4, pr: 9, outcome: 'merged', detail: 'Merged with squash.' },
-        { number: 5, pr: 10, outcome: 'conflict', detail: 'The PR has merge conflicts; a person needs to resolve them.' },
+        { number: 5, pr: 10, outcome: 'conflict', detail: 'The PR has merge conflicts.' },
       ],
     })
     setup()
@@ -212,6 +212,7 @@ describe('card merge badge', () => {
     expect(canMarkReviewed(base)).toBe(true)
     expect(canMarkReviewed({ ...base, merge_reviewed: true })).toBe(false)
     expect(canMarkReviewed({ ...base, merge_state: 'merged' })).toBe(false)
+    expect(canMarkReviewed({ ...base, merge_state: 'resolving' })).toBe(false)
     expect(canMarkReviewed({ ...base, state: 'closed' })).toBe(false)
     expect(canMarkReviewed({ ...base, run: null })).toBe(false)
   })

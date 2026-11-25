@@ -229,6 +229,8 @@ class RunRef(BaseModel):
 
 
 class FeedbackRef(BaseModel):
+    #: `review`: a changes-requested review; `conflict`: the merge manager found the PR in conflict with its base
+    kind: Literal["review", "conflict"] = "review"
     pr_number: int
     review_id: int
     reviewer: str
@@ -945,7 +947,7 @@ class BlockerRef(BaseModel):
 MergeMethod = Literal["merge", "squash", "rebase"]
 MergeRule = Literal["auto", "review"]
 MergeOutcomeKind = Literal[
-    "merged", "needs_review", "conflict", "checks", "pending", "blocked", "behind", "draft", "unknown", "error"
+    "merged", "needs_review", "conflict", "resolving", "checks", "pending", "blocked", "behind", "draft", "unknown", "error"
 ]
 
 
