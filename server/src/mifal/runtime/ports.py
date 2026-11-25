@@ -273,6 +273,14 @@ class Git(Protocol):
         up to date). A conflicted merge is left in place for the caller to resolve, never aborted."""
         ...
 
+    def unmerged_files(self, worktree: Path) -> list[str]:
+        """Files with an unresolved merge conflict in the worktree's index ([] = none)."""
+        ...
+
+    def unresolved_conflicts(self, worktree: Path) -> list[str]:
+        """Files that still contain conflict markers (unmerged files, or markers in the change against HEAD)."""
+        ...
+
     # ---- phase 6 (docs/repo-knowledge.md §2, §6, §7) ----
 
     def ensure_detached_worktree(self, path: Path, ref: str) -> None:

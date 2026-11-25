@@ -113,6 +113,7 @@ export type CardAction =
 export function canMarkReviewed(card: BoardCard): boolean {
   return !!card.run?.pr && card.run.status === 'succeeded' && card.run.kind !== 'explore' && card.state !== 'closed'
     && !card.merge_reviewed && card.merge_state !== 'merged' && card.merge_state !== 'conflict'
+    && card.merge_state !== 'resolving'
 }
 
 /** Actions that make sense for a card in its current state (menu + keyboard). */

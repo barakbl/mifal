@@ -1016,6 +1016,12 @@ class RunExecutor:
         if fb is None or gh is None:
             return None
         if fb.kind == "conflict":
+            git = self.env.ports.git
+            if self._conflict_files is None and git is not None and self.worktree.exists():
+                try:  # a resumed run never ran the merge: read what is still unmerged
+                    self._conflict_files = git.unmerged_files(self.worktree)
+                except GitError as exc:
+                    log.info("could not list unmerged files: %s", exc)
             return FeedbackBrief(
                 review_body="", reviewer=fb.reviewer, comments=[], conflict=True,
                 conflict_files=list(self._conflict_files or []),
@@ -1356,6 +1362,8 @@ class RunExecutor:
             step.summary = first_line_summary(result.text)
         step.files.output = OUTPUT_MD
         if is_write_role(role):
+            if role == "coder":
+                await self._require_conflicts_resolved(step)
             await self._commit_step(step, step_dir)
             git, base = env.ports.git, r.base_sha
             if (
@@ -1538,6 +1546,17 @@ class RunExecutor:
         self._event("info", f"{step.node_name} waits for an answer", step=step.id, kind=review.kind)
         await self._apply_labels(lambda held: on_wait(held))
         self._save(step)
+
+    async def _require_conflicts_resolved(self, step: StepRecord) -> None:
+        """Conflict run: never commit (and so push) a merge that still has conflict markers."""
+        fb, git = self.record.feedback, self.env.ports.git
+        if git is None or fb is None or fb.kind != "conflict":
+            return
+        left = await self._git(git.unresolved_conflicts, self.worktree)
+        if left:
+            raise RunFailure(
+                "invalid_output", "Merge conflicts are not resolved in: " + ", ".join(left[:10]), step.id
+            )
 
     async def _commit_step(self, step: StepRecord, step_dir: Path) -> None:
         git = self.env.ports.git

@@ -212,6 +212,7 @@ describe('card merge badge', () => {
     expect(canMarkReviewed(base)).toBe(true)
     expect(canMarkReviewed({ ...base, merge_reviewed: true })).toBe(false)
     expect(canMarkReviewed({ ...base, merge_state: 'merged' })).toBe(false)
+    expect(canMarkReviewed({ ...base, merge_state: 'resolving' })).toBe(false)
     expect(canMarkReviewed({ ...base, state: 'closed' })).toBe(false)
     expect(canMarkReviewed({ ...base, run: null })).toBe(false)
   })

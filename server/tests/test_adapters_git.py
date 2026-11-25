@@ -258,3 +258,13 @@ def test_merge_in_raises_for_an_unknown_ref(repo):
     git.ensure_worktree(wt_path(project), "mifal/issue-7", "origin/main")
     with pytest.raises(GitError):
         git.merge_in(wt_path(project), "origin/nope")
+
+
+def test_unresolved_conflicts_tracks_markers_not_the_index(repo, tmp_path):
+    git, project, bare = repo
+    wt = _diverge(git, project, bare, tmp_path, same_file=True)
+    assert git.merge_in(wt, "origin/main") == ["README.md"]
+    assert git.unmerged_files(wt) == ["README.md"]
+    assert git.unresolved_conflicts(wt) == ["README.md"]
+    (wt / "README.md").write_text("resolved\n")  # edited, not yet `git add`ed: resolved all the same
+    assert git.unresolved_conflicts(wt) == []

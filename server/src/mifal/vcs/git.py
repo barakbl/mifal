@@ -163,11 +163,33 @@ class GitCli:
 
     def merge_in(self, worktree: Path, ref: str) -> list[str]:
         proc = self._run(["merge", "--no-edit", ref], cwd=worktree, check=False, identity=True)
-        conflicted = self._run(["diff", "--name-only", "--diff-filter=U"], cwd=worktree).stdout.split()
+        conflicted = self.unmerged_files(worktree)
         if proc.returncode != 0 and not conflicted:
             tail = "\n".join(proc.stderr.strip().splitlines()[-8:]) or proc.stdout.strip()[-400:]
             raise GitError(f"`git merge {ref}` failed ({proc.returncode}): {tail}")
         return conflicted
+
+    def unmerged_files(self, worktree: Path) -> list[str]:
+        out = self._run(["diff", "--name-only", "--diff-filter=U", "-z"], cwd=worktree).stdout
+        return [f for f in out.split("\0") if f]
+
+    def unresolved_conflicts(self, worktree: Path) -> list[str]:
+        """Files that still carry conflict markers: unmerged files whose content has them (an edited but not yet
+        `git add`ed file is fine), plus any file with leftover markers in the change against HEAD."""
+        files: list[str] = []
+        for name in self.unmerged_files(worktree):
+            try:
+                text = (worktree / name).read_text(encoding="utf-8", errors="replace")
+            except OSError:  # deleted as the resolution
+                continue
+            if any(ln.startswith(("<<<<<<< ", ">>>>>>> ")) for ln in text.splitlines()):
+                files.append(name)
+        check = self._run(["diff", "--check", "HEAD"], cwd=worktree, check=False).stdout
+        for line in check.splitlines():
+            name, _, _ = line.partition(":")
+            if "leftover conflict marker" in line and name and name not in files:
+                files.append(name)
+        return files
 
     def remove_worktree(self, path: Path, delete_branch: str | None = None) -> None:
         path = path.absolute()

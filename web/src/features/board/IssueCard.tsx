@@ -222,13 +222,15 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
               data-state={card.merge_state}
               title={card.merge_reviewed && card.merge_state === 'needs_review'
                 ? 'Reviewed: the next merge run merges it'
-                : 'From the last merge run'}
+                : card.merge_state === 'resolving'
+                  ? 'The Coder is merging the base branch in; queued tasks wait until this PR is merged'
+                  : 'From the last merge run'}
               className={cn(
                 'inline-flex items-center gap-1 rounded-full px-1.5 py-px text-[11px] font-medium ring-1 ring-inset',
                 MERGE_TONE[MERGE_OUTCOME[card.merge_state].tone],
               )}
             >
-              {card.merge_state === 'pending' ? <PendingSpinner outcome="pending" /> : <GitMergeIcon className="size-3" aria-hidden />}
+              {card.merge_state === 'pending' || card.merge_state === 'resolving' ? <PendingSpinner outcome={card.merge_state} /> : <GitMergeIcon className="size-3" aria-hidden />}
               {card.merge_state === 'needs_review' && card.merge_reviewed ? 'Reviewed' : MERGE_OUTCOME[card.merge_state].label}
             </span>
           )}

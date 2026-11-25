@@ -345,6 +345,11 @@ def _decide(
     if pr.state != "open":
         return None, False
     if pr.mergeable is False or pr.mergeable_state == "dirty":
+        if number in conflict_holds(engine):
+            return out("resolving", "Resolving merge conflict automatically"), False
+        if tried_sha(engine, number) == pr.head_sha:
+            return out("conflict", "The PR has merge conflicts. Automatic resolution failed; resolve it by hand "
+                                   "or retry the run."), False
         return out("conflict", "The PR has merge conflicts."), False
     if pr.mergeable is None:
         return out("unknown", "GitHub has not worked out if the PR can merge yet; try again shortly."), False
