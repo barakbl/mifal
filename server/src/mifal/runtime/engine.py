@@ -110,6 +110,7 @@ log = logging.getLogger("mifal.runtime")
 #: how long syncing pauses after a rate limit with no known reset time (GitHub's secondary limits clear within a minute)
 RATE_LIMIT_BACKOFF = timedelta(seconds=60)
 
+MERGE_TICK_S = 60.0  # how often the merge manager checks every active board for PRs it may merge
 SCHEDULER_TICK_S = 1.0
 #: phase 6: an automatic re-verify for the same setup files runs at most once per this many seconds, so a verify that
 #: fails (or cannot fingerprint) never turns every issue run start into another explore run
@@ -200,6 +201,7 @@ class Runtime:
         self.comment_debounce_s = 5.0
         self.watch_interval_s = 1.0
         self.tick_s = SCHEDULER_TICK_S
+        self.merge_tick_s = MERGE_TICK_S
 
         self._lock_info: LockInfo | None = None
         self._external: LockInfo | None = None
@@ -281,7 +283,11 @@ class Runtime:
                 self._lock_info = info
                 await asyncio.to_thread(self.index.reindex)
                 recover_interrupted(self.paths, self.index)
-                self._loops = [asyncio.create_task(self._sync_loop()), asyncio.create_task(self._scheduler_loop())]
+                self._loops = [
+                    asyncio.create_task(self._sync_loop()),
+                    asyncio.create_task(self._scheduler_loop()),
+                    asyncio.create_task(self._merge_loop()),
+                ]
                 log.info("runtime started (%s) for %s", self.mode, self.project.root)
             else:
                 self._external = info
@@ -311,6 +317,9 @@ class Runtime:
         for key in list(self._run_tasks):  # a done callback that has not run yet must still return its slot
             self._run_done(key)
         self._loops, self._run_tasks, self._executors = [], {}, {}
+        from .. import merge_manager  # local: merge_manager -> board -> this module
+
+        merge_manager.cancel_waits(self.project)
         # retros of finished runs and baseline prefetches: cheap, best effort, never left running past a stop
         background = list(self._background)
         pending = getattr(self._baseline, "background_tasks", None)  # a stub baseline has none
@@ -670,6 +679,43 @@ class Runtime:
             if self._sync_paused_until is not None:
                 delay = max(delay, (self._sync_paused_until - datetime.now(timezone.utc)).total_seconds())
             await asyncio.sleep(delay)
+
+    # ---- merge manager ----------------------------------------------------------------------
+
+    async def _merge_loop(self) -> None:
+        """Owner only: about once a minute the merge manager runs on every active board."""
+        while True:
+            with repo_context(self.repo_key):
+                await self._merge_tick()
+            await asyncio.sleep(self.merge_tick_s)
+
+    async def _merge_tick(self) -> None:
+        """One pass: merge what each board's rules allow and whose checks are green. A PR with failing or pending
+        checks, conflicts or a missing review is left alone; the outcome is kept per task and shown on the board.
+        No-op while the global switch is off. Never raises (except cancellation)."""
+        from .. import merge_manager  # local: merge_manager -> board -> this module
+
+        try:
+            if not merge_manager.enabled(self.project) or self.ports.github is None:
+                return
+            changed = False
+            for meta in self.active_workflows():
+                try:
+                    result = await asyncio.to_thread(
+                        merge_manager.run, self.project, self.engine, self, meta.id, None, self.bus
+                    )
+                except (merge_manager.MergeBusy, merge_manager.MergeOff, merge_manager.MergeUnavailable,
+                        WorkflowInactive, WorkflowNotFound) as exc:
+                    log.debug("auto-merge skipped for %s: %s", meta.id, exc)
+                    continue
+                except Exception:
+                    log.exception("auto-merge failed for workflow %s", meta.id)
+                    continue
+                changed = changed or bool(result.outcomes)
+            if changed:
+                self.bus.board()
+        except Exception:
+            log.exception("auto-merge tick failed")
 
     # ---- scheduler ------------------------------------------------------------------------
 
