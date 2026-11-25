@@ -25,7 +25,7 @@ from . import board as board_mod
 from .config import Project
 from .db import RunRow
 from .home import load_global_settings
-from .runtime.ports import GhPr, GitHub, GitHubError
+from .runtime.ports import GhCheck, GhPr, GitHub, GitHubError
 from .schemas import MergeOutcome, MergeRules, MergeRunResult
 from .settings import get_setting, set_setting
 
@@ -36,12 +36,21 @@ STATE_KEY = "merge_state"  # {str(issue): outcome}
 _RETRIES = 3  # GitHub answers `mergeable: null` while it computes it
 _RETRY_DELAY_S = 1.0
 _OK_STATES = {"clean", "has_hooks"}
+_WAIT_INTERVAL_S = 30.0  # `wait_for_checks`: how often a waiting PR is checked again
+_WAIT_MAX_S = 15 * 60.0  # ... and how long it is waited for
+_WAIT_LOCK_S = 5.0  # how long a waiter queues behind another merge run per tick
+WAIT_MESSAGE = "Waiting for CI, merges when it passes."
 
 #: one merge run at a time per repo (keyed by the repo root)
 _run_locks: dict[str, threading.Lock] = {}
 _run_locks_guard = threading.Lock()
 #: marks and states are read-modify-write JSON values: one writer at a time (every writer is in this process)
 _store_lock = threading.Lock()
+
+
+#: (repo root, issue) -> (PR head sha, cancel event) of the background waits
+_waiters: dict[tuple[str, int], tuple[str, threading.Event]] = {}
+_waiters_guard = threading.Lock()
 
 
 class MergeBusy(RuntimeError):
@@ -225,6 +234,31 @@ def may_auto_merge(rules: MergeRules, author: str | None) -> bool:
     return author is not None and author.lower() in {a.lower() for a in rules.auto_authors}
 
 
+def _names(checks: list[GhCheck]) -> str:
+    return ", ".join(c.name for c in checks)
+
+
+def _blocker(gh: GitHub, pr: GhPr) -> tuple[str, str]:
+    """Why a PR whose `mergeable_state` is not clean can't merge: (outcome kind, detail). Reads the head commit's
+    checks with one GitHub call, and only when the state does not already say it (draft, behind)."""
+    state = pr.mergeable_state
+    if state == "draft":
+        return "draft", "The PR is a draft; mark it ready for review."
+    if state == "behind":
+        return "behind", "The branch is behind the base branch; update it first."
+    checks = gh.list_checks(pr.head_sha)
+    failed = [c for c in checks if c.state == "failure"]
+    if failed:
+        return "checks", f"CI failed: {_names(failed)}."
+    running = [c for c in checks if c.state == "pending"]
+    if running:
+        verb = "is" if len(running) == 1 else "are"
+        return "pending", f"Waiting for CI: {_names(running)} {verb} still running."
+    if state == "blocked":
+        return "blocked", "Blocked: required reviews or branch rules are not met."
+    return "blocked", f"Not merged: the PR is {state or 'not ready'} (branch rules or checks)."
+
+
 def _decide(
     gh: GitHub, engine: Engine, rules: MergeRules, number: int, pr_number: int, run_seq: int, level: str,
     author: str | None = None,
@@ -258,7 +292,8 @@ def _decide(
                                            f"by {who}: waiting for a person to mark the task reviewed."), False
             return out("needs_review", f"Risk {level}: waiting for a person to mark the task reviewed."), False
     if pr.mergeable_state not in _OK_STATES:
-        return out("checks", f"Not merged: the PR is {pr.mergeable_state or 'not ready'} (checks or branch rules)."), False
+        kind, detail = _blocker(gh, pr)
+        return out(kind, detail), False
     if needs_mark and not _mark_holds(review_marks(engine).get(number), pr, run_seq):
         return out("needs_review", "The review mark was withdrawn."), False  # read again just before merging
     try:
@@ -269,7 +304,7 @@ def _decide(
 
 
 def run(
-    project: Project, engine: Engine, runtime: Any, workflow_id: str, only: int | None = None
+    project: Project, engine: Engine, runtime: Any, workflow_id: str, only: int | None = None, bus: Any = None
 ) -> MergeRunResult:
     """Blocking (GitHub calls): callers use `asyncio.to_thread`. Raises MergeOff, MergeBusy, MergeUnavailable and the
     board's WorkflowNotFound / WorkflowInactive."""
@@ -300,6 +335,9 @@ def run(
                                        detail=str(exc)[:300])
             if outcome is None:
                 continue
+            if outcome.outcome == "pending" and rules.wait_for_checks:
+                outcome = _start_wait(project, engine, gh, workflow_id, card.number, outcome, card_run.seq, level,
+                                      card.author, bus)
             outcomes.append(outcome)
             if merged_now:
                 _write_mark(engine, card.number, None)  # the mark has done its job
@@ -315,3 +353,100 @@ def _announce(gh: GitHub, outcome: MergeOutcome) -> None:
         gh.create_comment(outcome.number, f"mifal merged PR #{outcome.pr}. {outcome.detail}")
     except GitHubError as exc:  # the merge happened; a missing comment is not worth failing the run
         log.warning("merge: comment on #%s failed: %s", outcome.number, exc)
+
+
+# ---- waiting for running checks ------------------------------------------------------------------
+
+
+def cancel_waits(project: Project) -> None:
+    """Stop every background wait of this repo."""
+    root = str(project.root)
+    with _waiters_guard:
+        for (r, _), (_, event) in _waiters.items():
+            if r == root:
+                event.set()
+
+
+def _start_wait(
+    project: Project, engine: Engine, gh: GitHub, workflow_id: str, number: int, outcome: MergeOutcome,
+    run_seq: int, level: str, author: str | None, bus: Any,
+) -> MergeOutcome:
+    """Start (or keep) the background wait of a PR whose only blocker is running checks. Returns the `pending` outcome."""
+    waiting = MergeOutcome(number=number, pr=outcome.pr, outcome="pending", detail=WAIT_MESSAGE)
+    try:
+        sha = gh.get_pr(outcome.pr).head_sha
+    except GitHubError:
+        return outcome  # could not tell the commit: report the plain pending outcome, no wait
+    key = (str(project.root), number)
+    with _waiters_guard:
+        old = _waiters.get(key)
+        if old is not None and old[1].is_set():
+            old = None
+        if old is not None and old[0] == sha:
+            return waiting  # already waiting on this commit
+        if old is not None:
+            old[1].set()
+        cancel = threading.Event()
+        _waiters[key] = (sha, cancel)
+    threading.Thread(
+        target=_wait_loop, name=f"merge-wait-{number}", daemon=True,
+        args=(project, engine, gh, workflow_id, key, cancel, sha, outcome.pr, run_seq, level, author, bus),
+    ).start()
+    return waiting
+
+
+def _wait_loop(
+    project: Project, engine: Engine, gh: GitHub, workflow_id: str, key: tuple[str, int], cancel: threading.Event,
+    sha: str, pr_number: int, run_seq: int, level: str, author: str | None, bus: Any,
+) -> None:
+    number = key[1]
+    deadline = time.monotonic() + _WAIT_MAX_S
+    final: MergeOutcome | None = None
+    merged = False
+    try:
+        while True:
+            if cancel.wait(_WAIT_INTERVAL_S):
+                return
+            if not enabled(project):
+                return
+            rules = get_rules(engine, workflow_id, viewer_login(gh))
+            if not rules.wait_for_checks:
+                return
+            try:
+                pr = gh.get_pr(pr_number)
+                if pr.state != "open" or pr.head_sha != sha:
+                    return  # closed, merged or a new commit: the next merge run decides afresh
+                lock = run_lock(project)
+                if not lock.acquire(timeout=_WAIT_LOCK_S):
+                    outcome: MergeOutcome | None = None
+                else:
+                    try:
+                        if cancel.is_set():
+                            return
+                        outcome, merged = _decide(gh, engine, rules, number, pr_number, run_seq, level, author)
+                        if merged and outcome is not None:
+                            _write_mark(engine, number, None)
+                            _announce(gh, outcome)
+                    finally:
+                        lock.release()
+            except GitHubError as exc:
+                final = MergeOutcome(number=number, pr=pr_number, outcome="error", detail=str(exc)[:300])
+                return
+            if outcome is not None and outcome.outcome != "pending":
+                final = outcome
+                return
+            if time.monotonic() >= deadline:
+                final = MergeOutcome(number=number, pr=pr_number, outcome="pending",
+                                     detail="Still waiting after 15 minutes; merge again when CI finishes.")
+                return
+    except Exception:  # a thread must not die silently
+        log.exception("merge: wait for #%s failed", number)
+        final = MergeOutcome(number=number, pr=pr_number, outcome="error", detail="The wait for CI failed.")
+    finally:
+        if final is not None:
+            _remember(engine, [final])
+            if bus is not None:
+                bus.board(workflow_id)
+        with _waiters_guard:  # last: a waiter in the table means its outcome may still be coming
+            if _waiters.get(key, (None, None))[1] is cancel:
+                del _waiters[key]

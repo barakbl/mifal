@@ -941,7 +941,9 @@ class BlockerRef(BaseModel):
 
 MergeMethod = Literal["merge", "squash", "rebase"]
 MergeRule = Literal["auto", "review"]
-MergeOutcomeKind = Literal["merged", "needs_review", "conflict", "checks", "unknown", "error"]
+MergeOutcomeKind = Literal[
+    "merged", "needs_review", "conflict", "checks", "pending", "blocked", "behind", "draft", "unknown", "error"
+]
 
 
 #: a GitHub login (a bot's ends in "[bot]")
@@ -958,6 +960,8 @@ class MergeRules(BaseModel):
     #: GitHub logins whose issues may merge by an `auto` rule. Everyone else's need a review mark at every risk level;
     #: an empty list means nothing auto-merges. Never saved: the GitHub account mifal runs as
     auto_authors: list[GitHubLogin] = Field(default_factory=list, max_length=100)
+    #: when the only blocker is running checks, re-check in the background and merge once they pass
+    wait_for_checks: bool = False
 
     @field_validator("auto_authors")
     @classmethod

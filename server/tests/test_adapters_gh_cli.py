@@ -218,6 +218,22 @@ def test_reviews_and_review_comments(h):
     assert [(x.line, x.path, x.review_id) for x in cs] == [(4, "a.py", 1), (9, "b.py", 1)]
 
 
+def test_list_checks_maps_runs_and_statuses(h):
+    h.route("GET repos/acme/widgets/commits/abc/check-runs?per_page=100", {"check_runs": [
+        {"name": "test", "status": "in_progress", "conclusion": None, "html_url": "u1"},
+        {"name": "lint", "status": "completed", "conclusion": "success"},
+        {"name": "skip", "status": "completed", "conclusion": "skipped"},
+        {"name": "e2e", "status": "completed", "conclusion": "timed_out"}]})
+    h.route("GET repos/acme/widgets/commits/abc/status", {"statuses": [
+        {"context": "ci/x", "state": "pending"}, {"context": "ci/y", "state": "error"},
+        {"context": "ci/z", "state": "success"}]})
+    c = h.client()
+    assert [(x.name, x.state) for x in c.list_checks("abc")] == [
+        ("test", "pending"), ("lint", "success"), ("skip", "success"), ("e2e", "failure"),
+        ("ci/x", "pending"), ("ci/y", "failure"), ("ci/z", "success")]
+    assert c.list_checks("") == []
+
+
 @pytest.mark.parametrize(("stderr", "stdout", "expected"), [
     ("To get started with GitHub CLI, please run:  gh auth login\n", "", "gh is not logged in"),
     ("gh: Not Found (HTTP 404)\n", '{"message": "Not Found"}', "HTTP 404"),
