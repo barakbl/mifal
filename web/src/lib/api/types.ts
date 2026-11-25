@@ -686,8 +686,21 @@ export interface DraftChatRequest {
   acceptance: string[]
   context: string
   messages: DraftChatMessage[]
+  board?: BoardPayload
 }
-export interface DraftChatResponse { reply: string; proposal: DraftProposal | null }
+/** One whiteboard element as the bot reads it; freehand strokes and pictures are only counted (`count`) */
+export interface BoardElement {
+  id: string; type: string; text?: string; x: number; y: number; w: number; h: number; color?: string
+  from?: string; to?: string; count?: number
+}
+export interface BoardPayload { elements: BoardElement[]; image_png_b64?: string | null }
+/** A shape the bot adds to the board; arrows join other ops (or board elements) by id */
+export interface BoardOp {
+  kind: 'rect' | 'ellipse' | 'diamond' | 'text' | 'arrow'
+  id?: string | null; x?: number | null; y?: number | null; w?: number | null; h?: number | null
+  text?: string; color?: string | null; from?: string | null; to?: string | null
+}
+export interface DraftChatResponse { reply: string; proposal: DraftProposal | null; board_ops?: BoardOp[] }
 /** the workflow editor's chat: the client sends the graph it is editing; `proposal` is a complete edited graph to apply */
 export interface WorkflowChatRequest { graph: WorkflowGraph; messages: DraftChatMessage[] }
 export interface WorkflowChatResponse { reply: string; proposal: WorkflowGraph | null }

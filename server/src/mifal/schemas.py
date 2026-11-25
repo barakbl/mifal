@@ -1609,6 +1609,48 @@ class DraftProposal(BaseModel):
     context: str = ""
 
 
+class BoardElement(BaseModel):
+    """One whiteboard element, summarised by the client (the bot reads the board as data)."""
+
+    id: str = Field(max_length=64)
+    type: str = Field(max_length=32)
+    text: str = Field("", max_length=500)
+    x: float = 0
+    y: float = 0
+    w: float = 0
+    h: float = 0
+    color: str = Field("", max_length=32)
+    from_: str | None = Field(default=None, alias="from", max_length=64)
+    to: str | None = Field(default=None, max_length=64)
+    count: int | None = Field(default=None, ge=0, le=100_000)  # freehand strokes / images are only counted
+
+    model_config = {"populate_by_name": True}
+
+
+class BoardPayload(BaseModel):
+    """The whiteboard as sent with a chat turn: structured elements plus an optional PNG for freehand and pictures."""
+
+    elements: list[BoardElement] = Field(default_factory=list, max_length=200)
+    image_png_b64: str | None = Field(default=None, max_length=2_000_000)
+
+
+class BoardOp(BaseModel):
+    """A shape or text the bot adds to the board. Arrows connect other ops (or existing elements) by id."""
+
+    kind: Literal["rect", "ellipse", "diamond", "text", "arrow"]
+    id: str | None = Field(default=None, max_length=64)
+    x: float | None = None
+    y: float | None = None
+    w: float | None = Field(default=None, ge=0, le=5000)
+    h: float | None = Field(default=None, ge=0, le=5000)
+    text: str = Field("", max_length=500)
+    color: str | None = Field(default=None, max_length=32)
+    from_: str | None = Field(default=None, alias="from", max_length=64)
+    to: str | None = Field(default=None, max_length=64)
+
+    model_config = {"populate_by_name": True}
+
+
 class DraftChatRequest(BaseModel):
     """`POST /issues/draft/chat` body: stateless; the client sends the draft and the conversation so far."""
 
@@ -1617,11 +1659,13 @@ class DraftChatRequest(BaseModel):
     acceptance: list[str] = Field(default_factory=list, max_length=50)
     context: str = Field("", max_length=MAX_NEW_ISSUE_BODY)
     messages: list[DraftChatMessage] = Field(default_factory=list, max_length=30)
+    board: BoardPayload | None = None
 
 
 class DraftChatResponse(BaseModel):
     reply: str
     proposal: DraftProposal | None = None
+    board_ops: list[BoardOp] = Field(default_factory=list, max_length=40)
 
 
 class WorkflowChatRequest(BaseModel):

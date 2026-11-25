@@ -5,6 +5,9 @@ The agent has no tools and no access to the repo (cheap, and nothing it reads ca
 
 from __future__ import annotations
 
+import base64
+import binascii
+import json
 import logging
 import re
 import uuid
@@ -19,11 +22,13 @@ from .runtime.ports import AgentRequest, AgentResult, AgentRunner
 from .runtime.redact import Redactor, allowed_values
 from .runtime.roles import _schema_of
 from .runtime.trace import TraceWriter
-from .schemas import DraftChatRequest, DraftChatResponse, DraftProposal, RuntimeSettings
+from .schemas import BoardOp, BoardPayload, DraftChatRequest, DraftChatResponse, DraftProposal, RuntimeSettings
 
 log = logging.getLogger("mifal.draft_chat")
 
 DRAFT_MAX_TURNS = 3
+DRAFT_MAX_TURNS_IMAGE = 4  # one more turn to read the board picture
+BOARD_PNG = "board.png"
 DRAFT_TIMEOUT_S = 120
 DRAFT_BUDGET_USD = 0.25
 _KEEP_RUNS = 20
@@ -41,6 +46,14 @@ SYSTEM_PROMPT = (
     "- `proposal` is the complete improved ticket (title, summary, acceptance items, context) that replaces the "
     "form if the person accepts it. Use null when the draft is already good or when you only ask a question.\n"
     "- `reply` is a short, friendly message (a few lines) explaining what you changed or need.\n"
+    "- There is a shared whiteboard: a brainstorming scratchpad you and the person both draw on. When the prompt "
+    "has a `# Whiteboard` section, read it (it lists the elements with positions, text and arrows; freehand "
+    "strokes and pictures are only counted, and may come as an image file) and use it as input.\n"
+    "- Add to the board through `board_ops` only when a diagram helps (flows, architecture, options). Each op is "
+    "rect, ellipse, diamond, text or arrow. Give shapes an `id`, `text` and size; arrows use `from` and `to` (ids of "
+    "ops or of existing board elements) and need no coordinates. Leave x/y empty to let the board place them. Never "
+    "delete or move the person's things. Use an empty list otherwise.\n"
+    "- When the person asks for a design diagram, also put a Mermaid code block in `proposal.context`.\n"
     "Answer only through the structured output."
 )
 
@@ -48,6 +61,7 @@ SYSTEM_PROMPT = (
 class _Output(BaseModel):
     reply: str
     proposal: DraftProposal | None = Field(default=None)
+    board_ops: list[BoardOp] = Field(default_factory=list, max_length=40)
 
 
 OUTPUT_SCHEMA: dict[str, Any] = _schema_of(_Output)
@@ -57,7 +71,29 @@ class DraftChatError(RuntimeError):
     """The agent run failed or returned something unusable."""
 
 
-def build_prompt(req: DraftChatRequest) -> str:
+def _board_lines(board: BoardPayload, has_image: bool) -> str:
+    lines = ["# Whiteboard", "Elements on the shared board (JSON, one per line; x/y/w/h in board pixels):"]
+    for e in board.elements:
+        d = e.model_dump(by_alias=True, exclude_none=True, exclude_defaults=True)
+        d["id"], d["type"] = e.id, e.type
+        lines.append(json.dumps(d, ensure_ascii=False))
+    if has_image:
+        lines.append(f"A picture of the board is in `{BOARD_PNG}` in your working directory: Read it to see freehand drawing.")
+    return "\n".join(lines)
+
+
+def _decode_png(board: BoardPayload | None) -> bytes | None:
+    if board is None or not board.image_png_b64:
+        return None
+    raw = board.image_png_b64.split(",", 1)[-1]
+    try:
+        data = base64.b64decode(raw, validate=True)
+    except (binascii.Error, ValueError):
+        return None
+    return data if data.startswith(b"\x89PNG") else None
+
+
+def build_prompt(req: DraftChatRequest, has_image: bool = False) -> str:
     items = "\n".join(f"- [ ] {a}" for a in req.acceptance if a.strip()) or "(none)"
     parts = [
         "# Current draft",
@@ -66,6 +102,8 @@ def build_prompt(req: DraftChatRequest) -> str:
         f"## Acceptance criteria\n{items}",
         f"## Context\n{req.context.strip() or '(empty)'}",
     ]
+    if req.board is not None and (req.board.elements or has_image):
+        parts.append(_board_lines(req.board, has_image))
     if req.messages:
         parts.append("# Conversation")
         parts += [f"{'Person' if m.role == 'user' else 'Planner'}: {m.content}" for m in req.messages]
@@ -92,6 +130,17 @@ def _prune(root: Any) -> None:
 _WS_RE = re.compile(r"\s+")
 
 
+def _clean_ops(ops: list[BoardOp], red: Redactor, known_ids: set[str]) -> list[BoardOp]:
+    """Redact text, drop arrows whose ends are unknown (an op id or an element already on the board)."""
+    ids = set(known_ids) | {o.id for o in ops if o.id and o.kind != "arrow"}
+    out: list[BoardOp] = []
+    for o in ops:
+        if o.kind == "arrow" and (not o.from_ or not o.to or o.from_ not in ids or o.to not in ids):
+            continue
+        out.append(o.model_copy(update={"text": red.text(o.text).strip()}))
+    return out
+
+
 def _clean(proposal: DraftProposal) -> DraftProposal:
     return proposal.model_copy(update={
         "title": _WS_RE.sub(" ", proposal.title).strip(),
@@ -109,14 +158,17 @@ async def run_draft_chat(
     run_dir = root / uuid.uuid4().hex[:12]
     run_dir.mkdir(parents=True, exist_ok=True)
     red = _redactor(project, settings)
-    prompt = build_prompt(req)
+    png = _decode_png(req.board)
+    if png is not None:
+        (run_dir / BOARD_PNG).write_bytes(png)
+    prompt = build_prompt(req, has_image=png is not None)
     red.write_text(run_dir / PROMPT_MD, SYSTEM_PROMPT + "\n\n---\n\n" + prompt)
     writer = TraceWriter(run_dir, red)
     try:
         areq = AgentRequest(
             step_dir=run_dir, cwd=run_dir, role="planner", agent_file=None, node_name="Draft chat",
-            system_prompt=SYSTEM_PROMPT, prompt=prompt, model=settings.default_model, tools=[],
-            max_turns=DRAFT_MAX_TURNS, timeout_s=DRAFT_TIMEOUT_S, max_budget_usd=DRAFT_BUDGET_USD,
+            system_prompt=SYSTEM_PROMPT, prompt=prompt, model=settings.default_model, tools=["Read"] if png else [],
+            max_turns=DRAFT_MAX_TURNS_IMAGE if png else DRAFT_MAX_TURNS, timeout_s=DRAFT_TIMEOUT_S, max_budget_usd=DRAFT_BUDGET_USD,
             output_schema=OUTPUT_SCHEMA, effort="low", ticket="draft-chat",
         )
         result: AgentResult = await agents.run(areq, writer.sink)
@@ -139,4 +191,6 @@ async def run_draft_chat(
         proposal = DraftProposal.model_validate_json(red.text(proposal.model_dump_json()))
         if not proposal.title:
             proposal = None
-    return DraftChatResponse(reply=reply or "Here is a suggestion.", proposal=proposal)
+    known = {e.id for e in req.board.elements} if req.board else set()
+    ops = _clean_ops(out.board_ops, red, known)
+    return DraftChatResponse(reply=reply or "Here is a suggestion.", proposal=proposal, board_ops=ops)
