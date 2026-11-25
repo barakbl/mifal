@@ -766,9 +766,9 @@ export interface GlobalSettings {
   chat: ChatSettings
   /** the board merge manager; off by default (it merges PRs on GitHub) */
   merge_manager: boolean
-  /** this mifal node's name (tags the tasks it takes with `mifal:node:<name>`); "" = the host name */
+  /** this machine's name when several mifal nodes share a repo; '' = one node, no claiming */
   node_name: string
-  /** GitHub logins or public emails whose Ready tasks this node takes automatically */
+  /** issue authors (GitHub login or email) whose Ready tasks a node takes by itself */
   auto_take_authors: string[]
 }
 

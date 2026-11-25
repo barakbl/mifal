@@ -394,6 +394,22 @@ def claim_label(workflow_id: str) -> str:
     return f"mifal:wf:{workflow_id}"
 
 
+NODE_PREFIX = "mifal:node:"
+
+
+def node_label(node: str) -> str:
+    """`node_label("barakbl-laptop") == "mifal:node:barakbl-laptop"`: the node that owns the issue."""
+    return f"{NODE_PREFIX}{node}"
+
+
+def claimed_node(labels: list[str]) -> str | None:
+    """The node name of the first `mifal:node:<name>` label, or None."""
+    for label in labels:
+        if label.startswith(NODE_PREFIX) and len(label) > len(NODE_PREFIX):
+            return label[len(NODE_PREFIX):]
+    return None
+
+
 def claimed_workflow(labels: list[str]) -> str | None:
     """The workflow id of the first `mifal:wf:<id>` label, or None."""
     for label in labels:

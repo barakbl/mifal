@@ -290,14 +290,6 @@ class GhCliGitHub:
     def update_comment(self, comment_id: int, body: str) -> None:
         self._run("PATCH", self._repo_path(f"issues/comments/{comment_id}"), {"body": body})
 
-    def user_email(self, login: str) -> str | None:
-        try:
-            data = self._get(f"users/{quote(login, safe='')}")
-        except _NotFound:
-            return None
-        email = data.get("email") if isinstance(data, dict) else None
-        return email if isinstance(email, str) and email else None
-
     def close_issue(self, number: int, comment: str | None = None) -> None:
         if comment:
             self.create_comment(number, comment)

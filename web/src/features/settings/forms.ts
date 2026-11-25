@@ -138,7 +138,7 @@ export function validateGlobal(v: FormValues): FormErrors {
   if (!host || /\s/.test(host)) e.host = 'Enter a host such as 127.0.0.1.'
   const port = Number(v.port.trim())
   if (v.port.trim() === '' || !Number.isInteger(port) || port < 1 || port > 65535) e.port = 'A port between 1 and 65535.'
-  if (v.node_name.trim() && !/^[A-Za-z0-9._-]{1,50}$/.test(v.node_name.trim())) e.node_name = 'Letters, digits, dots, dashes and underscores (up to 50).'
+  if (!/^([a-z0-9][a-z0-9._-]{0,62})?$/.test(v.node_name.trim())) e.node_name = 'Lowercase letters, digits, dots, dashes and underscores, such as barakbl-laptop.'
   return Object.fromEntries(Object.entries(e).filter(([, x]) => x))
 }
 
@@ -160,7 +160,7 @@ export function fromGlobalForm(v: FormValues, base: GlobalSettings): GlobalSetti
     chat: { ...base.chat, telegram_enabled: v.telegram_enabled === 'on' },
     merge_manager: v.merge_manager === 'on',
     node_name: v.node_name.trim(),
-    auto_take_authors: v.auto_take_authors.split(/[,\s]+/).filter(Boolean),
+    auto_take_authors: v.auto_take_authors.split(/[\s,]+/).filter(Boolean),
   }
 }
 

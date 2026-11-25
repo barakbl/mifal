@@ -628,6 +628,9 @@ class RuntimeSettings(BaseModel):
     learn_from_runs: bool = True
     #: phase 7 (docs/brain.md): the brain vault ("" = <mifal home>/brain; $MIFAL_BRAIN_DIR overrides)
     brain_dir: str = ""
+    #: multiple nodes (GlobalSettings.node_name / auto_take_authors)
+    node_name: str = ""
+    auto_take_authors: list[str] = Field(default_factory=list)
 
 
 class FindingCounts(BaseModel):
@@ -1201,6 +1204,10 @@ class ChatStatus(BaseModel):
     allowed_env: str = ""
 
 
+NODE_NAME_PATTERN = r"^([a-z0-9][a-z0-9._-]{0,62})?$"
+DEFAULT_AUTO_TAKE_AUTHORS = ["barak.bloch@gmail.com", "barakbl"]
+
+
 class GlobalSettings(BaseModel):
     """Global defaults (`settings.global_settings` in ~/.mifal/mifal.db)."""
 
@@ -1224,12 +1231,12 @@ class GlobalSettings(BaseModel):
     #: the board merge manager (merge_manager.py): off by default, since it merges PRs on GitHub. Off hides it on the
     #: board and the API and chat commands refuse it
     merge_manager: bool = False
-    #: this mifal node's name (docs/multi-node.md): it tags the tasks it takes with `mifal:node:<name>`. "" = the
-    #: machine's host name
-    node_name: str = Field("", pattern=r"^([A-Za-z0-9._-]{1,50})?$")
-    #: tasks created by these GitHub users (login or public email) are taken from Ready automatically; every other
-    #: task is only run when someone moves it to Ready by hand
-    auto_take_authors: list[str] = Field(default_factory=lambda: ["barak.bloch@gmail.com"], max_length=100)
+    #: this machine's name when several mifal nodes share a repo (docs/workflows.md §Multiple nodes); "" = one node,
+    #: no claiming
+    node_name: str = Field("", pattern=NODE_NAME_PATTERN)
+    #: issue authors whose Ready tasks a node takes by itself (GitHub login or email, case-insensitive); other
+    #: authors' tasks are only taken when moved by hand. Only used when `node_name` is set
+    auto_take_authors: list[str] = Field(default_factory=lambda: list(DEFAULT_AUTO_TAKE_AUTHORS), max_length=50)
 
 
 class UpdateCommit(BaseModel):

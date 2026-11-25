@@ -31,8 +31,8 @@ def test_blocked_issue_waits_without_holding_a_slot_then_starts_when_blocker_clo
     async def main():
         h = Harness(tmp_path, defaults={}, runtime_settings={"max_concurrent": 1})
         blocker = h.issue("blocker", labels=())
-        blocked = h.issue("blocked", taken=True)  # queued first
-        other = h.issue("other", taken=True)
+        blocked = h.issue("blocked")  # queued first
+        other = h.issue("other")
         h.gh.set_blockers(blocked, [blocker])
         await h.rt.start()
         await h.rt.sync_now()
@@ -68,7 +68,7 @@ def test_blocker_in_another_repo_gates_only_while_open(tmp_path):
         gh = CrossRepoGitHub()
         h.gh = gh
         h.ports.github = gh  # type: ignore[assignment]
-        n = h.issue("blocked", taken=True)
+        n = h.issue("blocked")
         gh.set_blockers(n, [999])  # only the count matters: the subclass serves the list
         await h.rt.start()
         await h.rt.sync_now()
@@ -93,7 +93,7 @@ def test_started_recovered_interrupted_and_feedback_runs_are_never_held(tmp_path
         await h.rt.stop()
 
     h = Harness(tmp_path, defaults={})
-    n = h.issue("x", taken=True)
+    n = h.issue("x")
     h.gh.set_blockers(n, [h.issue("blocker", labels=())])
     asyncio.run(prepare(h, n))
     rows = {n: row(h, n)}

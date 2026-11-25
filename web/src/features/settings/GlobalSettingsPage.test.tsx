@@ -178,19 +178,23 @@ describe('GlobalSettingsPage', () => {
     expect((m.saveGlobalSettings.mock.calls[0][0] as GlobalSettings).merge_manager).toBe(true)
   })
 
-  it('edits the node name and the auto-take list', async () => {
+  it('saves the node name and the auto-take authors, and refuses a bad node name', async () => {
     m.saveGlobalSettings.mockImplementation(async (b: GlobalSettings) => b)
     renderApp(<GlobalSettingsPage />, { path: '/settings', route: '/settings' })
-    const list = await screen.findByTestId('settings-auto-take')
-    expect(list).toHaveValue('barak.bloch@gmail.com')
-    await userEvent.type(screen.getByTestId('settings-node-name'), 'barakbl-laptop')
-    await userEvent.clear(list)
-    await userEvent.type(list, 'alice, bob@example.com')
+    const name = await screen.findByTestId('settings-node-name')
+    expect(screen.getByTestId('settings-auto-take')).toHaveValue('barak.bloch@gmail.com')
+    await userEvent.type(name, 'Bad Name')
+    await userEvent.click(screen.getByTestId('settings-save'))
+    expect(m.saveGlobalSettings).not.toHaveBeenCalled()
+    await userEvent.clear(name)
+    await userEvent.type(name, 'barakbl-laptop')
+    await userEvent.clear(screen.getByTestId('settings-auto-take'))
+    await userEvent.type(screen.getByTestId('settings-auto-take'), 'a@b.com, carol')
     await userEvent.click(screen.getByTestId('settings-save'))
     await waitFor(() => expect(m.saveGlobalSettings).toHaveBeenCalled())
     const saved = m.saveGlobalSettings.mock.calls[0][0] as GlobalSettings
     expect(saved.node_name).toBe('barakbl-laptop')
-    expect(saved.auto_take_authors).toEqual(['alice', 'bob@example.com'])
+    expect(saved.auto_take_authors).toEqual(['a@b.com', 'carol'])
   })
 
   it('has a Chat section: Telegram status hints and a toggle that saves chat.telegram_enabled', async () => {
