@@ -333,6 +333,7 @@ def test_hub_and_workflow_mutations_answer_fast_while_a_run_is_active_and_a_sync
             return Runtime(ctx.project, ctx.engine, ctx.bus, mode=mode, ports=Ports(github=None, git=None, agents=None, checks=None, fake=True), slots=slots, repo_id=ctx.id)  # type: ignore[arg-type]
         rt = Runtime(ctx.project, ctx.engine, ctx.bus, mode=mode, ports=slow_ports, slots=slots, repo_id=ctx.id)
         rt.comment_debounce_s, rt.watch_interval_s, rt.tick_s = 0.0, 0.05, 0.05
+        rt.node_settings = h.rt.node_settings
         return rt
 
     other = tmp_path / "other"

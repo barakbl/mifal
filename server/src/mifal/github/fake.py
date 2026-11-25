@@ -42,6 +42,8 @@ class FakeGitHub:
         self._state = state or FakeGitHubState()
         self._tlock = threading.RLock()
         self._sig: tuple[int, int] | None = None
+        #: login -> public email, for `user_email` (tests set it)
+        self.user_emails: dict[str, str] = {}
         if state_path is not None:
             if state is not None or not state_path.exists():
                 self._write()
@@ -225,6 +227,9 @@ class FakeGitHub:
                         return
             raise GitHubError(f"GitHub returned HTTP 404 for comment {comment_id}: Not Found")
 
+    def user_email(self, login: str) -> str | None:
+        return self.user_emails.get(login)
+
     def update_issue(self, number: int, title: str, body: str) -> None:
         with self._mutate(f"update_issue {number}") as s:
             issue = self._issue(s, number)
@@ -361,4 +366,5 @@ class FakeGitHub:
 
     def comment_bodies(self, number: int) -> list[str]:
         with self._locked():
-            return [c.body for c in self._issue(self._state, number).comments]
+            # node claim comments (runtime/node_claim.py) are bookkeeping, not conversation
+            return [c.body for c in self._issue(self._state, number).comments if "<!-- mifal:claim" not in c.body]

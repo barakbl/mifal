@@ -10,6 +10,8 @@ import asyncio
 import contextlib
 import json
 import logging
+import re
+import socket
 import time
 from collections.abc import AsyncIterator, Callable
 from datetime import datetime, timedelta, timezone
@@ -27,6 +29,7 @@ from ..schemas import (
     AnswerReviewRequest,
     CloseReviewRequest,
     FeedbackRef,
+    GlobalSettings,
     IssueRef,
     MoveIssueRequest,
     RunError,
@@ -62,6 +65,7 @@ from .baseline import BaselineService
 from .build import build_ports
 from .bus import Bus
 from .executor import ExecEnv, RunExecutor, initial_frontier, load_allowed_env, redactor_for, reviewer_nodes
+from . import node_claim
 from .labels import (
     DEFAULT_TRIGGER,
     FAILED,
@@ -144,6 +148,15 @@ class IssueClaimedElsewhere(ValueError):
         self.owner = owner
 
 
+class IssueClaimedByNode(ValueError):
+    """Another mifal node took the task (HTTP 409 `claimed_by_node`); return it to Backlog to free it."""
+
+    def __init__(self, node: str | None) -> None:
+        super().__init__(f"This task is taken by mifal node {node!r}; return it to Backlog to release it" if node
+                         else "Another mifal node is taking this task right now")
+        self.node = node
+
+
 class ActivationFailed(ValueError):
     """`set_active_version` was refused: the version has validation errors (HTTP 422 `ActivationError`)."""
 
@@ -174,6 +187,8 @@ class Runtime:
         #: global run cap shared with the other repos of a hub; standalone runtimes get an unlimited private one
         self.slots = slots or RunSlots(lambda: 10**6)
         self.repo_key = repo_id or str(project.root)
+        #: this node's global settings (name, auto-take list); the hub points it at the saved ones
+        self.node_settings: Callable[[], GlobalSettings] = GlobalSettings
         self._unsubscribe_slots: Any = None
         self.paths = RuntimePaths(project)
         self.index = RunIndex(project, engine)
@@ -397,6 +412,22 @@ class Runtime:
     def default_workflow(self) -> str | None:
         return pick_default_workflow(self.project, self.active_workflows())
 
+    @property
+    def node_name(self) -> str:
+        """This node's name: the saved one, else the host name (a slug)."""
+        name = self.node_settings().node_name
+        if name:
+            return name
+        host = re.sub(r"[^A-Za-z0-9._-]+", "-", socket.gethostname()).strip("-.")[:50]
+        return host or "mifal"
+
+    async def _claim_for_node(self, gh: Any, number: int) -> None:
+        """Take the task for this node (atomic, see node_claim); `IssueClaimedByNode` when another node has it."""
+        node = self.node_name
+        if not await asyncio.to_thread(node_claim.try_claim, gh, number, node):
+            held = node_claim.node_of((await asyncio.to_thread(gh.get_issue, number)).labels)
+            raise IssueClaimedByNode(held)
+
     def _owner_of(self, number: int) -> str | None:
         """The workflow that claims the issue (local record), or None; a claim of a deleted workflow counts as none."""
         with Session(self.engine) as s:
@@ -454,12 +485,15 @@ class Runtime:
             if returned:
                 await self._cancel_record(latest, number, relabel=False)
                 remove += [self._trigger_for_snapshot(latest), FAILED]
+                remove += node_claim.node_labels(labels)  # back in the backlog: no node holds it
             # an issue in Ready without a run yet (e.g. labelled while an observer owned the engine) is "queued" too:
             # its trigger label goes, or the next pass would route it to another workflow listening for that label
             remove += [t for t in self._workflow_triggers(wid, latest) if t in labels and t not in remove]
             if gh is not None:
                 try:
                     await asyncio.to_thread(gh.remove_labels, number, remove)
+                    if returned:
+                        await asyncio.to_thread(node_claim.release, gh, number)
                 except Exception as exc:  # noqa: BLE001 - the next pass retries (the claim stays until the label is gone)
                     log.warning("could not release #%s from workflow %s: %s", number, wid, exc)
                     continue
@@ -1108,6 +1142,7 @@ class Runtime:
             on_github = claimed_workflow(detail.labels)
             if on_github and on_github != workflow_id and self.store.exists(on_github):
                 raise IssueClaimedElsewhere(on_github)
+            await self._claim_for_node(gh, number)
             await asyncio.to_thread(gh.add_labels, number, [trigger, claim_label(workflow_id)])
             self._place_in_ready(detail, trigger, req.before, workflow_id)
             if self._external is None and self._active_run(number) is None:
@@ -1128,6 +1163,7 @@ class Runtime:
         remove += [x for x in detail.labels if x.startswith("mifal:wf:")]
         remove = list(dict.fromkeys(remove))
         await asyncio.to_thread(gh.remove_labels, number, remove)
+        await asyncio.to_thread(node_claim.release, gh, number)
         self._set_claim(number, None, remove=remove, ready=False)
         self.bus.board()
         return previous
@@ -1158,6 +1194,7 @@ class Runtime:
             remove = list(dict.fromkeys([DEFAULT_TRIGGER, FAILED, *self._known_triggers(owner), *old]))
             await asyncio.to_thread(gh.remove_labels, number, remove)
             await asyncio.to_thread(gh.add_labels, number, [claim_label(workflow_id)])
+            await asyncio.to_thread(node_claim.release, gh, number)  # back in a Backlog: no node holds it
             with Session(self.engine) as s:
                 if s.get(IssueRow, number) is None:
                     row = IssueRow(number=number)

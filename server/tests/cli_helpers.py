@@ -65,7 +65,7 @@ def deactivate_workflows(project: Project) -> None:
 def seed_issue(project: Project, number: int = 7, *, ready: bool = True, slug: str = "acme/widgets") -> Path:
     state = FakeGitHubState(issues=[GhIssueDetail(
         number=number, title="Fix the thing", body="It is broken", labels=["mifal:ready"] if ready else [],
-        url=f"https://github.com/{slug}/issues/{number}",
+        url=f"https://github.com/{slug}/issues/{number}", author="octocat",
     )])
     path = RuntimePaths(project).fake_github_state
     path.parent.mkdir(parents=True, exist_ok=True)

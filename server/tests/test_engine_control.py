@@ -93,7 +93,7 @@ def test_concurrency_cap(tmp_path):
     async def main():
         h = Harness(tmp_path, responses=[slow("Planner", 0.3)], runtime_settings={"max_concurrent": 2})
         await h.rt.start()
-        nums = [h.issue(f"issue {i}") for i in range(4)]
+        nums = [h.issue(f"issue {i}", taken=True) for i in range(4)]
         await h.rt.sync_now()
         peak = 0
         while h.rt.index.active() or h.rt._run_tasks:
@@ -111,7 +111,7 @@ def test_ready_order_by_queue_pos(tmp_path):
         h = Harness(tmp_path, runtime_settings={"max_concurrent": 1})
         await h.rt.start()
         await h.rt.pause()
-        a, b, c = h.issue("a"), h.issue("b"), h.issue("c")
+        a, b, c = h.issue("a", taken=True), h.issue("b", taken=True), h.issue("c", taken=True)
         await h.rt.sync_now()
         with Session(h.engine) as s:
             for number, pos in ((c, 1.0), (a, 2.0), (b, 3.0)):

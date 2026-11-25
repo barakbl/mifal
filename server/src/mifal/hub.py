@@ -330,6 +330,7 @@ class Hub:
                 ctx.runtime = Runtime(
                     ctx.project, ctx.engine, ctx.bus, mode=self.mode, slots=self.slots, repo_id=ctx.id
                 )
+                ctx.runtime.node_settings = lambda: load_global_settings(self.home)
             if ctx.runtime is not None:  # a closed issue usually means a merged PR: look for a self-update
                 ctx.runtime.on_issue_closed = lambda: self.updater.issue_closed(ctx.project.root)  # type: ignore[attr-defined]
         return ctx

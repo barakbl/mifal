@@ -143,8 +143,8 @@ def test_eifo_174_without_a_fix_asks_and_retry_reruns_the_check(tmp_path):
     async def main():
         h = real_harness(tmp_path, EIFO_SHIM)
         await h.rt.start()
-        n = h.issue("Add the export")
-        m = h.issue("Add the import")
+        n = h.issue("Add the export", taken=True)
+        m = h.issue("Add the import", taken=True)
         await h.run_to_idle(60)
         for num in (n, m):
             rec = h.record(num)

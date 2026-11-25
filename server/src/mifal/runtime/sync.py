@@ -15,9 +15,10 @@ from sqlmodel import Session, select
 from ..config import Project
 from ..db import HandledReview, IssueRow, utcnow
 from ..schemas import AnswerReviewRequest, FeedbackRef, WorkflowMeta, WorkflowVersion
-from ..settings import load_repo_settings
+from ..settings import load_repo_settings, load_settings
 from ..util import atomic_write
 from ..workflows import WorkflowNotFound, claim_label, claimed_workflow
+from . import node_claim
 from .labels import required_labels, trigger_label
 from .paths import issue_branch
 from .ports import GhBlocker, GhComment, GhIssue, GhIssueDetail, GitError, GitHub
@@ -60,6 +61,8 @@ class Syncer:
     def __init__(self, runtime: Runtime) -> None:
         self.rt = runtime
         self._ensured: set[str] = set()
+        #: GitHub login -> public email (None = none / unreadable), for the auto-take allow list
+        self._emails: dict[str, str | None] = {}
         #: monotonic time the current pass took its GitHub snapshot; issues changed by a mutation since are skipped
         self._started = float("-inf")
 
@@ -88,6 +91,7 @@ class Syncer:
                 await self._label_claim(gh, number, workflow_id)
         if active:
             await self._queue_ready(gh, issues, active)
+            await self._auto_take(gh, issues, active)
             await self._queue_feedback(gh, active)
         await self._cleanup(gh)
 
@@ -189,7 +193,7 @@ class Syncer:
 
     async def _ensure_labels(self, gh: GitHub, active: dict[str, tuple[WorkflowMeta, WorkflowVersion]]) -> None:
         graphs = [v.graph for _, v in active.values()]
-        missing = [spec for spec in required_labels(graphs, list(active)) if spec[0] not in self._ensured]
+        missing = [spec for spec in required_labels(graphs, list(active), self.rt.node_name) if spec[0] not in self._ensured]
         if missing:
             await asyncio.to_thread(gh.ensure_labels, missing)
             self._ensured.update(spec[0] for spec in missing)
@@ -271,11 +275,17 @@ class Syncer:
                 if row is None:
                     continue
                 claimed = row.workflow_id or claimed_workflow(json.loads(row.labels_json))
+                node_tagged = bool(node_claim.node_labels(json.loads(row.labels_json)))
             if claimed:  # the claim ends when the issue closes
                 try:
                     await asyncio.to_thread(gh.remove_labels, number, [claim_label(claimed)])
                 except Exception as exc:  # noqa: BLE001 - the issue is closed; losing the label is cosmetic
                     log.info("could not remove the claim label from closed #%s: %s", number, exc)
+            if node_tagged:  # the issue is done with: free the node tag and claim comments too (once)
+                try:
+                    await asyncio.to_thread(node_claim.release, gh, number, detail)
+                except Exception as exc:  # noqa: BLE001 - cosmetic on a closed issue
+                    log.info("could not release the node claim of closed #%s: %s", number, exc)
             with Session(self.rt.engine) as s:
                 row = s.get(IssueRow, number)
                 if row is None:
@@ -288,7 +298,7 @@ class Syncer:
                     row.state = "closed"
                     row.workflow_id = None
                     row.needs_workflow = False
-                    row.labels_json = json.dumps([x for x in json.loads(row.labels_json) if not x.startswith("mifal:wf:")])
+                    row.labels_json = json.dumps([x for x in json.loads(row.labels_json) if not x.startswith(("mifal:wf:", node_claim.NODE_PREFIX))])
                     row.ready_since = None
                     row.queue_pos = None
                     s.add(row)
@@ -324,6 +334,8 @@ class Syncer:
                 continue
             if trigger_label(active[workflow_id][1].graph) not in issue.labels:
                 continue
+            if node_claim.node_of(issue.labels) != self.rt.node_name:
+                continue  # another node's task, or not taken yet (`_auto_take` / a manual move takes it)
             latest = self.rt.index.latest_for_issue(issue.number)
             if latest is not None and latest.status in ACTIVE_STATUSES:
                 continue
@@ -333,6 +345,69 @@ class Syncer:
                 self.rt.create_run("issue", str(issue.number), detail, workflow_id=workflow_id, reset=reset)
             except (WorkflowInactive, WorkflowNotFound):  # deactivated or deleted during this pass
                 continue
+
+    async def _author_allowed(self, gh: GitHub, author: str | None) -> bool:
+        allowed = self.rt.node_settings().auto_take_authors
+
+        def email_of(login: str) -> str | None:
+            if login not in self._emails:
+                try:
+                    self._emails[login] = gh.user_email(login)
+                except Exception as exc:  # noqa: BLE001 - an unreadable email just means "not allowed" this pass
+                    log.info("could not read the email of %s: %s", login, exc)
+                    return None
+            return self._emails[login]
+
+        return await asyncio.to_thread(node_claim.author_allowed, author, allowed, email_of)
+
+    async def _auto_take(
+        self, gh: GitHub, issues: list[GhIssue], active: dict[str, tuple[WorkflowMeta, WorkflowVersion]]
+    ) -> None:
+        """Take Ready tasks nobody has taken yet while this node has free capacity (docs/multi-node.md). Only tasks
+        created by an allow-listed author are taken; the others wait for a manual move. The claim is atomic, so
+        another node checking at the same moment cannot take the same task."""
+        from .engine import WorkflowInactive
+
+        room = load_settings(self.rt.project).max_concurrent - len(self.rt.index.active())
+        if room <= 0:
+            return
+        node = self.rt.node_name
+        with Session(self.rt.engine) as s:
+            rows = {r.number: r for r in s.exec(select(IssueRow)).all()}
+        candidates = []
+        for issue in issues:
+            row = rows.get(issue.number)
+            if row is None or row.workflow_id not in active or row.blocked_open > 0 or issue.state != "open":
+                continue
+            if trigger_label(active[row.workflow_id][1].graph) not in issue.labels:
+                continue
+            if node_claim.node_of(issue.labels) is not None or not self._may_touch(issue.number):
+                continue
+            candidates.append((row.queue_pos if row.queue_pos is not None else float("inf"),
+                               row.ready_since or utcnow(), issue, row.workflow_id))
+        candidates.sort(key=lambda c: (c[0], c[1], c[2].number))
+        for _, _, issue, workflow_id in candidates:
+            if room <= 0:
+                break
+            if not await self._author_allowed(gh, issue.author):
+                continue
+            try:
+                async with self.rt.issue_guard(issue.number):
+                    if self.rt.index.latest_for_issue(issue.number) is not None and \
+                            self.rt.index.latest_for_issue(issue.number).status in ACTIVE_STATUSES:
+                        continue
+                    if not await asyncio.to_thread(node_claim.try_claim, gh, issue.number, node):
+                        continue  # another node won
+                    detail = await asyncio.to_thread(gh.get_issue, issue.number)
+                    latest = self.rt.index.latest_for_issue(issue.number)
+                    reset = latest is not None and latest.status in ("failed", "cancelled")
+                    self.rt.create_run("issue", str(issue.number), detail, workflow_id=workflow_id, reset=reset)
+                    room -= 1
+                    log.info("node %s took #%s", node, issue.number)
+            except (WorkflowInactive, WorkflowNotFound):
+                continue
+            except Exception as exc:  # noqa: BLE001 - one task failing to be taken must not stop the pass
+                log.warning("could not take #%s: %s", issue.number, exc)
 
     async def _queue_feedback(
         self, gh: GitHub, active: dict[str, tuple[WorkflowMeta, WorkflowVersion]]
