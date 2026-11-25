@@ -110,6 +110,14 @@ class GhPr(BaseModel):
     mergeable_state: str = ""
 
 
+class GhCheck(BaseModel):
+    """One CI check on a commit: a check run or a commit status."""
+
+    name: str
+    state: Literal["pending", "success", "failure"]
+    url: str = ""
+
+
 class GhReview(BaseModel):
     id: int
     author: str | None = None
@@ -188,6 +196,10 @@ class GitHub(Protocol):
         """Merge the PR on GitHub (`merge` | `squash` | `rebase`); a refused merge raises GitHubError."""
         ...
 
+    def list_checks(self, sha: str) -> list[GhCheck]:
+        """The commit's check runs and commit statuses, merged into one list (one call for the caller)."""
+        ...
+
     def list_reviews(self, pr_number: int) -> list[GhReview]: ...
 
     def list_review_comments(self, pr_number: int, review_id: int) -> list[GhReviewComment]: ...
@@ -208,6 +220,7 @@ class FakeGitHubState(BaseModel):
     pr_comments: dict[str, list[GhComment]] = Field(default_factory=dict)  # str(pr number) -> conversation comments
     conflicts: list[int] = Field(default_factory=list)  # PR numbers with merge conflicts
     pr_checks: dict[str, str] = Field(default_factory=dict)  # str(pr number) -> mergeable_state (default clean)
+    checks: dict[str, list[GhCheck]] = Field(default_factory=dict)  # head sha -> CI checks
     blocked_by: dict[int, list[int]] = Field(default_factory=dict)  # issue number -> blocker numbers (same repo)
     next_id: int = 1000  # comment / review / PR id allocator
     calls: list[str] = Field(default_factory=list)  # audit log, e.g. "add_labels 7 mifal:in-progress"

@@ -435,7 +435,8 @@ async def run_merge_manager(ctx: RepoContext, workflow_id: str, only: int | None
         raise HTTPException(503, "the runtime is disabled")
     ctx.workflows.meta(workflow_id)  # 404
     try:
-        result = await asyncio.to_thread(merge_manager.run, ctx.project, ctx.engine, runtime, workflow_id, only)
+        result = await asyncio.to_thread(merge_manager.run, ctx.project, ctx.engine, runtime, workflow_id, only,
+                                        ctx.bus)
     except merge_manager.MergeOff as exc:
         raise ApiError(409, str(exc), "merge_off") from exc
     except merge_manager.MergeBusy as exc:

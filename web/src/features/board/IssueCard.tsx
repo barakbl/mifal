@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils'
 import { RiskBadge } from '@/features/review/RiskBadge'
 import { formatWaiting, reviewBadgeText } from '@/features/review/lib'
 import { CardMenu } from './CardMenu'
+import { PendingSpinner } from './PendingSpinner'
 import { MERGE_OUTCOME, MERGE_TONE } from './merge'
 import { useBoardCtx } from './context'
 import { blockerLabel, canMarkReviewed, failReason, isDraggable, isMifalLabel } from './lib'
@@ -227,7 +228,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
                 MERGE_TONE[MERGE_OUTCOME[card.merge_state].tone],
               )}
             >
-              <GitMergeIcon className="size-3" aria-hidden />
+              {card.merge_state === 'pending' ? <PendingSpinner outcome="pending" /> : <GitMergeIcon className="size-3" aria-hidden />}
               {card.merge_state === 'needs_review' && card.merge_reviewed ? 'Reviewed' : MERGE_OUTCOME[card.merge_state].label}
             </span>
           )}

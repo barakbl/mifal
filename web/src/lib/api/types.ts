@@ -573,12 +573,15 @@ export interface BoardCard {
 
 export type MergeMethod = 'merge' | 'squash' | 'rebase'
 export type MergeRule = 'auto' | 'review'
-export type MergeOutcomeKind = 'merged' | 'needs_review' | 'conflict' | 'checks' | 'unknown' | 'error'
+export type MergeOutcomeKind =
+  | 'merged' | 'needs_review' | 'conflict' | 'checks' | 'pending' | 'blocked' | 'behind' | 'draft' | 'unknown' | 'error'
 export interface MergeRules {
   method: MergeMethod
   levels: Record<RiskLevel, MergeRule>
   /** GitHub logins whose issues may auto-merge; everyone else's need a review mark. Empty = nothing auto-merges */
   auto_authors: string[]
+  /** when running checks are the only blocker, re-check in the background and merge once they pass (default off) */
+  wait_for_checks?: boolean
 }
 export interface MergeOutcome {
   number: number

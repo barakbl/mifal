@@ -41,6 +41,34 @@ beforeEach(() => {
 })
 
 describe('MergeDialog', () => {
+  it('toggles waiting for running checks and saves it', async () => {
+    m.putMergeRules.mockImplementation(async (_r: string, _w: string, body: MergeRules) => body)
+    setup()
+    const sw = await screen.findByTestId('rule-wait-for-checks')
+    expect(sw).toHaveAttribute('aria-checked', 'false')
+    expect(screen.getByTestId('merge-save')).toBeDisabled()
+    await userEvent.click(sw)
+    expect(sw).toHaveAttribute('aria-checked', 'true')
+    await userEvent.click(screen.getByTestId('merge-save'))
+    await waitFor(() => expect(m.putMergeRules).toHaveBeenCalled())
+    expect((m.putMergeRules.mock.calls[0][2] as MergeRules).wait_for_checks).toBe(true)
+  })
+
+  it('shows a pending outcome with its label and detail', async () => {
+    m.runMerge.mockResolvedValue({
+      workflow: 'default',
+      outcomes: [{ number: 5, pr: 9, outcome: 'pending', detail: 'Waiting for CI: test is still running.' }],
+    })
+    setup()
+    await screen.findByTestId('rule-wait-for-checks')
+    await userEvent.click(screen.getByTestId('merge-run'))
+    const row = await screen.findByTestId('merge-outcome-5')
+    expect(row).toHaveAttribute('data-outcome', 'pending')
+    expect(row).toHaveTextContent('Waiting for CI')
+    expect(row).toHaveTextContent('test is still running')
+  })
+
+
   it('shows the rules per risk level and saves a change', async () => {
     m.putMergeRules.mockImplementation(async (_r: string, _w: string, body: MergeRules) => body)
     setup()
@@ -197,5 +225,13 @@ describe('card merge badge', () => {
     renderCard({ merge_state: 'conflict' })
     expect(screen.getByTestId('merge-state-7')).toHaveTextContent('Conflict')
     expect(screen.queryByTestId('mark-reviewed-7')).toBeNull()
+  })
+
+  it('shows a pending badge for a PR waiting on CI', () => {
+    renderCard({ merge_state: 'pending' })
+    const badge = screen.getByTestId('merge-state-7')
+    expect(badge).toHaveTextContent('Waiting for CI')
+    expect(badge).toHaveAttribute('data-state', 'pending')
+    expect(badge.querySelector('.animate-spin')).not.toBeNull()
   })
 })

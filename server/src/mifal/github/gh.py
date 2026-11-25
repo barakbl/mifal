@@ -12,6 +12,7 @@ from urllib.parse import quote
 
 from ..runtime.ports import (
     GhBlocker,
+    GhCheck,
     GhComment,
     GhIssue,
     GhIssueDetail,
@@ -326,6 +327,26 @@ class GhCliGitHub:
         if state in ("open", "closed", "merged"):
             prs = [p for p in prs if p.state == state]
         return prs[:limit]
+
+    def list_checks(self, sha: str) -> list[GhCheck]:
+        if not sha:
+            return []
+        out: list[GhCheck] = []
+        runs = self._get(self._repo_path(f"commits/{sha}/check-runs?per_page={_PER_PAGE}"))
+        for d in (runs or {}).get("check_runs") or []:
+            if d.get("status") != "completed":
+                state = "pending"
+            elif d.get("conclusion") in ("success", "neutral", "skipped"):
+                state = "success"
+            else:
+                state = "failure"
+            out.append(GhCheck(name=d.get("name") or "check", state=state, url=d.get("html_url") or ""))  # type: ignore[arg-type]
+        status = self._get(self._repo_path(f"commits/{sha}/status"))
+        for d in (status or {}).get("statuses") or []:
+            raw = d.get("state")
+            state = "success" if raw == "success" else "pending" if raw == "pending" else "failure"
+            out.append(GhCheck(name=d.get("context") or "status", state=state, url=d.get("target_url") or ""))  # type: ignore[arg-type]
+        return out
 
     def list_reviews(self, pr_number: int) -> list[GhReview]:
         raw = self._get(self._repo_path(f"pulls/{pr_number}/reviews?per_page={_PER_PAGE}"), paginate=True)

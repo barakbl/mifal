@@ -34,6 +34,10 @@ export const MERGE_OUTCOME: Record<MergeOutcomeKind, { label: string; tone: 'ok'
   needs_review: { label: 'Needs review', tone: 'warn' },
   conflict: { label: 'Conflict', tone: 'fail' },
   checks: { label: 'Checks not passing', tone: 'warn' },
+  pending: { label: 'Waiting for CI', tone: 'muted' },
+  blocked: { label: 'Blocked', tone: 'warn' },
+  behind: { label: 'Behind base', tone: 'warn' },
+  draft: { label: 'Draft', tone: 'muted' },
   unknown: { label: 'Not ready yet', tone: 'muted' },
   error: { label: 'Merge failed', tone: 'fail' },
 }

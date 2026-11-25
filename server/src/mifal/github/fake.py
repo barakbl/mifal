@@ -17,6 +17,7 @@ from typing import Any
 from ..runtime.ports import (
     FakeGitHubState,
     GhBlocker,
+    GhCheck,
     GhComment,
     GhIssue,
     GhIssueDetail,
@@ -348,6 +349,33 @@ class FakeGitHub:
                     out.mergeable_state = "dirty" if conflict else self._state.pr_checks.get(str(number), "clean")
                     return out
         raise GitHubError(f"GitHub returned HTTP 404 for pull request #{number}: Not Found")
+
+    def list_checks(self, sha: str) -> list[GhCheck]:
+        with self._locked():
+            return [c.model_copy() for c in self._state.checks.get(sha, [])]
+
+    def set_checks(self, sha: str, checks: list[GhCheck]) -> None:
+        """Test helper: seed the commit's checks."""
+        with self._mutate() as s:
+            s.checks[sha] = list(checks)
+
+    def set_check_state(self, sha: str, name: str, state: str) -> None:
+        """Test helper: move one check (running -> success / failure)."""
+        with self._mutate() as s:
+            for c in s.checks.get(sha, []):
+                if c.name == name:
+                    c.state = state  # type: ignore[assignment]
+                    return
+            raise GitHubError(f"no check {name} on {sha}")
+
+    def set_head_sha(self, number: int, sha: str) -> None:
+        """Test helper: push a new commit to the PR."""
+        with self._mutate() as s:
+            for p in s.prs:
+                if p.number == number:
+                    p.head_sha = sha
+                    return
+            raise GitHubError(f"GitHub returned HTTP 404 for pull request #{number}: Not Found")
 
     def merge_pr(self, number: int, method: str = "squash") -> None:
         with self._mutate(f"merge_pr {number} {method}") as s:
