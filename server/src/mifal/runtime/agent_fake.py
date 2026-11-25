@@ -429,9 +429,17 @@ def _draft_chat_default(req: AgentRequest) -> dict[str, Any]:
     title = (m.group(1).strip() if m else "") or "Untitled ticket"
     if title == "(empty)":
         title = "Untitled ticket"
+    ops: list[dict[str, Any]] = []
+    if "# Whiteboard" in req.prompt:
+        ops = [
+            {"kind": "rect", "id": "fake_a", "text": "Idea"},
+            {"kind": "ellipse", "id": "fake_b", "text": "Result"},
+            {"kind": "arrow", "from": "fake_a", "to": "fake_b"},
+        ]
     if "[fake:good]" in req.prompt:
-        return {"reply": "This ticket looks complete. Nothing to change.", "proposal": None}
+        return {"reply": "This ticket looks complete. Nothing to change.", "proposal": None, "board_ops": ops}
     return {
+        "board_ops": ops,
         "reply": "I tidied the title and added acceptance criteria. Please check them.",
         "proposal": {
             "title": f"{title} (reviewed)",

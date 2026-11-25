@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { BotMessageSquareIcon, CheckIcon, ClockIcon, LoaderCircleIcon, PlayIcon, PlusIcon, SendIcon, SparklesIcon, XIcon } from 'lucide-react'
+import { BotMessageSquareIcon, CheckIcon, PresentationIcon, ClockIcon, LoaderCircleIcon, PlayIcon, PlusIcon, SendIcon, SparklesIcon, XIcon } from 'lucide-react'
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
   AlertDialogHeader, AlertDialogTitle,
@@ -9,9 +9,11 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
+import { LazyWhiteboard, type WhiteboardHandle } from '@/components/whiteboard/LazyWhiteboard'
+import { MAX_B64, needsImage, summarizeBoard, type SceneElement } from '@/components/whiteboard/whiteboard-model'
 import { useCreateIssue, useDraftChat, useUpdateIssue } from '@/hooks/use-runtime'
 import { MOD_LABEL } from '@/hooks/use-hotkey'
-import type { DraftProposal } from '@/lib/api/types'
+import type { BoardOp, BoardPayload, DraftProposal } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { buildBody, draftFromIssue, draftFromProposal, EMPTY_DRAFT, isDirty, sameDraft, type TicketDraft } from './ticket-template'
 
@@ -21,6 +23,8 @@ interface ChatItem {
   proposal?: DraftProposal | null
   applied?: boolean
   error?: boolean
+  /** shapes the planner drew on the board with this message */
+  drew?: number
 }
 
 const MAX_TITLE = 256
@@ -43,9 +47,17 @@ export function NewTicketDialog({
 }) {
   const [draft, setDraft] = useState<TicketDraft>(EMPTY_DRAFT)
   const [chatOpen, setChatOpen] = useState(false)
-  const [pane, setPane] = useState<'form' | 'chat'>('form') // below lg only one pane shows
+  const [pane, setPane] = useState<'form' | 'chat' | 'board'>('form') // below lg only one pane shows
+  const [boardOpen, setBoardOpen] = useState(false)
+  const [boardSeen, setBoardSeen] = useState(false) // once opened the board stays mounted (hidden) so the scene survives
+  const [elements, setElements] = useState<readonly SceneElement[]>([])
+  const [botOps, setBotOps] = useState<{ id: number; ops: BoardOp[] } | null>(null)
+  const boardHandle = useRef<WhiteboardHandle | null>(null)
+  const opsCount = useRef(0)
   const [items, setItems] = useState<ChatItem[]>([])
   const [confirmClose, setConfirmClose] = useState(false)
+  const [sending, setSending] = useState(false) // covers the board export, before the request is pending
+  const sendingRef = useRef(false)
   const create = useCreateIssue()
   const update = useUpdateIssue()
   const chat = useDraftChat()
@@ -54,6 +66,7 @@ export function NewTicketDialog({
   const titleOk = draft.title.trim().length > 0
   const busy = create.isPending || update.isPending
   const changed = editing ? !sameDraft(draft, initial) : isDirty(draft)
+  const hasBoard = elements.length > 0
   // blank items are dropped from the body, so only a non-blank criterion counts
   const acceptanceOk = draft.acceptance.some((a) => a.trim())
   const [acceptanceError, setAcceptanceError] = useState(false)
@@ -69,6 +82,10 @@ export function NewTicketDialog({
       setAcceptanceError(false)
       setItems([])
       setChatOpen(editing)
+      setBoardOpen(false)
+      setBoardSeen(false)
+      setElements([])
+      setBotOps(null)
       setPane('form')
       create.reset()
       update.reset()
@@ -78,7 +95,7 @@ export function NewTicketDialog({
   }, [open])
 
   const close = () => onOpenChange(false)
-  const requestClose = () => (changed && !busy ? setConfirmClose(true) : close())
+  const requestClose = () => ((changed || hasBoard) && !busy ? setConfirmClose(true) : close())
 
   const save = (start: boolean) => {
     if (!titleOk || busy) return
@@ -99,19 +116,48 @@ export function NewTicketDialog({
     update.mutate({ number: issue.number, title: draft.title.trim(), body: buildBody(draft) }, { onSuccess: close })
   }
 
-  const send = (text: string) => {
+  const send = async (text: string) => {
     const message = text.trim()
-    if (!message || chat.isPending) return
+    if (!message || chat.isPending || sendingRef.current) return
+    sendingRef.current = true
+    setSending(true)
     const history: ChatItem[] = [...items, { role: 'user', content: message }]
     setItems(history)
+    // the board goes along with every turn once it has something on it
+    let board: BoardPayload | undefined
+    let noPicture = false
+    if (elements.length > 0) {
+      board = { elements: summarizeBoard(elements) }
+      if (needsImage(elements)) {
+        try {
+          const b64 = await boardHandle.current?.exportPng()
+          if (b64 && b64.length <= MAX_B64) board.image_png_b64 = b64
+          else if (b64) noPicture = true // too big for the server: the elements alone still go
+        } catch {
+          noPicture = true // the structured elements still go; only the picture is missing
+        }
+      }
+    }
+    if (noPicture) setItems((cur) => [...cur, { role: 'assistant', content: 'Sent without the picture of the board (freehand strokes and images): it could not be attached.', error: true }])
+    sendingRef.current = false
+    setSending(false)
     chat.mutate(
       {
         ...draft,
         acceptance: draft.acceptance.filter((a) => a.trim()),
         messages: history.filter((i) => !i.error).map(({ role, content }) => ({ role, content })),
+        ...(board ? { board } : {}),
       },
       {
-        onSuccess: (res) => setItems((cur) => [...cur, { role: 'assistant', content: res.reply, proposal: res.proposal }]),
+        onSuccess: (res) => {
+          const ops = res.board_ops ?? []
+          if (ops.length > 0) {
+            setBotOps({ id: ++opsCount.current, ops })
+            setBoardOpen(true)
+            setBoardSeen(true)
+          }
+          setItems((cur) => [...cur, { role: 'assistant', content: res.reply, proposal: res.proposal, drew: ops.length }])
+        },
         onError: (e) => setItems((cur) => [...cur, { role: 'assistant', content: `The planner could not answer: ${e.message}`, error: true }]),
       },
     )
@@ -135,6 +181,17 @@ export function NewTicketDialog({
     setPane('chat')
   }
 
+  const toggleBoard = () => {
+    const next = !boardOpen
+    setBoardOpen(next)
+    setBoardSeen(true)
+    setPane(next ? 'board' : chatOpen ? 'chat' : 'form') // never leave a hidden pane selected
+  }
+
+  // the board sits beside the chat, so opening it opens the chat too (the chat is how the bot sees it)
+  const showChat = chatOpen || boardOpen
+  const wide = boardOpen
+
   return (
     <>
       <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : requestClose())}>
@@ -144,10 +201,11 @@ export function NewTicketDialog({
           className={cn(
             'flex max-h-dvh flex-col gap-0 overflow-hidden p-0 sm:max-h-[90dvh] sm:max-w-2xl',
             chatOpen && 'lg:max-w-5xl',
+            wide && 'lg:max-w-7xl',
             'max-sm:top-0 max-sm:left-0 max-sm:h-dvh max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none',
           )}
           onKeyDown={(e) => {
-            if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !(e.target as HTMLElement).closest('[data-chat-input]')) {
+            if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !(e.target as HTMLElement).closest('[data-chat-input], [data-board]')) {
               e.preventDefault()
               if (editing) saveChanges()
               else save(true)
@@ -163,9 +221,9 @@ export function NewTicketDialog({
             </DialogDescription>
           </DialogHeader>
 
-          {chatOpen && (
+          {showChat && (
             <div role="tablist" aria-label="Pane" className="flex gap-1 border-b px-4 py-2 lg:hidden">
-              {(['form', 'chat'] as const).map((p) => (
+              {(boardOpen ? (['form', 'chat', 'board'] as const) : (['form', 'chat'] as const)).map((p) => (
                 <button
                   key={p}
                   role="tab"
@@ -177,26 +235,50 @@ export function NewTicketDialog({
                     pane === p ? 'bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted/50',
                   )}
                 >
-                  {p === 'form' ? 'Ticket' : 'Planner chat'}
+                  {p === 'form' ? 'Ticket' : p === 'chat' ? 'Planner chat' : 'Board'}
                 </button>
               ))}
             </div>
           )}
 
-          <div className={cn('grid min-h-0 flex-1', chatOpen && 'lg:grid-cols-[minmax(0,1fr)_22rem]')}>
-            <div className={cn('min-h-0 overflow-y-auto p-4 sm:p-5', chatOpen && pane === 'chat' && 'max-lg:hidden')}>
+          <div
+            className={cn(
+              'grid min-h-0 flex-1',
+              showChat && !boardOpen && 'lg:grid-cols-[minmax(0,1fr)_22rem]',
+              boardOpen && 'lg:grid-cols-[minmax(0,22rem)_22rem_minmax(0,1fr)]',
+            )}
+          >
+            <div className={cn('min-h-0 overflow-y-auto p-4 sm:p-5', showChat && pane !== 'form' && 'max-lg:hidden')}>
               <TicketForm draft={draft} onChange={setDraft} disabled={busy} acceptanceError={showAcceptanceError} focusAcceptance={acceptanceFocus} onAskChat={openChat} />
             </div>
-            {chatOpen && (
+            {showChat && (
               <ChatPanel
-                className={cn('border-t lg:border-t-0 lg:border-l', pane === 'form' && 'max-lg:hidden')}
+                className={cn('border-t lg:border-t-0 lg:border-l', pane !== 'chat' && 'max-lg:hidden')}
+                onShowBoard={() => setPane('board')}
                 items={items}
-                pending={chat.isPending}
+                pending={chat.isPending || sending}
                 canReview={titleOk || isDirty(draft)}
                 editing={editing}
                 onSend={send}
                 onApply={apply}
               />
+            )}
+            {boardSeen && (
+              <section
+                data-board
+                aria-label="Whiteboard"
+                data-testid="ticket-board"
+                hidden={!boardOpen}
+                className={cn(
+                  'min-h-0 border-t lg:border-t-0 lg:border-l max-lg:h-[60dvh]',
+                  boardOpen && pane !== 'board' && 'max-lg:hidden',
+                )}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') e.stopPropagation() // Escape leaves a tool, it does not close the dialog
+                }}
+              >
+                <LazyWhiteboard onChange={setElements} botOps={botOps} handleRef={boardHandle} />
+              </section>
             )}
           </div>
 
@@ -210,6 +292,17 @@ export function NewTicketDialog({
               className="max-sm:h-11"
             >
               <BotMessageSquareIcon /> Chat with planner
+            </Button>
+            <Button
+              type="button"
+              variant={boardOpen ? 'secondary' : 'ghost'}
+              onClick={toggleBoard}
+              data-testid="ticket-board-toggle"
+              aria-pressed={boardOpen}
+              title="Open a shared whiteboard to sketch with the planner"
+              className="max-sm:h-11"
+            >
+              <PresentationIcon /> Whiteboard
             </Button>
             <div className="flex-1" />
             <Button type="button" variant="ghost" onClick={requestClose} disabled={busy} className="max-sm:h-11">
@@ -261,7 +354,7 @@ export function NewTicketDialog({
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{editing ? 'Discard your changes?' : 'Discard this ticket?'}</AlertDialogTitle>
-            <AlertDialogDescription>{editing ? 'The ticket stays as it is.' : 'What you wrote will be lost.'}</AlertDialogDescription>
+            <AlertDialogDescription>{editing ? 'The ticket stays as it is.' : hasBoard ? 'The ticket and your whiteboard will be lost.' : 'What you wrote will be lost.'}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Keep editing</AlertDialogCancel>
@@ -434,7 +527,7 @@ function TicketForm({
 }
 
 function ChatPanel({
-  items, pending, canReview, editing, onSend, onApply, className,
+  items, pending, canReview, editing, onSend, onApply, onShowBoard, className,
 }: {
   items: ChatItem[]
   pending: boolean
@@ -442,6 +535,7 @@ function ChatPanel({
   editing: boolean
   onSend: (text: string) => void
   onApply: (index: number) => void
+  onShowBoard: () => void
   className?: string
 }) {
   const [text, setText] = useState('')
@@ -486,6 +580,14 @@ function ChatPanel({
             >
               {it.content}
             </p>
+            {Boolean(it.drew) && (
+              <p className="flex items-center gap-2 text-xs text-muted-foreground" data-testid="ticket-chat-drew">
+                <PresentationIcon className="size-3.5" aria-hidden /> The planner drew {it.drew} {it.drew === 1 ? 'item' : 'items'} on the board.
+                <button type="button" onClick={onShowBoard} className="font-medium text-foreground underline underline-offset-2 lg:hidden">
+                  View board
+                </button>
+              </p>
+            )}
             {it.proposal && <ProposalCard proposal={it.proposal} applied={Boolean(it.applied)} onApply={() => onApply(i)} />}
           </div>
         ))}
