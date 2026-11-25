@@ -16,12 +16,13 @@ import { useEditorHotkeys } from './hotkeys'
 import { InspectorBody } from './inspector/Inspector'
 import { diffGraphs } from './lib/diff'
 import { EditorStoreContext, ViewContext, useEditor, useView, type ViewState } from './lib/context'
-import { useIsMobile } from './lib/hooks'
+import { useIsMobile, useMediaQuery } from './lib/hooks'
 import { useEditorUi } from './lib/ui-store'
 import { AddNodeFab, AddNodeSheet, ConnectSheet, InspectorDrawer, NodeActionSheet } from './mobile/MobileSheets'
 import { createEditorStore } from './model/store'
 import { EditorDialogs } from './panels/Dialogs'
 import { ViewBanner } from './panels/ViewBanner'
+import { ChatAside, ChatDrawer } from './panels/ChatPanel'
 import { Palette } from './panels/Palette'
 import { ShortcutsDialog } from './panels/ShortcutsDialog'
 import { TopBar } from './panels/TopBar'
@@ -159,6 +160,9 @@ function EditorLayout() {
   const nodeCount = useEditor((s) => s.graph.nodes.length)
   const isMobile = useIsMobile()
   const { readOnly, version } = useView()
+  const chatOpen = useEditorUi((s) => s.chatOpen)
+  // Beside the canvas only where there is room for palette, canvas, chat and inspector; a bottom sheet below xl.
+  const chatSheet = useMediaQuery('(max-width: 1279px)')
   return (
     <div
       className="flex h-dvh min-h-0 flex-col overflow-hidden bg-background"
@@ -176,6 +180,7 @@ function EditorLayout() {
           <ValidationPanel />
           {!readOnly && <AddNodeFab />}
         </main>
+        {!chatSheet && !readOnly && chatOpen && <ChatAside />}
         {!isMobile && (
           <aside data-testid="inspector" aria-label="Inspector" className="w-72 shrink-0 overflow-y-auto border-l bg-background p-4 lg:w-80">
             <InspectorBody />
@@ -190,6 +195,7 @@ function EditorLayout() {
         </>
       )}
       <InspectorDrawer />
+      {chatSheet && !readOnly && <ChatDrawer />}
       <ShortcutsDialog />
       <EditorDialogs />
     </div>

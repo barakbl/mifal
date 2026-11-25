@@ -195,6 +195,19 @@ describe('editor store', () => {
       expect(store.getState().dirty).toBe(true)
       expect(store.getState().past).toHaveLength(0)
     })
+    it('applyGraph is one undoable edit, marks dirty, and is ignored when read-only', () => {
+      const { store } = mk()
+      const next = { ...sampleGraph(), nodes: sampleGraph().nodes.slice(0, 2), edges: [] }
+      store.getState().applyGraph(next)
+      expect(store.getState().graph.nodes).toHaveLength(2)
+      expect(store.getState().dirty).toBe(true)
+      expect(store.getState().past).toHaveLength(1)
+      store.getState().undo()
+      expect(store.getState().graph.nodes).toHaveLength(sampleGraph().nodes.length)
+      const ro = createEditorStore(sampleGraph(), Date.now, { readOnly: true })
+      ro.getState().applyGraph(next)
+      expect(ro.getState().graph.nodes).toHaveLength(sampleGraph().nodes.length)
+    })
     it('applyPositions is one undo step', () => {
       const { store } = mk()
       store.getState().applyPositions({ n_plan: { x: 16, y: 16 }, n_code: { x: 32, y: 32 } })

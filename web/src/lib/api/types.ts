@@ -681,6 +681,9 @@ export interface DraftChatRequest {
   messages: DraftChatMessage[]
 }
 export interface DraftChatResponse { reply: string; proposal: DraftProposal | null }
+/** the workflow editor's chat: the client sends the graph it is editing; `proposal` is a complete edited graph to apply */
+export interface WorkflowChatRequest { graph: WorkflowGraph; messages: DraftChatMessage[] }
+export interface WorkflowChatResponse { reply: string; proposal: WorkflowGraph | null }
 export interface RetryRequest { mode: 'scratch' | 'resume'; from_seq?: number | null }
 
 /** The run page's chat: the orchestrator answers and may propose actions, which the person confirms */

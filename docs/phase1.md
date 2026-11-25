@@ -196,3 +196,12 @@ aria-labels on icon buttons, dialogs trap focus, live region for save status.
 - **e2e:** Playwright, projects `desktop-chromium` (1440×900) and `mobile` (Pixel 7). Flow: create from
   template → open → add agent node → connect → set fields → save → reload → persisted; draft restore;
   undo/redo; validation pill reflects errors.
+
+## Editor chat
+
+The editor's top bar has a chat toggle (side panel on desktop, bottom sheet on mobile; hidden when viewing an old
+version). `POST /api/repos/{repo}/workflows/{id}/chat` is stateless like the board's draft chat: the client sends the
+graph it is editing plus the conversation, one tool-less planner call answers with `{reply, proposal}`. `proposal` is
+an optional complete edited graph; the server drops it (keeping the reply) when it does not parse or has editor
+validation errors. Nothing is applied automatically: "Apply to workflow" is one undoable edit. History lives in the
+editor session only (not saved).

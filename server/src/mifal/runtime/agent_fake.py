@@ -442,6 +442,24 @@ def _draft_chat_default(req: AgentRequest) -> dict[str, Any]:
     }
 
 
+_YAML_FENCE_RE = re.compile(r"```yaml\n(.*?)\n```", re.DOTALL)
+
+
+def _workflow_chat_default(req: AgentRequest) -> dict[str, Any]:
+    if "[fake:good]" in req.prompt:
+        return {"reply": "This workflow looks fine. Nothing to change.", "proposal": None}
+    m = _YAML_FENCE_RE.search(req.prompt)
+    graph = yaml.safe_load(m.group(1)) if m else None
+    if "[fake:bad]" in req.prompt and isinstance(graph, dict):  # a proposal with a dangling edge
+        graph["edges"] = [*graph.get("edges", []), {"id": "e_bad", "source": "nope", "target": "nada", "outcome": "done"}]
+    elif isinstance(graph, dict):
+        for node in graph.get("nodes", []):
+            if node.get("type") == "end":
+                node["name"] = f"{node.get('name', 'Done')} (reviewed)"
+                break
+    return {"reply": "I renamed the End node. Apply it if you like.", "proposal": graph}
+
+
 def _orchestrator_default(req: AgentRequest) -> dict[str, Any]:
     """The run chat. Markers in the conversation: `[fake:retry]`, `[fake:ticket]`, `[fake:delegate]` (one call, then
     the answer once the agent's answer is in the prompt), `[fake:calls]` (always calls, to test the round cap)."""
@@ -483,6 +501,8 @@ def _planner_default(req: AgentRequest, title: str) -> _Base:
         {"tool": "Glob", "input": {"pattern": "**/*"}, "output": "README.md\nsrc/"},
         {"tool": "Read", "input": {"file_path": "README.md"}, "output": "# Project\n"},
     ]
+    if req.ticket == "workflow-chat":  # the workflow editor's chat
+        return _Base(text="", structured=_workflow_chat_default(req))
     if "proposal" in (req.output_schema or {}).get("properties", {}):  # the board's "New ticket" chat
         return _Base(text="", structured=_draft_chat_default(req))
     if not (req.output_schema or {}).get("properties", {}).get("plan_md"):

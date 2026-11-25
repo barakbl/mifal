@@ -12,7 +12,7 @@ import json
 import logging
 import time
 from collections.abc import AsyncIterator, Callable
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
 from sqlalchemy import Engine
@@ -75,7 +75,7 @@ from .labels import (
     trigger_label,
 )
 from .paths import EXPLORE_TICKET, REVIEW_JSON, RuntimePaths
-from .ports import GhIssueDetail, Ports
+from .ports import GhIssueDetail, GitHubRateLimited, Ports
 from .recovery import copy_step_folders, mark_stopped, plan_resume, recover_interrupted
 from .redact import project_redactor
 from .requests import (
@@ -102,6 +102,9 @@ from .status_comment import StatusComment
 from .sync import Syncer, apply_issue, pick_default_workflow
 
 log = logging.getLogger("mifal.runtime")
+
+#: how long syncing pauses after a rate limit with no known reset time (GitHub's secondary limits clear within a minute)
+RATE_LIMIT_BACKOFF = timedelta(seconds=60)
 
 SCHEDULER_TICK_S = 1.0
 #: phase 6: an automatic re-verify for the same setup files runs at most once per this many seconds, so a verify that
@@ -202,6 +205,8 @@ class Runtime:
         self._issue_touched: dict[int, float] = {}
         self._syncer = Syncer(self)
         self._sync_error: str | None = None
+        #: GitHub's API rate limit is used up: no sync pass (manual or polled) talks to GitHub before this time
+        self._sync_paused_until: datetime | None = None
         #: set by the hub: a sync pass saw an issue close (usually a merged PR) -> self-update looks for new commits
         self.on_issue_closed: Callable[[], None] | None = None
         self._workflow_error: str | None = None
@@ -592,6 +597,8 @@ class Runtime:
     async def sync_now(self) -> RuntimeStatus:
         if self._external is not None or not self._started:
             return self.status()
+        if self._sync_paused_until is not None and datetime.now(timezone.utc) < self._sync_paused_until:
+            return self.status()  # each call would fail anyway; the error already says when syncing resumes
         async with self._sync_lock:
             try:
                 gh = self.ports.github
@@ -600,9 +607,20 @@ class Runtime:
                         self._repo = (await asyncio.to_thread(gh.repo)).full_name
                     await self._syncer.run()
                     self._sync_error = None
+                    self._sync_paused_until = None
                     set_setting(self.engine, LAST_SYNC_AT, iso(datetime.now(timezone.utc)))
             except WorkflowInactive as exc:
                 self._workflow_error = str(exc)
+            except GitHubRateLimited as exc:
+                now = datetime.now(timezone.utc)
+                until = exc.reset_at if exc.reset_at is not None and exc.reset_at > now else now + RATE_LIMIT_BACKOFF
+                self._sync_paused_until = until + timedelta(seconds=5)  # GitHub's clock and ours differ a little
+                resumes = self._sync_paused_until.astimezone().strftime("%H:%M")
+                log.warning("GitHub rate limit reached; syncing pauses until %s: %s", resumes, exc)
+                self._sync_error = (
+                    f"GitHub's API rate limit is used up. Syncing pauses and resumes at {resumes}. "
+                    "The limit is shared with your own gh commands and the agents."
+                )
             except Exception as exc:  # the loop must survive anything GitHub or git throws
                 log.warning("sync failed: %s", exc)
                 self._sync_error = str(exc) or type(exc).__name__
@@ -614,7 +632,10 @@ class Runtime:
     async def _sync_loop(self) -> None:
         while True:
             await self.sync_now()
-            await asyncio.sleep(load_settings(self.project).poll_interval_s)
+            delay: float = load_settings(self.project).poll_interval_s
+            if self._sync_paused_until is not None:
+                delay = max(delay, (self._sync_paused_until - datetime.now(timezone.utc)).total_seconds())
+            await asyncio.sleep(delay)
 
     # ---- scheduler ------------------------------------------------------------------------
 
