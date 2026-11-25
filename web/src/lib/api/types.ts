@@ -766,6 +766,10 @@ export interface GlobalSettings {
   chat: ChatSettings
   /** the board merge manager; off by default (it merges PRs on GitHub) */
   merge_manager: boolean
+  /** this machine's name when several mifal nodes share a repo; '' = one node, no claiming */
+  node_name: string
+  /** issue authors (GitHub login or email) whose Ready tasks a node takes by itself */
+  auto_take_authors: string[]
 }
 
 export interface ChatSettings {

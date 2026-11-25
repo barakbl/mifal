@@ -54,9 +54,12 @@ from ..workflows import (
     WorkflowInvalid,
     WorkflowNotFound,
     WorkflowStore,
+    NODE_PREFIX,
     claim_label,
+    claimed_node,
     claimed_workflow,
     dump_graph,
+    node_label,
 )
 from .baseline import BaselineService
 from .build import build_ports
@@ -74,6 +77,8 @@ from .labels import (
     on_success,
     trigger_label,
 )
+from .nodes import claim_issue as claim_node_issue
+from .nodes import release_issue
 from .paths import EXPLORE_TICKET, REVIEW_JSON, RuntimePaths
 from .ports import GhIssueDetail, GitHubRateLimited, Ports
 from .recovery import copy_step_folders, mark_stopped, plan_resume, recover_interrupted
@@ -143,6 +148,14 @@ class IssueClaimedElsewhere(ValueError):
     def __init__(self, owner: str) -> None:
         super().__init__(f"This issue is claimed by workflow {owner!r}; use \"Move to workflow\" first")
         self.owner = owner
+
+
+class IssueClaimedByNode(ValueError):
+    """Another mifal node holds the issue (HTTP 409 `claimed_by_node`); move it back to Backlog there to release it."""
+
+    def __init__(self, node: str) -> None:
+        super().__init__(f"This issue is taken by mifal node {node!r}; move it to Backlog to release it")
+        self.node = node
 
 
 class ActivationFailed(ValueError):
@@ -1154,6 +1167,11 @@ class Runtime:
             on_github = claimed_workflow(detail.labels)
             if on_github and on_github != workflow_id and self.store.exists(on_github):
                 raise IssueClaimedElsewhere(on_github)
+            node = load_settings(self.project).node_name
+            if node:  # several nodes share the repo: take the issue first (a manual move ignores the allowed list)
+                if not await asyncio.to_thread(claim_node_issue, gh, number, node):
+                    raise IssueClaimedByNode(claimed_node(detail.labels) or "another node")
+                detail = await asyncio.to_thread(gh.get_issue, number)
             await asyncio.to_thread(gh.add_labels, number, [trigger, claim_label(workflow_id)])
             self._place_in_ready(detail, trigger, req.before, workflow_id)
             if self._external is None and self._active_run(number) is None:
@@ -1174,6 +1192,10 @@ class Runtime:
         remove += [x for x in detail.labels if x.startswith("mifal:wf:")]
         remove = list(dict.fromkeys(remove))
         await asyncio.to_thread(gh.remove_labels, number, remove)
+        node = load_settings(self.project).node_name
+        if node:  # back to Backlog ends every node's claim (this is also how a dead node's claim is released)
+            await asyncio.to_thread(release_issue, gh, number, node, detail.labels)
+            remove += [x for x in detail.labels if x.startswith(NODE_PREFIX)]
         self._set_claim(number, None, remove=remove, ready=False)
         self.bus.board()
         return previous
@@ -1336,6 +1358,9 @@ class Runtime:
             claim = record.workflow_id
             if claim:
                 remove.append(claim_label(claim))
+            node = load_settings(self.project).node_name
+            if node:
+                remove.append(node_label(node))
             try:
                 await asyncio.to_thread(gh.remove_labels, number, remove)
                 if add:
