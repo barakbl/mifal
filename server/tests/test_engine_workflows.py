@@ -248,8 +248,8 @@ def test_two_workflows_run_side_by_side_with_separate_boards(tmp_path):
         h = Harness(tmp_path, responses=[slow("Coder", 0.3)])
         h.add_workflow("second", "mifal:go")
         await h.rt.start()
-        a = h.issue(labels=("mifal:ready",), taken=True)
-        b = h.issue(labels=("mifal:go",), taken=True)
+        a = h.issue(labels=("mifal:ready",))
+        b = h.issue(labels=("mifal:go",))
         c = h.issue(labels=())
         await h.rt.sync_now()
         await h.rt.run_until_idle(60)
@@ -297,7 +297,7 @@ def test_deactivate_drains(tmp_path):
         running = h.issue(labels=("mifal:ready",))
         await h.rt.sync_now()
         await wait_for(coder_running(h, running))
-        queued = h.issue(labels=("mifal:ready",), taken=True)  # waits for the single slot
+        queued = h.issue(labels=("mifal:ready",))  # waits for the single slot
         await h.rt.sync_now()
         assert h.record(queued).status == "queued"
         done = h.issue(labels=())

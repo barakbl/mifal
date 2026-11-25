@@ -19,7 +19,7 @@ from mifal.runtime.bus import EventBus
 from mifal.runtime.engine import Runtime
 from mifal.runtime.paths import RuntimePaths
 from mifal.runtime.ports import CheckRequest, Ports
-from mifal.schemas import CheckRunResult, GlobalSettings, RepoSettings, RunRecord
+from mifal.schemas import CheckRunResult, RepoSettings, RunRecord
 from mifal.settings import save_repo_settings
 from mifal.vcs.git import GitCli
 from mifal.workflows import WorkflowStore
@@ -149,17 +149,10 @@ class Harness:
         rt.comment_debounce_s = 0.0
         rt.watch_interval_s = 0.05
         rt.tick_s = 0.05
-        rt.node_settings = lambda: GlobalSettings(node_name="test-node", auto_take_authors=["octocat"])
         return rt
 
     # ---- helpers ----
-    def issue(
-        self, title: str = "Fix the thing", labels: tuple[str, ...] = ("mifal:ready",), taken: bool = False, **kw: Any
-    ) -> int:
-        """A GitHub issue. `taken`: this node already holds it (as after a manual move), so it queues without waiting
-        for free capacity or the auto-take allow list."""
-        if taken:
-            labels = (*labels, "mifal:node:test-node")
+    def issue(self, title: str = "Fix the thing", labels: tuple[str, ...] = ("mifal:ready",), **kw: Any) -> int:
         return self.gh.add_issue(title, body="Please fix.", labels=labels, **kw).number
 
     def add_workflow(
@@ -182,7 +175,7 @@ class Harness:
 
     def labels(self, number: int) -> list[str]:
         """GitHub labels of the issue without the `mifal:wf:` claim label and the risk labels (they outlive runs)."""
-        return [x for x in self.gh.labels_of(number) if not x.startswith(("mifal:wf:", "mifal:risk:", "mifal:node:"))]
+        return [x for x in self.gh.labels_of(number) if not x.startswith(("mifal:wf:", "mifal:risk:"))]
 
     def record(self, number: int | str, seq: int | None = None) -> RunRecord:
         ticket = str(number)

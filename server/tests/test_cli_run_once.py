@@ -22,11 +22,10 @@ from cli_helpers import (
 from mifal.cli import app
 from mifal.config import Project
 from mifal.db import make_engine
-from mifal.home import Home, dispose_home_engines, save_global_settings
+from mifal.home import dispose_home_engines
 from mifal.runtime.paths import RuntimePaths
 from mifal.runtime.ports import FakeGitHubState
 from mifal.runtime.runindex import RunIndex
-from mifal.schemas import GlobalSettings
 from mifal.settings import RUNTIME_PAUSED, set_setting
 
 
@@ -40,7 +39,6 @@ def repos(tmp_path: Path, monkeypatch) -> tuple[Project, Project]:
     two = add_repo(make_git_repo(tmp_path / "beta", origin=True), "beta")
     for p in (one, two):
         activate_default_workflow(p)
-    save_global_settings(Home(tmp_path / "home"), GlobalSettings(node_name="cli-node", auto_take_authors=["octocat"]))
     yield one, two
     dispose_home_engines()
 

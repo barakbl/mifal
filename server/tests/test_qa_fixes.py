@@ -186,7 +186,7 @@ def test_feedback_reply_is_stored_on_the_pr(tmp_path):
         replies = h.gh.pr_comment_bodies(pr.number)
         assert len(replies) == 1 and "addressed the review from @alice" in replies[0]
         # the claim lasts until the issue closes or is returned (spec §4), so its label stays after a re-run
-        assert set(h.gh.labels_of(n)) == {"mifal:done", "mifal:wf:default", "mifal:risk:low", "mifal:node:test-node"}
+        assert set(h.gh.labels_of(n)) == {"mifal:done", "mifal:wf:default", "mifal:risk:low"}
         await h.rt.stop()
 
     run(main())
