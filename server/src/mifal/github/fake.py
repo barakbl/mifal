@@ -243,7 +243,7 @@ class FakeGitHub:
                 raise GitHubError(f"GitHub returned HTTP 422 for POST pulls: a pull request for {head} already exists")
             number = self._next_number(s)
             pr = GhPr(number=number, url=self._url(s, "pull", number), state="open", head=head, base=base,
-                      title=title, body=body)
+                      title=title, body=body, head_sha=f"fake{number:04d}a")
             s.prs.append(pr)
             return pr.model_copy()
 
@@ -326,8 +326,27 @@ class FakeGitHub:
                     return
             raise GitHubError(f"GitHub returned HTTP 404 for pull request #{number}: Not Found")
 
-    def merge_pr(self, number: int) -> None:
-        self._set_pr_state(number, "merged")
+    def get_pr(self, number: int) -> GhPr:
+        with self._locked():
+            for p in self._state.prs:
+                if p.number == number:
+                    out = p.model_copy()
+                    conflict = number in self._state.conflicts
+                    out.mergeable = not conflict
+                    out.mergeable_state = "dirty" if conflict else self._state.pr_checks.get(str(number), "clean")
+                    return out
+        raise GitHubError(f"GitHub returned HTTP 404 for pull request #{number}: Not Found")
+
+    def merge_pr(self, number: int, method: str = "squash") -> None:
+        with self._mutate(f"merge_pr {number} {method}") as s:
+            pr = next((p for p in s.prs if p.number == number), None)
+            if pr is None:
+                raise GitHubError(f"GitHub returned HTTP 404 for pull request #{number}: Not Found")
+            if pr.state != "open":
+                raise GitHubError(f"GitHub returned HTTP 405 for PUT pulls/{number}/merge: Pull Request is not mergeable")
+            if number in s.conflicts:
+                raise GitHubError(f"GitHub returned HTTP 405 for PUT pulls/{number}/merge: merge conflict")
+            pr.state = "merged"
 
     def close_pr(self, number: int) -> None:
         self._set_pr_state(number, "closed")

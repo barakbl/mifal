@@ -1,0 +1,317 @@
+"""Board merge manager: checks a board's PRs for conflicts and merges them on GitHub.
+
+Per board (workflow) rules map the planner's risk level to `auto` (merge without a person) or `review` (merge only
+after a person marked the task reviewed). Conflicts are flagged, never resolved here. Rules, review marks and the last
+outcome per task live in the repo's `settings` table (no migration).
+
+Trust boundary: the risk level comes from the planner agent, which reads the issue text, so a crafted issue can talk
+its way to `low`. A board that must never merge without a person sets every level to `review`.
+
+A review mark is tied to the PR, the commit it was given on (`head_sha`) and the run that made the PR. New commits on
+the PR, a new run or a new PR make the mark stale: the manager then treats the task as unreviewed and drops the mark.
+A merge drops the mark too."""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from typing import Any
+
+from sqlalchemy import Engine
+from sqlmodel import Session, col, select
+
+from . import board as board_mod
+from .config import Project
+from .db import RunRow
+from .home import load_global_settings
+from .runtime.ports import GhPr, GitHub, GitHubError
+from .schemas import MergeOutcome, MergeRules, MergeRunResult
+from .settings import get_setting, set_setting
+
+log = logging.getLogger("mifal.merge")
+
+REVIEWED_KEY = "merge_reviewed"  # {str(issue): {"pr": int, "sha": str, "run": int}}
+STATE_KEY = "merge_state"  # {str(issue): outcome}
+_RETRIES = 3  # GitHub answers `mergeable: null` while it computes it
+_RETRY_DELAY_S = 1.0
+_OK_STATES = {"clean", "has_hooks"}
+
+#: one merge run at a time per repo (keyed by the repo root)
+_run_locks: dict[str, threading.Lock] = {}
+_run_locks_guard = threading.Lock()
+#: marks and states are read-modify-write JSON values: one writer at a time (every writer is in this process)
+_store_lock = threading.Lock()
+
+
+class MergeBusy(RuntimeError):
+    """Another merge run is in progress."""
+
+
+class MergeUnavailable(RuntimeError):
+    """The repo has no GitHub connection."""
+
+
+class NothingToReview(ValueError):
+    """The task has no open PR, so there is nothing to mark reviewed."""
+
+
+class MergeOff(RuntimeError):
+    """The merge manager is turned off in the global settings."""
+
+
+OFF_MESSAGE = "The merge manager is off. Turn it on in Settings."
+
+
+def enabled(project: Project) -> bool:
+    """The global switch (`GlobalSettings.merge_manager`), off by default."""
+    return load_global_settings(project.home).merge_manager
+
+
+def ensure_enabled(project: Project) -> None:
+    if not enabled(project):
+        raise MergeOff(OFF_MESSAGE)
+
+
+def run_lock(project: Project) -> threading.Lock:
+    key = str(project.root)
+    with _run_locks_guard:
+        return _run_locks.setdefault(key, threading.Lock())
+
+
+def rules_key(workflow_id: str) -> str:
+    return f"merge_rules:{workflow_id}"
+
+
+def viewer_login(gh: GitHub | None) -> str | None:
+    """The GitHub account mifal runs as (the default auto-merge author), or None when GitHub can't say."""
+    if gh is None:
+        return None
+    try:
+        return gh.repo().viewer_login
+    except GitHubError as exc:
+        log.warning("merge: could not read the GitHub account: %s", exc)
+        return None
+
+
+def get_rules(engine: Engine, workflow_id: str, viewer: str | None = None) -> MergeRules:
+    """The board's saved rules over the defaults. `auto_authors` that were never saved default to `viewer` (the
+    account mifal runs as): out of the box only your own issues auto-merge."""
+    raw = get_setting(engine, rules_key(workflow_id))
+    default_authors = [viewer] if viewer else []
+    if isinstance(raw, dict):
+        try:
+            parsed = MergeRules.model_validate(raw)
+            update: dict[str, Any] = {"levels": {**MergeRules().levels, **parsed.levels}}
+            if "auto_authors" not in raw:
+                update["auto_authors"] = default_authors
+            return parsed.model_copy(update=update)
+        except ValueError:
+            log.warning("merge: invalid stored rules for %s, using defaults", workflow_id)
+    return MergeRules(auto_authors=default_authors)
+
+
+def set_rules(engine: Engine, workflow_id: str, rules: MergeRules) -> MergeRules:
+    """A body without `auto_authors` keeps whatever list the board has (saved, or the default)."""
+    complete = rules.model_copy(update={"levels": {**MergeRules().levels, **rules.levels}})
+    data = complete.model_dump(mode="json")
+    if "auto_authors" not in rules.model_fields_set:
+        old = get_setting(engine, rules_key(workflow_id))
+        if isinstance(old, dict) and isinstance(old.get("auto_authors"), list):
+            data["auto_authors"] = old["auto_authors"]
+        else:
+            data.pop("auto_authors")
+    set_setting(engine, rules_key(workflow_id), data)
+    return get_rules(engine, workflow_id)
+
+
+# ---- review marks --------------------------------------------------------------------------------
+
+
+def review_marks(engine: Engine) -> dict[int, dict[str, Any]]:
+    """Issue number -> {"pr", "sha", "run"}. Any other shape (such as a bare list of numbers) carries no commit, so it
+    reads as no mark: the safe side, the task needs marking again."""
+    raw = get_setting(engine, REVIEWED_KEY, {})
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[int, dict[str, Any]] = {}
+    for k, v in raw.items():
+        if str(k).isdigit() and isinstance(v, dict) and isinstance(v.get("pr"), int) and isinstance(v.get("run"), int):
+            out[int(k)] = {"pr": v["pr"], "sha": str(v.get("sha") or ""), "run": v["run"]}
+    return out
+
+
+def mark_matches_run(mark: dict[str, Any] | None, pr_number: int | None, run_seq: int | None) -> bool:
+    """The mark was given on this run's PR. This is the board's view: only a merge run checks the commit."""
+    return mark is not None and pr_number is not None and mark["pr"] == pr_number and mark["run"] == run_seq
+
+
+def _write_mark(engine: Engine, number: int, mark: dict[str, Any] | None) -> None:
+    with _store_lock:
+        marks: dict[str, Any] = {str(k): v for k, v in review_marks(engine).items()}
+        if mark is None:
+            marks.pop(str(number), None)
+        else:
+            marks[str(number)] = mark
+        set_setting(engine, REVIEWED_KEY, marks)
+
+
+def latest_run(engine: Engine, number: int, workflow_id: str) -> RunRow | None:
+    """The task's latest run on this board, by the board's rule (a rerun of the reviews doesn't count)."""
+    with Session(engine) as s:
+        rows = list(s.exec(select(RunRow).where(RunRow.issue_number == number, col(RunRow.kind) != "review")).all())
+    rows = [r for r in rows if r.workflow_id in (None, workflow_id)]
+    return max(rows, key=lambda r: r.seq) if rows else None
+
+
+def mark_reviewed(engine: Engine, gh: GitHub | None, number: int, workflow_id: str, on: bool = True) -> None:
+    """Blocking when `on` (reads the PR's head commit from GitHub). Raises NothingToReview, MergeUnavailable and
+    GitHubError."""
+    if not on:
+        _write_mark(engine, number, None)
+        return
+    run_row = latest_run(engine, number, workflow_id)
+    if run_row is None or run_row.pr_number is None:
+        raise NothingToReview(f"#{number} has no PR yet, so there is nothing to review")
+    if gh is None:
+        raise MergeUnavailable("this repo is not connected to GitHub")
+    pr = gh.get_pr(run_row.pr_number)
+    if pr.state != "open":
+        raise NothingToReview(f"PR #{pr.number} of #{number} is {pr.state}, so there is nothing to review")
+    _write_mark(engine, number, {"pr": pr.number, "sha": pr.head_sha, "run": run_row.seq})
+
+
+# ---- last outcome per task -----------------------------------------------------------------------
+
+
+def merge_states(engine: Engine) -> dict[int, str]:
+    raw = get_setting(engine, STATE_KEY, {})
+    if not isinstance(raw, dict):
+        return {}
+    return {int(k): v for k, v in raw.items() if str(k).isdigit() and isinstance(v, str)}
+
+
+def _remember(engine: Engine, outcomes: list[MergeOutcome]) -> None:
+    if not outcomes:
+        return
+    with _store_lock:
+        states: dict[str, Any] = {str(k): v for k, v in merge_states(engine).items()}
+        for o in outcomes:
+            states[str(o.number)] = o.outcome
+        set_setting(engine, STATE_KEY, states)
+
+
+# ---- the run -------------------------------------------------------------------------------------
+
+
+def _check_pr(gh: GitHub, number: int) -> GhPr:
+    pr = gh.get_pr(number)
+    for _ in range(_RETRIES - 1):
+        if pr.state != "open" or pr.mergeable is not None:
+            break
+        time.sleep(_RETRY_DELAY_S)
+        pr = gh.get_pr(number)
+    return pr
+
+
+def _mark_holds(mark: dict[str, Any] | None, pr: GhPr, run_seq: int) -> bool:
+    """The mark covers exactly what would merge: this PR, this run, this commit."""
+    return (mark_matches_run(mark, pr.number, run_seq) and mark is not None and bool(mark["sha"])
+            and mark["sha"] == pr.head_sha)
+
+
+def may_auto_merge(rules: MergeRules, author: str | None) -> bool:
+    """The issue's author is on the board's auto-merge list (GitHub logins are case-insensitive)."""
+    return author is not None and author.lower() in {a.lower() for a in rules.auto_authors}
+
+
+def _decide(
+    gh: GitHub, engine: Engine, rules: MergeRules, number: int, pr_number: int, run_seq: int, level: str,
+    author: str | None = None,
+) -> tuple[MergeOutcome | None, bool]:
+    """(outcome, merged by this call). A None outcome = the PR is closed without merging (nothing to do)."""
+
+    def out(kind: str, detail: str) -> MergeOutcome:
+        return MergeOutcome(number=number, pr=pr_number, outcome=kind, detail=detail)  # type: ignore[arg-type]
+
+    pr = _check_pr(gh, pr_number)
+    if pr.state == "merged":
+        return out("merged", "The PR is already merged."), False
+    if pr.state != "open":
+        return None, False
+    if pr.mergeable is False or pr.mergeable_state == "dirty":
+        return out("conflict", "The PR has merge conflicts; a person needs to resolve them."), False
+    if pr.mergeable is None:
+        return out("unknown", "GitHub has not worked out if the PR can merge yet; try again shortly."), False
+    auto = rules.levels.get(level, "review") == "auto"  # type: ignore[call-overload]
+    trusted = may_auto_merge(rules, author)
+    needs_mark = not (auto and trusted)  # an `auto` rule only covers the issues of the listed authors
+    if needs_mark:
+        mark = review_marks(engine).get(number)
+        if not _mark_holds(mark, pr, run_seq):
+            if mark is not None:  # stale: new commits, a new run or a new PR since the review
+                _write_mark(engine, number, None)
+                return out("needs_review", "The PR changed after it was marked reviewed; review it again."), False
+            if auto:
+                who = f"@{author}" if author else "an unknown author"
+                return out("needs_review", f"Risk {level} auto-merges only issues of the listed authors; this one is "
+                                           f"by {who}: waiting for a person to mark the task reviewed."), False
+            return out("needs_review", f"Risk {level}: waiting for a person to mark the task reviewed."), False
+    if pr.mergeable_state not in _OK_STATES:
+        return out("checks", f"Not merged: the PR is {pr.mergeable_state or 'not ready'} (checks or branch rules)."), False
+    if needs_mark and not _mark_holds(review_marks(engine).get(number), pr, run_seq):
+        return out("needs_review", "The review mark was withdrawn."), False  # read again just before merging
+    try:
+        gh.merge_pr(pr_number, rules.method)
+    except GitHubError as exc:
+        return out("error", str(exc)[:300]), False
+    return out("merged", f"Merged with {rules.method}."), True
+
+
+def run(
+    project: Project, engine: Engine, runtime: Any, workflow_id: str, only: int | None = None
+) -> MergeRunResult:
+    """Blocking (GitHub calls): callers use `asyncio.to_thread`. Raises MergeOff, MergeBusy, MergeUnavailable and the
+    board's WorkflowNotFound / WorkflowInactive."""
+    ensure_enabled(project)
+    gh = runtime.ports.github
+    if gh is None:
+        raise MergeUnavailable("this repo is not connected to GitHub")
+    lock = run_lock(project)
+    if not lock.acquire(blocking=False):
+        raise MergeBusy("a merge run is already in progress")
+    try:
+        board = board_mod.build_board(project, engine, runtime, workflow_id)
+        rules = get_rules(engine, workflow_id, viewer_login(gh))
+        outcomes: list[MergeOutcome] = []
+        for card in sorted(board.cards, key=lambda c: c.number):
+            card_run = card.run
+            if card_run is None or card_run.pr is None or card_run.status != "succeeded":
+                continue
+            if only is not None and card.number != only:
+                continue
+            level = card_run.risk.level if card_run.risk else "high"  # no risk level: the safest rule
+            merged_now = False
+            try:
+                outcome, merged_now = _decide(gh, engine, rules, card.number, card_run.pr.number, card_run.seq, level,
+                                              card.author)
+            except GitHubError as exc:
+                outcome = MergeOutcome(number=card.number, pr=card_run.pr.number, outcome="error",
+                                       detail=str(exc)[:300])
+            if outcome is None:
+                continue
+            outcomes.append(outcome)
+            if merged_now:
+                _write_mark(engine, card.number, None)  # the mark has done its job
+                _announce(gh, outcome)
+        _remember(engine, outcomes)
+        return MergeRunResult(workflow=workflow_id, outcomes=outcomes)
+    finally:
+        lock.release()
+
+
+def _announce(gh: GitHub, outcome: MergeOutcome) -> None:
+    try:
+        gh.create_comment(outcome.number, f"mifal merged PR #{outcome.pr}. {outcome.detail}")
+    except GitHubError as exc:  # the merge happened; a missing comment is not worth failing the run
+        log.warning("merge: comment on #%s failed: %s", outcome.number, exc)

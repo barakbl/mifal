@@ -3,7 +3,7 @@ import type {
   AddRepoRequest, AddRepoResult, AgentDetail, AgentSummary, Board, CheckDetail, CheckSummary,
   ChatStatus, DoctorReport, GlobalSettings, UpdateState, IssueDetail, MoveIssueRequest, PathCompletion,
   PathInspection, RepoList, RepoSettings, RepoSettingsView, RepoSummary, RetryRequest, RunDetail, RunEvent, RunSummary,
-  RuntimeStatus, StepDetail, TracePage, UpdateRepoRequest,
+  MergeRules, MergeRunResult, RuntimeStatus, StepDetail, TracePage, UpdateRepoRequest,
   ClaimIssueRequest, CreateWorkflowRequest, CreateWorkflowTypeRequest, PublishRequest, SetActiveVersionRequest,
   UpdateWorkflowRequest, UpdateWorkflowTypeRequest, WorkflowDetail, WorkflowGraph, WorkflowSummary, WorkflowType,
   CreatedIssue, CreateIssueRequest, DraftChatRequest, DraftChatResponse, RunChatRequest, RunChatResponse,
@@ -119,6 +119,13 @@ export const api = {
   runChat: (repo: string, ticket: string, seq: number, body: RunChatRequest) =>
     req<RunChatResponse>('POST', r(repo, `/runs/${ticket}/${seq}/chat`), body),
   moveIssue: (repo: string, n: number, body: MoveIssueRequest) => req<Board>('POST', r(repo, `/issues/${n}/move`), body),
+  getMergeRules: (repo: string, workflow: string) => req<MergeRules>('GET', r(repo, `/workflows/${workflow}/merge-rules`)),
+  putMergeRules: (repo: string, workflow: string, body: MergeRules) =>
+    req<MergeRules>('PUT', r(repo, `/workflows/${workflow}/merge-rules`), body),
+  runMerge: (repo: string, workflow: string, number?: number) =>
+    req<MergeRunResult>('POST', r(repo, `/workflows/${workflow}/merge`), { number: number ?? null }),
+  setReviewed: (repo: string, n: number, reviewed: boolean) =>
+    req<Board>('POST', r(repo, `/issues/${n}/reviewed`), { reviewed }),
   cancelIssue: (repo: string, n: number) => req<RunSummary>('POST', r(repo, `/issues/${n}/cancel`)),
   rerunReviews: (repo: string, n: number) => req<RunSummary>('POST', r(repo, `/issues/${n}/rerun-reviews`)),
   retryIssue: (repo: string, n: number, body: RetryRequest) =>
@@ -217,6 +224,7 @@ export const qk = {
   /** prefix of everything about one workflow (detail, versions, board) */
   workflow: (repo: string, id: string) => ['repo', repo, 'workflow', id] as const,
   workflowVersion: (repo: string, id: string, n: number) => ['repo', repo, 'workflow', id, 'version', n] as const,
+  mergeRules: (repo: string, id: string) => ['repo', repo, 'workflow', id, 'merge-rules'] as const,
   workflowBoard: (repo: string, id: string) => ['repo', repo, 'workflow', id, 'board'] as const,
   agents: (repo: string) => ['repo', repo, 'agents'] as const,
   agent: (repo: string, file: string) => ['repo', repo, 'agent', file] as const,

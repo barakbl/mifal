@@ -313,6 +313,12 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
         if r.kind == "feedback" and r.status in ("queued", "running", "interrupted"):
             feedback_pending.add(n)
 
+    from .merge_manager import enabled, mark_matches_run, merge_states, review_marks  # it imports this module
+
+    merge_on = enabled(project)  # off: no marks or merge badges, whatever an earlier merge run left
+    marks = review_marks(engine) if merge_on else {}
+    merge_state = merge_states(engine) if merge_on else {}
+
     cards: list[BoardCard] = []
     ready_since: dict[int, datetime | None] = {}
     for issue in issues:
@@ -378,6 +384,8 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
                 feedback_pending=issue.number in feedback_pending,
                 workflow_id=issue.workflow_id,
                 needs_workflow=issue.needs_workflow and issue.workflow_id is None,
+                merge_reviewed=mark_matches_run(marks.get(issue.number), *_pr_and_seq(row)),
+                merge_state=merge_state.get(issue.number) if mine else None,  # type: ignore[arg-type]
             )
         )
 
@@ -399,4 +407,9 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
         cards=cards,
         runtime=status,
         synced_at=status.last_sync_at,
+        merge_enabled=merge_on,
     )
+
+
+def _pr_and_seq(row: RunRow | None) -> tuple[int | None, int | None]:
+    return (row.pr_number, row.seq) if row is not None else (None, None)

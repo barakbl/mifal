@@ -1,3 +1,4 @@
+import type { BoardCard } from '@/lib/api/types'
 import { describe, expect, it } from 'vitest'
 import { card, makeBoard, run } from './fixtures'
 import {
@@ -65,6 +66,22 @@ describe('availableActions', () => {
     expect(availableActions(open('succeeded', { kind: 'explore' }), col('done'))).not.toContain('rerun_reviews')
     expect(availableActions(byNum(7), col('done'))).not.toContain('rerun_reviews') // closed: the PR is merged
     expect(availableActions(byNum(1), col('backlog'))).not.toContain('rerun_reviews')
+  })
+
+  it('offers the reviewed mark only for a finished, open task with a PR that is not merged yet', () => {
+    const pr = { number: 31, url: 'https://github.com/acme/widgets/pull/31' }
+    const done = (extra: Partial<BoardCard> = {}, runExtra = {}) =>
+      card(7, 'done', { state: 'open', run: run({ ticket: '7', status: 'succeeded', current: [], pr, ...runExtra }), ...extra })
+    const on = { merge: true }
+    expect(availableActions(done(), col('done'), on)).toContain('mark_reviewed')
+    expect(availableActions(done({ merge_reviewed: true }), col('done'), on)).toContain('unmark_reviewed')
+    expect(availableActions(done({ merge_reviewed: true }), col('done'), on)).not.toContain('mark_reviewed')
+    expect(availableActions(done({ merge_state: 'merged' }), col('done'), on)).not.toContain('mark_reviewed')
+    expect(availableActions(done({}, { pr: null }), col('done'), on)).not.toContain('mark_reviewed')
+    expect(availableActions(done({}, { status: 'running' }), col('node:coder'), on)).not.toContain('mark_reviewed')
+    // the merge manager is off: no reviewed mark at all
+    expect(availableActions(done(), col('done'))).not.toContain('mark_reviewed')
+    expect(availableActions(done({ merge_reviewed: true }), col('done'))).not.toContain('unmark_reviewed')
   })
 })
 

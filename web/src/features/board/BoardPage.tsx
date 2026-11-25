@@ -238,6 +238,8 @@ function BoardScreen({ workflow }: { workflow: string }) {
         case 'answer': if (card.run?.review) setReviewNumber(n); break
         case 'cancel_run': setConfirm({ kind: 'cancel', number: n }); break
         case 'rerun_reviews': setConfirm({ kind: 'rerun', number: n }); break
+        case 'mark_reviewed': void actions.setReviewed(n, true); break
+        case 'unmark_reviewed': void actions.setReviewed(n, false); break
         case 'retry_scratch': void actions.retry(n, 'scratch'); break
         case 'resume': void actions.retry(n, 'resume'); break
         case 'move_workflow': break // a submenu in the card menu
@@ -251,8 +253,8 @@ function BoardScreen({ workflow }: { workflow: string }) {
 
   const dnd = !isMobile
   const ctxValue = useMemo<BoardCtxValue>(
-    () => ({ workflow, repo: board?.runtime.repo, columns: columnsById, actions, openCard, openRun, openReview: setReviewNumber, confirm: setConfirm, dnd, runAction }),
-    [workflow, board?.runtime.repo, columnsById, actions, openCard, openRun, dnd, runAction, setReviewNumber, setConfirm],
+    () => ({ workflow, repo: board?.runtime.repo, columns: columnsById, actions, openCard, openRun, openReview: setReviewNumber, confirm: setConfirm, dnd, merge: !!board?.merge_enabled, runAction }),
+    [workflow, board?.runtime.repo, columnsById, actions, openCard, openRun, dnd, board?.merge_enabled, runAction, setReviewNumber, setConfirm],
   )
 
   // ---- drag & drop ------------------------------------------------------------------------------------------------

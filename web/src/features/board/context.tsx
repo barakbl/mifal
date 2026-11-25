@@ -23,6 +23,8 @@ export interface BoardCtxValue {
   confirm: (c: PendingConfirm) => void
   /** drag and drop is only wired up on desktop-class pointers */
   dnd: boolean
+  /** the merge manager is on (global setting): the Merge button and the "Mark reviewed" actions show */
+  merge?: boolean
   runAction: (action: CardAction, number: number) => void
 }
 

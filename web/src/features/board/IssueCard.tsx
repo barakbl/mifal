@@ -1,5 +1,5 @@
 import { memo, type CSSProperties, type HTMLAttributes, type Ref } from 'react'
-import { BanIcon, CheckIcon, CircleHelpIcon, HourglassIcon, RepeatIcon, ExternalLinkIcon, FlaskConicalIcon, HandIcon, LockIcon, GitPullRequestIcon, MessageSquareReplyIcon, RotateCcwIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
+import { BanIcon, CheckIcon, CircleHelpIcon, HourglassIcon, RepeatIcon, ExternalLinkIcon, FlaskConicalIcon, HandIcon, LockIcon, CircleCheckBigIcon, GitMergeIcon, GitPullRequestIcon, MessageSquareReplyIcon, RotateCcwIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
 import { StatusDot } from '@/components/run-status'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -9,8 +9,9 @@ import { cn } from '@/lib/utils'
 import { RiskBadge } from '@/features/review/RiskBadge'
 import { formatWaiting, reviewBadgeText } from '@/features/review/lib'
 import { CardMenu } from './CardMenu'
+import { MERGE_OUTCOME, MERGE_TONE } from './merge'
 import { useBoardCtx } from './context'
-import { blockerLabel, failReason, isDraggable, isMifalLabel } from './lib'
+import { blockerLabel, canMarkReviewed, failReason, isDraggable, isMifalLabel } from './lib'
 
 const MAX_LABELS = 3
 
@@ -214,6 +215,22 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
               <LockIcon className="size-3" aria-hidden /> claimed
             </span>
           )}
+          {card.merge_state && card.merge_state !== 'unknown' && (
+            <span
+              data-testid={`merge-state-${card.number}`}
+              data-state={card.merge_state}
+              title={card.merge_reviewed && card.merge_state === 'needs_review'
+                ? 'Reviewed: the next merge run merges it'
+                : 'From the last merge run'}
+              className={cn(
+                'inline-flex items-center gap-1 rounded-full px-1.5 py-px text-[11px] font-medium ring-1 ring-inset',
+                MERGE_TONE[MERGE_OUTCOME[card.merge_state].tone],
+              )}
+            >
+              <GitMergeIcon className="size-3" aria-hidden />
+              {card.merge_state === 'needs_review' && card.merge_reviewed ? 'Reviewed' : MERGE_OUTCOME[card.merge_state].label}
+            </span>
+          )}
           {run?.risk && <RiskBadge risk={run.risk} testId={`risk-${card.number}`} />}
           {run?.attempt_label && (
             <span className="rounded-full bg-status-warn/12 px-1.5 py-px text-[11px] font-medium text-status-warn ring-1 ring-status-warn/25 ring-inset">
@@ -317,6 +334,11 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
             >
               <GitPullRequestIcon /> PR #{run.pr.number} <ExternalLinkIcon className="size-3 text-muted-foreground" />
             </a>
+          )}
+          {isDone && run?.pr && ctx.merge && canMarkReviewed(card) && (
+            <Button variant="outline" size="sm" className="max-md:h-11" data-testid={`mark-reviewed-${card.number}`} onClick={() => ctx.actions.setReviewed(card.number, true)}>
+              <CircleCheckBigIcon /> Mark reviewed
+            </Button>
           )}
           {isReview && review && !review.answered && (
             <Button size="sm" className="max-md:h-11 max-md:flex-1" data-testid={`answer-${card.number}`} onClick={() => ctx.openReview(card.number)}>

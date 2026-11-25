@@ -939,6 +939,58 @@ class BlockerRef(BaseModel):
     title: str = ""
 
 
+MergeMethod = Literal["merge", "squash", "rebase"]
+MergeRule = Literal["auto", "review"]
+MergeOutcomeKind = Literal["merged", "needs_review", "conflict", "checks", "unknown", "error"]
+
+
+#: a GitHub login (a bot's ends in "[bot]")
+GitHubLogin = Annotated[str, Field(pattern=r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?$")]
+
+
+class MergeRules(BaseModel):
+    """Per-board merge rules: what the merge manager does with a PR of each risk level."""
+
+    method: MergeMethod = "squash"
+    levels: dict[RiskLevel, MergeRule] = Field(
+        default_factory=lambda: {"low": "auto", "medium": "review", "high": "review"}
+    )
+    #: GitHub logins whose issues may merge by an `auto` rule. Everyone else's need a review mark at every risk level;
+    #: an empty list means nothing auto-merges. Never saved: the GitHub account mifal runs as
+    auto_authors: list[GitHubLogin] = Field(default_factory=list, max_length=100)
+
+    @field_validator("auto_authors")
+    @classmethod
+    def _dedupe_authors(cls, v: list[str]) -> list[str]:
+        seen: set[str] = set()
+        out: list[str] = []
+        for login in v:
+            if login.lower() not in seen:
+                seen.add(login.lower())
+                out.append(login)
+        return out
+
+
+class MergeOutcome(BaseModel):
+    number: int  # issue number
+    pr: int
+    outcome: MergeOutcomeKind
+    detail: str = ""
+
+
+class MergeRunResult(BaseModel):
+    workflow: str
+    outcomes: list[MergeOutcome] = Field(default_factory=list)
+
+
+class ReviewedRequest(BaseModel):
+    reviewed: bool = True
+
+
+class MergeRequest(BaseModel):
+    number: int | None = Field(None, ge=1)  # one task only; None = every task of the board
+
+
 class BoardCard(BaseModel):
     number: int
     title: str
@@ -961,6 +1013,10 @@ class BoardCard(BaseModel):
     blocked_waiting: bool = False
     #: A is blocked by B and B by A (both open): neither can ever start
     dependency_loop: bool = False
+    #: merge manager: the task has a PR; `merge_reviewed` = a person marked it reviewed
+    merge_reviewed: bool = False
+    #: last merge-manager outcome for this card's PR (None = never run)
+    merge_state: MergeOutcomeKind | None = None
 
 
 class RuntimeStatus(BaseModel):
@@ -992,6 +1048,8 @@ class Board(BaseModel):
     cards: list[BoardCard]
     runtime: RuntimeStatus
     synced_at: str | None = None
+    #: the merge manager is on (GlobalSettings.merge_manager)
+    merge_enabled: bool = False
 
 
 class IssueComment(BaseModel):
@@ -1159,6 +1217,9 @@ class GlobalSettings(BaseModel):
     self_update: Literal["off", "notify", "auto"] = "notify"
     self_update_interval_s: int = Field(120, ge=30, le=86400)
     chat: ChatSettings = Field(default_factory=ChatSettings)
+    #: the board merge manager (merge_manager.py): off by default, since it merges PRs on GitHub. Off hides it on the
+    #: board and the API and chat commands refuse it
+    merge_manager: bool = False
 
 
 class UpdateCommit(BaseModel):

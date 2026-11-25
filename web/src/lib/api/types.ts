@@ -565,6 +565,30 @@ export interface BoardCard {
   blocked_waiting?: boolean
   /** A blocked by B and B by A, both open */
   dependency_loop?: boolean
+  /** merge manager: a person marked the task reviewed */
+  merge_reviewed?: boolean
+  /** merge manager: outcome of its last check of this card's PR */
+  merge_state?: MergeOutcomeKind | null
+}
+
+export type MergeMethod = 'merge' | 'squash' | 'rebase'
+export type MergeRule = 'auto' | 'review'
+export type MergeOutcomeKind = 'merged' | 'needs_review' | 'conflict' | 'checks' | 'unknown' | 'error'
+export interface MergeRules {
+  method: MergeMethod
+  levels: Record<RiskLevel, MergeRule>
+  /** GitHub logins whose issues may auto-merge; everyone else's need a review mark. Empty = nothing auto-merges */
+  auto_authors: string[]
+}
+export interface MergeOutcome {
+  number: number
+  pr: number
+  outcome: MergeOutcomeKind
+  detail: string
+}
+export interface MergeRunResult {
+  workflow: string
+  outcomes: MergeOutcome[]
 }
 
 export type SetupNeed =
@@ -596,6 +620,8 @@ export interface Board {
   cards: BoardCard[]
   runtime: RuntimeStatus
   synced_at: string | null
+  /** the merge manager is on (global setting); absent = off */
+  merge_enabled?: boolean
 }
 
 export interface IssueComment { author: string | null; body: string; created_at: string }
@@ -735,6 +761,8 @@ export interface GlobalSettings {
   self_update_interval_s: number
   /** chat integrations (docs/chat.md); the bot token and allow-list live in the env, not here */
   chat: ChatSettings
+  /** the board merge manager; off by default (it merges PRs on GitHub) */
+  merge_manager: boolean
 }
 
 export interface ChatSettings {
