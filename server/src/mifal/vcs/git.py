@@ -186,8 +186,16 @@ class GitCli:
                 files.append(name)
         check = self._run(["diff", "--check", "HEAD"], cwd=worktree, check=False).stdout
         for line in check.splitlines():
-            name, _, _ = line.partition(":")
-            if "leftover conflict marker" in line and name and name not in files:
+            name, _, rest = line.partition(":")
+            lineno = rest.partition(":")[0]
+            if "leftover conflict marker" not in line or not name or name in files or not lineno.isdigit():
+                continue
+            try:  # git also flags a bare `=======` line (a heading underline): only real <<< / >>> markers count
+                lines = (worktree / name).read_text(encoding="utf-8", errors="replace").splitlines()
+            except OSError:
+                continue
+            idx = int(lineno) - 1
+            if 0 <= idx < len(lines) and lines[idx].startswith(("<<<<<<< ", ">>>>>>> ")):
                 files.append(name)
         return files
 

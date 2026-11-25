@@ -123,6 +123,16 @@ def test_a_conflict_run_is_tried_once_per_pr_head(live):
     assert asyncio.run(rt.start_conflict_run(96, pr)) is False  # same PR head: not tried again
 
 
+def test_a_failed_conflict_run_leaves_the_card_at_conflict(live):
+    conflicted(live, 103)
+    tick(live)
+    assert board_card(live, 103)["merge_state"] == "resolving"
+    finish(live, 103, runs_of(live, 103)[-1].seq, "failed")
+    rt = ctx_of(live).runtime
+    assert merge_manager.active_conflict_holds(ctx_of(live).engine, rt.index) == []
+    assert merge_manager.merge_states(ctx_of(live).engine)[103] == "conflict"
+
+
 def test_merging_the_pr_clears_the_hold(live):
     pr = conflicted(live, 97)
     tick(live)

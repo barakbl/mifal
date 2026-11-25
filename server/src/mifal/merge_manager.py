@@ -251,6 +251,11 @@ def active_conflict_holds(engine: Engine, index: Any) -> list[int]:
         latest = index.latest_for_issue(number)
         if latest is None or latest.status in ("failed", "cancelled"):
             clear_conflict_hold(engine, number)
+            with _store_lock:  # the card must stop saying "resolving": a person has to step in
+                states: dict[str, Any] = {str(k): v for k, v in merge_states(engine).items()}
+                if states.get(str(number)) == "resolving":
+                    states[str(number)] = "conflict"
+                    set_setting(engine, STATE_KEY, states)
         else:
             active.append(number)
     return active
