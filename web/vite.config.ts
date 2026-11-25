@@ -15,7 +15,7 @@ function excalidrawFonts(): Plugin {
     configureServer(server) {
       server.middlewares.use('/excalidraw-assets/fonts', (req, res, next) => {
         const file = path.join(dir, decodeURIComponent((req.url ?? '').split('?')[0]))
-        if (!file.startsWith(dir) || !fs.existsSync(file) || !fs.statSync(file).isFile()) return next()
+        if (!file.startsWith(dir + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) return next()
         res.setHeader('Content-Type', 'font/woff2')
         fs.createReadStream(file).pipe(res)
       })

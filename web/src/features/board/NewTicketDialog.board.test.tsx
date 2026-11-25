@@ -13,10 +13,23 @@ vi.mock('@/lib/api/client', async (orig) => {
 })
 // the real board is Excalidraw: a stub that can put an element on the scene and shows what the bot drew
 vi.mock('@/components/whiteboard/LazyWhiteboard', () => ({
-  LazyWhiteboard: ({ onChange, botOps }: { onChange: (e: unknown[]) => void; botOps?: { ops: unknown[] } | null }) => (
+  LazyWhiteboard: ({ onChange, botOps, handleRef }: {
+    onChange: (e: unknown[]) => void
+    botOps?: { ops: unknown[] } | null
+    handleRef?: { current: unknown }
+  }) => (
     <div data-testid="whiteboard-stub">
       <button type="button" onClick={() => onChange([{ id: 'r1', type: 'rectangle', x: 0, y: 0, width: 10, height: 10 }])}>
         draw
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          if (handleRef) handleRef.current = { exportPng: async () => 'x'.repeat(2_000_000) }
+          onChange([{ id: 's1', type: 'freedraw', x: 0, y: 0, width: 10, height: 10 }])
+        }}
+      >
+        scribble
       </button>
       <span data-testid="stub-ops">{botOps ? botOps.ops.length : 0}</span>
     </div>
@@ -95,5 +108,37 @@ describe('NewTicketDialog whiteboard', () => {
     await user.click(screen.getByText('draw'))
     await user.keyboard('{Meta>}{Enter}{/Meta}')
     expect(m.createIssue).not.toHaveBeenCalled()
+  })
+
+  it('closing the board while the chat is open leaves the chat pane selected', async () => {
+    const user = userEvent.setup()
+    setup()
+    await user.click(screen.getByTestId('ticket-chat-toggle'))
+    await user.click(screen.getByTestId('ticket-board-toggle'))
+    await user.click(screen.getByTestId('ticket-board-toggle'))
+    expect(screen.getByRole('tab', { name: 'Planner chat' })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('asks before discarding a board with drawings on it', async () => {
+    const user = userEvent.setup()
+    const { onOpenChange } = setup()
+    await user.click(screen.getByTestId('ticket-board-toggle'))
+    await user.click(screen.getByText('draw'))
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(onOpenChange).not.toHaveBeenCalled()
+    expect(await screen.findByText('The ticket and your whiteboard will be lost.')).toBeVisible()
+  })
+
+  it('drops a board picture that is too big for the server and still sends the elements', async () => {
+    m.draftChat.mockResolvedValue({ reply: 'ok', proposal: null, board_ops: [] })
+    const user = userEvent.setup()
+    setup()
+    await user.click(screen.getByTestId('ticket-board-toggle'))
+    await user.click(screen.getByText('scribble'))
+    await user.type(screen.getByTestId('ticket-chat-input'), 'look{Enter}')
+    await waitFor(() => expect(m.draftChat).toHaveBeenCalledTimes(1))
+    const board = m.draftChat.mock.calls[0][1].board
+    expect(board.elements).toHaveLength(1)
+    expect(board).not.toHaveProperty('image_png_b64')
   })
 })

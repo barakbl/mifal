@@ -22,8 +22,10 @@ export interface SceneElement {
 }
 
 export const MAX_BOARD_ELEMENTS = 150
+/** the server rejects a picture over 2,000,000 base64 characters; stay clear of that */
+export const MAX_B64 = 1_900_000
 /** the stroke colour of everything the bot draws, so the person sees what is new */
-export const BOT_COLOR = '#7c3aed'
+export const BOT_COLOR = '#8b5cf6'
 
 const round = (n: number) => Math.round(n)
 
@@ -97,8 +99,8 @@ export function botOpsToSkeletons(ops: readonly BoardOp[], existing: readonly Sc
   let slot = 0
   shapes.forEach((o, i) => {
     const key = o.id ?? `op${i}`
-    const w = o.w ?? (o.kind === 'text' ? 0 : DEFAULT_W)
-    const h = o.h ?? (o.kind === 'text' ? 0 : DEFAULT_H)
+    const w = o.w || (o.kind === 'text' ? 0 : DEFAULT_W)
+    const h = o.h || (o.kind === 'text' ? 0 : DEFAULT_H)
     const placed = o.x != null && o.y != null
     const x = placed ? (o.x as number) : originX + (slot % COLUMNS) * CELL_W
     const y = placed ? (o.y as number) : minY + Math.floor(slot / COLUMNS) * CELL_H

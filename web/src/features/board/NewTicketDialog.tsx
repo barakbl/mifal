@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { LazyWhiteboard, type WhiteboardHandle } from '@/components/whiteboard/LazyWhiteboard'
-import { needsImage, summarizeBoard, type SceneElement } from '@/components/whiteboard/whiteboard-model'
+import { MAX_B64, needsImage, summarizeBoard, type SceneElement } from '@/components/whiteboard/whiteboard-model'
 import { useCreateIssue, useDraftChat, useUpdateIssue } from '@/hooks/use-runtime'
 import { MOD_LABEL } from '@/hooks/use-hotkey'
 import type { BoardOp, BoardPayload, DraftProposal } from '@/lib/api/types'
@@ -56,6 +56,8 @@ export function NewTicketDialog({
   const opsCount = useRef(0)
   const [items, setItems] = useState<ChatItem[]>([])
   const [confirmClose, setConfirmClose] = useState(false)
+  const [sending, setSending] = useState(false) // covers the board export, before the request is pending
+  const sendingRef = useRef(false)
   const create = useCreateIssue()
   const update = useUpdateIssue()
   const chat = useDraftChat()
@@ -64,6 +66,7 @@ export function NewTicketDialog({
   const titleOk = draft.title.trim().length > 0
   const busy = create.isPending || update.isPending
   const changed = editing ? !sameDraft(draft, initial) : isDirty(draft)
+  const hasBoard = elements.length > 0
   // blank items are dropped from the body, so only a non-blank criterion counts
   const acceptanceOk = draft.acceptance.some((a) => a.trim())
   const [acceptanceError, setAcceptanceError] = useState(false)
@@ -92,7 +95,7 @@ export function NewTicketDialog({
   }, [open])
 
   const close = () => onOpenChange(false)
-  const requestClose = () => (changed && !busy ? setConfirmClose(true) : close())
+  const requestClose = () => ((changed || hasBoard) && !busy ? setConfirmClose(true) : close())
 
   const save = (start: boolean) => {
     if (!titleOk || busy) return
@@ -115,21 +118,29 @@ export function NewTicketDialog({
 
   const send = async (text: string) => {
     const message = text.trim()
-    if (!message || chat.isPending) return
+    if (!message || chat.isPending || sendingRef.current) return
+    sendingRef.current = true
+    setSending(true)
     const history: ChatItem[] = [...items, { role: 'user', content: message }]
     setItems(history)
     // the board goes along with every turn once it has something on it
     let board: BoardPayload | undefined
+    let noPicture = false
     if (elements.length > 0) {
       board = { elements: summarizeBoard(elements) }
       if (needsImage(elements)) {
         try {
-          board.image_png_b64 = await boardHandle.current?.exportPng()
+          const b64 = await boardHandle.current?.exportPng()
+          if (b64 && b64.length <= MAX_B64) board.image_png_b64 = b64
+          else if (b64) noPicture = true // too big for the server: the elements alone still go
         } catch {
-          // the structured elements still go; only the picture is missing
+          noPicture = true // the structured elements still go; only the picture is missing
         }
       }
     }
+    if (noPicture) setItems((cur) => [...cur, { role: 'assistant', content: 'Sent without the picture of the board (freehand strokes and images): it could not be attached.', error: true }])
+    sendingRef.current = false
+    setSending(false)
     chat.mutate(
       {
         ...draft,
@@ -171,9 +182,10 @@ export function NewTicketDialog({
   }
 
   const toggleBoard = () => {
-    setBoardOpen((v) => !v)
+    const next = !boardOpen
+    setBoardOpen(next)
     setBoardSeen(true)
-    setPane('board')
+    setPane(next ? 'board' : chatOpen ? 'chat' : 'form') // never leave a hidden pane selected
   }
 
   // the board sits beside the chat, so opening it opens the chat too (the chat is how the bot sees it)
@@ -244,7 +256,7 @@ export function NewTicketDialog({
                 className={cn('border-t lg:border-t-0 lg:border-l', pane !== 'chat' && 'max-lg:hidden')}
                 onShowBoard={() => setPane('board')}
                 items={items}
-                pending={chat.isPending}
+                pending={chat.isPending || sending}
                 canReview={titleOk || isDirty(draft)}
                 editing={editing}
                 onSend={send}
@@ -287,6 +299,7 @@ export function NewTicketDialog({
               onClick={toggleBoard}
               data-testid="ticket-board-toggle"
               aria-pressed={boardOpen}
+              title="Open a shared whiteboard to sketch with the planner"
               className="max-sm:h-11"
             >
               <PresentationIcon /> Whiteboard
@@ -341,7 +354,7 @@ export function NewTicketDialog({
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{editing ? 'Discard your changes?' : 'Discard this ticket?'}</AlertDialogTitle>
-            <AlertDialogDescription>{editing ? 'The ticket stays as it is.' : 'What you wrote will be lost.'}</AlertDialogDescription>
+            <AlertDialogDescription>{editing ? 'The ticket stays as it is.' : hasBoard ? 'The ticket and your whiteboard will be lost.' : 'What you wrote will be lost.'}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Keep editing</AlertDialogCancel>
