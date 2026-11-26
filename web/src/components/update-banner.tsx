@@ -47,8 +47,6 @@ export function UpdateBanner() {
   const [stalled, setStalled] = useState(false)
   useEffect(() => {
     if (!data) return
-    if (data.status === 'applying' && data.step === 'restarting') restarting.current = true
-    else if (restarting.current && data.status !== 'applying') setRestarted(true)
     if (data.boot_id) {
       if (bootId.current && data.boot_id !== bootId.current) {
         bootId.current = data.boot_id
@@ -57,9 +55,11 @@ export function UpdateBanner() {
       }
       bootId.current = data.boot_id
     }
+    if (data.status === 'applying' && data.step === 'restarting') restarting.current = true
+    else if (restarting.current && data.status !== 'applying') setRestarted(true)
   }, [data])
   // the new server did not come back in time: fall back to a manual reload
-  const applying = data?.status === 'applying' && (data.step === 'restarting' || data.step === 'stopping tasks')
+  const applying = data?.status === 'applying' && data.step === 'restarting'
   useEffect(() => {
     if (!applying) return
     const t = setTimeout(() => setStalled(true), restartTiming.timeoutMs)
@@ -92,7 +92,7 @@ export function UpdateBanner() {
     >
       <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-3 gap-y-2">
         <span className="shrink-0">
-          {model.tone === 'fail' ? <CircleAlertIcon className="size-4 text-status-fail" /> : busy ? <LoaderCircleIcon className="size-4 animate-spin motion-reduce:animate-none" /> : <DownloadIcon className="size-4 text-brand" />}
+          {model.tone === 'fail' || stalled ? <CircleAlertIcon className="size-4 text-status-fail" /> : busy ? <LoaderCircleIcon className="size-4 animate-spin motion-reduce:animate-none" /> : <DownloadIcon className="size-4 text-brand" />}
         </span>
         <div className="min-w-0 flex-1 basis-56">
           <p className="font-medium" data-testid="update-title">{model.title}</p>

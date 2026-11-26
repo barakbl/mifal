@@ -1,7 +1,7 @@
 # Self-update
 
 When a PR is merged into mifal's own `main`, the local mifal server picks it up by itself: it pulls `main` into the
-checkout it runs from, rebuilds what changed and restarts. A plain update never interrupts a run and never touches local changes; **Restart now** stops runs gracefully and they resume.
+checkout it runs from, rebuilds what changed and restarts. A plain update never interrupts a run and never touches local changes; **Update & restart now** stops runs gracefully and they resume.
 
 ## How it works
 
@@ -39,7 +39,7 @@ checkout it runs from, rebuilds what changed and restarts. A plain update never 
   Before restarting, the repos this update paused are recorded in `<MIFAL_HOME>/self-update.json`; the new process
   resumes them on start (a crash in between can't leave repos paused forever) and logs `self-update: <old> -> <new>`.
   Repos you had paused yourself stay paused.
-- **Restart now** (`restart: true`; the **Restart now** button in Settings → Self-update and the banner's button).
+- **Update & restart now** (`restart: true`; the button in Settings → Self-update, which acts on the saved setting).
   It fetches the latest `main` first, pulls and rebuilds when there is something new (a web-only change included),
   and always restarts. It does not wait for runs: the restart is graceful (like Ctrl+C), so running runs are marked
   `interrupted` and resumed by the new process. The button asks for confirmation naming how many runs will be stopped.
@@ -48,8 +48,8 @@ checkout it runs from, rebuilds what changed and restarts. A plain update never 
   Running runs do not disable it. It is refused (409) otherwise, and when the fetch fails (never restarts onto old code
   silently).
 - **Progress and reload.** While applying, `step` goes through `pausing runs`, `pulling main`,
-  `installing dependencies` / `installing web packages`, `building UI`, `checking new code`, `stopping tasks`,
-  `restarting`. `boot_id` is a per-process id: the page polls `GET /api/update` while restarting and reloads itself
+  `installing dependencies` / `installing web packages`, `building UI`, `checking new code`,
+  `restarting` (the running runs are stopped by the graceful shutdown that follows). `boot_id` is a per-process id: the page polls `GET /api/update` while restarting and reloads itself
   when `boot_id` changes (a manual Reload button appears if the server is not back after about a minute).
 
 ## API
@@ -57,7 +57,7 @@ checkout it runs from, rebuilds what changed and restarts. A plain update never 
 - `GET /api/update`: `{status, mode, reason, blocker, command, behind, commits, current, target, needs_restart,
   needs_reload, running, step, error, boot_id}`; `status` is one of `unavailable | up_to_date | available | blocked | waiting |
   applying | failed | done`.
-- `POST /api/update/apply` with `{force: bool, restart: bool}`; `force` is **Update now**, `restart` is **Restart now**. 409 when there is nothing to apply.
+- `POST /api/update/apply` with `{force: bool, restart: bool}`; `force` is **Update now**, `restart` is **Update & restart now**. 409 when there is nothing to apply.
 - Live event `{"type": "update"}` on `GET /api/events`.
 
 ## Turning it off

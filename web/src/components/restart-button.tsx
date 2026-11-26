@@ -26,7 +26,7 @@ export function restartDisabledReason(s: UpdateState | undefined): string | null
   }
 }
 
-/** "Restart now": pulls the latest main, rebuilds the UI and restarts; running tasks are stopped and resume. */
+/** "Update & restart now": pulls the latest main, rebuilds the UI and restarts; running tasks are stopped and resume. */
 export function RestartButton() {
   const qc = useQueryClient()
   const [open, setOpen] = useState(false)
@@ -48,7 +48,7 @@ export function RestartButton() {
         onClick={() => setOpen(true)} data-testid="restart-now"
       >
         {busy ? <LoaderCircleIcon className="animate-spin motion-reduce:animate-none" /> : <RotateCwIcon />}
-        {busy ? `Restarting${update.data?.step ? `: ${update.data.step}` : ''}…` : 'Update & restart now'}
+        {busy ? `Updating mifal${update.data?.step ? `: ${update.data.step}` : ''}…` : 'Update & restart now'}
       </Button>
       {why && !busy && <p className="text-sm text-muted-foreground" data-testid="restart-why">{why}</p>}
       <AlertDialog open={open} onOpenChange={(o) => !go.isPending && setOpen(o)}>

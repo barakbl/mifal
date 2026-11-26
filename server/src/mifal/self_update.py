@@ -448,7 +448,6 @@ class SelfUpdater:
             else:
                 changes, old, new = await asyncio.to_thread(self._pull_and_build, avail, progress)
             if changes.needs_restart or always:
-                self._set(avail.model_copy(update={"status": "applying", "step": "stopping tasks"}))
                 self._write_marker(paused, old, new)
                 self._set(avail.model_copy(update={"status": "applying", "step": "restarting"}))
                 self._restart()

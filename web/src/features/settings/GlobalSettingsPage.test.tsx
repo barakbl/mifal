@@ -242,7 +242,7 @@ describe('GlobalSettingsPage', () => {
     expect(saved.self_update_interval_s).toBe(120)
   })
 
-  it('renders the Restart now control, enabled when self-update is available', async () => {
+  it('renders the Update & restart now control, enabled when self-update is available', async () => {
     m.getUpdate.mockResolvedValue({ status: 'up_to_date', mode: 'notify', boot_id: 'b1', commits: [] })
     renderApp(<GlobalSettingsPage />, { path: '/settings', route: '/settings' })
     const btn = await screen.findByTestId('restart-now')

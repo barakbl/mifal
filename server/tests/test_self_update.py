@@ -540,7 +540,7 @@ def test_failed_update_stays_visible_and_can_be_retried(repos, tools):
 # ---- restart now -------------------------------------------------------------------------------
 
 
-def restart_now(u: SelfUpdater, force=False):
+def restart_now(u: SelfUpdater):
     async def go():
         await u.apply(restart=True)
         await settle(u)
@@ -616,7 +616,7 @@ def test_progress_steps_in_order(repos, tools):
     u._set = spy  # type: ignore[method-assign]
     restart_now(u)
     seen = [x for i, x in enumerate(steps) if x and x not in steps[:i]]
-    assert seen == ["pausing runs", "updating", "pulling main", "building UI", "checking new code", "stopping tasks", "restarting"]
+    assert seen == ["pausing runs", "updating", "pulling main", "building UI", "checking new code", "restarting"]
 
 
 def test_api_restart_flag(repos, tools, tmp_path):
