@@ -170,6 +170,7 @@ function Chips({ filters, repos, boards, onChange }: Pick<Props, 'filters' | 're
     ...filters.boards.map((id) => ({ k: `board-${id}`, label: `Board: ${bn(id)}`, rm: () => onChange({ boards: filters.boards.filter((x) => x !== id) }) })),
     ...(filters.status ? [{ k: 'status', label: `Status: ${filters.status}`, rm: () => onChange({ status: '' }) }] : []),
     ...(filters.kind ? [{ k: 'kind', label: `Kind: ${filters.kind}`, rm: () => onChange({ kind: '' }) }] : []),
+    ...(filters.reason ? [{ k: `reason-${filters.reason}`, label: `Reason: ${filters.reason}`, rm: () => onChange({ reason: '' }) }] : []),
     ...(filters.q ? [{ k: 'q', label: `Search: ${filters.q}`, rm: () => onChange({ q: '' }) }] : []),
   ]
   if (!chips.length) return null

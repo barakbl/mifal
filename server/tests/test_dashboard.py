@@ -286,6 +286,18 @@ def test_filters(client, two):
     assert lane3["runs"][0]["feedback_kind"] == "review" and lane3["runs"][0]["kind"] == "feedback"
 
 
+def test_reason_filter_keeps_only_failed_runs_with_that_reason(client, two):
+    a, _ = two
+    mk(a, "1", 1, "failed", t(9), t(9, 13), error="step_error")
+    mk(a, "2", 1, "failed", t(9), t(9, 13), error="limit:run_cost")
+    mk(a, "3", 1, "succeeded", t(9), t(9, 13))
+    assert set(lane_ids(dash(client, reason="step_error"))) == {"test:1"}
+    d = dash(client, reason="limit:run_cost")
+    assert set(lane_ids(d)) == {"test:2"}
+    assert d["breakdowns"]["failure_reasons"] == [{"reason": "limit:run_cost", "count": 1}]
+    assert set(lane_ids(dash(client, reason="nope"))) == set()
+
+
 def test_kpis_previous_window_and_success_pct(client, two):
     a, b = two
     # current window t(8)-t(15): 2 succeeded, 1 failed, 1 cancelled, 1 still running

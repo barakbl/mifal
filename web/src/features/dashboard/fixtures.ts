@@ -35,7 +35,18 @@ export function makeDashboard(over: Partial<DashboardResponse> = {}): DashboardR
       { date: '2026-03-01', succeeded: 2, failed: 0, cancelled: 0, other: 0, cost_usd: 3 },
       { date: '2026-03-02', succeeded: 3, failed: 1, cancelled: 0, other: 0, cost_usd: 5 },
     ],
-    breakdowns: { by_role: [], by_repo: [], by_board: [], failure_reasons: [], attention: [] },
+    breakdowns: {
+      by_role: [
+        { key: 'coder', label: 'coder', count: 4, cost_usd: 6, duration_ms: 3_600_000 },
+        { key: 'planner', label: 'planner', count: 4, cost_usd: 2, duration_ms: 600_000 },
+      ],
+      by_repo: [{ key: 'widgets', label: 'Widgets', count: 8, cost_usd: 8, duration_ms: 4_200_000 }],
+      by_board: [{ key: 'widgets:default', label: 'Widgets / Development', count: 8, cost_usd: 8, duration_ms: 4_200_000 }],
+      failure_reasons: [{ reason: 'retries_exhausted', count: 3 }, { reason: 'step_error', count: 1 }],
+      attention: [
+        { repo: 'widgets', repo_name: 'Widgets', ticket: '12', seq: 1, issue_number: 12, title: 'Paginate the table', status: 'failed', reason: 'retries_exhausted', at: iso(Date.now() - 2 * 3_600_000) },
+      ],
+    },
     ...over,
   }
 }

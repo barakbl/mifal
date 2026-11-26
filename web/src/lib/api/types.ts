@@ -1433,6 +1433,7 @@ export interface DashboardParams {
   status?: string
   kind?: string
   q?: string
+  reason?: string
   tz?: string
   limit?: number
 }

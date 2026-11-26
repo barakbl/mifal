@@ -6,17 +6,21 @@ import { SiteHeader } from '@/components/site-header'
 import { TAB_BAR_PAD } from '@/components/mobile-tab-bar'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { api, qk } from '@/lib/api/client'
-import type { DashLane, DashRun } from '@/lib/api/types'
+import type { DashAttention, DashLane, DashRun } from '@/lib/api/types'
 import { useNow } from '@/lib/format-run'
 import { useRepos } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { FilterBar, type RepoOption } from './FilterBar'
+import { ActivityPanel } from './ActivityPanel'
+import { FailuresPanel } from './FailuresPanel'
+import { SpendPanel } from './SpendPanel'
 import { KpiRow, KpiSkeleton } from './KpiRow'
 import { ceilMinute, emptyFilters, parseFilters, parseSelection, selectionKey, toApiParams, toSearchParams, windowMs, type BoardOption, type DashFilters } from './lib/filters'
 import { laneTicket } from './lib/layout'
+import { dayRange } from './lib/series'
 import { MobileList } from './MobileList'
 import { RunDrawer } from './RunDrawer'
-import { EmptyWindow, ErrorState, TimelineSkeleton } from './states'
+import { EmptyWindow, ErrorState, PanelsSkeleton, TimelineSkeleton } from './states'
 import { Timeline, TruncatedHint } from './Timeline'
 
 /** The "now" line and the growing bars tick this often (SSE `run` events refresh the data itself). */
@@ -65,8 +69,26 @@ export default function DashboardPage() {
   const selRun = selLane && sel ? selLane.runs.find((r) => r.seq === sel.seq) ?? null : null
   const select = useCallback((lane: DashLane, run: DashRun) => update({ run: selectionKey(lane.repo, laneTicket(lane), run.seq) }), [update])
 
+  const zoomDay = useCallback(
+    (date: string) => {
+      const r = dayRange(date)
+      if (r) update({ win: 'custom', from: r.from, to: r.to })
+    },
+    [update],
+  )
+  const openAttention = useCallback((a: DashAttention) => update({ run: selectionKey(a.repo, a.ticket, a.seq) }), [update])
+  const addRepo = useCallback((id: string) => update({ repos: filters.repos.includes(id) ? filters.repos : [...filters.repos, id] }), [update, filters.repos])
+  const addBoard = useCallback(
+    (repo: string, workflow: string | null) =>
+      update({
+        repos: filters.repos.includes(repo) ? filters.repos : [...filters.repos, repo],
+        boards: workflow && !filters.boards.includes(workflow) ? [...filters.boards, workflow] : filters.boards,
+      }),
+    [update, filters.repos, filters.boards],
+  )
+
   const win = windowMs(filters, ceilMinute(now))
-  const filtered = filters.repos.length + filters.boards.length > 0 || !!filters.status || !!filters.kind || !!filters.q
+  const filtered = filters.repos.length + filters.boards.length > 0 || !!filters.status || !!filters.kind || !!filters.q || !!filters.reason
   const showError = q.isError && !data
   const staleError = q.isError && !!data
   const missingSel = !!data && !!sel && !selRun && !q.isFetching
@@ -91,6 +113,7 @@ export default function DashboardPage() {
           <>
             <KpiSkeleton />
             <TimelineSkeleton />
+            <PanelsSkeleton />
           </>
         ) : (
           <>
@@ -128,6 +151,28 @@ export default function DashboardPage() {
                 selected={filters.run}
                 onSelect={select}
               />
+            )}
+            {data.lanes.length > 0 && (
+              <div data-testid="panels" className="grid min-w-0 gap-4 md:grid-cols-2 xl:grid-cols-3">
+                <ActivityPanel series={data.series} onZoomDay={zoomDay} />
+                <FailuresPanel
+                  reasons={data.breakdowns.failure_reasons}
+                  attention={data.breakdowns.attention}
+                  activeReason={filters.reason}
+                  now={now}
+                  onReason={(reason) => update({ reason })}
+                  onOpenRun={openAttention}
+                />
+                <SpendPanel
+                  byRole={data.breakdowns.by_role}
+                  byRepo={data.breakdowns.by_repo}
+                  byBoard={data.breakdowns.by_board}
+                  activeRepos={filters.repos}
+                  activeBoards={filters.boards}
+                  onRepo={addRepo}
+                  onBoard={addBoard}
+                />
+              </div>
             )}
           </>
         )}

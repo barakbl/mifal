@@ -23,11 +23,13 @@ export interface DashFilters {
   status: string
   kind: string
   q: string
+  /** failure reason (`error_reason`), implies failed runs */
+  reason: string
   /** selected bar: `<repo>:<ticket>:<seq>` */
   run: string | null
 }
 
-export const emptyFilters = (): DashFilters => ({ win: DEFAULT_WINDOW, from: null, to: null, repos: [], boards: [], status: '', kind: '', q: '', run: null })
+export const emptyFilters = (): DashFilters => ({ win: DEFAULT_WINDOW, from: null, to: null, repos: [], boards: [], status: '', kind: '', q: '', reason: '', run: null })
 
 const isFixedWin = (v: string | null): v is Exclude<WindowKey, 'custom'> => WINDOWS.some((w) => w.key === v)
 const validIso = (v: string | null) => (v && !Number.isNaN(Date.parse(v)) ? v : null)
@@ -47,6 +49,7 @@ export function parseFilters(p: URLSearchParams): DashFilters {
     status: p.get('status') ?? '',
     kind: p.get('kind') ?? '',
     q: p.get('q') ?? '',
+    reason: p.get('reason') ?? '',
     run: p.get('run') || null,
   }
 }
@@ -64,6 +67,7 @@ export function toSearchParams(f: DashFilters): URLSearchParams {
   if (f.status) p.set('status', f.status)
   if (f.kind) p.set('kind', f.kind)
   if (f.q) p.set('q', f.q)
+  if (f.reason) p.set('reason', f.reason)
   if (f.run) p.set('run', f.run)
   return p
 }
@@ -96,6 +100,7 @@ export function toApiParams(f: DashFilters, now: number, tz = browserTz()): Dash
     status: f.status || undefined,
     kind: f.kind || undefined,
     q: f.q.trim() || undefined,
+    reason: f.reason || undefined,
     tz,
   }
 }
@@ -123,5 +128,5 @@ export function parseSelection(run: string | null): { repo: string; ticket: stri
 
 /** Count of non-default filters, for the mobile "Filters" badge. */
 export function activeFilterCount(f: DashFilters): number {
-  return (f.win !== DEFAULT_WINDOW ? 1 : 0) + f.repos.length + f.boards.length + (f.status ? 1 : 0) + (f.kind ? 1 : 0) + (f.q ? 1 : 0)
+  return (f.win !== DEFAULT_WINDOW ? 1 : 0) + f.repos.length + f.boards.length + (f.status ? 1 : 0) + (f.kind ? 1 : 0) + (f.q ? 1 : 0) + (f.reason ? 1 : 0)
 }
