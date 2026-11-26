@@ -833,6 +833,8 @@ export interface UpdateState {
   running: number
   step: string | null
   error: string | null
+  /** one per server process: a change means the restarted server is up */
+  boot_id: string | null
 }
 
 /** null = inherit the global value */

@@ -14,7 +14,7 @@ vi.mock('@/lib/api/client', async (orig) => {
   return {
     ...mod,
     api: {
-      listRepos: vi.fn(), getGlobalSettings: vi.fn(), saveGlobalSettings: vi.fn(), getMachineDoctor: vi.fn(), getChatStatus: vi.fn(),
+      listRepos: vi.fn(), getGlobalSettings: vi.fn(), saveGlobalSettings: vi.fn(), getMachineDoctor: vi.fn(), getChatStatus: vi.fn(), getUpdate: vi.fn(), applyUpdate: vi.fn(),
       updateRepo: vi.fn(), removeRepo: vi.fn(), pauseRuntime: vi.fn(), cancelIssue: vi.fn(), cancelExplore: vi.fn(),
       listRuns: vi.fn(), listWorkflowTypes: vi.fn(), createWorkflowType: vi.fn(), updateWorkflowType: vi.fn(), deleteWorkflowType: vi.fn(),
     },
@@ -240,6 +240,13 @@ describe('GlobalSettingsPage', () => {
     const saved = m.saveGlobalSettings.mock.calls[0][0] as GlobalSettings
     expect(saved.self_update).toBe('auto')
     expect(saved.self_update_interval_s).toBe(120)
+  })
+
+  it('renders the Update & restart now control, enabled when self-update is available', async () => {
+    m.getUpdate.mockResolvedValue({ status: 'up_to_date', mode: 'notify', boot_id: 'b1', commits: [] })
+    renderApp(<GlobalSettingsPage />, { path: '/settings', route: '/settings' })
+    const btn = await screen.findByTestId('restart-now')
+    await waitFor(() => expect(btn).toBeEnabled())
   })
 
   it('blocks saving invalid values', async () => {

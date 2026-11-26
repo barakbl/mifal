@@ -1,10 +1,10 @@
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderApp, stubMatchMedia } from '@/features/repos/testUtils'
 import { api } from '@/lib/api/client'
 import type { UpdateState } from '@/lib/api/types'
-import { bannerModel, UpdateBanner } from './update-banner'
+import { bannerModel, restartTiming, UpdateBanner } from './update-banner'
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 vi.mock('@/lib/api/client', async (orig) => {
@@ -16,7 +16,7 @@ const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 const base: UpdateState = {
   status: 'available', mode: 'notify', reason: null, blocker: null, command: null, behind: 2,
   commits: [{ sha: 'abc1234', subject: 'Add the thing' }, { sha: 'def5678', subject: 'Fix the bug' }],
-  current: 'aaa', target: 'bbb', needs_restart: true, needs_reload: false, running: 0, step: null, error: null,
+  current: 'aaa', target: 'bbb', needs_restart: true, needs_reload: false, running: 0, step: null, error: null, boot_id: 'boot-1',
 }
 
 beforeEach(() => {
@@ -79,5 +79,33 @@ describe('UpdateBanner', () => {
     show({ ...base, status: 'up_to_date', behind: 0, commits: [] })
     await waitFor(() => expect(m.getUpdate).toHaveBeenCalled())
     expect(screen.queryByTestId('update-banner')).toBeNull()
+  })
+})
+
+describe('UpdateBanner restart', () => {
+  const reload = vi.fn()
+  beforeEach(() => {
+    vi.stubGlobal('location', { ...window.location, reload })
+    reload.mockReset()
+  })
+  afterEach(() => { restartTiming.timeoutMs = 60_000; restartTiming.pollMs = 1000; vi.unstubAllGlobals() })
+
+  it('reloads by itself when the server comes back with a new boot_id', async () => {
+    m.getUpdate
+      .mockResolvedValueOnce({ ...base, status: 'applying', step: 'restarting' })
+      .mockRejectedValueOnce(new Error('down'))
+      .mockResolvedValue({ ...base, status: 'up_to_date', boot_id: 'boot-2' })
+    restartTiming.pollMs = 50
+    renderApp(<UpdateBanner />)
+    expect(await screen.findByTestId('update-title')).toHaveTextContent('restarting')
+    await waitFor(() => expect(reload).toHaveBeenCalled(), { timeout: 5000 })
+  })
+
+  it('falls back to a manual Reload when the server does not come back', async () => {
+    m.getUpdate.mockResolvedValue({ ...base, status: 'applying', step: 'restarting' })
+    restartTiming.timeoutMs = 50
+    renderApp(<UpdateBanner />)
+    expect(await screen.findByTestId('update-reload')).toBeInTheDocument()
+    expect(reload).not.toHaveBeenCalled()
   })
 })

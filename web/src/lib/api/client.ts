@@ -63,7 +63,7 @@ export const api = {
   saveGlobalSettings: (body: GlobalSettings) => req<GlobalSettings>('PUT', '/api/settings', body),
   /** machine checks only (git, gh, gh auth, sdk, claude auth) */
   getUpdate: () => req<UpdateState>('GET', '/api/update'),
-  applyUpdate: (force: boolean) => req<UpdateState>('POST', '/api/update/apply', { force }),
+  applyUpdate: (force: boolean, restart = false) => req<UpdateState>('POST', '/api/update/apply', { force, restart }),
   getMachineDoctor: () => req<DoctorReport>('GET', '/api/doctor'),
   // ---- global: workflow types (phase 4)
   listWorkflowTypes: () => req<WorkflowType[]>('GET', '/api/workflow-types'),
