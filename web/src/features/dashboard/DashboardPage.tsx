@@ -1,0 +1,130 @@
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useCallback, useMemo } from 'react'
+import { useSearchParams } from 'react-router'
+import { SiteHeader } from '@/components/site-header'
+import { TAB_BAR_PAD } from '@/components/mobile-tab-bar'
+import { useIsMobile } from '@/hooks/use-mobile'
+import { api, qk } from '@/lib/api/client'
+import type { DashLane, DashRun } from '@/lib/api/types'
+import { useNow } from '@/lib/format-run'
+import { useRepos } from '@/lib/repo'
+import { cn } from '@/lib/utils'
+import { FilterBar, type RepoOption } from './FilterBar'
+import { KpiRow, KpiSkeleton } from './KpiRow'
+import { ceilMinute, emptyFilters, parseFilters, parseSelection, selectionKey, toApiParams, toSearchParams, windowMs, type BoardOption, type DashFilters } from './lib/filters'
+import { laneTicket } from './lib/layout'
+import { MobileList } from './MobileList'
+import { RunDrawer } from './RunDrawer'
+import { EmptyWindow, ErrorState, TimelineSkeleton } from './states'
+import { Timeline, TruncatedHint } from './Timeline'
+
+/** The "now" line and the growing bars tick this often (SSE `run` events refresh the data itself). */
+const TICK_MS = 5000
+
+export default function DashboardPage() {
+  const [params, setParams] = useSearchParams()
+  const filters = useMemo(() => parseFilters(params), [params])
+  const mobile = useIsMobile()
+  const now = useNow(true, TICK_MS)
+
+  const apiParams = useMemo(() => toApiParams(filters, now), [filters, now])
+  const q = useQuery({
+    queryKey: qk.dashboard(apiParams),
+    queryFn: () => api.getDashboard(apiParams),
+    placeholderData: keepPreviousData,
+  })
+  const reposQ = useRepos()
+
+  const repoOptions: RepoOption[] = useMemo(() => (reposQ.data?.repos ?? []).map((r) => ({ id: r.id, name: r.name })), [reposQ.data])
+  const boardOpts: BoardOption[] = useMemo(() => {
+    const byId = new Map<string, BoardOption>()
+    for (const r of reposQ.data?.repos ?? []) {
+      for (const w of r.workflows ?? []) {
+        const o = byId.get(w.workflow) ?? { id: w.workflow, name: w.name, repos: [] }
+        o.repos.push(r.id)
+        byId.set(w.workflow, o)
+      }
+    }
+    return [...byId.values()]
+  }, [reposQ.data])
+
+  const update = useCallback(
+    (patch: Partial<DashFilters>, opts?: { replace?: boolean }) => {
+      // changing what is shown closes the drawer unless the patch is about the selection itself
+      const next: DashFilters = { ...parseFilters(params), run: 'run' in patch ? (patch.run ?? null) : null, ...patch }
+      setParams(toSearchParams(next), { replace: opts?.replace ?? 'run' in patch })
+    },
+    [params, setParams],
+  )
+  const reset = useCallback(() => update(emptyFilters()), [update])
+
+  const data = q.data
+  const sel = parseSelection(filters.run)
+  const selLane = data && sel ? data.lanes.find((l) => l.repo === sel.repo && laneTicket(l) === sel.ticket) ?? null : null
+  const selRun = selLane && sel ? selLane.runs.find((r) => r.seq === sel.seq) ?? null : null
+  const select = useCallback((lane: DashLane, run: DashRun) => update({ run: selectionKey(lane.repo, laneTicket(lane), run.seq) }), [update])
+
+  const win = windowMs(filters, ceilMinute(now))
+  const filtered = filters.repos.length + filters.boards.length > 0 || !!filters.status || !!filters.kind || !!filters.q
+  const showError = q.isError && !data
+
+  return (
+    <div className={cn('min-h-dvh', TAB_BAR_PAD)}>
+      <SiteHeader />
+      <main className="mx-auto flex max-w-[110rem] flex-col gap-4 px-3 py-5 sm:px-6 sm:py-8">
+        <div className="flex flex-wrap items-end gap-3">
+          <div className="min-w-0 flex-1">
+            <h1 className="text-2xl font-semibold tracking-tight">Dashboard</h1>
+            <p className="mt-1 text-sm text-muted-foreground">Every ticket and run across your repos. Times are in your local time.</p>
+          </div>
+          <span aria-live="polite" className={cn('text-xs text-muted-foreground transition-opacity', q.isFetching && data ? 'opacity-100' : 'opacity-0')}>Updating…</span>
+        </div>
+
+        <FilterBar filters={filters} repos={repoOptions} boards={boardOpts} mobile={mobile} onChange={update} onReset={reset} />
+
+        {showError ? (
+          <ErrorState message={(q.error as Error)?.message ?? ''} onRetry={() => void q.refetch()} retrying={q.isFetching} />
+        ) : !data ? (
+          <>
+            <KpiSkeleton />
+            <TimelineSkeleton />
+          </>
+        ) : (
+          <>
+            <KpiRow data={data} />
+            {data.truncated && <TruncatedHint shown={data.lanes.length} total={data.total_lanes} />}
+            {data.lanes.length === 0 ? (
+              <EmptyWindow
+                filtered={filtered}
+                canWiden={filters.win !== '30d'}
+                onWiden={() => update({ win: '30d', from: null, to: null })}
+                onClear={reset}
+              />
+            ) : mobile ? (
+              <MobileList lanes={data.lanes} now={now} selected={filters.run} onSelect={select} />
+            ) : (
+              <Timeline
+                lanes={data.lanes}
+                now={now}
+                from={win.from}
+                to={win.to}
+                rolling={filters.win !== 'custom'}
+                fitKey={`${filters.win}|${filters.from}|${filters.to}`}
+                selected={filters.run}
+                onSelect={select}
+              />
+            )}
+          </>
+        )}
+      </main>
+      <RunDrawer
+        lane={selLane}
+        run={selRun}
+        now={now}
+        mobile={mobile}
+        onClose={() => update({ run: null })}
+        onSelectRun={(seq) => selLane && update({ run: selectionKey(selLane.repo, laneTicket(selLane), seq) })}
+      />
+    </div>
+  )
+}

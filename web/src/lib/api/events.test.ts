@@ -31,6 +31,17 @@ describe('applyServerEvent', () => {
     expect(calls.some((c) => c?.queryKey?.[5] === 'step')).toBe(false)
   })
 
+  it('a run event also refreshes the dashboard, coalesced', async () => {
+    vi.useFakeTimers()
+    const qc = new QueryClient()
+    const spy = vi.spyOn(qc, 'invalidateQueries').mockResolvedValue()
+    for (let i = 0; i < 5; i++) applyServerEvent(qc, { type: 'run', repo: 'a', ticket: '7', seq: i })
+    applyServerEvent(qc, { type: 'run', repo: 'b', ticket: '9', seq: 1 })
+    await vi.advanceTimersByTimeAsync(200)
+    const keys = spy.mock.calls.map((c) => JSON.stringify(c[0]?.queryKey))
+    expect(keys.filter((k) => k === JSON.stringify(['dashboard']))).toHaveLength(1)
+  })
+
   it('invalidates only the event\'s repo, plus the repos list for overview/switcher state', async () => {
     vi.useFakeTimers()
     const qc = new QueryClient()

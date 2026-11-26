@@ -63,3 +63,19 @@ the page invalidates its `dashboard` query when it sees one (`qk.dashboard` in `
 `RunRow` holds the token fields, `billing`, `workflow_version`, `pr_state`, `pr_merged_at`, `feedback_kind` and `waited_ms`.
 An older DB gets the columns added on start, and `RunIndex.reindex` fills them from `run.json`. Run files written before
 this change have no PR state until sync or the merge manager next sees the PR, and their token totals are not rewritten.
+
+## Dashboard page (`/dashboard`)
+
+The page reads only `GET /api/dashboard` (`web/src/features/dashboard/`). Its whole view state lives in the URL, so reload,
+back and shared links restore it. A "Dashboard" item sits in the toolbar and the mobile tab bar; inside a repo it links to
+`/dashboard?repo=<id>`, which shows as a removable chip.
+
+| URL param | Meaning |
+|---|---|
+| `win` | `6h`, `24h`, `7d` (default, not written), `30d` or `custom` (with `from` and `to`, ISO times). |
+| `repo`, `board` | Repeat for several. `board` is sent as the API's `workflow`; choosing repos drops boards outside them. |
+| `status`, `kind`, `q` | One status, one run kind, and the ticket number or title search. |
+| `run` | The open bar: `<repo>:<ticket>:<seq>`. Esc clears it. |
+
+Times use the browser's time zone, which is also sent as `tz`. The window's end is rounded up to the minute so a run
+created a second ago is inside it. Below `md` the timeline becomes a list grouped by day and the filters open in a sheet.

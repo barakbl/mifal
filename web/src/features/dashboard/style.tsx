@@ -1,0 +1,56 @@
+// Shared visuals: kind icons, step-role colours, board colour chip.
+import { CircleDotIcon, GitMergeIcon, GitPullRequestIcon, SearchIcon, SearchCheckIcon, type LucideIcon } from 'lucide-react'
+import type { DashLane, DashRun } from '@/lib/api/types'
+import { WORKFLOW_COLOR_CLASSES } from '@/lib/workflow-style'
+import { cn } from '@/lib/utils'
+
+export interface KindInfo { label: string; icon: LucideIcon }
+export function kindInfo(run: Pick<DashRun, 'kind' | 'feedback_kind'>): KindInfo {
+  if (run.kind === 'explore') return { label: 'Explore', icon: SearchIcon }
+  if (run.kind === 'review') return { label: 'Review', icon: SearchCheckIcon }
+  if (run.kind === 'feedback') return run.feedback_kind === 'conflict' ? { label: 'Conflict', icon: GitMergeIcon } : { label: 'PR feedback', icon: GitPullRequestIcon }
+  return { label: 'Issue', icon: CircleDotIcon }
+}
+
+export function KindIcon({ run, className }: { run: Pick<DashRun, 'kind' | 'feedback_kind'>; className?: string }) {
+  const { icon: Icon, label } = kindInfo(run)
+  return <Icon aria-label={label} role="img" className={cn('size-3.5 shrink-0', className)} />
+}
+
+/** Segment colour per agent role (checks and unknown roles get neutral tones). */
+export function roleColor(role: string | null, nodeType?: string): string {
+  switch (role) {
+    case 'planner': return 'bg-node-end'
+    case 'coder': return 'bg-node-agent'
+    case 'reviewer': return 'bg-node-join'
+    case 'explorer': return 'bg-node-start'
+    case 'researcher': return 'bg-node-research'
+    case 'repairer': return 'bg-status-warn'
+    case null: return nodeType === 'check' ? 'bg-node-check' : 'bg-muted-foreground/50'
+    default: return 'bg-muted-foreground/50'
+  }
+}
+export const roleLabel = (role: string | null, nodeType?: string) => role ?? (nodeType === 'check' ? 'check' : nodeType === 'review' ? 'user review' : (nodeType ?? 'step'))
+
+export function BoardChip({ lane, className }: { lane: Pick<DashLane, 'repo_name' | 'workflow' | 'explore'>; className?: string }) {
+  const c = WORKFLOW_COLOR_CLASSES[lane.workflow.color as keyof typeof WORKFLOW_COLOR_CLASSES] ?? WORKFLOW_COLOR_CLASSES.slate
+  return (
+    <span className={cn('inline-flex h-[18px] max-w-full items-center gap-1 rounded-full px-1.5 text-[10.5px] font-medium', c.bg, c.fg, className)}>
+      <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', c.dot)} />
+      <span className="truncate">{lane.repo_name}{lane.explore ? '' : ` / ${lane.workflow.name}`}</span>
+    </span>
+  )
+}
+
+export const laneLabel = (l: Pick<DashLane, 'issue_number' | 'explore'>) => (l.explore ? 'explore' : `#${l.issue_number}`)
+
+/** Solid bar colour per run status (the --status-* tokens, via the shared STATUS_META classes). */
+export const BAR_BG: Record<DashRun['status'], string> = {
+  queued: 'bg-status-idle/60',
+  running: 'bg-status-active',
+  waiting: 'bg-brand',
+  succeeded: 'bg-status-ok',
+  failed: 'bg-status-fail',
+  cancelled: 'bg-muted-foreground/50',
+  interrupted: 'bg-status-warn',
+}

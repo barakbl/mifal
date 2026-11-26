@@ -4,6 +4,7 @@ import { navKeyOf, repoNavItems, tabBarItems } from './app-nav'
 describe('navKeyOf', () => {
   it('maps repo pages to their section; runs count as Board, the editor as Workflows', () => {
     expect(navKeyOf('/')).toBe('overview')
+    expect(navKeyOf('/dashboard')).toBe('dashboard')
     expect(navKeyOf('/settings')).toBe('settings')
     expect(navKeyOf('/r/web')).toBe('board')
     expect(navKeyOf('/r/web/runs/42/1')).toBe('board')
@@ -19,19 +20,19 @@ describe('navKeyOf', () => {
 
 describe('nav items', () => {
   it('desktop: repo pages inside a repo, repos + global settings outside', () => {
-    expect(repoNavItems('web').map((i) => i.to)).toEqual(['/r/web', '/r/web/workflows', '/r/web/knowledge', '/r/web/logs', '/r/web/settings'])
-    expect(repoNavItems(null).map((i) => i.to)).toEqual(['/', '/settings'])
+    expect(repoNavItems('web').map((i) => i.to)).toEqual(['/r/web', '/dashboard?repo=web', '/r/web/workflows', '/r/web/knowledge', '/r/web/logs', '/r/web/settings'])
+    expect(repoNavItems(null).map((i) => i.to)).toEqual(['/', '/dashboard', '/settings'])
   })
 
   it('carries the pending knowledge count on the Knowledge item only', () => {
-    expect(repoNavItems('web', 3).map((i) => [i.key, i.badge])).toEqual([['board', undefined], ['workflows', undefined], ['knowledge', 3], ['logs', undefined], ['settings', undefined]])
+    expect(repoNavItems('web', 3).map((i) => [i.key, i.badge])).toEqual([['board', undefined], ['dashboard', undefined], ['workflows', undefined], ['knowledge', 3], ['logs', undefined], ['settings', undefined]])
     expect(tabBarItems('web', null, 2).find((i) => i.key === 'knowledge')?.badge).toBe(2)
   })
 
   it('mobile: targets the current repo, else the last repo, else only Repos + Settings', () => {
-    expect(tabBarItems('web', 'api').map((i) => i.to)).toEqual(['/', '/r/web', '/r/web/workflows', '/r/web/knowledge', '/r/web/logs', '/r/web/settings'])
+    expect(tabBarItems('web', 'api').map((i) => i.to)).toEqual(['/', '/r/web', '/dashboard?repo=web', '/r/web/workflows', '/r/web/knowledge', '/r/web/logs', '/r/web/settings'])
     // outside a repo the last repo is used for Board/Workflows; Settings is the global one (where we are)
-    expect(tabBarItems(null, 'api').map((i) => i.to)).toEqual(['/', '/r/api', '/r/api/workflows', '/r/api/knowledge', '/r/api/logs', '/settings'])
-    expect(tabBarItems(null, null).map((i) => i.to)).toEqual(['/', '/settings'])
+    expect(tabBarItems(null, 'api').map((i) => i.to)).toEqual(['/', '/r/api', '/dashboard', '/r/api/workflows', '/r/api/knowledge', '/r/api/logs', '/settings'])
+    expect(tabBarItems(null, null).map((i) => i.to)).toEqual(['/', '/dashboard', '/settings'])
   })
 })
