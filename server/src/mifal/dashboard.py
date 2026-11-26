@@ -70,6 +70,7 @@ class DashQuery:
     status: str | None = None
     kind: str | None = None
     q: str | None = None
+    reason: str | None = None
     limit: int = DEFAULT_LANE_LIMIT
 
 
@@ -84,6 +85,7 @@ def parse_time(value: str, name: str) -> datetime:
 def make_query(
     from_: str | None, to: str | None, tz: str | None, repos: list[str], workflows: list[str],
     status: str | None, kind: str | None, q: str | None, limit: int | None,
+    reason: str | None = None,
 ) -> DashQuery:
     now = datetime.now(timezone.utc)
     end = parse_time(to, "to") if to else now
@@ -101,7 +103,7 @@ def make_query(
     return DashQuery(
         from_=start, to=end, tz=zone, tz_name=name, repos=repos, workflows=workflows,
         status=status or None, kind=kind or None, q=(q or "").strip() or None,
-        limit=lanes,
+        reason=(reason or "").strip()[:200] or None, limit=lanes,
     )
 
 
@@ -141,6 +143,12 @@ def _filters(q: DashQuery) -> list[Any]:
         out.append(RunRow.status == q.status)
     if q.kind:
         out.append(RunRow.kind == q.kind)
+    if q.reason:
+        out.append(RunRow.status == "failed")
+        if q.reason == "unknown":  # the breakdown buckets failed runs without a reason under "unknown"
+            out.append(or_(col(RunRow.error_reason).is_(None), RunRow.error_reason == ""))
+        else:
+            out.append(RunRow.error_reason == q.reason)
     if q.q:
         needle = q.q.lstrip("#")
         titles = select(IssueRow.number).where(col(IssueRow.title).contains(q.q, autoescape=True))

@@ -13,6 +13,7 @@ the runs of the lanes it returns, to read their step segments.
 | `workflow` | Workflow id; repeat for several. Explore runs have no workflow, so they drop out when it is set. |
 | `status`, `kind` | One run status (`running`, `failed`, ...) or run kind (`issue`, `feedback`, `explore`, `review`). |
 | `q` | A ticket number (`12` or `#12`) or part of the ticket title (case-insensitive). |
+| `reason` | A failure reason (`step_error`, `limit:run_cost`, ...). Keeps only failed runs with that `error_reason`; `unknown` matches failed runs without one. |
 | `tz` | IANA zone for the daily `series` (default `UTC`). The client sends its own. |
 | `limit` | Most lanes to return (default 200, at most 1000). |
 
@@ -75,6 +76,7 @@ back and shared links restore it. A "Dashboard" item sits in the toolbar and the
 | `win` | `6h`, `24h`, `7d` (default, not written), `30d` or `custom` (with `from` and `to`, ISO times). |
 | `repo`, `board` | Repeat for several. `board` is sent as the API's `workflow`; choosing repos drops boards outside them. |
 | `status`, `kind`, `q` | One status, one run kind, and the ticket number or title search. |
+| `reason` | One failure reason (sent as the API's `reason`); shows as a removable chip. |
 | `run` | The open bar: `<repo>:<ticket>:<seq>`. Esc clears it. |
 
 Times use the browser's time zone, which is also sent as `tz`. The window's end is rounded up to the minute so a run
@@ -84,3 +86,18 @@ The timeline pans by drag or scroll and zooms from an hour to a week (buttons, c
 to the right edge. Clicking a bar opens the run drawer (a bottom sheet below `md`) with an Open run button to
 `/r/:repo/runs/:ticket/:seq`. Outside a repo the Dashboard item opens the unfiltered view.
 On `/dashboard` with exactly one `repo` param, the toolbar shows that repo's nav items. In the mobile tab bar, outside a repo, the Dashboard tab always opens the unfiltered view.
+
+## Panels below the timeline
+
+The panels appear only when the timeline has runs; an empty window shows the page's empty-window state instead. On touch screens a tap on a day bar shows its numbers under the chart, with a "Zoom to this day" button.
+
+Three panels follow the filters and window, and use `series` and `breakdowns` from the same response. They stack on
+mobile, and each has a loading skeleton and an empty state.
+
+- **Activity by day:** stacked bars per local day (succeeded, failed, cancelled, still running), with a Runs / Cost
+  toggle. Hover or focus a bar for the exact numbers; clicking a day zooms the timeline to it (`win=custom` with that
+  day's `from` and `to`).
+- **Failures & attention:** failure reasons ranked by count with a share bar (click one to filter by `reason`), next to
+  the runs that need you (waiting, failed, interrupted). Clicking one opens its run drawer.
+- **Where time & money go:** cost or duration by step role and by repo / board, as bars with the value and the share.
+  Clicking a repo or board adds it as a filter.

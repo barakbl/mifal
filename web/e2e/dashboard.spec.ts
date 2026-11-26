@@ -1,4 +1,4 @@
-// Dashboard e2e (issue #89). Owns alpha #15 and eta #4 (a fake run in each of two repos; eta's test check fails by design).
+// Dashboard e2e (issues #89, #90). Owns alpha #15 and eta #4 (a fake run in each of two repos; eta's test check fails by design).
 import { test, expect, type APIRequestContext } from '@playwright/test'
 import { api, rp } from './helpers'
 
@@ -49,6 +49,38 @@ test.describe('dashboard', () => {
   })
 })
 
+test.describe('dashboard panels', () => {
+  test.skip(({ isMobile }) => isMobile, 'desktop layout')
+
+  test('clicking a day zooms the timeline and clicking an attention item opens the drawer', async ({ page, request }) => {
+    await start(request, 'alpha', 15)
+    await start(request, 'eta', 4)
+    await page.goto('/dashboard')
+    await expect(page.getByTestId('activity-panel')).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByTestId('failures-panel')).toBeVisible()
+    await expect(page.getByTestId('spend-panel')).toBeVisible()
+
+    // today's bar (the last one) zooms the timeline to today; the URL carries the range and the lanes stay
+    await page.getByTestId('day-bar').last().click()
+    await expect(page).toHaveURL(/win=custom&from=.+&to=/)
+    await expect(page.locator('[data-testid="lane"][data-lane="alpha:15"]')).toBeVisible({ timeout: 30_000 })
+
+    // an item that needs you opens the run drawer
+    const item = page.getByTestId('attention-item').first()
+    await expect(item).toBeVisible({ timeout: 30_000 })
+    await item.click()
+    await expect(page.getByTestId('run-drawer')).toBeVisible()
+    await expect(page).toHaveURL(/run=/)
+    await page.keyboard.press('Escape')
+
+    // screenshots for the review, light and dark
+    for (const scheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: scheme })
+      await page.getByTestId('panels').screenshot({ path: `test-results/dashboard-panels-1440-${scheme}.png` })
+    }
+  })
+})
+
 test.describe('dashboard (mobile layout)', () => {
   test.use({ viewport: { width: 390, height: 844 } })
 
@@ -57,6 +89,11 @@ test.describe('dashboard (mobile layout)', () => {
     await expect(page.getByTestId('kpi-row')).toBeVisible()
     await expect(page.getByTestId('open-filters')).toBeVisible()
     await expect(page.getByTestId('tab-dashboard')).toBeVisible()
+    await expect(page.getByTestId('panels')).toBeVisible({ timeout: 30_000 })
+    for (const scheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: scheme })
+      await page.getByTestId('panels').screenshot({ path: `test-results/dashboard-panels-390-${scheme}.png` })
+    }
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)
     expect(overflow).toBe(false)
   })

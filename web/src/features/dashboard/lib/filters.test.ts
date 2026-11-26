@@ -11,9 +11,9 @@ describe('dashboard filters <-> URL', () => {
   })
 
   it('round-trips every field', () => {
-    const qs = 'win=30d&repo=a&repo=b&board=default&board=docs&status=failed&kind=issue&q=login&run=a%3A12%3A2'
+    const qs = 'win=30d&repo=a&repo=b&board=default&board=docs&status=failed&kind=issue&q=login&reason=limit%3Arun_cost&run=a%3A12%3A2'
     const f = parseFilters(new URLSearchParams(qs))
-    expect(f).toMatchObject({ win: '30d', repos: ['a', 'b'], boards: ['default', 'docs'], status: 'failed', kind: 'issue', q: 'login', run: 'a:12:2' })
+    expect(f).toMatchObject({ win: '30d', repos: ['a', 'b'], boards: ['default', 'docs'], status: 'failed', kind: 'issue', q: 'login', reason: 'limit:run_cost', run: 'a:12:2' })
     expect(roundTrip(qs)).toBe(qs)
   })
 

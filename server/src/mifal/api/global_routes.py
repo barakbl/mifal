@@ -63,10 +63,11 @@ def get_dashboard(
     q: str | None = None,
     tz: str | None = None,
     limit: int | None = None,
+    reason: str | None = None,
 ) -> DashboardResponse:
     """Runs of every registered repo in one payload: lanes, KPIs (with the previous window), series, breakdowns."""
     try:
-        query = dashboard_mod.make_query(from_, to, tz, repo or [], workflow or [], status, kind, q, limit)
+        query = dashboard_mod.make_query(from_, to, tz, repo or [], workflow or [], status, kind, q, limit, reason)
     except dashboard_mod.DashboardError as exc:
         raise HTTPException(422, str(exc)) from exc
     return dashboard_mod.build_dashboard(get_hub(request), query)

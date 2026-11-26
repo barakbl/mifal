@@ -118,6 +118,64 @@ describe('DashboardPage', () => {
     await waitFor(() => expect(router.state.location.search).toBe(''))
   })
 
+  it('shows the three panels below the timeline, and a skeleton while loading', async () => {
+    m.getDashboard.mockReturnValue(new Promise(() => {}))
+    const { unmount } = open()
+    expect(screen.getByTestId('panels-skeleton')).toBeInTheDocument()
+    unmount()
+    m.getDashboard.mockResolvedValue(makeDashboard())
+    open()
+    expect(await screen.findByTestId('activity-panel')).toBeInTheDocument()
+    expect(screen.getByTestId('failures-panel')).toBeInTheDocument()
+    expect(screen.getByTestId('spend-panel')).toBeInTheDocument()
+  })
+
+  it('clicking a day zooms the timeline to that day in the URL and refetches', async () => {
+    m.getDashboard.mockResolvedValue(makeDashboard())
+    const { router } = open()
+    const bars = await screen.findAllByTestId('day-bar')
+    await userEvent.click(bars[0])
+    const sp = new URLSearchParams(router.state.location.search)
+    expect(sp.get('win')).toBe('custom')
+    const from = new Date(sp.get('from')!)
+    expect(from.getFullYear()).toBe(2026)
+    expect(from.getDate()).toBe(1)
+    expect(from.getHours()).toBe(0)
+    expect(Date.parse(sp.get('to')!) - from.getTime()).toBeGreaterThanOrEqual(23 * 3_600_000)
+    await waitFor(() => expect(m.getDashboard.mock.calls.at(-1)![0].from).toBe(sp.get('from')))
+  })
+
+  it('clicking a failure reason filters the page (chip, URL and API param); clicking it again clears it', async () => {
+    m.getDashboard.mockResolvedValue(makeDashboard())
+    const { router } = open()
+    const rows = await screen.findAllByTestId('reason-row')
+    await userEvent.click(rows[0])
+    expect(router.state.location.search).toBe('?reason=retries_exhausted')
+    expect(await screen.findByTestId('chip-reason-retries_exhausted')).toBeInTheDocument()
+    await waitFor(() => expect(m.getDashboard.mock.calls.at(-1)![0].reason).toBe('retries_exhausted'))
+    await userEvent.click(screen.getAllByTestId('reason-row')[0])
+    await waitFor(() => expect(router.state.location.search).toBe(''))
+  })
+
+  it('clicking an attention item opens the drawer for that run', async () => {
+    m.getDashboard.mockResolvedValue(makeDashboard())
+    const { router } = open()
+    await userEvent.click(await screen.findByTestId('attention-item'))
+    expect(router.state.location.search).toBe('?run=widgets%3A12%3A1')
+    expect(await screen.findByTestId('run-drawer')).toBeInTheDocument()
+  })
+
+  it('clicking a repo or a board in the spend panel adds it as a filter', async () => {
+    m.getDashboard.mockResolvedValue(makeDashboard())
+    const { router } = open()
+    const places = await screen.findByTestId('spend-places')
+    await userEvent.click(within(places).getByTestId('spend-row'))
+    expect(router.state.location.search).toBe('?repo=widgets')
+    await userEvent.click(screen.getByTestId('spend-where-boards'))
+    await userEvent.click(within(screen.getByTestId('spend-places')).getByTestId('spend-row'))
+    await waitFor(() => expect(router.state.location.search).toBe('?repo=widgets&board=default'))
+  })
+
   it('on mobile the timeline is a list grouped by day and the filters live in a sheet', async () => {
     window.matchMedia = ((q: string) => ({ matches: q.includes('max-width: 767px'), media: q, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia
     m.getDashboard.mockResolvedValue(makeDashboard())
