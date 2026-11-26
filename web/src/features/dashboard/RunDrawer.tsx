@@ -14,13 +14,15 @@ import { BoardChip, KindIcon, kindInfo, laneLabel, roleColor, roleLabel } from '
 
 export const runHref = (lane: Pick<DashLane, 'repo' | 'key'>, seq: number) => repoPath(lane.repo, `/runs/${encodeURIComponent(laneTicket(lane))}/${seq}`)
 
+const isHttp = (u: string) => /^https?:\/\//i.test(u)
+
 function PrBadge({ pr }: { pr: DashPr }) {
   const merged = pr.state === 'merged'
   const closed = pr.state === 'closed'
   const Icon = merged ? GitMergeIcon : closed ? GitPullRequestClosedIcon : GitPullRequestIcon
   return (
     <a
-      href={pr.url}
+      href={isHttp(pr.url) ? pr.url : undefined}
       target="_blank"
       rel="noreferrer"
       data-testid="drawer-pr"

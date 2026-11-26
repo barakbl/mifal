@@ -1,4 +1,4 @@
-# API: dashboard
+# Dashboard
 
 `GET /api/dashboard` returns every registered repo's runs in one payload, computed on the server. The dashboard page and
 its panels read only this endpoint. It queries each repo's SQLite run index (`runs` table). It opens `run.json` only for
@@ -79,3 +79,7 @@ back and shared links restore it. A "Dashboard" item sits in the toolbar and the
 
 Times use the browser's time zone, which is also sent as `tz`. The window's end is rounded up to the minute so a run
 created a second ago is inside it. Below `md` the timeline becomes a list grouped by day and the filters open in a sheet.
+
+The timeline pans by drag or scroll and zooms from an hour to a week (buttons, ctrl+wheel, pinch); "Jump to now" returns
+to the right edge. Clicking a bar opens the run drawer (a bottom sheet below `md`) with an Open run button to
+`/r/:repo/runs/:ticket/:seq`. Outside a repo the Dashboard item opens the unfiltered view.

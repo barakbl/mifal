@@ -24,7 +24,7 @@ export function MobileList({ lanes, now, selected, onSelect }: { lanes: DashLane
     <div data-testid="mobile-list" className="flex flex-col gap-4">
       {groups.map((g) => (
         <section key={g.day} aria-label={g.label}>
-          <h2 className="sticky top-0 z-10 -mx-1 bg-background/90 px-1 py-1.5 text-xs font-semibold text-muted-foreground backdrop-blur">{g.label}</h2>
+          <h2 className="sticky top-14 z-10 -mx-1 bg-background/90 px-1 py-1.5 text-xs font-semibold text-muted-foreground backdrop-blur">{g.label}</h2>
           <ul className="overflow-hidden rounded-xl border bg-card">
             {g.items.map(({ lane, run }) => {
               const key = `${lane.repo}:${laneTicket(lane)}:${run.seq}`

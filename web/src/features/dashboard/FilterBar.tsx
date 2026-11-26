@@ -60,6 +60,7 @@ function WindowPicker({ filters, onChange }: Pick<Props, 'filters' | 'onChange'>
           <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">To (local time)
             <input type="datetime-local" value={to} onChange={(e) => setTo(e.target.value)} className={FIELD} data-testid="custom-to" />
           </label>
+          {!valid && <p role="alert" className="text-xs text-status-fail">From must be before To.</p>}
           <Button
             disabled={!valid}
             onClick={() => {

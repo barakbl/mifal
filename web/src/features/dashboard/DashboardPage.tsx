@@ -1,6 +1,7 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useCallback, useMemo } from 'react'
 import { useSearchParams } from 'react-router'
+import { Button } from '@/components/ui/button'
 import { SiteHeader } from '@/components/site-header'
 import { TAB_BAR_PAD } from '@/components/mobile-tab-bar'
 import { useIsMobile } from '@/hooks/use-mobile'
@@ -67,6 +68,8 @@ export default function DashboardPage() {
   const win = windowMs(filters, ceilMinute(now))
   const filtered = filters.repos.length + filters.boards.length > 0 || !!filters.status || !!filters.kind || !!filters.q
   const showError = q.isError && !data
+  const staleError = q.isError && !!data
+  const missingSel = !!data && !!sel && !selRun && !q.isFetching
 
   return (
     <div className={cn('min-h-dvh', TAB_BAR_PAD)}>
@@ -91,6 +94,18 @@ export default function DashboardPage() {
           </>
         ) : (
           <>
+            {staleError && (
+              <div role="alert" data-testid="dashboard-stale" className="flex items-center gap-3 rounded-lg border border-status-warn/40 bg-status-warn/10 px-3 py-2 text-sm">
+                <span className="min-w-0 flex-1">Couldn't refresh. Showing data from {new Date(q.dataUpdatedAt).toLocaleTimeString()}.</span>
+                <Button size="sm" variant="outline" onClick={() => void q.refetch()} disabled={q.isFetching}>Retry</Button>
+              </div>
+            )}
+            {missingSel && (
+              <div role="status" data-testid="dashboard-missing-run" className="flex items-center gap-3 rounded-lg border bg-muted/40 px-3 py-2 text-sm">
+                <span className="min-w-0 flex-1">That run is outside this view.</span>
+                <Button size="sm" variant="outline" onClick={() => update({ run: null })}>Clear</Button>
+              </div>
+            )}
             <KpiRow data={data} />
             {data.truncated && <TruncatedHint shown={data.lanes.length} total={data.total_lanes} />}
             {data.lanes.length === 0 ? (

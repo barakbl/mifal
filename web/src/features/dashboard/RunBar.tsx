@@ -44,9 +44,10 @@ export const RunBar = memo(function RunBar({ lane, run, x, w, now, selected, act
       onFocus={(e) => onActive(lane, run, e.currentTarget)}
       onBlur={() => onActive(lane, run, null)}
       className={cn(
-        'absolute top-1/2 flex h-6 -translate-y-1/2 items-center gap-1 overflow-hidden rounded-md text-left text-[11px] font-medium text-white outline-none',
+        'absolute top-1/2 flex h-6 -translate-y-1/2 items-center gap-1 overflow-hidden rounded-md text-left text-[11px] font-medium outline-none',
         'ring-offset-1 ring-offset-background transition-shadow hover:brightness-110 focus-visible:ring-2 focus-visible:ring-ring',
         BAR_BG[run.status],
+        run.status === 'waiting' ? 'text-black/80' : 'text-white dark:text-background',
         selected && 'ring-2 ring-foreground',
         live && 'motion-safe:transition-[width] motion-safe:duration-1000 motion-safe:ease-linear',
       )}
@@ -65,8 +66,8 @@ export const RunBar = memo(function RunBar({ lane, run, x, w, now, selected, act
         />
       ))}
       {w >= 30 && !active && (
-        <span className="relative flex min-w-0 items-center gap-1 px-1.5 [text-shadow:0_0_2px_rgb(0_0_0/0.35)]">
-          <StatusIcon status={run.status} className="size-3 text-white" />
+        <span className="relative flex min-w-0 items-center gap-1 px-1.5">
+          <StatusIcon status={run.status} className="size-3 text-current" />
           {w >= 64 && <KindIcon run={run} className="size-3" />}
           {w >= 96 && <span className="truncate tabular-nums">{kindInfo(run).label} #{run.seq}</span>}
         </span>

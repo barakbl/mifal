@@ -1,5 +1,5 @@
 import { BookOpenIcon, ChartNoAxesGanttIcon, KanbanSquareIcon, ScrollTextIcon, LayoutGridIcon, SettingsIcon, WorkflowIcon, type LucideIcon } from 'lucide-react'
-import { Link, useLocation } from 'react-router'
+import { Link, useLocation, useSearchParams } from 'react-router'
 import { repoPath, useOptionalRepoId, useRepos } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 
@@ -91,7 +91,11 @@ export function NavBadge({ count, className }: { count: number; className?: stri
 /** Primary navigation in the desktop header. */
 export function AppNav({ className }: { className?: string }) {
   const { pathname } = useLocation()
-  const repo = useOptionalRepoId()
+  const routeRepo = useOptionalRepoId()
+  const [search] = useSearchParams()
+  // the dashboard is global but opened from a repo with ?repo=<id>: keep that repo's nav
+  const dashRepos = pathname === '/dashboard' ? search.getAll('repo') : []
+  const repo = routeRepo ?? (dashRepos.length === 1 ? dashRepos[0] : null)
   const section = navKeyOf(pathname)
   const pending = usePendingKnowledge(repo)
   return (

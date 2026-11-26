@@ -19,8 +19,8 @@ export function DeltaChip({ d, what, className }: { d: Delta; what: string; clas
       title="Against the previous window of the same length"
       className={cn(
         'inline-flex h-5 items-center gap-0.5 rounded-full px-1.5 text-[11px] font-medium tabular-nums',
-        d.tone === 'good' && 'bg-status-ok/12 text-status-ok',
-        d.tone === 'bad' && 'bg-status-fail/12 text-status-fail',
+        d.tone === 'good' && 'bg-status-ok/12 text-foreground [&_svg]:text-status-ok',
+        d.tone === 'bad' && 'bg-status-fail/12 text-foreground [&_svg]:text-status-fail',
         d.tone === 'neutral' && 'bg-muted text-muted-foreground',
         className,
       )}
