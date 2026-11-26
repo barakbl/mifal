@@ -25,7 +25,7 @@ folder; under pytest `brain.py` refuses any other location (like `claude_memory.
 ```
 
 Note frontmatter: `type` (hub, how-to-run, gotcha, convention, decision, topic, note), `repos`, `sources` (raw ids),
-`verified`, `updated`, `team`. Notes link with `[[wikilinks]]`.
+`verified`, `updated`, `team`, `why` and `solves` (one or two plain sentences each for the human reviewer, shown on the pending card as "Why it was added" and "What it solves"). Notes link with `[[wikilinks]]`.
 
 ## 2. The brain is the source of truth
 

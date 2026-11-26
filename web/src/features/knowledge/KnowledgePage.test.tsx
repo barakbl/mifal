@@ -59,8 +59,8 @@ describe('Knowledge page: the pending diff', () => {
     expect(within(card).getByTestId('note-solves')).toHaveTextContent('What it solves')
     expect(within(card).getByTestId('note-solves')).toHaveTextContent(UV.solves)
     const b = screen.getByTestId(`pending-${bare.id}`)
-    expect(within(b).getByTestId('note-why')).toHaveTextContent('No explanation was recorded for this note.')
-    expect(within(b).getByTestId('note-solves')).toHaveTextContent('No explanation was recorded for this note.')
+    expect(within(b).getByTestId('note-explain-missing')).toHaveTextContent('No explanation was recorded for this note.')
+    expect(within(b).queryByTestId('note-why')).toBeNull()
   })
 
   it('approves with an unticked note and its reason', async () => {
