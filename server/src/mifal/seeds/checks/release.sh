@@ -33,7 +33,7 @@ if [ -n "${MIFAL_TICKET:-}" ]; then
     exit 0
   fi
 fi
-issue_tag="$(printf '%s\n' "$issue_text" | grep -oE 'v?[0-9]+\.[0-9]+\.[0-9]+[A-Za-z0-9._+-]*' | head -n 1)"
+issue_tag="$(printf '%s\n' "$issue_text" | grep -oE 'v?[0-9]+\.[0-9]+\.[0-9]+[A-Za-z0-9._+-]*' | head -n 1 | sed -E 's/[._+-]+$//')"
 if [ -z "$issue_tag" ]; then
   emit "fail" "The issue names no release tag (for example v1.4.0)" "" "environment"
   exit 0

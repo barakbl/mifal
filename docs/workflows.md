@@ -68,7 +68,10 @@ binding; this file is the contract every builder works against.
 
 Type `release`, template `changelog-release`: Start → Release writer → Create release (check) → End. An issue
 labelled `mifal:ready` and claimed by it names the tag in its title or body (for example "Release v1.4.0"); with no
-tag the check fails (environment). The Release writer (`agent-release.md`, Haiku) collects what was merged since the previous tag
+tag the check fails (environment). The tag is the issue's first version-like token (trailing punctuation dropped), so
+"bump from 1.2.3 to v1.4.0" asks for `1.2.3`. An environment failure goes to the repair and environment-review flow
+(see `docs/repo-knowledge.md`); only a missing CHANGELOG, a missing heading or a tag mismatch loops back to the
+Release writer, at most 2 times. The Release writer (`agent-release.md`, Haiku) collects what was merged since the previous tag
 (`git describe --tags --abbrev=0`, `git log`) and writes a `## [<tag>] - <date>` entry at the top of `CHANGELOG.md`,
 creating the file when missing. The check `release.sh` (agents cannot run the GitHub CLI) reads the tag from the issue
 itself, fails unless the top entry is for that same tag, and creates the GitHub release with that entry as the
