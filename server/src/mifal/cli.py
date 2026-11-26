@@ -454,17 +454,21 @@ def brain_search(
     query: Annotated[str, typer.Argument(help="Words to search for.")],
     repo: Annotated[Optional[str], typer.Option("--repo", help="owner/name: only that repo's notes and topics/.")] = None,
     limit: Annotated[int, typer.Option(help="Maximum hits.")] = 8,
+    vault_dir: Annotated[Optional[str], typer.Option("--vault", help="The brain folder (default: the configured one).")] = None,
     home: HomeOpt = None,
 ) -> None:
     """Full-text search of the merged notes; with --repo only its folder, topics/ and index.md are searched."""
     from . import brain, brain_index
 
-    setting = ""
-    try:
-        setting = load_global_settings(_open_home(home)).brain_dir
-    except Exception:  # noqa: BLE001 - no home yet: the env var or default decides
-        pass
-    vault = brain.Vault(brain.brain_dir(setting))
+    if vault_dir:
+        vault = brain.Vault(Path(vault_dir))
+    else:
+        setting = ""
+        try:
+            setting = load_global_settings(_open_home(home)).brain_dir
+        except Exception:  # noqa: BLE001 - no home yet: the env var or default decides
+            pass
+        vault = brain.Vault(brain.brain_dir(setting))
     if not (vault.path / ".git").exists():
         typer.echo(f"No brain at {vault.path} yet.", err=True)
         raise typer.Exit(1)

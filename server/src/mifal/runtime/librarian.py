@@ -56,6 +56,9 @@ SYSTEM_PROMPT = (
     "- Raw entries are sources, not notes: read them from the brief, never edit them.\n"
     "- One fact per note under repos/<owner>/<name>/{gotchas,conventions,decisions}/ or topics/. Merge with an existing "
     "note instead of duplicating it. Put the raw entry ids in `sources`.\n"
+    "- Write ONLY to repos/<owner>/<name>/{gotchas,conventions,decisions}/, topics/, repos/<owner>/<name>/_hub.md, "
+    "index.md and log.md. Never at the vault root and never in a top-level gotchas/ folder: any other path is rejected "
+    "and removed before the commit.\n"
     "- Keep repos/<owner>/<name>/_hub.md (the briefing agents read first) UNDER 1,500 words: rewrite it, do not append.\n"
     "- Every note must be linked from index.md (`[[link]]`, type, one-line summary) and have at least one backlink.\n"
     "- Append one line to log.md for what you changed and why.\n"
@@ -116,6 +119,10 @@ def _redactor(env: ExecEnv) -> Redactor:
 def build_brief(vault: Vault, repo: str, entries: list[BrainRawEntry], problems: list[str]) -> str:
     hub = vault.read_note(f"repos/{repo}/_hub.md")
     parts = [f"# Update the brain for {repo}", f"Repo: {repo}", f"Hub: repos/{repo}/_hub.md ({HUB_MAX_WORDS} words max)"]
+    parts.append(
+        f"Write only to `repos/{repo}/gotchas/`, `repos/{repo}/conventions/`, `repos/{repo}/decisions/`, `topics/`, "
+        f"`repos/{repo}/_hub.md`, `index.md` and `log.md`. A note written anywhere else is rejected and removed."
+    )
     parts.append("## BRAIN.md\n" + vault.read_note("BRAIN.md")[:4000])
     parts.append("## index.md\n" + vault.read_note("index.md")[:8000])
     parts.append("## Current _hub.md\n" + (hub[:8000] or "(none yet: create it)"))
@@ -246,11 +253,22 @@ async def _run_locked(env: ExecEnv, vault: Vault, repo: str, mode: str) -> Libra
             if result.status != "ok":
                 raise RuntimeError(result.error or f"The librarian ended with status {result.status}")
             red.write_text(run_dir / OUTPUT_MD, result.text)
-            if _hub_words(wt, repo) <= HUB_MAX_WORDS:
+            strays = await asyncio.to_thread(brain.stray_notes, vault, wt, repo)
+            hub_over = _hub_words(wt, repo) > HUB_MAX_WORDS
+            if not hub_over and not strays:
                 break
-            prompt += f"\n\nThe _hub.md you wrote is over {HUB_MAX_WORDS} words. Shorten it now."
+            if hub_over:
+                prompt += f"\n\nThe _hub.md you wrote is over {HUB_MAX_WORDS} words. Shorten it now."
+            if strays:
+                prompt += (
+                    "\n\nYou wrote these files outside the allowed folders: " + ", ".join(strays) + ". Move each to "
+                    f"repos/{repo}/{{gotchas,conventions,decisions}}/ or topics/ (and delete the stray file)."
+                )
     finally:
         writer.close()
+    removed = await asyncio.to_thread(brain.remove_strays, vault, wt, repo)
+    if removed:
+        log.warning("librarian for %s wrote outside the allowed folders; removed: %s", repo, ", ".join(removed))
     await asyncio.to_thread(_enforce_hub_cap, wt, repo)
     await asyncio.to_thread(_redact_changed, vault, wt, red)
     committed = await asyncio.to_thread(vault.commit_pending, f"Librarian: {repo} ({len(entries)} raw entries)")
