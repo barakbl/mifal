@@ -117,12 +117,12 @@ def flow_columns(graph: WorkflowGraph) -> list[BoardColumn]:
     return columns
 
 
-def board_columns(flow: list[BoardColumn]) -> list[BoardColumn]:
+def board_columns(flow: list[BoardColumn], done_title: str = "Done") -> list[BoardColumn]:
     return [
         BoardColumn(id="backlog", kind="backlog", title="Backlog"),
         BoardColumn(id="ready", kind="ready", title="Ready"),
         *flow,
-        BoardColumn(id="done", kind="done", title="Done"),
+        BoardColumn(id="done", kind="done", title=done_title),
         BoardColumn(id="failed", kind="failed", title="Failed"),
     ]
 
@@ -289,7 +289,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
         raise WorkflowInactive(workflow_id)
     status = runtime.status()
     graph = version.graph
-    columns = board_columns(flow_columns(graph))
+    columns = board_columns(flow_columns(graph), done_title="Merge" if meta.type == "dev" else "Done")
     column_by_id = {c.id: c for c in columns}
     flow = [c for c in columns if c.kind in ("node", "group", "review")]
     trigger = trigger_label(graph)
