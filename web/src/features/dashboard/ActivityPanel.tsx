@@ -19,9 +19,11 @@ export function dayDescription(d: DashDay): string {
   return `${dayLabel(d.date)}: ${n} ${n === 1 ? 'run' : 'runs'} (${d.succeeded} succeeded, ${d.failed} failed, ${d.cancelled} cancelled, ${d.other} still running), ${formatCost(d.cost_usd)}`
 }
 
-export function ActivityPanel({ series, onZoomDay }: { series: DashDay[]; onZoomDay: (date: string) => void }) {
+export function ActivityPanel({ series, onZoomDay, customWindow = false, onResetWindow }: { series: DashDay[]; onZoomDay: (date: string) => void; customWindow?: boolean; onResetWindow?: () => void }) {
   const [metric, setMetric] = useState<DayMetric>('runs')
   const [active, setActive] = useState<string | null>(null)
+  // touch: the first tap selects a day (its numbers show below the chart), a button then zooms
+  const [picked, setPicked] = useState<string | null>(null)
   const empty = series.length === 0 || series.every((d) => dayRuns(d) === 0 && d.cost_usd === 0)
   const mobile = useIsMobile()
   const peak = Math.max(0, ...series.map((d) => dayValue(d, metric)))
@@ -30,6 +32,7 @@ export function ActivityPanel({ series, onZoomDay }: { series: DashDay[]; onZoom
   const fmt = (v: number) => (metric === 'cost' ? formatCost(v) : String(Math.round(v)))
   const step = Math.max(1, Math.ceil(series.length / (mobile ? 3 : 8)))
   const hovered = series.find((d) => d.date === active) ?? null
+  const pickedDay = mobile ? series.find((d) => d.date === picked) ?? null : null
 
   return (
     <PanelShell
@@ -37,7 +40,9 @@ export function ActivityPanel({ series, onZoomDay }: { series: DashDay[]; onZoom
       title="Activity by day"
       hint="Local days. Click a day to zoom the timeline to it."
       className="md:col-span-2 xl:col-span-3"
-      action={<SegToggle label="Show" testid="activity-toggle" value={metric} onChange={setMetric} options={[{ value: 'runs', label: 'Runs' }, { value: 'cost', label: 'Cost' }]} />}
+      action={<div className="flex items-center gap-2">{customWindow && onResetWindow && (
+        <button type="button" data-testid="activity-back" onClick={onResetWindow} className="inline-flex h-7 items-center rounded-md border px-2 text-xs outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring max-md:h-9">Back to default window</button>
+      )}<SegToggle label="Show" testid="activity-toggle" value={metric} onChange={setMetric} options={[{ value: 'runs', label: 'Runs' }, { value: 'cost', label: 'Cost' }]} /></div>}
     >
       {empty ? (
         <PanelEmpty testid="activity-empty">No runs on any day in this window.</PanelEmpty>
@@ -64,12 +69,12 @@ export function ActivityPanel({ series, onZoomDay }: { series: DashDay[]; onZoom
                       data-testid="day-bar"
                       data-date={d.date}
                       aria-label={dayDescription(d)}
-                      onClick={() => onZoomDay(d.date)}
+                      onClick={() => (mobile ? setPicked(d.date) : onZoomDay(d.date))}
                       onMouseEnter={() => setActive(d.date)}
                       onMouseLeave={() => setActive((a) => (a === d.date ? null : a))}
                       onFocus={() => setActive(d.date)}
                       onBlur={() => setActive((a) => (a === d.date ? null : a))}
-                      className={cn('group relative flex h-full min-w-0 flex-1 cursor-pointer items-end rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring', active === d.date && 'bg-muted/60')}
+                      className={cn('group relative flex h-full min-w-0 flex-1 cursor-pointer items-end rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring', (active === d.date || picked === d.date) && 'bg-muted/60')}
                     >
                       <span className="flex w-full flex-col-reverse overflow-hidden rounded-t-[3px]" style={{ height: `${frac * 100}%`, minHeight: frac > 0 ? 2 : 0 }}>
                         {metric === 'cost' ? (
@@ -90,7 +95,7 @@ export function ActivityPanel({ series, onZoomDay }: { series: DashDay[]; onZoom
               </div>
               {hovered && (
                 <div
-                  role="status"
+                  aria-hidden
                   data-testid="day-tooltip"
                   className="pointer-events-none absolute top-0 z-10 w-max max-w-56 -translate-x-1/2 rounded-lg border bg-popover px-2.5 py-1.5 text-xs tabular-nums shadow-md"
                   style={{ left: `clamp(7rem, ${((series.indexOf(hovered) + 0.5) / series.length) * 100}%, calc(100% - 7rem))` }}
@@ -117,6 +122,12 @@ export function ActivityPanel({ series, onZoomDay }: { series: DashDay[]; onZoom
               ))}
             </div>
           </div>
+          {pickedDay && (
+            <div data-testid="day-details" className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/60 px-3 py-2 text-xs tabular-nums">
+              <span>{dayDescription(pickedDay)}</span>
+              <button type="button" data-testid="day-zoom" onClick={() => onZoomDay(pickedDay.date)} className="inline-flex h-9 items-center rounded-md border bg-background px-3 font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring">Zoom to this day</button>
+            </div>
+          )}
           {metric === 'runs' && (
             <ul aria-label="Legend" className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
               {OUTCOMES.map((o) => (

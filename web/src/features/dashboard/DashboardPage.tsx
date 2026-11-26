@@ -154,7 +154,7 @@ export default function DashboardPage() {
             )}
             {data.lanes.length > 0 && (
               <div data-testid="panels" className="grid min-w-0 gap-4 md:grid-cols-2 xl:grid-cols-3">
-                <ActivityPanel series={data.series} onZoomDay={zoomDay} />
+                <ActivityPanel series={data.series} onZoomDay={zoomDay} customWindow={filters.win === 'custom'} onResetWindow={() => update({ win: emptyFilters().win, from: null, to: null })} />
                 <FailuresPanel
                   reasons={data.breakdowns.failure_reasons}
                   attention={data.breakdowns.attention}

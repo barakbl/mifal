@@ -27,6 +27,11 @@ export function FailuresPanel({ reasons, attention, activeReason, now, onReason,
       <div className="grid min-w-0 gap-5 lg:grid-cols-2">
         <div className="min-w-0">
           <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">Failure reasons</h3>
+          {activeReason && (
+            <p data-testid="reason-hint" className="mb-2 text-xs text-muted-foreground">
+              Showing only <span className="font-mono text-foreground">{activeReason}</span>. Click it again to clear.
+            </p>
+          )}
           {shares.length === 0 ? (
             <PanelEmpty testid="reasons-empty">No failures in this window.</PanelEmpty>
           ) : (
@@ -80,7 +85,7 @@ export function FailuresPanel({ reasons, attention, activeReason, now, onReason,
                         <span className="block truncate text-sm">{name}</span>
                         <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
                           <span className="inline-flex h-[18px] max-w-full items-center rounded-full bg-muted px-1.5 text-[10.5px] font-medium text-foreground/80"><span className="truncate">{a.repo_name}</span></span>
-                          <span className={meta.cls}>{meta.label}</span>
+                          <span className="text-foreground">{meta.label}</span>
                           {a.reason && <span className="font-mono">{a.reason}</span>}
                         </span>
                       </span>

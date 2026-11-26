@@ -298,6 +298,13 @@ def test_reason_filter_keeps_only_failed_runs_with_that_reason(client, two):
     assert set(lane_ids(dash(client, reason="nope"))) == set()
 
 
+def test_reason_filter_unknown_matches_failed_runs_without_a_reason(client, two):
+    a, _ = two
+    mk(a, "1", 1, "failed", t(9), t(9, 13))
+    mk(a, "2", 1, "failed", t(9), t(9, 13), error="step_error")
+    assert set(lane_ids(dash(client, reason="unknown"))) == {"test:1"}
+
+
 def test_kpis_previous_window_and_success_pct(client, two):
     a, b = two
     # current window t(8)-t(15): 2 succeeded, 1 failed, 1 cancelled, 1 still running

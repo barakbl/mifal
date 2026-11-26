@@ -43,6 +43,13 @@ describe('ActivityPanel', () => {
     expect(bars[0].querySelector('[data-outcome]')).toBeNull()
   })
 
+  it('offers a way back from a custom window', async () => {
+    const onReset = vi.fn()
+    render(<ActivityPanel series={d.series} onZoomDay={() => {}} customWindow onResetWindow={onReset} />)
+    await userEvent.click(screen.getByTestId('activity-back'))
+    expect(onReset).toHaveBeenCalled()
+  })
+
   it('has an empty state', () => {
     render(<ActivityPanel series={[]} onZoomDay={() => {}} />)
     expect(screen.getByTestId('activity-empty')).toBeInTheDocument()

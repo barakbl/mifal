@@ -103,7 +103,7 @@ def make_query(
     return DashQuery(
         from_=start, to=end, tz=zone, tz_name=name, repos=repos, workflows=workflows,
         status=status or None, kind=kind or None, q=(q or "").strip() or None,
-        reason=(reason or "").strip() or None, limit=lanes,
+        reason=(reason or "").strip()[:200] or None, limit=lanes,
     )
 
 
@@ -145,7 +145,10 @@ def _filters(q: DashQuery) -> list[Any]:
         out.append(RunRow.kind == q.kind)
     if q.reason:
         out.append(RunRow.status == "failed")
-        out.append(RunRow.error_reason == q.reason)
+        if q.reason == "unknown":  # the breakdown buckets failed runs without a reason under "unknown"
+            out.append(or_(col(RunRow.error_reason).is_(None), RunRow.error_reason == ""))
+        else:
+            out.append(RunRow.error_reason == q.reason)
     if q.q:
         needle = q.q.lstrip("#")
         titles = select(IssueRow.number).where(col(IssueRow.title).contains(q.q, autoescape=True))
