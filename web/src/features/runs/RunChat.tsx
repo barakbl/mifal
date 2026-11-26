@@ -15,31 +15,34 @@ interface ActionState { action: RunChatAction; status: ActionStatus; error?: str
 interface Item { role: 'user' | 'assistant'; content: string; actions?: ActionState[]; error?: boolean }
 
 const SUGGESTIONS = ['What failed and what needs fixing?', 'Retry this run', 'Open a research ticket about this failure']
+const RESEARCH_SUGGESTIONS = ['Summarise the key findings', 'Create tickets from this research', 'What are the biggest open questions?']
 
 export interface RunChatProps {
   ticket: string
   seq: number
   /** switch to the run a confirmed retry queued */
   onSelectSeq: (seq: number) => void
+  /** a finished deep-research run: chat about the document and create tickets from it */
+  research?: boolean
 }
 
 /** Chat with the run's orchestrator. It only proposes actions; nothing runs until the person confirms the card. */
-export function RunChat({ ticket, seq, onSelectSeq }: RunChatProps) {
+export function RunChat({ ticket, seq, onSelectSeq, research }: RunChatProps) {
   const [open, setOpen] = useState(false)
   return (
     <section data-testid="run-chat" aria-label="Run chat">
       {!open ? (
         <Button variant="outline" size="sm" onClick={() => setOpen(true)} data-testid="run-chat-open">
-          <MessageSquareIcon /> Ask about this run
+          <MessageSquareIcon /> {research ? 'Chat about this research' : 'Ask about this run'}
         </Button>
       ) : (
-        <ChatPanel ticket={ticket} seq={seq} onSelectSeq={onSelectSeq} onClose={() => setOpen(false)} />
+        <ChatPanel ticket={ticket} seq={seq} onSelectSeq={onSelectSeq} research={research} onClose={() => setOpen(false)} />
       )}
     </section>
   )
 }
 
-function ChatPanel({ ticket, seq, onSelectSeq, onClose }: RunChatProps & { onClose: () => void }) {
+function ChatPanel({ ticket, seq, onSelectSeq, research, onClose }: RunChatProps & { onClose: () => void }) {
   const repo = useRepoId()
   const qc = useQueryClient()
   const chat = useRunChat(ticket, seq)
@@ -96,15 +99,15 @@ function ChatPanel({ ticket, seq, onSelectSeq, onClose }: RunChatProps & { onClo
     <div className="flex flex-col overflow-hidden rounded-xl border bg-card" data-testid="run-chat-panel">
       <header className="flex items-center gap-2 border-b px-3 py-2">
         <BotIcon className="size-4 text-muted-foreground" aria-hidden />
-        <h2 className="text-sm font-medium">Ask about this run</h2>
+        <h2 className="text-sm font-medium">{research ? 'Chat about this research' : 'Ask about this run'}</h2>
         <Button variant="ghost" size="icon-sm" className="ml-auto" onClick={onClose} aria-label="Close chat"><XIcon /></Button>
       </header>
       <div role="log" aria-live="polite" aria-label="Conversation" className="flex max-h-[min(28rem,60dvh)] min-h-24 flex-col gap-3 overflow-y-auto p-3">
         {items.length === 0 && (
           <div className="space-y-2">
-            <p className="text-sm text-muted-foreground">Ask what failed, retry the run, or open a research ticket. Anything that changes something asks you first.</p>
+            <p className="text-sm text-muted-foreground">{research ? 'Ask about the findings, or have tickets drafted from them. Tickets go to the Backlog and only after you confirm.' : 'Ask what failed, retry the run, or open a research ticket. Anything that changes something asks you first.'}</p>
             <div className="flex flex-wrap gap-1.5">
-              {SUGGESTIONS.map((s) => (
+              {(research ? RESEARCH_SUGGESTIONS : SUGGESTIONS).map((s) => (
                 <Button key={s} variant="outline" size="xs" onClick={() => send(s)} disabled={chat.isPending}>{s}</Button>
               ))}
             </div>
@@ -121,7 +124,7 @@ function ChatPanel({ ticket, seq, onSelectSeq, onClose }: RunChatProps & { onClo
             >
               {it.content}
             </div>
-            {it.actions?.map((a, ai) => <ActionCard key={ai} state={a} onConfirm={() => run(idx, ai, a.action)} onDismiss={() => patch(idx, ai, { status: 'dismissed' })} />)}
+            {it.actions?.map((a, ai) => <ActionCard key={ai} state={a} research={research} onConfirm={() => run(idx, ai, a.action)} onDismiss={() => patch(idx, ai, { status: 'dismissed' })} />)}
           </div>
         ))}
         {chat.isPending && (
@@ -150,7 +153,7 @@ function ChatPanel({ ticket, seq, onSelectSeq, onClose }: RunChatProps & { onClo
   )
 }
 
-function ActionCard({ state, onConfirm, onDismiss }: { state: ActionState; onConfirm: () => void; onDismiss: () => void }) {
+function ActionCard({ state, research, onConfirm, onDismiss }: { state: ActionState; research?: boolean; onConfirm: () => void; onDismiss: () => void }) {
   const { action, status } = state
   if (status === 'dismissed') return null
   const retry = action.type === 'retry'
@@ -158,7 +161,7 @@ function ActionCard({ state, onConfirm, onDismiss }: { state: ActionState; onCon
     <div className="w-full max-w-[92%] rounded-lg border border-dashed bg-background p-3 text-sm" data-testid={`run-chat-action-${action.type}`}>
       <p className="flex items-center gap-1.5 font-medium">
         {retry ? <RotateCcwIcon className="size-3.5" aria-hidden /> : <TicketIcon className="size-3.5" aria-hidden />}
-        {retry ? (action.mode === 'resume' ? 'Retry from where it stopped' : 'Retry from scratch') : 'Open a research ticket'}
+        {retry ? (action.mode === 'resume' ? 'Retry from where it stopped' : 'Retry from scratch') : research ? 'Create a ticket' : 'Open a research ticket'}
       </p>
       {action.type === 'open_ticket' && (
         <div className="mt-1 space-y-1 text-muted-foreground">

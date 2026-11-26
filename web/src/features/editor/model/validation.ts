@@ -143,7 +143,7 @@ export function validateGraph(graph: WorkflowGraph, ctx: ValidationContext = {})
     }
     if (src.type === 'agent' && ctx.agents) {
       const explicit = explicitRole(src, ctx.agents)
-      if ((e.outcome === 'research' || e.outcome === 'ask') && explicit !== 'planner') {
+      if ((e.outcome === 'research' || e.outcome === 'ask' || e.outcome === 'deep') && explicit !== 'planner') {
         push({
           severity: 'error', code: 'bad-outcome', edgeId: e.id, nodeId: src.id,
           message: `"${src.name}" cannot emit "${e.outcome}": only an agent whose role is planner can.`,

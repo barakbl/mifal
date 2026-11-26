@@ -1,0 +1,26 @@
+# Template for workflow type `research` ("Research"): a planner picks how to research the topic, the run ends with a
+# research document (`research.md` in the run folder) and never pushes or opens a PR (End `deliver: false`).
+#   planner `code`     -> Single researcher: one Opus agent (narrow, factual topics)
+#   planner `research` -> Research swarm (parallel Opus researchers), then the Research writer merges their findings
+#   planner `deep`     -> Einstein: one long Fable investigation (deep, synthesis-heavy topics, design systems)
+name: Deep research
+description: A planner picks one Fable researcher (Einstein), an Opus swarm or a single Opus agent; ends with a research document, no PR
+order: 10
+schema_version: 1
+nodes:
+  - {id: n_start, type: start, name: Start, position: {x: 0, y: 160}, trigger_label: "mifal:ready", feedback_target: n_plan}
+  - {id: n_plan, type: agent, name: Research planner, position: {x: 448, y: 160}, agent: agent-research-planner.md, model: null}
+  - {id: n_solo, type: agent, name: Single researcher, position: {x: 896, y: 0}, agent: agent-researcher-solo.md, model: null}
+  - {id: n_swarm, type: research, name: Research swarm, position: {x: 896, y: 160}, agent: agent-researcher.md, model: claude-opus-5-5, effort: high, max_agents: 10, max_rounds: 1, allow_curl: false}
+  - {id: n_writer, type: agent, name: Research writer, position: {x: 1344, y: 160}, agent: agent-researcher-writer.md, model: null}
+  - {id: n_einstein, type: agent, name: Einstein, position: {x: 896, y: 320}, agent: agent-einstein.md, model: null}
+  - {id: n_end, type: end, name: Done, position: {x: 1792, y: 160}, final_label: "mifal:done", deliver: false}
+edges:
+  - {id: e_start_plan, source: n_start, target: n_plan, outcome: done, label: null, max_retries: null}
+  - {id: e_plan_solo, source: n_plan, target: n_solo, outcome: done, label: null, max_retries: null}
+  - {id: e_plan_swarm, source: n_plan, target: n_swarm, outcome: research, label: null, max_retries: null}
+  - {id: e_plan_einstein, source: n_plan, target: n_einstein, outcome: deep, label: null, max_retries: null}
+  - {id: e_swarm_writer, source: n_swarm, target: n_writer, outcome: done, label: null, max_retries: null}
+  - {id: e_solo_end, source: n_solo, target: n_end, outcome: done, label: null, max_retries: null}
+  - {id: e_writer_end, source: n_writer, target: n_end, outcome: done, label: null, max_retries: null}
+  - {id: e_einstein_end, source: n_einstein, target: n_end, outcome: done, label: null, max_retries: null}

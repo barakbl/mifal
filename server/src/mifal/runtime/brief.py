@@ -217,6 +217,10 @@ def _planner_contract(ctx: BriefContext) -> str:
             "each self-contained). A swarm of researchers with web access answers them, then you plan again. "
             f"Research rounds left: {left}."
         )
+    if "deep" in options:
+        lines.append(
+            "- `deep`: hand the topic to one specialist agent for a long, deep investigation. Your plan is its brief."
+        )
     if "ask" in options:
         lines.append(
             f"- `ask`: ask the person up to {MAX_PLANNER_QUESTIONS} questions in `questions` when the issue is "

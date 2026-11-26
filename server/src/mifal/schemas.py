@@ -9,11 +9,11 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 NodeType = Literal["start", "agent", "check", "join", "end", "research", "review"]
 #: phase 5 (docs/research-review.md): research / ask (planner), no_changes (coder), answered (review)
-Outcome = Literal["done", "pass", "fail", "research", "ask", "no_changes", "answered"]
+Outcome = Literal["done", "pass", "fail", "research", "ask", "no_changes", "answered", "deep"]
 
 NODE_OUTCOMES: dict[str, list[str]] = {
     "start": ["done"],
-    "agent": ["done", "research", "ask", "no_changes"],  # which ones depend on the role: ROLE_OUTCOMES
+    "agent": ["done", "research", "ask", "no_changes", "deep"],  # which ones depend on the role: ROLE_OUTCOMES
     "check": ["pass", "fail"],
     "join": ["pass", "fail"],
     "end": [],
@@ -22,7 +22,7 @@ NODE_OUTCOMES: dict[str, list[str]] = {
 }
 #: agent outcomes by resolved role (docs/research-review.md §3, §6, §8)
 ROLE_OUTCOMES: dict[str, list[str]] = {
-    "planner": ["done", "research", "ask"],
+    "planner": ["done", "research", "ask", "deep"],
     "coder": ["done", "no_changes"],
     "reviewer": ["done"],
     "explorer": ["done"],
@@ -90,6 +90,8 @@ class JoinNode(_BaseNode):
 class EndNode(_BaseNode):
     type: Literal["end"]
     final_label: str | None = "mifal:done"
+    #: False = a research end: no push, no PR; the last agent's output becomes the run's `research.md`
+    deliver: bool = True
 
 
 class ResearchNode(_BaseNode):
@@ -501,7 +503,8 @@ class EnvCandidate(BaseModel):
 # ---- phase 5: planner / research / review (docs/research-review.md) --------------------------------
 
 RiskLevel = Literal["low", "medium", "high"]
-PlannerNext = Literal["code", "research", "ask"]
+#: deep: the deep-research planner hands the topic to one long investigation (an `deep` edge, see docs/research-workflow.md)
+PlannerNext = Literal["code", "research", "ask", "deep"]
 ReviewKind = Literal["questions", "verify", "approval", "environment"]  # environment: phase 6 §6
 MAX_PLANNER_QUESTIONS = 10
 
@@ -1748,6 +1751,7 @@ class WorkflowType(BaseModel):
 BUILTIN_TYPES: tuple[WorkflowType, ...] = (
     WorkflowType(id="dev", name="Development", icon="code", color="blue", builtin=True, has_template=True),
     WorkflowType(id="input", name="Input", icon="gauge", color="amber", builtin=True, has_template=True),
+    WorkflowType(id="research", name="Research", icon="search", color="violet", builtin=True, has_template=True),
 )
 
 

@@ -37,6 +37,7 @@ from ..schemas import (
     BaselineRef,
     CheckNode,
     CheckRunResult,
+    EndNode,
     ExplorerOutput,
     Finding,
     FindingCounts,
@@ -109,6 +110,7 @@ from .paths import (
     PLANNER_JSON,
     PROMPT_MD,
     RESEARCH_JSON,
+    RESEARCH_MD,
     RESULT_JSON,
     REVIEW_JSON,
     STDERR_LOG,
@@ -183,7 +185,7 @@ BASELINE_JSON = "baseline.json"
 VERIFY_JSON = "verify.json"
 _TAIL_CHARS = 3000
 PROMPT_SEPARATOR = "\n\n---\n\n"
-_PLANNER_OUTCOMES: dict[str, Outcome] = {"code": "done", "research": "research", "ask": "ask"}
+_PLANNER_OUTCOMES: dict[str, Outcome] = {"code": "done", "research": "research", "ask": "ask", "deep": "deep"}
 PLAN_MD = "plan.md"
 PLANNER_INVALID = "The planner returned no usable plan (its output was invalid or a placeholder)."
 REVIEWER_INVALID = "The reviewer returned no usable verdict (its output was invalid or a placeholder)."
@@ -1268,6 +1270,8 @@ class RunExecutor:
                 options.append("research")
         if any(e.outcome == "ask" for e in edges):
             options.append("ask")
+        if any(e.outcome == "deep" for e in edges):
+            options.append("deep")
         return options, research_left, max_research
 
     async def _review_diff(self) -> str:
@@ -1995,11 +1999,33 @@ class RunExecutor:
     async def _run_end(self, step: StepRecord) -> None:
         r = self.record
         assert r.issue is not None
+        node = self.graph.nodes.get(step.node_id) if self.graph is not None else None
+        if isinstance(node, EndNode) and not node.deliver:
+            self._finish_research(step)
+            return
         denv = DeliverEnv(paths=self.paths, git=self.env.ports.git, github=self.env.ports.github, emit=self._event)
         async with self.env.git_lock:
             result = await deliver(denv, r, r.issue.title)
         r.pr = result.pr or r.pr
         step.summary = result.summary
+        self._finished = True
+
+    def _finish_research(self, step: StepRecord) -> None:
+        """A research end: no push, no PR. The last agent's output becomes `research.md` of the run."""
+        r = self.record
+        source = next(
+            (
+                p for s in reversed(r.steps)
+                if s.node_type == "agent" and s.status == "succeeded" and s.role != "planner"
+                and (p := self.run_dir / "steps" / s.id / OUTPUT_MD).is_file() and p.read_text(encoding="utf-8").strip()
+            ),
+            None,
+        )
+        if source is None:
+            raise RunFailure("invalid_output", "The research run produced no document", step.id)
+        self.redactor.write_text(self.run_dir / RESEARCH_MD, source.read_text(encoding="utf-8"))
+        step.summary = "research document ready"
+        self._event("info", "Research document ready", step=step.id)
         self._finished = True
 
     # ---- explore pipeline ------------------------------------------------------------------

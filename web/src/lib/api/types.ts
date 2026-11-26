@@ -3,7 +3,7 @@
 
 export type NodeType = 'start' | 'agent' | 'check' | 'join' | 'end' | 'research' | 'review'
 /** phase 5 (docs/research-review.md): research / ask (planner), no_changes (coder), answered (review) */
-export type Outcome = 'done' | 'pass' | 'fail' | 'research' | 'ask' | 'no_changes' | 'answered'
+export type Outcome = 'done' | 'pass' | 'fail' | 'research' | 'ask' | 'no_changes' | 'answered' | 'deep'
 
 /**
  * Outcomes each node type can emit. `end` emits nothing.
@@ -12,7 +12,7 @@ export type Outcome = 'done' | 'pass' | 'fail' | 'research' | 'ask' | 'no_change
 export const NODE_OUTCOMES: Record<NodeType, Outcome[]> = {
   start: ['done'],
   /** which agent outcomes are valid depends on the agent's role: ROLE_OUTCOMES */
-  agent: ['done', 'research', 'ask', 'no_changes'],
+  agent: ['done', 'research', 'ask', 'no_changes', 'deep'],
   check: ['pass', 'fail'],
   join: ['pass', 'fail'],
   end: [],
@@ -22,7 +22,7 @@ export const NODE_OUTCOMES: Record<NodeType, Outcome[]> = {
 
 /** phase 5: agent outcomes by resolved role (planner may research/ask, coder may report no_changes) */
 export const ROLE_OUTCOMES: Record<AgentRole, Outcome[]> = {
-  planner: ['done', 'research', 'ask'],
+  planner: ['done', 'research', 'ask', 'deep'],
   coder: ['done', 'no_changes'],
   reviewer: ['done'],
   explorer: ['done'],
@@ -81,6 +81,8 @@ export interface JoinNode extends BaseNode {
 export interface EndNode extends BaseNode {
   type: 'end'
   final_label: string | null
+  /** false: a research end, no push and no PR; the last agent's output becomes the research document */
+  deliver?: boolean
 }
 /** phase 5: a swarm of researcher agents, one per question of the planner step that reached it */
 export interface ResearchNode extends BaseNode {
@@ -190,7 +192,7 @@ export interface FeedbackRef { kind?: 'review' | 'conflict'; pr_number: number; 
 
 // ---- phase 5: planner / research / review (docs/research-review.md) ----
 export type RiskLevel = 'low' | 'medium' | 'high'
-export type PlannerNext = 'code' | 'research' | 'ask'
+export type PlannerNext = 'code' | 'research' | 'ask' | 'deep'
 /** environment: phase 6 (docs/repo-knowledge.md §6) */
 export type ReviewKind = 'questions' | 'verify' | 'approval' | 'environment'
 export const MAX_PLANNER_QUESTIONS = 10

@@ -286,6 +286,12 @@ def _role_default(req: AgentRequest) -> _Base:
     title = m.group(1).strip() if m else "the requested change"
     if req.role == "planner":
         return _planner_default(req, title)
+    if req.role == "researcher" and req.output_schema is None:  # a researcher agent node writes the document
+        return _Base(
+            text=f"# Research: {title}\n\n## Summary\n\nFake research document. Nothing was actually looked up.\n\n"
+                 "## Sources\n\n- https://example.invalid/research/1\n",
+            tool_calls=[{"tool": "WebSearch", "input": {"query": title}, "output": "example.invalid"}],
+        )
     if req.role == "researcher":
         q = _question_of(req) or title
         finding = ResearchFinding(
@@ -530,6 +536,8 @@ def _planner_default(req: AgentRequest, title: str) -> _Base:
             next="research", plan=plan.replace("None.", "Needs research."),
             research_questions=[f"Fake research question {n} for {title}?" for n in (1, 2, 3)],
         )
+    elif "[fake:deep]" in req.prompt and "deep" in options:
+        out.update(next="deep", plan=plan.replace("None.", "Needs a deep investigation."))
     elif "[fake:ask]" in req.prompt and "ask" in options and "Answer:" not in req.prompt:
         out.update(
             next="ask", plan=plan.replace("None.", "Needs answers."),

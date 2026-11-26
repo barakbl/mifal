@@ -84,4 +84,5 @@ export const OUTCOME_COLOR: Record<Outcome, string> = {
   ask: 'var(--node-review)',
   no_changes: 'var(--status-warn)',
   answered: 'var(--node-start)',
+  deep: 'var(--node-research)',
 }

@@ -190,6 +190,12 @@ export const api = {
   updateBrain: (repo: string) => req<{ started: boolean; reason?: string | null }>('POST', r(repo, '/brain/update')),
   promoteBrain: (repo: string) => req<KnowledgeItem[]>('POST', r(repo, '/brain/promote')),
   openClaudeMdPr: (repo: string) => req<KnowledgePrResult>('POST', r(repo, '/knowledge/claude-md/pr')),
+  /** the Markdown research document of a finished deep-research run (404 when there is none) */
+  getResearch: async (repo: string, ticket: string, seq: number): Promise<string> => {
+    const res = await fetch(r(repo, `/runs/${enc(ticket)}/${seq}/research`))
+    if (!res.ok) throw new HttpError(res.status, res.statusText)
+    return res.text()
+  },
   /** raw setup.log of a run */
   getSetupLog: async (repo: string, ticket: string, seq: number): Promise<string> => {
     const res = await fetch(r(repo, `/runs/${enc(ticket)}/${seq}/setup.log`))
@@ -249,5 +255,6 @@ export const qk = {
   brain: (repo: string) => ['repo', repo, 'brain'] as const,
   logs: (repo: string, p: object = {}) => ['repo', repo, 'logs', p] as const,
   knowledge: (repo: string) => ['repo', repo, 'knowledge'] as const,
+  research: (repo: string, ticket: string, seq: number) => ['repo', repo, 'run', ticket, seq, 'research'] as const,
   setupLog: (repo: string, ticket: string, seq: number) => ['repo', repo, 'run', ticket, seq, 'setup-log'] as const,
 }

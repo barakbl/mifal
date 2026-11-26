@@ -18,7 +18,7 @@ import { TraceView } from './TraceView'
 
 // ---------------------------------------------------------------- planner
 
-const NEXT_LABEL: Record<PlannerOutput['next'], string> = { code: 'code', research: 'research', ask: 'ask you' }
+const NEXT_LABEL: Record<PlannerOutput['next'], string> = { code: 'code', research: 'research', ask: 'ask you', deep: 'deep research' }
 
 function NumberedList({ items, label }: { items: string[]; label: string }) {
   return (
