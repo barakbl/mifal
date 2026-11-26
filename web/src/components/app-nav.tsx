@@ -1,9 +1,9 @@
-import { BookOpenIcon, KanbanSquareIcon, ScrollTextIcon, LayoutGridIcon, SettingsIcon, WorkflowIcon, type LucideIcon } from 'lucide-react'
-import { Link, useLocation } from 'react-router'
+import { BookOpenIcon, ChartNoAxesGanttIcon, KanbanSquareIcon, ScrollTextIcon, LayoutGridIcon, SettingsIcon, WorkflowIcon, type LucideIcon } from 'lucide-react'
+import { Link, useLocation, useSearchParams } from 'react-router'
 import { repoPath, useOptionalRepoId, useRepos } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 
-export type NavKey = 'overview' | 'board' | 'workflows' | 'knowledge' | 'logs' | 'settings'
+export type NavKey = 'overview' | 'dashboard' | 'board' | 'workflows' | 'knowledge' | 'logs' | 'settings'
 
 export interface NavItem {
   key: NavKey
@@ -17,6 +17,7 @@ export interface NavItem {
 /** Which nav section a pathname belongs to (run pages count as Board, the editor as Workflows); null = none. */
 export function navKeyOf(pathname: string): NavKey | null {
   if (pathname === '/') return 'overview'
+  if (pathname === '/dashboard') return 'dashboard'
   if (pathname === '/settings' || pathname.startsWith('/settings/')) return 'settings'
   const m = /^\/r\/[^/]+(\/.*)?$/.exec(pathname)
   if (!m) return null
@@ -33,6 +34,7 @@ export function repoNavItems(repo: string | null, pending = 0): NavItem[] {
   if (repo) {
     return [
       { key: 'board', to: repoPath(repo), label: 'Board', icon: KanbanSquareIcon },
+      { key: 'dashboard', to: `/dashboard?repo=${encodeURIComponent(repo)}`, label: 'Dashboard', icon: ChartNoAxesGanttIcon },
       { key: 'workflows', to: repoPath(repo, '/workflows'), label: 'Workflows', icon: WorkflowIcon },
       { key: 'knowledge', to: repoPath(repo, '/knowledge'), label: 'Knowledge', icon: BookOpenIcon, badge: pending },
       { key: 'logs', to: repoPath(repo, '/logs'), label: 'Logs', icon: ScrollTextIcon },
@@ -41,6 +43,7 @@ export function repoNavItems(repo: string | null, pending = 0): NavItem[] {
   }
   return [
     { key: 'overview', to: '/', label: 'Repos', icon: LayoutGridIcon },
+    { key: 'dashboard', to: '/dashboard', label: 'Dashboard', icon: ChartNoAxesGanttIcon },
     { key: 'settings', to: '/settings', label: 'Settings', icon: SettingsIcon },
   ]
 }
@@ -52,9 +55,10 @@ export function repoNavItems(repo: string | null, pending = 0): NavItem[] {
 export function tabBarItems(repo: string | null, lastRepo: string | null, pending = 0): NavItem[] {
   const target = repo ?? lastRepo
   const overview: NavItem = { key: 'overview', to: '/', label: 'Repos', icon: LayoutGridIcon }
-  if (!target) return [overview, { key: 'settings', to: '/settings', label: 'Settings', icon: SettingsIcon }]
-  const [board, workflows, knowledge, logs, settings] = repoNavItems(target, pending)
-  return [overview, board, workflows, knowledge, logs, repo ? settings : { ...settings, to: '/settings' }]
+  const dashboard: NavItem = { key: 'dashboard', to: '/dashboard', label: 'Dashboard', icon: ChartNoAxesGanttIcon }
+  if (!target) return [overview, dashboard, { key: 'settings', to: '/settings', label: 'Settings', icon: SettingsIcon }]
+  const [board, repoDashboard, workflows, knowledge, logs, settings] = repoNavItems(target, pending)
+  return [overview, board, repo ? repoDashboard : dashboard, workflows, knowledge, logs, repo ? settings : { ...settings, to: '/settings' }]
 }
 
 /** Last-used repo if it still exists, else null. */
@@ -87,7 +91,11 @@ export function NavBadge({ count, className }: { count: number; className?: stri
 /** Primary navigation in the desktop header. */
 export function AppNav({ className }: { className?: string }) {
   const { pathname } = useLocation()
-  const repo = useOptionalRepoId()
+  const routeRepo = useOptionalRepoId()
+  const [search] = useSearchParams()
+  // the dashboard is global but opened from a repo with ?repo=<id>: keep that repo's nav
+  const dashRepos = pathname === '/dashboard' ? search.getAll('repo') : []
+  const repo = routeRepo ?? (dashRepos.length === 1 ? dashRepos[0] : null)
   const section = navKeyOf(pathname)
   const pending = usePendingKnowledge(repo)
   return (

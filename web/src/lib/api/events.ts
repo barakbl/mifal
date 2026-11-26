@@ -107,6 +107,7 @@ export function applyServerEvent(qc: QueryClient, e: ServerEvent) {
       queue(qc, qk.run(repo, e.ticket, e.seq), true)
       queue(qc, qk.runEvents(repo, e.ticket, e.seq), true)
       queue(qc, qk.runsAll(repo))
+      queue(qc, ['dashboard']) // the dashboard's lanes, KPIs and live counts
       break
     case 'step':
       queue(qc, qk.step(repo, e.ticket, e.seq, e.step)) // prefix: the step detail and its files

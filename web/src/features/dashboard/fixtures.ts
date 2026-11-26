@@ -1,0 +1,41 @@
+import type { DashKpiWindow, DashLane, DashRun, DashboardResponse } from '@/lib/api/types'
+
+const iso = (ms: number) => new Date(ms).toISOString()
+
+export function makeRun(over: Partial<DashRun> = {}): DashRun {
+  const t = Date.now() - 3 * 3_600_000
+  return {
+    seq: 1, kind: 'issue', feedback_kind: null, status: 'succeeded', created_at: iso(t), started_at: iso(t), finished_at: iso(t + 1_800_000),
+    duration_ms: 1_800_000, waited_ms: 0, cost_usd: 1.25, tokens: { input: 1000, output: 500, cache_read: 8000, cache_write: 2000 }, billing: 'api',
+    error_reason: null, pr: null, steps: [
+      { id: '01-planner', role: 'planner', node_type: 'agent', status: 'succeeded', started_at: iso(t), finished_at: iso(t + 600_000) },
+      { id: '02-coder', role: 'coder', node_type: 'agent', status: 'succeeded', started_at: iso(t + 600_000), finished_at: iso(t + 1_800_000) },
+    ], ...over,
+  }
+}
+
+export function makeLane(over: Partial<DashLane> = {}): DashLane {
+  return {
+    key: 'widgets:12', repo: 'widgets', repo_name: 'Widgets', workflow: { id: 'default', name: 'Development', color: 'blue' }, explore: false,
+    issue_number: 12, title: 'Paginate the table', url: null, running: false, last_activity: iso(Date.now()), runs: [makeRun()], ...over,
+  }
+}
+
+const win = (o: Partial<DashKpiWindow> = {}): DashKpiWindow => ({
+  from: iso(0), to: iso(1), finished: 10, succeeded: 8, failed: 1, cancelled: 1, success_pct: 88.9, cost_usd: 12.5,
+  tokens: { input: 100, output: 100, cache_write: 200, cache_read: 600 }, billing_api: 10, billing_subscription: 0, prs_merged: 4, prs_closed: 1,
+  merge_rate_pct: 80, median_lead_time_ms: 7_200_000, ...o,
+})
+
+export function makeDashboard(over: Partial<DashboardResponse> = {}): DashboardResponse {
+  return {
+    from: iso(Date.now() - 7 * 86_400_000), to: iso(Date.now()), tz: 'UTC', lanes: [makeLane()], total_lanes: 1, truncated: false,
+    kpis: { live: { running: 1, queued: 2, waiting: 3 }, current: win(), previous: win({ finished: 5, cost_usd: 25, success_pct: 70, merge_rate_pct: 90, median_lead_time_ms: 3_600_000 }) },
+    series: [
+      { date: '2026-03-01', succeeded: 2, failed: 0, cancelled: 0, other: 0, cost_usd: 3 },
+      { date: '2026-03-02', succeeded: 3, failed: 1, cancelled: 0, other: 0, cost_usd: 5 },
+    ],
+    breakdowns: { by_role: [], by_repo: [], by_board: [], failure_reasons: [], attention: [] },
+    ...over,
+  }
+}
