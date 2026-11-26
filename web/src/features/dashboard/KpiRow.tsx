@@ -78,9 +78,9 @@ function RunsTile({ data }: { data: DashboardResponse }) {
   const series = data.series.map((s) => s.succeeded + s.failed + s.cancelled + s.other)
   return (
     <Tile label="Runs · success" testid="kpi-runs">
-      <div className="flex items-end justify-between gap-2">
+      <div className="flex flex-wrap items-end justify-between gap-x-2 gap-y-1.5">
         <Tooltip>
-          <TooltipTrigger render={<button type="button" className="flex items-baseline gap-2 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label={`${c.finished} runs finished, ${formatPct(c.success_pct)} success. ${successBreakdown(c)}`} />}>
+          <TooltipTrigger render={<button type="button" className="flex min-w-0 items-baseline gap-2 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label={`${c.finished} runs finished, ${formatPct(c.success_pct)} success. ${successBreakdown(c)}`} />}>
             <Big>{c.finished}</Big>
             <span className="text-sm font-medium text-muted-foreground tabular-nums" data-testid="kpi-success">{formatPct(c.success_pct)} ok</span>
           </TooltipTrigger>
@@ -112,12 +112,12 @@ function CostTile({ data }: { data: DashboardResponse }) {
         </Tooltip>
       }
     >
-      <div className="flex items-end justify-between gap-2">
-        <div className="flex min-w-0 items-baseline gap-2">
+      <div className="flex flex-wrap items-end justify-between gap-x-2 gap-y-1.5">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
           <Big>{formatCost(c.cost_usd)}</Big>
           {subscription && (
             <span data-testid="kpi-subscription" className="inline-flex items-center gap-1 rounded-full bg-brand/10 px-1.5 py-0.5 text-[10.5px] font-medium text-brand" title={`${c.billing_subscription} run${c.billing_subscription === 1 ? '' : 's'} on a subscription`}>
-              <SparklesIcon aria-hidden className="size-3" /> subscription
+              <SparklesIcon aria-hidden className="size-3" /> <span className="max-sm:sr-only">subscription</span>
             </span>
           )}
         </div>
@@ -140,11 +140,11 @@ function MergeTile({ data }: { data: DashboardResponse }) {
   const { current: c, previous: p } = data.kpis
   return (
     <Tile label="Merge rate · lead time" testid="kpi-merge">
-      <div className="flex items-end justify-between gap-2">
+      <div className="flex flex-wrap items-end justify-between gap-x-2 gap-y-1.5">
         <Big>{formatPct(c.merge_rate_pct)}</Big>
         <DeltaChip d={deltaPoints(c.merge_rate_pct, p.merge_rate_pct, 'up')} what="Merge rate" />
       </div>
-      <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 text-xs text-muted-foreground">
         <span className="tabular-nums"><span className="font-medium text-foreground">{formatDuration(c.median_lead_time_ms)}</span> median lead time</span>
         <DeltaChip d={delta(c.median_lead_time_ms, p.median_lead_time_ms, 'down')} what="Median lead time" />
       </div>

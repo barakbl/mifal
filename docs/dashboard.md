@@ -83,3 +83,4 @@ created a second ago is inside it. Below `md` the timeline becomes a list groupe
 The timeline pans by drag or scroll and zooms from an hour to a week (buttons, ctrl+wheel, pinch); "Jump to now" returns
 to the right edge. Clicking a bar opens the run drawer (a bottom sheet below `md`) with an Open run button to
 `/r/:repo/runs/:ticket/:seq`. Outside a repo the Dashboard item opens the unfiltered view.
+On `/dashboard` with exactly one `repo` param, the toolbar shows that repo's nav items. In the mobile tab bar, outside a repo, the Dashboard tab always opens the unfiltered view.

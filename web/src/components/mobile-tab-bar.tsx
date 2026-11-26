@@ -34,7 +34,7 @@ export function MobileTabBar() {
                 aria-current={active ? 'page' : undefined}
                 data-testid={`tab-${item.key === 'overview' ? 'repos' : item.key}`}
                 className={cn(
-                  'relative flex min-h-11 min-w-0 flex-col items-center justify-center gap-0.5 truncate px-0.5 text-[10.5px] font-medium outline-none transition-colors focus-visible:bg-muted',
+                  'relative flex min-h-11 min-w-0 flex-col items-center justify-center gap-0.5 px-0.5 text-[10.5px] font-medium outline-none transition-colors focus-visible:bg-muted',
                   active ? 'text-foreground' : 'text-muted-foreground active:bg-muted',
                 )}
               >
@@ -43,7 +43,7 @@ export function MobileTabBar() {
                   <Icon className={cn('size-5', active && 'text-brand')} />
                   {item.badge ? <NavBadge count={item.badge} className="absolute -top-1.5 left-3" /> : null}
                 </span>
-                {item.label}
+                <span className="max-w-full truncate">{item.label}</span>
               </Link>
             </li>
           )

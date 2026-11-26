@@ -1,6 +1,8 @@
 import { CalendarRangeIcon, ChevronDownIcon, SearchIcon, SlidersHorizontalIcon, XIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { cn } from '@/lib/utils'
@@ -35,20 +37,25 @@ function WindowPicker({ filters, onChange }: Pick<Props, 'filters' | 'onChange'>
   const valid = from && to && new Date(from).getTime() < new Date(to).getTime()
   return (
     <div className="flex items-center gap-1.5">
-      <div role="group" aria-label="Time window" data-testid="window-group" className="inline-flex rounded-lg border bg-muted/40 p-0.5 max-md:w-full">
+      <ToggleGroup
+        aria-label="Time window"
+        data-testid="window-group"
+        value={filters.win === 'custom' ? [] : [filters.win]}
+        onValueChange={(v) => { if (v[0]) onChange({ win: v[0] as DashFilters['win'], from: null, to: null }) }}
+        spacing={0}
+        className="rounded-lg border bg-muted/40 p-0.5 max-md:w-full"
+      >
         {WINDOWS.map((w) => (
-          <button
+          <ToggleGroupItem
             key={w.key}
-            type="button"
-            aria-pressed={filters.win === w.key}
+            value={w.key}
             data-testid={`window-${w.key}`}
-            onClick={() => onChange({ win: w.key, from: null, to: null })}
-            className={cn('h-7 min-w-9 flex-1 rounded-md px-2.5 text-xs font-medium tabular-nums outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring max-md:h-10', filters.win === w.key ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground')}
+            className="h-7 min-w-9 flex-1 rounded-md px-2.5 text-xs tabular-nums text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm max-md:h-10"
           >
             {w.label}
-          </button>
+          </ToggleGroupItem>
         ))}
-      </div>
+      </ToggleGroup>
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger render={<Button variant={filters.win === 'custom' ? 'secondary' : 'outline'} className="max-md:h-11" data-testid="window-custom" aria-pressed={filters.win === 'custom'} />}>
           <CalendarRangeIcon /> Custom
@@ -90,7 +97,7 @@ function MultiSelect({ label, options, value, onChange, testid }: { label: strin
           <label key={o.id} className="flex min-h-9 cursor-pointer items-center gap-2.5 rounded-md px-2 text-sm hover:bg-muted has-focus-visible:ring-2 has-focus-visible:ring-ring">
             <input
               type="checkbox"
-              className="size-4 accent-[var(--brand)]"
+              className="size-4 accent-brand"
               checked={value.includes(o.id)}
               onChange={(e) => onChange(e.target.checked ? [...value, o.id] : value.filter((x) => x !== o.id))}
             />
@@ -102,12 +109,19 @@ function MultiSelect({ label, options, value, onChange, testid }: { label: strin
   )
 }
 
-function Select({ label, value, options, onChange, testid }: { label: string; value: string; options: readonly string[]; onChange: (v: string) => void; testid: string }) {
+const ANY = '__any'
+
+function FilterSelect({ label, value, options, onChange, testid }: { label: string; value: string; options: readonly string[]; onChange: (v: string) => void; testid: string }) {
+  const items = [{ value: ANY, label: `${label}: any` }, ...options.map((o) => ({ value: o, label: cap(o) }))]
   return (
-    <select aria-label={label} data-testid={testid} value={value} onChange={(e) => onChange(e.target.value)} className={cn(FIELD, 'pr-7', !value && 'text-muted-foreground')}>
-      <option value="">{label}: any</option>
-      {options.map((o) => <option key={o} value={o}>{cap(o)}</option>)}
-    </select>
+    <Select value={value || ANY} items={items} onValueChange={(v) => onChange(v === ANY ? '' : (v as string))}>
+      <SelectTrigger aria-label={label} data-testid={testid} className={cn('max-md:h-11 max-md:w-full', !value && 'text-muted-foreground')}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent alignItemWithTrigger={false}>
+        {items.map((i) => <SelectItem key={i.value} value={i.value} className="min-h-11 md:min-h-0">{i.label}</SelectItem>)}
+      </SelectContent>
+    </Select>
   )
 }
 
@@ -177,8 +191,8 @@ function Fields({ filters, repos, boards, onChange }: Pick<Props, 'filters' | 'r
         onChange={(v) => onChange({ repos: v, boards: narrowBoards(filters.boards, boards, v) })}
       />
       <MultiSelect label="Boards" testid="filter-boards" options={boardOptions(boards, filters.repos)} value={filters.boards} onChange={(v) => onChange({ boards: v })} />
-      <Select label="Status" testid="filter-status" value={filters.status} options={STATUS_OPTIONS} onChange={(v) => onChange({ status: v })} />
-      <Select label="Kind" testid="filter-kind" value={filters.kind} options={KIND_OPTIONS} onChange={(v) => onChange({ kind: v })} />
+      <FilterSelect label="Status" testid="filter-status" value={filters.status} options={STATUS_OPTIONS} onChange={(v) => onChange({ status: v })} />
+      <FilterSelect label="Kind" testid="filter-kind" value={filters.kind} options={KIND_OPTIONS} onChange={(v) => onChange({ kind: v })} />
       <SearchBox value={filters.q} onChange={(q) => onChange({ q }, { replace: true })} />
     </>
   )
@@ -205,6 +219,13 @@ export function FilterBar(p: Props) {
           {count > 0 && <Button variant="ghost" onClick={p.onReset}>Reset</Button>}
         </div>
       )}
+      {p.mobile && (
+        <p data-testid="window-caption" className="text-xs text-muted-foreground tabular-nums">
+          {p.filters.win === 'custom' && p.filters.from && p.filters.to
+            ? `${new Date(p.filters.from).toLocaleString()} – ${new Date(p.filters.to).toLocaleString()}`
+            : `Window: ${WINDOWS.find((w) => w.key === p.filters.win)?.label ?? ''}`}
+        </p>
+      )}
       <Chips filters={p.filters} repos={p.repos} boards={p.boards} onChange={p.onChange} />
       {p.mobile && (
         <Sheet open={sheet} onOpenChange={setSheet}>
@@ -214,8 +235,8 @@ export function FilterBar(p: Props) {
               <WindowPicker filters={p.filters} onChange={p.onChange} />
               <MultiSelect label="Repos" testid="filter-repos" options={p.repos} value={p.filters.repos} onChange={(v) => p.onChange({ repos: v, boards: narrowBoards(p.filters.boards, p.boards, v) })} />
               <MultiSelect label="Boards" testid="filter-boards" options={boardOptions(p.boards, p.filters.repos)} value={p.filters.boards} onChange={(v) => p.onChange({ boards: v })} />
-              <Select label="Status" testid="filter-status" value={p.filters.status} options={STATUS_OPTIONS} onChange={(v) => p.onChange({ status: v })} />
-              <Select label="Kind" testid="filter-kind" value={p.filters.kind} options={KIND_OPTIONS} onChange={(v) => p.onChange({ kind: v })} />
+              <FilterSelect label="Status" testid="filter-status" value={p.filters.status} options={STATUS_OPTIONS} onChange={(v) => p.onChange({ status: v })} />
+              <FilterSelect label="Kind" testid="filter-kind" value={p.filters.kind} options={KIND_OPTIONS} onChange={(v) => p.onChange({ kind: v })} />
             </div>
             <SheetFooter className="flex-row gap-2 pb-[max(1rem,env(safe-area-inset-bottom))]">
               <Button variant="outline" className="h-11 flex-1" onClick={p.onReset} disabled={count === 0}>Reset</Button>

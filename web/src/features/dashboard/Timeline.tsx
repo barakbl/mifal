@@ -92,7 +92,7 @@ export function Timeline({ lanes: rawLanes, now, from, to, rolling, fitKey, sele
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault()
         const x = e.clientX - el.getBoundingClientRect().left
-        commit(zoomAround(v, Math.exp(-e.deltaY * 0.01), x, w, maxSpan))
+        commit(zoomAround(v, Math.exp(-e.deltaY * 0.01), x, w, maxSpan), false)
       } else if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
         e.preventDefault()
         commit(panBy(v, -(e.deltaX || e.deltaY)))
@@ -122,7 +122,10 @@ export function Timeline({ lanes: rawLanes, now, from, to, rolling, fitKey, sele
     commit({ start: d.start - dx * view.msPerPx, msPerPx: view.msPerPx })
   }
   const endDrag = () => {
-    if (drag.current?.moved) justDragged.current = true
+    if (drag.current?.moved) {
+      justDragged.current = true
+      setTimeout(() => { justDragged.current = false }, 0)
+    }
     drag.current = null
   }
   const swallowClick = (e: React.MouseEvent) => {
@@ -135,6 +138,7 @@ export function Timeline({ lanes: rawLanes, now, from, to, rolling, fitKey, sele
 
   const zoom = (f: number) => commit(zoomAround(view, f, w / 2, w, maxSpan), pan.following)
   const onKeyDown = (e: React.KeyboardEvent) => {
+    setHover(null)
     if (e.key === 'ArrowLeft') { commit(panBy(view, w * 0.2)); e.preventDefault() }
     else if (e.key === 'ArrowRight') { commit(panBy(view, -w * 0.2)); e.preventDefault() }
     else if (e.key === '+' || e.key === '=') zoom(1.5)
@@ -170,7 +174,7 @@ export function Timeline({ lanes: rawLanes, now, from, to, rolling, fitKey, sele
           <Button size="icon-sm" variant="ghost" aria-label="Zoom in" onClick={() => zoom(1.5)}><PlusIcon /></Button>
         </div>
       </div>
-      <div ref={scrollRef} onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)} className="relative max-h-[min(70dvh,56rem)] overflow-y-auto overflow-x-hidden">
+      <div ref={scrollRef} onScroll={(e) => { setHover(null); setScrollTop(e.currentTarget.scrollTop) }} className="relative max-h-[min(70dvh,56rem)] overflow-y-auto overflow-x-hidden">
         <div className="flex">
           {/* labels */}
           <div className={cn('sticky left-0 z-20 shrink-0 border-r bg-card', LABEL_W)}>
