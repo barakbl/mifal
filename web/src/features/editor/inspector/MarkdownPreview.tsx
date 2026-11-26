@@ -15,7 +15,7 @@ export function splitFrontmatter(src: string): { meta: Record<string, string>; b
 
 function inline(text: string): ReactNode[] {
   const out: ReactNode[] = []
-  const re = /(`[^`]+`)|(\*\*[^*]+\*\*)|(__[^_]+__)|(\*[^*\s][^*]*\*)|(_[^_\s][^_]*_)|(\[[^\]]+\]\([^)]+\))/g
+  const re = /(`[^`]+`)|(\*\*[^*]+\*\*)|(__[^_]+__)|(\*[^*\s][^*]*\*)|(_[^_\s][^_]*_)|(\[[^\]]+\]\([^)]+\))|(https?:\/\/[^\s<>()\]]+[^\s<>()\].,;:!?'"])/g
   let last = 0
   let k = 0
   for (const m of text.matchAll(re)) {
@@ -26,7 +26,11 @@ function inline(text: string): ReactNode[] {
     else if (m[4] || m[5]) out.push(<em key={k++}>{t.slice(1, -1)}</em>)
     else if (m[6]) {
       const lm = /\[([^\]]+)\]\(([^)]+)\)/.exec(t)!
-      out.push(<span key={k++} className="underline decoration-muted-foreground/50 underline-offset-2" title={lm[2]}>{lm[1]}</span>)
+      const href = lm[2].trim()
+      if (/^https?:\/\//i.test(href)) out.push(<a key={k++} href={href} target="_blank" rel="noreferrer noopener" className="text-primary underline underline-offset-2">{lm[1]}</a>)
+      else out.push(<span key={k++} className="underline decoration-muted-foreground/50 underline-offset-2" title={lm[2]}>{lm[1]}</span>)
+    } else if (m[7]) {
+      out.push(<a key={k++} href={t} target="_blank" rel="noreferrer noopener" className="text-primary underline underline-offset-2">{t}</a>)
     }
     last = m.index! + t.length
   }
@@ -41,6 +45,15 @@ type Block =
   | { t: 'ul' | 'ol'; items: string[] }
   | { t: 'quote'; text: string }
   | { t: 'hr' }
+  | { t: 'table'; head: string[]; rows: string[][] }
+
+function isTableRow(line: string): boolean {
+  return line.includes('|') && line.trim().length > 0
+}
+
+function splitRow(line: string): string[] {
+  return line.trim().replace(/^\|/, '').replace(/\|$/, '').split(/(?<!\\)\|/).map((c) => c.replace(/\\\|/g, '|').trim())
+}
 
 export function parseBlocks(md: string): Block[] {
   const lines = md.replace(/\r\n/g, '\n').split('\n')
@@ -55,6 +68,14 @@ export function parseBlocks(md: string): Block[] {
       while (i < lines.length && !/^```/.test(lines[i])) buf.push(lines[i++])
       i++
       blocks.push({ t: 'code', text: buf.join('\n') })
+      continue
+    }
+    if (isTableRow(line) && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(lines[i + 1]) && lines[i + 1].includes('|')) {
+      const head = splitRow(line)
+      i += 2
+      const rows: string[][] = []
+      while (i < lines.length && isTableRow(lines[i])) rows.push(splitRow(lines[i++]))
+      blocks.push({ t: 'table', head, rows })
       continue
     }
     const h = /^(#{1,6})\s+(.*)$/.exec(line)
@@ -115,6 +136,19 @@ export function MarkdownPreview({ source }: { source: string }) {
             return <ol key={i} className="list-decimal space-y-0.5 pl-5">{b.items.map((t, j) => <li key={j}>{inline(t)}</li>)}</ol>
           case 'quote':
             return <blockquote key={i} className="border-l-2 pl-3 text-muted-foreground">{inline(b.text)}</blockquote>
+          case 'table':
+            return (
+              <div key={i} className="overflow-x-auto rounded-md border">
+                <table className="w-full border-collapse text-left text-[12px]">
+                  <thead className="bg-muted/60">
+                    <tr>{b.head.map((c, j) => <th key={j} className="border-b px-2 py-1 font-semibold">{inline(c)}</th>)}</tr>
+                  </thead>
+                  <tbody>
+                    {b.rows.map((r, j) => <tr key={j} className="border-b last:border-0">{r.map((c, n) => <td key={n} className="px-2 py-1 align-top">{inline(c)}</td>)}</tr>)}
+                  </tbody>
+                </table>
+              </div>
+            )
           case 'hr':
             return <hr key={i} className="border-border" />
         }

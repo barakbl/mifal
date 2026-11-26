@@ -187,6 +187,7 @@ _TAIL_CHARS = 3000
 PROMPT_SEPARATOR = "\n\n---\n\n"
 _PLANNER_OUTCOMES: dict[str, Outcome] = {"code": "done", "research": "research", "ask": "ask", "deep": "deep"}
 PLAN_MD = "plan.md"
+RESEARCH_MIN = 100  # a one-line placeholder is not a research document
 PLANNER_INVALID = "The planner returned no usable plan (its output was invalid or a placeholder)."
 REVIEWER_INVALID = "The reviewer returned no usable verdict (its output was invalid or a placeholder)."
 REPAIR_INVALID = "The repairer returned no usable diagnosis (its output was invalid or a placeholder)."
@@ -2023,7 +2024,10 @@ class RunExecutor:
         )
         if source is None:
             raise RunFailure("invalid_output", "The research run produced no document", step.id)
-        self.redactor.write_text(self.run_dir / RESEARCH_MD, source.read_text(encoding="utf-8"))
+        text = source.read_text(encoding="utf-8")
+        if is_stub(text, RESEARCH_MIN):
+            raise RunFailure("invalid_output", "The research document is empty or a placeholder", step.id)
+        self.redactor.write_text(self.run_dir / RESEARCH_MD, text)
         step.summary = "research document ready"
         self._event("info", "Research document ready", step=step.id)
         self._finished = True

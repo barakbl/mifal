@@ -118,11 +118,10 @@ def test_deep_edge_only_from_a_planner():
 def test_research_run_may_propose_several_tickets(tmp_path):
     from mifal.schemas import RunRecord
 
-    h = Harness(tmp_path)
+    Harness(tmp_path)  # isolates MIFAL_HOME
     rec = RunRecord.model_construct(kind="issue", status="succeeded", seq=1)
     actions = [_Action(type="open_ticket", title=f"Adopt tokens {i}", body="b") for i in range(3)]
     plain = valid_actions(actions, rec, [], Redactor())
     assert len(plain) == 1 and plain[0].title.startswith("Research: ")
     many = valid_actions(actions, rec, [], Redactor(), research_run=True)
     assert [a.title for a in many] == ["Adopt tokens 0", "Adopt tokens 1", "Adopt tokens 2"]
-    assert h  # harness kept for isolation of MIFAL_HOME

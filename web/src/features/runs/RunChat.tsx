@@ -142,7 +142,7 @@ function ChatPanel({ ticket, seq, onSelectSeq, research, onClose }: RunChatProps
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(draft) } }}
-          placeholder="Ask about this run…"
+          placeholder={research ? 'Ask about the findings or request tickets…' : 'Ask about this run…'}
           aria-label="Message"
           rows={1}
           className="max-h-32 min-h-9 flex-1 resize-none"
