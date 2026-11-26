@@ -45,6 +45,7 @@ def test_feedback_run_replies_on_same_pr_and_dedupes(tmp_path):
         assert rec.feedback.reviewer == "alice" and rec.feedback.pr_number == pr.number
         assert rec.steps[0].node_name == "Coder"  # second agent in flow order
         assert len(h.gh.state.prs) == 1 and rec.pr.number == pr.number
+        assert rec.pr.url == pr.url  # the board's PR link (it was "", which reloaded the board)
         replies = [b for num, b in sent if num == pr.number]
         assert len(replies) == 1 and "addressed the review from @alice" in replies[0]
         prompt = (h.paths.step_dir(str(n), 2, rec.steps[0].id) / "prompt.md").read_text()
@@ -252,6 +253,7 @@ def test_conflict_run_merges_the_base_in_and_runs_the_checks_again(tmp_path):
         assert rec.seq == 2 and rec.kind == "feedback" and rec.feedback.kind == "conflict"
         assert rec.status == "succeeded", rec.error
         assert [s.node_name for s in rec.steps][0] == "Coder" and len(h.gh.state.prs) == 1
+        assert rec.pr is not None and rec.pr.url == pr.url
         prompt = (h.paths.step_dir(str(n), 2, rec.steps[0].id) / "prompt.md").read_text()
         assert "## Merge conflict" in prompt and "- `MIFAL_FAKE.md`" in prompt
         assert any("resolved the merge conflicts with `main`" in b for num, b in sent if num == pr.number)
@@ -295,3 +297,17 @@ def test_conflict_run_fails_when_the_coder_leaves_conflict_markers(tmp_path):
         await h.rt.stop()
 
     run(main())
+
+
+def test_a_stored_run_without_a_pr_url_gets_one_from_its_issue():
+    """Feedback runs stored before the fix have `pr.url == ""`: loading them fills it in from the issue's repo."""
+    from mifal.schemas import RunRecord
+
+    base = {"ticket": "29", "seq": 6, "kind": "feedback", "created_at": "2026-11-26T00:00:00+00:00",
+            "issue": {"number": 29, "title": "t", "url": "https://github.com/acme/widgets/issues/29"}}
+    rec = RunRecord.model_validate({**base, "pr": {"number": 83, "url": ""}})
+    assert rec.pr is not None and rec.pr.url == "https://github.com/acme/widgets/pull/83"
+    kept = RunRecord.model_validate({**base, "pr": {"number": 83, "url": "https://example.test/pr/83"}})
+    assert kept.pr is not None and kept.pr.url == "https://example.test/pr/83"
+    odd = RunRecord.model_validate({**base, "issue": {**base["issue"], "url": "u"}, "pr": {"number": 83, "url": ""}})
+    assert odd.pr is not None and odd.pr.url == ""

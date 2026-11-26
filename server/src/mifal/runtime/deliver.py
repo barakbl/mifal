@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, TypeVar
 
-from ..schemas import PrRef, RunRecord, StepRecord, VerdictOutput
+from ..schemas import PrRef, RunRecord, StepRecord, VerdictOutput, pr_url_from_issue
 from .paths import OUTPUT_MD, VERDICT_JSON, RuntimePaths, issue_branch
 from .ports import Git, GitError, GitHub, GitHubError
 from .roles import PLAN_MIN, is_stub
@@ -266,7 +266,7 @@ async def deliver(env: DeliverEnv, record: RunRecord, issue_title: str) -> Deliv
         pr_number = record.feedback.pr_number
         await _call(gh.create_comment, pr_number, feedback_comment(env, record))
         env.emit("pr.replied", f"Replied on PR #{pr_number}", pr=pr_number)
-        pr = record.pr or PrRef(number=pr_number, url="")
+        pr = record.pr or PrRef(number=pr_number, url=pr_url_from_issue(record.issue.url, pr_number))
         return Delivered(pr=pr, summary=f"pushed · replied on PR #{pr_number}")
 
     existing = await _call(gh.find_pr, branch)

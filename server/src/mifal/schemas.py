@@ -222,6 +222,15 @@ class PrRef(BaseModel):
     url: str
 
 
+_ISSUE_URL = re.compile(r"^(https://[^/]+/[^/]+/[^/]+)/issues/\d+$")
+
+
+def pr_url_from_issue(issue_url: str | None, number: int) -> str:
+    """The URL of PR `number` in the repo of a GitHub issue URL; "" when `issue_url` is not one."""
+    m = _ISSUE_URL.match(issue_url or "")
+    return f"{m.group(1)}/pull/{number}" if m else ""
+
+
 class RunRef(BaseModel):
     ticket: str
     seq: int
@@ -806,6 +815,13 @@ class RunRecord(BaseModel):
     @classmethod
     def _legacy(cls, data: Any) -> Any:
         return _map_factory_name(data, with_version=True)
+
+    @model_validator(mode="after")
+    def _pr_url(self) -> RunRecord:
+        # feedback runs used to store their PR without a URL, and the board's PR link then went nowhere
+        if self.pr is not None and not self.pr.url and self.issue is not None:
+            self.pr.url = pr_url_from_issue(self.issue.url, self.pr.number)
+        return self
 
 
 class RunEvent(BaseModel):
