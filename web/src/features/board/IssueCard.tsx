@@ -306,8 +306,12 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
         )}
         {isDone && run && (
           <span className="flex items-center gap-2 text-xs text-muted-foreground">
-            <span className="text-status-ok">Done</span>
-            <span aria-hidden>·</span>
+            {column?.title === 'Done' && (
+              <>
+                <span className="text-status-ok">Done</span>
+                <span aria-hidden>·</span>
+              </>
+            )}
             <span className="tabular-nums">{formatDuration(run.duration_ms)}</span>
             <span aria-hidden>·</span>
             <span className="tabular-nums">{formatCost(run.cost_usd)}</span>
