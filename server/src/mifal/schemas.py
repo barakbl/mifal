@@ -1126,6 +1126,8 @@ class RunDetail(BaseModel):
     workflow: WorkflowGraph | None  # snapshot (None for explore runs)
     columns: list[BoardColumn]  # flow strip layout (node/group columns only)
     run_dir: str  # relative to the project root, for "copy path"
+    #: node id -> typical duration (ms) of a running test check, from earlier runs (drives the progress bar)
+    step_estimates: dict[str, int] = Field(default_factory=dict)
 
 
 class DiffFileStat(BaseModel):

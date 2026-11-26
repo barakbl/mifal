@@ -215,6 +215,34 @@ class RunIndex:
             rows = list(s.exec(q).all())
         return [summarize(r) for r in self._load_rows(rows)]
 
+    def step_estimate_ms(self, node_id: str, current: RunRecord, limit: int = 5) -> int | None:
+        """Median duration of the last `limit` finished, passing test-check steps of `node_id`: this run's earlier
+        attempts first, then the repo's most recent runs. None without history."""
+        def durations(rec: RunRecord) -> list[int]:
+            return [
+                st.duration_ms for st in rec.steps
+                if st.node_id == node_id and st.node_type == "check" and st.check_kind == "test"
+                and st.status == "succeeded" and st.duration_ms is not None
+            ]
+
+        found = durations(current)[::-1]  # newest first
+        if len(found) < limit:
+            for summary in self.list(limit=10):
+                if (summary.ticket, summary.seq) == (current.ticket, current.seq):
+                    continue
+                try:
+                    rec = self.load(summary.ticket, summary.seq)
+                except (OSError, ValueError):
+                    continue
+                found.extend(durations(rec)[::-1])
+                if len(found) >= limit:
+                    break
+        found = sorted(found[:limit])
+        if not found:
+            return None
+        mid = len(found) // 2
+        return found[mid] if len(found) % 2 else (found[mid - 1] + found[mid]) // 2
+
     def latest_for_issue(self, number: int) -> RunRecord | None:
         """The issue's latest run that carries its state. A `review` run (rerun reviews) never does: it leaves the
         issue's status, board column and retry eligibility as they were."""

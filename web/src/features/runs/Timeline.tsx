@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils'
 import { CheckSourceChip, FailureCategoryBadge } from './CheckInfo'
 import { RoleChip } from './common'
 import { availableTabs, buildTimeline, type AxisTick, type OutcomeChip, type TimelineRow } from './lib/model'
+import { StepProgress } from './StepProgress'
 import { SetupRow } from './SetupRow'
 import { StepDetailPanel } from './StepDetailPanel'
 import { ShallowBadge, VerdictChip } from './VerdictView'
@@ -101,9 +102,10 @@ interface RowProps {
   seq: number
   pr: PrRef | null
   base: string | null
+  estimateMs: number | null
 }
 
-const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, ticket, seq, pr, base }: RowProps) {
+const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, ticket, seq, pr, base, estimateMs }: RowProps) {
   const { step } = row
   const meta = STEP_META[step.node_type]
   const Icon = meta.icon
@@ -188,6 +190,9 @@ const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, tick
               <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">{formatDuration(dur)}</span>
               {step.cost_usd > 0 && <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">{formatCost(step.cost_usd)}</span>}
             </div>
+            {step.node_type === 'check' && step.check_kind === 'test' && step.status === 'running' && (
+              <StepProgress startedAt={step.started_at} now={now} estimateMs={estimateMs} />
+            )}
           </div>
           <div className="hidden self-center @2xl:block"><Track row={row} axis={axis} /></div>
           <div className="col-span-full @2xl:hidden"><ThinBar row={row} /></div>
@@ -239,6 +244,7 @@ export function Timeline({ detail, expanded, onToggle }: TimelineProps) {
       seq={r.seq}
       pr={r.pr}
       base={r.base_branch}
+      estimateMs={detail.step_estimates?.[row.step.node_id] ?? null}
     />
   )
   return (
