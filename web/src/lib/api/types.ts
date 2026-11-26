@@ -662,6 +662,8 @@ export interface RunDetail {
   workflow: WorkflowGraph | null
   columns: BoardColumn[]
   run_dir: string
+  /** node id -> typical duration (ms) of a running test check; drives its progress bar */
+  step_estimates?: Record<string, number>
 }
 
 export interface DiffFileStat { path: string; additions: number; deletions: number }

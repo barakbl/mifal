@@ -380,11 +380,18 @@ def get_run(ticket: TicketParam, seq: SeqParam, request: Request) -> RunDetail:
         except WorkflowInvalid:
             workflow = None
     run_dir = paths.run_dir(ticket, seq).relative_to(_project(request).root)
+    estimates: dict[str, int] = {}
+    for st in record.steps:
+        if st.status == "running" and st.node_type == "check" and st.check_kind == "test" and st.node_id not in estimates:
+            est = _runtime(request).index.step_estimate_ms(st.node_id, record)
+            if est is not None:
+                estimates[st.node_id] = est
     return RunDetail(
         record=record,
         workflow=workflow,
         columns=board_mod.flow_columns(workflow) if workflow else [],
         run_dir=run_dir.as_posix(),
+        step_estimates=estimates,
     )
 
 
