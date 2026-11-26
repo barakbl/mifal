@@ -56,8 +56,9 @@ binding; this file is the contract every builder works against.
   (icon `gauge`, color `amber`, "Input"), `research`, and `release` (icon `rocket`, color `green`, "Release").
 - `icon` ∈ `WORKFLOW_ICONS` (curated lucide names), `color` ∈ `WORKFLOW_COLORS` (palette token names); the web maps
   them to components/classes.
-- A type is a label: icon + color + grouping/filter + the starting template (`dev` → `templates/dev.yaml`, `input` →
-  `templates/input.yaml` = Start → Agent → End; custom types have no template). Every type runs on GitHub issues.
+- A type is a label: icon + color + grouping/filter + the starting template (`dev` → `templates/dev/`, `input` →
+  `templates/input/` = Start → Agent → End, `research` → `templates/research/`, `release` →
+  `templates/release/changelog-release.yaml`; custom types have no template). Every type runs on GitHub issues.
 - Deleting a type in use by any registered repo's workflow → 409 `{reason: "type_in_use", used_by: [{repo,
   workflow}]}`.
 - API (global): `GET /api/workflow-types`, `POST` (`CreateWorkflowTypeRequest`, id slugged from name when absent),
@@ -67,11 +68,13 @@ binding; this file is the contract every builder works against.
 
 Type `release`, template `changelog-release`: Start → Release writer → Create release (check) → End. An issue
 labelled `mifal:ready` and claimed by it names the tag in its title or body (for example "Release v1.4.0"); with no
-tag the agent stops. The Release writer (`agent-release.md`, Haiku) collects what was merged since the previous tag
+tag the check fails (environment). The Release writer (`agent-release.md`, Haiku) collects what was merged since the previous tag
 (`git describe --tags --abbrev=0`, `git log`) and writes a `## [<tag>] - <date>` entry at the top of `CHANGELOG.md`,
-creating the file when missing. The check `release.sh` (agents cannot run the GitHub CLI) reads that top entry and
-creates the GitHub release for the tag with it as the notes; an existing release for the tag passes. The tag lands
-on the default branch head, so it can come before the CHANGELOG pull request merges.
+creating the file when missing. The check `release.sh` (agents cannot run the GitHub CLI) reads the tag from the issue
+itself, fails unless the top entry is for that same tag, and creates the GitHub release with that entry as the
+notes; an existing release for the tag passes. The tag lands on the default branch head, so it comes before the
+CHANGELOG pull request merges (known limitation). Release creation errors fail as environment, with the first
+line in the summary.
 
 ## 4. Claims: which issue belongs to which workflow
 
