@@ -65,6 +65,8 @@ class ChatManager:
         self.controller = ChatController(hub, self._allowed)
         self._running: dict[str, ChatService] = {}
         self._errors: dict[str, str] = {}
+        #: the connection test run once after a service starts (it learns the bot's @username)
+        self._checks: dict[str, asyncio.Task[None]] = {}
         self._lock = asyncio.Lock()
 
     def _env(self) -> dict[str, str]:
@@ -83,6 +85,7 @@ class ChatManager:
             env = self._env()
             self._errors.clear()
             for name, factory in registered_services().items():
+                self._cancel_check(name)
                 running = self._running.pop(name, None)
                 if running is not None:
                     await running.stop()
@@ -98,21 +101,37 @@ class ChatManager:
                     self._errors[name] = f"{type(exc).__name__}: {exc}"[:200]
                     continue
                 self._running[name] = service
+                # in the background, so a save or a server start does not wait for the service: the section then
+                # shows the bot's @username without a click on Reload & test
+                self._checks[name] = asyncio.create_task(self._check(name, service))
+
+    def _cancel_check(self, name: str) -> None:
+        task = self._checks.pop(name, None)
+        if task is not None and not task.done():
+            task.cancel()
+
+    async def _check(self, name: str, service: ChatService) -> None:
+        try:
+            await asyncio.wait_for(service.check(), CHECK_TIMEOUT_S)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - reported through status(); never fails the caller
+            if not service.last_error:
+                service.last_error = f"{type(exc).__name__}: {exc}"[:200]
+            log.warning("chat service %s check failed: %s", name, service.last_error)
 
     async def reload_and_check(self) -> ChatStatus:
         """Re-read the env, restart the services, then test each one (the result lands in `status()`)."""
         await self.reload()
         for name, service in list(self._running.items()):
-            try:
-                await asyncio.wait_for(service.check(), CHECK_TIMEOUT_S)
-            except Exception as exc:  # noqa: BLE001 - reported through status(); never fails the request
-                if not service.last_error:
-                    service.last_error = f"{type(exc).__name__}: {exc}"[:200]
-                log.warning("chat service %s check failed: %s", name, service.last_error)
+            self._cancel_check(name)  # the background one: this request waits for its own
+            await self._check(name, service)
         return self.status()
 
     async def stop(self) -> None:
         async with self._lock:
+            for name in list(self._checks):
+                self._cancel_check(name)
             for name, service in list(self._running.items()):
                 try:
                     await service.stop()
@@ -131,7 +150,9 @@ class ChatManager:
             elif name in self._errors:
                 state = "error"
             elif name in self._running:
-                state = "error" if self._running[name].last_error else "running"
+                # a rebuilt service still waiting out a rate limit has no error of its own yet: still an error
+                busy = self._running[name]
+                state = "error" if busy.last_error or busy.retry_after_s() else "running"
             elif not token:
                 state = "missing_token"
             else:
@@ -141,7 +162,8 @@ class ChatManager:
             out.append(ChatServiceStatus(
                 name=name, enabled=enabled, state=state, token_configured=token,
                 allowed_count=len(parse_allowed_ids(env.get(_ALLOWED_ENV.get(name, "")))),
-                error=self._errors.get(name) or (service.last_error if service else None),
+                error=self._errors.get(name) or (service.last_error if service else None)
+                or ("Rate limited: waiting before polling again" if service and service.retry_after_s() else None),
                 bot_username=service.identity if service else None,
                 last_ok_at=datetime.fromtimestamp(last_ok, UTC).isoformat() if last_ok else None,
                 retry_after_s=service.retry_after_s() if service else None,

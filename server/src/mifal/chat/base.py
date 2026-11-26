@@ -32,7 +32,7 @@ class ChatService(ABC):
     last_error: str | None = None
     #: epoch seconds of the last successful call to the service
     last_ok_at: float | None = None
-    #: who we are on the service, e.g. "@my_bot"; filled by `check`
+    #: who we are on the service, e.g. "@my_bot"; filled by `check` (the manager runs it when the service starts)
     identity: str | None = None
 
     def retry_after_s(self) -> int | None:

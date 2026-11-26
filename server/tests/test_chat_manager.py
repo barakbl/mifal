@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 from api_helpers import R  # noqa: F401
 from fastapi.testclient import TestClient
@@ -23,6 +25,10 @@ class Dummy(ChatService):
         self.last_ok_at = None
         self.identity = None
         self.token = None
+        self.blocked: int | None = None  # seconds of a rate-limit wait left (a rebuilt TelegramService)
+
+    def retry_after_s(self):
+        return self.blocked
 
     async def start(self, handler):
         self.started = True
@@ -85,6 +91,11 @@ def test_enabled_without_token_is_missing_token(client, dummy, monkeypatch):
 def test_toggle_starts_and_stops_the_service_and_never_leaks(client, dummy, monkeypatch):
     monkeypatch.setenv("MIFAL_TELEGRAM_BOT_TOKEN", "SECRET-TOKEN")
     monkeypatch.setenv("MIFAL_TELEGRAM_ALLOWED_IDS", "5,6")
+
+    async def named(self):  # the Dummy's default name embeds its token; a real bot's comes from Telegram
+        self.identity = "@my_bot"
+
+    monkeypatch.setattr(Dummy, "check", named)
     _put(client, True)
     res = client.get("/api/chat/status")
     st = res.json()["services"][0]
@@ -155,3 +166,58 @@ def test_reload_reports_a_failed_check_and_a_disabled_service(client, dummy, mon
     monkeypatch.setattr(Dummy, "check", lambda self: bad_check())
     st = client.post("/api/chat/reload").json()["services"][0]
     assert st["state"] == "error" and "HTTP 429" in st["error"]
+
+
+def _status(client):
+    return client.get("/api/chat/status").json()["services"][0]
+
+
+def _eventually(fn, timeout=3.0):
+    import time
+
+    deadline = time.monotonic() + timeout
+    while not fn():
+        if time.monotonic() > deadline:
+            raise AssertionError("timed out")
+        time.sleep(0.01)
+
+
+def test_a_save_shows_the_bot_username_without_a_reload(client, dummy, monkeypatch):
+    """The service checks itself once it starts (in the background), so Settings names the bot right away."""
+    monkeypatch.setenv("MIFAL_TELEGRAM_BOT_TOKEN", "t")
+    _put(client, True)
+    _eventually(lambda: _status(client)["bot_username"] == "@bot_t")
+    assert _status(client)["state"] == "running"
+
+
+def test_a_rebuilt_service_still_rate_limited_is_an_error(client, dummy, monkeypatch):
+    """A save during a 429 builds a new service: it waits out the block without a poll error of its own, and the
+    badge must not say Connected meanwhile."""
+    monkeypatch.setenv("MIFAL_TELEGRAM_BOT_TOKEN", "t")
+    _put(client, True)
+    dummy[0].blocked = 20
+    st = _status(client)
+    assert st["state"] == "error" and st["retry_after_s"] == 20 and "Rate limited" in st["error"]
+    dummy[0].last_error = "getUpdates: HTTP 429, retry after 20s"
+    assert _status(client)["error"] == "getUpdates: HTTP 429, retry after 20s"  # the real error wins
+    dummy[0].blocked, dummy[0].last_error = None, None
+    st = _status(client)
+    assert st["state"] == "running" and st["error"] is None
+
+
+def test_turning_the_service_off_cancels_its_startup_check(client, dummy, monkeypatch):
+    started: list[bool] = []
+
+    async def slow_check(self):
+        started.append(True)
+        await asyncio.sleep(3600)
+
+    monkeypatch.setattr(Dummy, "check", slow_check)
+    monkeypatch.setenv("MIFAL_TELEGRAM_BOT_TOKEN", "t")
+    _put(client, True)
+    _eventually(lambda: started == [True])
+    chat = client.app.state.hub.chat
+    task = chat._checks["telegram"]
+    _put(client, False)
+    _eventually(task.done)
+    assert task.cancelled() and chat._checks == {} and _status(client)["state"] == "disabled"

@@ -32,8 +32,9 @@ run, and the attempt is logged.
 
 **Reload & test** (Settings → Chat, `POST /api/chat/reload`) re-reads the env file, restarts the bot without touching
 any other setting, calls Telegram's `getMe` and shows the bot's `@username`, so you can check you are messaging the
-right bot. The badge shows **Error**, with Telegram's description, when the last poll failed, and goes back to
-`Connected` on the next good one.
+right bot (the bot also checks itself this way whenever it starts, so the name shows without a click). The badge
+shows **Error**, with Telegram's description, when the last poll failed or the bot is waiting out a rate limit, and
+goes back to `Connected` on the next good poll.
 
 - **`HTTP 429, retry after Ns`**: Telegram is rate-limiting the token. mifal waits at least that long before polling
   again, also across settings saves and reloads, so retrying does not make it worse. Wait it out, or send `/revoke`

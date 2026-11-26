@@ -1203,7 +1203,7 @@ class ChatServiceStatus(BaseModel):
     token_configured: bool = False
     allowed_count: int = 0
     error: str | None = None
-    #: "@username" of the bot, once a check (`POST /api/chat/reload`) has seen it
+    #: "@username" of the bot, once a check has seen it (run when the service starts, and by `POST /api/chat/reload`)
     bot_username: str | None = None
     #: ISO time of the last successful call; with `error` set it says how long the service has been failing
     last_ok_at: str | None = None
