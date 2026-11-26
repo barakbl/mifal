@@ -1,0 +1,16 @@
+# Template for workflow type `release`: Start -> Release writer (Haiku) -> Create release (check) -> End.
+# The agent writes the top entry of CHANGELOG.md; `release.sh` creates the GitHub release for its tag.
+name: Release
+description: Write the CHANGELOG entry for a tag and create the GitHub release
+order: 10
+schema_version: 1
+nodes:
+  - {id: n_start, type: start, name: Start, position: {x: 0, y: 0}, trigger_label: "mifal:ready", feedback_target: n_agent}
+  - {id: n_agent, type: agent, name: Release writer, position: {x: 448, y: 0}, agent: agent-release.md, model: null}
+  - {id: n_release, type: check, name: Create release, position: {x: 896, y: 0}, check: release.sh}
+  - {id: n_end, type: end, name: Done, position: {x: 1344, y: 0}, final_label: "mifal:done"}
+edges:
+  - {id: e_start_agent, source: n_start, target: n_agent, outcome: done, label: null, max_retries: null}
+  - {id: e_agent_release, source: n_agent, target: n_release, outcome: done, label: null, max_retries: null}
+  - {id: e_release_agent, source: n_release, target: n_agent, outcome: fail, label: "mifal:fixing", max_retries: 2}
+  - {id: e_release_end, source: n_release, target: n_end, outcome: pass, label: null, max_retries: null}

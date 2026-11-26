@@ -12,6 +12,7 @@ def test_seed_agents_listed(client):
         "agent-planner.md", "agent-coder.md", "agent-reviewer.md",
         "agent-ui.md", "agent-ux.md", "agent-security.md", "agent-explorer.md", "agent-researcher.md", "agent-data.md", "agent-docs.md",
         "agent-einstein.md", "agent-research-planner.md", "agent-researcher-solo.md", "agent-researcher-writer.md",
+        "agent-release.md",
     }
     p = by_file["agent-planner.md"]
     assert p["name"] == "Planner" and p["model"] == "claude-sonnet-5-5" and p["description"]
@@ -85,9 +86,7 @@ def test_checks_seeded(client):
     r = client.get(f"{R}/checks")
     assert r.status_code == 200
     items = r.json()
-    assert [c["path"] for c in items] == ["lint.sh", "run-tests.sh"] or {
-        c["path"] for c in items
-    } == {"lint.sh", "run-tests.sh"}
+    assert {c["path"] for c in items} == {"lint.sh", "release.sh", "run-tests.sh"}
     c = next(c for c in items if c["path"] == "run-tests.sh")
     assert c["name"] == "run-tests" and c["missing"] is False and c["created_at"]
     assert isinstance(c["id"], int)
