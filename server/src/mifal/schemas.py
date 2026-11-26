@@ -574,6 +574,12 @@ class CloseReviewRequest(BaseModel):
     note: str = Field("", max_length=8000)
 
 
+class CloseFailedRequest(BaseModel):
+    """Close a failed task: the optional reason goes to the repo's log history only."""
+
+    reason: str = Field("", max_length=2000)
+
+
 def _legacy_workflow_slug(name: str) -> str:
     """The workflow id phase-4 migration gives a phase-3 factory name (`initialize.slug_workflow_id`)."""
     return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:64].strip("-") or "workflow"

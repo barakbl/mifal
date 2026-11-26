@@ -29,6 +29,7 @@ import { BoardSkeleton } from './BoardSkeleton'
 import { BoardToolbar } from './BoardToolbar'
 import { BoardCtx, type BoardCtxValue, type PendingConfirm } from './context'
 import { useBoard, useBoardActions } from './hooks'
+import { CloseTaskDialog } from './CloseTaskDialog'
 import { IssueCardView } from './IssueCard'
 import { IssuePreviewSheet } from './IssuePreviewSheet'
 import { MobileBoard } from './MobileBoard'
@@ -187,6 +188,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
   const [params] = useSearchParams()
   const [filter, setFilter] = useState<BacklogFilter>(EMPTY_FILTER)
   const [confirm, setConfirm] = useState<PendingConfirm | null>(null)
+  const [closing, setClosing] = useState<number | null>(null)
   const [reviewNumber, setReviewNumber] = useState<number | null>(null)
   const [activeNumber, setActiveNumber] = useState<number | null>(null)
   const [hint, setHint] = useState<DragState['hint']>(null)
@@ -241,6 +243,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
         case 'mark_reviewed': void actions.setReviewed(n, true); break
         case 'unmark_reviewed': void actions.setReviewed(n, false); break
         case 'retry_scratch': void actions.retry(n, 'scratch'); break
+        case 'close_failed': setClosing(n); break
         case 'resume': void actions.retry(n, 'resume'); break
         case 'move_workflow': break // a submenu in the card menu
         case 'open_run': if (card.run) openRun(card.run.ticket, card.run.seq); break
@@ -471,6 +474,13 @@ function BoardScreen({ workflow }: { workflow: string }) {
                 </AlertDialogFooter>
               </AlertDialogContent>
             </AlertDialog>
+
+            <CloseTaskDialog
+              number={closing}
+              title={closing != null ? cardsByNumber.get(closing)?.title : undefined}
+              onClose={() => setClosing(null)}
+              onConfirm={(reason) => { if (closing != null) void actions.closeFailed(closing, reason); setClosing(null) }}
+            />
 
             {confirm?.kind === 'rerun' && confirmCard?.run && (
               <RerunReviewsConfirm

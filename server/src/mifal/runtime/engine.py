@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import shutil
 import time
 from collections.abc import AsyncIterator, Callable
 from datetime import datetime, timedelta, timezone
@@ -25,6 +26,7 @@ from ..graph import load_graph_file, validate_for_activation
 from ..logs import repo_context
 from ..schemas import (
     AnswerReviewRequest,
+    CloseFailedRequest,
     CloseReviewRequest,
     FeedbackRef,
     IssueRef,
@@ -932,6 +934,8 @@ class Runtime:
             )
         elif req.action == "close_review" and req.number is not None:
             await self.close_review(req.number, CloseReviewRequest.model_validate(req.payload or {}))
+        elif req.action == "close_failed" and req.number is not None:
+            await self.close_failed(req.number, CloseFailedRequest.model_validate(req.payload or {}))
 
     async def _observer_loop(self) -> None:
         last = self.index.last_update()
@@ -1453,3 +1457,54 @@ class Runtime:
                 await comment.flush()
         self._wake.set()
         return summarize(record)
+
+    async def close_failed(self, number: int, req: CloseFailedRequest) -> None:
+        """Close a failed (or cancelled) task: log the optional reason, close the GitHub issue and delete every local
+        trace of the task. `LookupError` (no run), `ValueError` (not failed)."""
+        def check() -> RunRecord:
+            latest = self.index.latest_for_issue(number)
+            if latest is None:
+                raise LookupError(f"issue #{number} has no run")
+            if latest.status not in ("failed", "cancelled"):
+                raise ValueError(f"issue #{number} did not fail (its latest run is {latest.status})")
+            return latest
+
+        latest = check()
+        reason = " ".join(req.reason.split())  # one line: no forged log lines
+        if self._external is not None:
+            write_request(self.paths, "close_failed", number=number, payload={"reason": reason})
+            return
+        gh = self.ports.github
+        if gh is None:
+            raise GitHubNotConfigured()
+        async with self.issue_guard(number):
+            latest = check()  # re-read: a retry may have started while we waited
+            await asyncio.to_thread(gh.close_issue, number)  # first: a failure leaves the task intact
+            message = f"Closed from mifal: {reason}" if reason else "Closed from mifal (no reason given)"
+            append_event(self.paths, latest.ticket, latest.seq, "run.finished", message, status=latest.status)
+            remove = [claim_label(latest.workflow_id)] if latest.workflow_id else []
+            node = load_settings(self.project).node_name
+            if node:
+                remove.append(node_label(node))
+            if remove:
+                try:
+                    await asyncio.to_thread(gh.remove_labels, number, remove)
+                except Exception as exc:  # noqa: BLE001 - the issue is closed; labels are cosmetic
+                    log.warning("could not update labels of closed #%s: %s", number, exc)
+            ticket = str(number)
+            worktree = self.paths.worktree(ticket)
+            git = self.ports.git
+            if git is not None and worktree.exists():
+                try:
+                    await asyncio.to_thread(git.remove_worktree, worktree)
+                except Exception as exc:  # noqa: BLE001 - the folder is removed below either way
+                    log.warning("could not remove worktree of #%s: %s", number, exc)
+            self.index.remove_ticket(ticket)
+            with Session(self.engine) as s:
+                row = s.get(IssueRow, number)
+                if row is not None:
+                    s.delete(row)
+                    s.commit()
+            await asyncio.to_thread(shutil.rmtree, self.paths.ticket_dir(ticket), ignore_errors=True)
+            self.bus.board()
+        self._wake.set()
