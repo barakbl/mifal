@@ -53,15 +53,31 @@ binding; this file is the contract every builder works against.
 
 - `WorkflowType{id, name, icon, color, builtin}`, table `workflow_types` in the home DB. Built-ins always present
   and undeletable (their name/icon/color are editable): `dev` (icon `code`, color `blue`, "Development") and `input`
-  (icon `gauge`, color `amber`, "Input").
+  (icon `gauge`, color `amber`, "Input"), `research`, and `release` (icon `rocket`, color `green`, "Release").
 - `icon` ∈ `WORKFLOW_ICONS` (curated lucide names), `color` ∈ `WORKFLOW_COLORS` (palette token names); the web maps
   them to components/classes.
-- A type is a label: icon + color + grouping/filter + the starting template (`dev` → `templates/dev.yaml`, `input` →
-  `templates/input.yaml` = Start → Agent → End; custom types have no template). Every type runs on GitHub issues.
+- A type is a label: icon + color + grouping/filter + the starting template (`dev` → `templates/dev/`, `input` →
+  `templates/input/` = Start → Agent → End, `research` → `templates/research/`, `release` →
+  `templates/release/changelog-release.yaml`; custom types have no template). Every type runs on GitHub issues.
 - Deleting a type in use by any registered repo's workflow → 409 `{reason: "type_in_use", used_by: [{repo,
   workflow}]}`.
 - API (global): `GET /api/workflow-types`, `POST` (`CreateWorkflowTypeRequest`, id slugged from name when absent),
   `PATCH /api/workflow-types/{id}`, `DELETE /api/workflow-types/{id}`. Publishes `{"type": "types"}`.
+
+### Release workflow
+
+Type `release`, template `changelog-release`: Start → Release writer → Create release (check) → End. An issue
+labelled `mifal:ready` and claimed by it names the tag in its title or body (for example "Release v1.4.0"); with no
+tag the check fails (environment). The tag is the issue's first version-like token (trailing punctuation dropped), so
+"bump from 1.2.3 to v1.4.0" asks for `1.2.3`. An environment failure goes to the repair and environment-review flow
+(see `docs/repo-knowledge.md`); only a missing CHANGELOG, a missing heading or a tag mismatch loops back to the
+Release writer, at most 2 times. The Release writer (`agent-release.md`, Haiku) collects what was merged since the previous tag
+(`git describe --tags --abbrev=0`, `git log`) and writes a `## [<tag>] - <date>` entry at the top of `CHANGELOG.md`,
+creating the file when missing. The check `release.sh` (agents cannot run the GitHub CLI) reads the tag from the issue
+itself, fails unless the top entry is for that same tag, and creates the GitHub release with that entry as the
+notes; an existing release for the tag passes. The tag lands on the default branch head, so it comes before the
+CHANGELOG pull request merges (known limitation). Release creation errors fail as environment, with the first
+line in the summary.
 
 ## 4. Claims: which issue belongs to which workflow
 

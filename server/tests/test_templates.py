@@ -11,7 +11,7 @@ from mifal.templates import has_template, load_template, template_ids
 
 
 def test_template_ids_and_loading():
-    assert template_ids() == ["dev", "input", "research"]
+    assert template_ids() == ["dev", "input", "release", "research"]
     assert has_template("dev") and not has_template("custom")
     assert load_template("custom", {}) is None
     dev = load_template("dev", {"run-tests.sh": 11, "lint.sh": 12})
@@ -20,6 +20,9 @@ def test_template_ids_and_loading():
     assert {n.check_id for n in dev.nodes if n.type == "check"} == {11, 12, None}
     assert [n.check_kind for n in dev.nodes if n.type == "check"] == ["test", "lint", "typecheck"]
     assert [n.type for n in load_template("input", {}).nodes] == ["start", "agent", "end"]
+    release = load_template("release", {"release.sh": 7})
+    assert [n.type for n in release.nodes] == ["start", "agent", "check", "end"]
+    assert [n.check_id for n in release.nodes if n.type == "check"] == [7]
 
 
 def test_templates_pass_activation_validation(tmp_path):
