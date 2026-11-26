@@ -16,7 +16,7 @@ export function entryPath(repo: string, hit: Pick<EntryHit, 'kind' | 'id' | 'whe
   return hit.kind === 'ev' || !w.step ? base : `${base}?tr=${hit.id}#step-${w.step}`
 }
 
-export const REF_CLS = 'rounded bg-muted px-1.5 py-1 font-mono outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-60'
+export const REF_CLS = 'rounded bg-muted px-1.5 py-1 font-mono max-sm:inline-flex max-sm:min-h-9 max-sm:items-center outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-60'
 
 /** A `kind:id` reference that resolves through `/entries/{ref}` and opens the entry where it lives. */
 export function RefLink({ refId, className, testId = 'ref-link' }: { refId: string; className?: string; testId?: string }) {
@@ -37,7 +37,7 @@ export function RefLink({ refId, className, testId = 'ref-link' }: { refId: stri
       type="button" data-testid={testId} disabled={state === 'busy'} onClick={() => void go()}
       title={state === 'missing' ? 'Entry not found' : 'Open this entry'} className={cn(REF_CLS, state === 'missing' && 'line-through', className)}
     >
-      {refId}
+      {refId}{state === 'missing' && <span className="sr-only"> (entry not found)</span>}
     </button>
   )
 }

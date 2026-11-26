@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useLocation } from 'react-router'
 import { SearchXIcon, TriangleAlertIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
@@ -87,14 +88,22 @@ function RunViewInner({ ticket, seq, onSelectSeq }: RunViewProps) {
     }
   }, [detail])
 
+  const loc = useLocation()
   useEffect(() => {
-    const onHash = () => {
-      const id = stepIdFromHash(window.location.hash)
+    const onHash = (hash: string) => {
+      const id = stepIdFromHash(hash)
       if (id) { setTab('timeline'); setExplicit((cur) => new Set([...(cur ?? derived), id])); window.setTimeout(() => scrollToStep(id), 30) }
     }
-    window.addEventListener('hashchange', onHash)
-    return () => window.removeEventListener('hashchange', onHash)
+    const listener = () => onHash(window.location.hash)
+    window.addEventListener('hashchange', listener)
+    return () => window.removeEventListener('hashchange', listener)
   }, [derived])
+  // router navigations (e.g. a ref link in the Activity feed) use pushState and fire no hashchange
+  useEffect(() => {
+    const id = stepIdFromHash(loc.hash)
+    if (id) { setTab('timeline'); setExplicit((cur) => new Set([...(cur ?? derived), id])); window.setTimeout(() => scrollToStep(id), 30) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loc.key, loc.hash])
 
   const flow = useMemo(() => (detail ? buildFlow(detail.columns, detail.record.steps, detail.workflow) : []), [detail])
 

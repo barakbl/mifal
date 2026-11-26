@@ -3,6 +3,7 @@ import {
   ArrowDownIcon, BrainIcon, ChevronRightIcon, CircleAlertIcon, CopyIcon, FilePlusIcon, FileTextIcon, FolderSearchIcon, GaugeIcon,
   LoaderCircleIcon, PencilIcon, ScrollTextIcon, SearchIcon, TerminalIcon, TimerOffIcon, WrenchIcon, type LucideIcon,
 } from 'lucide-react'
+import { useLocation } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -27,13 +28,12 @@ const PAGE_SIZE = 200
 interface Ctx { ticket: string; seq: number; step: string; start: string | null; agent?: number | null; target?: string | null }
 
 /** The entry the URL points at: `?tr=<id>` (from a ref link) or `#tr-<id>`. */
-function targetFromUrl(step: string): string | null {
-  if (typeof window === 'undefined') return null
-  const m = /^#tr-([0-9a-f]{12})$/.exec(window.location.hash)
+function targetFromUrl(step: string, hash: string, search: string): string | null {
+  const m = /^#tr-([0-9a-f]{12})$/.exec(hash)
   if (m) return m[1]
-  const at = /^#step-(.+)$/.exec(window.location.hash)?.[1] // `?tr=` belongs to the step in the hash
+  const at = /^#step-(.+)$/.exec(hash)?.[1] // `?tr=` belongs to the step in the hash
   if (at && at !== step) return null
-  return new URLSearchParams(window.location.search).get('tr')?.match(/^[0-9a-f]{12}$/)?.[0] ?? null
+  return new URLSearchParams(search).get('tr')?.match(/^[0-9a-f]{12}$/)?.[0] ?? null
 }
 
 /** The entry's id (`tr:<id>`): click to copy a reference, or open `#tr-<id>` to jump to and highlight it. */
@@ -65,9 +65,7 @@ function Rail({ icon: Icon, tone, children, ts, ctx, id }: { icon: LucideIcon; t
         {children}
         {id && <div className="mt-0.5 flex items-center gap-1.5"><IdChip id={id} /></div>}
       </div>
-      <div className="flex shrink-0 flex-col items-end">
-        <time dateTime={ts} className="shrink-0 pt-1 font-mono text-[10.5px] text-muted-foreground/70 tabular-nums">{relTime(ts, ctx.start)}</time>
-      </div>
+      <time dateTime={ts} className="shrink-0 self-start pt-1 font-mono text-[10.5px] text-muted-foreground/70 tabular-nums">{relTime(ts, ctx.start)}</time>
     </li>
   )
 }
@@ -238,15 +236,18 @@ const FILTERS: { id: TraceFilter; label: string }[] = [
 ]
 
 export function TraceList({ items, ctx, running, live }: { items: TraceItem[]; ctx: Ctx; running: boolean; live: boolean }) {
+  const loc = useLocation()
   const [limit, setLimit] = useState(PAGE_SIZE)
   const scroller = useRef<HTMLDivElement>(null)
   const [stick, setStick] = useState(true)
-  const [target, setTarget] = useState<string | null>(() => targetFromUrl(ctx.step))
+  const [target, setTarget] = useState<string | null>(() => targetFromUrl(ctx.step, window.location.hash, window.location.search))
   const tctx = useMemo(() => ({ ...ctx, target }), [ctx, target])
-  const hidden = Math.max(0, items.length - limit)
+  const targetIndex = useMemo(() => (target ? items.findIndex((it) => (it.type === 'tool' ? it.use.id : it.entry.id) === target || (it.type === 'tool' && it.result?.id === target)) : -1), [items, target])
+  // an entry hidden behind "Show N earlier" is brought into view
+  const effLimit = targetIndex >= 0 ? Math.max(limit, items.length - targetIndex) : limit
+  const hidden = Math.max(0, items.length - effLimit)
   // always render the tail; earlier entries come on demand
   const shown = hidden ? items.slice(hidden) : items
-  const targetIndex = useMemo(() => (target ? items.findIndex((it) => (it.type === 'tool' ? it.use.id : it.entry.id) === target || (it.type === 'tool' && it.result?.id === target)) : -1), [items, target])
   const missing = !!target && targetIndex < 0
 
   const onScroll = useCallback(() => {
@@ -255,20 +256,21 @@ export function TraceList({ items, ctx, running, live }: { items: TraceItem[]; c
     setStick(el.scrollHeight - el.scrollTop - el.clientHeight < 48)
   }, [])
 
+  // router navigations (pushState) fire no hashchange, so follow the router location too
+  const first = useRef(true)
   useEffect(() => {
-    const onHash = () => setTarget(targetFromUrl(ctx.step))
+    if (first.current) { first.current = false; return } // the initial target came from window.location
+    setTarget(targetFromUrl(ctx.step, loc.hash, loc.search))
+  }, [ctx.step, loc.hash, loc.search, loc.key])
+  useEffect(() => {
+    const onHash = () => setTarget(targetFromUrl(ctx.step, window.location.hash, window.location.search))
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
   }, [ctx.step])
 
-  // an entry hidden behind "Show N earlier" is brought into view first
   useLayoutEffect(() => {
-    if (targetIndex >= 0 && targetIndex < items.length - limit) setLimit(items.length - targetIndex)
-  }, [targetIndex, items.length, limit])
-
-  useLayoutEffect(() => {
-    if (target && targetIndex >= items.length - limit) document.getElementById(`tr-${target}`)?.scrollIntoView?.({ block: 'center' })
-  }, [target, targetIndex, items.length, limit])
+    if (target && targetIndex >= items.length - effLimit) document.getElementById(`tr-${target}`)?.scrollIntoView?.({ block: 'center' })
+  }, [target, targetIndex, items.length, effLimit, loc.key])
 
   useLayoutEffect(() => {
     const el = scroller.current
@@ -286,7 +288,7 @@ export function TraceList({ items, ctx, running, live }: { items: TraceItem[]; c
       <div ref={scroller} onScroll={onScroll} data-testid="trace-scroller" tabIndex={0} aria-label="Trace entries" className="max-h-[min(70vh,640px)] overflow-y-auto rounded-lg border bg-background p-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring/50">
         {hidden > 0 && (
           <div className="pb-2.5 text-center">
-            <Button variant="outline" size="xs" onClick={() => setLimit((l) => l + PAGE_SIZE)}>Show {Math.min(PAGE_SIZE, hidden)} earlier of {hidden}</Button>
+            <Button variant="outline" size="xs" onClick={() => setLimit(effLimit + PAGE_SIZE)}>Show {Math.min(PAGE_SIZE, hidden)} earlier of {hidden}</Button>
           </div>
         )}
         {missing && <p role="status" data-testid="trace-target-missing" className="pb-2.5 text-center text-xs text-muted-foreground">Entry tr:{target} is not in this view (another step, or hidden by the filter).</p>}
