@@ -156,6 +156,8 @@ def render_verdict_md(v: VerdictOutput, reviewer: str | None = None) -> str:
             lines.append(f"- {f'`{loc}` ' if loc else ''}{f.summary.strip()}")
             if f.fix:
                 lines.append(f"  - Fix: {f.fix.strip()}")
+            if f.evidence:
+                lines.append(f"  - Evidence: {'; '.join(e.strip() for e in f.evidence)}")
     return "\n".join(lines).rstrip() + "\n"
 
 

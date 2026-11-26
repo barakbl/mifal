@@ -20,6 +20,7 @@ from .. import board as board_mod
 from .. import doctor as doctor_mod
 from .. import graph
 from .. import settings as settings_mod
+from .. import entries as entries_mod
 from ..config import Project
 from ..db import IssueRow
 from ..run_chat import RunChatError, run_run_chat
@@ -82,7 +83,7 @@ from ..schemas import (
     WorkflowMeta,
 )
 from ..workflows import WorkflowInvalid, WorkflowStore
-from .deps import ApiError, ctx_of, resolve_ctx
+from .deps import ApiError, ctx_of, get_hub, resolve_ctx
 
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_TRACE_LIMIT = 1000
@@ -185,6 +186,19 @@ def _step_dir(request: Request, ticket: str, seq: int, step_id: str) -> tuple[Ru
     if not any(s.id == step_id for s in record.steps):
         raise HTTPException(404, f"step {step_id} not found in run {ticket}/{seq}")
     return record, _paths(request).step_dir(ticket, seq, step_id)
+
+
+@router.get("/entries/{ref}")
+def get_entry(ref: str, request: Request) -> dict:
+    """Look up a log line (`log:<id>`), run event (`ev:<id>`) or trace entry (`tr:<id>`) by its ID."""
+    ctx = ctx_of(request)
+    try:
+        found = entries_mod.find_entry(get_hub(request).home.root, ctx.id, _paths(request), ref)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if found is None:
+        raise HTTPException(404, f"entry {ref} not found")
+    return found
 
 
 AgentQuery = Annotated[int | None, Query(ge=1, le=10, description="research sub-agent number")]

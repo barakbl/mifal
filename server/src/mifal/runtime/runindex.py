@@ -11,6 +11,7 @@ from sqlmodel import Session, col, delete, select
 
 from ..config import Project
 from ..db import RunRow, utcnow
+from ..ids import entry_id
 from ..schemas import RunEvent, RunRecord, RunSummary
 from ..util import atomic_write, iso
 from .paths import STEP_JSON, RuntimePaths
@@ -36,16 +37,26 @@ def save_step(paths: RuntimePaths, record: RunRecord, step_index: int) -> None:
     atomic_write(paths.step_dir(record.ticket, record.seq, step.id) / STEP_JSON, text)
 
 
-def append_event(paths: RuntimePaths, ticket: str, seq: int, type_: str, message: str, **data: object) -> None:
-    ev = RunEvent(ts=now_iso(), type=type_, message=message, data=data)  # type: ignore[arg-type]
+def append_event(
+    paths: RuntimePaths, ticket: str, seq: int, type_: str, message: str, *, refs: list[str] | None = None,
+    **data: object,
+) -> str:
+    """Append a run event (and its log line); returns the event's ID. `refs` link it to related entries."""
+    ts = now_iso()
+    redactor = project_redactor(paths.project)
+    id_ = entry_id("ev", paths.project.root, ticket, seq, ts, type_, redactor.text(message))  # only what is stored
+    ev = RunEvent(ts=ts, type=type_, message=message, data=data, id=id_, refs=refs or [])  # type: ignore[arg-type]
     path = paths.events(ticket, seq)
     path.parent.mkdir(parents=True, exist_ok=True)
-    redactor = project_redactor(paths.project)
     with path.open("a", encoding="utf-8") as fh:
         fh.write(redactor.text(ev.model_dump_json()) + "\n")
     # the repo's log gets one line per run event (the repo comes from the caller's log context)
     level = logging.WARNING if type_ in _WARN_EVENTS else logging.INFO
-    event_log.log(level, "#%s run %s: %s: %s", ticket, seq, type_, redactor.text(message))
+    event_log.log(
+        level, "#%s run %s: %s: %s", ticket, seq, type_, redactor.text(message),
+        extra={"refs": [f"ev:{id_}", *(refs or [])]},
+    )
+    return id_
 
 
 def is_review_run(status: str, started_at: object) -> bool:

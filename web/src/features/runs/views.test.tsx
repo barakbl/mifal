@@ -1,5 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useNavigate } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api/client'
 import { CheckResultView } from './CheckResultView'
@@ -35,6 +36,45 @@ describe('TraceView', () => {
     expect(screen.getByTestId('trace-result')).toHaveTextContent('$0.18')
     expect(screen.getByRole('alert')).toHaveTextContent('Rate limited')
     expect(screen.getByText('+4.0s')).toBeInTheDocument()
+  })
+
+  it('shows a missing-entry notice when the hash targets another step', async () => {
+    m.getTrace.mockResolvedValue({ entries: trace.map((t, i) => ({ ...t, id: `${i}`.padStart(12, 'a') })), next_offset: trace.length, done: true })
+    window.location.hash = '#tr-ffffffffffff'
+    try {
+      renderWithProviders(<TraceView ticket="42" seq={2} step="13-coder" running={false} start={trace[0].ts} lineHint={trace.length} />)
+      expect(await screen.findByTestId('trace-target-missing')).toHaveTextContent('tr:ffffffffffff')
+    } finally {
+      window.location.hash = ''
+    }
+  })
+
+  it('shows each entry id and links a tool result to its tool call', async () => {
+    const withIds = trace.map((t, i) => ({
+      ...t, id: `${i}`.padStart(12, 'a'),
+      refs: t.kind === 'tool_result' ? [`tr:${`${i - 1}`.padStart(12, 'a')}`] : undefined,
+    }))
+    m.getTrace.mockResolvedValue({ entries: withIds, next_offset: withIds.length, done: true })
+    renderWithProviders(<TraceView ticket="42" seq={2} step="13-coder" running={false} start={trace[0].ts} lineHint={trace.length} />)
+    const tools = await screen.findAllByTestId('trace-tool')
+    expect(document.getElementById('tr-aaaaaaaaaaa3')).not.toBeNull()
+    expect(within(tools[0].closest('li')!).getByTestId('trace-id')).toHaveTextContent('tr:aaaaaaaaaaa3')
+    await userEvent.click(within(tools[0]).getByRole('button'))
+    expect(within(tools[0]).getByTestId('trace-ref')).toHaveAttribute('href', '#tr-aaaaaaaaaaa3')
+  })
+
+  it('highlights the target when the router navigates to it (no hashchange)', async () => {
+    const withIds = trace.map((t, i) => ({ ...t, id: `${i}`.padStart(12, 'a') }))
+    m.getTrace.mockResolvedValue({ entries: withIds, next_offset: withIds.length, done: true })
+    function Go() {
+      const nav = useNavigate()
+      return <button onClick={() => nav('?tr=aaaaaaaaaaa3#step-13-coder')}>go</button>
+    }
+    renderWithProviders(<><Go /><TraceView ticket="42" seq={2} step="13-coder" running={false} start={trace[0].ts} lineHint={trace.length} /></>)
+    await screen.findAllByTestId('trace-tool')
+    expect(document.querySelector('[data-highlight="true"]')).toBeNull()
+    await userEvent.click(screen.getByText('go'))
+    await waitFor(() => expect(document.getElementById('tr-aaaaaaaaaaa3')).toHaveAttribute('data-highlight', 'true'))
   })
 
   it('expands a tool call to input and output; errors open by default', async () => {

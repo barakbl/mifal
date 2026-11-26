@@ -18,6 +18,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any, Iterator
 
+from .ids import entry_id
 from .schemas import REPO_ID_RE
 
 SERVER_LOG = "server"
@@ -70,13 +71,20 @@ def _valid_repo(repo: Any) -> str | None:
 
 class JsonFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
+        ts = datetime.fromtimestamp(record.created, timezone.utc).isoformat(timespec="milliseconds")
+        message = record.getMessage()
+        repo = _valid_repo(getattr(record, "repo", None))
         entry: dict[str, Any] = {
-            "ts": datetime.fromtimestamp(record.created, timezone.utc).isoformat(timespec="milliseconds"),
+            "id": entry_id("log", repo or "", ts, record.name, record.levelname, message),
+            "ts": ts,
             "level": record.levelname,
             "logger": record.name,
-            "message": record.getMessage(),
-            "repo": _valid_repo(getattr(record, "repo", None)),
+            "message": message,
+            "repo": repo,
         }
+        refs = getattr(record, "refs", None)  # related entries (`kind:id`), e.g. the run event behind this line
+        if isinstance(refs, list) and refs:
+            entry["refs"] = [str(r) for r in refs]
         if record.exc_info:
             entry["exc"] = self.formatException(record.exc_info)
         elif record.exc_text:
@@ -170,10 +178,11 @@ def _files_newest_first(directory: Path, name: str) -> list[Path]:
 
 
 def read_logs(
-    home: Path, repo: str | None, level: str | None = None, q: str | None = None, limit: int = DEFAULT_LIMIT
+    home: Path, repo: str | None, level: str | None = None, q: str | None = None, limit: int = DEFAULT_LIMIT,
+    id: str | None = None,
 ) -> tuple[list[dict[str, Any]], bool]:
     """Newest-first entries of a repo's log (`repo=None`: the server log), filtered by minimum level and a
-    case-insensitive substring. Returns `(entries, truncated)`; unparseable lines are skipped."""
+    case-insensitive substring, or only the entry with this `id` (or one that references it). Returns `(entries, truncated)`; unparseable lines are skipped."""
     name = SERVER_LOG if repo is None else repo
     if repo is not None and not REPO_ID_RE.match(repo):
         return [], False
@@ -192,6 +201,8 @@ def read_logs(
             except ValueError:
                 continue
             if not isinstance(e, dict) or "message" not in e:
+                continue
+            if id and id != e.get("id") and not any(str(r).endswith(f":{id}") for r in e.get("refs") or []):
                 continue
             if LEVELS.get(str(e.get("level", "")).upper(), 0) < min_level:
                 continue

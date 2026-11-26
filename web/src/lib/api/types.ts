@@ -255,6 +255,8 @@ export interface Finding {
   line: number | null
   fix: string | null
   reviewer: string | null
+  /** what backs the claim: `path:line`, `cmd → result` or a `tr:<id>` reference */
+  evidence?: string[]
 }
 export interface VerdictOutput {
   verdict: Verdict
@@ -426,6 +428,10 @@ export interface RunEvent {
   type: RunEventType
   message: string
   data: Record<string, unknown>
+  /** unique entry id (absent in files written before ids existed) */
+  id?: string | null
+  /** related entries as `kind:id` references */
+  refs?: string[]
 }
 
 /** Per-severity finding counts of a reviewer step. */
@@ -458,6 +464,10 @@ export interface TraceEntry {
   blob: string | null
   bytes: number | null
   data: Record<string, unknown> | null
+  /** unique entry id (absent in files written before ids existed) */
+  id?: string | null
+  /** related entries as `kind:id` references (a tool_result points at its tool_use) */
+  refs?: string[] | null
 }
 
 export interface CheckRunResult extends CheckResult {
@@ -1067,7 +1077,18 @@ export interface TypeUsage { repo: string; workflow: string }
 // Server logs (docs/logging.md)
 export type LogLevel = 'DEBUG' | 'INFO' | 'WARNING' | 'ERROR' | 'CRITICAL'
 
+/** `GET /entries/{ref}`: an entry found by its ID and where it lives */
+export interface EntryHit {
+  ref: string
+  kind: 'log' | 'ev' | 'tr'
+  id: string
+  entry: Record<string, unknown>
+  where: { file?: string; ticket?: string; seq?: number; step?: string; agent?: number; line?: number }
+}
+
 export interface LogEntry {
+  id?: string | null
+  refs?: string[]
   ts: string
   level: LogLevel | string
   logger: string
@@ -1085,6 +1106,8 @@ export interface LogsParams {
   level?: LogLevel
   q?: string
   limit?: number
+  /** only the line with this id, or lines that reference it */
+  id?: string
 }
 
 // Phase 6: repo knowledge, verified checks, environment repair (docs/repo-knowledge.md)

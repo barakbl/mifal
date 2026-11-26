@@ -43,10 +43,10 @@ const isErrorItem = (i: TraceItem) =>
 
 export function itemText(i: TraceItem): string {
   if (i.type === 'tool') {
-    return [i.use.tool, i.use.input ? JSON.stringify(i.use.input) : '', i.result?.text ?? ''].join(' ')
+    return [i.use.id ?? '', i.use.tool, i.use.input ? JSON.stringify(i.use.input) : '', i.result?.text ?? ''].join(' ')
   }
   const e = i.entry
-  return [e.kind, e.text ?? '', e.tool ?? '', e.input ? JSON.stringify(e.input) : ''].join(' ')
+  return [e.kind, e.id ?? '', e.text ?? '', e.tool ?? '', e.input ? JSON.stringify(e.input) : ''].join(' ')
 }
 
 export function filterItems(items: TraceItem[], filter: TraceFilter, query: string): TraceItem[] {

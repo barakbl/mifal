@@ -8,6 +8,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { api, qk } from '@/lib/api/client'
 import type { RunEvent, RunEventType } from '@/lib/api/types'
 import { formatRelative } from '@/lib/format-run'
+import { RefLink } from '@/features/logs/RefLink'
 import { useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 
@@ -96,6 +97,11 @@ export function ActivityFeed({ ticket, seq }: { ticket: string; seq: number }) {
             <div className="min-w-0 flex-1">
               <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] leading-snug"><span className="break-words">{e.message || e.type}</span><Chips e={e} /></p>
               <p className="mt-0.5 text-[11px] text-muted-foreground"><time dateTime={e.ts} title={new Date(e.ts).toLocaleString()} className="tabular-nums">{clock(e.ts)}</time> · {formatRelative(e.ts)} · <span className="font-mono">{e.type}</span></p>
+              {(e.refs ?? []).length > 0 && (
+                <p className="mt-1 flex flex-wrap gap-1.5 text-[11px] text-muted-foreground">
+                  {e.refs!.map((r) => <RefLink key={r} refId={r} testId="event-ref" />)}
+                </p>
+              )}
             </div>
           </li>
         )

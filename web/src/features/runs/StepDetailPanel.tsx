@@ -1,4 +1,5 @@
 import { memo, useEffect, useState } from 'react'
+import { useLocation } from 'react-router'
 import { RotateCcwIcon } from 'lucide-react'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -11,7 +12,7 @@ import { CheckStepInfo } from './CheckInfo'
 import { CodeBlock, CopyButton, SectionLabel } from './common'
 import { DiffView } from './DiffView'
 import { useStepDetail, useStepFile } from './hooks'
-import { availableTabs, defaultTab, reasonTitle, type StepTab } from './lib/model'
+import { availableTabs, defaultTab, reasonTitle, stepIdFromHash, type StepTab } from './lib/model'
 import { RepairView } from './RepairView'
 import { PlannerView, ResearchView, ReviewStepView } from './StepSections'
 import { TraceView } from './TraceView'
@@ -62,8 +63,17 @@ export const StepDetailPanel = memo(function StepDetailPanel({ ticket, seq, step
   const structured = step.node_type === 'research' || step.node_type === 'review' || isRepair || !!d0?.planner
   // the repair view shows its own diagnosis and script diff
   const tabs = availableTabs(step).filter((t) => !(structured && t === 'output') && !(isRepair && t === 'diff'))
-  const [tab, setTab] = useState<StepTab | null>(() => defaultTab(step, tabs))
+  const loc = useLocation()
+  // `?tr=` (a trace ref link) targets the step named in the `#step-…` hash
+  const wantsTrace = (hash = loc.hash, search = loc.search) => new URLSearchParams(search).has('tr') && stepIdFromHash(hash) === step.id && tabs.includes('trace')
+  const [tab, setTab] = useState<StepTab | null>(() => (wantsTrace() ? 'trace' : defaultTab(step, tabs)))
   const running = step.status === 'running'
+
+  // a ref link clicked while this panel is already open
+  useEffect(() => {
+    if (wantsTrace(loc.hash, loc.search)) setTab('trace')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loc.key, loc.hash, loc.search])
 
   // a step that starts without files (just began) gains tabs later: pick a default once
   useEffect(() => {

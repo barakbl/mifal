@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useSearchParams } from 'react-router'
 import { RotateCwIcon, ScrollTextIcon } from 'lucide-react'
 import { SiteHeader } from '@/components/site-header'
 import { Button } from '@/components/ui/button'
@@ -8,6 +9,7 @@ import { LoadError, PageHeader } from '@/features/settings/layout'
 import type { LogEntry, LogLevel } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { useLogs } from './hooks'
+import { ID_RE, REF_CLS, RefLink } from './RefLink'
 
 const LEVELS: LogLevel[] = ['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL']
 
@@ -24,9 +26,9 @@ function time(ts: string): string {
   return Number.isNaN(d.getTime()) ? ts : d.toLocaleString(undefined, { hour12: false, month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })
 }
 
-function Row({ e }: { e: LogEntry }) {
+function Row({ e, onId }: { e: LogEntry; onId: (id: string) => void }) {
   return (
-    <li data-testid="log-row" className="px-3 py-2.5 font-mono text-xs sm:px-4">
+    <li data-testid="log-row" id={e.id ? `log-${e.id}` : undefined} className="px-3 py-2.5 font-mono text-xs sm:px-4">
       <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:gap-3">
         <div className="flex shrink-0 items-center gap-2">
           <span className={cn('inline-flex w-[4.5rem] justify-center rounded px-1.5 py-0.5 text-[10px] font-semibold', LEVEL_CLS[e.level] ?? LEVEL_CLS.DEBUG)}>{e.level}</span>
@@ -34,7 +36,17 @@ function Row({ e }: { e: LogEntry }) {
         </div>
         <div className="min-w-0 flex-1">
           <p className="break-words whitespace-pre-wrap">{e.message}</p>
-          <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{e.logger}</p>
+          <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
+            <span className="truncate">{e.logger}</span>
+            {e.id && (
+              <button type="button" data-testid="log-id" title="Show only this line" onClick={() => onId(e.id!)} className={REF_CLS}>
+                log:{e.id}
+              </button>
+            )}
+            {(e.refs ?? []).map((r) => r.startsWith('log:')
+              ? <button key={r} type="button" data-testid="log-ref" title="Show lines that reference this" onClick={() => onId(r.slice(4))} className={REF_CLS}>{r}</button>
+              : <RefLink key={r} refId={r} testId="log-ref" />)}
+          </p>
           {e.exc && (
             <details className="mt-1.5">
               <summary className="cursor-pointer text-muted-foreground select-none">Traceback</summary>
@@ -59,13 +71,22 @@ export default function LogsPage() {
   const [level, setLevel] = useState<LogLevel | ''>('')
   const [q, setQ] = useState('')
   const [auto, setAuto] = useState(false)
-  const query = useLogs({ level: level || undefined, q: q.trim() || undefined }, auto)
+  const [params, setParams] = useSearchParams()
+  const id = params.get('id') ?? ''
+  const setId = (v: string) => setParams(ID_RE.test(v) ? { id: v } : {})
+  const query = useLogs({ level: level || undefined, q: q.trim() || undefined, id: id || undefined }, auto)
   const entries = query.data?.entries ?? []
   return (
     <div className="min-h-dvh">
       <SiteHeader />
       <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6 sm:py-10">
         <PageHeader title="Logs" description="Server logs for this repo, newest first." />
+        {id && (
+          <p className="mb-3 flex items-center gap-2 text-sm" data-testid="logs-id-filter">
+            Showing <span className="font-mono">log:{id}</span> and lines that reference it (level and search filters still apply).
+            <Button type="button" variant="outline" size="xs" onClick={() => setId('')}>Clear</Button>
+          </p>
+        )}
         <div className="mb-4 flex flex-wrap items-center gap-2">
           <Input
             type="search" aria-label="Search logs" placeholder="Search logs" value={q} data-testid="logs-search"
@@ -98,7 +119,7 @@ export default function LogsPage() {
           </div>
         ) : (
           <>
-            <ul data-testid="logs-list" className="divide-y overflow-hidden rounded-xl border bg-card">{entries.map((e, i) => <Row key={`${e.ts}-${i}`} e={e} />)}</ul>
+            <ul data-testid="logs-list" className="divide-y overflow-hidden rounded-xl border bg-card">{entries.map((e, i) => <Row key={`${e.ts}-${i}`} e={e} onId={setId} />)}</ul>
             {query.data?.truncated && <p className="mt-3 text-center text-xs text-muted-foreground">Showing the newest {entries.length} lines. Narrow the search to see older ones.</p>}
           </>
         )}

@@ -48,3 +48,25 @@ Records with none of these go to `server.log`.
 - `GET /api/repos/{repo}/logs?level=&q=&limit=` returns `{entries, truncated}`, newest first. `level` is a minimum level,
   `q` a case-insensitive substring and `limit` defaults to 200 (max 1000).
 - `GET /api/logs` returns the same for `server.log`.
+
+## Entry IDs and references
+
+Every server-log line, run event (`events.jsonl`) and agent trace entry (`trace.jsonl`) carries an `id`: the first
+12 hex characters of the sha256 of its kind, place and content, so the same entry always has the same ID and nothing
+extra is stored. A reference is `kind:id` with kind `log`, `ev` or `tr`. Chat logs and GitHub comments are not covered.
+Lines written before IDs existed have no `id` and still load.
+
+- **Links.** Entries carry `refs` (a list of references). A `tool_result` trace entry points at its `tool_use`
+  (`tr:`); a `step.finished` event points at the last entry of the step's trace; the log line made for a run event
+  points at that event (`ev:`).
+- **Lookup.** `GET /api/repos/{repo}/entries/{kind:id}` returns `{ref, kind, id, entry, where}` (`where` says which
+  log file, or which ticket/run/step and line); 400 for a malformed reference, 404 when absent. The Logs endpoints
+  take `?id=` to show one line and the lines that reference it.
+- **UI.** The Logs page shows each line's ID and refs (click to filter by it, `?id=` in the URL). The trace view shows
+  each entry's `tr:<id>` (click to copy) and opens `#tr-<id>` scrolled to and highlighting that entry.
+
+## Evidence
+
+Every brief tells the agent to state claims as `claim — evidence: <source>`, where a source is `path:line`,
+`` `command` → result `` or a `tr:`/`ev:`/`log:` reference. A reviewer's `Finding` has an `evidence` list with the same
+sources, shown in the findings feed and the verdict view. The format is prompt-enforced, not validated.
