@@ -96,6 +96,8 @@ class GhPr(BaseModel):
     number: int
     url: str = ""
     state: Literal["open", "closed", "merged"] = "open"
+    #: when GitHub merged it (None = not merged, or the adapter does not say)
+    merged_at: str | None = None
     head: str  # branch name
     base: str
     title: str = ""

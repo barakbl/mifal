@@ -597,6 +597,11 @@ class Runtime:
             record.joins, record.retries = plan.joins, plan.retries
             record.steps = [s.model_copy(deep=True) for s in plan.copied]
             record.cost_usd = sum(s.cost_usd for s in plan.copied)
+            for s in plan.copied:
+                record.tokens.input += s.tokens.input
+                record.tokens.output += s.tokens.output
+                record.tokens.cache_read += s.tokens.cache_read
+                record.tokens.cache_write += s.tokens.cache_write
             record.resume_of = RunRef(ticket=resume.ticket, seq=resume.seq, from_step=plan.failed.id)
             record.kind = resume.kind
             record.feedback = resume.feedback

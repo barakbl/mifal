@@ -118,7 +118,13 @@ def _row(record: RunRecord) -> RunRow:
         error_reason=record.error.reason if record.error else None,
         pr_number=record.pr.number if record.pr else None, pr_url=record.pr.url if record.pr else None,
         branch=record.branch, current_json=json.dumps(record.active),
-        risk_json=record.risk.model_dump_json() if record.risk else None, updated_at=utcnow(),
+        risk_json=record.risk.model_dump_json() if record.risk else None,
+        tokens_input=record.tokens.input, tokens_output=record.tokens.output,
+        tokens_cache_read=record.tokens.cache_read, tokens_cache_write=record.tokens.cache_write,
+        billing=record.billing, workflow_version=record.workflow_version,
+        pr_state=record.pr.state if record.pr else None, pr_merged_at=record.pr.merged_at if record.pr else None,
+        feedback_kind=record.feedback.kind if record.feedback else None, waited_ms=record.waited_ms,
+        updated_at=utcnow(),
     )
 
 
@@ -154,6 +160,31 @@ class RunIndex:
             for r in records:
                 s.add(_row(r))
             s.commit()
+
+    def set_pr_state(
+        self, issue: int, pr_number: int, state: str, merged_at: str | None = None
+    ) -> list[RunRecord]:
+        """Record what GitHub says about a PR on every run of the issue that has it (run.json and the index).
+        Returns the records that changed; nothing is written when the state is already known."""
+        with Session(self.engine) as s:
+            rows = list(s.exec(select(RunRow).where(RunRow.ticket == str(issue), RunRow.pr_number == pr_number)).all())
+        changed: list[RunRecord] = []
+        for record in self._load_rows(rows):
+            pr = record.pr
+            if pr is None or pr.number != pr_number:
+                continue
+            new_merged = merged_at if state == "merged" else None
+            if pr.state == state and (state != "merged" or pr.merged_at == new_merged or new_merged is None):
+                continue
+            pr.state = state  # type: ignore[assignment]
+            if state == "merged":
+                pr.merged_at = new_merged or pr.merged_at or now_iso()
+            else:
+                pr.merged_at = None
+            save_record(self.paths, record)
+            self.upsert(record)
+            changed.append(record)
+        return changed
 
     def remove_ticket(self, ticket: str) -> None:
         """Forget every run of the ticket (the files are the caller's to delete)."""

@@ -1,0 +1,65 @@
+# API: dashboard
+
+`GET /api/dashboard` returns every registered repo's runs in one payload, computed on the server. The dashboard page and
+its panels read only this endpoint. It queries each repo's SQLite run index (`runs` table). It opens `run.json` only for
+the runs of the lanes it returns, to read their step segments.
+
+## Query parameters
+
+| Parameter | Meaning |
+|---|---|
+| `from`, `to` | ISO times. Default: the last 7 days up to now. `from` must be before `to`; the window is at most 400 days. |
+| `repo` | Repo id; repeat it for several. Default: every repo. Unknown ids match nothing. |
+| `workflow` | Workflow id; repeat for several. Explore runs have no workflow, so they drop out when it is set. |
+| `status`, `kind` | One run status (`running`, `failed`, ...) or run kind (`issue`, `feedback`, `explore`, `review`). |
+| `q` | A ticket number (`12` or `#12`) or part of the ticket title (case-insensitive). |
+| `tz` | IANA zone for the daily `series` (default `UTC`). The client sends its own. |
+| `limit` | Most lanes to return (default 200, at most 1000). |
+
+A bad time, an unknown `tz` or an empty window gives `422`.
+
+## Response
+
+- **lanes**: one per ticket, or one "Repo exploration" lane per repo for its explore runs. A lane has the repo, the
+  workflow (`id`, `name`, `color`), the issue number, title and URL, and its runs that overlap the window. A run that
+  started before `from` and is still running is included. Each run has `seq`, `kind`, `feedback_kind` (`review` or
+  `conflict`), `status`, timestamps, `duration_ms`, `waited_ms`, `cost_usd`, `tokens`, `billing`, `error_reason`, `pr`
+  (`number`, `url`, `state`, `merged_at`) and `steps` (segments: `id`, `role`, `node_type`, `status`, `started_at`,
+  `finished_at`; `finished_at` is null while a step runs). Running lanes come first, then the rest by latest activity.
+  `truncated` is true and `total_lanes` says how many matched when `limit` cut the list.
+- **kpis**: `current` (the window) and `previous` (the window of the same length right before it), plus `live`.
+- **series**: one row per local day (in `tz`) from `from` to `to`, zeros filled: runs by outcome and cost.
+- **breakdowns**: `by_role`, `by_repo`, `by_board`, `failure_reasons` and `attention`.
+
+## Definitions
+
+- **Which runs count in a window.** A run counts by its finish time, or by its start while it is unfinished. Lanes are
+  wider: they show every run alive at some point in the window.
+- **Finished** = succeeded + failed + cancelled runs. **Success %** = succeeded ÷ (succeeded + failed). Cancelled runs
+  are left out of the ratio. It is null when there is neither.
+- **Cost** is `cost_usd`, the API-equivalent price of Claude usage (including the retro pass). A `subscription` run was
+  not charged per token; `billing_api` and `billing_subscription` count the runs of each kind so the page can say so.
+  **Tokens** are the sum of the four token fields (input, output, cache read, cache write) of the same runs.
+- **PR merge rate** = merged PRs ÷ (merged + closed-unmerged PRs) whose end (`merged_at`, or the run's finish for a close)
+  falls in the window. Open PRs are not counted. A PR on several runs of one ticket counts once.
+- **Median lead time** = the median, over PRs merged in the window, of `merged_at` minus the start of the ticket's first
+  run.
+- **PR state** is saved in `run.json` (`pr.state`, `pr.merged_at`) and the index whenever mifal learns it: the merge
+  manager (a merge it does, or sees was done or closed by hand) and sync (its PR listing, about every 10 minutes and when an
+  issue closes). It is saved on every run of that issue with that PR number.
+- **live** counts (`running`, `queued`, `waiting`) are right now, not windowed. They follow the `repo` and `workflow`
+  filters only. `waiting` is the Review column: a run waiting at a User review, or a continuation queued after an answer.
+- **by_role** sums the steps of the runs in the returned lanes (so it follows `limit`); **by_repo** and **by_board** sum the
+  runs counted in the window. **failure_reasons** ranks `error_reason` of failed runs by count. **attention** lists
+  waiting, failed and interrupted runs, newest first (at most 20).
+
+## Live updates
+
+No new event type is needed. A change to any run publishes the existing `run` SSE event (`{type: "run", ticket, seq}`);
+the page invalidates its `dashboard` query when it sees one (`qk.dashboard` in `web/src/lib/api/client.ts`).
+
+## Index columns
+
+`RunRow` holds the token fields, `billing`, `workflow_version`, `pr_state`, `pr_merged_at`, `feedback_kind` and `waited_ms`.
+An older DB gets the columns added on start, and `RunIndex.reindex` fills them from `run.json`. Run files written before
+this change have no PR state until sync or the merge manager next sees the PR, and their token totals are not rewritten.

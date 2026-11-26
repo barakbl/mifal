@@ -424,6 +424,7 @@ async def test_retro_writes_raw_digest_and_cost(project, tmp_path) -> None:
     r = ex.record.retro
     assert r is not None and r.status == "succeeded" and r.items == [] and r.cost_usd == pytest.approx(0.02)
     assert ex.record.cost_usd == pytest.approx(0.52) and r.finished_at
+    assert ex.record.tokens.input > 0 and ex.record.tokens.output > 0  # the retro's tokens count, like its cost
     assert KnowledgeStore(project).list() == []  # the inbox is replaced by the brain's pending diff
     from mifal import brain
 

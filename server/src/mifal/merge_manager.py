@@ -26,6 +26,7 @@ from . import board as board_mod
 from .config import Project
 from .db import RunRow
 from .home import load_global_settings
+from .runtime.runindex import RunIndex, now_iso
 from .runtime.ports import GhCheck, GhPr, GitHub, GitHubError
 from .schemas import MergeOutcome, MergeRules, MergeRunResult
 from .settings import get_setting, set_setting
@@ -335,9 +336,21 @@ def _blocker(gh: GitHub, pr: GhPr) -> tuple[str, str]:
     return "blocked", f"Not merged: the PR is {state or 'not ready'} (branch rules or checks)."
 
 
+def _record_pr(project: Project, engine: Engine, number: int, pr: GhPr, bus: Any = None) -> None:
+    """Save what GitHub says about the PR (state, merge time) on every run of the issue that has it."""
+    try:
+        changed = RunIndex(project, engine).set_pr_state(number, pr.number, pr.state, pr.merged_at)
+    except (OSError, ValueError) as exc:  # the merge happened or not regardless; a missing record is not worth failing
+        log.warning("merge: could not record the state of PR #%s: %s", pr.number, exc)
+        return
+    if bus is not None:
+        for r in changed:
+            bus.run(r.ticket, r.seq)
+
+
 def _decide(
     gh: GitHub, engine: Engine, rules: MergeRules, number: int, pr_number: int, run_seq: int, level: str,
-    author: str | None = None,
+    author: str | None = None, project: Project | None = None, bus: Any = None,
 ) -> tuple[MergeOutcome | None, bool]:
     """(outcome, merged by this call). A None outcome = the PR is closed without merging (nothing to do)."""
 
@@ -345,6 +358,8 @@ def _decide(
         return MergeOutcome(number=number, pr=pr_number, outcome=kind, detail=detail)  # type: ignore[arg-type]
 
     pr = _check_pr(gh, pr_number)
+    if project is not None and pr.state != "open":
+        _record_pr(project, engine, number, pr, bus)
     if pr.state == "merged":
         return out("merged", "The PR is already merged."), False
     if pr.state != "open":
@@ -381,6 +396,8 @@ def _decide(
         gh.merge_pr(pr_number, rules.method)
     except GitHubError as exc:
         return out("error", str(exc)[:300]), False
+    if project is not None:
+        _record_pr(project, engine, number, pr.model_copy(update={"state": "merged", "merged_at": now_iso()}), bus)
     return out("merged", f"Merged with {rules.method}."), True
 
 
@@ -410,7 +427,7 @@ def run(
             merged_now = False
             try:
                 outcome, merged_now = _decide(gh, engine, rules, card.number, card_run.pr.number, card_run.seq, level,
-                                              card.author)
+                                              card.author, project, bus)
             except GitHubError as exc:
                 outcome = MergeOutcome(number=card.number, pr=card_run.pr.number, outcome="error",
                                        detail=str(exc)[:300])
@@ -497,6 +514,8 @@ def _wait_loop(
                 return
             try:
                 pr = gh.get_pr(pr_number)
+                if pr.state != "open":
+                    _record_pr(project, engine, number, pr, bus)
                 if pr.state != "open" or pr.head_sha != sha:
                     return  # closed, merged or a new commit: the next merge run decides afresh
                 lock = run_lock(project)
@@ -506,7 +525,7 @@ def _wait_loop(
                     try:
                         if cancel.is_set():
                             return
-                        outcome, merged = _decide(gh, engine, rules, number, pr_number, run_seq, level, author)
+                        outcome, merged = _decide(gh, engine, rules, number, pr_number, run_seq, level, author, project, bus)
                         if merged and outcome is not None:
                             _write_mark(engine, number, None)
                             clear_conflict_hold(engine, number)

@@ -11,6 +11,7 @@ UI and engine for every local repo you register. Specs: [`docs/phase1.md`](docs/
 [`docs/phase2.md`](docs/phase2.md) (runtime), [`docs/multirepo.md`](docs/multirepo.md) (multi-repo),
 [`docs/workflows.md`](docs/workflows.md) (workflows, versions, claims),
 [`docs/self-update.md`](docs/self-update.md) (self-update: pull merged `main`, rebuild, restart when idle),
+[`docs/dashboard.md`](docs/dashboard.md) (the cross-repo dashboard API),
 [`docs/chat.md`](docs/chat.md) (drive mifal from a Telegram chat; add other chat services),
 [`docs/research-workflow.md`](docs/research-workflow.md) (deep research: a planner, Einstein or Opus agents, a research document, no PR).
 

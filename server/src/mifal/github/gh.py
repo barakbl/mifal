@@ -205,6 +205,7 @@ class GhCliGitHub:
             number=d["number"],
             url=d.get("html_url") or "",
             state=state,
+            merged_at=d.get("merged_at") or None,
             head=(d.get("head") or {}).get("ref", ""),
             head_sha=(d.get("head") or {}).get("sha", "") or "",
             updated_at=d.get("updated_at") or "",

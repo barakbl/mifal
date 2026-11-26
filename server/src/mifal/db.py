@@ -95,6 +95,17 @@ class RunRow(SQLModel, table=True):
     current_json: str = "[]"  # node ids running now
     #: phase 5: the run's latest planner risk (Risk JSON) so finished cards show it without reading run.json
     risk_json: str | None = None
+    #: dashboard columns (backfilled from run.json by `RunIndex.reindex`)
+    tokens_input: int = 0
+    tokens_output: int = 0
+    tokens_cache_read: int = 0
+    tokens_cache_write: int = 0
+    billing: str | None = None
+    workflow_version: int | None = None
+    pr_state: str | None = None  # open | closed | merged
+    pr_merged_at: str | None = None
+    feedback_kind: str | None = None  # review | conflict
+    waited_ms: int = 0
     updated_at: datetime = Field(default_factory=utcnow)
 
 

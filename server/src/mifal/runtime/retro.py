@@ -305,6 +305,10 @@ async def run_retro(executor: RunExecutor) -> None:
         finally:
             writer.close()
         r.cost_usd += result.cost_usd
+        r.tokens.input += result.tokens.input
+        r.tokens.output += result.tokens.output
+        r.tokens.cache_read += result.tokens.cache_read
+        r.tokens.cache_write += result.tokens.cache_write
         r.retro.cost_usd = result.cost_usd
         if result.status != "ok":
             raise RuntimeError(result.error or f"The retro agent ended with status {result.status}")
