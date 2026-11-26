@@ -47,14 +47,14 @@ function hints(s: ChatServiceStatus | undefined, tokenEnv: string, allowedEnv: s
         Allowed Telegram IDs (<code className="font-mono">{allowedEnv}</code>): {s ? (s.allowed_count === 0 ? 'none, so nobody can use the bot' : `${s.allowed_count} allowed`) : 'checking…'}
       </li>
       <li>Set them in the environment or in <code className="font-mono break-all">{envFile}</code>; saving this page, or <b>Reload &amp; test</b>, reloads them.</li>
-      {s?.state === 'running' && s.bot_username && (
-        <li data-testid="chat-bot-username">Bot: <span className="font-mono">{s.bot_username}</span></li>
+      {s?.bot_username && (
+        <li data-testid="chat-bot-username" role="status">Bot: <span className="font-mono">{s.bot_username}</span></li>
       )}
       {s?.error && (
-        <li className="text-destructive" data-testid="chat-error">
-          {s.error}
-          {s.retry_after_s ? ` (rate limited, retrying in about ${s.retry_after_s}s)` : ''}
-          {s.last_ok_at ? ` Last worked ${since(s.last_ok_at)} ago.` : s.state === 'error' && s.enabled ? ' It has not connected yet.' : ''}
+        <li className="text-destructive" data-testid="chat-error" role="status">
+          <span>{s.error.replace(/[.\s]+$/, '')}.</span>
+          {s.retry_after_s ? <span> Rate limited, retrying in about {s.retry_after_s}s.</span> : null}
+          {s.last_ok_at ? <span> Last worked {since(s.last_ok_at)} ago.</span> : null}
         </li>
       )}
     </ul>
@@ -64,7 +64,7 @@ function hints(s: ChatServiceStatus | undefined, tokenEnv: string, allowedEnv: s
 /** Global "Chat" section: Telegram on/off. Secrets and the allow-list stay in the env (docs/chat.md). */
 export function ChatSection({ values, set }: { values: FormValues; set: (k: string, v: string) => void }) {
   const f = useFieldIds()
-  const status = useQuery({ queryKey: qk.chatStatus, queryFn: api.getChatStatus })
+  const status = useQuery({ queryKey: qk.chatStatus, queryFn: api.getChatStatus, refetchInterval: 15_000 })
   const tg = status.data?.services.find((s) => s.name === 'telegram')
   const qc = useQueryClient()
   const reload = useMutation({
@@ -73,6 +73,7 @@ export function ChatSection({ values, set }: { values: FormValues; set: (k: stri
       qc.setQueryData(qk.chatStatus, data)
       const t = data.services.find((x) => x.name === 'telegram')
       if (t?.state === 'error') toast.error(t.error ?? 'Telegram check failed')
+      else if (t?.state === 'disabled') toast('Telegram is off. Turn it on and save first.')
       else if (t?.bot_username) toast.success(`Connected as ${t.bot_username}`)
       else toast.success('Reloaded')
     },
@@ -89,7 +90,7 @@ export function ChatSection({ values, set }: { values: FormValues; set: (k: stri
         badge={tg ? <StateBadge state={tg.state} /> : undefined}
         help={hints(tg, status.data?.token_env ?? 'MIFAL_TELEGRAM_BOT_TOKEN', status.data?.allowed_env ?? 'MIFAL_TELEGRAM_ALLOWED_IDS', status.data?.env_file ?? '~/.mifal/.env')}
       >
-        <div className="flex h-10 items-center gap-2.5 md:h-9">
+        <div className="flex min-h-10 flex-wrap items-center gap-2.5 py-0.5 md:min-h-9">
           <Switch
             id={f.id}
             data-testid="settings-telegram"
