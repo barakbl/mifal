@@ -48,7 +48,7 @@ describe('phase 5 connection rules', () => {
   const f = phase5Graph()
   it('shows handles by role', () => {
     const o = (id: string, g = f) => freeOutcomes(g, id, undefined, agents)
-    expect(o('n_plan')).toEqual(['done', 'research', 'ask'])
+    expect(o('n_plan')).toEqual(['done', 'research', 'ask', 'deep'])
     expect(o('n_code')).toEqual(['done', 'no_changes'])
     expect(o('n_res')).toEqual(['done'])
     expect(o('n_verify')).toEqual(['answered'])
@@ -83,7 +83,7 @@ describe('phase 5 connection rules', () => {
     expect(canConnect(f, 'n_code', 'research', 'n_res').ok).toBe(true)
   })
   it('lists only legal outcomes and targets', () => {
-    expect(connectableOutcomes(f, 'n_plan', 'n_res', agents)).toEqual(['done'])  // research is already connected
+    expect(connectableOutcomes(f, 'n_plan', 'n_res', agents)).toEqual(['done', 'deep'])  // research is already connected
     expect(connectableTargets(f, 'n_plan', 'ask', agents).map((n) => n.id).sort()).toEqual(['n_verify'])  // n_ask is already connected
     expect(connectableTargets(f, 'n_plan', 'research', agents).map((n) => n.id)).toEqual([])
   })

@@ -23,9 +23,10 @@ def test_builtins_are_seeded_idempotently(home):
     types = home_mod.list_types(home)
     assert [(t.id, t.icon, t.color, t.builtin, t.has_template) for t in types] == [
         ("dev", "code", "blue", True, True), ("input", "gauge", "amber", True, True),
+        ("research", "search", "violet", True, True),
     ]
     home_mod.dispose_home_engines()
-    assert len(home_mod.list_types(home_mod.open_home())) == 2
+    assert len(home_mod.list_types(home_mod.open_home())) == 3
 
 
 def test_create_slugs_name_and_has_no_template(home):
@@ -33,7 +34,7 @@ def test_create_slugs_name_and_has_no_template(home):
     assert (t.id, t.builtin, t.has_template) == ("bug-triage", False, False)
     explicit = home_mod.create_type(home, CreateWorkflowTypeRequest(id="ops", name="Ops", icon="wrench", color="teal"))
     assert explicit.id == "ops"
-    assert [x.id for x in home_mod.list_types(home)] == ["dev", "input", "bug-triage", "ops"]
+    assert [x.id for x in home_mod.list_types(home)] == ["dev", "input", "research", "bug-triage", "ops"]
     with pytest.raises(home_mod.TypeExists):
         home_mod.create_type(home, CreateWorkflowTypeRequest(name="Ops", icon="bug", color="red"))
 

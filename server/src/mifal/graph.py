@@ -191,12 +191,12 @@ def validate_graph(
 
 def _check_agent_outcome(graph, node_by_id, src, e, agent_roles, push) -> None:  # type: ignore[no-untyped-def]
     """Role rules for an agent's `research` / `ask` / `no_changes` edges (skipped when roles are unknown)."""
-    if agent_roles is None or e.outcome not in ("research", "ask", "no_changes"):
+    if agent_roles is None or e.outcome not in ("research", "ask", "no_changes", "deep"):
         return
     if not getattr(src, "agent", None) or src.agent not in agent_roles:
         return
     role = agent_roles[src.agent]
-    if e.outcome in ("research", "ask") and role != "planner":
+    if e.outcome in ("research", "ask", "deep") and role != "planner":
         push("error", "bad-outcome", f'"{src.name}" cannot emit "{e.outcome}": only a planner agent can.', src.id, e.id)
     elif e.outcome == "no_changes":
         to_join = any(

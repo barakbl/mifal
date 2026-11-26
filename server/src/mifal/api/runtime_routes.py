@@ -36,6 +36,7 @@ from ..runtime.paths import (
     BLOB_RE,
     DIFF_PATCH,
     OUTPUT_MD,
+    RESEARCH_MD,
     PLANNER_JSON,
     RESEARCH_JSON,
     RESULT_JSON,
@@ -387,6 +388,19 @@ async def run_chat(ticket: TicketParam, seq: SeqParam, body: RunChatRequest, req
         )
     except RunChatError as exc:
         raise HTTPException(502, f"The orchestrator could not answer: {exc}") from exc
+
+
+@router.get("/runs/{ticket}/{seq}/research")
+def get_research(ticket: TicketParam, seq: SeqParam, request: Request) -> PlainTextResponse:
+    """The research document of a finished deep-research run (docs/research-workflow.md), Markdown."""
+    _load_record(request, ticket, seq)
+    path = _paths(request).run_dir(ticket, seq) / RESEARCH_MD
+    try:
+        with path.open("rb") as fh:
+            data = fh.read(MAX_FILE_BYTES)
+    except OSError as exc:
+        raise HTTPException(404, "no research document for this run") from exc
+    return PlainTextResponse(data.decode("utf-8", errors="replace"), media_type="text/markdown")
 
 
 @router.get("/runs/{ticket}/{seq}/setup.log")

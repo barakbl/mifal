@@ -498,12 +498,15 @@ class Runtime:
         try:
             yield
         finally:
-            left = self._issue_busy.get(number, 1) - 1
-            if left > 0:
-                self._issue_busy[number] = left
-            else:
-                self._issue_busy.pop(number, None)
-            self._issue_touched[number] = time.monotonic()
+            self._issue_done(number)
+
+    def _issue_done(self, number: int) -> None:
+        left = self._issue_busy.get(number, 1) - 1
+        if left > 0:
+            self._issue_busy[number] = left
+        else:
+            self._issue_busy.pop(number, None)
+        self._issue_touched[number] = time.monotonic()
 
     def sync_may_touch(self, number: int, pass_started: float) -> bool:
         """False while a mutation is changing the issue, or when one finished after the sync pass took its GitHub
@@ -824,9 +827,7 @@ class Runtime:
                 graph = load_graph_file(self.paths.run_snapshot(record.ticket, record.seq))
             except (WorkflowInvalid, OSError) as exc:
                 self._end_unstarted(record, "invalid_workflow", f"The run's workflow snapshot is unusable: {exc}")
-                task = asyncio.create_task(self._relabel_failed(record))
-                self._bg.add(task)
-                task.add_done_callback(self._bg.discard)
+                self._relabel_failed_soon(record)
                 return False
         env = self._exec_env()
         executor = RunExecutor(env, record, graph)
@@ -883,6 +884,25 @@ class Runtime:
             return
         record.labels = [h for h in record.labels if h not in remove]
         save_record(self.paths, record)
+
+    def _relabel_failed_soon(self, record: RunRecord) -> None:
+        """Relabel a run that failed before it started, in the background. The issue is marked busy right away (not
+        when the task first runs): a sync pass in between saw the trigger label and no active run, and queued it again.
+        """
+        number = record.issue.number if record.issue is not None else None
+        if number is not None:
+            self._issue_busy[number] = self._issue_busy.get(number, 0) + 1
+
+        async def relabel() -> None:
+            try:
+                await self._relabel_failed(record)
+            finally:
+                if number is not None:
+                    self._issue_done(number)
+
+        task = asyncio.create_task(relabel())
+        self._bg.add(task)
+        task.add_done_callback(self._bg.discard)
 
     async def _relabel_failed(self, record: RunRecord) -> None:
         gh = self.ports.github

@@ -60,6 +60,17 @@ describe('RunChat', () => {
     expect(await screen.findByText('Opened #7')).toBeInTheDocument()
   })
 
+  it('a research run offers research suggestions and creates a ticket from a proposal', async () => {
+    m.runChat.mockResolvedValue({ reply: 'Two tickets.', actions: [{ type: 'open_ticket', title: 'Adopt tokens', body: 'context' }] })
+    m.createIssue.mockResolvedValue({ number: 9, url: 'https://example.invalid/9', started: false, workflow: null })
+    renderWithProviders(<RunChat ticket="42" seq={1} onSelectSeq={vi.fn()} research />)
+    await userEvent.click(screen.getByRole('button', { name: /Chat about this research/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Create tickets from this research' }))
+    expect(await screen.findByText('Create a ticket')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Open ticket' }))
+    await waitFor(() => expect(m.createIssue).toHaveBeenCalledWith('test', { title: 'Adopt tokens', body: 'context', start: false }))
+  })
+
   it('dismissing an action does nothing', async () => {
     m.runChat.mockResolvedValue({ reply: 'Retry?', actions: [{ type: 'retry', mode: 'scratch', from_seq: null }] })
     await openChat()

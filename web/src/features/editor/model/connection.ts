@@ -3,7 +3,7 @@ import type { AgentRole, AgentSummary, WorkflowGraph, Outcome } from '@/lib/api/
 import type { WorkflowNode } from './graph-types'
 
 export const OUTCOME_LABEL: Record<Outcome, string> = {
-  done: 'done', pass: 'pass', fail: 'fail', research: 'research', ask: 'ask', no_changes: 'no changes', answered: 'answered',
+  done: 'done', pass: 'pass', fail: 'fail', research: 'research', ask: 'ask', no_changes: 'no changes', answered: 'answered', deep: 'deep',
 }
 
 /** What the editor needs to know about an agent file to decide which outcomes its node can emit. */
@@ -70,7 +70,7 @@ export function canConnect(
   }
   if (src.type === 'agent' && agents) {
     const role = resolveRole(graph, src, agents)
-    if ((outcome === 'research' || outcome === 'ask') && explicitRole(src, agents) !== 'planner') {
+    if ((outcome === 'research' || outcome === 'ask' || outcome === 'deep') && explicitRole(src, agents) !== 'planner') {
       return { ok: false, reason: `Only a Planner agent can use "${outcome}" (this one is ${explicitRole(src, agents) ?? 'not a planner'})` }
     }
     if (outcome === 'no_changes' && role !== 'coder') {
