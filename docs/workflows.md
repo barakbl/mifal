@@ -237,7 +237,8 @@ Error bodies are `{detail, reason?, …}`; 409 reasons: `workflow_exists`, `work
 - **Editor**: top-bar version menu (`Draft` / `v3 · active`), history (version, created_at, note, Active badge),
   read-only old version view with `Activate vN`, `Restore to draft`, `Compare with active` (client-side diff:
   nodes/edges added, removed, changed). Save → "Publish vN" dialog: optional note + "Activate now" (checked when the
-  workflow is active, unchecked when inactive).
+  workflow is active, unchecked when inactive). A top-bar `Board` button (an "Open board" item in the overflow menu on
+  mobile) opens the workflow's board at `/r/:repo/w/:id`, through the same unsaved-draft guard as the back button.
 - **New workflow dialog**: name, id (auto slug, editable), description (required), type (select with icons +
   "+ New type…" inline: name, icon grid, color swatches), Start from: template (when the type has one) / empty / copy
   / import from another repo.

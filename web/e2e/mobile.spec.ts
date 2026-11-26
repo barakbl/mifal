@@ -32,11 +32,16 @@ test.describe('editor (mobile)', () => {
     await openEditor(page, name)
     expect(await noHorizontalScroll(page)).toBe(true)
     await expect(page.getByTestId('palette')).toBeHidden()
-    for (const id of ['add-node-fab', 'publish-button', 'undo-button', 'validation-pill', 'overflow-menu', 'back-button', 'board-link']) {
+    for (const id of ['add-node-fab', 'publish-button', 'undo-button', 'validation-pill', 'overflow-menu', 'back-button']) {
       const b = (await page.getByTestId(id).boundingBox())!
       expect(b.height, id).toBeGreaterThanOrEqual(44)
       expect(b.width, id).toBeGreaterThanOrEqual(44)
     }
+    await expect(page.getByTestId('board-link')).toBeHidden()
+    await page.getByTestId('overflow-menu').click()
+    await expect.poll(async () => (await page.getByTestId('board-menu').boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44)
+    await page.getByTestId('board-menu').click()
+    await expect(page).toHaveURL(new RegExp(`/w/${name}$`))
     await deleteWorkflow(request, name)
   })
 

@@ -223,18 +223,20 @@ export function TopBar() {
       </div>
       <div className="hidden flex-1 md:block" />
 
-      <Tip label="Open board">
-        <Link
-          to={boardPath}
-          onClick={(e) => { e.preventDefault(); p.go(boardPath) }}
-          aria-label="Open board"
-          data-testid="board-link"
-          className={cn(buttonVariants({ variant: 'ghost', size: isMobile ? 'icon' : 'default' }), ibtn)}
-        >
-          <KanbanSquare />
-          <span className="max-md:sr-only">Board</span>
-        </Link>
-      </Tip>
+      {!isMobile && (
+        <Tip label="Open board">
+          <Link
+            to={boardPath}
+            onClick={(e) => { e.preventDefault(); p.go(boardPath) }}
+            aria-label="Open board"
+            data-testid="board-link"
+            className={cn(buttonVariants({ variant: 'ghost', size: 'default' }), ibtn)}
+          >
+            <KanbanSquare />
+            <span>Board</span>
+          </Link>
+        </Tip>
+      )}
       <ValidationPill />
       {!readOnly && (
         <Tip label={chatOpen ? 'Close chat' : 'Chat about this workflow'}>
@@ -266,6 +268,9 @@ export function TopBar() {
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-60 min-w-56">
           <DropdownMenuItem data-testid="details-menu" className="min-h-11 md:min-h-0" onClick={() => p.setDetailsOpen(true)}><Settings2 /> Workflow details…</DropdownMenuItem>
+          {isMobile && (
+            <DropdownMenuItem data-testid="board-menu" className="min-h-11" onClick={() => p.go(boardPath)}><KanbanSquare /> Open board</DropdownMenuItem>
+          )}
           {!readOnly && latestInactive && p.latestVersion != null && (
             <DropdownMenuItem data-testid="activate-latest-menu" className="min-h-11 md:min-h-0" disabled={p.activating} onClick={() => void p.activateVersion(p.latestVersion!)}>
               <Power /> Activate v{p.latestVersion}
