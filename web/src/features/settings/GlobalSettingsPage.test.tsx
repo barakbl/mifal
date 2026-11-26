@@ -14,7 +14,7 @@ vi.mock('@/lib/api/client', async (orig) => {
   return {
     ...mod,
     api: {
-      listRepos: vi.fn(), getGlobalSettings: vi.fn(), saveGlobalSettings: vi.fn(), getMachineDoctor: vi.fn(), getChatStatus: vi.fn(), getUpdate: vi.fn(), applyUpdate: vi.fn(),
+      listRepos: vi.fn(), getGlobalSettings: vi.fn(), saveGlobalSettings: vi.fn(), getMachineDoctor: vi.fn(), getChatStatus: vi.fn(), reloadChat: vi.fn(), getUpdate: vi.fn(), applyUpdate: vi.fn(),
       updateRepo: vi.fn(), removeRepo: vi.fn(), pauseRuntime: vi.fn(), cancelIssue: vi.fn(), cancelExplore: vi.fn(),
       listRuns: vi.fn(), listWorkflowTypes: vi.fn(), createWorkflowType: vi.fn(), updateWorkflowType: vi.fn(), deleteWorkflowType: vi.fn(),
     },
@@ -225,6 +225,28 @@ describe('GlobalSettingsPage', () => {
     expect(await screen.findByTestId('chat-state')).toHaveTextContent('Token missing')
     expect(screen.getByTestId('chat-token-hint')).toHaveTextContent('not set')
     expect(screen.getByTestId('chat-allowed-hint')).toHaveTextContent('nobody can use the bot')
+  })
+
+  it('shows a rate-limit error and lets you reload the env and test the bot', async () => {
+    const env = { env_file: '~/.mifal/.env', token_env: 'MIFAL_TELEGRAM_BOT_TOKEN', allowed_env: 'MIFAL_TELEGRAM_ALLOWED_IDS' }
+    m.getChatStatus.mockResolvedValue({
+      services: [{ name: 'telegram', enabled: true, state: 'error', token_configured: true, allowed_count: 1, retry_after_s: 30,
+        error: 'getUpdates: HTTP 429: Too Many Requests, retry after 32s', last_ok_at: null, bot_username: null }],
+      ...env,
+    })
+    m.reloadChat.mockResolvedValue({
+      services: [{ name: 'telegram', enabled: true, state: 'running', token_configured: true, allowed_count: 1, error: null, bot_username: '@my_bot' }],
+      ...env,
+    })
+    renderApp(<GlobalSettingsPage />, { path: '/settings', route: '/settings' })
+    expect(await screen.findByTestId('chat-state')).toHaveTextContent('Error')
+    expect(screen.getByTestId('chat-error')).toHaveTextContent('HTTP 429')
+    expect(screen.getByTestId('chat-error')).toHaveTextContent('retrying in about 30s')
+    await userEvent.click(screen.getByTestId('chat-reload'))
+    await waitFor(() => expect(m.reloadChat).toHaveBeenCalled())
+    expect(await screen.findByTestId('chat-bot-username')).toHaveTextContent('@my_bot')
+    expect(screen.getByTestId('chat-state')).toHaveTextContent('Connected')
+    expect(screen.queryByTestId('settings-save-bar')).toBeNull()
   })
 
   it('has a Self-update mode select (Notify by default) and saves the choice', async () => {

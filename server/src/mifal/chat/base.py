@@ -28,6 +28,21 @@ class ChatService(ABC):
     #: unique key, also the settings flag prefix (`<name>_enabled`) and the allow-list env prefix
     name: str
 
+    #: the last failure (a failed poll), cleared by the next success; None when healthy
+    last_error: str | None = None
+    #: epoch seconds of the last successful call to the service
+    last_ok_at: float | None = None
+    #: who we are on the service, e.g. "@my_bot"; filled by `check` (the manager runs it when the service starts)
+    identity: str | None = None
+
+    def retry_after_s(self) -> int | None:
+        """Seconds the service is rate-limited for, if it is."""
+        return None
+
+    async def check(self) -> None:
+        """Test the connection (and learn `identity`). Failures raise and land in `last_error`."""
+        return None
+
     @abstractmethod
     async def start(self, handler: MessageHandler) -> None: ...
 

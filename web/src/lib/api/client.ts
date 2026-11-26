@@ -60,6 +60,7 @@ export const api = {
   inspectPath: (path: string) => req<PathInspection>('GET', `/api/fs/inspect?path=${enc(path)}`),
   getGlobalSettings: () => req<GlobalSettings>('GET', '/api/settings'),
   getChatStatus: () => req<ChatStatus>('GET', '/api/chat/status'),
+  reloadChat: () => req<ChatStatus>('POST', '/api/chat/reload'),
   saveGlobalSettings: (body: GlobalSettings) => req<GlobalSettings>('PUT', '/api/settings', body),
   /** machine checks only (git, gh, gh auth, sdk, claude auth) */
   getUpdate: () => req<UpdateState>('GET', '/api/update'),

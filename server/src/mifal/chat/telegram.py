@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
+import math
+import random
+import re
+import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from .base import ChatService, IncomingMessage, MessageHandler
@@ -25,7 +30,35 @@ Transport = Callable[[str, dict[str, Any], float], Any]
 
 
 class TelegramError(RuntimeError):
-    pass
+    def __init__(self, message: str, retry_after: float | None = None) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+#: token hash -> time.monotonic() until which Telegram asked us to stay quiet. Module level so a rebuilt service
+#: (settings save, reload) keeps waiting. Keyed by a hash: the token itself is never stored here.
+_BLOCKED_UNTIL: dict[str, float] = {}
+
+
+def _token_key(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()[:16]
+
+
+def _retry_after_of(data: Any) -> float | None:
+    params = data.get("parameters") if isinstance(data, dict) else None
+    value = params.get("retry_after") if isinstance(params, dict) else None
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else None
+
+
+def _describe(method: str, status: str, data: Any, retry_after: float | None) -> str:
+    desc = str((data or {}).get("description", "")) if isinstance(data, dict) else ""
+    desc = re.sub(r"https?://\S+", "<url>", desc)[:200]
+    parts = f"{method}: {status}"
+    if desc:
+        parts += f": {desc}"
+    if retry_after is not None:
+        parts += f", retry after {retry_after:.0f}s"
+    return parts
 
 
 def split_message(text: str, limit: int = MAX_MESSAGE) -> list[str]:
@@ -53,11 +86,19 @@ def make_transport(token: str) -> Transport:
             with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - fixed https host
                 data = json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
-            raise TelegramError(f"{method}: HTTP {exc.code}") from None  # no URL: it carries the token
+            body: Any = None
+            try:
+                body = json.loads(exc.read().decode("utf-8", errors="replace"))
+            except Exception:  # noqa: BLE001 - the body is a bonus; the status code is enough
+                pass
+            retry_after = _retry_after_of(body)
+            # no URL in the message: it carries the token
+            raise TelegramError(_describe(method, f"HTTP {exc.code}", body, retry_after), retry_after) from None
         except (urllib.error.URLError, OSError, ValueError) as exc:
             raise TelegramError(f"{method}: {type(exc).__name__}") from None
         if not isinstance(data, dict) or not data.get("ok"):
-            raise TelegramError(f"{method}: {str((data or {}).get('description', 'not ok'))[:200]}")
+            retry_after = _retry_after_of(data)
+            raise TelegramError(_describe(method, "not ok", data, retry_after), retry_after)
         return data.get("result")
 
     return call
@@ -67,8 +108,14 @@ class TelegramService(ChatService):
     name = "telegram"
 
     def __init__(self, token: str, *, transport: Transport | None = None, backoff_start: float = BACKOFF_START_S,
-                 poll_timeout: int = POLL_TIMEOUT_S) -> None:
+                 poll_timeout: int = POLL_TIMEOUT_S, clock: Callable[[], float] = time.monotonic,
+                 sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+                 jitter: Callable[[], float] = lambda: random.uniform(0, 1.0)) -> None:
         self._transport = transport or make_transport(token)
+        self._key = _token_key(token)
+        self._clock = clock
+        self._sleep = sleep
+        self._jitter = jitter
         self._backoff_start = backoff_start
         self._poll_timeout = poll_timeout
         self._handler: MessageHandler | None = None
@@ -92,25 +139,77 @@ class TelegramService(ChatService):
         for chunk in split_message(text):
             await asyncio.to_thread(self._transport, "sendMessage", {"chat_id": chat_id, "text": chunk}, 15.0)
 
+    def _blocked_for(self) -> float:
+        """Seconds left of a rate-limit wait for this token (0 when none)."""
+        until = _BLOCKED_UNTIL.get(self._key)
+        if until is None:
+            return 0.0
+        left = until - self._clock()
+        if left <= 0:
+            _BLOCKED_UNTIL.pop(self._key, None)
+            return 0.0
+        return left
+
+    def retry_after_s(self) -> int | None:
+        left = self._blocked_for()
+        return math.ceil(left) if left > 0 else None
+
+    def _ok(self) -> None:
+        self.last_error = None
+        self.last_ok_at = time.time()
+        _BLOCKED_UNTIL.pop(self._key, None)
+
+    def _failed(self, exc: Exception) -> float | None:
+        """Record a failure; returns the retry_after Telegram asked for, if any (and blocks the token for it)."""
+        self.last_error = str(exc)[:200]
+        retry_after = exc.retry_after if isinstance(exc, TelegramError) else None
+        if retry_after is not None:
+            _BLOCKED_UNTIL[self._key] = self._clock() + retry_after + self._jitter()
+        return retry_after
+
+    async def check(self) -> None:
+        """`getMe`: confirms the token works and learns the bot's @username."""
+        left = self._blocked_for()
+        if left > 0:
+            self.last_error = f"getMe: rate limited, retry after {math.ceil(left)}s"
+            raise TelegramError(self.last_error, left)
+        try:
+            me = await asyncio.to_thread(self._transport, "getMe", {}, 15.0)
+        except Exception as exc:
+            self._failed(exc)
+            raise
+        username = me.get("username") if isinstance(me, dict) else None
+        self.identity = f"@{username}" if isinstance(username, str) and username else None
+        self._ok()
+
     async def _run(self) -> None:
         delay = self._backoff_start
         while True:
             try:
+                left = self._blocked_for()
+                if left > 0:  # a rate-limit wait outlives a reload: do not poll until it is over
+                    log.info("telegram rate-limited, waiting %.0fs before polling", left)
+                    await self._sleep(left)
+                    continue
                 updates = await asyncio.to_thread(
                     self._transport, "getUpdates",
                     {"offset": self._offset, "timeout": self._poll_timeout, "allowed_updates": ["message"]},
                     self._poll_timeout + 10.0,
                 )
-                self.last_error = None
+                self._ok()
                 delay = self._backoff_start
+                log.debug("telegram poll ok: %d update(s)", len(updates or []))
                 for upd in updates or []:
                     await self._dispatch(upd)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 - the loop must survive; the message never holds the token
-                self.last_error = str(exc)[:200]
-                log.warning("telegram poll failed: %s (retry in %.0fs)", self.last_error, delay)
-                await asyncio.sleep(delay)
+                retry_after = self._failed(exc)
+                wait = delay
+                if retry_after is not None:
+                    wait = max(delay, self._blocked_for())
+                log.warning("telegram poll failed: %s (retry in %.0fs)", self.last_error, wait)
+                await self._sleep(wait)
                 delay = min(delay * 2, BACKOFF_MAX_S)
 
     async def _dispatch(self, upd: Any) -> None:
@@ -125,6 +224,7 @@ class TelegramService(ChatService):
         sender, chat = msg.get("from"), msg.get("chat")
         if not isinstance(sender, dict) or not isinstance(chat, dict) or "id" not in sender or "id" not in chat:
             return
+        log.info("telegram update from sender %s", sender["id"])  # the id only, never the text
         incoming = IncomingMessage(self.name, str(chat["id"]), str(sender["id"]), msg["text"])
         assert self._handler is not None
         try:

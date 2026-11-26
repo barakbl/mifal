@@ -186,6 +186,12 @@ def chat_status(request: Request) -> ChatStatus:
     return get_hub(request).chat.status()
 
 
+@router.post("/chat/reload")
+async def chat_reload(request: Request) -> ChatStatus:
+    """Re-read `~/.mifal/.env`, restart the chat services and test them (getMe), without touching any setting."""
+    return await get_hub(request).chat.reload_and_check()
+
+
 class ApplyUpdateRequest(BaseModel):
     #: "Update now": restart even though runs are running (interrupted runs are recovered on start)
     force: bool = False
