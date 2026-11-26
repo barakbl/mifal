@@ -22,8 +22,8 @@ def test_happy_path_to_pr(tmp_path):
         assert names[0] == "01-Start" and names[1] == "02-Planner" and names[2] == "03-Coder"
         assert names[3] == "04-Lint" and names[4] == "05-Typecheck" and rec.steps[4].status == "skipped"  # phase 6: no typecheck command here
         assert names[5] == "06-Run tests"
-        assert {s.node_name for s in rec.steps[6:10]} == {"Code review", "UI review", "UX review", "Security review"}
-        assert rec.steps[10].node_name == "All reviews" and rec.steps[10].summary == "4 of 4 approved"
+        assert {s.node_name for s in rec.steps[6:11]} == {"Code review", "UI review", "UX review", "Security review", "Docs review"}
+        assert rec.steps[11].node_name == "All reviews" and rec.steps[11].summary == "5 of 5 approved"
         assert rec.steps[-1].node_name == "Done"
         assert all(s.status == "succeeded" for s in rec.steps if s.node_name != "Typecheck")
         coder = rec.steps[2]
@@ -138,7 +138,7 @@ def test_join_failure_feeds_coder_then_passes(tmp_path):
         assert rec.status == "succeeded", rec.error
         joins = [s for s in rec.steps if s.node_type == "join"]
         assert [j.outcome for j in joins] == ["fail", "pass"]
-        assert joins[0].summary == "3 of 4 approved"
+        assert joins[0].summary == "4 of 5 approved"
         coders = [s for s in rec.steps if s.node_name == "Coder"]
         assert len(coders) == 2 and coders[1].via_edge == "e_join_code"
         prompt = (h.paths.step_dir(str(n), 1, coders[1].id) / "prompt.md").read_text()
@@ -158,7 +158,7 @@ def test_parallel_reviewers_overlap(tmp_path):
         await h.run_to_idle()
         rec = h.record(n)
         revs = [s for s in rec.steps if s.verdict]
-        assert len(revs) == 4 and len({s.group for s in revs}) == 1 and revs[0].group
+        assert len(revs) == 5 and len({s.group for s in revs}) == 1 and revs[0].group
         starts = [s.started_at for s in revs]
         ends = [s.finished_at for s in revs]
         assert max(starts) < min(ends)  # every reviewer started before any finished

@@ -60,7 +60,7 @@ def test_rerun_runs_only_reviewers_and_posts_one_comment(tmp_path):
         await h.rt.run_until_idle()
         rec = h.record(n, 2)
         assert rec.kind == "review" and rec.status == "succeeded", rec.error
-        assert {s.node_name for s in rec.steps} == {"Code review", "UI review", "UX review", "Security review", "All reviews"}
+        assert {s.node_name for s in rec.steps} == {"Code review", "UI review", "UX review", "Security review", "Docs review", "All reviews"}
         assert not any(s.role in ("planner", "coder") for s in rec.steps)
         assert rec.pr == first.pr and rec.branch == first.branch
         for sid, data in before.items():  # the first run's folders are untouched
@@ -206,7 +206,7 @@ def test_failed_rerun_does_not_change_the_card(tmp_path):
         await h.rt.rerun_reviews(n)
         await h.rt.run_until_idle()
         rec = h.record(n, 2)
-        assert rec.status == "failed" and rec.error.reason == "github_error" and len(rec.steps) == 5
+        assert rec.status == "failed" and rec.error.reason == "github_error" and len(rec.steps) == 6
         assert h.labels(n) == labels
         assert h.rt.index.latest_for_issue(n).seq == 1
         h.gh.create_comment = orig  # type: ignore[method-assign]

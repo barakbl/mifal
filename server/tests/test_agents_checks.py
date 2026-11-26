@@ -10,7 +10,7 @@ def test_seed_agents_listed(client):
     by_file = {a["file"]: a for a in r.json()}
     assert set(by_file) == {
         "agent-planner.md", "agent-coder.md", "agent-reviewer.md",
-        "agent-ui.md", "agent-ux.md", "agent-security.md", "agent-explorer.md", "agent-researcher.md", "agent-data.md",
+        "agent-ui.md", "agent-ux.md", "agent-security.md", "agent-explorer.md", "agent-researcher.md", "agent-data.md", "agent-docs.md",
         "agent-einstein.md", "agent-research-planner.md", "agent-researcher-solo.md", "agent-researcher-writer.md",
     }
     p = by_file["agent-planner.md"]
@@ -145,3 +145,11 @@ def test_check_runs_table_exists(project):
     eng = make_engine(project.db_path)
     assert {"checks", "check_runs"} <= set(inspect(eng).get_table_names())
     eng.dispose()
+
+
+def test_docs_reviewer_seed_and_coder_docs_rule(client):
+    docs = client.get(f"{R}/agents/agent-docs.md").json()
+    assert docs["name"] == "Docs Reviewer" and docs["content"].startswith("---\nname: Docs Reviewer")
+    assert "role: reviewer" in docs["content"] and "nice_to_have" in docs["content"]
+    coder = client.get(f"{R}/agents/agent-coder.md").json()
+    assert "README.md" in coder["content"] and "docs/" in coder["content"]
