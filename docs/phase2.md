@@ -395,6 +395,8 @@ Card click opens a right-side sheet (`?run=<ticket>/<seq>` in the board URL; ful
   pending), parallel groups stacked; click → scrolls to that node's latest step.
 - **Timeline**: one row per step: status icon, `NN Name`, attempt badge, duration, a bar positioned on the run's
   time axis (parallel steps overlap visibly), cost, one-line summary (e.g. "fail → Coder (1/3)", "approve · 2 should-fix").
+  A running test check also shows a progress bar (elapsed time vs the median of earlier passes, capped at 95%,
+  "longer than usual" past the estimate; "Progress unknown" when there is no history).
   Expanding a row shows tabs: **Output** (markdown), **Trace** (live timeline: text, thinking, tool calls with
   per-tool icons, collapsible inputs/outputs, errors highlighted, filters All/Tools/Messages/Errors, "load full
   output" for truncated blobs), **Diff** (file list + unified diff), **Verdict** (findings grouped by severity),

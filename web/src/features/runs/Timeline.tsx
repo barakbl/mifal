@@ -190,13 +190,15 @@ const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, tick
               <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">{formatDuration(dur)}</span>
               {step.cost_usd > 0 && <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">{formatCost(step.cost_usd)}</span>}
             </div>
-            {step.node_type === 'check' && step.check_kind === 'test' && step.status === 'running' && (
-              <StepProgress startedAt={step.started_at} now={now} estimateMs={estimateMs} />
-            )}
           </div>
           <div className="hidden self-center @2xl:block"><Track row={row} axis={axis} /></div>
           <div className="col-span-full @2xl:hidden"><ThinBar row={row} /></div>
         </button>
+        {step.node_type === 'check' && step.check_kind === 'test' && step.status === 'running' && (
+          <div className="px-3 pb-2">
+            <StepProgress label={step.node_name} startedAt={step.started_at} now={now} estimateMs={estimateMs} />
+          </div>
+        )}
         {expanded && expandable && (
           <div id={panelId} className="border-t bg-background/40 px-3 py-3">
             <StepDetailPanel ticket={ticket} seq={seq} step={step} base={base} />
