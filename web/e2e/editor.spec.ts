@@ -27,6 +27,15 @@ async function runCommand(page: Page, query: string) {
 test.describe('editor (desktop)', () => {
   test.skip(({ isMobile }) => isMobile, 'desktop only')
 
+  test('the top bar links to the workflow board', async ({ page, request }) => {
+    const id = await createWorkflow(request, 'template')
+    await openEditor(page, id)
+    await expect(page.getByTestId('board-link')).toBeVisible()
+    await page.getByTestId('board-link').click()
+    await expect(page).toHaveURL(new RegExp(`/w/${id}$`))
+    await deleteWorkflow(request, id)
+  })
+
   test('add agent node, edit, connect: autosaves a draft, then publishes v2', async ({ page, request }) => {
     const id = await createWorkflow(request, 'template')
     await openEditor(page, id)

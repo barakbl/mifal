@@ -32,7 +32,7 @@ test.describe('editor (mobile)', () => {
     await openEditor(page, name)
     expect(await noHorizontalScroll(page)).toBe(true)
     await expect(page.getByTestId('palette')).toBeHidden()
-    for (const id of ['add-node-fab', 'publish-button', 'undo-button', 'validation-pill', 'overflow-menu', 'back-button']) {
+    for (const id of ['add-node-fab', 'publish-button', 'undo-button', 'validation-pill', 'overflow-menu', 'back-button', 'board-link']) {
       const b = (await page.getByTestId(id).boundingBox())!
       expect(b.height, id).toBeGreaterThanOrEqual(44)
       expect(b.width, id).toBeGreaterThanOrEqual(44)
