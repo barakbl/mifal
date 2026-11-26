@@ -1353,7 +1353,7 @@ class RunExecutor:
         options, research_left, max_research = self._planner_options(node) if planner else (None, 0, 10)
         plan_path = self.paths.step_dir(r.ticket, r.seq, step.id) / PLAN_MD if planner else None
         review_diff = await self._review_diff() if role == "reviewer" else ""
-        if stat is None and role in ("coder", "reviewer"):
+        if stat is None and (role == "reviewer" or (role == "coder" and reason)):
             stat = await self._diff_stat()
         brain_ctx: dict[str, Any] = self._brain_context(self._relevance_text([n for n, _, _ in stat or []]))
         curl = role == "reviewer" and node.allow_curl  # read-only web access, honoured only for reviewers
