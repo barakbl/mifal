@@ -37,6 +37,7 @@ from ..schemas import (
     BaselineRef,
     CheckNode,
     CheckRunResult,
+    EndNode,
     ExplorerOutput,
     Finding,
     FindingCounts,
@@ -109,6 +110,7 @@ from .paths import (
     PLANNER_JSON,
     PROMPT_MD,
     RESEARCH_JSON,
+    RESEARCH_MD,
     RESULT_JSON,
     REVIEW_JSON,
     STDERR_LOG,
@@ -183,8 +185,9 @@ BASELINE_JSON = "baseline.json"
 VERIFY_JSON = "verify.json"
 _TAIL_CHARS = 3000
 PROMPT_SEPARATOR = "\n\n---\n\n"
-_PLANNER_OUTCOMES: dict[str, Outcome] = {"code": "done", "research": "research", "ask": "ask"}
+_PLANNER_OUTCOMES: dict[str, Outcome] = {"code": "done", "research": "research", "ask": "ask", "deep": "deep"}
 PLAN_MD = "plan.md"
+RESEARCH_MIN = 100  # a one-line placeholder is not a research document
 PLANNER_INVALID = "The planner returned no usable plan (its output was invalid or a placeholder)."
 REVIEWER_INVALID = "The reviewer returned no usable verdict (its output was invalid or a placeholder)."
 REPAIR_INVALID = "The repairer returned no usable diagnosis (its output was invalid or a placeholder)."
@@ -348,6 +351,13 @@ def _finding_counts(v: VerdictOutput) -> FindingCounts:
     return FindingCounts(**{sev: sum(1 for f in v.findings if f.severity == sev) for sev in ("blocking", "should_fix", "nice_to_have")})
 
 
+def _effective_verdict(v: VerdictOutput) -> str:
+    """Findings decide the verdict: any blocking or should-fix finding means `request_changes`."""
+    if any(f.severity in ("blocking", "should_fix") for f in v.findings):
+        return "request_changes"
+    return v.verdict
+
+
 def _verdict_summary(v: VerdictOutput) -> str:
     counts = _finding_counts(v).model_dump()
     parts = [v.verdict.replace("_", " ")]
@@ -378,6 +388,7 @@ class RunExecutor:
         self._t0: dict[str, float] = {}
         self._label_lock = asyncio.Lock()
         self._feedback: FeedbackBrief | None = None
+        self._conflict_files: list[str] | None = None
         self._issue: GhIssueDetail | None = None
         #: step ids that ended `skipped` (no script for the check kind)
         self._skipped: set[str] = set()
@@ -503,6 +514,16 @@ class RunExecutor:
             pass
         return False
 
+    async def _merge_base_in(self, git: Any, branch: str, base: str) -> None:
+        """Conflict run: bring the PR branch up to date, then merge the base into it. Conflict markers stay in the
+        worktree for the Coder; the conflicted files go into its brief."""
+        try:
+            await self._git(git.fast_forward, self.worktree, branch)
+        except RunFailure as exc:
+            log.info("could not fast-forward %s: %s", branch, exc)  # a local-only commit: merge on top of it
+        self._conflict_files = await self._git(git.merge_in, self.worktree, f"origin/{base}")
+        self._event("info", f"Merged {base} into {branch}: {len(self._conflict_files)} conflicted file(s)")
+
     async def _start_review(self) -> None:
         """Rerun reviews: the issue's worktree and branch as they are, plus whatever was pushed to the PR branch since.
         Fetch and fast-forward only: never a reset, no labels, no status comment, no setup."""
@@ -558,6 +579,8 @@ class RunExecutor:
                 r.base_sha = await self._git(git.rev_parse, f"origin/{base}")
                 r.branch = branch
                 await self._git(git.ensure_worktree, self.worktree, branch, f"origin/{base}", self._wants_reset())
+                if r.kind == "feedback" and r.feedback is not None and r.feedback.kind == "conflict":
+                    await self._merge_base_in(git, branch, base)
             r.worktree = self.worktree.relative_to(self.env.project.root).as_posix()
             self._load_issue()
             self._prefetch_baselines()
@@ -907,6 +930,8 @@ class RunExecutor:
             taken = r.retries.get(e.id, 0) + 1
             r.retries[e.id] = taken
             if taken > e.max_retries:
+                if self._deliver_with_open_items(step, outcome):
+                    return await self._traverse_pass_after_retries(step)
                 what = "failed" if outcome == "fail" else outcome
                 raise RunFailure(
                     "retries_exhausted",
@@ -915,6 +940,28 @@ class RunExecutor:
         group = f"{step.id}:{outcome}" if len(edges) > 1 else None
         for e in edges:
             r.frontier.append(Activation(node_id=e.target, via_edge=e.id, parents=[step.id], group=group))
+        self._save()
+        for e in edges:
+            if e.label:
+                await self._apply_labels(lambda held, label=e.label: on_edge(held, label))  # type: ignore[misc]
+
+    def _deliver_with_open_items(self, step: StepRecord, outcome: Outcome) -> bool:
+        """A failed review join out of retries with only should-fix findings left (no blocking) and a `pass` edge."""
+        if self.record.kind == "review" or step.node_type != "join" or outcome != "fail" or self.graph is None:
+            return False
+        if not any(e.outcome == "pass" for e in self.graph.out[step.node_id]):
+            return False
+        findings = self._join_findings(step)
+        return not any(f.severity == "blocking" for f in findings) and any(f.severity == "should_fix" for f in findings)
+
+    async def _traverse_pass_after_retries(self, step: StepRecord) -> None:
+        assert self.graph is not None
+        open_items = sum(1 for f in self._join_findings(step) if f.severity == "should_fix")
+        self._event("info", f"Retries used up; delivering with {open_items} should-fix items open", step=step.id)
+        edges = [e for e in self.graph.out[step.node_id] if e.outcome == "pass"]
+        group = f"{step.id}:pass" if len(edges) > 1 else None
+        for e in edges:
+            self.record.frontier.append(Activation(node_id=e.target, via_edge=e.id, parents=[step.id], group=group))
         self._save()
         for e in edges:
             if e.label:
@@ -936,16 +983,33 @@ class RunExecutor:
         if parent is None or parent.outcome != "fail":
             return None, []
         if parent.node_type == "join":
-            items = []
-            for sid in parent.parents:
-                src = by_id.get(sid)
-                v = self._load_verdict(src) if src else None
-                if src and v:
-                    items.append((src.node_name, v))
-            findings = merge_findings(items)
+            findings = self._join_findings(parent)
             blocking = sum(1 for f in findings if f.severity == "blocking")
-            return f"Reviewers requested changes ({blocking} blocking)", findings
+            should_fix = sum(1 for f in findings if f.severity == "should_fix")
+            return f"Reviewers requested changes ({blocking} blocking, {should_fix} should fix)", findings
         return f"{parent.node_name} failed: {parent.summary}", []
+
+    def _join_findings(self, join: StepRecord) -> list[Finding]:
+        """The merged findings of the reviewers that arrived at a join."""
+        by_id = {s.id: s for s in self.record.steps}
+        items = []
+        for sid in join.parents:
+            src = by_id.get(sid)
+            v = self._load_verdict(src) if src else None
+            if src and v:
+                items.append((src.node_name, v))
+        return merge_findings(items)
+
+    def _previous_findings(self, step: StepRecord) -> list[Finding]:
+        """A reviewer's findings from its latest earlier finished step of the same node (a re-review round)."""
+        earlier = [
+            s for s in self.record.steps
+            if s.node_id == step.node_id and s.index < step.index and s.status == "succeeded"
+        ]
+        if not earlier:
+            return []
+        v = self._load_verdict(max(earlier, key=lambda s: s.index))
+        return list(v.findings) if v else []
 
     # ---- step: agents ----------------------------------------------------------------------
 
@@ -954,6 +1018,18 @@ class RunExecutor:
         gh = self.env.ports.github
         if fb is None or gh is None:
             return None
+        if fb.kind == "conflict":
+            git = self.env.ports.git
+            if self._conflict_files is None and git is not None and self.worktree.exists():
+                try:  # a resumed run never ran the merge: read what is still unmerged
+                    self._conflict_files = git.unmerged_files(self.worktree)
+                except GitError as exc:
+                    log.info("could not list unmerged files: %s", exc)
+            return FeedbackBrief(
+                review_body="", reviewer=fb.reviewer, comments=[], conflict=True,
+                conflict_files=list(self._conflict_files or []),
+                base=self.record.base_branch or "the base branch",
+            )
         if self._feedback is None:
             body, comments = "", []
             try:
@@ -1195,6 +1271,8 @@ class RunExecutor:
                 options.append("research")
         if any(e.outcome == "ask" for e in edges):
             options.append("ask")
+        if any(e.outcome == "deep" for e in edges):
+            options.append("deep")
         return options, research_left, max_research
 
     async def _review_diff(self) -> str:
@@ -1245,7 +1323,8 @@ class RunExecutor:
             agent_body=meta.body if meta else "", issue=self._issue, worktree=self.worktree, reason=reason,
             findings=findings, feedback=self._feedback_brief(),
             planner_options=options, research_left=research_left, max_research=max_research, plan_path=plan_path,
-            review_diff=review_diff, **self._brain_context(),
+            review_diff=review_diff, previous_findings=self._previous_findings(step) if role == "reviewer" else [],
+            **self._brain_context(),
         ))
         reviewer = role == "reviewer"
         schema = VERDICT_SCHEMA if reviewer else planner_schema(options, max_research) if planner and options else None
@@ -1274,6 +1353,7 @@ class RunExecutor:
         outcome: Outcome = "done"
         if reviewer:
             verdict: VerdictOutput = parsed
+            verdict = verdict.model_copy(update={"verdict": _effective_verdict(verdict)})
             step.verdict = verdict.verdict
             step.findings = _finding_counts(verdict)
             self.redactor.write_text(step_dir / VERDICT_JSON, verdict.model_dump_json(indent=1))
@@ -1287,6 +1367,8 @@ class RunExecutor:
             step.summary = first_line_summary(result.text)
         step.files.output = OUTPUT_MD
         if is_write_role(role):
+            if role == "coder":
+                await self._require_conflicts_resolved(step)
             await self._commit_step(step, step_dir)
             git, base = env.ports.git, r.base_sha
             if (
@@ -1469,6 +1551,17 @@ class RunExecutor:
         self._event("info", f"{step.node_name} waits for an answer", step=step.id, kind=review.kind)
         await self._apply_labels(lambda held: on_wait(held))
         self._save(step)
+
+    async def _require_conflicts_resolved(self, step: StepRecord) -> None:
+        """Conflict run: never commit (and so push) a merge that still has conflict markers."""
+        fb, git = self.record.feedback, self.env.ports.git
+        if git is None or fb is None or fb.kind != "conflict":
+            return
+        left = await self._git(git.unresolved_conflicts, self.worktree)
+        if left:
+            raise RunFailure(
+                "invalid_output", "Merge conflicts are not resolved in: " + ", ".join(left[:10]), step.id
+            )
 
     async def _commit_step(self, step: StepRecord, step_dir: Path) -> None:
         git = self.env.ports.git
@@ -1907,11 +2000,36 @@ class RunExecutor:
     async def _run_end(self, step: StepRecord) -> None:
         r = self.record
         assert r.issue is not None
+        node = self.graph.nodes.get(step.node_id) if self.graph is not None else None
+        if isinstance(node, EndNode) and not node.deliver:
+            self._finish_research(step)
+            return
         denv = DeliverEnv(paths=self.paths, git=self.env.ports.git, github=self.env.ports.github, emit=self._event)
         async with self.env.git_lock:
             result = await deliver(denv, r, r.issue.title)
         r.pr = result.pr or r.pr
         step.summary = result.summary
+        self._finished = True
+
+    def _finish_research(self, step: StepRecord) -> None:
+        """A research end: no push, no PR. The last agent's output becomes `research.md` of the run."""
+        r = self.record
+        source = next(
+            (
+                p for s in reversed(r.steps)
+                if s.node_type == "agent" and s.status == "succeeded" and s.role != "planner"
+                and (p := self.run_dir / "steps" / s.id / OUTPUT_MD).is_file() and p.read_text(encoding="utf-8").strip()
+            ),
+            None,
+        )
+        if source is None:
+            raise RunFailure("invalid_output", "The research run produced no document", step.id)
+        text = source.read_text(encoding="utf-8")
+        if is_stub(text, RESEARCH_MIN):
+            raise RunFailure("invalid_output", "The research document is empty or a placeholder", step.id)
+        self.redactor.write_text(self.run_dir / RESEARCH_MD, text)
+        step.summary = "research document ready"
+        self._event("info", "Research document ready", step=step.id)
         self._finished = True
 
     # ---- explore pipeline ------------------------------------------------------------------

@@ -15,10 +15,11 @@ from sqlmodel import Session, select
 from ..config import Project
 from ..db import HandledReview, IssueRow, utcnow
 from ..schemas import AnswerReviewRequest, FeedbackRef, WorkflowMeta, WorkflowVersion
-from ..settings import load_repo_settings
+from ..settings import load_repo_settings, load_settings
 from ..util import atomic_write
 from ..workflows import WorkflowNotFound, claim_label, claimed_workflow
 from .labels import required_labels, trigger_label
+from .nodes import claim_issue, may_auto_take, node_claim_state
 from .paths import issue_branch
 from .ports import GhBlocker, GhComment, GhIssue, GhIssueDetail, GitError, GitHub
 from .redact import project_redactor
@@ -34,6 +35,9 @@ log = logging.getLogger("mifal.runtime")
 ACTIVE_STATUSES = ("queued", "running", "waiting", "interrupted")
 
 _BRANCH_RE = re.compile(r"^mifal/issue-(\d+)$")
+
+#: worktree cleanup lists every PR of the repo, so it runs this often (and right after an issue closes)
+CLEANUP_INTERVAL_S = 600
 
 
 def apply_issue(row: IssueRow, issue: GhIssue) -> None:
@@ -62,6 +66,12 @@ class Syncer:
         self._ensured: set[str] = set()
         #: monotonic time the current pass took its GitHub snapshot; issues changed by a mutation since are skipped
         self._started = float("-inf")
+        #: open PR number -> its `updated_at` when its reviews were last handled; reviews are only fetched on a change
+        #: (empty after a restart, so every PR is read once)
+        self._pr_seen: dict[int, str] = {}
+        self._last_cleanup = float("-inf")
+        #: an issue closed: the next pass cleans up worktrees without waiting for the interval
+        self._cleanup_due = False
 
     def _may_touch(self, number: int) -> bool:
         return self.rt.sync_may_touch(number, self._started)
@@ -89,7 +99,10 @@ class Syncer:
         if active:
             await self._queue_ready(gh, issues, active)
             await self._queue_feedback(gh, active)
-        await self._cleanup(gh)
+        if self._cleanup_due or time.monotonic() - self._last_cleanup >= CLEANUP_INTERVAL_S:
+            await self._cleanup(gh)  # raising keeps it due: the next pass retries
+            self._last_cleanup = time.monotonic()
+            self._cleanup_due = False
 
     async def _refresh_blockers(self, gh: GitHub, issues: list[GhIssue]) -> None:
         """Cache each open issue's GitHub "blocked by" list and its open count (the scheduler's gate). Issues without
@@ -245,17 +258,23 @@ class Syncer:
         return to_label
 
     async def _refresh_closed(self, gh: GitHub, open_numbers: set[int]) -> None:
-        """Cached rows that are no longer open: keep them (as closed) only when they have runs."""
+        """Cached rows that are no longer open: keep them (as closed) only when they have runs.
+
+        Only an issue that closed since the last pass is read from GitHub. Re-reading every closed issue cost two
+        calls each on every pass, and with a few dozen closed issues that used up the hourly API quota. The local
+        cleanup (no claim, no queue position) still runs on every pass.
+        """
         with Session(self.rt.engine) as s:
             rows = [r for r in s.exec(select(IssueRow)).all() if r.number not in open_numbers]
             stale = [r.number for r in rows]
-            newly_closed = any(r.state != "closed" for r in rows if self._may_touch(r.number))
+            just_closed = {r.number for r in rows if r.state != "closed"}
+            newly_closed = any(self._may_touch(n) for n in just_closed)
         for number in stale:
             if not self._may_touch(number):
                 continue
             has_runs = bool(self.rt.paths.list_seqs(str(number)))
             detail: GhIssueDetail | None = None
-            if has_runs:
+            if has_runs and number in just_closed:
                 try:
                     detail = await asyncio.to_thread(gh.get_issue, number)
                 except Exception as exc:  # not found / transient: fall back to marking it closed locally
@@ -288,6 +307,8 @@ class Syncer:
                     s.add(row)
                 s.commit()
         notify = getattr(self.rt, "on_issue_closed", None)
+        if newly_closed:
+            self._cleanup_due = True
         if newly_closed and notify is not None:  # usually a merged PR: let self-update look for new commits
             notify()
 
@@ -309,9 +330,13 @@ class Syncer:
         self, gh: GitHub, issues: list[GhIssue], active: dict[str, tuple[WorkflowMeta, WorkflowVersion]]
     ) -> None:
         with Session(self.rt.engine) as s:
-            claims = {r.number: r.workflow_id for r in s.exec(select(IssueRow)).all()}
-        from .engine import WorkflowInactive
-
+            rows = {r.number: r for r in s.exec(select(IssueRow)).all()}
+            claims = {n: r.workflow_id for n, r in rows.items()}
+            ready_since = {n: r.ready_since.timestamp() if r.ready_since else float("inf") for n, r in rows.items()}
+        settings = load_settings(self.rt.project)
+        node = settings.node_name
+        #: Ready issues no node owns yet: this node may take them, up to its free capacity (docs/workflows.md)
+        unowned: list[tuple[GhIssue, str]] = []
         for issue in issues:
             workflow_id = claims.get(issue.number)
             if workflow_id is None or workflow_id not in active or not self._may_touch(issue.number):
@@ -321,12 +346,44 @@ class Syncer:
             latest = self.rt.index.latest_for_issue(issue.number)
             if latest is not None and latest.status in ACTIVE_STATUSES:
                 continue
-            detail = await asyncio.to_thread(gh.get_issue, issue.number)
-            reset = latest is not None and latest.status in ("failed", "cancelled")
+            if node:
+                owner = node_claim_state(issue.labels, node)
+                if owner == "other":
+                    continue  # another node owns it
+                if owner == "none":
+                    unowned.append((issue, workflow_id))
+                    continue
+            await self._start_run(gh, issue.number, workflow_id, latest)
+        if not node:
+            return
+        free = settings.max_concurrent - len(self.rt.index.active())
+        unowned.sort(key=lambda item: (ready_since.get(item[0].number, float("inf")), item[0].number))
+        for issue, workflow_id in unowned:
+            if free <= 0:
+                break
+            if not may_auto_take(issue.author, settings.auto_take_authors) or not self._may_touch(issue.number):
+                continue  # only moved by hand
             try:
-                self.rt.create_run("issue", str(issue.number), detail, workflow_id=workflow_id, reset=reset)
-            except (WorkflowInactive, WorkflowNotFound):  # deactivated or deleted during this pass
+                won = await asyncio.to_thread(claim_issue, gh, issue.number, node)
+            except Exception as exc:  # noqa: BLE001 - the next pass retries
+                log.warning("could not claim #%s for node %s: %s", issue.number, node, exc)
                 continue
+            if not won:
+                continue
+            latest = self.rt.index.latest_for_issue(issue.number)
+            if await self._start_run(gh, issue.number, workflow_id, latest):
+                free -= 1
+
+    async def _start_run(self, gh: GitHub, number: int, workflow_id: str, latest: object) -> bool:
+        from .engine import WorkflowInactive
+
+        detail = await asyncio.to_thread(gh.get_issue, number)
+        reset = latest is not None and getattr(latest, "status", None) in ("failed", "cancelled")
+        try:
+            self.rt.create_run("issue", str(number), detail, workflow_id=workflow_id, reset=reset)
+        except (WorkflowInactive, WorkflowNotFound):  # deactivated or deleted during this pass
+            return False
+        return True
 
     async def _queue_feedback(
         self, gh: GitHub, active: dict[str, tuple[WorkflowMeta, WorkflowVersion]]
@@ -337,16 +394,20 @@ class Syncer:
 
         viewer = (await asyncio.to_thread(gh.repo)).viewer_login
         prs = await asyncio.to_thread(gh.list_prs, "mifal/issue-", "open")
+        self._pr_seen = {n: u for n, u in self._pr_seen.items() if n in {p.number for p in prs}}
         for pr in prs:
             m = _BRANCH_RE.match(pr.head)
             if not m:
                 continue
             number = int(m.group(1))
+            if pr.updated_at and self._pr_seen.get(pr.number) == pr.updated_at:
+                continue  # nothing changed since the last pass: no new review
             reviews = await asyncio.to_thread(gh.list_reviews, pr.number)
             with Session(self.rt.engine) as s:
                 handled = {h.review_id for h in s.exec(select(HandledReview).where(HandledReview.pr_number == pr.number)).all()}
             new = [r for r in reviews if r.state == "CHANGES_REQUESTED" and r.author != viewer and r.id not in handled]
             if not new:
+                self._pr_seen[pr.number] = pr.updated_at
                 continue
             latest = self.rt.index.latest_for_issue(number)
             if latest is not None and latest.status in ACTIVE_STATUSES:
@@ -359,6 +420,7 @@ class Syncer:
             workflow_id = (row.workflow_id if row else None) or (latest.workflow_id if latest else None)
             if workflow_id is None or workflow_id not in active:
                 await self._skip_feedback(gh, number, pr.number, new, workflow_id)
+                self._pr_seen[pr.number] = pr.updated_at
                 continue
             detail = await asyncio.to_thread(gh.get_issue, number)
             feedback = FeedbackRef(
@@ -380,6 +442,7 @@ class Syncer:
                         run_ticket=record.ticket, run_seq=record.seq,
                     ))
                 s.commit()
+            self._pr_seen[pr.number] = pr.updated_at
 
     async def _skip_feedback(self, gh: GitHub, number: int, pr_number: int, reviews: list, workflow_id: str | None) -> None:
         who = f"workflow `{workflow_id}`" if workflow_id else "a workflow"

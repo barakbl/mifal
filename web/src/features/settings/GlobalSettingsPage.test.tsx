@@ -14,7 +14,7 @@ vi.mock('@/lib/api/client', async (orig) => {
   return {
     ...mod,
     api: {
-      listRepos: vi.fn(), getGlobalSettings: vi.fn(), saveGlobalSettings: vi.fn(), getMachineDoctor: vi.fn(), getChatStatus: vi.fn(), reloadChat: vi.fn(),
+      listRepos: vi.fn(), getGlobalSettings: vi.fn(), saveGlobalSettings: vi.fn(), getMachineDoctor: vi.fn(), getChatStatus: vi.fn(), reloadChat: vi.fn(), getUpdate: vi.fn(), applyUpdate: vi.fn(),
       updateRepo: vi.fn(), removeRepo: vi.fn(), pauseRuntime: vi.fn(), cancelIssue: vi.fn(), cancelExplore: vi.fn(),
       listRuns: vi.fn(), listWorkflowTypes: vi.fn(), createWorkflowType: vi.fn(), updateWorkflowType: vi.fn(), deleteWorkflowType: vi.fn(),
     },
@@ -23,7 +23,7 @@ vi.mock('@/lib/api/client', async (orig) => {
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
 const global: GlobalSettings = {
-  poll_interval_s: 30, max_concurrent_total: 5, max_concurrent_checks: 2, default_model: 'claude-sonnet-5-5', default_effort: null, host: '127.0.0.1', port: 8765, learn_from_runs: true, self_update: 'notify', self_update_interval_s: 120, chat: { telegram_enabled: false },
+  poll_interval_s: 30, max_concurrent_total: 5, max_concurrent_checks: 2, default_model: 'claude-sonnet-5-5', default_effort: null, host: '127.0.0.1', port: 8765, learn_from_runs: true, self_update: 'notify', self_update_interval_s: 120, chat: { telegram_enabled: false }, merge_manager: false, node_name: '', auto_take_authors: ['barak.bloch@gmail.com'],
   limits: { agent_timeout_s: 1200, agent_max_turns: 60, check_timeout_s: 600, run_max_cost_usd: 5, run_max_duration_s: 7200 },
 }
 const doctor: DoctorReport = { ok: true, checks: [{ id: 'git', label: 'Git', status: 'ok', detail: 'git 2.45', fix: null }] }
@@ -166,6 +166,37 @@ describe('GlobalSettingsPage', () => {
     expect((m.saveGlobalSettings.mock.calls[0][0] as GlobalSettings).learn_from_runs).toBe(false)
   })
 
+  it('has a Merge manager switch (off by default) and saves it on', async () => {
+    m.saveGlobalSettings.mockImplementation(async (b: GlobalSettings) => b)
+    renderApp(<GlobalSettingsPage />, { path: '/settings', route: '/settings' })
+    const sw = await screen.findByRole('switch', { name: 'Merge manager' })
+    expect(sw).not.toBeChecked()
+    await userEvent.click(sw)
+    expect(sw).toBeChecked()
+    await userEvent.click(screen.getByTestId('settings-save'))
+    await waitFor(() => expect(m.saveGlobalSettings).toHaveBeenCalled())
+    expect((m.saveGlobalSettings.mock.calls[0][0] as GlobalSettings).merge_manager).toBe(true)
+  })
+
+  it('saves the node name and the auto-take authors, and refuses a bad node name', async () => {
+    m.saveGlobalSettings.mockImplementation(async (b: GlobalSettings) => b)
+    renderApp(<GlobalSettingsPage />, { path: '/settings', route: '/settings' })
+    const name = await screen.findByTestId('settings-node-name')
+    expect(screen.getByTestId('settings-auto-take')).toHaveValue('barak.bloch@gmail.com')
+    await userEvent.type(name, 'Bad Name')
+    await userEvent.click(screen.getByTestId('settings-save'))
+    expect(m.saveGlobalSettings).not.toHaveBeenCalled()
+    await userEvent.clear(name)
+    await userEvent.type(name, 'barakbl-laptop')
+    await userEvent.clear(screen.getByTestId('settings-auto-take'))
+    await userEvent.type(screen.getByTestId('settings-auto-take'), 'a@b.com, carol')
+    await userEvent.click(screen.getByTestId('settings-save'))
+    await waitFor(() => expect(m.saveGlobalSettings).toHaveBeenCalled())
+    const saved = m.saveGlobalSettings.mock.calls[0][0] as GlobalSettings
+    expect(saved.node_name).toBe('barakbl-laptop')
+    expect(saved.auto_take_authors).toEqual(['a@b.com', 'carol'])
+  })
+
   it('has a Chat section: Telegram status hints and a toggle that saves chat.telegram_enabled', async () => {
     m.getChatStatus.mockResolvedValue({
       services: [{ name: 'telegram', enabled: false, state: 'disabled', token_configured: true, allowed_count: 2, error: null }],
@@ -231,6 +262,13 @@ describe('GlobalSettingsPage', () => {
     const saved = m.saveGlobalSettings.mock.calls[0][0] as GlobalSettings
     expect(saved.self_update).toBe('auto')
     expect(saved.self_update_interval_s).toBe(120)
+  })
+
+  it('renders the Update & restart now control, enabled when self-update is available', async () => {
+    m.getUpdate.mockResolvedValue({ status: 'up_to_date', mode: 'notify', boot_id: 'b1', commits: [] })
+    renderApp(<GlobalSettingsPage />, { path: '/settings', route: '/settings' })
+    const btn = await screen.findByTestId('restart-now')
+    await waitFor(() => expect(btn).toBeEnabled())
   })
 
   it('blocks saving invalid values', async () => {

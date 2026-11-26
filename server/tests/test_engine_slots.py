@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 
 from engine_stubs import Harness, slow, wait_for
 
@@ -93,6 +94,42 @@ def test_unlaunchable_run_returns_its_slot(tmp_path):
         await rt.resume()
         await wait_for(lambda: h.record(1).status == "failed", timeout=10)
         assert slots.running() == 0
+        await rt.stop()
+
+    asyncio.run(main())
+
+
+def test_sync_during_the_failed_launch_relabel_does_not_queue_the_issue_again(tmp_path):
+    """The run fails before it starts and its labels change in the background: a sync pass in that gap still sees
+    the trigger label and no active run. It must leave the issue alone, not queue a second run."""
+
+    async def main():
+        slots = RunSlots(lambda: 1)
+        h = Harness(tmp_path / "a", defaults={})
+        rt = _runtime(h, slots, "a")
+        await rt.start()
+        await rt.pause()
+        h.issue("one")
+        await rt.sync_now()
+        rec = await wait_for(lambda: next(iter(rt.index.active()), None), timeout=10)
+        h.paths.run_workflow(rec.ticket, rec.seq).write_text("nodes: [")  # corrupt snapshot -> _launch fails
+        entered, release = threading.Event(), threading.Event()
+        real_remove = h.gh.remove_labels
+
+        def held_remove(number, labels):
+            entered.set()
+            release.wait(10)
+            real_remove(number, labels)
+
+        h.gh.remove_labels = held_remove  # type: ignore[method-assign]
+        await rt.resume()
+        await wait_for(lambda: h.record(1, 1).status == "failed", timeout=10)
+        await asyncio.to_thread(entered.wait, 10)
+        await rt.sync_now()  # the relabel is still in flight: GitHub still has the trigger label
+        release.set()
+        await wait_for(lambda: "mifal:ready" not in h.gh.labels_of(1), timeout=10)
+        await rt.sync_now()
+        assert h.paths.list_seqs("1") == [1]
         await rt.stop()
 
     asyncio.run(main())

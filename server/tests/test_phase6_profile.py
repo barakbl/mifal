@@ -313,12 +313,15 @@ def test_dev_template_uses_check_kinds_and_typecheck():
     by = {n.id: n for n in g.nodes}
     assert [by[i].check_kind for i in ("n_tests", "n_lint", "n_typecheck")] == ["test", "lint", "typecheck"]
     out = {(e.source, e.outcome): e for e in g.edges}
+    assert out[("n_code", "done")].target == "n_lint"
     assert out[("n_lint", "pass")].target == "n_typecheck"
-    fail = out[("n_typecheck", "fail")]
-    assert (fail.target, fail.label, fail.max_retries) == ("n_code", "mifal:fixing", 3)
-    assert {e.target for e in g.edges if e.source == "n_typecheck" and e.outcome == "pass"} == {
+    assert out[("n_typecheck", "pass")].target == "n_tests"
+    for src in ("n_lint", "n_typecheck", "n_tests"):
+        fail = out[(src, "fail")]
+        assert (fail.target, fail.label, fail.max_retries) == ("n_code", "mifal:fixing", 3)
+    assert {e.target for e in g.edges if e.source == "n_tests" and e.outcome == "pass"} == {
         "n_rev_code", "n_rev_ui", "n_rev_ux", "n_rev_sec"}
-    assert not any(e.source == "n_lint" and e.target.startswith("n_rev") for e in g.edges)
+    assert not any(e.source in ("n_lint", "n_typecheck") and e.target.startswith("n_rev") for e in g.edges)
     cols = sorted({n.position.x for n in g.nodes if n.id not in ("n_research", "n_ask", "n_verify")})
     assert all(b - a == 448 for a, b in zip(cols, cols[1:]))
     roles = {"agent-planner.md": "planner", "agent-coder.md": "coder", "agent-reviewer.md": "reviewer",

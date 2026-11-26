@@ -5,15 +5,15 @@ from __future__ import annotations
 import re
 from typing import Annotated, Any, Literal, Union
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 NodeType = Literal["start", "agent", "check", "join", "end", "research", "review"]
 #: phase 5 (docs/research-review.md): research / ask (planner), no_changes (coder), answered (review)
-Outcome = Literal["done", "pass", "fail", "research", "ask", "no_changes", "answered"]
+Outcome = Literal["done", "pass", "fail", "research", "ask", "no_changes", "answered", "deep"]
 
 NODE_OUTCOMES: dict[str, list[str]] = {
     "start": ["done"],
-    "agent": ["done", "research", "ask", "no_changes"],  # which ones depend on the role: ROLE_OUTCOMES
+    "agent": ["done", "research", "ask", "no_changes", "deep"],  # which ones depend on the role: ROLE_OUTCOMES
     "check": ["pass", "fail"],
     "join": ["pass", "fail"],
     "end": [],
@@ -22,7 +22,7 @@ NODE_OUTCOMES: dict[str, list[str]] = {
 }
 #: agent outcomes by resolved role (docs/research-review.md §3, §6, §8)
 ROLE_OUTCOMES: dict[str, list[str]] = {
-    "planner": ["done", "research", "ask"],
+    "planner": ["done", "research", "ask", "deep"],
     "coder": ["done", "no_changes"],
     "reviewer": ["done"],
     "explorer": ["done"],
@@ -90,6 +90,8 @@ class JoinNode(_BaseNode):
 class EndNode(_BaseNode):
     type: Literal["end"]
     final_label: str | None = "mifal:done"
+    #: False = a research end: no push, no PR; the last agent's output becomes the run's `research.md`
+    deliver: bool = True
 
 
 class ResearchNode(_BaseNode):
@@ -183,7 +185,7 @@ StepStatus = Literal["pending", "running", "waiting", "succeeded", "failed", "ca
 RunKind = Literal["issue", "feedback", "explore", "review"]
 Verdict = Literal["approve", "request_changes"]
 FindingSeverity = Literal["blocking", "should_fix", "nice_to_have"]
-AgentRole = Literal["planner", "coder", "reviewer", "explorer", "researcher", "repairer", "retro", "librarian"]
+AgentRole = Literal["planner", "coder", "reviewer", "explorer", "researcher", "repairer", "retro", "librarian", "orchestrator"]
 RuntimeState = Literal["running", "paused", "external", "stopped"]
 
 TICKET_PATTERN = r"^(explore|[0-9]{1,9})$"
@@ -229,6 +231,8 @@ class RunRef(BaseModel):
 
 
 class FeedbackRef(BaseModel):
+    #: `review`: a changes-requested review; `conflict`: the merge manager found the PR in conflict with its base
+    kind: Literal["review", "conflict"] = "review"
     pr_number: int
     review_id: int
     reviewer: str
@@ -499,7 +503,8 @@ class EnvCandidate(BaseModel):
 # ---- phase 5: planner / research / review (docs/research-review.md) --------------------------------
 
 RiskLevel = Literal["low", "medium", "high"]
-PlannerNext = Literal["code", "research", "ask"]
+#: deep: the deep-research planner hands the topic to one long investigation (an `deep` edge, see docs/research-workflow.md)
+PlannerNext = Literal["code", "research", "ask", "deep"]
 ReviewKind = Literal["questions", "verify", "approval", "environment"]  # environment: phase 6 §6
 MAX_PLANNER_QUESTIONS = 10
 
@@ -572,6 +577,12 @@ class CloseReviewRequest(BaseModel):
     note: str = Field("", max_length=8000)
 
 
+class CloseFailedRequest(BaseModel):
+    """Close a failed task: the optional reason goes to the repo's log history only."""
+
+    reason: str = Field("", max_length=2000)
+
+
 def _legacy_workflow_slug(name: str) -> str:
     """The workflow id phase-4 migration gives a phase-3 factory name (`initialize.slug_workflow_id`)."""
     return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:64].strip("-") or "workflow"
@@ -628,6 +639,9 @@ class RuntimeSettings(BaseModel):
     learn_from_runs: bool = True
     #: phase 7 (docs/brain.md): the brain vault ("" = <mifal home>/brain; $MIFAL_BRAIN_DIR overrides)
     brain_dir: str = ""
+    #: multiple nodes (GlobalSettings.node_name / auto_take_authors)
+    node_name: str = ""
+    auto_take_authors: list[str] = Field(default_factory=list)
 
 
 class FindingCounts(BaseModel):
@@ -939,6 +953,62 @@ class BlockerRef(BaseModel):
     title: str = ""
 
 
+MergeMethod = Literal["merge", "squash", "rebase"]
+MergeRule = Literal["auto", "review"]
+MergeOutcomeKind = Literal[
+    "merged", "needs_review", "conflict", "resolving", "checks", "pending", "blocked", "behind", "draft", "unknown", "error"
+]
+
+
+#: a GitHub login (a bot's ends in "[bot]")
+GitHubLogin = Annotated[str, Field(pattern=r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?$")]
+
+
+class MergeRules(BaseModel):
+    """Per-board merge rules: what the merge manager does with a PR of each risk level."""
+
+    method: MergeMethod = "squash"
+    levels: dict[RiskLevel, MergeRule] = Field(
+        default_factory=lambda: {"low": "auto", "medium": "review", "high": "review"}
+    )
+    #: GitHub logins whose issues may merge by an `auto` rule. Everyone else's need a review mark at every risk level;
+    #: an empty list means nothing auto-merges. Never saved: the GitHub account mifal runs as
+    auto_authors: list[GitHubLogin] = Field(default_factory=list, max_length=100)
+    #: when the only blocker is running checks, re-check in the background and merge once they pass
+    wait_for_checks: bool = False
+
+    @field_validator("auto_authors")
+    @classmethod
+    def _dedupe_authors(cls, v: list[str]) -> list[str]:
+        seen: set[str] = set()
+        out: list[str] = []
+        for login in v:
+            if login.lower() not in seen:
+                seen.add(login.lower())
+                out.append(login)
+        return out
+
+
+class MergeOutcome(BaseModel):
+    number: int  # issue number
+    pr: int
+    outcome: MergeOutcomeKind
+    detail: str = ""
+
+
+class MergeRunResult(BaseModel):
+    workflow: str
+    outcomes: list[MergeOutcome] = Field(default_factory=list)
+
+
+class ReviewedRequest(BaseModel):
+    reviewed: bool = True
+
+
+class MergeRequest(BaseModel):
+    number: int | None = Field(None, ge=1)  # one task only; None = every task of the board
+
+
 class BoardCard(BaseModel):
     number: int
     title: str
@@ -961,6 +1031,10 @@ class BoardCard(BaseModel):
     blocked_waiting: bool = False
     #: A is blocked by B and B by A (both open): neither can ever start
     dependency_loop: bool = False
+    #: merge manager: the task has a PR; `merge_reviewed` = a person marked it reviewed
+    merge_reviewed: bool = False
+    #: last merge-manager outcome for this card's PR (None = never run)
+    merge_state: MergeOutcomeKind | None = None
 
 
 class RuntimeStatus(BaseModel):
@@ -992,6 +1066,8 @@ class Board(BaseModel):
     cards: list[BoardCard]
     runtime: RuntimeStatus
     synced_at: str | None = None
+    #: the merge manager is on (GlobalSettings.merge_manager)
+    merge_enabled: bool = False
 
 
 class IssueComment(BaseModel):
@@ -1145,6 +1221,10 @@ class ChatStatus(BaseModel):
     allowed_env: str = ""
 
 
+NODE_NAME_PATTERN = r"^([a-z0-9][a-z0-9._-]{0,62})?$"
+DEFAULT_AUTO_TAKE_AUTHORS = ["barak.bloch@gmail.com", "barakbl"]
+
+
 class GlobalSettings(BaseModel):
     """Global defaults (`settings.global_settings` in ~/.mifal/mifal.db)."""
 
@@ -1165,6 +1245,15 @@ class GlobalSettings(BaseModel):
     self_update: Literal["off", "notify", "auto"] = "notify"
     self_update_interval_s: int = Field(120, ge=30, le=86400)
     chat: ChatSettings = Field(default_factory=ChatSettings)
+    #: the board merge manager (merge_manager.py): off by default, since it merges PRs on GitHub. Off hides it on the
+    #: board and the API and chat commands refuse it
+    merge_manager: bool = False
+    #: this machine's name when several mifal nodes share a repo (docs/workflows.md §Multiple nodes); "" = one node,
+    #: no claiming
+    node_name: str = Field("", pattern=NODE_NAME_PATTERN)
+    #: issue authors whose Ready tasks a node takes by itself (GitHub login or email, case-insensitive); other
+    #: authors' tasks are only taken when moved by hand. Only used when `node_name` is set
+    auto_take_authors: list[str] = Field(default_factory=lambda: list(DEFAULT_AUTO_TAKE_AUTHORS), max_length=50)
 
 
 class UpdateCommit(BaseModel):
@@ -1195,6 +1284,8 @@ class UpdateState(BaseModel):
     #: applying: the current step
     step: str | None = None
     error: str | None = None
+    #: one per server process: a client that sees it change knows the restarted server is up
+    boot_id: str | None = None
 
 
 class RuntimeLimitsOverride(BaseModel):
@@ -1507,6 +1598,13 @@ class CreateIssueRequest(BaseModel):
     workflow: WorkflowId | None = None  # the board it is created from (default: the first active workflow)
 
 
+class UpdateIssueRequest(BaseModel):
+    """`PATCH /issues/{number}` body: the edited title and body of an existing issue."""
+
+    title: str = Field(min_length=1, max_length=MAX_NEW_ISSUE_TITLE)
+    body: str = Field("", max_length=MAX_NEW_ISSUE_BODY)
+
+
 class CreatedIssue(BaseModel):
     number: int
     url: str = ""
@@ -1528,6 +1626,48 @@ class DraftProposal(BaseModel):
     context: str = ""
 
 
+class BoardElement(BaseModel):
+    """One whiteboard element, summarised by the client (the bot reads the board as data)."""
+
+    id: str = Field(max_length=64)
+    type: str = Field(max_length=32)
+    text: str = Field("", max_length=500)
+    x: float = 0
+    y: float = 0
+    w: float = 0
+    h: float = 0
+    color: str = Field("", max_length=32)
+    from_: str | None = Field(default=None, alias="from", max_length=64)
+    to: str | None = Field(default=None, max_length=64)
+    count: int | None = Field(default=None, ge=0, le=100_000)  # freehand strokes / images are only counted
+
+    model_config = {"populate_by_name": True}
+
+
+class BoardPayload(BaseModel):
+    """The whiteboard as sent with a chat turn: structured elements plus an optional PNG for freehand and pictures."""
+
+    elements: list[BoardElement] = Field(default_factory=list, max_length=200)
+    image_png_b64: str | None = Field(default=None, max_length=2_000_000)
+
+
+class BoardOp(BaseModel):
+    """A shape or text the bot adds to the board. Arrows connect other ops (or existing elements) by id."""
+
+    kind: Literal["rect", "ellipse", "diamond", "text", "arrow"]
+    id: str | None = Field(default=None, max_length=64)
+    x: float | None = None
+    y: float | None = None
+    w: float | None = Field(default=None, ge=0, le=5000)
+    h: float | None = Field(default=None, ge=0, le=5000)
+    text: str = Field("", max_length=500)
+    color: str | None = Field(default=None, max_length=32)
+    from_: str | None = Field(default=None, alias="from", max_length=64)
+    to: str | None = Field(default=None, max_length=64)
+
+    model_config = {"populate_by_name": True}
+
+
 class DraftChatRequest(BaseModel):
     """`POST /issues/draft/chat` body: stateless; the client sends the draft and the conversation so far."""
 
@@ -1536,11 +1676,68 @@ class DraftChatRequest(BaseModel):
     acceptance: list[str] = Field(default_factory=list, max_length=50)
     context: str = Field("", max_length=MAX_NEW_ISSUE_BODY)
     messages: list[DraftChatMessage] = Field(default_factory=list, max_length=30)
+    board: BoardPayload | None = None
 
 
 class DraftChatResponse(BaseModel):
     reply: str
     proposal: DraftProposal | None = None
+    board_ops: list[BoardOp] = Field(default_factory=list, max_length=40)
+
+
+class WorkflowChatRequest(BaseModel):
+    """`POST /workflows/{id}/chat` body: stateless; the client sends the graph it is editing and the conversation."""
+
+    graph: WorkflowGraph
+    messages: list[DraftChatMessage] = Field(default_factory=list, max_length=30)
+
+    @field_validator("graph")
+    @classmethod
+    def _bounded_graph(cls, g: WorkflowGraph) -> WorkflowGraph:
+        if len(g.nodes) > 200 or len(g.edges) > 600:
+            raise ValueError("the workflow is too large to chat about (200 nodes, 600 connections at most)")
+        return g
+
+
+class WorkflowChatResponse(BaseModel):
+    reply: str
+    #: a complete edited graph the person may apply (validated server-side); None = advice only
+    proposal: WorkflowGraph | None = None
+
+
+class RunChatMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(max_length=20_000)
+
+
+class RunChatRequest(BaseModel):
+    """`POST /runs/{ticket}/{seq}/chat` body: stateless; the client sends the conversation so far."""
+
+    messages: list[RunChatMessage] = Field(min_length=1, max_length=30)
+
+
+class RetryAction(BaseModel):
+    """Proposed by the orchestrator; runs only when the person confirms it (`POST /issues/{n}/retry`)."""
+
+    type: Literal["retry"] = "retry"
+    mode: Literal["scratch", "resume"] = "resume"
+    from_seq: int | None = Field(None, ge=1)
+
+
+class OpenTicketAction(BaseModel):
+    """Proposed by the orchestrator; runs only when the person confirms it (`POST /issues`, left in the Backlog)."""
+
+    type: Literal["open_ticket"] = "open_ticket"
+    title: str = Field(min_length=1, max_length=MAX_NEW_ISSUE_TITLE)
+    body: str = Field("", max_length=MAX_NEW_ISSUE_BODY)
+
+
+RunChatAction = Annotated[RetryAction | OpenTicketAction, Field(discriminator="type")]
+
+
+class RunChatResponse(BaseModel):
+    reply: str
+    actions: list[RunChatAction] = Field(default_factory=list)
 
 
 class MoveIssueRequest(BaseModel):
@@ -1566,6 +1763,7 @@ class WorkflowType(BaseModel):
 BUILTIN_TYPES: tuple[WorkflowType, ...] = (
     WorkflowType(id="dev", name="Development", icon="code", color="blue", builtin=True, has_template=True),
     WorkflowType(id="input", name="Input", icon="gauge", color="amber", builtin=True, has_template=True),
+    WorkflowType(id="research", name="Research", icon="search", color="violet", builtin=True, has_template=True),
 )
 
 

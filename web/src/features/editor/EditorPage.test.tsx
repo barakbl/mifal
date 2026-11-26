@@ -5,6 +5,7 @@ import { makeList, makeRepo, renderApp, stubMatchMedia } from '@/features/repos/
 import { api, HttpError } from '@/lib/api/client'
 import type { WorkflowDetail, WorkflowGraph, WorkflowType, WorkflowVersion } from '@/lib/api/types'
 import { useView } from './lib/context'
+import { useEditorUi } from './lib/ui-store'
 import { sampleGraph } from './model/fixtures'
 import EditorPage from './EditorPage'
 
@@ -24,7 +25,7 @@ vi.mock('@/lib/api/client', async (orig) => {
     api: {
       listRepos: vi.fn(), listAgents: vi.fn(), listChecks: vi.fn(), listWorkflowTypes: vi.fn(),
       getWorkflow: vi.fn(), getWorkflowVersion: vi.fn(), publishWorkflow: vi.fn(), restoreWorkflowVersion: vi.fn(),
-      setActiveVersion: vi.fn(), saveWorkflowDraft: vi.fn(), discardWorkflowDraft: vi.fn(), updateWorkflow: vi.fn(),
+      workflowChat: vi.fn(), setActiveVersion: vi.fn(), saveWorkflowDraft: vi.fn(), discardWorkflowDraft: vi.fn(), updateWorkflow: vi.fn(),
     },
   }
 })
@@ -71,6 +72,7 @@ function renderEditor(path = '/r/widgets/workflows/dev') {
 
 beforeEach(() => {
   vi.resetAllMocks()
+  useEditorUi.getState().reset()
   stubMatchMedia()
   m.listRepos.mockResolvedValue(makeList([makeRepo()]))
   m.listAgents.mockResolvedValue([])
@@ -320,5 +322,132 @@ describe('editor: restore', () => {
     expect(dlg).toHaveTextContent('Replace the draft with v1?')
     await user.click(within(dlg).getByTestId('restore-confirm'))
     await waitFor(() => expect(m.restoreWorkflowVersion).toHaveBeenCalledWith('widgets', 'dev', 1))
+  })
+})
+
+describe('editor: chat panel', () => {
+  const proposal = (): WorkflowGraph => {
+    const g = sampleGraph()
+    return { ...g, nodes: g.nodes.slice(0, 2), edges: [] }
+  }
+
+  it('opens and closes from the top bar', async () => {
+    const user = userEvent.setup()
+    renderEditor()
+    const button = await screen.findByTestId('chat-button')
+    expect(screen.queryByTestId('chat-panel')).not.toBeInTheDocument()
+    await user.click(button)
+    expect(await screen.findByTestId('chat-panel')).toBeInTheDocument()
+    expect(button).toHaveAttribute('aria-pressed', 'true')
+    await user.click(screen.getByTestId('chat-close'))
+    expect(screen.queryByTestId('chat-panel')).not.toBeInTheDocument()
+  })
+
+  it('sends the current graph and history, shows the reply, and applies a proposal undoably', async () => {
+    const user = userEvent.setup()
+    m.workflowChat.mockResolvedValue({ reply: 'Drop the extra nodes.', proposal: proposal() })
+    renderEditor()
+    await user.click(await screen.findByTestId('chat-button'))
+    await user.type(await screen.findByTestId('chat-input'), 'tips?{Enter}')
+    expect(await screen.findByText('Drop the extra nodes.')).toBeInTheDocument()
+    const [repo, id, body] = m.workflowChat.mock.calls[0]
+    expect([repo, id]).toEqual(['widgets', 'dev'])
+    expect(body.messages).toEqual([{ role: 'user', content: 'tips?' }])
+    expect(body.graph.nodes).toHaveLength(withExtra().nodes.length)
+    expect(screen.getByTestId('chat-proposal-summary')).toHaveTextContent('node')
+    await user.click(screen.getByTestId('chat-apply'))
+    expect(screen.getByTestId('editor-root')).toHaveAttribute('data-node-count', '2')
+    expect(screen.getByTestId('chat-apply')).toBeDisabled()
+    await user.click(screen.getByTestId('undo-button'))
+    expect(screen.getByTestId('editor-root')).toHaveAttribute('data-node-count', String(withExtra().nodes.length))
+  })
+
+  it('still shows a reply that arrives after an earlier proposal was applied', async () => {
+    const user = userEvent.setup()
+    let resolve!: (v: { reply: string; proposal: null }) => void
+    m.workflowChat
+      .mockResolvedValueOnce({ reply: 'First.', proposal: proposal() })
+      .mockReturnValueOnce(new Promise((r) => { resolve = r }))
+    renderEditor()
+    await user.click(await screen.findByTestId('chat-button'))
+    await user.type(await screen.findByTestId('chat-input'), 'one{Enter}')
+    await screen.findByText('First.')
+    await user.type(screen.getByTestId('chat-input'), 'two{Enter}')
+    expect(await screen.findByTestId('chat-pending')).toBeInTheDocument()
+    await user.click(screen.getByTestId('chat-apply'))
+    resolve({ reply: 'Second.', proposal: null })
+    expect(await screen.findByText('Second.')).toBeInTheDocument()
+    expect(screen.queryByTestId('chat-pending')).not.toBeInTheDocument()
+    expect(screen.getByTestId('chat-input')).toBeEnabled()
+  })
+
+  it('marks a proposal stale after the graph changed and clears with New chat', async () => {
+    const user = userEvent.setup()
+    m.workflowChat.mockResolvedValue({ reply: 'Try this.', proposal: proposal() })
+    renderEditor()
+    await user.click(await screen.findByTestId('chat-button'))
+    await user.type(await screen.findByTestId('chat-input'), 'a{Enter}')
+    await waitFor(() => expect(screen.getAllByText('Try this.')).toHaveLength(1))
+    await user.type(screen.getByTestId('chat-input'), 'b{Enter}')
+    await waitFor(() => expect(screen.getAllByText('Try this.')).toHaveLength(2))
+    expect(screen.queryByTestId('chat-proposal-stale')).not.toBeInTheDocument()
+    await user.click(screen.getAllByTestId('chat-apply')[0])
+    expect(screen.getByTestId('chat-proposal-stale')).toBeInTheDocument()
+    await user.click(screen.getByTestId('chat-clear'))
+    expect(screen.queryByText('Try this.')).not.toBeInTheDocument()
+  })
+
+  it('shows an error with a retry that resends without the error message', async () => {
+    const user = userEvent.setup()
+    m.workflowChat.mockRejectedValueOnce(new Error('boom')).mockResolvedValueOnce({ reply: 'All good.', proposal: null })
+    renderEditor()
+    await user.click(await screen.findByTestId('chat-button'))
+    await user.click(await screen.findByText('Review this workflow'))
+    expect(await screen.findByText(/boom/)).toBeInTheDocument()
+    await user.click(screen.getByTestId('chat-retry'))
+    expect(await screen.findByText('All good.')).toBeInTheDocument()
+    expect(m.workflowChat.mock.calls[1][2].messages).toEqual([{ role: 'user', content: 'Review this workflow' }])
+    expect(screen.queryByTestId('chat-proposal')).not.toBeInTheDocument()
+  })
+
+  it('has no chat button when viewing an old version', async () => {
+    renderEditor('/r/widgets/workflows/dev?v=1')
+    await screen.findByTestId('view-banner')
+    expect(screen.queryByTestId('chat-button')).not.toBeInTheDocument()
+  })
+
+  it('opens as a bottom sheet on mobile', async () => {
+    const user = userEvent.setup()
+    window.matchMedia = ((q: string) => ({
+      matches: q.includes('max-width: 767px') || q.includes('max-width: 1279px'), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {},
+    })) as unknown as typeof window.matchMedia
+    renderEditor()
+    await user.click(await screen.findByTestId('chat-button'))
+    const panel = await screen.findByTestId('chat-panel')
+    expect(panel.className).toContain('dvh')
+    expect(within(panel).getByTestId('chat-input')).toBeInTheDocument()
+  })
+
+  it('opens as a bottom sheet on tablet widths so the canvas keeps its room', async () => {
+    const user = userEvent.setup()
+    window.matchMedia = ((q: string) => ({
+      matches: q.includes('max-width: 1279px'), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {},
+    })) as unknown as typeof window.matchMedia
+    renderEditor()
+    await user.click(await screen.findByTestId('chat-button'))
+    const panel = await screen.findByTestId('chat-panel')
+    expect(panel.className).toContain('dvh')
+    expect(screen.getByTestId('inspector')).toBeInTheDocument()
+  })
+
+  it('keeps the typed text while a reply is pending', async () => {
+    const user = userEvent.setup()
+    stubMatchMedia()
+    m.workflowChat.mockReturnValue(new Promise(() => {}))
+    renderEditor()
+    await user.click(await screen.findByTestId('chat-button'))
+    await user.type(await screen.findByTestId('chat-input'), 'one{Enter}')
+    await user.type(screen.getByTestId('chat-input'), 'two{Enter}')
+    expect(screen.getByTestId('chat-input')).toHaveValue('two')
   })
 })

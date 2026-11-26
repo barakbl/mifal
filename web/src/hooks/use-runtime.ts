@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api, qk } from '@/lib/api/client'
-import type { CreatedIssue, CreateIssueRequest, DraftChatRequest, RuntimeStatus } from '@/lib/api/types'
+import type { CreatedIssue, CreateIssueRequest, DraftChatRequest, RuntimeStatus, UpdateIssueRequest, WorkflowChatRequest } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
 
 /** Runtime status, kept fresh by SSE `runtime` events (and a slow poll as a fallback). */
@@ -40,10 +40,31 @@ export function useCreateIssue() {
   })
 }
 
+/** "Edit ticket": rewrites an existing issue's title and body in place and refreshes its sheet and the boards. */
+export function useUpdateIssue() {
+  const qc = useQueryClient()
+  const repo = useRepoId()
+  return useMutation({
+    mutationFn: ({ number, ...body }: UpdateIssueRequest & { number: number }) => api.updateIssue(repo, number, body),
+    onSuccess: (_res, vars) => {
+      void qc.invalidateQueries({ queryKey: qk.issue(repo, vars.number) })
+      void qc.invalidateQueries({ queryKey: ['repo', repo, 'workflow'] })
+      toast.success(`Ticket #${vars.number} updated`)
+    },
+    onError: (e: Error) => toast.error('Could not update the ticket', { description: e.message }),
+  })
+}
+
 /** Chat with the planner about a ticket draft (stateless: the dialog sends the draft and the history). */
 export function useDraftChat() {
   const repo = useRepoId()
   return useMutation({ mutationFn: (body: DraftChatRequest) => api.draftChat(repo, body) })
+}
+
+/** Chat with the planner about the workflow being edited (stateless: the editor sends the graph and the history). */
+export function useWorkflowChat(id: string) {
+  const repo = useRepoId()
+  return useMutation({ mutationFn: (body: WorkflowChatRequest) => api.workflowChat(repo, id, body) })
 }
 
 /** Pause / resume the runtime (pausing stops new runs from starting). */

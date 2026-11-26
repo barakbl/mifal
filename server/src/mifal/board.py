@@ -117,12 +117,12 @@ def flow_columns(graph: WorkflowGraph) -> list[BoardColumn]:
     return columns
 
 
-def board_columns(flow: list[BoardColumn]) -> list[BoardColumn]:
+def board_columns(flow: list[BoardColumn], done_title: str = "Done") -> list[BoardColumn]:
     return [
         BoardColumn(id="backlog", kind="backlog", title="Backlog"),
         BoardColumn(id="ready", kind="ready", title="Ready"),
         *flow,
-        BoardColumn(id="done", kind="done", title="Done"),
+        BoardColumn(id="done", kind="done", title=done_title),
         BoardColumn(id="failed", kind="failed", title="Failed"),
     ]
 
@@ -289,7 +289,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
         raise WorkflowInactive(workflow_id)
     status = runtime.status()
     graph = version.graph
-    columns = board_columns(flow_columns(graph))
+    columns = board_columns(flow_columns(graph), done_title="Merge" if meta.type == "dev" else "Done")
     column_by_id = {c.id: c for c in columns}
     flow = [c for c in columns if c.kind in ("node", "group", "review")]
     trigger = trigger_label(graph)
@@ -312,6 +312,12 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
             latest[n] = r
         if r.kind == "feedback" and r.status in ("queued", "running", "interrupted"):
             feedback_pending.add(n)
+
+    from .merge_manager import enabled, mark_matches_run, merge_states, review_marks  # it imports this module
+
+    merge_on = enabled(project)  # off: no marks or merge badges, whatever an earlier merge run left
+    marks = review_marks(engine) if merge_on else {}
+    merge_state = merge_states(engine) if merge_on else {}
 
     cards: list[BoardCard] = []
     ready_since: dict[int, datetime | None] = {}
@@ -378,6 +384,8 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
                 feedback_pending=issue.number in feedback_pending,
                 workflow_id=issue.workflow_id,
                 needs_workflow=issue.needs_workflow and issue.workflow_id is None,
+                merge_reviewed=mark_matches_run(marks.get(issue.number), *_pr_and_seq(row)),
+                merge_state=merge_state.get(issue.number) if mine else None,  # type: ignore[arg-type]
             )
         )
 
@@ -399,4 +407,9 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
         cards=cards,
         runtime=status,
         synced_at=status.last_sync_at,
+        merge_enabled=merge_on,
     )
+
+
+def _pr_and_seq(row: RunRow | None) -> tuple[int | None, int | None]:
+    return (row.pr_number, row.seq) if row is not None else (None, None)

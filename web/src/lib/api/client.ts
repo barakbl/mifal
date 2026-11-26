@@ -3,10 +3,12 @@ import type {
   AddRepoRequest, AddRepoResult, AgentDetail, AgentSummary, Board, CheckDetail, CheckSummary,
   ChatStatus, DoctorReport, GlobalSettings, UpdateState, IssueDetail, MoveIssueRequest, PathCompletion,
   PathInspection, RepoList, RepoSettings, RepoSettingsView, RepoSummary, RetryRequest, RunDetail, RunEvent, RunSummary,
-  RuntimeStatus, StepDetail, TracePage, UpdateRepoRequest,
+  MergeRules, MergeRunResult, RuntimeStatus, StepDetail, TracePage, UpdateRepoRequest,
   ClaimIssueRequest, CreateWorkflowRequest, CreateWorkflowTypeRequest, PublishRequest, SetActiveVersionRequest,
   UpdateWorkflowRequest, UpdateWorkflowTypeRequest, WorkflowDetail, WorkflowGraph, WorkflowSummary, WorkflowType,
-  CreatedIssue, CreateIssueRequest, DraftChatRequest, DraftChatResponse,
+  CreatedIssue, CreateIssueRequest, DraftChatRequest, DraftChatResponse, RunChatRequest, RunChatResponse,
+  WorkflowChatRequest, WorkflowChatResponse,
+  UpdateIssueRequest,
   WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo,
   BrainApproveRequest, BrainView, EnvCandidate, ExploreRequest, KnowledgeItem, KnowledgePrResult, KnowledgeView, LogsParams, LogsView, RepoProfileView, UpdateKnowledgeRequest,
 } from './types'
@@ -62,7 +64,7 @@ export const api = {
   saveGlobalSettings: (body: GlobalSettings) => req<GlobalSettings>('PUT', '/api/settings', body),
   /** machine checks only (git, gh, gh auth, sdk, claude auth) */
   getUpdate: () => req<UpdateState>('GET', '/api/update'),
-  applyUpdate: (force: boolean) => req<UpdateState>('POST', '/api/update/apply', { force }),
+  applyUpdate: (force: boolean, restart = false) => req<UpdateState>('POST', '/api/update/apply', { force, restart }),
   getMachineDoctor: () => req<DoctorReport>('GET', '/api/doctor'),
   // ---- global: workflow types (phase 4)
   listWorkflowTypes: () => req<WorkflowType[]>('GET', '/api/workflow-types'),
@@ -110,9 +112,25 @@ export const api = {
   sync: (repo: string) => req<RuntimeStatus>('POST', r(repo, '/sync')),
   getIssue: (repo: string, n: number) => req<IssueDetail>('GET', r(repo, `/issues/${n}`)),
   createIssue: (repo: string, body: CreateIssueRequest) => req<CreatedIssue>('POST', r(repo, '/issues'), body),
+  updateIssue: (repo: string, n: number, body: UpdateIssueRequest) =>
+    req<CreatedIssue>('PATCH', r(repo, `/issues/${n}`), body),
   draftChat: (repo: string, body: DraftChatRequest) => req<DraftChatResponse>('POST', r(repo, '/issues/draft/chat'), body),
+  workflowChat: (repo: string, id: string, body: WorkflowChatRequest) =>
+    req<WorkflowChatResponse>('POST', r(repo, `/workflows/${enc(id)}/chat`), body),
+  runChat: (repo: string, ticket: string, seq: number, body: RunChatRequest) =>
+    req<RunChatResponse>('POST', r(repo, `/runs/${ticket}/${seq}/chat`), body),
   moveIssue: (repo: string, n: number, body: MoveIssueRequest) => req<Board>('POST', r(repo, `/issues/${n}/move`), body),
+  getMergeRules: (repo: string, workflow: string) => req<MergeRules>('GET', r(repo, `/workflows/${workflow}/merge-rules`)),
+  putMergeRules: (repo: string, workflow: string, body: MergeRules) =>
+    req<MergeRules>('PUT', r(repo, `/workflows/${workflow}/merge-rules`), body),
+  runMerge: (repo: string, workflow: string, number?: number) =>
+    req<MergeRunResult>('POST', r(repo, `/workflows/${workflow}/merge`), { number: number ?? null }),
+  setReviewed: (repo: string, n: number, reviewed: boolean) =>
+    req<Board>('POST', r(repo, `/issues/${n}/reviewed`), { reviewed }),
   cancelIssue: (repo: string, n: number) => req<RunSummary>('POST', r(repo, `/issues/${n}/cancel`)),
+  /** close a failed task: the optional reason goes to the log history, the task is deleted */
+  closeFailed: (repo: string, n: number, reason: string) =>
+    req<void>('POST', r(repo, `/issues/${n}/close-failed`), { reason }),
   rerunReviews: (repo: string, n: number) => req<RunSummary>('POST', r(repo, `/issues/${n}/rerun-reviews`)),
   retryIssue: (repo: string, n: number, body: RetryRequest) =>
     req<RunSummary>('POST', r(repo, `/issues/${n}/retry`), body),
@@ -176,6 +194,12 @@ export const api = {
   updateBrain: (repo: string) => req<{ started: boolean; reason?: string | null }>('POST', r(repo, '/brain/update')),
   promoteBrain: (repo: string) => req<KnowledgeItem[]>('POST', r(repo, '/brain/promote')),
   openClaudeMdPr: (repo: string) => req<KnowledgePrResult>('POST', r(repo, '/knowledge/claude-md/pr')),
+  /** the Markdown research document of a finished deep-research run (404 when there is none) */
+  getResearch: async (repo: string, ticket: string, seq: number): Promise<string> => {
+    const res = await fetch(r(repo, `/runs/${enc(ticket)}/${seq}/research`))
+    if (!res.ok) throw new HttpError(res.status, res.statusText)
+    return res.text()
+  },
   /** raw setup.log of a run */
   getSetupLog: async (repo: string, ticket: string, seq: number): Promise<string> => {
     const res = await fetch(r(repo, `/runs/${enc(ticket)}/${seq}/setup.log`))
@@ -210,6 +234,7 @@ export const qk = {
   /** prefix of everything about one workflow (detail, versions, board) */
   workflow: (repo: string, id: string) => ['repo', repo, 'workflow', id] as const,
   workflowVersion: (repo: string, id: string, n: number) => ['repo', repo, 'workflow', id, 'version', n] as const,
+  mergeRules: (repo: string, id: string) => ['repo', repo, 'workflow', id, 'merge-rules'] as const,
   workflowBoard: (repo: string, id: string) => ['repo', repo, 'workflow', id, 'board'] as const,
   agents: (repo: string) => ['repo', repo, 'agents'] as const,
   agent: (repo: string, file: string) => ['repo', repo, 'agent', file] as const,
@@ -234,5 +259,6 @@ export const qk = {
   brain: (repo: string) => ['repo', repo, 'brain'] as const,
   logs: (repo: string, p: object = {}) => ['repo', repo, 'logs', p] as const,
   knowledge: (repo: string) => ['repo', repo, 'knowledge'] as const,
+  research: (repo: string, ticket: string, seq: number) => ['repo', repo, 'run', ticket, seq, 'research'] as const,
   setupLog: (repo: string, ticket: string, seq: number) => ['repo', repo, 'run', ticket, seq, 'setup-log'] as const,
 }

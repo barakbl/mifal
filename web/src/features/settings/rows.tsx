@@ -1,3 +1,4 @@
+import { RestartButton } from '@/components/restart-button'
 import { RotateCcwIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -262,13 +263,37 @@ export function LearnRow({ values, set, inheritLabel }: {
   )
 }
 
+const MERGE_HELP =
+  'Adds a Merge button to each board: it checks the PRs of finished tasks for conflicts and merges them on GitHub, by each board’s risk rules. Also /merge and /reviewed in chat. Off hides it everywhere.'
+
+/** Global on/off switch of the board merge manager. */
+export function MergeManagerRow({ values, set }: { values: FormValues; set: (k: string, v: string) => void }) {
+  const f = useFieldIds()
+  const on = values.merge_manager === 'on'
+  return (
+    <SettingRow label="Merge manager" htmlFor={f.id} descId={f.descId} testId="row-merge-manager" help={MERGE_HELP}>
+      <div className="flex h-10 items-center gap-2.5 md:h-9">
+        <Switch
+          id={f.id}
+          data-testid="settings-merge-manager"
+          aria-label="Merge manager"
+          aria-describedby={describedBy(f.descId, true, false)}
+          checked={on}
+          onCheckedChange={(next) => set('merge_manager', next ? 'on' : 'off')}
+        />
+        <span className="text-sm text-muted-foreground">{on ? 'On' : 'Off'}</span>
+      </div>
+    </SettingRow>
+  )
+}
+
 const SELF_UPDATE_ITEMS = [
   { value: 'off', label: 'Off' },
   { value: 'notify', label: 'Notify' },
   { value: 'auto', label: 'Automatic' },
 ]
 const SELF_UPDATE_HELP =
-  'When a PR is merged into mifal’s own main, Notify shows a banner with an Update & restart button; Automatic updates by itself once no run is running. Never touches local changes. Off with --reload.'
+  'When a PR is merged into mifal’s own main, Notify shows a banner with an Update & restart button; Automatic updates by itself once no run is running. Never touches local changes. Off with --reload. “Update & restart now” fetches main and restarts at once.'
 
 /** Global "Self-update" mode: off | notify | auto. */
 export function SelfUpdateRow({ values, set }: { values: FormValues; set: (k: string, v: string) => void }) {
@@ -284,6 +309,7 @@ export function SelfUpdateRow({ values, set }: { values: FormValues; set: (k: st
           {SELF_UPDATE_ITEMS.map((m) => <SelectItem key={m.value} value={m.value} className="min-h-11 md:min-h-0">{m.label}</SelectItem>)}
         </SelectContent>
       </Select>
+      <div className="mt-3 grid gap-1.5"><RestartButton /><p className="text-xs text-muted-foreground">Uses the saved setting.</p></div>
     </SettingRow>
   )
 }

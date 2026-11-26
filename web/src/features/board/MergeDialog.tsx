@@ -1,0 +1,293 @@
+import { useEffect, useState } from 'react'
+import { CircleAlertIcon, GitMergeIcon, LoaderCircleIcon, PlusIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
+import { toast } from 'sonner'
+import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import type { BoardCard, MergeMethod, MergeRule, MergeRules, MergeRunResult, RiskLevel } from '@/lib/api/types'
+import { cn } from '@/lib/utils'
+import { Switch } from '@/components/ui/switch'
+import { PendingSpinner } from './PendingSpinner'
+import { MERGE_OUTCOME, MERGE_TONE, mergeCandidates, useMergeRules, useRunMerge, useSaveMergeRules } from './merge'
+
+const LEVELS: { id: RiskLevel; label: string }[] = [
+  { id: 'low', label: 'Low risk' },
+  { id: 'medium', label: 'Medium risk' },
+  { id: 'high', label: 'High risk' },
+]
+const RULES: { id: MergeRule; label: string }[] = [
+  { id: 'auto', label: 'Auto-merge' },
+  { id: 'review', label: 'Needs review' },
+]
+const METHODS: { id: MergeMethod; label: string }[] = [
+  { id: 'squash', label: 'Squash' },
+  { id: 'merge', label: 'Merge' },
+  { id: 'rebase', label: 'Rebase' },
+]
+
+/** A small segmented control: one button per option, exactly one pressed. */
+function Segmented<T extends string>({
+  label, value, options, onChange, testId,
+}: { label: string; value: T; options: { id: T; label: string }[]; onChange: (v: T) => void; testId: string }) {
+  return (
+    <div role="group" aria-label={label} data-testid={testId} className="inline-flex rounded-lg bg-muted p-0.5 max-sm:w-full">
+      {options.map((o) => (
+        <button
+          key={o.id}
+          type="button"
+          aria-pressed={value === o.id}
+          data-testid={`${testId}-${o.id}`}
+          onClick={() => onChange(o.id)}
+          className={cn(
+            'inline-flex h-8 flex-1 items-center justify-center rounded-md px-3 text-xs font-medium whitespace-nowrap outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring max-md:h-11',
+            value === o.id ? 'bg-background text-foreground shadow-sm ring-1 ring-border' : 'text-muted-foreground hover:text-foreground',
+          )}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** A GitHub login, as the server accepts it (a bot's ends in "[bot]"). */
+const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?$/
+
+/** The GitHub accounts whose issues may auto-merge: removable chips plus an input to add one. */
+function AuthorList({ authors, onChange }: { authors: string[]; onChange: (authors: string[]) => void }) {
+  const [text, setText] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const add = () => {
+    const login = text.trim().replace(/^@/, '')
+    if (!login) return
+    if (!LOGIN.test(login)) {
+      setError('Enter a GitHub username, such as octocat (not an email).')
+      return
+    }
+    if (!authors.some((a) => a.toLowerCase() === login.toLowerCase())) onChange([...authors, login])
+    setText('')
+    setError(null)
+  }
+  return (
+    <div className="flex flex-col gap-2" data-testid="auto-authors">
+      <label htmlFor="auto-author-input" className="text-sm">Auto-merge only issues opened by</label>
+      {authors.length > 0 ? (
+        <ul aria-label="Auto-merge authors" className="flex flex-wrap gap-1.5">
+          {authors.map((a) => (
+            <li key={a} data-testid={`auto-author-${a}`} className="inline-flex items-center gap-1 rounded-full bg-muted py-0.5 pr-0.5 pl-2.5 text-xs font-medium">
+              @{a}
+              <button
+                type="button"
+                aria-label={`Remove @${a}`}
+                data-testid={`auto-author-remove-${a}`}
+                onClick={() => onChange(authors.filter((x) => x !== a))}
+                className="inline-flex size-5 items-center justify-center rounded-full text-muted-foreground outline-none hover:bg-background hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring max-md:size-8"
+              >
+                <XIcon className="size-3" aria-hidden />
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p data-testid="auto-authors-empty" className="flex items-start gap-2 rounded-md bg-status-warn/8 px-2.5 py-1.5 text-xs">
+          <TriangleAlertIcon className="mt-px size-3.5 shrink-0 text-status-warn" aria-hidden />
+          No one yet, so nothing auto-merges: every task waits for a review mark.
+        </p>
+      )}
+      <div className="flex gap-2">
+        <Input
+          id="auto-author-input"
+          data-testid="auto-author-input"
+          placeholder="GitHub username"
+          autoComplete="off"
+          spellCheck={false}
+          value={text}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? 'auto-author-error' : undefined}
+          onChange={(e) => { setText(e.target.value); setError(null) }}
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add() } }}
+          className="h-8 flex-1 max-md:h-11"
+        />
+        <Button type="button" variant="outline" size="sm" className="h-8 max-md:h-11" data-testid="auto-author-add" disabled={!text.trim()} onClick={add}>
+          <PlusIcon aria-hidden /> Add
+        </Button>
+      </div>
+      {error && <p id="auto-author-error" role="alert" className="text-xs text-status-fail">{error}</p>}
+    </div>
+  )
+}
+
+function Outcomes({ result, titles }: { result: MergeRunResult; titles: Map<number, string> }) {
+  if (result.outcomes.length === 0) {
+    return <p data-testid="merge-empty" className="rounded-lg border border-dashed p-3 text-sm text-muted-foreground">No finished tasks with a pull request on this board.</p>
+  }
+  return (
+    <ul data-testid="merge-outcomes" aria-label="Merge results" className="flex flex-col divide-y rounded-lg border">
+      {result.outcomes.map((o) => {
+        const meta = MERGE_OUTCOME[o.outcome]
+        return (
+          <li key={o.number} data-testid={`merge-outcome-${o.number}`} data-outcome={o.outcome} className="flex flex-col gap-1 p-3 text-sm">
+            <span className="flex flex-wrap items-center gap-2">
+              <span className="font-mono text-xs font-medium">#{o.number}</span>
+              {titles.get(o.number) && <span className="min-w-0 truncate text-xs font-medium">{titles.get(o.number)}</span>}
+              <span className="text-xs text-muted-foreground">PR #{o.pr}</span>
+              <span className={cn('ml-auto inline-flex items-center gap-1 rounded-full px-1.5 py-px text-[11px] font-medium ring-1 ring-inset', MERGE_TONE[meta.tone])}>
+                <PendingSpinner outcome={o.outcome} />
+                {meta.label}
+              </span>
+            </span>
+            {o.detail && <span className="text-xs break-words text-muted-foreground">{o.detail}</span>}
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
+/** Per-board merge rules (what each risk level does) and the "Merge pull requests now" action with its outcomes. */
+export function MergeDialog({
+  open, onOpenChange, workflow, cards,
+}: { open: boolean; onOpenChange: (open: boolean) => void; workflow: string; cards?: BoardCard[] }) {
+  const rules = useMergeRules(workflow, open)
+  const save = useSaveMergeRules(workflow)
+  const run = useRunMerge(workflow)
+  const [draft, setDraft] = useState<MergeRules | null>(null)
+  const [result, setResult] = useState<MergeRunResult | null>(null)
+
+  useEffect(() => {
+    if (open) {
+      setDraft(null)
+      setResult(null)
+      run.reset()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open])
+
+  const current = draft ?? rules.data ?? null
+  const dirty = draft !== null
+  const change = (patch: Partial<MergeRules>) => current && setDraft({ ...current, ...patch })
+
+  const saveRules = async () => {
+    if (!draft) return
+    try {
+      await save.mutateAsync(draft)
+      setDraft(null)
+      toast.success('Merge rules saved')
+    } catch (e) {
+      toast.error('Could not save the merge rules', { description: e instanceof Error ? e.message : undefined })
+    }
+  }
+
+  const runNow = async () => {
+    // unsaved rule changes would be ignored by the server: save them first
+    if (draft) {
+      try {
+        await save.mutateAsync(draft)
+      } catch (e) {
+        toast.error('Could not save the merge rules', { description: e instanceof Error ? e.message : 'Nothing was merged.' })
+        return
+      }
+      setDraft(null)
+    }
+    try {
+      setResult(await run.mutateAsync(undefined))
+    } catch (e) {
+      toast.error('The merge manager could not run', { description: e instanceof Error ? e.message : undefined })
+    }
+  }
+
+  const titles = new Map((cards ?? []).map((c) => [c.number, c.title]))
+  const candidates = cards ? mergeCandidates(cards).length : null
+  const scope = candidates === null
+    ? 'It runs on every finished task with an open pull request on this board.'
+    : candidates === 1
+      ? 'It runs on the 1 finished task with an open pull request on this board.'
+      : `It runs on the ${candidates} finished tasks with an open pull request on this board.`
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="flex max-h-[90dvh] flex-col gap-4 overflow-y-auto sm:max-w-lg" data-testid="merge-dialog">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2"><GitMergeIcon className="size-4" aria-hidden /> Merge manager</DialogTitle>
+          <DialogDescription>
+            Checks each finished task's pull request for conflicts and merges it on GitHub. Pull requests with conflicts or failing checks are never merged, and running checks can be waited for.
+          </DialogDescription>
+        </DialogHeader>
+
+        {rules.isPending && !current && (
+          <div data-testid="merge-rules-loading" role="status" className="flex flex-col gap-3" aria-label="Loading the merge rules">
+            <span className="text-sm text-muted-foreground">Loading rules…</span>
+            {LEVELS.map((l) => <div key={l.id} className="h-8 animate-pulse rounded-lg bg-muted max-md:h-11" />)}
+          </div>
+        )}
+        {rules.isError && (
+          <div role="alert" className="flex items-center gap-2 rounded-md bg-status-fail/8 px-3 py-2 text-sm text-status-fail">
+            <CircleAlertIcon className="size-4 shrink-0" aria-hidden />
+            <span className="flex-1">Could not load the rules, so the merge manager can't run yet.</span>
+            <Button variant="outline" size="sm" className="max-md:h-11" data-testid="merge-rules-retry" onClick={() => void rules.refetch()}>
+              Retry
+            </Button>
+          </div>
+        )}
+        {current && (
+          <section className="flex flex-col gap-3" aria-label="Merge rules">
+            <h3 className="text-sm font-medium">Rules by risk level</h3>
+            {LEVELS.map((l) => (
+              <div key={l.id} className="flex flex-wrap items-center justify-between gap-2 max-sm:flex-col max-sm:items-stretch">
+                <span className="text-sm">{l.label}</span>
+                <Segmented
+                  label={`${l.label} rule`}
+                  testId={`rule-${l.id}`}
+                  value={current.levels[l.id]}
+                  options={RULES}
+                  onChange={(v) => change({ levels: { ...current.levels, [l.id]: v } })}
+                />
+              </div>
+            ))}
+            <p className="text-xs text-muted-foreground">“Needs review” waits until someone marks the task reviewed. A task without a risk level counts as high.</p>
+            <AuthorList authors={current.auto_authors ?? []} onChange={(auto_authors) => change({ auto_authors })} />
+            <p className="text-xs text-muted-foreground">“Auto-merge” applies only to these people's issues. Anyone else's task needs a review mark, whatever its risk.</p>
+            <div className="flex flex-wrap items-center justify-between gap-2 max-sm:flex-col max-sm:items-stretch">
+              <span className="text-sm">Merge method</span>
+              <Segmented label="Merge method" testId="rule-method" value={current.method} options={METHODS} onChange={(v) => change({ method: v })} />
+            </div>
+            <div className="flex items-start justify-between gap-3 max-md:min-h-11 max-md:items-center">
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <label htmlFor="rule-wait-for-checks" className="text-sm">Wait for running checks</label>
+                <p id="rule-wait-for-checks-hint" className="text-xs text-muted-foreground">
+                  Re-checks every 30 s for up to 15 minutes, then merges if CI passes. Needs the server to stay running.
+                </p>
+              </div>
+              <Switch
+                id="rule-wait-for-checks"
+                data-testid="rule-wait-for-checks"
+                aria-describedby="rule-wait-for-checks-hint"
+                checked={current.wait_for_checks ?? false}
+                onCheckedChange={(on) => change({ wait_for_checks: on })}
+                className="mt-0.5 max-md:mt-0"
+              />
+            </div>
+          </section>
+        )}
+
+        <p className="text-xs text-muted-foreground" data-testid="merge-scope">
+          {scope} Pull requests that pass the rules are merged on GitHub right away, and a merge can't be undone.
+        </p>
+
+        <div role="status" aria-live="polite">
+          {run.isPending && <span className="sr-only">Merging…</span>}
+          {result && <Outcomes result={result} titles={titles} />}
+        </div>
+
+        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <Button variant="outline" className="max-md:h-11" data-testid="merge-save" disabled={!dirty || save.isPending} onClick={() => void saveRules()}>
+            Save rules
+          </Button>
+          <Button className="max-md:h-11" data-testid="merge-run" disabled={!current || run.isPending || save.isPending} onClick={() => void runNow()}>
+            {run.isPending ? <LoaderCircleIcon className="animate-spin" aria-label="Merging" /> : <GitMergeIcon aria-hidden />} Merge pull requests now
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}

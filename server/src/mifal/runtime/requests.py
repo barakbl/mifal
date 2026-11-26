@@ -91,7 +91,7 @@ def release_lock(paths: RuntimePaths, mine: LockInfo) -> None:
         paths.lock.unlink(missing_ok=True)
 
 
-RequestAction = Literal["cancel", "retry", "explore", "answer", "close_review", "rerun_reviews"]
+RequestAction = Literal["cancel", "retry", "explore", "answer", "close_review", "rerun_reviews", "close_failed"]
 
 
 class ControlRequest(BaseModel):

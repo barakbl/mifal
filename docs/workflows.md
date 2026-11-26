@@ -89,6 +89,24 @@ binding; this file is the contract every builder works against.
 - **Default workflow**: `RepoSettings.default_workflow` (`config.yaml` `runtime.default_workflow`); null = the first
   active workflow of type `dev` (by `created_at`), else none.
 
+## Multiple nodes (issue #59)
+
+Several mifal instances (nodes) can work on one GitHub repo. Set a **node name** (global setting `node_name`, for
+example `barakbl-laptop`); empty means a single node and nothing below applies.
+
+- A node that takes an issue labels it `mifal:node:<name>`. Nodes never queue an issue that carries another node's label.
+- Claiming is atomic. Labels are not compare-and-swap, so the claim goes through comment order, which GitHub decides:
+  the node posts `<!-- mifal:claim <name> -->`, reads the comments back, and the node of the **earliest** claim comment
+  after the last `<!-- mifal:release -->` comment wins and adds its label; the others back off.
+- Every sync pass (`poll_interval_s`) looks at Ready issues without a node label. A node takes one only when its author is
+  in `auto_take_authors` (GitHub login or email, case-insensitive; default `barak.bloch@gmail.com`, `barakbl`) and the node
+  has room: active runs on this node are fewer than the repo's `max_concurrent` (the limit is per node). Oldest Ready first.
+- Tasks from other authors are never auto-taken. Moving one to Ready by hand takes it for this node (409 `claimed_by_node`
+  when another node owns it); a manual move ignores the author list and the capacity limit.
+- The label is removed when the run finishes with the issue closed. A failed run keeps it (the node owns the retry).
+- Release: moving the issue to Backlog removes every node label and posts a release comment. There is no timeout, so if a
+  node dies its tasks stay claimed until someone moves them to Backlog.
+
 ## 5. Activation
 
 - `PUT …/workflows/{id}/active {version: N}` validates version N (the phase-1/2 activation rules; 422

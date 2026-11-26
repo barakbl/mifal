@@ -119,6 +119,8 @@ function RuntimeBanners({ runtime }: { runtime: RuntimeStatus }) {
   const pause = usePauseResume()
   const needs = runtime.needs_setup.filter((n) => n !== 'no_active_workflow')
   const paused = runtime.state === 'paused'
+  // the server pauses syncing until GitHub's quota refills (runtime/engine.py sync_now): a wait, not a failure
+  const rateLimited = !!runtime.sync_error && /^GitHub's API rate limit/.test(runtime.sync_error)
   if (!paused && !runtime.sync_error && needs.length === 0) return null
   return (
     <div className="flex flex-col gap-2" data-testid="board-banners">
@@ -137,11 +139,11 @@ function RuntimeBanners({ runtime }: { runtime: RuntimeStatus }) {
       )}
       {runtime.sync_error && (
         <Banner
-          tone="fail"
-          icon={<TriangleAlertIcon className="size-4" />}
-          action={<Link to={repoPath(repo, '/settings')} className="text-sm font-medium underline underline-offset-4">Open settings</Link>}
+          tone={rateLimited ? 'warn' : 'fail'}
+          icon={rateLimited ? <PauseIcon className="size-4" /> : <TriangleAlertIcon className="size-4" />}
+          action={rateLimited ? undefined : <Link to={repoPath(repo, '/settings')} className="text-sm font-medium underline underline-offset-4">Open settings</Link>}
         >
-          <strong className="font-medium">{/^The active (factory|workflow)/.test(runtime.sync_error) ? 'Workflow problem.' : 'GitHub sync failed.'}</strong>{' '}
+          <strong className="font-medium">{rateLimited ? 'GitHub sync paused.' : /^The active (factory|workflow)/.test(runtime.sync_error) ? 'Workflow problem.' : 'GitHub sync failed.'}</strong>{' '}
           <span className="break-words text-muted-foreground">{runtime.sync_error}</span>
         </Banner>
       )}

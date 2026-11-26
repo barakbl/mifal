@@ -22,9 +22,11 @@ from .. import graph
 from .. import settings as settings_mod
 from ..config import Project
 from ..db import IssueRow
+from ..run_chat import RunChatError, run_run_chat
 from ..runtime.bus import ScopedBus
 from ..runtime.engine import (
     GitHubNotConfigured,
+    IssueClaimedByNode,
     IssueClaimedElsewhere,
     NotWaiting,
     WorkflowInactive,
@@ -34,6 +36,7 @@ from ..runtime.paths import (
     BLOB_RE,
     DIFF_PATCH,
     OUTPUT_MD,
+    RESEARCH_MD,
     PLANNER_JSON,
     RESEARCH_JSON,
     RESULT_JSON,
@@ -51,6 +54,7 @@ from ..schemas import (
     TICKET_PATTERN,
     AnswerReviewRequest,
     CheckRunResult,
+    CloseFailedRequest,
     CloseReviewRequest,
     DiffFileStat,
     DoctorReport,
@@ -63,6 +67,8 @@ from ..schemas import (
     RepoSettingsView,
     ResearchItem,
     RetryRequest,
+    RunChatRequest,
+    RunChatResponse,
     RunDetail,
     RunEvent,
     RunRecord,
@@ -125,6 +131,8 @@ class RuntimeLike(Protocol):
     ) -> RunSummary: ...
 
     async def close_review(self, number: int, req: CloseReviewRequest) -> RunSummary: ...
+
+    async def close_failed(self, number: int, req: CloseFailedRequest) -> None: ...
 
     async def start_explore(self, mode: str = "full") -> RunSummary: ...
 
@@ -250,6 +258,8 @@ def issue_error_response(exc: Exception, number: int) -> HTTPException | ApiErro
         return HTTPException(409, str(exc))
     if isinstance(exc, IssueClaimedElsewhere):
         return ApiError(409, str(exc), "claimed", owner=getattr(exc, "owner", None))
+    if isinstance(exc, IssueClaimedByNode):
+        return ApiError(409, str(exc), "claimed_by_node", node=exc.node)
     if isinstance(exc, WorkflowInactive):
         return ApiError(409, str(exc), "workflow_inactive")
     if isinstance(exc, LookupError):
@@ -318,6 +328,21 @@ async def close_review(number: IssueParam, body: CloseReviewRequest, request: Re
     return await _review_call(number, _runtime(request).close_review(number, body))
 
 
+@router.post("/issues/{number}/close-failed", status_code=204)
+async def close_failed(number: IssueParam, body: CloseFailedRequest, request: Request) -> Response:
+    try:
+        await _runtime(request).close_failed(number, body)
+    except GitHubNotConfigured as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except GitHubError as exc:  # closing the issue failed: the task is untouched
+        raise HTTPException(502, f"GitHub: {exc}") from exc
+    except LookupError as exc:
+        raise HTTPException(404, str(exc) or f"issue #{number} has no run") from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return Response(status_code=204)
+
+
 # -- runs --------------------------------------------------------------------------------------
 
 
@@ -347,6 +372,35 @@ def get_run(ticket: TicketParam, seq: SeqParam, request: Request) -> RunDetail:
         columns=board_mod.flow_columns(workflow) if workflow else [],
         run_dir=run_dir.as_posix(),
     )
+
+
+@router.post("/runs/{ticket}/{seq}/chat")
+async def run_chat(ticket: TicketParam, seq: SeqParam, body: RunChatRequest, request: Request) -> RunChatResponse:
+    """The run page's chat: the orchestrator answers from the run's state and may propose actions (the web confirms)."""
+    record = _load_record(request, ticket, seq)
+    if record.kind == "explore":
+        raise HTTPException(422, "the chat is not available for explore runs")
+    runtime = _runtime(request)
+    settings = settings_mod.load_settings(_project(request))
+    try:
+        return await run_run_chat(
+            _project(request), settings, runtime.ports.agents, record, body, runtime.index.list(ticket=ticket),
+        )
+    except RunChatError as exc:
+        raise HTTPException(502, f"The orchestrator could not answer: {exc}") from exc
+
+
+@router.get("/runs/{ticket}/{seq}/research")
+def get_research(ticket: TicketParam, seq: SeqParam, request: Request) -> PlainTextResponse:
+    """The research document of a finished deep-research run (docs/research-workflow.md), Markdown."""
+    _load_record(request, ticket, seq)
+    path = _paths(request).run_dir(ticket, seq) / RESEARCH_MD
+    try:
+        with path.open("rb") as fh:
+            data = fh.read(MAX_FILE_BYTES)
+    except OSError as exc:
+        raise HTTPException(404, "no research document for this run") from exc
+    return PlainTextResponse(data.decode("utf-8", errors="replace"), media_type="text/markdown")
 
 
 @router.get("/runs/{ticket}/{seq}/setup.log")

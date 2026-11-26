@@ -52,7 +52,7 @@ def cards_by_number(board):
 def test_default_template_columns(project, engine, runtime):
     board = build_board(project, engine, runtime, "default")
     assert [c.title for c in board.columns] == [
-        "Backlog", "Ready", "Planner", "Research", "Coder", "Review", "Run tests", "Lint", "Typecheck", "All reviews · 4", "Done", "Failed",
+        "Backlog", "Ready", "Planner", "Research", "Coder", "Review", "Lint", "Typecheck", "Run tests", "All reviews · 4", "Merge", "Failed",
     ]
     assert [c.id for c in board.columns[:2]] == ["backlog", "ready"]
     assert (board.columns[5].id, board.columns[5].kind) == ("review", "review")
@@ -63,7 +63,15 @@ def test_default_template_columns(project, engine, runtime):
     assert (coder.id, coder.kind, coder.node_type) == ("node:n_code", "node", "agent")
     assert (board.columns[3].id, board.columns[3].node_type) == ("node:n_research", "research")
     assert board.columns[6].node_type == "check"
+    assert (board.columns[10].id, board.columns[10].kind) == ("done", "done")
     assert board.workflow == "default" and board.workflow_version == 1 and board.repo == "acme/widgets"
+
+
+def test_non_dev_board_keeps_done_title(project, engine):
+    save_workflow(project, engine, "intake", type_id="input", activate=True)
+    board = build_board(project, engine, StubRuntime(project, engine, EventBus()), "intake")
+    done = [c for c in board.columns if c.kind == "done"]
+    assert [(c.id, c.title) for c in done] == [("done", "Done")]
 
 
 def test_flow_columns_exclude_start_join_end(project, engine):

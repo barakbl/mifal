@@ -27,8 +27,12 @@ export interface BoardActions {
   claimTo: (n: number, workflow: string, workflowName?: string) => Promise<void>
   cancelRun: (n: number) => Promise<void>
   retry: (n: number, mode: 'scratch' | 'resume') => Promise<void>
+  /** close a failed task with an optional reason: it is deleted from the board */
+  closeFailed: (n: number, reason: string) => Promise<void>
   /** rerun only the reviews of the issue's PR (no re-plan, no re-code) */
   rerunReviews: (n: number) => Promise<void>
+  /** mark (or unmark) the task as reviewed by a person: the merge manager merges review-rule PRs only then */
+  setReviewed: (n: number, reviewed: boolean) => Promise<void>
 }
 
 /** Board mutations with optimistic cache updates, rollback and a toast on failure. */
@@ -44,7 +48,7 @@ export function useBoardActions(workflow: string): BoardActions {
       patch: ((b: Board) => Board) | null,
       call: () => Promise<Board | RunSummary | void>,
       failTitle: string,
-      okMessage?: string,
+      okMessage?: string | { title: string; description: string },
     ) => {
       await qc.cancelQueries({ queryKey: key })
       const prev = qc.getQueryData<Board>(key)
@@ -53,7 +57,8 @@ export function useBoardActions(workflow: string): BoardActions {
         const res = await call()
         // the answer is the board of `workflow`, or (return to backlog) of the previous owner: only ours is cached here
         if (res && 'columns' in res && (!res.workflow || res.workflow === workflow)) qc.setQueryData<Board>(key, res)
-        if (okMessage) toast.success(okMessage)
+        if (typeof okMessage === 'string') toast.success(okMessage)
+        else if (okMessage) toast.success(okMessage.title, { description: okMessage.description })
       } catch (e) {
         if (prev) qc.setQueryData<Board>(key, prev)
         const reason = conflictReason(e)
@@ -103,8 +108,20 @@ export function useBoardActions(workflow: string): BoardActions {
           `Could not retry #${n}`,
           mode === 'resume' ? `Resuming #${n} from the failed step` : `Retrying #${n} from scratch`,
         ),
+      closeFailed: (n, reason) =>
+        optimistic(n, (b) => optimisticRemove(b, n), () => api.closeFailed(repo, n, reason), `Could not close #${n}`, `Closed #${n}`),
       rerunReviews: (n) =>
         optimistic(n, null, () => api.rerunReviews(repo, n), `Could not rerun the reviews of #${n}`, `Rerunning the reviews of #${n}`),
+      setReviewed: (n, reviewed) =>
+        optimistic(
+          n,
+          (b) => ({ ...b, cards: b.cards.map((c) => (c.number === n ? { ...c, merge_reviewed: reviewed } : c)) }),
+          () => api.setReviewed(repo, n, reviewed),
+          `Could not update #${n}`,
+          reviewed
+            ? { title: `#${n} marked as reviewed`, description: 'It is not merged yet: the next merge run merges it (Merge in the toolbar).' }
+            : `#${n} is no longer marked as reviewed`,
+        ),
     }),
     [optimistic, repo, workflow],
   )

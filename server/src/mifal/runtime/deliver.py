@@ -75,9 +75,10 @@ def _latest_per_node(record: RunRecord) -> list[StepRecord]:
 
 def _review_row(env: DeliverEnv, record: RunRecord, s: StepRecord) -> str:
     if s.status == "skipped":
-        return f"| {_cell(s.node_name)} | skipped · {_cell(s.summary)} | - |"
+        return f"| {_cell(s.node_name)} | skipped · {_cell(s.summary)} | - | - |"
     verdict = f"{s.verdict} · shallow review" if s.shallow else s.verdict
-    return f"| {_cell(s.node_name)} | {verdict} | {_blocking(env, record, s)} |"
+    blocking, should_fix = _counts(env, record, s)
+    return f"| {_cell(s.node_name)} | {verdict} | {blocking} | {should_fix} |"
 
 
 def _cell(text: str) -> str:
@@ -130,18 +131,69 @@ def _elapsed_ms(record: RunRecord) -> int | None:
     return int((datetime.now(timezone.utc) - started).total_seconds() * 1000)
 
 
-def _blocking(env: DeliverEnv, record: RunRecord, step: StepRecord) -> int:
+def _verdict_of(env: DeliverEnv, record: RunRecord, step: StepRecord) -> VerdictOutput | None:
     raw = _read(env.paths.step_dir(record.ticket, record.seq, step.id) / VERDICT_JSON)
     try:
-        verdict = VerdictOutput.model_validate(json.loads(raw))
+        return VerdictOutput.model_validate(json.loads(raw))
     except ValueError:
-        return 0
-    return sum(1 for f in verdict.findings if f.severity == "blocking")
+        return None
+
+
+def _counts(env: DeliverEnv, record: RunRecord, step: StepRecord) -> tuple[int, int]:
+    """(blocking, should_fix) findings of a reviewer step."""
+    verdict = _verdict_of(env, record, step)
+    if verdict is None:
+        return 0, 0
+    return (
+        sum(1 for f in verdict.findings if f.severity == "blocking"),
+        sum(1 for f in verdict.findings if f.severity == "should_fix"),
+    )
+
+
+def _finding_bullets(reviewer: str, findings: list[Any]) -> list[str]:
+    out = []
+    for f in findings:
+        where = f" `{f.file}{f':{f.line}' if f.line else ''}`" if f.file else ""
+        out.append(f"- ({_cell(reviewer)}){where}: {_cell(f.summary)}")
+        if f.fix:
+            out.append(f"  - Fix: {_cell(f.fix)}")
+    return out
+
+
+OPEN_ITEMS_LIMIT = 15
+
+
+def _open_findings(env: DeliverEnv, record: RunRecord) -> list[str]:
+    """Should-fix items still open when the run delivered after its review retries ran out."""
+    joins = [s for s in sorted(record.steps, key=lambda s: s.index) if s.node_type == "join"]
+    if not joins or joins[-1].outcome != "fail":
+        return []
+    items: list[tuple[str, Any]] = []
+    for s in _reviewer_steps(record):
+        v = _verdict_of(env, record, s)
+        items += [(s.node_name, f) for f in (v.findings if v else []) if f.severity == "should_fix"]
+    if not items:
+        return []
+    out = ["## Open review findings", "", "The review retries ran out with these should-fix items still open:", ""]
+    for name, f in items[:OPEN_ITEMS_LIMIT]:
+        out += _finding_bullets(name, [f])
+    if len(items) > OPEN_ITEMS_LIMIT:
+        out.append(f"- …and {len(items) - OPEN_ITEMS_LIMIT} more")
+    return out + [""]
+
+
+def _nice_to_have(env: DeliverEnv, record: RunRecord, steps: list[StepRecord]) -> list[str]:
+    out: list[str] = []
+    for s in steps:
+        v = _verdict_of(env, record, s) if s.status != "skipped" else None
+        out += _finding_bullets(s.node_name, [f for f in (v.findings if v else []) if f.severity == "nice_to_have"])
+    return ["### Nice to have", "", *out, ""] if out else []
 
 
 def pr_body(env: DeliverEnv, record: RunRecord) -> str:
     n = record.issue.number if record.issue else record.ticket
     out = [f"Closes #{n}", ""]
+    out += _open_findings(env, record)
     plan = _plan(env, record)
     if plan:
         out += ["## Plan", "", plan, ""]
@@ -153,9 +205,10 @@ def pr_body(env: DeliverEnv, record: RunRecord) -> str:
         out.append("")
     reviews = [s for s in latest if s.verdict is not None or s.status == "skipped"]
     if reviews:
-        out += ["## Reviews", "", "| Reviewer | Verdict | Blocking |", "|---|---|---|"]
+        out += ["## Reviews", "", "| Reviewer | Verdict | Blocking | Should fix |", "|---|---|---|---|"]
         out += [_review_row(env, record, s) for s in reviews]
         out.append("")
+        out += _nice_to_have(env, record, reviews)
     out += ["## Steps", "", "| # | Step | Duration | Result |", "|---|---|---|---|"]
     for s in sorted(record.steps, key=lambda s: s.index):
         if s.node_type in ("start", "end"):
@@ -167,8 +220,13 @@ def pr_body(env: DeliverEnv, record: RunRecord) -> str:
 
 def feedback_comment(env: DeliverEnv, record: RunRecord) -> str:
     fb = record.feedback
-    who = f" from @{fb.reviewer}" if fb else ""
-    out = [f"🏭 mifal addressed the review{who} (run {record.seq}).", ""]
+    if fb is not None and fb.kind == "conflict":
+        base = record.base_branch or "the base branch"
+        out = [f"🏭 mifal resolved the merge conflicts with `{base}` and re-ran the checks (run {record.seq}).", ""]
+        who = ""
+    else:
+        who = f" from @{fb.reviewer}" if fb else ""
+        out = [f"🏭 mifal addressed the review{who} (run {record.seq}).", ""]
     commits = [s for s in sorted(record.steps, key=lambda s: s.index) if s.commit]
     if commits:
         out.append("**Changes**")
@@ -236,11 +294,12 @@ def rerun_comment(env: DeliverEnv, record: RunRecord) -> str:
     """The "Reviews (rerun)" PR comment: a table per reviewer, then every finding, blocking first."""
     steps = _reviewer_steps(record)
     out = ["## Reviews (rerun)", "", f"mifal ran the reviews again (run {record.seq}).", ""]
-    out += ["| Reviewer | Verdict | Blocking |", "|---|---|---|"]
+    out += ["| Reviewer | Verdict | Blocking | Should fix |", "|---|---|---|---|"]
     findings: list[tuple[int, str, Any]] = []
     order = {"blocking": 0, "should_fix": 1, "nice_to_have": 2}
     for s in steps:
-        out.append(f"| {_cell(s.node_name)} | {s.verdict or s.status} | {_blocking(env, record, s)} |")
+        blocking, should_fix = _counts(env, record, s)
+        out.append(f"| {_cell(s.node_name)} | {s.verdict or s.status} | {blocking} | {should_fix} |")
         raw = _read(env.paths.step_dir(record.ticket, record.seq, s.id) / VERDICT_JSON)
         try:
             verdict = VerdictOutput.model_validate(json.loads(raw))

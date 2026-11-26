@@ -15,6 +15,7 @@ from .. import board as board_mod
 from .. import checks, graph, templates
 from .. import home as home_mod
 from ..db import IssueRow
+from .. import merge_manager
 from .. import settings as settings_mod
 from ..draft_chat import DraftChatError, run_draft_chat
 from ..hub import RepoContext
@@ -28,6 +29,7 @@ from ..schemas import (
     ClaimIssueRequest,
     CreatedIssue,
     CreateIssueRequest,
+    UpdateIssueRequest,
     CreateWorkflowCopy,
     CreateWorkflowEmpty,
     CreateWorkflowImport,
@@ -36,11 +38,17 @@ from ..schemas import (
     DraftChatRequest,
     DraftChatResponse,
     DraftSaved,
+    MergeRequest,
+    MergeRules,
+    MergeRunResult,
     MoveIssueRequest,
+    ReviewedRequest,
     PublishRequest,
     SetActiveVersionRequest,
     UpdateWorkflowRequest,
     ValidationIssue,
+    WorkflowChatRequest,
+    WorkflowChatResponse,
     WorkflowCounts,
     WorkflowDetail,
     WorkflowGraph,
@@ -49,6 +57,7 @@ from ..schemas import (
     WorkflowVersion,
 )
 from ..util import utc_now_iso
+from ..workflow_chat import WorkflowChatError, run_workflow_chat
 from ..workflows import (
     VersionNotFound,
     WorkflowExists,
@@ -348,6 +357,19 @@ def delete_draft(workflow_id: WorkflowParam, request: Request) -> Response:
     return Response(status_code=204)
 
 
+@router.post("/workflows/{workflow_id}/chat")
+async def workflow_chat(workflow_id: WorkflowParam, body: WorkflowChatRequest, request: Request) -> WorkflowChatResponse:
+    """The editor's chat: tips and an optional edit proposal for the graph the client sends. Nothing is saved."""
+    ctx = ctx_of(request)
+    ctx.workflows.meta(workflow_id)  # 404
+    runtime = _runtime(request)
+    settings = settings_mod.load_settings(ctx.project)
+    try:
+        return await run_workflow_chat(ctx.project, settings, runtime.ports.agents, body, ctx.engine)
+    except WorkflowChatError as exc:
+        raise HTTPException(502, f"The planner could not answer: {exc}") from exc
+
+
 # -- board + issues ----------------------------------------------------------------------------
 
 
@@ -360,6 +382,77 @@ async def get_workflow_board(workflow_id: WorkflowParam, request: Request) -> Bo
         return await asyncio.to_thread(board_mod.build_board, ctx.project, ctx.engine, runtime, workflow_id)
     except WorkflowInactive as exc:
         raise _inactive(exc) from exc
+
+
+@router.get("/workflows/{workflow_id}/merge-rules")
+def get_merge_rules(workflow_id: WorkflowParam, request: Request) -> MergeRules:
+    ctx = ctx_of(request)
+    ctx.workflows.meta(workflow_id)  # 404
+    gh = ctx.runtime.ports.github if ctx.runtime is not None else None
+    return merge_manager.get_rules(ctx.engine, workflow_id, merge_manager.viewer_login(gh))
+
+
+@router.put("/workflows/{workflow_id}/merge-rules")
+def put_merge_rules(workflow_id: WorkflowParam, body: MergeRules, request: Request) -> MergeRules:
+    ctx = ctx_of(request)
+    ctx.workflows.meta(workflow_id)  # 404
+    merge_manager.set_rules(ctx.engine, workflow_id, body)
+    gh = ctx.runtime.ports.github if ctx.runtime is not None else None
+    return merge_manager.get_rules(ctx.engine, workflow_id, merge_manager.viewer_login(gh))
+
+
+@router.post("/issues/{number}/reviewed")
+async def set_issue_reviewed(number: IssueParam, body: ReviewedRequest, request: Request) -> Board:
+    """Mark (or unmark) a task as reviewed by a person: the merge manager merges review-rule PRs only then."""
+    ctx = ctx_of(request)
+    runtime = _runtime(request)
+    with Session(ctx.engine) as session:
+        issue = session.get(IssueRow, number)
+    if issue is None or issue.workflow_id is None:
+        raise HTTPException(404, f"issue #{number} is not on a board")
+    if not merge_manager.enabled(ctx.project):
+        raise ApiError(409, merge_manager.OFF_MESSAGE, "merge_off")
+    try:
+        await asyncio.to_thread(merge_manager.mark_reviewed, ctx.engine, runtime.ports.github, number,
+                                issue.workflow_id, body.reviewed)
+    except merge_manager.NothingToReview as exc:
+        raise ApiError(409, str(exc), "no_pr") from exc
+    except merge_manager.MergeUnavailable as exc:
+        raise ApiError(409, str(exc), "no_repo") from exc
+    except GitHubError as exc:
+        raise HTTPException(502, f"GitHub could not read the PR: {exc}") from exc
+    ctx.bus.board()
+    try:
+        return await asyncio.to_thread(board_mod.build_board, ctx.project, ctx.engine, runtime, issue.workflow_id)
+    except WorkflowInactive as exc:
+        raise _inactive(exc) from exc
+
+
+async def run_merge_manager(ctx: RepoContext, workflow_id: str, only: int | None = None) -> MergeRunResult:
+    """Shared by the HTTP route and the chat command. Raises ApiError / HTTPException."""
+    runtime = ctx.runtime
+    if runtime is None:
+        raise HTTPException(503, "the runtime is disabled")
+    ctx.workflows.meta(workflow_id)  # 404
+    try:
+        result = await asyncio.to_thread(merge_manager.run, ctx.project, ctx.engine, runtime, workflow_id, only,
+                                        ctx.bus)
+    except merge_manager.MergeOff as exc:
+        raise ApiError(409, str(exc), "merge_off") from exc
+    except merge_manager.MergeBusy as exc:
+        raise ApiError(409, str(exc), "merge_busy") from exc
+    except merge_manager.MergeUnavailable as exc:
+        raise ApiError(409, str(exc), "no_repo") from exc
+    except WorkflowInactive as exc:
+        raise _inactive(exc) from exc
+    if result.outcomes:
+        ctx.bus.board()
+    return result
+
+
+@router.post("/workflows/{workflow_id}/merge")
+async def merge_workflow(workflow_id: WorkflowParam, body: MergeRequest, request: Request) -> MergeRunResult:
+    return await run_merge_manager(ctx_of(request), workflow_id, body.number)
 
 
 def _inactive(exc: Exception) -> ApiError:
@@ -438,6 +531,28 @@ async def create_ticket(ctx: RepoContext, body: CreateIssueRequest) -> CreatedIs
 async def create_issue(body: CreateIssueRequest, request: Request) -> CreatedIssue:
     """The board's "New ticket": opens the issue, then (start) claims it for the workflow so it lands in Ready."""
     return await create_ticket(ctx_of(request), body)
+
+
+@router.patch("/issues/{number}")
+async def update_issue(number: IssueParam, body: UpdateIssueRequest, request: Request) -> CreatedIssue:
+    """Edits an existing issue's title and body (the planner chat on an existing ticket); creates nothing."""
+    runtime = ctx_of(request).runtime
+    if runtime is None:
+        raise HTTPException(503, "the runtime is disabled")
+    remote = runtime.ports.github
+    if remote is None:
+        raise HTTPException(409, "GitHub is not configured for this repo")
+    title = " ".join(body.title.split())
+    if not title:
+        raise HTTPException(422, "the title is required")
+    try:
+        await asyncio.to_thread(remote.update_issue, number, title, body.body.strip())
+    except GitHubError as exc:
+        if "404" in str(exc):
+            raise HTTPException(404, f"issue #{number} not found") from exc
+        raise HTTPException(502, f"GitHub refused the edit: {exc}") from exc
+    await runtime.sync_now()  # the board card shows the new title
+    return CreatedIssue(number=number, url="")
 
 
 @router.post("/issues/draft/chat")

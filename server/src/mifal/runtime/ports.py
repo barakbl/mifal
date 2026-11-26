@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, Protocol, runtime_checkable
 
@@ -27,6 +28,17 @@ from ..schemas import AgentRole, CheckRunResult, TokenUsage, TraceEntry
 
 class GitHubError(RuntimeError):
     """Any failure talking to GitHub (gh missing, not authenticated, API error)."""
+
+
+class GitHubRateLimited(GitHubError):
+    """GitHub refused the request because the API rate limit is used up.
+
+    `reset_at` is when the hourly REST quota refills (None: unknown, or a secondary limit that clears in a minute).
+    """
+
+    def __init__(self, message: str, reset_at: datetime | None = None) -> None:
+        super().__init__(message)
+        self.reset_at = reset_at
 
 
 class RepoInfo(BaseModel):
@@ -88,6 +100,22 @@ class GhPr(BaseModel):
     base: str
     title: str = ""
     body: str = ""
+    #: the commit the PR's branch points at (a review mark is tied to it)
+    head_sha: str = ""
+    #: GitHub's `updated_at`; it changes when the PR gets a review, comment or push ("" = the adapter does not say)
+    updated_at: str = ""
+    #: only set by `get_pr`: None = GitHub is still computing it
+    mergeable: bool | None = None
+    #: only set by `get_pr`: clean | dirty (conflicts) | blocked | behind | unstable | draft | has_hooks | unknown
+    mergeable_state: str = ""
+
+
+class GhCheck(BaseModel):
+    """One CI check on a commit: a check run or a commit status."""
+
+    name: str
+    state: Literal["pending", "success", "failure"]
+    url: str = ""
 
 
 class GhReview(BaseModel):
@@ -148,6 +176,10 @@ class GitHub(Protocol):
         """Phase 5: close the issue as completed, optionally commenting first ("Close: nothing to do")."""
         ...
 
+    def update_issue(self, number: int, title: str, body: str) -> None:
+        """Replace the issue's title and body (the planner chat's "Edit ticket")."""
+        ...
+
     def find_pr(self, head: str) -> GhPr | None:
         """Most recent PR (any state) whose head branch is `head`."""
         ...
@@ -155,6 +187,18 @@ class GitHub(Protocol):
     def create_pr(self, head: str, base: str, title: str, body: str) -> GhPr: ...
 
     def list_prs(self, head_prefix: str = "mifal/issue-", state: str = "all", limit: int = 100) -> list[GhPr]: ...
+
+    def get_pr(self, number: int) -> GhPr:
+        """One PR with `mergeable` / `mergeable_state` filled in (the list endpoints leave them empty)."""
+        ...
+
+    def merge_pr(self, number: int, method: str = "squash") -> None:
+        """Merge the PR on GitHub (`merge` | `squash` | `rebase`); a refused merge raises GitHubError."""
+        ...
+
+    def list_checks(self, sha: str) -> list[GhCheck]:
+        """The commit's check runs and commit statuses, merged into one list (one call for the caller)."""
+        ...
 
     def list_reviews(self, pr_number: int) -> list[GhReview]: ...
 
@@ -174,6 +218,9 @@ class FakeGitHubState(BaseModel):
     reviews: dict[str, list[GhReview]] = Field(default_factory=dict)  # str(pr number) -> reviews
     review_comments: dict[str, list[GhReviewComment]] = Field(default_factory=dict)  # str(review id)
     pr_comments: dict[str, list[GhComment]] = Field(default_factory=dict)  # str(pr number) -> conversation comments
+    conflicts: list[int] = Field(default_factory=list)  # PR numbers with merge conflicts
+    pr_checks: dict[str, str] = Field(default_factory=dict)  # str(pr number) -> mergeable_state (default clean)
+    checks: dict[str, list[GhCheck]] = Field(default_factory=dict)  # head sha -> CI checks
     blocked_by: dict[int, list[int]] = Field(default_factory=dict)  # issue number -> blocker numbers (same repo)
     next_id: int = 1000  # comment / review / PR id allocator
     calls: list[str] = Field(default_factory=list)  # audit log, e.g. "add_labels 7 mifal:in-progress"
@@ -219,6 +266,19 @@ class Git(Protocol):
     def fast_forward(self, worktree: Path, branch: str) -> None:
         """Move the worktree's checked-out branch to `origin/<branch>` with `git merge --ff-only` (never a reset).
         GitError when the branch diverged or the worktree has conflicting local changes."""
+        ...
+
+    def merge_in(self, worktree: Path, ref: str) -> list[str]:
+        """`git merge --no-edit <ref>` in the worktree. Returns the conflicted files ([] = merged cleanly or already
+        up to date). A conflicted merge is left in place for the caller to resolve, never aborted."""
+        ...
+
+    def unmerged_files(self, worktree: Path) -> list[str]:
+        """Files with an unresolved merge conflict in the worktree's index ([] = none)."""
+        ...
+
+    def unresolved_conflicts(self, worktree: Path) -> list[str]:
+        """Files that still contain conflict markers (unmerged files, or markers in the change against HEAD)."""
         ...
 
     # ---- phase 6 (docs/repo-knowledge.md §2, §6, §7) ----

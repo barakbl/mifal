@@ -1,0 +1,674 @@
+"""Board merge manager: rules by risk level, conflicts, checks, review marks, API and chat (fake GitHub)."""
+
+from __future__ import annotations
+
+import time
+
+import pytest
+from api_helpers import R, ctx_of
+from sqlmodel import Session
+from test_api_integration import live  # noqa: F401  (fixture)
+
+from mifal import merge_manager
+from mifal.chat.base import IncomingMessage
+from mifal.db import IssueRow, RunRow
+from mifal.runtime.ports import GhCheck, GitHubError
+from mifal.schemas import MergeRules
+
+ALLOWED = "111"
+ME = "mifal-bot"  # the fake GitHub's viewer: the account mifal runs as
+
+
+def fake(live):
+    return ctx_of(live).runtime.ports.github
+
+
+def seed(live, number: int, risk: str | None, *, status: str = "succeeded", author: str | None = ME) -> int:
+    """A task on the default board (opened by `author`) with a finished run and an open PR; returns the PR number."""
+    ctx = ctx_of(live)
+    fake(live).add_issue(f"Task {number}", number=number, author=author or "ghost")
+    pr = fake(live).create_pr(f"mifal/issue-{number}", "main", f"T{number}", "")
+    risk_json = f'{{"level": "{risk}", "note": ""}}' if risk else None
+    with Session(ctx.engine) as s:
+        s.add(IssueRow(number=number, title=f"Task {number}", labels_json="[]", workflow_id="default", author=author))
+        s.add(RunRow(ticket=str(number), seq=1, kind="issue", status=status, issue_number=number,
+                     pr_number=pr.number, pr_url=pr.url, risk_json=risk_json, workflow_id="default"))
+        s.commit()
+    return pr.number
+
+
+def merge(live, number: int | None = None) -> dict[int, str]:
+    r = live.post(f"{R}/workflows/default/merge", json={"number": number})
+    assert r.status_code == 200, r.text
+    return {o["number"]: o["outcome"] for o in r.json()["outcomes"]}
+
+
+def state_of(live, pr: int) -> str:
+    return fake(live).get_pr(pr).state
+
+
+def set_merge(live, on: bool) -> None:
+    """The global switch, through the settings API like the Settings page."""
+    settings = live.get("/api/settings").json()
+    r = live.put("/api/settings", json={**settings, "merge_manager": on})
+    assert r.status_code == 200 and r.json()["merge_manager"] is on, r.text
+
+
+@pytest.fixture(autouse=True)
+def merge_on(live):
+    """The manager is off by default; these tests are about it running. The off tests turn it off again."""
+    set_merge(live, True)
+
+
+def board_card(live, number: int) -> dict:
+    return next(c for c in live.get(f"{R}/workflows/default/board").json()["cards"] if c["number"] == number)
+
+
+def test_off_by_default_and_everything_refuses(live, chat):
+    set_merge(live, False)
+    pr = seed(live, 50, "low")
+    assert live.get(f"{R}/workflows/default/board").json()["merge_enabled"] is False
+    r = live.post(f"{R}/workflows/default/merge", json={})
+    assert r.status_code == 409 and "off" in r.text
+    assert live.post(f"{R}/issues/50/reviewed", json={"reviewed": True}).status_code == 409
+    assert chat("/merge") == merge_manager.OFF_MESSAGE
+    assert chat("/reviewed 50") == merge_manager.OFF_MESSAGE
+    assert state_of(live, pr) == "open"
+
+
+def test_a_fresh_home_has_it_off(tmp_path):
+    from mifal.home import load_global_settings
+
+    assert load_global_settings(tmp_path / "nowhere").merge_manager is False
+    assert load_global_settings(None).merge_manager is False
+
+
+def test_turning_it_off_hides_marks_and_badges_and_on_brings_them_back(live):
+    seed(live, 51, "medium")
+    live.post(f"{R}/issues/51/reviewed", json={"reviewed": True})
+    assert merge(live) == {51: "merged"}
+    seed(live, 52, "high")
+    live.post(f"{R}/issues/52/reviewed", json={"reviewed": True})
+    set_merge(live, False)
+    assert board_card(live, 51)["merge_state"] is None
+    assert board_card(live, 52)["merge_reviewed"] is False
+    set_merge(live, True)
+    assert live.get(f"{R}/workflows/default/board").json()["merge_enabled"] is True
+    assert board_card(live, 51)["merge_state"] == "merged"
+    assert board_card(live, 52)["merge_reviewed"] is True  # the mark was kept, only hidden
+
+
+def test_default_rules_and_validation(live):
+    assert live.get(f"{R}/workflows/default/merge-rules").json() == {
+        "method": "squash", "levels": {"low": "auto", "medium": "review", "high": "review"}, "auto_authors": [ME],
+        "wait_for_checks": False}
+    r = live.put(f"{R}/workflows/default/merge-rules", json={"method": "rebase", "levels": {"medium": "auto"}})
+    assert r.status_code == 200
+    assert r.json()["levels"] == {"low": "auto", "medium": "auto", "high": "review"}
+    assert live.get(f"{R}/workflows/default/merge-rules").json()["method"] == "rebase"
+    assert live.put(f"{R}/workflows/default/merge-rules", json={"method": "fast-forward"}).status_code == 422
+    assert live.put(f"{R}/workflows/default/merge-rules", json={"levels": {"low": "maybe"}}).status_code == 422
+    assert live.put(f"{R}/workflows/default/merge-rules", json={"levels": {"critical": "auto"}}).status_code == 422
+    assert live.get(f"{R}/workflows/nope/merge-rules").status_code == 404
+
+
+def test_auto_rule_merges_without_a_mark_and_review_rule_waits(live):
+    low, medium = seed(live, 10, "low"), seed(live, 11, "medium")
+    assert merge(live) == {10: "merged", 11: "needs_review"}
+    assert state_of(live, low) == "merged" and state_of(live, medium) == "open"
+    gh = fake(live)
+    assert f"merge_pr {low} squash" in gh.state.calls
+    assert any("merged PR" in b for b in gh.comment_bodies(10))
+    cards = {c["number"]: c for c in live.get(f"{R}/workflows/default/board").json()["cards"]}
+    assert cards[10]["merge_state"] == "merged" and cards[11]["merge_state"] == "needs_review"
+    assert cards[11]["merge_reviewed"] is False
+    board = live.post(f"{R}/issues/11/reviewed", json={"reviewed": True}).json()
+    assert {c["number"]: c["merge_reviewed"] for c in board["cards"]}[11] is True
+    assert merge(live) == {10: "merged", 11: "merged"}  # 10 is reported again as already merged
+    assert state_of(live, medium) == "merged"
+
+
+def test_unmarking_blocks_again(live):
+    pr = seed(live, 12, "high")
+    live.post(f"{R}/issues/12/reviewed", json={"reviewed": True})
+    live.post(f"{R}/issues/12/reviewed", json={"reviewed": False})
+    assert merge(live, 12) == {12: "needs_review"}
+    assert state_of(live, pr) == "open"
+
+
+def test_missing_risk_counts_as_high(live):
+    pr = seed(live, 13, None)
+    assert merge(live) == {13: "needs_review"}
+    assert state_of(live, pr) == "open"
+
+
+def test_rules_can_make_every_level_auto_or_review(live):
+    pr = seed(live, 14, "low")
+    live.put(f"{R}/workflows/default/merge-rules", json={"levels": {"low": "review"}})
+    assert merge(live) == {14: "needs_review"}
+    live.put(f"{R}/workflows/default/merge-rules", json={"levels": {"low": "auto"}, "method": "merge"})
+    assert merge(live) == {14: "merged"}
+    assert f"merge_pr {pr} merge" in fake(live).state.calls
+
+
+def test_conflict_is_never_merged_even_when_reviewed(live):
+    pr = seed(live, 15, "low")
+    gh = fake(live)
+    with gh._mutate() as s:
+        s.conflicts.append(pr)
+    live.post(f"{R}/issues/15/reviewed", json={"reviewed": True})
+    assert merge(live) == {15: "conflict"}
+    assert state_of(live, pr) == "open"
+    assert not any(c.startswith("merge_pr") for c in gh.state.calls)
+
+
+def test_failing_checks_are_skipped(live):
+    pr = seed(live, 16, "low")
+    gh = fake(live)
+    with gh._mutate() as s:
+        s.pr_checks[str(pr)] = "blocked"
+    assert merge(live) == {16: "blocked"}
+    assert state_of(live, pr) == "open"
+    with gh._mutate() as s:
+        s.pr_checks[str(pr)] = "clean"
+    assert merge(live) == {16: "merged"}
+
+
+def test_unfinished_runs_and_other_tasks_are_left_alone(live):
+    running = seed(live, 17, "low", status="running")
+    done = seed(live, 18, "low")
+    assert merge(live, 18) == {18: "merged"}
+    assert state_of(live, running) == "open" and state_of(live, done) == "merged"
+    assert merge(live) == {18: "merged"}  # 17 is still running: not a candidate
+
+
+def test_mergeable_unknown_is_retried_then_reported(live, monkeypatch):
+    seed(live, 19, "low")
+    gh = fake(live)
+    monkeypatch.setattr(merge_manager, "_RETRY_DELAY_S", 0)
+    real = type(gh).get_pr
+    calls: list[int] = []
+
+    def flaky(self, number):
+        out = real(self, number)
+        calls.append(number)
+        if len(calls) < 3:
+            out.mergeable = None
+        return out
+
+    monkeypatch.setattr(type(gh), "get_pr", flaky)
+    assert merge(live) == {19: "merged"} and len(calls) == 3
+    pr2 = seed(live, 20, "low")
+    monkeypatch.setattr(type(gh), "get_pr",
+                        lambda self, n: real(self, n).model_copy(update={"mergeable": None}))
+    assert merge(live, 20) == {20: "unknown"}
+    assert real(gh, pr2).state == "open"
+
+
+def test_github_refusal_is_reported_not_raised(live, monkeypatch):
+    seed(live, 21, "low")
+
+    def refuse(self, number, method="squash"):
+        raise GitHubError("GitHub returned HTTP 405: not mergeable")
+
+    monkeypatch.setattr(type(fake(live)), "merge_pr", refuse)
+    r = live.post(f"{R}/workflows/default/merge", json={}).json()
+    assert [(o["outcome"], "405" in o["detail"]) for o in r["outcomes"]] == [("error", True)]
+
+
+def test_busy_run_is_rejected(live):
+    lock = merge_manager.run_lock(ctx_of(live).project)
+    assert lock.acquire(blocking=False)
+    try:
+        assert live.post(f"{R}/workflows/default/merge", json={}).status_code == 409
+    finally:
+        lock.release()
+
+
+def test_a_run_in_another_repo_does_not_block(live, tmp_path):
+    from types import SimpleNamespace
+
+    other = merge_manager.run_lock(SimpleNamespace(root=tmp_path / "elsewhere"))  # type: ignore[arg-type]
+    assert other is not merge_manager.run_lock(ctx_of(live).project)
+    seed(live, 22, "low")
+    assert other.acquire(blocking=False)
+    try:
+        assert merge(live) == {22: "merged"}
+    finally:
+        other.release()
+
+
+def push(live, pr: int) -> None:
+    """A new commit lands on the PR's branch."""
+    with fake(live)._mutate() as s:
+        p = next(p for p in s.prs if p.number == pr)
+        p.head_sha = p.head_sha + "b"
+
+
+def reviewed_flag(live, number: int) -> bool:
+    cards = live.get(f"{R}/workflows/default/board").json()["cards"]
+    return next(c for c in cards if c["number"] == number)["merge_reviewed"]
+
+
+def test_new_commits_after_the_mark_need_a_new_review(live):
+    pr = seed(live, 40, "medium")
+    live.post(f"{R}/issues/40/reviewed", json={"reviewed": True})
+    push(live, pr)
+    r = live.post(f"{R}/workflows/default/merge", json={"number": 40}).json()["outcomes"]
+    assert [o["outcome"] for o in r] == ["needs_review"] and "changed" in r[0]["detail"]
+    assert state_of(live, pr) == "open"
+    assert reviewed_flag(live, 40) is False  # the stale mark is dropped
+    live.post(f"{R}/issues/40/reviewed", json={"reviewed": True})
+    assert merge(live, 40) == {40: "merged"}
+
+
+def test_a_new_run_makes_the_mark_stale(live):
+    pr = seed(live, 41, "high")
+    live.post(f"{R}/issues/41/reviewed", json={"reviewed": True})
+    assert reviewed_flag(live, 41) is True
+    with Session(ctx_of(live).engine) as s:  # a retry: same PR, new run
+        s.add(RunRow(ticket="41", seq=2, kind="issue", status="succeeded", issue_number=41, pr_number=pr,
+                     pr_url="", risk_json='{"level": "high", "note": ""}', workflow_id="default"))
+        s.commit()
+    assert reviewed_flag(live, 41) is False
+    assert merge(live, 41) == {41: "needs_review"} and state_of(live, pr) == "open"
+
+
+def test_a_merge_drops_the_mark(live):
+    seed(live, 42, "medium")
+    live.post(f"{R}/issues/42/reviewed", json={"reviewed": True})
+    assert merge(live, 42) == {42: "merged"}
+    assert 42 not in merge_manager.review_marks(ctx_of(live).engine)
+
+
+def test_a_task_without_a_pr_cannot_be_marked(live):
+    fake(live).add_issue("No PR", number=43)
+    with Session(ctx_of(live).engine) as s:
+        s.add(IssueRow(number=43, title="No PR", labels_json="[]", workflow_id="default"))
+        s.commit()
+    r = live.post(f"{R}/issues/43/reviewed", json={"reviewed": True})
+    assert r.status_code == 409 and r.json()["reason"] == "no_pr"
+    assert 43 not in merge_manager.review_marks(ctx_of(live).engine)
+
+
+def test_old_list_marks_count_as_unreviewed(live):
+    pr = seed(live, 44, "medium")
+    from mifal.settings import set_setting
+    set_setting(ctx_of(live).engine, merge_manager.REVIEWED_KEY, [44])
+    assert reviewed_flag(live, 44) is False
+    assert merge(live, 44) == {44: "needs_review"} and state_of(live, pr) == "open"
+
+
+def test_concurrent_marks_are_not_lost(live):
+    from concurrent.futures import ThreadPoolExecutor
+
+    numbers = list(range(50, 58))
+    for n in numbers:
+        seed(live, n, "high")
+    ctx = ctx_of(live)
+    gh = ctx.runtime.ports.github
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(lambda n: merge_manager.mark_reviewed(ctx.engine, gh, n, "default"), numbers))
+    assert set(merge_manager.review_marks(ctx.engine)) >= set(numbers)
+
+
+def test_a_mark_withdrawn_during_the_run_blocks_the_merge(live, monkeypatch):
+    pr = seed(live, 45, "medium")
+    live.post(f"{R}/issues/45/reviewed", json={"reviewed": True})
+    engine = ctx_of(live).engine
+    real = merge_manager.review_marks
+    reads: list[int] = []
+
+    def withdrawn_after_first_read(e):
+        reads.append(1)
+        if len(reads) == 2:
+            merge_manager._write_mark(engine, 45, None)
+        return real(e)
+
+    monkeypatch.setattr(merge_manager, "review_marks", withdrawn_after_first_read)
+    assert merge(live, 45) == {45: "needs_review"} and state_of(live, pr) == "open"
+
+
+def test_reviewed_needs_a_task_on_a_board(live):
+    assert live.post(f"{R}/issues/999/reviewed", json={"reviewed": True}).status_code == 404
+
+
+def test_rules_round_trip_in_manager(live):
+    engine = ctx_of(live).engine
+    saved = merge_manager.set_rules(engine, "default", MergeRules(method="merge", levels={"high": "auto"}))
+    assert merge_manager.get_rules(engine, "default") == saved
+    assert saved.levels == {"low": "auto", "medium": "review", "high": "auto"}
+
+
+# ---- auto-merge authors ------------------------------------------------------------------------
+
+
+def rules(live) -> dict:
+    return live.get(f"{R}/workflows/default/merge-rules").json()
+
+
+def test_auto_merge_authors_default_to_the_account_mifal_runs_as(live):
+    assert rules(live)["auto_authors"] == [ME]
+    assert merge_manager.get_rules(ctx_of(live).engine, "default").auto_authors == []  # no account known: nobody
+
+
+def test_auto_rule_covers_only_listed_authors(live):
+    mine, theirs = seed(live, 60, "low"), seed(live, 61, "low", author="stranger")
+    r = live.post(f"{R}/workflows/default/merge", json={}).json()["outcomes"]
+    by = {o["number"]: o for o in r}
+    assert by[60]["outcome"] == "merged" and state_of(live, mine) == "merged"
+    assert by[61]["outcome"] == "needs_review" and "@stranger" in by[61]["detail"]
+    assert state_of(live, theirs) == "open"
+    live.post(f"{R}/issues/61/reviewed", json={"reviewed": True})  # a person reviewed it: it merges like any other
+    assert merge(live, 61) == {61: "merged"}
+
+
+def test_an_unknown_author_needs_review(live):
+    seed(live, 62, "low", author=None)
+    r = live.post(f"{R}/workflows/default/merge", json={"number": 62}).json()["outcomes"]
+    assert r[0]["outcome"] == "needs_review" and "unknown author" in r[0]["detail"]
+
+
+def test_the_list_can_be_edited_and_matches_any_case(live):
+    r = live.put(f"{R}/workflows/default/merge-rules", json={**rules(live), "auto_authors": ["Stranger", "stranger", "bot[bot]"]})
+    assert r.status_code == 200 and r.json()["auto_authors"] == ["Stranger", "bot[bot]"]
+    seed(live, 63, "low", author="stranger")
+    seed(live, 64, "low")  # mine: no longer on the list
+    assert merge(live) == {63: "merged", 64: "needs_review"}
+
+
+def test_an_empty_list_means_nothing_auto_merges(live):
+    live.put(f"{R}/workflows/default/merge-rules", json={**rules(live), "auto_authors": []})
+    assert rules(live)["auto_authors"] == []  # saved empty, not back to the default
+    seed(live, 65, "low")
+    assert merge(live) == {65: "needs_review"}
+
+
+def test_a_save_without_the_list_keeps_it(live):
+    live.put(f"{R}/workflows/default/merge-rules", json={"auto_authors": ["someone"]})
+    assert live.put(f"{R}/workflows/default/merge-rules", json={"method": "merge"}).json()["auto_authors"] == ["someone"]
+    assert rules(live)["auto_authors"] == ["someone"]
+
+
+def test_author_logins_are_validated(live):
+    for bad in ["-dash", "has space", "a" * 40, "x@example.com"]:
+        r = live.put(f"{R}/workflows/default/merge-rules", json={"auto_authors": [bad]})
+        assert r.status_code == 422, bad
+
+
+@pytest.fixture
+def chat(live, monkeypatch):
+    monkeypatch.setenv("MIFAL_TELEGRAM_ALLOWED_IDS", ALLOWED)
+    hub = live.app.state.hub
+
+    def say(text: str, user: str = ALLOWED) -> str | None:
+        return live.portal.call(hub.chat.controller.handle, IncomingMessage("telegram", "c1", user, text))
+
+    return say
+
+
+def test_chat_merge_and_reviewed(live, chat):
+    low, medium = seed(live, 30, "low"), seed(live, 31, "medium")
+    chat("/repo test")
+    reply = chat("/merge")
+    assert f"#30 PR #{low}: merged" in reply and f"#31 PR #{medium}: needs_review" in reply
+    assert "marked as reviewed" in chat("/reviewed 31")
+    assert "merged" in chat("/merge 31") and state_of(live, medium) == "merged"
+    assert "not a known task" in chat("/reviewed 4040")
+    assert chat("/reviewed").startswith("Usage")
+
+
+def test_chat_merge_reports_a_busy_run(live, chat):
+    seed(live, 33, "low")
+    chat("/repo test")
+    lock = merge_manager.run_lock(ctx_of(live).project)
+    assert lock.acquire(blocking=False)
+    try:
+        assert "already in progress" in chat("/merge")
+    finally:
+        lock.release()
+
+
+def test_chat_merge_of_an_unknown_task(live, chat):
+    chat("/repo test")
+    assert "has no finished PR" in chat("/merge 4040")
+
+
+def test_chat_reviewed_needs_a_pr(live, chat):
+    fake(live).add_issue("No PR", number=34)
+    with Session(ctx_of(live).engine) as s:
+        s.add(IssueRow(number=34, title="No PR", labels_json="[]", workflow_id="default"))
+        s.commit()
+    chat("/repo test")
+    assert "no PR yet" in chat("/reviewed 34")
+
+
+def test_chat_merge_rejects_unlisted_users(live, chat):
+    pr = seed(live, 32, "low")
+    assert chat("/merge", user="999").startswith("Not authorized")
+    assert chat("/reviewed 32", user="999").startswith("Not authorized")
+    assert state_of(live, pr) == "open"
+
+
+# ---- which checks block a PR, and waiting for them ---------------------------------------------
+
+
+def outcome_of(live, number: int) -> dict:
+    r = live.post(f"{R}/workflows/default/merge", json={"number": number})
+    assert r.status_code == 200, r.text
+    return r.json()["outcomes"][0]
+
+
+def sha_of(live, pr: int) -> str:
+    return fake(live).get_pr(pr).head_sha
+
+
+def set_state(live, pr: int, state: str) -> None:
+    with fake(live)._mutate() as s:
+        s.pr_checks[str(pr)] = state
+
+
+def list_check_calls(gh):
+    """Count `list_checks` calls on the fake."""
+    calls: list[str] = []
+    original = gh.list_checks
+
+    def counted(sha):
+        calls.append(sha)
+        return original(sha)
+
+    gh.list_checks = counted
+    return calls
+
+
+def test_a_running_check_is_pending_and_named(live):
+    pr = seed(live, 70, "low")
+    fake(live).set_checks(sha_of(live, pr), [GhCheck(name="test", state="pending"), GhCheck(name="lint", state="success")])
+    set_state(live, pr, "unstable")
+    o = outcome_of(live, 70)
+    assert o["outcome"] == "pending" and o["detail"] == "Waiting for CI: test is still running."
+    assert state_of(live, pr) == "open"
+
+
+def test_several_running_checks_are_all_named(live):
+    pr = seed(live, 71, "low")
+    fake(live).set_checks(sha_of(live, pr), [GhCheck(name="a", state="pending"), GhCheck(name="b", state="pending")])
+    set_state(live, pr, "unstable")
+    assert outcome_of(live, 71)["detail"] == "Waiting for CI: a, b are still running."
+
+
+def test_a_failed_check_is_named_and_wins_over_a_running_one(live):
+    pr = seed(live, 72, "low")
+    fake(live).set_checks(sha_of(live, pr), [GhCheck(name="test", state="failure"), GhCheck(name="e2e", state="pending")])
+    set_state(live, pr, "unstable")
+    o = outcome_of(live, 72)
+    assert o["outcome"] == "checks" and o["detail"] == "CI failed: test."
+
+
+def test_blocked_behind_and_draft_have_their_own_messages(live):
+    pr = seed(live, 73, "low")
+    set_state(live, pr, "blocked")
+    o = outcome_of(live, 73)
+    assert o["outcome"] == "blocked" and "required reviews or branch rules" in o["detail"]
+    set_state(live, pr, "behind")
+    o = outcome_of(live, 73)
+    assert o["outcome"] == "behind" and "behind the base" in o["detail"]
+    set_state(live, pr, "draft")
+    o = outcome_of(live, 73)
+    assert o["outcome"] == "draft" and "draft" in o["detail"]
+
+
+def test_one_check_read_per_skipped_pr_and_none_for_clean_ones(live):
+    clean, stuck = seed(live, 74, "low"), seed(live, 75, "low")
+    calls = list_check_calls(fake(live))
+    set_state(live, stuck, "unstable")
+    assert merge(live) == {74: "merged", 75: "blocked"}
+    assert calls == [sha_of(live, stuck)]
+    assert state_of(live, clean) == "merged"
+
+
+def test_chat_merge_shows_the_check_message(live, chat):
+    pr = seed(live, 76, "low")
+    fake(live).set_checks(sha_of(live, pr), [GhCheck(name="test", state="pending")])
+    set_state(live, pr, "unstable")
+    chat("/repo test")
+    assert f"#76 PR #{pr}: pending - Waiting for CI: test is still running." in chat("/merge 76")
+
+
+@pytest.fixture
+def waits(live, monkeypatch):
+    """Fast waits; every waiter is cancelled at teardown."""
+    monkeypatch.setattr(merge_manager, "_WAIT_INTERVAL_S", 0.02)
+    yield
+    merge_manager.cancel_waits(ctx_of(live).project)
+    deadline = time.monotonic() + 3
+    while merge_manager._waiters and time.monotonic() < deadline:
+        time.sleep(0.01)
+
+
+def eventually(cond, timeout: float = 5.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if cond():
+            return True
+        time.sleep(0.02)
+    return cond()
+
+
+def wait_rules(live, on: bool = True) -> None:
+    assert live.put(f"{R}/workflows/default/merge-rules", json={"wait_for_checks": on}).json()["wait_for_checks"] is on
+
+
+def seed_running(live, number: int) -> int:
+    pr = seed(live, number, "low")
+    fake(live).set_checks(sha_of(live, pr), [GhCheck(name="test", state="pending")])
+    set_state(live, pr, "unstable")
+    return pr
+
+
+def waiting(live, number: int) -> bool:
+    return any(k[1] == number for k in merge_manager._waiters)
+
+
+def test_wait_off_by_default_starts_no_waiter(live, waits):
+    seed_running(live, 80)
+    o = outcome_of(live, 80)
+    assert o["outcome"] == "pending" and o["detail"].startswith("Waiting for CI: test")
+    assert not merge_manager._waiters
+
+
+def test_wait_merges_when_the_checks_pass(live, waits):
+    pr = seed_running(live, 81)
+    wait_rules(live)
+    o = outcome_of(live, 81)
+    assert o["outcome"] == "pending" and o["detail"] == merge_manager.WAIT_MESSAGE
+    assert state_of(live, pr) == "open" and waiting(live, 81)
+    fake(live).set_check_state(sha_of(live, pr), "test", "success")
+    set_state(live, pr, "clean")
+    assert eventually(lambda: state_of(live, pr) == "merged")
+    assert eventually(lambda: not merge_manager._waiters)
+    assert merge_manager.merge_states(ctx_of(live).engine)[81] == "merged"
+    assert any("merged PR" in b for b in fake(live).comment_bodies(81))
+
+
+def test_wait_reports_a_failure(live, waits):
+    pr = seed_running(live, 82)
+    wait_rules(live)
+    outcome_of(live, 82)
+    fake(live).set_check_state(sha_of(live, pr), "test", "failure")
+    assert eventually(lambda: merge_manager.merge_states(ctx_of(live).engine).get(82) == "checks")
+    assert state_of(live, pr) == "open" and eventually(lambda: not merge_manager._waiters)
+
+
+def test_wait_publishes_a_board_event_at_the_end(live, waits):
+    pr = seed_running(live, 83)
+    wait_rules(live)
+    events: list = []
+    bus = ctx_of(live).bus
+    original = bus.board
+    bus.board = lambda workflow=None: (events.append(workflow), original(workflow))[1]
+    try:
+        outcome_of(live, 83)
+        events.clear()  # the route's own event
+        fake(live).set_check_state(sha_of(live, pr), "test", "success")
+        set_state(live, pr, "clean")
+        assert eventually(lambda: "default" in events)
+    finally:
+        del bus.board
+
+
+def test_a_new_commit_cancels_the_wait(live, waits):
+    pr = seed_running(live, 84)
+    wait_rules(live)
+    outcome_of(live, 84)
+    fake(live).set_head_sha(pr, "newsha")
+    fake(live).set_checks("newsha", [])
+    set_state(live, pr, "clean")
+    assert eventually(lambda: not merge_manager._waiters)
+    assert state_of(live, pr) == "open"
+
+
+def test_a_closed_pr_cancels_the_wait(live, waits):
+    pr = seed_running(live, 85)
+    wait_rules(live)
+    outcome_of(live, 85)
+    fake(live).close_pr(pr)
+    assert eventually(lambda: not merge_manager._waiters)
+    assert state_of(live, pr) == "closed"
+
+
+def test_turning_the_manager_off_cancels_the_wait(live, waits):
+    pr = seed_running(live, 86)
+    wait_rules(live)
+    outcome_of(live, 86)
+    set_merge(live, False)
+    fake(live).set_check_state(sha_of(live, pr), "test", "success")
+    set_state(live, pr, "clean")
+    assert eventually(lambda: not merge_manager._waiters)
+    assert state_of(live, pr) == "open"
+
+
+def test_a_second_run_does_not_start_a_second_waiter(live, waits, monkeypatch):
+    monkeypatch.setattr(merge_manager, "_WAIT_INTERVAL_S", 30.0)
+    seed_running(live, 87)
+    wait_rules(live)
+    outcome_of(live, 87)
+    first = dict(merge_manager._waiters)
+    assert outcome_of(live, 87)["detail"] == merge_manager.WAIT_MESSAGE
+    assert merge_manager._waiters == first
+
+
+def test_the_wait_times_out(live, waits, monkeypatch):
+    monkeypatch.setattr(merge_manager, "_WAIT_MAX_S", 0.1)
+    seed_running(live, 88)
+    wait_rules(live)
+    outcome_of(live, 88)
+    assert eventually(lambda: not merge_manager._waiters)
+    assert merge_manager.merge_states(ctx_of(live).engine)[88] == "pending"
+
+
+def test_wait_for_checks_round_trips(live):
+    wait_rules(live)
+    assert rules(live)["wait_for_checks"] is True
+    wait_rules(live, False)
+    assert rules(live)["wait_for_checks"] is False

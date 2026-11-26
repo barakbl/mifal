@@ -24,7 +24,7 @@ import {
   fromGlobalForm, isDirty, LIMIT_KEYS, SPECS, toGlobalForm, validateGlobal, type FormValues,
 } from './forms'
 import { FormSkeleton, LoadError, PageHeader, SaveBar, SectionCard, SectionNav, useScrollSpy } from './layout'
-import { EffortRow, LearnRow, ModelRow, NumRow, SelfUpdateRow, TextRow } from './rows'
+import { EffortRow, LearnRow, MergeManagerRow, ModelRow, NumRow, SelfUpdateRow, TextRow } from './rows'
 import { WorkflowTypesSection } from './WorkflowTypesSection'
 
 const SECTIONS = [
@@ -192,8 +192,19 @@ function DefaultsForm({ data, children }: { data: GlobalSettings; children?: Rea
             <ModelRow values={values} set={set} errors={errors} />
             <EffortRow values={values} set={set} />
             <LearnRow values={values} set={set} />
+            <MergeManagerRow values={values} set={set} />
             <SelfUpdateRow values={values} set={set} />
             {LIMIT_KEYS.map((k) => <NumRow key={k} spec={SPECS[k]} values={values} set={set} errors={errors} />)}
+            <TextRow
+              name="node_name" label="Node name" testId="settings-node-name" values={values} set={set} errors={errors}
+              placeholder="barakbl-laptop"
+              help="Set a name when several mifal nodes work on the same repo. A node takes a task by labelling its GitHub issue mifal:node:<name>, so no other node takes it. Empty = a single node."
+            />
+            <TextRow
+              name="auto_take_authors" label="Auto-take authors" testId="settings-auto-take" values={values} set={set} errors={errors}
+              placeholder="barak.bloch@gmail.com, barakbl"
+              help="With a node name set, this node takes Ready tasks by itself only when their author is listed (GitHub login or email, comma separated), while it has room under the repo's max running. Other tasks are only taken when moved by hand."
+            />
             <TextRow name="host" label="Host" testId="settings-host" values={values} set={set} errors={errors} help="Address mifal ui listens on. Applies after a restart." />
             <TextRow name="port" label="Port" testId="settings-port" values={values} set={set} errors={errors} help="Port mifal ui listens on. Applies after a restart." />
           </SectionCard>

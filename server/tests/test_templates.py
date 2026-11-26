@@ -11,7 +11,7 @@ from mifal.templates import has_template, load_template, template_ids
 
 
 def test_template_ids_and_loading():
-    assert template_ids() == ["dev", "input"]
+    assert template_ids() == ["dev", "input", "research"]
     assert has_template("dev") and not has_template("custom")
     assert load_template("custom", {}) is None
     dev = load_template("dev", {"run-tests.sh": 11, "lint.sh": 12})

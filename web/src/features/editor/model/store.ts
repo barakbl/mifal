@@ -105,6 +105,8 @@ export interface EditorState {
   load: (graph: WorkflowGraph) => void
   /** Replace content (e.g. draft restore). Keeps saved baseline; resets history. */
   replaceGraph: (graph: WorkflowGraph) => void
+  /** Apply a proposed graph as one undoable edit (unlike `replaceGraph`, which resets history). */
+  applyGraph: (graph: WorkflowGraph) => void
   /** Mark current (or given) content as the saved baseline. */
   markSaved: (graph?: WorkflowGraph) => void
 }
@@ -371,6 +373,7 @@ export function createEditorStore(
           graph, past: [], future: [], gesture: null, rev: s.rev + 1,
           dirty: ser(graph) !== s.savedJson, selection: { nodes: [], edges: [] },
         })),
+      applyGraph: (graph) => commit({ ...graph }, { selection: { nodes: [], edges: [] } }),
       markSaved: (graph) => {
         const s = get()
         const base = graph ?? s.graph

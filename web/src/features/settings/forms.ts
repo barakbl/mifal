@@ -121,6 +121,9 @@ export function toGlobalForm(g: GlobalSettings): FormValues {
     learn_from_runs: g.learn_from_runs === false ? 'off' : 'on',
     self_update: g.self_update ?? 'notify',
     telegram_enabled: g.chat?.telegram_enabled ? 'on' : 'off',
+    merge_manager: g.merge_manager ? 'on' : 'off',
+    node_name: g.node_name ?? '',
+    auto_take_authors: (g.auto_take_authors ?? []).join(', '),
   }
   for (const k of LIMIT_KEYS) v[k] = toDisplay(SPECS[k], g.limits[k])
   return v
@@ -135,6 +138,7 @@ export function validateGlobal(v: FormValues): FormErrors {
   if (!host || /\s/.test(host)) e.host = 'Enter a host such as 127.0.0.1.'
   const port = Number(v.port.trim())
   if (v.port.trim() === '' || !Number.isInteger(port) || port < 1 || port > 65535) e.port = 'A port between 1 and 65535.'
+  if (!/^([a-z0-9][a-z0-9._-]{0,62})?$/.test(v.node_name.trim())) e.node_name = 'Lowercase letters, digits, dots, dashes and underscores, such as barakbl-laptop.'
   return Object.fromEntries(Object.entries(e).filter(([, x]) => x))
 }
 
@@ -154,6 +158,9 @@ export function fromGlobalForm(v: FormValues, base: GlobalSettings): GlobalSetti
     self_update: (['off', 'notify', 'auto'] as const).find((m) => m === v.self_update) ?? base.self_update,
     self_update_interval_s: base.self_update_interval_s,
     chat: { ...base.chat, telegram_enabled: v.telegram_enabled === 'on' },
+    merge_manager: v.merge_manager === 'on',
+    node_name: v.node_name.trim(),
+    auto_take_authors: v.auto_take_authors.split(/[\s,]+/).filter(Boolean),
   }
 }
 

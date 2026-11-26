@@ -20,8 +20,8 @@ def test_happy_path_to_pr(tmp_path):
         assert rec.pr and rec.pr.number
         names = h.step_names(rec)
         assert names[0] == "01-Start" and names[1] == "02-Planner" and names[2] == "03-Coder"
-        assert names[3] == "04-Run tests" and names[4] == "05-Lint"
-        assert names[5] == "06-Typecheck" and rec.steps[5].status == "skipped"  # phase 6: no typecheck command here
+        assert names[3] == "04-Lint" and names[4] == "05-Typecheck" and rec.steps[4].status == "skipped"  # phase 6: no typecheck command here
+        assert names[5] == "06-Run tests"
         assert {s.node_name for s in rec.steps[6:10]} == {"Code review", "UI review", "UX review", "Security review"}
         assert rec.steps[10].node_name == "All reviews" and rec.steps[10].summary == "4 of 4 approved"
         assert rec.steps[-1].node_name == "Done"
@@ -90,6 +90,25 @@ def test_tests_fail_once_then_pass(tmp_path):
     run(main())
 
 
+def test_lint_fail_returns_to_coder_before_tests_run(tmp_path):
+    async def main():
+        checks = ScriptedChecks({"lint.sh": ["fail", "pass"]})
+        h = Harness(tmp_path, checks=checks)
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert rec.status == "succeeded", rec.error
+        names = [s.node_name for s in rec.steps]
+        assert names.index("Lint") < names.index("Typecheck") < names.index("Run tests")
+        assert names[:4] == ["Start", "Planner", "Coder", "Lint"] and names[4] == "Coder"  # failed lint: no tests yet
+        assert [c.script.name for c in checks.calls][:2] == ["lint.sh", "lint.sh"]  # tests only after lint passed
+        assert rec.retries == {"e_lint_code": 1}
+        await h.rt.stop()
+
+    run(main())
+
+
 def test_retries_exhausted(tmp_path):
     async def main():
         h = Harness(tmp_path, checks=ScriptedChecks({"run-tests.sh": ["fail"]}))
@@ -123,7 +142,7 @@ def test_join_failure_feeds_coder_then_passes(tmp_path):
         coders = [s for s in rec.steps if s.node_name == "Coder"]
         assert len(coders) == 2 and coders[1].via_edge == "e_join_code"
         prompt = (h.paths.step_dir(str(n), 1, coders[1].id) / "prompt.md").read_text()
-        assert "Security review found a problem" in prompt and "Reviewers requested changes (1 blocking)" in prompt
+        assert "Security review found a problem" in prompt and "Reviewers requested changes (1 blocking, 0 should fix)" in prompt
         assert rec.joins["n_join"].arrived == []
         assert any("mifal:changes-requested" in c for c in h.gh.state.calls)
         await h.rt.stop()
@@ -259,6 +278,92 @@ def test_missing_check_script_is_a_fail_outcome(tmp_path):
         assert rec.error.reason == "retries_exhausted"
         tests = [s for s in rec.steps if s.node_name == "Run tests"]
         assert tests and tests[0].summary == "check script missing" and tests[0].outcome == "fail"
+        await h.rt.stop()
+
+    run(main())
+
+
+def finding_rule(node: str, severity: str, verdict: str = "approve", **extra) -> dict:
+    """A fake reviewer rule returning `verdict` with one finding of `severity`."""
+    return {
+        "match": {"node": node, **{k: v for k, v in extra.items() if k == "attempt"}},
+        "structured": {
+            "verdict": verdict, "summary": f"{node} reviewed the whole diff and the tests",
+            "findings": [{"severity": severity, "summary": f"{node} {severity} item", "file": "a.py", "line": 3}],
+        },
+    }
+
+
+def test_approve_with_should_fix_fails_the_join_and_feeds_coder(tmp_path):
+    async def main():
+        h = Harness(tmp_path, responses=[finding_rule("Security review", "should_fix", attempt=1)])
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert rec.status == "succeeded", rec.error
+        sec = [s for s in rec.steps if s.node_name == "Security review"]
+        assert sec[0].verdict == "request_changes" and sec[0].findings.should_fix == 1
+        joins = [s for s in rec.steps if s.node_type == "join"]
+        assert [j.outcome for j in joins] == ["fail", "pass"]
+        coders = [s for s in rec.steps if s.node_name == "Coder"]
+        prompt = (h.paths.step_dir(str(n), 1, coders[1].id) / "prompt.md").read_text()
+        assert "Security review should_fix item" in prompt and "0 blocking, 1 should fix" in prompt
+        # the re-review gets the previous round's findings
+        second = (h.paths.step_dir(str(n), 1, sec[1].id) / "prompt.md").read_text()
+        first = (h.paths.step_dir(str(n), 1, sec[0].id) / "prompt.md").read_text()
+        assert "Your previous review" in second and "Security review should_fix item" in second
+        assert "Your previous review" not in first
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_nice_to_have_only_passes_and_is_listed_on_the_pr(tmp_path):
+    async def main():
+        h = Harness(tmp_path, responses=[finding_rule("Security review", "nice_to_have")])
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert rec.status == "succeeded", rec.error
+        assert [s.outcome for s in rec.steps if s.node_type == "join"] == ["pass"]
+        body = h.gh.state.prs[0].body
+        assert "| Reviewer | Verdict | Blocking | Should fix |" in body
+        assert "### Nice to have" in body and "Security review nice_to_have item" in body
+        assert "Open review findings" not in body
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_should_fix_left_after_last_retry_delivers_with_open_items(tmp_path):
+    async def main():
+        h = Harness(tmp_path, responses=[finding_rule("Security review", "should_fix")])
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert rec.status == "succeeded", rec.error
+        assert [s.outcome for s in rec.steps if s.node_type == "join"] == ["fail"] * 4
+        body = h.gh.state.prs[0].body
+        assert body.index("## Open review findings") < body.index("## Plan") if "## Plan" in body else True
+        assert "Security review should_fix item" in body
+        assert "| Security review | request_changes | 0 | 1 |" in body
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_blocking_left_after_last_retry_still_fails(tmp_path):
+    async def main():
+        h = Harness(tmp_path, responses=[finding_rule("Security review", "blocking", verdict="request_changes")])
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert rec.status == "failed" and rec.error.reason == "retries_exhausted"
+        assert not h.gh.state.prs
         await h.rt.stop()
 
     run(main())

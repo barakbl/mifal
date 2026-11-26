@@ -121,6 +121,7 @@ BLOBS_DIR = "blobs"
 PLANNER_JSON = "planner.json"  # PlannerOutput of a planner step
 RESEARCH_JSON = "research.json"  # ResearchItem[] of a research step
 REVIEW_JSON = "review.json"  # StepReview of a User review step
+RESEARCH_MD = "research.md"  # run folder: the finished research document of a no-PR research run
 AGENTS_DIR = "agents"  # research sub-agents: <step>/agents/NN/
 
 

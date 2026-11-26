@@ -7,6 +7,9 @@ import { api, qk } from '@/lib/api/client'
 import type { UpdateState } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 
+/** poll while applying; give up waiting for the new server after the timeout (tests shorten these) */
+export const restartTiming = { pollMs: 1000, timeoutMs: 60_000 }
+
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
 /** What the banner shows for a state; `null` = nothing (up to date, unavailable, or self-update off). */
@@ -19,7 +22,7 @@ export function bannerModel(s: UpdateState): { tone: 'info' | 'warn' | 'fail'; t
     case 'waiting':
       return { tone: 'info', title: `update waits for ${plural(s.running, 'running run')}`, detail: 'New runs are paused until it is done.' }
     case 'applying':
-      return { tone: 'info', title: `Updating mifal${s.step ? `: ${s.step}` : ''}…` }
+      return { tone: 'info', title: `Updating mifal${s.step ? `: ${s.step}` : ''}…`, detail: s.step === 'restarting' ? 'This page reloads by itself when the new version is up.' : undefined }
     case 'failed':
       return { tone: 'fail', title: 'mifal update failed', detail: s.error ?? undefined }
     case 'done':
@@ -32,24 +35,49 @@ export function bannerModel(s: UpdateState): { tone: 'info' | 'warn' | 'fail'; t
 export function UpdateBanner() {
   const qc = useQueryClient()
   const [open, setOpen] = useState(false)
-  const { data } = useQuery({ queryKey: qk.update, queryFn: api.getUpdate, staleTime: 30_000, retry: false })
-  // the server restarted under us: the UI it serves may have changed, so ask for a reload once it is back
+  // while applying, poll: the event stream dies with the server, so this is how we notice the new one is up
+  const { data } = useQuery({
+    queryKey: qk.update, queryFn: api.getUpdate, staleTime: 30_000, retry: false,
+    refetchInterval: (q) => (q.state.data?.status === 'applying' ? restartTiming.pollMs : false),
+  })
+  // the server restarted under us: a new boot_id means the new version is live, so load its UI
   const restarting = useRef(false)
+  const bootId = useRef<string | null>(null)
   const [restarted, setRestarted] = useState(false)
+  const [stalled, setStalled] = useState(false)
   useEffect(() => {
     if (!data) return
+    if (data.boot_id) {
+      if (bootId.current && data.boot_id !== bootId.current) {
+        bootId.current = data.boot_id
+        window.location.reload()
+        return
+      }
+      bootId.current = data.boot_id
+    }
     if (data.status === 'applying' && data.step === 'restarting') restarting.current = true
     else if (restarting.current && data.status !== 'applying') setRestarted(true)
   }, [data])
+  // the new server did not come back in time: fall back to a manual reload
+  const applying = data?.status === 'applying' && data.step === 'restarting'
+  useEffect(() => {
+    if (!applying) return
+    const t = setTimeout(() => setStalled(true), restartTiming.timeoutMs)
+    return () => { clearTimeout(t); setStalled(false) }
+  }, [applying])
   const apply = useMutation({
     mutationFn: (force: boolean) => api.applyUpdate(force),
     onSuccess: (s) => qc.setQueryData(qk.update, s),
     onError: (e: Error) => toast.error('Could not start the update', { description: e.message }),
   })
   if (!data) return null
-  const model = restarted ? { tone: 'info' as const, title: 'mifal restarted', detail: 'Reload the page to get the new UI.' } : bannerModel(data)
+  const model = restarted
+    ? { tone: 'info' as const, title: 'mifal restarted', detail: 'Reload the page to get the new UI.' }
+    : stalled
+      ? { tone: 'warn' as const, title: 'mifal is taking long to restart', detail: 'Reload the page once the server is back.' }
+      : bannerModel(data)
   if (!model) return null
-  const reload = restarted || (data.status === 'done' && data.needs_reload)
+  const reload = restarted || stalled || (data.status === 'done' && data.needs_reload)
   const busy = apply.isPending || data.status === 'applying'
   return (
     <div
@@ -64,7 +92,7 @@ export function UpdateBanner() {
     >
       <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-3 gap-y-2">
         <span className="shrink-0">
-          {model.tone === 'fail' ? <CircleAlertIcon className="size-4 text-status-fail" /> : busy ? <LoaderCircleIcon className="size-4 animate-spin motion-reduce:animate-none" /> : <DownloadIcon className="size-4 text-brand" />}
+          {model.tone === 'fail' || stalled ? <CircleAlertIcon className="size-4 text-status-fail" /> : busy ? <LoaderCircleIcon className="size-4 animate-spin motion-reduce:animate-none" /> : <DownloadIcon className="size-4 text-brand" />}
         </span>
         <div className="min-w-0 flex-1 basis-56">
           <p className="font-medium" data-testid="update-title">{model.title}</p>

@@ -286,6 +286,12 @@ def _role_default(req: AgentRequest) -> _Base:
     title = m.group(1).strip() if m else "the requested change"
     if req.role == "planner":
         return _planner_default(req, title)
+    if req.role == "researcher" and req.output_schema is None:  # a researcher agent node writes the document
+        return _Base(
+            text=f"# Research: {title}\n\n## Summary\n\nFake research document. Nothing was actually looked up.\n\n"
+                 "## Sources\n\n- https://example.invalid/research/1\n",
+            tool_calls=[{"tool": "WebSearch", "input": {"query": title}, "output": "example.invalid"}],
+        )
     if req.role == "researcher":
         q = _question_of(req) or title
         finding = ResearchFinding(
@@ -340,6 +346,8 @@ def _role_default(req: AgentRequest) -> _Base:
         return _retro_default(req)
     if req.role == "librarian":
         return _librarian_default(req)
+    if req.role == "orchestrator":
+        return _Base(text="", structured=_orchestrator_default(req))
     return _Base(text="", structured=_explorer_output(req.cwd).model_dump(mode="json"),
                  tool_calls=[{"tool": "Glob", "input": {"pattern": "*"}, "output": "README.md"}])
 
@@ -427,9 +435,17 @@ def _draft_chat_default(req: AgentRequest) -> dict[str, Any]:
     title = (m.group(1).strip() if m else "") or "Untitled ticket"
     if title == "(empty)":
         title = "Untitled ticket"
+    ops: list[dict[str, Any]] = []
+    if "# Whiteboard" in req.prompt:
+        ops = [
+            {"kind": "rect", "id": "fake_a", "text": "Idea"},
+            {"kind": "ellipse", "id": "fake_b", "text": "Result"},
+            {"kind": "arrow", "from": "fake_a", "to": "fake_b"},
+        ]
     if "[fake:good]" in req.prompt:
-        return {"reply": "This ticket looks complete. Nothing to change.", "proposal": None}
+        return {"reply": "This ticket looks complete. Nothing to change.", "proposal": None, "board_ops": ops}
     return {
+        "board_ops": ops,
         "reply": "I tidied the title and added acceptance criteria. Please check them.",
         "proposal": {
             "title": f"{title} (reviewed)",
@@ -438,6 +454,54 @@ def _draft_chat_default(req: AgentRequest) -> dict[str, Any]:
             "context": "",
         },
     }
+
+
+_YAML_FENCE_RE = re.compile(r"```yaml\n(.*?)\n```", re.DOTALL)
+
+
+def _workflow_chat_default(req: AgentRequest) -> dict[str, Any]:
+    if "[fake:good]" in req.prompt:
+        return {"reply": "This workflow looks fine. Nothing to change.", "proposal": None}
+    m = _YAML_FENCE_RE.search(req.prompt)
+    graph = yaml.safe_load(m.group(1)) if m else None
+    if "[fake:bad]" in req.prompt and isinstance(graph, dict):  # a proposal with a dangling edge
+        graph["edges"] = [*graph.get("edges", []), {"id": "e_bad", "source": "nope", "target": "nada", "outcome": "done"}]
+    elif isinstance(graph, dict):
+        for node in graph.get("nodes", []):
+            if node.get("type") == "end":
+                node["name"] = f"{node.get('name', 'Done')} (reviewed)"
+                break
+    return {"reply": "I renamed the End node. Apply it if you like.", "proposal": graph}
+
+
+def _orchestrator_default(req: AgentRequest) -> dict[str, Any]:
+    """The run chat. Markers in the conversation: `[fake:retry]`, `[fake:ticket]`, `[fake:delegate]` (one call, then
+    the answer once the agent's answer is in the prompt), `[fake:calls]` (always calls, to test the round cap)."""
+    prompt = req.prompt
+    out: dict[str, Any] = {"reply": "", "calls": [], "actions": []}
+    m = re.search(r"^Run: .*?status: (\w+)", prompt, re.MULTILINE)
+    status = m.group(1) if m else "unknown"
+    answered = "Answers from the agents you called" in prompt
+    if "[fake:calls]" in prompt:
+        out["reply"] = "Still looking."
+        out["calls"] = [{"agent": "researcher", "question": "Why did it fail?"}]
+    elif "[fake:delegate]" in prompt and not answered:
+        out["reply"] = "Let me ask the researcher."
+        out["calls"] = [{"agent": "researcher", "question": "What does the failing code do?"}]
+    elif "[fake:delegate]" in prompt:
+        out["reply"] = "The researcher says: " + prompt.split("# Answers from the agents you called", 1)[1].strip()[:300]
+    elif "[fake:badagent]" in prompt:
+        out["reply"] = "Asking someone."
+        out["calls"] = [{"agent": "coder", "question": "Fix it"}]
+    else:
+        out["reply"] = f"This run is {status}."
+    if "[fake:retry]" in prompt:
+        out["reply"] += " I propose to retry it."
+        out["actions"].append({"type": "retry", "mode": "resume"})
+    if "[fake:ticket]" in prompt:
+        out["reply"] += " I propose a research ticket."
+        out["actions"].append({"type": "open_ticket", "title": "Why does this keep failing", "body": "Please investigate."})
+    return out
 
 
 def _planner_default(req: AgentRequest, title: str) -> _Base:
@@ -451,6 +515,8 @@ def _planner_default(req: AgentRequest, title: str) -> _Base:
         {"tool": "Glob", "input": {"pattern": "**/*"}, "output": "README.md\nsrc/"},
         {"tool": "Read", "input": {"file_path": "README.md"}, "output": "# Project\n"},
     ]
+    if req.ticket == "workflow-chat":  # the workflow editor's chat
+        return _Base(text="", structured=_workflow_chat_default(req))
     if "proposal" in (req.output_schema or {}).get("properties", {}):  # the board's "New ticket" chat
         return _Base(text="", structured=_draft_chat_default(req))
     if not (req.output_schema or {}).get("properties", {}).get("plan_md"):
@@ -470,6 +536,8 @@ def _planner_default(req: AgentRequest, title: str) -> _Base:
             next="research", plan=plan.replace("None.", "Needs research."),
             research_questions=[f"Fake research question {n} for {title}?" for n in (1, 2, 3)],
         )
+    elif "[fake:deep]" in req.prompt and "deep" in options:
+        out.update(next="deep", plan=plan.replace("None.", "Needs a deep investigation."))
     elif "[fake:ask]" in req.prompt and "ask" in options and "Answer:" not in req.prompt:
         out.update(
             next="ask", plan=plan.replace("None.", "Needs answers."),

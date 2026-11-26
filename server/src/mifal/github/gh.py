@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
 from ..runtime.ports import (
     GhBlocker,
+    GhCheck,
     GhComment,
     GhIssue,
     GhIssueDetail,
@@ -18,6 +20,7 @@ from ..runtime.ports import (
     GhReview,
     GhReviewComment,
     GitHubError,
+    GitHubRateLimited,
     LabelSpec,
     RepoInfo,
 )
@@ -90,7 +93,10 @@ class GhCliGitHub:
         except subprocess.TimeoutExpired as e:
             raise GitHubError(f"GitHub request timed out after {self._timeout:g}s ({method} {path})") from e
         if proc.returncode != 0:
-            raise self._error(method, path, proc.stdout, proc.stderr)
+            err = self._error(method, path, proc.stdout, proc.stderr)
+            if isinstance(err, GitHubRateLimited):
+                err.reset_at = self._core_reset()
+            raise err
         text = proc.stdout.strip()
         if not text:
             return None
@@ -125,11 +131,25 @@ class GhCliGitHub:
         text = message or _tail(detail) or "request failed"
         if status == 404:
             return _NotFound(f"GitHub returned HTTP 404 for {method} {path}: {text}")
+        if status in (403, 429, None) and "rate limit" in f"{message} {detail}".lower():
+            return GitHubRateLimited(f"GitHub rate limit exceeded ({method} {path}): {text}")
         if status is not None:
             return GitHubError(f"GitHub returned HTTP {status} for {method} {path}: {text}")
-        if "rate limit" in detail.lower():
-            return GitHubError(f"GitHub rate limit exceeded: {text}")
         return GitHubError(f"gh api {method} {path} failed: {text}")
+
+    def _core_reset(self) -> datetime | None:
+        """When the REST quota refills, if it is used up. `GET rate_limit` itself does not count against it. None when
+        the quota is not empty (a secondary rate limit, which clears within a minute) or the call fails."""
+        try:
+            proc = subprocess.run(
+                [self._gh, "api", "-X", "GET", "rate_limit"], capture_output=True, text=True, timeout=self._timeout, cwd=self._cwd
+            )
+            core = json.loads(proc.stdout)["resources"]["core"]
+            if proc.returncode != 0 or int(core["remaining"]) > 0:
+                return None
+            return datetime.fromtimestamp(int(core["reset"]), timezone.utc)
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+            return None
 
     def _get(self, path: str, paginate: bool = False) -> Any:
         return self._run("GET", path, paginate=paginate)
@@ -186,9 +206,13 @@ class GhCliGitHub:
             url=d.get("html_url") or "",
             state=state,
             head=(d.get("head") or {}).get("ref", ""),
+            head_sha=(d.get("head") or {}).get("sha", "") or "",
+            updated_at=d.get("updated_at") or "",
             base=(d.get("base") or {}).get("ref", ""),
             title=d.get("title") or "",
             body=d.get("body") or "",
+            mergeable=d.get("mergeable"),
+            mergeable_state=d.get("mergeable_state") or "",
         )
 
     # ------------------------------------------------------------------ GitHub protocol
@@ -271,8 +295,11 @@ class GhCliGitHub:
             self.create_comment(number, comment)
         self._run("PATCH", self._repo_path(f"issues/{number}"), {"state": "closed", "state_reason": "completed"})
 
+    def update_issue(self, number: int, title: str, body: str) -> None:
+        self._run("PATCH", self._repo_path(f"issues/{number}"), {"title": title, "body": body})
+
     def find_pr(self, head: str) -> GhPr | None:
-        raw = self._get(self._repo_path(f"pulls?state=all&per_page={_PER_PAGE}&head={quote(f'{self._owner}:{head}', safe='')}"))
+        raw =self._get(self._repo_path(f"pulls?state=all&per_page={_PER_PAGE}&head={quote(f'{self._owner}:{head}', safe='')}"))
         prs = [d for d in raw or [] if (d.get("head") or {}).get("ref") == head]
         if not prs:
             return None
@@ -282,6 +309,12 @@ class GhCliGitHub:
     def create_pr(self, head: str, base: str, title: str, body: str) -> GhPr:
         data = self._run("POST", self._repo_path("pulls"), {"head": head, "base": base, "title": title, "body": body})
         return self._pr(data)
+
+    def get_pr(self, number: int) -> GhPr:
+        return self._pr(self._get(self._repo_path(f"pulls/{number}")))
+
+    def merge_pr(self, number: int, method: str = "squash") -> None:
+        self._run("PUT", self._repo_path(f"pulls/{number}/merge"), {"merge_method": method})
 
     def list_prs(self, head_prefix: str = "mifal/issue-", state: str = "all", limit: int = 100) -> list[GhPr]:
         api_state = "closed" if state == "merged" else state
@@ -294,6 +327,26 @@ class GhCliGitHub:
         if state in ("open", "closed", "merged"):
             prs = [p for p in prs if p.state == state]
         return prs[:limit]
+
+    def list_checks(self, sha: str) -> list[GhCheck]:
+        if not sha:
+            return []
+        out: list[GhCheck] = []
+        runs = self._get(self._repo_path(f"commits/{sha}/check-runs?per_page={_PER_PAGE}"))
+        for d in (runs or {}).get("check_runs") or []:
+            if d.get("status") != "completed":
+                state = "pending"
+            elif d.get("conclusion") in ("success", "neutral", "skipped"):
+                state = "success"
+            else:
+                state = "failure"
+            out.append(GhCheck(name=d.get("name") or "check", state=state, url=d.get("html_url") or ""))  # type: ignore[arg-type]
+        status = self._get(self._repo_path(f"commits/{sha}/status"))
+        for d in (status or {}).get("statuses") or []:
+            raw = d.get("state")
+            state = "success" if raw == "success" else "pending" if raw == "pending" else "failure"
+            out.append(GhCheck(name=d.get("context") or "status", state=state, url=d.get("target_url") or ""))  # type: ignore[arg-type]
+        return out
 
     def list_reviews(self, pr_number: int) -> list[GhReview]:
         raw = self._get(self._repo_path(f"pulls/{pr_number}/reviews?per_page={_PER_PAGE}"), paginate=True)

@@ -94,6 +94,16 @@ describe('BoardPage', () => {
     expect(screen.getByTestId('ticket-save-start')).toBeDisabled()
   })
 
+  it('shows the Merge button only while the merge manager is on', async () => {
+    const { unmount } = setup(makeBoard())
+    expect(await screen.findByTestId('board-new-ticket')).toBeInTheDocument()
+    expect(screen.queryByTestId('board-merge')).toBeNull()
+    expect(screen.queryByTestId('mark-reviewed-7')).toBeNull()
+    unmount()
+    setup({ ...makeBoard(), merge_enabled: true })
+    expect(await screen.findByTestId('board-merge')).toBeInTheDocument()
+  })
+
   it('shows friendly empty states', async () => {
     const b = makeBoard()
     setup({ ...b, cards: [] })
@@ -193,6 +203,9 @@ describe('BoardPage', () => {
     await waitFor(() => expect(screen.getByTestId('issue-sheet-title')).toHaveTextContent('Add dark mode toggle'))
     expect(await screen.findByText('Sounds good')).toBeInTheDocument()
     expect(screen.getByTestId('issue-sheet-send')).toBeInTheDocument()
+    await userEvent.click(screen.getByTestId('issue-sheet-edit'))
+    expect(await screen.findByText('Edit ticket #1')).toBeInTheDocument()
+    expect(screen.getByTestId('ticket-title')).toHaveValue('Add dark mode toggle to the settings page')
   })
 
   it('backlog search narrows the column', async () => {
@@ -211,6 +224,16 @@ describe('BoardPage', () => {
     expect(await screen.findByText(/new issues won’t start/)).toBeInTheDocument()
     expect(screen.getByText(/rate limited/)).toBeInTheDocument()
     expect(screen.getByTestId('banner-resume')).toBeInTheDocument()
+  })
+
+  it('shows a used-up GitHub rate limit as a pause, not a failure', async () => {
+    const b = makeBoard()
+    const msg = "GitHub's API rate limit is used up. Syncing pauses and resumes at 00:17. The limit is shared with your own gh commands and the agents."
+    setup({ ...b, runtime: { ...RUNTIME, sync_error: msg } })
+    expect(await screen.findByText('GitHub sync paused.')).toBeInTheDocument()
+    expect(screen.getByText(/resumes at 00:17/)).toBeInTheDocument()
+    expect(screen.queryByText('GitHub sync failed.')).not.toBeInTheDocument()
+    expect(screen.queryByText('Open settings')).not.toBeInTheDocument()
   })
 
   it('shows onboarding when no workflow is active, and sets up the Development template', async () => {

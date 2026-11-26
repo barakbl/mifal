@@ -10,6 +10,8 @@ import { scrollToStep } from './common'
 import { FlowStrip } from './FlowStrip'
 import { useRun, useRunList } from './hooks'
 import { buildFlow, defaultExpanded, stepHash, stepIdFromHash } from './lib/model'
+import { RunChat } from './RunChat'
+import { ResearchDocument } from './ResearchDocument'
 import { RunHeader } from './RunHeader'
 import { Timeline } from './Timeline'
 
@@ -114,10 +116,13 @@ function RunViewInner({ ticket, seq, onSelectSeq }: RunViewProps) {
   }
   if (!detail) return <RunSkeleton />
   const r = detail.record
+  const isResearch = r.status === 'succeeded' && !!detail.workflow?.nodes.some((n) => n.type === 'end' && n.deliver === false)
 
   return (
     <div className="@container space-y-5" data-testid="run-view" data-run-status={r.status}>
       <RunHeader detail={detail} runs={runs.data ?? []} onSelectSeq={onSelectSeq} onGotoStep={goto} />
+      {isResearch && <ResearchDocument ticket={ticket} seq={seq} />}
+      {r.kind !== 'explore' && <RunChat ticket={ticket} seq={seq} onSelectSeq={onSelectSeq} research={isResearch} />}
       <FlowStrip columns={flow} status={r.status} onSelect={goto} />
       <Tabs value={tab} onValueChange={(v) => setTab(v as 'timeline' | 'activity')}>
         <TabsList variant="line" className="h-8 border-b w-full justify-start rounded-none pb-0.5" aria-label="Run sections">

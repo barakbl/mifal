@@ -10,9 +10,10 @@ import asyncio
 import contextlib
 import json
 import logging
+import shutil
 import time
 from collections.abc import AsyncIterator, Callable
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
 from sqlalchemy import Engine
@@ -25,6 +26,7 @@ from ..graph import load_graph_file, validate_for_activation
 from ..logs import repo_context
 from ..schemas import (
     AnswerReviewRequest,
+    CloseFailedRequest,
     CloseReviewRequest,
     FeedbackRef,
     IssueRef,
@@ -54,9 +56,12 @@ from ..workflows import (
     WorkflowInvalid,
     WorkflowNotFound,
     WorkflowStore,
+    NODE_PREFIX,
     claim_label,
+    claimed_node,
     claimed_workflow,
     dump_graph,
+    node_label,
 )
 from .baseline import BaselineService
 from .build import build_ports
@@ -74,8 +79,10 @@ from .labels import (
     on_success,
     trigger_label,
 )
+from .nodes import claim_issue as claim_node_issue
+from .nodes import release_issue
 from .paths import EXPLORE_TICKET, REVIEW_JSON, RuntimePaths
-from .ports import GhIssueDetail, Ports
+from .ports import GhIssueDetail, GitHubRateLimited, Ports
 from .recovery import copy_step_folders, mark_stopped, plan_resume, recover_interrupted
 from .redact import project_redactor
 from .requests import (
@@ -103,6 +110,10 @@ from .sync import Syncer, apply_issue, pick_default_workflow
 
 log = logging.getLogger("mifal.runtime")
 
+#: how long syncing pauses after a rate limit with no known reset time (GitHub's secondary limits clear within a minute)
+RATE_LIMIT_BACKOFF = timedelta(seconds=60)
+
+MERGE_TICK_S = 60.0  # how often the merge manager checks every active board for PRs it may merge
 SCHEDULER_TICK_S = 1.0
 #: phase 6: an automatic re-verify for the same setup files runs at most once per this many seconds, so a verify that
 #: fails (or cannot fingerprint) never turns every issue run start into another explore run
@@ -139,6 +150,14 @@ class IssueClaimedElsewhere(ValueError):
     def __init__(self, owner: str) -> None:
         super().__init__(f"This issue is claimed by workflow {owner!r}; use \"Move to workflow\" first")
         self.owner = owner
+
+
+class IssueClaimedByNode(ValueError):
+    """Another mifal node holds the issue (HTTP 409 `claimed_by_node`); move it back to Backlog there to release it."""
+
+    def __init__(self, node: str) -> None:
+        super().__init__(f"This issue is taken by mifal node {node!r}; move it to Backlog to release it")
+        self.node = node
 
 
 class ActivationFailed(ValueError):
@@ -182,6 +201,7 @@ class Runtime:
         self.comment_debounce_s = 5.0
         self.watch_interval_s = 1.0
         self.tick_s = SCHEDULER_TICK_S
+        self.merge_tick_s = MERGE_TICK_S
 
         self._lock_info: LockInfo | None = None
         self._external: LockInfo | None = None
@@ -202,6 +222,8 @@ class Runtime:
         self._issue_touched: dict[int, float] = {}
         self._syncer = Syncer(self)
         self._sync_error: str | None = None
+        #: GitHub's API rate limit is used up: no sync pass (manual or polled) talks to GitHub before this time
+        self._sync_paused_until: datetime | None = None
         #: set by the hub: a sync pass saw an issue close (usually a merged PR) -> self-update looks for new commits
         self.on_issue_closed: Callable[[], None] | None = None
         self._workflow_error: str | None = None
@@ -261,7 +283,11 @@ class Runtime:
                 self._lock_info = info
                 await asyncio.to_thread(self.index.reindex)
                 recover_interrupted(self.paths, self.index)
-                self._loops = [asyncio.create_task(self._sync_loop()), asyncio.create_task(self._scheduler_loop())]
+                self._loops = [
+                    asyncio.create_task(self._sync_loop()),
+                    asyncio.create_task(self._scheduler_loop()),
+                    asyncio.create_task(self._merge_loop()),
+                ]
                 log.info("runtime started (%s) for %s", self.mode, self.project.root)
             else:
                 self._external = info
@@ -291,6 +317,9 @@ class Runtime:
         for key in list(self._run_tasks):  # a done callback that has not run yet must still return its slot
             self._run_done(key)
         self._loops, self._run_tasks, self._executors = [], {}, {}
+        from .. import merge_manager  # local: merge_manager -> board -> this module
+
+        merge_manager.cancel_waits(self.project)
         # retros of finished runs and baseline prefetches: cheap, best effort, never left running past a stop
         background = list(self._background)
         pending = getattr(self._baseline, "background_tasks", None)  # a stub baseline has none
@@ -469,12 +498,15 @@ class Runtime:
         try:
             yield
         finally:
-            left = self._issue_busy.get(number, 1) - 1
-            if left > 0:
-                self._issue_busy[number] = left
-            else:
-                self._issue_busy.pop(number, None)
-            self._issue_touched[number] = time.monotonic()
+            self._issue_done(number)
+
+    def _issue_done(self, number: int) -> None:
+        left = self._issue_busy.get(number, 1) - 1
+        if left > 0:
+            self._issue_busy[number] = left
+        else:
+            self._issue_busy.pop(number, None)
+        self._issue_touched[number] = time.monotonic()
 
     def sync_may_touch(self, number: int, pass_started: float) -> bool:
         """False while a mutation is changing the issue, or when one finished after the sync pass took its GitHub
@@ -592,6 +624,8 @@ class Runtime:
     async def sync_now(self) -> RuntimeStatus:
         if self._external is not None or not self._started:
             return self.status()
+        if self._sync_paused_until is not None and datetime.now(timezone.utc) < self._sync_paused_until:
+            return self.status()  # each call would fail anyway; the error already says when syncing resumes
         async with self._sync_lock:
             try:
                 gh = self.ports.github
@@ -600,9 +634,20 @@ class Runtime:
                         self._repo = (await asyncio.to_thread(gh.repo)).full_name
                     await self._syncer.run()
                     self._sync_error = None
+                    self._sync_paused_until = None
                     set_setting(self.engine, LAST_SYNC_AT, iso(datetime.now(timezone.utc)))
             except WorkflowInactive as exc:
                 self._workflow_error = str(exc)
+            except GitHubRateLimited as exc:
+                now = datetime.now(timezone.utc)
+                until = exc.reset_at if exc.reset_at is not None and exc.reset_at > now else now + RATE_LIMIT_BACKOFF
+                self._sync_paused_until = until + timedelta(seconds=5)  # GitHub's clock and ours differ a little
+                resumes = self._sync_paused_until.astimezone().strftime("%H:%M")
+                log.warning("GitHub rate limit reached; syncing pauses until %s: %s", resumes, exc)
+                self._sync_error = (
+                    f"GitHub's API rate limit is used up. Syncing pauses and resumes at {resumes}. "
+                    "The limit is shared with your own gh commands and the agents."
+                )
             except Exception as exc:  # the loop must survive anything GitHub or git throws
                 log.warning("sync failed: %s", exc)
                 self._sync_error = str(exc) or type(exc).__name__
@@ -614,7 +659,98 @@ class Runtime:
     async def _sync_loop(self) -> None:
         while True:
             await self.sync_now()
-            await asyncio.sleep(load_settings(self.project).poll_interval_s)
+            delay: float = load_settings(self.project).poll_interval_s
+            if self._sync_paused_until is not None:
+                delay = max(delay, (self._sync_paused_until - datetime.now(timezone.utc)).total_seconds())
+            await asyncio.sleep(delay)
+
+    # ---- merge manager ----------------------------------------------------------------------
+
+    async def _merge_loop(self) -> None:
+        """Owner only: about once a minute the merge manager runs on every active board."""
+        while True:
+            with repo_context(self.repo_key):
+                await self._merge_tick()
+            await asyncio.sleep(self.merge_tick_s)
+
+    async def _merge_tick(self) -> None:
+        """One pass: merge what each board's rules allow and whose checks are green. A PR with failing or pending
+        checks, conflicts or a missing review is left alone; the outcome is kept per task and shown on the board.
+        No-op while the global switch is off. Never raises (except cancellation)."""
+        from .. import merge_manager  # local: merge_manager -> board -> this module
+
+        try:
+            if not merge_manager.enabled(self.project) or self.ports.github is None:
+                if merge_manager.clear_conflict_hold(self.engine):  # nothing would release the hold any more
+                    self._wake.set()
+                return
+            changed = False
+            for meta in self.active_workflows():
+                try:
+                    result = await asyncio.to_thread(
+                        merge_manager.run, self.project, self.engine, self, meta.id, None, self.bus
+                    )
+                except (merge_manager.MergeBusy, merge_manager.MergeOff, merge_manager.MergeUnavailable,
+                        WorkflowInactive, WorkflowNotFound) as exc:
+                    log.debug("auto-merge skipped for %s: %s", meta.id, exc)
+                    continue
+                except Exception:
+                    log.exception("auto-merge failed for workflow %s", meta.id)
+                    continue
+                changed = changed or bool(result.outcomes)
+                for outcome in result.outcomes:
+                    if outcome.outcome == "conflict" and await self._resolve_conflict(meta.id, outcome):
+                        outcome.outcome = "resolving"
+                        outcome.detail = "Resolving the merge conflict automatically."
+                        merge_manager.remember_outcomes(self.engine, [outcome])
+            if changed:
+                self.bus.board()
+        except Exception:
+            log.exception("auto-merge tick failed")
+
+    async def _resolve_conflict(self, workflow_id: str, outcome: Any) -> bool:
+        """Start a conflict run for the task whose PR conflicts. True when one was queued. Never raises."""
+        try:
+            return await self.start_conflict_run(outcome.number, outcome.pr, workflow_id)
+        except Exception:
+            log.exception("could not start the conflict run for #%s", outcome.number)
+            return False
+
+    async def start_conflict_run(self, number: int, pr_number: int, workflow_id: str | None = None) -> bool:
+        """Queue a feedback run of kind `conflict` for the task's PR: the Coder resolves the merge of the base branch,
+        then Lint, Typecheck, Tests and the reviews run again and the result is pushed to the same PR. Holds back
+        fresh queued tasks until the PR is merged (`merge_manager.active_conflict_holds`). Refused (False) when the
+        task's latest run is not finished, the PR head was already tried, or another conflict is being resolved."""
+        from .. import merge_manager
+
+        github = self.ports.github
+        if github is None:
+            return False
+        latest = self.index.latest_for_issue(number)
+        if latest is None or latest.status != "succeeded":
+            return False
+        if merge_manager.active_conflict_holds(self.engine, self.index):
+            return False  # one conflict at a time (a hold of this task means its run has not ended in a merge yet)
+        workflow_id = latest.workflow_id or workflow_id
+        if workflow_id is None:
+            return False
+        head_sha = (await asyncio.to_thread(github.get_pr, pr_number)).head_sha
+        if merge_manager.tried_sha(self.engine, number) == head_sha:
+            return False  # one automatic attempt per PR head: a failed one is for a person to take over
+        detail = await asyncio.to_thread(github.get_issue, number)
+        feedback = FeedbackRef(
+            kind="conflict", pr_number=pr_number, review_id=0, reviewer="mifal merge manager",
+            submitted_at=now_iso(),
+        )
+        async with self.issue_guard(number):
+            try:
+                record = self.create_run("feedback", str(number), detail, workflow_id=workflow_id, feedback=feedback)
+            except (WorkflowInactive, WorkflowNotFound) as exc:
+                log.info("no conflict run for #%s: %s", number, exc)
+                return False
+        merge_manager.remember_try(self.engine, number, head_sha)
+        merge_manager.set_conflict_hold(self.engine, number, pr_number, record.seq)
+        return True
 
     # ---- scheduler ------------------------------------------------------------------------
 
@@ -650,6 +786,11 @@ class Runtime:
         row = rows.get(int(record.ticket)) if record.ticket.isdigit() else None
         return row is not None and row.blocked_open > 0
 
+    @staticmethod
+    def _fresh_issue_run(record: RunRecord) -> bool:
+        """A queued run that has not started yet and would open a new PR (not a feedback, review or resumed run)."""
+        return record.kind == "issue" and record.status == "queued" and not record.started_at
+
     def _schedule(self) -> None:
         key = self.repo_key
         if self.is_paused():
@@ -658,9 +799,13 @@ class Runtime:
         room = load_settings(self.project).max_concurrent - len(self._run_tasks)
         with Session(self.engine) as s:
             rows = {r.number: r for r in s.exec(select(IssueRow)).all()}
+        from .. import merge_manager
+
+        held = merge_manager.active_conflict_holds(self.engine, self.index)
         candidates = [
             r for r in self.index.active()
             if (r.ticket, r.seq) not in self._run_tasks and not self._blocked(r, rows)
+            and not (held and self._fresh_issue_run(r))
         ]
         wanted = min(len(candidates), room)
         if wanted <= 0:
@@ -682,9 +827,7 @@ class Runtime:
                 graph = load_graph_file(self.paths.run_snapshot(record.ticket, record.seq))
             except (WorkflowInvalid, OSError) as exc:
                 self._end_unstarted(record, "invalid_workflow", f"The run's workflow snapshot is unusable: {exc}")
-                task = asyncio.create_task(self._relabel_failed(record))
-                self._bg.add(task)
-                task.add_done_callback(self._bg.discard)
+                self._relabel_failed_soon(record)
                 return False
         env = self._exec_env()
         executor = RunExecutor(env, record, graph)
@@ -742,6 +885,25 @@ class Runtime:
         record.labels = [h for h in record.labels if h not in remove]
         save_record(self.paths, record)
 
+    def _relabel_failed_soon(self, record: RunRecord) -> None:
+        """Relabel a run that failed before it started, in the background. The issue is marked busy right away (not
+        when the task first runs): a sync pass in between saw the trigger label and no active run, and queued it again.
+        """
+        number = record.issue.number if record.issue is not None else None
+        if number is not None:
+            self._issue_busy[number] = self._issue_busy.get(number, 0) + 1
+
+        async def relabel() -> None:
+            try:
+                await self._relabel_failed(record)
+            finally:
+                if number is not None:
+                    self._issue_done(number)
+
+        task = asyncio.create_task(relabel())
+        self._bg.add(task)
+        task.add_done_callback(self._bg.discard)
+
     async def _relabel_failed(self, record: RunRecord) -> None:
         gh = self.ports.github
         if gh is None or record.issue is None or record.kind == "review":  # a rerun never touches labels
@@ -792,6 +954,8 @@ class Runtime:
             )
         elif req.action == "close_review" and req.number is not None:
             await self.close_review(req.number, CloseReviewRequest.model_validate(req.payload or {}))
+        elif req.action == "close_failed" and req.number is not None:
+            await self.close_failed(req.number, CloseFailedRequest.model_validate(req.payload or {}))
 
     async def _observer_loop(self) -> None:
         last = self.index.last_update()
@@ -1087,6 +1251,11 @@ class Runtime:
             on_github = claimed_workflow(detail.labels)
             if on_github and on_github != workflow_id and self.store.exists(on_github):
                 raise IssueClaimedElsewhere(on_github)
+            node = load_settings(self.project).node_name
+            if node:  # several nodes share the repo: take the issue first (a manual move ignores the allowed list)
+                if not await asyncio.to_thread(claim_node_issue, gh, number, node):
+                    raise IssueClaimedByNode(claimed_node(detail.labels) or "another node")
+                detail = await asyncio.to_thread(gh.get_issue, number)
             await asyncio.to_thread(gh.add_labels, number, [trigger, claim_label(workflow_id)])
             self._place_in_ready(detail, trigger, req.before, workflow_id)
             if self._external is None and self._active_run(number) is None:
@@ -1107,6 +1276,10 @@ class Runtime:
         remove += [x for x in detail.labels if x.startswith("mifal:wf:")]
         remove = list(dict.fromkeys(remove))
         await asyncio.to_thread(gh.remove_labels, number, remove)
+        node = load_settings(self.project).node_name
+        if node:  # back to Backlog ends every node's claim (this is also how a dead node's claim is released)
+            await asyncio.to_thread(release_issue, gh, number, node, detail.labels)
+            remove += [x for x in detail.labels if x.startswith(NODE_PREFIX)]
         self._set_claim(number, None, remove=remove, ready=False)
         self.bus.board()
         return previous
@@ -1269,6 +1442,9 @@ class Runtime:
             claim = record.workflow_id
             if claim:
                 remove.append(claim_label(claim))
+            node = load_settings(self.project).node_name
+            if node:
+                remove.append(node_label(node))
             try:
                 await asyncio.to_thread(gh.remove_labels, number, remove)
                 if add:
@@ -1301,3 +1477,54 @@ class Runtime:
                 await comment.flush()
         self._wake.set()
         return summarize(record)
+
+    async def close_failed(self, number: int, req: CloseFailedRequest) -> None:
+        """Close a failed (or cancelled) task: log the optional reason, close the GitHub issue and delete every local
+        trace of the task. `LookupError` (no run), `ValueError` (not failed)."""
+        def check() -> RunRecord:
+            latest = self.index.latest_for_issue(number)
+            if latest is None:
+                raise LookupError(f"issue #{number} has no run")
+            if latest.status not in ("failed", "cancelled"):
+                raise ValueError(f"issue #{number} did not fail (its latest run is {latest.status})")
+            return latest
+
+        latest = check()
+        reason = " ".join(req.reason.split())  # one line: no forged log lines
+        if self._external is not None:
+            write_request(self.paths, "close_failed", number=number, payload={"reason": reason})
+            return
+        gh = self.ports.github
+        if gh is None:
+            raise GitHubNotConfigured()
+        async with self.issue_guard(number):
+            latest = check()  # re-read: a retry may have started while we waited
+            await asyncio.to_thread(gh.close_issue, number)  # first: a failure leaves the task intact
+            message = f"Closed from mifal: {reason}" if reason else "Closed from mifal (no reason given)"
+            append_event(self.paths, latest.ticket, latest.seq, "run.finished", message, status=latest.status)
+            remove = [claim_label(latest.workflow_id)] if latest.workflow_id else []
+            node = load_settings(self.project).node_name
+            if node:
+                remove.append(node_label(node))
+            if remove:
+                try:
+                    await asyncio.to_thread(gh.remove_labels, number, remove)
+                except Exception as exc:  # noqa: BLE001 - the issue is closed; labels are cosmetic
+                    log.warning("could not update labels of closed #%s: %s", number, exc)
+            ticket = str(number)
+            worktree = self.paths.worktree(ticket)
+            git = self.ports.git
+            if git is not None and worktree.exists():
+                try:
+                    await asyncio.to_thread(git.remove_worktree, worktree)
+                except Exception as exc:  # noqa: BLE001 - the folder is removed below either way
+                    log.warning("could not remove worktree of #%s: %s", number, exc)
+            self.index.remove_ticket(ticket)
+            with Session(self.engine) as s:
+                row = s.get(IssueRow, number)
+                if row is not None:
+                    s.delete(row)
+                    s.commit()
+            await asyncio.to_thread(shutil.rmtree, self.paths.ticket_dir(ticket), ignore_errors=True)
+            self.bus.board()
+        self._wake.set()

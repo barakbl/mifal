@@ -19,3 +19,13 @@ describe('markdown preview', () => {
     expect(screen.getByText('code').tagName).toBe('CODE')
   })
 })
+
+describe('MarkdownPreview tables and links', () => {
+  it('renders a GFM table and clickable http(s) links, not other schemes', () => {
+    const md = '| A | B |\n| --- | --- |\n| [x](https://e.com/a) | https://e.com/b |\n\n[bad](javascript:alert(1))'
+    const { container } = render(<MarkdownPreview source={md} />)
+    expect(container.querySelectorAll('th')).toHaveLength(2)
+    const links = [...container.querySelectorAll('a')].map((a) => a.getAttribute('href'))
+    expect(links).toEqual(['https://e.com/a', 'https://e.com/b'])
+  })
+})

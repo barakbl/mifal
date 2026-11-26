@@ -3,7 +3,7 @@
 
 export type NodeType = 'start' | 'agent' | 'check' | 'join' | 'end' | 'research' | 'review'
 /** phase 5 (docs/research-review.md): research / ask (planner), no_changes (coder), answered (review) */
-export type Outcome = 'done' | 'pass' | 'fail' | 'research' | 'ask' | 'no_changes' | 'answered'
+export type Outcome = 'done' | 'pass' | 'fail' | 'research' | 'ask' | 'no_changes' | 'answered' | 'deep'
 
 /**
  * Outcomes each node type can emit. `end` emits nothing.
@@ -12,7 +12,7 @@ export type Outcome = 'done' | 'pass' | 'fail' | 'research' | 'ask' | 'no_change
 export const NODE_OUTCOMES: Record<NodeType, Outcome[]> = {
   start: ['done'],
   /** which agent outcomes are valid depends on the agent's role: ROLE_OUTCOMES */
-  agent: ['done', 'research', 'ask', 'no_changes'],
+  agent: ['done', 'research', 'ask', 'no_changes', 'deep'],
   check: ['pass', 'fail'],
   join: ['pass', 'fail'],
   end: [],
@@ -22,7 +22,7 @@ export const NODE_OUTCOMES: Record<NodeType, Outcome[]> = {
 
 /** phase 5: agent outcomes by resolved role (planner may research/ask, coder may report no_changes) */
 export const ROLE_OUTCOMES: Record<AgentRole, Outcome[]> = {
-  planner: ['done', 'research', 'ask'],
+  planner: ['done', 'research', 'ask', 'deep'],
   coder: ['done', 'no_changes'],
   reviewer: ['done'],
   explorer: ['done'],
@@ -31,6 +31,7 @@ export const ROLE_OUTCOMES: Record<AgentRole, Outcome[]> = {
   repairer: ['done'],
   retro: ['done'],
   librarian: ['done'],
+  orchestrator: ['done'],
 }
 
 /** phase 5: reasoning effort (Agent SDK EffortLevel); null = not passed (model default) */
@@ -80,6 +81,8 @@ export interface JoinNode extends BaseNode {
 export interface EndNode extends BaseNode {
   type: 'end'
   final_label: string | null
+  /** false: a research end, no push and no PR; the last agent's output becomes the research document */
+  deliver?: boolean
 }
 /** phase 5: a swarm of researcher agents, one per question of the planner step that reached it */
 export interface ResearchNode extends BaseNode {
@@ -161,7 +164,7 @@ export type StepStatus =
 export type RunKind = 'issue' | 'feedback' | 'explore' | 'review'
 export type Verdict = 'approve' | 'request_changes'
 export type FindingSeverity = 'blocking' | 'should_fix' | 'nice_to_have'
-export type AgentRole = 'planner' | 'coder' | 'reviewer' | 'explorer' | 'researcher' | 'repairer' | 'retro' | 'librarian'
+export type AgentRole = 'planner' | 'coder' | 'reviewer' | 'explorer' | 'researcher' | 'repairer' | 'retro' | 'librarian' | 'orchestrator'
 export type RuntimeState = 'running' | 'paused' | 'external' | 'stopped'
 
 export const TICKET_RE = /^(explore|[0-9]{1,9})$/
@@ -185,11 +188,11 @@ export interface RunError {
 export interface IssueRef { number: number; title: string; url: string }
 export interface PrRef { number: number; url: string }
 export interface RunRef { ticket: string; seq: number; from_step: string | null }
-export interface FeedbackRef { pr_number: number; review_id: number; reviewer: string; submitted_at: string }
+export interface FeedbackRef { kind?: 'review' | 'conflict'; pr_number: number; review_id: number; reviewer: string; submitted_at: string }
 
 // ---- phase 5: planner / research / review (docs/research-review.md) ----
 export type RiskLevel = 'low' | 'medium' | 'high'
-export type PlannerNext = 'code' | 'research' | 'ask'
+export type PlannerNext = 'code' | 'research' | 'ask' | 'deep'
 /** environment: phase 6 (docs/repo-knowledge.md §6) */
 export type ReviewKind = 'questions' | 'verify' | 'approval' | 'environment'
 export const MAX_PLANNER_QUESTIONS = 10
@@ -564,6 +567,33 @@ export interface BoardCard {
   blocked_waiting?: boolean
   /** A blocked by B and B by A, both open */
   dependency_loop?: boolean
+  /** merge manager: a person marked the task reviewed */
+  merge_reviewed?: boolean
+  /** merge manager: outcome of its last check of this card's PR */
+  merge_state?: MergeOutcomeKind | null
+}
+
+export type MergeMethod = 'merge' | 'squash' | 'rebase'
+export type MergeRule = 'auto' | 'review'
+export type MergeOutcomeKind =
+  | 'merged' | 'needs_review' | 'conflict' | 'resolving' | 'checks' | 'pending' | 'blocked' | 'behind' | 'draft' | 'unknown' | 'error'
+export interface MergeRules {
+  method: MergeMethod
+  levels: Record<RiskLevel, MergeRule>
+  /** GitHub logins whose issues may auto-merge; everyone else's need a review mark. Empty = nothing auto-merges */
+  auto_authors: string[]
+  /** when running checks are the only blocker, re-check in the background and merge once they pass (default off) */
+  wait_for_checks?: boolean
+}
+export interface MergeOutcome {
+  number: number
+  pr: number
+  outcome: MergeOutcomeKind
+  detail: string
+}
+export interface MergeRunResult {
+  workflow: string
+  outcomes: MergeOutcome[]
 }
 
 export type SetupNeed =
@@ -595,6 +625,8 @@ export interface Board {
   cards: BoardCard[]
   runtime: RuntimeStatus
   synced_at: string | null
+  /** the merge manager is on (global setting); absent = off */
+  merge_enabled?: boolean
 }
 
 export interface IssueComment { author: string | null; body: string; created_at: string }
@@ -646,6 +678,7 @@ export interface ClaimIssueRequest { workflow: string }
 
 /** "New ticket" on the board: `start` claims it for `workflow` (lands in Ready), otherwise it stays in the Backlog */
 export interface CreateIssueRequest { title: string; body: string; start: boolean; workflow?: string | null }
+export interface UpdateIssueRequest { title: string; body: string }
 export interface CreatedIssue { number: number; url: string; started: boolean; workflow: string | null }
 export interface DraftChatMessage { role: 'user' | 'assistant'; content: string }
 export interface DraftProposal { title: string; summary: string; acceptance: string[]; context: string }
@@ -655,9 +688,33 @@ export interface DraftChatRequest {
   acceptance: string[]
   context: string
   messages: DraftChatMessage[]
+  board?: BoardPayload
 }
-export interface DraftChatResponse { reply: string; proposal: DraftProposal | null }
-export interface RetryRequest { mode: 'scratch' | 'resume' }
+/** One whiteboard element as the bot reads it; freehand strokes and pictures are only counted (`count`) */
+export interface BoardElement {
+  id: string; type: string; text?: string; x: number; y: number; w: number; h: number; color?: string
+  from?: string; to?: string; count?: number
+}
+export interface BoardPayload { elements: BoardElement[]; image_png_b64?: string | null }
+/** A shape the bot adds to the board; arrows join other ops (or board elements) by id */
+export interface BoardOp {
+  kind: 'rect' | 'ellipse' | 'diamond' | 'text' | 'arrow'
+  id?: string | null; x?: number | null; y?: number | null; w?: number | null; h?: number | null
+  text?: string; color?: string | null; from?: string | null; to?: string | null
+}
+export interface DraftChatResponse { reply: string; proposal: DraftProposal | null; board_ops?: BoardOp[] }
+/** the workflow editor's chat: the client sends the graph it is editing; `proposal` is a complete edited graph to apply */
+export interface WorkflowChatRequest { graph: WorkflowGraph; messages: DraftChatMessage[] }
+export interface WorkflowChatResponse { reply: string; proposal: WorkflowGraph | null }
+export interface RetryRequest { mode: 'scratch' | 'resume'; from_seq?: number | null }
+
+/** The run page's chat: the orchestrator answers and may propose actions, which the person confirms */
+export interface RunChatMessage { role: 'user' | 'assistant'; content: string }
+export type RunChatAction =
+  | { type: 'retry'; mode: 'scratch' | 'resume'; from_seq: number | null }
+  | { type: 'open_ticket'; title: string; body: string }
+export interface RunChatRequest { messages: RunChatMessage[] }
+export interface RunChatResponse { reply: string; actions: RunChatAction[] }
 
 export interface ValidationIssue {
   severity: 'error' | 'warning'
@@ -722,6 +779,12 @@ export interface GlobalSettings {
   self_update_interval_s: number
   /** chat integrations (docs/chat.md); the bot token and allow-list live in the env, not here */
   chat: ChatSettings
+  /** the board merge manager; off by default (it merges PRs on GitHub) */
+  merge_manager: boolean
+  /** this machine's name when several mifal nodes share a repo; '' = one node, no claiming */
+  node_name: string
+  /** issue authors (GitHub login or email) whose Ready tasks a node takes by itself */
+  auto_take_authors: string[]
 }
 
 export interface ChatSettings {
@@ -778,6 +841,8 @@ export interface UpdateState {
   running: number
   step: string | null
   error: string | null
+  /** one per server process: a change means the restarted server is up */
+  boot_id: string | null
 }
 
 /** null = inherit the global value */

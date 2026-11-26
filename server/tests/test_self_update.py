@@ -535,3 +535,95 @@ def test_failed_update_stays_visible_and_can_be_retried(repos, tools):
 
     run(go())
     assert u.state().status == "done"
+
+
+# ---- restart now -------------------------------------------------------------------------------
+
+
+def restart_now(u: SelfUpdater):
+    async def go():
+        await u.apply(restart=True)
+        await settle(u)
+        return u.state()
+
+    return run(go())
+
+
+def test_restart_when_up_to_date_restarts_without_pulling(repos, tools):
+    u = make(repos)
+    st = restart_now(u)
+    assert u.restarts == [1] and tools.calls == [] and u.smokes == []
+    assert st.status == "applying" and st.step == "restarting"
+    marker = json.loads((u.hub.home.root / MARKER_NAME).read_text())
+    assert marker["paused"] == ["r"]
+
+
+def test_restart_pulls_and_restarts_even_for_web_only_change(repos, tools):
+    checkout, up = repos
+    push(up, {"web/src/a.ts": "2"}, "ui")
+    u = make(repos)
+    restart_now(u)
+    assert u.restarts == [1]
+    assert tools.calls and tools.calls[0][:3] == ["npm", "run", "build"]
+    assert git(checkout, "rev-parse", "HEAD") == git(checkout, "rev-parse", "origin/main")
+
+
+def test_restart_does_not_wait_for_running_runs(repos, tools):
+    u = make(repos, {"r": FakeRuntime(running=3)})
+    restart_now(u)
+    assert u.restarts == [1]
+
+
+def test_restart_refused_when_blocked_or_unavailable(repos, tools):
+    checkout, up = repos
+    push(up, {"web/src/a.ts": "2"}, "ui")
+    git(checkout, "checkout", "-b", "feature")
+    u = make(repos)
+    with pytest.raises(SelfUpdater.NotApplicable):
+        run(u.apply(restart=True))
+    off = make(repos, mode="off")
+    with pytest.raises(SelfUpdater.NotApplicable):
+        run(off.apply(restart=True))
+    assert u.restarts == [] and off.restarts == []
+
+
+def test_restart_build_failure_resumes_and_does_not_restart(repos, tools):
+    _, up = repos
+    push(up, {"web/src/a.ts": "2"}, "ui")
+    tools.fail_build = True
+    rt = FakeRuntime()
+    u = make(repos, {"r": rt})
+    st = restart_now(u)
+    assert st.status == "failed" and u.restarts == [] and not rt.paused
+
+
+def test_boot_id_is_stable_and_published(repos):
+    u = make(repos)
+    assert u.state().boot_id and u.state().boot_id == u.state().boot_id == self_update.BOOT_ID
+
+
+def test_progress_steps_in_order(repos, tools):
+    _, up = repos
+    push(up, {"server/src/x.py": "2", "web/src/a.ts": "2"}, "both")
+    u = make(repos)
+    steps: list[str | None] = []
+    orig = u._set
+
+    def spy(state):
+        steps.append(state.step)
+        orig(state)
+
+    u._set = spy  # type: ignore[method-assign]
+    restart_now(u)
+    seen = [x for i, x in enumerate(steps) if x and x not in steps[:i]]
+    assert seen == ["pausing runs", "updating", "pulling main", "building UI", "checking new code", "restarting"]
+
+
+def test_api_restart_flag(repos, tools, tmp_path):
+    app = create_app(start_runtime=False, web_dist=tmp_path)
+    hub = app.state.hub
+    hub.updater = make(repos)
+    hub.updater.hub = hub
+    with TestClient(app) as c:
+        assert c.post("/api/update/apply", json={"restart": True}).status_code == 202
+        assert c.get("/api/update").json()["boot_id"]

@@ -1,0 +1,95 @@
+import { screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { api } from '@/lib/api/client'
+import { RunChat } from './RunChat'
+import { renderWithProviders } from './testUtils'
+
+vi.mock('@/lib/api/client', async (orig) => {
+  const mod = await orig<typeof import('@/lib/api/client')>()
+  return { ...mod, api: { runChat: vi.fn(), retryIssue: vi.fn(), createIssue: vi.fn() } }
+})
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+
+const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
+
+async function openChat(onSelectSeq = vi.fn()) {
+  renderWithProviders(<RunChat ticket="42" seq={1} onSelectSeq={onSelectSeq} />)
+  await userEvent.click(screen.getByTestId('run-chat-open'))
+  return onSelectSeq
+}
+async function say(text: string) {
+  await userEvent.type(screen.getByLabelText('Message'), text)
+  await userEvent.click(screen.getByLabelText('Send'))
+}
+
+describe('RunChat', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('sends the conversation and shows the reply', async () => {
+    m.runChat.mockResolvedValueOnce({ reply: 'The coder step failed.', actions: [] })
+    await openChat()
+    await say('what failed?')
+    expect(await screen.findByText('The coder step failed.')).toBeInTheDocument()
+    expect(m.runChat).toHaveBeenCalledWith('test', '42', 1, { messages: [{ role: 'user', content: 'what failed?' }] })
+    m.runChat.mockResolvedValueOnce({ reply: 'More.', actions: [] })
+    await say('and then?')
+    await screen.findByText('More.')
+    expect(m.runChat.mock.calls[1][3].messages.map((x: { role: string }) => x.role)).toEqual(['user', 'assistant', 'user'])
+  })
+
+  it('confirming a retry calls retryIssue and switches to the new run', async () => {
+    m.runChat.mockResolvedValue({ reply: 'Retry?', actions: [{ type: 'retry', mode: 'resume', from_seq: null }] })
+    m.retryIssue.mockResolvedValue({ seq: 2 })
+    const onSelectSeq = await openChat()
+    await say('retry it')
+    expect(m.retryIssue).not.toHaveBeenCalled() // nothing runs before the click
+    await userEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(m.retryIssue).toHaveBeenCalledWith('test', 42, { mode: 'resume' }))
+    await waitFor(() => expect(onSelectSeq).toHaveBeenCalledWith(2))
+    expect(await screen.findByText('Run 2 queued')).toBeInTheDocument()
+  })
+
+  it('confirming a ticket creates a backlog issue', async () => {
+    m.runChat.mockResolvedValue({ reply: 'Ticket?', actions: [{ type: 'open_ticket', title: 'Research: why', body: 'dig' }] })
+    m.createIssue.mockResolvedValue({ number: 7, url: 'https://example.invalid/7', started: false, workflow: null })
+    await openChat()
+    await say('open a ticket')
+    await userEvent.click(await screen.findByRole('button', { name: 'Open ticket' }))
+    await waitFor(() => expect(m.createIssue).toHaveBeenCalledWith('test', { title: 'Research: why', body: 'dig', start: false }))
+    expect(await screen.findByText('Opened #7')).toBeInTheDocument()
+  })
+
+  it('a research run offers research suggestions and creates a ticket from a proposal', async () => {
+    m.runChat.mockResolvedValue({ reply: 'Two tickets.', actions: [{ type: 'open_ticket', title: 'Adopt tokens', body: 'context' }] })
+    m.createIssue.mockResolvedValue({ number: 9, url: 'https://example.invalid/9', started: false, workflow: null })
+    renderWithProviders(<RunChat ticket="42" seq={1} onSelectSeq={vi.fn()} research />)
+    await userEvent.click(screen.getByRole('button', { name: /Chat about this research/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Create tickets from this research' }))
+    expect(await screen.findByText('Create a ticket')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Open ticket' }))
+    await waitFor(() => expect(m.createIssue).toHaveBeenCalledWith('test', { title: 'Adopt tokens', body: 'context', start: false }))
+  })
+
+  it('dismissing an action does nothing', async () => {
+    m.runChat.mockResolvedValue({ reply: 'Retry?', actions: [{ type: 'retry', mode: 'scratch', from_seq: null }] })
+    await openChat()
+    await say('retry')
+    await userEvent.click(await screen.findByRole('button', { name: 'Dismiss' }))
+    expect(screen.queryByTestId('run-chat-action-retry')).not.toBeInTheDocument()
+    expect(m.retryIssue).not.toHaveBeenCalled()
+  })
+
+  it('shows an error when the chat fails, and a failed action stays retryable', async () => {
+    m.runChat.mockRejectedValueOnce(new Error('The orchestrator could not answer'))
+    await openChat()
+    await say('hi')
+    expect(await screen.findByRole('alert')).toHaveTextContent('could not answer')
+    m.runChat.mockResolvedValueOnce({ reply: 'Retry?', actions: [{ type: 'retry', mode: 'resume', from_seq: null }] })
+    m.retryIssue.mockRejectedValueOnce(new Error('only failed runs can be retried'))
+    await say('retry')
+    await userEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('only failed runs can be retried')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled()
+  })
+})

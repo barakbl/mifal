@@ -218,6 +218,22 @@ def test_reviews_and_review_comments(h):
     assert [(x.line, x.path, x.review_id) for x in cs] == [(4, "a.py", 1), (9, "b.py", 1)]
 
 
+def test_list_checks_maps_runs_and_statuses(h):
+    h.route("GET repos/acme/widgets/commits/abc/check-runs?per_page=100", {"check_runs": [
+        {"name": "test", "status": "in_progress", "conclusion": None, "html_url": "u1"},
+        {"name": "lint", "status": "completed", "conclusion": "success"},
+        {"name": "skip", "status": "completed", "conclusion": "skipped"},
+        {"name": "e2e", "status": "completed", "conclusion": "timed_out"}]})
+    h.route("GET repos/acme/widgets/commits/abc/status", {"statuses": [
+        {"context": "ci/x", "state": "pending"}, {"context": "ci/y", "state": "error"},
+        {"context": "ci/z", "state": "success"}]})
+    c = h.client()
+    assert [(x.name, x.state) for x in c.list_checks("abc")] == [
+        ("test", "pending"), ("lint", "success"), ("skip", "success"), ("e2e", "failure"),
+        ("ci/x", "pending"), ("ci/y", "failure"), ("ci/z", "success")]
+    assert c.list_checks("") == []
+
+
 @pytest.mark.parametrize(("stderr", "stdout", "expected"), [
     ("To get started with GitHub CLI, please run:  gh auth login\n", "", "gh is not logged in"),
     ("gh: Not Found (HTTP 404)\n", '{"message": "Not Found"}', "HTTP 404"),
@@ -279,3 +295,51 @@ def test_list_blocked_by_paginates_and_derives_the_repo(h):
         ("acme/widgets", 4, "closed", "u4", "near"),
     ]
     assert "--paginate" in h.log()[0]["args"]
+
+
+def test_get_and_merge_pr(h):
+    h.route("GET repos/acme/widgets/pulls/9", {**pr(9, "mifal/issue-1"), "mergeable": False, "mergeable_state": "dirty"})
+    h.route("PUT repos/acme/widgets/pulls/9/merge", {"merged": True})
+    c = h.client()
+    got = c.get_pr(9)
+    assert (got.mergeable, got.mergeable_state) == (False, "dirty")
+    c.merge_pr(9, "rebase")
+    put = h.log()[-1]
+    assert (put["method"], put["path"]) == ("PUT", "repos/acme/widgets/pulls/9/merge")
+    assert json.loads(put["stdin"]) == {"merge_method": "rebase"}
+
+
+def test_merge_pr_refused_raises(h):
+    h.route("PUT repos/acme/widgets/pulls/9/merge", stderr="gh: Pull Request is not mergeable (HTTP 405)\n", code=1)
+    with pytest.raises(GitHubError, match="405"):
+        h.client().merge_pr(9)
+
+
+def test_rate_limit_error_carries_the_quota_reset(h):
+    from mifal.runtime.ports import GitHubRateLimited
+
+    body = '{"message": "API rate limit exceeded for user ID 1. If you reach out to GitHub Support..."}'
+    h.route("GET repos/acme/widgets/issues/1", stderr="gh: API rate limit exceeded for user ID 1. (HTTP 403)\n", stdout=body, code=1)
+    h.route("GET rate_limit", {"resources": {"core": {"limit": 5000, "remaining": 0, "reset": 1_900_000_000}}})
+    with pytest.raises(GitHubRateLimited, match="rate limit") as exc:
+        h.client().get_issue(1)
+    assert exc.value.reset_at is not None and int(exc.value.reset_at.timestamp()) == 1_900_000_000
+
+
+def test_secondary_rate_limit_has_no_reset(h):
+    from mifal.runtime.ports import GitHubRateLimited
+
+    h.route("GET repos/acme/widgets/issues/1", stderr="gh: You have exceeded a secondary rate limit (HTTP 403)\n", code=1)
+    h.route("GET rate_limit", {"resources": {"core": {"limit": 5000, "remaining": 4000, "reset": 1_900_000_000}}})
+    with pytest.raises(GitHubRateLimited) as exc:
+        h.client().get_issue(1)
+    assert exc.value.reset_at is None
+
+
+def test_other_403_is_not_a_rate_limit(h):
+    from mifal.runtime.ports import GitHubRateLimited
+
+    h.route("GET repos/acme/widgets/issues/1", stderr="gh: Resource not accessible by integration (HTTP 403)\n", code=1)
+    with pytest.raises(GitHubError, match="HTTP 403") as exc:
+        h.client().get_issue(1)
+    assert not isinstance(exc.value, GitHubRateLimited)

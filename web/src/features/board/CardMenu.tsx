@@ -1,6 +1,6 @@
 import {
   ArrowRightIcon, ArrowRightLeftIcon, ExternalLinkIcon, GitPullRequestIcon, InboxIcon, MessageSquareReplyIcon, MoreHorizontalIcon, PlayIcon, RotateCcwIcon,
-  ScanSearchIcon, SquareArrowOutUpRightIcon, StepForwardIcon, XIcon, type LucideIcon,
+  CircleCheckBigIcon, ScanSearchIcon, SquareArrowOutUpRightIcon, StepForwardIcon, Trash2Icon, XIcon, type LucideIcon,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
@@ -23,6 +23,9 @@ export const ACTION_META: Record<CardAction, { label: string; icon: LucideIcon; 
   rerun_reviews: { label: 'Rerun reviews', icon: ScanSearchIcon },
   retry_scratch: { label: 'Retry from scratch', icon: RotateCcwIcon },
   resume: { label: 'Resume from failed step', icon: StepForwardIcon },
+  mark_reviewed: { label: 'Mark as reviewed', icon: CircleCheckBigIcon },
+  unmark_reviewed: { label: 'Remove reviewed mark', icon: XIcon },
+  close_failed: { label: 'Close task…', icon: Trash2Icon, destructive: true },
   open_run: { label: 'Open run', icon: PlayIcon },
   open_pr: { label: 'Open pull request', icon: GitPullRequestIcon },
   open_github: { label: 'Open on GitHub', icon: ExternalLinkIcon },
@@ -61,8 +64,8 @@ function MoveToWorkflow({ number }: { number: number }) {
 
 /** The ⋯ menu on a card: every action that is valid for the card's current state. */
 export function CardMenu({ card, column, className }: { card: BoardCard; column: BoardColumn | undefined; className?: string }) {
-  const { runAction } = useBoardCtx()
-  const actions = availableActions(card, column)
+  const { runAction, merge } = useBoardCtx()
+  const actions = availableActions(card, column, { merge })
   const primary = actions.filter((a) => !['open_github', 'open_pr', 'open_run'].includes(a))
   const links = actions.filter((a) => ['open_run', 'open_pr', 'open_github'].includes(a))
   return (

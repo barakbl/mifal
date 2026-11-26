@@ -235,6 +235,9 @@ def normalize_planner(out: Any, options: list[str], max_research: int) -> tuple[
         note = "Planner asked for research, which is not available here; continuing to code"
         if "research" in options:
             note = "Planner asked for research without questions; continuing to code"
+    elif nxt == "deep" and "deep" not in options:
+        nxt = "code"
+        note = "Planner asked for a deep investigation, which is not available here; continuing to code"
     elif nxt == "ask" and ("ask" not in options or not questions):
         nxt = "code"
         note = "Planner asked the person, which is not available here; continuing to code"
