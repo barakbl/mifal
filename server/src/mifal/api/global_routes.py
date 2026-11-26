@@ -189,6 +189,9 @@ def chat_status(request: Request) -> ChatStatus:
 class ApplyUpdateRequest(BaseModel):
     #: "Update now": restart even though runs are running (interrupted runs are recovered on start)
     force: bool = False
+    #: "Update & restart now": fetch, pull and rebuild when there is something new, stop running runs gracefully
+    #: and always restart (they resume on start)
+    restart: bool = False
 
 
 @router.get("/update")
@@ -200,7 +203,7 @@ def get_update(request: Request) -> UpdateState:
 async def apply_update(body: ApplyUpdateRequest, request: Request) -> UpdateState:
     updater = get_hub(request).updater
     try:
-        await updater.apply(force=body.force)
+        await updater.apply(force=body.force, restart=body.restart)
     except SelfUpdater.NotApplicable as exc:
         raise ApiError(409, str(exc), "no_update") from exc
     return updater.state()

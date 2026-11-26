@@ -1269,6 +1269,8 @@ class UpdateState(BaseModel):
     #: applying: the current step
     step: str | None = None
     error: str | None = None
+    #: one per server process: a client that sees it change knows the restarted server is up
+    boot_id: str | None = None
 
 
 class RuntimeLimitsOverride(BaseModel):

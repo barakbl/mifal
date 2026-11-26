@@ -1,8 +1,9 @@
 """Self-update: pull a merged `main` into mifal's own checkout, rebuild what changed and restart when idle.
 
 Only the git checkout `mifal` runs from is ever updated (never a registered repo), and only with a fast-forward:
-nothing is reset, stashed or checked out. Runs are never interrupted (the runtimes are paused and drained first,
-unless the user forces it). See docs/self-update.md.
+nothing is reset, stashed or checked out. Runs are not interrupted by a plain update (the runtimes are paused and
+drained first, unless the user forces it); a "restart now" stops them gracefully and they resume after the restart.
+See docs/self-update.md.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -38,6 +40,9 @@ MARKER_NAME = "self-update.json"
 GIT_TIMEOUT_S = 60
 BUILD_TIMEOUT_S = 900
 DEFAULT_POLL_S = 2.0
+
+#: one per process: a client that sees it change knows the restarted server is up
+BOOT_ID = uuid.uuid4().hex
 
 #: the user's own commit subjects shown in the banner are capped
 MAX_COMMITS = 50
@@ -177,6 +182,8 @@ class SelfUpdater:
         #: (changes, old sha, new sha) after a build/smoke failure that happened once the code was pulled: a retry
         #: redoes the rebuild instead of seeing "nothing new"
         self._carry: tuple[Changes, str, str] | None = None
+        #: "restart now": restart even when nothing new was pulled or only web/ changed
+        self._restart_always = False
 
     # ---- environment ------------------------------------------------------------------------
 
@@ -209,7 +216,7 @@ class SelfUpdater:
     # ---- state ------------------------------------------------------------------------------
 
     def state(self) -> UpdateState:
-        return self._state.model_copy(update={"mode": self.mode()})
+        return self._state.model_copy(update={"mode": self.mode(), "boot_id": BOOT_ID})
 
     def _set(self, state: UpdateState) -> None:
         self._state = state
@@ -337,12 +344,29 @@ class SelfUpdater:
     class NotApplicable(Exception):
         pass
 
-    async def apply(self, *, force: bool = False) -> UpdateState:
-        """Start applying (or, when already waiting, force it). Raises `NotApplicable` when there is nothing to apply."""
+    async def apply(self, *, force: bool = False, restart: bool = False) -> UpdateState:
+        """Start applying (or, when already waiting, force it). Raises `NotApplicable` when there is nothing to apply.
+
+        `restart`: "update & restart now": fetch the latest base, pull and rebuild when there is something new, stop
+        the running runs gracefully (the restart interrupts them, they resume on start) and always restart."""
         if self._task is not None and not self._task.done():
-            if force:
+            if force or restart:
                 self._force.set()
             return self._state
+        if restart:
+            found = await asyncio.to_thread(self.detect)
+            if found.status not in ("available", "up_to_date"):
+                raise self.NotApplicable(found.reason or found.error or f"cannot restart ({found.status})")
+            if self._task is not None and not self._task.done():  # raced with another apply
+                return self._state
+            self._available = found
+            self._carry = None
+            self._restart_always = True
+            self._force = asyncio.Event()
+            self._force.set()
+            self._task = asyncio.create_task(self._apply(), name="mifal-self-update-apply")
+            return self._state
+        self._restart_always = False
         if self._state.status == "failed" and self._available is not None and self._available.status == "available":
             pass  # try again
         elif self._state.status != "available":
@@ -397,7 +421,15 @@ class SelfUpdater:
 
     async def _apply(self) -> None:
         avail = self._available or self._state
+        always = self._restart_always
         paused: list[str] = []
+        loop = asyncio.get_running_loop()
+
+        def progress(step: str) -> None:  # called from the build thread
+            loop.call_soon_threadsafe(
+                lambda: self._set(avail.model_copy(update={"status": "applying", "step": step, "running": 0}))
+            )
+
         try:
             self._set(avail.model_copy(update={"status": "applying", "step": "pausing runs", "reason": None}))
             paused = await self._pause_all()
@@ -411,9 +443,12 @@ class SelfUpdater:
                         self._set(avail.model_copy(update={"status": "waiting", "running": running}))
                     await asyncio.sleep(self.poll_s)
             self._set(avail.model_copy(update={"status": "applying", "step": "updating", "running": 0}))
-            result = await asyncio.to_thread(self._pull_and_build, avail)
-            changes, old, new = result
-            if changes.needs_restart:
+            if avail.status == "up_to_date":  # restart only: nothing to pull
+                changes, old, new = Changes(), avail.current or "", avail.current or ""
+            else:
+                changes, old, new = await asyncio.to_thread(self._pull_and_build, avail, progress)
+            if changes.needs_restart or always:
+                self._set(avail.model_copy(update={"status": "applying", "step": "stopping tasks"}))
                 self._write_marker(paused, old, new)
                 self._set(avail.model_copy(update={"status": "applying", "step": "restarting"}))
                 self._restart()
@@ -430,10 +465,13 @@ class SelfUpdater:
             self._clear_marker()
             self._set(avail.model_copy(update={"status": "failed", "error": str(exc), "step": None, "running": 0}))
 
-    def _pull_and_build(self, avail: UpdateState) -> tuple[Changes, str, str]:
+    def _pull_and_build(
+        self, avail: UpdateState, progress: Callable[[str], None] | None = None
+    ) -> tuple[Changes, str, str]:
         """Blocking: re-check the preconditions, fast-forward, rebuild what changed, smoke-check the server code."""
         root = self._checkout()
         assert root is not None
+        say = progress or (lambda _step: None)
         base = self._base(root)
         carry, self._carry = self._carry, None
         if carry is not None and _git(root, "rev-parse", "HEAD").strip() == carry[2]:
@@ -445,14 +483,16 @@ class SelfUpdater:
             blocker = self._blocker(root, base, ahead, changes)
             if blocker is not None:
                 raise UpdateError(blocker[1])
+            say("pulling main")
             self.fast_forward(root, base)
             new = _git(root, "rev-parse", "HEAD").strip()
         self._carry = (changes, old, new)
         try:
-            self.build(root, changes)
+            self.build(root, changes, say)
         except UpdateError as exc:
             raise UpdateError(f"{exc} (the code is updated to {new[:9]})") from exc
         if changes.needs_restart:
+            say("checking new code")
             try:
                 self._smoke(root)
             except UpdateError as exc:
@@ -471,17 +511,21 @@ class SelfUpdater:
             raise UpdateError(f"local {base} is not a fast-forward of origin/{base}")
         _git(root, "merge", "--ff-only", f"origin/{base}")
 
-    def build(self, root: Path, changes: Changes) -> None:
+    def build(self, root: Path, changes: Changes, say: Callable[[str], None] | None = None) -> None:
+        say = say or (lambda _step: None)
         web = root / "web"
         if changes.deps_changed:
             found = detect_install(root)
             if found is None:
                 raise UpdateError(f"cannot reinstall dependencies automatically; run: {install_hint(root)}")
             cmd, cwd = found
+            say("installing dependencies")
             _run(cmd, cwd, timeout=BUILD_TIMEOUT_S)
         if changes.lock_changed:
+            say("installing web packages")
             _run(["npm", "ci"], web, timeout=BUILD_TIMEOUT_S)
         if changes.web_changed:
+            say("building UI")
             out = web / ".dist-next"
             shutil.rmtree(out, ignore_errors=True)
             try:

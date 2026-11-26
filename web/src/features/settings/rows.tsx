@@ -1,3 +1,4 @@
+import { RestartButton } from '@/components/restart-button'
 import { RotateCcwIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -308,6 +309,7 @@ export function SelfUpdateRow({ values, set }: { values: FormValues; set: (k: st
           {SELF_UPDATE_ITEMS.map((m) => <SelectItem key={m.value} value={m.value} className="min-h-11 md:min-h-0">{m.label}</SelectItem>)}
         </SelectContent>
       </Select>
+      <div className="mt-3"><RestartButton /></div>
     </SettingRow>
   )
 }

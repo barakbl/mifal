@@ -1,7 +1,7 @@
 # Self-update
 
 When a PR is merged into mifal's own `main`, the local mifal server picks it up by itself: it pulls `main` into the
-checkout it runs from, rebuilds what changed and restarts. It never interrupts a run and never touches local changes.
+checkout it runs from, rebuilds what changed and restarts. A plain update never interrupts a run and never touches local changes; **Restart now** stops runs gracefully and they resume.
 
 ## How it works
 
@@ -20,7 +20,7 @@ checkout it runs from, rebuilds what changed and restarts. It never interrupts a
   the checkout is on the base branch (`main`); tracked files have no uncommitted changes; local `main` has no commits
   that `origin/main` lacks; the change is a fast-forward. Only `git merge --ff-only` is used: never a reset, stash or
   checkout. Untracked files are ignored.
-- **Runs are never interrupted.** Applying pauses every repo's runtime (no new launches), then waits until no run is
+- **A plain update does not interrupt runs.** Applying pauses every repo's runtime (no new launches), then waits until no run is
   `running` ("update waits for N running runs"). Runs waiting at a User review step are persisted and don't count.
   **Update now** restarts anyway (interrupted runs are recovered on start, as after Ctrl+C). If any step fails, the
   runtimes are resumed and the error is shown.
@@ -39,13 +39,25 @@ checkout it runs from, rebuilds what changed and restarts. It never interrupts a
   Before restarting, the repos this update paused are recorded in `<MIFAL_HOME>/self-update.json`; the new process
   resumes them on start (a crash in between can't leave repos paused forever) and logs `self-update: <old> -> <new>`.
   Repos you had paused yourself stay paused.
+- **Restart now** (`restart: true`; the **Restart now** button in Settings → Self-update and the banner's button).
+  It fetches the latest `main` first, pulls and rebuilds when there is something new (a web-only change included),
+  and always restarts. It does not wait for runs: the restart is graceful (like Ctrl+C), so running runs are marked
+  `interrupted` and resumed by the new process. The button asks for confirmation naming how many runs will be stopped.
+  It is enabled when self-update is available (not off, not `--reload`, running under `mifal ui` from a checkout), the
+  checkout is not `blocked` (on the base branch, clean, no local commits) and no update is already being applied.
+  Running runs do not disable it. It is refused (409) otherwise, and when the fetch fails (never restarts onto old code
+  silently).
+- **Progress and reload.** While applying, `step` goes through `pausing runs`, `pulling main`,
+  `installing dependencies` / `installing web packages`, `building UI`, `checking new code`, `stopping tasks`,
+  `restarting`. `boot_id` is a per-process id: the page polls `GET /api/update` while restarting and reloads itself
+  when `boot_id` changes (a manual Reload button appears if the server is not back after about a minute).
 
 ## API
 
 - `GET /api/update`: `{status, mode, reason, blocker, command, behind, commits, current, target, needs_restart,
-  needs_reload, running, step, error}`; `status` is one of `unavailable | up_to_date | available | blocked | waiting |
+  needs_reload, running, step, error, boot_id}`; `status` is one of `unavailable | up_to_date | available | blocked | waiting |
   applying | failed | done`.
-- `POST /api/update/apply` with `{force: bool}`; `force` is **Update now**. 409 when there is nothing to apply.
+- `POST /api/update/apply` with `{force: bool, restart: bool}`; `force` is **Update now**, `restart` is **Restart now**. 409 when there is nothing to apply.
 - Live event `{"type": "update"}` on `GET /api/events`.
 
 ## Turning it off
