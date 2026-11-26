@@ -16,6 +16,7 @@ from mifal.brain import Vault
 from mifal.config import Project
 from mifal.runtime.agent_sdk import bash_denial, path_denial
 from mifal.runtime.brief import RepairBriefContext, brain_section, build_brief, build_repair_brief
+from mifal.runtime.roles import brain_search_tool, can_search, tools_for
 from mifal.runtime.retro import brain_use, run_digest
 from mifal.schemas import BrainApproveRequest, RunRecord
 
@@ -59,7 +60,7 @@ def _seed(vault: Vault, n_gotchas: int = 2) -> None:
     _merge(vault, files)
 
 
-def test_menu_lists_scoped_notes_in_order_with_absolute_paths(vault: Vault) -> None:
+def test_menu_lists_scoped_notes_in_order_with_vault_relative_paths(vault: Vault) -> None:
     _seed(vault)
     menu = brain_index.note_menu(vault, A)
     lines = menu.splitlines()
@@ -68,7 +69,7 @@ def test_menu_lists_scoped_notes_in_order_with_absolute_paths(vault: Vault) -> N
         f"- [[repos/{A}/gotchas/g000", f"- [[repos/{A}/gotchas/g001", f"- [[repos/{A}/decisions/use-uv",
         f"- [[repos/{A}/conventions/naming", "- [[topics/pytest",
     ]
-    assert all(str(vault.path) in ln and ln.rstrip().endswith(".md") for ln in lines)
+    assert all(str(vault.path) not in ln and " · " not in ln for ln in lines)
     for banned in ("_hub", "how-to-run", B, "raw/", "Other repo"):
         assert banned not in menu
 
@@ -97,12 +98,12 @@ def _ctx(project: Project, tmp_path: Path, vault: Vault, role: str = "coder", **
 
 def test_brief_has_hub_menu_path_and_command(project: Project, tmp_path: Path, vault: Vault) -> None:
     _seed(vault)
-    prompt = build_brief(_ctx(project, tmp_path, vault)).prompt
+    prompt = build_brief(_ctx(project, tmp_path, vault, brain_search=True)).prompt
     assert "The hub text." in prompt and "### Notes" in prompt
-    assert f"`{vault.path}/repos/{A}/`" in prompt
-    assert f'"{sys.executable}" -m mifal brain search "<words>" --repo {A}' in prompt
-    assert f'MIFAL_BRAIN_DIR="{vault.path}"' in prompt
-    assert str(vault.path / "topics" / "pytest.md") in prompt
+    assert f"`{vault.path}`" in prompt and f"`repos/{A}/`" in prompt
+    assert f'"{sys.executable}" -m mifal brain search "<words>" --repo {A} --vault "{vault.path}"' in prompt
+    assert "[[topics/pytest]]" in prompt
+    assert str(vault.path) not in prompt.split("### Notes", 1)[1]  # the base path is stated once, not per line
 
 
 def test_no_brain_section_without_vault_or_notes(project: Project, tmp_path: Path, vault: Vault) -> None:
@@ -116,23 +117,33 @@ def test_no_brain_section_without_vault_or_notes(project: Project, tmp_path: Pat
 
 _GUIDANCE = {
     "planner": "Before asking the person", "coder": "read the gotchas in the menu",
-    "repairer": "search the brain for the failing command",
+    "repairer": "search the brain for the failing command", "reviewer": "match the changed files",
 }
+_MENU = f"- [[repos/{A}/decisions/x]] (decision): s\n- [[repos/{A}/gotchas/y]] (gotcha): s"
 
 
 @pytest.mark.parametrize("role", ["planner", "coder", "repairer", "reviewer", "researcher", "explorer"])
 def test_guidance_per_role(role: str) -> None:
-    text = brain_section(role=role, hub="hub", menu="- [[x]] (gotcha): s", vault="/v", repo=A)
+    text = brain_section(role=role, hub="hub", menu=_MENU, vault="/v", repo=A)
     for name, marker in _GUIDANCE.items():
         assert (marker in text) == (name == role), (role, name)
 
 
-def test_reviewer_brief_gets_no_guidance(project: Project, tmp_path: Path, vault: Vault) -> None:
+def test_reviewer_brief_gets_one_line_of_guidance(project: Project, tmp_path: Path, vault: Vault) -> None:
     _seed(vault)
     prompt = build_brief(_ctx(project, tmp_path, vault, role="reviewer")).prompt
-    assert "The hub text." in prompt and "### Notes" in prompt
-    for marker in ("Before asking the person", "gotchas in the menu", "failing command"):
+    assert "The hub text." in prompt and "### Notes" in prompt and "match the changed files" in prompt
+    for marker in ("Before asking the person", "gotchas in the menu that match the files", "failing command"):
         assert marker not in prompt
+
+
+def test_planner_guidance_names_only_folders_with_notes() -> None:
+    gotchas_only = f"- [[repos/{A}/gotchas/y]] (gotcha): s"
+    assert "Before asking" not in brain_section(role="planner", hub="h", menu=gotchas_only, vault="/v", repo=A)
+    text = brain_section(role="planner", hub="h", menu=_MENU, vault="/v", repo=A)
+    assert "`decisions/`" in text and "`conventions/`" not in text
+    both = _MENU + f"\n- [[repos/{A}/conventions/z]] (convention): s"
+    assert "`decisions/` and `conventions/`" in brain_section(role="planner", hub="h", menu=both, vault="/v", repo=A)
 
 
 def test_repair_brief_has_brain_and_guidance(project: Project, tmp_path: Path, vault: Vault) -> None:
@@ -153,9 +164,9 @@ def test_size_budget_with_200_notes(vault: Vault) -> None:
     _seed(vault, n_gotchas=200)
     menu = brain_index.note_menu(vault, A)
     for role in ("planner", "coder", "repairer", "reviewer"):
-        with_hub = brain_section(role=role, hub="HUBTEXT", menu=menu, vault=str(vault.path), repo=A)
+        with_hub = brain_section(role=role, hub="HUBTEXT", menu=menu, vault=str(vault.path), repo=A, search=True)
         added = len(with_hub) - len("## Brain briefing (what earlier runs learned about this repo)\n\nHUBTEXT\n\n") + 0
-        assert added < 4000, (role, added)
+        assert added < 7000, (role, added)
 
 
 def test_python_dash_m_mifal_brain_search(vault: Vault, brain_dir: Path) -> None:
@@ -173,10 +184,10 @@ def test_path_guard_allows_search_and_menu_reads_but_not_other_repos(vault: Vaul
     cwd = tmp_path / "wt"
     cwd.mkdir()
     scope = vault.read_scope(A)
-    cmd = f'MIFAL_BRAIN_DIR="{vault.path}" "{sys.executable}" -m mifal brain search "x y" --repo {A}'
+    cmd = f'"{sys.executable}" -m mifal brain search "x y" --repo {A} --vault "{vault.path}"'
     assert bash_denial(cmd, cwd) is None
     for line in brain_index.note_menu(vault, A).splitlines():
-        path = line.rsplit(" · ", 1)[1]
+        path = str(vault.path / (line.split("[[", 1)[1].split("]]")[0] + ".md"))
         assert path_denial("Read", {"file_path": path}, cwd, scope) is None
     other = str(vault.path / "repos" / B / "gotchas" / "secret.md")
     assert path_denial("Read", {"file_path": other}, cwd, scope) is not None
@@ -219,3 +230,83 @@ def test_run_digest_brain_use_lines(tmp_path: Path) -> None:
     assert "## Brain use" in digest
     assert "- Coder: 1 vault read(s), 0 brain search(es); notes: topics/uv.md" in digest
     assert "- Review: 0 vault read(s), 0 brain search(es)" in digest
+
+
+def test_search_offered_only_to_roles_that_can_run_it(project: Project, tmp_path: Path, vault: Vault) -> None:
+    _seed(vault)
+    for role in ("planner", "coder", "reviewer", "researcher", "explorer", "repairer"):
+        for brain_on in (False, True):
+            tools = tools_for(role, None, brain=brain_on)  # type: ignore[arg-type]
+            searchable = can_search(tools)
+            text = brain_section(role=role, hub="h", menu=_MENU, vault=str(vault.path), repo=A, search=searchable)
+            assert ("brain search" in text) == searchable, (role, brain_on)
+    # read-only roles get exactly the one search pattern, and only with the brain on
+    for role in ("planner", "reviewer", "researcher"):
+        assert brain_search_tool() not in tools_for(role, None)  # type: ignore[arg-type]
+        assert brain_search_tool() in tools_for(role, None, brain=True)  # type: ignore[arg-type]
+    assert brain_search_tool() not in tools_for("coder", None, brain=True)
+    # a custom agent with limited tools and no brain pattern gets no search line
+    assert not can_search(["Read", "Grep", "Bash(git log:*)"])
+
+
+def test_menu_ranks_by_relevance_and_fits_46_notes(vault: Vault) -> None:
+    files = {f"repos/{A}/gotchas/note-{i:02d}.md": _note(A, f"Alpha gotcha {i}") for i in range(45)}
+    files[f"repos/{A}/gotchas/zzz-timeout.md"] = _note(A, "Test timeout of 600s kills the suite")
+    _merge(vault, files)
+    menu = brain_index.note_menu(vault, A, "the pytest timeout kills the suite")
+    lines = menu.splitlines()
+    assert len(lines) == 46 and "more:" not in menu
+    assert "zzz-timeout" in lines[0]
+    assert "zzz-timeout" in brain_index.note_menu(vault, A).splitlines()[-1]  # without relevance: by path
+
+
+def test_failure_notes_hit_and_miss(vault: Vault) -> None:
+    _merge(vault, {
+        f"repos/{A}/gotchas/test-timeout.md": _note(A, "The 600s pytest timeout kills the server suite"),
+        f"repos/{A}/gotchas/other.md": _note(A, "Unrelated css thing"),
+    })
+    hits = brain_index.failure_notes(vault, A, "uv run pytest -q", "Timeout: pytest killed after 600s timeout\n")
+    assert hits and hits[0][0].endswith("test-timeout") and "600s pytest timeout" in hits[0][1]
+    assert len(hits) <= 3 and all(len(body) <= 1501 for _, body in hits)
+    assert brain_index.failure_notes(vault, A, "make zzqx", "qqqq wwww eeee") == []
+    assert brain_index.failure_notes(vault, A, "", "") == []
+
+
+def test_repair_and_fix_briefs_inline_matching_notes(project: Project, tmp_path: Path, vault: Vault) -> None:
+    notes = [("repos/a/b/gotchas/t", "# Timeout\n\nUse -n 4 under 600s.")]
+    repair = build_repair_brief(RepairBriefContext(
+        project=project, run=RunRecord(ticket="1", seq=1, kind="issue", created_at="t"), target="t", name="Tests",
+        reason="failed", failure_notes=notes,
+    )).prompt
+    assert "## Notes that match this failure" in repair and "Use -n 4 under 600s." in repair
+    ctx = make_ctx(project, tmp_path, failure_notes=notes)
+    fix = build_brief(ctx).prompt
+    assert "## Notes that match this failure" in fix and "Use -n 4 under 600s." in fix
+    ctx.failure_notes = []
+    assert "Notes that match this failure" not in build_brief(ctx).prompt
+
+
+def test_stray_notes_are_flagged_and_removed(vault: Vault) -> None:
+    _seed(vault)
+    wt = vault.ensure_pending()
+    (wt / "root-note.md").write_text("x", encoding="utf-8")
+    (wt / "gotchas").mkdir()
+    (wt / "gotchas" / "g.md").write_text("x", encoding="utf-8")
+    good = wt / "repos" / A / "gotchas" / "ok.md"
+    good.write_text("x", encoding="utf-8")
+    (wt / "topics" / "t.md").write_text("x", encoding="utf-8")
+    assert brain.stray_notes(vault, wt, A) == ["gotchas/g.md", "root-note.md"]
+    assert brain.remove_strays(vault, wt, A) == ["gotchas/g.md", "root-note.md"]
+    assert brain.stray_notes(vault, wt, A) == [] and good.exists() and not (wt / "root-note.md").exists()
+
+
+def test_run_chat_gets_hub_menu_and_search(vault: Vault) -> None:
+    from mifal.run_chat import _brain_for_chat
+    from mifal.schemas import RuntimeSettings
+
+    assert _brain_for_chat(RuntimeSettings(repo=A), "x") == ("", [])  # no merged notes yet
+    _seed(vault)
+    text, dirs = _brain_for_chat(RuntimeSettings(repo=A), "naming")
+    assert "Brain briefing" in text and "brain search" in text and f"repos/{A}/conventions/naming]]" in text
+    assert vault.path / "topics" in dirs
+    assert _brain_for_chat(RuntimeSettings(), "x") == ("", [])

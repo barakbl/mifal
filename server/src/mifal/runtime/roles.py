@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import re
+import sys
 from typing import Any
 
 from pydantic import BaseModel
@@ -63,9 +64,22 @@ def resolve_role(node: AgentNode, graph: WorkflowGraph | None, meta: AgentMeta |
 PLANNER_PLAN_TOOLS: list[str] = ["Write", "Edit"]
 
 
-def tools_for(role: AgentRole, meta: AgentMeta | None, allow_curl: bool = False) -> list[str]:
-    """The role's tools. `allow_curl` is honoured only for the reviewer: it adds `Bash(curl:*)` and `WebFetch`."""
+def brain_search_tool(python: str | None = None) -> str:
+    """The one Bash pattern that read-only roles get for the brain: exactly `<python> -m mifal brain search ...`."""
+    return f"Bash({python or sys.executable} -m mifal brain search:*)"
+
+
+def can_search(tools: list[str]) -> bool:
+    """True when the tool list can run `mifal brain search`: plain `Bash` or the search pattern."""
+    return "Bash" in tools or brain_search_tool() in tools
+
+
+def tools_for(role: AgentRole, meta: AgentMeta | None, allow_curl: bool = False, brain: bool = False) -> list[str]:
+    """The role's tools. `allow_curl` is honoured only for the reviewer: it adds `Bash(curl:*)` and `WebFetch`.
+    `brain` adds the search command for the read-only roles (planner, reviewer, researcher)."""
     tools = _base_tools_for(role, meta)
+    if brain and role in ("planner", "reviewer", "researcher") and brain_search_tool() not in tools:
+        tools.append(brain_search_tool())
     if role == "reviewer" and allow_curl:
         tools += [t for t in (CURL_TOOL, "WebFetch") if t not in tools]
     if role == "planner":
@@ -282,9 +296,12 @@ def fallback_planner(text: str) -> Any:
     )
 
 
-def research_tools(allow_curl: bool) -> list[str]:
-    """READ_ONLY_TOOLS + WebSearch/WebFetch (+ Bash(curl:*))."""
-    return [*READ_ONLY_TOOLS, *RESEARCH_WEB_TOOLS, *([CURL_TOOL] if allow_curl else [])]
+def research_tools(allow_curl: bool, brain: bool = False) -> list[str]:
+    """READ_ONLY_TOOLS + WebSearch/WebFetch (+ Bash(curl:*)) (+ the brain search command)."""
+    return [
+        *READ_ONLY_TOOLS, *RESEARCH_WEB_TOOLS, *([CURL_TOOL] if allow_curl else []),
+        *([brain_search_tool()] if brain else []),
+    ]
 
 
 def denied_tools_for(role: AgentRole, *, allow_curl: bool = False) -> list[str]:

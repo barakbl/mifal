@@ -463,6 +463,62 @@ class Vault:
 SHARED_FILES = frozenset({"index.md", "log.md", "BRAIN.md"})
 
 
+NOTE_FOLDERS = ("gotchas", "conventions", "decisions")
+
+
+def allowed_librarian_path(rel: str, repo: str) -> bool:
+    """May the librarian write `rel` (docs/brain.md §4)? `repos/<repo>/{gotchas,conventions,decisions}/*.md`, the
+    repo's `_hub.md`, `topics/*.md` and the shared files; nothing else."""
+    if rel in SHARED_FILES or rel == f"repos/{repo}/_hub.md":
+        return True
+    if not rel.endswith(".md"):
+        return False
+    parts = rel.split("/")
+    if parts[0] == "topics":
+        return len(parts) >= 2
+    prefix = f"repos/{repo}/"
+    if rel.startswith(prefix):
+        rest = rel[len(prefix):].split("/")
+        return len(rest) >= 2 and rest[0] in NOTE_FOLDERS
+    return False
+
+
+def _changed_files(vault: "Vault", wt: Path) -> list[tuple[str, str]]:
+    """[(status, path)] of the files changed in the pending worktree (new files listed one by one)."""
+    out: list[tuple[str, str]] = []
+    for line in vault.git("status", "--porcelain", "-uall", cwd=wt, check=False).splitlines():
+        if len(line) < 4:
+            continue
+        status, path = line[:2].strip(), line[3:].strip().strip('"')
+        if " -> " in path:
+            path = path.split(" -> ", 1)[1]
+        out.append((status, path))
+    return out
+
+
+def stray_notes(vault: "Vault", wt: Path, repo: str) -> list[str]:
+    """Markdown files the librarian added or changed outside the layout it may write to (see allowed_librarian_path).
+    `raw/` is the runtime's own and never counted."""
+    return sorted(
+        path for status, path in _changed_files(vault, wt)
+        if status != "D" and path.endswith(".md") and not path.startswith("raw/") and not allowed_librarian_path(path, repo)
+    )
+
+
+def remove_strays(vault: "Vault", wt: Path, repo: str) -> list[str]:
+    """Undo the stray files (delete the new ones, restore the changed ones) so they are never committed."""
+    removed: list[str] = []
+    for status, path in _changed_files(vault, wt):
+        if status == "D" or not path.endswith(".md") or path.startswith("raw/") or allowed_librarian_path(path, repo):
+            continue
+        if status == "??":
+            (wt / path).unlink(missing_ok=True)
+        else:
+            vault.git("checkout", "HEAD", "--", path, cwd=wt, check=False)
+        removed.append(path)
+    return removed
+
+
 def in_scope(rel: str, repo: str | None) -> bool:
     """Is a vault file part of `repo`'s review? Its own folder and the shared files; everything when `repo` is None."""
     if repo is None:

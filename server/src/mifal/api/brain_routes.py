@@ -94,7 +94,25 @@ async def approve(body: BrainApproveRequest, request: Request) -> BrainView:
     except brain.BrainError as exc:
         raise ApiError(409, str(exc), "nothing_pending") from exc
     _changed(ctx)
+    await _lint_after_approval(ctx)
     return await asyncio.to_thread(_view, ctx)
+
+
+async def _lint_after_approval(ctx: RepoContext) -> None:
+    """After every approval the librarian lints the brain in the background. It spends no agent run when there is
+    nothing to fix (`librarian.plan`); strays and broken links it finds go to the pending queue for the next approval."""
+    if ctx.runtime is None:
+        return
+    try:
+        env = ctx.runtime._exec_env()  # type: ignore[attr-defined]  # noqa: SLF001
+        repo = await asyncio.to_thread(librarian.repo_name, env)
+        if repo is None:
+            return
+        _entries, _problems, skip = await asyncio.to_thread(librarian.plan, librarian.vault_of(env), repo, "lint")
+        if skip is None:
+            librarian.schedule(env, repo, "lint")
+    except Exception as exc:  # noqa: BLE001 - the approval itself succeeded
+        log.warning("could not schedule the lint after the approval: %s", exc)
 
 
 @router.post("/reject")

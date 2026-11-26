@@ -76,6 +76,10 @@ class BriefContext:
     #: issue #21 (planner steps): absolute path of the plan.md the planner writes in its step folder
     plan_path: Path | None = None
     brain_repo: str = ""
+    #: whether this step's tools can run `mifal brain search` (the prompt offers it only then)
+    brain_search: bool = False
+    #: (note id, body) of the notes matching a failed check, for the Coder's fix pass and the repairer
+    failure_notes: list[tuple[str, str]] = field(default_factory=list)
     #: reviewers: the full `git diff <base>..HEAD` of the change ("" = not available; the step says how to read it)
     review_diff: str = ""
     #: reviewers, second and later rounds: this reviewer's findings from its previous round
@@ -160,41 +164,81 @@ _STEP_CONTRACT: dict[str, str] = {
 }
 
 
-_BRAIN_GUIDANCE: dict[str, str] = {
-    "planner": (
-        "Before asking the person a question, check the `decisions/` and `conventions/` notes in the menu, and do "
-        "not ask about anything a note answers."
-    ),
-    "coder": (
-        "Before running checks or changing setup, read the gotchas in the menu that match the files or commands "
-        "you are about to use."
-    ),
-    "repairer": (
-        "Before diagnosing, search the brain for the failing command and the key error text, and cite the note "
-        "if one matches."
-    ),
-}
+_NOTE_FOLDERS = ("gotchas", "decisions", "conventions")
 
 
-def brain_section(*, role: str, hub: str, menu: str, vault: str, repo: str) -> str:
-    """The brain part of a brief (docs/brain.md §6): the hub, the note menu, the real path and search command, and
-    one or two sentences of guidance for planner, coder and repairer. "" when there is neither hub nor menu."""
+def present_folders(menu: str) -> list[str]:
+    """The note folders (gotchas, decisions, conventions) that have at least one note in the menu."""
+    found = {m for m in re.findall(r"/(gotchas|decisions|conventions)/", menu)}
+    return [f for f in _NOTE_FOLDERS if f in found]
+
+
+def _folder_list(folders: list[str]) -> str:
+    return " and ".join(f"`{f}/`" for f in folders)
+
+
+def _brain_guidance(role: str, menu: str) -> str:
+    folders = present_folders(menu)
+    if role == "planner":
+        want = [f for f in ("decisions", "conventions") if f in folders]
+        if not want:
+            return ""
+        return (
+            f"Before asking the person a question, check the {_folder_list(want)} notes in the menu, and do "
+            "not ask about anything a note answers."
+        )
+    if role == "coder":
+        return (
+            "Before running checks or changing setup, read the gotchas in the menu that match the files or commands "
+            "you are about to use."
+        )
+    if role == "reviewer":
+        return (
+            "Check the conventions and gotchas in the menu that match the changed files, and read them before "
+            "judging."
+        )
+    if role == "repairer":
+        return (
+            "Before diagnosing, search the brain for the failing command and the key error text, and cite the note "
+            "if one matches."
+        )
+    return ""
+
+
+def brain_section(*, role: str, hub: str, menu: str, vault: str, repo: str, search: bool = False) -> str:
+    """The brain part of a brief (docs/brain.md §5): the hub, the note menu (paths relative to the vault, stated once),
+    the search command only when the role can run it (`search`), and one sentence of role guidance. "" when there is
+    neither hub nor menu."""
     if not hub and not menu:
         return ""
     parts = ["## Brain briefing (what earlier runs learned about this repo)"]
     if hub:
         parts.append(hub)
     if vault and repo:
-        cmd = f'MIFAL_BRAIN_DIR="{vault}" "{sys.executable}" -m mifal brain search "<words>" --repo {repo}'
-        parts.append(
-            f"The brain is at `{vault}`; this repo's notes are in `{vault}/repos/{repo}/`, shared ones in "
-            f"`{vault}/topics/` (read-only; `Read` a path below directly). Search it before grep:\n`{cmd}`"
+        text = (
+            f"The brain is at `{vault}` (read-only; `Read` a path below directly, as `{vault}/<path>`). "
+            f"This repo's notes are in `repos/{repo}/`, shared ones in `topics/`."
         )
+        if search:
+            cmd = f'"{sys.executable}" -m mifal brain search "<words>" --repo {repo} --vault "{vault}"'
+            text += f" Search it before grep:\n`{cmd}`"
+        parts.append(text)
     if menu:
-        parts.append("### Notes\n\n" + menu)
-    if role in _BRAIN_GUIDANCE:
-        parts.append(_BRAIN_GUIDANCE[role])
+        parts.append("### Notes (`[[id]]` is the path relative to the brain folder, without `.md`)\n\n" + menu)
+    guidance = _brain_guidance(role, menu)
+    if guidance:
+        parts.append(guidance)
     return "\n\n".join(parts)
+
+
+def failure_notes_section(notes: list[tuple[str, str]]) -> str:
+    """"## Notes that match this failure": the bodies of the notes found by the auto-search. "" when there are none."""
+    if not notes:
+        return ""
+    out = ["## Notes that match this failure", "", "Earlier runs wrote these notes about a similar failure; read them first."]
+    for note_id, body in notes:
+        out += ["", f"### [[{note_id}]]", "", body.strip()]
+    return "\n".join(out)
 
 
 def _planner_contract(ctx: BriefContext) -> str:
@@ -578,13 +622,14 @@ def build_brief(ctx: BriefContext) -> Brief:
         if ctx.role == "reviewer" and ctx.previous_findings else ""
     )
     brain = brain_section(
-        role=ctx.role, hub=ctx.brain_hub, menu=ctx.brain_menu, vault=ctx.brain_vault, repo=ctx.brain_repo
+        role=ctx.role, hub=ctx.brain_hub, menu=ctx.brain_menu, vault=ctx.brain_vault, repo=ctx.brain_repo,
+        search=ctx.brain_search,
     )
     head = [x for x in (_issue_section(ctx.issue), _repo_context(ctx.project), brain) if x]
     change = (
         review_diff_section(ctx.review_diff, ctx.run.base_sha or "HEAD~1") if ctx.role == "reviewer" else ""
     )
-    tail = [x for x in (requested, previous, _feedback_section(ctx.feedback), change, _step_section(ctx)) if x]
+    tail = [x for x in (requested, failure_notes_section(ctx.failure_notes), previous, _feedback_section(ctx.feedback), change, _step_section(ctx)) if x]
     progress = _progress(ctx)
     research = [x for x in (_research_section(ctx),) if x]
 
@@ -622,6 +667,11 @@ class ResearchBriefContext:
     issue: GhIssueDetail | None
     agent_body: str  # persona file body ("" = built-in)
     allow_curl: bool
+    brain_hub: str = ""
+    brain_menu: str = ""
+    brain_vault: str = ""
+    brain_repo: str = ""
+    brain_search: bool = False
 
 
 _RESEARCH_PLAN_CAP = 8 * 1024
@@ -660,7 +710,11 @@ def build_research_brief(ctx: ResearchBriefContext) -> Brief:
         f"{i}. {q.strip()}" + ("  **(yours)**" if i == ctx.index else "") for i, q in enumerate(ctx.siblings, 1)
     )
     plan = _latest_plan(ctx)
-    head = [x for x in (_issue_section(ctx.issue), _repo_context(ctx.project)) if x]
+    brain = brain_section(
+        role="researcher", hub=ctx.brain_hub, menu=ctx.brain_menu, vault=ctx.brain_vault, repo=ctx.brain_repo,
+        search=ctx.brain_search,
+    )
+    head = [x for x in (_issue_section(ctx.issue), _repo_context(ctx.project), _cap(brain, 12 * 1024)) if x]
     if plan:
         head.append("## Latest plan\n\n" + plan)
     tail = [
@@ -708,6 +762,10 @@ class RepairBriefContext:
     brain_menu: str = ""
     brain_vault: str = ""
     brain_repo: str = ""
+    #: whether this step's tools can run `mifal brain search` (the prompt offers it only then)
+    brain_search: bool = False
+    #: (note id, body) of the notes matching a failed check, for the Coder's fix pass and the repairer
+    failure_notes: list[tuple[str, str]] = field(default_factory=list)
 
 
 _REPAIR_RULES = (
@@ -777,8 +835,12 @@ def build_repair_brief(ctx: RepairBriefContext) -> Brief:
     if ctx.coder_summary.strip():
         parts += ["", "## The Coder's last summary", "", _cap(ctx.coder_summary, _OUTPUT_CAP)]
     brain = brain_section(
-        role="repairer", hub=ctx.brain_hub, menu=ctx.brain_menu, vault=ctx.brain_vault, repo=ctx.brain_repo
+        role="repairer", hub=ctx.brain_hub, menu=ctx.brain_menu, vault=ctx.brain_vault, repo=ctx.brain_repo,
+        search=True,  # the repairer has full Bash
     )
+    matched = failure_notes_section(ctx.failure_notes)
+    if matched:
+        parts += ["", matched]
     if brain:
         parts += ["", brain]
     parts += ["", "## Your step", "", "- Role: repairer", "", _REPAIR_CONTRACT]

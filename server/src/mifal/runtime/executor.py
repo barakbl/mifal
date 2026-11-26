@@ -143,6 +143,7 @@ from .roles import (
     STRUCTURED_RULE,
     SUMMARY_MIN,
     VERDICT_SCHEMA,
+    can_search,
     denied_tools_for,
     fallback_planner,
     first_line_summary,
@@ -1109,20 +1110,50 @@ class RunExecutor:
         except Exception:  # noqa: BLE001
             return None
 
-    def _brain_context(self) -> dict[str, str]:
-        """issue #19: the hub, note menu, vault path and repo for a brief; all empty without notes (docs/brain.md §6)."""
+    def _relevance_text(self, paths: list[str] | None = None) -> str:
+        """What the note menu is ranked against: the issue text and the changed or planned files."""
+        issue = self._issue
+        return "\n".join([issue.title, issue.body, *(paths or [])] if issue is not None else list(paths or []))
+
+    def _brain_context(self, relevance: str = "") -> dict[str, str]:
+        """issue #19: the hub, note menu, vault path and repo for a brief; all empty without notes (docs/brain.md §5).
+        The menu is ranked by `relevance` (the issue text and the changed files)."""
         repo, vault = self._brain_repo(), self._brain_vault()
         empty = {"brain_hub": "", "brain_menu": "", "brain_vault": "", "brain_repo": ""}
         if repo is None or vault is None:
             return empty
         try:
             hub = brain.hub_for_repo(vault, repo)
-            menu = brain_index.note_menu(vault, repo)
+            menu = brain_index.note_menu(vault, repo, relevance)
         except Exception:  # noqa: BLE001
             return empty
         if not hub and not menu:
             return empty
         return {"brain_hub": hub, "brain_menu": menu, "brain_vault": str(vault.path), "brain_repo": repo}
+
+    def _failure_notes(self, command: str, tail: str) -> list[tuple[str, str]]:
+        """The notes that match a failed command and its output tail (up to 3, capped); [] on no match or no brain."""
+        repo, vault = self._brain_repo(), self._brain_vault()
+        if repo is None or vault is None or not (command.strip() or tail.strip()):
+            return []
+        try:
+            return brain_index.failure_notes(vault, repo, command, tail)
+        except Exception as exc:  # noqa: BLE001 - the notes are a courtesy; never fail a step over them
+            log.warning("brain search for the failure failed: %s", exc)
+            return []
+
+    def _failed_check_notes(self, parent: StepRecord) -> list[tuple[str, str]]:
+        """Notes matching the failed check `parent` (its command and output tail from result.json)."""
+        r = self.record
+        try:
+            res = CheckRunResult.model_validate_json(
+                (self.paths.step_dir(r.ticket, r.seq, parent.id) / RESULT_JSON).read_text(encoding="utf-8")
+            )
+        except (OSError, ValueError):
+            return self._failure_notes("", parent.summary or "")
+        return self._failure_notes(
+            str(res.details.get("command") or ""), str(res.details.get("output_tail") or parent.summary or "")
+        )
 
     def _brain_read_dirs(self) -> list[Path]:
         """docs/brain.md §5: only this repo's brain folder, topics/ and index.md, read-only."""
@@ -1322,13 +1353,24 @@ class RunExecutor:
         options, research_left, max_research = self._planner_options(node) if planner else (None, 0, 10)
         plan_path = self.paths.step_dir(r.ticket, r.seq, step.id) / PLAN_MD if planner else None
         review_diff = await self._review_diff() if role == "reviewer" else ""
+        if stat is None and role in ("coder", "reviewer"):
+            stat = await self._diff_stat()
+        brain_ctx: dict[str, Any] = self._brain_context(self._relevance_text([n for n, _, _ in stat or []]))
+        curl = role == "reviewer" and node.allow_curl  # read-only web access, honoured only for reviewers
+        tools = tools_for(role, meta, allow_curl=curl, brain=bool(brain_ctx["brain_vault"]))
+        brain_ctx["brain_search"] = bool(brain_ctx["brain_vault"]) and can_search(tools)
+        parent = next((s for s in self.record.steps if step.parents and s.id == step.parents[0]), None)
+        failure_notes = (
+            self._failed_check_notes(parent)
+            if role == "coder" and reason and parent is not None and parent.node_type != "join" else []
+        )
         brief = build_brief(BriefContext(
             project=env.project, run=r, run_dir=self.run_dir, workflow=self.workflow, node=node, step=step, role=role,
             agent_body=meta.body if meta else "", issue=self._issue, worktree=self.worktree, reason=reason,
             findings=findings, feedback=self._feedback_brief(),
             planner_options=options, research_left=research_left, max_research=max_research, plan_path=plan_path,
             review_diff=review_diff, previous_findings=self._previous_findings(step) if role == "reviewer" else [],
-            **self._brain_context(),
+            failure_notes=failure_notes, **brain_ctx,
         ))
         reviewer = role == "reviewer"
         schema = VERDICT_SCHEMA if reviewer else planner_schema(options, max_research) if planner and options else None
@@ -1348,10 +1390,9 @@ class RunExecutor:
                 )
         else:
             parse = _parse_planner
-        curl = reviewer and node.allow_curl  # read-only web access, honoured only for reviewers
         result, parsed = await self._call_agent(
             step, brief=brief, role=role, meta=meta, cwd=self.worktree, schema=schema, parse=parse,
-            tools=tools_for(role, meta, allow_curl=curl), disallowed=denied_tools_for(role, allow_curl=curl), **extra,
+            tools=tools, disallowed=denied_tools_for(role, allow_curl=curl), **extra,
         )
         step_dir = self.paths.step_dir(r.ticket, r.seq, step.id)
         outcome: Outcome = "done"
@@ -1470,14 +1511,17 @@ class RunExecutor:
         self._save(step)
         finding: ResearchFinding | None = None
         try:
+            brain_ctx: dict[str, Any] = self._brain_context(self._relevance_text([agent.question]))
+            has_brain = bool(brain_ctx["brain_vault"])
+            brain_ctx["brain_search"] = has_brain
             brief = build_research_brief(ResearchBriefContext(
                 project=env.project, run=r, run_dir=self.run_dir, node_name=step.node_name, step=step,
                 question=agent.question, index=agent.index, siblings=list(questions), issue=self._issue,
-                agent_body=meta.body if meta else "", allow_curl=node.allow_curl,
+                agent_body=meta.body if meta else "", allow_curl=node.allow_curl, **brain_ctx,
             ))
             result, finding = await self._call_agent(
                 step, brief=brief, role="researcher", meta=meta, cwd=self.worktree, schema=RESEARCH_SCHEMA,
-                parse=_parse_research, agent=agent, tools=research_tools(node.allow_curl),
+                parse=_parse_research, agent=agent, tools=research_tools(node.allow_curl, brain=has_brain),
                 disallowed=denied_tools_for("researcher", allow_curl=node.allow_curl),
             )
             step_dir = self.paths.step_dir(r.ticket, r.seq, step.id) / agent.dir
@@ -1755,7 +1799,8 @@ class RunExecutor:
         ctx = RepairBriefContext(
             project=env.project, run=r, target=target, name="Worktree setup" if target == SETUP_TARGET else (
                 failed.node_name if failed else target), reason=reason, output_tail=tail, profile=prof,
-            allowed_env=sorted(self._allowed), worktree=self.worktree, issue=self._issue, **self._brain_context(),
+            allowed_env=sorted(self._allowed), worktree=self.worktree, issue=self._issue,
+            **self._brain_context(self._relevance_text()),
         )
         if target == SETUP_TARGET:
             ctx.command = prof.install.command if prof is not None and prof.install is not None else ""
@@ -1787,6 +1832,7 @@ class RunExecutor:
             ctx.other_env = sorted(c.name for c in envvars.env_candidates(env.project) if c.in_dotenv and not c.allowed)
         except Exception:  # noqa: BLE001
             pass
+        ctx.failure_notes = self._failure_notes(ctx.command, tail)
         return ctx
 
     async def _run_repair(

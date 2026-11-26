@@ -80,22 +80,38 @@ merged notes):
 
 - **The hub:** the merged `_hub.md`, unchanged, capped at 1,500 words.
 - **A note menu** (`brain_index.note_menu`, built from `list_notes`, merged notes only): one line per note of the repo's
-  folder and `topics/`, `- [[id]] (type): summary · <absolute path>`, so an agent can `Read` a note directly. Order:
-  gotchas, decisions, conventions, topics, then the rest. The hub, `how-to-run`, other repos' notes and `raw/` are never
-  listed. Capped at 60 lines and 3,000 characters, ending with "…and N more: search with the command above".
+  folder and `topics/`, `- [[id]] (type): summary`. The id is the path relative to the brain folder without `.md`, and
+  the brief states the brain folder once, so an agent can `Read` `<vault>/<id>.md` directly. Ranked by relevance to the
+  task (word overlap with the issue text and the changed or planned files), then gotchas, decisions, conventions,
+  topics, then by path. The hub, `how-to-run`, other repos' notes and `raw/` are never listed. Capped at 80 lines and
+  8,000 characters (about 46 notes fit), ending with "…and N more: search with the command above".
 - **The real path and a search command** that needs nothing on PATH:
-  `MIFAL_BRAIN_DIR="<vault>" "<python>" -m mifal brain search "<words>" --repo <owner/name>` (`python -m mifal` is
-  `mifal/__main__.py`). The path guard allows it and allows `Read` of the repo's folder and `topics/`, never another repo's.
-- **Role guidance**, one or two sentences: the planner checks `decisions/` and `conventions/` before asking the person
-  and does not ask what a note answers; the coder reads the gotchas that match the files or commands involved before
-  running checks or changing setup; the repairer searches the brain for the failing command and key error text before
-  diagnosing and cites a matching note. Reviewers get none: the hub is enough.
+  `"<python>" -m mifal brain search "<words>" --repo <owner/name> --vault "<vault>"` (`python -m mifal` is
+  `mifal/__main__.py`). It is offered only to roles that can run it (`roles.can_search`): the coder, repairer and
+  explorer have full Bash; the planner, reviewer and researcher get exactly one extra tool pattern,
+  `Bash(<python> -m mifal brain search:*)` (`roles.brain_search_tool`, added by `tools_for(..., brain=True)`). The path
+  guard allows it and allows `Read` of the repo's folder and `topics/`, never another repo's.
+- **Role guidance**, one sentence: the planner checks the `decisions/` and `conventions/` notes (only the folders that
+  have notes) before asking the person and does not ask what a note answers; the coder reads the gotchas that match the
+  files or commands involved before running checks or changing setup; the reviewer checks the conventions and gotchas
+  that match the changed files and reads them before judging (the hub stays, so reviewers share the conventions the
+  other roles have); the repairer searches the brain for the failing command and key error text before diagnosing.
+- **Automatic search on failures:** when a check fails, the runtime searches the brain for the failing command and the
+  last error lines (`brain_index.failure_notes`, any word matching, ranked by bm25) and inlines the bodies of the top
+  3 notes (1,500 characters each) under "Notes that match this failure", in the repair brief and in the Coder's fix
+  pass. No match, no section.
+- **Roles:** planner, coder, reviewer, repairer, researcher and the run chat's orchestrator get the section. Workflow
+  and draft chat do not.
 
-Everything added besides the hub stays under 4,000 characters. The repair brief gets the same section.
+**The librarian's layout.** The librarian writes only to `repos/<owner>/<name>/{gotchas,conventions,decisions}/`,
+`topics/`, the repo's `_hub.md`, `index.md` and `log.md`; its brief says so. After a run, any other markdown file it
+added or changed (`brain.stray_notes`) is sent back to it once to move, and what is left is removed before the commit
+(`brain.remove_strays`). `lint` flags strays that are already in the vault ("outside the vault layout"), and after every
+approval a lint run is scheduled (it costs no agent run when there is nothing to fix).
 
 **Measuring use.** The run digest (`retro.run_digest`) has a "Brain use" line per agent step: vault `Read`s and brain
 searches counted from the step's trace (tool calls whose input mentions the vault path or `mifal brain search`), and
-which notes were read. There is no embedding search and no automatic per-task note retrieval.
+which notes were read. There is no embedding search; the only automatic retrieval is the failure search above.
 
 **Install for interactive Claude Code:** the repo root is a local marketplace (`.claude-plugin/marketplace.json`).
 Run `/plugin marketplace add <path to this repo>`, then `/plugin install mifal-brain@mifal`; it then loads in every

@@ -166,14 +166,17 @@ def _in_scope(path: str, repo: str) -> bool:
     return path.startswith(f"repos/{repo}/") or path.startswith("topics/") or path == "index.md"
 
 
-def _fts_query(q: str) -> str:
+def _fts_query(q: str, any_terms: bool = False) -> str:
     terms = re.findall(r"\w+", q, flags=re.UNICODE)
-    return " ".join(f'"{t}"' for t in terms)
+    return (" OR " if any_terms else " ").join(f'"{t}"' for t in terms)
 
 
-def search(vault: Vault, q: str, repo: str | None = None, limit: int = 10) -> list[BrainSearchHit]:
-    """Full-text search of merged notes. With `repo`: only that repo's folder, `topics/` and `index.md`."""
-    query = _fts_query(q)
+def search(
+    vault: Vault, q: str, repo: str | None = None, limit: int = 10, any_terms: bool = False,
+) -> list[BrainSearchHit]:
+    """Full-text search of merged notes. With `repo`: only that repo's folder, `topics/` and `index.md`.
+    `any_terms` matches notes with any of the words (ranked by bm25) instead of all of them."""
+    query = _fts_query(q, any_terms)
     if not query:
         return []
     sql = (
@@ -262,9 +265,21 @@ def lint(vault: Vault) -> list[str]:
     return problems
 
 
-MENU_MAX_LINES = 60
-MENU_MAX_CHARS = 3000
+MENU_MAX_LINES = 80
+MENU_MAX_CHARS = 8000
 _MENU_ORDER = ("gotchas", "decisions", "conventions", "topics")
+
+_STOPWORDS = frozenset(
+    "the a an and or of to in on at is are was were be been it its this that for with from by as not no error "
+    "failed failure fail line file files test tests tail output self true false none".split()
+)
+_FAILURE_TOKENS = 8
+_FAILURE_NOTE_CAP = 1500
+
+
+def _tokens(text: str) -> set[str]:
+    """Distinctive lowercase words (3+ letters, no digits-only, no stopwords) of a text."""
+    return {t for t in re.findall(r"[a-z][a-z0-9_]{2,}", text.lower()) if t not in _STOPWORDS}
 
 
 def _menu_rank(path: str) -> int:
@@ -275,11 +290,12 @@ def _menu_rank(path: str) -> int:
     return _MENU_ORDER.index(folder) if folder in _MENU_ORDER[:3] else len(_MENU_ORDER)
 
 
-def note_menu(vault: Vault, repo: str) -> str:
-    """One line per merged note of `repo` and `topics/`: `- [[id]] (type): summary · <absolute path>`.
+def note_menu(vault: Vault, repo: str, relevance_text: str = "") -> str:
+    """One line per merged note of `repo` and `topics/`: `- [[id]] (type): summary`; the id IS the path relative to the vault, without `.md`.
 
-    Gotchas first, then decisions, conventions and topics. Never the hub, `how-to-run`, another repo's notes or
-    `raw/`. Capped at MENU_MAX_LINES lines and MENU_MAX_CHARS characters, ending with "…and N more". "" when empty."""
+    Most relevant to `relevance_text` (the issue text and the changed or planned files) first, then gotchas,
+    decisions, conventions and topics, then by path. Never the hub, `how-to-run`, another repo's notes or `raw/`.
+    Capped at MENU_MAX_LINES lines and MENU_MAX_CHARS characters, ending with "…and N more". "" when empty."""
     try:
         notes = list_notes(vault, repo)
     except (sqlite3.Error, OSError):
@@ -289,12 +305,19 @@ def note_menu(vault: Vault, repo: str) -> str:
         if _in_scope(n.path, repo) and n.path != "index.md"
         and Path(n.path).name not in ("_hub.md", "how-to-run.md")
     ]
-    keep.sort(key=lambda n: (_menu_rank(n.path), n.path))
+    wanted = _tokens(relevance_text)
+
+    def score(n: BrainNote) -> int:
+        if not wanted:
+            return 0
+        return len(wanted & _tokens(f"{n.title} {n.summary} {Path(n.path).stem.replace('-', ' ')}"))
+
+    keep.sort(key=lambda n: (-score(n), _menu_rank(n.path), n.path))
     lines: list[str] = []
     used = 0
     for n in keep:
-        summary = " ".join((n.summary or n.title).split())[:80]
-        line = f"- [[{n.id}]] ({n.type}): {summary} · {vault.path / n.path}"
+        summary = " ".join((n.summary or n.title).split())[:60]
+        line = f"- [[{n.id}]] ({n.type}): {summary}"
         if len(lines) >= MENU_MAX_LINES - 1 or used + len(line) + 1 > MENU_MAX_CHARS - 120:
             break
         lines.append(line)
@@ -302,3 +325,40 @@ def note_menu(vault: Vault, repo: str) -> str:
     if len(lines) < len(keep):
         lines.append(f"…and {len(keep) - len(lines)} more: search with the command above")
     return "\n".join(lines)
+
+
+def failure_notes(
+    vault: Vault, repo: str, command: str, tail: str, limit: int = 3, cap: int = _FAILURE_NOTE_CAP,
+) -> list[tuple[str, str]]:
+    """The notes that best match a failed command and the last lines of its output: [(note id, body capped)].
+
+    The query is the command's words plus the most frequent distinctive words of the last 20 output lines, any of
+    them matching. [] when nothing matches or there is no index. Never the hub, `how-to-run` or the index."""
+    lines = [ln for ln in tail.splitlines() if ln.strip()][-20:]
+    counts: dict[str, int] = {}
+    for tok in re.findall(r"[a-z][a-z0-9_]{2,}", " ".join(lines).lower()):
+        if tok not in _STOPWORDS:
+            counts[tok] = counts.get(tok, 0) + 1
+    err = sorted(counts, key=lambda t: (-counts[t], t))[:_FAILURE_TOKENS]
+    words = sorted(_tokens(command))[:_FAILURE_TOKENS] + err
+    if not words:
+        return []
+    try:
+        hits = search(vault, " ".join(dict.fromkeys(words)), repo, limit=limit * 3, any_terms=True)
+    except (sqlite3.Error, OSError):
+        return []
+    out: list[tuple[str, str]] = []
+    for hit in hits:
+        if hit.path == "index.md" or Path(hit.path).name in ("_hub.md", "how-to-run.md"):
+            continue
+        try:
+            body = vault.read_note(hit.path)
+        except OSError:
+            continue
+        body = re.sub(r"\A---\n.*?\n---\n", "", body, count=1, flags=re.DOTALL).strip()
+        if not body:
+            continue
+        out.append((hit.id, body[:cap] + ("…" if len(body) > cap else "")))
+        if len(out) >= limit:
+            break
+    return out

@@ -18,12 +18,13 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
-from . import envvars
+from . import brain, brain_index, envvars
 from .config import Project
 from .runtime.paths import OUTPUT_MD, PROMPT_MD, RESEARCH_MD, RESULT_JSON, RuntimePaths
 from .runtime.ports import AgentRequest, AgentResult, AgentRunner
 from .runtime.redact import Redactor, allowed_values
-from .runtime.roles import READ_ONLY_TOOLS, _schema_of
+from .runtime.brief import brain_section
+from .runtime.roles import READ_ONLY_TOOLS, _schema_of, brain_search_tool
 from .runtime.trace import TraceWriter
 from .schemas import (
     MAX_NEW_ISSUE_TITLE,
@@ -192,6 +193,26 @@ def build_prompt(state: str, req: RunChatRequest, answers: list[str] | None = No
     return "\n\n".join(parts)
 
 
+def _brain_for_chat(settings: RuntimeSettings, text: str) -> tuple[str, list[Path]]:
+    """The brain section (hub, note menu, search command) for the run's repo and the dirs the chat may read; ("", [])
+    when there is no repo, no vault or no merged note. Never raises: the chat works without the brain."""
+    repo = settings.repo
+    if not repo:
+        return "", []
+    try:
+        vault = brain.Vault(brain.brain_dir(settings.brain_dir))
+        if not (vault.path / ".git").exists():
+            return "", []
+        section = brain_section(
+            role="orchestrator", hub=brain.hub_for_repo(vault, repo), menu=brain_index.note_menu(vault, repo, text),
+            vault=str(vault.path), repo=repo, search=True,
+        )
+        return section, vault.read_scope(repo) if section else []
+    except Exception as exc:  # noqa: BLE001
+        log.warning("run chat: no brain section: %s", exc)
+        return "", []
+
+
 def _redactor(project: Project) -> Redactor:
     try:
         return Redactor(extra_values=allowed_values(envvars.allowed_env(project)))
@@ -290,12 +311,15 @@ async def run_run_chat(
     worktree = paths.worktree(record.ticket)
     sub_cwd = worktree if worktree.is_dir() else paths.run_dir(record.ticket, record.seq)
     answers: list[str] = []
+    brain_text, brain_dirs = _brain_for_chat(settings, "\n".join(m.content for m in req.messages))
     ctx = f"Run directory: {paths.run_dir(record.ticket, record.seq)}"
     out: _Output | None = None
     n_calls = 0
     try:
         for round_no in range(MAX_ROUNDS + 1):
             prompt = build_prompt(state, req, answers)
+            if brain_text:
+                prompt = brain_text + "\n\n" + prompt
             red.write_text(run_dir / f"{PROMPT_MD}" if round_no == 0 else run_dir / f"prompt-{round_no}.md",
                            SYSTEM_PROMPT + "\n\n---\n\n" + prompt)
             step_dir = run_dir / f"orchestrator-{round_no}"
@@ -305,8 +329,9 @@ async def run_run_chat(
                 result: AgentResult = await agents.run(AgentRequest(
                     step_dir=step_dir, cwd=paths.run_dir(record.ticket, record.seq), role="orchestrator",
                     agent_file=None, node_name="Run chat", system_prompt=SYSTEM_PROMPT, prompt=prompt,
-                    model=settings.default_model, tools=list(READ_ONLY_TOOLS), max_turns=CHAT_MAX_TURNS,
-                    timeout_s=CHAT_TIMEOUT_S, max_budget_usd=CHAT_BUDGET_USD, output_schema=OUTPUT_SCHEMA,
+                    model=settings.default_model,
+                    tools=[*READ_ONLY_TOOLS, *([brain_search_tool()] if brain_text else [])], max_turns=CHAT_MAX_TURNS,
+                    read_dirs=brain_dirs, timeout_s=CHAT_TIMEOUT_S, max_budget_usd=CHAT_BUDGET_USD, output_schema=OUTPUT_SCHEMA,
                     effort="low", ticket=record.ticket,
                 ), writer.sink)
             finally:
