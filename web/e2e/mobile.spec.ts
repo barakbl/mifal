@@ -37,6 +37,11 @@ test.describe('editor (mobile)', () => {
       expect(b.height, id).toBeGreaterThanOrEqual(44)
       expect(b.width, id).toBeGreaterThanOrEqual(44)
     }
+    await expect(page.getByTestId('board-link')).toBeHidden()
+    await page.getByTestId('overflow-menu').click()
+    await expect.poll(async () => (await page.getByTestId('board-menu').boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44)
+    await page.getByTestId('board-menu').click()
+    await expect(page).toHaveURL(new RegExp(`/w/${name}$`))
     await deleteWorkflow(request, name)
   })
 

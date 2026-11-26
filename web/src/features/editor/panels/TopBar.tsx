@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import {
-  ArrowLeft, CircleAlert, CircleCheck, Keyboard, LayoutDashboard, Map as MapIcon, MessageSquare, MoreHorizontal,
+  ArrowLeft, CircleAlert, CircleCheck, Keyboard, KanbanSquare, LayoutDashboard, Map as MapIcon, MessageSquare, MoreHorizontal,
   Power, Redo2, Settings2, TriangleAlert, Undo2, Undo as RevertIcon, Upload,
 } from 'lucide-react'
 import { ThemeToggle } from '@/components/theme-toggle'
@@ -10,7 +10,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { Logo } from '@/components/logo'
 import { RepoSwitcher } from '@/components/repo-switcher'
-import { repoPath, useRepoId } from '@/lib/repo'
+import { repoPath, useRepoId, workflowBoardPath } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { useEditorActions } from '../actions'
 import { useEditor } from '../lib/context'
@@ -156,6 +156,7 @@ export function TopBar() {
   const type = useWorkflowType(p.meta.type)
   const ibtn = 'max-md:size-11'
   const listPath = repoPath(repo, '/workflows')
+  const boardPath = workflowBoardPath(repo, p.meta.id)
   const nothingToPublish = p.latestVersion != null && !p.hasDraft
   const latestInactive = p.latestVersion != null && p.activeVersion !== p.latestVersion
 
@@ -222,6 +223,20 @@ export function TopBar() {
       </div>
       <div className="hidden flex-1 md:block" />
 
+      {!isMobile && (
+        <Tip label="Open board">
+          <Link
+            to={boardPath}
+            onClick={(e) => { e.preventDefault(); p.go(boardPath) }}
+            aria-label="Open board"
+            data-testid="board-link"
+            className={cn(buttonVariants({ variant: 'ghost', size: 'default' }), ibtn)}
+          >
+            <KanbanSquare />
+            <span>Board</span>
+          </Link>
+        </Tip>
+      )}
       <ValidationPill />
       {!readOnly && (
         <Tip label={chatOpen ? 'Close chat' : 'Chat about this workflow'}>
@@ -253,6 +268,9 @@ export function TopBar() {
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-60 min-w-56">
           <DropdownMenuItem data-testid="details-menu" className="min-h-11 md:min-h-0" onClick={() => p.setDetailsOpen(true)}><Settings2 /> Workflow details…</DropdownMenuItem>
+          {isMobile && (
+            <DropdownMenuItem data-testid="board-menu" className="min-h-11" onClick={() => p.go(boardPath)}><KanbanSquare /> Open board</DropdownMenuItem>
+          )}
           {!readOnly && latestInactive && p.latestVersion != null && (
             <DropdownMenuItem data-testid="activate-latest-menu" className="min-h-11 md:min-h-0" disabled={p.activating} onClick={() => void p.activateVersion(p.latestVersion!)}>
               <Power /> Activate v{p.latestVersion}
