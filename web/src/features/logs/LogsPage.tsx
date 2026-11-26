@@ -9,6 +9,7 @@ import { LoadError, PageHeader } from '@/features/settings/layout'
 import type { LogEntry, LogLevel } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { useLogs } from './hooks'
+import { ID_RE, REF_CLS, RefLink } from './RefLink'
 
 const LEVELS: LogLevel[] = ['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL']
 
@@ -38,15 +39,13 @@ function Row({ e, onId }: { e: LogEntry; onId: (id: string) => void }) {
           <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
             <span className="truncate">{e.logger}</span>
             {e.id && (
-              <button type="button" data-testid="log-id" title="Show only this line" onClick={() => onId(e.id!)} className="rounded bg-muted px-1 font-mono hover:text-foreground">
+              <button type="button" data-testid="log-id" title="Show only this line" onClick={() => onId(e.id!)} className={REF_CLS}>
                 log:{e.id}
               </button>
             )}
-            {(e.refs ?? []).map((r) => (
-              <button key={r} type="button" data-testid="log-ref" title="Show lines that reference this" onClick={() => onId(r.slice(r.indexOf(':') + 1))} className="rounded bg-muted px-1 font-mono hover:text-foreground">
-                {r}
-              </button>
-            ))}
+            {(e.refs ?? []).map((r) => r.startsWith('log:')
+              ? <button key={r} type="button" data-testid="log-ref" title="Show lines that reference this" onClick={() => onId(r.slice(4))} className={REF_CLS}>{r}</button>
+              : <RefLink key={r} refId={r} testId="log-ref" />)}
           </p>
           {e.exc && (
             <details className="mt-1.5">
@@ -74,7 +73,7 @@ export default function LogsPage() {
   const [auto, setAuto] = useState(false)
   const [params, setParams] = useSearchParams()
   const id = params.get('id') ?? ''
-  const setId = (v: string) => setParams(v ? { id: v } : {})
+  const setId = (v: string) => setParams(ID_RE.test(v) ? { id: v } : {})
   const query = useLogs({ level: level || undefined, q: q.trim() || undefined, id: id || undefined }, auto)
   const entries = query.data?.entries ?? []
   return (
@@ -84,7 +83,7 @@ export default function LogsPage() {
         <PageHeader title="Logs" description="Server logs for this repo, newest first." />
         {id && (
           <p className="mb-3 flex items-center gap-2 text-sm" data-testid="logs-id-filter">
-            Showing entry <span className="font-mono">{id}</span> and lines that reference it.
+            Showing <span className="font-mono">log:{id}</span> and lines that reference it (level and search filters still apply).
             <Button type="button" variant="outline" size="xs" onClick={() => setId('')}>Clear</Button>
           </p>
         )}

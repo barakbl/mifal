@@ -43,11 +43,11 @@ def append_event(
 ) -> str:
     """Append a run event (and its log line); returns the event's ID. `refs` link it to related entries."""
     ts = now_iso()
-    id_ = entry_id("ev", paths.project.root, ticket, seq, ts, type_, message)
+    redactor = project_redactor(paths.project)
+    id_ = entry_id("ev", paths.project.root, ticket, seq, ts, type_, redactor.text(message))  # only what is stored
     ev = RunEvent(ts=ts, type=type_, message=message, data=data, id=id_, refs=refs or [])  # type: ignore[arg-type]
     path = paths.events(ticket, seq)
     path.parent.mkdir(parents=True, exist_ok=True)
-    redactor = project_redactor(paths.project)
     with path.open("a", encoding="utf-8") as fh:
         fh.write(redactor.text(ev.model_dump_json()) + "\n")
     # the repo's log gets one line per run event (the repo comes from the caller's log context)

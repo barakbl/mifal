@@ -37,6 +37,17 @@ describe('TraceView', () => {
     expect(screen.getByText('+4.0s')).toBeInTheDocument()
   })
 
+  it('shows a missing-entry notice when the hash targets another step', async () => {
+    m.getTrace.mockResolvedValue({ entries: trace.map((t, i) => ({ ...t, id: `${i}`.padStart(12, 'a') })), next_offset: trace.length, done: true })
+    window.location.hash = '#tr-ffffffffffff'
+    try {
+      renderWithProviders(<TraceView ticket="42" seq={2} step="13-coder" running={false} start={trace[0].ts} lineHint={trace.length} />)
+      expect(await screen.findByTestId('trace-target-missing')).toHaveTextContent('tr:ffffffffffff')
+    } finally {
+      window.location.hash = ''
+    }
+  })
+
   it('shows each entry id and links a tool result to its tool call', async () => {
     const withIds = trace.map((t, i) => ({
       ...t, id: `${i}`.padStart(12, 'a'),
@@ -48,7 +59,7 @@ describe('TraceView', () => {
     expect(document.getElementById('tr-aaaaaaaaaaa3')).not.toBeNull()
     expect(within(tools[0].closest('li')!).getByTestId('trace-id')).toHaveTextContent('tr:aaaaaaaaaaa3')
     await userEvent.click(within(tools[0]).getByRole('button'))
-    expect(within(tools[0]).getByText(/tr:aaaaaaaaaaa4 → tr:aaaaaaaaaaa3/)).toBeInTheDocument()
+    expect(within(tools[0]).getByTestId('trace-ref')).toHaveAttribute('href', '#tr-aaaaaaaaaaa3')
   })
 
   it('expands a tool call to input and output; errors open by default', async () => {

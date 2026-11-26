@@ -1,4 +1,4 @@
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDownIcon, BrainIcon, ChevronRightIcon, CircleAlertIcon, CopyIcon, FilePlusIcon, FileTextIcon, FolderSearchIcon, GaugeIcon,
   LoaderCircleIcon, PencilIcon, ScrollTextIcon, SearchIcon, TerminalIcon, TimerOffIcon, WrenchIcon, type LucideIcon,
@@ -24,7 +24,17 @@ const TOOL_ICON: Record<ToolKind, LucideIcon> = {
 }
 const PAGE_SIZE = 200
 
-interface Ctx { ticket: string; seq: number; step: string; start: string | null; agent?: number | null }
+interface Ctx { ticket: string; seq: number; step: string; start: string | null; agent?: number | null; target?: string | null }
+
+/** The entry the URL points at: `?tr=<id>` (from a ref link) or `#tr-<id>`. */
+function targetFromUrl(step: string): string | null {
+  if (typeof window === 'undefined') return null
+  const m = /^#tr-([0-9a-f]{12})$/.exec(window.location.hash)
+  if (m) return m[1]
+  const at = /^#step-(.+)$/.exec(window.location.hash)?.[1] // `?tr=` belongs to the step in the hash
+  if (at && at !== step) return null
+  return new URLSearchParams(window.location.search).get('tr')?.match(/^[0-9a-f]{12}$/)?.[0] ?? null
+}
 
 /** The entry's id (`tr:<id>`): click to copy a reference, or open `#tr-<id>` to jump to and highlight it. */
 function IdChip({ id }: { id: string }) {
@@ -33,24 +43,30 @@ function IdChip({ id }: { id: string }) {
     void navigator.clipboard?.writeText(`tr:${id}`).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500) }, () => {})
   }
   return (
-    <button type="button" data-testid="trace-id" onClick={copy} title="Copy reference" aria-label={`Copy reference tr:${id}`} className="mt-1 inline-flex items-center gap-1 rounded px-1 font-mono text-[10.5px] text-muted-foreground/70 outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50">
-      {copied ? 'copied' : <>tr:{id}<CopyIcon className="size-2.5" aria-hidden /></>}
-    </button>
+    <>
+      <button type="button" data-testid="trace-id" onClick={copy} title="Copy reference" aria-label={`Copy reference tr:${id}`} className="inline-flex min-h-6 items-center gap-1 rounded px-1.5 py-1 font-mono text-[10.5px] text-muted-foreground/70 outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 max-sm:min-h-9">
+        tr:{id}<CopyIcon className="size-2.5" aria-hidden />
+      </button>
+      <span role="status" aria-live="polite" className="sr-only">{copied ? 'Reference copied' : ''}</span>
+      <span aria-hidden className={cn('text-[10.5px] text-status-ok transition-opacity', copied ? 'opacity-100' : 'opacity-0')}>copied</span>
+    </>
   )
 }
 
 function Rail({ icon: Icon, tone, children, ts, ctx, id }: { icon: LucideIcon; tone?: string; children: React.ReactNode; ts: string; ctx: Ctx; id?: string | null }) {
-  const target = id && typeof window !== 'undefined' && window.location.hash === `#tr-${id}`
+  const target = !!id && ctx.target === id
   return (
     <li id={id ? `tr-${id}` : undefined} data-highlight={target ? 'true' : undefined} className={cn('group/li relative flex gap-2.5 pb-2.5 pl-0.5 last:pb-0', target && 'rounded-md bg-status-active/10')}>
       <span className="absolute top-5 bottom-0 left-[11px] w-px bg-border group-last/li:hidden" aria-hidden />
       <span className={cn('relative z-[1] mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-muted ring-2 ring-background', tone ?? 'text-muted-foreground')}>
         <Icon className="size-3" aria-hidden />
       </span>
-      <div className="min-w-0 flex-1">{children}</div>
+      <div className="min-w-0 flex-1">
+        {children}
+        {id && <div className="mt-0.5 flex items-center gap-1.5"><IdChip id={id} /></div>}
+      </div>
       <div className="flex shrink-0 flex-col items-end">
-      <time dateTime={ts} className="shrink-0 pt-1 font-mono text-[10.5px] text-muted-foreground/70 tabular-nums">{relTime(ts, ctx.start)}</time>
-      {id && <IdChip id={id} />}
+        <time dateTime={ts} className="shrink-0 pt-1 font-mono text-[10.5px] text-muted-foreground/70 tabular-nums">{relTime(ts, ctx.start)}</time>
       </div>
     </li>
   )
@@ -134,7 +150,7 @@ function ToolCall({ use, result, ctx, running }: { use: TraceEntry; result: Trac
             )}
             {result && (
               <div className="space-y-1">
-                <p className={cn('text-[10.5px] font-medium tracking-wide uppercase', isErr ? 'text-status-fail' : 'text-muted-foreground')}>{isErr ? 'Error output' : 'Output'}{result.id && <span className="ml-2 font-mono tracking-normal normal-case">tr:{result.id}{use.id ? ` → tr:${use.id}` : ''}</span>}</p>
+                <p className={cn('text-[10.5px] font-medium tracking-wide uppercase', isErr ? 'text-status-fail' : 'text-muted-foreground')}>{isErr ? 'Error output' : 'Output'}{result.id && <span className="ml-2 font-mono tracking-normal normal-case">tr:{result.id}{use.id ? <> → <a href={`#tr-${use.id}`} data-testid="trace-ref" className="rounded underline outline-none focus-visible:ring-2 focus-visible:ring-ring/50">tr:{use.id}</a></> : null}</span>}</p>
                 <ToolResultBody result={result} ctx={ctx} />
               </div>
             )}
@@ -225,9 +241,13 @@ export function TraceList({ items, ctx, running, live }: { items: TraceItem[]; c
   const [limit, setLimit] = useState(PAGE_SIZE)
   const scroller = useRef<HTMLDivElement>(null)
   const [stick, setStick] = useState(true)
+  const [target, setTarget] = useState<string | null>(() => targetFromUrl(ctx.step))
+  const tctx = useMemo(() => ({ ...ctx, target }), [ctx, target])
   const hidden = Math.max(0, items.length - limit)
   // always render the tail; earlier entries come on demand
   const shown = hidden ? items.slice(hidden) : items
+  const targetIndex = useMemo(() => (target ? items.findIndex((it) => (it.type === 'tool' ? it.use.id : it.entry.id) === target || (it.type === 'tool' && it.result?.id === target)) : -1), [items, target])
+  const missing = !!target && targetIndex < 0
 
   const onScroll = useCallback(() => {
     const el = scroller.current
@@ -235,15 +255,25 @@ export function TraceList({ items, ctx, running, live }: { items: TraceItem[]; c
     setStick(el.scrollHeight - el.scrollTop - el.clientHeight < 48)
   }, [])
 
+  useEffect(() => {
+    const onHash = () => setTarget(targetFromUrl(ctx.step))
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [ctx.step])
+
+  // an entry hidden behind "Show N earlier" is brought into view first
   useLayoutEffect(() => {
-    const m = /^#tr-([0-9a-f]{12})$/.exec(window.location.hash)
-    if (m) document.getElementById(`tr-${m[1]}`)?.scrollIntoView?.({ block: 'center' })
-  }, [])
+    if (targetIndex >= 0 && targetIndex < items.length - limit) setLimit(items.length - targetIndex)
+  }, [targetIndex, items.length, limit])
+
+  useLayoutEffect(() => {
+    if (target && targetIndex >= items.length - limit) document.getElementById(`tr-${target}`)?.scrollIntoView?.({ block: 'center' })
+  }, [target, targetIndex, items.length, limit])
 
   useLayoutEffect(() => {
     const el = scroller.current
-    if (live && stick && el) el.scrollTop = el.scrollHeight
-  }, [items.length, live, stick])
+    if (live && stick && el && !target) el.scrollTop = el.scrollHeight
+  }, [items.length, live, stick, target])
 
   const jump = () => {
     const el = scroller.current
@@ -259,9 +289,10 @@ export function TraceList({ items, ctx, running, live }: { items: TraceItem[]; c
             <Button variant="outline" size="xs" onClick={() => setLimit((l) => l + PAGE_SIZE)}>Show {Math.min(PAGE_SIZE, hidden)} earlier of {hidden}</Button>
           </div>
         )}
+        {missing && <p role="status" data-testid="trace-target-missing" className="pb-2.5 text-center text-xs text-muted-foreground">Entry tr:{target} is not in this view (another step, or hidden by the filter).</p>}
         <ol>
           {shown.map((it) => (
-            <ItemRow key={it.type === 'tool' ? it.use.seq : it.entry.seq} item={it} ctx={ctx} running={running} />
+            <ItemRow key={it.type === 'tool' ? it.use.seq : it.entry.seq} item={it} ctx={tctx} running={running} />
           ))}
         </ol>
         {live && <p className="flex items-center gap-1.5 pt-2 pl-1 text-xs text-muted-foreground"><LoaderCircleIcon className="size-3 animate-spin motion-reduce:animate-none" aria-hidden />Working…</p>}

@@ -1077,6 +1077,15 @@ export interface TypeUsage { repo: string; workflow: string }
 // Server logs (docs/logging.md)
 export type LogLevel = 'DEBUG' | 'INFO' | 'WARNING' | 'ERROR' | 'CRITICAL'
 
+/** `GET /entries/{ref}`: an entry found by its ID and where it lives */
+export interface EntryHit {
+  ref: string
+  kind: 'log' | 'ev' | 'tr'
+  id: string
+  entry: Record<string, unknown>
+  where: { file?: string; ticket?: string; seq?: number; step?: string; agent?: number; line?: number }
+}
+
 export interface LogEntry {
   id?: string | null
   refs?: string[]

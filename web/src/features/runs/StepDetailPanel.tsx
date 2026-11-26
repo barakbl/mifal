@@ -62,7 +62,7 @@ export const StepDetailPanel = memo(function StepDetailPanel({ ticket, seq, step
   const structured = step.node_type === 'research' || step.node_type === 'review' || isRepair || !!d0?.planner
   // the repair view shows its own diagnosis and script diff
   const tabs = availableTabs(step).filter((t) => !(structured && t === 'output') && !(isRepair && t === 'diff'))
-  const [tab, setTab] = useState<StepTab | null>(() => defaultTab(step, tabs))
+  const [tab, setTab] = useState<StepTab | null>(() => (new URLSearchParams(window.location.search).has('tr') && tabs.includes('trace') ? 'trace' : defaultTab(step, tabs)))
   const running = step.status === 'running'
 
   // a step that starts without files (just began) gains tabs later: pick a default once

@@ -507,3 +507,34 @@ def test_event_stream_heartbeat_and_disconnect():
 
     frames = asyncio.run(main())
     assert frames[0] == ": connected\n\n" and ": ping\n\n" in frames
+
+
+def test_entry_lookup_by_ref(api, run, project):
+    from mifal import logs
+    from mifal.runtime.redact import Redactor
+    from mifal.runtime.runindex import append_event
+    from mifal.runtime.trace import TraceWriter, last_trace_ref
+    from mifal.schemas import TraceEntry
+
+    paths = RuntimePaths(project)
+    d = paths.step_dir("42", 1, "01-coder")
+    w = TraceWriter(d, Redactor({}))
+    w.sink(TraceEntry(seq=0, ts="", kind="text", text="hello"))
+    w.close()
+    tr = last_trace_ref(d / "trace.jsonl")
+    ev_id = append_event(paths, "42", 1, "info", "did a thing", refs=[tr])
+    log_id = "abcdef012345"
+    home = api.app.state.hub.home.root
+    logs.logs_dir(home).mkdir(parents=True, exist_ok=True)
+    (logs.logs_dir(home) / "test.log").write_text(
+        json.dumps({"id": log_id, "ts": "2026-01-01T00:00:00Z", "level": "INFO", "logger": "x", "message": "m", "repo": "test"}) + "\n"
+    )
+
+    got = api.get(f"{R}/entries/{tr}")
+    assert got.status_code == 200 and got.json()["entry"]["text"] == "hello" and got.json()["where"]["step"] == "01-coder"
+    got = api.get(f"{R}/entries/ev:{ev_id}")
+    assert got.status_code == 200 and got.json()["where"]["ticket"] == "42"
+    got = api.get(f"{R}/entries/log:{log_id}")
+    assert got.status_code == 200 and got.json()["where"] == {"file": "test.log"}
+    assert api.get(f"{R}/entries/junk").status_code == 400
+    assert api.get(f"{R}/entries/tr:000000000000").status_code == 404

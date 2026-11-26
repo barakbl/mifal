@@ -10,7 +10,7 @@ import type {
   WorkflowChatRequest, WorkflowChatResponse,
   UpdateIssueRequest,
   WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo,
-  BrainApproveRequest, BrainView, EnvCandidate, ExploreRequest, KnowledgeItem, KnowledgePrResult, KnowledgeView, LogsParams, LogsView, RepoProfileView, UpdateKnowledgeRequest,
+  BrainApproveRequest, BrainView, EntryHit, EnvCandidate, ExploreRequest, KnowledgeItem, KnowledgePrResult, KnowledgeView, LogsParams, LogsView, RepoProfileView, UpdateKnowledgeRequest,
 } from './types'
 
 export class HttpError extends Error {
@@ -182,6 +182,7 @@ export const api = {
     const s = qs.toString()
     return req<LogsView>('GET', r(repo, `/logs${s ? `?${s}` : ''}`))
   },
+  getEntry: (repo: string, ref: string) => req<EntryHit>('GET', r(repo, `/entries/${encodeURIComponent(ref)}`)),
   getKnowledge: (repo: string) => req<KnowledgeView>('GET', r(repo, '/knowledge')),
   /** 409 wrong_status */
   updateKnowledge: (repo: string, id: string, body: UpdateKnowledgeRequest) =>

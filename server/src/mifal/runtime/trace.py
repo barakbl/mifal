@@ -123,11 +123,7 @@ def read_trace(path: Path, offset: int = 0, limit: int = 500) -> tuple[list[Trac
 def last_trace_ref(path: Path) -> str | None:
     """`tr:<id>` of the last complete entry of a trace file (None: no file, empty, or written before IDs)."""
     try:
-        with open(path, "rb") as fh:
-            fh.seek(0, 2)
-            size = fh.tell()
-            fh.seek(max(0, size - 64 * 1024))
-            tail = fh.read().decode("utf-8", errors="replace")
+        tail = path.read_text(encoding="utf-8", errors="replace")  # whole file: a last line may exceed any tail window
     except OSError:
         return None
     for line in reversed(tail.splitlines()):
