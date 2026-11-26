@@ -27,7 +27,8 @@ def test_formatter_schema_and_exc():
     rec = logging.LogRecord("mifal.x", logging.INFO, __file__, 1, "hi %s", ("there",), None)
     rec.repo = "tvil"
     e = json.loads(fmt.format(rec))
-    assert set(e) == {"ts", "level", "logger", "message", "repo"}
+    assert set(e) == {"id", "ts", "level", "logger", "message", "repo"}
+    assert len(e["id"]) == 12
     assert (e["level"], e["logger"], e["message"], e["repo"]) == ("INFO", "mifal.x", "hi there", "tvil")
     assert e["ts"].endswith("+00:00")
     try:
@@ -162,3 +163,17 @@ def test_api(project, web_dist):
         assert c.get(f"{R}/logs?level=bogus").status_code == 422
         assert c.get("/api/repos/nope/logs").status_code == 404
         assert any(e["message"] == "global line" for e in c.get("/api/logs").json()["entries"])
+
+
+def test_api_entry_lookup_by_id(project, web_dist):
+    with app_client(project, web_dist, runtime_factory=stub_factory()) as c:
+        with logs.repo_context("test"):
+            logging.getLogger("mifal.api_test").warning("findable line")
+        line = c.get(f"{R}/logs?q=findable").json()["entries"][0]
+        assert len(line["id"]) == 12
+        assert [e["id"] for e in c.get(f"{R}/logs?id={line['id']}").json()["entries"]] == [line["id"]]
+        found = c.get(f"{R}/entries/log:{line['id']}")
+        assert found.status_code == 200 and found.json()["entry"]["message"] == "findable line"
+        assert c.get(f"{R}/entries/tr:000000000000").status_code == 404
+        assert c.get(f"{R}/entries/junk").status_code == 400
+        assert c.get(f"{R}/logs?id=nothex").status_code == 422

@@ -170,7 +170,7 @@ from .runindex import (
     save_step,
 )
 from .status_comment import StatusComment, render_review_comment
-from .trace import TraceWriter
+from .trace import TraceWriter, last_trace_ref
 
 log = logging.getLogger("mifal.runtime")
 
@@ -840,7 +840,11 @@ class RunExecutor:
         step.error = error or step.error
         step.finished_at = now_iso()
         step.duration_ms = int((time.monotonic() - self._t0.get(step.id, time.monotonic())) * 1000)
-        self._event("step.finished", f"Finished {step.id}: {step.summary or status}", step=step.id, status=status)
+        trace_ref = last_trace_ref(self.paths.step_dir(self.record.ticket, self.record.seq, step.id) / TRACE_JSONL)
+        self._event(
+            "step.finished", f"Finished {step.id}: {step.summary or status}", step=step.id, status=status,
+            refs=[trace_ref] if trace_ref else None,
+        )
         self._save(step)
 
     async def _run_step(self, step: StepRecord) -> None:

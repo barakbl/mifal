@@ -1,6 +1,6 @@
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
-  ArrowDownIcon, BrainIcon, ChevronRightIcon, CircleAlertIcon, FilePlusIcon, FileTextIcon, FolderSearchIcon, GaugeIcon,
+  ArrowDownIcon, BrainIcon, ChevronRightIcon, CircleAlertIcon, CopyIcon, FilePlusIcon, FileTextIcon, FolderSearchIcon, GaugeIcon,
   LoaderCircleIcon, PencilIcon, ScrollTextIcon, SearchIcon, TerminalIcon, TimerOffIcon, WrenchIcon, type LucideIcon,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -26,15 +26,32 @@ const PAGE_SIZE = 200
 
 interface Ctx { ticket: string; seq: number; step: string; start: string | null; agent?: number | null }
 
-function Rail({ icon: Icon, tone, children, ts, ctx }: { icon: LucideIcon; tone?: string; children: React.ReactNode; ts: string; ctx: Ctx }) {
+/** The entry's id (`tr:<id>`): click to copy a reference, or open `#tr-<id>` to jump to and highlight it. */
+function IdChip({ id }: { id: string }) {
+  const [copied, setCopied] = useState(false)
+  const copy = () => {
+    void navigator.clipboard?.writeText(`tr:${id}`).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500) }, () => {})
+  }
   return (
-    <li className="group/li relative flex gap-2.5 pb-2.5 pl-0.5 last:pb-0">
+    <button type="button" data-testid="trace-id" onClick={copy} title="Copy reference" aria-label={`Copy reference tr:${id}`} className="mt-1 inline-flex items-center gap-1 rounded px-1 font-mono text-[10.5px] text-muted-foreground/70 outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50">
+      {copied ? 'copied' : <>tr:{id}<CopyIcon className="size-2.5" aria-hidden /></>}
+    </button>
+  )
+}
+
+function Rail({ icon: Icon, tone, children, ts, ctx, id }: { icon: LucideIcon; tone?: string; children: React.ReactNode; ts: string; ctx: Ctx; id?: string | null }) {
+  const target = id && typeof window !== 'undefined' && window.location.hash === `#tr-${id}`
+  return (
+    <li id={id ? `tr-${id}` : undefined} data-highlight={target ? 'true' : undefined} className={cn('group/li relative flex gap-2.5 pb-2.5 pl-0.5 last:pb-0', target && 'rounded-md bg-status-active/10')}>
       <span className="absolute top-5 bottom-0 left-[11px] w-px bg-border group-last/li:hidden" aria-hidden />
       <span className={cn('relative z-[1] mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-muted ring-2 ring-background', tone ?? 'text-muted-foreground')}>
         <Icon className="size-3" aria-hidden />
       </span>
       <div className="min-w-0 flex-1">{children}</div>
+      <div className="flex shrink-0 flex-col items-end">
       <time dateTime={ts} className="shrink-0 pt-1 font-mono text-[10.5px] text-muted-foreground/70 tabular-nums">{relTime(ts, ctx.start)}</time>
+      {id && <IdChip id={id} />}
+      </div>
     </li>
   )
 }
@@ -93,7 +110,7 @@ function ToolCall({ use, result, ctx, running }: { use: TraceEntry; result: Trac
   const pending = !result && running
   const preview = toolPreview(use.tool, use.input)
   return (
-    <Rail icon={Icon} ts={use.ts} ctx={ctx} tone={isErr ? 'bg-status-fail/15 text-status-fail' : 'text-foreground/70'}>
+    <Rail icon={Icon} ts={use.ts} ctx={ctx} id={use.id} tone={isErr ? 'bg-status-fail/15 text-status-fail' : 'text-foreground/70'}>
       <div data-testid="trace-tool" className={cn('rounded-lg border bg-card', isErr && 'border-status-fail/40')}>
         <button
           type="button"
@@ -117,7 +134,7 @@ function ToolCall({ use, result, ctx, running }: { use: TraceEntry; result: Trac
             )}
             {result && (
               <div className="space-y-1">
-                <p className={cn('text-[10.5px] font-medium tracking-wide uppercase', isErr ? 'text-status-fail' : 'text-muted-foreground')}>{isErr ? 'Error output' : 'Output'}</p>
+                <p className={cn('text-[10.5px] font-medium tracking-wide uppercase', isErr ? 'text-status-fail' : 'text-muted-foreground')}>{isErr ? 'Error output' : 'Output'}{result.id && <span className="ml-2 font-mono tracking-normal normal-case">tr:{result.id}{use.id ? ` → tr:${use.id}` : ''}</span>}</p>
                 <ToolResultBody result={result} ctx={ctx} />
               </div>
             )}
@@ -133,7 +150,7 @@ function EntryRow({ e, ctx }: { e: TraceEntry; ctx: Ctx }) {
   switch (e.kind) {
     case 'prompt':
       return (
-        <Rail icon={ScrollTextIcon} ts={e.ts} ctx={ctx}>
+        <Rail icon={ScrollTextIcon} ts={e.ts} ctx={ctx} id={e.id}>
           <Collapsible title={<>Prompt{e.bytes != null ? ` (${formatBytes(e.bytes)})` : e.text ? ` (${formatBytes(e.text.length)})` : ''}</>} titleClass="text-muted-foreground font-medium">
             <CodeBlock maxHeight="max-h-72">{e.text ?? ''}</CodeBlock>
           </Collapsible>
@@ -141,13 +158,13 @@ function EntryRow({ e, ctx }: { e: TraceEntry; ctx: Ctx }) {
       )
     case 'text':
       return (
-        <Rail icon={BrainIcon} ts={e.ts} ctx={ctx} tone="bg-node-agent/12 text-node-agent">
+        <Rail icon={BrainIcon} ts={e.ts} ctx={ctx} id={e.id} tone="bg-node-agent/12 text-node-agent">
           <div className="rounded-lg border bg-card px-3 py-2"><MarkdownPreview source={e.text ?? ''} /></div>
         </Rail>
       )
     case 'thinking':
       return (
-        <Rail icon={BrainIcon} ts={e.ts} ctx={ctx}>
+        <Rail icon={BrainIcon} ts={e.ts} ctx={ctx} id={e.id}>
           <Collapsible title={<span className="italic">Thinking…</span>} defaultOpen={(e.text?.length ?? 0) < 160}>
             <p className="text-xs leading-relaxed whitespace-pre-wrap text-muted-foreground italic">{e.text}</p>
           </Collapsible>
@@ -155,14 +172,14 @@ function EntryRow({ e, ctx }: { e: TraceEntry; ctx: Ctx }) {
       )
     case 'tool_result': // orphan
       return (
-        <Rail icon={WrenchIcon} ts={e.ts} ctx={ctx} tone={e.is_error ? 'text-status-fail' : undefined}>
+        <Rail icon={WrenchIcon} ts={e.ts} ctx={ctx} id={e.id} tone={e.is_error ? 'text-status-fail' : undefined}>
           <Collapsible title={`${e.tool ?? 'Tool'} result`} defaultOpen={e.is_error === true}><ToolResultBody result={e} ctx={ctx} /></Collapsible>
         </Rail>
       )
     case 'result': {
       const s = resultStats(e)
       return (
-        <Rail icon={GaugeIcon} ts={e.ts} ctx={ctx} tone="bg-status-ok/15 text-status-ok">
+        <Rail icon={GaugeIcon} ts={e.ts} ctx={ctx} id={e.id} tone="bg-status-ok/15 text-status-ok">
           <div data-testid="trace-result" className="flex flex-wrap gap-x-5 gap-y-1 rounded-lg border bg-card px-3 py-2 text-xs">
             <span className="font-semibold">Finished</span>
             {s.cost != null && <span><span className="text-muted-foreground">cost </span><span className="font-mono">{formatCost(s.cost)}</span></span>}
@@ -177,7 +194,7 @@ function EntryRow({ e, ctx }: { e: TraceEntry; ctx: Ctx }) {
     case 'limit': {
       const lim = e.kind === 'limit'
       return (
-        <Rail icon={lim ? TimerOffIcon : CircleAlertIcon} ts={e.ts} ctx={ctx} tone="bg-status-fail/15 text-status-fail">
+        <Rail icon={lim ? TimerOffIcon : CircleAlertIcon} ts={e.ts} ctx={ctx} id={e.id} tone="bg-status-fail/15 text-status-fail">
           <div role="alert" className="rounded-lg border border-status-fail/40 bg-status-fail/8 px-3 py-2 text-xs">
             <span className="font-semibold text-status-fail">{lim ? 'Limit reached' : 'Error'}</span>
             {e.text && <p className="mt-0.5 break-words whitespace-pre-wrap">{e.text}</p>}
@@ -187,7 +204,7 @@ function EntryRow({ e, ctx }: { e: TraceEntry; ctx: Ctx }) {
     }
     default:
       return (
-        <Rail icon={WrenchIcon} ts={e.ts} ctx={ctx}>
+        <Rail icon={WrenchIcon} ts={e.ts} ctx={ctx} id={e.id}>
           <p className="pt-0.5 text-xs text-muted-foreground">{e.text ?? (e.data?.subtype as string | undefined) ?? 'system'}</p>
         </Rail>
       )
@@ -216,6 +233,11 @@ export function TraceList({ items, ctx, running, live }: { items: TraceItem[]; c
     const el = scroller.current
     if (!el) return
     setStick(el.scrollHeight - el.scrollTop - el.clientHeight < 48)
+  }, [])
+
+  useLayoutEffect(() => {
+    const m = /^#tr-([0-9a-f]{12})$/.exec(window.location.hash)
+    if (m) document.getElementById(`tr-${m[1]}`)?.scrollIntoView?.({ block: 'center' })
   }, [])
 
   useLayoutEffect(() => {

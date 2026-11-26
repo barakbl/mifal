@@ -246,6 +246,8 @@ class Finding(BaseModel):
     line: int | None = None
     fix: str | None = None
     reviewer: str | None = None  # node name; filled in when the join merges findings
+    #: what backs the claim: `path:line`, `cmd → result`, or a `tr:<id>` trace reference
+    evidence: list[str] = Field(default_factory=list)
 
 
 class VerdictOutput(BaseModel):
@@ -823,6 +825,10 @@ class RunEvent(BaseModel):
     ]
     message: str
     data: dict[str, object] = Field(default_factory=dict)
+    #: unique entry ID (docs/logging.md); None in files written before IDs existed
+    id: str | None = None
+    #: related entries as `kind:id` references
+    refs: list[str] = Field(default_factory=list)
 
 
 TraceKind = Literal[
@@ -860,6 +866,10 @@ class TraceEntry(BaseModel):
     bytes: int | None = None  # full size when truncated
     #: result: `TraceResultData`; prompt: {system_prompt, model, tools}; system: SDK payload; limit: {limit}
     data: dict[str, object] | None = None
+    #: unique entry ID (docs/logging.md); None in files written before IDs existed
+    id: str | None = None
+    #: related entries as `kind:id` references (a tool_result points at its tool_use)
+    refs: list[str] | None = None
 
 
 class CheckRunResult(CheckResult):

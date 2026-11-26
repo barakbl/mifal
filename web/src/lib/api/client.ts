@@ -178,6 +178,7 @@ export const api = {
     if (p.level) qs.set('level', p.level)
     if (p.q) qs.set('q', p.q)
     if (p.limit) qs.set('limit', String(p.limit))
+    if (p.id) qs.set('id', p.id)
     const s = qs.toString()
     return req<LogsView>('GET', r(repo, `/logs${s ? `?${s}` : ''}`))
   },

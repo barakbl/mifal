@@ -56,4 +56,13 @@ describe('LogsPage', () => {
     renderPage()
     expect(await screen.findByTestId('logs-error')).toHaveTextContent('server down')
   })
+
+  it('shows entry ids and refs, and filters by id', async () => {
+    m.getLogs.mockResolvedValue({ entries: [{ ...e('step done'), id: 'aaaaaaaaaaaa', refs: ['ev:bbbbbbbbbbbb'] }], truncated: false })
+    renderPage()
+    expect(await screen.findByTestId('log-id')).toHaveTextContent('log:aaaaaaaaaaaa')
+    await userEvent.click(screen.getByTestId('log-ref'))
+    await waitFor(() => expect(m.getLogs).toHaveBeenLastCalledWith('widgets', expect.objectContaining({ id: 'bbbbbbbbbbbb' })))
+    expect(await screen.findByTestId('logs-id-filter')).toBeInTheDocument()
+  })
 })

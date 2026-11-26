@@ -237,6 +237,14 @@ LEARNINGS_RULE = (
 )
 
 
+EVIDENCE_RULE = (
+    "State the evidence for every claim in one format: `claim — evidence: <source>`, where a source is "
+    "`path:line` for code, `` `command` → result `` for something you ran, or `tr:<id>` / `ev:<id>` / `log:<id>` for "
+    "an entry in the run's trace, events or logs (each carries an ID you can cite). A claim with no source is a "
+    "guess; say so. A reviewer finding lists its sources in `evidence`."
+)
+
+
 def memory_rules(project: Project) -> list[str]:
     """Phase 6 runtime rules every brief carries: the Claude Code memory folder (read only) and `## Learnings`."""
     rules: list[str] = []
@@ -250,6 +258,7 @@ def memory_rules(project: Project) -> list[str]:
             "repo) but never write to it."
         )
     rules.append(LEARNINGS_RULE)
+    rules.append(EVIDENCE_RULE)
     return rules
 
 
@@ -321,7 +330,8 @@ def _finding_line(n: int, f: Finding) -> str:
     where = f" `{f.file}:{f.line}`" if f.file and f.line else (f" `{f.file}`" if f.file else "")
     who = f" ({f.reviewer})" if f.reviewer else ""
     fix = f"\n   Fix: {f.fix}" if f.fix else ""
-    return f"{n}. **{f.severity}**{who}{where}: {f.summary}{fix}"
+    evidence = f"\n   Evidence: {'; '.join(f.evidence)}" if f.evidence else ""
+    return f"{n}. **{f.severity}**{who}{where}: {f.summary}{fix}{evidence}"
 
 
 def _progress_entry(ctx: BriefContext, step: StepRecord) -> tuple[str, str]:

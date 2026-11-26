@@ -73,6 +73,12 @@ function FindingCard({ f }: { f: Finding }) {
           {f.fix}
         </div>
       )}
+      {f.evidence && f.evidence.length > 0 && (
+        <p data-testid="finding-evidence" className="mt-2 text-xs text-muted-foreground">
+          <span className="font-medium">Evidence · </span>
+          {f.evidence.map((x, i) => <code key={i} className="mr-2 font-mono break-all text-foreground/80">{x}</code>)}
+        </p>
+      )}
     </li>
   )
 }

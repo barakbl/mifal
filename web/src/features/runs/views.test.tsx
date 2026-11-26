@@ -37,6 +37,20 @@ describe('TraceView', () => {
     expect(screen.getByText('+4.0s')).toBeInTheDocument()
   })
 
+  it('shows each entry id and links a tool result to its tool call', async () => {
+    const withIds = trace.map((t, i) => ({
+      ...t, id: `${i}`.padStart(12, 'a'),
+      refs: t.kind === 'tool_result' ? [`tr:${`${i - 1}`.padStart(12, 'a')}`] : undefined,
+    }))
+    m.getTrace.mockResolvedValue({ entries: withIds, next_offset: withIds.length, done: true })
+    renderWithProviders(<TraceView ticket="42" seq={2} step="13-coder" running={false} start={trace[0].ts} lineHint={trace.length} />)
+    const tools = await screen.findAllByTestId('trace-tool')
+    expect(document.getElementById('tr-aaaaaaaaaaa3')).not.toBeNull()
+    expect(within(tools[0].closest('li')!).getByTestId('trace-id')).toHaveTextContent('tr:aaaaaaaaaaa3')
+    await userEvent.click(within(tools[0]).getByRole('button'))
+    expect(within(tools[0]).getByText(/tr:aaaaaaaaaaa4 → tr:aaaaaaaaaaa3/)).toBeInTheDocument()
+  })
+
   it('expands a tool call to input and output; errors open by default', async () => {
     setup()
     const tools = await screen.findAllByTestId('trace-tool')

@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import IO
 
+from ..ids import entry_id, make_ref
 from ..schemas import TraceEntry
 from ..util import atomic_write
 from .paths import BLOBS_DIR, TRACE_JSONL
@@ -30,6 +31,7 @@ class TraceWriter:
         self._lock = threading.Lock()
         self._lines = 0
         self._fh: IO[str] | None = None
+        self._tool_ids: dict[str, str] = {}  # tool_use_id -> trace entry id of that tool_use
 
     @property
     def lines(self) -> int:
@@ -45,6 +47,7 @@ class TraceWriter:
             e = self._redact(e)
             if e.kind == "tool_result" and e.text and len(e.text.encode("utf-8")) > BLOB_THRESHOLD:
                 e = self._to_blob(e)
+            e = self._identify(e)
             fh = self._open()
             fh.write(e.model_dump_json(exclude_none=True) + "\n")
             fh.flush()
@@ -52,6 +55,16 @@ class TraceWriter:
             total = self._lines
         if self._on_line is not None:
             self._on_line(total)
+
+    def _identify(self, e: TraceEntry) -> TraceEntry:
+        """Give the (redacted) entry its ID, and link a tool_result to the tool_use it answers."""
+        id_ = entry_id("tr", self._dir, e.seq, e.kind, e.tool_use_id or "", e.text or "", e.ts)
+        update: dict[str, object] = {"id": id_}
+        if e.kind == "tool_use" and e.tool_use_id:
+            self._tool_ids[e.tool_use_id] = id_
+        elif e.kind == "tool_result" and e.tool_use_id in self._tool_ids:
+            update["refs"] = [make_ref("tr", self._tool_ids[e.tool_use_id])]
+        return e.model_copy(update=update)
 
     def close(self) -> None:
         with self._lock:
@@ -105,3 +118,22 @@ def read_trace(path: Path, offset: int = 0, limit: int = 500) -> tuple[list[Trac
                 break  # partial last line, still being written
             consumed += 1
     return entries, offset + consumed
+
+
+def last_trace_ref(path: Path) -> str | None:
+    """`tr:<id>` of the last complete entry of a trace file (None: no file, empty, or written before IDs)."""
+    try:
+        with open(path, "rb") as fh:
+            fh.seek(0, 2)
+            size = fh.tell()
+            fh.seek(max(0, size - 64 * 1024))
+            tail = fh.read().decode("utf-8", errors="replace")
+    except OSError:
+        return None
+    for line in reversed(tail.splitlines()):
+        try:
+            id_ = json.loads(line).get("id")
+        except (ValueError, AttributeError):
+            continue
+        return make_ref("tr", id_) if isinstance(id_, str) else None
+    return None
