@@ -27,6 +27,8 @@ export interface BoardActions {
   claimTo: (n: number, workflow: string, workflowName?: string) => Promise<void>
   cancelRun: (n: number) => Promise<void>
   retry: (n: number, mode: 'scratch' | 'resume') => Promise<void>
+  /** close a failed task with an optional reason: it is deleted from the board */
+  closeFailed: (n: number, reason: string) => Promise<void>
   /** rerun only the reviews of the issue's PR (no re-plan, no re-code) */
   rerunReviews: (n: number) => Promise<void>
   /** mark (or unmark) the task as reviewed by a person: the merge manager merges review-rule PRs only then */
@@ -106,6 +108,8 @@ export function useBoardActions(workflow: string): BoardActions {
           `Could not retry #${n}`,
           mode === 'resume' ? `Resuming #${n} from the failed step` : `Retrying #${n} from scratch`,
         ),
+      closeFailed: (n, reason) =>
+        optimistic(n, (b) => optimisticRemove(b, n), () => api.closeFailed(repo, n, reason), `Could not close #${n}`, `Closed #${n}`),
       rerunReviews: (n) =>
         optimistic(n, null, () => api.rerunReviews(repo, n), `Could not rerun the reviews of #${n}`, `Rerunning the reviews of #${n}`),
       setReviewed: (n, reviewed) =>

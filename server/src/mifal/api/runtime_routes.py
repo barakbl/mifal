@@ -53,6 +53,7 @@ from ..schemas import (
     TICKET_PATTERN,
     AnswerReviewRequest,
     CheckRunResult,
+    CloseFailedRequest,
     CloseReviewRequest,
     DiffFileStat,
     DoctorReport,
@@ -129,6 +130,8 @@ class RuntimeLike(Protocol):
     ) -> RunSummary: ...
 
     async def close_review(self, number: int, req: CloseReviewRequest) -> RunSummary: ...
+
+    async def close_failed(self, number: int, req: CloseFailedRequest) -> None: ...
 
     async def start_explore(self, mode: str = "full") -> RunSummary: ...
 
@@ -322,6 +325,21 @@ async def answer_review(number: IssueParam, body: AnswerReviewRequest, request: 
 @router.post("/issues/{number}/review/close")
 async def close_review(number: IssueParam, body: CloseReviewRequest, request: Request) -> RunSummary:
     return await _review_call(number, _runtime(request).close_review(number, body))
+
+
+@router.post("/issues/{number}/close-failed", status_code=204)
+async def close_failed(number: IssueParam, body: CloseFailedRequest, request: Request) -> Response:
+    try:
+        await _runtime(request).close_failed(number, body)
+    except GitHubNotConfigured as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except GitHubError as exc:  # closing the issue failed: the task is untouched
+        raise HTTPException(502, f"GitHub: {exc}") from exc
+    except LookupError as exc:
+        raise HTTPException(404, str(exc) or f"issue #{number} has no run") from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return Response(status_code=204)
 
 
 # -- runs --------------------------------------------------------------------------------------

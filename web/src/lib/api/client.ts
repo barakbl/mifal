@@ -127,6 +127,9 @@ export const api = {
   setReviewed: (repo: string, n: number, reviewed: boolean) =>
     req<Board>('POST', r(repo, `/issues/${n}/reviewed`), { reviewed }),
   cancelIssue: (repo: string, n: number) => req<RunSummary>('POST', r(repo, `/issues/${n}/cancel`)),
+  /** close a failed task: the optional reason goes to the log history, the task is deleted */
+  closeFailed: (repo: string, n: number, reason: string) =>
+    req<void>('POST', r(repo, `/issues/${n}/close-failed`), { reason }),
   rerunReviews: (repo: string, n: number) => req<RunSummary>('POST', r(repo, `/issues/${n}/rerun-reviews`)),
   retryIssue: (repo: string, n: number, body: RetryRequest) =>
     req<RunSummary>('POST', r(repo, `/issues/${n}/retry`), body),

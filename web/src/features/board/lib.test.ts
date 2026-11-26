@@ -52,6 +52,10 @@ describe('availableActions', () => {
     expect(availableActions(byNum(7), col('done'))).toEqual(['open_run', 'open_pr', 'open_github'])
     expect(availableActions(byNum(8), col('failed'))).toContain('resume')
     expect(availableActions(byNum(9), col('failed'))).not.toContain('resume') // cancelled: nothing to resume
+    expect(availableActions(byNum(8), col('failed'))).toContain('close_failed')
+    for (const [n, c] of [[1, 'backlog'], [4, 'ready'], [5, 'node:coder'], [7, 'done']] as const) {
+      expect(availableActions(byNum(n), col(c))).not.toContain('close_failed')
+    }
   })
 
   it('offers Rerun reviews only for an open issue whose run succeeded or waits with a PR', () => {

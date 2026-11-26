@@ -106,7 +106,7 @@ export function filterOptions(cards: BoardCard[]): { labels: string[]; assignees
 
 export type CardAction =
   | 'send_ready' | 'move_backlog' | 'move_workflow' | 'cancel_run' | 'retry_scratch' | 'resume' | 'open_github' | 'open_run'
-  | 'open_pr' | 'answer' | 'rerun_reviews' | 'mark_reviewed' | 'unmark_reviewed'
+  | 'open_pr' | 'answer' | 'rerun_reviews' | 'mark_reviewed' | 'unmark_reviewed' | 'close_failed'
 
 /** The quick "Mark reviewed" button: a finished, open PR nobody marked yet. Not for a merged PR, and not for a
  * conflicting one (it must be fixed before a review means anything). The board does not know the risk rule. */
@@ -139,6 +139,7 @@ export function availableActions(card: BoardCard, column: BoardColumn | undefine
     out.push('retry_scratch')
     if (card.run?.status === 'failed' && card.run.error?.step) out.push('resume')
     out.push('move_backlog')
+    out.push('close_failed')
   }
   // an open PR can have its reviews redone without a new plan or code (not while a run is going, nor for failed work)
   if (card.run?.pr && (card.run.status === 'succeeded' || card.run.status === 'waiting') && card.run.kind !== 'explore' && card.state !== 'closed' && kind !== 'failed' && kind !== 'backlog') {

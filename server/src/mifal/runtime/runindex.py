@@ -144,6 +144,12 @@ class RunIndex:
                 s.add(_row(r))
             s.commit()
 
+    def remove_ticket(self, ticket: str) -> None:
+        """Forget every run of the ticket (the files are the caller's to delete)."""
+        with Session(self.engine) as s:
+            s.exec(delete(RunRow).where(col(RunRow.ticket) == ticket))  # type: ignore[call-overload]
+            s.commit()
+
     def load(self, ticket: str, seq: int) -> RunRecord:
         try:
             return RunRecord.model_validate_json(self.paths.run_json(ticket, seq).read_text(encoding="utf-8"))
