@@ -63,7 +63,7 @@ the pending branch; a run that writes nothing leaves them waiting. Nothing waiti
 problems) means **no agent runs**. Its brief holds BRAIN.md, `index.md`, the current hub, the raw entries (capped) and,
 for lint, the problems. Tools: Read, Edit, Write, Glob, Grep; cwd is the vault worktree (the only place it can write,
 by the path guard); `raw/` is readable via `read_dirs`. `_hub.md` is capped at 1,500 words: one retry, then truncation.
-Everything it changed is redacted again before the commit.
+Everything it changed is redacted again before the commit. It may write only to `repos/<owner>/<name>/{gotchas,conventions,decisions}/`, `topics/`, the repo `_hub.md`, `index.md` and `log.md`; other files are sent back once, then removed before the commit (`brain.stray_notes` / `remove_strays`).
 
 ## 5. Sharing with Claude Code: the `mifal-brain` plugin
 

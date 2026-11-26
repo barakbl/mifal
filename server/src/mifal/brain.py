@@ -486,7 +486,7 @@ def allowed_librarian_path(rel: str, repo: str) -> bool:
 def _changed_files(vault: "Vault", wt: Path) -> list[tuple[str, str]]:
     """[(status, path)] of the files changed in the pending worktree (new files listed one by one)."""
     out: list[tuple[str, str]] = []
-    for line in vault.git("status", "--porcelain", "-uall", cwd=wt, check=False).splitlines():
+    for line in vault.git("-c", "core.quotepath=false", "status", "--porcelain", "-uall", cwd=wt, check=False).splitlines():
         if len(line) < 4:
             continue
         status, path = line[:2].strip(), line[3:].strip().strip('"')
@@ -497,11 +497,11 @@ def _changed_files(vault: "Vault", wt: Path) -> list[tuple[str, str]]:
 
 
 def stray_notes(vault: "Vault", wt: Path, repo: str) -> list[str]:
-    """Markdown files the librarian added or changed outside the layout it may write to (see allowed_librarian_path).
+    """Files the librarian added or changed outside the layout it may write to (see allowed_librarian_path).
     `raw/` is the runtime's own and never counted."""
     return sorted(
         path for status, path in _changed_files(vault, wt)
-        if status != "D" and path.endswith(".md") and not path.startswith("raw/") and not allowed_librarian_path(path, repo)
+        if status != "D" and not path.startswith("raw/") and not allowed_librarian_path(path, repo)
     )
 
 
@@ -509,7 +509,7 @@ def remove_strays(vault: "Vault", wt: Path, repo: str) -> list[str]:
     """Undo the stray files (delete the new ones, restore the changed ones) so they are never committed."""
     removed: list[str] = []
     for status, path in _changed_files(vault, wt):
-        if status == "D" or not path.endswith(".md") or path.startswith("raw/") or allowed_librarian_path(path, repo):
+        if status == "D" or path.startswith("raw/") or allowed_librarian_path(path, repo):
             continue
         if status == "??":
             (wt / path).unlink(missing_ok=True)

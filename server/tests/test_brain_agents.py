@@ -16,7 +16,7 @@ from mifal.brain import Vault
 from mifal.config import Project
 from mifal.runtime.agent_sdk import bash_denial, path_denial
 from mifal.runtime.brief import RepairBriefContext, brain_section, build_brief, build_repair_brief
-from mifal.runtime.roles import brain_search_tool, can_search, tools_for
+from mifal.runtime.roles import brain_search_prefix, brain_search_tool, can_search, tools_for
 from mifal.runtime.retro import brain_use, run_digest
 from mifal.schemas import BrainApproveRequest, RunRecord
 
@@ -101,7 +101,7 @@ def test_brief_has_hub_menu_path_and_command(project: Project, tmp_path: Path, v
     prompt = build_brief(_ctx(project, tmp_path, vault, brain_search=True)).prompt
     assert "The hub text." in prompt and "### Notes" in prompt
     assert f"`{vault.path}`" in prompt and f"`repos/{A}/`" in prompt
-    assert f'"{sys.executable}" -m mifal brain search "<words>" --repo {A} --vault "{vault.path}"' in prompt
+    assert f'{brain_search_prefix()} "<words>" --repo {A} --vault "{vault.path}"' in prompt
     assert "[[topics/pytest]]" in prompt
     assert str(vault.path) not in prompt.split("### Notes", 1)[1]  # the base path is stated once, not per line
 
@@ -166,7 +166,7 @@ def test_size_budget_with_200_notes(vault: Vault) -> None:
     for role in ("planner", "coder", "repairer", "reviewer"):
         with_hub = brain_section(role=role, hub="HUBTEXT", menu=menu, vault=str(vault.path), repo=A, search=True)
         added = len(with_hub) - len("## Brain briefing (what earlier runs learned about this repo)\n\nHUBTEXT\n\n") + 0
-        assert added < 7000, (role, added)
+        assert added < 7500, (role, added)
 
 
 def test_python_dash_m_mifal_brain_search(vault: Vault, brain_dir: Path) -> None:
@@ -184,7 +184,7 @@ def test_path_guard_allows_search_and_menu_reads_but_not_other_repos(vault: Vaul
     cwd = tmp_path / "wt"
     cwd.mkdir()
     scope = vault.read_scope(A)
-    cmd = f'"{sys.executable}" -m mifal brain search "x y" --repo {A} --vault "{vault.path}"'
+    cmd = f'{brain_search_prefix()} "x y" --repo {A} --vault "{vault.path}"'
     assert bash_denial(cmd, cwd) is None
     for line in brain_index.note_menu(vault, A).splitlines():
         path = str(vault.path / (line.split("[[", 1)[1].split("]]")[0] + ".md"))
@@ -310,3 +310,15 @@ def test_run_chat_gets_hub_menu_and_search(vault: Vault) -> None:
     assert "Brain briefing" in text and "brain search" in text and f"repos/{A}/conventions/naming]]" in text
     assert vault.path / "topics" in dirs
     assert _brain_for_chat(RuntimeSettings(), "x") == ("", [])
+
+
+def test_search_rule_is_a_literal_prefix_of_the_prompt_command() -> None:
+    cmd = f'{brain_search_prefix()} "<words>" --repo r'
+    assert brain_search_tool() == f"Bash({brain_search_prefix()}:*)"
+    assert cmd.startswith(brain_search_tool()[len("Bash("):-len(":*)")])
+
+
+def test_failure_notes_need_two_shared_words(vault: Vault) -> None:
+    _seed(vault)
+    # only one common word ("pytest") overlaps with any note: no match
+    assert brain_index.failure_notes(vault, A, "uv run pytest", "pytest zzqx") == []

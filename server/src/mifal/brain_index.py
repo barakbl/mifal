@@ -358,6 +358,9 @@ def failure_notes(
         body = re.sub(r"\A---\n.*?\n---\n", "", body, count=1, flags=re.DOTALL).strip()
         if not body:
             continue
+        # a hit must share at least two distinct query words with the note, so common words alone don't match
+        if len(set(words) & _tokens(body)) < 2:
+            continue
         out.append((hit.id, body[:cap] + ("…" if len(body) > cap else "")))
         if len(out) >= limit:
             break

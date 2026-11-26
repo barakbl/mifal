@@ -1362,7 +1362,8 @@ class RunExecutor:
         parent = next((s for s in self.record.steps if step.parents and s.id == step.parents[0]), None)
         failure_notes = (
             self._failed_check_notes(parent)
-            if role == "coder" and reason and parent is not None and parent.node_type != "join" else []
+            if role == "coder" and reason and parent is not None and parent.node_type == "check" and parent.outcome == "fail"
+            else []
         )
         brief = build_brief(BriefContext(
             project=env.project, run=r, run_dir=self.run_dir, workflow=self.workflow, node=node, step=step, role=role,

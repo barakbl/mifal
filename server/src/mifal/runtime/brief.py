@@ -25,7 +25,7 @@ from ..schemas import (
 )
 from .paths import OUTPUT_MD, RESULT_JSON, VERDICT_JSON, RuntimePaths
 from .ports import GhIssueDetail, GhReviewComment
-from .roles import STRUCTURED_RULE, render_review_md, render_verdict_md
+from .roles import STRUCTURED_RULE, brain_search_prefix, render_review_md, render_verdict_md
 
 MAX_PROMPT_BYTES = 60 * 1024
 _MAX_COMMENTS = 20
@@ -177,12 +177,12 @@ def _folder_list(folders: list[str]) -> str:
     return " and ".join(f"`{f}/`" for f in folders)
 
 
-def _brain_guidance(role: str, menu: str) -> str:
+def _brain_guidance(role: str, menu: str, search: bool = False) -> str:
     folders = present_folders(menu)
     if role == "planner":
         want = [f for f in ("decisions", "conventions") if f in folders]
         if not want:
-            return ""
+            return "Search the brain before asking the person a question." if search else ""
         return (
             f"Before asking the person a question, check the {_folder_list(want)} notes in the menu, and do "
             "not ask about anything a note answers."
@@ -220,12 +220,13 @@ def brain_section(*, role: str, hub: str, menu: str, vault: str, repo: str, sear
             f"This repo's notes are in `repos/{repo}/`, shared ones in `topics/`."
         )
         if search:
-            cmd = f'"{sys.executable}" -m mifal brain search "<words>" --repo {repo} --vault "{vault}"'
+            cmd = f'{brain_search_prefix()} "<words>" --repo {repo} --vault "{vault}"'
             text += f" Search it before grep:\n`{cmd}`"
+        text += f" For example: `Read {vault}/repos/{repo}/gotchas/<name>.md`."
         parts.append(text)
     if menu:
         parts.append("### Notes (`[[id]]` is the path relative to the brain folder, without `.md`)\n\n" + menu)
-    guidance = _brain_guidance(role, menu)
+    guidance = _brain_guidance(role, menu, search)
     if guidance:
         parts.append(guidance)
     return "\n\n".join(parts)

@@ -32,7 +32,7 @@ def test_repair_brief_contains_the_matching_note_body(tmp_path):
     async def main():
         h = real_harness(tmp_path, EIFO_SHIM)
         _seed(h, {
-            "demo-core-not-installed": "# demo_core import fails\n\nModuleNotFoundError demo_core: run `uv sync` first.",
+            "demo-core-not-installed": "# demo_core import fails\n\nModuleNotFoundError: No module named demo_core while loading conftest: run `uv sync` first.",
             "unrelated": "# Unrelated css thing\n\nNothing about it.",
         })
         await h.rt.start()
@@ -73,7 +73,7 @@ echo "4 passed"
         h = real_harness(tmp_path, shim, responses=[
             {"match": {"role": "coder", "attempt": 2}, "edits": [], "text": "nothing to change."},
         ])
-        _seed(h, {"flaky-test-x": "# test_x is flaky\n\nRerun test_x alone before changing code."})
+        _seed(h, {"flaky-test-x": "# test_x is flaky\n\nRerun test_x alone before changing code; the AssertionError in test_a is flaky."})
         await h.rt.start()
         n = h.issue("Add the export")
         await h.run_to_idle(60)

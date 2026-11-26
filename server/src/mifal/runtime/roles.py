@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import re
+import shlex
 import sys
 from typing import Any
 
@@ -64,9 +65,15 @@ def resolve_role(node: AgentNode, graph: WorkflowGraph | None, meta: AgentMeta |
 PLANNER_PLAN_TOOLS: list[str] = ["Write", "Edit"]
 
 
+def brain_search_prefix(python: str | None = None) -> str:
+    """The command text every brain search starts with; the prompt and the allowed Bash rule share it (shlex-quoted,
+    so a path without spaces is printed bare)."""
+    return f"{shlex.quote(python or sys.executable)} -m mifal brain search"
+
+
 def brain_search_tool(python: str | None = None) -> str:
     """The one Bash pattern that read-only roles get for the brain: exactly `<python> -m mifal brain search ...`."""
-    return f"Bash({python or sys.executable} -m mifal brain search:*)"
+    return f"Bash({brain_search_prefix(python)}:*)"
 
 
 def can_search(tools: list[str]) -> bool:
