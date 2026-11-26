@@ -22,11 +22,11 @@ nodes:
   - {id: n_rev_ux, type: agent, name: UX review, position: {x: 2688, y: 112}, agent: agent-ux.md, model: null, paths: ["web/**"]}
   - {id: n_rev_sec, type: agent, name: Security review, position: {x: 2688, y: 304}, agent: agent-security.md, model: null}
   - {id: n_rev_docs, type: agent, name: Docs review, position: {x: 2688, y: 496}, agent: agent-docs.md, model: null}
-  - {id: n_join, type: join, name: All reviews, position: {x: 3136, y: 0}}
+  - {id: n_join, type: join, name: All reviews, position: {x: 3136, y: 112}}
   - {id: n_research, type: research, name: Research, position: {x: 448, y: 260}, agent: agent-researcher.md, model: claude-opus-5-5, effort: high, max_agents: 10, max_rounds: 2, allow_curl: false}
   - {id: n_ask, type: review, name: Planner questions, position: {x: 448, y: 480}, instructions: null}
   - {id: n_verify, type: review, name: Verify task, position: {x: 896, y: 260}, instructions: null}
-  - {id: n_end, type: end, name: Done, position: {x: 3584, y: 32}, final_label: "mifal:done"}
+  - {id: n_end, type: end, name: Done, position: {x: 3584, y: 144}, final_label: "mifal:done"}
 edges:
   - {id: e_start_plan, source: n_start, target: n_plan, outcome: done, label: null, max_retries: null}
   - {id: e_plan_code, source: n_plan, target: n_code, outcome: done, label: "mifal:coding", max_retries: null}

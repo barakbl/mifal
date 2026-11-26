@@ -84,9 +84,9 @@ edges:
 
 ### Seeds (`mifal init`, only when absent)
 Agents: `agent-planner.md`, `agent-coder.md`, and five reviewers: `agent-reviewer.md` (Code), `agent-ui.md` (UI),
-`agent-ux.md` (UX), `agent-security.md` (Security), `agent-docs.md` (Docs); reviewers answer `APPROVE` / `REQUEST CHANGES` and never edit files.
+`agent-ux.md` (UX), `agent-security.md` (Security), `agent-docs.md` (Docs); reviewers never edit files and answer `APPROVE` / `REQUEST CHANGES` (the Docs reviewer only comments: it always approves).
 Checks: `run-tests.sh`, `lint.sh` (print a valid result JSON). Template factory `default`: Start → Planner → Coder →
-Run tests (fail → Coder, max_retries 3) → pass → Lint (fail → Coder) → pass fans out to **Code / UI / UX / Security
+Run tests (fail → Coder, max_retries 3) → pass → Lint (fail → Coder) → pass fans out to **Code / UI / UX / Security / Docs
 review in parallel** → Join "All reviews" (pass → Done, fail → Coder `mifal:changes-requested`, max_retries 3).
 The template is also served for `source: template` creations.
 
