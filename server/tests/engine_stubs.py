@@ -131,7 +131,7 @@ class Harness:
         self.rt = self.make_runtime()
 
     def _drop_paths(self) -> None:
-        """Rewrite version 1 of every workflow without agent `paths`, so engine tests run all four reviewers."""
+        """Rewrite version 1 of every workflow without agent `paths`, so engine tests run all five reviewers."""
         from mifal.util import atomic_write
         from mifal.workflows import _dump, version_file_name
 

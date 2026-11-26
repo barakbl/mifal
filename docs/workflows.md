@@ -130,7 +130,11 @@ only when these paths change"). `*` matches across `/`, `dir/**` matches everyth
 at any depth. Before the node runs, the run's diff against its base is checked: if no changed file matches, the step
 ends `skipped` with the summary "No changes under web/**", costs nothing, follows its `done` edge, and a join counts
 it as approved. Empty or absent = always run. Seed workflows (`seeds/templates/dev/standard.yaml` and the explorer's
-tailored graph) set `paths: ["web/**"]` on the UI and UX reviewers only; Code and Security review always run.
+tailored graph) set `paths: ["web/**"]` on the UI and UX reviewers only; Code, Security and Docs review always run.
+
+**Docs.** The Coder updates `README.md` and `docs/` in the same change when its change affects documented behaviour. The
+`dev` template's Docs review (`agent-docs.md`) checks both against the change. It only comments: it always approves and
+reports stale or missing docs as `nice_to_have` findings, so it never sends the task back to the Coder.
 Existing workflows are not rewritten. Reviewers that read too little are retried, see `docs/phase2.md` §6.
 
 ## Dependencies (task waits for other tasks)

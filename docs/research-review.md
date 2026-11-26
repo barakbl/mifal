@@ -278,7 +278,7 @@ ReviewNode { type: "review", id, name, position, instructions: string | null }  
 ## 7. The Development template (`dev/standard.yaml`)
 
 ```text
-Start ─done→ Planner ─done (mifal:coding)→ Coder ─done→ Run tests ─pass→ Lint ─pass→ 4 reviewers → All reviews → Done
+Start ─done→ Planner ─done (mifal:coding)→ Coder ─done→ Run tests ─pass→ Lint ─pass→ 5 reviewers → All reviews → Done
                 │  ▲  └─ask→ Planner questions (review) ─answered→ Planner
                 │  └────────── done ── Research (research, opus/high, 10 agents, 2 rounds)
                 └─research→ Research
