@@ -3,7 +3,8 @@ import type { BrainNote, BrainPendingNote, BrainView, RepoProfile, RepoProfileVi
 export function pnote(over: Partial<BrainPendingNote> = {}): BrainPendingNote {
   return {
     id: 'repos/acme/widgets/gotchas/uv', path: 'repos/acme/widgets/gotchas/uv.md', change: 'added', title: 'Run tests with uv', type: 'gotcha',
-    team: false, diff: '--- /dev/null\n+++ b/repos/acme/widgets/gotchas/uv.md\n@@ -0,0 +1,2 @@\n+# Run tests with uv\n+Use `uv run pytest`.\n', body_md: '# Run tests with uv', ...over,
+    team: false, diff: '--- /dev/null\n+++ b/repos/acme/widgets/gotchas/uv.md\n@@ -0,0 +1,2 @@\n+# Run tests with uv\n+Use `uv run pytest`.\n', body_md: '# Run tests with uv',
+    why: 'Tests failed on a fresh checkout because the wrong Python was used.', solves: 'Anyone running the tests gets the right setup first time.', ...over,
   }
 }
 

@@ -51,7 +51,9 @@ This vault is compiled by the mifal librarian from raw sources (`raw/`, never ed
 ## Notes
 Every note starts with frontmatter: `type` (hub, how-to-run, gotcha, convention, decision, topic, note), `repos`
 (owner/name list), `sources` (raw entry ids it was compiled from), `verified` (date), `updated` (date), `team`
-(true = may be promoted to the repo's CLAUDE.md). Link notes with `[[wikilinks]]` (the file name without `.md`).
+(true = may be promoted to the repo's CLAUDE.md). Also `why` and `solves`: one or two plain sentences each for a
+human reviewer, with no internal jargon (no run ids, "raw entry", "frontmatter"). `why` says what went wrong or was
+confusing that led to the note. `solves` says what the note prevents or fixes for the reader. Link notes with `[[wikilinks]]` (the file name without `.md`).
 Never write secrets or values of environment variables.
 """
 
@@ -110,6 +112,14 @@ def slug(text: str, limit: int = 60) -> str:
 
 def repo_slug(repo: str) -> str:
     return repo.replace("/", "-")
+
+
+def _explain(value: object) -> str:
+    """A frontmatter explanation as one short line of text ("" when missing or not text)."""
+    if not isinstance(value, str):
+        return ""
+    text = " ".join(value.split())
+    return text if len(text) <= 400 else text[:399].rstrip() + "…"
 
 
 class Vault:
@@ -390,7 +400,8 @@ class Vault:
                 title = _title_of(text, rel)
                 notes.append(BrainPendingNote(
                     id=rel[:-3], path=rel, change=change, title=title, type=str(meta.get("type") or "note"),  # type: ignore[arg-type]
-                    team=bool(meta.get("team")), diff=self.git("diff", rng, "--", rel)[:60_000], body_md=body[:60_000],
+                    team=bool(meta.get("team")), why=_explain(meta.get("why")), solves=_explain(meta.get("solves")),
+                    diff=self.git("diff", rng, "--", rel)[:60_000], body_md=body[:60_000],
                 ))
             notes.sort(key=lambda n: (n.type != "hub", n.path))
             if not notes:

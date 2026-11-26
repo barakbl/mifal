@@ -105,6 +105,20 @@ def test_pending_diff_and_partial_merge_with_feedback(vault: Vault) -> None:
     assert [h.id for h in brain_index.search(vault, "note", REPO)] == [f"repos/{REPO}/gotchas/a"]
 
 
+def test_pending_carries_why_and_solves_from_frontmatter(vault: Vault) -> None:
+    vault.ensure_pending()
+    long = "word " * 200
+    note(vault, f"repos/{REPO}/gotchas/a.md",
+         f"---\ntype: gotcha\nwhy: |\n  Tests failed\n  on a fresh checkout.\nsolves: {long!r}\n---\n# A note\n")
+    note(vault, f"repos/{REPO}/gotchas/b.md", "---\ntype: gotcha\nwhy: [not, text]\n---\n# B note\n")
+    assert vault.commit_pending("x")
+    ids = {n.id: n for n in vault.pending().notes}
+    a, b = ids[f"repos/{REPO}/gotchas/a"], ids[f"repos/{REPO}/gotchas/b"]
+    assert a.why == "Tests failed on a fresh checkout."
+    assert 0 < len(a.solves) <= 400 and a.solves.endswith("…")
+    assert b.why == "" and b.solves == ""
+
+
 def test_reject_discards_branch_but_keeps_reasons(vault: Vault) -> None:
     vault.ensure_pending()
     note(vault, f"repos/{REPO}/gotchas/a.md", fm("A note"))

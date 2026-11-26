@@ -50,6 +50,19 @@ describe('Knowledge page: the pending diff', () => {
     expect(screen.getByTestId('approve-summary')).toHaveTextContent('2 of 2 notes will be merged')
   })
 
+  it('explains each note, with a fallback when none was recorded', async () => {
+    const bare = pnote({ id: 'repos/acme/widgets/gotchas/bare', path: 'repos/acme/widgets/gotchas/bare.md', title: 'Bare', why: '', solves: '  ' })
+    renderPage(view([UV, bare]))
+    const card = await screen.findByTestId(`pending-${UV.id}`)
+    expect(within(card).getByTestId('note-why')).toHaveTextContent('Why it was added')
+    expect(within(card).getByTestId('note-why')).toHaveTextContent(UV.why)
+    expect(within(card).getByTestId('note-solves')).toHaveTextContent('What it solves')
+    expect(within(card).getByTestId('note-solves')).toHaveTextContent(UV.solves)
+    const b = screen.getByTestId(`pending-${bare.id}`)
+    expect(within(b).getByTestId('note-why')).toHaveTextContent('No explanation was recorded for this note.')
+    expect(within(b).getByTestId('note-solves')).toHaveTextContent('No explanation was recorded for this note.')
+  })
+
   it('approves with an unticked note and its reason', async () => {
     const user = userEvent.setup()
     m.approveBrain.mockResolvedValue(view([]))

@@ -1882,6 +1882,8 @@ class BrainPendingNote(BaseModel):
     team: bool = False
     diff: str = ""  # unified diff against the merged vault
     body_md: str = ""  # the new content ("" when deleted)
+    why: str = ""  # plain-language: why the note was added ("" when the librarian gave none)
+    solves: str = ""  # plain-language: what problem it solves ("" when none)
 
 
 class BrainPending(BaseModel):
