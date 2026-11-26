@@ -25,7 +25,7 @@ export const ACTION_META: Record<CardAction, { label: string; icon: LucideIcon; 
   resume: { label: 'Resume from failed step', icon: StepForwardIcon },
   mark_reviewed: { label: 'Mark as reviewed', icon: CircleCheckBigIcon },
   unmark_reviewed: { label: 'Remove reviewed mark', icon: XIcon },
-  close_failed: { label: 'Close…', icon: Trash2Icon, destructive: true },
+  close_failed: { label: 'Close task…', icon: Trash2Icon, destructive: true },
   open_run: { label: 'Open run', icon: PlayIcon },
   open_pr: { label: 'Open pull request', icon: GitPullRequestIcon },
   open_github: { label: 'Open on GitHub', icon: ExternalLinkIcon },

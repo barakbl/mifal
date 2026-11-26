@@ -113,3 +113,16 @@ def test_close_failed_github_failure_keeps_task(tmp_path):
         await h.rt.stop()
 
     run(main())
+
+
+def test_close_failed_collapses_multiline_reason(tmp_path, caplog):
+    async def main():
+        h = Harness(tmp_path, responses=FAIL)
+        n = await failed_issue(h)
+        with caplog.at_level(logging.INFO, logger="mifal.run"):
+            await h.rt.close_failed(n, CloseFailedRequest(reason="a\nFAKE line\n\nb"))
+        msgs = [r.getMessage() for r in caplog.records if "Closed from mifal" in r.getMessage()]
+        assert msgs and all("\n" not in m for m in msgs) and "a FAKE line b" in msgs[0]
+        await h.rt.stop()
+
+    run(main())

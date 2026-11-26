@@ -1470,7 +1470,7 @@ class Runtime:
             return latest
 
         latest = check()
-        reason = req.reason.strip()
+        reason = " ".join(req.reason.split())  # one line: no forged log lines
         if self._external is not None:
             write_request(self.paths, "close_failed", number=number, payload={"reason": reason})
             return

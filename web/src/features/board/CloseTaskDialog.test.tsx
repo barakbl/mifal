@@ -23,3 +23,10 @@ describe('CloseTaskDialog', () => {
     expect(screen.queryByTestId('close-task-dialog')).toBeNull()
   })
 })
+
+describe('CloseTaskDialog copy', () => {
+  it('warns that closing cannot be undone', () => {
+    render(<CloseTaskDialog number={7} title="Broken" onClose={() => {}} onConfirm={() => {}} />)
+    expect(screen.getByText(/can't be undone/)).toBeTruthy()
+  })
+})

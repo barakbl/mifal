@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Textarea } from '@/components/ui/textarea'
@@ -10,14 +10,17 @@ export function CloseTaskDialog({
   number, title, onClose, onConfirm,
 }: { number: number | null; title?: string; onClose: () => void; onConfirm: (reason: string) => void }) {
   const [reason, setReason] = useState('')
-  useEffect(() => { if (number != null) setReason('') }, [number])
+  // Keep the typed reason if the close fails and the dialog is reopened for the same task.
+  const [forNumber, setForNumber] = useState<number | null>(null)
+  if (number != null && number !== forNumber) { setForNumber(number); setReason('') }
   return (
     <Dialog open={number != null} onOpenChange={(o) => !o && onClose()}>
       <DialogContent data-testid="close-task-dialog">
         <DialogHeader>
           <DialogTitle>Close #{number}?</DialogTitle>
           <DialogDescription>
-            “{title ?? 'This task'}” is deleted from the board for good. The GitHub issue is closed.
+            <span className="break-words">“{title ?? 'This task'}” is deleted from the board for good and the GitHub issue is closed.</span>{' '}
+            This can't be undone. The reason is saved to the log only.
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-1.5">
@@ -27,6 +30,8 @@ export function CloseTaskDialog({
             data-testid="close-reason"
             value={reason}
             maxLength={MAX_REASON}
+            rows={4}
+            className="resize-none"
             placeholder="Why is this task being closed?"
             onChange={(e) => setReason(e.target.value)}
           />
