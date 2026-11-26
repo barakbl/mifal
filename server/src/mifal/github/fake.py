@@ -387,6 +387,7 @@ class FakeGitHub:
             if number in s.conflicts:
                 raise GitHubError(f"GitHub returned HTTP 405 for PUT pulls/{number}/merge: merge conflict")
             pr.state = "merged"
+            pr.merged_at = _now()
 
     def close_pr(self, number: int) -> None:
         self._set_pr_state(number, "closed")

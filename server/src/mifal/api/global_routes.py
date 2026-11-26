@@ -15,6 +15,7 @@ from .. import doctor as doctor_mod
 from .. import home as home_mod
 from .. import hub as hub_mod
 from .. import templates as templates_mod
+from .. import dashboard as dashboard_mod
 from ..self_update import SelfUpdater
 from ..schemas import (
     TYPE_ID_PATTERN,
@@ -22,6 +23,7 @@ from ..schemas import (
     AddRepoResult,
     ChatStatus,
     CreateWorkflowTypeRequest,
+    DashboardResponse,
     DoctorReport,
     GlobalSettings,
     Health,
@@ -47,6 +49,27 @@ router = APIRouter(prefix="/api")
 @router.get("/health")
 def health() -> Health:
     return Health(version=__version__)
+
+
+@router.get("/dashboard", response_model_by_alias=True)
+def get_dashboard(
+    request: Request,
+    from_: Annotated[str | None, Query(alias="from")] = None,
+    to: str | None = None,
+    repo: Annotated[list[str] | None, Query()] = None,
+    workflow: Annotated[list[str] | None, Query()] = None,
+    status: str | None = None,
+    kind: str | None = None,
+    q: str | None = None,
+    tz: str | None = None,
+    limit: int | None = None,
+) -> DashboardResponse:
+    """Runs of every registered repo in one payload: lanes, KPIs (with the previous window), series, breakdowns."""
+    try:
+        query = dashboard_mod.make_query(from_, to, tz, repo or [], workflow or [], status, kind, q, limit)
+    except dashboard_mod.DashboardError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return dashboard_mod.build_dashboard(get_hub(request), query)
 
 
 # -- registry ------------------------------------------------------------------------------------

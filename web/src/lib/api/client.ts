@@ -10,6 +10,7 @@ import type {
   WorkflowChatRequest, WorkflowChatResponse,
   UpdateIssueRequest,
   WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo,
+  DashboardParams, DashboardResponse,
   BrainApproveRequest, BrainView, EntryHit, EnvCandidate, ExploreRequest, KnowledgeItem, KnowledgePrResult, KnowledgeView, LogsParams, LogsView, RepoProfileView, UpdateKnowledgeRequest,
 } from './types'
 
@@ -51,6 +52,16 @@ const r = (repo: string, path: string) => `/api/repos/${enc(repo)}${path}`
 export const api = {
   // ---- global (phase 3)
   listRepos: () => req<RepoList>('GET', '/api/repos'),
+  /** Every repo's runs in one payload (docs/dashboard.md); `repo` and `workflow` repeat. */
+  getDashboard: (p: DashboardParams = {}) => {
+    const qs = new URLSearchParams()
+    for (const [k, v] of Object.entries(p)) {
+      if (v === undefined || v === '') continue
+      for (const x of Array.isArray(v) ? v : [v]) qs.append(k, String(x))
+    }
+    const s = qs.toString()
+    return req<DashboardResponse>('GET', `/api/dashboard${s ? `?${s}` : ''}`)
+  },
   getRepo: (repo: string) => req<RepoSummary>('GET', r(repo, '')),
   addRepo: (body: AddRepoRequest) => req<AddRepoResult>('POST', '/api/repos', body),
   updateRepo: (repo: string, body: UpdateRepoRequest) => req<RepoSummary>('PATCH', r(repo, ''), body),
@@ -220,6 +231,7 @@ export const EVENTS_URL = '/api/events'
 export const qk = {
   // global
   repos: ['repos'] as const,
+  dashboard: (p: DashboardParams = {}) => ['dashboard', p] as const,
   globalSettings: ['global-settings'] as const,
   machineDoctor: ['machine-doctor'] as const,
   chatStatus: ['chat-status'] as const,

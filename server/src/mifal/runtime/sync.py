@@ -21,7 +21,7 @@ from ..workflows import WorkflowNotFound, claim_label, claimed_workflow
 from .labels import required_labels, trigger_label
 from .nodes import claim_issue, may_auto_take, node_claim_state
 from .paths import issue_branch
-from .ports import GhBlocker, GhComment, GhIssue, GhIssueDetail, GitError, GitHub
+from .ports import GhBlocker, GhComment, GhIssue, GhIssueDetail, GhPr, GitError, GitHub
 from .redact import project_redactor
 from .runindex import is_review_run
 from .status_comment import is_mifal_comment
@@ -394,6 +394,7 @@ class Syncer:
 
         viewer = (await asyncio.to_thread(gh.repo)).viewer_login
         prs = await asyncio.to_thread(gh.list_prs, "mifal/issue-", "open")
+        self._record_pr_states(prs)
         self._pr_seen = {n: u for n, u in self._pr_seen.items() if n in {p.number for p in prs}}
         for pr in prs:
             m = _BRANCH_RE.match(pr.head)
@@ -460,11 +461,26 @@ class Syncer:
                 s.merge(HandledReview(review_id=r.id, pr_number=pr_number, issue_number=number))
             s.commit()
 
+    def _record_pr_states(self, prs: list[GhPr]) -> None:
+        """Persist the state GitHub reports for each mifal PR on the runs that have it (no GitHub calls)."""
+        for pr in prs:
+            m = _BRANCH_RE.match(pr.head)
+            if not m:
+                continue
+            try:
+                changed = self.rt.index.set_pr_state(int(m.group(1)), pr.number, pr.state, pr.merged_at)
+            except (OSError, ValueError) as exc:
+                log.warning("could not record the state of PR #%s: %s", pr.number, exc)
+                continue
+            for r in changed:
+                self.rt.bus.run(r.ticket, r.seq)
+
     async def _cleanup(self, gh: GitHub) -> None:
+        prs = await asyncio.to_thread(gh.list_prs, "mifal/issue-", "all")
+        self._record_pr_states(prs)
         git = self.rt.ports.git
         if git is None:
             return
-        prs = await asyncio.to_thread(gh.list_prs, "mifal/issue-", "all")
         open_heads = {p.head for p in prs if p.state == "open"}
         for pr in prs:
             m = _BRANCH_RE.match(pr.head)

@@ -186,7 +186,7 @@ export interface RunError {
 }
 
 export interface IssueRef { number: number; title: string; url: string }
-export interface PrRef { number: number; url: string }
+export interface PrRef { number: number; url: string; state?: 'open' | 'closed' | 'merged' | null; merged_at?: string | null }
 export interface RunRef { ticket: string; seq: number; from_step: string | null }
 export interface FeedbackRef { kind?: 'review' | 'conflict'; pr_number: number; review_id: number; reviewer: string; submitted_at: string }
 
@@ -1319,4 +1319,120 @@ export interface EnvCandidate {
   suggested: boolean
   purpose: string
   secret: boolean
+}
+
+// ---- dashboard (GET /api/dashboard, docs/dashboard.md) ----
+
+export interface DashStep {
+  id: string
+  role: string | null
+  node_type: StepNodeType
+  status: StepStatus
+  started_at: string | null
+  /** null while the step runs */
+  finished_at: string | null
+}
+export interface DashPr { number: number; url: string; state: 'open' | 'closed' | 'merged' | null; merged_at: string | null }
+export interface DashRun {
+  seq: number
+  kind: RunKind
+  feedback_kind: 'review' | 'conflict' | null
+  status: RunStatus
+  created_at: string
+  started_at: string | null
+  finished_at: string | null
+  duration_ms: number | null
+  waited_ms: number
+  cost_usd: number
+  tokens: TokenUsage
+  billing: 'api' | 'subscription' | null
+  error_reason: string | null
+  pr: DashPr | null
+  steps: DashStep[]
+}
+export interface DashWorkflow { id: string | null; name: string; color: string }
+export interface DashLane {
+  key: string
+  repo: string
+  repo_name: string
+  workflow: DashWorkflow
+  explore: boolean
+  issue_number: number | null
+  title: string
+  url: string | null
+  running: boolean
+  last_activity: string
+  runs: DashRun[]
+}
+export interface DashLive { running: number; queued: number; waiting: number }
+export interface DashKpiWindow {
+  from: string
+  to: string
+  finished: number
+  succeeded: number
+  failed: number
+  cancelled: number
+  /** succeeded / (succeeded + failed) * 100; null with no succeeded or failed run */
+  success_pct: number | null
+  cost_usd: number
+  tokens: TokenUsage
+  billing_api: number
+  billing_subscription: number
+  prs_merged: number
+  prs_closed: number
+  merge_rate_pct: number | null
+  median_lead_time_ms: number | null
+}
+export interface DashKpis { live: DashLive; current: DashKpiWindow; previous: DashKpiWindow }
+export interface DashDay {
+  /** local day in the request's `tz` (YYYY-MM-DD) */
+  date: string
+  succeeded: number
+  failed: number
+  cancelled: number
+  other: number
+  cost_usd: number
+}
+export interface DashBreakdownRow { key: string; label: string; count: number; cost_usd: number; duration_ms: number }
+export interface DashFailureReason { reason: string; count: number }
+export interface DashAttention {
+  repo: string
+  repo_name: string
+  ticket: string
+  seq: number
+  issue_number: number | null
+  title: string
+  status: RunStatus
+  reason: string | null
+  at: string
+}
+export interface DashBreakdowns {
+  by_role: DashBreakdownRow[]
+  by_repo: DashBreakdownRow[]
+  by_board: DashBreakdownRow[]
+  failure_reasons: DashFailureReason[]
+  attention: DashAttention[]
+}
+export interface DashboardResponse {
+  from: string
+  to: string
+  tz: string
+  lanes: DashLane[]
+  total_lanes: number
+  /** more lanes matched than were returned */
+  truncated: boolean
+  kpis: DashKpis
+  series: DashDay[]
+  breakdowns: DashBreakdowns
+}
+export interface DashboardParams {
+  from?: string
+  to?: string
+  repo?: string[]
+  workflow?: string[]
+  status?: string
+  kind?: string
+  q?: string
+  tz?: string
+  limit?: number
 }

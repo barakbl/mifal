@@ -245,6 +245,10 @@ def test_retry_resume_copies_finished_steps(tmp_path):
         assert len([s for s in new.steps if s.node_name == "Planner"]) == 1  # not re-run
         assert len([s for s in new.steps if s.node_type == "join"]) == 1
         assert len(h.gh.state.prs) == 1
+        # tokens add up like cost: the copied steps are carried over, then the new steps are added
+        assert new.tokens.input == sum(s.tokens.input for s in new.steps) > 0
+        assert new.tokens.output == sum(s.tokens.output for s in new.steps)
+        assert new.cost_usd == pytest.approx(sum(s.cost_usd for s in new.steps))
         await h.rt.stop()
 
     run(main())

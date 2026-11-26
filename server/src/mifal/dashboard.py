@@ -1,0 +1,475 @@
+"""GET /api/dashboard: one cross-repo aggregate of runs (docs/dashboard.md).
+
+Everything but the step segments comes from the `runs` index (no run folder is read); `run.json` is opened only for
+the runs of the lanes that are returned."""
+
+from __future__ import annotations
+
+import json
+import logging
+import statistics
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta, timezone, tzinfo
+from typing import TYPE_CHECKING, Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from sqlalchemy import or_
+from sqlmodel import Session, col, func, select
+
+from . import home as home_mod
+from .db import IssueRow, RunRow
+from .runtime.paths import RuntimePaths
+from .runtime.runindex import is_review_run
+from .schemas import (
+    DashAttention,
+    DashBreakdownRow,
+    DashBreakdowns,
+    DashboardResponse,
+    DashDay,
+    DashFailureReason,
+    DashKpis,
+    DashKpiWindow,
+    DashLane,
+    DashLive,
+    DashPr,
+    DashRun,
+    DashStep,
+    DashWorkflow,
+    TokenUsage,
+)
+from .util import iso
+
+if TYPE_CHECKING:
+    from .hub import Hub, RepoContext
+
+log = logging.getLogger("mifal.dashboard")
+
+DEFAULT_WINDOW = timedelta(days=7)
+MAX_WINDOW = timedelta(days=400)
+DEFAULT_LANE_LIMIT = 200
+MAX_LANE_LIMIT = 1000
+ATTENTION_LIMIT = 20
+_STEP_READERS = 8
+_FINISHED = ("succeeded", "failed", "cancelled")
+
+
+class DashboardError(ValueError):
+    """Bad query parameters (the route turns it into a 422)."""
+
+
+@dataclass
+class DashQuery:
+    from_: datetime
+    to: datetime
+    tz: tzinfo
+    tz_name: str
+    repos: list[str] = field(default_factory=list)
+    workflows: list[str] = field(default_factory=list)
+    status: str | None = None
+    kind: str | None = None
+    q: str | None = None
+    limit: int = DEFAULT_LANE_LIMIT
+
+
+def parse_time(value: str, name: str) -> datetime:
+    try:
+        dt = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise DashboardError(f"`{name}` is not an ISO time: {value!r}") from exc
+    return (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
+
+
+def make_query(
+    from_: str | None, to: str | None, tz: str | None, repos: list[str], workflows: list[str],
+    status: str | None, kind: str | None, q: str | None, limit: int | None,
+) -> DashQuery:
+    now = datetime.now(timezone.utc)
+    end = parse_time(to, "to") if to else now
+    start = parse_time(from_, "from") if from_ else end - DEFAULT_WINDOW
+    if start >= end:
+        raise DashboardError("`from` must be before `to`")
+    if end - start > MAX_WINDOW:
+        raise DashboardError("the window is longer than 400 days")
+    name = tz or "UTC"
+    try:
+        zone: tzinfo = ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError, OSError) as exc:
+        raise DashboardError(f"`tz` is not a time zone: {name!r}") from exc
+    lanes = DEFAULT_LANE_LIMIT if limit is None else max(1, min(limit, MAX_LANE_LIMIT))
+    return DashQuery(
+        from_=start, to=end, tz=zone, tz_name=name, repos=repos, workflows=workflows,
+        status=status or None, kind=kind or None, q=(q or "").strip() or None,
+        limit=lanes,
+    )
+
+
+def _dt(ts: str | None) -> datetime | None:
+    if not ts:
+        return None
+    try:
+        dt = datetime.fromisoformat(ts)
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _start_of(r: RunRow) -> datetime | None:
+    return _dt(r.started_at) or _dt(r.created_at)
+
+
+def _activity(r: RunRow) -> datetime | None:
+    """When the run counts for the windowed totals: its finish, or its start while it is unfinished."""
+    return _dt(r.finished_at) or _start_of(r)
+
+
+@dataclass
+class _Row:
+    repo: RepoContext
+    run: RunRow
+    start: datetime | None
+    end: datetime | None  # None = not finished
+    activity: datetime | None
+
+
+def _filters(q: DashQuery) -> list[Any]:
+    out: list[Any] = []
+    if q.workflows:
+        out.append(col(RunRow.workflow_id).in_(q.workflows))
+    if q.status:
+        out.append(RunRow.status == q.status)
+    if q.kind:
+        out.append(RunRow.kind == q.kind)
+    if q.q:
+        needle = q.q.lstrip("#")
+        titles = select(IssueRow.number).where(col(IssueRow.title).contains(q.q, autoescape=True))
+        cond = col(RunRow.issue_number).in_(titles)
+        if needle.isdigit():
+            cond = or_(cond, RunRow.issue_number == int(needle))
+        out.append(cond)
+    return out
+
+
+def _overlapping(ctx: RepoContext, q: DashQuery, lo: datetime) -> list[_Row]:
+    """Runs alive at some point in [lo, q.to]: started by `to`, not finished before `lo` (a run that started earlier
+    and still runs is included). The string compare is safe: every timestamp is UTC isoformat."""
+    lo_s, hi_s = iso(lo), iso(q.to)
+    started = func.coalesce(RunRow.started_at, RunRow.created_at)
+    stmt = select(RunRow).where(
+        started <= hi_s, or_(col(RunRow.finished_at).is_(None), col(RunRow.finished_at) >= lo_s), *_filters(q)
+    )
+    with Session(ctx.engine) as s:
+        rows = list(s.exec(stmt).all())
+    return [_Row(ctx, r, _start_of(r), _dt(r.finished_at), _activity(r)) for r in rows]
+
+
+def _pr_rows(ctx: RepoContext, q: DashQuery, lo: datetime) -> list[RunRow]:
+    """Runs whose PR reached a terminal state (merged at / run finished) in [lo, q.to]."""
+    lo_s, hi_s = iso(lo), iso(q.to)
+    when = func.coalesce(RunRow.pr_merged_at, RunRow.finished_at, RunRow.created_at)
+    stmt = select(RunRow).where(
+        col(RunRow.pr_state).in_(("merged", "closed")), RunRow.pr_number.is_not(None), when >= lo_s, when <= hi_s,
+        *_filters(q),
+    )
+    with Session(ctx.engine) as s:
+        return list(s.exec(stmt).all())
+
+
+def _first_starts(ctx: RepoContext, numbers: set[int]) -> dict[int, datetime]:
+    """Per issue, the start of its first run (the lead time begins there)."""
+    if not numbers:
+        return {}
+    stmt = (
+        select(RunRow.issue_number, func.min(func.coalesce(RunRow.started_at, RunRow.created_at)))
+        .where(col(RunRow.issue_number).in_(numbers)).group_by(RunRow.issue_number)
+    )
+    with Session(ctx.engine) as s:
+        rows = s.exec(stmt).all()
+    return {n: d for n, ts in rows if n is not None and (d := _dt(ts)) is not None}
+
+
+def _live(ctx: RepoContext, q: DashQuery) -> DashLive:
+    has_start = col(RunRow.started_at).is_not(None)
+    stmt = select(RunRow.status, has_start, func.count()).where(
+        col(RunRow.status).in_(("queued", "running", "waiting"))
+    ).group_by(RunRow.status, has_start)
+    if q.workflows:
+        stmt = stmt.where(col(RunRow.workflow_id).in_(q.workflows))
+    live = DashLive()
+    with Session(ctx.engine) as s:
+        for status, started, n in s.exec(stmt).all():
+            if status == "running":
+                live.running += n
+            elif is_review_run(status, started):
+                live.waiting += n
+            else:
+                live.queued += n
+    return live
+
+
+def _kpi_window(
+    lo: datetime, hi: datetime, rows: list[_Row], pr_rows: list[tuple[RepoContext, RunRow]],
+    first_starts: dict[tuple[str, int], datetime],
+) -> DashKpiWindow:
+    k = DashKpiWindow(from_=iso(lo), to=iso(hi))
+    tokens = TokenUsage()
+    for r in rows:
+        if r.activity is None or not (lo <= r.activity <= hi):
+            continue
+        run = r.run
+        if run.status in _FINISHED:
+            k.finished += 1
+            if run.status == "succeeded":
+                k.succeeded += 1
+            elif run.status == "failed":
+                k.failed += 1
+            else:
+                k.cancelled += 1
+        k.cost_usd += run.cost_usd
+        tokens.input += run.tokens_input
+        tokens.output += run.tokens_output
+        tokens.cache_read += run.tokens_cache_read
+        tokens.cache_write += run.tokens_cache_write
+        if run.billing == "api":
+            k.billing_api += 1
+        elif run.billing == "subscription":
+            k.billing_subscription += 1
+    k.tokens = tokens
+    done = k.succeeded + k.failed
+    k.success_pct = round(100 * k.succeeded / done, 1) if done else None
+    k.cost_usd = round(k.cost_usd, 6)
+
+    # one outcome per distinct PR (a PR can be on several runs of its ticket); a merge wins over a close
+    prs: dict[tuple[str, int, int], tuple[str, datetime | None]] = {}
+    for ctx, run in pr_rows:
+        if run.issue_number is None or run.pr_number is None:
+            continue
+        when = _dt(run.pr_merged_at) or _dt(run.finished_at) or _dt(run.created_at)
+        if when is None or not (lo <= when <= hi):
+            continue
+        key = (ctx.id, run.issue_number, run.pr_number)
+        if run.pr_state == "merged" or key not in prs:
+            prs[key] = (run.pr_state or "closed", _dt(run.pr_merged_at))
+    leads: list[float] = []
+    for (repo, issue, _), (state, merged_at) in prs.items():
+        if state == "merged":
+            k.prs_merged += 1
+            first = first_starts.get((repo, issue))
+            if first is not None and merged_at is not None and merged_at >= first:
+                leads.append((merged_at - first).total_seconds() * 1000)
+        else:
+            k.prs_closed += 1
+    total = k.prs_merged + k.prs_closed
+    k.merge_rate_pct = round(100 * k.prs_merged / total, 1) if total else None
+    k.median_lead_time_ms = int(statistics.median(leads)) if leads else None
+    return k
+
+
+def _read_steps(paths: RuntimePaths, ticket: str, seq: int) -> list[DashStep]:
+    try:
+        data = json.loads(paths.run_json(ticket, seq).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        log.warning("dashboard: unreadable run.json for %s/%s", ticket, seq)
+        return []
+    steps: list[DashStep] = []
+    for s in data.get("steps") or []:
+        try:
+            steps.append(DashStep(
+                id=s["id"], role=s.get("role"), node_type=s["node_type"], status=s["status"],
+                started_at=s.get("started_at"), finished_at=s.get("finished_at"),
+            ))
+        except (KeyError, ValueError, TypeError):
+            continue
+    return steps
+
+
+def _read_step_costs(paths: RuntimePaths, ticket: str, seq: int) -> list[tuple[str, float, int]]:
+    """(role or node type, cost, duration) per step, for the role breakdown."""
+    try:
+        data = json.loads(paths.run_json(ticket, seq).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return [
+        (str(s.get("role") or s.get("node_type") or "other"), float(s.get("cost_usd") or 0.0),
+         int(s.get("duration_ms") or 0))
+        for s in data.get("steps") or []
+    ]
+
+
+def _titles(ctx: RepoContext, numbers: set[int]) -> dict[int, tuple[str, str]]:
+    if not numbers:
+        return {}
+    with Session(ctx.engine) as s:
+        rows = s.exec(select(IssueRow.number, IssueRow.title, IssueRow.url).where(col(IssueRow.number).in_(numbers))).all()
+    return {n: (t, u) for n, t, u in rows}
+
+
+def build_dashboard(hub: Hub, q: DashQuery) -> DashboardResponse:
+    window = q.to - q.from_
+    prev_from = q.from_ - window
+    contexts = [c for c in hub.contexts() if not q.repos or c.id in q.repos]
+    types = {t.id: t for t in home_mod.list_types(hub.home)}
+
+    rows: list[_Row] = []
+    pr_rows: list[tuple[RepoContext, RunRow]] = []
+    first_starts: dict[tuple[str, int], datetime] = {}
+    live = DashLive()
+    workflows: dict[tuple[str, str], DashWorkflow] = {}
+    for ctx in contexts:
+        rows.extend(_overlapping(ctx, q, prev_from))
+        repo_pr_rows = _pr_rows(ctx, q, prev_from)
+        pr_rows.extend((ctx, r) for r in repo_pr_rows)
+        for n, d in _first_starts(ctx, {r.issue_number for r in repo_pr_rows if r.issue_number is not None}).items():
+            first_starts[(ctx.id, n)] = d
+        part = _live(ctx, q)
+        live.running += part.running
+        live.queued += part.queued
+        live.waiting += part.waiting
+        for meta in ctx.workflows.list():
+            t = types.get(meta.type)
+            workflows[(ctx.id, meta.id)] = DashWorkflow(id=meta.id, name=meta.name, color=t.color if t else "")
+
+    current = [r for r in rows if r.end is None or r.end >= q.from_]
+    kpis = DashKpis(
+        live=live,
+        current=_kpi_window(q.from_, q.to, rows, pr_rows, first_starts),
+        previous=_kpi_window(prev_from, q.from_, rows, pr_rows, first_starts),
+    )
+
+    # ---- lanes
+    groups: dict[tuple[str, str], list[_Row]] = defaultdict(list)
+    for r in current:
+        key = "explore" if r.run.kind == "explore" else r.run.ticket
+        groups[(r.repo.id, key)].append(r)
+    ordered = sorted(
+        groups.items(),
+        key=lambda kv: (
+            any(r.run.status == "running" for r in kv[1]),
+            max((r.activity or r.start or q.from_ for r in kv[1])),
+        ),
+        reverse=True,
+    )
+    total_lanes = len(ordered)
+    shown = ordered[: q.limit]
+
+    titles = {c.id: _titles(c, {r.run.issue_number for (rid, _), rs in shown if rid == c.id for r in rs
+                                if r.run.issue_number is not None}) for c in contexts}
+    # step segments, only for the runs that are returned
+    wanted = [r for _, rs in shown for r in rs]
+    with ThreadPoolExecutor(max_workers=_STEP_READERS) as pool:
+        steps = list(pool.map(lambda r: _read_steps(RuntimePaths(r.repo.project), r.run.ticket, r.run.seq), wanted))
+        step_costs = list(pool.map(lambda r: _read_step_costs(RuntimePaths(r.repo.project), r.run.ticket, r.run.seq),
+                                   wanted))
+    steps_of = {id(r): s for r, s in zip(wanted, steps)}
+
+    lanes: list[DashLane] = []
+    for (repo_id, key), rs in shown:
+        ctx = rs[0].repo
+        rs = sorted(rs, key=lambda r: r.run.seq)
+        latest = rs[-1].run
+        explore = key == "explore"
+        number = None if explore else latest.issue_number
+        title, url = ("Repo exploration", None) if explore else titles[repo_id].get(number or -1, ("", None))
+        if not explore and not title:
+            title = f"#{number}" if number is not None else latest.ticket
+        wf = workflows.get((repo_id, latest.workflow_id or ""), DashWorkflow(id=latest.workflow_id)) \
+            if not explore else DashWorkflow()
+        lanes.append(DashLane(
+            key=f"{repo_id}:{key}", repo=repo_id, repo_name=ctx.name, workflow=wf, explore=explore,
+            issue_number=number, title=title, url=url or None,
+            running=any(r.run.status == "running" for r in rs),
+            last_activity=iso(max(r.activity or r.start or q.from_ for r in rs)),
+            runs=[_dash_run(r.run, steps_of[id(r)]) for r in rs],
+        ))
+
+    # ---- series: per local day, by the day the run finished (or started while unfinished)
+    days: dict[date, DashDay] = {}
+    day = q.from_.astimezone(q.tz).date()
+    last = q.to.astimezone(q.tz).date()
+    while day <= last:
+        days[day] = DashDay(date=day.isoformat())
+        day += timedelta(days=1)
+    for r in rows:
+        if r.activity is None or not (q.from_ <= r.activity <= q.to):
+            continue
+        d = days.get(r.activity.astimezone(q.tz).date())
+        if d is None:
+            continue
+        if r.run.status in _FINISHED:
+            setattr(d, r.run.status, getattr(d, r.run.status) + 1)
+        else:
+            d.other += 1
+        d.cost_usd = round(d.cost_usd + r.run.cost_usd, 6)
+
+    # ---- breakdowns
+    in_window = [r for r in rows if r.activity is not None and q.from_ <= r.activity <= q.to]
+    by_role: dict[str, DashBreakdownRow] = {}
+    for costs in step_costs:
+        for role, cost, dur in costs:
+            row = by_role.setdefault(role, DashBreakdownRow(key=role, label=role))
+            row.count += 1
+            row.cost_usd = round(row.cost_usd + cost, 6)
+            row.duration_ms += dur
+    by_repo: dict[str, DashBreakdownRow] = {}
+    by_board: dict[str, DashBreakdownRow] = {}
+    reasons: dict[str, int] = defaultdict(int)
+    for r in in_window:
+        run = r.run
+        for table, key, label in (
+            (by_repo, r.repo.id, r.repo.name),
+            (by_board, f"{r.repo.id}:{run.workflow_id or 'explore'}",
+             f"{r.repo.name} / {workflows.get((r.repo.id, run.workflow_id or ''), DashWorkflow(name='Repo exploration')).name or run.workflow_id}"),
+        ):
+            row = table.setdefault(key, DashBreakdownRow(key=key, label=label))
+            row.count += 1
+            row.cost_usd = round(row.cost_usd + run.cost_usd, 6)
+            row.duration_ms += run.duration_ms or 0
+        if run.status == "failed":
+            reasons[run.error_reason or "unknown"] += 1
+
+    attention: list[tuple[datetime, _Row]] = []
+    for r in rows:
+        run = r.run
+        if run.status == "waiting":
+            attention.append((r.start or q.from_, r))
+        elif run.status in ("failed", "interrupted") and r.activity is not None and q.from_ <= r.activity <= q.to:
+            attention.append((r.activity, r))
+    attention.sort(key=lambda t: t[0], reverse=True)
+    attention = attention[:ATTENTION_LIMIT]
+    att_titles = {
+        c.id: _titles(c, {r.run.issue_number for _, r in attention if r.repo.id == c.id and r.run.issue_number})
+        for c in contexts
+    }
+    breakdowns = DashBreakdowns(
+        by_role=sorted(by_role.values(), key=lambda b: -b.cost_usd),
+        by_repo=sorted(by_repo.values(), key=lambda b: -b.cost_usd),
+        by_board=sorted(by_board.values(), key=lambda b: -b.cost_usd),
+        failure_reasons=[DashFailureReason(reason=k, count=v) for k, v in sorted(reasons.items(), key=lambda kv: (-kv[1], kv[0]))],
+        attention=[
+            DashAttention(
+                repo=r.repo.id, repo_name=r.repo.name, ticket=r.run.ticket, seq=r.run.seq,
+                issue_number=r.run.issue_number, title=att_titles[r.repo.id].get(r.run.issue_number or -1, ("", ""))[0],
+                status=r.run.status, reason=r.run.error_reason, at=iso(at),
+            )
+            for at, r in attention
+        ],
+    )
+    return DashboardResponse(
+        from_=iso(q.from_), to=iso(q.to), tz=q.tz_name, lanes=lanes, total_lanes=total_lanes,
+        truncated=total_lanes > len(shown), kpis=kpis, series=list(days.values()), breakdowns=breakdowns,
+    )
+
+
+def _dash_run(run: RunRow, steps: list[DashStep]) -> DashRun:
+    pr = None
+    if run.pr_number is not None:
+        pr = DashPr(number=run.pr_number, url=run.pr_url or "", state=run.pr_state, merged_at=run.pr_merged_at)  # type: ignore[arg-type]
+    return DashRun(
+        seq=run.seq, kind=run.kind, feedback_kind=run.feedback_kind, status=run.status,  # type: ignore[arg-type]
+        created_at=run.created_at, started_at=run.started_at, finished_at=run.finished_at,
+        duration_ms=run.duration_ms, waited_ms=run.waited_ms, cost_usd=run.cost_usd,
+        tokens=TokenUsage(input=run.tokens_input, output=run.tokens_output, cache_read=run.tokens_cache_read,
+                          cache_write=run.tokens_cache_write),
+        billing=run.billing, error_reason=run.error_reason, pr=pr, steps=steps,  # type: ignore[arg-type]
+    )
