@@ -7,7 +7,7 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { api, qk } from '@/lib/api/client'
-import { CHECK_KINDS, EFFORTS, RESEARCH_DEFAULT_MODEL, type CheckKind, type Effort, type Outcome } from '@/lib/api/types'
+import { CHECK_KINDS, EFFORTS, RESEARCH_DEFAULT_MODEL, SMOKE_SUITES, type CheckKind, type Effort, type Outcome, type SmokeSuite } from '@/lib/api/types'
 import type { WorkflowEdge, WorkflowNode } from '../model/graph-types'
 import { useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
@@ -207,8 +207,9 @@ function NodeInspector({ node }: { node: WorkflowNode }) {
       {node.type === 'join' && <JoinInputs node={node} />}
       {node.type === 'research' && <ResearchFields node={node} patch={patch} idPrefix={nid} />}
       {node.type === 'review' && <ReviewFields node={node} patch={patch} idPrefix={nid} />}
+      {node.type === 'prod_verify' && <ProdVerifyFields node={node} patch={patch} idPrefix={nid} />}
 
-      {node.type !== 'end' && <Connections node={node} />}
+      {node.type !== 'end' && node.type !== 'prod_verify' && <Connections node={node} />}
     </div>
   )
 }
@@ -601,6 +602,79 @@ function ReviewFields({ node, patch, idPrefix }: {
           </div>
         </section>
       )}
+    </>
+  )
+}
+
+const SUITE_LABEL: Record<SmokeSuite, { label: string; hint: string }> = {
+  api: { label: 'API checks', hint: 'smoke/api.yaml' },
+  flows: { label: 'Browser flows', hint: 'smoke/flows/*.spec.ts' },
+  ticket: { label: 'Ticket test', hint: 'smoke/tickets/<number>.spec.ts' },
+}
+
+/** Prod verify (the After merge section): what the verify run does after a PR is merged. */
+function ProdVerifyFields({ node, patch, idPrefix }: {
+  node: Extract<WorkflowNode, { type: 'prod_verify' }>
+  patch: (p: { suites?: SmokeSuite[]; wait_s?: number }) => void
+  idPrefix: string
+}) {
+  const { readOnly } = useView()
+  const all = node.suites.length === 0
+  const toggle = (suite: SmokeSuite, on: boolean) => {
+    const current = all ? SMOKE_SUITES : node.suites
+    const next = SMOKE_SUITES.filter((s) => (s === suite ? on : current.includes(s)))
+    if (next.length === 0) return // at least one suite stays on: an empty list means "all"
+    patch({ suites: next.length === SMOKE_SUITES.length ? [] : next })
+  }
+  return (
+    <>
+      <p data-testid="prod-verify-help" className="rounded-lg border border-node-prod/30 bg-node-prod/8 p-2.5 text-xs leading-relaxed">
+        After the merge stage merges a PR, a verify run deploys the merged commit with <span className="font-mono">.mifal/prod/deploy.sh</span>,
+        smoke-tests prod, and only then is the task Done. It needs <span className="font-mono">.mifal/prod/</span> in the repo and the board’s
+        Prod verify setting set to Ask or Auto. This node has no connections.
+      </p>
+      <fieldset className="grid gap-1.5" data-testid="inspector-suites">
+        <legend className="mb-1 text-xs font-medium text-muted-foreground">Smoke suites to run</legend>
+        {SMOKE_SUITES.map((suite) => {
+          const checked = all || node.suites.includes(suite)
+          return (
+            <label key={suite} className="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border bg-card px-3 py-2 md:min-h-0">
+              <input
+                type="checkbox"
+                data-testid={`inspector-suite-${suite}`}
+                className="size-4 accent-[var(--node-prod)]"
+                checked={checked}
+                disabled={readOnly}
+                onChange={(e) => toggle(suite, e.target.checked)}
+              />
+              <span className="min-w-0">
+                <span className="block text-sm font-medium">{SUITE_LABEL[suite].label}</span>
+                <span className="block font-mono text-[11px] text-muted-foreground">{SUITE_LABEL[suite].hint}</span>
+              </span>
+            </label>
+          )
+        })}
+        <p className="text-xs text-muted-foreground">
+          {all ? 'All suites run.' : 'Only the checked suites run. At least one stays on.'}
+        </p>
+      </fieldset>
+      <Field label="Extra wait after the deploy (seconds)" htmlFor={`${idPrefix}-wait`} hint="Time for the new release to warm up before the smoke tests start. 0 to 3600.">
+        <Input
+          id={`${idPrefix}-wait`}
+          data-testid="inspector-wait-s"
+          type="number"
+          inputMode="numeric"
+          min={0}
+          max={3600}
+          value={node.wait_s}
+          disabled={readOnly}
+          onChange={(e) => patch({ wait_s: Math.min(3600, Math.max(0, Math.round(Number(e.target.value) || 0))) })}
+          className={inputCls}
+        />
+      </Field>
+      <Field label="When the verify fails" htmlFor={`${idPrefix}-policy`} hint="A failed verify moves the task to Failed. Rollback options come in a later release.">
+        <Input id={`${idPrefix}-policy`} data-testid="inspector-failure-policy" value="Move the task to Failed" disabled readOnly className={inputCls} />
+      </Field>
     </>
   )
 }

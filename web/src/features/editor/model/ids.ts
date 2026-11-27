@@ -39,6 +39,7 @@ export const NODE_LABEL: Record<NodeType, string> = {
   end: 'End',
   research: 'Research',
   review: 'User review',
+  prod_verify: 'Prod verify',
 }
 
 /** "Agent" -> "Agent", then "Agent 2", "Agent 3"... against existing names (case-insensitive). */
@@ -78,5 +79,7 @@ export function newNode(type: NodeType, graph: WorkflowGraph, position: Position
       }
     case 'review':
       return { id: nodeId, type, name, position, instructions: null }
+    case 'prod_verify':
+      return { id: nodeId, type, name, position, suites: [], wait_s: 0, on_failure: null }
   }
 }

@@ -48,7 +48,13 @@ export function useEditorActions() {
           toast.info('This workflow already has a Start node.')
           return null
         }
-        const c = center ?? ui().canvas?.viewportCenter() ?? { x: 0, y: 0 }
+        if (type === 'prod_verify' && st().graph.nodes.some((n) => n.type === 'prod_verify')) {
+          toast.info('This workflow already has a Prod verify node.')
+          return null
+        }
+        const end = type === 'prod_verify' ? st().graph.nodes.find((n) => n.type === 'end') : undefined
+        // the After merge section sits below the End node
+        const c = center ?? (end ? { x: end.position.x + NODE_WIDTH / 2, y: end.position.y + nodeHeightFor('end') + 170 } : ui().canvas?.viewportCenter() ?? { x: 0, y: 0 })
         const pos = freeSpot({ x: c.x - NODE_WIDTH / 2, y: c.y - nodeHeightFor(type) / 2 }, type)
         const id = st().addNode(type, pos)
         if (live.current.isMobile) ui().set({ inspectorOpen: true })

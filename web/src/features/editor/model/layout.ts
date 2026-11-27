@@ -10,7 +10,7 @@ export interface LayoutOptions {
 
 export function nodeHeightFor(type: string): number {
   // header (61) + body chip (52) + outcome rows (32 each)
-  return type === 'check' || type === 'join' ? 177 : type === 'end' ? 113 : 145
+  return type === 'check' || type === 'join' ? 177 : type === 'end' || type === 'prod_verify' ? 113 : 145
 }
 
 /** Edge ids that close a cycle in a DFS from the start node(s): these are "back-edges" (retry loops). */

@@ -3,7 +3,7 @@ import type {
   AddRepoRequest, AddRepoResult, AgentDetail, AgentSummary, Board, CheckDetail, CheckSummary,
   ChatStatus, DoctorReport, GlobalSettings, ProdActionResult, ProdStatus, UpdateState, IssueDetail, MoveIssueRequest, PathCompletion,
   PathInspection, RepoList, RepoSettings, RepoSettingsView, RepoSummary, RetryRequest, RunDetail, RunEvent, RunSummary,
-  MergeRules, MergeRunResult, RuntimeStatus, StepDetail, TracePage, UpdateRepoRequest,
+  MergeRules, MergeRunResult, ProdVerifyMode, ProdVerifySettings, RuntimeStatus, StepDetail, TracePage, UpdateRepoRequest,
   ClaimIssueRequest, CreateWorkflowRequest, CreateWorkflowTypeRequest, PublishRequest, SetActiveVersionRequest,
   UpdateWorkflowRequest, UpdateWorkflowTypeRequest, WorkflowDetail, WorkflowGraph, WorkflowSummary, WorkflowType,
   CreatedIssue, CreateIssueRequest, DraftChatRequest, DraftChatResponse, RunChatRequest, RunChatResponse,
@@ -139,6 +139,11 @@ export const api = {
   getMergeRules: (repo: string, workflow: string) => req<MergeRules>('GET', r(repo, `/workflows/${workflow}/merge-rules`)),
   putMergeRules: (repo: string, workflow: string, body: MergeRules) =>
     req<MergeRules>('PUT', r(repo, `/workflows/${workflow}/merge-rules`), body),
+  getProdVerify: (repo: string, workflow: string) => req<ProdVerifySettings>('GET', r(repo, `/workflows/${workflow}/prod-verify`)),
+  setProdVerify: (repo: string, workflow: string, mode: ProdVerifyMode) =>
+    req<ProdVerifySettings>('PUT', r(repo, `/workflows/${workflow}/prod-verify`), { mode }),
+  approveDeploy: (repo: string, ticket: string, seq: number) =>
+    req<RunSummary>('POST', r(repo, `/runs/${ticket}/${seq}/approve-deploy`)),
   runMerge: (repo: string, workflow: string, number?: number) =>
     req<MergeRunResult>('POST', r(repo, `/workflows/${workflow}/merge`), { number: number ?? null }),
   setReviewed: (repo: string, n: number, reviewed: boolean) =>
@@ -269,6 +274,7 @@ export const qk = {
   /** prefix of everything about one workflow (detail, versions, board) */
   workflow: (repo: string, id: string) => ['repo', repo, 'workflow', id] as const,
   workflowVersion: (repo: string, id: string, n: number) => ['repo', repo, 'workflow', id, 'version', n] as const,
+  prodVerify: (repo: string, id: string) => ['repo', repo, 'workflow', id, 'prod-verify'] as const,
   mergeRules: (repo: string, id: string) => ['repo', repo, 'workflow', id, 'merge-rules'] as const,
   workflowBoard: (repo: string, id: string) => ['repo', repo, 'workflow', id, 'board'] as const,
   agents: (repo: string) => ['repo', repo, 'agents'] as const,

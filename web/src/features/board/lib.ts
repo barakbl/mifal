@@ -17,6 +17,7 @@ const REASONS: Record<string, string> = {
   invalid_output: 'An agent returned no usable output',
   cancelled: 'Cancelled',
   no_changes: 'No changes to deliver',
+  verify_failed: 'Prod verify failed',
   git_error: 'Git error',
   github_error: 'GitHub error',
   interrupted: 'Interrupted',
@@ -210,7 +211,7 @@ export function planDrop(
 /** Can the card be dropped onto the `target` column at all? (drives the drop affordance) */
 /** Cards of the Review column are runtime-driven: they can't be dragged out (answer them or use the menu). */
 export function isDraggable(column: Pick<BoardColumn, 'kind'> | undefined): boolean {
-  return column?.kind !== 'review'
+  return column?.kind !== 'review' && column?.kind !== 'deploying' && column?.kind !== 'verifying'
 }
 
 export function canDropOn(board: Board, card: BoardCard, target: BoardColumn): boolean {

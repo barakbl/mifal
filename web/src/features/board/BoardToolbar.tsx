@@ -9,6 +9,7 @@ import type { Board, WorkflowSummary } from '@/lib/api/types'
 import { formatRelative, useNow } from '@/lib/format-run'
 import { useRepoId, workflowEditorPath } from '@/lib/repo'
 import { cn } from '@/lib/utils'
+import { ProdVerifyControl } from './prodVerify'
 import { MergeDialog } from './MergeDialog'
 import { NewTicketDialog } from './NewTicketDialog'
 
@@ -76,6 +77,7 @@ export function BoardToolbar({ board, summary }: { board: Board; summary?: Workf
         <PlusIcon />
         <span className="max-md:sr-only">Task</span>
       </Button>
+      {workflow && board.prod_verify && <ProdVerifyControl workflow={workflow} mode={board.prod_verify_mode ?? 'off'} />}
       {workflow && board.merge_enabled && (
         <Button
           variant="outline"

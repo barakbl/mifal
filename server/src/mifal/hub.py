@@ -336,6 +336,7 @@ class Hub:
                 )
             if ctx.runtime is not None:  # a closed issue usually means a merged PR: look for a self-update
                 ctx.runtime.on_issue_closed = lambda: self.updater.issue_closed(ctx.project.root)  # type: ignore[attr-defined]
+                ctx.runtime.on_verify_event = lambda event, record: self.chat.notify_verify(ctx.id, event, record)  # type: ignore[attr-defined]
         return ctx
 
     async def _activate(self, row: RepoRow) -> RepoContext | None:
@@ -648,7 +649,7 @@ class Hub:
                     RunRow.issue_number, RunRow.seq, RunRow.status, RunRow.pr_number, RunRow.workflow_id,
                     RunRow.started_at,
                 ).where(
-                    col(RunRow.issue_number).is_not(None)
+                    col(RunRow.issue_number).is_not(None), RunRow.kind != "verify"  # after the merge: not a task state
                 )
             ).all()
         # latest run per (issue, workflow); like the board, a claimed issue only counts runs of its own workflow

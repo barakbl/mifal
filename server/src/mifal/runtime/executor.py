@@ -259,6 +259,8 @@ def reviewer_nodes(workflow: WorkflowGraph, project: Project | None = None) -> l
 def initial_frontier(workflow: WorkflowGraph | None, kind: str, project: Project | None = None) -> list[Activation]:
     if kind == "explore":
         return [Activation(node_id=EXPLORE_NODE)]
+    if kind == "verify":  # no graph: `runtime/verify.py` has its own steps
+        return []
     assert workflow is not None
     graph = RunGraph(workflow)
     if kind == "review":  # rerun reviews: only the reviewers, in parallel; their join follows through the edges
@@ -292,6 +294,8 @@ class ExecEnv:
     reverify: Callable[[bool], Awaitable[Any]] | None = None
     #: work that outlives the run (the retro): owned by the runtime, which cancels it on stop
     background: set[asyncio.Task[Any]] | None = None
+    #: Prod verify messages (`deploy_started`, `deploy_finished`, `passed`, `failed`, `approval`) for chat and the board
+    notify: Callable[[str, RunRecord], None] | None = None
 
     @property
     def paths(self) -> RuntimePaths:

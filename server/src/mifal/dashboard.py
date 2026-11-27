@@ -370,6 +370,7 @@ def build_dashboard(hub: Hub, q: DashQuery) -> DashboardResponse:
         step_costs = list(pool.map(lambda r: _read_step_costs(RuntimePaths(r.repo.project), r.run.ticket, r.run.seq),
                                    wanted))
     steps_of = {id(r): s for r, s in zip(wanted, steps)}
+    releases = {id(r): _read_release(RuntimePaths(r.repo.project), r.run.ticket, r.run.seq) for r in wanted if r.run.kind == "verify"}
 
     lanes: list[DashLane] = []
     for (repo_id, key), rs in shown:
@@ -388,7 +389,7 @@ def build_dashboard(hub: Hub, q: DashQuery) -> DashboardResponse:
             issue_number=number, title=title, url=url or None,
             running=any(r.run.status == "running" for r in rs),
             last_activity=iso(max(r.activity or r.start or q.from_ for r in rs)),
-            runs=[_dash_run(r.run, steps_of[id(r)]) for r in rs],
+            runs=[_dash_run(r.run, steps_of[id(r)], releases.get(id(r))) for r in rs],
         ))
 
     # ---- series: per local day, by the day the run finished (or started while unfinished)
@@ -469,7 +470,16 @@ def build_dashboard(hub: Hub, q: DashQuery) -> DashboardResponse:
     )
 
 
-def _dash_run(run: RunRow, steps: list[DashStep]) -> DashRun:
+def _read_release(paths: RuntimePaths, ticket: str, seq: int) -> str | None:
+    """The release a `verify` run deployed (from its run.json), None before the deploy."""
+    try:
+        data = json.loads(paths.run_json(ticket, seq).read_text(encoding="utf-8"))
+        return str((data.get("verify") or {}).get("release") or "") or None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def _dash_run(run: RunRow, steps: list[DashStep], release: str | None = None) -> DashRun:
     pr = None
     if run.pr_number is not None:
         pr = DashPr(number=run.pr_number, url=run.pr_url or "", state=run.pr_state, merged_at=run.pr_merged_at)  # type: ignore[arg-type]
@@ -479,5 +489,5 @@ def _dash_run(run: RunRow, steps: list[DashStep]) -> DashRun:
         duration_ms=run.duration_ms, waited_ms=run.waited_ms, cost_usd=run.cost_usd,
         tokens=TokenUsage(input=run.tokens_input, output=run.tokens_output, cache_read=run.tokens_cache_read,
                           cache_write=run.tokens_cache_write),
-        billing=run.billing, error_reason=run.error_reason, pr=pr, steps=steps,  # type: ignore[arg-type]
+        billing=run.billing, error_reason=run.error_reason, pr=pr, steps=steps, release=release,  # type: ignore[arg-type]
     )

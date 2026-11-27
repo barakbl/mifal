@@ -34,7 +34,9 @@ active factory, runtime settings page + health check ("doctor"), PR-review feedb
 
 - **Ticket**: what a run belongs to. For issues it is the issue number as a string (`"42"`); explorer runs use
   the ticket `"explore"`. Runs are numbered per ticket: `seq` 1, 2, …. A run is addressed as `<ticket>/<seq>`.
-- **Run kinds**: `issue` (normal), `feedback` (re-run triggered by a PR "changes requested" review), `explore`.
+- **Run kinds**: `issue` (normal), `feedback` (re-run triggered by a PR "changes requested" review), `explore`, `review` (rerun of the reviews only) and
+  `verify` (Prod verify after a merge, see `docs/prod.md`: no workflow snapshot, steps `deploy`, `smoke`, `outcome`; it is not
+  the task's own state, so `latest_for_issue` skips it like a `review` run).
 - **Step**: one execution of one node inside a run. Steps are numbered in start order (`01`, `02`, …); a node that
   runs again (retry loop) gets a new step with `attempt` + 1. Start, Join and End are steps too (Start/Join are
   instant; End is the "deliver" step: commit, push, PR).

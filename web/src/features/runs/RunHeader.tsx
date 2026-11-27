@@ -26,9 +26,10 @@ import { repoPath, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { copyText, CopyButton, Tip } from './common'
 import { RerunReviewsDialog } from './RerunReviewsDialog'
+import { RunVerify } from './RunVerify'
 import { describeError, estimateRerunCost, outcomeLine } from './lib/model'
 
-const KIND_LABEL = { issue: null, feedback: 'PR feedback', explore: 'Explore', review: 'Review rerun' } as const
+const KIND_LABEL = { issue: null, feedback: 'PR feedback', explore: 'Explore', review: 'Review rerun', verify: 'Prod verify' } as const
 
 function Stat({ icon: Icon, children, label }: { icon: typeof ClockIcon; children: React.ReactNode; label: string }) {
   return (
@@ -177,7 +178,7 @@ export function RunHeader({
           )}
           {r.status === 'waiting' && (
             <span data-testid="waiting-note" className="inline-flex items-center gap-1.5 text-sm font-medium text-brand">
-              Waiting for your answer
+              {r.kind === 'verify' ? 'Waiting for your approval' : 'Waiting for your answer'}
             </span>
           )}
           {r.status === 'queued' && (
@@ -197,6 +198,8 @@ export function RunHeader({
           {r.risk.note && <span className={cn('min-w-0 text-sm break-words', RISK_STYLE[r.risk.level].text)}>{r.risk.note}</span>}
         </div>
       )}
+
+      <RunVerify record={r} />
 
       {outcome && <p data-testid="run-outcome" className="text-sm text-muted-foreground">{outcome}</p>}
 

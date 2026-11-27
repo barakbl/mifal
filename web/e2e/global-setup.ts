@@ -38,6 +38,8 @@ export const EPSILON = repoDef('epsilon', 'hooli', 'epsilons')
  */
 export const ZETA = repoDef('zeta', 'initrode', 'zeta-svc')
 export const ETA = repoDef('eta', 'vandelay', 'eta-svc')
+/** prod-verify.spec.ts creates and registers it itself (like gamma): a repo with a fake `.mifal/prod/deploy.sh`. */
+export const THETA = repoDef('theta', 'umbrella', 'prod-svc')
 /** Phase-3 install (`.mifal/factories/…` + an active_factory setting), registered at startup to test the migration. */
 export const LEGACY = repoDef('legacy', 'oldco', 'relics')
 export const E2E_FAKE_GITHUB = ALPHA.fakeGithub
@@ -86,7 +88,7 @@ function git(cwd: string, ...args: string[]) {
   })
 }
 
-const BETA_TITLES: [string, string, string[]][] = [
+export const BETA_TITLES: [string, string, string[]][] = [
   ['Gadget list is empty after login', 'Fresh sessions render no gadgets until a reload.', ['bug']],
   ['Add gadget tagging', 'Let users tag gadgets and filter by tag.', ['enhancement']],
   ['Support bulk delete', 'Select many gadgets and delete them at once.', ['enhancement', 'ui']],
@@ -123,7 +125,7 @@ export function seedFakeGithub(r: E2ERepo = ALPHA, titles: [string, string, stri
 }
 
 /** A real git repo with its own bare origin whose URL names the repo's GitHub slug. */
-function makeRepo(r: E2ERepo, readme: string, githubRemote = false) {
+export function makeRepo(r: E2ERepo, readme: string, githubRemote = false) {
   fs.mkdirSync(r.dir, { recursive: true })
   fs.writeFileSync(path.join(r.dir, 'README.md'), readme)
   fs.writeFileSync(path.join(r.dir, 'package.json'), JSON.stringify({ name: r.repoName, version: '0.0.0', private: true }, null, 2) + '\n')

@@ -1,5 +1,5 @@
 // Shared visuals: kind icons, step-role colours, board colour chip.
-import { CircleDotIcon, GitMergeIcon, GitPullRequestIcon, SearchIcon, SearchCheckIcon, type LucideIcon } from 'lucide-react'
+import { CircleDotIcon, GitMergeIcon, GitPullRequestIcon, RocketIcon, SearchIcon, SearchCheckIcon, type LucideIcon } from 'lucide-react'
 import type { DashLane, DashRun } from '@/lib/api/types'
 import { WORKFLOW_COLOR_CLASSES } from '@/lib/workflow-style'
 import { cn } from '@/lib/utils'
@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils'
 export interface KindInfo { label: string; icon: LucideIcon }
 export function kindInfo(run: Pick<DashRun, 'kind' | 'feedback_kind'>): KindInfo {
   if (run.kind === 'explore') return { label: 'Explore', icon: SearchIcon }
+  if (run.kind === 'verify') return { label: 'Prod verify', icon: RocketIcon }
   if (run.kind === 'review') return { label: 'Review', icon: SearchCheckIcon }
   if (run.kind === 'feedback') return run.feedback_kind === 'conflict' ? { label: 'Conflict', icon: GitMergeIcon } : { label: 'PR feedback', icon: GitPullRequestIcon }
   return { label: 'Issue', icon: CircleDotIcon }

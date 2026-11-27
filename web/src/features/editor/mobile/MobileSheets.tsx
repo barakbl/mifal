@@ -38,12 +38,13 @@ export function AddNodeSheet() {
   const set = useEditorUi((s) => s.set)
   const actions = useEditorActions()
   const hasStart = useEditor((s) => s.graph.nodes.some((n) => n.type === 'start'))
+  const hasProd = useEditor((s) => s.graph.nodes.some((n) => n.type === 'prod_verify'))
   return (
     <ResponsiveSheet open={open} onOpenChange={(o) => set({ addSheetOpen: o })} title="Add a node" description="It will be placed in the middle of your view." testId="add-node-sheet">
       <ul className="grid gap-1">
         {NODE_TYPES.map((t: NodeType) => {
           const m = NODE_META[t]
-          const disabled = t === 'start' && hasStart
+          const disabled = (t === 'start' && hasStart) || (t === 'prod_verify' && hasProd)
           return (
             <li key={t}>
               <button

@@ -1,7 +1,7 @@
 import { createStore, type StoreApi } from 'zustand/vanilla'
 import type {
   CheckKind,
-  WorkflowGraph, NodeType, Outcome, Position, Effort,
+  WorkflowGraph, NodeType, Outcome, Position, Effort, SmokeSuite,
 } from '@/lib/api/types'
 import type { WorkflowEdge, WorkflowNode } from './graph-types'
 import {
@@ -39,6 +39,9 @@ export type NodePatch = Partial<{
   allow_curl: boolean
   /** review node */
   instructions: string | null
+  /** Prod verify node */
+  suites: SmokeSuite[]
+  wait_s: number
 }>
 
 /** Optional contract fields that may be absent from a stored node: patching them must still apply. */

@@ -363,3 +363,37 @@ test("fetches", async () => {{ await fetch({json.dumps(svc.url)}); }});
     rep = run_smoke(make_repo(tmp_path, svc, flows={"x.spec.ts": spec}), tmp_path / "out")
     res = [r for r in rep.passes[0].results if r.kind == "flow"]
     assert len(res) == 2 and all(r.status == "fail" for r in res), rep.model_dump_json(indent=1)
+
+
+# ---- Prod verify support (docs/prod.md): suites, the `.mifal/prod/` config, extra env ---------------------------------
+
+
+def test_suites_narrow_what_runs(tmp_path, svc):
+    root = make_repo(tmp_path, svc, api=[{"name": "health", "path": "/api/health"}], flows={"a.spec.ts": FLOW_PASS},
+                     tickets={"7.spec.ts": TICKET_SPEC})
+    full = load_suite(root, "7")
+    assert (len(full.checks), len(full.flows), full.ticket_spec is not None) == (1, 1, True)
+    api_only = load_suite(root, "7", ["api"])
+    assert (len(api_only.checks), api_only.flows, api_only.ticket_spec) == (1, [], None)
+    flows_ticket = load_suite(root, "7", ["flows", "ticket"])
+    assert (flows_ticket.checks, len(flows_ticket.flows), flows_ticket.ticket_spec is not None) == ([], 1, True)
+    assert len(load_suite(root, "7", []).checks) == 1  # empty = all
+
+
+def test_a_filtered_out_suite_falls_back_to_the_default_check(tmp_path, svc):
+    root = make_repo(tmp_path, svc, api=[{"name": "health", "path": "/api/health"}])
+    suite = load_suite(root, None, ["flows"])
+    assert [c.name for c in suite.checks] == ["default: GET /"] and any("matched nothing" in w for w in suite.warnings)
+
+
+def test_run_smoke_reads_prod_yaml_from_the_prod_folder_and_the_token_from_env(tmp_path, svc):
+    root = tmp_path / "repo"
+    (root / ".mifal" / "prod").mkdir(parents=True)
+    (root / ".mifal" / "prod" / "prod.yaml").write_text(yaml.safe_dump(
+        {"url": svc.url, "smoke_token_env": "REPO_SMOKE_TOKEN", "admin_token_env": None, "timeout_s": 2}))
+    (root / "smoke").mkdir()
+    (root / "smoke" / "api.yaml").write_text(yaml.safe_dump([{"name": "private", "path": "/api/private", "auth": "api_token"}]))
+    report = run_smoke(root, tmp_path / "out", env={"REPO_SMOKE_TOKEN": TOKEN})
+    assert report.ok, report.model_dump()
+    assert report.base_url == svc.url
+    assert TOKEN not in (tmp_path / "out" / "smoke.json").read_text()

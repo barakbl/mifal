@@ -105,7 +105,7 @@ def summarize(record: RunRecord) -> RunSummary:
         issue=record.issue, created_at=record.created_at,
         started_at=record.started_at, finished_at=record.finished_at, duration_ms=record.duration_ms,
         cost_usd=record.cost_usd, error=record.error, pr=record.pr, current=[s.node_name for s in running],
-        risk=record.risk, waiting_step=record.waiting_step, waited_ms=record.waited_ms,
+        risk=record.risk, waiting_step=record.waiting_step, waited_ms=record.waited_ms, verify=record.verify,
     )
 
 
@@ -254,8 +254,9 @@ class RunIndex:
 
     def latest_for_issue(self, number: int) -> RunRecord | None:
         """The issue's latest run that carries its state. A `review` run (rerun reviews) never does: it leaves the
-        issue's status, board column and retry eligibility as they were."""
-        q = select(RunRow).where(RunRow.ticket == str(number), RunRow.kind != "review")
+        issue's status, board column and retry eligibility as they were. A `verify` run (Prod verify, after the merge)
+        does not either: it has its own card state (`BoardCard.verify`)."""
+        q = select(RunRow).where(RunRow.ticket == str(number), col(RunRow.kind).not_in(("review", "verify")))
         q = q.order_by(col(RunRow.seq).desc()).limit(1)
         with Session(self.engine) as s:
             row = s.exec(q).first()

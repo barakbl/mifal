@@ -7,7 +7,7 @@ from typing import Annotated, Any, Literal, Union
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-NodeType = Literal["start", "agent", "check", "join", "end", "research", "review"]
+NodeType = Literal["start", "agent", "check", "join", "end", "research", "review", "prod_verify"]
 #: phase 5 (docs/research-review.md): research / ask (planner), no_changes (coder), answered (review)
 Outcome = Literal["done", "pass", "fail", "research", "ask", "no_changes", "answered", "deep"]
 
@@ -19,6 +19,7 @@ NODE_OUTCOMES: dict[str, list[str]] = {
     "end": [],
     "research": ["done"],
     "review": ["answered"],
+    "prod_verify": [],  # a settings-only node of the "After merge" section: it has no edges
 }
 #: agent outcomes by resolved role (docs/research-review.md §3, §6, §8)
 ROLE_OUTCOMES: dict[str, list[str]] = {
@@ -35,7 +36,7 @@ ROLE_OUTCOMES: dict[str, list[str]] = {
 CheckKind = Literal["test", "lint", "typecheck", "build"]
 CHECK_KINDS: tuple[str, ...] = ("test", "lint", "typecheck", "build")
 #: run-record node types: workflow node types + phase-6 synthetic steps (repair). Setup is `RunRecord.setup`.
-StepNodeType = Literal["start", "agent", "check", "join", "end", "research", "review", "repair"]
+StepNodeType = Literal["start", "agent", "check", "join", "end", "research", "review", "repair", "prod_verify"]
 #: synthetic target of setup (install) problems: `RunRecord.repairs`, `StepReview.target`, repair step node_id
 SETUP_TARGET = "__setup__"
 ENV_NAME_PATTERN = r"^[A-Za-z_][A-Za-z0-9_]{0,127}$"
@@ -115,8 +116,23 @@ class ReviewNode(_BaseNode):
     instructions: str | None = None  # shown above the questions / report in the review panel
 
 
+class ProdVerifyNode(_BaseNode):
+    """Prod verify (docs/prod.md): the "After merge" section of the workflow. It carries settings only and has no
+    edges: after the merge stage merges a PR, a `verify` run deploys the merged commit and smoke-tests prod."""
+
+    type: Literal["prod_verify"]
+    #: smoke suites to run: "api" (smoke/api.yaml), "flows" (smoke/flows) and "ticket" (the ticket's own spec).
+    #: Empty = all of them
+    suites: list[Literal["api", "flows", "ticket"]] = Field(default_factory=list)
+    #: extra wait after the deploy, before the smoke tests
+    wait_s: int = Field(0, ge=0, le=3600)
+    #: what to do when the verify fails; reserved for ticket 5/6 (None = the task goes to Failed)
+    on_failure: str | None = None
+
+
 WorkflowNode = Annotated[
-    Union[StartNode, AgentNode, CheckNode, JoinNode, EndNode, ResearchNode, ReviewNode], Field(discriminator="type")
+    Union[StartNode, AgentNode, CheckNode, JoinNode, EndNode, ResearchNode, ReviewNode, ProdVerifyNode],
+    Field(discriminator="type"),
 ]
 
 
@@ -182,7 +198,9 @@ class CheckResult(BaseModel):
 #: phase 5: `waiting` = parked at a User review node (no slot, no executor; answer → queued again)
 RunStatus = Literal["queued", "running", "waiting", "succeeded", "failed", "cancelled", "interrupted"]
 StepStatus = Literal["pending", "running", "waiting", "succeeded", "failed", "cancelled", "interrupted", "skipped"]
-RunKind = Literal["issue", "feedback", "explore", "review"]
+RunKind = Literal["issue", "feedback", "explore", "review", "verify"]
+#: per-board autonomy of Prod verify: off = no deploy, ask = a person approves each deploy, auto = deploy at once
+ProdVerifyMode = Literal["off", "ask", "auto"]
 Verdict = Literal["approve", "request_changes"]
 FindingSeverity = Literal["blocking", "should_fix", "nice_to_have"]
 AgentRole = Literal["planner", "coder", "reviewer", "explorer", "researcher", "repairer", "retro", "librarian", "orchestrator"]
@@ -194,7 +212,7 @@ STEP_ID_PATTERN = r"^[0-9]{2,3}-[a-z0-9-]{1,48}$"
 #: error.reason values (open set; these are the ones the runtime emits)
 ERROR_REASONS = (
     "retries_exhausted", "step_error", "cancelled", "no_changes", "git_error", "github_error",
-    "interrupted", "invalid_workflow", "invalid_output",
+    "interrupted", "invalid_workflow", "invalid_output", "verify_failed",
     "limit:agent_timeout", "limit:agent_turns", "limit:check_timeout", "limit:run_cost",
     "limit:run_duration",
 )
@@ -781,6 +799,26 @@ class JoinState(BaseModel):
     arrived: list[str] = Field(default_factory=list)  # step ids
 
 
+class VerifyInfo(BaseModel):
+    """`RunRecord.verify`: what a `verify` run deploys and how (docs/prod.md)."""
+
+    sha: str  # the merge commit that is deployed
+    pr: int | None = None
+    mode: ProdVerifyMode = "auto"
+    suites: list[Literal["api", "flows", "ticket"]] = Field(default_factory=list)
+    wait_s: int = 0
+    on_failure: str | None = None
+    #: ask mode: parked until a person approves the deploy
+    awaiting_approval: bool = False
+    approved_at: str | None = None
+    #: the release `deploy.sh` reported, and the prod URL
+    release: str = ""
+    url: str = ""
+    #: deploy | smoke | outcome: the step the run is at (the board column)
+    phase: Literal["deploy", "smoke", "outcome"] = "deploy"
+    toggle: str | None = None  # the feature toggle of the ticket, when the plan had one (both smoke passes run)
+
+
 class RunRecord(BaseModel):
     """`.mifal/runtime/<ticket>/runs/<seq>/run.json`."""
 
@@ -831,6 +869,8 @@ class RunRecord(BaseModel):
     setup: SetupRecord | None = None
     repairs: dict[str, int] = Field(default_factory=dict)  # target (check node id | SETUP_TARGET) -> repairs run
     retro: RetroRecord | None = None
+    #: `verify` runs only
+    verify: VerifyInfo | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -929,6 +969,7 @@ class RunSummary(BaseModel):
     risk: Risk | None = None  # phase 5
     waiting_step: str | None = None  # phase 5
     waited_ms: int = 0  # phase 5: finished waits at User reviews (excluded from duration_ms)
+    verify: VerifyInfo | None = None  # `verify` runs: the release and prod link
 
     @model_validator(mode="before")
     @classmethod
@@ -938,8 +979,8 @@ class RunSummary(BaseModel):
 
 class BoardColumn(BaseModel):
     #: phase 5: "review" = every User review node of the workflow in one column
-    id: str  # "backlog" | "ready" | "node:<id>" | "group:<join id>" | "review" | "done" | "failed"
-    kind: Literal["backlog", "ready", "node", "group", "review", "done", "failed"]
+    id: str  # "backlog" | "ready" | "node:<id>" | "group:<join id>" | "review" | "done" | "deploying" | "verifying" | "verified" | "failed"
+    kind: Literal["backlog", "ready", "node", "group", "review", "done", "deploying", "verifying", "verified", "failed"]
     title: str
     node_ids: list[str] = Field(default_factory=list)
     node_type: NodeType | None = None  # node columns
@@ -985,6 +1026,20 @@ class CardRun(BaseModel):
     research: tuple[int, int] | None = None
 
 
+class CardVerify(BaseModel):
+    """The card's Prod verify run (docs/prod.md): where it is, the release and the prod link."""
+
+    seq: int
+    status: RunStatus
+    phase: Literal["deploy", "smoke", "outcome"] = "deploy"
+    awaiting_approval: bool = False
+    held: bool = False
+    release: str = ""
+    url: str = ""
+    sha: str = ""
+    error: RunError | None = None
+
+
 class BlockerRef(BaseModel):
     """An open issue blocking another one (GitHub "blocked by"; may live in another repo)."""
 
@@ -999,7 +1054,7 @@ MergeMethod = Literal["merge", "squash", "rebase"]
 MergeRule = Literal["auto", "review"]
 MergeOutcomeKind = Literal[
     "merged", "needs_review", "conflict", "resolving", "checks", "pending", "blocked", "behind", "draft", "unknown", "error",
-    "sha_mismatch", "merging", "merge_failed",
+    "sha_mismatch", "merging", "merge_failed", "train",
 ]
 
 
@@ -1080,6 +1135,8 @@ class BoardCard(BaseModel):
     merge_state: MergeOutcomeKind | None = None
     #: why the merge stage failed or what it is doing (the stage record's detail); None when there is no stage record
     merge_detail: str | None = None
+    #: the card's Prod verify run (after the merge), None when it has none
+    verify: CardVerify | None = None
 
 
 class RuntimeStatus(BaseModel):
@@ -1113,6 +1170,11 @@ class Board(BaseModel):
     synced_at: str | None = None
     #: the merge manager is on (GlobalSettings.merge_manager)
     merge_enabled: bool = False
+    #: the workflow has a Prod verify node (columns Deploying and Verifying) and the board's autonomy setting
+    prod_verify: bool = False
+    prod_verify_mode: ProdVerifyMode = "off"
+    #: the global "Pause all deploys" switch
+    deploys_paused: bool = False
 
 
 class IssueComment(BaseModel):
@@ -1295,6 +1357,8 @@ class GlobalSettings(BaseModel):
     #: the board merge manager (merge_manager.py): off by default, since it merges PRs on GitHub. Off hides it on the
     #: board and the API and chat commands refuse it
     merge_manager: bool = False
+    #: kill switch: while on, no verify run deploys (docs/prod.md); runs wait before the deploy
+    pause_deploys: bool = False
     #: this machine's name when several mifal nodes share a repo (docs/workflows.md §Multiple nodes); "" = one node,
     #: no claiming
     node_name: str = Field("", pattern=NODE_NAME_PATTERN)
@@ -2057,6 +2121,8 @@ class DashRun(BaseModel):
     billing: Literal["api", "subscription"] | None = None
     error_reason: str | None = None
     pr: DashPr | None = None
+    #: `verify` runs: the release that was deployed
+    release: str | None = None
     steps: list[DashStep] = Field(default_factory=list)
 
 
@@ -2238,3 +2304,16 @@ class ProdRestoreRequest(BaseModel):
 class ProdActionResult(BaseModel):
     result: ProdResult
     entry: ProdRelease
+
+
+class ProdVerifyModeBody(BaseModel):
+    """`PUT /workflows/{id}/prod-verify`: the board's Prod verify autonomy."""
+
+    mode: ProdVerifyMode
+
+
+class ProdVerifySettings(BaseModel):
+    mode: ProdVerifyMode = "off"
+    #: the workflow has a Prod verify node, and the repo has `.mifal/prod/`
+    available: bool = False
+    paused: bool = False

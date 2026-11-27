@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+from collections.abc import Collection, Mapping
 import zipfile
 from pathlib import Path
 
@@ -61,6 +62,8 @@ def run_smoke(
     repo: str = "",
     ticket: str | None = None,
     toggle: str | None = None,
+    suites: Collection[str] | None = None,
+    env: Mapping[str, str] | None = None,
 ) -> SmokeReport:
     """Run the repo's smoke suite against its prod URL and write `smoke.json` plus artifacts into `out_dir`.
 
@@ -71,7 +74,8 @@ def run_smoke(
     red = Redactor()
     try:
         prod = load_prod(repo_root)
-        suite = load_suite(repo_root, ticket)
+        suite = load_suite(repo_root, ticket, suites)
+        prod.env = dict(env or {})
     except SmokeConfigError as e:
         report.errors.append(str(e))
         return _write(report, out_dir, red)

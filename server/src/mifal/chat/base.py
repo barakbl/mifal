@@ -68,6 +68,10 @@ class ChatService(ABC):
     @abstractmethod
     async def send(self, chat_id: str, text: str) -> None: ...
 
+    async def send_buttons(self, chat_id: str, reply: Reply) -> None:
+        """A message nobody asked for (a notification), with its buttons. Services without buttons send the text."""
+        await self.send(chat_id, reply.text)
+
     async def send_reply(self, incoming: IncomingMessage, reply: Reply) -> None:
         """Send a reply with buttons (for a tapped button, `incoming.message_id` is the message to replace).
         Services without buttons send the text."""

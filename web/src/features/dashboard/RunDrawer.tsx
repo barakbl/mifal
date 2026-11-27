@@ -81,6 +81,7 @@ export function RunDetails({ lane, run, now, onSelectRun }: { lane: DashLane; ru
         <Row label={open ? 'Ends' : 'Finished'}>{open ? 'still going' : fmtDateTime(run.finished_at)}</Row>
         <Row label="Duration">{formatDuration(run.finished_at ? (run.duration_ms ?? end - start - run.waited_ms) : Math.max(0, end - start - run.waited_ms))}</Row>
         <Row label="Waited for you">{run.waited_ms > 0 ? formatDuration(run.waited_ms) : '—'}</Row>
+        {run.release && <Row label="Release"><span className="font-mono" data-testid="drawer-release">{run.release}</span></Row>}
         <Row label="Cost">{formatCost(run.cost_usd)}{run.billing === 'subscription' && <span className="ml-1.5 text-xs text-muted-foreground">subscription</span>}</Row>
         <Row label="Tokens">
           <span title={`input ${tk.input} · output ${tk.output} · cache write ${tk.cache_write} · cache read ${tk.cache_read}`}>

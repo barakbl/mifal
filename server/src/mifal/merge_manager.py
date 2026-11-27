@@ -25,6 +25,7 @@ from sqlalchemy import Engine
 from sqlmodel import Session, col, select
 
 from . import board as board_mod
+from . import prod_verify
 from .config import Project
 from .db import RunRow
 from .home import load_global_settings
@@ -514,6 +515,7 @@ def run(
     try:
         board = board_mod.build_board(project, engine, runtime, workflow_id)
         rules = get_rules(engine, workflow_id, viewer_login(hub))
+        train = _train_on(project, engine, runtime, workflow_id)
         outcomes: list[MergeOutcome] = []
         for card in sorted(board.cards, key=lambda c: c.number):
             card_run = card.run
@@ -526,6 +528,8 @@ def run(
                 if runtime.merge_stage_active(card.number):
                     outcome: MergeOutcome | None = MergeOutcome(
                         number=card.number, pr=card_run.pr.number, outcome="merging", detail="A merge is in progress.")
+                elif train and card_run.pr.state not in ("merged", "closed") and (hold := train_hold(runtime, card.number)) is not None:
+                    outcome = MergeOutcome(number=card.number, pr=card_run.pr.number, outcome="train", detail=hold)
                 else:
                     outcome, _ = _decide(hub, engine, rules, card.number, card_run.pr.number, card_run.seq, level,
                                          card.author, project, bus, stage=True)
@@ -544,6 +548,27 @@ def run(
         return MergeRunResult(workflow=workflow_id, outcomes=outcomes)
     finally:
         lock.release()
+
+
+def _train_on(project: Project, engine: Engine, runtime: Any, workflow_id: str) -> bool:
+    """Prod verify merges one PR at a time per repo (docs/prod.md): true when this board verifies after merging."""
+    try:
+        graph = runtime.load_active(workflow_id)[1].graph
+    except Exception:  # noqa: BLE001 - an unusable workflow: the board build above would already have failed
+        return False
+    return prod_verify.verify_enabled(project, engine, graph, workflow_id)
+
+
+def train_hold(runtime: Any, number: int) -> str | None:
+    """Why the PR of task `number` waits for the merge train: a verify run of this repo is queued, running or waiting
+    for approval, or another task's merge is in progress. None = it may go on."""
+    for run_ in prod_verify.open_verify_runs(runtime.index):
+        return prod_verify.train_detail(run_)
+    with runtime._stages_guard:
+        others = sorted(n for n in runtime._stages if n != number)
+    if others:
+        return f"waiting for the train (#{others[0]} merging)"
+    return None
 
 
 def _queue_stage(

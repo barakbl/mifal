@@ -89,9 +89,9 @@ export function CanvasContextMenu() {
       const m = NODE_META[t]
       items.push({
         label: `Add ${m.label}`, icon: m.icon, iconClass: m.text,
-        disabled: t === 'start' && f.nodes.some((n) => n.type === 'start'),
+        disabled: (t === 'start' || t === 'prod_verify') && f.nodes.some((n) => n.type === t),
         run: () => actions.addNode(t, flow),
-        separatorBefore: t === 'start',
+        separatorBefore: t === 'start' || t === 'prod_verify',
       })
     }
     items.push(

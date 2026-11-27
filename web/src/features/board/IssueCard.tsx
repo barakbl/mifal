@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils'
 import { RiskBadge } from '@/features/review/RiskBadge'
 import { formatWaiting, reviewBadgeText } from '@/features/review/lib'
 import { CardMenu } from './CardMenu'
+import { CardVerifyBlock } from './prodVerify'
 import { PendingSpinner } from './PendingSpinner'
 import { MERGE_OUTCOME, MERGE_TONE, isMergeBusy } from './merge'
 import { useBoardCtx } from './context'
@@ -246,6 +247,11 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
           )}
         </span>
         <span className="line-clamp-2 text-[13px] leading-[1.35] font-medium break-words text-card-foreground max-md:pr-8">{card.title}</span>
+        {card.merge_state === 'train' && card.merge_detail && (
+          <span data-testid={`merge-train-${card.number}`} className="line-clamp-2 text-[12px] leading-[1.35] break-words text-muted-foreground">
+            {card.merge_detail}
+          </span>
+        )}
         {(card.merge_state === 'merge_failed' || card.merge_state === 'sha_mismatch') && card.merge_detail && (
           <span
             data-testid={`merge-detail-${card.number}`}
@@ -310,13 +316,13 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
         )}
         {column?.kind === 'group' && run && <Branches branches={run.branches} />}
 
-        {isFailed && run && (
+        {isFailed && run && !card.verify && (
           <span className="flex items-start gap-1.5 rounded-md bg-status-fail/8 px-2 py-1.5 text-xs text-status-fail" title={run.error?.message}>
             <TriangleAlertIcon className="mt-px size-3.5 shrink-0" aria-hidden />
             <span className="min-w-0 break-words">{failReason(run.error?.reason ?? (run.status === 'cancelled' ? 'cancelled' : null))}</span>
           </span>
         )}
-        {isDone && run && (
+        {(isDone || column?.kind === 'verified') && run && (
           <span className="flex items-center gap-2 text-xs text-muted-foreground">
             {column?.title === 'Done' && (
               <>
@@ -337,6 +343,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
         </span>
       </button>
 
+      {card.verify && <CardVerifyBlock card={card} workflow={ctx.workflow} />}
       {(card.blocked_by?.length ?? 0) > 0 && <BlockedBy card={card} repo={ctx.repo} />}
 
       {!overlay && <CardMenu card={card} column={column} className="absolute top-1.5 right-1.5" />}

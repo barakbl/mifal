@@ -31,6 +31,7 @@ from .schemas import (
     BranchStatus,
     CardReview,
     CardRun,
+    CardVerify,
     PrRef,
     Risk,
     RunError,
@@ -117,12 +118,20 @@ def flow_columns(graph: WorkflowGraph) -> list[BoardColumn]:
     return columns
 
 
-def board_columns(flow: list[BoardColumn], done_title: str = "Done") -> list[BoardColumn]:
+def board_columns(flow: list[BoardColumn], done_title: str = "Done", prod_verify: bool = False) -> list[BoardColumn]:
+    """`prod_verify`: the workflow has a Prod verify node. The merge column is then called Merge and a verified task
+    is Done after Deploying and Verifying (docs/prod.md)."""
+    after_merge = [
+        BoardColumn(id="deploying", kind="deploying", title="Deploying"),
+        BoardColumn(id="verifying", kind="verifying", title="Verifying"),
+        BoardColumn(id="verified", kind="verified", title="Done"),
+    ] if prod_verify else []
     return [
         BoardColumn(id="backlog", kind="backlog", title="Backlog"),
         BoardColumn(id="ready", kind="ready", title="Ready"),
         *flow,
-        BoardColumn(id="done", kind="done", title=done_title),
+        BoardColumn(id="done", kind="done", title="Merge" if prod_verify else done_title),
+        *after_merge,
         BoardColumn(id="failed", kind="failed", title="Failed"),
     ]
 
@@ -263,6 +272,37 @@ def _card_run(
     )
 
 
+def _add_verify_columns(columns: list[BoardColumn], column_by_id: dict[str, BoardColumn]) -> None:
+    """A board whose mode is Off still shows the tasks that have a verify run: add the columns after Merge."""
+    full = board_columns([], prod_verify=True)
+    at = next(i for i, c in enumerate(columns) if c.id == "done") + 1
+    for offset, column in enumerate(c for c in full if c.kind in ("deploying", "verifying", "verified")):
+        columns.insert(at + offset, column)
+        column_by_id[column.id] = column
+    column_by_id["done"].title = "Merge"
+
+
+def _verify_column(record: RunRecord) -> str:
+    """The board column of a task's Prod verify run (the run must exist in `columns`, see `build_board`)."""
+    if record.status in ("failed", "cancelled"):
+        return "failed"
+    if record.status == "succeeded":
+        return "verified"
+    info = record.verify
+    deployed = info is not None and (info.phase != "deploy" or any(s.node_id == "deploy" and s.status == "succeeded" for s in record.steps))
+    return "verifying" if deployed and record.status != "waiting" else "deploying"
+
+
+def _card_verify(record: RunRecord) -> CardVerify | None:
+    info = record.verify
+    if info is None:
+        return None
+    return CardVerify(
+        seq=record.seq, status=record.status, phase=info.phase, awaiting_approval=info.awaiting_approval,
+        release=info.release, url=info.url, sha=info.sha, error=record.error,
+    )
+
+
 def _ready_key(card: BoardCard, ready_since: dict[int, datetime | None]) -> tuple[int, float, float, int]:
     since = ready_since.get(card.number)
     return (
@@ -273,8 +313,11 @@ def _ready_key(card: BoardCard, ready_since: dict[int, datetime | None]) -> tupl
     )
 
 
-def _merge_detail(stage: dict[str, Any] | None, state: str | None) -> str | None:
-    """The merge stage's latest line, while it runs or after it failed: what the card shows next to its badge."""
+def _merge_detail(stage: dict[str, Any] | None, state: str | None, train_text: str | None = None) -> str | None:
+    """The merge stage's latest line, while it runs or after it failed: what the card shows next to its badge. A PR
+    held by the merge train shows who it waits for."""
+    if state == "train":
+        return train_text or "waiting for the train"
     if stage is None or state not in ("merging", "merge_failed"):
         return None
     detail = stage.get("detail")
@@ -297,7 +340,13 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
         raise WorkflowInactive(workflow_id)
     status = runtime.status()
     graph = version.graph
-    columns = board_columns(flow_columns(graph), done_title="Merge" if meta.type == "dev" else "Done")
+    from . import prod_verify
+
+    verifies = prod_verify.verify_node(graph) is not None
+    mode = prod_verify.get_mode(engine, workflow_id) if verifies else "off"
+    # the Deploying / Verifying / Done columns show once the board verifies (mode not Off), or for a task that still has
+    # a verify run from before it was switched off
+    columns = board_columns(flow_columns(graph), done_title="Merge" if meta.type == "dev" else "Done", prod_verify=mode != "off")
     column_by_id = {c.id: c for c in columns}
     flow = [c for c in columns if c.kind in ("node", "group", "review")]
     trigger = trigger_label(graph)
@@ -308,10 +357,19 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
         run_rows = list(session.exec(select(RunRow).where(col(RunRow.issue_number).is_not(None))).all())
 
     latest: dict[int, RunRow] = {}
+    latest_verify: dict[int, RunRow] = {}
+    open_verify: list[RunRow] = []
     feedback_pending: set[int] = set()
     for r in run_rows:
         n = r.issue_number
         assert n is not None
+        if r.kind == "verify":  # after the merge: its own card state, never the task's latest run
+            if r.workflow_id in (None, workflow_id):
+                if n not in latest_verify or r.seq > latest_verify[n].seq:
+                    latest_verify[n] = r
+                if r.status in ("queued", "running", "interrupted", "waiting"):
+                    open_verify.append(r)
+            continue
         if r.kind == "review":
             continue  # a rerun of the reviews changes nothing about the card
         if r.workflow_id not in (None, workflow_id):
@@ -325,6 +383,11 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
         enabled, mark_matches_run, merge_states, review_marks, stage_records,
     )
 
+    deploys_paused = prod_verify.deploys_paused(project)
+    train_text = (
+        f"waiting for the train (#{min(open_verify, key=lambda r: (r.created_at, r.seq)).ticket} verifying)"
+        if open_verify else None
+    )
     merge_on = enabled(project)  # off: no marks or merge badges, whatever an earlier merge run left
     marks = review_marks(engine) if merge_on else {}
     merge_state = merge_states(engine) if merge_on else {}
@@ -372,6 +435,19 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
             else:
                 continue
 
+        verify_card: CardVerify | None = None
+        vrow = latest_verify.get(issue.number) if mine and verifies else None
+        if vrow is not None and (row is None or vrow.seq > row.seq):
+            try:
+                vrecord = runtime.index.load(vrow.ticket, vrow.seq)
+            except (FileNotFoundError, ValueError):
+                vrecord = None
+            if vrecord is not None:
+                if "deploying" not in column_by_id:
+                    _add_verify_columns(columns, column_by_id)
+                verify_card = _card_verify(vrecord)
+                column_id = _verify_column(vrecord)
+
         if not mine:
             record = None
         blockers = open_blockers(issue.blocked_by_json)
@@ -397,7 +473,8 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
                 needs_workflow=issue.needs_workflow and issue.workflow_id is None,
                 merge_reviewed=mark_matches_run(marks.get(issue.number), *_pr_and_seq(row)),
                 merge_state=merge_state.get(issue.number) if mine else None,  # type: ignore[arg-type]
-                merge_detail=_merge_detail(stages.get(issue.number), merge_state.get(issue.number)) if mine else None,
+                merge_detail=_merge_detail(stages.get(issue.number), merge_state.get(issue.number), train_text) if mine else None,
+                verify=verify_card,
             )
         )
 
@@ -420,6 +497,9 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
         runtime=status,
         synced_at=status.last_sync_at,
         merge_enabled=merge_on,
+        prod_verify=verifies,
+        prod_verify_mode=mode,
+        deploys_paused=deploys_paused,
     )
 
 

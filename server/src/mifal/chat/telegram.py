@@ -146,6 +146,9 @@ class TelegramService(ChatService):
         for chunk in split_message(text):
             await asyncio.to_thread(self._transport, "sendMessage", {"chat_id": chat_id, "text": chunk}, 15.0)
 
+    async def send_buttons(self, chat_id: str, reply: Reply) -> None:
+        await self.send_reply(IncomingMessage(self.name, chat_id, "", ""), reply)
+
     async def send_reply(self, incoming: IncomingMessage, reply: Reply) -> None:
         """Text with an inline keyboard. A tapped button's message is edited in place (falls back to a new one)."""
         chunks = split_message(reply.text, MAX_MESSAGE * 3 // 4)  # headroom: HTML escaping grows the text
