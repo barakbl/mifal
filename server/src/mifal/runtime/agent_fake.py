@@ -286,6 +286,10 @@ def _role_default(req: AgentRequest) -> _Base:
     title = m.group(1).strip() if m else "the requested change"
     if req.role == "planner":
         return _planner_default(req, title)
+    if req.ticket == "grill-research":
+        return _Base(text="", structured={
+            "suggested_option_id": "o1", "answer": "Fake research: the first option fits best.",
+            "context_notes": "Fake context. Nothing was actually looked up."})
     if req.role == "researcher" and req.output_schema is None:  # a researcher agent node writes the document
         return _Base(
             text=f"# Research: {title}\n\n## Summary\n\nFake research document. Nothing was actually looked up.\n\n"
@@ -504,6 +508,32 @@ def _orchestrator_default(req: AgentRequest) -> dict[str, Any]:
     return out
 
 
+_ASK_RE = re.compile(r"Ask exactly (\d+) questions")
+
+
+def _grill_questions_default(req: AgentRequest) -> dict[str, Any]:
+    m = _ASK_RE.search(req.prompt)
+    n = int(m.group(1)) if m else 3
+    return {"questions": [
+        {"id": f"fq{i}", "text": f"Fake question {i}: what should happen here?", "why": "It closes a gap.",
+         "options": [{"id": "a", "label": "Keep it simple"}, {"id": "b", "label": "Handle every edge case"}]}
+        for i in range(1, n + 1)
+    ]}
+
+
+def _grill_finish_default(req: AgentRequest) -> dict[str, Any]:
+    out: dict[str, Any] = {"summary": "You chose to keep things simple.", "suggestions": ["Add a test for the edge case", "State the expected behaviour"]}
+    m = _DRAFT_TITLE_RE.search(req.prompt)
+    if m:  # a ticket
+        title = m.group(1).strip()
+        title = "Untitled ticket" if title in ("", "(empty)") else title
+        out["proposal_draft"] = {"title": f"{title} (grilled)", "summary": "Fake summary after the grill.",
+                                 "acceptance": ["The agreed behaviour works", "Tests cover the edge case"], "context": ""}
+    else:  # a workflow: rename the End node like the workflow chat does
+        out["proposal_graph"] = _workflow_chat_default(req)["proposal"]
+    return out
+
+
 def _planner_default(req: AgentRequest, title: str) -> _Base:
     plan = (
         f"## Goal\n\nDeliver: {title}.\n\n## Approach\n\nMake the smallest change that satisfies the "
@@ -515,6 +545,10 @@ def _planner_default(req: AgentRequest, title: str) -> _Base:
         {"tool": "Glob", "input": {"pattern": "**/*"}, "output": "README.md\nsrc/"},
         {"tool": "Read", "input": {"file_path": "README.md"}, "output": "# Project\n"},
     ]
+    if req.ticket == "grill-questions":
+        return _Base(text="", structured=_grill_questions_default(req))
+    if req.ticket == "grill-finish":
+        return _Base(text="", structured=_grill_finish_default(req))
     if req.ticket == "workflow-chat":  # the workflow editor's chat
         return _Base(text="", structured=_workflow_chat_default(req))
     if "proposal" in (req.output_schema or {}).get("properties", {}):  # the board's "New ticket" chat

@@ -10,7 +10,7 @@ import { buildBody, draftFromIssue, draftFromProposal, isDirty } from './ticket-
 
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { createIssue: vi.fn(), updateIssue: vi.fn(), draftChat: vi.fn() } }
+  return { ...mod, api: { createIssue: vi.fn(), updateIssue: vi.fn(), draftChat: vi.fn(), grillQuestions: vi.fn(), grillFinish: vi.fn(), grillResearch: vi.fn() } }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -229,6 +229,30 @@ describe('NewTicketDialog editing an existing ticket', () => {
     expect(screen.queryByTestId('ticket-save-start')).not.toBeInTheDocument()
     expect(screen.queryByTestId('ticket-save-later')).not.toBeInTheDocument()
     expect(screen.getByTestId('ticket-save-changes')).toBeDisabled()
+  })
+
+  it('Grill me: asks questions, then fills the form only after the approval', async () => {
+    m.grillQuestions.mockResolvedValue({
+      questions: [{ id: 'q1', text: 'Which scope?', why: '', options: [{ id: 'o1', label: 'Small' }, { id: 'o2', label: 'Large' }] }],
+    })
+    m.grillFinish.mockResolvedValue({
+      summary: 'Small it is.', suggestions: ['Add a test'], proposal_graph: null,
+      proposal_draft: { title: 'Grilled title', summary: 'Grilled summary', acceptance: ['It works'], context: '' },
+    })
+    const user = userEvent.setup()
+    setup()
+    await user.type(screen.getByTestId('ticket-title'), 'fix login')
+    await user.click(screen.getByTestId('ticket-chat-toggle'))
+    await user.click(screen.getByTestId('ticket-chat-grill'))
+    await user.click(screen.getByTestId('grill-start'))
+    await user.click(await screen.findByTestId('grill-option-o1'))
+    await user.click(screen.getByTestId('grill-next'))
+    await screen.findByTestId('grill-summary')
+    expect(m.grillQuestions.mock.calls[0][1]).toMatchObject({ level: 'normal', context: { kind: 'ticket', draft: { title: 'fix login' } } })
+    expect(screen.getByTestId('ticket-title')).toHaveValue('fix login') // nothing applied yet
+    await user.click(screen.getByTestId('grill-approve'))
+    expect(screen.getByTestId('ticket-title')).toHaveValue('Grilled title')
+    expect(screen.getByLabelText('Acceptance criterion 1')).toHaveValue('It works')
   })
 
   it('the chat opens with the current fields; Apply then Save changes updates and never creates', async () => {

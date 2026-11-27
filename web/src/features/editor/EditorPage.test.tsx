@@ -25,7 +25,7 @@ vi.mock('@/lib/api/client', async (orig) => {
     api: {
       listRepos: vi.fn(), listAgents: vi.fn(), listChecks: vi.fn(), listWorkflowTypes: vi.fn(),
       getWorkflow: vi.fn(), getWorkflowVersion: vi.fn(), publishWorkflow: vi.fn(), restoreWorkflowVersion: vi.fn(),
-      workflowChat: vi.fn(), setActiveVersion: vi.fn(), saveWorkflowDraft: vi.fn(), discardWorkflowDraft: vi.fn(), updateWorkflow: vi.fn(),
+      workflowChat: vi.fn(), grillQuestions: vi.fn(), grillResearch: vi.fn(), grillFinish: vi.fn(), setActiveVersion: vi.fn(), saveWorkflowDraft: vi.fn(), discardWorkflowDraft: vi.fn(), updateWorkflow: vi.fn(),
     },
   }
 })
@@ -358,6 +358,32 @@ describe('editor: chat panel', () => {
     await user.click(screen.getByTestId('chat-apply'))
     expect(screen.getByTestId('editor-root')).toHaveAttribute('data-node-count', '2')
     expect(screen.getByTestId('chat-apply')).toBeDisabled()
+    await user.click(screen.getByTestId('undo-button'))
+    expect(screen.getByTestId('editor-root')).toHaveAttribute('data-node-count', String(withExtra().nodes.length))
+  })
+
+  it('Grill me: the edit is applied once, only after the approval, and undoably', async () => {
+    const user = userEvent.setup()
+    m.grillQuestions.mockResolvedValue({
+      questions: [{ id: 'q1', text: 'What if a check fails?', why: '', options: [{ id: 'o1', label: 'Retry' }, { id: 'o2', label: 'Stop' }] }],
+    })
+    m.grillFinish.mockResolvedValue({ summary: 'Retry on failure.', suggestions: ['Add a retry edge'], proposal_draft: null, proposal_graph: proposal() })
+    renderEditor()
+    await user.click(await screen.findByTestId('chat-button'))
+    await user.type(await screen.findByTestId('chat-input'), 'harden it')
+    await user.click(await screen.findByTestId('chat-grill'))
+    expect(screen.getByTestId('chat-input')).toHaveValue('')
+    await user.click(screen.getByTestId('grill-start'))
+    await user.click(await screen.findByTestId('grill-option-o1'))
+    await user.click(screen.getByTestId('grill-next'))
+    await screen.findByTestId('grill-summary')
+    const [repo, body] = m.grillQuestions.mock.calls[0]
+    expect(repo).toBe('widgets')
+    expect(body).toMatchObject({ level: 'normal', text: 'harden it', context: { kind: 'workflow' } })
+    expect(screen.getByTestId('grill-diff')).toHaveTextContent('node')
+    expect(screen.getByTestId('editor-root')).toHaveAttribute('data-node-count', String(withExtra().nodes.length))
+    await user.click(screen.getByTestId('grill-approve'))
+    expect(screen.getByTestId('editor-root')).toHaveAttribute('data-node-count', '2')
     await user.click(screen.getByTestId('undo-button'))
     expect(screen.getByTestId('editor-root')).toHaveAttribute('data-node-count', String(withExtra().nodes.length))
   })

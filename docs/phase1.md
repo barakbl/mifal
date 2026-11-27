@@ -205,3 +205,21 @@ graph it is editing plus the conversation, one tool-less planner call answers wi
 an optional complete edited graph; the server drops it (keeping the reply) when it does not parse or has editor
 validation errors. Nothing is applied automatically: "Apply to workflow" is one undoable edit. History lives in the
 editor session only (not saved).
+
+### Grill me
+
+Both chats (the editor's and the board's "New ticket" chat) have a **Grill me** button, inspired by the grill-me skill.
+The person picks a level (quick 3 questions, normal 6 (default), deep 10); the text typed in the chat input seeds it.
+The planner asks the questions one at a time, each with 2 to 5 selectable options plus "Something else…". Every
+question has a **Deep research** action, marked *Costly*: it runs the Einstein agent's model (`model` in
+`.mifal/agents/agent-einstein.md`, `claude-fable-5-2` if the file is missing) with `Read`, `WebSearch` and `WebFetch`,
+and suggests an answer plus context notes. The suggestion is never preselected; the person accepts it with "Use this
+answer". After the last question the chat shows a summary, the answers, suggested improvements and a preview of the
+proposed change (a ticket rewrite, or a graph diff). Nothing is applied until the person presses the approve button
+(for a workflow it is one undoable edit).
+
+API (stateless, nothing is stored; the client sends the context each time, `kind` is `ticket` with `draft` or
+`workflow` with `graph`): `POST /api/repos/{repo}/grill/questions` (`{context, level, text}` gives `{questions}`),
+`/grill/research` (`{context, question, text}` gives `{suggested_option_id, answer, context_notes, model}`) and
+`/grill/finish` (`{context, level, text, answers}` gives `{summary, suggestions, proposal_draft, proposal_graph}`).
+The run chat has no button: it has no ticket or workflow to apply to.

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api, qk } from '@/lib/api/client'
-import type { CreatedIssue, CreateIssueRequest, DraftChatRequest, RuntimeStatus, UpdateIssueRequest, WorkflowChatRequest } from '@/lib/api/types'
+import type { CreatedIssue, CreateIssueRequest, DraftChatRequest, GrillFinishRequest, GrillQuestionsRequest, GrillResearchRequest, RuntimeStatus, UpdateIssueRequest, WorkflowChatRequest } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
 
 /** Runtime status, kept fresh by SSE `runtime` events (and a slow poll as a fallback). */
@@ -65,6 +65,20 @@ export function useDraftChat() {
 export function useWorkflowChat(id: string) {
   const repo = useRepoId()
   return useMutation({ mutationFn: (body: WorkflowChatRequest) => api.workflowChat(repo, id, body) })
+}
+
+/** "Grill me": the questions for a ticket draft or workflow, one deep research (costly), and the final summary. */
+export function useGrillQuestions() {
+  const repo = useRepoId()
+  return useMutation({ mutationFn: (body: GrillQuestionsRequest) => api.grillQuestions(repo, body) })
+}
+export function useGrillResearch() {
+  const repo = useRepoId()
+  return useMutation({ mutationFn: (body: GrillResearchRequest) => api.grillResearch(repo, body) })
+}
+export function useGrillFinish() {
+  const repo = useRepoId()
+  return useMutation({ mutationFn: (body: GrillFinishRequest) => api.grillFinish(repo, body) })
 }
 
 /** Pause / resume the runtime (pausing stops new runs from starting). */
