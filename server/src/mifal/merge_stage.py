@@ -52,6 +52,7 @@ _CATEGORY_TITLE = {
     "timeout": "the GitHub checks did not finish in time",
     "blocked": "GitHub does not allow the merge",
     "review": "the Coder changed the code to resolve conflicts, so the PR needs a new review",
+    "sha_mismatch": "the PR head is not the commit that was verified",
     "error": "the merge stage failed",
 }
 
@@ -223,6 +224,8 @@ class MergeStage:
         new_head = await self._git(git.rev_parse, "HEAD", wt)
         self.pushed_at = time.monotonic()
         self.pushed_head = new_head
+        await asyncio.to_thread(mm.record_verified_sha, self.project, self.engine, self.req.number, self.req.run_seq,
+                                new_head)  # the rebased head passed the targeted tests: verify it again
         if mark_held and rounds == 0:  # the person reviewed these commits; replaying them only moves them onto the base
             mm._write_mark(self.engine, self.req.number, {"pr": pr.number, "sha": new_head, "run": self.req.run_seq})
         elif mark_held:  # the Coder wrote part of this head: a person has not seen it
@@ -377,7 +380,8 @@ class MergeStage:
                                                  f"{int(mm._WAIT_MAX_S // 60)} minutes; merge again when CI finishes.")
                 await asyncio.sleep(mm._WAIT_INTERVAL_S)
                 continue
-            category = {"checks": "checks", "conflict": "conflict", "needs_review": "review"}.get(kind, "blocked")
+            category = {"checks": "checks", "conflict": "conflict", "needs_review": "review",
+                        "sha_mismatch": "sha_mismatch"}.get(kind, "blocked")
             self._step("Checks", "failed", outcome.detail)
             raise StageFailed(category, outcome.detail)
 
@@ -396,9 +400,13 @@ class MergeStage:
             if step["status"] == "running":
                 step.update(status="failed", detail=_cap(failure.message, 300))
         self._save(status="failed", detail=detail, category=failure.category)
-        mm.remember_outcomes(self.engine, [MergeOutcome(number=req.number, pr=req.pr, outcome="merge_failed",
+        mismatch = failure.category == "sha_mismatch"
+        mm.remember_outcomes(self.engine, [MergeOutcome(number=req.number, pr=req.pr,
+                                                        outcome="sha_mismatch" if mismatch else "merge_failed",
                                                         detail=detail)])
         self.rt.bus.board(req.workflow_id)
+        if mismatch:  # the merge manager already told a person, once per head commit
+            return
         body = (f"mifal could not merge PR #{req.pr}: {title}.\n\n```\n{_cap(failure.message, 1500)}\n```\n\n"
                 "Resolve it by hand, then press Start merging on the board again.")
         try:

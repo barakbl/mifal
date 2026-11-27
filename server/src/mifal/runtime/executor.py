@@ -2059,6 +2059,7 @@ class RunExecutor:
         async with self.env.git_lock:
             result = await deliver(denv, r, r.issue.title)
         r.pr = result.pr or r.pr
+        r.verified_sha = result.sha or r.verified_sha
         step.summary = result.summary
         self._finished = True
 

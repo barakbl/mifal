@@ -45,6 +45,7 @@ class DeliverEnv:
 class Delivered:
     pr: PrRef | None
     summary: str
+    sha: str | None = None  # the commit the run delivered: HEAD of the worktree after the final commit and push
 
 
 async def _call(fn: Callable[..., T], *args: Any) -> T:
@@ -259,6 +260,8 @@ async def deliver(env: DeliverEnv, record: RunRecord, issue_title: str) -> Deliv
         raise RunFailure("no_changes", f"The branch has no changes compared to {record.base_branch}")
     await _call(git.push, worktree, branch, True)
     env.emit("git.push", f"Pushed {branch}", branch=branch)
+    head = await _call(git.rev_parse, "HEAD", worktree)
+    env.emit("info", f"Verified commit {head[:7]}", sha=head)
 
     if record.kind == "feedback":
         if record.feedback is None:
@@ -267,15 +270,15 @@ async def deliver(env: DeliverEnv, record: RunRecord, issue_title: str) -> Deliv
         await _call(gh.create_comment, pr_number, feedback_comment(env, record))
         env.emit("pr.replied", f"Replied on PR #{pr_number}", pr=pr_number)
         pr = record.pr or PrRef(number=pr_number, url=pr_url_from_issue(record.issue.url, pr_number))
-        return Delivered(pr=pr, summary=f"pushed · replied on PR #{pr_number}")
+        return Delivered(pr=pr, summary=f"pushed · replied on PR #{pr_number}", sha=head)
 
     existing = await _call(gh.find_pr, branch)
     if existing is not None and existing.state == "open":
         env.emit("info", f"Reusing open PR #{existing.number}")
-        return Delivered(PrRef(number=existing.number, url=existing.url), f"updated PR #{existing.number}")
+        return Delivered(PrRef(number=existing.number, url=existing.url), f"updated PR #{existing.number}", head)
     created = await _call(gh.create_pr, branch, record.base_branch, f"{issue_title} (#{n})", pr_body(env, record))
     env.emit("pr.opened", f"Opened PR #{created.number}", pr=created.number, url=created.url)
-    return Delivered(PrRef(number=created.number, url=created.url), f"opened PR #{created.number}")
+    return Delivered(PrRef(number=created.number, url=created.url), f"opened PR #{created.number}", head)
 
 
 COMMENT_LIMIT = 60_000

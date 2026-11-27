@@ -801,6 +801,8 @@ class RunRecord(BaseModel):
     labels: list[str] = Field(default_factory=list)  # mifal labels this run applied and still holds
     error: RunError | None = None
     pr: PrRef | None = None
+    #: the commit the run delivered (and its checks and reviews ran on); the merge manager merges only this head
+    verified_sha: str | None = None
     status_comment_id: int | None = None
     resume_of: RunRef | None = None
     feedback: FeedbackRef | None = None
@@ -986,7 +988,7 @@ MergeMethod = Literal["merge", "squash", "rebase"]
 MergeRule = Literal["auto", "review"]
 MergeOutcomeKind = Literal[
     "merged", "needs_review", "conflict", "resolving", "checks", "pending", "blocked", "behind", "draft", "unknown", "error",
-    "merging", "merge_failed",
+    "sha_mismatch", "merging", "merge_failed",
 ]
 
 

@@ -246,7 +246,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
           )}
         </span>
         <span className="line-clamp-2 text-[13px] leading-[1.35] font-medium break-words text-card-foreground max-md:pr-8">{card.title}</span>
-        {card.merge_state === 'merge_failed' && card.merge_detail && (
+        {(card.merge_state === 'merge_failed' || card.merge_state === 'sha_mismatch') && card.merge_detail && (
           <span
             data-testid={`merge-detail-${card.number}`}
             className="line-clamp-3 text-[12px] leading-[1.35] break-words text-status-fail"

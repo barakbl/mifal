@@ -41,6 +41,7 @@ export const MERGE_OUTCOME: Record<MergeOutcomeKind, { label: string; tone: 'ok'
   draft: { label: 'Draft', tone: 'muted' },
   unknown: { label: 'Not ready yet', tone: 'muted' },
   error: { label: 'Merge failed', tone: 'fail' },
+  sha_mismatch: { label: 'Commit mismatch', tone: 'fail' },
   merging: { label: 'Merging', tone: 'info' },
   merge_failed: { label: 'Merge failed', tone: 'fail' },
 }
