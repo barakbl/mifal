@@ -344,12 +344,14 @@ class GhCliGitHub:
                 state = "success"
             else:
                 state = "failure"
-            out.append(GhCheck(name=d.get("name") or "check", state=state, url=d.get("html_url") or ""))  # type: ignore[arg-type]
+            out.append(GhCheck(name=d.get("name") or "check", state=state, url=d.get("html_url") or "",
+                               completed_at=d.get("completed_at") or ""))  # type: ignore[arg-type]
         status = self._get(self._repo_path(f"commits/{sha}/status"))
         for d in (status or {}).get("statuses") or []:
             raw = d.get("state")
             state = "success" if raw == "success" else "pending" if raw == "pending" else "failure"
-            out.append(GhCheck(name=d.get("context") or "status", state=state, url=d.get("target_url") or ""))  # type: ignore[arg-type]
+            out.append(GhCheck(name=d.get("context") or "status", state=state, url=d.get("target_url") or "",
+                               completed_at=(d.get("updated_at") or "") if state != "pending" else ""))  # type: ignore[arg-type]
         return out
 
     def list_reviews(self, pr_number: int) -> list[GhReview]:

@@ -289,7 +289,17 @@ The explore run has three steps, all in `executor._run_explore_step` (S1):
       - The check node is activated again (`Activation(node_id=target)`, no edge, retries untouched).
     - `fix="install_command"`: set `profile.install`, re-run setup (forced), then activate the check node again
       (for `__setup__`, continue the frontier).
-  - Anything else (`env_vars`, `code`, `none`) goes to a review.
+  - **Flake verdict:** `RepairOutput.verdict` is `flake`, `fault` or `unknown` (the default). When a repair for a
+    check changes nothing (`fix` is `none`, no fix applied) and returns `verdict: "flake"`, the executor reruns that
+    check **once** instead of opening a review. No free text is parsed.
+    - The rerun is an activation with `rerun="flake"`. Its step is named "<check> (rerun after flake)", for example
+      "Run tests (rerun after flake)", and the event log records "Rerunning <check> once: the repair classed the
+      failure as a flake".
+    - `RunRecord.flake_reruns[target]` holds the failed step that was rerun. It is set at most once per check per
+      run; a later flake of the same check goes straight to a review. `__setup__` is never rerun this way.
+    - If the rerun passes, the run goes on. If it fails again, the Environment review opens as below and its
+      `diagnosis_md` has both failures ("First failure" and "Failure of the rerun").
+  - Anything else (`env_vars`, `code`, `none` without a flake verdict) goes to a review.
   - `RepairOutput.learnings` go to the inbox (§9). `repairs[target]` becomes 1.
 - **Otherwise**, including a re-run check that again fails as an environment problem: an **Environment review**.
   - It is a synthetic step with `node_type: "review"`, `node_id = target` and name "Environment problem".

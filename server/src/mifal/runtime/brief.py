@@ -784,6 +784,8 @@ _REPAIR_CONTRACT = (
     "`install_command` (the install step must change; put it in `command`), `env_vars` (names the person must allow, "
     "in `env_needed`), `code` (the repository code is at fault) or `none`.\n"
     "- `verified`: true only when you ran `command` yourself and it passed.\n"
+    "- `verdict`: `flake` when the failure is intermittent or timing related and the unchanged check should just be "
+    "run again (you changed nothing and `fix` is `none`); `fault` when something is really wrong; `unknown` otherwise.\n"
     "- `learnings`: reusable facts about running this repo (title, body, destination `memory` for anything private)."
 )
 

@@ -118,6 +118,7 @@ class GhCheck(BaseModel):
     name: str
     state: Literal["pending", "success", "failure"]
     url: str = ""
+    completed_at: str = ""  # ISO time the run finished (or the status last changed); "" while it is pending or unknown
 
 
 class GhReview(BaseModel):

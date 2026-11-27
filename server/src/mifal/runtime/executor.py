@@ -799,7 +799,10 @@ class RunExecutor:
         return step
 
     def _begin_step(self, act: Activation) -> StepRecord:
-        return self._new_step(act, self._describe(act.node_id))
+        desc = self._describe(act.node_id)
+        if act.rerun == "flake":
+            desc = (desc[0], f"{desc[1]} (rerun after flake)", *desc[2:])
+        return self._new_step(act, desc)
 
     def _new_step(self, act: Activation, desc: tuple[Any, str, str | None, int | None]) -> StepRecord:
         """Record a started step; `desc` = (node type, name, agent file, check id). Synthetic steps (repair,
@@ -1778,9 +1781,23 @@ class RunExecutor:
                     r.frontier.append(Activation(node_id=target, parents=[repair.id]))
                     self._save()
                 return True
+            if (out is not None and out.verdict == "flake" and target != SETUP_TARGET and failed is not None
+                    and target not in r.flake_reruns):
+                # a flake: nothing to fix, run the same check once more instead of asking a person
+                r.flake_reruns[target] = failed.id
+                r.frontier.append(Activation(node_id=target, parents=[repair.id], rerun="flake"))
+                self._event("info", f"Rerunning {failed.node_name} once: the repair classed the failure as a flake",
+                            step=repair.id)
+                self._save()
+                return True
             if out is not None:
                 diagnosis, env_needed = out.diagnosis_md, list(out.env_needed)
         parts = [reason.strip()] + ([f"```\n{_tail_text(tail)}\n```"] if tail.strip() else [])
+        first = next((s for s in r.steps if s.id == r.flake_reruns.get(target)), None)
+        if first is not None and failed is not None and first.id != failed.id:  # the flake rerun failed too: both
+            diagnosis = (f"{diagnosis.strip()}\n\n" if diagnosis else "") + (
+                f"### First failure ({first.id})\n\n```\n{_tail_text(self._check_tail(first))}\n```\n\n"
+                f"### Failure of the rerun ({failed.id})\n\n```\n{_tail_text(tail)}\n```")
         await self._environment_review(target, failed, diagnosis or "\n\n".join(parts), env_needed)
         return False
 

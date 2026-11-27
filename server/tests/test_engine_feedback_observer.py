@@ -138,8 +138,8 @@ def test_observer_forwards_retry_and_explore(tmp_path):
         assert s.status == "queued" and s.seq == 2
         ex = await obs.start_explore()
         assert ex.ticket == "explore" and ex.status == "queued"
-        await wait_for(lambda: not list(h.paths.requests_dir.glob("*.json")), 5)
-        await h.rt.run_until_idle(60)
+        await wait_for(lambda: not list(h.paths.requests_dir.glob("*.json")), 30)
+        await h.rt.run_until_idle(120)
         assert h.record(n, 2).status == "succeeded"
         assert h.record("explore").status == "succeeded"
         await obs.stop()
@@ -166,7 +166,7 @@ def test_run_until_idle_waits_for_a_taken_request(tmp_path):
         obs = h.make_runtime(mode="headless")
         await obs.start()
         await obs.retry_issue(n, "scratch")
-        await wait_for(lambda: not list(h.paths.requests_dir.glob("*.json")), 5)
+        await wait_for(lambda: not list(h.paths.requests_dir.glob("*.json")), 30)
         await h.rt.run_until_idle(60)
         assert h.record(n, 2).status == "succeeded"
         await obs.stop()

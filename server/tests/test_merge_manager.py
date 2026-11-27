@@ -56,10 +56,14 @@ def merge_started(live, number: int | None = None) -> dict[int, str]:
 
 
 def wait_for_stages(live, timeout: float = 30.0) -> None:
+    """Wait until no merge stage is running (a state, not a fixed time); a failure names the stages still running."""
     rt = ctx_of(live).runtime
-    deadline = time.time() + timeout
+    deadline = time.monotonic() + timeout
     while rt._stages:
-        assert time.time() < deadline, "the merge stages did not finish"
+        if time.monotonic() >= deadline:
+            records = merge_manager.stage_records(ctx_of(live).engine)
+            seen = {n: {k: records.get(n, {}).get(k) for k in ("status", "detail")} for n in list(rt._stages)}
+            raise AssertionError(f"the merge stages did not finish in {timeout}s; still running: {seen}")
         time.sleep(0.05)
 
 
@@ -75,8 +79,13 @@ def set_merge(live, on: bool) -> None:
 
 
 @pytest.fixture(autouse=True)
-def merge_on(live):
-    """The manager is off by default; these tests are about it running. The off tests turn it off again."""
+def merge_on(live, monkeypatch):
+    """The manager is off by default; these tests are about it running. The off tests turn it off again.
+
+    Also makes the stage's waits fast for every merge test (also those that import this fixture): the poll interval
+    between checks and GitHub's "mergeable: null" retry delay are real seconds in production, never in a test."""
+    monkeypatch.setattr(merge_manager, "_WAIT_INTERVAL_S", 0.02)
+    monkeypatch.setattr(merge_manager, "_RETRY_DELAY_S", 0.0)
     set_merge(live, True)
 
 
@@ -515,13 +524,18 @@ def waits(live, monkeypatch):
     monkeypatch.setattr(merge_manager, "_WAIT_INTERVAL_S", 0.02)
 
 
-def eventually(cond, timeout: float = 5.0) -> bool:
+def eventually(cond, timeout: float = 30.0, seen=None) -> bool:
+    """Wait for a state, not for a fixed time: returns as soon as `cond()` holds, so the generous bound costs a passing
+    test nothing. On timeout it raises, naming the state last seen (`seen()` when given)."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if cond():
             return True
         time.sleep(0.02)
-    return cond()
+    if cond():
+        return True
+    last = seen() if seen is not None else "(no `seen` given)"
+    raise AssertionError(f"the state did not arrive within {timeout}s; last seen: {last!r}")
 
 
 def stage_of(live, number: int) -> dict:
@@ -539,7 +553,8 @@ def test_a_running_check_starts_a_stage_that_names_it(live, waits):
     pr = seed_running(live, 70, [GhCheck(name="test", state="pending"), GhCheck(name="lint", state="success")])
     o = outcome_of(live, 70)
     assert o["outcome"] == "merging"
-    assert eventually(lambda: stage_of(live, 70).get("detail", "").endswith("Waiting for CI: test is still running."))
+    assert eventually(lambda: stage_of(live, 70).get("detail", "").endswith("Waiting for CI: test is still running."),
+                      seen=lambda: stage_of(live, 70))
     assert board_card(live, 70)["merge_state"] == "merging"
     assert board_card(live, 70)["merge_detail"].endswith("test is still running.")
     assert state_of(live, pr) == "open"
@@ -548,7 +563,8 @@ def test_a_running_check_starts_a_stage_that_names_it(live, waits):
 def test_several_running_checks_are_all_named(live, waits):
     pr = seed_running(live, 71, [GhCheck(name="a", state="pending"), GhCheck(name="b", state="pending")])
     assert outcome_of(live, 71)["outcome"] == "merging"
-    assert eventually(lambda: stage_of(live, 71).get("detail", "").endswith("Waiting for CI: a, b are still running."))
+    assert eventually(lambda: stage_of(live, 71).get("detail", "").endswith("Waiting for CI: a, b are still running."),
+                      seen=lambda: stage_of(live, 71))
     assert state_of(live, pr) == "open"
 
 
@@ -590,11 +606,13 @@ def test_chat_merge_starts_a_stage_for_running_checks(live, chat, waits):
 def test_the_stage_waits_for_the_checks_and_merges(live, waits):
     pr = seed_running(live, 81)
     assert outcome_of(live, 81)["outcome"] == "merging"
-    assert eventually(lambda: stage_of(live, 81).get("steps") and stage_of(live, 81)["steps"][-1]["name"] == "Checks")
+    assert eventually(lambda: stage_of(live, 81).get("steps") and stage_of(live, 81)["steps"][-1]["name"] == "Checks",
+                      seen=lambda: stage_of(live, 81))
     assert state_of(live, pr) == "open" and ctx_of(live).runtime.merge_stage_active(81)
     fake(live).set_check_state(sha_of(live, pr), "test", "success")
     set_state(live, pr, "clean")
-    assert eventually(lambda: state_of(live, pr) == "merged")
+    assert eventually(lambda: state_of(live, pr) == "merged",
+                      seen=lambda: (state_of(live, pr), stage_of(live, 81)))
     wait_for_stages(live)
     assert merge_manager.merge_states(ctx_of(live).engine)[81] == "merged"
     assert stage_of(live, 81)["status"] == "succeeded"
@@ -606,7 +624,8 @@ def test_the_stage_fails_when_the_checks_fail(live, waits):
     pr = seed_running(live, 82)
     outcome_of(live, 82)
     fake(live).set_check_state(sha_of(live, pr), "test", "failure")
-    assert eventually(lambda: merge_manager.merge_states(ctx_of(live).engine).get(82) == "merge_failed")
+    assert eventually(lambda: merge_manager.merge_states(ctx_of(live).engine).get(82) == "merge_failed",
+                      seen=lambda: (merge_manager.merge_states(ctx_of(live).engine).get(82), stage_of(live, 82)))
     wait_for_stages(live)
     assert state_of(live, pr) == "open"
     assert stage_of(live, 82)["category"] == "checks" and "CI failed: test" in stage_of(live, 82)["detail"]
@@ -624,7 +643,7 @@ def test_the_stage_publishes_a_board_event_at_the_end(live, waits):
         events.clear()  # the route's own event
         fake(live).set_check_state(sha_of(live, pr), "test", "success")
         set_state(live, pr, "clean")
-        assert eventually(lambda: "default" in events)
+        assert eventually(lambda: "default" in events, seen=lambda: events)
     finally:
         del bus.board
 
@@ -632,14 +651,17 @@ def test_the_stage_publishes_a_board_event_at_the_end(live, waits):
 def test_a_new_commit_while_waiting_fails_the_stage(live, waits):
     pr = seed_running(live, 84)
     outcome_of(live, 84)
-    assert eventually(lambda: stage_of(live, 84).get("steps"))
+    assert eventually(lambda: stage_of(live, 84).get("steps"), seen=lambda: stage_of(live, 84))
     fake(live).set_head_sha(pr, "newsha")
     fake(live).set_checks("newsha", [])
     set_state(live, pr, "clean")
     wait_for_stages(live)
     assert state_of(live, pr) == "open"
-    assert merge_manager.merge_states(ctx_of(live).engine)[84] == "merge_failed"
-    assert "new commit" in stage_of(live, 84)["detail"]
+    # which check sees the new head first is a race (the stage's own look, or the merge gate's commit check); both
+    # refuse the merge and end the stage as failed
+    assert merge_manager.merge_states(ctx_of(live).engine)[84] in ("merge_failed", "sha_mismatch")
+    assert stage_of(live, 84)["status"] == "failed"
+    assert "new commit" in stage_of(live, 84)["detail"] or "does not match" in stage_of(live, 84)["detail"]
 
 
 def test_a_closed_pr_ends_the_stage(live, waits):
@@ -654,7 +676,7 @@ def test_a_closed_pr_ends_the_stage(live, waits):
 def test_turning_the_manager_off_stops_the_stage(live, waits):
     pr = seed_running(live, 86)
     outcome_of(live, 86)
-    assert eventually(lambda: stage_of(live, 86).get("steps"))
+    assert eventually(lambda: stage_of(live, 86).get("steps"), seen=lambda: stage_of(live, 86))
     set_merge(live, False)
     fake(live).set_check_state(sha_of(live, pr), "test", "success")
     set_state(live, pr, "clean")
@@ -682,16 +704,63 @@ def test_the_stage_times_out(live, waits, monkeypatch):
     assert stage_of(live, 88)["category"] == "timeout"
 
 
-def test_a_failed_stage_is_not_retried_by_the_tick_on_the_same_head(live, waits):
-    pr = seed_running(live, 89)
-    outcome_of(live, 89)
+def fail_on_red_checks(live, number: int) -> int:
+    """A stage that waits for its check, then fails because the check went red; returns the PR number."""
+    pr = seed_running(live, number)
+    outcome_of(live, number)
+    assert eventually(lambda: stage_of(live, number).get("steps"), seen=lambda: stage_of(live, number))
     fake(live).set_check_state(sha_of(live, pr), "test", "failure")
     wait_for_stages(live)
+    assert stage_of(live, number)["status"] == "failed" and stage_of(live, number)["category"] == "checks"
+    return pr
+
+
+def go_green(live, pr: int) -> None:
     fake(live).set_check_state(sha_of(live, pr), "test", "success")
     set_state(live, pr, "clean")
-    again = merge_started(live)  # the whole board, the way the tick runs it
-    assert again == {89: "merge_failed"}
-    assert merge(live, 89) == {89: "merged"}  # a person pressing Merge on it retries
+
+
+def test_the_dialog_skips_a_failed_task_while_the_checks_are_still_red_and_says_why(live, waits):
+    pr = fail_on_red_checks(live, 89)
+    started = stage_of(live, 89)["started_at"]
+    r = live.post(f"{R}/workflows/default/merge", json={"number": None}).json()["outcomes"]
+    assert [(o["number"], o["outcome"]) for o in r] == [(89, "checks")] and r[0]["detail"] == "CI failed: test."
+    assert stage_of(live, 89)["started_at"] == started and state_of(live, pr) == "open"  # no new stage
+
+
+def test_the_dialog_retries_a_failed_task_after_a_green_rerun(live, waits):
+    pr = fail_on_red_checks(live, 90)
+    go_green(live, pr)
+    assert merge(live) == {90: "merged"}
+    assert [s["name"] for s in stage_of(live, 90)["steps"]][0] == "Retry after checks passed"
+    assert state_of(live, pr) == "merged"
+
+
+def failed_record(live, number: int, pr: int, category: str, finished_at: str) -> None:
+    merge_manager.write_stage(ctx_of(live).engine, number, {
+        "status": "failed", "pr": pr, "head": sha_of(live, pr), "detail": "Merge failed: x.", "category": category,
+        "steps": [], "started_at": "2026-01-01T00:00:00+00:00", "finished_at": finished_at})
+
+
+def test_the_dialog_retries_when_a_check_ran_after_the_failure(live, waits):
+    pr = seed(live, 91, "low")
+    fake(live).set_checks(sha_of(live, pr), [GhCheck(name="test", state="pending")])
+    fake(live).set_check_state(sha_of(live, pr), "test", "success")  # CI ran after the failure below
+    failed_record(live, 91, pr, "conflict", "2026-01-01T00:00:01+00:00")
+    assert merge(live) == {91: "merged"}
+    assert stage_of(live, 91)["steps"][0]["name"] == "Retry after new checks"
+
+
+def test_a_failure_that_is_not_about_checks_is_skipped_unless_asked_per_task(live, waits):
+    pr = seed(live, 92, "low")
+    set_state(live, pr, "blocked")
+    fake(live).set_checks(sha_of(live, pr), [])
+    assert merge_started(live) == {92: "blocked"}  # the gate refuses it: no stage at all
+    failed_record(live, 92, pr, "conflict", "2999-01-01T00:00:00+00:00")
+    set_state(live, pr, "clean")
+    o = live.post(f"{R}/workflows/default/merge", json={"number": None}).json()["outcomes"][0]
+    assert o["outcome"] == "merge_failed" and "nothing changed since" in o["detail"]
+    assert merge(live, 92) == {92: "merged"}  # a per-task retry always runs
 
 
 def wait_rules(live, on: bool = True) -> None:

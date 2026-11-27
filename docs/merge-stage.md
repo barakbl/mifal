@@ -36,8 +36,24 @@ in `merge_manager.py` (`run`, `_decide`).
 
 ## Retries
 
-A failed stage on a PR head is not started again by the minute tick (it would fail the same way, and the Coder costs
-money). Pressing Start merging on the task retries it; so does a new commit on the PR. One stage runs per task at a time.
+A failed stage on a PR head is started again only when something changed, or when a person asks for it (it would
+otherwise fail the same way, and the Coder costs money). One stage runs per task at a time.
+
+- **Retry merge** (on every card whose merge state is `merge_failed` or `sha_mismatch`, next to the failure text, and in
+  the card's overflow menu on mobile) calls the merge API with that task's number only. It always starts a new stage and
+  shows the outcome in a toast; the card shows Merging while it runs.
+- **Start merging** (the dialog, all tasks) retries a task whose stage failed on the same head when either holds:
+  - the failure was `checks` or `timeout` and GitHub's checks on that head are now all green (a rerun passed);
+  - a check run on that head finished after the stage failed.
+  A task that fails again is not retried in the same press. A skipped task says why instead of repeating "Merge
+  failed", for example "Not retried: failed on this commit (the tests for the changed files failed after the rebase);
+  nothing changed since." While checks are red or pending the gate answers first ("CI failed: test.").
+- **The minute tick** retries a stage that failed on `checks` or `timeout` once the checks on the same head are green.
+  That is at most one automatic retry per head (`auto_retried_head` in the stage record), and the stage's first step is
+  "Retry after checks passed". Dialog retries are named "Retry after checks passed" or "Retry after new checks", a card
+  retry "Retry merge".
+- A new commit on the PR starts fresh in every case.
+
 The old "wait for running checks" switch is gone from the UI and the stored `wait_for_checks` rule is ignored: the stage always waits for the required checks.
 
 ## Legacy: conflict runs

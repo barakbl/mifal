@@ -12,7 +12,8 @@ The board's Merge button (and the minute tick) only start it, `merge_manager.run
 
 Progress and the outcome are kept per task (`merge_manager.stage_records`, plus the board's merge state), so the card
 shows `merging` and then `merged` or `merge_failed` with the reason. A failed stage also comments on the issue.
-Nothing else retries a failed stage on the same PR head: a person resolves it and presses Start merging again."""
+A failed stage on the same PR head is retried by Retry merge on the card, by Start merging when the checks were rerun,
+and once by the minute tick after the checks turned green (`merge_manager._retry_reason`)."""
 
 from __future__ import annotations
 
@@ -66,6 +67,7 @@ class StageRequest:
     level: str
     author: str | None
     head: str  # the PR head commit the stage started on
+    retry: str | None = None  # a retry of a failed stage: the name of its first step ("Retry after checks passed")
 
 
 class StageFailed(Exception):
@@ -136,6 +138,8 @@ class MergeStage:
     async def _run(self) -> None:
         if self.hub is None:
             raise StageFailed("error", "This repo is not connected to GitHub.")
+        if self.req.retry:
+            self._step(self.req.retry, "succeeded", "The earlier merge failed on this commit; trying again.")
         pr = await asyncio.to_thread(mm._check_pr, self.hub, self.req.pr)
         if pr.state != "open":
             await asyncio.to_thread(mm._record_pr, self.project, self.engine, self.req.number, pr, self.rt.bus)
@@ -408,7 +412,7 @@ class MergeStage:
         if mismatch:  # the merge manager already told a person, once per head commit
             return
         body = (f"mifal could not merge PR #{req.pr}: {title}.\n\n```\n{_cap(failure.message, 1500)}\n```\n\n"
-                "Resolve it by hand, then press Start merging on the board again.")
+                "Resolve it by hand, then press Retry merge on the card (or Start merging) on the board.")
         try:
             await asyncio.to_thread(self.hub.create_comment, req.number, body)  # type: ignore[union-attr]
         except GitHubError as exc:  # the failure is recorded on the board regardless
