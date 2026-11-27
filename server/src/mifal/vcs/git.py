@@ -10,7 +10,7 @@ from pathlib import Path
 
 from ..runtime.ports import GitError
 
-_EXCLUDE_LINE = "/.mifal/runtime/"
+_EXCLUDE_LINES = ("/.mifal/runtime/", "/.mifal/prod/")  # prod/ is private to the operator (docs/prod.md)
 _MIFAL_IDENTITY = ["-c", "user.name=mifal", "-c", "user.email=mifal@users.noreply.github.com"]
 _REMOTE_PATTERNS = (
     re.compile(r"^https?://(?:[^@/]+@)?github\.com/([^/]+)/([^/]+?)(?:\.git)?/?$"),
@@ -129,11 +129,13 @@ class GitCli:
         common = Path(self._out(["rev-parse", "--path-format=absolute", "--git-common-dir"]).strip())
         exclude = common / "info" / "exclude"
         existing = exclude.read_text(encoding="utf-8") if exclude.exists() else ""
-        if _EXCLUDE_LINE in existing.splitlines():
+        have = existing.splitlines()
+        missing = [line for line in _EXCLUDE_LINES if line not in have]
+        if not missing:
             return
         exclude.parent.mkdir(parents=True, exist_ok=True)
         prefix = "" if not existing or existing.endswith("\n") else "\n"
-        exclude.write_text(f"{existing}{prefix}{_EXCLUDE_LINE}\n", encoding="utf-8")
+        exclude.write_text(f"{existing}{prefix}" + "".join(f"{line}\n" for line in missing), encoding="utf-8")
 
     def ensure_worktree(self, path: Path, branch: str, base_ref: str, reset: bool = False) -> None:
         path = path.absolute()

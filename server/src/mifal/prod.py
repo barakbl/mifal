@@ -1,0 +1,274 @@
+"""Production verify: runs the repo's local `.mifal/prod/deploy.sh` and keeps the release log (docs/prod.md).
+
+`.mifal/prod/` is the operator's: it is git-excluded and agents cannot read or write it (runtime/agent_sdk.py). The
+script prints one JSON object on stdout. Tokens and hosts reach it only through the repo's `env_allow` names, and every
+string that leaves this module is redacted with the repo's redactor (the values of those names are hidden).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+import os
+import re
+import signal
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import yaml
+from pydantic import ValidationError
+
+from . import envvars
+from .config import Project
+from .runtime.redact import Redactor, project_redactor
+from .schemas import PROD_RELEASE_PATTERN, PROD_SHA_PATTERN, ProdConfig, ProdRelease, ProdResult, ProdStatus
+from .util import atomic_write, iso
+
+log = logging.getLogger("mifal.prod")
+
+SCRIPT = "deploy.sh"
+CONFIG = "prod.yaml"
+CURRENT_TIMEOUT_S = 30
+HISTORY_CAP = 200
+_TAIL = 2000
+_SHA_RE = re.compile(PROD_SHA_PATTERN)
+_RELEASE_RE = re.compile(PROD_RELEASE_PATTERN)
+
+#: the only variables the script inherits from mifal's own environment; everything else comes from env_allow
+_BASE_ENV = frozenset({"PATH", "HOME", "USER", "LANG", "LC_ALL", "TERM", "TMPDIR", "SHELL", "SSH_AUTH_SOCK"})
+
+SEEDS_DIR = Path(__file__).resolve().parent / "seeds" / "prod"
+
+SETUP_STEPS = [
+    "mkdir -p .mifal/prod",
+    f"cp '{SEEDS_DIR}/deploy.sh.example' .mifal/prod/deploy.sh",
+    f"cp '{SEEDS_DIR}/prod.yaml.example' .mifal/prod/prod.yaml",
+    "Edit both files, then add the token and host names they use to env_allow (Environment settings).",
+]
+
+
+class ProdError(Exception):
+    """A request the service refuses (bad sha / release name, no setup)."""
+
+
+class ProdBusy(ProdError):
+    """Another production action is running for this repo."""
+
+
+_locks: dict[str, asyncio.Lock] = {}
+
+
+def prod_dir(project: Project) -> Path:
+    return project.mifal_dir / "prod"
+
+
+def releases_path(project: Project) -> Path:
+    return project.mifal_dir / "runtime" / "prod" / "releases.json"
+
+
+def load_config(project: Project) -> ProdConfig:
+    """Parse prod.yaml; raises ProdError with a readable reason."""
+    path = prod_dir(project) / CONFIG
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    except (OSError, yaml.YAMLError) as exc:
+        raise ProdError(f"{CONFIG} could not be read: {exc}") from exc
+    if raw is None:
+        raw = {}
+    if not isinstance(raw, dict):
+        raise ProdError(f"{CONFIG} must be a mapping")
+    try:
+        return ProdConfig.model_validate(raw)
+    except ValidationError as exc:
+        first = exc.errors()[0]
+        raise ProdError(f"{CONFIG}: {'.'.join(str(p) for p in first['loc'])}: {first['msg']}") from exc
+
+
+def _json_objects(stdout: str) -> list[Any]:
+    out: list[Any] = []
+    for line in reversed(stdout.splitlines()):
+        line = line.strip()
+        if line.startswith("{"):
+            with contextlib.suppress(ValueError):
+                out.append(json.loads(line))
+    with contextlib.suppress(ValueError):
+        out.append(json.loads(stdout))
+    return out
+
+
+class ProdService:
+    def __init__(self, project: Project) -> None:
+        self.project = project
+
+    # -- setup -------------------------------------------------------------------------------
+
+    def problems(self) -> list[str]:
+        d = prod_dir(self.project)
+        if not d.is_dir():
+            return [".mifal/prod/ does not exist"]
+        out: list[str] = []
+        if not (d / SCRIPT).is_file():
+            out.append(f".mifal/prod/{SCRIPT} is missing")
+        if not (d / CONFIG).is_file():
+            out.append(f".mifal/prod/{CONFIG} is missing")
+        else:
+            try:
+                load_config(self.project)
+            except ProdError as exc:
+                out.append(str(exc))
+        return out
+
+    def configured(self) -> bool:
+        return not self.problems()
+
+    def redactor(self) -> Redactor:
+        return project_redactor(self.project)
+
+    def _ensure_excluded(self) -> None:
+        from .vcs.git import GitCli
+
+        try:
+            GitCli(self.project.root)._ensure_excluded()
+        except Exception:  # noqa: BLE001 - not a git repo / git missing: the settings page must still load
+            log.warning("could not git-exclude .mifal/prod/", exc_info=True)
+
+    # -- running the script ------------------------------------------------------------------
+
+    def _env(self, cfg: ProdConfig) -> dict[str, str]:
+        extra = dict(envvars.allowed_env(self.project))
+        extra["MIFAL_PROD_DIR"] = str(prod_dir(self.project))
+        extra["MIFAL_PROD_CONFIG"] = str(prod_dir(self.project) / CONFIG)
+        extra["MIFAL_PROD_URL"] = cfg.url
+        base = {k: v for k, v in os.environ.items() if k in _BASE_ENV}
+        base.update(extra)
+        return base
+
+    def _failed(self, summary: str, tail: str = "") -> ProdResult:
+        red = self.redactor()
+        return ProdResult(status="failed", summary=red.text(summary), logs_hint=red.text(tail[-_TAIL:]) or None)
+
+    async def _run(self, args: list[str], timeout_s: float | None = None) -> ProdResult:
+        """Run `bash deploy.sh <args>`; always returns a ProdResult (failed on timeout, bad JSON, non-zero exit)."""
+        cfg = load_config(self.project)
+        script = prod_dir(self.project) / SCRIPT
+        timeout = timeout_s if timeout_s is not None else cfg.deploy_timeout_s
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                "bash", str(script), *args, cwd=self.project.root, env=self._env(cfg),
+                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                start_new_session=True,
+            )
+        except OSError as exc:
+            return self._failed(f"could not start deploy.sh: {exc}")
+        try:
+            out_b, err_b = await asyncio.wait_for(proc.communicate(), timeout)
+        except asyncio.TimeoutError:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            with contextlib.suppress(Exception):
+                await proc.wait()
+            return self._failed(f"deploy.sh {args[0]} timed out after {timeout:g}s and was killed")
+        stdout = out_b.decode("utf-8", errors="replace")
+        stderr = err_b.decode("utf-8", errors="replace")
+        tail = (stdout + ("\n" + stderr if stderr.strip() else ""))
+        parsed: ProdResult | None = None
+        for obj in _json_objects(stdout):
+            if isinstance(obj, dict):
+                try:
+                    parsed = ProdResult.model_validate(obj)
+                    break
+                except ValidationError:
+                    continue
+        if parsed is None:
+            code = proc.returncode
+            reason = "exited with code %s and printed no JSON result" % code if code else "printed no valid JSON result"
+            return self._failed(f"deploy.sh {args[0]} {reason}", tail)
+        red = self.redactor()
+        result = ProdResult.model_validate(red.obj(parsed.model_dump()))
+        if proc.returncode and result.status == "ok":
+            return self._failed(f"deploy.sh {args[0]} exited with code {proc.returncode}: {result.summary}", tail)
+        return result
+
+    async def _exclusive(self, args: list[str], timeout_s: float | None = None) -> ProdResult:
+        if not self.configured():
+            raise ProdError("production is not set up for this repo")
+        lock = _locks.setdefault(str(self.project.root), asyncio.Lock())
+        if lock.locked():
+            raise ProdBusy("another production action is running for this repo")
+        async with lock:
+            return await self._run(args, timeout_s)
+
+    # -- actions -----------------------------------------------------------------------------
+
+    async def current(self) -> ProdResult:
+        if not self.configured():
+            raise ProdError("production is not set up for this repo")
+        return await self._run(["current"], CURRENT_TIMEOUT_S)
+
+    async def deploy(self, sha: str, ticket: str | None = None, run: int | None = None, dry_run: bool = False) -> tuple[ProdRelease, ProdResult]:
+        if not _SHA_RE.match(sha):
+            raise ProdError(f"not a commit sha: {sha!r}")
+        result = await self._exclusive(["deploy", sha, *(["--dry-run"] if dry_run else [])])
+        return self._record("dry_run" if dry_run else "deploy", result, sha=sha, ticket=ticket, run=run), result
+
+    async def rollback(self, release: str, ticket: str | None = None, run: int | None = None) -> tuple[ProdRelease, ProdResult]:
+        self._check_release(release)
+        result = await self._exclusive(["rollback", release])
+        sha = next((e.sha for e in self.history() if e.release == release and e.sha), None)
+        return self._record("rollback", result, sha=sha, ticket=ticket, run=run, fallback_release=release), result
+
+    async def restore_backup(self, release: str) -> tuple[ProdRelease, ProdResult]:
+        self._check_release(release)
+        result = await self._exclusive(["restore-backup", release])
+        return self._record("restore", result, fallback_release=release), result
+
+    @staticmethod
+    def _check_release(release: str) -> None:
+        if not _RELEASE_RE.match(release):
+            raise ProdError(f"not a release name: {release!r}")
+
+    # -- release log -------------------------------------------------------------------------
+
+    def history(self, limit: int = 50) -> list[ProdRelease]:
+        """Newest first."""
+        try:
+            raw = json.loads(releases_path(self.project).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        out: list[ProdRelease] = []
+        for item in raw if isinstance(raw, list) else []:
+            with contextlib.suppress(ValidationError):
+                out.append(ProdRelease.model_validate(item))
+        return list(reversed(out))[:limit]
+
+    def _record(self, action: str, result: ProdResult, sha: str | None = None, ticket: str | None = None,
+                run: int | None = None, fallback_release: str = "") -> ProdRelease:
+        entry = ProdRelease(
+            at=iso(datetime.now(timezone.utc)), action=action,  # type: ignore[arg-type]
+            release=result.release or fallback_release, sha=sha, db_revision=result.db_revision, result=result.status,
+            summary=result.summary, ticket=ticket, run=run,
+        )
+        existing = list(reversed(self.history(HISTORY_CAP)))
+        existing.append(entry)
+        atomic_write(
+            releases_path(self.project),
+            json.dumps([e.model_dump() for e in existing[-HISTORY_CAP:]], indent=2) + "\n",
+        )
+        return entry
+
+    # -- view --------------------------------------------------------------------------------
+
+    async def status(self) -> ProdStatus:
+        problems = self.problems()
+        if problems:
+            return ProdStatus(prod="none", problems=problems, setup_steps=SETUP_STEPS)
+        await asyncio.to_thread(self._ensure_excluded)
+        cfg = load_config(self.project)
+        current = await self._run(["current"], CURRENT_TIMEOUT_S)
+        return ProdStatus(
+            prod="configured", url=self.redactor().text(current.url or cfg.url) or None, current=current,
+            history=self.history(),
+        )

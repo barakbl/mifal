@@ -94,6 +94,7 @@ def test_worktree_new_branch_reuse_and_exclude(repo):
     git.ensure_worktree(wt_path(project).parent.parent / "8" / "worktree", "mifal/issue-8", "origin/main")
     exclude = (project / ".git" / "info" / "exclude").read_text()
     assert exclude.splitlines().count("/.mifal/runtime/") == 1
+    assert exclude.splitlines().count("/.mifal/prod/") == 1  # private to the operator (docs/prod.md)
 
 
 def test_worktree_existing_local_branch(repo):
