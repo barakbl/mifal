@@ -49,7 +49,7 @@ describe('SmokeView', () => {
   it('handles a missing or broken report', async () => {
     m.getStepFile.mockResolvedValue('not json')
     renderWithProviders(<SmokeView ticket="5" seq={1} step="08-smoke" />)
-    expect(await screen.findByText('The smoke report is not available.')).toBeInTheDocument()
+    expect(await screen.findByText(/The smoke report could not be read/)).toBeInTheDocument()
   })
 
   it('adds a Smoke tab only when the step has smoke.json', () => {

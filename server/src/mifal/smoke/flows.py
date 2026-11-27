@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -21,6 +23,42 @@ def driver() -> tuple[Path, Path]:
     node, cli = compute_driver_executable()
     core = Path(cli).parent / "index.mjs"
     return Path(node), core
+
+
+def browsers_path() -> Path:
+    """Where `playwright install` put the browsers (the driver would look under HOME, which the sandbox hides)."""
+    if custom := os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
+        return Path(custom)
+    home = Path.home()
+    if sys.platform == "darwin":
+        return home / "Library" / "Caches" / "ms-playwright"
+    if sys.platform == "win32":
+        return Path(os.environ.get("LOCALAPPDATA", str(home / "AppData" / "Local"))) / "ms-playwright"
+    return Path(os.environ.get("XDG_CACHE_HOME", str(home / ".cache"))) / "ms-playwright"
+
+
+def _run_node(cmd: list[str], env: dict[str, str], cwd: Path, timeout_s: float) -> subprocess.CompletedProcess[str]:
+    """Run node in its own process group; on timeout kill the whole group (node and the Chromium it started)."""
+    proc = subprocess.Popen(
+        cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, cwd=cwd, start_new_session=True
+    )
+    try:
+        out, err = proc.communicate(timeout=timeout_s)
+    except subprocess.TimeoutExpired:
+        _kill_group(proc)
+        proc.communicate()
+        raise
+    except BaseException:
+        _kill_group(proc)
+        raise
+    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+
+
+def _kill_group(proc: subprocess.Popen) -> None:
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        proc.kill()
 
 
 def _failed(specs: list[tuple[Path, Kind]], status: str, error: str) -> list[CheckResult]:
@@ -55,8 +93,9 @@ def run_flows(
         state_file = None
         if storage_state:
             state_file = tmpdir / "state.json"
-            state_file.write_text(json.dumps(storage_state))
-            state_file.chmod(0o600)
+            fd = os.open(state_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w") as fh:
+                fh.write(json.dumps(storage_state))
         cfg_file = tmpdir / "config.json"
         cfg_file.write_text(json.dumps({
             "baseURL": base_url,
@@ -67,12 +106,22 @@ def run_flows(
             "playwrightCore": str(core),
             "testTimeoutMs": int(test_timeout_s * 1000),
         }))
-        env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "LANG", "TMPDIR", "PLAYWRIGHT_BROWSERS_PATH")}
+        browsers = browsers_path()
+        env = {k: v for k, v in os.environ.items() if k in ("PATH", "LANG")}
+        env.update(HOME=str(tmpdir), TMPDIR=str(tmpdir), PLAYWRIGHT_BROWSERS_PATH=str(browsers))
+        # Node permission model: specs can only read the spec tree, the harness, playwright-core and the browsers,
+        # and write only the temp and artifact dirs. No network from Node itself (the browser is the only client).
+        # Child processes stay allowed because Playwright must start Chromium; see docs/smoke.md.
+        spec_roots = {str(p.resolve().parent.parent) for p, _ in specs}
+        reads = [str(HARNESS.parent), str(core.parent), str(browsers), str(tmpdir), str(out_dir.resolve()), *sorted(spec_roots)]
+        writes = [str(tmpdir), str(out_dir.resolve())]
+        cmd = [
+            str(node), "--permission", "--allow-child-process", "--disable-warning=SecurityWarning",
+            *(f"--allow-fs-read={r}" for r in reads), *(f"--allow-fs-write={w}" for w in writes),
+            str(HARNESS), str(cfg_file),
+        ]
         try:
-            proc = subprocess.run(
-                [str(node), str(HARNESS), str(cfg_file)],
-                capture_output=True, text=True, timeout=timeout_s, env=env, cwd=tmpdir,
-            )
+            proc = _run_node(cmd, env, tmpdir, timeout_s)
         except subprocess.TimeoutExpired:
             partial = _read(out_dir, specs)
             return partial + _failed(_missing(specs, partial), "timeout", f"flows did not finish within {timeout_s:g} s")

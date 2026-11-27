@@ -9,7 +9,7 @@ It ships a workflow graph editor (desktop and mobile) with version history, an e
 workflows on your GitHub issues with real Claude agents and check scripts, a kanban board per workflow, and one
 UI and engine for every local repo you register. Specs: [`docs/phase1.md`](docs/phase1.md) (editor),
 [`docs/phase2.md`](docs/phase2.md) (runtime), [`docs/multirepo.md`](docs/multirepo.md) (multi-repo),
-[`docs/workflows.md`](docs/workflows.md) (workflows, versions, claims),
+[`docs/workflows.md`](docs/workflows.md) (workflows, versions, claims), [`docs/smoke.md`](docs/smoke.md) (smoke runner against prod),
 [`docs/self-update.md`](docs/self-update.md) (self-update: pull merged `main`, rebuild, restart when idle),
 [`docs/dashboard.md`](docs/dashboard.md) (the cross-repo dashboard: API and page),
 [`docs/chat.md`](docs/chat.md) (drive mifal from a Telegram chat; add other chat services),

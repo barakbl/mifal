@@ -30,7 +30,7 @@ class Auth:
     def ensure_session(self) -> None:
         if self._session is None:
             try:
-                resp = self.client.request("POST", self.cfg.session_path, headers=self.headers("api_token"))
+                resp = self.client.request("POST", self.cfg.session_path, headers=self.headers("api_token"), session=True)
                 if resp.status_code >= 300:
                     self._session = f"POST {self.cfg.session_path} returned {resp.status_code}"
                 elif not len(self.client.cookies):
@@ -50,7 +50,9 @@ def run_check(check: SmokeCheck, client: ProdClient, auth: Auth) -> CheckResult:
         if check.auth == "session":
             auth.ensure_session()
         headers = auth.headers("api_token") if check.auth == "api_token" else {}
-        resp = client.request(check.method.upper(), check.path, headers=headers, json=check.body)
+        resp = client.request(
+            check.method.upper(), check.path, headers=headers, json=check.body, session=check.auth == "session"
+        )
         ms = int((time.monotonic() - started) * 1000)
         problems: list[str] = []
         if check.status == 0:

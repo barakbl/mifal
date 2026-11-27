@@ -16,7 +16,7 @@ const lib = await import(libUrl);
 const { chromium } = await import(pathToFileURL(cfg.playwrightCore).href);
 
 const results = [];
-const slug = (s) => s.replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 80);
+const slug = (s) => s.replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 60);
 fs.mkdirSync(cfg.outDir, { recursive: true });
 const flush = () => fs.writeFileSync(path.join(cfg.outDir, "results.json"), JSON.stringify(results, null, 2));
 
@@ -33,11 +33,13 @@ const baseOrigin = new URL(cfg.baseURL).origin;
 let browser;
 try {
   if (lib.registry.length) browser = await chromium.launch({ headless: true });
-  for (const t of lib.registry) {
+  let index = 0;
+for (const t of lib.registry) {
+    index += 1;
     const name = `${path.basename(t.file)} › ${t.title}`;
     const kind = kindOf[t.file];
     if (t.skip) { results.push({ kind, name, status: "skipped", duration_ms: 0 }); continue; }
-    const dir = path.join(cfg.outDir, slug(`${kind}-${name}`));
+    const dir = path.join(cfg.outDir, `${String(index).padStart(3, "0")}-${slug(`${kind}-${name}`)}`);
     fs.mkdirSync(dir, { recursive: true });
     const harPath = path.join(dir, "har.json");
     const started = Date.now();

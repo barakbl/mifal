@@ -696,7 +696,7 @@ export interface SmokeResult {
   /** paths relative to the step folder */
   artifacts: { screenshot: string | null; trace: string | null; har: string | null }
 }
-export interface SmokeSummary { total: number; passed: number; failed: number }
+export interface SmokeSummary { total: number; passed: number; failed: number; skipped?: number }
 export interface SmokePass {
   name: 'base' | 'feature' | 'single'
   toggle: string | null

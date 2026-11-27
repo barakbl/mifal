@@ -16,10 +16,11 @@ from .config import ProdConfig, SmokeConfigError, SmokeSuite, load_prod, load_su
 from .flows import run_flows
 from .http import ProdClient
 from .models import CheckResult, PassResult, SmokeReport, Summary
-from .toggle import ToggleClient, ToggleError, toggle_session
+from .toggle import ToggleClient, ToggleError, toggle_session, validate_toggle_name
 
 REPORT = "smoke.json"
 OFF, FEATURE = "off", "testers"
+# Response bodies stored under resources/ in a trace are not rewritten (documented in docs/smoke.md).
 _TEXT_MEMBERS = (".trace", ".network", ".stacks", ".json", ".txt", ".html", ".js", ".css")
 
 
@@ -83,6 +84,7 @@ def run_smoke(
         restore_errors: list[str] = []
         try:
             if toggle:
+                validate_toggle_name(toggle)
                 tc = ToggleClient(client, prod, auth)
                 with toggle_session(tc, toggle, restore_errors) as set_state:
                     for name, state, with_ticket in (("base", OFF, False), ("feature", FEATURE, True)):
@@ -98,6 +100,8 @@ def run_smoke(
             report.errors.append(f"smoke run crashed: {type(e).__name__}: {e}")
         report.errors.extend(restore_errors)
     finally:
+        # Session cookies are secrets too: they end up in storage state, HARs and traces.
+        red = Redactor(extra_values=[prod.token() or "", *(c.value for c in client.cookies.jar if c.value)])
         client.close()
     return _write(report, out_dir, red)
 

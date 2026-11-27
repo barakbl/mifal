@@ -41,7 +41,7 @@ export function expect(actual) {
     const poller = async (fn, msg) => {
       if (!neg) return poll(fn, msg);
       const end = Date.now() + POLL_MS;
-      while (Date.now() < end) { if (!(await fn().catch(() => false))) return; await new Promise((r) => setTimeout(r, 100)); }
+      while (Date.now() < end) { if ((await fn().catch(() => false)) !== true) return; await new Promise((r) => setTimeout(r, 100)); }
       throw new Error(`expected not ${msg}`);
     };
     return {

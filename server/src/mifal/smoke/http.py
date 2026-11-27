@@ -24,7 +24,8 @@ class ProdClient:
         self.base = base_url.rstrip("/")
         self._origin = origin(self.base)
         self._max_redirects = max_redirects
-        self._client = httpx.Client(timeout=timeout_s, follow_redirects=False, trust_env=False)
+        self._client = httpx.Client(timeout=timeout_s, follow_redirects=False, trust_env=False)  # session cookie jar
+        self._plain = httpx.Client(timeout=timeout_s, follow_redirects=False, trust_env=False)  # never sends cookies
 
     def url(self, path: str) -> str:
         full = urljoin(self.base + "/", path.lstrip("/")) if not urlsplit(path).scheme else path
@@ -39,10 +40,16 @@ class ProdClient:
     def cookies(self) -> httpx.Cookies:
         return self._client.cookies
 
-    def request(self, method: str, path: str, *, headers: dict[str, str] | None = None, json=None) -> httpx.Response:
+    def request(
+        self, method: str, path: str, *, headers: dict[str, str] | None = None, json=None, session: bool = False
+    ) -> httpx.Response:
+        """`session=True` uses the cookie jar (login and `session` checks); otherwise no cookie is ever sent."""
         url = self.url(path)
+        http = self._client if session else self._plain
         for _ in range(self._max_redirects + 1):
-            resp = self._client.request(method, url, headers=headers, json=json)
+            if not session:
+                http.cookies.clear()
+            resp = http.request(method, url, headers=headers, json=json)
             if resp.is_redirect and (loc := resp.headers.get("location")):
                 url = urljoin(url, loc)
                 self.guard(url)  # off-origin redirect: refuse before following
@@ -54,3 +61,4 @@ class ProdClient:
 
     def close(self) -> None:
         self._client.close()
+        self._plain.close()

@@ -1,6 +1,6 @@
 # Smoke runner
 
-`mifal smoke` checks a deployed service from this machine: the main API responses, headless happy flows and the extra tests a ticket brings. It is runtime code (`server/src/mifal/smoke/`, `run_smoke()`), not an agent tool. Agents get no browser.
+`mifal smoke` checks a deployed service from this machine: the main API responses, headless happy flows and the extra tests a ticket brings. It is runtime code (`server/src/mifal/smoke/`, `run_smoke()`), not an agent tool. Agents get no browser. No workflow node runs smoke yet: a caller calls `run_smoke()`, creates the step and sets `files.smoke = "smoke.json"`.
 
 ```
 mifal smoke --repo <id> [--ticket <n>] [--toggle <name>] [--out <dir>] [--json]
@@ -82,7 +82,10 @@ TypeScript runs by type stripping (Node's native support): use erasable syntax o
 ### Safety
 
 - Every request, in Python and in the browser, goes only to the origin of `url`. A redirect to another origin is refused. The browser aborts foreign requests and fails the test.
-- Secrets (the smoke token, env secrets, token-shaped strings) are redacted in the report, the HARs and the trace archives.
+- Specs run in Node with the permission model (`--permission`): they can read only the spec tree, the harness, `playwright-core` and the Playwright browsers folder, write only the temp and artifact folders, and Node itself has no network access. `HOME` is replaced by a temp dir. Child processes are allowed because Playwright must start Chromium, so a spec can still spawn a process: treat specs as trusted code. If the Chromium launch is denied on your Node version, flows report an error.
+- The `--toggle` name may only use letters, digits, `.`, `_` and `-`.
+- `none` and `api_token` API checks never send the session cookie; only `session` checks do.
+- Secrets (the smoke token, session cookie values, env secrets, token-shaped strings) are redacted in the report, the HARs and the trace archives. Response bodies stored under `resources/` in a trace are not rewritten, so a page that echoes a secret keeps it there.
 
 ### Missing `smoke/`
 

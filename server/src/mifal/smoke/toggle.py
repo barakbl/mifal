@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
@@ -17,6 +18,15 @@ log = logging.getLogger(__name__)
 
 class ToggleError(RuntimeError):
     pass
+
+
+_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def validate_toggle_name(name: str) -> str:
+    if not _NAME_RE.match(name) or name in (".", ".."):
+        raise ToggleError(f"invalid toggle name {name!r}: use letters, digits, '.', '_' and '-' only")
+    return name
 
 
 class ToggleClient:

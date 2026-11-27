@@ -50,11 +50,13 @@ class Summary(BaseModel):
     total: int = 0
     passed: int = 0
     failed: int = 0
+    skipped: int = 0
 
     @classmethod
     def of(cls, results: list[CheckResult]) -> Summary:
         passed = sum(1 for r in results if r.status == "pass")
-        return cls(total=len(results), passed=passed, failed=len(results) - passed)
+        skipped = sum(1 for r in results if r.status == "skipped")
+        return cls(total=len(results), passed=passed, failed=len(results) - passed - skipped, skipped=skipped)
 
 
 class PassResult(BaseModel):

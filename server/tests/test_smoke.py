@@ -310,3 +310,56 @@ test("leaks", async ({ page }) => {
     rep = run_smoke(make_repo(tmp_path, svc, flows={"leak.spec.ts": spec}), tmp_path / "out")
     (r,) = [r for r in rep.passes[0].results if r.kind == "flow"]
     assert r.status == "fail" and "foreign origin" in r.error
+
+
+def test_none_check_never_sends_the_session_cookie(tmp_path: Path, svc: FakeService) -> None:
+    api = [
+        {"name": "me", "path": "/api/me", "auth": "session"},
+        {"name": "anon", "path": "/api/me", "auth": "none", "status": 401},
+        {"name": "token only", "path": "/api/me", "auth": "api_token", "status": 401},
+    ]
+    rep = run_smoke(make_repo(tmp_path, svc, api=api), tmp_path / "out")
+    assert [r.status for r in rep.passes[0].results] == ["pass"] * 3, rep.model_dump_json(indent=1)
+
+
+def test_invalid_toggle_name_is_refused(tmp_path: Path, svc: FakeService) -> None:
+    rep = run_smoke(make_repo(tmp_path, svc, api=API), tmp_path / "out", toggle="../admin")
+    assert rep.errors and "invalid toggle name" in rep.errors[0]
+    assert not any("admin" in p for p in svc.paths)
+
+
+def test_session_cookie_is_redacted(tmp_path: Path, svc: FakeService) -> None:
+    out = tmp_path / "out"
+    api = [{"name": "me", "path": "/api/me", "auth": "session", "json_paths": {"user": "nobody"}}]
+    run_smoke(make_repo(tmp_path, svc, api=api), out)
+    assert SESSION not in (out / "smoke.json").read_text()
+
+
+@needs_browser
+def test_negated_matchers_pass_when_condition_is_false(tmp_path: Path, svc: FakeService) -> None:
+    spec = """
+import { test, expect } from "@mifal/smoke";
+test("not matchers", async ({ page }) => {
+  await page.goto("/flow/page1");
+  await expect(page).not.toHaveURL("/nowhere");
+  await expect(page.locator("body")).not.toContainText("zzz-not-there");
+  await expect(page.locator("zzz")).not.toHaveCount(3);
+});
+"""
+    rep = run_smoke(make_repo(tmp_path, svc, flows={"not.spec.ts": spec}), tmp_path / "out")
+    assert rep.ok, rep.model_dump_json(indent=1)
+
+
+@needs_browser
+def test_spec_cannot_read_files_outside_its_tree(tmp_path: Path, svc: FakeService) -> None:
+    secret = tmp_path / "secret.txt"
+    secret.write_text("top-secret")
+    spec = f"""
+import {{ test }} from "@mifal/smoke";
+import fs from "node:fs";
+test("reads", async () => {{ fs.readFileSync({json.dumps(str(secret))}, "utf8"); }});
+test("fetches", async () => {{ await fetch({json.dumps(svc.url)}); }});
+"""
+    rep = run_smoke(make_repo(tmp_path, svc, flows={"x.spec.ts": spec}), tmp_path / "out")
+    res = [r for r in rep.passes[0].results if r.kind == "flow"]
+    assert len(res) == 2 and all(r.status == "fail" for r in res), rep.model_dump_json(indent=1)
