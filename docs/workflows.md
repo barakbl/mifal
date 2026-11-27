@@ -71,9 +71,10 @@ labelled `mifal:ready` and claimed by it names the tag in its title or body (for
 tag the check fails (environment). The tag is the issue's first version-like token (trailing punctuation dropped), so
 "bump from 1.2.3 to v1.4.0" asks for `1.2.3`. An environment failure goes to the repair and environment-review flow
 (see `docs/repo-knowledge.md`); only a missing CHANGELOG, a missing heading or a tag mismatch loops back to the
-Release writer, at most 2 times. The Release writer (`agent-release.md`, Haiku) collects what was merged since the previous tag
+Release writer, at most 2 times. The Release writer (`agent-release.md`, Sonnet) collects what was merged since the previous tag
 (`git describe --tags --abbrev=0`, `git log`) and writes a `## [<tag>] - <date>` entry at the top of `CHANGELOG.md`,
-creating the file when missing. The check `release.sh` (agents cannot run the GitHub CLI) reads the tag from the issue
+creating the file when missing. It then updates `README.md` and `docs/` to match the released changes (only the release
+workflow edits them). The check `release.sh` (agents cannot run the GitHub CLI) reads the tag from the issue
 itself, fails unless the top entry is for that same tag, and creates the GitHub release with that entry as the
 notes; an existing release for the tag passes. The tag lands on the default branch head, so it comes before the
 CHANGELOG pull request merges (known limitation). Release creation errors fail as environment, with the first
@@ -148,10 +149,12 @@ ends `skipped` with the summary "No changes under web/**", costs nothing, follow
 it as approved. Empty or absent = always run. Seed workflows (`seeds/templates/dev/standard.yaml` and the explorer's
 tailored graph) set `paths: ["web/**"]` on the UI and UX reviewers only; Code, Security and Docs review always run.
 
-**Docs.** The Coder updates `README.md` and `docs/` in the same change when its change affects documented behaviour. The
-`dev` template's Docs review (`agent-docs.md`) checks both against the change. It only comments: it always approves and
-reports stale or missing docs as `nice_to_have` findings, so it never sends the task back to the Coder.
-Existing workflows are not rewritten. Reviewers that read too little are retried, see `docs/phase2.md` §6.
+**Docs.** The Coder does not edit `README.md` or `docs/`; the release workflow updates them. The
+`dev` template's Docs review (`agent-docs.md`) only flags docs the diff itself edits or breaks. It only comments:
+it always approves and reports them as `nice_to_have` findings, so it never sends the task back to the Coder.
+Existing workflows are not rewritten. Seed agents are written only if absent, so a repo that was initialised
+earlier keeps its old `agent-coder.md`, `agent-docs.md` and `agent-release.md` (old Coder still edits docs, old
+Release writer only edits `CHANGELOG.md`). Update those files in `.mifal/agents/` by hand to pick up this change. Reviewers that read too little are retried, see `docs/phase2.md` §6.
 
 ## Dependencies (task waits for other tasks)
 An issue can wait for others using GitHub's own **"blocked by"** relationship (issue page → Relationships → "Mark as

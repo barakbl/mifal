@@ -146,9 +146,12 @@ def test_check_runs_table_exists(project):
     eng.dispose()
 
 
-def test_docs_reviewer_seed_and_coder_docs_rule(client):
+def test_docs_reviewer_seed_and_release_owns_docs(client):
     docs = client.get(f"{R}/agents/agent-docs.md").json()
     assert docs["name"] == "Docs Reviewer" and docs["content"].startswith("---\nname: Docs Reviewer")
     assert "role: reviewer" in docs["content"] and "nice_to_have" in docs["content"]
     coder = client.get(f"{R}/agents/agent-coder.md").json()
-    assert "README.md" in coder["content"] and "docs/" in coder["content"]
+    assert "update those files" not in coder["content"]
+    assert "Do not edit `README.md` or `docs/`" in coder["content"]
+    release = client.get(f"{R}/agents/agent-release.md").json()
+    assert "README.md" in release["content"] and "docs/" in release["content"]

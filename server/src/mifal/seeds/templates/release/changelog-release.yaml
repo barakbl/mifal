@@ -1,7 +1,7 @@
-# Template for workflow type `release`: Start -> Release writer (Haiku) -> Create release (check) -> End.
-# The agent writes the top entry of CHANGELOG.md; `release.sh` creates the GitHub release for its tag.
+# Template for workflow type `release`: Start -> Release writer -> Create release (check) -> End.
+# The agent writes the top entry of CHANGELOG.md and updates README.md and docs/; `release.sh` creates the GitHub release for its tag.
 name: Release
-description: Write the CHANGELOG entry for a tag and create the GitHub release
+description: Write the CHANGELOG entry for a tag, update README and docs, and create the GitHub release
 order: 10
 schema_version: 1
 nodes:
