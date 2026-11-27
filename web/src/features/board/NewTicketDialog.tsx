@@ -14,7 +14,7 @@ import { LazyWhiteboard, type WhiteboardHandle } from '@/components/whiteboard/L
 import { MAX_B64, needsImage, summarizeBoard, type SceneElement } from '@/components/whiteboard/whiteboard-model'
 import { useCreateIssue, useDraftChat, useUpdateIssue } from '@/hooks/use-runtime'
 import { MOD_LABEL } from '@/hooks/use-hotkey'
-import type { BoardOp, BoardPayload, DraftProposal, GrillContext } from '@/lib/api/types'
+import type { BoardOp, BoardPayload, DraftProposal, GrillContext, ToggleMode } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { buildBody, draftFromIssue, draftFromProposal, EMPTY_DRAFT, isDirty, sameDraft, type TicketDraft } from './ticket-template'
 
@@ -59,6 +59,7 @@ export function NewTicketDialog({
   // an active "Grill me": the text typed when it started and the draft its questions are about
   const [grill, setGrill] = useState<{ text: string; base: TicketDraft } | null>(null)
   const [confirmClose, setConfirmClose] = useState(false)
+  const [toggle, setToggle] = useState<ToggleMode>('auto') // "Behind a toggle": auto = the planner decides
   const [sending, setSending] = useState(false) // covers the board export, before the request is pending
   const sendingRef = useRef(false)
   const create = useCreateIssue()
@@ -83,6 +84,7 @@ export function NewTicketDialog({
     if (open) {
       setDraft(initial)
       setAcceptanceError(false)
+      setToggle('auto')
       setItems([])
       setGrill(null)
       setChatOpen(editing)
@@ -110,7 +112,7 @@ export function NewTicketDialog({
       return
     }
     create.mutate(
-      { title: draft.title.trim(), body: buildBody(draft), start, workflow },
+      { title: draft.title.trim(), body: buildBody(draft), start, workflow, toggle },
       { onSuccess: close },
     )
   }
@@ -269,7 +271,7 @@ export function NewTicketDialog({
             )}
           >
             <div className={cn('min-h-0 overflow-y-auto p-4 sm:p-5', showChat && pane !== 'form' && 'max-lg:hidden')}>
-              <TicketForm draft={draft} onChange={setDraft} disabled={busy} acceptanceError={showAcceptanceError} focusAcceptance={acceptanceFocus} onAskChat={openChat} />
+              <TicketForm draft={draft} onChange={setDraft} disabled={busy} acceptanceError={showAcceptanceError} focusAcceptance={acceptanceFocus} onAskChat={openChat} toggle={editing ? undefined : toggle} onToggle={setToggle} />
             </div>
             {showChat && (
               <ChatPanel
@@ -409,7 +411,7 @@ export function NewTicketDialog({
 }
 
 function TicketForm({
-  draft, onChange, disabled, acceptanceError, focusAcceptance = 0, onAskChat,
+  draft, onChange, disabled, acceptanceError, focusAcceptance = 0, onAskChat, toggle, onToggle,
 }: {
   draft: TicketDraft
   onChange: (d: TicketDraft) => void
@@ -418,6 +420,9 @@ function TicketForm({
   /** changes each time a save was blocked for missing criteria: focus the first one */
   focusAcceptance?: number
   onAskChat: () => void
+  /** "Behind a toggle" (new tickets only: undefined hides the control) */
+  toggle?: ToggleMode
+  onToggle?: (mode: ToggleMode) => void
 }) {
   const set = <K extends keyof TicketDraft>(key: K, value: TicketDraft[K]) => onChange({ ...draft, [key]: value })
   const rows = useRef<(HTMLInputElement | null)[]>([])
@@ -556,6 +561,43 @@ function TicketForm({
           onChange={(e) => set('context', e.target.value)}
         />
       </div>
+      {toggle !== undefined && onToggle && <ToggleModeControl value={toggle} onChange={onToggle} disabled={disabled} />}
+    </div>
+  )
+}
+
+const TOGGLE_OPTIONS: { value: ToggleMode; label: string }[] = [
+  { value: 'auto', label: 'Auto' },
+  { value: 'yes', label: 'Yes' },
+  { value: 'no', label: 'No' },
+]
+
+/** "Behind a toggle": Auto lets the planner decide; Yes and No override it. */
+function ToggleModeControl({ value, onChange, disabled }: { value: ToggleMode; onChange: (m: ToggleMode) => void; disabled: boolean }) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Label id="ticket-toggle-label">Behind a toggle</Label>
+      <div role="radiogroup" aria-labelledby="ticket-toggle-label" data-testid="ticket-toggle" className="inline-flex w-fit rounded-lg border p-0.5">
+        {TOGGLE_OPTIONS.map((o) => (
+          <button
+            key={o.value}
+            type="button"
+            role="radio"
+            aria-checked={value === o.value}
+            disabled={disabled}
+            onClick={() => onChange(o.value)}
+            className={cn(
+              'min-h-9 min-w-16 rounded-md px-3 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50',
+              value === o.value ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-muted',
+            )}
+          >
+            {o.label}
+          </button>
+        ))}
+      </div>
+      <p className="text-xs text-muted-foreground">
+        Auto lets the planner decide. Yes ships the new behaviour off by default; No ships it directly.
+      </p>
     </div>
   )
 }

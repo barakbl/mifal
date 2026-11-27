@@ -99,3 +99,35 @@ repo at a time (409 otherwise).
 ## Agent isolation is best-effort for Bash
 
 File tools (Read, Write, Edit, Glob, Grep) resolve the path and deny anything under `.mifal/prod/`. The Bash guard is a text check on the command: it denies `.mifal/prod`, climbing out of the worktree (`../..`, `cd ..`, `$PWD/..`) and globs under `.mifal/`. A determined shell command could still find another way, so for hard isolation keep secrets in `.mifal/.env` (not in `deploy.sh`) and run agents in a sandbox.
+
+# Prod verify: how agents use it
+
+Part of the prod-verify epic (#114). The contracts are in `docs/toggles.md` (feature toggles) and `docs/smoke.md` (smoke tests). This page is what the agents do with them.
+
+## Planner
+
+The plan's structured result has two prod-verify fields:
+
+- `toggle: {name, reason} | null`: set for user-facing behaviour changes. The name is `<repo>-<ticket>-<slug>`. The ticket form's **Behind a toggle** control (Auto, Yes, No) overrides the planner.
+- `migration: true | false` with a one-line `migration_reason`. A migration is a schema or data migration; it makes the risk high.
+
+## Coder
+
+The brief carries the rules only when the plan needs them.
+
+With a toggle: the new path goes behind `is_on(request, "<name>")` with the old path as the default, the toggle is registered so it is created Off on deploy, and `smoke/tickets/<n>.spec.ts` covers the new feature.
+
+With a migration:
+
+- every migration has a real downgrade (for Alembic, `downgrade()`, never `pass`);
+- a round-trip test (upgrade, downgrade, upgrade on a copy of the schema) runs with the repo's own tests;
+- the Coder's final summary ends with a **Rollback plan** section: the steps, the data that would be lost, and what to do with it. The runtime copies it into the pull request under `## Rollback plan`. When the plan flagged a migration and the section is missing, the PR says so.
+
+A destructive change (drop, rename, type narrowing) does not ship in the same release as the code that stops using it. It goes in a later ticket.
+
+## Reviewers
+
+- **Code review** checks the toggle is used where planned, the old path is still the default, and the ticket's smoke test exists.
+- **Migration review** (`agent-migration.md`, in the `dev` template) runs only when files under `migrations/`, `alembic/` or `versions/` change. It blocks on a missing or empty downgrade, a missing round-trip test, a missing Rollback plan, and a destructive change in the same release as the code that stops using it.
+
+Seed agent prompts are written only when absent, so a repo that was set up earlier keeps its old `agent-reviewer.md`; the toggle and migration briefs come from the runtime and work for every repo. Copy `agent-migration.md` and the Migration review node into an existing workflow by hand.

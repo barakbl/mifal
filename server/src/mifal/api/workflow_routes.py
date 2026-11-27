@@ -20,6 +20,7 @@ from .. import settings as settings_mod
 from ..draft_chat import DraftChatError, run_draft_chat
 from ..grill import GrillError, run_finish, run_questions, run_research
 from ..hub import RepoContext
+from ..runtime.toggle_plan import toggle_label
 from ..importer import import_workflow
 from ..runtime.engine import ActivationFailed, WorkflowInactive
 from ..runtime.ports import GitHubError
@@ -513,6 +514,8 @@ async def create_ticket(ctx: RepoContext, body: CreateIssueRequest) -> CreatedIs
         if not ctx.workflows.exists(workflow):
             raise HTTPException(404, f"workflow {workflow!r} not found")
         labels = list(ctx.workflows.meta(workflow).filter_labels)  # so it shows in this board's Backlog
+    if (toggle := toggle_label(body.toggle)) is not None:
+        labels.append(toggle)  # the form's "Behind a toggle" override; the runtime applies it to the plan
     try:
         issue = await asyncio.to_thread(remote.create_issue, title, body.body.strip(), labels)
     except GitHubError as exc:

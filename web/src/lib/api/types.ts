@@ -203,6 +203,9 @@ export interface PlannerOutput {
   next: PlannerNext
   research_questions: string[]
   questions: string[]
+  toggle?: { name: string; reason: string } | null
+  migration?: boolean
+  migration_reason?: string
 }
 export interface ResearchSource { title: string; url: string }
 export interface ResearchFinding { answer_md: string; sources: ResearchSource[]; confidence: 'low' | 'medium' | 'high' }
@@ -723,7 +726,15 @@ export interface MoveIssueRequest { to: 'backlog' | 'ready'; workflow?: string |
 export interface ClaimIssueRequest { workflow: string }
 
 /** "New ticket" on the board: `start` claims it for `workflow` (lands in Ready), otherwise it stays in the Backlog */
-export interface CreateIssueRequest { title: string; body: string; start: boolean; workflow?: string | null }
+export type ToggleMode = 'auto' | 'yes' | 'no'
+export interface CreateIssueRequest {
+  title: string
+  body: string
+  start: boolean
+  workflow?: string | null
+  /** "Behind a toggle": auto = the planner decides, yes / no override it */
+  toggle?: ToggleMode
+}
 export interface UpdateIssueRequest { title: string; body: string }
 export interface CreatedIssue { number: number; url: string; started: boolean; workflow: string | null }
 export interface DraftChatMessage { role: 'user' | 'assistant'; content: string }

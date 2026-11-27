@@ -84,7 +84,7 @@ describe('NewTicketDialog', () => {
     expect(m.createIssue.mock.calls[0]).toEqual([
       'test',
       {
-        title: 'Fix login', start: true, workflow: 'default',
+        title: 'Fix login', start: true, workflow: 'default', toggle: 'auto',
         body: '## Summary\n\nIt breaks\n\n## Acceptance criteria\n\n- [ ] Login works\n- [ ] Tests pass',
       },
     ])
@@ -102,6 +102,20 @@ describe('NewTicketDialog', () => {
     expect(m.createIssue.mock.calls[0][1]).toMatchObject({
       title: 'Later', start: false, body: '## Acceptance criteria\n\n- [ ] It works',
     })
+  })
+
+  it('"Behind a toggle" defaults to Auto and sends Yes or No when chosen', async () => {
+    m.createIssue.mockResolvedValue({ number: 12, url: '', started: false, workflow: 'default' })
+    const user = userEvent.setup()
+    setup()
+    expect(screen.getByRole('radio', { name: 'Auto' })).toHaveAttribute('aria-checked', 'true')
+    await user.type(screen.getByTestId('ticket-title'), 'Toggled')
+    await user.type(screen.getByLabelText('Acceptance criterion 1'), 'It works')
+    await user.click(screen.getByRole('radio', { name: 'Yes' }))
+    expect(screen.getByRole('radio', { name: 'Yes' })).toHaveAttribute('aria-checked', 'true')
+    await user.click(screen.getByTestId('ticket-save-later'))
+    await waitFor(() => expect(m.createIssue).toHaveBeenCalled())
+    expect(m.createIssue.mock.calls[0][1]).toMatchObject({ toggle: 'yes' })
   })
 
   it.each([

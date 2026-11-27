@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, TypeVar
 
-from ..schemas import PrRef, RunRecord, StepRecord, VerdictOutput, pr_url_from_issue
+from ..schemas import PlannerOutput, PrRef, RunRecord, StepRecord, VerdictOutput, pr_url_from_issue
 from .paths import OUTPUT_MD, VERDICT_JSON, RuntimePaths, issue_branch
 from .ports import Git, GitError, GitHub, GitHubError
 from .roles import PLAN_MIN, is_stub
@@ -109,6 +109,59 @@ def _plan(env: DeliverEnv, record: RunRecord) -> str:
     return _demote_headings(text)
 
 
+_ROLLBACK_RE = re.compile(r"^(#{1,6})\s*rollback plan\b.*$", re.IGNORECASE)
+ROLLBACK_LIMIT = 6000
+
+
+def _rollback_plan(env: DeliverEnv, record: RunRecord) -> str:
+    """The `Rollback plan` section of the latest succeeded Coder summary ("" = none): its heading line is dropped
+    and its body runs up to the next heading of the same or a higher level (outside code fences)."""
+    coders = [s for s in record.steps if s.role == "coder" and s.status == "succeeded"]
+    for step in sorted(coders, key=lambda s: s.index, reverse=True):
+        lines = _read(env.paths.step_dir(record.ticket, record.seq, step.id) / OUTPUT_MD).splitlines()
+        body: list[str] = []
+        level, fence = 0, False
+        for line in lines:
+            if line.lstrip().startswith(("```", "~~~")):
+                fence = not fence
+            if level == 0:
+                m = None if fence else _ROLLBACK_RE.match(line)
+                if m:
+                    level = len(m.group(1))
+                    body = []
+                continue
+            h = None if fence else _HEADING_RE.match(line)
+            if h and len(line) - len(line.lstrip("#")) <= level:
+                break
+            body.append(line)
+        text = "\n".join(body).strip()
+        if text:
+            return _demote_headings(text[:ROLLBACK_LIMIT])
+    return ""
+
+
+def _rollback_section(env: DeliverEnv, record: RunRecord) -> list[str]:
+    """`## Rollback plan` of the PR: the Coder's section, or a visible gap when the plan flagged a migration."""
+    text = _rollback_plan(env, record)
+    if not text:
+        planners = [s for s in record.steps if s.role == "planner" and s.status == "succeeded"]
+        plan = _planner_json(env, record, planners[-1]) if planners else None
+        if plan is None or not plan.migration:
+            return []
+        text = "_Missing: the Coder did not write one._"
+    return ["## Rollback plan", "", text, ""]
+
+
+def _planner_json(env: DeliverEnv, record: RunRecord, step: StepRecord) -> PlannerOutput | None:
+    if not step.files.planner:
+        return None
+    try:
+        raw = _read(env.paths.step_dir(record.ticket, record.seq, step.id) / step.files.planner)
+        return PlannerOutput.model_validate_json(raw)
+    except ValueError:
+        return None
+
+
 def _demote_headings(md: str) -> str:
     """Nest the plan's own headings under the PR's "## Plan" (outside code fences)."""
     out, fence = [], False
@@ -198,6 +251,7 @@ def pr_body(env: DeliverEnv, record: RunRecord) -> str:
     plan = _plan(env, record)
     if plan:
         out += ["## Plan", "", plan, ""]
+    out += _rollback_section(env, record)
     latest = _latest_per_node(record)
     checks = [s for s in latest if s.node_type == "check"]
     if checks:

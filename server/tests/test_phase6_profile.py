@@ -320,13 +320,13 @@ def test_dev_template_uses_check_kinds_and_typecheck():
         fail = out[(src, "fail")]
         assert (fail.target, fail.label, fail.max_retries) == ("n_code", "mifal:fixing", 3)
     assert {e.target for e in g.edges if e.source == "n_tests" and e.outcome == "pass"} == {
-        "n_rev_code", "n_rev_ui", "n_rev_ux", "n_rev_sec", "n_rev_docs"}
+        "n_rev_code", "n_rev_ui", "n_rev_ux", "n_rev_sec", "n_rev_docs", "n_rev_mig"}
     assert not any(e.source in ("n_lint", "n_typecheck") and e.target.startswith("n_rev") for e in g.edges)
     cols = sorted({n.position.x for n in g.nodes if n.id not in ("n_research", "n_ask", "n_verify")})
     assert all(b - a == 448 for a, b in zip(cols, cols[1:]))
     roles = {"agent-planner.md": "planner", "agent-coder.md": "coder", "agent-reviewer.md": "reviewer",
              "agent-ui.md": "reviewer", "agent-ux.md": "reviewer", "agent-security.md": "reviewer", "agent-docs.md": "reviewer",
-             "agent-researcher.md": "researcher"}
+             "agent-migration.md": "reviewer", "agent-researcher.md": "researcher"}
     assert graph_mod.validate_graph(g, None, set(roles), roles) == []
 
 
@@ -337,7 +337,7 @@ def test_graph_accepts_check_kind_without_check_id():
             n.check_id = None
     roles = {"agent-planner.md": "planner", "agent-coder.md": "coder", "agent-reviewer.md": "reviewer",
              "agent-ui.md": "reviewer", "agent-ux.md": "reviewer", "agent-security.md": "reviewer", "agent-docs.md": "reviewer",
-             "agent-researcher.md": "researcher"}
+             "agent-migration.md": "reviewer", "agent-researcher.md": "researcher"}
     assert graph_mod.validate_graph(g, [], set(roles), roles) == []
     next(n for n in g.nodes if n.id == "n_tests").check_kind = None  # a node with neither is still an error
     assert [i.code for i in graph_mod.validate_graph(g, None, set(roles), roles) if i.severity == "error"] == [

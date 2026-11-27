@@ -29,6 +29,8 @@ prompt contains `[fake:learn]` (otherwise none); the explorer's output also carr
 Issue #25: the default reviewer reads nothing but the diff stat on `[fake:shallow]` (`[fake:shallow-once]`: only
 until the retry note asks for more) and reads files outside the diff on `[fake:deep]`.
 
+Issue #120: the default planner also sets `toggle` on `[fake:toggle]` and `migration` on `[fake:migration]`.
+
 `node` matches the node name or the agent file. Rules without a matching `text`/`structured` fall back to a
 role-based default (plan, coder summary, approving verdict, repository exploration).
 """
@@ -534,6 +536,10 @@ def _grill_finish_default(req: AgentRequest) -> dict[str, Any]:
     return out
 
 
+def _slug(text: str) -> str:
+    return "-".join(re.findall(r"[a-z0-9]+", text.lower())[:6]) or "change"
+
+
 def _planner_default(req: AgentRequest, title: str) -> _Base:
     plan = (
         f"## Goal\n\nDeliver: {title}.\n\n## Approach\n\nMake the smallest change that satisfies the "
@@ -563,6 +569,10 @@ def _planner_default(req: AgentRequest, title: str) -> _Base:
     if "[fake:stub]" in req.prompt or ("[fake:stub-once]" in req.prompt and not retried):
         out["plan_md"] = "placeholder"  # stub modes (tests): a placeholder instead of a plan
         return _Base(text="placeholder", structured=out, tool_calls=calls)
+    if "[fake:toggle]" in req.prompt:
+        out["toggle"] = {"name": f"fake-{req.ticket}-{_slug(title)}", "reason": "New user-facing behaviour."}
+    if "[fake:migration]" in req.prompt:
+        out.update(migration=True, migration_reason="Adds a column.")
     old_style = "[fake:plan-md]" in req.prompt  # old runs: the plan travels in the structured `plan_md`
     options = _next_options(req)
     if "[fake:research]" in req.prompt and "research" in options and "Research findings" not in req.prompt:

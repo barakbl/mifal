@@ -89,6 +89,7 @@ from .checks_runner import run_shell
 from .envcheck import classify_failure
 from .bus import Bus
 from .deliver import DeliverEnv, RunFailure, deliver, post_rerun_comment
+from .toggle_plan import apply_override, toggle_mode
 from .labels import (
     RISK_PREFIX,
     LabelChange,
@@ -1365,13 +1366,14 @@ class RunExecutor:
             if role == "coder" and reason and parent is not None and parent.node_type == "check" and parent.outcome == "fail"
             else []
         )
+        plan_ctx = self._plan_context(role)
         brief = build_brief(BriefContext(
             project=env.project, run=r, run_dir=self.run_dir, workflow=self.workflow, node=node, step=step, role=role,
             agent_body=meta.body if meta else "", issue=self._issue, worktree=self.worktree, reason=reason,
             findings=findings, feedback=self._feedback_brief(),
             planner_options=options, research_left=research_left, max_research=max_research, plan_path=plan_path,
             review_diff=review_diff, previous_findings=self._previous_findings(step) if role == "reviewer" else [],
-            failure_notes=failure_notes, **brain_ctx,
+            failure_notes=failure_notes, **plan_ctx, **brain_ctx,
         ))
         reviewer = role == "reviewer"
         schema = VERDICT_SCHEMA if reviewer else planner_schema(options, max_research) if planner and options else None
@@ -1440,6 +1442,10 @@ class RunExecutor:
             plan, note = normalize_planner(parsed, options, max_research)
             if note:
                 self._event("info", f"{step.node_name}: {note}")
+            plan = apply_override(
+                plan, toggle_mode(self._issue_labels()), explorer.repo_name(self.env.project), self.record.ticket,
+                self._issue.title if self._issue is not None else "",
+            )
         self.redactor.write_text(step_dir / OUTPUT_MD, plan.plan_md)
         self.redactor.write_text(step_dir / PLANNER_JSON, plan.model_dump_json(indent=1))
         step.files.planner = PLANNER_JSON
@@ -1450,6 +1456,27 @@ class RunExecutor:
         return _PLANNER_OUTCOMES[plan.next]
 
     # ---- step: research --------------------------------------------------------------------
+
+    def _issue_labels(self) -> list[str]:
+        if self._issue is not None:
+            return list(self._issue.labels)
+        return self._cached_labels() if self.record.issue is not None else []
+
+    def _plan_context(self, role: str) -> dict[str, Any]:
+        """BriefContext fields from the plan (issue #120): the form's toggle override for the planner, the latest
+        plan's toggle and migration flag for the Coder and the reviewers."""
+        if role == "planner":
+            return {"toggle_mode": toggle_mode(self._issue_labels())}
+        if role not in ("coder", "reviewer"):
+            return {}
+        planners = [s for s in self.record.steps if s.role == "planner" and s.node_type == "agent" and s.status == "succeeded"]
+        plan = self._planner_output(max(planners, key=lambda s: s.index)) if planners else None
+        if plan is None:
+            return {}
+        return {
+            "toggle": (plan.toggle.name, plan.toggle.reason) if plan.toggle else None,
+            "migration": plan.migration, "migration_reason": plan.migration_reason,
+        }
 
     def _planner_output(self, step: StepRecord | None) -> PlannerOutput | None:
         if step is None or not step.files.planner:

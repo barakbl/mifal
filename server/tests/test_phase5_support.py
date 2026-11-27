@@ -310,7 +310,7 @@ def test_templates_folder_layout(project: Project) -> None:
     assert [(i.type, i.id, i.name) for i in infos] == [
         ("dev", "standard", "Development"), ("input", "single-agent", "Single agent"),
         ("release", "changelog-release", "Release"), ("research", "deep-research", "Deep research")]
-    assert list_templates("dev")[0].node_count == 16 and list_templates("nope") == []
+    assert list_templates("dev")[0].node_count == 17 and list_templates("nope") == []
     assert all(n.check_id is None for i in infos for n in i.graph.nodes if n.type == "check")
     g = load_template("dev", {"run-tests.sh": 1, "lint.sh": 2}, "standard")
     assert g is not None and g.model_dump() == load_template("dev", {"run-tests.sh": 1, "lint.sh": 2}).model_dump()
@@ -332,7 +332,7 @@ def test_templates_folder_layout(project: Project) -> None:
 
 _ROLES = {"agent-planner.md": "planner", "agent-coder.md": "coder", "agent-reviewer.md": "reviewer",
           "agent-ui.md": "reviewer", "agent-ux.md": "reviewer", "agent-security.md": "reviewer", "agent-docs.md": "reviewer",
-          "agent-researcher.md": "researcher"}
+          "agent-migration.md": "reviewer", "agent-researcher.md": "researcher"}
 
 
 def _dev_graph():

@@ -228,8 +228,8 @@ test.describe('editor (desktop)', () => {
     const x = (nid: string) => saved.nodes.find((n: { id: string }) => n.id === nid).position.x
     const chain = ['n_start', 'n_plan', 'n_code', 'n_lint', 'n_tests', 'n_rev_code', 'n_join', 'n_end']
     for (let i = 1; i < chain.length; i++) expect(x(chain[i])).toBeGreaterThan(x(chain[i - 1]))
-    // the five parallel reviewers share one layer (column)
-    const reviewers = ['n_rev_code', 'n_rev_ui', 'n_rev_ux', 'n_rev_sec', 'n_rev_docs']
+    // the six parallel reviewers share one layer (column)
+    const reviewers = ['n_rev_code', 'n_rev_ui', 'n_rev_ux', 'n_rev_sec', 'n_rev_docs', 'n_rev_mig']
     expect(new Set(reviewers.map(x)).size).toBe(1)
     // fit view ran: every node is inside the canvas
     for (const nid of [...chain, ...reviewers]) await expect(page.getByTestId(`node-${nid}`)).toBeInViewport()
