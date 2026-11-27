@@ -208,9 +208,18 @@ class MergeStage:
                 raise
         self.rebasing = False
         self._step("Rebase", "succeeded", f"Rebased onto {base}.")
-        await self._run_targeted_tests(base)
-        self._step("Push", "running", f"Pushing {branch}.")
-        await self._git(git.push, wt, branch, True)  # the lease: a push from anyone else since the fetch wins
+        try:
+            await self._run_targeted_tests(base)
+            self._step("Push", "running", f"Pushing {branch}.")
+            await self._git(git.push, wt, branch, True)  # the lease: a push from anyone else since the fetch wins
+        except StageFailed:
+            # Nothing was pushed: put the worktree back on the PR head, or the next stage would find the local branch
+            # diverged from GitHub and could never get past the rebase step.
+            try:
+                await asyncio.to_thread(git.reset_hard, wt, local)
+            except GitError as exc:
+                log.warning("merge: could not reset %s to %s: %s", branch, local, exc)
+            raise
         new_head = await self._git(git.rev_parse, "HEAD", wt)
         self.pushed_at = time.monotonic()
         self.pushed_head = new_head

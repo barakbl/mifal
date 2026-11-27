@@ -289,6 +289,10 @@ class Git(Protocol):
         """`git rebase --abort`; a no-op when no rebase is in progress."""
         ...
 
+    def reset_hard(self, worktree: Path, ref: str) -> None:
+        """`git reset --hard <ref>`: put the worktree's branch back on `ref` (a sha)."""
+        ...
+
     def changed_files(self, worktree: Path, base: str) -> list[str]:
         """Files the branch changed against `base` (`git diff --name-only base...HEAD`)."""
         ...

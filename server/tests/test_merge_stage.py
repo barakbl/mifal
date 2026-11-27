@@ -171,6 +171,15 @@ def test_failing_targeted_tests_block_the_merge_and_the_push(live, stage_env):
     assert [s["status"] for s in rec["steps"] if s["name"] == "Tests"] == ["failed"]
     assert "test_feature.py::test_it" in board_card(live, 303)["merge_detail"]
     assert any("tests for the changed files failed" in b for b in fake(live).comment_bodies(303))
+    # the worktree is back on the PR head, not left on the rebased, unpushed commits
+    wt = ctx_of(live).runtime.paths.worktree("303")
+    assert git(wt, "rev-parse", "HEAD") == git(wt, "rev-parse", "origin/mifal/issue-303")
+
+    # pressing merge again retries: it gets past the rebase step and merges once the tests pass
+    result.update(exit=0, output="1 passed")
+    set_resolver(live, Resolver("# demo\nresolved\n"))
+    assert merge(live, 303) == {303: "merged"}
+    assert state_of(live, pr) == "merged" and len(pushes) == 1
 
 
 def test_a_pr_with_no_mapped_tests_skips_them(live, stage_env):

@@ -188,6 +188,9 @@ class GitCli:
     def rebase_abort(self, worktree: Path) -> None:
         self._run(["rebase", "--abort"], cwd=worktree, check=False)
 
+    def reset_hard(self, worktree: Path, ref: str) -> None:
+        self._run(["reset", "--hard", ref], cwd=worktree)
+
     def changed_files(self, worktree: Path, base: str) -> list[str]:
         out = self._run(["diff", "--name-only", "-z", f"{base}...HEAD"], cwd=worktree).stdout
         return [f for f in out.split("\0") if f]
