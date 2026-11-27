@@ -1,6 +1,6 @@
 import { defineConfig, devices } from '@playwright/test'
 import path from 'node:path'
-import { E2E_AGENT, E2E_BRAIN_DIR, E2E_CLAUDE_DIR, E2E_HOME, E2E_PORT } from './e2e/global-setup'
+import { E2E_AGENT, E2E_BRAIN_DIR, E2E_CLAUDE_DIR, E2E_HOME, E2E_PORT, E2E_TOGGLES_DB, E2E_TOGGLES_PORT, E2E_TOGGLES_TOKEN } from './e2e/global-setup'
 
 const webDist = path.resolve(process.cwd(), 'dist')
 
@@ -17,7 +17,8 @@ export default defineConfig({
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
   },
-  webServer: {
+  webServer: [
+  {
     // Build the UI, then serve it from a fresh isolated home with two registered repos.
     command: `node e2e/prepare.ts && npm run build && cd ../server && uv run mifal ui --home "${E2E_HOME}" --no-open --port ${E2E_PORT}`,
     url: `http://127.0.0.1:${E2E_PORT}/api/health`,
@@ -31,12 +32,23 @@ export default defineConfig({
       MIFAL_BRAIN_DIR: E2E_BRAIN_DIR,
       MIFAL_FAKE_AGENT: E2E_AGENT,
       MIFAL_POLL_INTERVAL_S: '1',
+      MIFAL_TOGGLES_E2E_ADMIN_TOKEN: E2E_TOGGLES_TOKEN,
     },
     reuseExistingServer: !!process.env.E2E_REUSE,
     timeout: 240_000,
     stdout: 'ignore',
     stderr: 'ignore',
   },
+  {
+    // The fake service beta's toggles live on: the reference module on SQLite, seeded (never a real server).
+    command: `rm -f "${E2E_TOGGLES_DB}" && cd ../server && uv run python tests/fake_toggle_service.py ${E2E_TOGGLES_PORT} "${E2E_TOGGLES_DB}"`,
+    url: `http://127.0.0.1:${E2E_TOGGLES_PORT}/__mifal/toggles`, // 401 without the token still means "up"
+    reuseExistingServer: !!process.env.E2E_REUSE,
+    timeout: 120_000,
+    stdout: 'ignore',
+    stderr: 'ignore',
+  },
+  ],
   projects: [
     {
       name: 'desktop-chromium',
@@ -46,7 +58,7 @@ export default defineConfig({
     {
       name: 'mobile',
       use: { ...devices['Pixel 7'] },
-      testMatch: [/mobile\.spec\.ts/, /theme\.spec\.ts/, /workflows-page\.spec\.ts/, /board\.spec\.ts/, /onboarding\.spec\.ts/, /mobile-multirepo\.spec\.ts/, /mobile-review\.spec\.ts/, /mobile-phase6\.spec\.ts/],
+      testMatch: [/mobile\.spec\.ts/, /theme\.spec\.ts/, /workflows-page\.spec\.ts/, /board\.spec\.ts/, /onboarding\.spec\.ts/, /mobile-multirepo\.spec\.ts/, /mobile-review\.spec\.ts/, /mobile-phase6\.spec\.ts/, /toggles\.spec\.ts/],
     },
   ],
 })

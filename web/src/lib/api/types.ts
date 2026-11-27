@@ -1462,3 +1462,54 @@ export interface DashboardParams {
   tz?: string
   limit?: number
 }
+
+// ---- feature toggles (docs/toggles.md): /api/toggles
+export type ToggleState = 'off' | 'testers' | 'on'
+
+export interface ToggleView {
+  name: string
+  description: string
+  state: ToggleState
+  ticket: number | null
+  pr: number | null
+  created_at: string
+  changed_at: string
+  changed_by: string
+}
+
+export interface HistoryEntry {
+  at: string
+  by: string
+  from_state: ToggleState | null
+  to_state: ToggleState
+  description: string
+}
+
+export interface Tester {
+  ip: string
+  label: string
+}
+
+export interface ServiceToggles {
+  repo: string
+  name: string
+  reachable: boolean
+  error: string | null
+  toggles: ToggleView[]
+  testers: Tester[]
+  machine_ip: string | null
+}
+
+export interface TogglesView {
+  services: ServiceToggles[]
+}
+
+export interface TestersView {
+  testers: Tester[]
+  machine_ip: string | null
+}
+
+export interface CleanupTicket {
+  number: number
+  url: string
+}

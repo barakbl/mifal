@@ -24,6 +24,7 @@ import yaml
 from sqlalchemy import Engine, delete, update
 from sqlmodel import Session, col, select
 
+from . import toggles as toggles_mod
 from .config import Project, load_project
 from .db import IssueRow, RepoRow, RunRow, create_tables, make_engine, utcnow
 from .home import Home, get_last_repo, home_engine, load_global_settings
@@ -71,6 +72,8 @@ HEALTH_INTERVAL_S = 30.0
 #: phase 6: how often an owning runtime fetches its base branch and checks whether the setup files changed
 REVERIFY_INTERVAL_S = 15 * 60.0
 REVERIFY_FIRST_S = 30.0
+TOGGLES_FIRST_S = 15.0
+TOGGLES_INTERVAL_S = 3600.0
 #: threads for blocking work (git, gh, file and DB I/O via `asyncio.to_thread`). asyncio's default is cpu+4: a few
 #: busy repos (each run doing git/gh calls in threads, which can wait seconds on gh or a file lock) used to fill it,
 #: and every API call that needed a thread queued behind them (adding/renaming a repo answered after 30-90 s).
@@ -266,6 +269,7 @@ class Hub:
         self._lock = asyncio.Lock()
         self._health_task: asyncio.Task[None] | None = None
         self._profile_task: asyncio.Task[None] | None = None
+        self._toggles_task: asyncio.Task[None] | None = None
         self._started = False  # start() ran (and stop() did not): the hub opens every healthy repo
         self._open_errors: dict[str, str] = {}  # repo id -> why opening it failed (retried by the health loop)
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -413,6 +417,23 @@ class Hub:
                     log.exception("repo %s: profile check failed", ctx.id, extra={"repo": ctx.id})
             await asyncio.sleep(REVERIFY_INTERVAL_S)
 
+    async def _toggles_loop(self) -> None:
+        """Every TOGGLES_INTERVAL_S: update the "this machine" testers entry of every service with a prod."""
+        await asyncio.sleep(TOGGLES_FIRST_S)
+        while True:
+            try:
+                await toggles_mod.refresh_all_machine_ips(self)
+            except Exception:
+                log.exception("toggles machine-IP refresh failed")
+            await asyncio.sleep(TOGGLES_INTERVAL_S)
+
+    async def refresh_machine_ip(self, repo_id: str) -> str | None:
+        """Update one service's "this machine" testers entry now (call before each verify). None: no prod config or
+        the service is unreachable.
+        Nothing calls this yet: the verify stage (a later ticket of #114) must call it before each verify."""
+        ctx = self.get(repo_id)
+        return await asyncio.to_thread(toggles_mod.refresh_machine_ip, ctx)
+
     async def _check_profile(self, ctx: RepoContext) -> None:
         runtime = ctx.runtime
         if runtime is None or not getattr(runtime, "is_owner", False):
@@ -478,6 +499,8 @@ class Hub:
             self._health_task = asyncio.create_task(self._health_loop(), name="mifal-hub-health")
         if self._profile_task is None:
             self._profile_task = asyncio.create_task(self._profile_loop(), name="mifal-hub-profile")
+        if self._toggles_task is None:
+            self._toggles_task = asyncio.create_task(self._toggles_loop(), name="mifal-hub-toggles")
         self.bus.repos()
         await self.updater.finish_restart()
         self.updater.start()
@@ -497,11 +520,11 @@ class Hub:
         self._started = False
         await self.updater.stop()
         await self.chat.stop()
-        for task in (self._health_task, self._profile_task, self._kick):
+        for task in (self._health_task, self._profile_task, self._toggles_task, self._kick):
             if task is not None:
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
-        self._health_task = self._profile_task = self._kick = None
+        self._health_task = self._profile_task = self._toggles_task = self._kick = None
         async with self._lock:
             self._started = False
             for repo_id in list(self._contexts):
