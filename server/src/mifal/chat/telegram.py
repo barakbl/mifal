@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import html
 import json
 import logging
 import math
@@ -15,7 +16,7 @@ import urllib.request
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from .base import ChatService, IncomingMessage, MessageHandler
+from .base import ChatService, IncomingMessage, MessageHandler, Reply
 
 log = logging.getLogger("mifal.chat.telegram")
 
@@ -74,6 +75,12 @@ def split_message(text: str, limit: int = MAX_MESSAGE) -> list[str]:
     if text:
         out.append(text)
     return out
+
+
+def _html(text: str) -> str:
+    """Escaped text with the first line (the screen title) in bold."""
+    head, sep, rest = text.partition("\n")
+    return f"<b>{html.escape(head)}</b>{sep}{html.escape(rest)}"
 
 
 def make_transport(token: str) -> Transport:
@@ -139,6 +146,28 @@ class TelegramService(ChatService):
         for chunk in split_message(text):
             await asyncio.to_thread(self._transport, "sendMessage", {"chat_id": chat_id, "text": chunk}, 15.0)
 
+    async def send_reply(self, incoming: IncomingMessage, reply: Reply) -> None:
+        """Text with an inline keyboard. A tapped button's message is edited in place (falls back to a new one)."""
+        chunks = split_message(reply.text)
+        for chunk in chunks[:-1]:
+            await self.send(incoming.chat_id, chunk)
+        params: dict[str, Any] = {
+            "chat_id": incoming.chat_id, "text": _html(chunks[-1]), "parse_mode": "HTML",
+            "reply_markup": {"inline_keyboard": [
+                [{"text": b.label, "callback_data": b.data} for b in row] for row in reply.buttons
+            ]},
+        }
+        if incoming.callback is not None and incoming.message_id is not None and len(chunks) == 1:
+            try:
+                await asyncio.to_thread(
+                    self._transport, "editMessageText", {**params, "message_id": incoming.message_id}, 15.0)
+                return
+            except TelegramError as exc:
+                if "not modified" in str(exc):
+                    return  # the same screen was tapped again
+                log.info("telegram edit failed, sending a new message: %s", str(exc)[:80])
+        await asyncio.to_thread(self._transport, "sendMessage", params, 15.0)
+
     def _blocked_for(self) -> float:
         """Seconds left of a rate-limit wait for this token (0 when none)."""
         until = _BLOCKED_UNTIL.get(self._key)
@@ -193,7 +222,7 @@ class TelegramService(ChatService):
                     continue
                 updates = await asyncio.to_thread(
                     self._transport, "getUpdates",
-                    {"offset": self._offset, "timeout": self._poll_timeout, "allowed_updates": ["message"]},
+                    {"offset": self._offset, "timeout": self._poll_timeout, "allowed_updates": ["message", "callback_query"]},
                     self._poll_timeout + 10.0,
                 )
                 self._ok()
@@ -218,6 +247,10 @@ class TelegramService(ChatService):
         uid = upd.get("update_id")
         if isinstance(uid, int):
             self._offset = max(self._offset, uid + 1)  # advance first: a poison update is never replayed
+        cq = upd.get("callback_query")
+        if isinstance(cq, dict):
+            await self._dispatch_callback(cq)
+            return
         msg = upd.get("message")
         if not isinstance(msg, dict) or not isinstance(msg.get("text"), str):
             return
@@ -225,11 +258,36 @@ class TelegramService(ChatService):
         if not isinstance(sender, dict) or not isinstance(chat, dict) or "id" not in sender or "id" not in chat:
             return
         log.info("telegram update from sender %s", sender["id"])  # the id only, never the text
-        incoming = IncomingMessage(self.name, str(chat["id"]), str(sender["id"]), msg["text"])
+        await self._handle(IncomingMessage(self.name, str(chat["id"]), str(sender["id"]), msg["text"]))
+
+    async def _dispatch_callback(self, cq: dict[str, Any]) -> None:
+        sender, msg = cq.get("from"), cq.get("message")
+        data = cq.get("data")
+        try:
+            if cq.get("id") is not None:  # always stop the button's spinner, even when the rest fails
+                await asyncio.to_thread(self._transport, "answerCallbackQuery", {"callback_query_id": cq["id"]}, 15.0)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            log.info("telegram answerCallbackQuery failed: %s", type(exc).__name__)
+        chat = msg.get("chat") if isinstance(msg, dict) else None
+        if (not isinstance(sender, dict) or not isinstance(chat, dict) or "id" not in sender or "id" not in chat
+                or not isinstance(data, str)):
+            return
+        log.info("telegram button from sender %s", sender["id"])  # the id only, never the data
+        mid = msg.get("message_id")
+        await self._handle(IncomingMessage(
+            self.name, str(chat["id"]), str(sender["id"]), "", callback=data,
+            message_id=mid if isinstance(mid, int) else None,
+        ))
+
+    async def _handle(self, incoming: IncomingMessage) -> None:
         assert self._handler is not None
         try:
             reply = await self._handler(incoming)
-            if reply:
+            if isinstance(reply, Reply):
+                await self.send_reply(incoming, reply)
+            elif reply:
                 await self.send(incoming.chat_id, reply)
         except asyncio.CancelledError:
             raise

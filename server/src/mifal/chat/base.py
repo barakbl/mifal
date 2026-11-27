@@ -15,10 +15,26 @@ class IncomingMessage:
     chat_id: str  # where to reply
     user_id: str  # who wrote it (what the allow-list holds)
     text: str
+    callback: str | None = None  # the data of a tapped button (then `text` is empty)
+    message_id: int | None = None  # the message the tapped button sits on
 
 
-#: returns the reply text, or None for "say nothing"
-MessageHandler = Callable[[IncomingMessage], Awaitable[str | None]]
+@dataclass(frozen=True)
+class Button:
+    label: str
+    data: str  # callback data, at most 64 bytes (Telegram's limit)
+
+
+@dataclass(frozen=True)
+class Reply:
+    """A text plus rows of buttons; a service without buttons just sends the text."""
+
+    text: str
+    buttons: tuple[tuple[Button, ...], ...] = ()
+
+
+#: returns the reply (text or text with buttons), or None for "say nothing"
+MessageHandler = Callable[[IncomingMessage], Awaitable["str | Reply | None"]]
 
 
 class ChatService(ABC):
@@ -51,6 +67,11 @@ class ChatService(ABC):
 
     @abstractmethod
     async def send(self, chat_id: str, text: str) -> None: ...
+
+    async def send_reply(self, incoming: IncomingMessage, reply: Reply) -> None:
+        """Send a reply with buttons (for a tapped button, `incoming.message_id` is the message to replace).
+        Services without buttons send the text."""
+        await self.send(incoming.chat_id, reply.text)
 
 
 #: factory(env) -> service, or None when it cannot run (e.g. no token). `env` is the merged process + dotenv mapping.

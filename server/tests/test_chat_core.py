@@ -6,7 +6,7 @@ import pytest
 from api_helpers import R, ctx_of
 from test_api_integration import live, wait_for  # noqa: F401  (fixture)
 
-from mifal.chat.base import IncomingMessage
+from mifal.chat.base import IncomingMessage, Reply
 from mifal.chat.core import HELP
 
 ALLOWED = "111"
@@ -21,6 +21,11 @@ def chat(live, monkeypatch):
         msg = IncomingMessage("telegram", "c1", user, text)
         return live.portal.call(hub.chat.controller.handle, msg)
 
+    def tap(data: str, user: str = ALLOWED):
+        msg = IncomingMessage("telegram", "c1", user, "", callback=data, message_id=1)
+        return live.portal.call(hub.chat.controller.handle, msg)
+
+    say.tap = tap
     return say
 
 
@@ -88,3 +93,55 @@ def test_retry_failed_run_and_errors(live, chat):
     wait_for(lambda: any(r["status"] == "succeeded" for r in live.get(f"{R}/runs?ticket=3").json()))
     assert "only failed or cancelled" in chat("/retry 3")
     assert "succeeded" in chat("/status 3")
+
+
+def _data(reply: Reply) -> list[str]:
+    return [b.data for row in reply.buttons for b in row]
+
+
+def test_start_shows_the_main_menu_buttons(chat):
+    reply = chat("/start")
+    assert isinstance(reply, Reply) and reply.text.startswith("🏭 mifal")
+    assert {"r", "w", "s", "n", "h"} <= set(_data(reply))
+    assert _data(chat.tap("m")) == _data(reply)
+
+
+def test_every_sub_screen_has_an_exit_button(live, chat):
+    chat("/repo test")
+    live.post(f"{R}/sync")
+    for data in ("r", "w", "s", "n", "h", "t:1", "t:3", "w:0", "s:0"):
+        reply = chat.tap(data)
+        assert isinstance(reply, Reply), data
+        assert "m" in _data(reply), data
+        assert all(len(d.encode()) <= 64 for d in _data(reply))
+
+
+def test_workflows_screen_has_a_button_per_workflow(live, chat):
+    chat("/repo test")
+    live.post(f"{R}/sync")
+    reply = chat.tap("w")
+    wf = [d for d in _data(reply) if d.startswith("w:")]
+    assert wf == ["w:0"]
+    assert "Backlog 2" in chat.tap("w:0").text
+
+
+def test_repo_button_selects_the_repo_and_shows_the_menu(chat):
+    reply = chat.tap("r")
+    assert "r:0" in _data(reply)
+    picked = chat.tap("r:0")
+    assert "Working on test" in picked.text
+    assert "no repo chosen" not in picked.text
+
+
+def test_stale_button_falls_back_to_the_main_menu(chat):
+    assert _data(chat.tap("zzz")) == _data(chat("/start"))
+
+
+def test_unauthorised_tap_is_rejected(chat):
+    assert chat.tap("m", user="999").startswith("Not authorized")
+
+
+def test_retry_buttons_run_the_action(live, chat):
+    chat("/repo test")
+    reply = chat.tap("a:3:r")
+    assert isinstance(reply, Reply) and "m" in _data(reply) and "has no" in reply.text.lower()
