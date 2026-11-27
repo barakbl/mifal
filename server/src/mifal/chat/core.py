@@ -19,14 +19,14 @@ from ..runtime.engine import WorkflowInactive
 from ..runtime.ports import GitHubError
 from ..schemas import BoardCard, CreateIssueRequest, RunSummary
 from ..settings import get_setting, set_setting
-from .base import IncomingMessage
+from .base import Button, IncomingMessage, Reply
 
 if TYPE_CHECKING:
     from ..hub import Hub, RepoContext
 
 log = logging.getLogger("mifal.chat")
 
-HELP = """mifal chat commands:
+HELP = """mifal chat: tap the buttons of /start, or use the commands:
 /repos - list repos
 /repo <id> - choose the repo to work on
 /status - tasks of the chosen repo
@@ -38,6 +38,20 @@ HELP = """mifal chat commands:
 /help - this text"""
 
 MAX_LIST = 15
+EXIT = Button("⬅️ Exit", "m")
+
+
+def _rows(*rows: list[Button]) -> tuple[tuple[Button, ...], ...]:
+    return tuple(tuple(r) for r in rows if r)
+
+
+def _label(text: str, limit: int = 40) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _int(raw: str) -> int | None:
+    """An ASCII-digit number (str.isdigit also accepts digits like '²' that int() rejects)."""
+    return int(raw) if raw.isascii() and raw.isdigit() and len(raw) <= 9 else None
 
 
 def _cmd(text: str) -> tuple[str, str]:
@@ -64,12 +78,19 @@ class ChatController:
 
     # ---- entry point ---------------------------------------------------------------------------
 
-    async def handle(self, msg: IncomingMessage) -> str | None:
+    async def handle(self, msg: IncomingMessage) -> str | Reply | None:
         if msg.user_id not in self._allowed(msg.service):
             log.warning("chat: rejected %s user %s", msg.service, msg.user_id)
             return f"Not authorized (your {msg.service.capitalize()} ID: {msg.user_id})"
+        if msg.callback is not None:
+            return await self._callback(msg, msg.callback)
         cmd, arg = _cmd(msg.text)
         try:
+            pending = self._take_pending_new(msg)
+            if pending and not cmd and arg:  # the next plain message after "New task" is the title
+                return await self._new(msg, arg)
+            if cmd in ("start", "menu"):
+                return await self._menu(msg)
             if cmd == "repos":
                 return await self._repos(msg)
             if cmd == "repo":
@@ -90,7 +111,20 @@ class ChatController:
             return str(exc.detail)
         except WorkflowInactive as exc:
             return str(exc)
-        return HELP
+        if cmd == "help":
+            return self._exit(HELP)
+        return await self._menu(msg, "I didn't understand that. Pick a button, or send /help for the commands.")
+
+    def _pending_key(self, msg: IncomingMessage) -> str:
+        return f"chat_new:{msg.service}:{msg.user_id}"
+
+    def _take_pending_new(self, msg: IncomingMessage) -> bool:
+        """Whether "New task" was tapped before this message; clears the flag either way."""
+        engine = home_engine(self.hub.home)
+        if not get_setting(engine, self._pending_key(msg)):
+            return False
+        set_setting(engine, self._pending_key(msg), False)
+        return True
 
     # ---- selected repo -------------------------------------------------------------------------
 
@@ -131,20 +165,186 @@ class ChatController:
             lines.append(f"{mark} {r.id} - {r.name}{note}")
         return "Repos:\n" + "\n".join(lines) + "\n\nChoose one with /repo <id>."
 
-    # ---- status --------------------------------------------------------------------------------
+    # ---- buttons -------------------------------------------------------------------------------
 
-    async def _status(self, msg: IncomingMessage, arg: str) -> str:
+    def _header(self, msg: IncomingMessage) -> str:
+        repo_id = self._selected_id(msg)
+        if repo_id is None:
+            return "🏭 mifal · no repo chosen"
+        ctx = self.hub.get(repo_id)
+        state = ctx.runtime.status().state if ctx.runtime else "runtime disabled"
+        return f"🏭 mifal · {ctx.id} · {state}"
+
+    async def _menu(self, msg: IncomingMessage, note: str = "") -> Reply:
+        repo_id = self._selected_id(msg)
+        text = self._header(msg)
+        if note:
+            text += "\n\n" + note
+        if repo_id is None:
+            text += "\n\nChoose a repo to start."
+        else:
+            text += "\n\nWhat do you want to do?"
+        row1 = [Button("📦 Repos", "r"), Button("🔀 Workflows", "w"), Button("📊 Status", "s")]
+        row2 = [Button("➕ New task", "n")]
+        if repo_id is not None and merge_manager.enabled(self.hub.get(repo_id).project):
+            row2.append(Button("🔗 Merge", "g"))
+        row2.append(Button("❓ Help", "h"))
+        return Reply(text, _rows(row1, row2))
+
+    def _exit(self, text: str, *rows: list[Button]) -> Reply:
+        return Reply(text, _rows(*rows, [EXIT]))
+
+    async def _callback(self, msg: IncomingMessage, data: str) -> Reply | str:
+        try:
+            if data != "n":
+                self._take_pending_new(msg)
+            return await self._screen(msg, data)
+        except (RepoNotFound, RepoUnavailable) as exc:
+            return self._exit(str(exc) or "That repo is not available.")
+        except HTTPException as exc:
+            if exc.status_code == 409:  # no repo chosen
+                return self._exit("Choose a repo first.", [Button("📦 Repos", "r")])
+            return self._exit(str(exc.detail), [Button("📦 Repos", "r")])
+        except WorkflowInactive as exc:
+            return self._exit(str(exc))
+
+    async def _screen(self, msg: IncomingMessage, data: str) -> Reply:
+        kind, *args = data.split(":")
+        arg = args[0] if args else ""
+        if kind == "r":
+            return await self._repos_screen(msg, arg)
+        if kind == "w":
+            return await self._status_screen(msg, "Workflows", arg, per_workflow=True)
+        if kind == "s":
+            return await self._status_screen(msg, "Status", arg, per_workflow=False)
+        number = _int(arg)
+        if kind == "t" and number is not None:
+            back = _int(args[1]) if len(args) > 1 else None
+            return await self._task_screen(msg, number, back)
+        if kind == "c" and len(args) == 2 and number is not None:
+            return await self._confirm(msg, number, args[1])
+        if kind == "a" and len(args) == 2 and number is not None:
+            return await self._action(msg, number, args[1])
+        if kind == "g" and not arg:
+            ctx = self._ctx(msg)
+            if not merge_manager.enabled(ctx.project):
+                return self._exit(merge_manager.OFF_MESSAGE)
+            return self._exit("🔗 Merge\n\nCheck every finished PR for conflicts and merge it.",
+                              [Button("🔗 Merge all", "c:0:g")])
+        if kind == "n":
+            set_setting(home_engine(self.hub.home), self._pending_key(msg), True)
+            return self._exit("➕ New task\n\nSend the title as your next message. Extra lines become the "
+                              "description. Tap Exit to cancel.")
+        if kind == "h":
+            return self._exit(HELP)
+        return await self._menu(msg)  # "m", or a stale/unknown button
+
+    async def _repos_screen(self, msg: IncomingMessage, arg: str) -> Reply:
+        repos = self.hub.summaries().repos
+        index = _int(arg)
+        if index is not None and index < len(repos):
+            ctx = self.hub.get(repos[index].id)
+            set_setting(home_engine(self.hub.home), self._key(msg), ctx.id)
+            return await self._menu(msg, f"Working on {ctx.id} ({ctx.name}).")
+        if not repos:
+            return self._exit("📦 Repos\n\nNo repos are registered in mifal.")
+        chosen = self._selected_id(msg)
+        rows = []
+        for i, r in enumerate(repos):
+            note = "" if r.state == "ok" else f" [{r.state}]"
+            rows.append([Button(_label(f"{'✅ ' if r.id == chosen else ''}{r.id} - {r.name}{note}"), f"r:{i}")])
+        return self._exit("📦 Repos\n\nTap a repo to work on it.", *rows)
+
+    async def _status_screen(self, msg: IncomingMessage, title: str, arg: str, per_workflow: bool) -> Reply:
         ctx = self._ctx(msg)
         runtime = ctx.runtime
+        header = self._header(msg)
         if runtime is None:
-            return f"{ctx.id}: the runtime is disabled."
-        if arg:
-            return await self._issue_status(ctx, arg)
+            return self._exit(f"{header}\n\nThe runtime is disabled.")
         active = runtime.active_workflows()
         if not active:
-            return f"{ctx.id}: no workflow is active."
-        out = [f"{ctx.id} ({runtime.status().state})"]
-        for wf in active:
+            return self._exit(f"{header}\n\nNo workflow is active.")
+        only = _int(arg)
+        boards = await self._boards(ctx, only)
+        if per_workflow and (only is None or not boards):  # one button per workflow
+            note = "" if only is None else "That workflow is no longer active.\n\n"
+            if only is not None:
+                boards = await self._boards(ctx)
+            rows = [[Button(_label(f"{name} ({summary})"), f"w:{i}")] for i, name, summary, _ in boards]
+            return self._exit(f"{header}\n\n🔀 Workflows\n\n{note}Tap a workflow to see its tasks.", *rows)
+        lines = [header, "", f"📊 {title}" if not per_workflow else f"🔀 {boards[0][1]}"]
+        rows: list[list[Button]] = []
+        shown = 0
+        for _, name, summary, interesting in boards:
+            lines += ["", f"{name}: {summary}"] if not per_workflow else ["", summary]
+            for c in interesting[:MAX_LIST]:
+                state = c.run.status if c.run else c.column
+                back = f":{boards[0][0]}" if per_workflow else ""
+                rows.append([Button(_label(f"#{c.number} {c.title} · {state}"), f"t:{c.number}{back}")])
+                shown += 1
+            if len(interesting) > MAX_LIST:
+                lines.append(f"... and {len(interesting) - MAX_LIST} more")
+        if shown:
+            lines += ["", "Tap a task for its actions."]
+        if per_workflow:
+            rows.append([Button("🔀 Workflows", "w")])
+        return self._exit("\n".join(lines), *rows)
+
+    async def _task_screen(self, msg: IncomingMessage, number: int, back: int | None = None) -> Reply:
+        ctx = self._ctx(msg)
+        runs = ctx.runtime.index.list(ticket=str(number), limit=1) if ctx.runtime else []
+        title = runs[0].issue.title if runs and runs[0].issue else ""
+        text = _run_text(runs[0], with_title=False) if runs else "No runs yet."
+        head = f"📋 Task #{number} {title}".strip()
+        row1 = []
+        if runs and runs[0].status in ("failed", "cancelled"):
+            row1 = [Button("🔁 Retry", f"a:{number}:r"), Button("♻️ From scratch", f"c:{number}:s")]
+        row2 = []
+        if merge_manager.enabled(ctx.project):
+            row2 = [Button("👀 Mark reviewed", f"a:{number}:v"), Button("🔗 Merge", f"c:{number}:g")]
+        nav = [Button("🔀 Workflow", f"w:{back}")] if back is not None else [Button("📊 Status", "s")]
+        return self._exit(f"{head}\n\n{text}", row1, row2, nav)
+
+    async def _confirm(self, msg: IncomingMessage, number: int, act: str) -> Reply:
+        if act == "s":
+            text = f"♻️ Restart #{number}?\n\nThis starts over and discards the run's progress."
+            yes, cancel = Button("Yes, restart", f"a:{number}:s"), Button("Cancel", f"t:{number}")
+        elif act == "g":
+            what = f"#{number}" if number else "every finished PR"
+            text = f"🔗 Merge {what}?\n\nThe PR is merged and cannot be undone from here."
+            yes = Button("Yes, merge", f"a:{number}:g")
+            cancel = Button("Cancel", f"t:{number}" if number else "g")
+        else:
+            return await self._menu(msg)
+        return self._exit(text, [yes, cancel])
+
+    async def _action(self, msg: IncomingMessage, number: int, act: str) -> Reply:
+        extra: list[Button] = []
+        if act == "r":
+            title, text = f"🔁 Retry #{number}", await self._retry(msg, f"{number}")
+        elif act == "s":
+            title, text = f"♻️ Restart #{number}", await self._retry(msg, f"{number} scratch")
+        elif act == "v":
+            title, text = f"👀 Review #{number}", await self._reviewed(msg, str(number), hint=False)
+            if "marked as reviewed" in text:
+                extra = [Button(f"🔗 Merge #{number}", f"c:{number}:g")]
+        elif act == "g":
+            title = f"🔗 Merge #{number}" if number else "🔗 Merge all"
+            text = await self._merge(msg, str(number) if number else "")
+        else:
+            return await self._menu(msg)
+        back = [Button(f"📋 Task #{number}", f"t:{number}")] if number else []
+        return self._exit(f"{title}\n\n{text}", extra, back)
+
+    # ---- status --------------------------------------------------------------------------------
+
+    async def _boards(self, ctx: RepoContext, only: int | None = None) -> list[tuple[int, str, str, list[BoardCard]]]:
+        """(index, name, counts summary, running/failed cards) per active workflow (only #only when given)."""
+        runtime = ctx.runtime
+        out = []
+        for i, wf in enumerate(runtime.active_workflows() if runtime else []):
+            if only is not None and only != i:
+                continue
             try:
                 board = await asyncio.to_thread(board_mod.build_board, ctx.project, ctx.engine, runtime, wf.id)
             except WorkflowInactive:
@@ -154,9 +354,23 @@ class ChatController:
                 counts[card.column] = counts.get(card.column, 0) + 1
             titles = {c.id: c.title for c in board.columns}
             summary = ", ".join(f"{titles.get(k, k)} {n}" for k, n in counts.items() if n)
-            out.append(f"\n{wf.name or wf.id}: {summary or 'no tasks'}")
             interesting = [c for c in board.cards if c.column == "failed" or (c.run and c.run.status in
                            ("running", "queued", "waiting"))]
+            out.append((i, wf.name or wf.id, summary or "no tasks", interesting))
+        return out
+
+    async def _status(self, msg: IncomingMessage, arg: str) -> str:
+        ctx = self._ctx(msg)
+        runtime = ctx.runtime
+        if runtime is None:
+            return f"{ctx.id}: the runtime is disabled."
+        if arg:
+            return await self._issue_status(ctx, arg)
+        if not runtime.active_workflows():
+            return f"{ctx.id}: no workflow is active."
+        out = [f"{ctx.id} ({runtime.status().state})"]
+        for _, name, summary, interesting in await self._boards(ctx):
+            out.append(f"\n{name}: {summary}")
             out += [_card_line(c) for c in interesting[:MAX_LIST]]
             if len(interesting) > MAX_LIST:
                 out.append(f"... and {len(interesting) - MAX_LIST} more")
@@ -236,7 +450,7 @@ class ChatController:
             return f"#{only} has no finished PR to merge on an active board."
         return "\n".join(out)
 
-    async def _reviewed(self, msg: IncomingMessage, arg: str) -> str:
+    async def _reviewed(self, msg: IncomingMessage, arg: str, hint: bool = True) -> str:
         if not arg.strip():
             return "Usage: /reviewed <n>"
         number = _number(arg)
@@ -257,7 +471,7 @@ class ChatController:
         except GitHubError as exc:
             return f"GitHub could not read the PR of #{number}: {exc}"
         ctx.bus.board()
-        return f"#{number} is marked as reviewed. Send /merge {number} to merge it."
+        return f"#{number} is marked as reviewed." + (f" Send /merge {number} to merge it." if hint else "")
 
 
 def _number(raw: str) -> int:
@@ -267,9 +481,10 @@ def _number(raw: str) -> int:
     return int(raw)
 
 
-def _run_text(run: RunSummary) -> str:
+def _run_text(run: RunSummary, with_title: bool = True) -> str:
     title = run.issue.title if run.issue else ""
-    lines = [f"#{run.ticket} {title}".strip(), f"Run {run.seq}: {run.status}"]
+    lines = [f"#{run.ticket} {title}".strip()] if with_title else []
+    lines.append(f"Run {run.seq}: {run.status}")
     if run.current:
         lines.append("Now: " + ", ".join(run.current))
     if run.waiting_step:

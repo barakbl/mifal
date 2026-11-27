@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-from mifal.chat.base import IncomingMessage
+from mifal.chat.base import Button, IncomingMessage, Reply
 from mifal.chat.telegram import MAX_MESSAGE, TelegramError, TelegramService, make_transport, split_message
 
 
@@ -23,7 +23,7 @@ class Fake:
 
     def __call__(self, method, params, timeout):
         self.calls.append((method, dict(params)))
-        if method == "sendMessage":
+        if method in ("sendMessage", "editMessageText", "answerCallbackQuery"):
             return {}
         if not self.batches:
             time.sleep(0.02)  # idle poll
@@ -301,3 +301,62 @@ async def _updates_are_logged_by_sender_id_only(caplog):
     await _until(lambda: done)
     await svc.stop()
     assert "4242" in caplog.text and "my secret text" not in caplog.text
+
+
+def _callback(uid: int, data: str, mid: int = 55) -> dict:
+    return {"update_id": uid, "callback_query": {
+        "id": "cb1", "from": {"id": 7}, "data": data, "message": {"message_id": mid, "chat": {"id": 7}}}}
+
+
+def test_button_tap_is_answered_and_edits_the_message_with_a_keyboard():
+    asyncio.run(_button_tap())
+
+
+async def _button_tap():
+    t = Fake([[_callback(20, "w")]])
+    seen: list[IncomingMessage] = []
+
+    async def handler(m):
+        seen.append(m)
+        return Reply("Title <b>\nA <task>", ((Button("One", "w:0"), Button("Two", "w:1")), (Button("Exit", "m"),)))
+
+    svc = TelegramService("tok", transport=t, backoff_start=0.01)
+    await svc.start(handler)
+    await _until(lambda: any(c[0] == "editMessageText" for c in t.calls))
+    await svc.stop()
+    assert seen[0] == IncomingMessage("telegram", "7", "7", "", callback="w", message_id=55)
+    assert [p["allowed_updates"] for m, p in t.calls if m == "getUpdates"][0] == ["message", "callback_query"]
+    assert ("answerCallbackQuery", {"callback_query_id": "cb1"}) in t.calls
+    edit = next(p for m, p in t.calls if m == "editMessageText")
+    assert edit["message_id"] == 55 and edit["parse_mode"] == "HTML"
+    assert edit["text"] == "<b>Title &lt;b&gt;</b>\nA &lt;task&gt;"
+    assert edit["reply_markup"]["inline_keyboard"] == [
+        [{"text": "One", "callback_data": "w:0"}, {"text": "Two", "callback_data": "w:1"}],
+        [{"text": "Exit", "callback_data": "m"}]]
+
+
+def test_reply_to_a_message_sends_and_long_text_puts_the_keyboard_on_the_last_chunk():
+    asyncio.run(_long_reply())
+
+
+async def _long_reply():
+    t = Fake([])
+    svc = TelegramService("tok", transport=t)
+    await svc.send_reply(IncomingMessage("telegram", "7", "7", "/start"),
+                         Reply("T\n" + ("x" * 100 + "\n") * 80, ((Button("Exit", "m"),),)))
+    sent = [p for m, p in t.calls if m == "sendMessage"]
+    assert len(sent) >= 2 and all("reply_markup" not in p for p in sent[:-1]) and "reply_markup" in sent[-1]
+    assert "<b>" not in sent[-1]["text"]  # a split reply has no title in its last chunk
+    assert not any(m == "editMessageText" for m, _ in t.calls)
+
+
+def test_escaping_never_pushes_a_chunk_over_the_limit():
+    async def run():
+        t = Fake([])
+        svc = TelegramService("tok", transport=t)
+        await svc.send_reply(IncomingMessage("telegram", "7", "7", "/start"),
+                             Reply("T\n" + "&" * 3000, ((Button("Exit", "m"),),)))
+        return [p for m, p in t.calls if m == "sendMessage"]
+
+    sent = asyncio.run(run())
+    assert len(sent) == 1 and len(sent[0]["text"]) <= 4096 and "parse_mode" not in sent[0]
