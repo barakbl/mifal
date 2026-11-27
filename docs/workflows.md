@@ -150,9 +150,11 @@ it as approved. Empty or absent = always run. Seed workflows (`seeds/templates/d
 tailored graph) set `paths: ["web/**"]` on the UI and UX reviewers only; Code, Security and Docs review always run.
 
 **Docs.** The Coder does not edit `README.md` or `docs/`; the release workflow updates them. The
-`dev` template's Docs review (`agent-docs.md`) only flags docs the diff itself edits or breaks. It only comments: it always approves and
-reports stale or missing docs as `nice_to_have` findings, so it never sends the task back to the Coder.
-Existing workflows are not rewritten. Reviewers that read too little are retried, see `docs/phase2.md` §6.
+`dev` template's Docs review (`agent-docs.md`) only flags docs the diff itself edits or breaks. It only comments:
+it always approves and reports them as `nice_to_have` findings, so it never sends the task back to the Coder.
+Existing workflows are not rewritten. Seed agents are written only if absent, so a repo that was initialised
+earlier keeps its old `agent-coder.md`, `agent-docs.md` and `agent-release.md` (old Coder still edits docs, old
+Release writer only edits `CHANGELOG.md`). Update those files in `.mifal/agents/` by hand to pick up this change. Reviewers that read too little are retried, see `docs/phase2.md` §6.
 
 ## Dependencies (task waits for other tasks)
 An issue can wait for others using GitHub's own **"blocked by"** relationship (issue page → Relationships → "Mark as
