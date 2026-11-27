@@ -11,6 +11,7 @@ dependencies = [
     "pyyaml>=6.0",
     "typer>=0.12",
     "claude-agent-sdk>=0.2.183",
+    "playwright>=1.65.2",
 ]
 
 [project.scripts]

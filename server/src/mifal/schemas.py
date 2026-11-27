@@ -680,6 +680,7 @@ class StepFiles(BaseModel):
     planner: str | None = None  # phase 5: planner.json
     research: str | None = None  # phase 5: research.json
     review: str | None = None  # phase 5: review.json
+    smoke: str | None = None  # smoke.json (docs/smoke.md)
 
 
 class ResearchAgentRecord(BaseModel):

@@ -14,12 +14,13 @@ import { DiffView } from './DiffView'
 import { useStepDetail, useStepFile } from './hooks'
 import { availableTabs, defaultTab, reasonTitle, stepIdFromHash, type StepTab } from './lib/model'
 import { RepairView } from './RepairView'
+import { SmokeView } from './SmokeView'
 import { PlannerView, ResearchView, ReviewStepView } from './StepSections'
 import { TraceView } from './TraceView'
 import { VerdictView } from './VerdictView'
 
 const TAB_LABEL: Record<StepTab, string> = {
-  output: 'Output', trace: 'Trace', diff: 'Diff', verdict: 'Verdict', result: 'Result', log: 'Log', prompt: 'Prompt',
+  output: 'Output', trace: 'Trace', diff: 'Diff', verdict: 'Verdict', result: 'Result', log: 'Log', prompt: 'Prompt', smoke: 'Smoke',
 }
 
 function FileText({ ticket, seq, step, name, children }: { ticket: string; seq: number; step: string; name: string; children: (text: string) => React.ReactNode }) {
@@ -145,6 +146,9 @@ export const StepDetailPanel = memo(function StepDetailPanel({ ticket, seq, step
           </TabsContent>
           <TabsContent value="result" className="pt-1">
             {q.isPending ? <Skeleton className="h-24 w-full" /> : d?.result ? <CheckResultView result={d.result} /> : <p className="text-sm text-muted-foreground">No result yet.</p>}
+          </TabsContent>
+          <TabsContent value="smoke" className="pt-1">
+            <SmokeView ticket={ticket} seq={seq} step={step.id} />
           </TabsContent>
           <TabsContent value="log" className="pt-1">
             <LogView ticket={ticket} seq={seq} step={step.id} files={step.files} />

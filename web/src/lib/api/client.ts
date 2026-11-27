@@ -172,6 +172,9 @@ export const api = {
     if (!res.ok) throw new HttpError(res.status, res.statusText)
     return res.text()
   },
+  /** URL of a (binary) step file such as a smoke artifact */
+  stepFileUrl: (repo: string, ticket: string, seq: number, step: string, name: string) =>
+    r(repo, `/runs/${enc(ticket)}/${seq}/steps/${enc(step)}/files/${name.split('/').map(enc).join('/')}`),
   getRuntime: (repo: string) => req<RuntimeStatus>('GET', r(repo, '/runtime')),
   pauseRuntime: (repo: string) => req<RuntimeStatus>('POST', r(repo, '/runtime/pause')),
   resumeRuntime: (repo: string) => req<RuntimeStatus>('POST', r(repo, '/runtime/resume')),
