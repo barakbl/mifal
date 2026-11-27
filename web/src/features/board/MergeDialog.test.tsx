@@ -235,12 +235,21 @@ describe('card merge badge', () => {
     expect(screen.queryByTestId('mark-reviewed-7')).toBeNull()
   })
 
-  it('shows a failed merge with the reason and a merging badge with a spinner', () => {
-    const failed = renderCard({ merge_state: 'merge_failed', merge_detail: 'Merge failed: the rebase could not resolve the merge conflict. README.md' })
+  it('shows a failed merge with the reason as visible text', () => {
+    renderCard({ merge_state: 'merge_failed', merge_detail: 'Merge failed: the rebase could not resolve the merge conflict. README.md' })
     const badge = screen.getByTestId('merge-state-7')
     expect(badge).toHaveTextContent('Merge failed')
     expect(badge).toHaveAttribute('title', expect.stringContaining('README.md'))
-    expect(failed).toBeDefined()
+    expect(screen.getByTestId('merge-detail-7')).toHaveTextContent('README.md')
+  })
+
+  it('shows a merging badge with a spinner and a progress tooltip', () => {
+    renderCard({ merge_state: 'merging', merge_detail: '' })
+    const badge = screen.getByTestId('merge-state-7')
+    expect(badge).toHaveTextContent('Merging')
+    expect(badge).toHaveAttribute('title', expect.stringContaining('Merge in progress'))
+    expect(badge.querySelector('.animate-spin')).not.toBeNull()
+    expect(screen.queryByTestId('merge-detail-7')).toBeNull()
   })
 
   it('shows a pending badge for a PR waiting on CI', () => {

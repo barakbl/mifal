@@ -1,6 +1,6 @@
 # Merging is a stage: PR, rebase, targeted tests, merge
 
-The board's Merge button (and the merge manager's minute tick) no longer merges anything itself. For each task whose
+The merge manager dialog's "Start merging" button (and the minute tick) no longer merges anything itself. For each task whose
 PR passes the manager's gates (review marks, risk rules, not a draft, no failing checks) it starts a **merge stage**:
 one item per task that covers the PR and the merge. The stage lives in `server/src/mifal/merge_stage.py`; the gates stay
 in `merge_manager.py` (`run`, `_decide`).
@@ -29,7 +29,7 @@ in `merge_manager.py` (`run`, `_decide`).
 
 - The card's merge badge: `Merging` (spinner), then `Merged` or `Merge failed`. The badge's tooltip is the stage's
   latest line (`BoardCard.merge_detail`), for example the failed test output.
-- A failed stage also comments on the issue ("mifal could not merge PR #N ... Resolve it by hand, then press Merge on the
+- A failed stage also comments on the issue ("mifal could not merge PR #N ... Resolve it by hand, then press Start merging on the
   board again"). That comment is the notification.
 - The stage record per task is in the `settings` table (`merge_stage`: status, PR head, steps, detail, category, cost).
   A stage that was running when the server stopped is marked failed on the next start (`interrupt_stages`).
@@ -37,8 +37,8 @@ in `merge_manager.py` (`run`, `_decide`).
 ## Retries
 
 A failed stage on a PR head is not started again by the minute tick (it would fail the same way, and the Coder costs
-money). Pressing Merge on the task retries it; so does a new commit on the PR. One stage runs per task at a time.
-The old "wait for running checks" switch is gone from the UI: the stage always waits for the required checks.
+money). Pressing Start merging on the task retries it; so does a new commit on the PR. One stage runs per task at a time.
+The old "wait for running checks" switch is gone from the UI and the stored `wait_for_checks` rule is ignored: the stage always waits for the required checks.
 
 ## Legacy: conflict runs
 
@@ -46,3 +46,11 @@ Earlier versions resolved a conflict with a feedback run of kind `conflict` (the
 Typecheck, Tests and the reviews ran again), and held fresh queued tasks while it was open. Nothing starts those runs
 any more; `FeedbackRef.kind = "conflict"`, its brief and the hold code (`merge_conflict` setting) remain so older run
 records still load and display.
+
+## Safety notes
+
+- After a rebase the review mark moves to the new head only when no conflict had to be resolved. If the Coder edited files
+  to resolve a conflict, the mark is withdrawn and a person reviews the new commit before the stage can merge.
+- The stage merges only the commit it pushed (GitHub rejects the merge if the head moved) and refuses to start while a
+  run of the same task is queued or running (they share the worktree).
+- The targeted tests run the PR's code on the host with the repo's allowed env, like the normal Tests step.

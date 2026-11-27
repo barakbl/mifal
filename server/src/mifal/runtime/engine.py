@@ -851,6 +851,7 @@ class Runtime:
             r for r in self.index.active()
             if (r.ticket, r.seq) not in self._run_tasks and not self._blocked(r, rows)
             and not (held and self._fresh_issue_run(r))
+            and not (r.ticket.isdigit() and self.merge_stage_active(int(r.ticket)))  # the stage owns the worktree
         ]
         wanted = min(len(candidates), room)
         if wanted <= 0:

@@ -264,6 +264,7 @@ def build_commands(base_command: str, tests: list[str]) -> list[ShellCommand]:
             continue
         prefix = f"{cwd}/" if cwd else ""
         local = [t[len(prefix):] for t in tests if t.startswith(prefix)]
+        local = [t for t in local if not t.startswith("-")]  # a file name must never read as an option
         local = [t for t in local if t.endswith(".py")] if kind == "pytest" else [
             t for t in local if t.endswith(_JS_EXTS)]
         if not local:

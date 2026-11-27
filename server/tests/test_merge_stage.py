@@ -25,9 +25,9 @@ def git(cwd: Path, *args: str) -> str:
     return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
 
-def conflicting_pr(live, number: int) -> int:
+def conflicting_pr(live, number: int, level: str = "low") -> int:
     """A PR whose branch changes README.md, `feature.py` and its test, while main changed README.md too: it conflicts."""
-    pr = seed(live, number, "low")
+    pr = seed(live, number, level)
     root = ctx_of(live).project.root
     branch = f"mifal/issue-{number}"
     (root / "tests").mkdir(exist_ok=True)
@@ -201,6 +201,19 @@ def test_a_marked_task_merges_through_the_stage(live, stage_env):
     assert merge_started(live, 305) == {305: "merging"}
     wait_for_stages(live)
     assert state_of(live, pr) == "merged"
+
+
+def test_conflicts_resolved_by_the_coder_withdraw_the_review_mark(live, stage_env):
+    pr = conflicting_pr(live, 306, "medium")
+    engine = ctx_of(live).engine
+    head = fake(live).get_pr(pr).head_sha
+    merge_manager._write_mark(engine, 306, {"pr": pr, "sha": head, "run": 1})
+    set_resolver(live, Resolver("# demo\nfrom main\nfrom the branch\n"))
+    assert merge_started(live, 306) == {306: "merging"}
+    wait_for_stages(live)
+    assert board_card(live, 306)["merge_state"] == "merge_failed"
+    assert stage(live, 306)["category"] == "review"
+    assert merge_manager.review_marks(engine).get(306) is None  # a person has not seen the Coder's edits
 
 
 def test_the_stage_cannot_start_without_the_runtime(live):

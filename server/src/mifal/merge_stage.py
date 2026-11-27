@@ -1,4 +1,4 @@
-"""The merge stage: one item per task covering its PR and the merge (docs/merge-conflicts.md).
+"""The merge stage: one item per task covering its PR and the merge (docs/merge-stage.md).
 
 The board's Merge button (and the minute tick) only start it, `merge_manager.run` after its gates. The stage then:
 
@@ -12,7 +12,7 @@ The board's Merge button (and the minute tick) only start it, `merge_manager.run
 
 Progress and the outcome are kept per task (`merge_manager.stage_records`, plus the board's merge state), so the card
 shows `merging` and then `merged` or `merge_failed` with the reason. A failed stage also comments on the issue.
-Nothing else retries a failed stage on the same PR head: a person resolves it and presses Merge again."""
+Nothing else retries a failed stage on the same PR head: a person resolves it and presses Start merging again."""
 
 from __future__ import annotations
 
@@ -51,6 +51,7 @@ _CATEGORY_TITLE = {
     "checks": "the GitHub checks failed",
     "timeout": "the GitHub checks did not finish in time",
     "blocked": "GitHub does not allow the merge",
+    "review": "the Coder changed the code to resolve conflicts, so the PR needs a new review",
     "error": "the merge stage failed",
 }
 
@@ -89,6 +90,8 @@ class MergeStage:
         self.steps: list[dict[str, str]] = []
         self.cost_usd = 0.0
         self.pushed_at: float | None = None
+        self.pushed_head: str | None = None  # the commit this stage pushed: the only head it may merge afterwards
+        self.rebasing = False  # a rebase is in progress in the worktree (to abort it when cancelled)
         self.worktree: Path = rt.paths.worktree(str(req.number))
         self.dir: Path = rt.paths.ticket_dir(str(req.number)) / "merge"
 
@@ -122,6 +125,8 @@ class MergeStage:
         except StageFailed as f:
             await self._fail(f)
         except asyncio.CancelledError:
+            if self.rebasing:  # do not leave a half-done rebase for the next run in this worktree
+                await asyncio.shield(self._abort_rebase())
             raise  # the server is stopping: the next start marks the stage interrupted (`interrupt_stages`)
         except Exception as exc:  # noqa: BLE001 - a stage must always end with a recorded outcome
             log.exception("merge stage for #%s crashed", self.req.number)
@@ -160,10 +165,16 @@ class MergeStage:
         if git is None:
             raise StageFailed("error", "This project is not a git repository.")
         base, branch = pr.base, pr.head
+        if branch.startswith("-") or base.startswith("-"):
+            raise StageFailed("error", f"Refusing to rebase the branch name {branch!r}.")
         wt = self.worktree
         mark_held = mm._mark_holds(mm.review_marks(self.engine).get(self.req.number), pr, self.req.run_seq)
         self._step("Rebase", "running", f"Rebasing {branch} onto {base}.")
         async with self.rt.git_lock:
+            busy = next((r for r in self.rt.index.active() if r.ticket == str(self.req.number)), None)
+            if busy is not None:
+                raise StageFailed("error", f"Run #{busy.seq} of this task is still {busy.status} and uses the same "
+                                           "worktree. Merge again when it has finished.")
             await self._git(git.fetch, base)
             await self._git(git.fetch, branch)
             await self._git(git.ensure_worktree, wt, branch, f"origin/{base}", False)
@@ -176,6 +187,7 @@ class MergeStage:
             local, remote = await self._git(git.rev_parse, "HEAD", wt), await self._git(git.rev_parse, f"origin/{branch}")
             if local != remote:
                 raise StageFailed("error", f"The local branch {branch} differs from the PR on GitHub. Resolve it by hand.")
+            self.rebasing = True
             conflicted = await self._git(git.rebase, wt, f"origin/{base}")
         rounds = 0
         while conflicted:
@@ -194,14 +206,19 @@ class MergeStage:
             except StageFailed:
                 await self._abort_rebase()
                 raise
+        self.rebasing = False
         self._step("Rebase", "succeeded", f"Rebased onto {base}.")
         await self._run_targeted_tests(base)
         self._step("Push", "running", f"Pushing {branch}.")
         await self._git(git.push, wt, branch, True)  # the lease: a push from anyone else since the fetch wins
         new_head = await self._git(git.rev_parse, "HEAD", wt)
         self.pushed_at = time.monotonic()
-        if mark_held:  # the person reviewed this change; a rebase only moves it onto the new base
+        self.pushed_head = new_head
+        if mark_held and rounds == 0:  # the person reviewed these commits; replaying them only moves them onto the base
             mm._write_mark(self.engine, self.req.number, {"pr": pr.number, "sha": new_head, "run": self.req.run_seq})
+        elif mark_held:  # the Coder wrote part of this head: a person has not seen it
+            mm._write_mark(self.engine, self.req.number, None)
+            self._step("Review", "running", "The Coder resolved conflicts, so the review mark was withdrawn.")
         self._step("Push", "succeeded", f"Pushed {new_head[:7]}.")
 
     async def _abort_rebase(self) -> None:
@@ -304,7 +321,7 @@ class MergeStage:
         self._step("Checks", "running", "Waiting for the required GitHub checks.")
         deadline = time.monotonic() + mm._WAIT_MAX_S
         viewer = await asyncio.to_thread(mm.viewer_login, hub)
-        expected = req.head if self.pushed_at is None else None  # after our push: the head GitHub reports first
+        expected = self.pushed_head or req.head
         while True:
             if not mm.enabled(self.project):  # turned off while it waited: stop quietly, nothing is merged
                 self._step("Checks", "failed", "The merge manager was turned off.")
@@ -313,14 +330,20 @@ class MergeStage:
             rules = mm.get_rules(self.engine, req.workflow_id, viewer)
             try:
                 current = await asyncio.to_thread(hub.get_pr, req.pr)
-                if expected is None:
-                    expected = current.head_sha
                 if current.state == "open" and current.head_sha != expected:
-                    raise StageFailed("error", "A new commit arrived on the PR while the merge waited; review it and "
-                                               "merge again.")
+                    stale = (self.pushed_head is not None and current.head_sha == req.head
+                             and time.monotonic() - (self.pushed_at or 0) < PUSH_GRACE_S)
+                    if not stale:
+                        raise StageFailed("error", "A new commit arrived on the PR while the merge waited; review it "
+                                                   "and merge again.")
+                    self._step("Checks", "running", "Waiting for GitHub to show the pushed commit.")
+                    if time.monotonic() >= deadline:
+                        raise StageFailed("timeout", "GitHub did not show the pushed commit in time.")
+                    await asyncio.sleep(mm._WAIT_INTERVAL_S)
+                    continue
                 outcome, merged = await asyncio.to_thread(
                     mm._decide, hub, self.engine, rules, req.number, req.pr, req.run_seq, req.level, req.author,
-                    self.project, self.rt.bus)
+                    self.project, self.rt.bus, expected_head=expected)
             except GitHubError as exc:
                 raise StageFailed("error", f"GitHub: {exc}") from exc
             if outcome is None:  # closed while it waited
@@ -345,7 +368,7 @@ class MergeStage:
                                                  f"{int(mm._WAIT_MAX_S // 60)} minutes; merge again when CI finishes.")
                 await asyncio.sleep(mm._WAIT_INTERVAL_S)
                 continue
-            category = "checks" if kind == "checks" else "conflict" if kind == "conflict" else "blocked"
+            category = {"checks": "checks", "conflict": "conflict", "needs_review": "review"}.get(kind, "blocked")
             self._step("Checks", "failed", outcome.detail)
             raise StageFailed(category, outcome.detail)
 
@@ -368,7 +391,7 @@ class MergeStage:
                                                         detail=detail)])
         self.rt.bus.board(req.workflow_id)
         body = (f"mifal could not merge PR #{req.pr}: {title}.\n\n```\n{_cap(failure.message, 1500)}\n```\n\n"
-                "Resolve it by hand, then press Merge on the board again.")
+                "Resolve it by hand, then press Start merging on the board again.")
         try:
             await asyncio.to_thread(self.hub.create_comment, req.number, body)  # type: ignore[union-attr]
         except GitHubError as exc:  # the failure is recorded on the board regardless

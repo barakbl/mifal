@@ -385,6 +385,7 @@ def _record_pr(project: Project, engine: Engine, number: int, pr: GhPr, bus: Any
 def _decide(
     gh: GitHub, engine: Engine, rules: MergeRules, number: int, pr_number: int, run_seq: int, level: str,
     author: str | None = None, project: Project | None = None, bus: Any = None, stage: bool = False,
+    expected_head: str | None = None,
 ) -> tuple[MergeOutcome | None, bool]:
     """(outcome, merged by this call). A None outcome = the PR is closed without merging (nothing to do).
 
@@ -438,7 +439,7 @@ def _decide(
     if needs_mark and not _mark_holds(review_marks(engine).get(number), pr, run_seq):
         return out("needs_review", "The review mark was withdrawn."), False  # read again just before merging
     try:
-        gh.merge_pr(pr_number, rules.method)
+        gh.merge_pr(pr_number, rules.method, sha=expected_head or pr.head_sha)  # never a commit nobody checked
     except GitHubError as exc:
         return out("error", str(exc)[:300]), False
     if project is not None:

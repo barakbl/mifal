@@ -29,7 +29,7 @@ export function useRunMerge(workflow: string) {
   })
 }
 
-export const MERGE_OUTCOME: Record<MergeOutcomeKind, { label: string; tone: 'ok' | 'warn' | 'fail' | 'muted' }> = {
+export const MERGE_OUTCOME: Record<MergeOutcomeKind, { label: string; tone: 'ok' | 'warn' | 'fail' | 'muted' | 'info' }> = {
   merged: { label: 'Merged', tone: 'ok' },
   needs_review: { label: 'Needs review', tone: 'warn' },
   conflict: { label: 'Conflict', tone: 'fail' },
@@ -41,16 +41,22 @@ export const MERGE_OUTCOME: Record<MergeOutcomeKind, { label: string; tone: 'ok'
   draft: { label: 'Draft', tone: 'muted' },
   unknown: { label: 'Not ready yet', tone: 'muted' },
   error: { label: 'Merge failed', tone: 'fail' },
-  merging: { label: 'Merging', tone: 'warn' },
+  merging: { label: 'Merging', tone: 'info' },
   merge_failed: { label: 'Merge failed', tone: 'fail' },
 }
 
 /** Pill classes per outcome tone: the card badge and the dialog's outcome rows share them. */
-export const MERGE_TONE: Record<'ok' | 'warn' | 'fail' | 'muted', string> = {
+export const MERGE_TONE: Record<'ok' | 'warn' | 'fail' | 'muted' | 'info', string> = {
   ok: 'bg-status-ok/12 text-status-ok ring-status-ok/25',
   warn: 'bg-status-warn/12 text-status-warn ring-status-warn/25',
   fail: 'bg-status-fail/8 text-status-fail ring-status-fail/25',
   muted: 'bg-muted text-muted-foreground ring-border',
+  info: 'bg-brand/10 text-brand ring-brand/20',
+}
+
+/** Outcomes that are still in progress: the card badge shows a spinner for them. */
+export function isMergeBusy(outcome: MergeOutcomeKind): boolean {
+  return outcome === 'pending' || outcome === 'resolving' || outcome === 'merging'
 }
 
 /** Finished tasks with an open, unmerged pull request: what a merge run looks at. */

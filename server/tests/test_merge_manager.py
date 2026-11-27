@@ -230,7 +230,7 @@ def test_mergeable_unknown_is_retried_then_reported(live, monkeypatch):
 def test_github_refusal_is_reported_not_raised(live, monkeypatch):
     seed(live, 21, "low")
 
-    def refuse(self, number, method="squash"):
+    def refuse(self, number, method="squash", sha=None):
         raise GitHubError("GitHub returned HTTP 405: not mergeable")
 
     monkeypatch.setattr(type(fake(live)), "merge_pr", refuse)

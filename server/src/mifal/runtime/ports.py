@@ -194,8 +194,9 @@ class GitHub(Protocol):
         """One PR with `mergeable` / `mergeable_state` filled in (the list endpoints leave them empty)."""
         ...
 
-    def merge_pr(self, number: int, method: str = "squash") -> None:
-        """Merge the PR on GitHub (`merge` | `squash` | `rebase`); a refused merge raises GitHubError."""
+    def merge_pr(self, number: int, method: str = "squash", sha: str | None = None) -> None:
+        """Merge the PR on GitHub (`merge` | `squash` | `rebase`); a refused merge raises GitHubError. With `sha`, GitHub
+        refuses the merge when the PR head is no longer that commit."""
         ...
 
     def list_checks(self, sha: str) -> list[GhCheck]:
