@@ -38,9 +38,29 @@ def seed(live, number: int, risk: str | None, *, status: str = "succeeded", auth
 
 
 def merge(live, number: int | None = None) -> dict[int, str]:
+    """Press Merge. The merge itself is a stage that runs on the runtime, so a `merging` outcome is waited out and
+    replaced by the stage's final state (`merged`, `merge_failed`)."""
+    out = merge_started(live, number)
+    if "merging" not in out.values():
+        return out
+    wait_for_stages(live)
+    states = merge_manager.merge_states(ctx_of(live).engine)
+    return {n: (states.get(n, o) if o == "merging" else o) for n, o in out.items()}
+
+
+def merge_started(live, number: int | None = None) -> dict[int, str]:
+    """Press Merge and answer with what the route said right away."""
     r = live.post(f"{R}/workflows/default/merge", json={"number": number})
     assert r.status_code == 200, r.text
     return {o["number"]: o["outcome"] for o in r.json()["outcomes"]}
+
+
+def wait_for_stages(live, timeout: float = 30.0) -> None:
+    rt = ctx_of(live).runtime
+    deadline = time.time() + timeout
+    while rt._stages:
+        assert time.time() < deadline, "the merge stages did not finish"
+        time.sleep(0.05)
 
 
 def state_of(live, pr: int) -> str:
@@ -157,9 +177,11 @@ def test_conflict_is_never_merged_even_when_reviewed(live):
     with gh._mutate() as s:
         s.conflicts.append(pr)
     live.post(f"{R}/issues/15/reviewed", json={"reviewed": True})
-    assert merge(live) == {15: "conflict"}
+    # the stage tries to rebase it; this PR has no branch to rebase, so the stage fails and nothing merges
+    assert merge(live) == {15: "merge_failed"}
     assert state_of(live, pr) == "open"
     assert not any(c.startswith("merge_pr") for c in gh.state.calls)
+    assert board_card(live, 15)["merge_state"] == "merge_failed"
 
 
 def test_failing_checks_are_skipped(live):
@@ -197,7 +219,7 @@ def test_mergeable_unknown_is_retried_then_reported(live, monkeypatch):
         return out
 
     monkeypatch.setattr(type(gh), "get_pr", flaky)
-    assert merge(live) == {19: "merged"} and len(calls) == 3
+    assert merge(live) == {19: "merged"} and len(calls) >= 3
     pr2 = seed(live, 20, "low")
     monkeypatch.setattr(type(gh), "get_pr",
                         lambda self, n: real(self, n).model_copy(update={"mergeable": None}))
@@ -212,8 +234,8 @@ def test_github_refusal_is_reported_not_raised(live, monkeypatch):
         raise GitHubError("GitHub returned HTTP 405: not mergeable")
 
     monkeypatch.setattr(type(fake(live)), "merge_pr", refuse)
-    r = live.post(f"{R}/workflows/default/merge", json={}).json()
-    assert [(o["outcome"], "405" in o["detail"]) for o in r["outcomes"]] == [("error", True)]
+    assert merge(live) == {21: "merge_failed"}
+    assert "405" in board_card(live, 21)["merge_detail"]
 
 
 def test_busy_run_is_rejected(live):
@@ -356,7 +378,9 @@ def test_auto_rule_covers_only_listed_authors(live):
     mine, theirs = seed(live, 60, "low"), seed(live, 61, "low", author="stranger")
     r = live.post(f"{R}/workflows/default/merge", json={}).json()["outcomes"]
     by = {o["number"]: o for o in r}
-    assert by[60]["outcome"] == "merged" and state_of(live, mine) == "merged"
+    assert by[60]["outcome"] == "merging"
+    wait_for_stages(live)
+    assert state_of(live, mine) == "merged"
     assert by[61]["outcome"] == "needs_review" and "@stranger" in by[61]["detail"]
     assert state_of(live, theirs) == "open"
     live.post(f"{R}/issues/61/reviewed", json={"reviewed": True})  # a person reviewed it: it merges like any other
@@ -411,9 +435,13 @@ def test_chat_merge_and_reviewed(live, chat):
     low, medium = seed(live, 30, "low"), seed(live, 31, "medium")
     chat("/repo test")
     reply = chat("/merge")
-    assert f"#30 PR #{low}: merged" in reply and f"#31 PR #{medium}: needs_review" in reply
+    assert f"#30 PR #{low}: merging" in reply and f"#31 PR #{medium}: needs_review" in reply
+    wait_for_stages(live)
+    assert state_of(live, low) == "merged"
     assert "marked as reviewed" in chat("/reviewed 31")
-    assert "merged" in chat("/merge 31") and state_of(live, medium) == "merged"
+    assert "merging" in chat("/merge 31")
+    wait_for_stages(live)
+    assert state_of(live, medium) == "merged"
     assert "not a known task" in chat("/reviewed 4040")
     assert chat("/reviewed").startswith("Usage")
 
@@ -481,20 +509,47 @@ def list_check_calls(gh):
     return calls
 
 
-def test_a_running_check_is_pending_and_named(live):
-    pr = seed(live, 70, "low")
-    fake(live).set_checks(sha_of(live, pr), [GhCheck(name="test", state="pending"), GhCheck(name="lint", state="success")])
+@pytest.fixture
+def waits(live, monkeypatch):
+    """Fast polls for the merge stage's wait (the app's shutdown cancels a stage that is still waiting)."""
+    monkeypatch.setattr(merge_manager, "_WAIT_INTERVAL_S", 0.02)
+
+
+def eventually(cond, timeout: float = 5.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if cond():
+            return True
+        time.sleep(0.02)
+    return cond()
+
+
+def stage_of(live, number: int) -> dict:
+    return merge_manager.stage_records(ctx_of(live).engine).get(number, {})
+
+
+def seed_running(live, number: int, checks=None) -> int:
+    pr = seed(live, number, "low")
+    fake(live).set_checks(sha_of(live, pr), checks or [GhCheck(name="test", state="pending")])
     set_state(live, pr, "unstable")
+    return pr
+
+
+def test_a_running_check_starts_a_stage_that_names_it(live, waits):
+    pr = seed_running(live, 70, [GhCheck(name="test", state="pending"), GhCheck(name="lint", state="success")])
     o = outcome_of(live, 70)
-    assert o["outcome"] == "pending" and o["detail"] == "Waiting for CI: test is still running."
+    assert o["outcome"] == "merging"
+    assert eventually(lambda: stage_of(live, 70).get("detail", "").endswith("Waiting for CI: test is still running."))
+    assert board_card(live, 70)["merge_state"] == "merging"
+    assert board_card(live, 70)["merge_detail"].endswith("test is still running.")
     assert state_of(live, pr) == "open"
 
 
-def test_several_running_checks_are_all_named(live):
-    pr = seed(live, 71, "low")
-    fake(live).set_checks(sha_of(live, pr), [GhCheck(name="a", state="pending"), GhCheck(name="b", state="pending")])
-    set_state(live, pr, "unstable")
-    assert outcome_of(live, 71)["detail"] == "Waiting for CI: a, b are still running."
+def test_several_running_checks_are_all_named(live, waits):
+    pr = seed_running(live, 71, [GhCheck(name="a", state="pending"), GhCheck(name="b", state="pending")])
+    assert outcome_of(live, 71)["outcome"] == "merging"
+    assert eventually(lambda: stage_of(live, 71).get("detail", "").endswith("Waiting for CI: a, b are still running."))
+    assert state_of(live, pr) == "open"
 
 
 def test_a_failed_check_is_named_and_wins_over_a_running_one(live):
@@ -505,14 +560,11 @@ def test_a_failed_check_is_named_and_wins_over_a_running_one(live):
     assert o["outcome"] == "checks" and o["detail"] == "CI failed: test."
 
 
-def test_blocked_behind_and_draft_have_their_own_messages(live):
+def test_blocked_and_draft_have_their_own_messages(live):
     pr = seed(live, 73, "low")
     set_state(live, pr, "blocked")
     o = outcome_of(live, 73)
     assert o["outcome"] == "blocked" and "required reviews or branch rules" in o["detail"]
-    set_state(live, pr, "behind")
-    o = outcome_of(live, 73)
-    assert o["outcome"] == "behind" and "behind the base" in o["detail"]
     set_state(live, pr, "draft")
     o = outcome_of(live, 73)
     assert o["outcome"] == "draft" and "draft" in o["detail"]
@@ -527,82 +579,42 @@ def test_one_check_read_per_skipped_pr_and_none_for_clean_ones(live):
     assert state_of(live, clean) == "merged"
 
 
-def test_chat_merge_shows_the_check_message(live, chat):
+def test_chat_merge_starts_a_stage_for_running_checks(live, chat, waits):
     pr = seed(live, 76, "low")
     fake(live).set_checks(sha_of(live, pr), [GhCheck(name="test", state="pending")])
     set_state(live, pr, "unstable")
     chat("/repo test")
-    assert f"#76 PR #{pr}: pending - Waiting for CI: test is still running." in chat("/merge 76")
+    assert f"#76 PR #{pr}: merging" in chat("/merge 76")
 
 
-@pytest.fixture
-def waits(live, monkeypatch):
-    """Fast waits; every waiter is cancelled at teardown."""
-    monkeypatch.setattr(merge_manager, "_WAIT_INTERVAL_S", 0.02)
-    yield
-    merge_manager.cancel_waits(ctx_of(live).project)
-    deadline = time.monotonic() + 3
-    while merge_manager._waiters and time.monotonic() < deadline:
-        time.sleep(0.01)
-
-
-def eventually(cond, timeout: float = 5.0) -> bool:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if cond():
-            return True
-        time.sleep(0.02)
-    return cond()
-
-
-def wait_rules(live, on: bool = True) -> None:
-    assert live.put(f"{R}/workflows/default/merge-rules", json={"wait_for_checks": on}).json()["wait_for_checks"] is on
-
-
-def seed_running(live, number: int) -> int:
-    pr = seed(live, number, "low")
-    fake(live).set_checks(sha_of(live, pr), [GhCheck(name="test", state="pending")])
-    set_state(live, pr, "unstable")
-    return pr
-
-
-def waiting(live, number: int) -> bool:
-    return any(k[1] == number for k in merge_manager._waiters)
-
-
-def test_wait_off_by_default_starts_no_waiter(live, waits):
-    seed_running(live, 80)
-    o = outcome_of(live, 80)
-    assert o["outcome"] == "pending" and o["detail"].startswith("Waiting for CI: test")
-    assert not merge_manager._waiters
-
-
-def test_wait_merges_when_the_checks_pass(live, waits):
+def test_the_stage_waits_for_the_checks_and_merges(live, waits):
     pr = seed_running(live, 81)
-    wait_rules(live)
-    o = outcome_of(live, 81)
-    assert o["outcome"] == "pending" and o["detail"] == merge_manager.WAIT_MESSAGE
-    assert state_of(live, pr) == "open" and waiting(live, 81)
+    assert outcome_of(live, 81)["outcome"] == "merging"
+    assert eventually(lambda: stage_of(live, 81).get("steps") and stage_of(live, 81)["steps"][-1]["name"] == "Checks")
+    assert state_of(live, pr) == "open" and ctx_of(live).runtime.merge_stage_active(81)
     fake(live).set_check_state(sha_of(live, pr), "test", "success")
     set_state(live, pr, "clean")
     assert eventually(lambda: state_of(live, pr) == "merged")
-    assert eventually(lambda: not merge_manager._waiters)
+    wait_for_stages(live)
     assert merge_manager.merge_states(ctx_of(live).engine)[81] == "merged"
+    assert stage_of(live, 81)["status"] == "succeeded"
+    assert [s["name"] for s in stage_of(live, 81)["steps"]] == ["Rebase", "Checks", "Merge"]
     assert any("merged PR" in b for b in fake(live).comment_bodies(81))
 
 
-def test_wait_reports_a_failure(live, waits):
+def test_the_stage_fails_when_the_checks_fail(live, waits):
     pr = seed_running(live, 82)
-    wait_rules(live)
     outcome_of(live, 82)
     fake(live).set_check_state(sha_of(live, pr), "test", "failure")
-    assert eventually(lambda: merge_manager.merge_states(ctx_of(live).engine).get(82) == "checks")
-    assert state_of(live, pr) == "open" and eventually(lambda: not merge_manager._waiters)
+    assert eventually(lambda: merge_manager.merge_states(ctx_of(live).engine).get(82) == "merge_failed")
+    wait_for_stages(live)
+    assert state_of(live, pr) == "open"
+    assert stage_of(live, 82)["category"] == "checks" and "CI failed: test" in stage_of(live, 82)["detail"]
+    assert any("could not merge" in b for b in fake(live).comment_bodies(82))
 
 
-def test_wait_publishes_a_board_event_at_the_end(live, waits):
+def test_the_stage_publishes_a_board_event_at_the_end(live, waits):
     pr = seed_running(live, 83)
-    wait_rules(live)
     events: list = []
     bus = ctx_of(live).bus
     original = bus.board
@@ -617,54 +629,73 @@ def test_wait_publishes_a_board_event_at_the_end(live, waits):
         del bus.board
 
 
-def test_a_new_commit_cancels_the_wait(live, waits):
+def test_a_new_commit_while_waiting_fails_the_stage(live, waits):
     pr = seed_running(live, 84)
-    wait_rules(live)
     outcome_of(live, 84)
+    assert eventually(lambda: stage_of(live, 84).get("steps"))
     fake(live).set_head_sha(pr, "newsha")
     fake(live).set_checks("newsha", [])
     set_state(live, pr, "clean")
-    assert eventually(lambda: not merge_manager._waiters)
+    wait_for_stages(live)
     assert state_of(live, pr) == "open"
+    assert merge_manager.merge_states(ctx_of(live).engine)[84] == "merge_failed"
+    assert "new commit" in stage_of(live, 84)["detail"]
 
 
-def test_a_closed_pr_cancels_the_wait(live, waits):
+def test_a_closed_pr_ends_the_stage(live, waits):
     pr = seed_running(live, 85)
-    wait_rules(live)
     outcome_of(live, 85)
     fake(live).close_pr(pr)
-    assert eventually(lambda: not merge_manager._waiters)
+    wait_for_stages(live)
     assert state_of(live, pr) == "closed"
+    assert 85 not in merge_manager.merge_states(ctx_of(live).engine)
 
 
-def test_turning_the_manager_off_cancels_the_wait(live, waits):
+def test_turning_the_manager_off_stops_the_stage(live, waits):
     pr = seed_running(live, 86)
-    wait_rules(live)
     outcome_of(live, 86)
+    assert eventually(lambda: stage_of(live, 86).get("steps"))
     set_merge(live, False)
     fake(live).set_check_state(sha_of(live, pr), "test", "success")
     set_state(live, pr, "clean")
-    assert eventually(lambda: not merge_manager._waiters)
+    wait_for_stages(live)
     assert state_of(live, pr) == "open"
 
 
-def test_a_second_run_does_not_start_a_second_waiter(live, waits, monkeypatch):
+def test_a_second_press_does_not_start_a_second_stage(live, waits, monkeypatch):
     monkeypatch.setattr(merge_manager, "_WAIT_INTERVAL_S", 30.0)
     seed_running(live, 87)
-    wait_rules(live)
     outcome_of(live, 87)
-    first = dict(merge_manager._waiters)
-    assert outcome_of(live, 87)["detail"] == merge_manager.WAIT_MESSAGE
-    assert merge_manager._waiters == first
+    rt = ctx_of(live).runtime
+    first = dict(rt._stages)
+    o = outcome_of(live, 87)
+    assert o["outcome"] == "merging" and o["detail"] == "A merge is in progress."
+    assert rt._stages == first
 
 
-def test_the_wait_times_out(live, waits, monkeypatch):
+def test_the_stage_times_out(live, waits, monkeypatch):
     monkeypatch.setattr(merge_manager, "_WAIT_MAX_S", 0.1)
     seed_running(live, 88)
-    wait_rules(live)
     outcome_of(live, 88)
-    assert eventually(lambda: not merge_manager._waiters)
-    assert merge_manager.merge_states(ctx_of(live).engine)[88] == "pending"
+    wait_for_stages(live)
+    assert merge_manager.merge_states(ctx_of(live).engine)[88] == "merge_failed"
+    assert stage_of(live, 88)["category"] == "timeout"
+
+
+def test_a_failed_stage_is_not_retried_by_the_tick_on_the_same_head(live, waits):
+    pr = seed_running(live, 89)
+    outcome_of(live, 89)
+    fake(live).set_check_state(sha_of(live, pr), "test", "failure")
+    wait_for_stages(live)
+    fake(live).set_check_state(sha_of(live, pr), "test", "success")
+    set_state(live, pr, "clean")
+    again = merge_started(live)  # the whole board, the way the tick runs it
+    assert again == {89: "merge_failed"}
+    assert merge(live, 89) == {89: "merged"}  # a person pressing Merge on it retries
+
+
+def wait_rules(live, on: bool = True) -> None:
+    assert live.put(f"{R}/workflows/default/merge-rules", json={"wait_for_checks": on}).json()["wait_for_checks"] is on
 
 
 def test_wait_for_checks_round_trips(live):

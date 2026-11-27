@@ -1,9 +1,11 @@
 """Board merge manager: checks a board's PRs for conflicts and merges them on GitHub.
 
 Per board (workflow) rules map the planner's risk level to `auto` (merge without a person) or `review` (merge only
-after a person marked the task reviewed). A conflicting PR is flagged here; the engine's merge tick then starts a conflict
-run (the Coder merges the base in and resolves it), see "conflict holds" below. Rules, review marks and the last
-outcome per task live in the repo's `settings` table (no migration).
+after a person marked the task reviewed). Nothing merges from here: a PR that passes the gates gets a merge stage
+(`merge_stage.py`, one item per task covering the PR and the merge). The stage rebases a conflicting branch, runs only
+the tests mapped to the PR's files, force-pushes, waits for the required GitHub checks and then calls `_decide` once
+more to merge. Rules, review marks, the last outcome per task and the stage records live in the repo's `settings`
+table (no migration).
 
 Trust boundary: the risk level comes from the planner agent, which reads the issue text, so a crafted issue can talk
 its way to `low`. A board that must never merge without a person sets every level to `review`.
@@ -35,26 +37,20 @@ log = logging.getLogger("mifal.merge")
 
 REVIEWED_KEY = "merge_reviewed"  # {str(issue): {"pr": int, "sha": str, "run": int}}
 STATE_KEY = "merge_state"  # {str(issue): outcome}
+STAGE_KEY = "merge_stage"  # {str(issue): stage record}: the latest merge stage of a task, see `merge_stage.py`
 CONFLICT_KEY = "merge_conflict"  # {str(issue): {"pr": int, "run": int}}: tasks whose conflict run holds the queue
 CONFLICT_TRIES_KEY = "merge_conflict_tries"  # {str(issue): head sha}: the PR head a conflict run was started for
 _RETRIES = 3  # GitHub answers `mergeable: null` while it computes it
 _RETRY_DELAY_S = 1.0
 _OK_STATES = {"clean", "has_hooks"}
-_WAIT_INTERVAL_S = 30.0  # `wait_for_checks`: how often a waiting PR is checked again
+_WAIT_INTERVAL_S = 30.0  # the merge stage: how often a PR waiting for its checks is looked at again
 _WAIT_MAX_S = 15 * 60.0  # ... and how long it is waited for
-_WAIT_LOCK_S = 5.0  # how long a waiter queues behind another merge run per tick
-WAIT_MESSAGE = "Waiting for CI, merges when it passes."
 
 #: one merge run at a time per repo (keyed by the repo root)
 _run_locks: dict[str, threading.Lock] = {}
 _run_locks_guard = threading.Lock()
 #: marks and states are read-modify-write JSON values: one writer at a time (every writer is in this process)
 _store_lock = threading.Lock()
-
-
-#: (repo root, issue) -> (PR head sha, cancel event) of the background waits
-_waiters: dict[tuple[str, int], tuple[str, threading.Event]] = {}
-_waiters_guard = threading.Lock()
 
 
 class MergeBusy(RuntimeError):
@@ -283,8 +279,46 @@ def _remember(engine: Engine, outcomes: list[MergeOutcome]) -> None:
 
 
 def remember_outcomes(engine: Engine, outcomes: list[MergeOutcome]) -> None:
-    """Replace the stored outcome of these tasks (the engine marks a conflict as `resolving`)."""
+    """Replace the stored outcome of these tasks (the merge stage reports `merged` or `merge_failed` this way)."""
     _remember(engine, outcomes)
+
+
+# ---- merge stage records -------------------------------------------------------------------------
+
+
+def stage_records(engine: Engine) -> dict[int, dict[str, Any]]:
+    """Issue number -> the task's latest merge stage: {"status": running|succeeded|failed, "pr", "head" (the PR head it
+    started on), "detail", "category" (conflict|tests|checks|timeout|error), "steps": [{"name", "status", "detail"}],
+    "started_at", "finished_at"}."""
+    raw = get_setting(engine, STAGE_KEY, {})
+    if not isinstance(raw, dict):
+        return {}
+    return {int(k): v for k, v in raw.items() if str(k).isdigit() and isinstance(v, dict)}
+
+
+def write_stage(engine: Engine, number: int, record: dict[str, Any] | None) -> None:
+    with _store_lock:
+        records: dict[str, Any] = {str(k): v for k, v in stage_records(engine).items()}
+        if record is None:
+            records.pop(str(number), None)
+        else:
+            records[str(number)] = record
+        set_setting(engine, STAGE_KEY, records)
+
+
+def interrupt_stages(engine: Engine) -> list[int]:
+    """A stage that was running when the server stopped is over: mark it failed so the card offers a retry."""
+    changed: list[int] = []
+    for number, rec in stage_records(engine).items():
+        if rec.get("status") != "running":
+            continue
+        detail = "The merge was interrupted by a restart; merge again."
+        write_stage(engine, number, {**rec, "status": "failed", "category": "error", "detail": detail,
+                                     "finished_at": now_iso()})
+        remember_outcomes(engine, [MergeOutcome(number=number, pr=int(rec.get("pr") or 0), outcome="merge_failed",
+                                                detail=detail)])
+        changed.append(number)
+    return changed
 
 
 # ---- the run -------------------------------------------------------------------------------------
@@ -350,9 +384,13 @@ def _record_pr(project: Project, engine: Engine, number: int, pr: GhPr, bus: Any
 
 def _decide(
     gh: GitHub, engine: Engine, rules: MergeRules, number: int, pr_number: int, run_seq: int, level: str,
-    author: str | None = None, project: Project | None = None, bus: Any = None,
+    author: str | None = None, project: Project | None = None, bus: Any = None, stage: bool = False,
 ) -> tuple[MergeOutcome | None, bool]:
-    """(outcome, merged by this call). A None outcome = the PR is closed without merging (nothing to do)."""
+    """(outcome, merged by this call). A None outcome = the PR is closed without merging (nothing to do).
+
+    `stage`: the gate in front of a merge stage. Review marks and risk rules apply as always, but a conflict, a
+    branch that is behind or running checks do not stop it (the stage deals with them) and nothing is merged: a PR
+    that may proceed comes back as `merging`."""
 
     def out(kind: str, detail: str) -> MergeOutcome:
         return MergeOutcome(number=number, pr=pr_number, outcome=kind, detail=detail)  # type: ignore[arg-type]
@@ -364,14 +402,15 @@ def _decide(
         return out("merged", "The PR is already merged."), False
     if pr.state != "open":
         return None, False
-    if pr.mergeable is False or pr.mergeable_state == "dirty":
+    conflicted = pr.mergeable is False or pr.mergeable_state == "dirty"
+    if conflicted and not stage:
         if number in conflict_holds(engine):
             return out("resolving", "Resolving merge conflict automatically"), False
         if tried_sha(engine, number) == pr.head_sha:
             return out("conflict", "The PR has merge conflicts. Automatic resolution failed; resolve it by hand "
                                    "or retry the run."), False
         return out("conflict", "The PR has merge conflicts."), False
-    if pr.mergeable is None:
+    if pr.mergeable is None and not conflicted:
         return out("unknown", "GitHub has not worked out if the PR can merge yet; try again shortly."), False
     auto = rules.levels.get(level, "review") == "auto"  # type: ignore[call-overload]
     trusted = may_auto_merge(rules, author)
@@ -387,6 +426,12 @@ def _decide(
                 return out("needs_review", f"Risk {level} auto-merges only issues of the listed authors; this one is "
                                            f"by {who}: waiting for a person to mark the task reviewed."), False
             return out("needs_review", f"Risk {level}: waiting for a person to mark the task reviewed."), False
+    if stage:
+        if not conflicted and pr.mergeable_state not in _OK_STATES:
+            kind, detail = _blocker(gh, pr)
+            if kind not in ("behind", "pending"):  # the stage rebases a branch that is behind and waits for CI
+                return out(kind, detail), False
+        return out("merging", "Merging: rebases if needed, waits for the GitHub checks, then merges."), False
     if pr.mergeable_state not in _OK_STATES:
         kind, detail = _blocker(gh, pr)
         return out(kind, detail), False
@@ -405,17 +450,20 @@ def run(
     project: Project, engine: Engine, runtime: Any, workflow_id: str, only: int | None = None, bus: Any = None
 ) -> MergeRunResult:
     """Blocking (GitHub calls): callers use `asyncio.to_thread`. Raises MergeOff, MergeBusy, MergeUnavailable and the
-    board's WorkflowNotFound / WorkflowInactive."""
+    board's WorkflowNotFound / WorkflowInactive.
+
+    Merges nothing itself: a task that passes the gates gets a merge stage (outcome `merging`). `only` is a person
+    pressing Merge on one task, which also retries a stage that failed on the same PR head; the minute tick does not."""
     ensure_enabled(project)
-    gh = runtime.ports.github
-    if gh is None:
+    hub = runtime.ports.github
+    if hub is None:
         raise MergeUnavailable("this repo is not connected to GitHub")
     lock = run_lock(project)
     if not lock.acquire(blocking=False):
         raise MergeBusy("a merge run is already in progress")
     try:
         board = board_mod.build_board(project, engine, runtime, workflow_id)
-        rules = get_rules(engine, workflow_id, viewer_login(gh))
+        rules = get_rules(engine, workflow_id, viewer_login(hub))
         outcomes: list[MergeOutcome] = []
         for card in sorted(board.cards, key=lambda c: c.number):
             card_run = card.run
@@ -424,10 +472,16 @@ def run(
             if only is not None and card.number != only:
                 continue
             level = card_run.risk.level if card_run.risk else "high"  # no risk level: the safest rule
-            merged_now = False
             try:
-                outcome, merged_now = _decide(gh, engine, rules, card.number, card_run.pr.number, card_run.seq, level,
-                                              card.author, project, bus)
+                if runtime.merge_stage_active(card.number):
+                    outcome: MergeOutcome | None = MergeOutcome(
+                        number=card.number, pr=card_run.pr.number, outcome="merging", detail="A merge is in progress.")
+                else:
+                    outcome, _ = _decide(hub, engine, rules, card.number, card_run.pr.number, card_run.seq, level,
+                                         card.author, project, bus, stage=True)
+                    if outcome is not None and outcome.outcome == "merging":
+                        outcome = _queue_stage(hub, engine, runtime, workflow_id, card.number, card_run.pr.number,
+                                               card_run.seq, level, card.author, explicit=only is not None)
             except GitHubError as exc:
                 outcome = MergeOutcome(number=card.number, pr=card_run.pr.number, outcome="error",
                                        detail=str(exc)[:300])
@@ -435,17 +489,38 @@ def run(
                 clear_conflict_hold(engine, card.number)  # merged or closed: the queue may go on
             if outcome is None:
                 continue
-            if outcome.outcome == "pending" and rules.wait_for_checks:
-                outcome = _start_wait(project, engine, gh, workflow_id, card.number, outcome, card_run.seq, level,
-                                      card.author, bus)
             outcomes.append(outcome)
-            if merged_now:
-                _write_mark(engine, card.number, None)  # the mark has done its job
-                _announce(gh, outcome)
         _remember(engine, outcomes)
         return MergeRunResult(workflow=workflow_id, outcomes=outcomes)
     finally:
         lock.release()
+
+
+def _queue_stage(
+    hub: GitHub, engine: Engine, runtime: Any, workflow_id: str, number: int, pr_number: int, run_seq: int, level: str,
+    author: str | None, *, explicit: bool,
+) -> MergeOutcome:
+    """Start the task's merge stage. A stage that already failed on this PR head is not started again by the minute
+    tick (it would fail the same way, and the Coder is not free): a person retries it from the board."""
+    from .merge_stage import StageRequest
+
+    head = hub.get_pr(pr_number).head_sha
+    previous = stage_records(engine).get(number)
+    if not explicit and previous is not None and previous.get("status") == "failed" and previous.get("head") == head:
+        return MergeOutcome(number=number, pr=pr_number, outcome="merge_failed",
+                            detail=str(previous.get("detail") or "The last merge failed."))
+    request = StageRequest(number=number, pr=pr_number, workflow_id=workflow_id, run_seq=run_seq, level=level,
+                           author=author, head=head)
+    write_stage(engine, number, {
+        "status": "running", "pr": pr_number, "head": head, "detail": "Starting the merge.", "category": None,
+        "steps": [], "started_at": now_iso(), "finished_at": None,
+    })
+    if not runtime.queue_merge_stage(request):
+        write_stage(engine, number, previous)
+        return MergeOutcome(number=number, pr=pr_number, outcome="error",
+                            detail="The runtime is not running, so the merge could not start.")
+    return MergeOutcome(number=number, pr=pr_number, outcome="merging",
+                        detail="Merging: rebases if needed, waits for the GitHub checks, then merges.")
 
 
 def _announce(gh: GitHub, outcome: MergeOutcome) -> None:
@@ -453,103 +528,3 @@ def _announce(gh: GitHub, outcome: MergeOutcome) -> None:
         gh.create_comment(outcome.number, f"mifal merged PR #{outcome.pr}. {outcome.detail}")
     except GitHubError as exc:  # the merge happened; a missing comment is not worth failing the run
         log.warning("merge: comment on #%s failed: %s", outcome.number, exc)
-
-
-# ---- waiting for running checks ------------------------------------------------------------------
-
-
-def cancel_waits(project: Project) -> None:
-    """Stop every background wait of this repo."""
-    root = str(project.root)
-    with _waiters_guard:
-        for (r, _), (_, event) in _waiters.items():
-            if r == root:
-                event.set()
-
-
-def _start_wait(
-    project: Project, engine: Engine, gh: GitHub, workflow_id: str, number: int, outcome: MergeOutcome,
-    run_seq: int, level: str, author: str | None, bus: Any,
-) -> MergeOutcome:
-    """Start (or keep) the background wait of a PR whose only blocker is running checks. Returns the `pending` outcome."""
-    waiting = MergeOutcome(number=number, pr=outcome.pr, outcome="pending", detail=WAIT_MESSAGE)
-    try:
-        sha = gh.get_pr(outcome.pr).head_sha
-    except GitHubError:
-        return outcome  # could not tell the commit: report the plain pending outcome, no wait
-    key = (str(project.root), number)
-    with _waiters_guard:
-        old = _waiters.get(key)
-        if old is not None and old[1].is_set():
-            old = None
-        if old is not None and old[0] == sha:
-            return waiting  # already waiting on this commit
-        if old is not None:
-            old[1].set()
-        cancel = threading.Event()
-        _waiters[key] = (sha, cancel)
-    threading.Thread(
-        target=_wait_loop, name=f"merge-wait-{number}", daemon=True,
-        args=(project, engine, gh, workflow_id, key, cancel, sha, outcome.pr, run_seq, level, author, bus),
-    ).start()
-    return waiting
-
-
-def _wait_loop(
-    project: Project, engine: Engine, gh: GitHub, workflow_id: str, key: tuple[str, int], cancel: threading.Event,
-    sha: str, pr_number: int, run_seq: int, level: str, author: str | None, bus: Any,
-) -> None:
-    number = key[1]
-    deadline = time.monotonic() + _WAIT_MAX_S
-    final: MergeOutcome | None = None
-    merged = False
-    try:
-        while True:
-            if cancel.wait(_WAIT_INTERVAL_S):
-                return
-            if not enabled(project):
-                return
-            rules = get_rules(engine, workflow_id, viewer_login(gh))
-            if not rules.wait_for_checks:
-                return
-            try:
-                pr = gh.get_pr(pr_number)
-                if pr.state != "open":
-                    _record_pr(project, engine, number, pr, bus)
-                if pr.state != "open" or pr.head_sha != sha:
-                    return  # closed, merged or a new commit: the next merge run decides afresh
-                lock = run_lock(project)
-                if not lock.acquire(timeout=_WAIT_LOCK_S):
-                    outcome: MergeOutcome | None = None
-                else:
-                    try:
-                        if cancel.is_set():
-                            return
-                        outcome, merged = _decide(gh, engine, rules, number, pr_number, run_seq, level, author, project, bus)
-                        if merged and outcome is not None:
-                            _write_mark(engine, number, None)
-                            clear_conflict_hold(engine, number)
-                            _announce(gh, outcome)
-                    finally:
-                        lock.release()
-            except GitHubError as exc:
-                final = MergeOutcome(number=number, pr=pr_number, outcome="error", detail=str(exc)[:300])
-                return
-            if outcome is not None and outcome.outcome != "pending":
-                final = outcome
-                return
-            if time.monotonic() >= deadline:
-                final = MergeOutcome(number=number, pr=pr_number, outcome="pending",
-                                     detail="Still waiting after 15 minutes; merge again when CI finishes.")
-                return
-    except Exception:  # a thread must not die silently
-        log.exception("merge: wait for #%s failed", number)
-        final = MergeOutcome(number=number, pr=pr_number, outcome="error", detail="The wait for CI failed.")
-    finally:
-        if final is not None:
-            _remember(engine, [final])
-            if bus is not None:
-                bus.board(workflow_id)
-        with _waiters_guard:  # last: a waiter in the table means its outcome may still be coming
-            if _waiters.get(key, (None, None))[1] is cancel:
-                del _waiters[key]

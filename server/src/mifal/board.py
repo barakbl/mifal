@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Protocol
+from typing import Any, Protocol
 
 from sqlalchemy import Engine
 from sqlmodel import Session, col, select
@@ -273,6 +273,14 @@ def _ready_key(card: BoardCard, ready_since: dict[int, datetime | None]) -> tupl
     )
 
 
+def _merge_detail(stage: dict[str, Any] | None, state: str | None) -> str | None:
+    """The merge stage's latest line, while it runs or after it failed: what the card shows next to its badge."""
+    if stage is None or state not in ("merging", "merge_failed"):
+        return None
+    detail = stage.get("detail")
+    return str(detail) if detail else None
+
+
 def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflow_id: str) -> Board:
     """The board of one workflow (docs/workflows.md §4, §6).
 
@@ -313,11 +321,14 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
         if r.kind == "feedback" and r.status in ("queued", "running", "interrupted"):
             feedback_pending.add(n)
 
-    from .merge_manager import enabled, mark_matches_run, merge_states, review_marks  # it imports this module
+    from .merge_manager import (  # it imports this module
+        enabled, mark_matches_run, merge_states, review_marks, stage_records,
+    )
 
     merge_on = enabled(project)  # off: no marks or merge badges, whatever an earlier merge run left
     marks = review_marks(engine) if merge_on else {}
     merge_state = merge_states(engine) if merge_on else {}
+    stages = stage_records(engine) if merge_on else {}
 
     cards: list[BoardCard] = []
     ready_since: dict[int, datetime | None] = {}
@@ -386,6 +397,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
                 needs_workflow=issue.needs_workflow and issue.workflow_id is None,
                 merge_reviewed=mark_matches_run(marks.get(issue.number), *_pr_and_seq(row)),
                 merge_state=merge_state.get(issue.number) if mine else None,  # type: ignore[arg-type]
+                merge_detail=_merge_detail(stages.get(issue.number), merge_state.get(issue.number)) if mine else None,
             )
         )
 

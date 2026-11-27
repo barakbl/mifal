@@ -275,6 +275,23 @@ class Git(Protocol):
         up to date). A conflicted merge is left in place for the caller to resolve, never aborted."""
         ...
 
+    def rebase(self, worktree: Path, ref: str) -> list[str]:
+        """`git rebase <ref>` in the worktree. Returns the conflicted files ([] = rebased cleanly or up to date). A
+        conflicted rebase is left in progress for the caller: resolve, `git add`, then `rebase_continue`."""
+        ...
+
+    def rebase_continue(self, worktree: Path) -> list[str]:
+        """`git add -A`, then `git rebase --continue` (no editor). Returns the files conflicted by the next commit ([] = finished)."""
+        ...
+
+    def rebase_abort(self, worktree: Path) -> None:
+        """`git rebase --abort`; a no-op when no rebase is in progress."""
+        ...
+
+    def changed_files(self, worktree: Path, base: str) -> list[str]:
+        """Files the branch changed against `base` (`git diff --name-only base...HEAD`)."""
+        ...
+
     def unmerged_files(self, worktree: Path) -> list[str]:
         """Files with an unresolved merge conflict in the worktree's index ([] = none)."""
         ...

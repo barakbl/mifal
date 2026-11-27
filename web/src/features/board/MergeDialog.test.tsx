@@ -41,17 +41,24 @@ beforeEach(() => {
 })
 
 describe('MergeDialog', () => {
-  it('toggles waiting for running checks and saves it', async () => {
-    m.putMergeRules.mockImplementation(async (_r: string, _w: string, body: MergeRules) => body)
+  it('explains the merge stage instead of offering a wait switch', async () => {
     setup()
-    const sw = await screen.findByTestId('rule-wait-for-checks')
-    expect(sw).toHaveAttribute('aria-checked', 'false')
-    expect(screen.getByTestId('merge-save')).toBeDisabled()
-    await userEvent.click(sw)
-    expect(sw).toHaveAttribute('aria-checked', 'true')
-    await userEvent.click(screen.getByTestId('merge-save'))
-    await waitFor(() => expect(m.putMergeRules).toHaveBeenCalled())
-    expect((m.putMergeRules.mock.calls[0][2] as MergeRules).wait_for_checks).toBe(true)
+    expect(await screen.findByTestId('merge-stage-note')).toHaveTextContent('runs only the tests of the changed files')
+    expect(screen.queryByTestId('rule-wait-for-checks')).toBeNull()
+  })
+
+  it('shows a merging outcome and says the merges started', async () => {
+    m.runMerge.mockResolvedValue({
+      workflow: 'default',
+      outcomes: [{ number: 5, pr: 9, outcome: 'merging', detail: 'Merging: rebases if needed.' }],
+    })
+    setup()
+    await screen.findByTestId('merge-stage-note')
+    await userEvent.click(screen.getByTestId('merge-run'))
+    const row = await screen.findByTestId('merge-outcome-5')
+    expect(row).toHaveAttribute('data-outcome', 'merging')
+    expect(row).toHaveTextContent('Merging')
+    expect(row.querySelector('.animate-spin')).not.toBeNull()
   })
 
   it('shows a pending outcome with its label and detail', async () => {
@@ -60,7 +67,7 @@ describe('MergeDialog', () => {
       outcomes: [{ number: 5, pr: 9, outcome: 'pending', detail: 'Waiting for CI: test is still running.' }],
     })
     setup()
-    await screen.findByTestId('rule-wait-for-checks')
+    await screen.findByTestId('merge-stage-note')
     await userEvent.click(screen.getByTestId('merge-run'))
     const row = await screen.findByTestId('merge-outcome-5')
     expect(row).toHaveAttribute('data-outcome', 'pending')
@@ -137,7 +144,7 @@ describe('MergeDialog', () => {
     setup(cards)
     expect(await screen.findByTestId('merge-scope')).toHaveTextContent('the 1 finished task')
     expect(screen.getByTestId('merge-scope')).toHaveTextContent("can't be undone")
-    await userEvent.click(screen.getByRole('button', { name: /merge pull requests now/i }))
+    await userEvent.click(screen.getByRole('button', { name: /start merging/i }))
     expect(await screen.findByTestId('merge-outcome-4')).toHaveTextContent('Add the thing')
     expect(screen.getByRole('status', { name: '' })).toContainElement(screen.getByTestId('merge-outcomes'))
   })
@@ -226,6 +233,14 @@ describe('card merge badge', () => {
     renderCard({ merge_state: 'conflict' })
     expect(screen.getByTestId('merge-state-7')).toHaveTextContent('Conflict')
     expect(screen.queryByTestId('mark-reviewed-7')).toBeNull()
+  })
+
+  it('shows a failed merge with the reason and a merging badge with a spinner', () => {
+    const failed = renderCard({ merge_state: 'merge_failed', merge_detail: 'Merge failed: the rebase could not resolve the merge conflict. README.md' })
+    const badge = screen.getByTestId('merge-state-7')
+    expect(badge).toHaveTextContent('Merge failed')
+    expect(badge).toHaveAttribute('title', expect.stringContaining('README.md'))
+    expect(failed).toBeDefined()
   })
 
   it('shows a pending badge for a PR waiting on CI', () => {

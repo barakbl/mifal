@@ -1,18 +1,48 @@
-# Merge conflicts: the auto-merger resolves them
+# Merging is a stage: PR, rebase, targeted tests, merge
 
-When the merge manager's minute tick finds a task's PR in conflict with its base branch, it starts a **conflict run**.
-The manual "Merge" action in the UI only reports the conflict; it never starts a run.
+The board's Merge button (and the merge manager's minute tick) no longer merges anything itself. For each task whose
+PR passes the manager's gates (review marks, risk rules, not a draft, no failing checks) it starts a **merge stage**:
+one item per task that covers the PR and the merge. The stage lives in `server/src/mifal/merge_stage.py`; the gates stay
+in `merge_manager.py` (`run`, `_decide`).
 
-- A conflict run is a feedback run (`FeedbackRef.kind = "conflict"`). It starts at the workflow's `feedback_target`
-  (the Coder) on the PR branch. Before the Coder starts, the executor runs `git merge origin/<base>` and leaves any
-  conflict markers in the worktree. The Coder brief lists the conflicted files.
-- The Coder's `done` edge leads to Lint, Typecheck, Tests and the reviews, so the result is verified again. The run
-  pushes to the same PR and comments on it. The board shows the outcome `resolving` meanwhile.
-- **Hold:** while a conflict run is active, or its PR is not merged yet, fresh queued issue runs do not start (so they
-  open no PRs that could conflict in turn). Feedback runs, resumes and runs that already started are not held. It
-  applies to every queued task of the repo, not only those touching the same files. The hold lives in the `settings`
-  table (`merge_conflict`). Only one conflict is resolved at a time.
-- **Release:** the hold ends when the PR is merged or closed, when the conflict run fails or is cancelled, or when the
-  merge manager is turned off. Queued tasks then continue as usual.
-- **Cannot resolve:** the run fails like any failed run and a person takes over. Each PR head gets one automatic
-  attempt (`merge_conflict_tries`), so there is no retry loop.
+## What the stage does
+
+1. **Rebase**, when the PR conflicts with its base or is behind it. `git rebase origin/<base>` runs in the task's
+   worktree. While files are conflicted the Coder resolves them and stages them (at most 5 rounds over the whole
+   rebase); mifal runs `rebase --continue`. If the conflict is still there after that, the rebase is aborted and the
+   stage **fails** with the conflicted files (category `conflict`). A person resolves it by hand.
+2. **Targeted tests**, only after a rebase. `runtime/targeted_tests.py` maps the files the PR changes
+   (`git diff origin/<base>...HEAD`) to test files: the changed tests themselves, the tests that import a changed file
+   directly or through other modules (Python AST import graph, TypeScript relative and `@/` imports), and `test_<name>.py`
+   for a changed `<name>.py`. It runs the repo profile's `test` command narrowed to those files (pytest, vitest, jest or
+   `npm test`, per `cd` part of the command). If no test maps, or the command cannot be narrowed, the step is skipped:
+   the full suite runs in GitHub. A failing test **fails the stage** (category `tests`) and blocks the merge; the output
+   tail is on the board.
+3. **Push** with `--force-with-lease` (only after a rebase). The Coder never pushes; its Bash guard forbids it. A review
+   mark that held on the old head moves to the new head, since a rebase only moves the change onto the new base.
+4. **Checks and merge.** The stage waits (every 30 s, up to 15 minutes) until GitHub says the PR is mergeable, which is
+   when its required checks passed on the head commit, then merges through `_decide`. Failing checks fail the stage
+   (`checks`); running out of time fails it too (`timeout`). A new commit on the PR while it waits fails the stage, so
+   what merges is what was checked. The full suite runs in GitHub, not in the stage.
+
+## Where it shows
+
+- The card's merge badge: `Merging` (spinner), then `Merged` or `Merge failed`. The badge's tooltip is the stage's
+  latest line (`BoardCard.merge_detail`), for example the failed test output.
+- A failed stage also comments on the issue ("mifal could not merge PR #N ... Resolve it by hand, then press Merge on the
+  board again"). That comment is the notification.
+- The stage record per task is in the `settings` table (`merge_stage`: status, PR head, steps, detail, category, cost).
+  A stage that was running when the server stopped is marked failed on the next start (`interrupt_stages`).
+
+## Retries
+
+A failed stage on a PR head is not started again by the minute tick (it would fail the same way, and the Coder costs
+money). Pressing Merge on the task retries it; so does a new commit on the PR. One stage runs per task at a time.
+The old "wait for running checks" switch is gone from the UI: the stage always waits for the required checks.
+
+## Legacy: conflict runs
+
+Earlier versions resolved a conflict with a feedback run of kind `conflict` (the Coder merged the base in, then Lint,
+Typecheck, Tests and the reviews ran again), and held fresh queued tasks while it was open. Nothing starts those runs
+any more; `FeedbackRef.kind = "conflict"`, its brief and the hold code (`merge_conflict` setting) remain so older run
+records still load and display.
