@@ -15,6 +15,7 @@ UI and engine for every local repo you register. Specs: [`docs/phase1.md`](docs/
 [`docs/chat.md`](docs/chat.md) (drive mifal from a Telegram chat; add other chat services),
 [`docs/research-workflow.md`](docs/research-workflow.md) (deep research: a planner, Einstein or Opus agents, a research document, no PR),
 [`docs/workflows.md`](docs/workflows.md#release-workflow) (the `release` workflow: a CHANGELOG entry for a tag, then the GitHub release).
+[`docs/prod.md`](docs/prod.md) (production verify: the local `.mifal/prod/` deploy script, the Production settings section, agent isolation).
 
 ## Install
 
@@ -89,7 +90,7 @@ registers another folder instead). Ctrl+C stops both. Dev never touches `~/.mifa
 - **Explore.** A read-only explorer agent inspects the repo and writes `.mifal/context/repo.md`, check scripts,
   tailored agents and a new, inactive workflow. It is never activated for you: review it, then activate.
 - **What gets written.** `<repo>/.mifal/runtime/` (runs, worktrees, traces; git-ignored), `context/`, `checks/`,
-  `agents/`, `workflows/`, `config.yaml`. Commit the rest to share workflows with your team.
+  `agents/`, `workflows/`, `config.yaml`. Commit the rest to share workflows with your team. `.mifal/prod/` is the operator's local production setup (git-excluded, not accessible to agents); see docs/prod.md.
 - **Live smoke test.** `scripts/make-playground.sh [owner]` creates the private repo `<owner>/mifal-playground`
   with a small Node app, registers `~/dev/mifal-playground` in your real mifal home and files three issues.
   `scripts/smoke-live.sh [clone] [issue]` labels one issue ready, runs `mifal run --repo <id> --once` and prints

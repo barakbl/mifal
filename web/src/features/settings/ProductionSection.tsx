@@ -94,16 +94,17 @@ function DryRun({ repo }: { repo: string }) {
           autoComplete="off"
           spellCheck={false}
           className="h-11 font-mono sm:h-9"
-          onChange={(e) => setSha(e.target.value)}
+          onChange={(e) => { setSha(e.target.value); dry.reset() }}
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); go() } }}
         />
         <Button type="button" variant="outline" data-testid="prod-dry-go" className="max-md:h-11" disabled={!valid || dry.isPending} onClick={go}>
           {dry.isPending && <LoaderCircleIcon className="animate-spin" />} Dry run
         </Button>
       </div>
+      {dry.isPending && <p role="status" className="text-xs text-muted-foreground">Running dry run…</p>}
       {out && (
         <div data-testid="prod-dry-output" className="space-y-1.5 rounded-lg border bg-muted/40 p-3">
-          <div className="flex flex-wrap items-center gap-2 text-xs"><ResultBadge result={out.status} /><span className="font-mono">{out.release}</span></div>
+          <div className="flex flex-wrap items-center gap-2 text-xs"><ResultBadge result={out.status} /><span className="font-mono">{out.release}</span><span className="font-mono text-muted-foreground">{sha.trim().slice(0, 12)}</span></div>
           <pre className="max-h-64 overflow-auto font-mono text-xs leading-relaxed break-words whitespace-pre-wrap">{[out.summary, out.db_revision && `db revision: ${out.db_revision}`, out.logs_hint].filter(Boolean).join('\n')}</pre>
         </div>
       )}
@@ -137,6 +138,7 @@ function Restore({ repo, releases }: { repo: string; releases: string[] }) {
         <p className="text-sm font-medium">Restore DB backup</p>
         <p className="mt-0.5 text-xs text-muted-foreground">Replaces the production database with the backup taken for a release. Data written since is lost.</p>
       </div>
+      {releases.length === 0 && <p className="text-xs text-muted-foreground">A release appears here after mifal has deployed one.</p>}
       <div className="flex flex-col gap-2 sm:flex-row">
         <Select value={chosen} items={items} disabled={releases.length === 0} onValueChange={(v) => setRelease(v as string)}>
           <SelectTrigger aria-label="Release to restore" data-testid="prod-restore-release" className="h-11 w-full font-mono sm:h-9 sm:max-w-xs">
@@ -173,9 +175,10 @@ function Restore({ repo, releases }: { repo: string; releases: string[] }) {
             spellCheck={false}
             className="h-11 font-mono sm:h-9"
             onChange={(e) => setTyped(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter' && typed === chosen && !restore.isPending) { e.preventDefault(); restore.mutate() } }}
           />
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={restore.isPending}>Cancel</AlertDialogCancel>
+            <AlertDialogCancel className="max-md:h-11" disabled={restore.isPending}>Cancel</AlertDialogCancel>
             <Button
               type="button"
               variant="destructive"
@@ -227,11 +230,11 @@ function History({ history }: { history: ProdRelease[] }) {
       {history.length === 0 ? (
         <p className="mt-1 text-xs text-muted-foreground">No deploys or rollbacks by mifal yet.</p>
       ) : (
-        <ul className="mt-2 divide-y rounded-lg border">
+        <ul className="mt-2 max-h-80 divide-y overflow-auto rounded-lg border">
           {history.map((h, i) => (
-            <li key={`${h.at}-${i}`} data-testid="prod-history-row" className="flex min-w-0 flex-col gap-1 px-3 py-2.5 text-xs sm:flex-row sm:items-center sm:gap-3">
+            <li key={`${h.at}-${i}`} data-testid="prod-history-row" title={`${h.release}${h.summary ? `: ${h.summary}` : ''}`} className="flex min-w-0 flex-col gap-1 px-3 py-2.5 text-xs sm:flex-row sm:items-center sm:gap-3">
               <span className="flex shrink-0 items-center gap-2">
-                <span className="w-20 font-medium">{ACTION_LABEL[h.action]}</span><ResultBadge result={h.result} />
+                <span className="min-w-20 font-medium">{ACTION_LABEL[h.action]}</span><ResultBadge result={h.result} />
               </span>
               <span className="min-w-0 flex-1 break-words">
                 <span className="font-mono">{h.release}</span>
@@ -250,7 +253,7 @@ function History({ history }: { history: ProdRelease[] }) {
 
 /** Production (docs/prod.md): setup state, live release, release log, dry run and DB restore. */
 export function ProductionSection({ repo }: { repo: string }) {
-  const q = useQuery({ queryKey: qk.prod(repo), queryFn: () => api.getProd(repo), staleTime: 15_000 })
+  const q = useQuery({ queryKey: qk.prod(repo), queryFn: () => api.getProd(repo), staleTime: 15_000, refetchOnWindowFocus: false })
   const status = q.data
   const releases = status
     ? [...new Set([
@@ -270,7 +273,8 @@ export function ProductionSection({ repo }: { repo: string }) {
       }
     >
       {q.isPending ? (
-        <div data-testid="prod-loading" aria-label="Loading production" className="space-y-2 px-4 py-4 sm:px-5">
+        <div data-testid="prod-loading" role="status" aria-label="Loading production" className="space-y-2 px-4 py-4 sm:px-5">
+          <p className="text-xs text-muted-foreground">Checking the live release…</p>
           <Skeleton className="h-4 w-1/3" /><Skeleton className="h-16 w-full" />
         </div>
       ) : q.isError ? (

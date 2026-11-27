@@ -36,12 +36,12 @@ result and its (redacted) tail is shown.
 
 | Subcommand | What it must do |
 |---|---|
-| `deploy <sha> [--dry-run]` | Build and ship that commit, tag the release, keep the last 5 releases, back up the DB for that release and record its DB revision. `--dry-run` changes nothing and reports what it would do. |
+| `deploy <sha> [--dry-run]` | Build and ship that commit, tag the release, keep the last 5 releases, back up the DB for that release and record its DB revision. `--dry-run` changes nothing and reports what it would do; mifal only passes the flag, so your script must honour it (a script that ignores it would really deploy). |
 | `rollback <release>` | Run the migration downgrade to that release's recorded DB revision **first**, then switch the code. |
 | `current` | Report the live release. |
 | `restore-backup <release>` | Optional. Restore the DB backup taken for that release. Used by the Restore DB backup action. |
 
-The script gets the `env_allow` variables (values from the repo's `.env`, else mifal's environment), plus
+The script gets only a small base environment (`PATH`, `HOME`, `USER`, `LANG`, `LC_ALL`, `TERM`, `TMPDIR`, `SHELL`, `SSH_AUTH_SOCK`) plus the `env_allow` variables (values from the repo's `.env`, else mifal's environment), plus
 `MIFAL_PROD_DIR`, `MIFAL_PROD_CONFIG` (path of `prod.yaml`) and `MIFAL_PROD_URL`. It is killed (whole process group)
 after `deploy_timeout_s`, and the action is recorded as failed. `current` has a fixed 30 s limit.
 
@@ -95,3 +95,7 @@ Under `/api/repos/{repo}/prod`:
 
 `sha` must match `^[0-9a-f]{7,40}$` and `release` `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`. Only one production action runs per
 repo at a time (409 otherwise).
+
+## Agent isolation is best-effort for Bash
+
+File tools (Read, Write, Edit, Glob, Grep) resolve the path and deny anything under `.mifal/prod/`. The Bash guard is a text check on the command: it denies `.mifal/prod`, climbing out of the worktree (`../..`, `cd ..`, `$PWD/..`) and globs under `.mifal/`. A determined shell command could still find another way, so for hard isolation keep secrets in `.mifal/.env` (not in `deploy.sh`) and run agents in a sandbox.

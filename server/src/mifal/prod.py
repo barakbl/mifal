@@ -23,7 +23,6 @@ from pydantic import ValidationError
 
 from . import envvars
 from .config import Project
-from .runtime.childenv import child_environ
 from .runtime.redact import Redactor, project_redactor
 from .schemas import PROD_RELEASE_PATTERN, PROD_SHA_PATTERN, ProdConfig, ProdRelease, ProdResult, ProdStatus
 from .util import atomic_write, iso
@@ -38,10 +37,15 @@ _TAIL = 2000
 _SHA_RE = re.compile(PROD_SHA_PATTERN)
 _RELEASE_RE = re.compile(PROD_RELEASE_PATTERN)
 
+#: the only variables the script inherits from mifal's own environment; everything else comes from env_allow
+_BASE_ENV = frozenset({"PATH", "HOME", "USER", "LANG", "LC_ALL", "TERM", "TMPDIR", "SHELL", "SSH_AUTH_SOCK"})
+
+SEEDS_DIR = Path(__file__).resolve().parent / "seeds" / "prod"
+
 SETUP_STEPS = [
     "mkdir -p .mifal/prod",
-    "cp <mifal>/server/src/mifal/seeds/prod/deploy.sh.example .mifal/prod/deploy.sh",
-    "cp <mifal>/server/src/mifal/seeds/prod/prod.yaml.example .mifal/prod/prod.yaml",
+    f"cp '{SEEDS_DIR}/deploy.sh.example' .mifal/prod/deploy.sh",
+    f"cp '{SEEDS_DIR}/prod.yaml.example' .mifal/prod/prod.yaml",
     "Edit both files, then add the token and host names they use to env_allow (Environment settings).",
 ]
 
@@ -138,7 +142,9 @@ class ProdService:
         extra["MIFAL_PROD_DIR"] = str(prod_dir(self.project))
         extra["MIFAL_PROD_CONFIG"] = str(prod_dir(self.project) / CONFIG)
         extra["MIFAL_PROD_URL"] = cfg.url
-        return child_environ(extra)
+        base = {k: v for k, v in os.environ.items() if k in _BASE_ENV}
+        base.update(extra)
+        return base
 
     def _failed(self, summary: str, tail: str = "") -> ProdResult:
         red = self.redactor()
@@ -259,7 +265,7 @@ class ProdService:
         problems = self.problems()
         if problems:
             return ProdStatus(prod="none", problems=problems, setup_steps=SETUP_STEPS)
-        self._ensure_excluded()
+        await asyncio.to_thread(self._ensure_excluded)
         cfg = load_config(self.project)
         current = await self._run(["current"], CURRENT_TIMEOUT_S)
         return ProdStatus(

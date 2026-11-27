@@ -48,6 +48,15 @@ _GH_RE = re.compile(r"(?<![\w./-])gh\s")
 _MIFAL_WRITE_RE = re.compile(r"(?:\bcd\s+|>>?\s*|\btee\s+(?:-a\s+)?)\S*\.mifal(?:/|\s|$|['\"])")
 #: `.mifal/prod/` is the operator's production setup (docs/prod.md): no agent tool may name it, even through read_dirs
 _MIFAL_PROD_RE = re.compile(r"\.mifal[\"']*/+[\"']*prod\b", re.IGNORECASE)
+#: best-effort: a shell can reach `.mifal/prod/` without naming it (climbing out of the worktree, globs, $PWD)
+_PROD_REACH_RE = re.compile(
+    r"\.\.(?:/+\.\.)+"  # ../.. climbs at least two levels, out of the worktree
+    r"|\bcd\s+[\"']?\.\.(?![\w.])"  # `cd ..` chains
+    r"|(?:\$\{?PWD\}?|\$\(\s*pwd\s*\)|`\s*pwd\s*`|\$OLDPWD)\S*\.\."
+    r"|\.mifal[\"']*/+\S*[*?\[{]"  # globs under .mifal/
+    r"|\.mifal[\"']*/+[\"']*(?:p|\*|\?|\[)",  # .mifal/p*, .mifal/pr?d ...
+    re.IGNORECASE,
+)
 _PROD_DENIAL = ".mifal/prod/ is private to the operator; agents cannot read or write it."
 _AUTH_HINT_RE = re.compile(r"authenticat|api key|\blog ?in\b|unauthorized|credentials", re.IGNORECASE)
 
@@ -267,7 +276,7 @@ def bash_denial(command: str, cwd: Path | None = None, curl_dir: Path | None = N
     if cwd is not None:  # the agent's own worktree lives under .mifal/: `cd <cwd>` is fine, so it reads as "."
         for form in sorted({str(cwd), str(cwd.resolve())}, key=len, reverse=True):
             scrubbed = scrubbed.replace(form, ".")
-    if _MIFAL_PROD_RE.search(scrubbed):
+    if _MIFAL_PROD_RE.search(scrubbed) or _PROD_REACH_RE.search(scrubbed):
         return _PROD_DENIAL
     if _MIFAL_WRITE_RE.search(scrubbed):
         return ".mifal/ is managed by the runtime; do not cd into it or write to it."
