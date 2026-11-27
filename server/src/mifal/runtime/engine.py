@@ -11,6 +11,7 @@ import contextlib
 import json
 import logging
 import shutil
+import threading
 import time
 from collections.abc import AsyncIterator, Callable
 from datetime import datetime, timedelta, timezone
@@ -230,6 +231,11 @@ class Runtime:
         self._repo: str | None = None
         self._git_lock = asyncio.Lock()
         self._bg: set[asyncio.Task[None]] = set()
+        #: merge stages (`merge_stage.py`): issue number -> its task (None between queueing and spawning). Queued from
+        #: the merge manager's worker thread, so guarded, and spawned on the runtime's own event loop
+        self._stages: dict[int, asyncio.Task[None] | None] = {}
+        self._stages_guard = threading.Lock()
+        self._loop: asyncio.AbstractEventLoop | None = None
 
     # ---- ports ----------------------------------------------------------------------------
 
@@ -268,6 +274,7 @@ class Runtime:
         if self._started:
             return
         self._started = True
+        self._loop = asyncio.get_running_loop()
         self._unsubscribe_slots = self.slots.subscribe(self._wake.set)
         _ = self.ports
         if self._repo is None and self.ports.git is not None:
@@ -281,6 +288,10 @@ class Runtime:
         with repo_context(self.repo_key):
             if owner:
                 self._lock_info = info
+                from .. import merge_manager  # local: merge_manager -> board -> this module
+
+                if merge_manager.interrupt_stages(self.engine):  # stages that died with the last server
+                    self.bus.board()
                 await asyncio.to_thread(self.index.reindex)
                 recover_interrupted(self.paths, self.index)
                 self._loops = [
@@ -317,9 +328,13 @@ class Runtime:
         for key in list(self._run_tasks):  # a done callback that has not run yet must still return its slot
             self._run_done(key)
         self._loops, self._run_tasks, self._executors = [], {}, {}
-        from .. import merge_manager  # local: merge_manager -> board -> this module
-
-        merge_manager.cancel_waits(self.project)
+        with self._stages_guard:
+            stages = [t for t in self._stages.values() if t is not None]
+            self._stages.clear()
+        for t in stages:  # a stopped stage is marked failed by the next start (`interrupt_stages`)
+            t.cancel()
+        await asyncio.gather(*stages, return_exceptions=True)
+        self._loop = None
         # retros of finished runs and baseline prefetches: cheap, best effort, never left running past a stop
         background = list(self._background)
         pending = getattr(self._baseline, "background_tasks", None)  # a stub baseline has none
@@ -703,23 +718,48 @@ class Runtime:
                     log.exception("auto-merge failed for workflow %s", meta.id)
                     continue
                 changed = changed or bool(result.outcomes)
-                for outcome in result.outcomes:
-                    if outcome.outcome == "conflict" and await self._resolve_conflict(meta.id, outcome):
-                        outcome.outcome = "resolving"
-                        outcome.detail = "Resolving the merge conflict automatically."
-                        merge_manager.remember_outcomes(self.engine, [outcome])
             if changed:
                 self.bus.board()
         except Exception:
             log.exception("auto-merge tick failed")
 
-    async def _resolve_conflict(self, workflow_id: str, outcome: Any) -> bool:
-        """Start a conflict run for the task whose PR conflicts. True when one was queued. Never raises."""
-        try:
-            return await self.start_conflict_run(outcome.number, outcome.pr, workflow_id)
-        except Exception:
-            log.exception("could not start the conflict run for #%s", outcome.number)
-            return False
+    # ---- merge stages ------------------------------------------------------------------------
+
+    def merge_stage_active(self, number: int) -> bool:
+        with self._stages_guard:
+            return number in self._stages
+
+    def queue_merge_stage(self, request: Any) -> bool:
+        """Start the merge stage of a task (any thread). False when the runtime is not running or the task already has
+        a stage."""
+        loop = self._loop
+        with self._stages_guard:
+            if loop is None or not self._started or request.number in self._stages:
+                return False
+            self._stages[request.number] = None
+        loop.call_soon_threadsafe(self._spawn_stage, request)
+        return True
+
+    def _spawn_stage(self, request: Any) -> None:
+        from ..merge_stage import MergeStage
+
+        async def go() -> None:
+            with repo_context(self.repo_key):
+                await MergeStage(self, request).run()
+
+        task = asyncio.ensure_future(go())
+        with self._stages_guard:
+            if request.number not in self._stages:  # stop() ran in between
+                task.cancel()
+                return
+            self._stages[request.number] = task
+
+        def done(_: asyncio.Future[None]) -> None:
+            with self._stages_guard:
+                if self._stages.get(request.number) is task:
+                    del self._stages[request.number]
+
+        task.add_done_callback(done)
 
     async def start_conflict_run(self, number: int, pr_number: int, workflow_id: str | None = None) -> bool:
         """Queue a feedback run of kind `conflict` for the task's PR: the Coder resolves the merge of the base branch,
@@ -811,6 +851,7 @@ class Runtime:
             r for r in self.index.active()
             if (r.ticket, r.seq) not in self._run_tasks and not self._blocked(r, rows)
             and not (held and self._fresh_issue_run(r))
+            and not (r.ticket.isdigit() and self.merge_stage_active(int(r.ticket)))  # the stage owns the worktree
         ]
         wanted = min(len(candidates), room)
         if wanted <= 0:

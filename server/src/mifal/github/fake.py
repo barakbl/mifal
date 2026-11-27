@@ -388,6 +388,8 @@ class FakeGitHub:
                 raise GitHubError(f"GitHub returned HTTP 405 for PUT pulls/{number}/merge: Pull Request is not mergeable")
             if number in s.conflicts:
                 raise GitHubError(f"GitHub returned HTTP 405 for PUT pulls/{number}/merge: merge conflict")
+            if sha and pr.head_sha != sha:
+                raise GitHubError(f"GitHub returned HTTP 409 for PUT pulls/{number}/merge: Head branch was modified")
             pr.state = "merged"
             pr.merged_at = _now()
 

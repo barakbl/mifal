@@ -11,12 +11,20 @@ from mifal.runtime.engine import Runtime
 from mifal.runtime.runindex import save_record
 from mifal.runtime.ports import GhCheck
 from mifal.schemas import FeedbackRef, PrRef, Risk, RunRecord
-from test_merge_manager import board_card, merge, fake, merge_on, seed, set_merge, set_state, sha_of, state_of  # noqa: F401  (fixtures)
+from test_merge_manager import (  # noqa: F401  (fixtures)
+    board_card, merge, fake, merge_on, seed, set_merge, set_state, sha_of, state_of, wait_for_stages, waits,
+)
 
 
 def tick(live) -> None:
     """One pass of the engine's minute loop (the 60 s sleep is not waited for)."""
     asyncio.run(ctx_of(live).runtime._merge_tick())
+    wait_for_stages(live)  # the merges themselves are stages on the runtime
+
+
+def start_conflict(live, number: int, pr: int) -> bool:
+    """The legacy conflict run (nothing starts it on its own any more)."""
+    return asyncio.run(ctx_of(live).runtime.start_conflict_run(number, pr, "default"))
 
 
 def merge_calls(live) -> list[str]:
@@ -30,16 +38,20 @@ def test_a_tick_merges_a_green_auto_pr_without_the_route(live):
     assert board_card(live, 90)["merge_state"] == "merged"
 
 
-def test_a_tick_leaves_failing_and_pending_checks_alone(live):
+def test_a_tick_leaves_failing_checks_alone_and_waits_for_pending_ones(live, waits):
     failing, pending = seed(live, 91, "low"), seed(live, 92, "low")
     set_state(live, failing, "blocked")
     fake(live).set_checks(sha_of(live, pending), [GhCheck(name="test", state="pending")])
     set_state(live, pending, "unstable")
-    tick(live)
+    asyncio.run(ctx_of(live).runtime._merge_tick())
     assert state_of(live, failing) == "open" and state_of(live, pending) == "open"
     assert board_card(live, 91)["merge_state"] == "blocked"  # the skip is visible on the board
-    assert board_card(live, 92)["merge_state"] == "pending"
+    assert board_card(live, 92)["merge_state"] == "merging"  # a stage waits for its checks
     assert merge_calls(live) == []
+    fake(live).set_check_state(sha_of(live, pending), "test", "success")
+    set_state(live, pending, "clean")
+    wait_for_stages(live)
+    assert state_of(live, pending) == "merged" and state_of(live, failing) == "open"
 
 
 def test_a_tick_follows_the_review_rule(live):
@@ -94,28 +106,27 @@ def finish(live, number: int, seq: int, status: str) -> None:
     rt.index.upsert(record)
 
 
-def test_a_tick_starts_one_conflict_run_for_a_conflicting_pr(live):
+def test_a_tick_starts_a_merge_stage_not_a_conflict_run_for_a_conflicting_pr(live):
     pr = conflicted(live, 95)
     tick(live)
-    runs = runs_of(live, 95)
-    assert [r.kind for r in runs] == ["issue", "feedback"]
-    fb = runs[-1].feedback
-    assert fb is not None and fb.kind == "conflict" and fb.pr_number == pr
-    assert board_card(live, 95)["merge_state"] == "resolving"
-    assert merge_manager.conflict_holds(ctx_of(live).engine) == {95: {"pr": pr, "run": runs[-1].seq}}
-    tick(live)  # the conflict run is still queued: no second one
-    assert len(runs_of(live, 95)) == 2
+    assert [r.kind for r in runs_of(live, 95)] == ["issue"]  # no feedback run
+    assert merge_manager.conflict_holds(ctx_of(live).engine) == {}
+    # this fake PR has no branch, so the stage's rebase cannot even start: it fails and the PR stays open
+    assert board_card(live, 95)["merge_state"] == "merge_failed"
+    assert state_of(live, pr) == "open"
+    tick(live)  # the same PR head: the tick does not start the stage again
+    assert merge_manager.stage_records(ctx_of(live).engine)[95]["status"] == "failed"
 
 
-def test_the_manual_merge_route_starts_no_conflict_run(live):
+def test_the_manual_merge_route_starts_the_stage_too(live):
     conflicted(live, 101)
-    assert merge(live) == {101: "conflict"}
+    assert merge(live) == {101: "merge_failed"}
     assert len(runs_of(live, 101)) == 1
 
 
 def test_a_conflict_run_is_tried_once_per_pr_head(live):
     pr = conflicted(live, 96)
-    tick(live)
+    assert start_conflict(live, 96, pr) is True
     engine, rt = ctx_of(live).engine, ctx_of(live).runtime
     finish(live, 96, runs_of(live, 96)[-1].seq, "failed")  # it could not resolve the conflict
     assert merge_manager.active_conflict_holds(engine, rt.index) == []  # a failed run releases the hold
@@ -123,19 +134,9 @@ def test_a_conflict_run_is_tried_once_per_pr_head(live):
     assert asyncio.run(rt.start_conflict_run(96, pr)) is False  # same PR head: not tried again
 
 
-def test_a_failed_conflict_run_leaves_the_card_at_conflict(live):
-    conflicted(live, 103)
-    tick(live)
-    assert board_card(live, 103)["merge_state"] == "resolving"
-    finish(live, 103, runs_of(live, 103)[-1].seq, "failed")
-    rt = ctx_of(live).runtime
-    assert merge_manager.active_conflict_holds(ctx_of(live).engine, rt.index) == []
-    assert merge_manager.merge_states(ctx_of(live).engine)[103] == "conflict"
-
-
 def test_merging_the_pr_clears_the_hold(live):
     pr = conflicted(live, 97)
-    tick(live)
+    assert start_conflict(live, 97, pr) is True
     engine, rt = ctx_of(live).engine, ctx_of(live).runtime
     seq = runs_of(live, 97)[-1].seq
     with fake(live)._mutate() as s:  # the conflict run resolved it
@@ -151,9 +152,9 @@ def test_merging_the_pr_clears_the_hold(live):
 
 
 def test_only_one_conflict_is_resolved_at_a_time(live):
-    conflicted(live, 98)
-    conflicted(live, 99)
-    tick(live)
+    first, second = conflicted(live, 98), conflicted(live, 99)
+    assert start_conflict(live, 98, first) is True
+    assert start_conflict(live, 99, second) is False
     assert sorted(len(runs_of(live, n)) for n in (98, 99)) == [1, 2]
 
 
@@ -166,8 +167,8 @@ def test_a_hold_keeps_back_fresh_issue_runs_only(live):
 
 
 def test_a_queued_issue_run_waits_for_the_held_pr_and_goes_on_after(live):
-    conflicted(live, 102)
-    tick(live)
+    pr = conflicted(live, 102)
+    assert start_conflict(live, 102, pr) is True
     rt = ctx_of(live).runtime
     queued = RunRecord(ticket="7", seq=1, kind="issue", status="queued", created_at="2026-01-01T00:00:00+00:00")
     save_record(rt.paths, queued)
@@ -182,8 +183,8 @@ def test_a_queued_issue_run_waits_for_the_held_pr_and_goes_on_after(live):
 
 
 def test_the_hold_is_dropped_while_the_manager_is_off(live):
-    conflicted(live, 100)
-    tick(live)
+    pr = conflicted(live, 100)
+    assert start_conflict(live, 100, pr) is True
     engine = ctx_of(live).engine
     assert merge_manager.conflict_holds(engine)
     set_merge(live, False)

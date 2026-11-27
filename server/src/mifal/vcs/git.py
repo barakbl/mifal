@@ -169,6 +169,32 @@ class GitCli:
             raise GitError(f"`git merge {ref}` failed ({proc.returncode}): {tail}")
         return conflicted
 
+    def rebase(self, worktree: Path, ref: str) -> list[str]:
+        proc = self._run(["rebase", ref], cwd=worktree, check=False, identity=True)
+        return self._rebase_result(worktree, proc, f"git rebase {ref}")
+
+    def rebase_continue(self, worktree: Path) -> list[str]:
+        self._run(["add", "-A"], cwd=worktree)  # the resolved files, in case the agent did not stage them
+        proc = self._run(["-c", "core.editor=true", "rebase", "--continue"], cwd=worktree, check=False, identity=True)
+        return self._rebase_result(worktree, proc, "git rebase --continue")
+
+    def _rebase_result(self, worktree: Path, proc: subprocess.CompletedProcess[str], what: str) -> list[str]:
+        conflicted = self.unmerged_files(worktree)
+        if proc.returncode != 0 and not conflicted:
+            tail = "\n".join(proc.stderr.strip().splitlines()[-8:]) or proc.stdout.strip()[-400:]
+            raise GitError(f"`{what}` failed ({proc.returncode}): {tail}")
+        return conflicted
+
+    def rebase_abort(self, worktree: Path) -> None:
+        self._run(["rebase", "--abort"], cwd=worktree, check=False)
+
+    def reset_hard(self, worktree: Path, ref: str) -> None:
+        self._run(["reset", "--hard", ref], cwd=worktree)
+
+    def changed_files(self, worktree: Path, base: str) -> list[str]:
+        out = self._run(["diff", "--name-only", "-z", f"{base}...HEAD"], cwd=worktree).stdout
+        return [f for f in out.split("\0") if f]
+
     def unmerged_files(self, worktree: Path) -> list[str]:
         out = self._run(["diff", "--name-only", "--diff-filter=U", "-z"], cwd=worktree).stdout
         return [f for f in out.split("\0") if f]

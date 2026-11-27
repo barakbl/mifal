@@ -581,18 +581,20 @@ export interface BoardCard {
   merge_reviewed?: boolean
   /** merge manager: outcome of its last check of this card's PR */
   merge_state?: MergeOutcomeKind | null
+  /** merge stage: what it is doing, or why it failed (shown next to the merge badge) */
+  merge_detail?: string | null
 }
 
 export type MergeMethod = 'merge' | 'squash' | 'rebase'
 export type MergeRule = 'auto' | 'review'
 export type MergeOutcomeKind =
-  | 'merged' | 'needs_review' | 'conflict' | 'resolving' | 'checks' | 'pending' | 'blocked' | 'behind' | 'draft' | 'unknown' | 'error' | 'sha_mismatch'
+  | 'merged' | 'needs_review' | 'conflict' | 'resolving' | 'checks' | 'pending' | 'blocked' | 'behind' | 'draft' | 'unknown' | 'error' | 'merging' | 'merge_failed' | 'sha_mismatch'
 export interface MergeRules {
   method: MergeMethod
   levels: Record<RiskLevel, MergeRule>
   /** GitHub logins whose issues may auto-merge; everyone else's need a review mark. Empty = nothing auto-merges */
   auto_authors: string[]
-  /** when running checks are the only blocker, re-check in the background and merge once they pass (default off) */
+  /** no longer read: the merge stage always waits for the required GitHub checks */
   wait_for_checks?: boolean
 }
 export interface MergeOutcome {
