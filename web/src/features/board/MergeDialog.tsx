@@ -6,7 +6,6 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from '@/components/ui/input'
 import type { BoardCard, MergeMethod, MergeRule, MergeRules, MergeRunResult, RiskLevel } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
-import { Switch } from '@/components/ui/switch'
 import { PendingSpinner } from './PendingSpinner'
 import { MERGE_OUTCOME, MERGE_TONE, mergeCandidates, useMergeRules, useRunMerge, useSaveMergeRules } from './merge'
 
@@ -190,7 +189,10 @@ export function MergeDialog({
       setDraft(null)
     }
     try {
-      setResult(await run.mutateAsync(undefined))
+      const res = await run.mutateAsync(undefined)
+      setResult(res)
+      const started = res.outcomes.filter((o) => o.outcome === 'merging').length
+      if (started > 0) toast.success(`${started} merge${started === 1 ? '' : 's'} started`, { description: 'Follow them on the cards: each shows Merging, then Merged or Merge failed.' })
     } catch (e) {
       toast.error('The merge manager could not run', { description: e instanceof Error ? e.message : undefined })
     }
@@ -210,7 +212,7 @@ export function MergeDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2"><GitMergeIcon className="size-4" aria-hidden /> Merge manager</DialogTitle>
           <DialogDescription>
-            Checks each finished task's pull request for conflicts and merges it on GitHub. Pull requests with conflicts or failing checks are never merged, and running checks can be waited for.
+            Starts a merge stage for each finished task's pull request that passes the rules. A pull request is merged on GitHub only after its checks pass; if a conflict can't be resolved or the tests fail, the stage fails and you resolve it by hand.
           </DialogDescription>
         </DialogHeader>
 
@@ -251,27 +253,14 @@ export function MergeDialog({
               <span className="text-sm">Merge method</span>
               <Segmented label="Merge method" testId="rule-method" value={current.method} options={METHODS} onChange={(v) => change({ method: v })} />
             </div>
-            <div className="flex items-start justify-between gap-3 max-md:min-h-11 max-md:items-center">
-              <div className="flex min-w-0 flex-col gap-0.5">
-                <label htmlFor="rule-wait-for-checks" className="text-sm">Wait for running checks</label>
-                <p id="rule-wait-for-checks-hint" className="text-xs text-muted-foreground">
-                  Re-checks every 30 s for up to 15 minutes, then merges if CI passes. Needs the server to stay running.
-                </p>
-              </div>
-              <Switch
-                id="rule-wait-for-checks"
-                data-testid="rule-wait-for-checks"
-                aria-describedby="rule-wait-for-checks-hint"
-                checked={current.wait_for_checks ?? false}
-                onCheckedChange={(on) => change({ wait_for_checks: on })}
-                className="mt-0.5 max-md:mt-0"
-              />
-            </div>
+            <p className="text-xs text-muted-foreground" data-testid="merge-stage-note">
+              Each merge is one stage: it rebases a conflicting branch, runs only the tests of the changed files, then waits for the required GitHub checks (up to 15 minutes) before merging. Needs the server to stay running.
+            </p>
           </section>
         )}
 
         <p className="text-xs text-muted-foreground" data-testid="merge-scope">
-          {scope} Pull requests that pass the rules are merged on GitHub right away, and a merge can't be undone.
+          {scope} Pull requests that pass the rules start merging, and a merge can't be undone.
         </p>
 
         <div role="status" aria-live="polite">
@@ -284,7 +273,7 @@ export function MergeDialog({
             Save rules
           </Button>
           <Button className="max-md:h-11" data-testid="merge-run" disabled={!current || run.isPending || save.isPending} onClick={() => void runNow()}>
-            {run.isPending ? <LoaderCircleIcon className="animate-spin" aria-label="Merging" /> : <GitMergeIcon aria-hidden />} Merge pull requests now
+            {run.isPending ? <LoaderCircleIcon className="animate-spin" aria-label="Merging" /> : <GitMergeIcon aria-hidden />} Start merging
           </Button>
         </div>
       </DialogContent>

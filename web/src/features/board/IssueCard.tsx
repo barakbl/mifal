@@ -10,7 +10,7 @@ import { RiskBadge } from '@/features/review/RiskBadge'
 import { formatWaiting, reviewBadgeText } from '@/features/review/lib'
 import { CardMenu } from './CardMenu'
 import { PendingSpinner } from './PendingSpinner'
-import { MERGE_OUTCOME, MERGE_TONE } from './merge'
+import { MERGE_OUTCOME, MERGE_TONE, isMergeBusy } from './merge'
 import { useBoardCtx } from './context'
 import { blockerLabel, canMarkReviewed, failReason, isDraggable, isMifalLabel } from './lib'
 
@@ -224,13 +224,17 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
                 ? 'Reviewed: the next merge run merges it'
                 : card.merge_state === 'resolving'
                   ? 'The Coder is merging the base branch in; queued tasks wait until this PR is merged'
-                  : 'From the last merge run'}
+                  : card.merge_detail
+                    ? card.merge_detail
+                    : card.merge_state === 'merging'
+                      ? 'Merge in progress: rebase, targeted tests, then the GitHub checks'
+                      : 'From the last merge run'}
               className={cn(
                 'inline-flex items-center gap-1 rounded-full px-1.5 py-px text-[11px] font-medium ring-1 ring-inset',
                 MERGE_TONE[MERGE_OUTCOME[card.merge_state].tone],
               )}
             >
-              {card.merge_state === 'pending' || card.merge_state === 'resolving' ? <PendingSpinner outcome={card.merge_state} /> : <GitMergeIcon className="size-3" aria-hidden />}
+              {isMergeBusy(card.merge_state) ? <PendingSpinner outcome={card.merge_state} /> : <GitMergeIcon className="size-3" aria-hidden />}
               {card.merge_state === 'needs_review' && card.merge_reviewed ? 'Reviewed' : MERGE_OUTCOME[card.merge_state].label}
             </span>
           )}
@@ -242,6 +246,14 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
           )}
         </span>
         <span className="line-clamp-2 text-[13px] leading-[1.35] font-medium break-words text-card-foreground max-md:pr-8">{card.title}</span>
+        {card.merge_state === 'merge_failed' && card.merge_detail && (
+          <span
+            data-testid={`merge-detail-${card.number}`}
+            className="line-clamp-3 text-[12px] leading-[1.35] break-words text-status-fail"
+          >
+            {card.merge_detail}
+          </span>
+        )}
         <Labels labels={card.labels} />
 
         {run && running && (

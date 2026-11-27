@@ -985,7 +985,8 @@ class BlockerRef(BaseModel):
 MergeMethod = Literal["merge", "squash", "rebase"]
 MergeRule = Literal["auto", "review"]
 MergeOutcomeKind = Literal[
-    "merged", "needs_review", "conflict", "resolving", "checks", "pending", "blocked", "behind", "draft", "unknown", "error"
+    "merged", "needs_review", "conflict", "resolving", "checks", "pending", "blocked", "behind", "draft", "unknown", "error",
+    "merging", "merge_failed",
 ]
 
 
@@ -1064,6 +1065,8 @@ class BoardCard(BaseModel):
     merge_reviewed: bool = False
     #: last merge-manager outcome for this card's PR (None = never run)
     merge_state: MergeOutcomeKind | None = None
+    #: why the merge stage failed or what it is doing (the stage record's detail); None when there is no stage record
+    merge_detail: str | None = None
 
 
 class RuntimeStatus(BaseModel):

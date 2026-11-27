@@ -194,8 +194,9 @@ class GitHub(Protocol):
         """One PR with `mergeable` / `mergeable_state` filled in (the list endpoints leave them empty)."""
         ...
 
-    def merge_pr(self, number: int, method: str = "squash") -> None:
-        """Merge the PR on GitHub (`merge` | `squash` | `rebase`); a refused merge raises GitHubError."""
+    def merge_pr(self, number: int, method: str = "squash", sha: str | None = None) -> None:
+        """Merge the PR on GitHub (`merge` | `squash` | `rebase`); a refused merge raises GitHubError. With `sha`, GitHub
+        refuses the merge when the PR head is no longer that commit."""
         ...
 
     def list_checks(self, sha: str) -> list[GhCheck]:
@@ -273,6 +274,27 @@ class Git(Protocol):
     def merge_in(self, worktree: Path, ref: str) -> list[str]:
         """`git merge --no-edit <ref>` in the worktree. Returns the conflicted files ([] = merged cleanly or already
         up to date). A conflicted merge is left in place for the caller to resolve, never aborted."""
+        ...
+
+    def rebase(self, worktree: Path, ref: str) -> list[str]:
+        """`git rebase <ref>` in the worktree. Returns the conflicted files ([] = rebased cleanly or up to date). A
+        conflicted rebase is left in progress for the caller: resolve, `git add`, then `rebase_continue`."""
+        ...
+
+    def rebase_continue(self, worktree: Path) -> list[str]:
+        """`git add -A`, then `git rebase --continue` (no editor). Returns the files conflicted by the next commit ([] = finished)."""
+        ...
+
+    def rebase_abort(self, worktree: Path) -> None:
+        """`git rebase --abort`; a no-op when no rebase is in progress."""
+        ...
+
+    def reset_hard(self, worktree: Path, ref: str) -> None:
+        """`git reset --hard <ref>`: put the worktree's branch back on `ref` (a sha)."""
+        ...
+
+    def changed_files(self, worktree: Path, base: str) -> list[str]:
+        """Files the branch changed against `base` (`git diff --name-only base...HEAD`)."""
         ...
 
     def unmerged_files(self, worktree: Path) -> list[str]:

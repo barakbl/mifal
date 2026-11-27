@@ -268,3 +268,38 @@ def test_unresolved_conflicts_tracks_markers_not_the_index(repo, tmp_path):
     assert git.unresolved_conflicts(wt) == ["README.md"]
     (wt / "README.md").write_text("resolved\n")  # edited, not yet `git add`ed: resolved all the same
     assert git.unresolved_conflicts(wt) == []
+
+
+def test_rebase_leaves_conflicts_then_continues_after_they_are_resolved(repo, tmp_path):
+    git, project, bare = repo
+    wt = _diverge(git, project, bare, tmp_path, same_file=True)
+    assert git.rebase(wt, "origin/main") == ["README.md"]
+    assert "<<<<<<<" in (wt / "README.md").read_text()  # left in place for the caller
+    (wt / "README.md").write_text("resolved\n")  # not even staged: `rebase_continue` stages it
+    assert git.rebase_continue(wt) == []
+    assert sh(wt, "log", "--format=%s", "-2").splitlines() == ["branch change", "main change"]  # linear, no merge
+    assert git.changed_files(wt, "origin/main") == ["README.md"]
+
+
+def test_rebase_is_clean_when_the_files_differ(repo, tmp_path):
+    git, project, bare = repo
+    wt = _diverge(git, project, bare, tmp_path, same_file=False)
+    assert git.rebase(wt, "origin/main") == []
+    assert (wt / "other.txt").read_text() == "from main\n"
+
+
+def test_rebase_abort_restores_the_branch_and_is_a_no_op_when_nothing_is_in_progress(repo, tmp_path):
+    git, project, bare = repo
+    wt = _diverge(git, project, bare, tmp_path, same_file=True)
+    before = git.rev_parse("HEAD", cwd=wt)
+    assert git.rebase(wt, "origin/main") == ["README.md"]
+    git.rebase_abort(wt)
+    assert git.rev_parse("HEAD", cwd=wt) == before and sh(wt, "status", "--porcelain") == ""
+    git.rebase_abort(wt)
+
+
+def test_rebase_raises_for_an_unknown_ref(repo):
+    git, project, _ = repo
+    git.ensure_worktree(wt_path(project), "mifal/issue-7", "origin/main")
+    with pytest.raises(GitError):
+        git.rebase(wt_path(project), "origin/nope")
