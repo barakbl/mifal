@@ -254,6 +254,10 @@ def test_conflict_run_merges_the_base_in_and_runs_the_checks_again(tmp_path):
         assert rec.status == "succeeded", rec.error
         assert [s.node_name for s in rec.steps][0] == "Coder" and len(h.gh.state.prs) == 1
         assert rec.pr is not None and rec.pr.url == pr.url
+        # the commit is recalculated by the conflict run: it is the head that was pushed (the fake Coder's resolution
+        # equals the old content, so the commit itself may be the same as the first run's)
+        assert rec.verified_sha
+        assert rec.verified_sha == sh("git", "rev-parse", f"mifal/issue-{n}", cwd=h.bare)
         prompt = (h.paths.step_dir(str(n), 2, rec.steps[0].id) / "prompt.md").read_text()
         assert "## Merge conflict" in prompt and "- `MIFAL_FAKE.md`" in prompt
         assert any("resolved the merge conflicts with `main`" in b for num, b in sent if num == pr.number)

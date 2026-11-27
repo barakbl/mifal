@@ -16,3 +16,10 @@ The manual "Merge" action in the UI only reports the conflict; it never starts a
   merge manager is turned off. Queued tasks then continue as usual.
 - **Cannot resolve:** the run fails like any failed run and a person takes over. Each PR head gets one automatic
   attempt (`merge_conflict_tries`), so there is no retry loop.
+- **Verified commit:** when a run delivers, it stores `git rev-parse HEAD` of its worktree as `verified_sha` in
+  `run.json`. A conflict run delivers too, so its `verified_sha` is recalculated after the base was merged in. Before
+  merging, the merge manager compares the PR head with the latest run's `verified_sha`. A different head is not merged:
+  the outcome is `sha_mismatch` (shown red on the card) and one comment on the issue asks for manual intervention (once
+  per head commit, `merge_sha_notified`). The merge call also sends the head as `sha`, so GitHub itself refuses (HTTP
+  409, reported the same way) if the head moves during the merge. Runs from before this field have no
+  `verified_sha` and merge as before.

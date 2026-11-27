@@ -41,6 +41,7 @@ export const MERGE_OUTCOME: Record<MergeOutcomeKind, { label: string; tone: 'ok'
   draft: { label: 'Draft', tone: 'muted' },
   unknown: { label: 'Not ready yet', tone: 'muted' },
   error: { label: 'Merge failed', tone: 'fail' },
+  sha_mismatch: { label: 'Commit mismatch', tone: 'fail' },
 }
 
 /** Pill classes per outcome tone: the card badge and the dialog's outcome rows share them. */

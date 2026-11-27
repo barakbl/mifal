@@ -314,8 +314,9 @@ class GhCliGitHub:
     def get_pr(self, number: int) -> GhPr:
         return self._pr(self._get(self._repo_path(f"pulls/{number}")))
 
-    def merge_pr(self, number: int, method: str = "squash") -> None:
-        self._run("PUT", self._repo_path(f"pulls/{number}/merge"), {"merge_method": method})
+    def merge_pr(self, number: int, method: str = "squash", sha: str | None = None) -> None:
+        body = {"merge_method": method, **({"sha": sha} if sha else {})}
+        self._run("PUT", self._repo_path(f"pulls/{number}/merge"), body)
 
     def list_prs(self, head_prefix: str = "mifal/issue-", state: str = "all", limit: int = 100) -> list[GhPr]:
         api_state = "closed" if state == "merged" else state

@@ -165,3 +165,13 @@ def test_blockers_follow_current_issue_states():
     assert gh.get_issue(c).blocked_by_total == 0 and gh.list_blocked_by(c) == []
     with pytest.raises(GitHubError):
         gh.list_blocked_by(1234)
+
+
+def test_merge_with_a_sha_refuses_a_different_head():
+    fake = FakeGitHub()
+    pr = fake.create_pr("mifal/issue-1", "main", "T", "")
+    with pytest.raises(GitHubError, match="409"):
+        fake.merge_pr(pr.number, "squash", sha="not-the-head")
+    assert fake.get_pr(pr.number).state == "open"
+    fake.merge_pr(pr.number, "squash", sha=fake.get_pr(pr.number).head_sha)
+    assert fake.get_pr(pr.number).state == "merged"

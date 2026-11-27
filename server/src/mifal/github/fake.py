@@ -377,11 +377,13 @@ class FakeGitHub:
                     return
             raise GitHubError(f"GitHub returned HTTP 404 for pull request #{number}: Not Found")
 
-    def merge_pr(self, number: int, method: str = "squash") -> None:
+    def merge_pr(self, number: int, method: str = "squash", sha: str | None = None) -> None:
         with self._mutate(f"merge_pr {number} {method}") as s:
             pr = next((p for p in s.prs if p.number == number), None)
             if pr is None:
                 raise GitHubError(f"GitHub returned HTTP 404 for pull request #{number}: Not Found")
+            if sha and pr.head_sha != sha:
+                raise GitHubError(f"GitHub returned HTTP 409 for PUT pulls/{number}/merge: Head branch was modified")
             if pr.state != "open":
                 raise GitHubError(f"GitHub returned HTTP 405 for PUT pulls/{number}/merge: Pull Request is not mergeable")
             if number in s.conflicts:

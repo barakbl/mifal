@@ -18,6 +18,9 @@ def test_happy_path_to_pr(tmp_path):
         rec = h.record(n)
         assert rec.status == "succeeded", rec.error
         assert rec.pr and rec.pr.number
+        from engine_stubs import sh
+
+        assert rec.verified_sha and rec.verified_sha == sh("git", "rev-parse", f"mifal/issue-{n}", cwd=h.bare)
         names = h.step_names(rec)
         assert names[0] == "01-Start" and names[1] == "02-Planner" and names[2] == "03-Coder"
         assert names[3] == "04-Lint" and names[4] == "05-Typecheck" and rec.steps[4].status == "skipped"  # phase 6: no typecheck command here

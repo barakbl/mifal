@@ -37,6 +37,7 @@ REVIEWED_KEY = "merge_reviewed"  # {str(issue): {"pr": int, "sha": str, "run": i
 STATE_KEY = "merge_state"  # {str(issue): outcome}
 CONFLICT_KEY = "merge_conflict"  # {str(issue): {"pr": int, "run": int}}: tasks whose conflict run holds the queue
 CONFLICT_TRIES_KEY = "merge_conflict_tries"  # {str(issue): head sha}: the PR head a conflict run was started for
+MISMATCH_NOTICE_KEY = "merge_sha_notified"  # {str(issue): head sha}: the PR head a mismatch notice was posted for
 _RETRIES = 3  # GitHub answers `mergeable: null` while it computes it
 _RETRY_DELAY_S = 1.0
 _OK_STATES = {"clean", "has_hooks"}
@@ -392,13 +393,52 @@ def _decide(
         return out(kind, detail), False
     if needs_mark and not _mark_holds(review_marks(engine).get(number), pr, run_seq):
         return out("needs_review", "The review mark was withdrawn."), False  # read again just before merging
+    verified = _verified_sha(project, engine, number, run_seq) if project is not None else None
+    if verified is None:
+        log.debug("merge: run %s of #%s has no verified commit; merging without the commit check", run_seq, number)
+    elif verified != pr.head_sha:
+        return _mismatch(gh, engine, out, number, pr, verified), False
     try:
-        gh.merge_pr(pr_number, rules.method)
+        gh.merge_pr(pr_number, rules.method, sha=pr.head_sha)
     except GitHubError as exc:
+        if "HTTP 409" in str(exc):  # GitHub: the head moved between the check and the merge
+            return _mismatch(gh, engine, out, number, pr, verified or "", moved=True), False
         return out("error", str(exc)[:300]), False
     if project is not None:
         _record_pr(project, engine, number, pr.model_copy(update={"state": "merged", "merged_at": now_iso()}), bus)
     return out("merged", f"Merged with {rules.method}."), True
+
+
+def _verified_sha(project: Project, engine: Engine, number: int, run_seq: int) -> str | None:
+    """The commit the run delivered (its checks and reviews ran on it), or None for a run from before it was stored."""
+    try:
+        return RunIndex(project, engine).load(str(number), run_seq).verified_sha
+    except (OSError, ValueError) as exc:
+        log.warning("merge: could not read the verified commit of #%s run %s: %s", number, run_seq, exc)
+        return None
+
+
+def _mismatch(
+    gh: GitHub, engine: Engine, out: Any, number: int, pr: GhPr, verified: str, moved: bool = False
+) -> MergeOutcome:
+    """The PR head is not the verified commit: do not merge, and tell a person once per head commit."""
+    if moved:
+        detail = "The PR head moved while merging; manual intervention needed."
+    else:
+        detail = f"PR head {pr.head_sha[:7]} does not match the verified commit {verified[:7]}; manual intervention needed."
+    with _store_lock:
+        raw = get_setting(engine, MISMATCH_NOTICE_KEY, {})
+        seen: dict[str, Any] = dict(raw) if isinstance(raw, dict) else {}
+        fresh = seen.get(str(number)) != pr.head_sha
+        if fresh:
+            seen[str(number)] = pr.head_sha
+            set_setting(engine, MISMATCH_NOTICE_KEY, seen)
+    if fresh:
+        try:
+            gh.create_comment(number, f"mifal did not merge PR #{pr.number}. {detail}")
+        except GitHubError as exc:  # the outcome still shows on the board
+            log.warning("merge: comment on #%s failed: %s", number, exc)
+    return out("sha_mismatch", detail)  # type: ignore[no-any-return]
 
 
 def run(
