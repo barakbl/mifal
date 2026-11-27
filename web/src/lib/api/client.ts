@@ -8,6 +8,7 @@ import type {
   UpdateWorkflowRequest, UpdateWorkflowTypeRequest, WorkflowDetail, WorkflowGraph, WorkflowSummary, WorkflowType,
   CreatedIssue, CreateIssueRequest, DraftChatRequest, DraftChatResponse, RunChatRequest, RunChatResponse,
   WorkflowChatRequest, WorkflowChatResponse,
+  GrillFinishRequest, GrillFinishResponse, GrillQuestionsRequest, GrillQuestionsResponse, GrillResearchRequest, GrillResearchResponse,
   UpdateIssueRequest,
   WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo,
   DashboardParams, DashboardResponse,
@@ -126,6 +127,9 @@ export const api = {
   updateIssue: (repo: string, n: number, body: UpdateIssueRequest) =>
     req<CreatedIssue>('PATCH', r(repo, `/issues/${n}`), body),
   draftChat: (repo: string, body: DraftChatRequest) => req<DraftChatResponse>('POST', r(repo, '/issues/draft/chat'), body),
+  grillQuestions: (repo: string, body: GrillQuestionsRequest) => req<GrillQuestionsResponse>('POST', r(repo, '/grill/questions'), body),
+  grillResearch: (repo: string, body: GrillResearchRequest) => req<GrillResearchResponse>('POST', r(repo, '/grill/research'), body),
+  grillFinish: (repo: string, body: GrillFinishRequest) => req<GrillFinishResponse>('POST', r(repo, '/grill/finish'), body),
   workflowChat: (repo: string, id: string, body: WorkflowChatRequest) =>
     req<WorkflowChatResponse>('POST', r(repo, `/workflows/${enc(id)}/chat`), body),
   runChat: (repo: string, ticket: string, seq: number, body: RunChatRequest) =>

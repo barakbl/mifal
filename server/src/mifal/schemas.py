@@ -1736,6 +1736,87 @@ class WorkflowChatResponse(BaseModel):
     proposal: WorkflowGraph | None = None
 
 
+GrillLevel = Literal["quick", "normal", "deep"]
+#: how many questions each level asks
+GRILL_QUESTIONS: dict[str, int] = {"quick": 3, "normal": 6, "deep": 10}
+
+
+class GrillContext(BaseModel):
+    """What the chat is about: a ticket draft (`kind` ticket) or the workflow graph being edited (`kind` workflow)."""
+
+    kind: Literal["ticket", "workflow"]
+    draft: DraftChatRequest | None = None
+    graph: WorkflowGraph | None = None
+
+    @model_validator(mode="after")
+    def _matches_kind(self) -> "GrillContext":
+        if self.kind == "ticket" and (self.draft is None or self.graph is not None):
+            raise ValueError("a ticket grill needs `draft` and no `graph`")
+        if self.kind == "workflow":
+            if self.graph is None or self.draft is not None:
+                raise ValueError("a workflow grill needs `graph` and no `draft`")
+            if len(self.graph.nodes) > 200 or len(self.graph.edges) > 600:
+                raise ValueError("the workflow is too large to grill (200 nodes, 600 connections at most)")
+        return self
+
+
+class GrillOption(BaseModel):
+    id: str = Field(max_length=64)
+    label: str = Field(max_length=300)
+
+
+class GrillQuestion(BaseModel):
+    id: str = Field(max_length=64)
+    text: str = Field(max_length=500)
+    options: list[GrillOption] = Field(min_length=2, max_length=5)
+    why: str = Field("", max_length=500)
+
+
+class GrillQuestionsRequest(BaseModel):
+    context: GrillContext
+    level: GrillLevel = "normal"
+    text: str = Field("", max_length=20_000)  # what the person typed in the chat input
+
+
+class GrillQuestionsResponse(BaseModel):
+    questions: list[GrillQuestion]
+
+
+class GrillResearchRequest(BaseModel):
+    context: GrillContext
+    question: GrillQuestion
+    text: str = Field("", max_length=20_000)
+
+
+class GrillResearchResponse(BaseModel):
+    suggested_option_id: str | None = None
+    answer: str
+    context_notes: str = ""
+    model: str = ""
+
+
+class GrillAnswer(BaseModel):
+    question: str = Field(max_length=500)
+    answer: str = Field(max_length=2_000)
+    source: Literal["option", "custom", "research"] = "option"
+    notes: str = Field("", max_length=4_000)  # context a deep research added
+
+
+class GrillFinishRequest(BaseModel):
+    context: GrillContext
+    level: GrillLevel = "normal"
+    text: str = Field("", max_length=20_000)
+    answers: list[GrillAnswer] = Field(max_length=20)
+
+
+class GrillFinishResponse(BaseModel):
+    summary: str
+    suggestions: list[str] = Field(default_factory=list)
+    #: nothing is applied: the person approves a proposal in the chat (ticket kind / workflow kind)
+    proposal_draft: DraftProposal | None = None
+    proposal_graph: WorkflowGraph | None = None
+
+
 class RunChatMessage(BaseModel):
     role: Literal["user", "assistant"]
     content: str = Field(max_length=20_000)

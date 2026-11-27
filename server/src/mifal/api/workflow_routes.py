@@ -18,6 +18,7 @@ from ..db import IssueRow
 from .. import merge_manager
 from .. import settings as settings_mod
 from ..draft_chat import DraftChatError, run_draft_chat
+from ..grill import GrillError, run_finish, run_questions, run_research
 from ..hub import RepoContext
 from ..importer import import_workflow
 from ..runtime.engine import ActivationFailed, WorkflowInactive
@@ -38,6 +39,12 @@ from ..schemas import (
     DraftChatRequest,
     DraftChatResponse,
     DraftSaved,
+    GrillFinishRequest,
+    GrillFinishResponse,
+    GrillQuestionsRequest,
+    GrillQuestionsResponse,
+    GrillResearchRequest,
+    GrillResearchResponse,
     MergeRequest,
     MergeRules,
     MergeRunResult,
@@ -563,6 +570,39 @@ async def draft_chat(body: DraftChatRequest, request: Request) -> DraftChatRespo
     try:
         return await run_draft_chat(ctx.project, settings, runtime.ports.agents, body)
     except DraftChatError as exc:
+        raise HTTPException(502, f"The planner could not answer: {exc}") from exc
+
+
+@router.post("/grill/questions")
+async def grill_questions(body: GrillQuestionsRequest, request: Request) -> GrillQuestionsResponse:
+    """"Grill me": questions with selectable options for a ticket draft or a workflow. Nothing is saved."""
+    ctx = ctx_of(request)
+    settings = settings_mod.load_settings(ctx.project)
+    try:
+        return await run_questions(ctx.project, settings, _runtime(request).ports.agents, body, ctx.engine)
+    except GrillError as exc:
+        raise HTTPException(502, f"The planner could not answer: {exc}") from exc
+
+
+@router.post("/grill/research")
+async def grill_research(body: GrillResearchRequest, request: Request) -> GrillResearchResponse:
+    """"Deep research" for one question: runs on the Einstein model, which is costly."""
+    ctx = ctx_of(request)
+    settings = settings_mod.load_settings(ctx.project)
+    try:
+        return await run_research(ctx.project, settings, _runtime(request).ports.agents, body, ctx.engine)
+    except GrillError as exc:
+        raise HTTPException(502, f"The researcher could not answer: {exc}") from exc
+
+
+@router.post("/grill/finish")
+async def grill_finish(body: GrillFinishRequest, request: Request) -> GrillFinishResponse:
+    """The summary, suggestions and a proposal. Nothing is applied: the person approves it in the UI."""
+    ctx = ctx_of(request)
+    settings = settings_mod.load_settings(ctx.project)
+    try:
+        return await run_finish(ctx.project, settings, _runtime(request).ports.agents, body, ctx.engine)
+    except GrillError as exc:
         raise HTTPException(502, f"The planner could not answer: {exc}") from exc
 
 

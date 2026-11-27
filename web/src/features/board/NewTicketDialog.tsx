@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { BotMessageSquareIcon, CheckIcon, PresentationIcon, ClockIcon, LoaderCircleIcon, PlayIcon, PlusIcon, SendIcon, SparklesIcon, XIcon } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { BotMessageSquareIcon, CheckIcon, FlameIcon, PresentationIcon, ClockIcon, LoaderCircleIcon, PlayIcon, PlusIcon, SendIcon, SparklesIcon, XIcon } from 'lucide-react'
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
   AlertDialogHeader, AlertDialogTitle,
@@ -9,11 +9,12 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
+import { GrillFlow } from '@/features/grill/GrillFlow'
 import { LazyWhiteboard, type WhiteboardHandle } from '@/components/whiteboard/LazyWhiteboard'
 import { MAX_B64, needsImage, summarizeBoard, type SceneElement } from '@/components/whiteboard/whiteboard-model'
 import { useCreateIssue, useDraftChat, useUpdateIssue } from '@/hooks/use-runtime'
 import { MOD_LABEL } from '@/hooks/use-hotkey'
-import type { BoardOp, BoardPayload, DraftProposal } from '@/lib/api/types'
+import type { BoardOp, BoardPayload, DraftProposal, GrillContext } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { buildBody, draftFromIssue, draftFromProposal, EMPTY_DRAFT, isDirty, sameDraft, type TicketDraft } from './ticket-template'
 
@@ -55,6 +56,8 @@ export function NewTicketDialog({
   const boardHandle = useRef<WhiteboardHandle | null>(null)
   const opsCount = useRef(0)
   const [items, setItems] = useState<ChatItem[]>([])
+  // an active "Grill me": the text typed when it started and the draft its questions are about
+  const [grill, setGrill] = useState<{ text: string; base: TicketDraft } | null>(null)
   const [confirmClose, setConfirmClose] = useState(false)
   const [sending, setSending] = useState(false) // covers the board export, before the request is pending
   const sendingRef = useRef(false)
@@ -81,6 +84,7 @@ export function NewTicketDialog({
       setDraft(initial)
       setAcceptanceError(false)
       setItems([])
+      setGrill(null)
       setChatOpen(editing)
       setBoardOpen(false)
       setBoardSeen(false)
@@ -168,6 +172,22 @@ export function NewTicketDialog({
     if (!proposal) return
     setDraft(draftFromProposal(proposal))
     setItems((cur) => cur.map((it, i) => (i === index ? { ...it, applied: true } : it)))
+    setPane('form')
+  }
+
+  const grillContext = (): GrillContext => ({
+    kind: 'ticket',
+    draft: {
+      ...draft,
+      acceptance: draft.acceptance.filter((a) => a.trim()),
+      messages: [],
+      ...(elements.length > 0 ? { board: { elements: summarizeBoard(elements) } } : {}),
+    },
+  })
+
+  const applyGrill = (proposal: DraftProposal) => {
+    setDraft(draftFromProposal(proposal))
+    setItems((cur) => [...cur, { role: 'assistant', content: 'Applied the grill-me suggestions to the form.' }])
     setPane('form')
   }
 
@@ -261,6 +281,20 @@ export function NewTicketDialog({
                 editing={editing}
                 onSend={send}
                 onApply={apply}
+                grill={grill}
+                onGrill={(text) => setGrill({ text: text.trim(), base: draft })}
+                grillNode={grill && (
+                  <GrillFlow
+                    text={grill.text}
+                    getContext={grillContext}
+                    stale={!sameDraft(grill.base, draft)}
+                    applyLabel="Approve and apply to form"
+                    canApply={(res) => res.proposal_draft !== null}
+                    preview={(res) => (res.proposal_draft ? <ProposalPreview proposal={res.proposal_draft} /> : null)}
+                    onApply={(res) => res.proposal_draft && applyGrill(res.proposal_draft)}
+                    onClose={() => setGrill(null)}
+                  />
+                )}
               />
             )}
             {boardSeen && (
@@ -527,7 +561,7 @@ function TicketForm({
 }
 
 function ChatPanel({
-  items, pending, canReview, editing, onSend, onApply, onShowBoard, className,
+  items, pending, canReview, editing, onSend, onApply, onShowBoard, grill, onGrill, grillNode, className,
 }: {
   items: ChatItem[]
   pending: boolean
@@ -536,13 +570,20 @@ function ChatPanel({
   onSend: (text: string) => void
   onApply: (index: number) => void
   onShowBoard: () => void
+  grill: unknown
+  onGrill: (text: string) => void
+  grillNode: ReactNode
   className?: string
 }) {
   const [text, setText] = useState('')
   const end = useRef<HTMLDivElement>(null)
   useEffect(() => {
     end.current?.scrollIntoView?.({ block: 'end' })
-  }, [items.length, pending])
+  }, [items.length, pending, grill])
+  const startGrill = () => {
+    onGrill(text)
+    setText('')
+  }
   const submit = () => {
     onSend(text)
     setText('')
@@ -550,7 +591,7 @@ function ChatPanel({
   return (
     <section className={cn('flex min-h-0 flex-col bg-muted/20', className)} data-testid="ticket-chat" aria-label="Planner chat">
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4" aria-live="polite">
-        {items.length === 0 && (
+        {items.length === 0 && !grill && (
           <div className="flex flex-col items-start gap-3 text-sm text-muted-foreground">
             <p>
               The planner reads your {editing ? 'ticket' : 'draft'}, fixes typos, points out what is missing and suggests a cleaner version.
@@ -566,6 +607,9 @@ function ChatPanel({
               className="max-sm:h-10"
             >
               <SparklesIcon /> {editing ? 'Review this ticket' : 'Review my draft'}
+            </Button>
+            <Button type="button" variant="outline" size="sm" disabled={!canReview || pending} onClick={startGrill} data-testid="ticket-chat-grill" className="max-sm:min-h-11">
+              <FlameIcon /> Grill me
             </Button>
           </div>
         )}
@@ -591,6 +635,7 @@ function ChatPanel({
             {it.proposal && <ProposalCard proposal={it.proposal} applied={Boolean(it.applied)} onApply={() => onApply(i)} />}
           </div>
         ))}
+        {grillNode}
         {pending && (
           <p className="inline-flex items-center gap-2 text-sm text-muted-foreground" data-testid="ticket-chat-pending">
             <LoaderCircleIcon className="size-4 animate-spin" aria-hidden /> The planner is reading…
@@ -598,6 +643,13 @@ function ChatPanel({
         )}
         <div ref={end} />
       </div>
+      {items.length > 0 && !grill && (
+        <div className="flex justify-end border-t px-3 pt-2">
+          <Button type="button" variant="ghost" size="sm" disabled={!canReview || pending} onClick={startGrill} data-testid="ticket-chat-grill" className="text-muted-foreground max-sm:min-h-11">
+            <FlameIcon /> Grill me
+          </Button>
+        </div>
+      )}
       <form
         className="flex items-end gap-2 border-t p-3"
         onSubmit={(e) => {
@@ -633,6 +685,26 @@ function ProposalCard({ proposal, applied, onApply }: { proposal: DraftProposal;
   return (
     <div className="w-full rounded-xl border bg-card p-3 text-sm shadow-xs" data-testid="ticket-proposal">
       <p className="mb-1.5 text-xs font-medium tracking-wide text-muted-foreground uppercase">Suggested edit</p>
+      <ProposalPreview proposal={proposal} />
+      <Button
+        type="button"
+        size="sm"
+        variant={applied ? 'secondary' : 'default'}
+        disabled={applied}
+        onClick={onApply}
+        data-testid="ticket-apply"
+        className="mt-3 max-sm:h-10"
+      >
+        {applied ? <CheckIcon /> : <SparklesIcon />}
+        {applied ? 'Applied' : 'Apply to form'}
+      </Button>
+    </div>
+  )
+}
+
+function ProposalPreview({ proposal }: { proposal: DraftProposal }) {
+  return (
+    <div data-testid="ticket-proposal-preview">
       <p className="font-medium break-words">{proposal.title}</p>
       {proposal.summary && <p className="mt-1 break-words whitespace-pre-wrap text-muted-foreground">{proposal.summary}</p>}
       {proposal.acceptance.length > 0 && (
@@ -646,18 +718,6 @@ function ProposalCard({ proposal, applied, onApply }: { proposal: DraftProposal;
         </ul>
       )}
       {proposal.context && <p className="mt-2 break-words whitespace-pre-wrap text-xs text-muted-foreground">{proposal.context}</p>}
-      <Button
-        type="button"
-        size="sm"
-        variant={applied ? 'secondary' : 'default'}
-        disabled={applied}
-        onClick={onApply}
-        data-testid="ticket-apply"
-        className="mt-3 max-sm:h-10"
-      >
-        {applied ? <CheckIcon /> : <SparklesIcon />}
-        {applied ? 'Applied' : 'Apply to form'}
-      </Button>
     </div>
   )
 }
