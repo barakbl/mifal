@@ -18,7 +18,7 @@ vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
   return { ...mod, api: { runMerge: vi.fn() } }
 })
-vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), loading: vi.fn(() => 'tid') } }))
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
 const pr = { number: 70, url: 'https://github.com/acme/widgets/pull/70' }
@@ -96,13 +96,13 @@ describe('useRetryMerge', () => {
     m.runMerge.mockResolvedValue({ workflow: 'default', outcomes: [{ number: 7, pr: 70, outcome: 'checks', detail: 'CI failed: test.' }] })
     const { result } = setup()
     await result.current(7)
-    expect(toast.error).toHaveBeenCalledWith('#7: Checks not passing', { description: 'CI failed: test.' })
+    expect(toast.error).toHaveBeenCalledWith('#7: Checks not passing', { id: 'tid', description: 'CI failed: test.' })
   })
 
   it('toasts an API error', async () => {
     m.runMerge.mockRejectedValue(new Error('boom'))
     const { result } = setup()
     await result.current(7)
-    expect(toast.error).toHaveBeenCalledWith('Could not retry the merge of #7', { description: 'boom' })
+    expect(toast.error).toHaveBeenCalledWith('Could not retry the merge of #7', { id: 'tid', description: 'boom' })
   })
 })

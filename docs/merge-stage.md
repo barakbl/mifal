@@ -27,10 +27,10 @@ in `merge_manager.py` (`run`, `_decide`).
 
 ## Where it shows
 
-- The card's merge badge: `Merging` (spinner), then `Merged` or `Merge failed`. The badge's tooltip is the stage's
+- The card's merge badge: `Merging` (spinner), then `Merged` or `Merge failed` (a failed card also shows a **Retry merge** action). The badge's tooltip is the stage's
   latest line (`BoardCard.merge_detail`), for example the failed test output.
-- A failed stage also comments on the issue ("mifal could not merge PR #N ... Resolve it by hand, then press Start merging on the
-  board again"). That comment is the notification.
+- A failed stage also comments on the issue ("mifal could not merge PR #N ... Resolve it by hand, then press Retry merge on the card (or Start merging) on the
+  board"). That comment is the notification.
 - The stage record per task is in the `settings` table (`merge_stage`: status, PR head, steps, detail, category, cost).
   A stage that was running when the server stopped is marked failed on the next start (`interrupt_stages`).
 

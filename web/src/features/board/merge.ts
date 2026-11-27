@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useCallback } from 'react'
+import { useCallback, useRef } from 'react'
 import { toast } from 'sonner'
 import { api, qk } from '@/lib/api/client'
 import type { BoardCard, MergeOutcomeKind, MergeRules } from '@/lib/api/types'
@@ -35,17 +35,24 @@ export function useRunMerge(workflow: string) {
  * and toasts what the server answered. */
 export function useRetryMerge(workflow: string) {
   const { mutateAsync } = useRunMerge(workflow)
+  const inFlight = useRef(new Set<number>())
   return useCallback(
     async (number: number) => {
+      // A double tap must not start two requests for the same task.
+      if (inFlight.current.has(number)) return
+      inFlight.current.add(number)
+      const id = toast.loading(`Retrying the merge of #${number}…`)
       try {
         const res = await mutateAsync(number)
         const o = res.outcomes.find((x) => x.number === number)
-        if (!o) toast.error(`#${number} could not be merged`, { description: 'It has no finished run with an open PR.' })
-        else if (o.outcome === 'merging') toast.success(`Merging #${number} again`, { description: 'The card shows Merging, then Merged or Merge failed.' })
-        else if (o.outcome === 'merged') toast.success(`#${number} is merged`)
-        else toast.error(`#${number}: ${MERGE_OUTCOME[o.outcome].label}`, { description: o.detail })
+        if (!o) toast.error(`#${number} could not be merged`, { id, description: 'It has no finished run with an open PR.' })
+        else if (o.outcome === 'merging') toast.success(`Merging #${number} again`, { id, description: 'The card shows Merging, then Merged or Merge failed.' })
+        else if (o.outcome === 'merged') toast.success(`#${number} is merged`, { id })
+        else toast.error(`#${number}: ${MERGE_OUTCOME[o.outcome].label}`, { id, description: o.detail })
       } catch (e) {
-        toast.error(`Could not retry the merge of #${number}`, { description: e instanceof Error ? e.message : undefined })
+        toast.error(`Could not retry the merge of #${number}`, { id, description: e instanceof Error ? e.message : undefined })
+      } finally {
+        inFlight.current.delete(number)
       }
     },
     [mutateAsync],
