@@ -44,6 +44,15 @@ goes back to `Connected` on the next good poll.
   `MIFAL_TELEGRAM_ALLOWED_IDS`, and that no other client polls the same token. Each received update logs one
   `telegram update from sender <id>` line (never the text) in `~/.mifal/logs/server.log`.
 
+## Buttons
+
+Send `/start` (or `/menu`) to get a main menu of buttons: Repos, Workflows, Status, New task, Merge (only when the
+merge manager is on) and Help. Each button shows only that context's buttons: one button per active workflow, then one
+per running or failed task, then Retry / From scratch / Mark reviewed / Merge. From scratch and Merge ask for
+confirmation first. Every screen has a ⬅️ Exit button back to the main menu, and tapping a button edits the message in
+place. New task asks for the title as your next message. Unknown text and `/help` show the menu or the help with an
+Exit button. Slash commands still work. Button taps are authorised like messages.
+
 ## Commands
 
 | Command | What it does |
@@ -54,13 +63,14 @@ goes back to `Connected` on the next good poll.
 | `/status <n>` | the latest run of issue `n`: status, current step, error, PR |
 | `/new <title>` | create an issue and start it in the first active workflow; extra lines become the description |
 | `/retry <n> [scratch]` | retry a failed or cancelled task; resumes by default, `scratch` starts over |
+| `/start`, `/menu` | the main menu of buttons |
 | `/help` | usage |
 
 ## The `ChatService` contract
 
 All in `server/src/mifal/chat/`:
 
-- `base.py`: `ChatService` (abstract), `IncomingMessage(service, chat_id, user_id, text)`, `register_service`.
+- `base.py`: `ChatService` (abstract), `IncomingMessage(service, chat_id, user_id, text, callback=None, message_id=None)`, `Button(label, data)`, `Reply(text, buttons)`, `register_service`.
 - `core.py`: `ChatController`, service-agnostic: authorisation, commands, repo selection, calls into the hub.
 - `manager.py`: `ChatManager` reads the settings, builds and starts enabled services, and reloads on settings save.
 - `telegram.py`: the Telegram implementation (long polling with stdlib `urllib`, no extra dependency).
@@ -71,10 +81,11 @@ class ChatService(ABC):
     async def start(self, handler) -> None     # begin receiving; return quickly (run a background task)
     async def stop(self) -> None               # end it; safe to call twice
     async def send(self, chat_id: str, text: str) -> None
+    async def send_reply(self, incoming, reply) -> None  # default: send(reply.text); Telegram renders an inline keyboard and edits the tapped message
     # optional, with defaults: last_error, last_ok_at, identity, retry_after_s(), async check()
 ```
 
-`handler` is `async (IncomingMessage) -> str | None`. The service calls it for each text message and sends back the
+`handler` is `async (IncomingMessage) -> str | Reply | None`. The service calls it for each text message and button tap (Telegram polls `callback_query` updates and answers each tap) and sends back the
 returned text (nothing for `None`). It must split replies the service cannot carry in one message, advance its own
 receive cursor, survive network errors (back off and retry) and never log credentials.
 

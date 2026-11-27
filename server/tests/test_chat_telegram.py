@@ -345,5 +345,18 @@ async def _long_reply():
     await svc.send_reply(IncomingMessage("telegram", "7", "7", "/start"),
                          Reply("T\n" + ("x" * 100 + "\n") * 80, ((Button("Exit", "m"),),)))
     sent = [p for m, p in t.calls if m == "sendMessage"]
-    assert len(sent) == 2 and "reply_markup" not in sent[0] and "reply_markup" in sent[1]
+    assert len(sent) >= 2 and all("reply_markup" not in p for p in sent[:-1]) and "reply_markup" in sent[-1]
+    assert "<b>" not in sent[-1]["text"]  # a split reply has no title in its last chunk
     assert not any(m == "editMessageText" for m, _ in t.calls)
+
+
+def test_escaping_never_pushes_a_chunk_over_the_limit():
+    async def run():
+        t = Fake([])
+        svc = TelegramService("tok", transport=t)
+        await svc.send_reply(IncomingMessage("telegram", "7", "7", "/start"),
+                             Reply("T\n" + "&" * 3000, ((Button("Exit", "m"),),)))
+        return [p for m, p in t.calls if m == "sendMessage"]
+
+    sent = asyncio.run(run())
+    assert len(sent) == 1 and len(sent[0]["text"]) <= 4096 and "parse_mode" not in sent[0]

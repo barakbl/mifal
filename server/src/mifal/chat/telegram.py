@@ -148,15 +148,19 @@ class TelegramService(ChatService):
 
     async def send_reply(self, incoming: IncomingMessage, reply: Reply) -> None:
         """Text with an inline keyboard. A tapped button's message is edited in place (falls back to a new one)."""
-        chunks = split_message(reply.text)
+        chunks = split_message(reply.text, MAX_MESSAGE * 3 // 4)  # headroom: HTML escaping grows the text
         for chunk in chunks[:-1]:
             await self.send(incoming.chat_id, chunk)
+        body = _html(chunks[-1]) if len(chunks) == 1 else html.escape(chunks[-1])  # a title only on a single chunk
         params: dict[str, Any] = {
-            "chat_id": incoming.chat_id, "text": _html(chunks[-1]), "parse_mode": "HTML",
+            "chat_id": incoming.chat_id, "text": body, "parse_mode": "HTML",
             "reply_markup": {"inline_keyboard": [
                 [{"text": b.label, "callback_data": b.data} for b in row] for row in reply.buttons
             ]},
         }
+        if len(body) > MAX_MESSAGE:  # escaping pushed it over the limit: send it raw
+            params["text"] = chunks[-1][:MAX_MESSAGE]
+            del params["parse_mode"]
         if incoming.callback is not None and incoming.message_id is not None and len(chunks) == 1:
             try:
                 await asyncio.to_thread(
@@ -265,7 +269,10 @@ class TelegramService(ChatService):
         data = cq.get("data")
         try:
             if cq.get("id") is not None:  # always stop the button's spinner, even when the rest fails
-                await asyncio.to_thread(self._transport, "answerCallbackQuery", {"callback_query_id": cq["id"]}, 15.0)
+                answer: dict[str, Any] = {"callback_query_id": cq["id"]}
+                if isinstance(data, str) and data.startswith("a:"):  # an action can take a while
+                    answer["text"] = "Working…"
+                await asyncio.to_thread(self._transport, "answerCallbackQuery", answer, 15.0)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001

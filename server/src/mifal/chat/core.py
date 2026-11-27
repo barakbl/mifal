@@ -49,6 +49,11 @@ def _label(text: str, limit: int = 40) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
+def _int(raw: str) -> int | None:
+    """An ASCII-digit number (str.isdigit also accepts digits like '²' that int() rejects)."""
+    return int(raw) if raw.isascii() and raw.isdigit() and len(raw) <= 9 else None
+
+
 def _cmd(text: str) -> tuple[str, str]:
     """('status', '12') for '/status@mybot 12'; ('', text) when it is not a command."""
     text = text.strip()
@@ -81,6 +86,9 @@ class ChatController:
             return await self._callback(msg, msg.callback)
         cmd, arg = _cmd(msg.text)
         try:
+            pending = self._take_pending_new(msg)
+            if pending and not cmd and arg:  # the next plain message after "New task" is the title
+                return await self._new(msg, arg)
             if cmd in ("start", "menu"):
                 return await self._menu(msg)
             if cmd == "repos":
@@ -103,7 +111,20 @@ class ChatController:
             return str(exc.detail)
         except WorkflowInactive as exc:
             return str(exc)
-        return HELP
+        if cmd == "help":
+            return self._exit(HELP)
+        return await self._menu(msg, "I didn't understand that. Pick a button, or send /help for the commands.")
+
+    def _pending_key(self, msg: IncomingMessage) -> str:
+        return f"chat_new:{msg.service}:{msg.user_id}"
+
+    def _take_pending_new(self, msg: IncomingMessage) -> bool:
+        """Whether "New task" was tapped before this message; clears the flag either way."""
+        engine = home_engine(self.hub.home)
+        if not get_setting(engine, self._pending_key(msg)):
+            return False
+        set_setting(engine, self._pending_key(msg), False)
+        return True
 
     # ---- selected repo -------------------------------------------------------------------------
 
@@ -175,10 +196,14 @@ class ChatController:
 
     async def _callback(self, msg: IncomingMessage, data: str) -> Reply | str:
         try:
+            if data != "n":
+                self._take_pending_new(msg)
             return await self._screen(msg, data)
         except (RepoNotFound, RepoUnavailable) as exc:
             return self._exit(str(exc) or "That repo is not available.")
         except HTTPException as exc:
+            if exc.status_code == 409:  # no repo chosen
+                return self._exit("Choose a repo first.", [Button("📦 Repos", "r")])
             return self._exit(str(exc.detail), [Button("📦 Repos", "r")])
         except WorkflowInactive as exc:
             return self._exit(str(exc))
@@ -192,27 +217,33 @@ class ChatController:
             return await self._status_screen(msg, "Workflows", arg, per_workflow=True)
         if kind == "s":
             return await self._status_screen(msg, "Status", arg, per_workflow=False)
-        if kind == "t" and arg.isdigit():
-            return await self._task_screen(msg, int(arg))
-        if kind == "a" and len(args) == 2 and arg.isdigit():
-            return await self._action(msg, int(arg), args[1])
+        number = _int(arg)
+        if kind == "t" and number is not None:
+            back = _int(args[1]) if len(args) > 1 else None
+            return await self._task_screen(msg, number, back)
+        if kind == "c" and len(args) == 2 and number is not None:
+            return await self._confirm(msg, number, args[1])
+        if kind == "a" and len(args) == 2 and number is not None:
+            return await self._action(msg, number, args[1])
         if kind == "g" and not arg:
             ctx = self._ctx(msg)
             if not merge_manager.enabled(ctx.project):
                 return self._exit(merge_manager.OFF_MESSAGE)
             return self._exit("🔗 Merge\n\nCheck every finished PR for conflicts and merge it.",
-                              [Button("🔗 Merge all", "a:0:g")])
+                              [Button("🔗 Merge all", "c:0:g")])
         if kind == "n":
-            return self._exit("➕ New task\n\nSend /new <title> to create and start a task. Extra lines become the "
-                              "description.")
+            set_setting(home_engine(self.hub.home), self._pending_key(msg), True)
+            return self._exit("➕ New task\n\nSend the title as your next message. Extra lines become the "
+                              "description. Tap Exit to cancel.")
         if kind == "h":
             return self._exit(HELP)
         return await self._menu(msg)  # "m", or a stale/unknown button
 
     async def _repos_screen(self, msg: IncomingMessage, arg: str) -> Reply:
         repos = self.hub.summaries().repos
-        if arg.isdigit() and int(arg) < len(repos):
-            ctx = self.hub.get(repos[int(arg)].id)
+        index = _int(arg)
+        if index is not None and index < len(repos):
+            ctx = self.hub.get(repos[index].id)
             set_setting(home_engine(self.hub.home), self._key(msg), ctx.id)
             return await self._menu(msg, f"Working on {ctx.id} ({ctx.name}).")
         if not repos:
@@ -233,19 +264,23 @@ class ChatController:
         active = runtime.active_workflows()
         if not active:
             return self._exit(f"{header}\n\nNo workflow is active.")
-        if per_workflow and not arg:  # one button per workflow
-            boards = await self._boards(ctx)
+        only = _int(arg)
+        boards = await self._boards(ctx, only)
+        if per_workflow and (only is None or not boards):  # one button per workflow
+            note = "" if only is None else "That workflow is no longer active.\n\n"
+            if only is not None:
+                boards = await self._boards(ctx)
             rows = [[Button(_label(f"{name} ({summary})"), f"w:{i}")] for i, name, summary, _ in boards]
-            return self._exit(f"{header}\n\n🔀 Workflows\n\nTap a workflow to see its tasks.", *rows)
-        boards = await self._boards(ctx, int(arg) if arg.isdigit() else None)
-        lines = [header, "", f"📊 {title}" if not per_workflow else f"🔀 {boards[0][1] if boards else 'Workflow'}"]
+            return self._exit(f"{header}\n\n🔀 Workflows\n\n{note}Tap a workflow to see its tasks.", *rows)
+        lines = [header, "", f"📊 {title}" if not per_workflow else f"🔀 {boards[0][1]}"]
         rows: list[list[Button]] = []
         shown = 0
         for _, name, summary, interesting in boards:
             lines += ["", f"{name}: {summary}"] if not per_workflow else ["", summary]
             for c in interesting[:MAX_LIST]:
-                lines.append(_card_line(c))
-                rows.append([Button(_label(f"#{c.number} {c.title}"), f"t:{c.number}")])
+                state = c.run.status if c.run else c.column
+                back = f":{boards[0][0]}" if per_workflow else ""
+                rows.append([Button(_label(f"#{c.number} {c.title} · {state}"), f"t:{c.number}{back}")])
                 shown += 1
             if len(interesting) > MAX_LIST:
                 lines.append(f"... and {len(interesting) - MAX_LIST} more")
@@ -255,29 +290,51 @@ class ChatController:
             rows.append([Button("🔀 Workflows", "w")])
         return self._exit("\n".join(lines), *rows)
 
-    async def _task_screen(self, msg: IncomingMessage, number: int) -> Reply:
+    async def _task_screen(self, msg: IncomingMessage, number: int, back: int | None = None) -> Reply:
         ctx = self._ctx(msg)
         runs = ctx.runtime.index.list(ticket=str(number), limit=1) if ctx.runtime else []
-        text = _run_text(runs[0]) if runs else f"#{number} has no runs."
-        row1 = [Button("🔁 Retry", f"a:{number}:r"), Button("♻️ From scratch", f"a:{number}:s")] if runs else []
+        title = runs[0].issue.title if runs and runs[0].issue else ""
+        text = _run_text(runs[0], with_title=False) if runs else "No runs yet."
+        head = f"📋 Task #{number} {title}".strip()
+        row1 = []
+        if runs and runs[0].status in ("failed", "cancelled"):
+            row1 = [Button("🔁 Retry", f"a:{number}:r"), Button("♻️ From scratch", f"c:{number}:s")]
         row2 = []
         if merge_manager.enabled(ctx.project):
-            row2 = [Button("👀 Mark reviewed", f"a:{number}:v"), Button("🔗 Merge", f"a:{number}:g")]
-        return self._exit(f"📋 Task #{number}\n\n{text}", row1, row2, [Button("📊 Status", "s")])
+            row2 = [Button("👀 Mark reviewed", f"a:{number}:v"), Button("🔗 Merge", f"c:{number}:g")]
+        nav = [Button("🔀 Workflow", f"w:{back}")] if back is not None else [Button("📊 Status", "s")]
+        return self._exit(f"{head}\n\n{text}", row1, row2, nav)
+
+    async def _confirm(self, msg: IncomingMessage, number: int, act: str) -> Reply:
+        if act == "s":
+            text = f"♻️ Restart #{number}?\n\nThis starts over and discards the run's progress."
+            yes, cancel = Button("Yes, restart", f"a:{number}:s"), Button("Cancel", f"t:{number}")
+        elif act == "g":
+            what = f"#{number}" if number else "every finished PR"
+            text = f"🔗 Merge {what}?\n\nThe PR is merged and cannot be undone from here."
+            yes = Button("Yes, merge", f"a:{number}:g")
+            cancel = Button("Cancel", f"t:{number}" if number else "g")
+        else:
+            return await self._menu(msg)
+        return self._exit(text, [yes, cancel])
 
     async def _action(self, msg: IncomingMessage, number: int, act: str) -> Reply:
+        extra: list[Button] = []
         if act == "r":
-            text = await self._retry(msg, f"{number}")
+            title, text = f"🔁 Retry #{number}", await self._retry(msg, f"{number}")
         elif act == "s":
-            text = await self._retry(msg, f"{number} scratch")
+            title, text = f"♻️ Restart #{number}", await self._retry(msg, f"{number} scratch")
         elif act == "v":
-            text = await self._reviewed(msg, str(number))
+            title, text = f"👀 Review #{number}", await self._reviewed(msg, str(number), hint=False)
+            if "marked as reviewed" in text:
+                extra = [Button(f"🔗 Merge #{number}", f"c:{number}:g")]
         elif act == "g":
+            title = f"🔗 Merge #{number}" if number else "🔗 Merge all"
             text = await self._merge(msg, str(number) if number else "")
         else:
             return await self._menu(msg)
         back = [Button(f"📋 Task #{number}", f"t:{number}")] if number else []
-        return self._exit(text, back)
+        return self._exit(f"{title}\n\n{text}", extra, back)
 
     # ---- status --------------------------------------------------------------------------------
 
@@ -393,7 +450,7 @@ class ChatController:
             return f"#{only} has no finished PR to merge on an active board."
         return "\n".join(out)
 
-    async def _reviewed(self, msg: IncomingMessage, arg: str) -> str:
+    async def _reviewed(self, msg: IncomingMessage, arg: str, hint: bool = True) -> str:
         if not arg.strip():
             return "Usage: /reviewed <n>"
         number = _number(arg)
@@ -414,7 +471,7 @@ class ChatController:
         except GitHubError as exc:
             return f"GitHub could not read the PR of #{number}: {exc}"
         ctx.bus.board()
-        return f"#{number} is marked as reviewed. Send /merge {number} to merge it."
+        return f"#{number} is marked as reviewed." + (f" Send /merge {number} to merge it." if hint else "")
 
 
 def _number(raw: str) -> int:
@@ -424,9 +481,10 @@ def _number(raw: str) -> int:
     return int(raw)
 
 
-def _run_text(run: RunSummary) -> str:
+def _run_text(run: RunSummary, with_title: bool = True) -> str:
     title = run.issue.title if run.issue else ""
-    lines = [f"#{run.ticket} {title}".strip(), f"Run {run.seq}: {run.status}"]
+    lines = [f"#{run.ticket} {title}".strip()] if with_title else []
+    lines.append(f"Run {run.seq}: {run.status}")
     if run.current:
         lines.append("Now: " + ", ".join(run.current))
     if run.waiting_step:

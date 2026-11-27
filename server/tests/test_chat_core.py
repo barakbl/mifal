@@ -42,9 +42,11 @@ def test_empty_allow_list_denies_everyone(live, chat, monkeypatch):
     assert chat("/help").startswith("Not authorized")
 
 
-def test_unknown_text_gets_help(chat):
-    assert chat("hello there") == HELP
-    assert chat("/help@mybot") == HELP
+def test_unknown_text_gets_the_menu_and_help_has_exit(chat):
+    reply = chat("hello there")
+    assert isinstance(reply, Reply) and "didn't understand" in reply.text and "w" in _data(reply)
+    helped = chat("/help@mybot")
+    assert helped.text == HELP and _data(helped) == ["m"]
 
 
 def test_repos_and_repo_selection_persist(live, chat):
@@ -145,3 +147,42 @@ def test_retry_buttons_run_the_action(live, chat):
     chat("/repo test")
     reply = chat.tap("a:3:r")
     assert isinstance(reply, Reply) and "m" in _data(reply) and "has no" in reply.text.lower()
+
+
+def test_destructive_buttons_ask_for_confirmation(live, chat):
+    chat("/repo test")
+    scratch = chat.tap("c:3:s")
+    assert "discards" in scratch.text and {"a:3:s", "t:3"} <= set(_data(scratch))
+    merge = chat.tap("c:0:g")
+    assert "m" in _data(merge) and "a:0:g" in _data(merge)
+
+
+def test_callbacks_without_a_repo_ask_to_choose_one(live, chat, monkeypatch):
+    monkeypatch.setattr(live.app.state.hub, "ids", lambda: ["test", "other"])
+    reply = chat.tap("w")
+    assert "Choose a repo first" in reply.text and "/repo" not in reply.text and "r" in _data(reply)
+
+
+def test_unicode_digits_in_callbacks_fall_back_to_the_menu(chat):
+    assert _data(chat.tap("t:²")) == _data(chat("/start"))
+    assert _data(chat.tap("a:²:r")) == _data(chat("/start"))
+
+
+def test_new_task_button_takes_the_next_message_as_the_title(live, chat):
+    chat("/repo test")
+    assert "next message" in chat.tap("n").text
+    reply = chat("Add light mode")
+    assert reply.startswith("Created #")
+    assert isinstance(chat("again"), Reply)  # the flag was consumed
+
+
+def test_stale_workflow_button_lists_the_workflows(live, chat):
+    chat("/repo test")
+    reply = chat.tap("w:9")
+    assert "no longer active" in reply.text and "w:0" in _data(reply)
+
+
+def test_failed_task_shows_retry_and_workflow_back(live, chat, monkeypatch):
+    chat("/repo test")
+    reply = chat.tap("t:3:0")
+    assert "w:0" in _data(reply) and "a:3:r" not in _data(reply)  # no run: nothing to retry
