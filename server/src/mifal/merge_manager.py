@@ -464,6 +464,14 @@ def _verified_sha(project: Project, engine: Engine, number: int, run_seq: int) -
         return None
 
 
+def record_verified_sha(project: Project, engine: Engine, number: int, run_seq: int, sha: str) -> None:
+    """The merge stage rebased the PR and its targeted tests passed on `sha`: that is now the verified commit."""
+    try:
+        RunIndex(project, engine).set_verified_sha(str(number), run_seq, sha)
+    except (OSError, ValueError) as exc:
+        log.warning("merge: could not record the verified commit of #%s run %s: %s", number, run_seq, exc)
+
+
 def _mismatch(
     gh: GitHub, engine: Engine, out: Any, number: int, pr: GhPr, verified: str, moved: bool = False
 ) -> MergeOutcome:
@@ -481,7 +489,8 @@ def _mismatch(
             set_setting(engine, MISMATCH_NOTICE_KEY, seen)
     if fresh:
         try:
-            gh.create_comment(number, f"mifal did not merge PR #{pr.number}. {detail}")
+            gh.create_comment(number, f"mifal did not merge PR #{pr.number}. {detail} Re-run the task so the new head is "
+                                      "checked, or merge it yourself on GitHub.")
         except GitHubError as exc:  # the outcome still shows on the board
             log.warning("merge: comment on #%s failed: %s", number, exc)
     return out("sha_mismatch", detail)  # type: ignore[no-any-return]

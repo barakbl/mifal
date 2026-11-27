@@ -37,18 +37,18 @@ def test_head_equal_to_the_verified_commit_merges(live):
 def test_head_different_from_the_verified_commit_is_not_merged_and_notified_once(live):
     pr = seed(live, 61, "low")
     write_verified(live, 61, "a" * 40)  # the run delivered another commit than the PR head now has
-    assert merge(live, 61) == {61: "merge_failed"}
+    assert merge(live, 61) == {61: "sha_mismatch"}
     assert "manual intervention" in stage_detail(live, 61)
     assert state_of(live, pr) == "open"
     assert len(mismatch_comments(live, 61)) == 1
-    assert merge(live, 61) == {61: "merge_failed"}
+    assert merge(live, 61) == {61: "sha_mismatch"}
     assert len(mismatch_comments(live, 61)) == 1  # the next tick does not post again
 
 
 def test_a_new_verified_commit_after_a_conflict_run_merges(live):
     pr = seed(live, 62, "low")
     write_verified(live, 62, "a" * 40)
-    assert merge(live, 62) == {62: "merge_failed"}
+    assert merge(live, 62) == {62: "sha_mismatch"}
     write_verified(live, 62, sha_of(live, pr))  # the conflict run delivered the new head: the sha is recalculated
     assert merge(live, 62) == {62: "merged"}
 
@@ -70,5 +70,5 @@ def test_the_hosting_service_refusing_a_moved_head_is_a_mismatch(live, monkeypat
         return original(number, method, sha)
 
     monkeypatch.setattr(host, "merge_pr", moved)
-    assert merge(live, 64) == {64: "merge_failed"} and state_of(live, pr) == "open"
+    assert merge(live, 64) == {64: "sha_mismatch"} and state_of(live, pr) == "open"
     assert "manual intervention" in stage_detail(live, 64)

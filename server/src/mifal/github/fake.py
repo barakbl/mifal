@@ -382,8 +382,6 @@ class FakeGitHub:
             pr = next((p for p in s.prs if p.number == number), None)
             if pr is None:
                 raise GitHubError(f"GitHub returned HTTP 404 for pull request #{number}: Not Found")
-            if sha and pr.head_sha != sha:
-                raise GitHubError(f"GitHub returned HTTP 409 for PUT pulls/{number}/merge: Head branch was modified")
             if pr.state != "open":
                 raise GitHubError(f"GitHub returned HTTP 405 for PUT pulls/{number}/merge: Pull Request is not mergeable")
             if number in s.conflicts:

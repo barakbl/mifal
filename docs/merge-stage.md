@@ -55,8 +55,11 @@ records still load and display.
   run of the same task is queued or running (they share the worktree).
 - The targeted tests run the PR's code on the host with the repo's allowed env, like the normal Tests step.
 - **Verified commit:** when a run delivers, it stores `git rev-parse HEAD` of its worktree as `verified_sha` in
-  `run.json`; after a rebase the stage recalculates it. Before merging, the merge manager compares the PR head with the
-  latest run's `verified_sha`. A different head is not merged: the outcome is `sha_mismatch` (red on the card) and one
-  comment on the issue asks for manual intervention (once per head commit, `merge_sha_notified`). The merge call also
-  sends the head as `sha`, so GitHub refuses (HTTP 409, reported the same way) if the head moves during the merge. Runs
-  from before this field have no `verified_sha` and merge as before.
+  `run.json`. After the stage rebases and its targeted tests pass, it pushes and stores the new head as `verified_sha`,
+  so the rebased commit is the verified one. Before merging, the merge manager compares the PR head with the run's
+  `verified_sha`. A different head is not merged: the stage ends as `sha_mismatch` ("Commit mismatch", red on the card)
+  with the detail "PR head X does not match the verified commit Y; manual intervention needed." One comment on the
+  issue asks a person to re-run the task or merge by hand (once per head commit, `merge_sha_notified`); the stage adds
+  no second comment. The failed merge is the refusal plus that comment; mifal posts no commit status to GitHub. The
+  merge call also sends the head as `sha`, so GitHub refuses (HTTP 409, reported the same way) if the head moves during
+  the merge. Runs from before this field have no `verified_sha` and merge as before.

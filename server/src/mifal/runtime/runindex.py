@@ -186,6 +186,15 @@ class RunIndex:
             changed.append(record)
         return changed
 
+    def set_verified_sha(self, ticket: str, seq: int, sha: str) -> None:
+        """Record the commit the run's checks now vouch for (after the merge stage rebased and re-tested it)."""
+        record = self.load(ticket, seq)
+        if record.verified_sha == sha:
+            return
+        record.verified_sha = sha
+        save_record(self.paths, record)
+        self.upsert(record)
+
     def remove_ticket(self, ticket: str) -> None:
         """Forget every run of the ticket (the files are the caller's to delete)."""
         with Session(self.engine) as s:

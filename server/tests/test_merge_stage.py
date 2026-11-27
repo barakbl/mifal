@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from api_helpers import ctx_of
 from test_api_integration import live  # noqa: F401  (fixture)
+from test_merge_verified_sha import write_verified
 from test_merge_manager import (  # noqa: F401  (fixtures)
     board_card, fake, merge, merge_manager, merge_on, merge_started, seed, state_of, wait_for_stages,
 )
@@ -15,8 +16,9 @@ from test_merge_manager import (  # noqa: F401  (fixtures)
 from mifal import merge_stage
 from mifal.profile import save_profile
 from mifal.runtime.checks_runner import ShellResult
+from mifal.runtime.paths import RuntimePaths
 from mifal.runtime.ports import AgentResult
-from mifal.schemas import RepoProfile, VerifiedCommand
+from mifal.schemas import RepoProfile, RunRecord, VerifiedCommand
 
 PYTEST = "python -m pytest -q"
 
@@ -242,3 +244,38 @@ def test_stages_left_running_by_a_stopped_server_are_marked_failed(live):
     assert merge_manager.interrupt_stages(engine) == [77]
     assert merge_manager.stage_records(engine)[77]["status"] == "failed"
     assert merge_manager.merge_states(engine)[77] == "merge_failed"
+
+
+def verified_of(live, number: int) -> str | None:
+    path = RuntimePaths(ctx_of(live).project).run_json(str(number), 1)
+    return RunRecord.model_validate_json(path.read_text(encoding="utf-8")).verified_sha
+
+
+def test_a_rebase_recalculates_the_verified_commit_and_the_merge_goes_through(live, stage_env):
+    pr = conflicting_pr(live, 311)
+    old_head = fake(live).get_pr(pr).head_sha
+    write_verified(live, 311, old_head)  # the run verified the pre-rebase head
+    set_resolver(live, Resolver("# demo\nfrom main\nfrom the branch\n"))
+
+    assert merge(live, 311) == {311: "merged"}
+
+    new_head = fake(live).get_pr(pr).head_sha
+    assert new_head != old_head and verified_of(live, 311) == new_head
+    assert state_of(live, pr) == "merged"
+
+
+def test_a_foreign_commit_after_the_rebase_is_not_merged(live, stage_env, monkeypatch):
+    pr = conflicting_pr(live, 312)
+    write_verified(live, 312, fake(live).get_pr(pr).head_sha)
+    set_resolver(live, Resolver("# demo\nfrom main\nfrom the branch\n"))
+    git_port = ctx_of(live).runtime.ports.git
+    original = git_port.push
+
+    def push_then_foreign(worktree, branch, force_with_lease=True):
+        original(worktree, branch, force_with_lease)
+        fake(live).set_head_sha(pr, "f" * 40)  # someone else lands a commit right after the rebase
+
+    monkeypatch.setattr(git_port, "push", push_then_foreign)
+    assert merge(live, 312) == {312: "merge_failed"}
+    assert state_of(live, pr) == "open"
+    assert verified_of(live, 312) != "f" * 40
