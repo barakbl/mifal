@@ -768,6 +768,29 @@ export interface DoctorCheck {
 }
 export interface DoctorReport { checks: DoctorCheck[]; ok: boolean }
 
+/** Production verify (docs/prod.md) */
+export interface ProdResult { status: 'ok' | 'failed'; release: string; url: string; db_revision: string; summary: string; logs_hint: string | null }
+export interface ProdRelease {
+  at: string
+  action: 'deploy' | 'rollback' | 'restore' | 'dry_run'
+  release: string
+  sha: string | null
+  db_revision: string
+  result: 'ok' | 'failed'
+  summary: string
+  ticket: string | null
+  run: number | null
+}
+export interface ProdStatus {
+  prod: 'none' | 'configured'
+  problems: string[]
+  url: string | null
+  setup_steps: string[]
+  current: ProdResult | null
+  history: ProdRelease[]
+}
+export interface ProdActionResult { result: ProdResult; entry: ProdRelease }
+
 /** Phase 3: every repo event carries `repo`; `repos` is global (registry / repo state changed). */
 export type ServerEvent =
   | { type: 'board'; repo: string; workflow: string | null }

@@ -24,6 +24,7 @@ import {
 } from './forms'
 import { FormSkeleton, LoadError, PageHeader, SaveBar, SectionCard, SectionNav, useScrollSpy } from './layout'
 import { EnvSection } from './EnvSection'
+import { ProductionSection } from './ProductionSection'
 import { EffortRow, LearnRow, ModelRow, NumRow, TextRow } from './rows'
 
 const SECTIONS = [
@@ -33,6 +34,7 @@ const SECTIONS = [
   { id: 'explorer', label: 'Explorer' },
   { id: 'learning', label: 'Learning' },
   { id: 'env', label: 'Environment' },
+  { id: 'production', label: 'Production' },
   { id: 'health', label: 'Health' },
   { id: 'danger', label: 'Danger zone' },
 ] as const
@@ -281,6 +283,8 @@ function OverridesForm({ repo, summary, view, onRemove }: { repo: string; summar
           </SectionCard>
 
           <EnvSection repo={repo} values={values} set={set} errors={errors} />
+
+          <ProductionSection repo={repo} />
 
           <DoctorPanel id="health" title="Health" description="What mifal needs to run this repo." queryKey={qk.doctor(repo)} queryFn={() => api.getDoctor(repo)} />
 

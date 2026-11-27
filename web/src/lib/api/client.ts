@@ -1,7 +1,7 @@
 // SHARED CONTRACT — thin typed fetch client. Query keys: see `qk` below. Phase 3: repo-scoped calls take `repo` first.
 import type {
   AddRepoRequest, AddRepoResult, AgentDetail, AgentSummary, Board, CheckDetail, CheckSummary,
-  ChatStatus, DoctorReport, GlobalSettings, UpdateState, IssueDetail, MoveIssueRequest, PathCompletion,
+  ChatStatus, DoctorReport, GlobalSettings, ProdActionResult, ProdStatus, UpdateState, IssueDetail, MoveIssueRequest, PathCompletion,
   PathInspection, RepoList, RepoSettings, RepoSettingsView, RepoSummary, RetryRequest, RunDetail, RunEvent, RunSummary,
   MergeRules, MergeRunResult, RuntimeStatus, StepDetail, TracePage, UpdateRepoRequest,
   ClaimIssueRequest, CreateWorkflowRequest, CreateWorkflowTypeRequest, PublishRequest, SetActiveVersionRequest,
@@ -179,6 +179,10 @@ export const api = {
   saveRepoSettings: (repo: string, body: RepoSettings) => req<RepoSettingsView>('PUT', r(repo, '/settings'), body),
   /** machine + repo checks */
   getDoctor: (repo: string) => req<DoctorReport>('GET', r(repo, '/doctor')),
+  /** production verify (docs/prod.md): setup state, live release, release log */
+  getProd: (repo: string) => req<ProdStatus>('GET', r(repo, '/prod')),
+  prodDryRun: (repo: string, sha: string) => req<ProdActionResult>('POST', r(repo, '/prod/dry-run'), { sha }),
+  prodRestore: (repo: string, release: string, confirm: string) => req<ProdActionResult>('POST', r(repo, '/prod/restore'), { release, confirm }),
   /** phase 6: mode verify = re-check the profile only (no workflow, no agents) */
   explore: (repo: string, body?: ExploreRequest) => req<RunSummary>('POST', r(repo, '/explore'), body ?? { mode: 'full' }),
   /** cancel the queued/running explore run (404 when there is none) */
@@ -261,6 +265,7 @@ export const qk = {
   runtime: (repo: string) => ['repo', repo, 'runtime'] as const,
   settings: (repo: string) => ['repo', repo, 'settings'] as const,
   doctor: (repo: string) => ['repo', repo, 'doctor'] as const,
+  prod: (repo: string) => ['repo', repo, 'prod'] as const,
   issue: (repo: string, n: number) => ['repo', repo, 'issue', n] as const,
   /** prefix of every runs list of a repo */
   runsAll: (repo: string) => ['repo', repo, 'runs'] as const,

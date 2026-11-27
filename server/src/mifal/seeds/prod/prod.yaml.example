@@ -1,0 +1,19 @@
+# .mifal/prod/prod.yaml: how mifal reaches your production (docs/prod.md).
+# This folder is local: it is git-excluded and agents cannot read or write it.
+
+# Public URL of the production app.
+url: https://app.example.com
+
+# Base URL of the feature-toggle API (used by later verify steps).
+toggles_base: https://app.example.com/api/admin/toggles
+
+# NAMES of environment variables, never the values. Put the values in .env and list the names in
+# env_allow (repo settings > Environment). mifal passes them to deploy.sh and hides their values in every log.
+admin_token_env: PROD_ADMIN_TOKEN
+smoke_token_env: PROD_SMOKE_TOKEN
+
+# deploy.sh gets this long (seconds) before mifal kills it and records a failed deploy.
+deploy_timeout_s: 900
+
+# Optional: a command that prints recent production logs (run by you or a later step; not by deploy.sh).
+# logs: ssh deploy@app.example.com 'docker compose -f /srv/app/compose.yaml logs --tail 200 app'

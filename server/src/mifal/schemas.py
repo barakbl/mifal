@@ -2154,3 +2154,71 @@ class DashboardResponse(BaseModel):
     kpis: DashKpis
     series: list[DashDay] = Field(default_factory=list)
     breakdowns: DashBreakdowns = Field(default_factory=DashBreakdowns)
+
+
+# -- production verify (docs/prod.md) -------------------------------------------------------------
+
+PROD_SHA_PATTERN = r"^[0-9a-f]{7,40}$"
+PROD_RELEASE_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+
+
+class ProdConfig(BaseModel):
+    """`.mifal/prod/prod.yaml`."""
+
+    model_config = ConfigDict(extra="ignore")
+    url: str = ""
+    toggles_base: str = ""
+    admin_token_env: str | None = Field(default=None, pattern=ENV_NAME_PATTERN)
+    smoke_token_env: str | None = Field(default=None, pattern=ENV_NAME_PATTERN)
+    deploy_timeout_s: int = Field(default=600, ge=1, le=7200)
+    logs: str | None = None  # optional command that prints recent production logs
+
+
+class ProdResult(BaseModel):
+    """The one JSON object `deploy.sh` prints on stdout."""
+
+    model_config = ConfigDict(extra="ignore")
+    status: Literal["ok", "failed"]
+    release: str = ""
+    url: str = ""
+    db_revision: str = ""
+    summary: str = ""
+    logs_hint: str | None = None
+
+
+class ProdRelease(BaseModel):
+    """One entry of the per-repo release log (`.mifal/runtime/prod/releases.json`)."""
+
+    at: str
+    action: Literal["deploy", "rollback", "restore", "dry_run"]
+    release: str
+    sha: str | None = None
+    db_revision: str = ""
+    result: Literal["ok", "failed"]
+    summary: str = ""
+    ticket: str | None = None
+    run: int | None = None
+
+
+class ProdStatus(BaseModel):
+    prod: Literal["none", "configured"]
+    #: why `prod` is "none" / what is wrong with the setup
+    problems: list[str] = Field(default_factory=list)
+    url: str | None = None
+    setup_steps: list[str] = Field(default_factory=list)
+    current: ProdResult | None = None
+    history: list[ProdRelease] = Field(default_factory=list)
+
+
+class ProdDryRunRequest(BaseModel):
+    sha: str = Field(..., pattern=PROD_SHA_PATTERN)
+
+
+class ProdRestoreRequest(BaseModel):
+    release: str = Field(..., pattern=PROD_RELEASE_PATTERN)
+    confirm: str  # must equal `release`
+
+
+class ProdActionResult(BaseModel):
+    result: ProdResult
+    entry: ProdRelease

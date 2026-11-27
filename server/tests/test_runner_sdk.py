@@ -326,3 +326,27 @@ def test_live_sdk_smoke(tmp_path: Path) -> None:
     res, c = run_sdk(req)
     assert res.status == "ok", res.error
     assert c.kinds()[0] == "prompt" and c.kinds()[-1] == "result"
+
+
+def test_mifal_prod_is_private_to_the_operator(tmp_path: Path) -> None:
+    """.mifal/prod/ (docs/prod.md): no file tool and no shell command may touch it, not even through read_dirs."""
+    cwd = tmp_path / "repo" / ".mifal" / "runtime" / "7" / "worktree"
+    prod = tmp_path / "repo" / ".mifal" / "prod"
+    cwd.mkdir(parents=True)
+    prod.mkdir(parents=True)
+    (prod / "deploy.sh").write_text("secret")
+    (tmp_path / "repo" / ".mifal" / "context").mkdir()
+    target = str(prod / "deploy.sh")
+    for tool, key in (("Read", "file_path"), ("Write", "file_path"), ("Edit", "file_path"), ("Glob", "path"),
+                      ("Grep", "path")):
+        for value in (target, str(prod), "../../../prod/deploy.sh", str(prod / ".." / "prod" / "prod.yaml")):
+            reason = tool_denial(tool, {key: value, "pattern": "x"}, cwd, read_dirs=[tmp_path / "repo" / ".mifal"])
+            assert reason is not None and "private to the operator" in reason, (tool, value)
+    assert tool_denial("Glob", {"pattern": f"{prod}/*"}, cwd, read_dirs=[tmp_path / "repo"]) is not None
+    # the read_dir itself stays readable elsewhere
+    assert tool_denial("Read", {"file_path": str(tmp_path / "repo" / ".mifal" / "context")}, cwd,
+                       read_dirs=[tmp_path / "repo" / ".mifal" / "context"]) is None
+    for cmd in ("cat .mifal/prod/prod.yaml", f"cat {prod}/deploy.sh", "cat .mifal//prod/x",
+                "cat '.mifal'/'prod'/x", "grep -r token .MIFAL/PROD"):
+        got = tool_denial("Bash", {"command": cmd}, cwd)
+        assert got is not None and "private to the operator" in got, cmd

@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# .mifal/prod/deploy.sh: example for Docker Compose on a host reached over SSH (docs/prod.md).
+# Copy it to .mifal/prod/deploy.sh and edit the CONFIG block. mifal runs it with `bash`.
+#
+# Subcommands. Each prints exactly ONE JSON object on stdout (everything else goes to stderr):
+#   {"status": "ok"|"failed", "release", "url", "db_revision", "summary", "logs_hint"?}
+#   deploy <sha> [--dry-run]  build the image for that commit, back up the DB, migrate, switch, tag the release,
+#                             keep the last KEEP releases. --dry-run changes nothing and says what it would do.
+#   rollback <release>        migrate the DB DOWN to that release's revision first, then switch the code.
+#   current                   the live release.
+#   restore-backup <release>  (optional) restore the DB backup taken for that release.
+#
+# Names in env_allow (hosts, tokens) arrive as environment variables. MIFAL_PROD_CONFIG is the path of prod.yaml.
+
+set -euo pipefail
+
+# ---- CONFIG: edit these ------------------------------------------------------------------------------
+SSH_TARGET="${PROD_SSH_TARGET:?set PROD_SSH_TARGET (user@host) in .env and env_allow}"
+REMOTE_DIR="/srv/app"                    # holds compose.yaml, releases/ and backups/ on the host
+IMAGE="registry.example.com/app"         # image repository; tags are the commit sha
+KEEP=5                                   # releases kept on the host
+SERVICE="app"                            # compose service name
+DB_SERVICE="db"                          # compose service running Postgres
+DB_NAME="app"
+# Migrations: run inside the app container. Alembic is the example; replace both with your tool's commands.
+MIGRATE_UP="alembic upgrade head"
+MIGRATE_DOWN="alembic downgrade"         # + the revision to go back to
+MIGRATE_REV="alembic current"            # prints the current revision as its first word
+# ------------------------------------------------------------------------------------------------------
+
+URL="$(python3 - "${MIFAL_PROD_CONFIG:-}" <<'PY'
+import sys, yaml
+try:
+    print((yaml.safe_load(open(sys.argv[1])) or {}).get("url", ""))
+except Exception:
+    print("")
+PY
+)"
+
+ssh_run() { ssh -o BatchMode=yes -o ConnectTimeout=15 "$SSH_TARGET" "$@"; }
+
+emit() { # emit <status> <release> <db_revision> <summary> [logs_hint]
+  python3 - "$URL" "$@" <<'PY'
+import json, sys
+url, status, release, rev, summary = sys.argv[1:6]
+out = {"status": status, "release": release, "url": url, "db_revision": rev, "summary": summary}
+if len(sys.argv) > 6 and sys.argv[6]:
+    out["logs_hint"] = sys.argv[6]
+print(json.dumps(out))
+PY
+}
+
+fail() { emit failed "${RELEASE:-}" "${REV:-}" "$1" "${2:-}"; exit 0; }
+trap 'fail "deploy.sh stopped unexpectedly at line $LINENO"' ERR
+
+# the release name is the short sha; it is also the image tag and the folder name on the host
+release_of() { printf '%s' "${1:0:12}"; }
+
+current_release() { ssh_run "cat $REMOTE_DIR/current 2>/dev/null || true"; }
+release_rev() { ssh_run "cat $REMOTE_DIR/releases/$1/db_revision 2>/dev/null || true"; }
+
+cmd="${1:-}"
+case "$cmd" in
+  deploy)
+    SHA="${2:?deploy needs a commit sha}"; DRY=0; [ "${3:-}" = "--dry-run" ] && DRY=1
+    RELEASE="$(release_of "$SHA")"; REV=""
+    if [ "$DRY" = 1 ]; then
+      emit ok "$RELEASE" "$(release_rev "$(current_release)")" \
+        "dry run: would build $IMAGE:$RELEASE, back up $DB_NAME, run '$MIGRATE_UP', switch $SERVICE, keep $KEEP releases"
+      exit 0
+    fi
+    # 1. build the image for exactly this commit (from a clean export, not the working tree)
+    BUILD="$(mktemp -d)"; trap 'rm -rf "$BUILD"' EXIT
+    git archive "$SHA" | tar -x -C "$BUILD"
+    docker build -q -t "$IMAGE:$RELEASE" "$BUILD" >&2
+    docker save "$IMAGE:$RELEASE" | ssh_run "docker load" >&2
+    # 2. back up the DB for this release BEFORE migrating, and record the revision we are leaving
+    ssh_run "mkdir -p $REMOTE_DIR/releases/$RELEASE $REMOTE_DIR/backups"
+    ssh_run "cd $REMOTE_DIR && docker compose exec -T $DB_SERVICE pg_dump -U postgres -Fc $DB_NAME > backups/$RELEASE.dump" >&2
+    # 3. migrate, then store the DB revision this release runs with (rollback goes back to it)
+    ssh_run "cd $REMOTE_DIR && IMAGE_TAG=$RELEASE docker compose run --rm -T $SERVICE $MIGRATE_UP" >&2
+    REV="$(ssh_run "cd $REMOTE_DIR && IMAGE_TAG=$RELEASE docker compose run --rm -T $SERVICE $MIGRATE_REV" | awk 'NR==1{print $1}')"
+    ssh_run "echo '$REV' > $REMOTE_DIR/releases/$RELEASE/db_revision"
+    # 4. switch the code and tag the release
+    ssh_run "cd $REMOTE_DIR && IMAGE_TAG=$RELEASE docker compose up -d $SERVICE && echo $RELEASE > current"
+    git tag -f "release-$RELEASE" "$SHA" >&2 || true
+    # 5. keep the last KEEP releases (folders, backups and images of older ones go)
+    ssh_run "cd $REMOTE_DIR/releases && ls -1t | tail -n +$((KEEP + 1)) | while read -r old; do rm -rf \"\$old\" \"../backups/\$old.dump\"; docker rmi $IMAGE:\"\$old\" >/dev/null 2>&1 || true; done"
+    emit ok "$RELEASE" "$REV" "deployed $SHA as $RELEASE (db revision ${REV:-none})"
+    ;;
+  rollback)
+    RELEASE="${2:?rollback needs a release}"; REV="$(release_rev "$RELEASE")"
+    [ -n "$REV" ] || fail "release $RELEASE is unknown (no stored db revision)"
+    # DB first: the old code must run against the old schema
+    ssh_run "cd $REMOTE_DIR && IMAGE_TAG=$RELEASE docker compose run --rm -T $SERVICE $MIGRATE_DOWN $REV" >&2
+    ssh_run "cd $REMOTE_DIR && IMAGE_TAG=$RELEASE docker compose up -d $SERVICE && echo $RELEASE > current"
+    emit ok "$RELEASE" "$REV" "rolled back to $RELEASE (db revision $REV)"
+    ;;
+  current)
+    RELEASE="$(current_release)"; REV="$(release_rev "$RELEASE")"
+    [ -n "$RELEASE" ] || fail "nothing is deployed yet"
+    emit ok "$RELEASE" "$REV" "live release $RELEASE"
+    ;;
+  restore-backup)
+    RELEASE="${2:?restore-backup needs a release}"; REV=""
+    ssh_run "test -f $REMOTE_DIR/backups/$RELEASE.dump" || fail "no backup for release $RELEASE"
+    ssh_run "cd $REMOTE_DIR && docker compose exec -T $DB_SERVICE pg_restore -U postgres --clean --if-exists -d $DB_NAME < backups/$RELEASE.dump" >&2
+    emit ok "$RELEASE" "$(release_rev "$RELEASE")" "restored the database from the backup of $RELEASE"
+    ;;
+  *)
+    fail "usage: deploy.sh deploy <sha> [--dry-run] | rollback <release> | current | restore-backup <release>"
+    ;;
+esac

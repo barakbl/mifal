@@ -17,7 +17,7 @@ vi.mock('@/lib/api/client', async (orig) => {
     api: {
       listRepos: vi.fn(), getRepoSettings: vi.fn(), saveRepoSettings: vi.fn(), getGlobalSettings: vi.fn(), getDoctor: vi.fn(),
       getRuntime: vi.fn(), listWorkflows: vi.fn(), listWorkflowTypes: vi.fn(), pauseRuntime: vi.fn(), resumeRuntime: vi.fn(),
-      explore: vi.fn(), removeRepo: vi.fn(), listEnvCandidates: vi.fn(),
+      explore: vi.fn(), removeRepo: vi.fn(), listEnvCandidates: vi.fn(), getProd: vi.fn(),
     },
   }
 })
@@ -50,6 +50,7 @@ beforeEach(() => {
   m.listWorkflows.mockResolvedValue([wf('default', 1, { name: 'Development' }), wf('triage', 2, { name: 'Triage' }), wf('off', null)])
   m.listWorkflowTypes.mockResolvedValue(TYPES)
   m.listEnvCandidates.mockResolvedValue([])
+  m.getProd.mockResolvedValue({ prod: 'none', problems: [], url: null, setup_steps: [], current: null, history: [] })
 })
 
 describe('RepoSettingsPage', () => {
