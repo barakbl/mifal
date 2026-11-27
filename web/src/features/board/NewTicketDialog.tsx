@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
+import { Segmented } from '@/features/knowledge/Segmented'
 import { GrillFlow } from '@/features/grill/GrillFlow'
 import { LazyWhiteboard, type WhiteboardHandle } from '@/components/whiteboard/LazyWhiteboard'
 import { MAX_B64, needsImage, summarizeBoard, type SceneElement } from '@/components/whiteboard/whiteboard-model'
@@ -577,26 +578,9 @@ function ToggleModeControl({ value, onChange, disabled }: { value: ToggleMode; o
   return (
     <div className="flex flex-col gap-1.5">
       <Label id="ticket-toggle-label">Behind a toggle</Label>
-      <div role="radiogroup" aria-labelledby="ticket-toggle-label" data-testid="ticket-toggle" className="inline-flex w-fit rounded-lg border p-0.5">
-        {TOGGLE_OPTIONS.map((o) => (
-          <button
-            key={o.value}
-            type="button"
-            role="radio"
-            aria-checked={value === o.value}
-            disabled={disabled}
-            onClick={() => onChange(o.value)}
-            className={cn(
-              'min-h-9 min-w-16 rounded-md px-3 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50',
-              value === o.value ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-muted',
-            )}
-          >
-            {o.label}
-          </button>
-        ))}
-      </div>
+      <Segmented value={value} onChange={onChange} options={TOGGLE_OPTIONS} label="Behind a toggle" disabled={disabled} testId="ticket-toggle" />
       <p className="text-xs text-muted-foreground">
-        Auto lets the planner decide. Yes ships the new behaviour off by default; No ships it directly.
+        Auto lets the planner decide. Yes puts the change behind a feature toggle, created Off; turn it on in Toggles. No ships it directly to everyone.
       </p>
     </div>
   )

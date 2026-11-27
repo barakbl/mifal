@@ -85,6 +85,15 @@ def test_dev_template_has_migration_reviewer():
         ("n_tests", "n_rev_mig", "pass"), ("n_rev_mig", "n_join", "done")}
 
 
+def test_migration_paths_match_root_level_folders():
+    from mifal.runtime.depth import matches_paths
+    t = load_template("dev", {})
+    globs = next(n for n in t.nodes if n.id == "n_rev_mig").paths
+    for f in ("migrations/0001.py", "alembic/env.py", "server/migrations/versions/x.py", "app/alembic/env.py"):
+        assert matches_paths(f, globs), f
+    assert not matches_paths("server/app.py", globs)
+
+
 # ---- create_ticket ------------------------------------------------------------------------------
 
 

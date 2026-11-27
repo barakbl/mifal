@@ -22,7 +22,7 @@ nodes:
   - {id: n_rev_ux, type: agent, name: UX review, position: {x: 2688, y: 112}, agent: agent-ux.md, model: null, paths: ["web/**"]}
   - {id: n_rev_sec, type: agent, name: Security review, position: {x: 2688, y: 304}, agent: agent-security.md, model: null}
   - {id: n_rev_docs, type: agent, name: Docs review, position: {x: 2688, y: 496}, agent: agent-docs.md, model: null}
-  - {id: n_rev_mig, type: agent, name: Migration review, position: {x: 2688, y: 688}, agent: agent-migration.md, model: null, paths: ["**/migrations/**", "**/alembic/**", "**/versions/**"]}
+  - {id: n_rev_mig, type: agent, name: Migration review, position: {x: 2688, y: 688}, agent: agent-migration.md, model: null, paths: ["**/migrations/**", "migrations/**", "**/alembic/**", "alembic/**", "**/versions/**", "versions/**"]}
   - {id: n_join, type: join, name: All reviews, position: {x: 3136, y: 112}}
   - {id: n_research, type: research, name: Research, position: {x: 448, y: 260}, agent: agent-researcher.md, model: claude-opus-5-5, effort: high, max_agents: 10, max_rounds: 2, allow_curl: false}
   - {id: n_ask, type: review, name: Planner questions, position: {x: 448, y: 480}, instructions: null}
