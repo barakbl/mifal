@@ -6,6 +6,7 @@ from api_helpers import R, ctx_of
 from test_api_integration import live  # noqa: F401  (fixture)
 from test_merge_manager import fake, merge, merge_on, outcome_of, push, seed, sha_of, state_of  # noqa: F401
 
+from mifal import merge_manager
 from mifal.runtime.paths import RuntimePaths
 from mifal.schemas import RunRecord
 
@@ -16,6 +17,10 @@ def write_verified(live, number: int, sha: str | None, seq: int = 1) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     rec = RunRecord(ticket=str(number), seq=seq, kind="issue", status="succeeded", created_at="t", verified_sha=sha)
     path.write_text(rec.model_dump_json(), encoding="utf-8")
+
+
+def stage_detail(live, number: int) -> str:
+    return str((merge_manager.stage_records(ctx_of(live).engine).get(number) or {}).get("detail") or "")
 
 
 def mismatch_comments(live, number: int) -> list[str]:
@@ -32,18 +37,18 @@ def test_head_equal_to_the_verified_commit_merges(live):
 def test_head_different_from_the_verified_commit_is_not_merged_and_notified_once(live):
     pr = seed(live, 61, "low")
     write_verified(live, 61, "a" * 40)  # the run delivered another commit than the PR head now has
-    o = outcome_of(live, 61)
-    assert o["outcome"] == "sha_mismatch" and "manual intervention" in o["detail"]
+    assert merge(live, 61) == {61: "merge_failed"}
+    assert "manual intervention" in stage_detail(live, 61)
     assert state_of(live, pr) == "open"
     assert len(mismatch_comments(live, 61)) == 1
-    assert outcome_of(live, 61)["outcome"] == "sha_mismatch"
+    assert merge(live, 61) == {61: "merge_failed"}
     assert len(mismatch_comments(live, 61)) == 1  # the next tick does not post again
 
 
 def test_a_new_verified_commit_after_a_conflict_run_merges(live):
     pr = seed(live, 62, "low")
     write_verified(live, 62, "a" * 40)
-    assert outcome_of(live, 62)["outcome"] == "sha_mismatch"
+    assert merge(live, 62) == {62: "merge_failed"}
     write_verified(live, 62, sha_of(live, pr))  # the conflict run delivered the new head: the sha is recalculated
     assert merge(live, 62) == {62: "merged"}
 
@@ -65,4 +70,5 @@ def test_the_hosting_service_refusing_a_moved_head_is_a_mismatch(live, monkeypat
         return original(number, method, sha)
 
     monkeypatch.setattr(host, "merge_pr", moved)
-    assert outcome_of(live, 64)["outcome"] == "sha_mismatch" and state_of(live, pr) == "open"
+    assert merge(live, 64) == {64: "merge_failed"} and state_of(live, pr) == "open"
+    assert "manual intervention" in stage_detail(live, 64)
