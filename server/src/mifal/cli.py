@@ -500,6 +500,45 @@ IssueRepoOpt = Annotated[Optional[str], typer.Option("--repo", "-r", help="Repo 
 UrlOpt = Annotated[Optional[str], typer.Option("--url", help="Server URL (default: http://127.0.0.1:<port from the global settings>).")]
 
 
+@app.command()
+def smoke(
+    repo: Annotated[str, typer.Option("--repo", "-r", help="Registered repo id (its prod.yaml and smoke/ folder are used).")],
+    ticket: Annotated[Optional[str], typer.Option("--ticket", help="Ticket number: adds smoke/tickets/<n>.spec.ts.")] = None,
+    toggle: Annotated[Optional[str], typer.Option("--toggle", help="Toggle under test: base pass Off, feature pass Testers.")] = None,
+    out: Annotated[Optional[Path], typer.Option("--out", help="Output folder (default: <repo>/.mifal/runtime/smoke/<time>).")] = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Print the report as JSON.")] = False,
+    home: HomeOpt = None,
+) -> None:
+    """Smoke-check the deployed service of a repo: API checks and headless flows against its prod URL."""
+    from .smoke import run_smoke
+
+    h = _open_home(home)
+    repos = {r.id: r.path for r in Hub(h, mode="headless", start_runtime=False).summaries().repos}
+    if repo not in repos:
+        typer.echo(f"Unknown repo {repo!r}: see `mifal repo list`.", err=True)
+        raise typer.Exit(1)
+    root = Path(repos[repo])
+    out_dir = out or root / ".mifal" / "runtime" / "smoke" / datetime.now().strftime("%Y%m%d-%H%M%S")
+    report = run_smoke(root, out_dir, repo=repo, ticket=ticket, toggle=toggle)
+    if as_json:
+        typer.echo(report.model_dump_json(indent=2))
+    else:
+        for w in report.warnings:
+            typer.echo(f"warning: {w}")
+        for p in report.passes:
+            state = f" ({p.toggle}={p.toggle_state})" if p.toggle else ""
+            typer.echo(f"pass {p.name}{state}: {p.summary.passed}/{p.summary.total} passed")
+            for r in p.results:
+                typer.echo(f"  {'ok  ' if r.status == 'pass' else r.status.upper():7}{r.kind:7}{r.name} ({r.duration_ms} ms)")
+                if r.error:
+                    typer.echo(f"         {r.error.splitlines()[0][:200]}")
+        for e in report.errors:
+            typer.echo(f"error: {e}", err=True)
+        typer.echo(f"report: {out_dir / 'smoke.json'}")
+    if not report.ok:
+        raise typer.Exit(1)
+
+
 def _refuse_for_agents(action: str) -> None:
     if os.environ.get(AGENT_ENV) == "1":
         typer.echo(f"`mifal issue {action}` is refused inside a mifal agent ({AGENT_ENV}=1): only a person drives a run.", err=True)

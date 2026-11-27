@@ -56,7 +56,7 @@ export const isRunWaiting = (status: RunRecord['status']) => status === 'waiting
 export const isRunLive = (status: RunRecord['status']) => status === 'running' || status === 'queued'
 
 /** Tabs available for a step, derived from the files it wrote. */
-export type StepTab = 'output' | 'trace' | 'diff' | 'verdict' | 'result' | 'log' | 'prompt'
+export type StepTab = 'output' | 'trace' | 'diff' | 'verdict' | 'result' | 'log' | 'prompt' | 'smoke'
 export function availableTabs(step: StepRecord): StepTab[] {
   const f = step.files
   const tabs: StepTab[] = []
@@ -65,6 +65,7 @@ export function availableTabs(step: StepRecord): StepTab[] {
   if (f.result) tabs.push('result')
   // a running agent streams its trace before the record lists the file (older runtimes set it only at the end)
   if (f.trace || (step.status === 'running' && step.node_type === 'agent')) tabs.push('trace')
+  if (f.smoke) tabs.push('smoke')
   if (f.diff) tabs.push('diff')
   if (f.stdout || f.stderr) tabs.push('log')
   if (f.prompt) tabs.push('prompt')
@@ -74,7 +75,7 @@ export function availableTabs(step: StepRecord): StepTab[] {
 /** The initial tab for a step: the most informative one. */
 export function defaultTab(step: StepRecord, tabs: StepTab[]): StepTab | null {
   const order: StepTab[] =
-    step.status === 'running' ? ['trace', 'output'] : step.verdict ? ['verdict', 'output'] : step.node_type === 'check' ? ['result', 'log'] : ['output', 'diff']
+    step.status === 'running' ? ['trace', 'output'] : step.verdict ? ['verdict', 'output'] : step.node_type === 'check' ? ['result', 'log'] : step.files.smoke ? ['smoke'] : ['output', 'diff']
   return order.find((t) => tabs.includes(t)) ?? tabs[0] ?? null
 }
 

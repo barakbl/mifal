@@ -130,5 +130,9 @@ def research_agent_dir(index: int) -> str:
     return f"{AGENTS_DIR}/{index:02d}"
 
 #: files the API may serve raw from a step folder (plus blobs/<n>.txt)
-SERVABLE_STEP_FILES = {PROMPT_MD, OUTPUT_MD, DIFF_PATCH, STDOUT_LOG, STDERR_LOG}
+SMOKE_JSON = "smoke.json"  # SmokeReport of a smoke step (docs/smoke.md)
+SERVABLE_STEP_FILES = {PROMPT_MD, OUTPUT_MD, DIFF_PATCH, STDOUT_LOG, STDERR_LOG, SMOKE_JSON}
+#: smoke artifacts (binary): artifacts/<pass>/<check>/screenshot.png | trace.zip | har.json
+ARTIFACT_RE = re.compile(r"^artifacts/(?:base|feature|single)/[A-Za-z0-9._-]+/(?:screenshot\.png|trace\.zip|har\.json)$")
+ARTIFACT_MEDIA = {".png": "image/png", ".zip": "application/zip", ".json": "application/json"}
 BLOB_RE = re.compile(r"^blobs/[0-9]{1,6}\.txt$")

@@ -310,6 +310,8 @@ export interface StepFiles {
   planner?: string | null
   research?: string | null
   review?: string | null
+  /** smoke.json of a smoke step */
+  smoke?: string | null
 }
 
 export interface StepRecord {
@@ -682,6 +684,36 @@ export interface StepDetail {
   research?: ResearchItem[] | null
   /** User review steps; `output` is what the person is asked to read */
   review?: StepReview | null
+}
+
+export type SmokeStatus = 'pass' | 'fail' | 'error' | 'timeout' | 'skipped'
+export interface SmokeResult {
+  kind: 'api' | 'flow' | 'ticket'
+  name: string
+  status: SmokeStatus
+  duration_ms: number
+  error: string | null
+  /** paths relative to the step folder */
+  artifacts: { screenshot: string | null; trace: string | null; har: string | null }
+}
+export interface SmokeSummary { total: number; passed: number; failed: number; skipped?: number }
+export interface SmokePass {
+  name: 'base' | 'feature' | 'single'
+  toggle: string | null
+  toggle_state: string | null
+  results: SmokeResult[]
+  summary: SmokeSummary
+}
+/** smoke.json written by `mifal smoke` (docs/smoke.md) */
+export interface SmokeReport {
+  repo: string
+  base_url: string
+  ticket: string | null
+  toggle: string | null
+  passes: SmokePass[]
+  warnings: string[]
+  errors: string[]
+  summary: SmokeSummary
 }
 
 export interface TracePage { entries: TraceEntry[]; next_offset: number; done: boolean }

@@ -11,7 +11,7 @@ from typing import Annotated, Protocol
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi import Path as PathParam
-from fastapi.responses import PlainTextResponse, Response
+from fastapi.responses import FileResponse, PlainTextResponse, Response
 from pydantic import BaseModel, ValidationError
 from sqlalchemy import Engine
 from sqlmodel import Session
@@ -34,6 +34,8 @@ from ..runtime.engine import (
 )
 from ..runtime.paths import (
     AGENTS_DIR,
+    ARTIFACT_MEDIA,
+    ARTIFACT_RE,
     BLOB_RE,
     DIFF_PATCH,
     OUTPUT_MD,
@@ -564,12 +566,15 @@ def get_step_file(
     _, step_dir = _step_dir(request, ticket, seq, step_id)
     step_dir = _agent_dir(step_dir, agent)
     not_found = HTTPException(404, f"file {name!r} not found")
-    if name not in SERVABLE_STEP_FILES and not BLOB_RE.match(name):
+    is_artifact = bool(ARTIFACT_RE.match(name))
+    if name not in SERVABLE_STEP_FILES and not BLOB_RE.match(name) and not is_artifact:
         raise not_found
     base = step_dir.resolve()
     path = (base / name).resolve()
     if not path.is_relative_to(base) or not path.is_file():
         raise not_found
+    if is_artifact:
+        return FileResponse(path, media_type=ARTIFACT_MEDIA[path.suffix], filename=path.name if path.suffix != ".png" else None)
     size = path.stat().st_size
     with path.open("rb") as fh:
         data = fh.read(MAX_FILE_BYTES)

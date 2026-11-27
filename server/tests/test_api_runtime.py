@@ -425,6 +425,24 @@ def test_serves_whitelisted_files_as_text(api, run, project):
     assert api.get(f"{R}/runs/42/1/steps/02-planner/files/stdout.log").text == "ünï"
 
 
+def test_serves_smoke_report_and_binary_artifacts(api, run, project):
+    write_step_files(project, "42", 1, "02-planner", **{"smoke.json": '{"passes": []}'})
+    d = RuntimePaths(project).step_dir("42", 1, "02-planner")
+    art = d / "artifacts" / "feature" / "flow-x"
+    art.mkdir(parents=True)
+    (art / "screenshot.png").write_bytes(b"\x89PNG\r\n")
+    (art / "trace.zip").write_bytes(b"PK\x03\x04")
+    (art / "secret.txt").write_text("no")
+    base = f"{R}/runs/42/1/steps/02-planner/files"
+    assert api.get(f"{base}/smoke.json").json() == {"passes": []}
+    png = api.get(f"{base}/artifacts/feature/flow-x/screenshot.png")
+    assert png.status_code == 200 and png.headers["content-type"] == "image/png" and png.content == b"\x89PNG\r\n"
+    zipped = api.get(f"{base}/artifacts/feature/flow-x/trace.zip")
+    assert zipped.headers["content-type"] == "application/zip" and "attachment" in zipped.headers["content-disposition"]
+    for bad in ("artifacts/feature/flow-x/secret.txt", "artifacts/other/flow-x/trace.zip", "artifacts/feature/../x/trace.zip"):
+        assert api.get(f"{base}/{bad}").status_code in (404, 422)
+
+
 @pytest.mark.parametrize(
     "name",
     ["trace.jsonl", "step.json", "verdict.json", "nope.md", "blobs/x.txt", "blobs/3.txt.bak", "blobs/", "../../run.json",
