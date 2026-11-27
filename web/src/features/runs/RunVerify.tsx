@@ -1,11 +1,12 @@
 // The Prod verify facts of a `verify` run (docs/prod.md): commit, release, prod link and, in Ask mode, Approve deploy.
 import { ExternalLinkIcon, RocketIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { useApproveDeploy } from '@/features/board/prodVerify'
+import { useApproveDeploy, useCancelDeploy } from '@/features/board/prodVerify'
 import type { RunRecord } from '@/lib/api/types'
 
 export function RunVerify({ record }: { record: RunRecord }) {
   const approve = useApproveDeploy(record.workflow_id)
+  const cancel = useCancelDeploy(record.workflow_id)
   const v = record.verify
   if (record.kind !== 'verify' || !v) return null
   const awaiting = record.status === 'waiting' && v.awaiting_approval
@@ -15,7 +16,7 @@ export function RunVerify({ record }: { record: RunRecord }) {
       data-testid="run-verify"
       className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-node-prod/30 bg-node-prod/8 px-3 py-2.5 text-sm"
     >
-      <span className="inline-flex items-center gap-1.5 font-medium text-node-prod">
+      <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
         <RocketIcon className="size-4" aria-hidden /> Prod verify
       </span>
       <span className="font-mono text-xs text-muted-foreground" data-testid="run-verify-sha" title={v.sha}>{v.sha.slice(0, 7)}</span>
@@ -42,6 +43,18 @@ export function RunVerify({ record }: { record: RunRecord }) {
             className="h-8 max-md:h-11"
           >
             <RocketIcon /> Approve deploy
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            data-testid="run-cancel-deploy"
+            disabled={cancel.isPending}
+            onClick={() => {
+              if (window.confirm('Cancel this deploy? The merged change will not be deployed or verified.')) cancel.mutate({ ticket: record.ticket, seq: record.seq })
+            }}
+            className="h-8 max-md:h-11"
+          >
+            Cancel deploy
           </Button>
         </>
       )}

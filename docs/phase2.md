@@ -332,6 +332,8 @@ lists the factory name and every file written. UI: first open with no active fac
 | `POST /api/issues/{n}/retry` | `RetryRequest` | `RunSummary` of the new queued run |
 | `POST /api/issues/{n}/rerun-reviews` | | `RunSummary` of the new `review` run; `409` with the reason (see "Rerun reviews") |
 | `GET /api/runs?ticket=` | | `RunSummary[]` newest first |
+| `POST /api/runs/{ticket}/{seq}/approve-deploy` | | `RunSummary` (409 `not_waiting` when the run is not waiting); see [prod.md](prod.md) |
+| `POST /api/runs/{ticket}/{seq}/cancel` | | `RunSummary` (cancels a verify run); see [prod.md](prod.md) |
 | `GET /api/runs/{ticket}/{seq}` | | `RunDetail` (while a test check runs, `step_estimates` maps its node id to the median duration of earlier passes; the run view draws a progress bar from it) |
 | `GET /api/runs/{ticket}/{seq}/events` | | `RunEvent[]` |
 | `GET /api/runs/{ticket}/{seq}/steps/{step_id}` | | `StepDetail` |

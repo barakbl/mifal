@@ -388,9 +388,9 @@ class MergeStage:
     # ---- the end ---------------------------------------------------------------------------
 
     async def _succeed(self, outcome: MergeOutcome) -> None:
+        await self._start_verify()  # first: its step save must not overwrite the final "succeeded" record
         self._save(status="succeeded", detail=outcome.detail)
         mm.remember_outcomes(self.engine, [outcome])
-        await self._start_verify()
         self.rt.bus.board(self.req.workflow_id)
 
     async def _start_verify(self) -> None:
@@ -401,7 +401,7 @@ class MergeStage:
             sha = await self._merge_sha()
             record = self.rt.queue_verify(self.req.number, self.req.workflow_id, sha, self.req.pr)  # on the loop: it wakes the scheduler
             if record is not None:
-                self._step("Verify", "running", f"Prod verify queued (run {record.seq}).")
+                self._step("Verify", "succeeded", f"Prod verify queued (run {record.seq}).")
         except Exception:  # noqa: BLE001
             log.exception("merge: could not start the Prod verify run of #%s", self.req.number)
 

@@ -93,6 +93,12 @@ def events(live) -> list[tuple[str, str]]:
     return seen
 
 
+def mm_stage(live, number: int) -> dict:
+    from mifal import merge_manager as mm
+
+    return mm.stage_records(ctx_of(live).engine)[number]
+
+
 def test_a_merge_starts_a_verify_run_that_ends_the_task_done(live, prod):
     seen = events(live)
     set_mode(live, "auto")
@@ -116,6 +122,10 @@ def test_a_merge_starts_a_verify_run_that_ends_the_task_done(live, prod):
     card = board_card(live, 501)
     assert card["column"] == "verified" and card["verify"]["release"] == f"r{merge_sha[:7]}"
     assert card["verify"]["url"] == "https://prod.example" and card["run"]["kind"] == "issue"
+    # the merge stage record stays succeeded (not reset to running by the Verify step)
+    stage = mm_stage(live, 501)
+    assert stage["status"] == "succeeded" and stage["finished_at"]
+    assert {st["name"]: st["status"] for st in stage["steps"]}["Verify"] == "succeeded"
     # the verify run is not the task's state: the run page's latest run is still the issue run
     assert ctx_of(live).runtime.index.latest_for_issue(501).kind == "issue"
     assert state_of(live, pr) == "merged"
@@ -357,3 +367,15 @@ def test_the_hub_sends_verify_events_to_every_allowed_chat(live, prod, monkeypat
         assert [r.text.splitlines()[0] for _, r in sent[2::2]] == ["🚀 Deploy started", "📦 Deploy finished", "✅ Verify passed"]
     finally:
         hub.chat._running.clear()
+
+
+def test_the_tasks_own_verify_run_does_not_replace_its_merge_outcome(live, prod):
+    from mifal import merge_manager as mm
+
+    set_mode(live, "ask")
+    seed(live, 521, "low")
+    assert merge(live, 521) == {521: "merged"}
+    wait_for_stages(live)
+    assert verify_run(live, 521).status == "waiting"
+    assert mm.train_hold(ctx_of(live).runtime, 521) is None
+    assert mm.train_hold(ctx_of(live).runtime, 522) == "waiting for the train (#521 verifying)"

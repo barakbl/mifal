@@ -144,6 +144,8 @@ export const api = {
     req<ProdVerifySettings>('PUT', r(repo, `/workflows/${workflow}/prod-verify`), { mode }),
   approveDeploy: (repo: string, ticket: string, seq: number) =>
     req<RunSummary>('POST', r(repo, `/runs/${ticket}/${seq}/approve-deploy`)),
+  cancelVerify: (repo: string, ticket: string, seq: number) =>
+    req<RunSummary>('POST', r(repo, `/runs/${ticket}/${seq}/cancel`)),
   runMerge: (repo: string, workflow: string, number?: number) =>
     req<MergeRunResult>('POST', r(repo, `/workflows/${workflow}/merge`), { number: number ?? null }),
   setReviewed: (repo: string, n: number, reviewed: boolean) =>

@@ -46,6 +46,19 @@ export function useApproveDeploy(workflow: string | null | undefined) {
   })
 }
 
+export function useCancelDeploy(workflow: string | null | undefined) {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ ticket, seq }: { ticket: string; seq: number }) => api.cancelVerify(repo, ticket, seq),
+    onSuccess: () => toast.success('Deploy cancelled'),
+    onError: (e: Error) => toast.error('Could not cancel the deploy', { description: e.message }),
+    onSettled: () => {
+      if (workflow) void qc.invalidateQueries({ queryKey: qk.workflowBoard(repo, workflow) })
+    },
+  })
+}
+
 /** The board's autonomy: Off / Ask before deploy / Auto. */
 export function ProdVerifyControl({ workflow, mode }: { workflow: string; mode: ProdVerifyMode }) {
   const settings = useProdVerify(workflow)
@@ -69,9 +82,10 @@ export function ProdVerifyControl({ workflow, mode }: { workflow: string; mode: 
         <span
           data-testid="prod-verify-unavailable"
           title="The repo has no .mifal/prod/ yet, so merges are not verified. Set it up in the repo's Production settings."
-          className="text-status-warn"
+          className="inline-flex items-center gap-1 text-xs text-status-warn"
         >
-          <TriangleAlertIcon className="size-3.5" aria-label="Production is not set up" />
+          <TriangleAlertIcon className="size-3.5" aria-hidden />
+          No .mifal/prod/ yet
         </span>
       )}
     </div>
@@ -98,14 +112,16 @@ export function CardVerifyBlock({ card, workflow }: { card: BoardCard; workflow:
   const v = card.verify
   const repo = useRepoId()
   const approve = useApproveDeploy(workflow)
+  const cancel = useCancelDeploy(workflow)
   if (!v) return null
-  const failed = v.status === 'failed' || v.status === 'cancelled'
+  const cancelled = v.status === 'cancelled'
+  const failed = v.status === 'failed' || cancelled
   return (
     <div data-testid={`verify-${card.number}`} data-status={v.status} className="flex flex-col gap-1.5 px-3 pb-3 text-xs text-muted-foreground">
       <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="inline-flex items-center gap-1 rounded-full bg-node-prod/12 px-1.5 py-px text-[11px] font-medium text-node-prod ring-1 ring-node-prod/25 ring-inset">
+        <span className="inline-flex items-center gap-1 rounded-full bg-node-prod/12 px-1.5 py-px text-[11px] font-medium text-foreground ring-1 ring-node-prod/25 ring-inset">
           <RocketIcon className="size-3" aria-hidden />
-          {v.awaiting_approval ? 'Waiting for approval' : failed ? 'Verify failed' : v.status === 'succeeded' ? 'Verified' : v.status === 'queued' && v.phase === 'deploy' ? 'Queued to deploy' : v.phase === 'deploy' ? 'Deploying' : 'Verifying'}
+          {v.awaiting_approval ? 'Waiting for approval' : cancelled ? 'Verify cancelled' : failed ? 'Verify failed' : v.status === 'succeeded' ? 'Verified' : v.status === 'queued' && v.phase === 'deploy' ? 'Queued to deploy' : v.phase === 'deploy' ? 'Deploying' : 'Verifying'}
         </span>
         {v.release && <span className="font-mono text-foreground/80" data-testid={`verify-release-${card.number}`}>{v.release}</span>}
         {v.url && (
@@ -120,11 +136,12 @@ export function CardVerifyBlock({ card, workflow }: { card: BoardCard; workflow:
           </a>
         )}
         <Link to={repoPath(repo, `/runs/${card.number}/${v.seq}`)} className="text-brand underline-offset-2 hover:underline max-md:py-1.5">
-          Run {v.seq}
+          View run {v.seq}
         </Link>
       </span>
       {failed && v.error && <span className="line-clamp-3 break-words text-status-fail" data-testid={`verify-error-${card.number}`}>{v.error.message}</span>}
       {v.awaiting_approval && (
+        <div className="flex flex-wrap gap-2">
         <Button
           size="sm"
           data-testid={`approve-deploy-${card.number}`}
@@ -134,6 +151,19 @@ export function CardVerifyBlock({ card, workflow }: { card: BoardCard; workflow:
         >
           <RocketIcon /> Approve deploy
         </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          data-testid={`cancel-deploy-${card.number}`}
+          disabled={cancel.isPending}
+          onClick={() => {
+            if (window.confirm('Cancel this deploy? The merged change will not be deployed or verified.')) cancel.mutate({ ticket: String(card.number), seq: v.seq })
+          }}
+          className="h-8 w-fit max-md:h-11"
+        >
+          Cancel deploy
+        </Button>
+        </div>
       )}
     </div>
   )

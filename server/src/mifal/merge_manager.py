@@ -563,6 +563,8 @@ def train_hold(runtime: Any, number: int) -> str | None:
     """Why the PR of task `number` waits for the merge train: a verify run of this repo is queued, running or waiting
     for approval, or another task's merge is in progress. None = it may go on."""
     for run_ in prod_verify.open_verify_runs(runtime.index):
+        if run_.ticket == str(number):  # the task's own verify run does not hold its own merge outcome
+            continue
         return prod_verify.train_detail(run_)
     with runtime._stages_guard:
         others = sorted(n for n in runtime._stages if n != number)
