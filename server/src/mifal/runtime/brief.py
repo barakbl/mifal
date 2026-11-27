@@ -84,6 +84,12 @@ class BriefContext:
     review_diff: str = ""
     #: reviewers, second and later rounds: this reviewer's findings from its previous round
     previous_findings: list[Finding] = field(default_factory=list)
+    #: issue #120 (planner steps): the ticket form's "Behind a toggle" value (auto, yes, no)
+    toggle_mode: str = "auto"
+    #: issue #120 (coder and reviewer steps): the latest plan's toggle (name, reason) and migration flag
+    toggle: tuple[str, str] | None = None
+    migration: bool = False
+    migration_reason: str = ""
 
 
 @dataclass
@@ -273,7 +279,78 @@ def _planner_contract(ctx: BriefContext) -> str:
         )
     if len(options) > 1:
         lines += ["", "Still write your plan so far to `plan.md` when you choose research or ask."]
+    lines += ["", _toggle_planning(ctx)]
     return "\n".join(lines)
+
+
+def _toggle_planning(ctx: BriefContext) -> str:
+    """Planner rules for the `toggle` and `migration` fields of the structured result (issue #120)."""
+    repo = (ctx.brain_repo.rsplit("/", 1)[-1] if ctx.brain_repo else ctx.project.root.name).lower()
+    lines = [
+        "Also set these structured fields:",
+        "",
+        "- `toggle`: `{name, reason}` when the change alters what users see or do (new or changed user-facing "
+        f"behaviour); it then ships behind a feature toggle named `<repo>-<ticket>-<slug>` (for example "
+        f"`{repo}-{ctx.run.ticket}-<short-slug>`), with the old path as the default. Use `null` for fixes, "
+        "refactors and infra changes. See `docs/toggles.md`.",
+        "- `migration`: `true` when the change adds or alters a schema or data migration, else `false`; "
+        "`migration_reason` is one line saying which. A migration is `risk` high. Plan it so a destructive step "
+        "(drop, rename, type narrowing) lands in a later ticket, not in the release that stops using the old shape.",
+    ]
+    if ctx.toggle_mode == "yes":
+        lines += ["", "The person who opened the ticket chose **Behind a toggle: Yes**. Set `toggle`; this overrides your own judgement."]
+    elif ctx.toggle_mode == "no":
+        lines += ["", "The person who opened the ticket chose **Behind a toggle: No**. Set `toggle` to `null`; this overrides your own judgement."]
+    return "\n".join(lines)
+
+
+def _toggle_section(ctx: BriefContext) -> str:
+    """The toggle rules of the plan: the Coder's to follow, the reviewer's to check. "" when the plan has no toggle."""
+    if ctx.toggle is None or ctx.role not in ("coder", "reviewer"):
+        return ""
+    name, reason = ctx.toggle
+    head = f"## Feature toggle\n\nThe plan ships this change behind the toggle `{name}`" + (f" ({reason})." if reason else ".")
+    n = ctx.run.ticket
+    if ctx.role == "reviewer":
+        return (
+            f"{head}\n\nCheck, and report a `blocking` finding for each that fails:\n\n"
+            f"- the toggle `{name}` is used where the plan puts the new behaviour (`is_on(request, \"{name}\")` or "
+            "the repo's helper);\n"
+            "- the old path is still the default (toggle off or unreachable = the old behaviour);\n"
+            f"- the toggle is registered so the service creates it Off on deploy;\n"
+            f"- the ticket's smoke test `smoke/tickets/{n}.spec.ts` exists and covers the new feature."
+        )
+    return (
+        f"{head}\n\n"
+        f"- Put the new path behind `is_on(request, \"{name}\")`, with the old path as the default.\n"
+        "- Use the repo's toggle helper; if the repo has none, add the contract from `contrib/toggles-fastapi/` "
+        "(see `docs/toggles.md`).\n"
+        f"- Register `{name}` so the service creates it Off on deploy.\n"
+        f"- Write `smoke/tickets/{n}.spec.ts` covering the new feature, with the smoke fixtures "
+        "(`docs/smoke.md`, \"Flows and ticket tests\")."
+    )
+
+
+def _migration_section(ctx: BriefContext) -> str:
+    """The migration rules of the plan. "" when the plan flagged none."""
+    if not ctx.migration or ctx.role not in ("coder", "reviewer"):
+        return ""
+    head = "## Migration\n\nThe plan flags a migration" + (f": {ctx.migration_reason}" if ctx.migration_reason else ".")
+    if ctx.role == "reviewer":
+        return (
+            f"{head}\n\nThe Migration reviewer enforces the migration rules: a real downgrade, a round-trip test, "
+            "a Rollback plan in the Coder's summary, and no destructive change in the same release as the code "
+            "that stops using the old shape."
+        )
+    return (
+        f"{head}\n\n"
+        "- Write a real downgrade for every migration (for Alembic, `downgrade()`, never `pass`).\n"
+        "- Add a round-trip test (upgrade, downgrade, upgrade on a copy of the schema) that the repo's own tests run.\n"
+        "- Do not drop, rename or narrow anything in the same release as the code that stops using it; that "
+        "belongs in a later ticket.\n"
+        "- End your final summary with a `## Rollback plan` section: the steps, the data that would be lost, and "
+        "what to do with it. The runtime copies it into the pull request."
+    )
 
 
 LEARNINGS_RULE = (
@@ -630,7 +707,7 @@ def build_brief(ctx: BriefContext) -> Brief:
     change = (
         review_diff_section(ctx.review_diff, ctx.run.base_sha or "HEAD~1") if ctx.role == "reviewer" else ""
     )
-    tail = [x for x in (requested, failure_notes_section(ctx.failure_notes), previous, _feedback_section(ctx.feedback), change, _step_section(ctx)) if x]
+    tail = [x for x in (requested, failure_notes_section(ctx.failure_notes), previous, _feedback_section(ctx.feedback), change, _toggle_section(ctx), _migration_section(ctx), _step_section(ctx)) if x]
     progress = _progress(ctx)
     research = [x for x in (_research_section(ctx),) if x]
 

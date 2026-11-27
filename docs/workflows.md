@@ -147,7 +147,7 @@ only when these paths change"). `*` matches across `/`, `dir/**` matches everyth
 at any depth. Before the node runs, the run's diff against its base is checked: if no changed file matches, the step
 ends `skipped` with the summary "No changes under web/**", costs nothing, follows its `done` edge, and a join counts
 it as approved. Empty or absent = always run. Seed workflows (`seeds/templates/dev/standard.yaml` and the explorer's
-tailored graph) set `paths: ["web/**"]` on the UI and UX reviewers only; Code, Security and Docs review always run.
+tailored graph) set `paths: ["web/**"]` on the UI and UX reviewers only, and `paths` on the migration folders (`**/migrations/**`, `**/alembic/**`, `**/versions/**`) on the Migration reviewer (`agent-migration.md`, see `docs/prod.md`); Code, Security and Docs review always run.
 
 **Docs.** The Coder does not edit `README.md` or `docs/`; the release workflow updates them. The
 `dev` template's Docs review (`agent-docs.md`) only flags docs the diff itself edits or breaks. It only comments:

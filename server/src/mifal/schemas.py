@@ -528,6 +528,13 @@ class Risk(BaseModel):
     note: str = Field("", max_length=300)
 
 
+class ToggleDecision(BaseModel):
+    """The planner's call to ship a change behind a feature toggle (`docs/toggles.md`)."""
+
+    name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
+    reason: str = Field("", max_length=300)
+
+
 class PlannerOutput(BaseModel):
     """Structured output of every planner step (`planner.json`; `plan_md` also goes to output.md)."""
 
@@ -536,6 +543,9 @@ class PlannerOutput(BaseModel):
     next: PlannerNext = "code"
     research_questions: list[str] = Field(default_factory=list)  # next=research: 1..max_agents
     questions: list[str] = Field(default_factory=list)  # next=ask: 1..MAX_PLANNER_QUESTIONS (for the user)
+    toggle: ToggleDecision | None = None  # set: the new behaviour ships behind this feature toggle
+    migration: bool = False  # the change has a schema or data migration (needs a downgrade and a rollback plan)
+    migration_reason: str = Field("", max_length=300)  # one line: which migration
 
 
 class ResearchSource(BaseModel):
@@ -1625,6 +1635,9 @@ MAX_NEW_ISSUE_TITLE = 256
 MAX_NEW_ISSUE_BODY = 60_000
 
 
+ToggleMode = Literal["auto", "yes", "no"]
+
+
 class CreateIssueRequest(BaseModel):
     """`POST /issues` body: a new GitHub issue from the board's "New ticket" dialog."""
 
@@ -1633,6 +1646,8 @@ class CreateIssueRequest(BaseModel):
     #: True: claim it for `workflow` and queue a run (lands in Ready); False: leave it in the Backlog
     start: bool = False
     workflow: WorkflowId | None = None  # the board it is created from (default: the first active workflow)
+    #: "Behind a toggle": auto = the planner decides; yes / no override it (kept as a `mifal:toggle:*` label)
+    toggle: ToggleMode = "auto"
 
 
 class UpdateIssueRequest(BaseModel):

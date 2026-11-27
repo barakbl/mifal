@@ -52,3 +52,11 @@ Base path `/__mifal`. Every endpoint except `POST /session` requires `Authorizat
 ## mifal's API (what the UI uses)
 
 `GET /api/toggles` (all services, reachable or not), `PUT /api/toggles/{repo}/{name}`, `GET /api/toggles/{repo}/{name}/history`, `GET|PUT /api/toggles/{repo}/testers`, `POST /api/toggles/{repo}/{name}/cleanup-ticket` (only for a toggle that has been `on` for 14 days or more; the ticket removes the toggle and the old code path). A service that cannot be reached is returned as `reachable: false` and does not fail the list.
+
+## How agents use toggles
+
+- **Planner.** The structured plan has `toggle: {name, reason} | null`. A change to what users see or do gets a toggle named `<repo>-<ticket>-<slug>`; fixes, refactors and infra changes get `null`. The plan also has `migration` (true or false) and a one-line `migration_reason`.
+- **Ticket form override.** The "New ticket" dialog has **Behind a toggle**: Auto (the planner decides), Yes or No. Yes and No are stored as the issue label `mifal:toggle:yes` / `mifal:toggle:no`, and after planning the runtime forces the plan to match: No clears `toggle`, Yes fills in a name from the ticket when the planner gave none.
+- **Coder.** When the plan has a toggle, the Coder's brief says: put the new path behind `is_on(request, "<name>")` with the old path as the default; use the repo's toggle helper, or add the contract from `contrib/toggles-fastapi/` when the repo has none; register the toggle so the service creates it Off on deploy; write `smoke/tickets/<n>.spec.ts` for the new feature with the smoke fixtures (`docs/smoke.md`). Without a toggle in the plan the brief has no such section.
+- **Code review.** The reviewer's brief checks that the toggle is used where planned, that the old path is still the default, and that the ticket's smoke test exists. A miss is a `blocking` finding.
+- **Cleanup.** Turning the toggle on for good, and removing it and the old path, is a separate cleanup ticket (see above).

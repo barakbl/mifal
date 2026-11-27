@@ -361,7 +361,7 @@ Computed on the server (`mifal/board.py`) from the active factory:
 
 - Columns: `backlog`, `ready`, then one column per agent/check node in **flow order** (longest path from Start,
   ignoring back edges), with **parallel groups** (nodes started by the same fan-out that all lead to the same join)
-  merged into one `group` column titled `<join name> · <n>` (e.g. "All reviews · 5"); then `done`, `failed`.
+  merged into one `group` column titled `<join name> · <n>` (e.g. "All reviews · 6"); then `done`, `failed`.
   The board's live updates are coalesced client-side (~120 ms) and scoped: a `run` event refetches the run record and
   its activity, a `step` event that step and its files; the command palette loads the board only while it is open.
   Start, Join and End are not columns. With no active factory only backlog/ready/done/failed exist.
