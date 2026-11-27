@@ -39,6 +39,16 @@ function DiffView({ diff }: { diff: string }) {
   )
 }
 
+function Explain({ label, value, testId }: { label: string; value: string; testId: string }) {
+  const text = value.trim()
+  return (
+    <div data-testid={testId} className="min-w-0">
+      <dt className="text-xs font-medium text-muted-foreground">{label}</dt>
+      <dd className={cn('text-sm break-words', !text && 'text-muted-foreground italic')}>{text || 'No explanation was recorded for this note.'}</dd>
+    </div>
+  )
+}
+
 function PendingCard({ note, accepted, reason, onToggle, onReason }: {
   note: BrainPendingNote; accepted: boolean; reason: string; onToggle: () => void; onReason: (v: string) => void
 }) {
@@ -69,6 +79,14 @@ function PendingCard({ note, accepted, reason, onToggle, onReason }: {
             {note.team && <Badge tone="warn">team</Badge>}
           </label>
           <p className="mt-0.5 break-all font-mono text-xs text-muted-foreground">{note.path}</p>
+          {note.why.trim() || note.solves.trim() ? (
+            <dl className="mt-2 space-y-1.5" data-testid="note-explain">
+              <Explain label={note.change === 'deleted' ? 'Why it is removed' : 'Why it was added'} value={note.why} testId="note-why" />
+              <Explain label="What it solves" value={note.solves} testId="note-solves" />
+            </dl>
+          ) : (
+            <p className="mt-2 text-sm break-words text-muted-foreground italic" data-testid="note-explain-missing">No explanation was recorded for this note.</p>
+          )}
           <details className="group mt-2">
             <summary className="cursor-pointer text-xs font-medium text-muted-foreground select-none hover:text-foreground">Show changes</summary>
             <div className="mt-2"><DiffView diff={note.diff} /></div>

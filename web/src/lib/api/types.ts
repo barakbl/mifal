@@ -1295,6 +1295,8 @@ export interface BrainPendingNote {
   team: boolean
   diff: string
   body_md: string
+  why: string
+  solves: string
 }
 export interface BrainPending {
   branch: string | null

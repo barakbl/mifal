@@ -25,7 +25,7 @@ folder; under pytest `brain.py` refuses any other location (like `claude_memory.
 ```
 
 Note frontmatter: `type` (hub, how-to-run, gotcha, convention, decision, topic, note), `repos`, `sources` (raw ids),
-`verified`, `updated`, `team`. Notes link with `[[wikilinks]]`.
+`verified`, `updated`, `team`, `why` and `solves` (one or two plain sentences each for the human reviewer, shown on the pending card as "Why it was added" and "What it solves"). Notes link with `[[wikilinks]]`.
 
 ## 2. The brain is the source of truth
 
@@ -42,7 +42,7 @@ failures, repairs, review answers, proposed learnings) instead of inbox items.
 
 Only the **librarian** (`runtime/librarian.py`, role `librarian`) writes notes. It works in the vault worktree on the
 single **pending branch** and commits there. `GET /brain/pending` returns the per-note diff (`BrainPending`, one
-`BrainPendingNote` per changed `.md` file except the shared `index.md`, `log.md` and `BRAIN.md`, which every librarian run touches: they are never listed or ticked, they merge together with the approved notes. `_hub.md` is listed). `POST /brain/approve` takes
+`BrainPendingNote` per changed `.md` file except the shared `index.md`, `log.md` and `BRAIN.md`, which every librarian run touches: they are never listed or ticked, they merge together with the approved notes. `_hub.md` is listed). Each carries `why` and `solves`, read from the note's frontmatter keys of the same name (plain sentences written by the librarian, capped at 400 characters; empty when missing, and the UI then shows a fallback). `POST /brain/approve` takes
 `accepted` note ids and `reasons`: unticked notes are reverted on the branch, the rest is merged (`--no-ff`), the
 branch and worktree are removed, reasons are saved to `raw/feedback/` (the next librarian run reads them) and the index
 is rebuilt. `POST /brain/reject` discards the branch. Agents read merged notes only.
