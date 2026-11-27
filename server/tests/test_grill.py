@@ -147,3 +147,25 @@ def test_agent_failure_is_a_clean_502(live):
                            "id": "q", "text": "?", "options": [{"id": "1", "label": "A"}, {"id": "2", "label": "B"}]}})):
         res = live.post(f"{R}/grill/{path}", json=body)
         assert res.status_code == 502 and "model exploded" in res.json()["detail"], path
+
+
+def test_research_output_is_capped_to_what_finish_accepts(live):
+    seen = _spy(live, {"suggested_option_id": None, "answer": "a" * 5000, "context_notes": "n" * 9000})
+    question = {"id": "q1", "text": "Which?", "options": [{"id": "o1", "label": "A"}, {"id": "o2", "label": "B"}]}
+    body = live.post(f"{R}/grill/research", json={"context": _ticket(), "question": question}).json()
+    assert len(body["answer"]) == 1500 and len(body["context_notes"]) == 3900
+    assert "WebSearch" not in seen[-1].disallowed_tools and "Bash(curl:*)" in seen[-1].disallowed_tools
+    finish = {"context": _ticket(), "answers": [
+        {"question": "Which?", "answer": body["answer"], "source": "research", "notes": body["context_notes"]}]}
+    assert live.post(f"{R}/grill/finish", json=finish).status_code != 422  # the spy answers it with research output
+
+
+def test_lenient_question_output_is_cleaned_not_rejected(live):
+    many = [{"id": str(i), "label": f"opt{i}"} for i in range(8)]
+    long_q = {"text": "t" * 900, "options": many}
+    one = {"text": "one option", "options": [{"id": "1", "label": "A"}]}
+    _spy(live, {"questions": [one, long_q]})
+    res = live.post(f"{R}/grill/questions", json={"context": _ticket(), "level": "quick"})
+    assert res.status_code == 200, res.text
+    qs = res.json()["questions"]
+    assert len(qs) == 1 and len(qs[0]["text"]) == 500 and len(qs[0]["options"]) == 5

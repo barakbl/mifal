@@ -608,7 +608,7 @@ function ChatPanel({
             >
               <SparklesIcon /> {editing ? 'Review this ticket' : 'Review my draft'}
             </Button>
-            <Button type="button" variant="outline" size="sm" disabled={!canReview || pending} onClick={startGrill} data-testid="ticket-chat-grill" className="max-sm:h-10">
+            <Button type="button" variant="outline" size="sm" disabled={!canReview || pending} onClick={startGrill} data-testid="ticket-chat-grill" className="max-sm:min-h-11">
               <FlameIcon /> Grill me
             </Button>
           </div>
@@ -645,7 +645,7 @@ function ChatPanel({
       </div>
       {items.length > 0 && !grill && (
         <div className="flex justify-end border-t px-3 pt-2">
-          <Button type="button" variant="ghost" size="sm" disabled={!canReview || pending} onClick={startGrill} data-testid="ticket-chat-grill" className="text-muted-foreground max-sm:h-10">
+          <Button type="button" variant="ghost" size="sm" disabled={!canReview || pending} onClick={startGrill} data-testid="ticket-chat-grill" className="text-muted-foreground max-sm:min-h-11">
             <FlameIcon /> Grill me
           </Button>
         </div>

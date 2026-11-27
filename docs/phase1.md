@@ -212,7 +212,7 @@ Both chats (the editor's and the board's "New ticket" chat) have a **Grill me** 
 The person picks a level (quick 3 questions, normal 6 (default), deep 10); the text typed in the chat input seeds it.
 The planner asks the questions one at a time, each with 2 to 5 selectable options plus "Something else…". Every
 question has a **Deep research** action, marked *Costly*: it runs the Einstein agent's model (`model` in
-`.mifal/agents/agent-einstein.md`, `claude-fable-5-2` if the file is missing) with `Read`, `WebSearch` and `WebFetch`,
+`.mifal/agents/agent-einstein.md`, `claude-fable-5-2` if the file is missing) with `WebSearch` and `WebFetch`,
 and suggests an answer plus context notes. The suggestion is never preselected; the person accepts it with "Use this
 answer". After the last question the chat shows a summary, the answers, suggested improvements and a preview of the
 proposed change (a ticket rewrite, or a graph diff). Nothing is applied until the person presses the approve button

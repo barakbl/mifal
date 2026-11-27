@@ -154,6 +154,7 @@ describe('GrillFlow', () => {
     setup()
     await user.click(screen.getByTestId('grill-start'))
     expect(await screen.findByTestId('grill-error')).toHaveTextContent('boom')
+    expect(screen.getByTestId('grill-level-quick')).toBeInTheDocument() // the picker is back, so the level can change
     await user.click(screen.getByTestId('grill-retry'))
     await screen.findByTestId('grill-question')
   })

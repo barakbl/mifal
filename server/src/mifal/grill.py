@@ -20,7 +20,7 @@ from .draft_chat import build_prompt as build_draft_prompt
 from .runtime.paths import OUTPUT_MD, PROMPT_MD
 from .runtime.ports import AgentRequest, AgentResult, AgentRunner
 from .runtime.redact import Redactor
-from .runtime.roles import _schema_of
+from .runtime.roles import DENIED_TOOLS, _schema_of
 from .runtime.trace import TraceWriter
 from .schemas import (
     GRILL_QUESTIONS,
@@ -48,7 +48,8 @@ QUESTIONS_TIMEOUT_S, QUESTIONS_BUDGET_USD, QUESTIONS_MAX_TURNS = 120, 0.3, 3
 FINISH_TIMEOUT_S, FINISH_BUDGET_USD, FINISH_MAX_TURNS = 180, 0.5, 3
 #: costly: the Einstein model with web access. Guessed limits; the UI marks the action as costly.
 RESEARCH_TIMEOUT_S, RESEARCH_BUDGET_USD, RESEARCH_MAX_TURNS = 300, 1.5, 12
-RESEARCH_TOOLS = ["Read", "WebSearch", "WebFetch"]
+RESEARCH_TOOLS = ["WebSearch", "WebFetch"]
+RESEARCH_ANSWER_MAX, RESEARCH_NOTES_MAX = 1500, 3900  # the finish request caps answers at 2000 and notes at 4000
 TICKET_QUESTIONS, TICKET_RESEARCH, TICKET_FINISH = "grill-questions", "grill-research", "grill-finish"
 _KEEP_RUNS = 20
 
@@ -67,10 +68,11 @@ QUESTIONS_PROMPT = (
     "and how to verify the result. Ground every question in the context; do not ask what the context already answers."
 )
 RESEARCH_PROMPT = (
-    _STYLE + "\n\nYou are the researcher. Investigate the ONE question below, using the repository (read-only) when "
-    "it is relevant and the web for primary sources. Pick the best option by its `id` as `suggested_option_id` (null "
+    _STYLE + "\n\nYou are the researcher. Investigate the ONE question below, using the web for primary "
+    "sources. Pick the best option by its `id` as `suggested_option_id` (null "
     "when none fits), give a short `answer` that justifies it, and put useful background, trade-offs and sources in "
-    "`context_notes`. Never invent a URL or a fact; say what you could not verify."
+    "`context_notes`. Keep `answer` under 1500 characters and `context_notes` under 3900. Never invent a URL or a fact; say what you "
+    "could not verify."
 )
 FINISH_PROMPT = (
     _STYLE + "\n\nThe person answered your questions. Write `summary` (a few lines on what was decided) and "
@@ -86,8 +88,20 @@ class GrillError(RuntimeError):
     """The agent run failed or returned something unusable."""
 
 
+class _RawOption(BaseModel):
+    label: str = ""
+
+
+class _RawQuestion(BaseModel):
+    """Lenient on purpose: `_clean_questions` enforces the limits by truncating and dropping."""
+
+    text: str = ""
+    why: str = ""
+    options: list[_RawOption] = Field(default_factory=list)
+
+
 class _QuestionsOut(BaseModel):
-    questions: list[GrillQuestion]
+    questions: list[_RawQuestion]
 
 
 class _ResearchOut(BaseModel):
@@ -136,6 +150,7 @@ def _text_section(text: str) -> str:
 async def _call(
     project: Project, agents: AgentRunner, *, area: str, ticket: str, node_name: str, role: str, system: str, prompt: str,
     schema: dict[str, Any], model: str, tools: list[str], max_turns: int, timeout_s: int, budget: float, effort: str,
+    disallowed_tools: list[str] | None = None,
 ) -> tuple[dict[str, Any], Redactor, Any]:
     root = project.root / ".mifal" / "runtime" / "grill"
     root.mkdir(parents=True, exist_ok=True)
@@ -149,6 +164,7 @@ async def _call(
             step_dir=run_dir, cwd=run_dir, role=role, agent_file=None, node_name=node_name,  # type: ignore[arg-type]
             system_prompt=system, prompt=prompt, model=model, tools=tools, max_turns=max_turns, timeout_s=timeout_s,
             max_budget_usd=budget, output_schema=schema, effort=effort, ticket=ticket,
+            disallowed_tools=disallowed_tools,
         )
         result: AgentResult = await agents.run(areq, writer.sink)
     finally:
@@ -162,21 +178,21 @@ async def _call(
     return result.structured or {}, red, run_dir
 
 
-def _clean_questions(raw: list[GrillQuestion], n: int, red: Redactor) -> list[GrillQuestion]:
+def _clean_questions(raw: list[_RawQuestion], n: int, red: Redactor) -> list[GrillQuestion]:
     """Redact, drop empty or duplicate options, generate ids server-side, keep the questions with 2+ options."""
     out: list[GrillQuestion] = []
     for q in raw:
-        text = _WS_RE.sub(" ", red.text(q.text)).strip()
+        text = _WS_RE.sub(" ", red.text(q.text)).strip()[:500]
         seen: set[str] = set()
         options: list[GrillOption] = []
         for o in q.options:
-            label = _WS_RE.sub(" ", red.text(o.label)).strip()
+            label = _WS_RE.sub(" ", red.text(o.label)).strip()[:300]
             if not label or label.lower() in seen:
                 continue
             seen.add(label.lower())
             options.append(GrillOption(id=f"o{len(options) + 1}", label=label))
         if text and len(options) >= 2:
-            out.append(GrillQuestion(id=f"q{len(out) + 1}", text=text, options=options[:5], why=red.text(q.why).strip()))
+            out.append(GrillQuestion(id=f"q{len(out) + 1}", text=text, options=options[:5], why=red.text(q.why).strip()[:300]))
         if len(out) >= n:
             break
     return out
@@ -217,18 +233,19 @@ async def run_research(project: Project, settings: RuntimeSettings, agents: Agen
         project, agents, area="research", ticket=TICKET_RESEARCH, node_name="Grill me: deep research", role="researcher",
         system=RESEARCH_PROMPT, prompt=prompt, schema=RESEARCH_SCHEMA, model=model, tools=RESEARCH_TOOLS,
         max_turns=RESEARCH_MAX_TURNS, timeout_s=RESEARCH_TIMEOUT_S, budget=RESEARCH_BUDGET_USD, effort="high",
+        disallowed_tools=[t for t in DENIED_TOOLS if t not in RESEARCH_TOOLS],
     )
     try:
         out = _ResearchOut.model_validate(raw)
     except ValidationError as exc:
         raise GrillError("The researcher returned an answer that could not be read") from exc
-    answer = red.text(out.answer).strip()
+    answer = red.text(out.answer).strip()[:RESEARCH_ANSWER_MAX]
     if not answer:
         raise GrillError("The researcher returned an empty answer")
     red.write_text(run_dir / OUTPUT_MD, answer)
     known = {o.id for o in q.options}
     suggested = out.suggested_option_id if out.suggested_option_id in known else None
-    return GrillResearchResponse(suggested_option_id=suggested, answer=answer, context_notes=red.text(out.context_notes).strip(), model=model)
+    return GrillResearchResponse(suggested_option_id=suggested, answer=answer, context_notes=red.text(out.context_notes).strip()[:RESEARCH_NOTES_MAX], model=model)
 
 
 def _names(project: Project, engine: Any, ctx: GrillContext) -> tuple[list[str] | None, list[str] | None]:

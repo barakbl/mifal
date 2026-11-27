@@ -80,6 +80,7 @@ export function GrillFlow({
   }, [])
   useEffect(() => {
     root.current?.scrollIntoView?.({ block: 'nearest' })
+    root.current?.focus({ preventScroll: true }) // keep keyboard and screen-reader users in the flow
   }, [phase, index])
 
   const fail = (e: unknown) => setError(e instanceof Error ? e.message : 'Unknown error')
@@ -98,6 +99,7 @@ export function GrillFlow({
       setPhase('asking')
     } catch (e) {
       if (!alive.current || run.current !== mine) return
+      setPhase('level') // back to the picker so the level can be changed
       fail(e)
     }
   }
@@ -134,6 +136,11 @@ export function GrillFlow({
     }
   }
 
+  const cancelResearch = () => {
+    run.current++ // the answer to the abandoned request is dropped
+    setResearching(null)
+  }
+
   const cancel = () => {
     run.current++ // drop whatever is still in flight
     onClose()
@@ -166,7 +173,7 @@ export function GrillFlow({
   }
 
   return (
-    <div ref={root} role="group" aria-label="Grill me" data-testid="grill-flow" className="w-full rounded-xl border bg-card p-3 text-sm shadow-xs">
+    <div ref={root} tabIndex={-1} role="group" aria-label="Grill me" data-testid="grill-flow" className="@container w-full rounded-xl outline-none border bg-card p-3 text-sm shadow-xs">
       <div className="mb-2 flex items-center justify-between gap-2">
         <p className="inline-flex items-center gap-1.5 text-xs font-medium tracking-wide text-muted-foreground uppercase">
           <FlameIcon className="size-3.5" aria-hidden /> Grill me
@@ -189,7 +196,7 @@ export function GrillFlow({
         <fieldset className="space-y-2">
           <legend className="mb-2 text-sm font-medium">How hard should I grill?</legend>
           {text.trim() && <p className="mb-2 line-clamp-3 text-xs break-words text-muted-foreground">Starting from: “{text.trim()}”</p>}
-          <div className="grid gap-2 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-2 @xs:grid-cols-3">
             {GRILL_LEVELS.map((l) => (
               <label
                 key={l.id}
@@ -265,9 +272,14 @@ export function GrillFlow({
                 className="max-md:min-h-11"
               >
                 {researching === q.id ? <LoaderCircleIcon className="animate-spin motion-reduce:animate-none" /> : <MicroscopeIcon />}
-                {researching === q.id ? 'Researching…' : pick.research ? 'Research again' : 'Deep research'}
+                {researching === q.id ? 'Researching (up to a few minutes)…' : pick.research ? 'Research again' : 'Deep research'}
                 <span data-testid="grill-costly" className="ml-1 rounded-full bg-status-fail/10 px-1.5 text-[11px] font-medium text-status-fail">Costly</span>
               </Button>
+              {researching === q.id && (
+                <Button type="button" variant="ghost" size="sm" onClick={cancelResearch} data-testid="grill-research-cancel" className="max-md:min-h-11">
+                  Cancel
+                </Button>
+              )}
               <span id="grill-costly-hint" className="text-xs text-muted-foreground">{COSTLY_HINT}</span>
             </div>
             {researchError && <p role="alert" className="text-xs break-words text-status-fail" data-testid="grill-research-error">Deep research failed: {researchError}</p>}
@@ -295,7 +307,7 @@ export function GrillFlow({
               <ArrowLeftIcon /> Back
             </Button>
             <Button type="button" variant="ghost" size="sm" onClick={skip} disabled={last && answeredCount === 0 && !answered(pick)} data-testid="grill-skip" className="max-md:min-h-11">
-              Skip
+              {answered(pick) ? 'Skip (clear answer)' : 'Skip'}
             </Button>
             <Button type="button" size="sm" disabled={!answered(pick)} onClick={next} data-testid="grill-next" className="ml-auto max-md:min-h-11">
               {last ? 'Finish' : 'Next'}
