@@ -32,7 +32,7 @@ export default defineConfig({
       MIFAL_BRAIN_DIR: E2E_BRAIN_DIR,
       MIFAL_FAKE_AGENT: E2E_AGENT,
       MIFAL_POLL_INTERVAL_S: '1',
-      E2E_TOGGLES_ADMIN_TOKEN: E2E_TOGGLES_TOKEN,
+      MIFAL_TOGGLES_E2E_ADMIN_TOKEN: E2E_TOGGLES_TOKEN,
     },
     reuseExistingServer: !!process.env.E2E_REUSE,
     timeout: 240_000,

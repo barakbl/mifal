@@ -211,7 +211,7 @@ export default async function globalSetup() {
   fs.mkdirSync(path.join(BETA.dir, '.mifal', 'prod'), { recursive: true })
   fs.writeFileSync(
     path.join(BETA.dir, '.mifal', 'prod', 'prod.yaml'),
-    `toggles:\n  base_url: http://127.0.0.1:${E2E_TOGGLES_PORT}\n  admin_token_env: E2E_TOGGLES_ADMIN_TOKEN\n`,
+    `toggles:\n  base_url: http://127.0.0.1:${E2E_TOGGLES_PORT}\n  admin_token_env: MIFAL_TOGGLES_E2E_ADMIN_TOKEN\n`,
   )
 
   // alpha gets a second active workflow (custom type `security`, its own trigger label) so two boards exist.

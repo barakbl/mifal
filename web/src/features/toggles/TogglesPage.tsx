@@ -85,6 +85,7 @@ interface Actions {
   onHistory: (row: Row) => void
   onCleanup: (row: Row) => void
   cleaning: string | null
+  tickets: Record<string, { number: number; url: string }>
 }
 
 function RowActions({ row, a }: { row: Row; a: Actions }) {
@@ -94,7 +95,14 @@ function RowActions({ row, a }: { row: Row; a: Actions }) {
       <Button type="button" variant="ghost" size="sm" data-testid={`toggle-history-${id}`} className="max-md:h-11" onClick={() => a.onHistory(row)}>
         <HistoryIcon /> History
       </Button>
-      {cleanupDue(row.toggle) && (
+      {a.tickets[id] ? (
+        <a
+          href={a.tickets[id].url} target="_blank" rel="noreferrer" data-testid={`toggle-cleanup-ticket-${id}`}
+          className="inline-flex items-center gap-1 rounded-lg px-2.5 text-sm font-medium underline underline-offset-4 hover:text-brand max-md:min-h-11"
+        >
+          Cleanup ticket #{a.tickets[id].number}
+        </a>
+      ) : cleanupDue(row.toggle) && (
         <Button
           type="button" variant="outline" size="sm" data-testid={`toggle-cleanup-${id}`} className="max-md:h-11"
           disabled={a.cleaning === id} onClick={() => a.onCleanup(row)}
@@ -113,7 +121,7 @@ function Table({ rows, a }: { rows: Row[]; a: Actions }) {
       <table className="w-full text-left text-sm">
         <thead className="border-b bg-muted/40 text-xs text-muted-foreground">
           <tr>
-            {['Service', 'Toggle', 'State', 'Ticket / PR', 'Age', 'Last change', ''].map((h, i) => <th key={i} scope="col" className="px-3 py-2 font-medium">{h}</th>)}
+            {['Service', 'Toggle', 'State', 'Ticket / PR', 'Age', 'Last change', ''].map((h, i) => <th key={i} scope="col" className={cn('px-3 py-2 font-medium', (i === 3 || i === 4) && 'max-lg:hidden')}>{h}</th>)}
           </tr>
         </thead>
         <tbody className="divide-y">
@@ -129,8 +137,8 @@ function Table({ rows, a }: { rows: Row[]; a: Actions }) {
                 <td className="px-3 py-2.5">
                   <StateSwitch id={id} label={row.toggle.name} value={row.toggle.state} disabled={a.busy === id} onChange={(s) => a.onChange(row, s)} />
                 </td>
-                <td className="px-3 py-2.5"><Refs t={row.toggle} /></td>
-                <td className="px-3 py-2.5 tabular-nums text-muted-foreground" title={row.toggle.created_at}>{age(row.toggle.created_at)}</td>
+                <td className="px-3 py-2.5 max-lg:hidden"><Refs t={row.toggle} /></td>
+                <td className="px-3 py-2.5 tabular-nums text-muted-foreground max-lg:hidden" title={row.toggle.created_at}>{age(row.toggle.created_at)}</td>
                 <td className="px-3 py-2.5"><Meta t={row.toggle} /></td>
                 <td className="px-3 py-2.5 text-right"><RowActions row={row} a={a} /></td>
               </tr>
@@ -152,7 +160,7 @@ function Cards({ rows, a }: { rows: Row[]; a: Actions }) {
             <p className="text-xs text-muted-foreground">{row.service.name}</p>
             <p className="font-mono text-sm font-medium break-all">{row.toggle.name}</p>
             {row.toggle.description && <p className="mt-0.5 text-xs text-muted-foreground">{row.toggle.description}</p>}
-            <div className="mt-3 flex"><div className="flex w-full"><StateSwitch id={id} label={row.toggle.name} value={row.toggle.state} disabled={a.busy === id} onChange={(s) => a.onChange(row, s)} /></div></div>
+            <StateSwitch id={id} label={row.toggle.name} value={row.toggle.state} disabled={a.busy === id} className="mt-3 max-md:flex max-md:w-full" onChange={(s) => a.onChange(row, s)} />
             <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
               <Refs t={row.toggle} />
               <span className="text-xs text-muted-foreground">age {age(row.toggle.created_at)}</span>
@@ -176,6 +184,7 @@ export default function TogglesPage() {
   const [pending, setPending] = useState<Pending | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [cleaning, setCleaning] = useState<string | null>(null)
+  const [tickets, setTickets] = useState<Record<string, { number: number; url: string }>>({})
   const [history, setHistory] = useState<{ repo: string; service: string; name: string } | null>(null)
 
   const services = useMemo(() => query.data?.services ?? [], [query.data])
@@ -208,14 +217,17 @@ export default function TogglesPage() {
     cleanup.mutate(
       { repo: row.service.repo, name: row.toggle.name },
       {
-        onSuccess: (t) => toast.success(`Created ticket #${t.number}`, { description: t.url }),
+        onSuccess: (t) => {
+          setTickets((prev) => ({ ...prev, [id]: { number: t.number, url: t.url } }))
+          toast.success(`Created ticket #${t.number}`, { description: row.toggle.name, action: { label: 'Open', onClick: () => window.open(t.url, '_blank', 'noopener') } })
+        },
         onError: (e) => toast.error('Could not create the ticket', { description: (e as Error).message }),
         onSettled: () => setCleaning(null),
       },
     )
   }
   const actions: Actions = {
-    busy, cleaning, onChange, onCleanup,
+    busy, cleaning, tickets, onChange, onCleanup,
     onHistory: (row) => setHistory({ repo: row.service.repo, service: row.service.name, name: row.toggle.name }),
   }
   const filtered = repoFilter !== '' || stateFilter !== ''

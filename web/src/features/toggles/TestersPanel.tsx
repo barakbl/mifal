@@ -19,9 +19,25 @@ function Editor({ service }: { service: ServiceToggles }) {
   const [ip, setIp] = useState('')
   const [label, setLabel] = useState('')
   const save = usePutTesters()
-  const dirty = JSON.stringify(rows) !== JSON.stringify(service.testers)
+  const serverJson = JSON.stringify(service.testers)
+  const [base, setBase] = useState(serverJson)
+  const [remoteChanged, setRemoteChanged] = useState(false)
+  if (serverJson !== base) {
+    // the list changed on the server (refetch, hourly machine refresh): follow it unless there are unsaved edits
+    const rowsJson = JSON.stringify(rows)
+    setBase(serverJson)
+    if (rowsJson === base || rowsJson === serverJson) {
+      setRows(service.testers)
+      setRemoteChanged(false)
+    } else {
+      setRemoteChanged(true)
+    }
+  }
+  const dirty = JSON.stringify(rows) !== serverJson
   const newIp = ip.trim()
-  const invalid = newIp !== '' && (!IP_RE.test(newIp) || rows.some((r) => r.ip === newIp))
+  const badFormat = newIp !== '' && !IP_RE.test(newIp)
+  const duplicate = newIp !== '' && !badFormat && rows.some((r) => r.ip === newIp)
+  const invalid = badFormat || duplicate
 
   const add = () => {
     if (!newIp || invalid) return
@@ -86,12 +102,17 @@ function Editor({ service }: { service: ServiceToggles }) {
           <PlusIcon /> Add
         </Button>
       </form>
-      {invalid && <p role="alert" className="mt-1.5 text-xs text-destructive">Enter a valid IP address that is not listed yet.</p>}
+      {invalid && <p role="alert" className="mt-1.5 text-xs text-destructive">{badFormat ? 'Not a valid IP address.' : 'Already listed.'}</p>}
+      {dirty && remoteChanged && (
+        <p role="status" data-testid="testers-remote-changed" className="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs">
+          The list changed on the server while you were editing. Saving overwrites it; Discard loads the current list.
+        </p>
+      )}
       <div className="mt-4 flex items-center gap-2">
         <Button type="button" onClick={submit} disabled={!dirty || save.isPending} data-testid="testers-save" className="max-md:h-11">
           {save.isPending ? 'Saving…' : 'Save testers'}
         </Button>
-        {dirty && <Button type="button" variant="ghost" className="max-md:h-11" onClick={() => setRows(service.testers)}>Discard</Button>}
+        {dirty && <Button type="button" variant="ghost" className="max-md:h-11" onClick={() => { setRows(service.testers); setRemoteChanged(false) }}>Discard</Button>}
       </div>
     </div>
   )
@@ -119,7 +140,7 @@ export function TestersPanel({ services }: { services: ServiceToggles[] }) {
         Toggles set to Testers are on only for these IPs. This machine&apos;s IP is refreshed every hour and before each verify.
       </p>
       {service ? (
-        <Editor key={`${service.repo}:${JSON.stringify(service.testers)}`} service={service} />
+        <Editor key={service.repo} service={service} />
       ) : (
         <p className="text-sm text-muted-foreground">No service is reachable right now.</p>
       )}

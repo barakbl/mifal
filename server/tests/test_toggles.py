@@ -15,14 +15,14 @@ from fake_toggle_service import ADMIN_TOKEN, SMOKE_TOKEN, Served, build_app
 from mifal import toggles as tg
 from mifal.config import load_project
 
-PROD = "toggles:\n  base_url: {url}\n  admin_token_env: SVC_ADMIN_TOKEN\n  smoke_token_env: SVC_SMOKE_TOKEN\n"
+PROD = "toggles:\n  base_url: {url}\n  admin_token_env: MIFAL_TOGGLES_SVC_ADMIN_TOKEN\n  smoke_token_env: MIFAL_TOGGLES_SVC_SMOKE_TOKEN\n"
 
 
 def write_prod(root, url: str, token: str | None = ADMIN_TOKEN) -> None:
     d = root / ".mifal" / "prod"
     d.mkdir(parents=True, exist_ok=True)
     (d / "prod.yaml").write_text(PROD.format(url=url))
-    env = f"SVC_SMOKE_TOKEN={SMOKE_TOKEN}\n" + (f"SVC_ADMIN_TOKEN={token}\n" if token else "")
+    env = f"MIFAL_TOGGLES_SVC_SMOKE_TOKEN={SMOKE_TOKEN}\n" + (f"MIFAL_TOGGLES_SVC_ADMIN_TOKEN={token}\n" if token else "")
     (root / ".env").write_text(env)
 
 
@@ -71,6 +71,16 @@ def test_invalid_prod_config_is_skipped(api):
     for text in ("", "[1, 2", "toggles: 3\n", "toggles:\n  base_url: ftp://x\n  admin_token_env: A\n", "toggles:\n  base_url: http://x\n"):
         prod.write_text(text)
         assert api.get("/api/toggles").json() == {"services": []}
+
+
+def test_token_env_outside_the_prefix_is_refused(api, monkeypatch):
+    """prod.yaml is repo-controlled: it must not make mifal send its own secrets (GH_TOKEN, API keys) to a service."""
+    monkeypatch.setenv("GH_TOKEN", "gh-secret")
+    prod = ctx_of(api).project.root / ".mifal" / "prod" / "prod.yaml"
+    prod.write_text("toggles:\n  base_url: http://127.0.0.1:1\n  admin_token_env: GH_TOKEN\n")
+    assert api.get("/api/toggles").json() == {"services": []}
+    prod.write_text(PROD.format(url="http://127.0.0.1:1").replace("MIFAL_TOGGLES_SVC_SMOKE_TOKEN", "GH_TOKEN"))
+    assert api.get("/api/toggles").json() == {"services": []}
 
 
 def test_set_state_and_history(api):

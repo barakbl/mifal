@@ -429,7 +429,8 @@ class Hub:
 
     async def refresh_machine_ip(self, repo_id: str) -> str | None:
         """Update one service's "this machine" testers entry now (call before each verify). None: no prod config or
-        the service is unreachable."""
+        the service is unreachable.
+        Nothing calls this yet: the verify stage (a later ticket of #114) must call it before each verify."""
         ctx = self.get(repo_id)
         return await asyncio.to_thread(toggles_mod.refresh_machine_ip, ctx)
 

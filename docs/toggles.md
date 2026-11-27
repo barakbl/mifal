@@ -7,11 +7,11 @@ mifal manages the feature toggles of every service that has a prod. Each service
 ```yaml
 toggles:
   base_url: https://app.example.com   # the service; the contract lives at <base_url>/__mifal/
-  admin_token_env: APP_MIFAL_ADMIN_TOKEN   # name of the env var that holds the admin token
-  smoke_token_env: APP_MIFAL_SMOKE_TOKEN   # optional: used by verify to open a smoke session
+  admin_token_env: MIFAL_TOGGLES_APP_ADMIN_TOKEN   # name of the env var that holds the admin token
+  smoke_token_env: MIFAL_TOGGLES_APP_SMOKE_TOKEN   # optional: used by verify to open a smoke session
 ```
 
-Only env var **names** are stored. mifal resolves the value from the repo's `.env`, then its own environment. Tokens never reach the browser, API responses or logs.
+Only env var **names** are stored, and a name must start with `MIFAL_TOGGLES_` (the file is repo-controlled, so mifal never reads other variables such as its own API keys for it). mifal resolves the value from the repo's `.env`, then its own environment. Tokens never reach the browser, API responses or logs.
 
 ## Toggle model
 

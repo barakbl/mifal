@@ -32,6 +32,7 @@ TIMEOUT_S = 4.0
 CLEANUP_AFTER_DAYS = 14
 MAX_BODY = 1_000_000
 ACTOR = "mifal"
+TOKEN_ENV_PREFIX = "MIFAL_TOGGLES_"  # prod.yaml is repo-controlled: only these env vars may be read as service tokens
 
 ToggleState = Literal["off", "testers", "on"]
 
@@ -105,7 +106,11 @@ def load_prod(project: Project) -> ProdToggles | None:
         return None
     if urlsplit(base.strip()).scheme not in ("http", "https"):
         return None
+    if not env.strip().startswith(TOKEN_ENV_PREFIX):
+        return None
     smoke = section.get("smoke_token_env")
+    if isinstance(smoke, str) and smoke.strip() and not smoke.strip().startswith(TOKEN_ENV_PREFIX):
+        return None
     return ProdToggles(
         base.strip().rstrip("/"), env.strip(), smoke.strip() if isinstance(smoke, str) and smoke.strip() else None
     )

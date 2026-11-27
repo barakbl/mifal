@@ -9,13 +9,13 @@ const ACTIVE: Record<ToggleState, string> = {
 }
 
 /** Three-way Off / Testers / On switch (a radio group). */
-export function StateSwitch({ id, label, value, disabled, onChange }: {
-  id: string; label: string; value: ToggleState; disabled?: boolean; onChange: (s: ToggleState) => void
+export function StateSwitch({ id, label, value, disabled, className, onChange }: {
+  id: string; label: string; value: ToggleState; disabled?: boolean; className?: string; onChange: (s: ToggleState) => void
 }) {
   return (
     <div
       role="radiogroup" aria-label={`${label} state`} data-testid={`toggle-switch-${id}`} data-value={value}
-      className="inline-flex rounded-lg border bg-background p-0.5"
+      className={cn('inline-flex rounded-lg border bg-background p-0.5', className)}
     >
       {STATES.map((s) => {
         const checked = s.value === value
@@ -24,7 +24,7 @@ export function StateSwitch({ id, label, value, disabled, onChange }: {
             key={s.value} type="button" role="radio" aria-checked={checked} disabled={disabled}
             data-testid={`toggle-state-${id}-${s.value}`} onClick={() => !checked && onChange(s.value)}
             className={cn(
-              'min-w-14 rounded-md px-2.5 py-1 text-xs font-medium outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-60 max-md:min-h-9 max-md:min-w-16 max-md:flex-1',
+              'min-w-14 rounded-md px-2.5 py-1 text-xs font-medium outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-60 max-md:min-h-11 max-md:min-w-16 max-md:flex-1',
               checked ? ACTIVE[s.value] : 'text-muted-foreground hover:bg-muted hover:text-foreground',
             )}
           >

@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
 import { LoadError } from '@/features/settings/layout'
@@ -11,12 +12,15 @@ const label = (s: string | null) => (s === null ? 'created' : (STATES.find((x) =
 export function HistoryDrawer({ target, onClose }: { target: { repo: string; service: string; name: string } | null; onClose: () => void }) {
   const mobile = useIsMobile()
   const q = useToggleHistory(target?.repo ?? null, target?.name ?? null)
+  const [last, setLast] = useState(target)
+  if (target && target !== last) setLast(target) // keep the title while the sheet animates closed
+  const shown = target ?? last
   return (
     <Sheet open={target !== null} onOpenChange={(o) => !o && onClose()}>
       <SheetContent side={mobile ? 'bottom' : 'right'} data-testid="history-drawer" className="max-md:max-h-[85dvh] sm:max-w-md">
         <SheetHeader>
-          <SheetTitle>History of {target?.name}</SheetTitle>
-          <SheetDescription>{target?.service}</SheetDescription>
+          <SheetTitle>History of {shown?.name}</SheetTitle>
+          <SheetDescription>{shown?.service}</SheetDescription>
         </SheetHeader>
         <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-6">
           {q.isPending ? (

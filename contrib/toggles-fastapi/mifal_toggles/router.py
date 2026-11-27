@@ -120,6 +120,7 @@ def make_router(sessionmaker_: sessionmaker[Session], settings: Settings) -> API
         if toggle is None:
             toggle = Toggle(name=name, state="off", description="", created_at=now, changed_at=now, changed_by=actor)
             session.add(toggle)
+        description_changed = body.description is not None and body.description != toggle.description
         if body.description is not None:
             toggle.description = body.description
         for attr in ("ticket", "pr"):
@@ -127,7 +128,7 @@ def make_router(sessionmaker_: sessionmaker[Session], settings: Settings) -> API
                 setattr(toggle, attr, getattr(body, attr))
         if body.state is not None:
             toggle.state = body.state
-        if before is None or toggle.state != before or body.description is not None:
+        if before is None or toggle.state != before or description_changed:
             toggle.changed_at = now
             toggle.changed_by = actor
             session.add(ToggleHistory(

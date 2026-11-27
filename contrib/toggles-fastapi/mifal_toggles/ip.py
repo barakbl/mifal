@@ -26,7 +26,7 @@ def client_ip(request: Request, trusted_proxies: list[Network]) -> str:
     return the first hop that is not itself trusted. A header from an untrusted peer is ignored (spoofable)."""
     peer = request.client.host if request.client else ""
     if not peer or not _trusted(peer, trusted_proxies):
-        return peer
+        return str(_parse(peer) or peer)  # normalized like the stored testers
     hops = [h.strip() for h in ",".join(request.headers.getlist("x-forwarded-for")).split(",") if h.strip()]
     for hop in reversed(hops):
         if _parse(hop) is None:
