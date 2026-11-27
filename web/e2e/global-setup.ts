@@ -4,6 +4,11 @@ import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 
 export const E2E_PORT = 8790
+/** The fake toggle service (server/tests/fake_toggle_service.py) beta's prod config points at (toggles.spec.ts). */
+export const E2E_TOGGLES_PORT = 8791
+export const E2E_TOGGLES_DB = path.join(os.tmpdir(), 'mifal-e2e-toggles.db')
+/** Must match ADMIN_TOKEN in server/tests/fake_toggle_service.py; reaches the server through its environment only. */
+export const E2E_TOGGLES_TOKEN = 'fake-admin-token-0123456789abcdef'
 /** Everything the e2e run owns lives here (wiped by prepare.ts before the server starts). */
 export const E2E_ROOT = path.join(os.tmpdir(), 'mifal-e2e-multi')
 export const E2E_HOME = path.join(E2E_ROOT, 'home')
@@ -202,6 +207,12 @@ export default async function globalSetup() {
   // `mifal repo add` seeds workflow `default` (Development, dev, v1) and activates it.
   addRepo(ALPHA)
   addRepo(BETA)
+  // beta has a prod: its toggles live on the fake service; the token comes from the server's environment
+  fs.mkdirSync(path.join(BETA.dir, '.mifal', 'prod'), { recursive: true })
+  fs.writeFileSync(
+    path.join(BETA.dir, '.mifal', 'prod', 'prod.yaml'),
+    `toggles:\n  base_url: http://127.0.0.1:${E2E_TOGGLES_PORT}\n  admin_token_env: E2E_TOGGLES_ADMIN_TOKEN\n`,
+  )
 
   // alpha gets a second active workflow (custom type `security`, its own trigger label) so two boards exist.
   // The type is a row in the home DB (the server is not up yet); the workflow is plain files (docs/workflows.md §2).

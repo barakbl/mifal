@@ -1,0 +1,37 @@
+import type { ToggleState } from '@/lib/api/types'
+import { cn } from '@/lib/utils'
+import { STATES } from './lib'
+
+const ACTIVE: Record<ToggleState, string> = {
+  off: 'bg-muted-foreground/15 text-foreground',
+  testers: 'bg-amber-500/20 text-amber-800 dark:text-amber-200',
+  on: 'bg-emerald-500/20 text-emerald-800 dark:text-emerald-200',
+}
+
+/** Three-way Off / Testers / On switch (a radio group). */
+export function StateSwitch({ id, label, value, disabled, onChange }: {
+  id: string; label: string; value: ToggleState; disabled?: boolean; onChange: (s: ToggleState) => void
+}) {
+  return (
+    <div
+      role="radiogroup" aria-label={`${label} state`} data-testid={`toggle-switch-${id}`} data-value={value}
+      className="inline-flex rounded-lg border bg-background p-0.5"
+    >
+      {STATES.map((s) => {
+        const checked = s.value === value
+        return (
+          <button
+            key={s.value} type="button" role="radio" aria-checked={checked} disabled={disabled}
+            data-testid={`toggle-state-${id}-${s.value}`} onClick={() => !checked && onChange(s.value)}
+            className={cn(
+              'min-w-14 rounded-md px-2.5 py-1 text-xs font-medium outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-60 max-md:min-h-9 max-md:min-w-16 max-md:flex-1',
+              checked ? ACTIVE[s.value] : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+            )}
+          >
+            {s.label}
+          </button>
+        )
+      })}
+    </div>
+  )
+}

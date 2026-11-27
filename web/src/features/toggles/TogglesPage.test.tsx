@@ -1,0 +1,220 @@
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { toast } from 'sonner'
+import { renderApp, stubMatchMedia } from '@/features/repos/testUtils'
+import { api } from '@/lib/api/client'
+import type { ServiceToggles, ToggleView, TogglesView } from '@/lib/api/types'
+import TogglesPage from './TogglesPage'
+import { age, cleanupDue } from './lib'
+
+vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }))
+vi.mock('@/lib/api/client', async (orig) => {
+  const mod = await orig<typeof import('@/lib/api/client')>()
+  return {
+    ...mod,
+    api: { listRepos: vi.fn(), getToggles: vi.fn(), setToggle: vi.fn(), getToggleHistory: vi.fn(), putTesters: vi.fn(), createCleanupTicket: vi.fn() },
+  }
+})
+const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
+
+const daysAgo = (d: number) => new Date(Date.now() - d * 86_400_000).toISOString()
+const toggle = (o: Partial<ToggleView> = {}): ToggleView => ({
+  name: 'new-checkout', description: 'Redesigned checkout', state: 'off', ticket: 7, pr: 8,
+  created_at: daysAgo(3), changed_at: daysAgo(3), changed_by: 'ann', ...o,
+})
+const service = (o: Partial<ServiceToggles> = {}): ServiceToggles => ({
+  repo: 'shop', name: 'shop', reachable: true, error: null, toggles: [toggle()],
+  testers: [{ ip: '127.0.0.1', label: 'this machine' }, { ip: '203.0.113.5', label: 'Ann' }], machine_ip: '127.0.0.1', ...o,
+})
+const view = (...services: ServiceToggles[]): TogglesView => ({ services })
+
+function renderPage() {
+  return renderApp(<TogglesPage />, { path: '/toggles', route: '/toggles' })
+}
+
+describe('TogglesPage', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    stubMatchMedia()
+    m.listRepos.mockResolvedValue({ repos: [], last_repo: null })
+  })
+
+  it('shows a loading skeleton, then the table', async () => {
+    m.getToggles.mockReturnValue(new Promise(() => {}))
+    renderPage()
+    expect(await screen.findByTestId('toggles-loading')).toBeInTheDocument()
+  })
+
+  it('shows a designed empty state when no service has a prod', async () => {
+    m.getToggles.mockResolvedValue(view())
+    renderPage()
+    expect(await screen.findByTestId('toggles-empty')).toHaveTextContent('No services with a prod yet')
+  })
+
+  it('shows an error state with a retry', async () => {
+    m.getToggles.mockRejectedValueOnce(new Error('boom'))
+    renderPage()
+    expect(await screen.findByTestId('toggles-error')).toHaveTextContent('boom')
+    m.getToggles.mockResolvedValue(view(service()))
+    await userEvent.click(screen.getByRole('button', { name: /retry/i }))
+    expect(await screen.findByTestId('toggles-list')).toBeInTheDocument()
+  })
+
+  it('lists toggles with state, ticket, PR, age and last change', async () => {
+    m.getToggles.mockResolvedValue(view(service()))
+    renderPage()
+    const row = await screen.findByTestId('toggle-row')
+    expect(row).toHaveTextContent('new-checkout')
+    expect(row).toHaveTextContent('Redesigned checkout')
+    expect(within(row).getByTestId('toggle-ticket')).toHaveTextContent('#7')
+    expect(within(row).getByTestId('toggle-pr')).toHaveTextContent('PR #8')
+    expect(row).toHaveTextContent('3d')
+    expect(row).toHaveTextContent('ann')
+    expect(screen.getByTestId('toggle-switch-shop-new-checkout')).toHaveAttribute('data-value', 'off')
+  })
+
+  it('an unreachable service is a banner and does not hide the others', async () => {
+    m.getToggles.mockResolvedValue(view(service(), service({ repo: 'blog', name: 'blog', reachable: false, error: 'cannot reach the service', toggles: [], testers: [] })))
+    renderPage()
+    expect(await screen.findByTestId('service-unreachable-blog')).toHaveTextContent('cannot reach the service')
+    expect(screen.getAllByTestId('toggle-row')).toHaveLength(1)
+  })
+
+  it('asks for confirmation before On, and cancel changes nothing', async () => {
+    m.getToggles.mockResolvedValue(view(service()))
+    renderPage()
+    await userEvent.click(await screen.findByTestId('toggle-state-shop-new-checkout-on'))
+    expect(await screen.findByTestId('toggle-confirm')).toHaveTextContent('Turn on for everyone?')
+    await userEvent.click(screen.getByTestId('toggle-confirm-cancel'))
+    expect(m.setToggle).not.toHaveBeenCalled()
+  })
+
+  it('confirming On sets the state', async () => {
+    m.getToggles.mockResolvedValue(view(service()))
+    m.setToggle.mockResolvedValue(toggle({ state: 'on' }))
+    renderPage()
+    await userEvent.click(await screen.findByTestId('toggle-state-shop-new-checkout-on'))
+    await userEvent.click(await screen.findByTestId('toggle-confirm-ok'))
+    await waitFor(() => expect(m.setToggle).toHaveBeenCalledWith('shop', 'new-checkout', { state: 'on' }))
+    await waitFor(() => expect(toast.success).toHaveBeenCalled())
+  })
+
+  it('asks for confirmation before Off too', async () => {
+    m.getToggles.mockResolvedValue(view(service({ toggles: [toggle({ state: 'on' })] })))
+    m.setToggle.mockResolvedValue(toggle())
+    renderPage()
+    await userEvent.click(await screen.findByTestId('toggle-state-shop-new-checkout-off'))
+    expect(await screen.findByTestId('toggle-confirm')).toHaveTextContent('Turn off for everyone?')
+    await userEvent.click(screen.getByTestId('toggle-confirm-ok'))
+    await waitFor(() => expect(m.setToggle).toHaveBeenCalledWith('shop', 'new-checkout', { state: 'off' }))
+  })
+
+  it('Testers applies without a confirmation', async () => {
+    m.getToggles.mockResolvedValue(view(service()))
+    m.setToggle.mockResolvedValue(toggle({ state: 'testers' }))
+    renderPage()
+    await userEvent.click(await screen.findByTestId('toggle-state-shop-new-checkout-testers'))
+    await waitFor(() => expect(m.setToggle).toHaveBeenCalledWith('shop', 'new-checkout', { state: 'testers' }))
+    expect(screen.queryByTestId('toggle-confirm')).not.toBeInTheDocument()
+  })
+
+  it('shows an error toast when the change fails', async () => {
+    m.getToggles.mockResolvedValue(view(service()))
+    m.setToggle.mockRejectedValue(new Error('HTTP 401'))
+    renderPage()
+    await userEvent.click(await screen.findByTestId('toggle-state-shop-new-checkout-testers'))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('new-checkout'), expect.objectContaining({ description: 'HTTP 401' })))
+  })
+
+  it('filters by service and by state', async () => {
+    m.getToggles.mockResolvedValue(view(
+      service({ toggles: [toggle({ name: 'a' }), toggle({ name: 'b', state: 'on' })] }),
+      service({ repo: 'blog', name: 'blog', toggles: [toggle({ name: 'c' })] }),
+    ))
+    renderPage()
+    expect(await screen.findAllByTestId('toggle-row')).toHaveLength(3)
+    await userEvent.selectOptions(screen.getByTestId('toggles-filter-service'), 'blog')
+    expect(screen.getAllByTestId('toggle-row')).toHaveLength(1)
+    await userEvent.selectOptions(screen.getByTestId('toggles-filter-service'), '')
+    await userEvent.selectOptions(screen.getByTestId('toggles-filter-state'), 'on')
+    expect(screen.getAllByTestId('toggle-row')).toHaveLength(1)
+    await userEvent.selectOptions(screen.getByTestId('toggles-filter-service'), 'blog')
+    expect(await screen.findByTestId('toggles-none')).toHaveTextContent('No toggles match')
+  })
+
+  it('testers panel marks this machine and saves edits', async () => {
+    m.getToggles.mockResolvedValue(view(service()))
+    m.putTesters.mockResolvedValue({ testers: [], machine_ip: '127.0.0.1' })
+    renderPage()
+    const panel = await screen.findByTestId('testers-panel')
+    expect(within(panel).getAllByTestId('tester-row')).toHaveLength(2)
+    expect(within(panel).getByTestId('tester-machine')).toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: 'Remove 127.0.0.1' })).toBeDisabled()
+    await userEvent.type(within(panel).getByTestId('tester-ip'), '198.51.100.9')
+    await userEvent.type(within(panel).getByTestId('tester-label'), 'Bob')
+    await userEvent.click(within(panel).getByTestId('tester-add'))
+    await userEvent.click(within(panel).getByRole('button', { name: 'Remove 203.0.113.5' }))
+    await userEvent.click(within(panel).getByTestId('testers-save'))
+    await waitFor(() => expect(m.putTesters).toHaveBeenCalledWith('shop', [
+      { ip: '127.0.0.1', label: 'this machine' }, { ip: '198.51.100.9', label: 'Bob' },
+    ]))
+  })
+
+  it('rejects an invalid or duplicate IP in the testers panel', async () => {
+    m.getToggles.mockResolvedValue(view(service()))
+    renderPage()
+    const panel = await screen.findByTestId('testers-panel')
+    await userEvent.type(within(panel).getByTestId('tester-ip'), 'not an ip')
+    expect(within(panel).getByTestId('tester-add')).toBeDisabled()
+    await userEvent.clear(within(panel).getByTestId('tester-ip'))
+    await userEvent.type(within(panel).getByTestId('tester-ip'), '203.0.113.5')
+    expect(within(panel).getByTestId('tester-add')).toBeDisabled()
+  })
+
+  it('opens the history drawer', async () => {
+    m.getToggles.mockResolvedValue(view(service()))
+    m.getToggleHistory.mockResolvedValue([
+      { at: daysAgo(1), by: 'ann', from_state: 'testers', to_state: 'on', description: '' },
+      { at: daysAgo(3), by: 'mifal', from_state: null, to_state: 'off', description: '' },
+    ])
+    renderPage()
+    await userEvent.click(await screen.findByTestId('toggle-history-shop-new-checkout'))
+    const entries = await screen.findAllByTestId('history-entry')
+    expect(entries[0]).toHaveTextContent('Testers → On')
+    expect(entries[1]).toHaveTextContent('Created as Off')
+    expect(m.getToggleHistory).toHaveBeenCalledWith('shop', 'new-checkout')
+  })
+
+  it('offers a cleanup ticket only for toggles On for 14 days or more', async () => {
+    m.getToggles.mockResolvedValue(view(service({
+      toggles: [
+        toggle({ name: 'old', state: 'on', changed_at: daysAgo(20) }),
+        toggle({ name: 'fresh', state: 'on', changed_at: daysAgo(2) }),
+        toggle({ name: 'idle', state: 'off', changed_at: daysAgo(40) }),
+      ],
+    })))
+    m.createCleanupTicket.mockResolvedValue({ number: 99, url: 'https://github.com/x/y/issues/99' })
+    renderPage()
+    await screen.findByTestId('toggles-list')
+    expect(screen.getAllByRole('button', { name: /cleanup ticket/i })).toHaveLength(1)
+    await userEvent.click(screen.getByTestId('toggle-cleanup-shop-old'))
+    await waitFor(() => expect(m.createCleanupTicket).toHaveBeenCalledWith('shop', 'old'))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Created ticket #99', expect.anything()))
+  })
+})
+
+describe('toggle helpers', () => {
+  it('cleanupDue is true from 14 days of On', () => {
+    expect(cleanupDue(toggle({ state: 'on', changed_at: daysAgo(14.1) }))).toBe(true)
+    expect(cleanupDue(toggle({ state: 'on', changed_at: daysAgo(13) }))).toBe(false)
+    expect(cleanupDue(toggle({ state: 'testers', changed_at: daysAgo(30) }))).toBe(false)
+  })
+  it('age is compact', () => {
+    const now = Date.now()
+    expect(age(new Date(now - 5 * 86_400_000).toISOString(), now)).toBe('5d')
+    expect(age(new Date(now - 3 * 3600_000).toISOString(), now)).toBe('3h')
+    expect(age('nope')).toBe('–')
+  })
+})

@@ -13,6 +13,7 @@ import type {
   WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo,
   DashboardParams, DashboardResponse,
   BrainApproveRequest, BrainView, EntryHit, EnvCandidate, ExploreRequest, KnowledgeItem, KnowledgePrResult, KnowledgeView, LogsParams, LogsView, RepoProfileView, UpdateKnowledgeRequest,
+  CleanupTicket, HistoryEntry, TestersView, Tester, ToggleState, ToggleView, TogglesView,
 } from './types'
 
 export class HttpError extends Error {
@@ -197,6 +198,15 @@ export const api = {
     const s = qs.toString()
     return req<LogsView>('GET', r(repo, `/logs${s ? `?${s}` : ''}`))
   },
+  // ---- feature toggles across services (docs/toggles.md); tokens stay on the server
+  getToggles: () => req<TogglesView>('GET', '/api/toggles'),
+  setToggle: (repo: string, name: string, body: { state?: ToggleState; description?: string }) =>
+    req<ToggleView>('PUT', `/api/toggles/${enc(repo)}/${enc(name)}`, body),
+  getToggleHistory: (repo: string, name: string) => req<HistoryEntry[]>('GET', `/api/toggles/${enc(repo)}/${enc(name)}/history`),
+  getTesters: (repo: string) => req<TestersView>('GET', `/api/toggles/${enc(repo)}/testers`),
+  putTesters: (repo: string, testers: Tester[]) => req<TestersView>('PUT', `/api/toggles/${enc(repo)}/testers`, { testers }),
+  createCleanupTicket: (repo: string, name: string) =>
+    req<CleanupTicket>('POST', `/api/toggles/${enc(repo)}/${enc(name)}/cleanup-ticket`),
   getEntry: (repo: string, ref: string) => req<EntryHit>('GET', r(repo, `/entries/${encodeURIComponent(ref)}`)),
   getKnowledge: (repo: string) => req<KnowledgeView>('GET', r(repo, '/knowledge')),
   /** 409 wrong_status */
@@ -275,6 +285,8 @@ export const qk = {
   profile: (repo: string) => ['repo', repo, 'profile'] as const,
   envCandidates: (repo: string) => ['repo', repo, 'env'] as const,
   brain: (repo: string) => ['repo', repo, 'brain'] as const,
+  toggles: () => ['toggles'] as const,
+  toggleHistory: (repo: string, name: string) => ['toggles', repo, name, 'history'] as const,
   logs: (repo: string, p: object = {}) => ['repo', repo, 'logs', p] as const,
   knowledge: (repo: string) => ['repo', repo, 'knowledge'] as const,
   research: (repo: string, ticket: string, seq: number) => ['repo', repo, 'run', ticket, seq, 'research'] as const,

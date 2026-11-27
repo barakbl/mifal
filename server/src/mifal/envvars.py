@@ -75,6 +75,15 @@ def _read_dotenv(project: Project) -> dict[str, str]:
         return {}
 
 
+def resolve_value(project: Project, name: str) -> str | None:
+    """The value of env var `name`: the repo's `.env` first, then os.environ. Not limited to `env_allow` (for mifal's
+    own use, e.g. a service token); callers must never return it to a client."""
+    if not _NAME_RE.match(name):
+        return None
+    value = _read_dotenv(project).get(name)
+    return value if value is not None else os.environ.get(name)
+
+
 def allowed_names(project: Project) -> list[str]:
     return [n for n in load_repo_settings(project).env_allow if _NAME_RE.match(n)]
 

@@ -1,0 +1,311 @@
+"""Feature toggles of every service with a prod (docs/toggles.md): reads the repo's prod config (`prod/prod.yaml`
+under its mifal folder), proxies to each service's `/__mifal/` contract and keeps the "this machine" testers entry
+current. Tokens are resolved here and never leave this module: errors are redacted and no model carries a token."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import TYPE_CHECKING, Any, Literal
+from urllib.parse import quote, urlsplit
+
+import yaml
+from pydantic import BaseModel, Field
+
+from . import envvars
+from .config import Project
+from .runtime.redact import Redactor
+
+if TYPE_CHECKING:
+    from .hub import Hub, RepoContext
+
+log = logging.getLogger(__name__)
+
+MACHINE_LABEL = "this machine"
+MACHINE_IP_KEY = "toggles_machine_ip"
+TIMEOUT_S = 4.0
+CLEANUP_AFTER_DAYS = 14
+MAX_BODY = 1_000_000
+ACTOR = "mifal"
+
+ToggleState = Literal["off", "testers", "on"]
+
+
+class ToggleServiceError(Exception):
+    """A service call failed. The message is already redacted. `status` is the service's HTTP status (None: network)."""
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+class ToggleView(BaseModel):
+    name: str
+    description: str = ""
+    state: ToggleState = "off"
+    ticket: int | None = None
+    pr: int | None = None
+    created_at: str = ""
+    changed_at: str = ""
+    changed_by: str = ""
+
+
+class HistoryEntry(BaseModel):
+    at: str = ""
+    by: str = ""
+    from_state: ToggleState | None = None
+    to_state: ToggleState = "off"
+    description: str = ""
+
+
+class Tester(BaseModel):
+    ip: str = Field(min_length=1, max_length=64)
+    label: str = Field("", max_length=200)
+
+
+class ServiceView(BaseModel):
+    repo: str
+    name: str
+    reachable: bool
+    error: str | None = None
+    toggles: list[ToggleView] = []
+    testers: list[Tester] = []
+    machine_ip: str | None = None
+
+
+class TogglesView(BaseModel):
+    services: list[ServiceView]
+
+
+@dataclass(frozen=True)
+class ProdToggles:
+    base_url: str
+    admin_token_env: str
+    smoke_token_env: str | None = None
+
+
+def load_prod(project: Project) -> ProdToggles | None:
+    """The `toggles:` section of the repo's `prod/prod.yaml`; None when the file or section is missing or invalid.
+    (The file format is owned by #116: adjust only this function.)"""
+    path = project.root / ".mifal" / "prod" / "prod.yaml"
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        return None
+    section = data.get("toggles") if isinstance(data, dict) else None
+    if not isinstance(section, dict):
+        return None
+    base, env = section.get("base_url"), section.get("admin_token_env")
+    if not isinstance(base, str) or not isinstance(env, str) or not base.strip() or not env.strip():
+        return None
+    if urlsplit(base.strip()).scheme not in ("http", "https"):
+        return None
+    smoke = section.get("smoke_token_env")
+    return ProdToggles(
+        base.strip().rstrip("/"), env.strip(), smoke.strip() if isinstance(smoke, str) and smoke.strip() else None
+    )
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:  # the bearer token must not follow a redirect
+        return None
+
+
+_opener = urllib.request.build_opener(_NoRedirect)
+
+
+class Service:
+    """One repo's toggle service: a blocking client (run it in a thread)."""
+
+    def __init__(self, project: Project, cfg: ProdToggles) -> None:
+        self.cfg = cfg
+        self._token = envvars.resolve_value(project, cfg.admin_token_env) or ""
+        secrets = [self._token]
+        if cfg.smoke_token_env:
+            secrets.append(envvars.resolve_value(project, cfg.smoke_token_env) or "")
+        self._redactor = Redactor(env={}, extra_values=secrets)
+
+    def _fail(self, text: str, status: int | None = None) -> ToggleServiceError:
+        return ToggleServiceError(self._redactor.text(text)[:300], status)
+
+    def call(self, method: str, path: str, body: Any = None, timeout: float = TIMEOUT_S) -> Any:
+        if not self._token:
+            raise self._fail(f"the admin token is not set (env {self.cfg.admin_token_env})")
+        data = json.dumps(body).encode() if body is not None else None
+        headers = {"Authorization": f"Bearer {self._token}", "Accept": "application/json", "X-Mifal-Actor": ACTOR}
+        if data is not None:
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(f"{self.cfg.base_url}/__mifal{path}", data=data, method=method, headers=headers)
+        try:
+            with _opener.open(req, timeout=timeout) as resp:
+                raw = resp.read(MAX_BODY + 1)
+        except urllib.error.HTTPError as exc:
+            detail = ""
+            try:
+                parsed = json.loads(exc.read(2000) or b"null")
+                detail = parsed.get("detail", "") if isinstance(parsed, dict) else ""
+            except (ValueError, OSError):
+                pass
+            msg = f"HTTP {exc.code}" + (f": {detail}" if isinstance(detail, str) and detail else "")
+            raise self._fail(msg, exc.code) from None
+        except (urllib.error.URLError, OSError, TimeoutError) as exc:
+            reason = getattr(exc, "reason", exc)
+            raise self._fail(f"cannot reach the service: {reason}") from None
+        if len(raw) > MAX_BODY:
+            raise self._fail("the service answered with too much data")
+        try:
+            return json.loads(raw)
+        except ValueError:
+            raise self._fail("the service did not answer with JSON") from None
+
+    # -- contract calls -----------------------------------------------------------------------
+
+    def toggles(self) -> list[ToggleView]:
+        return [ToggleView.model_validate(t) for t in _list(self.call("GET", "/toggles"))]
+
+    def put_toggle(self, name: str, state: str | None, description: str | None) -> ToggleView:
+        body: dict[str, Any] = {}
+        if state is not None:
+            body["state"] = state
+        if description is not None:
+            body["description"] = description
+        return ToggleView.model_validate(self.call("PUT", f"/toggles/{quote(name, safe='')}", body))
+
+    def history(self, name: str) -> list[HistoryEntry]:
+        out = self.call("GET", f"/toggles/{quote(name, safe='')}/history")
+        return [HistoryEntry.model_validate(h) for h in _list(out)]
+
+    def testers(self) -> list[Tester]:
+        return [Tester.model_validate(t) for t in _list(self.call("GET", "/testers"))]
+
+    def put_testers(self, testers: list[Tester]) -> list[Tester]:
+        out = self.call("PUT", "/testers", {"testers": [t.model_dump() for t in testers]})
+        return [Tester.model_validate(t) for t in _list(out)]
+
+    def whoami(self) -> str:
+        out = self.call("GET", "/whoami")
+        ip = out.get("ip") if isinstance(out, dict) else None
+        if not isinstance(ip, str) or not ip:
+            raise self._fail("the service returned no IP")
+        return ip
+
+
+def _list(value: Any) -> list[Any]:
+    if not isinstance(value, list):
+        raise ToggleServiceError("the service answered with an unexpected shape")
+    return value
+
+
+def service_of(ctx: RepoContext) -> Service | None:
+    cfg = load_prod(ctx.project)
+    return Service(ctx.project, cfg) if cfg is not None else None
+
+
+def with_machine(testers: list[Tester], ip: str) -> list[Tester]:
+    """`testers` with the "this machine" entry pointing at `ip` (added when missing; other entries untouched).
+    An IP already listed under another label is left as is, and a stale machine entry is dropped."""
+    others = [t for t in testers if t.label != MACHINE_LABEL]
+    if any(t.ip == ip for t in others):
+        return others
+    return [*others, Tester(ip=ip, label=MACHINE_LABEL)]
+
+
+def refresh_machine_ip(ctx: RepoContext, svc: Service | None = None) -> str | None:
+    """Ask the service who we are and update its "this machine" testers entry. Blocking. None when the repo has no
+    prod config or the service can't be reached (logged, never raised)."""
+    svc = svc or service_of(ctx)
+    if svc is None:
+        return None
+    try:
+        ip = svc.whoami()
+        current = svc.testers()
+        wanted = with_machine(current, ip)
+        if sorted((t.ip, t.label) for t in wanted) != sorted((t.ip, t.label) for t in current):
+            svc.put_testers(wanted)
+    except (ToggleServiceError, ValueError) as exc:
+        log.info("repo %s: toggles whoami refresh failed: %s", ctx.id, exc, extra={"repo": ctx.id})
+        return None
+    ctx.extra[MACHINE_IP_KEY] = ip
+    return ip
+
+
+def _snapshot(ctx: RepoContext, svc: Service) -> ServiceView:
+    view = ServiceView(repo=ctx.id, name=ctx.name, reachable=False)
+    try:
+        toggles, testers = svc.toggles(), svc.testers()
+    except ToggleServiceError as exc:
+        view.error = str(exc)
+        return view
+    except ValueError:  # pydantic: a malformed answer
+        view.error = "the service answered with an unexpected shape"
+        return view
+    view.reachable, view.toggles, view.testers = True, toggles, testers
+    if MACHINE_IP_KEY not in ctx.extra and refresh_machine_ip(ctx, svc) is not None:
+        try:
+            view.testers = svc.testers()
+        except (ToggleServiceError, ValueError):
+            pass
+    ip = ctx.extra.get(MACHINE_IP_KEY)
+    view.machine_ip = ip if isinstance(ip, str) else None
+    return view
+
+
+async def list_all(hub: Hub) -> TogglesView:
+    """Every repo with a prod toggles config, fetched concurrently. An unreachable service is a row, not an error."""
+    jobs: list[tuple[RepoContext, Service]] = []
+    for ctx in hub.contexts():
+        svc = service_of(ctx)
+        if svc is not None:
+            jobs.append((ctx, svc))
+
+    async def one(ctx: RepoContext, svc: Service) -> ServiceView:
+        try:
+            return await asyncio.to_thread(_snapshot, ctx, svc)
+        except Exception:  # noqa: BLE001 - one broken service must not fail the page
+            log.exception("repo %s: toggles snapshot failed", ctx.id, extra={"repo": ctx.id})
+            return ServiceView(repo=ctx.id, name=ctx.name, reachable=False, error="unexpected error")
+
+    return TogglesView(services=list(await asyncio.gather(*(one(c, s) for c, s in jobs))))
+
+
+def cleanup_eligible(toggle: ToggleView, now: datetime | None = None) -> bool:
+    """On for CLEANUP_AFTER_DAYS or more."""
+    if toggle.state != "on" or not toggle.changed_at:
+        return False
+    try:
+        changed = datetime.fromisoformat(toggle.changed_at)
+    except ValueError:
+        return False
+    if changed.tzinfo is None:
+        changed = changed.replace(tzinfo=timezone.utc)
+    return (now or datetime.now(timezone.utc)) - changed >= timedelta(days=CLEANUP_AFTER_DAYS)
+
+
+def cleanup_ticket_text(toggle: ToggleView) -> tuple[str, str]:
+    title = f"Remove feature toggle `{toggle.name}` and its old code path"
+    origin = ""
+    if toggle.ticket:
+        origin = f"Introduced in #{toggle.ticket}" + (f" (PR #{toggle.pr})" if toggle.pr else "") + ".\n"
+    body = (
+        f"The feature toggle `{toggle.name}` has been **On** since {toggle.changed_at}.\n\n"
+        + (f"{toggle.description}\n\n" if toggle.description else "")
+        + "Remove the toggle and the old (toggle-off) code path so the feature is always on, "
+        "then delete the toggle from the service.\n\n" + origin
+    )
+    return title, body
+
+
+async def refresh_all_machine_ips(hub: Hub) -> None:
+    """Hourly job: update the "this machine" entry of every service."""
+    for ctx in hub.contexts():
+        if load_prod(ctx.project) is None:
+            continue
+        try:
+            await asyncio.to_thread(refresh_machine_ip, ctx)
+        except Exception:  # noqa: BLE001
+            log.exception("repo %s: toggles refresh failed", ctx.id, extra={"repo": ctx.id})

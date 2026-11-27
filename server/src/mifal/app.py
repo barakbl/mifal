@@ -21,6 +21,7 @@ from .api.brain_routes import router as brain_router
 from .api.global_routes import router as global_router
 from .api.knowledge_routes import router as knowledge_router
 from .api.log_routes import router as log_router
+from .api.toggle_routes import router as toggle_router
 from .api.repo_routes import router as repo_router
 from .api.runtime_routes import router as runtime_router
 from .api.sse import install_server_exit_hook
@@ -207,6 +208,7 @@ def create_app(
     app.include_router(knowledge_router)
     app.include_router(brain_router)
     app.include_router(log_router)
+    app.include_router(toggle_router)
 
     catch_all = APIRouter(prefix="/api")
 
