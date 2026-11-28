@@ -38,7 +38,7 @@ export function RuleControl({ skillId, place, rules, label, disabled, onChange }
             className={cn(
               'px-2 text-xs font-medium outline-none transition-colors focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-ring/60 disabled:opacity-50',
               'h-7 max-md:h-11 max-md:px-3 max-md:text-sm',
-              value === o.value ? (o.value === 'on' ? 'bg-emerald-600 text-white' : o.value === 'off' ? 'bg-foreground text-background' : 'bg-muted text-foreground') : 'text-muted-foreground hover:bg-muted/60',
+              value === o.value ? (o.value === 'on' ? 'bg-emerald-500/20 text-emerald-800 dark:text-emerald-200' : o.value === 'off' ? 'bg-foreground text-background' : 'bg-muted text-foreground') : 'text-muted-foreground hover:bg-muted/60',
             )}
           >
             {o.label}

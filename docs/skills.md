@@ -6,7 +6,7 @@ home (`~/.mifal`, or `$MIFAL_HOME`), not in a repo.
 
 This is tickets 1 and 2 of 5 (#136). Ticket 1 stores and describes skills. Ticket 2 adds **scopes**: where each skill
 is active. A skill is off everywhere until a rule turns it on (the built-in Grill me has a seeded global "on" rule).
-There are no chat buttons yet (ticket 3 and 4 call the resolver). The built-in `grill-me` row exists so later tickets can attach the
+There are no chat buttons yet (tickets 3 and 4 call the resolver). The built-in `grill-me` row exists so later tickets can attach the
 Grill me prompt (still in `grill.py`) to it.
 
 The page is `/skills` (header nav "Skills"), with the Library and **Where active** tabs. `/skills?repo=<repo>` opens

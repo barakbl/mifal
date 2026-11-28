@@ -57,6 +57,7 @@ export function WhereActiveTab({ initialRepo }: { initialRepo?: string | null })
     return cols
   }, [shownRepos, expanded, chatFilter])
 
+  const isOpen = (id: string) => expanded.has(id) || chatFilter !== ALL
   const toggleRepo = (id: string) => setExpanded((cur) => {
     const next = new Set(cur)
     if (!next.delete(id)) next.add(id)
@@ -132,13 +133,18 @@ export function WhereActiveTab({ initialRepo }: { initialRepo?: string | null })
         Turn each skill on or off everywhere, in a repo, or in one chat type of a repo. The most specific rule wins: chat type, then repo, then global. No rule means off.
       </p>
       {filters}
+      {shownRepos.length === 0 && (
+        <p className="mb-3 text-sm text-muted-foreground" data-testid="no-repos">
+          {repoFilter !== ALL ? 'Repo not found.' : 'Register a repo to set per-repo rules.'}
+        </p>
+      )}
       {isMobile ? (
         <ul className="space-y-3" data-testid="skill-rule-list">
           {skills.map((s, i) => (
             <li key={s.id} data-testid="skill-rule-card" className="rounded-xl border bg-card p-3">
               <div className="mb-2 flex items-center gap-2">
                 <SkillIcon name={s.icon} className="size-5 shrink-0" />
-                <span className="min-w-0 flex-1 truncate font-medium">{s.label}</span>
+                <span className="min-w-0 flex-1 truncate font-medium" title={s.label}>{s.label}</span>
                 {moveButtons(s, i)}
               </div>
               <div className="space-y-2">
@@ -146,9 +152,9 @@ export function WhereActiveTab({ initialRepo }: { initialRepo?: string | null })
                   <div key={c.key} className={cn('flex flex-col gap-1 rounded-lg bg-muted/40 p-2', c.child && 'ml-4')}>
                     <span className="flex items-center gap-1 text-sm font-medium">
                       {!c.child && c.repo && (
-                        <button type="button" aria-label={`${expanded.has(c.repo) ? 'Hide' : 'Show'} chat types of ${c.label}`} aria-expanded={expanded.has(c.repo)}
+                        <button type="button" aria-label={`${isOpen(c.repo) ? 'Hide' : 'Show'} chat types of ${c.label}`} aria-expanded={isOpen(c.repo)}
                           onClick={() => toggleRepo(c.repo!)} className="grid size-11 place-items-center rounded-md -ml-2">
-                          {expanded.has(c.repo) ? <ChevronDownIcon className="size-4" /> : <ChevronRightIcon className="size-4" />}
+                          {isOpen(c.repo) ?<ChevronDownIcon className="size-4" /> : <ChevronRightIcon className="size-4" />}
                         </button>
                       )}
                       {c.label}
@@ -167,15 +173,15 @@ export function WhereActiveTab({ initialRepo }: { initialRepo?: string | null })
               <tr className="border-b bg-muted/40 text-left">
                 <th scope="col" className="sticky left-0 z-10 min-w-48 bg-muted px-3 py-2 font-medium">Skill</th>
                 {columns.map((c) => (
-                  <th key={c.key} scope="col" className={cn('px-3 py-2 font-medium whitespace-nowrap', c.child && 'bg-muted/60 text-muted-foreground')}>
-                    <span className="inline-flex items-center gap-1">
+                  <th key={c.key} scope="col" title={c.label} className={cn('max-w-48 px-3 py-2 font-medium', c.child && 'bg-muted/60 text-muted-foreground')}>
+                    <span className="flex items-center gap-1">
                       {!c.child && c.repo && (
-                        <button type="button" aria-label={`${expanded.has(c.repo) ? 'Hide' : 'Show'} chat types of ${c.label}`} aria-expanded={expanded.has(c.repo)}
-                          onClick={() => toggleRepo(c.repo!)} className="grid size-6 place-items-center rounded hover:bg-muted">
-                          {expanded.has(c.repo) ? <ChevronDownIcon className="size-4" /> : <ChevronRightIcon className="size-4" />}
+                        <button type="button" aria-label={`${isOpen(c.repo) ? 'Hide' : 'Show'} chat types of ${c.label}`} aria-expanded={isOpen(c.repo)}
+                          onClick={() => toggleRepo(c.repo!)} className="grid size-6 shrink-0 place-items-center rounded hover:bg-muted">
+                          {isOpen(c.repo) ?<ChevronDownIcon className="size-4" /> : <ChevronRightIcon className="size-4" />}
                         </button>
                       )}
-                      {c.label}
+                      <span className="min-w-0 truncate">{c.label}</span>
                     </span>
                   </th>
                 ))}
@@ -197,7 +203,7 @@ export function WhereActiveTab({ initialRepo }: { initialRepo?: string | null })
                       <span className="flex items-center gap-2">
                         <GripVerticalIcon aria-hidden className="size-4 shrink-0 cursor-grab text-muted-foreground" />
                         <SkillIcon name={s.icon} className="size-4 shrink-0" />
-                        <span className="min-w-0 flex-1 truncate font-medium">{s.label}</span>
+                        <span className="min-w-0 flex-1 truncate font-medium" title={s.label}>{s.label}</span>
                         {moveButtons(s, i)}
                       </span>
                     </th>
