@@ -10,7 +10,7 @@ import { entryPath } from './RefLink'
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { listRepos: vi.fn(), getLogs: vi.fn(), getEntry: vi.fn() } }
+  return { ...mod, api: { listRepos: vi.fn(), getLogs: vi.fn(), getEntry: vi.fn(), listFlakyTests: vi.fn() } }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -25,6 +25,7 @@ describe('LogsPage', () => {
     vi.clearAllMocks()
     stubMatchMedia()
     m.listRepos.mockResolvedValue({ repos: [], last_repo: null })
+    m.listFlakyTests.mockResolvedValue([])
   })
 
   it('renders rows with level and an expandable traceback', async () => {

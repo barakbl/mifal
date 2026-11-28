@@ -85,3 +85,13 @@ def test_build_commands_skips_what_it_cannot_narrow():
     assert build_commands("make test", ["tests/test_a.py"]) == []  # unknown runner
     assert build_commands("(cd server && pytest -q)", ["web/src/a.test.ts"]) == []  # no test under that directory
     assert build_commands("pytest -q", []) == []
+
+
+def test_quarantined_tests_are_deselected_and_listed():
+    cmds = build_commands("cd server && uv run pytest -q", ["server/tests/test_a.py", "server/tests/test_b.py"],
+                          ["tests/test_a.py::test_racy", "tests/test_zzz.py::test_other", "src/a.test.ts > web"])
+    assert [c.command for c in cmds] == ["uv run pytest -q tests/test_a.py tests/test_b.py --deselect tests/test_a.py::test_racy"]
+    from mifal.runtime.targeted_tests import quarantined_in
+
+    assert quarantined_in(["tests/test_a.py::test_racy", "tests/test_zzz.py::t"], ["server/tests/test_a.py"]) == [
+        "tests/test_a.py::test_racy"]

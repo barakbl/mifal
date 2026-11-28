@@ -369,6 +369,28 @@ class FakeGitHub:
         with self._mutate() as s:
             s.checks[sha] = list(checks)
 
+    def run_report(self, run_id: int, artifact: str) -> str | None:
+        with self._locked():
+            return self._state.run_reports.get(f"{run_id}/{artifact}")
+
+    def failed_job_log(self, run_id: int) -> str:
+        with self._locked():
+            return self._state.run_logs.get(str(run_id), "")
+
+    def rerun_failed_jobs(self, run_id: int) -> None:
+        with self._mutate(f"rerun_failed_jobs {run_id}") as s:
+            s.reruns.append(run_id)
+
+    def set_run_report(self, run_id: int, artifact: str, text: str) -> None:
+        """Test helper: seed an artifact (a JUnit report) of a workflow run."""
+        with self._mutate() as s:
+            s.run_reports[f"{run_id}/{artifact}"] = text
+
+    def set_run_log(self, run_id: int, text: str) -> None:
+        """Test helper: seed the log of a run's failed jobs."""
+        with self._mutate() as s:
+            s.run_logs[str(run_id)] = text
+
     def set_check_state(self, sha: str, name: str, state: str) -> None:
         """Test helper: move one check (running -> success / failure)."""
         with self._mutate() as s:

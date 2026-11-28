@@ -709,8 +709,24 @@ class Runtime:
         """Owner only: about once a minute the merge manager runs on every active board."""
         while True:
             with repo_context(self.repo_key):
+                await self.flaky_tick()
                 await self._merge_tick()
             await asyncio.sleep(self.merge_tick_s)
+
+    async def flaky_tick(self) -> list[int]:
+        """The fix ticket of a test quarantined for over 7 days moves to the top of Ready (docs/flaky-tests.md). Never
+        raises (except cancellation). Returns the tickets moved."""
+        from .. import flaky  # local: flaky is DB-only, but keep the runtime's imports light
+
+        try:
+            moved = await asyncio.to_thread(flaky.escalate_overdue, self.engine)
+        except Exception:
+            log.exception("flaky-test deadline tick failed")
+            return []
+        if moved:
+            self.bus.board()
+            self._wake.set()
+        return moved
 
     async def _merge_tick(self) -> None:
         """One pass: merge what each board's rules allow and whose checks are green. A PR with failing or pending
@@ -816,6 +832,29 @@ class Runtime:
         merge_manager.set_conflict_hold(self.engine, number, pr_number, record.seq)
         return True
 
+    async def start_checks_feedback_run(self, number: int, pr_number: int, ci_text: str) -> bool:
+        """Queue a feedback run of kind `checks`: the Coder gets the failing CI tests (ids and log excerpt) and pushes the
+        fix to the same PR. The caller limits it to one per PR head. Refused (False) when the task's latest run is not
+        finished or no workflow can run it. Unlike a conflict run it holds nothing back."""
+        github = self.ports.github
+        if github is None:
+            return False
+        latest = self.index.latest_for_issue(number)
+        if latest is None or latest.status != "succeeded" or latest.workflow_id is None:
+            return False
+        detail = await asyncio.to_thread(github.get_issue, number)
+        feedback = FeedbackRef(
+            kind="checks", pr_number=pr_number, review_id=0, reviewer="mifal merge stage", submitted_at=now_iso(),
+            ci_text=ci_text,
+        )
+        async with self.issue_guard(number):
+            try:
+                self.create_run("feedback", str(number), detail, workflow_id=latest.workflow_id, feedback=feedback)
+            except (WorkflowInactive, WorkflowNotFound) as exc:
+                log.info("no checks run for #%s: %s", number, exc)
+                return False
+        return True
+
     # ---- scheduler ------------------------------------------------------------------------
 
     async def _scheduler_loop(self) -> None:
@@ -839,7 +878,8 @@ class Runtime:
         row = rows.get(int(record.ticket))
         pos = row.queue_pos if row and row.queue_pos is not None else _FAR
         since = row.ready_since.timestamp() if row and row.ready_since else _FAR
-        return (2, pos, since, int(record.ticket))
+        low = bool(row and row.low_priority)  # a flaky-test fix waits behind every other Ready task
+        return (2, low, pos, since, int(record.ticket))
 
     @staticmethod
     def _blocked(record: RunRecord, rows: dict[int, IssueRow]) -> bool:
@@ -1587,7 +1627,7 @@ class Runtime:
                 if r.number != detail.number and (r.ready_since is not None or r.number in queued_tickets)
             ]
             ready.sort(key=lambda r: (
-                r.queue_pos if r.queue_pos is not None else _FAR,
+                r.low_priority, r.queue_pos if r.queue_pos is not None else _FAR,
                 r.ready_since.timestamp() if r.ready_since else _FAR, r.number,
             ))
             for i, r in enumerate(ready, start=1):  # normalise so neighbours have distinct integer positions

@@ -1,0 +1,3 @@
+ [31m FAIL [39m src/features/board/Card.test.tsx > renders the title 12ms
+  × src/lib/x.test.ts > does a thing
+ Test Files  2 failed (2)

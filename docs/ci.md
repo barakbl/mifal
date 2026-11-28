@@ -5,7 +5,11 @@
 | Job | Runs | Locally |
 |---|---|---|
 | `lint` | web lint and typecheck | `cd web && npm run lint && npm run typecheck` |
-| `test` | server pytest, web vitest | `cd server && env -u MIFAL_BIND_HOST uv run pytest -q -n auto`, then `cd web && npm test` |
+| `test` | server pytest (one in-job retry, `-m "not quarantine"`, JUnit artifact `server-junit`), web vitest | `cd server && env -u MIFAL_BIND_HOST uv run pytest -q -n auto`, then `cd web && npm test` |
+| `quarantine` | the tests marked `@pytest.mark.quarantine` (`continue-on-error`, not required; artifact `quarantine-junit`) | `cd server && uv run pytest -m quarantine` |
+
+Server tests retry once inside CI (`--reruns 1`); local runs and mifal's Tests step do not. mifal reads the JUnit
+report and records every retried test as a flake (`docs/flaky-tests.md`). Web tests have no retries.
 
 Python has no linter configured, and e2e (Playwright) is not part of CI.
 

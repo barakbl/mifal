@@ -220,6 +220,19 @@ class GitHub(Protocol):
         """The commit's check runs and commit statuses, merged into one list (one call for the caller)."""
         ...
 
+    def run_report(self, run_id: int, artifact: str) -> str | None:
+        """The text of the first file in the workflow run's artifact `artifact` (the JUnit report), None when the run
+        has no such artifact (docs/flaky-tests.md)."""
+        ...
+
+    def failed_job_log(self, run_id: int) -> str:
+        """The log of the run's failed jobs, joined; "" when there is none."""
+        ...
+
+    def rerun_failed_jobs(self, run_id: int) -> None:
+        """`POST actions/runs/{run_id}/rerun-failed-jobs`: run only the jobs that failed again."""
+        ...
+
     def list_reviews(self, pr_number: int) -> list[GhReview]: ...
 
     def list_review_comments(self, pr_number: int, review_id: int) -> list[GhReviewComment]: ...
@@ -259,6 +272,9 @@ class FakeGitHubState(BaseModel):
     conflicts: list[int] = Field(default_factory=list)  # PR numbers with merge conflicts
     pr_checks: dict[str, str] = Field(default_factory=dict)  # str(pr number) -> mergeable_state (default clean)
     checks: dict[str, list[GhCheck]] = Field(default_factory=dict)  # head sha -> CI checks
+    run_reports: dict[str, str] = Field(default_factory=dict)  # "<run id>/<artifact>" -> report text
+    run_logs: dict[str, str] = Field(default_factory=dict)  # str(run id) -> failed jobs' log
+    reruns: list[int] = Field(default_factory=list)  # run ids passed to rerun_failed_jobs
     blocked_by: dict[int, list[int]] = Field(default_factory=dict)  # issue number -> blocker numbers (same repo)
     #: skills library: commit sha -> {path: text}; `refs` maps a branch or tag to a commit sha; `modes` overrides a
     #: file's git mode (symlink = 120000). Empty = the built-in demo tree on `main`.

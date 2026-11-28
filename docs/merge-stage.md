@@ -17,7 +17,8 @@ in `merge_manager.py` (`run`, `_decide`).
    for a changed `<name>.py`. It runs the repo profile's `test` command narrowed to those files (pytest, vitest, jest or
    `npm test`, per `cd` part of the command). If no test maps, or the command cannot be narrowed, the step is skipped:
    the full suite runs in GitHub. A failing test **fails the stage** (category `tests`) and blocks the merge; the output
-   tail is on the board.
+   tail is on the board. Tests in quarantine (`docs/flaky-tests.md`) are deselected and the step says "Quarantined, not
+   blocking: <ids>".
 3. **Push** with `--force-with-lease` (only after a rebase). The Coder never pushes; its Bash guard forbids it. A review
    mark that held on the old head moves to the new head, since a rebase only moves the change onto the new base.
 4. **Checks and merge.** The stage waits (every 30 s, up to 15 minutes) until GitHub says the PR is mergeable, which is
@@ -70,6 +71,29 @@ otherwise fail the same way, and the Coder costs money). One stage runs per task
 - A new commit on the PR starts fresh in every case.
 
 The old "wait for running checks" switch is gone from the UI and the stored `wait_for_checks` rule is ignored: the stage always waits for the required checks.
+
+## Red CI: reruns and triage
+
+When the required checks fail, the stage looks at **why** before it gives up (`merge_ci.py`, `docs/flaky-tests.md`). It
+reads the JUnit report of the run (artifact `server-junit`) and falls back to the log of the failed jobs.
+
+- **No test failed** (lint or typecheck, a lost runner, a timeout, a dependency install failure): the stage reruns the
+  failed jobs once per head through the GitHub API (`POST /repos/{o}/{r}/actions/runs/{id}/rerun-failed-jobs`). The step
+  reads "Rerunning failed jobs (1 of 1)" and the stage keeps waiting. A second failure on the same head fails the stage
+  as before.
+- **A test failed even after its in-job retry** (no whole-job rerun, it would only repeat the failure). The test ids, the
+  job, the run URL and a log excerpt (at most 2 KB) are saved on the stage record (`ci`):
+  - a failing test that **maps to the PR's changed files** (`runtime/targeted_tests.py`: the changed tests, tests that
+    import a changed module, `test_<name>.py`) starts **one automatic feedback run per head** (kind `checks`) with the test
+    ids and the excerpt. The stage ends as "CI failed: sent back to the Coder", and the Coder's new commit starts a new
+    stage after the run;
+  - a failing test that is **not mapped** fails the stage as "CI failed on tests this PR does not touch: <ids>" with a
+    single comment on the issue (once per head). A person decides. It is not recorded as a flake, because it was not seen
+    to pass on the same commit.
+- **Limits.** Per PR head: one whole-job rerun and one feedback run. The merge rules' **Fix red CI automatically** switch
+  turns both off (the stage then fails as before). The card's merge tooltip shows the rerun and the triage.
+- Flakes are recorded whatever the outcome, green runs included ("Retried and passed (recorded as flaky)" on the Checks
+  step).
 
 ## Legacy: conflict runs
 

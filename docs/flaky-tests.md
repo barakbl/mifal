@@ -30,4 +30,60 @@ Run it while another suite runs, because load is what exposes timing bugs.
 | Playwright specs | Load-dependent failures | Specs share one backend and run in parallel | Not changed (could not be run here); rerun the single spec first |
 | `RunExecutor._finish` losing `error.step` | Suspected by an older note | Not reproduced; `test_cancel_mid_step` asserts `error.step` and passed every run | No product change |
 
-No test is skipped or retried automatically.
+No test is skipped by the local suite. CI retries server tests once and mifal records every retry: see "Flaky tests in CI" below.
+
+## Flaky tests in CI
+
+A red GitHub check on a task's PR used to need a person. Four layers now deal with a flaky test, in this order. A flaky
+test is one that **failed and then passed on the same commit**. A test that fails on two different commits is not a
+flake: it may be a real breakage.
+
+1. **Retry once inside the CI job.** The `test` job runs `pytest -n auto --reruns 1 --reruns-delay 1 -m "not quarantine"
+   --junitxml=junit.xml` and uploads `junit.xml` as the artifact `server-junit` (`.github/workflows/ci.yml`). Server tests
+   only: web tests (vitest) do not retry. Local runs and mifal's Tests step do not retry either, so flakes still show up
+   there. A retry is never hidden: pytest-rerunfailures writes one `<testcase>` per attempt, so a test that appears twice
+   and passes the second time is a flake, and mifal records it even when the job is green.
+2. **Record every flake.** When the merge stage ends it reads the report of the run on the PR head
+   (`runtime/junit.py`; the failed jobs' log is the fallback, `FAILED <nodeid>` lines and vitest `FAIL` lines).
+3. **Quarantine** a test that still flakes after its retry.
+4. **Rerun the whole job**, only as the fallback for failures that are not test failures (`docs/merge-stage.md`).
+
+### The registry
+
+The `flaky_tests` table of the repo DB (`flaky.py`): test id, first and last seen, count, state, the quarantine time, the
+fix ticket, and the last 10 occurrences (PR, head, CI run URL, date, how it was seen: `retry`, `rerun` or
+`quarantine-job`). States: `active`, `quarantined`, `fixed`. `GET /api/repos/<repo>/flaky-tests` serves it, and the
+**Flaky tests** panel on the repo's Logs page lists it: test, state, count, last seen, days in quarantine, fix ticket.
+The panel is hidden while the registry is empty.
+
+- A new flaky test gets a raw brain note for the librarian, so agents learn that a red run of that test may not be the
+  PR's fault.
+- A test that flakes again after its fix merged starts over (state `active`, count 0).
+
+### Fix tickets
+
+When a test flakes **2 or more times within 7 days** and has no open fix ticket, mifal opens "Fix flaky test `<id>`": the
+occurrences, a log excerpt when there is one, the CI links and this document. It goes to **Ready with low priority**: it
+runs only when no other Ready task waits and never ahead of a person's tickets (`IssueRow.low_priority`; the scheduler
+and the board sort low-priority tasks last). Later flakes add a comment to the open ticket instead of opening another.
+When the ticket's PR merges the test's state becomes `fixed`.
+
+### Quarantine
+
+A test that **failed both of its in-job attempts 2 or more times within 7 days, while passing on a rerun of the same
+commit** (a race that fails often) is quarantined: the registry state becomes `quarantined`, and mifal opens a small PR
+(`mifal/quarantine-<test>`) that adds `@pytest.mark.quarantine` to the test. That PR is separate from the fix ticket's
+branch, because the fix ticket may be running and its worktree is not touched; the PR waits for a person to merge it.
+
+- The required `test` job runs `-m "not quarantine"`. The `quarantine` job runs `-m quarantine` with
+  `continue-on-error: true`; it is not a required check, and its report (`quarantine-junit`) feeds the registry.
+- The merge stage's targeted tests deselect quarantined tests and report them as "quarantined, not blocking".
+- **Deadline.** Every quarantined test has an open fix ticket. After **7 days** the board shows a warning banner ("N tests
+  quarantined for over 7 days") and the fix ticket moves to the top of Ready (a tick of the merge loop).
+- **Release.** The fix ticket's PR removes the marker. A quarantined test that passes **20 quarantine runs in a row** (one
+  per PR head) is reported as "ready to leave quarantine" in a comment on its fix ticket.
+
+### Limits and the off switch
+
+Per PR head: one whole-job rerun and one automatic feedback run to the Coder. The board's merge rules have a switch,
+**Fix red CI automatically** (`auto_ci_recovery`, on by default), that turns both off; recording flakes stays on.

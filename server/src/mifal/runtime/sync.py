@@ -474,6 +474,10 @@ class Syncer:
                 continue
             for r in changed:
                 self.rt.bus.run(r.ticket, r.seq)
+            if pr.state == "merged":  # a flaky-test fix that was merged (here or by hand): the test is fixed
+                from .. import flaky
+
+                flaky.mark_fixed(self.rt.engine, int(m.group(1)))
 
     async def _cleanup(self, gh: GitHub) -> None:
         prs = await asyncio.to_thread(gh.list_prs, "mifal/issue-", "all")

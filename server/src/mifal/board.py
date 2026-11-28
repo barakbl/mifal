@@ -13,6 +13,7 @@ from typing import Any, Protocol
 from sqlalchemy import Engine
 from sqlmodel import Session, col, select
 
+from . import flaky
 from .config import Project
 from .db import IssueRow, RunRow
 from .graph import flow_order, parallel_groups
@@ -304,9 +305,10 @@ def _card_verify(record: RunRecord) -> CardVerify | None:
     )
 
 
-def _ready_key(card: BoardCard, ready_since: dict[int, datetime | None]) -> tuple[int, float, float, int]:
+def _ready_key(card: BoardCard, ready_since: dict[int, datetime | None]) -> tuple[bool, bool, float, float, int]:
     since = ready_since.get(card.number)
     return (
+        card.low_priority,
         card.queue_pos is None,
         card.queue_pos or 0.0,
         since.timestamp() if since else float("inf"),
@@ -468,6 +470,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
                 updated_at=issue.updated_at,
                 column=column_id,
                 queue_pos=issue.queue_pos,
+                low_priority=issue.low_priority,
                 run=_card_run(row, record, column_by_id[column_id], graph) if row is not None else None,
                 feedback_pending=issue.number in feedback_pending,
                 workflow_id=issue.workflow_id,
@@ -501,6 +504,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
         prod_verify=verifies,
         prod_verify_mode=mode,
         deploys_paused=deploys_paused,
+        quarantine_overdue=flaky.overdue_count(engine),
     )
 
 

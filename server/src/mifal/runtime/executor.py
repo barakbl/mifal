@@ -1082,6 +1082,9 @@ class RunExecutor:
                 conflict_files=list(self._conflict_files or []),
                 base=self.record.base_branch or "the base branch",
             )
+        if fb.kind == "checks":
+            return FeedbackBrief(review_body="", reviewer=fb.reviewer, comments=[], base=self.record.base_branch or "",
+                                 checks_text=fb.ci_text or "_(the failing tests are missing: see the CI run)_")
         if fb.kind == "verify":
             if self._feedback is None:
                 from .verify_recovery import bundle_text, load_bundle

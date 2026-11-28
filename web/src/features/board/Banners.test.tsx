@@ -90,3 +90,26 @@ describe('VerifyBanner', () => {
     expect(screen.queryByTestId('verify-banner')).not.toBeInTheDocument()
   })
 })
+
+describe('QuarantineBanner', () => {
+  const renderWith = (n: number) =>
+    renderApp(<BoardBanners runtime={RUNTIME} quarantineOverdue={n} />, { path: '/r/widgets/w/default', route: '/r/:repo/w/:workflow' })
+
+  it('warns about tests quarantined for over 7 days and links to the registry', async () => {
+    renderWith(2)
+    const banner = await screen.findByTestId('quarantine-banner')
+    expect(banner).toHaveTextContent('2 tests quarantined for over 7 days')
+    expect(screen.getByRole('link', { name: 'Flaky tests' })).toHaveAttribute('href', '/r/widgets/logs')
+  })
+
+  it('says "1 test" for one', async () => {
+    renderWith(1)
+    expect(await screen.findByTestId('quarantine-banner')).toHaveTextContent('1 test quarantined for over 7 days')
+  })
+
+  it('shows nothing when none is overdue', async () => {
+    renderWith(0)
+    await screen.findByTestId('verify-banner')
+    expect(screen.queryByTestId('quarantine-banner')).toBeNull()
+  })
+})

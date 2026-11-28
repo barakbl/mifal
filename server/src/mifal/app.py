@@ -21,6 +21,7 @@ from .api.brain_routes import router as brain_router
 from .api.global_routes import router as global_router
 from .api.knowledge_routes import router as knowledge_router
 from .api.prod_routes import router as prod_router
+from .api.flaky_routes import router as flaky_router
 from .api.follow_up_routes import router as follow_up_router
 from .api.log_routes import router as log_router
 from .api.toggle_routes import router as toggle_router
@@ -212,6 +213,7 @@ def create_app(
     app.include_router(brain_router)
     app.include_router(log_router)
     app.include_router(follow_up_router)
+    app.include_router(flaky_router)
     app.include_router(toggle_router)
 
     catch_all = APIRouter(prefix="/api")

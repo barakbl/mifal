@@ -339,3 +339,21 @@ def test_a_foreign_commit_after_the_rebase_is_not_merged(live, stage_env, monkey
     assert merge(live, 312) == {312: "merge_failed"}
     assert state_of(live, pr) == "open"
     assert verified_of(live, 312) != "f" * 40
+
+
+def test_quarantined_tests_are_skipped_by_the_targeted_tests_and_reported(live, stage_env):
+    from mifal import flaky
+
+    ran, _, pushes = stage_env
+    pr = conflicting_pr(live, 340)
+    engine = ctx_of(live).engine
+    flaky.record_flake(engine, "tests/test_feature.py::test_it", pr=1, head="x", run_url="", source="rerun")
+    flaky.quarantine(engine, "tests/test_feature.py::test_it")
+    set_resolver(live, Resolver("# demo\nfrom main\nfrom the branch\n"))
+
+    assert merge(live, 340) == {340: "merged"}
+
+    assert [c for c, _ in ran] == [
+        f"{PYTEST} tests/test_feature.py tests/test_other.py --deselect tests/test_feature.py::test_it"]
+    tests_step = next(s for s in stage(live, 340)["steps"] if s["name"] == "Tests")
+    assert "Quarantined, not blocking: tests/test_feature.py::test_it" in tests_step["detail"]

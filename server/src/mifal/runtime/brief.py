@@ -49,6 +49,8 @@ class FeedbackBrief:
     base: str = ""
     #: Prod verify failed on the merged change (docs/prod.md): the failure bundle as text
     verify_text: str | None = None
+    #: a CI test failed after its retry (docs/merge-stage.md): the failing test ids and the log excerpt
+    checks_text: str | None = None
 
 
 @dataclass
@@ -581,6 +583,17 @@ def _research_section(ctx: BriefContext) -> str:
 def _feedback_section(fb: FeedbackBrief | None) -> str:
     if fb is None:
         return ""
+    if fb.checks_text is not None:
+        return "\n".join([
+            "## CI tests failed",
+            "",
+            "The required CI check failed on tests this change touches, even after the job retried them once. Fix the "
+            "code (or the test, when the test is wrong): read the failure below, run the failing tests locally, and "
+            "commit the fix to the same branch. Do not delete, skip or weaken the tests. This is the only automatic "
+            "attempt for this commit.",
+            "",
+            _cap(fb.checks_text, _OUTPUT_CAP),
+        ])
     if fb.verify_text is not None:
         return "\n".join([
             "## Prod verify failed",

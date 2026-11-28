@@ -234,6 +234,38 @@ def test_list_checks_maps_runs_and_statuses(h):
     assert c.list_checks("") == []
 
 
+def test_rerun_failed_jobs_posts_to_the_run(h):
+    h.route("POST repos/acme/widgets/actions/runs/77/rerun-failed-jobs", "")
+    h.client().rerun_failed_jobs(77)
+    assert [(e["method"], e["path"]) for e in h.log()] == [("POST", "repos/acme/widgets/actions/runs/77/rerun-failed-jobs")]
+
+
+def test_run_report_reads_the_artifact_zip(h, monkeypatch):
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("junit.xml", "<testsuites/>")
+    h.route("GET repos/acme/widgets/actions/runs/5/artifacts?per_page=100", {"artifacts": [
+        {"id": 9, "name": "server-junit"}, {"id": 8, "name": "old", "expired": True}]})
+    c = h.client()
+    paths = []
+    monkeypatch.setattr(c, "_run_raw", lambda path: paths.append(path) or buf.getvalue())
+    assert c.run_report(5, "server-junit") == "<testsuites/>"
+    assert paths == ["repos/acme/widgets/actions/artifacts/9/zip"]
+    assert c.run_report(5, "old") is None
+    assert c.run_report(5, "missing") is None
+
+
+def test_failed_job_log_joins_only_failed_jobs(h, monkeypatch):
+    h.route("GET repos/acme/widgets/actions/runs/5/jobs?filter=latest&per_page=100", {"jobs": [
+        {"id": 1, "conclusion": "success"}, {"id": 2, "conclusion": "failure"}, {"id": 3, "conclusion": "timed_out"}]})
+    c = h.client()
+    monkeypatch.setattr(c, "_run_raw", lambda path: f"log of {path.split('/')[-2]}".encode())
+    assert c.failed_job_log(5) == "log of 2\nlog of 3"
+
+
 @pytest.mark.parametrize(("stderr", "stdout", "expected"), [
     ("To get started with GitHub CLI, please run:  gh auth login\n", "", "gh is not logged in"),
     ("gh: Not Found (HTTP 404)\n", '{"message": "Not Found"}', "HTTP 404"),

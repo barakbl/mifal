@@ -1,0 +1,259 @@
+"""The flaky-test registry (docs/flaky-tests.md): every test seen to fail and then pass on the same commit.
+
+DB-only logic with no GitHub or git calls, so it is easy to test; `merge_ci.py` feeds it from the CI reports and acts on
+what it says (fix ticket, quarantine). The states: `active` -> `quarantined` -> `fixed` (the fix ticket's PR merged)."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from sqlalchemy import Engine
+from sqlmodel import Session, select
+
+from .db import FlakyTest, IssueRow
+
+WINDOW = timedelta(days=7)  # flakes this recent count towards a fix ticket or a quarantine
+DEADLINE = timedelta(days=7)  # a test may stay quarantined this long before the board warns
+FLAKES_FOR_TICKET = 2
+RELEASE_PASSES = 20  # quarantine runs in a row that pass: ready to leave quarantine
+MAX_OCCURRENCES = 10
+FIX_TITLE = "Fix flaky test `{}`"
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _aware(dt: datetime) -> datetime:
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)  # SQLite returns naive datetimes
+
+
+def occurrences(row: FlakyTest) -> list[dict[str, Any]]:
+    try:
+        raw = json.loads(row.occurrences_json)
+    except ValueError:
+        return []
+    return [o for o in raw if isinstance(o, dict)] if isinstance(raw, list) else []
+
+
+def _recent(row: FlakyTest, now: datetime, *, both_failed: bool = False) -> int:
+    n = 0
+    for o in occurrences(row):
+        try:
+            when = _aware(datetime.fromisoformat(str(o.get("date"))))
+        except ValueError:
+            continue
+        if now - when <= WINDOW and (not both_failed or o.get("both_attempts_failed")):
+            n += 1
+    return n
+
+
+@dataclass(frozen=True)
+class Recorded:
+    row: FlakyTest  # a detached copy after the update
+    added: bool  # False: the same occurrence was already recorded (a second scan of the same report)
+    new: bool  # the test was not in the registry (or had been fixed): the first sighting
+
+
+def record_flake(
+    engine: Engine, test_id: str, *, pr: int | None, head: str, run_url: str, source: str,
+    both_attempts_failed: bool = False, now: datetime | None = None,
+) -> Recorded:
+    """Record that `test_id` failed and then passed on `head`. Idempotent per (head, source). `source`: `retry` (the
+    in-job retry), `rerun` (a whole-job rerun of the same head) or `quarantine-job`."""
+    now = now or _now()
+    with Session(engine, expire_on_commit=False) as s:
+        row = s.get(FlakyTest, test_id)
+        new = row is None or row.state == "fixed"
+        if row is None:
+            row = FlakyTest(test_id=test_id, first_seen=now, last_seen=now)
+        elif row.state == "fixed":  # it flakes again after its fix: a new episode
+            row.state, row.count, row.fix_ticket, row.quarantined_at = "active", 0, None, None
+            row.quarantine_passes, row.ready_noted, row.escalated = 0, False, False
+        occ = occurrences(row)
+        if any(o.get("head") == head and o.get("source") == source for o in occ):
+            return Recorded(row, added=False, new=False)
+        occ.append({"pr": pr, "head": head, "run_url": run_url, "date": now.isoformat(), "source": source,
+                    "both_attempts_failed": both_attempts_failed})
+        row.occurrences_json = json.dumps(occ[-MAX_OCCURRENCES:])
+        row.count += 1
+        row.last_seen = now
+        s.add(row)
+        s.commit()
+        return Recorded(row, added=True, new=new)
+
+
+def get(engine: Engine, test_id: str) -> FlakyTest | None:
+    with Session(engine, expire_on_commit=False) as s:
+        return s.get(FlakyTest, test_id)
+
+
+def list_all(engine: Engine) -> list[FlakyTest]:
+    with Session(engine, expire_on_commit=False) as s:
+        return list(s.exec(select(FlakyTest)).all())
+
+
+def fix_ticket_due(row: FlakyTest, now: datetime | None = None) -> bool:
+    """Two flakes within 7 days and no open fix ticket."""
+    return (row.state != "fixed" and row.fix_ticket is None
+            and _recent(row, now or _now()) >= FLAKES_FOR_TICKET)
+
+
+def quarantine_due(row: FlakyTest, now: datetime | None = None) -> bool:
+    """Failed both in-job attempts at least twice within 7 days while passing on a rerun of the same commit."""
+    return row.state == "active" and _recent(row, now or _now(), both_failed=True) >= FLAKES_FOR_TICKET
+
+
+def set_fix_ticket(engine: Engine, test_id: str, number: int) -> None:
+    with Session(engine) as s:
+        row = s.get(FlakyTest, test_id)
+        if row is not None:
+            row.fix_ticket = number
+            s.add(row)
+            s.commit()
+
+
+def claim_fix_ticket(engine: Engine, test_id: str, now: datetime | None = None) -> bool:
+    """True once for a test that is due a fix ticket: claims it with the placeholder 0 so two scans cannot both open
+    one. `set_fix_ticket` then stores the real number, `release_fix_ticket` undoes a claim whose ticket failed."""
+    with Session(engine) as s:
+        row = s.get(FlakyTest, test_id)
+        if row is None or not fix_ticket_due(row, now):
+            return False
+        row.fix_ticket = 0
+        s.add(row)
+        s.commit()
+        return True
+
+
+def release_fix_ticket(engine: Engine, test_id: str) -> None:
+    with Session(engine) as s:
+        row = s.get(FlakyTest, test_id)
+        if row is not None and row.fix_ticket == 0:
+            row.fix_ticket = None
+            s.add(row)
+            s.commit()
+
+
+def quarantine(engine: Engine, test_id: str, now: datetime | None = None) -> bool:
+    """Mark the test quarantined. False when it already is (or is unknown)."""
+    with Session(engine) as s:
+        row = s.get(FlakyTest, test_id)
+        if row is None or row.state != "active":
+            return False
+        row.state, row.quarantined_at, row.quarantine_passes = "quarantined", now or _now(), 0
+        s.add(row)
+        s.commit()
+        return True
+
+
+def quarantined_ids(engine: Engine) -> set[str]:
+    with Session(engine) as s:
+        return {r.test_id for r in s.exec(select(FlakyTest).where(FlakyTest.state == "quarantined")).all()}
+
+
+def mark_fixed(engine: Engine, ticket: int) -> list[str]:
+    """The fix ticket's PR merged: its tests are `fixed`. Returns their ids."""
+    with Session(engine) as s:
+        rows = s.exec(select(FlakyTest).where(FlakyTest.fix_ticket == ticket)).all()
+        for row in rows:
+            row.state = "fixed"
+            s.add(row)
+        s.commit()
+        return [r.test_id for r in rows]
+
+
+def days_quarantined(row: FlakyTest, now: datetime | None = None) -> int | None:
+    if row.state != "quarantined" or row.quarantined_at is None:
+        return None
+    return max(((now or _now()) - _aware(row.quarantined_at)).days, 0)
+
+
+def overdue(engine: Engine, now: datetime | None = None) -> list[FlakyTest]:
+    """Tests quarantined for over 7 days."""
+    now = now or _now()
+    return [r for r in list_all(engine)
+            if r.state == "quarantined" and r.quarantined_at is not None and now - _aware(r.quarantined_at) > DEADLINE]
+
+
+def overdue_count(engine: Engine, now: datetime | None = None) -> int:
+    return len(overdue(engine, now))
+
+
+def escalate_overdue(engine: Engine, now: datetime | None = None) -> list[int]:
+    """The fix ticket of a test quarantined for over 7 days moves to the top of Ready (once). Returns the tickets."""
+    moved: list[int] = []
+    late = [r for r in overdue(engine, now) if not r.escalated and r.fix_ticket]
+    if not late:
+        return moved
+    with Session(engine) as s:
+        top = min((r.queue_pos for r in s.exec(select(IssueRow)).all() if r.queue_pos is not None), default=1.0)
+        for row in late:
+            ticket = s.get(IssueRow, row.fix_ticket)
+            live = s.get(FlakyTest, row.test_id)
+            if ticket is None or live is None:
+                continue
+            ticket.low_priority = False
+            top -= 1.0
+            ticket.queue_pos = top
+            live.escalated = True
+            s.add(ticket)
+            s.add(live)
+            moved.append(int(row.fix_ticket or 0))
+        s.commit()
+    return moved
+
+
+def record_quarantine_run(engine: Engine, head: str, passed: dict[str, bool]) -> list[FlakyTest]:
+    """The quarantine job ran on `head`: a pass adds to a test's streak, a failure resets it. Each head counts once.
+    Returns the tests that just reached 20 passes in a row (their fix ticket gets the "ready to leave" comment)."""
+    ready: list[FlakyTest] = []
+    with Session(engine, expire_on_commit=False) as s:
+        for test_id, ok in passed.items():
+            row = s.get(FlakyTest, test_id)
+            if row is None or row.state != "quarantined" or row.last_pass_head == head:
+                continue
+            row.last_pass_head = head
+            row.quarantine_passes = row.quarantine_passes + 1 if ok else 0
+            if row.quarantine_passes >= RELEASE_PASSES and not row.ready_noted:
+                row.ready_noted = True
+                ready.append(row)
+            s.add(row)
+        s.commit()
+    return ready
+
+
+# ---- texts ------------------------------------------------------------------------------------------------------
+
+
+def fix_ticket_body(row: FlakyTest, excerpts: dict[str, str] | None = None) -> str:
+    lines = [
+        f"The test `{row.test_id}` failed and then passed on the same commit {row.count} times; mifal opened this "
+        "ticket automatically.", "",
+        "Find the cause (a race, shared state, a timing or ordering assumption) and fix the test or the code. Do not "
+        "delete the test or skip it. How mifal handles flaky tests: `docs/flaky-tests.md`.", "",
+        "## Occurrences", "",
+    ]
+    for o in occurrences(row):
+        pr = f"PR #{o['pr']}" if o.get("pr") else "no PR"
+        head = str(o.get("head") or "")[:7]
+        link = f" · [CI run]({o['run_url']})" if o.get("run_url") else ""
+        lines.append(f"- {str(o.get('date'))[:10]} · {pr} · `{head}` · seen as {o.get('source')}{link}")
+    ex = (excerpts or {}).get(row.test_id)
+    if ex:
+        lines += ["", "## Log excerpt", "", "```", ex.replace("```", "'''"), "```"]
+    return "\n".join(lines)
+
+
+def brain_note(row: FlakyTest) -> tuple[str, str]:
+    """(title, body) of the raw brain note for a new flaky test."""
+    title = f"Flaky test {row.test_id}"
+    body = (f"The test `{row.test_id}` is flaky: it failed and then passed on the same commit in CI. mifal records it in "
+            "its flaky-test registry. A failure of this test on a PR may not be the PR's fault; a rerun of the CI job "
+            "may pass. After two flakes in a week a fix ticket opens, and a test that fails often is quarantined "
+            "(`@pytest.mark.quarantine`, run apart from the required `test` job). Do not delete or skip it: fix the "
+            "cause. See `docs/flaky-tests.md`.")
+    return title, body

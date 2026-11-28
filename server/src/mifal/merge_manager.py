@@ -689,7 +689,7 @@ def _retry_reason(hub: GitHub, previous: dict[str, Any], head: str, source: str)
         return "Retry merge", None
     category = previous.get("category")
     checks = hub.list_checks(head)
-    green = category in ("checks", "timeout") and bool(checks) and all(c.state == "success" for c in checks)
+    green = category in ("checks", "checks_unmapped", "timeout") and bool(checks) and all(c.state == "success" for c in checks)
     if green and source == "tick" and previous.get("auto_retried_head") == head:
         return None, str(previous.get("detail") or "The last merge failed.")  # the one automatic retry is used up
     if green:
@@ -701,7 +701,7 @@ def _retry_reason(hub: GitHub, previous: dict[str, Any], head: str, source: str)
     if newest is not None and failed_at is not None and newest > failed_at:
         return "Retry after new checks", None
     title = _stage_title(category)
-    if category in ("checks", "timeout"):
+    if category in ("checks", "checks_unmapped", "timeout"):
         why = ("checks still failing" if any(c.state == "failure" for c in checks) else
                "checks still running" if any(c.state == "pending" for c in checks) else "no new checks since")
     else:

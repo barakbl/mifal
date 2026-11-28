@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import base64
+import io
 import json
 import re
 import subprocess
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -368,6 +370,48 @@ class GhCliGitHub:
             out.append(GhCheck(name=d.get("context") or "status", state=state, url=d.get("target_url") or "",
                                completed_at=(d.get("updated_at") or "") if state != "pending" else ""))  # type: ignore[arg-type]
         return out
+
+    def _run_raw(self, path: str) -> bytes:
+        """GET `path` and return the body as it is (an artifact zip, a job log)."""
+        try:
+            proc = subprocess.run([self._gh, "api", "-X", "GET", path], capture_output=True, timeout=self._timeout,
+                                  cwd=self._cwd)
+        except FileNotFoundError as e:
+            raise GitHubError("GitHub CLI (gh) is not installed") from e
+        except subprocess.TimeoutExpired as e:
+            raise GitHubError(f"GitHub request timed out after {self._timeout:g}s (GET {path})") from e
+        if proc.returncode != 0:
+            raise self._error("GET", path, proc.stdout.decode("utf-8", "replace"), proc.stderr.decode("utf-8", "replace"))
+        return proc.stdout
+
+    def run_report(self, run_id: int, artifact: str) -> str | None:
+        raw = self._get(self._repo_path(f"actions/runs/{run_id}/artifacts?per_page={_PER_PAGE}"))
+        found = next((a for a in (raw or {}).get("artifacts") or [] if a.get("name") == artifact and not a.get("expired")), None)
+        if found is None:
+            return None
+        data = self._run_raw(self._repo_path(f"actions/artifacts/{found['id']}/zip"))
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                names = [n for n in z.namelist() if not n.endswith("/")]
+                if not names or z.getinfo(names[0]).file_size > 20_000_000:
+                    return None
+                return z.read(names[0]).decode("utf-8", "replace")
+        except zipfile.BadZipFile as e:
+            raise GitHubError(f"artifact {artifact} of run {run_id} is not a zip file") from e
+
+    def failed_job_log(self, run_id: int) -> str:
+        raw = self._get(self._repo_path(f"actions/runs/{run_id}/jobs?filter=latest&per_page={_PER_PAGE}"))
+        logs = []
+        for job in (raw or {}).get("jobs") or []:
+            if job.get("conclusion") in ("failure", "timed_out", "cancelled"):
+                try:
+                    logs.append(self._run_raw(self._repo_path(f"actions/jobs/{job['id']}/logs")).decode("utf-8", "replace"))
+                except _NotFound:
+                    continue  # the log expired or the job never started
+        return "\n".join(logs)
+
+    def rerun_failed_jobs(self, run_id: int) -> None:
+        self._run("POST", self._repo_path(f"actions/runs/{run_id}/rerun-failed-jobs"))
 
     def list_reviews(self, pr_number: int) -> list[GhReview]:
         raw = self._get(self._repo_path(f"pulls/{pr_number}/reviews?per_page={_PER_PAGE}"), paginate=True)

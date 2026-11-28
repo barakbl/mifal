@@ -22,6 +22,7 @@ dev = [
     "pytest>=8",
     "httpx>=0.27",
     "pytest-xdist>=3.8.0",
+    "pytest-rerunfailures>=14",
     "alembic>=1.20.1",
 ]
 
@@ -34,3 +35,6 @@ packages = ["src/mifal"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "quarantine: a flaky test that still fails after its in-job retry; CI runs it apart (docs/flaky-tests.md)",
+]

@@ -184,3 +184,16 @@ def test_merge_with_a_sha_refuses_a_different_head():
     assert fake.get_pr(pr.number).state == "open"
     fake.merge_pr(pr.number, "squash", sha=fake.get_pr(pr.number).head_sha)
     assert fake.get_pr(pr.number).state == "merged"
+
+
+def test_fake_ci_reports_logs_and_reruns():
+    from mifal.github.fake import FakeGitHub
+
+    fake = FakeGitHub()
+    assert fake.run_report(5, "server-junit") is None and fake.failed_job_log(5) == ""
+    fake.set_run_report(5, "server-junit", "<xml/>")
+    fake.set_run_log(5, "FAILED tests/a.py::t")
+    fake.rerun_failed_jobs(5)
+    assert fake.run_report(5, "server-junit") == "<xml/>"
+    assert fake.failed_job_log(5) == "FAILED tests/a.py::t"
+    assert fake._state.reruns == [5]

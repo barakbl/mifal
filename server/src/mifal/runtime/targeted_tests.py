@@ -254,9 +254,16 @@ def _runner(cmd: str) -> str | None:
     return None
 
 
-def build_commands(base_command: str, tests: list[str]) -> list[ShellCommand]:
+def quarantined_in(quarantined: list[str], tests: list[str]) -> list[str]:
+    """The quarantined pytest node ids (`path::name`) that live in one of `tests` (repo-relative files)."""
+    return sorted(q for q in quarantined if "::" in q and any(t == q.split("::", 1)[0] or t.endswith("/" + q.split("::", 1)[0])
+                                                              for t in tests))
+
+
+def build_commands(base_command: str, tests: list[str], quarantined: list[str] | None = None) -> list[ShellCommand]:
     """The repo's test command narrowed to `tests`: one command per part of it whose runner is known (pytest, vitest,
-    jest, `npm test`) and that has tests under its directory. [] when nothing can be narrowed."""
+    jest, `npm test`) and that has tests under its directory. [] when nothing can be narrowed. A quarantined pytest test
+    (docs/flaky-tests.md) is deselected."""
     out: list[ShellCommand] = []
     for cwd, cmd in _segments(base_command):
         kind = _runner(cmd)
@@ -270,6 +277,8 @@ def build_commands(base_command: str, tests: list[str]) -> list[ShellCommand]:
         if not local:
             continue
         quoted = " ".join(shlex.quote(t) for t in local)
+        if kind == "pytest":
+            quoted += "".join(f" --deselect {shlex.quote(q)}" for q in quarantined_in(quarantined or [], local))
         if kind == "js" and re.search(r"\b(npm|pnpm|yarn|bun)\b", cmd) and "vitest" not in cmd and "jest" not in cmd:
             cmd = f"{cmd} -- {quoted}"
         else:

@@ -104,12 +104,31 @@ export function VerifyBanner({ runtime }: { runtime: RuntimeStatus }) {
   )
 }
 
-/** Paused, sync error, setup and verify banners above the board. `no_active_workflow` is handled by onboarding. */
-export function BoardBanners({ runtime }: { runtime: RuntimeStatus }) {
+/** "N tests quarantined for over 7 days": a quarantined test is not run by the required check, so it must not stay. */
+export function QuarantineBanner({ overdue }: { overdue: number }) {
+  const repo = useRepoId()
+  if (overdue <= 0) return null
+  return (
+    <div data-testid="quarantine-banner" className="flex flex-col gap-2">
+      <Banner
+        tone="warn"
+        icon={<TriangleAlertIcon className="size-4" />}
+        action={<Link to={repoPath(repo, '/logs')} className="text-sm font-medium underline underline-offset-4">Flaky tests</Link>}
+      >
+        <strong className="font-medium">{overdue} {overdue === 1 ? 'test' : 'tests'} quarantined for over 7 days.</strong>{' '}
+        <span className="text-muted-foreground">Its fix {overdue === 1 ? 'ticket is' : 'tickets are'} at the top of Ready.</span>
+      </Banner>
+    </div>
+  )
+}
+
+/** Paused, sync error, setup, verify and quarantine banners above the board. `no_active_workflow` is handled by onboarding. */
+export function BoardBanners({ runtime, quarantineOverdue = 0 }: { runtime: RuntimeStatus; quarantineOverdue?: number }) {
   return (
     <>
       <RuntimeBanners runtime={runtime} />
       <VerifyBanner runtime={runtime} />
+      <QuarantineBanner overdue={quarantineOverdue} />
     </>
   )
 }
