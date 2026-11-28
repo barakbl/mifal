@@ -1036,6 +1036,23 @@ export interface ProdStatus {
 }
 export interface ProdActionResult { result: ProdResult; entry: ProdRelease }
 
+/** The production setup wizard (docs/prod.md). Env fields are variable NAMES, never values. */
+export interface ProdSetupItem { key: string; label: string; why: string; how_to: string; status: 'needed' | 'answered' | 'skipped' }
+export interface ProdSetupSettings {
+  url: string
+  toggles_base: string
+  admin_token_env: string | null
+  smoke_token_env: string | null
+  deploy_timeout_s: number
+  logs: string | null
+  env_names: string[]
+  write_deploy_script: boolean
+}
+export interface ProdSetupChatRequest { messages: DraftChatMessage[]; settings: ProdSetupSettings }
+export interface ProdSetupChatResponse { reply: string; items: ProdSetupItem[]; settings: ProdSetupSettings; ready: boolean }
+export interface ProdSetupApplyRequest { settings: ProdSetupSettings; overwrite?: boolean }
+export interface ProdSetupApplyResult { written: string[]; env_allow: string[] }
+
 /** Phase 3: every repo event carries `repo`; `repos` is global (registry / repo state changed). */
 export type ServerEvent =
   | { type: 'board'; repo: string; workflow: string | null }

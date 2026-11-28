@@ -9,7 +9,7 @@ import { ProductionSection } from './ProductionSection'
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { getProd: vi.fn(), prodDryRun: vi.fn(), prodRestore: vi.fn() } }
+  return { ...mod, api: { getProd: vi.fn(), prodDryRun: vi.fn(), prodRestore: vi.fn(), prodSetupChat: vi.fn(), prodSetupApply: vi.fn() } }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -60,6 +60,15 @@ describe('ProductionSection', () => {
     expect(missing).toHaveTextContent('Add the names to env_allow.')
     expect(screen.getByTestId('doctor-fix')).toHaveTextContent('mkdir -p .mifal/prod')
     expect(screen.queryByTestId('prod-dry-run')).toBeNull()
+  })
+
+  it('offers the wizard and keeps the manual steps collapsed', async () => {
+    m.getProd.mockResolvedValue(NONE)
+    m.prodSetupChat.mockReturnValue(new Promise(() => {}))
+    renderIt()
+    await userEvent.click(await screen.findByRole('button', { name: /Set up with the wizard/ }))
+    expect(await screen.findByTestId('prod-wizard')).toBeInTheDocument()
+    expect(screen.getByTestId('prod-manual')).not.toHaveAttribute('open')
   })
 
   it('shows the url, the live release and the history', async () => {

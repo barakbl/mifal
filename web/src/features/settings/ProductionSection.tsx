@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { CircleCheckIcon, CircleXIcon, ExternalLinkIcon, LoaderCircleIcon, RotateCwIcon, TriangleAlertIcon } from 'lucide-react'
+import { CircleCheckIcon, CircleXIcon, ExternalLinkIcon, LoaderCircleIcon, RotateCwIcon, TriangleAlertIcon, WandSparklesIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader,
@@ -15,6 +15,7 @@ import type { ProdActionResult, ProdRelease, ProdStatus } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { CopyCommand } from './HealthSection'
 import { SectionCard } from './layout'
+import { ProdSetupWizard } from './ProdSetupWizard'
 
 const ACTION_LABEL: Record<ProdRelease['action'], string> = { deploy: 'Deploy', rollback: 'Rollback', restore: 'DB restore', dry_run: 'Dry run', toggle: 'Toggle' }
 const SHA_RE = /^[0-9a-f]{7,40}$/
@@ -38,7 +39,8 @@ function ResultBadge({ result }: { result: 'ok' | 'failed' }) {
   )
 }
 
-function Missing({ status }: { status: ProdStatus }) {
+function Missing({ status, repo }: { status: ProdStatus; repo: string }) {
+  const [wizard, setWizard] = useState(false)
   const [mkdir, ...rest] = status.setup_steps
   const copies = rest.filter((s) => s.startsWith('cp '))
   const notes = rest.filter((s) => !s.startsWith('cp '))
@@ -53,8 +55,16 @@ function Missing({ status }: { status: ProdStatus }) {
           </ul>
         </div>
       </div>
-      <div>
-        <p className="text-xs font-medium">Set it up</p>
+      <div className="space-y-1.5">
+        <Button type="button" className="max-md:h-11" data-testid="prod-wizard-open" onClick={() => setWizard(true)}>
+          <WandSparklesIcon aria-hidden />
+          Set up with the wizard
+        </Button>
+        <p className="text-xs text-muted-foreground">A chat that reads your code, explains each production setting and saves your answers. Nothing is written until you confirm.</p>
+      </div>
+      {wizard ? <ProdSetupWizard repo={repo} open={wizard} onOpenChange={setWizard} /> : null}
+      <details data-testid="prod-manual">
+        <summary className="cursor-pointer text-xs font-medium max-md:py-2">Set up by hand</summary>
         <ol className="mt-1.5 list-decimal space-y-2 pl-4 text-xs text-muted-foreground">
           <li>
             Create the folder and copy the templates. It stays on this machine: git ignores it and agents cannot read it.
@@ -63,7 +73,7 @@ function Missing({ status }: { status: ProdStatus }) {
           {notes.map((n) => <li key={n}>{n}</li>)}
           <li>Read <code className="font-mono">docs/prod.md</code> for the script contract, then press Re-check.</li>
         </ol>
-      </div>
+      </details>
     </div>
   )
 }
@@ -287,7 +297,7 @@ export function ProductionSection({ repo }: { repo: string }) {
           </div>
         </div>
       ) : status && status.prod === 'none' ? (
-        <Missing status={status} />
+        <Missing status={status} repo={repo} />
       ) : status ? (
         <>
           <Live status={status} />
