@@ -13,7 +13,7 @@ vi.mock('@/lib/api/client', async (orig) => {
   return {
     ...mod,
     api: {
-      listRepos: vi.fn(), listSkills: vi.fn(), getSkill: vi.fn(), previewSkillImport: vi.fn(), importSkills: vi.fn(),
+      listRepos: vi.fn(), listSkills: vi.fn(), getSkill: vi.fn(), previewSkillImport: vi.fn(), importSkills: vi.fn(), searchHubSkills: vi.fn(),
       updateSkill: vi.fn(), deleteSkill: vi.fn(), getGlobalSettings: vi.fn(), checkSkillUpdates: vi.fn(), previewSkillUpdate: vi.fn(),
       applySkillUpdate: vi.fn(), rollbackSkill: vi.fn(), approveSkill: vi.fn(), skillUsage: vi.fn(),
     },
@@ -195,6 +195,62 @@ describe('SkillsPage', () => {
       expect(result).toHaveTextContent('Imported Tidy notes')
       expect(within(result).getByTestId('import-failed')).toHaveTextContent('skills/pdf: too many files')
       expect(within(dialog).queryByTestId('import-progress')).not.toBeInTheDocument()
+    })
+
+    describe('skills-hub.ai tab', () => {
+      const HUB = { slug: 'pdf', name: 'pdf', description: 'Fills PDFs', version: '1.0.4', author: 'bob', source_name: 'Sci', installs: 3 }
+      async function openHub() {
+        const dialog = await openDialog()
+        await userEvent.click(within(dialog).getByTestId('import-tab-hub'))
+        return dialog
+      }
+
+      it('searches once after the debounce, shows loading and results, and imports the pick', async () => {
+        let resolve: (v: unknown) => void = () => {}
+        m.searchHubSkills.mockReturnValue(new Promise((r) => { resolve = r }))
+        m.importSkills.mockResolvedValue({ imported: [{ ...TIDY, label: 'Hub PDF' }], unchanged: [], failed: [] })
+        const dialog = await openHub()
+        expect(within(dialog).getByTestId('hub-hint')).toBeInTheDocument()
+        await userEvent.type(within(dialog).getByLabelText('Search skills-hub.ai'), 'pdf')
+        expect(await within(dialog).findByTestId('hub-loading')).toBeInTheDocument()
+        await waitFor(() => expect(m.searchHubSkills).toHaveBeenCalledTimes(1))
+        expect(m.searchHubSkills).toHaveBeenCalledWith('pdf')
+        resolve({ results: [HUB], has_more: false })
+        const list = await within(dialog).findByTestId('hub-results')
+        expect(list).toHaveTextContent('Fills PDFs')
+        expect(list).toHaveTextContent('by bob')
+        await userEvent.click(within(dialog).getByRole('button', { name: 'Import pdf' }))
+        expect(m.importSkills).toHaveBeenCalledWith({ source: { kind: 'hub' }, picks: ['pdf'] })
+        expect(await within(dialog).findByTestId('import-result')).toHaveTextContent('Imported Hub PDF')
+      })
+
+      it('makes no request for one character and shows an empty state when nothing matches', async () => {
+        m.searchHubSkills.mockResolvedValue({ results: [], has_more: false })
+        const dialog = await openHub()
+        const box = within(dialog).getByLabelText('Search skills-hub.ai')
+        await userEvent.type(box, 'p')
+        await new Promise((r) => setTimeout(r, 400))
+        expect(m.searchHubSkills).not.toHaveBeenCalled()
+        await userEvent.type(box, 'qzx')
+        expect(await within(dialog).findByTestId('hub-empty')).toHaveTextContent('No skills match “pqzx”')
+      })
+
+      it('shows a search error', async () => {
+        m.searchHubSkills.mockRejectedValue(new Error('skills-hub.ai could not be reached. Nothing was changed.'))
+        const dialog = await openHub()
+        await userEvent.type(within(dialog).getByLabelText('Search skills-hub.ai'), 'pdf')
+        expect(await within(dialog).findByTestId('hub-error')).toHaveTextContent('could not be reached')
+      })
+
+      it('shows an import failure and keeps the results', async () => {
+        m.searchHubSkills.mockResolvedValue({ results: [HUB], has_more: false })
+        m.importSkills.mockRejectedValue(new Error('skills-hub.ai returned an unexpected response.'))
+        const dialog = await openHub()
+        await userEvent.type(within(dialog).getByLabelText('Search skills-hub.ai'), 'pdf')
+        await userEvent.click(await within(dialog).findByRole('button', { name: 'Import pdf' }))
+        expect(await within(dialog).findByTestId('import-error')).toHaveTextContent('unexpected response')
+        expect(within(dialog).getByTestId('hub-results')).toBeInTheDocument()
+      })
     })
 
     it('select all picks every candidate', async () => {

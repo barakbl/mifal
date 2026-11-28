@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api, HttpError, qk } from '@/lib/api/client'
 import type { ApproveSkillRequest, SkillChatType, SkillRule, SkillSource, SkillUpdateStatus, UpdateSkillRequest } from '@/lib/api/types'
@@ -14,6 +14,15 @@ export function useSkill(id: string | null) {
 /** What a source contains (every folder with a SKILL.md). */
 export function usePreviewSkillImport() {
   return useMutation({ mutationFn: (source: SkillSource) => api.previewSkillImport(source) })
+}
+
+/** Type-ahead search of skills-hub.ai; only runs for a query of at least two characters. */
+export const HUB_MIN_QUERY = 2
+export function useHubSearch(q: string) {
+  return useQuery({
+    queryKey: ['skills', 'hub-search', q], queryFn: () => api.searchHubSkills(q), enabled: q.length >= HUB_MIN_QUERY,
+    staleTime: 30_000, retry: false, placeholderData: keepPreviousData,
+  })
 }
 
 /** Import the picked skills; the call returns once every summary is written. */

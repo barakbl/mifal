@@ -1,13 +1,14 @@
 import { CheckCircle2Icon, DownloadIcon, Loader2Icon, SearchIcon, TriangleAlertIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { useDebounced } from '@/features/repos/PathField'
 import { ResponsiveModal } from '@/components/responsive-modal'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import type { SkillCandidate, SkillImportPreview, SkillImportResult, SkillSource } from '@/lib/api/types'
-import { useImportSkills, usePreviewSkillImport } from './hooks'
+import type { SkillCandidate, SkillHubResult, SkillImportPreview, SkillImportResult, SkillSource } from '@/lib/api/types'
+import { HUB_MIN_QUERY, useHubSearch, useImportSkills, usePreviewSkillImport } from './hooks'
 
-type Tab = 'github' | 'local'
+type Tab = 'github' | 'local' | 'hub'
 
 function Picker({ preview, picked, setPicked, disabled }: {
   preview: SkillImportPreview; picked: Set<string>; setPicked: (s: Set<string>) => void; disabled: boolean
@@ -49,6 +50,57 @@ function Picker({ preview, picked, setPicked, disabled }: {
         ))}
       </ul>
       {preview.notes.map((n) => <p key={n} className="text-xs text-muted-foreground">{n}</p>)}
+    </div>
+  )
+}
+
+const hubMeta = (r: SkillHubResult) => [r.author && `by ${r.author}`, r.source_name, r.version && `v${r.version}`].filter(Boolean).join(' · ')
+
+function HubSearch({ disabled, onPick, picking }: { disabled: boolean; onPick: (slug: string) => void; picking: string | null }) {
+  const [text, setText] = useState('')
+  const q = useDebounced(text.trim(), 300)
+  const search = useHubSearch(q)
+  const typing = text.trim() !== q
+  const short = q.length < HUB_MIN_QUERY
+  return (
+    <div className="space-y-3" data-testid="hub-search">
+      <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="Search skills-hub.ai" aria-label="Search skills-hub.ai" className="max-md:h-11" autoFocus disabled={disabled} />
+      {short && <p className="text-sm text-muted-foreground" data-testid="hub-hint">Type at least {HUB_MIN_QUERY} characters to search skills-hub.ai.</p>}
+      {!short && (typing || search.isFetching) && (
+        <p className="flex items-center gap-2 text-sm text-muted-foreground" aria-live="polite" data-testid="hub-loading"><Loader2Icon className="size-4 animate-spin" /> Searching…</p>
+      )}
+      {!short && !typing && search.isError && (
+        <div role="alert" data-testid="hub-error" className="flex flex-wrap items-start gap-2 text-sm text-destructive">
+          <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
+          <span className="min-w-0 flex-1 break-words">{search.error.message}</span>
+          <Button type="button" variant="outline" size="sm" className="max-md:h-11" onClick={() => void search.refetch()}>Retry</Button>
+        </div>
+      )}
+      {!short && !typing && !search.isFetching && search.data && search.data.results.length === 0 && (
+        <p data-testid="hub-empty" role="status" className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">No skills match “{q}”.</p>
+      )}
+      {!short && !search.isError && search.data && search.data.results.length > 0 && (
+        <ul className="max-h-72 space-y-1.5 overflow-y-auto" data-testid="hub-results">
+          {search.data.results.map((r) => (
+            <li key={r.slug} className="flex items-start gap-3 rounded-lg border p-3">
+              <span className="min-w-0 flex-1">
+                <span className="block break-words text-sm font-medium">{r.name}</span>
+                {r.description && <span className="mt-0.5 line-clamp-2 block text-xs text-muted-foreground">{r.description}</span>}
+                <span className="mt-0.5 block truncate text-[11px] text-muted-foreground" title={hubMeta(r)}>{hubMeta(r)}</span>
+              </span>
+              <Button type="button" size="sm" className="max-md:h-11" disabled={disabled} aria-label={`Import ${r.name}`} onClick={() => onPick(r.slug)}>
+                {picking === r.slug ? <Loader2Icon className="animate-spin" /> : <DownloadIcon />} Import
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {!short && !search.isError && search.data && search.data.results.length > 0 && (
+        <p className="sr-only" role="status">{search.data.results.length} results</p>
+      )}
+      {!short && !search.isError && search.data?.has_more && (
+        <p className="text-xs text-muted-foreground">Showing the first {search.data.results.length}. Refine your search to see more.</p>
+      )}
     </div>
   )
 }
@@ -111,6 +163,7 @@ export function ImportDialog({ open, onOpenChange }: { open: boolean; onOpenChan
         <Tabs value={tab} onValueChange={(v) => switchTab(v as Tab)}>
           <TabsList className="w-full sm:w-fit">
             <TabsTrigger value="github" className="max-md:h-9 max-md:flex-1" data-testid="import-tab-github">GitHub</TabsTrigger>
+            <TabsTrigger value="hub" className="max-md:h-9 max-md:flex-1" data-testid="import-tab-hub">skills-hub.ai</TabsTrigger>
             <TabsTrigger value="local" className="max-md:h-9 max-md:flex-1" data-testid="import-tab-local">From this machine</TabsTrigger>
           </TabsList>
         </Tabs>
@@ -125,6 +178,10 @@ export function ImportDialog({ open, onOpenChange }: { open: boolean; onOpenChan
               {previewM.isPending ? <Loader2Icon className="animate-spin" /> : <SearchIcon />} List skills
             </Button>
           </form>
+        )}
+
+        {tab === 'hub' && (
+          <HubSearch disabled={busy} picking={busy ? [...picked][0] ?? null : null} onPick={(slug) => { setPicked(new Set([slug])); importM.mutate({ source: { kind: 'hub' }, picks: [slug] }) }} />
         )}
 
         {previewM.isPending && tab === 'local' && <p className="flex items-center gap-2 text-sm text-muted-foreground" aria-live="polite"><Loader2Icon className="size-4 animate-spin" /> Looking in ~/.claude…</p>}
@@ -145,7 +202,7 @@ export function ImportDialog({ open, onOpenChange }: { open: boolean; onOpenChan
 
         <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
           <Button type="button" variant="outline" className="max-md:h-11" disabled={busy} onClick={() => onOpenChange(false)}>{importM.data ? 'Close' : 'Cancel'}</Button>
-          {!importM.data && (
+          {!importM.data && tab !== 'hub' && (
             <Button
               type="button" className="max-md:h-11" data-testid="import-submit"
               disabled={busy || picked.size === 0 || source == null}

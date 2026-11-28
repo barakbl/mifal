@@ -672,6 +672,8 @@ def _iso(dt: Any) -> str:
 def _identity(kind: str, source: dict[str, str]) -> tuple:
     if kind == "github":
         return ("github", source.get("repo", "").lower(), source.get("path", ""))
+    if kind == "hub":
+        return ("hub", source.get("slug", ""))
     return (kind, source.get("path", ""))
 
 
@@ -1028,6 +1030,8 @@ def preview_import(home: Home, source: SkillSource) -> SkillImportPreview:
         for c in cands:
             c.already_imported = imported.get(("local", str(claude_home() / c.path)))
         return SkillImportPreview(candidates=cands)
+    if source.kind == "hub":
+        raise SkillSourceError("Search skills-hub.ai instead of listing it")
     target = parse_github_source(source)
     return list_github(github_factory(target.repo), target, imported)
 
@@ -1035,6 +1039,17 @@ def preview_import(home: Home, source: SkillSource) -> SkillImportPreview:
 def _fetch(source: SkillSource, picks: list[str]) -> tuple[list[FetchedSkill], list[SkillImportFailure]]:
     if source.kind == "local":
         return fetch_local(picks)
+    if source.kind == "hub":
+        from . import skill_hub
+
+        items: list[FetchedSkill] = []
+        failures: list[SkillImportFailure] = []
+        for slug in dict.fromkeys(picks):
+            try:
+                items.append(skill_hub.fetch(slug))
+            except SkillError as exc:
+                failures.append(SkillImportFailure(path=slug, error=str(exc)))
+        return items, failures
     target = parse_github_source(source)
     return fetch_github(github_factory(target.repo), target, picks)
 
@@ -1113,6 +1128,10 @@ def refetch(kind: str, source: dict[str, str]) -> FetchedSkill:
         if failed or not fetched:
             raise SkillSourceError(failed[0].error if failed else f"{rel!r} is not a skill on this machine")
         return fetched[0]
+    if kind == "hub":
+        from . import skill_hub
+
+        return skill_hub.fetch(source.get("slug", ""))
     raise SkillSourceError("A built-in skill has no source to check")
 
 
@@ -1128,7 +1147,7 @@ def _current_snapshot(home: Home, row: SkillRow, versions: list[SkillVersionRow]
 
 
 def _check_one(row: SkillRow, cur: SkillVersionRow | None, snap: Path | None) -> SkillUpdateStatus:
-    if row.builtin or row.source_kind not in ("github", "local") or cur is None:
+    if row.builtin or row.source_kind not in ("github", "local", "hub") or cur is None:
         return SkillUpdateStatus(skill_id=row.id, status="unsupported")
     source = _jd(row.source)
     try:
@@ -1142,7 +1161,7 @@ def _check_one(row: SkillRow, cur: SkillVersionRow | None, snap: Path | None) ->
             # only this skill's path counts: a new commit that left its files alone is no update
             same = snap is not None and _hash_dir(snap) == content_hash(item.files)
         else:
-            item = refetch("local", source)
+            item = refetch(row.source_kind, source)
             same = item.pin == cur.pin
     except (SkillError, GitHubError, OSError) as exc:
         return SkillUpdateStatus(skill_id=row.id, status="error", error=str(exc))
@@ -1176,7 +1195,7 @@ def _load_for_update(home: Home, skill_id: str) -> tuple[SkillRow, Path | None]:
         row = _get_row(s, skill_id)
         versions = _version_rows(s, skill_id)
         s.expunge_all()
-    if row.builtin or row.source_kind not in ("github", "local"):
+    if row.builtin or row.source_kind not in ("github", "local", "hub"):
         raise SkillError(f"skill {skill_id!r} is built in: it has no source to update from")
     return row, _current_snapshot(home, row, versions)[1]
 
