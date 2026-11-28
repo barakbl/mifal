@@ -206,6 +206,22 @@ an optional complete edited graph; the server drops it (keeping the reply) when 
 validation errors. Nothing is applied automatically: "Apply to workflow" is one undoable edit. History lives in the
 editor session only (not saved).
 
+### Create task with tabs
+
+The board's "New ticket" (Create task) dialog has a tab strip: one tab by default, **+** adds a task (up to 8) and **x**
+closes one (never the last). Editing an existing ticket stays single. With more than one tab each task has a
+**Blocked by** list of the other tabs (options that would make two tasks wait for each other are disabled); it is stored
+as GitHub's native "blocked by" link, which the scheduler already honours.
+
+The planner chat fills `split` in its answer only for a big task made of clearly differently scoped features, never by
+default. The chat then shows a "Split into N tasks" card; **Create N tabs** turns the active tab into task 1 and adds a
+tab for each other task, keeping their blocked-by links.
+
+Saving two or more tasks calls `POST /issues/batch`: it opens every issue, adds the blocked-by links, starts them
+(Save & start), then opens an **umbrella** issue (`- [ ] #N title` per task, in the Backlog, never started). Saving one
+task is the plain `POST /issues` and makes no umbrella. If some tasks fail, the others stay created, the failed tabs stay
+open with the error, and the umbrella is made when at least two were created.
+
 ### Grill me
 
 Both chats (the editor's and the board's "New ticket" chat) have a **Grill me** button, inspired by the grill-me skill.

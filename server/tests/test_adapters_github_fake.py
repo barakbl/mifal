@@ -149,6 +149,15 @@ def test_explicit_state_is_written(tmp_path: Path):
     assert FakeGitHubState.model_validate_json((tmp_path / "s.json").read_text()).issues[0].title == "a"
 
 
+def test_add_blocked_by_dedupes_and_is_listed():
+    fake = FakeGitHub()
+    a, b = (fake.add_issue(t).number for t in "ab")
+    fake.add_blocked_by(b, a)
+    fake.add_blocked_by(b, a)
+    assert [x.number for x in fake.list_blocked_by(b)] == [a]
+    assert fake.get_issue(b).blocked_by_total == 1
+
+
 def test_blockers_follow_current_issue_states():
     gh = FakeGitHub()
     a, b, c = (gh.add_issue(t).number for t in "abc")

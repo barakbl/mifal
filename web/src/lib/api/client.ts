@@ -6,7 +6,7 @@ import type {
   MergeRules, MergeRunResult, ProdVerifyMode, ProdVerifySettings, RuntimeStatus, StepDetail, TracePage, UpdateRepoRequest,
   ClaimIssueRequest, CreateWorkflowRequest, CreateWorkflowTypeRequest, PublishRequest, SetActiveVersionRequest,
   UpdateWorkflowRequest, UpdateWorkflowTypeRequest, WorkflowDetail, WorkflowGraph, WorkflowSummary, WorkflowType,
-  CreatedIssue, CreateIssueRequest, FollowUp, DraftChatRequest, DraftChatResponse, RunChatRequest, RunChatResponse,
+  CreatedIssue, CreatedIssues, CreateIssueRequest, CreateIssuesRequest, FollowUp, DraftChatRequest, DraftChatResponse, RunChatRequest, RunChatResponse,
   WorkflowChatRequest, WorkflowChatResponse,
   GrillFinishRequest, GrillFinishResponse, GrillQuestionsRequest, GrillQuestionsResponse, GrillResearchRequest, GrillResearchResponse,
   UpdateIssueRequest,
@@ -140,6 +140,7 @@ export const api = {
   closeFollowUp: (repo: string, id: number) => req<FollowUp>('POST', r(repo, `/follow-ups/${id}/close`)),
   ticketFromFollowUp: (repo: string, id: number) => req<CreatedIssue>('POST', r(repo, `/follow-ups/${id}/ticket`)),
   createIssue: (repo: string, body: CreateIssueRequest) => req<CreatedIssue>('POST', r(repo, '/issues'), body),
+  createIssues: (repo: string, body: CreateIssuesRequest) => req<CreatedIssues>('POST', r(repo, '/issues/batch'), body),
   updateIssue: (repo: string, n: number, body: UpdateIssueRequest) =>
     req<CreatedIssue>('PATCH', r(repo, `/issues/${n}`), body),
   draftChat: (repo: string, body: DraftChatRequest) => req<DraftChatResponse>('POST', r(repo, '/issues/draft/chat'), body),

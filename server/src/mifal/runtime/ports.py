@@ -167,6 +167,10 @@ class GitHub(Protocol):
         """Issues that block `number` (GitHub "blocked by"), with their current state; may include closed ones."""
         ...
 
+    def add_blocked_by(self, number: int, blocker: int) -> None:
+        """Mark `number` as blocked by the same-repo issue `blocker` (an existing link is not an error)."""
+        ...
+
     def ensure_labels(self, labels: list[LabelSpec]) -> None:
         """Create missing labels (existing ones are left untouched)."""
         ...

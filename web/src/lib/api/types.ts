@@ -851,6 +851,18 @@ export interface FollowUp {
 export interface CreatedIssue { number: number; url: string; started: boolean; workflow: string | null }
 export interface DraftChatMessage { role: 'user' | 'assistant'; content: string }
 export interface DraftProposal { title: string; summary: string; acceptance: string[]; context: string }
+/** One task of a suggested split; `blocked_by` holds 0-based indexes into the split list. */
+export interface SplitTask extends DraftProposal { blocked_by: number[] }
+export interface NewTask { key: string; title: string; body: string; blocked_by: string[] }
+export interface CreateIssuesRequest {
+  tasks: NewTask[]
+  start: boolean
+  workflow: string | null
+  toggle: ToggleMode
+  umbrella_title?: string | null
+}
+export interface BatchItem { key: string; number: number | null; url: string; started: boolean; error: string | null; warning: string | null }
+export interface CreatedIssues { items: BatchItem[]; umbrella: CreatedIssue | null; umbrella_error: string | null }
 export interface DraftChatRequest {
   title: string
   summary: string
@@ -872,7 +884,7 @@ export interface BoardOp {
   id?: string | null; x?: number | null; y?: number | null; w?: number | null; h?: number | null
   text?: string; color?: string | null; from?: string | null; to?: string | null
 }
-export interface DraftChatResponse { reply: string; proposal: DraftProposal | null; board_ops?: BoardOp[]; questions?: ChatQuestion[] }
+export interface DraftChatResponse { reply: string; proposal: DraftProposal | null; board_ops?: BoardOp[]; questions?: ChatQuestion[]; split?: SplitTask[] }
 /** the workflow editor's chat: the client sends the graph it is editing; `proposal` is a complete edited graph to apply */
 export interface WorkflowChatRequest { graph: WorkflowGraph; messages: DraftChatMessage[]; skill?: ChatSkillRef }
 export interface WorkflowChatResponse { reply: string; proposal: WorkflowGraph | null; questions?: ChatQuestion[] }

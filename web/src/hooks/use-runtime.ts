@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api, qk } from '@/lib/api/client'
-import type { CreatedIssue, CreateIssueRequest, DraftChatRequest, GrillFinishRequest, GrillQuestionsRequest, GrillResearchRequest, RuntimeStatus, UpdateIssueRequest, WorkflowChatRequest } from '@/lib/api/types'
+import type { CreatedIssue, CreatedIssues, CreateIssueRequest, CreateIssuesRequest, DraftChatRequest, GrillFinishRequest, GrillQuestionsRequest, GrillResearchRequest, RuntimeStatus, UpdateIssueRequest, WorkflowChatRequest } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
 
 /** Runtime status, kept fresh by SSE `runtime` events (and a slow poll as a fallback). */
@@ -37,6 +37,23 @@ export function useCreateIssue() {
       toast.success(issue.started ? `Ticket #${issue.number} created and started` : `Ticket #${issue.number} saved for later`)
     },
     onError: (e: Error) => toast.error('Could not create the ticket', { description: e.message }),
+  })
+}
+
+/** "Create task" with several tabs: opens every task, links them and makes the umbrella. Partial results are shown by the dialog. */
+export function useCreateIssues() {
+  const qc = useQueryClient()
+  const repo = useRepoId()
+  return useMutation({
+    mutationFn: (body: CreateIssuesRequest) => api.createIssues(repo, body),
+    onSuccess: (res: CreatedIssues) => {
+      void qc.invalidateQueries({ queryKey: ['repo', repo, 'workflow'] })
+      const made = res.items.filter((i) => i.number !== null).length
+      for (const i of res.items) if (i.warning) toast.warning(i.warning)
+      if (res.umbrella_error) toast.error('The umbrella issue was not created', { description: res.umbrella_error })
+      if (made > 0) toast.success(`${made} ${made === 1 ? 'task' : 'tasks'} created${res.umbrella ? `, umbrella #${res.umbrella.number}` : ''}`)
+    },
+    onError: (e: Error) => toast.error('Could not create the tasks', { description: e.message }),
   })
 }
 

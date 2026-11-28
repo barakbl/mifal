@@ -463,6 +463,17 @@ def _draft_chat_default(req: AgentRequest) -> dict[str, Any]:
         ]
     if "[fake:good]" in req.prompt:
         return {"reply": "This ticket looks complete. Nothing to change.", "proposal": None, "board_ops": ops}
+    last_user = req.prompt.rsplit("Person:", 1)[-1] if "Person:" in req.prompt else ""
+    if re.search(r"\bsplit\b", last_user, re.IGNORECASE):  # only when asked: the default answer has no split
+        return {
+            "board_ops": ops,
+            "reply": "This is a big task with two differently scoped parts. I suggest splitting it.",
+            "proposal": None,
+            "split": [
+                {"title": f"{title}: part one", "summary": "The first part.", "acceptance": ["Part one works"], "context": "", "blocked_by": []},
+                {"title": f"{title}: part two", "summary": "The second part.", "acceptance": ["Part two works"], "context": "", "blocked_by": [0]},
+            ],
+        }
     return {
         "board_ops": ops,
         "reply": "I tidied the title and added acceptance criteria. Please check them.",

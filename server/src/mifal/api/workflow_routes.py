@@ -4,7 +4,7 @@ per-workflow boards, issue move + claim."""
 from __future__ import annotations
 
 import asyncio
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi import Path as PathParam
@@ -26,12 +26,18 @@ from ..importer import import_workflow
 from ..runtime.engine import ActivationFailed, WorkflowInactive
 from ..runtime.ports import GitHubError
 from ..schemas import (
+    MAX_NEW_ISSUE_TITLE,
     WORKFLOW_ID_PATTERN,
     ActivationError,
+    BatchItem,
     Board,
     ClaimIssueRequest,
     CreatedIssue,
+    CreatedIssues,
     CreateIssueRequest,
+    CreateIssuesRequest,
+    NewTask,
+    ToggleMode,
     UpdateIssueRequest,
     CreateWorkflowCopy,
     CreateWorkflowEmpty,
@@ -528,20 +534,20 @@ async def move_issue(number: IssueParam, body: MoveIssueRequest, request: Reques
         raise _inactive(exc) from exc
 
 
-async def create_ticket(ctx: RepoContext, body: CreateIssueRequest) -> CreatedIssue:
-    """Opens the issue, then (start) claims it for the workflow so it lands in Ready. Raises HTTPException; shared by
-    the board's "New ticket" route and the chat integration."""
+async def _open_issue(
+    ctx: RepoContext, title: str, body: str, workflow: str | None, start: bool, toggle: ToggleMode,
+) -> tuple[Any, str | None]:
+    """Opens one issue (not started). Returns it and the workflow it will be claimed for. Raises HTTPException."""
     runtime = ctx.runtime
     if runtime is None:
         raise HTTPException(503, "the runtime is disabled")
     remote = runtime.ports.github
     if remote is None:
         raise HTTPException(409, "GitHub is not configured for this repo")
-    title = " ".join(body.title.split())
+    title = " ".join(title.split())
     if not title:
         raise HTTPException(422, "the title is required")
-    workflow = body.workflow
-    if workflow is None and body.start:
+    if workflow is None and start:
         active = runtime.active_workflows()
         if not active:
             raise HTTPException(409, "no workflow is active: activate one to start a ticket")
@@ -551,27 +557,139 @@ async def create_ticket(ctx: RepoContext, body: CreateIssueRequest) -> CreatedIs
         if not ctx.workflows.exists(workflow):
             raise HTTPException(404, f"workflow {workflow!r} not found")
         labels = list(ctx.workflows.meta(workflow).filter_labels)  # so it shows in this board's Backlog
-    if (toggle := toggle_label(body.toggle)) is not None:
-        labels.append(toggle)  # the form's "Behind a toggle" override; the runtime applies it to the plan
+    if (toggle_lbl := toggle_label(toggle)) is not None:
+        labels.append(toggle_lbl)  # the form's "Behind a toggle" override; the runtime applies it to the plan
     try:
-        issue = await asyncio.to_thread(remote.create_issue, title, body.body.strip(), labels)
+        issue = await asyncio.to_thread(remote.create_issue, title, body.strip(), labels)
     except GitHubError as exc:
         raise HTTPException(502, f"GitHub refused the new issue: {exc}") from exc
-    await runtime.sync_now()  # the card exists in the cache before it is claimed
+    return issue, workflow
+
+
+async def _start_issue(ctx: RepoContext, number: int, workflow: str) -> None:
+    """Claims an opened issue for the workflow (it lands in Ready). Raises HTTPException saying the issue exists."""
+    assert ctx.runtime is not None
+    try:
+        await ctx.runtime.move_issue(number, MoveIssueRequest(to="ready", workflow=workflow))
+    except Exception as exc:  # noqa: BLE001 - mapped below, re-raised when unknown
+        resp = issue_error_response(exc, number)
+        if resp is None:
+            raise
+        # the issue exists: say so, the person can still start it from the board
+        raise HTTPException(
+            getattr(resp, "status_code", None) or getattr(resp, "status", 409),
+            f"Created issue #{number}, but could not start it: {resp.detail}",
+        ) from exc
+
+
+async def create_ticket(ctx: RepoContext, body: CreateIssueRequest) -> CreatedIssue:
+    """Opens the issue, then (start) claims it for the workflow so it lands in Ready. Raises HTTPException; shared by
+    the board's "New ticket" route and the chat integration."""
+    issue, workflow = await _open_issue(ctx, body.title, body.body, body.workflow, body.start, body.toggle)
+    assert ctx.runtime is not None
+    await ctx.runtime.sync_now()  # the card exists in the cache before it is claimed
     if body.start:
         assert workflow is not None
-        try:
-            await runtime.move_issue(issue.number, MoveIssueRequest(to="ready", workflow=workflow))
-        except Exception as exc:  # noqa: BLE001 - mapped below, re-raised when unknown
-            resp = issue_error_response(exc, issue.number)
-            if resp is None:
-                raise
-            # the issue exists: say so, the person can still start it from the board
-            raise HTTPException(
-                getattr(resp, "status_code", None) or getattr(resp, "status", 409),
-                f"Created issue #{issue.number}, but could not start it: {resp.detail}",
-            ) from exc
+        await _start_issue(ctx, issue.number, workflow)
     return CreatedIssue(number=issue.number, url=issue.url, started=body.start, workflow=workflow)
+
+
+def _check_batch(tasks: list[NewTask]) -> None:
+    """422 for duplicate keys, unknown or self blockers and cycles."""
+    keys = [t.key for t in tasks]
+    if len(set(keys)) != len(keys):
+        raise HTTPException(422, "task keys must be unique")
+    known = set(keys)
+    for t in tasks:
+        for k in t.blocked_by:
+            if k not in known:
+                raise HTTPException(422, f"task {t.key!r} is blocked by unknown task {k!r}")
+            if k == t.key:
+                raise HTTPException(422, f"task {t.key!r} cannot block itself")
+    edges = {t.key: set(t.blocked_by) for t in tasks}
+    state: dict[str, int] = {}  # 1 = on the path, 2 = done
+
+    def visit(k: str) -> bool:
+        if state.get(k) == 2:
+            return False
+        if state.get(k) == 1:
+            return True
+        state[k] = 1
+        if any(visit(n) for n in edges[k]):
+            return True
+        state[k] = 2
+        return False
+
+    if any(visit(k) for k in keys):
+        raise HTTPException(422, "the blocked-by links form a cycle")
+
+
+def _umbrella_body(created: list[tuple[int, str]]) -> str:
+    return "## Tasks\n\n" + "\n".join(f"- [ ] #{n} {t}" for n, t in created)
+
+
+@router.post("/issues/batch")
+async def create_issues(body: CreateIssuesRequest, request: Request) -> CreatedIssues:
+    """The "Create task" tabs: opens every task, links the blocked-by edges, starts them, and (two or more created)
+    opens an umbrella issue that lists them. A task that fails keeps its error; the others are still created."""
+    ctx = ctx_of(request)
+    runtime = ctx.runtime
+    if runtime is None:
+        raise HTTPException(503, "the runtime is disabled")
+    remote = runtime.ports.github
+    if remote is None:
+        raise HTTPException(409, "GitHub is not configured for this repo")
+    _check_batch(body.tasks)
+    items: dict[str, BatchItem] = {}
+    titles: dict[str, str] = {}
+    workflow = body.workflow
+    for t in body.tasks:
+        try:
+            issue, workflow = await _open_issue(ctx, t.title, t.body, workflow, body.start, body.toggle)
+        except HTTPException as exc:
+            if exc.status_code in (404, 409, 503) and not items:
+                raise  # nothing was created and every task would fail the same way
+            items[t.key] = BatchItem(key=t.key, error=str(exc.detail))
+            continue
+        titles[t.key] = " ".join(t.title.split())
+        items[t.key] = BatchItem(key=t.key, number=issue.number, url=issue.url)
+    for t in body.tasks:  # links first: the scheduler gates a run on the cached blockers
+        me = items[t.key]
+        if me.number is None:
+            continue
+        for k in t.blocked_by:
+            other = items[k]
+            if other.number is None:
+                continue
+            try:
+                await asyncio.to_thread(remote.add_blocked_by, me.number, other.number)
+            except GitHubError as exc:
+                me.warning = f"Could not mark #{me.number} as blocked by #{other.number}: {exc}"
+    await runtime.sync_now()
+    if body.start and workflow is not None:
+        for t in body.tasks:
+            me = items[t.key]
+            if me.number is None:
+                continue
+            try:
+                await _start_issue(ctx, me.number, workflow)
+                me.started = True
+            except HTTPException as exc:
+                me.warning = str(exc.detail)
+    created = [(items[t.key].number, titles[t.key]) for t in body.tasks if items[t.key].number is not None]
+    umbrella: CreatedIssue | None = None
+    umbrella_error: str | None = None
+    if len(created) >= 2:
+        first = created[0][1]
+        title = " ".join((body.umbrella_title or "").split()) or f"Umbrella: {first} (+{len(created) - 1})"
+        labels = list(ctx.workflows.meta(workflow).filter_labels) if workflow and ctx.workflows.exists(workflow) else []
+        try:
+            u = await asyncio.to_thread(remote.create_issue, title[:MAX_NEW_ISSUE_TITLE], _umbrella_body(created), labels)
+            umbrella = CreatedIssue(number=u.number, url=u.url, workflow=workflow)
+            await runtime.sync_now()
+        except GitHubError as exc:
+            umbrella_error = f"GitHub refused the umbrella issue: {exc}"
+    return CreatedIssues(items=[items[t.key] for t in body.tasks], umbrella=umbrella, umbrella_error=umbrella_error)
 
 
 @router.post("/issues")
