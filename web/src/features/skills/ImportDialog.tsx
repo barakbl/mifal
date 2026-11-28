@@ -5,7 +5,7 @@ import { ResponsiveModal } from '@/components/responsive-modal'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import type { SkillCandidate, SkillImportPreview, SkillImportResult, SkillSource } from '@/lib/api/types'
+import type { SkillCandidate, SkillHubResult, SkillImportPreview, SkillImportResult, SkillSource } from '@/lib/api/types'
 import { HUB_MIN_QUERY, useHubSearch, useImportSkills, usePreviewSkillImport } from './hooks'
 
 type Tab = 'github' | 'local' | 'hub'
@@ -54,6 +54,8 @@ function Picker({ preview, picked, setPicked, disabled }: {
   )
 }
 
+const hubMeta = (r: SkillHubResult) => [r.author && `by ${r.author}`, r.source_name, r.version && `v${r.version}`].filter(Boolean).join(' · ')
+
 function HubSearch({ disabled, onPick, picking }: { disabled: boolean; onPick: (slug: string) => void; picking: string | null }) {
   const [text, setText] = useState('')
   const q = useDebounced(text.trim(), 300)
@@ -75,7 +77,7 @@ function HubSearch({ disabled, onPick, picking }: { disabled: boolean; onPick: (
         </div>
       )}
       {!short && !typing && !search.isFetching && search.data && search.data.results.length === 0 && (
-        <p data-testid="hub-empty" className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">No skills match “{q}”.</p>
+        <p data-testid="hub-empty" role="status" className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">No skills match “{q}”.</p>
       )}
       {!short && !search.isError && search.data && search.data.results.length > 0 && (
         <ul className="max-h-72 space-y-1.5 overflow-y-auto" data-testid="hub-results">
@@ -84,9 +86,7 @@ function HubSearch({ disabled, onPick, picking }: { disabled: boolean; onPick: (
               <span className="min-w-0 flex-1">
                 <span className="block break-words text-sm font-medium">{r.name}</span>
                 {r.description && <span className="mt-0.5 line-clamp-2 block text-xs text-muted-foreground">{r.description}</span>}
-                <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
-                  {[r.author && `by ${r.author}`, r.source_name, r.version && `v${r.version}`].filter(Boolean).join(' · ')}
-                </span>
+                <span className="mt-0.5 block truncate text-[11px] text-muted-foreground" title={hubMeta(r)}>{hubMeta(r)}</span>
               </span>
               <Button type="button" size="sm" className="max-md:h-11" disabled={disabled} aria-label={`Import ${r.name}`} onClick={() => onPick(r.slug)}>
                 {picking === r.slug ? <Loader2Icon className="animate-spin" /> : <DownloadIcon />} Import
@@ -94,6 +94,12 @@ function HubSearch({ disabled, onPick, picking }: { disabled: boolean; onPick: (
             </li>
           ))}
         </ul>
+      )}
+      {!short && !search.isError && search.data && search.data.results.length > 0 && (
+        <p className="sr-only" role="status">{search.data.results.length} results</p>
+      )}
+      {!short && !search.isError && search.data?.has_more && (
+        <p className="text-xs text-muted-foreground">Showing the first {search.data.results.length}. Refine your search to see more.</p>
       )}
     </div>
   )
@@ -174,7 +180,7 @@ export function ImportDialog({ open, onOpenChange }: { open: boolean; onOpenChan
           </form>
         )}
 
-        {tab === 'hub' && !importM.data && (
+        {tab === 'hub' && (
           <HubSearch disabled={busy} picking={busy ? [...picked][0] ?? null : null} onPick={(slug) => { setPicked(new Set([slug])); importM.mutate({ source: { kind: 'hub' }, picks: [slug] }) }} />
         )}
 

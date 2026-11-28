@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api, HttpError, qk } from '@/lib/api/client'
 import type { ApproveSkillRequest, SkillChatType, SkillRule, SkillSource, SkillUpdateStatus, UpdateSkillRequest } from '@/lib/api/types'
@@ -21,7 +21,7 @@ export const HUB_MIN_QUERY = 2
 export function useHubSearch(q: string) {
   return useQuery({
     queryKey: ['skills', 'hub-search', q], queryFn: () => api.searchHubSkills(q), enabled: q.length >= HUB_MIN_QUERY,
-    staleTime: 30_000, retry: false,
+    staleTime: 30_000, retry: false, placeholderData: keepPreviousData,
   })
 }
 

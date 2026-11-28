@@ -119,7 +119,7 @@ def test_import_stores_a_hub_skill(client, hub):
     out = r.json()
     assert out["failed"] == [] and len(out["imported"]) == 1
     view = out["imported"][0]
-    assert view["source_kind"] == "hub" and view["source"] == {"slug": "pdf"} and view["pin"] == "1.1.0:dg1"
+    assert view["source_kind"] == "hub" and view["source"] == {"slug": "pdf"} and view["pin"].startswith("1.1.0:")
     detail = client.get(f"/api/skills/{view['id']}").json()
     assert {f["path"] for f in detail["files"]} == {"SKILL.md", "ref/a.md"}
     assert view["id"] in _ids(client)
@@ -169,17 +169,17 @@ def test_import_unreachable_and_bad_slug(client, hub):
 def test_update_check_and_refetch(client, hub):
     hub.routes["/install-bundle"] = _bundle()
     sid = _import(client, "pdf").json()["imported"][0]["id"]
-    client.put("/api/settings/global", json={"skill_updates": True}) if False else None
-    assert skills_mod.refetch("hub", {"slug": "pdf"}).pin == "1.1.0:dg1"
-    hub.routes["/install-bundle"] = _bundle(version="1.2.0", digest="dg2")
-    assert skills_mod.refetch("hub", {"slug": "pdf"}).pin == "1.2.0:dg2"
+    first = skills_mod.refetch("hub", {"slug": "pdf"}).pin
+    assert first.startswith("1.1.0:")
+    hub.routes["/install-bundle"] = _bundle(version="1.2.0")
+    second = skills_mod.refetch("hub", {"slug": "pdf"}).pin
+    assert second.startswith("1.2.0:") and second != first
     home = client.app.state.hub.home
     status = skills_mod.check_updates(home, [sid])[0]
-    assert status.status == "available" and status.latest_pin == "1.2.0:dg2"
+    assert status.status == "available" and status.latest_pin == second
 
 
 def test_fake_mode(client, monkeypatch):
-    monkeypatch.setenv("MIFAL_FAKE", "1") if False else None
     from mifal.runtime.build import FAKE_ENV
 
     monkeypatch.setenv(FAKE_ENV, "1")

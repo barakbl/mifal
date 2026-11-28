@@ -1,6 +1,6 @@
 # Skills library
 
-mifal keeps a **global library of Claude skills**. You import a skill from GitHub or from this machine, mifal stores
+mifal keeps a **global library of Claude skills**. You import a skill from GitHub, from this machine, or from skills-hub.ai, mifal stores
 a pinned snapshot of its files, and an agent writes a short summary with risk flags. Everything lives in the global
 home (`~/.mifal`, or `$MIFAL_HOME`), not in a repo.
 
@@ -19,11 +19,11 @@ Three tables in `~/.mifal/mifal.db`, created by `create_home_tables` and upgrade
 
 | Table | Holds |
 |---|---|
-| `skills` | `id` (slug, also the folder name), `name`, `source_kind` (`github` \| `local` \| `builtin`), `source` (JSON), `label` (max 20 chars), `icon` (a lucide name), `purpose`, `when_to_use`, `does`, `risks`, `model` and `effort` (null = default), `budget_usd` (default 0.50 per turn), `allowed_tools` (the extra tools approved in the enable review; empty until then), `priority`, `current_version`, `builtin`, `approved_at` and `approved_version` (null until the enable review), `created_at`, `updated_at` |
+| `skills` | `id` (slug, also the folder name), `name`, `source_kind` (`github` \| `local` \| `hub` \| `builtin`), `source` (JSON), `label` (max 20 chars), `icon` (a lucide name), `purpose`, `when_to_use`, `does`, `risks`, `model` and `effort` (null = default), `budget_usd` (default 0.50 per turn), `allowed_tools` (the extra tools approved in the enable review; empty until then), `priority`, `current_version`, `builtin`, `approved_at` and `approved_version` (null until the enable review), `created_at`, `updated_at` |
 | `skill_versions` | `skill_id`, `version`, `pin`, `path` of the snapshot, `imported_at` |
 | `skill_rules` | `skill_id`, `scope` (`global` \| `repo` \| `chat`), `repo`, `chat_type` (`run` \| `ticket` \| `workflow` \| `telegram`), `state` (`on` \| `off`), `updated_at`. The key is (skill, scope, repo, chat type), so there is at most one row per place. A null repo or chat type is stored as `""` (SQLite treats NULLs as distinct in a key); the API shows `null`. **Inherit = no row.** |
 
-`source` is `{repo, path, ref}` for GitHub and `{path}` for a local folder.
+`source` is `{repo, path, ref}` for GitHub and `{path}` for a local folder and `{slug}` for a skills-hub.ai skill.
 
 ## Scopes and precedence
 
@@ -253,7 +253,8 @@ All under `/api` (see `api/global_routes.py`; types in `schemas.py` and `web/src
 |---|---|
 | `GET /skills` | the library (built-ins first, then by priority and label) |
 | `POST /skills/import/preview` | body `{kind: "github", url}` or `{kind: "github", repo, path, ref}` or `{kind: "local"}`; lists candidates |
-| `POST /skills/import` | body `{source, picks}`; returns `imported`, `unchanged` and `failed` (one failure does not stop the others) |
+| `GET /skills/hub/search?q=` | type-ahead search of skills-hub.ai; under 2 characters returns an empty list; a hub failure is a 400 |
+| `POST /skills/import` | body `{source, picks}` (`source` may be `{kind: "hub"}` with slugs as `picks`; preview does not support `hub`); returns `imported`, `unchanged` and `failed` (one failure does not stop the others) |
 | `GET /skills/{id}` | the skill with its file list, `SKILL.md` text and versions |
 | `PATCH /skills/{id}` | label, icon, purpose, when_to_use, does, risks, priority, model, effort, budget (`null` clears model or effort) |
 | `DELETE /skills/{id}` | 204; 409 for a built-in. Removes the skill's rules too |

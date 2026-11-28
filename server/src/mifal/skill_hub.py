@@ -129,7 +129,7 @@ def fetch(slug: str) -> sk.FetchedSkill:
         return sk.FetchedSkill(key=slug, name=name, description=desc, source_kind="hub", source={"slug": slug},
                                pin=f"1.0.0:{sk.content_hash(files)}", files=files)
     body = _json(f"{HUB_BASE}/skills/{urllib.parse.quote(slug, safe='')}/install-bundle")
-    version, digest, entries = body.get("version"), body.get("contentDigest"), body.get("files")
+    version, entries = body.get("version"), body.get("files")
     if not isinstance(version, str) or not version or not isinstance(entries, list) or not entries:
         raise sk.SkillSourceError(_UNEXPECTED)
     files: dict[str, bytes] = {}
@@ -150,5 +150,5 @@ def fetch(slug: str) -> sk.FetchedSkill:
     if "SKILL.md" not in files:
         raise sk.SkillSourceError(f"{slug!r} has no SKILL.md")
     name, desc = sk.skill_meta(files["SKILL.md"].decode("utf-8", errors="replace"), slug)
-    pin = f"{version}:{digest}" if isinstance(digest, str) and digest else f"{version}:{sk.content_hash(files)}"
+    pin = f"{version}:{sk.content_hash(files)}"  # our own hash of what was fetched, not the hub's claim
     return sk.FetchedSkill(key=slug, name=name, description=desc, source_kind="hub", source={"slug": slug}, pin=pin, files=files)
