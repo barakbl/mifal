@@ -95,7 +95,9 @@ def test_feature_only_failure_turns_the_toggle_off_and_starts_one_fix_run(live, 
 
     fix = wait_for(lambda: fix_runs(live, 602))
     assert len(fix) == 1 and fix[0].feedback.verify_seq == run.seq and run.verify.fix_seq == fix[0].seq
-    assert [e for e, _ in seen if e != "deploy_started" and e != "deploy_finished"] == ["failed", "toggle_off", "fix_started"]
+    # only this task's events: the first verify (verified_first) may still report its "passed" after `seen` started
+    ours = [e for e, ticket in seen if ticket == "602" and e not in ("deploy_started", "deploy_finished")]
+    assert ours == ["failed", "toggle_off", "fix_started"]
     kinds = [e.data.get("kind") for e in _events(live, "602", run.seq) if e.data.get("kind")]
     assert kinds == ["decision", "toggle", "fix_started"]
 
