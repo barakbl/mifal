@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api, qk } from '@/lib/api/client'
-import type { FollowUpsTicketRequest } from '@/lib/api/types'
+import type { CreateIssueRequest, FollowUpsChatRequest, FollowUpsTicketRequest, LinkFollowUpsRequest } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
 
 /** `links`: also ask the server for the file links, which cost a host lookup (the grouped page shows them). */
@@ -36,6 +36,17 @@ export function useGroupedFollowUps(): boolean | null {
   return q.data?.followups_grouped === true
 }
 
+/** The `mifal-157-followups-chat` toggle: false while loading, when off, or when the setting cannot be read. */
+export function useFollowUpsChatEnabled(): boolean {
+  const q = useQuery({ queryKey: qk.globalSettings, queryFn: () => api.getGlobalSettings(), staleTime: 30_000, retry: false })
+  return q.data?.followups_chat === true
+}
+
+export function useFollowUpsChat() {
+  const repo = useRepoId()
+  return useMutation({ mutationFn: (body: FollowUpsChatRequest) => api.followUpsChat(repo, body) })
+}
+
 /** Per-id actions of the grouped page. They share no state, so two can run at once. */
 export function useFollowUpOps() {
   const repo = useRepoId()
@@ -44,6 +55,8 @@ export function useFollowUpOps() {
     refresh: () => qc.invalidateQueries({ queryKey: qk.followUps(repo) }),
     close: (id: number) => api.closeFollowUp(repo, id),
     closeMany: (ids: number[]) => api.closeFollowUps(repo, ids),
+    createIssue: (body: CreateIssueRequest) => api.createIssue(repo, body),
+    link: (body: LinkFollowUpsRequest) => api.linkFollowUps(repo, body),
     ticket: (id: number, workflow: string) => api.ticketFromFollowUp(repo, id, { workflow }),
     ticketFromMany: (body: FollowUpsTicketRequest) => api.ticketFromFollowUps(repo, body),
     checkFixed: (ids: number[]) => api.checkFixedFollowUps(repo, ids),

@@ -61,6 +61,10 @@ def C(state, chat="run", repo="a"):
     return {"scope": "chat", "repo": repo, "chat_type": chat, "state": state}
 
 
+def GC(state, chat):
+    return {"scope": "global", "chat_type": chat, "state": state}
+
+
 def active_ids(c, repo="a", chat="run"):
     return [a["skill"]["id"] for a in c.get(f"/api/skills/active?repo={repo}&chat={chat}").json()]
 
@@ -77,6 +81,13 @@ def active_ids(c, repo="a", chat="run"):
     ([G_OFF, R("off"), C("on", "telegram")], "a", "run", False),
     ([C("on")], "b", "run", False),
     ([G_ON, R("off"), C("on")], "a", "run", True),
+    ([GC("on", "followups")], "a", "followups", True),  # a global rule for one chat type
+    ([GC("on", "followups")], "a", "run", False),
+    ([GC("on", "followups")], "b", "followups", True),  # in every repo
+    ([G_OFF, GC("on", "followups")], "a", "followups", True),  # beats a plain global rule
+    ([G_ON, GC("off", "followups")], "a", "followups", False),
+    ([G_ON, GC("off", "followups")], "a", "run", True),
+    ([GC("on", "followups"), R("off")], "a", "followups", False),  # a repo rule beats it
 ])
 def test_precedence(client, rules, repo, chat, expect):
     assert approve(client, "tidy").status_code == 200
@@ -135,6 +146,8 @@ def test_put_replaces_and_validates(client):
     rules = [r for r in client.get("/api/skills/rules").json() if r["skill_id"] == "tidy"]
     assert rules == [{"skill_id": "tidy", "scope": "repo", "repo": "b", "chat_type": None, "state": "on"}]
     assert put(client, "tidy", [G_OFF, G_ON]).status_code == 422  # two rules for one place
+    assert put(client, "tidy", [GC("on", "followups"), G_ON]).status_code == 200  # a chat type narrows a global rule
+    assert put(client, "tidy", [{"scope": "global", "repo": "a", "chat_type": "run", "state": "on"}]).status_code == 422
     for bad in ({"scope": "global", "repo": "a", "state": "on"}, {"scope": "repo", "state": "on"},
                 {"scope": "chat", "repo": "a", "state": "on"}, {"scope": "repo", "repo": "a", "chat_type": "run", "state": "on"},
                 {"scope": "chat", "repo": "a", "chat_type": "nope", "state": "on"}):

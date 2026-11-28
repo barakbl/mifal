@@ -11,7 +11,7 @@ import { compareRank } from './grouping'
 const MAX_TITLE = 256
 
 /** The board to create in: the one picked, else `preferred` while it is active, else the first active board. */
-function BoardPicker({ preferred, value, onChange, id }: { preferred?: string | null; value: string | null; onChange: (v: string) => void; id: string }) {
+export function BoardPicker({ preferred, value, onChange, id }: { preferred?: string | null; value: string | null; onChange: (v: string) => void; id: string }) {
   const q = useWorkflows()
   const boards = activeWorkflows(q.data)
   const current = value ?? (boards.some((b) => b.meta.id === preferred) ? preferred! : boards[0]?.meta.id ?? '')
@@ -30,7 +30,7 @@ function BoardPicker({ preferred, value, onChange, id }: { preferred?: string | 
   )
 }
 
-function useBoard(preferred?: string | null) {
+export function useBoard(preferred?: string | null) {
   const q = useWorkflows()
   const boards = activeWorkflows(q.data)
   const [picked, setPicked] = useState<string | null>(null)

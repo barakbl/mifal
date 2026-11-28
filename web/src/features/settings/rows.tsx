@@ -407,6 +407,30 @@ export function FollowUpsGroupedRow({ values, set }: { values: FormValues; set: 
   )
 }
 
+const FOLLOWUPS_CHAT_HELP =
+  'A chat on the Follow-ups page with the built-in "Top 5 worth doing" skill. Needs the skill buttons setting for skills. Off hides the panel (toggle mifal-157-followups-chat).'
+
+/** Global on/off switch of the Follow-ups chat panel. */
+export function FollowUpsChatRow({ values, set }: { values: FormValues; set: (k: string, v: string) => void }) {
+  const f = useFieldIds()
+  const on = values.followups_chat === 'on'
+  return (
+    <SettingRow label="Follow-ups: chat" htmlFor={f.id} descId={f.descId} testId="row-followups-chat" help={FOLLOWUPS_CHAT_HELP}>
+      <div className="flex h-10 items-center gap-2.5 md:h-9">
+        <Switch
+          id={f.id}
+          data-testid="settings-followups-chat"
+          aria-label="Follow-ups: chat"
+          aria-describedby={describedBy(f.descId, true, false)}
+          checked={on}
+          onCheckedChange={(next) => set('followups_chat', next ? 'on' : 'off')}
+        />
+        <span className="text-sm text-muted-foreground">{on ? 'On' : 'Off'}</span>
+      </div>
+    </SettingRow>
+  )
+}
+
 const PAUSE_DEPLOYS_HELP =
   'Kill switch for Prod verify: while on, no verify run deploys to production. Runs wait before the deploy (a deploy that is already running finishes) and every board shows a banner. Turn it off to let them go on.'
 

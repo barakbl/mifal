@@ -14,7 +14,7 @@ import { RuleControl } from './RuleControl'
 import { SkillIcon } from './SkillIcon'
 
 const ALL = '__all__'
-const CHAT_LABEL: Record<SkillChatType, string> = { run: 'Run', ticket: 'Ticket', workflow: 'Workflow', telegram: 'Telegram' }
+const CHAT_LABEL: Record<SkillChatType, string> = { run: 'Run', ticket: 'Ticket', workflow: 'Workflow', telegram: 'Telegram', followups: 'Follow-ups' }
 
 interface Column { key: string; label: string; place: Place; repo: string | null; repoName: string | null; child: boolean }
 interface Pending { skill: Skill; place: Place }

@@ -1487,6 +1487,9 @@ class GlobalSettings(BaseModel):
     #: feature toggle `mifal-156-followups-grouped` (docs/phase2.md, Follow-ups). Off (default): the Follow-ups page is
     #: the flat list. On: grouped by ticket or ranked, filters, bulk actions
     followups_grouped: bool = False
+    #: feature toggle `mifal-157-followups-chat` (docs/phase2.md, Follow-ups): a chat panel and the built-in "Top 5
+    #: worth doing" skill on the Follow-ups page. Off (default): no panel, the route answers 404
+    followups_chat: bool = False
     #: this machine's name when several mifal nodes share a repo (docs/workflows.md §Multiple nodes); "" = one node,
     #: no claiming
     node_name: str = Field("", pattern=NODE_NAME_PATTERN)
@@ -2103,6 +2106,43 @@ class WorkflowChatResponse(BaseModel):
     reply: str
     #: a complete edited graph the person may apply (validated server-side); None = advice only
     proposal: WorkflowGraph | None = None
+    questions: list[ChatQuestion] = Field(default_factory=list, max_length=6)
+
+
+class FollowUpsChatRequest(BaseModel):
+    """`POST /follow-ups/chat` body: stateless; the client sends the conversation so far."""
+
+    messages: list[DraftChatMessage] = Field(default_factory=list, max_length=30)
+    skill: ChatSkillRef | None = None
+
+
+class FollowUpDraft(BaseModel):
+    """The drafted ticket of a pick: the same text the Preview shows and Create sends."""
+
+    title: str = Field(max_length=MAX_NEW_ISSUE_TITLE)
+    body: str = Field(max_length=MAX_NEW_ISSUE_BODY)
+
+
+class FollowUpPick(BaseModel):
+    title: str
+    why: str
+    impact: str = ""
+    effort: str = ""
+    files: list[str] = Field(default_factory=list, max_length=20)
+    source_ids: list[int] = Field(default_factory=list, max_length=50)
+    draft: FollowUpDraft
+
+
+class FollowUpFixed(BaseModel):
+    id: int
+    summary: str = ""
+    reason: str = ""
+
+
+class FollowUpsChatResponse(BaseModel):
+    reply: str
+    picks: list[FollowUpPick] = Field(default_factory=list, max_length=5)
+    already_fixed: list[FollowUpFixed] = Field(default_factory=list, max_length=100)
     questions: list[ChatQuestion] = Field(default_factory=list, max_length=6)
 
 
@@ -2830,11 +2870,11 @@ class SkillUsageReport(BaseModel):
     skills: list[SkillUsageItem] = Field(default_factory=list)
 
 
-SKILL_CHAT_TYPES: tuple[str, ...] = ("run", "ticket", "workflow", "telegram")
+SKILL_CHAT_TYPES: tuple[str, ...] = ("run", "ticket", "workflow", "telegram", "followups")
 #: the fixed list of extra tools a skill can ask for; ReadRepo = read-only access to the repo
 SKILL_EXTRA_TOOLS: tuple[str, ...] = ("WebSearch", "WebFetch", "ReadRepo")
 SkillScope = Literal["global", "repo", "chat"]
-SkillChatType = Literal["run", "ticket", "workflow", "telegram"]
+SkillChatType = Literal["run", "ticket", "workflow", "telegram", "followups"]
 SkillExtraTool = Literal["WebSearch", "WebFetch", "ReadRepo"]
 SkillRuleState = Literal["on", "off"]
 
@@ -2848,8 +2888,8 @@ class SkillRule(BaseModel):
 
     @model_validator(mode="after")
     def _shape(self) -> "SkillRule":
-        if self.scope == "global" and (self.repo or self.chat_type):
-            raise ValueError("a global rule has no repo and no chat type")
+        if self.scope == "global" and self.repo:
+            raise ValueError("a global rule has no repo")  # a chat type narrows it to that chat type everywhere
         if self.scope == "repo" and (not self.repo or self.chat_type):
             raise ValueError("a repo rule needs a repo and no chat type")
         if self.scope == "chat" and (not self.repo or not self.chat_type):

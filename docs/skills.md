@@ -21,7 +21,7 @@ Three tables in `~/.mifal/mifal.db`, created by `create_home_tables` and upgrade
 |---|---|
 | `skills` | `id` (slug, also the folder name), `name`, `source_kind` (`github` \| `local` \| `hub` \| `builtin`), `source` (JSON), `label` (max 20 chars), `icon` (a lucide name), `purpose`, `when_to_use`, `does`, `risks`, `model` and `effort` (null = default), `budget_usd` (default 0.50 per turn), `allowed_tools` (the extra tools approved in the enable review; empty until then), `priority`, `current_version`, `builtin`, `approved_at` and `approved_version` (null until the enable review), `created_at`, `updated_at` |
 | `skill_versions` | `skill_id`, `version`, `pin`, `path` of the snapshot, `imported_at` |
-| `skill_rules` | `skill_id`, `scope` (`global` \| `repo` \| `chat`), `repo`, `chat_type` (`run` \| `ticket` \| `workflow` \| `telegram`), `state` (`on` \| `off`), `updated_at`. The key is (skill, scope, repo, chat type), so there is at most one row per place. A null repo or chat type is stored as `""` (SQLite treats NULLs as distinct in a key); the API shows `null`. **Inherit = no row.** |
+| `skill_rules` | `skill_id`, `scope` (`global` \| `repo` \| `chat`), `repo`, `chat_type` (`run` \| `ticket` \| `workflow` \| `telegram` \| `followups`), `state` (`on` \| `off`), `updated_at`. The key is (skill, scope, repo, chat type), so there is at most one row per place. A null repo or chat type is stored as `""` (SQLite treats NULLs as distinct in a key); the API shows `null`. **Inherit = no row.** |
 
 `source` is `{repo, path, ref}` for GitHub and `{path}` for a local folder and `{slug}` for a skills-hub.ai skill.
 
@@ -31,7 +31,9 @@ A rule is **On** or **Off** for one place; with no rule a place **inherits**. Th
 
 1. **Global**: everywhere.
 2. **Repo**: one registered repo.
-3. **Chat type in a repo**: `run`, `ticket`, `workflow` or `telegram` chats of that repo.
+3. **Chat type in a repo**: `run`, `ticket`, `workflow`, `telegram` or `followups` chats of that repo.
+
+A global rule may also name a chat type (and no repo): it is On or Off for that chat type in every repo. It ranks above a plain global rule and below a repo rule. The built-in Top 5 worth doing uses one (`followups`).
 
 The most specific rule wins: chat type, then repo, then global. No rule anywhere means **off**. Example: Tidy notes is
 On globally, Off in repo `acme`, and On for `ticket` chats in `acme`. Then it is on in every other repo, off in
@@ -61,7 +63,7 @@ risk flags, the file list, and the extra tools the skill asks for. You tick the 
 `POST /skills/{id}/approve` with `{allowed_tools, version}` saves the ticked tools on the skill (`allowed_tools`) with
 `approved_at` and `approved_version`. The version must be the skill's current one (409 `skill_version_mismatch`
 otherwise). A **new version** needs approval again (see "Updates, versions, usage and cost"): until then chats keep running the approved version, and a place that is not already On cannot be turned On. Tools
-outside the fixed list are refused (422). The built-in Grill me is seeded as approved with no extra tools.
+outside the fixed list are refused (422). The built-in Grill me is seeded as approved with no extra tools; Top 5 worth doing is seeded as approved with `ReadRepo`.
 
 ## Snapshots and pins
 
@@ -138,8 +140,8 @@ The model is the global default model, with low effort and a small budget. Tests
 
 ## Running skills in chats
 
-The New ticket chat, the workflow editor chat and the run chat ask `GET /skills/active?repo=&chat=` (chat types `ticket`,
-`workflow`, `run`) and show the result as buttons.
+The New ticket chat, the workflow editor chat, the run chat and the Follow-ups chat ask `GET /skills/active?repo=&chat=`
+(chat types `ticket`, `workflow`, `run`, `followups`; the Follow-ups chat is described below) and show the result as buttons.
 
 - **Feature toggle `mifal-139-skill-buttons`.** This repo has no toggle service of its own, so the toggle is the global
   setting `skill_buttons` (Settings → Skills in chats). It is **Off by default**. Off keeps the old path: `GET /skills/active`
@@ -172,6 +174,25 @@ The New ticket chat, the workflow editor chat and the run chat ask `GET /skills/
 - **Usage.** Every skill turn writes a row to the global `skill_usage` table: skill id, the version that ran (the approved
   one), repo, chat type, cost, tokens (in, out, cache), status (`ok`, `error`, or `capped` for a turn that hit its budget) and
   time. "Updates, versions, usage and cost" shows it.
+
+### The Follow-ups chat and "Top 5 worth doing"
+
+A fifth chat type, `followups`, is the chat on the Follow-ups page (`POST /follow-ups/chat`, `followups_chat.py`; see
+`docs/phase2.md`, "Follow-ups"). It sits behind the toggle `mifal-157-followups-chat` (the global setting `followups_chat`,
+default Off: no panel, the route answers 404). Like the workflow chat it is stateless and runs one agent call per turn, with
+`skill_runner.resolve`, `apply`, `prepare`, `record_usage` (chat type `followups`), `cap_message` and `clean_questions`. The
+agent gets read-only repo tools and the brain search, no write tools. The page shows `SkillBar` and `SkillBanner` like the other
+chats, and free questions work too.
+
+The built-in skill **Top 5 worth doing** (`top-5-follow-ups`, `seeds/skills/top-5-follow-ups/SKILL.md`, `source_kind=builtin`)
+is seeded like Grill me: approved with `ReadRepo`, and a global rule turning it on for the `followups` chat type only (a removed
+rule stays removed). It checks each open follow-up against the current code (the cited file and line), lists the fixed ones as
+"looks already fixed", merges duplicates across tickets, and picks five by value for the effort (impact, effort, category, how
+many runs raised it, whether the code is still there). The output has `picks` (title, why, impact, effort, files, source ids, a
+drafted ticket) and `already_fixed`, so the page renders cards. The server keeps only source ids that were in the brief, caps the
+picks at five and composes each ticket's text (summary, why, acceptance criteria, files, links to the source follow-ups and
+runs; no `<!--`). **Create ticket in Ready** creates the issue on the chosen board with `start=true` and then links all the
+sources (`POST /follow-ups/link`); **Close these N** uses the bulk close. A skill turn uses the skill's per-turn budget.
 
 ## Updates, versions, usage and cost
 
@@ -259,7 +280,7 @@ All under `/api` (see `api/global_routes.py`; types in `schemas.py` and `web/src
 | `PATCH /skills/{id}` | label, icon, purpose, when_to_use, does, risks, priority, model, effort, budget (`null` clears model or effort) |
 | `DELETE /skills/{id}` | 204; 409 for a built-in. Removes the skill's rules too |
 | `GET /skills/rules` | every rule: `[{skill_id, scope, repo, chat_type, state}]` |
-| `PUT /skills/{id}/rules` | body `{rules: [{scope, repo, chat_type, state}]}` replaces the skill's rules. 422 for a bad shape (global: no repo or chat type; repo: a repo; chat: both) or two rules for one place; 409 `skill_not_approved` when a rule is On and the skill is not approved |
+| `PUT /skills/{id}/rules` | body `{rules: [{scope, repo, chat_type, state}]}` replaces the skill's rules. 422 for a bad shape (global: no repo, a chat type is optional; repo: a repo; chat: both) or two rules for one place; 409 `skill_not_approved` when a rule is On and the skill is not approved |
 | `GET /skills/active?repo=&chat=` | the resolved `[{skill, rule}]` for one repo and chat type, by priority |
 | `POST /skills/{id}/approve` | body `{allowed_tools, version}`; returns the skill |
 | `POST /skills/updates/check` | body `{ids?}` (none = all); `[{skill_id, status: up_to_date \| available \| error \| unsupported, latest_pin, error}]`. Stores nothing |

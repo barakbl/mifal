@@ -19,13 +19,14 @@ export function resolveState(rules: SkillRuleEntry[], skillId: string, p: Place)
   const source =
     (p.repo && p.chat ? mine.find((r) => r.scope === 'chat' && r.repo === p.repo && r.chat_type === p.chat) : undefined) ??
     (p.repo ? mine.find((r) => r.scope === 'repo' && r.repo === p.repo) : undefined) ??
-    mine.find((r) => r.scope === 'global') ??
+    (p.chat ? mine.find((r) => r.scope === 'global' && r.chat_type === p.chat) : undefined) ??
+    mine.find((r) => r.scope === 'global' && !r.chat_type) ??
     null
   return { state: source?.state ?? 'off', source }
 }
 
 export function placeText(r: Pick<SkillRule, 'scope' | 'repo' | 'chat_type'>): string {
-  if (r.scope === 'global') return 'globally'
+  if (r.scope === 'global') return r.chat_type ? `for ${r.chat_type} chats in every repo` : 'globally'
   if (r.scope === 'repo') return `for repo ${r.repo}`
   return `for ${r.chat_type} chats in ${r.repo}`
 }

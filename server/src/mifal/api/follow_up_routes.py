@@ -16,10 +16,14 @@ from fastapi import Path as PathParam
 from sqlalchemy import update as sa_update
 from sqlmodel import Session, col, select
 
+from .. import settings as settings_mod
 from ..db import FollowUp, IssueRow
+from ..followups_chat import FollowUpsChatError, run_followups_chat
+from ..home import load_global_settings
 from ..hub import RepoContext
 from ..knowledge import base_branch_of
 from ..runtime.sync import pick_default_workflow
+from ..skill_runner import SkillRefused
 from ..schemas import (
     MAX_NEW_ISSUE_TITLE,
     CreatedIssue,
@@ -27,12 +31,15 @@ from ..schemas import (
     CreateIssueRequest,
     FixedFollowUp,
     FollowUpIds,
+    FollowUpsChatRequest,
+    FollowUpsChatResponse,
     FollowUpsTicketRequest,
     FollowUpView,
     LinkFollowUpsRequest,
     pr_url_from_issue,
 )
-from .deps import ctx_of, resolve_ctx
+from .deps import ApiError, ctx_of, get_hub, resolve_ctx
+from .runtime_routes import _runtime
 from .workflow_routes import create_ticket
 
 router = APIRouter(prefix="/api/repos/{repo}", dependencies=[Depends(resolve_ctx)])
@@ -208,6 +215,31 @@ def list_follow_ups(
         if sort == "rank":
             rows.sort(key=_rank_key)
         return _views(ctx_of(request), s, rows, heads=links)
+
+
+@router.post("/follow-ups/chat")
+async def follow_ups_chat(body: FollowUpsChatRequest, request: Request) -> FollowUpsChatResponse:
+    """The Follow-ups page's chat (feature toggle `mifal-157-followups-chat`): the open follow-ups, highest rank first,
+    go in the brief; the agent reads the repo and the brain and cannot change anything. Nothing is saved."""
+    ctx = ctx_of(request)
+    hub = get_hub(request)
+    if not load_global_settings(hub.home).followups_chat:
+        raise HTTPException(404, "the follow-ups chat is turned off (the followups_chat setting)")
+    runtime = _runtime(request)
+    with Session(ctx.engine) as s:
+        rows = list(s.exec(select(FollowUp).where(FollowUp.status == "pending")).all())
+        rows.sort(key=_rank_key)
+        titles = {v.run_ticket: v.ticket_title for v in _views(ctx, s, rows[:60], heads=False) if v.ticket_title}
+        s.expunge_all()
+    settings = settings_mod.load_settings(ctx.project)
+    try:
+        return await run_followups_chat(
+            ctx.project, settings, runtime.ports.agents, body, rows, titles, home=hub.home, repo_id=ctx.id,
+        )
+    except SkillRefused as exc:
+        raise ApiError(exc.status, str(exc), exc.reason) from exc
+    except FollowUpsChatError as exc:
+        raise HTTPException(502, f"The assistant could not answer: {exc}") from exc
 
 
 @router.post("/follow-ups/link")
