@@ -34,9 +34,9 @@ function Item({ item, busy, onTicket, onClose }: { item: FollowUp; busy: boolean
       </div>
       <div className="flex shrink-0 gap-2 max-sm:w-full">
         <Button type="button" size="sm" className="max-md:h-11 max-sm:flex-1" disabled={busy} onClick={onTicket}>
-          <TicketPlusIcon /> Create ticket
+          <TicketPlusIcon /> {busy ? 'Working…' : 'Create ticket'}
         </Button>
-        <Button type="button" size="sm" variant="outline" className="max-md:h-11" disabled={busy} onClick={onClose} aria-label="Close without a ticket">
+        <Button type="button" size="sm" variant="outline" className="max-md:h-11" disabled={busy} onClick={onClose} aria-label="Close without a ticket" title="Close without creating a ticket">
           <XIcon /> Close
         </Button>
       </div>

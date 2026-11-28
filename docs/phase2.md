@@ -89,6 +89,7 @@ blocks, plus the literal values of environment variables whose name matches
 num_turns, duration_ms, stop_reason, terminal_reason, session_id` (the SDK and fake runners both write it).
 An agent step lists `files.prompt` and `files.trace` in `run.json` as soon as the agent starts, so the run view can
 follow the trace live. Reviewer steps also carry `findings` (`FindingCounts`: blocking / should_fix / nice_to_have).
+`nice_to_have` findings are also saved as follow-ups (see Follow-ups below).
 
 **Truncation**: a tool result over 32 KB is written to `blobs/<n>.txt` (redacted) and the trace entry keeps the
 first 2 KB with `truncated: true, blob: "blobs/<n>.txt", bytes: <full size>`.

@@ -176,6 +176,9 @@ from .trace import TraceWriter, last_trace_ref
 
 log = logging.getLogger("mifal.runtime")
 
+#: cap on a saved follow-up's summary and detail (reviewer text is untrusted and ends up in an issue body)
+_FOLLOW_UP_MAX = 2000
+
 EXPLORE_NODE = "explore"
 VERIFY_NODE = "verify"
 MATERIALIZE_NODE = "materialize"
@@ -721,22 +724,24 @@ class RunExecutor:
         try:
             with Session(self.env.engine) as s:
                 for f in items:
-                    summary = f.summary.strip()
+                    summary = self.redactor.text(f.summary.strip())[:_FOLLOW_UP_MAX]
                     if not summary:
                         continue
+                    # one item per reviewer and summary in a run: a review loop re-reports the same finding each pass
                     stmt = select(FollowUp.id).where(
                         FollowUp.run_ticket == r.ticket, FollowUp.run_seq == r.seq,
-                        FollowUp.step_id == step.id, FollowUp.summary == summary,
+                        FollowUp.reviewer == step.node_name, FollowUp.summary == summary,
                     )
                     if s.exec(stmt).first() is not None:
                         continue
                     parts = []
                     if f.fix:
-                        parts.append(f"Suggested fix: {f.fix.strip()}")
+                        parts.append(f"Suggested fix: {self.redactor.text(f.fix.strip())}")
                     if f.file:
-                        parts.append(f"Where: {f.file}:{f.line}" if f.line else f"Where: {f.file}")
+                        where = self.redactor.text(f.file)
+                        parts.append(f"Where: {where}:{f.line}" if f.line else f"Where: {where}")
                     s.add(FollowUp(
-                        summary=summary, detail="\n".join(parts), reviewer=step.node_name,
+                        summary=summary, detail="\n".join(parts)[:_FOLLOW_UP_MAX], reviewer=step.node_name,
                         run_ticket=r.ticket, run_seq=r.seq, step_id=step.id,
                     ))
                 s.commit()

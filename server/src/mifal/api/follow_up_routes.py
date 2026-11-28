@@ -6,6 +6,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi import Path as PathParam
+from sqlalchemy import update as sa_update
 from sqlmodel import Session, col, select
 
 from ..db import FollowUp
@@ -36,10 +37,15 @@ def _title(summary: str) -> str:
     return title if len(title) <= MAX_NEW_ISSUE_TITLE else title[: MAX_NEW_ISSUE_TITLE - 1] + "…"
 
 
+def _plain(text: str) -> str:
+    """Reviewer text goes into an issue body: no HTML comments, so it cannot pose as a `<!-- mifal:` marker."""
+    return text.replace("<!--", "<! --")
+
+
 def _body(row: FollowUp) -> str:
-    lines = [" ".join(row.summary.split()), ""]
+    lines = [_plain(" ".join(row.summary.split())), ""]
     if row.detail:
-        lines += [row.detail, ""]
+        lines += [_plain(row.detail), ""]
     lines += [
         f"- Created: {_iso(row)}",
         f"- Found by: {row.reviewer or 'reviewer'} in run {row.run_ticket}/{row.run_seq}"
@@ -80,16 +86,24 @@ def close_follow_up(follow_up_id: FollowUpParam, request: Request) -> FollowUpVi
 
 @router.post("/follow-ups/{follow_up_id}/ticket")
 async def ticket_from_follow_up(follow_up_id: FollowUpParam, request: Request) -> CreatedIssue:
-    """Opens a Backlog issue prefilled from the item, then marks it `ticket`; a GitHub failure leaves it pending."""
+    """Opens a Backlog issue prefilled from the item and marks it `ticket`. The item is claimed first, so a double
+    click opens one issue; a GitHub failure puts it back to pending."""
     ctx = ctx_of(request)
     with Session(ctx.engine) as s:
         row = _pending(s, follow_up_id)
         title, body = _title(row.summary), _body(row)
-    created = await create_ticket(ctx, CreateIssueRequest(title=title, body=body))
-    with Session(ctx.engine) as s:
-        row = s.get(FollowUp, follow_up_id)
-        if row is not None:
-            row.status, row.ticket_number, row.ticket_url = "ticket", created.number, created.url
-            s.add(row)
+        claim = sa_update(FollowUp).where(col(FollowUp.id) == follow_up_id, col(FollowUp.status) == "pending").values(status="ticket")
+        if s.exec(claim).rowcount != 1:  # type: ignore[attr-defined]
+            raise HTTPException(409, f"follow-up {follow_up_id} is already taken")
+        s.commit()
+    try:
+        created = await create_ticket(ctx, CreateIssueRequest(title=title, body=body))
+    except BaseException:
+        with Session(ctx.engine) as s:
+            s.exec(sa_update(FollowUp).where(col(FollowUp.id) == follow_up_id).values(status="pending"))  # type: ignore[call-overload]
             s.commit()
+        raise
+    with Session(ctx.engine) as s:
+        s.exec(sa_update(FollowUp).where(col(FollowUp.id) == follow_up_id).values(ticket_number=created.number, ticket_url=created.url))  # type: ignore[call-overload]
+        s.commit()
     return created

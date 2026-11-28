@@ -45,9 +45,8 @@ def test_nice_to_have_findings_are_saved_once(tmp_path):
         n = h.issue()
         await h.run_to_idle()
         saved = code_review_rows(h.engine)
-        # the review loop runs the reviewer once per pass: one item per step, never two in the same step
-        assert {r.summary for r in saved} == {"Rename the helper"}
-        assert len({r.step_id for r in saved}) == len(saved)
+        # the review loop runs the reviewer once per pass but re-reports the same item: saved once per run
+        assert [r.summary for r in saved] == ["Rename the helper"]
         row = saved[0]
         assert (row.status, row.run_ticket, row.run_seq, row.reviewer) == ("pending", str(n), 1, "Code review")
         assert "load_x" in row.detail and "a.py:3" in row.detail and row.created_at is not None
@@ -56,6 +55,7 @@ def test_nice_to_have_findings_are_saved_once(tmp_path):
         step = next(s for s in rec.steps if s.node_name == "Code review")
         ex = executor.RunExecutor.__new__(executor.RunExecutor)
         ex.record, ex.env = rec, type("E", (), {"engine": h.engine})()
+        ex.redactor = executor.redactor_for({})
         ex._save_follow_ups(step, VerdictOutput.model_validate(NICE["structured"]))
         assert len(code_review_rows(h.engine)) == len(saved)
 

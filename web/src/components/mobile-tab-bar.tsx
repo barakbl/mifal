@@ -23,18 +23,18 @@ export function MobileTabBar() {
       data-testid="mobile-tab-bar"
       className="fixed inset-x-0 bottom-0 z-40 border-t bg-background/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-md supports-[backdrop-filter]:bg-background/80 md:hidden"
     >
-      <ul className="mx-auto grid h-14 max-w-md" style={{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }}>
+      <ul className="mx-auto flex h-14 max-w-md overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {items.map((item) => {
           const active = item.key === section
           const Icon = item.icon
           return (
-            <li key={item.key} className="contents">
+            <li key={item.key} className="flex min-w-[3.75rem] flex-1">
               <Link
                 to={item.to}
                 aria-current={active ? 'page' : undefined}
                 data-testid={`tab-${item.key === 'overview' ? 'repos' : item.key}`}
                 className={cn(
-                  'relative flex min-h-11 min-w-0 flex-col items-center justify-center gap-0.5 px-0.5 text-[10.5px] font-medium outline-none transition-colors focus-visible:bg-muted',
+                  'relative flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-0.5 text-[10.5px] font-medium outline-none transition-colors focus-visible:bg-muted',
                   active ? 'text-foreground' : 'text-muted-foreground active:bg-muted',
                 )}
               >
@@ -43,7 +43,7 @@ export function MobileTabBar() {
                   <Icon className={cn('size-5', active && 'text-brand')} />
                   {item.badge ? <NavBadge count={item.badge} className="absolute -top-1.5 left-3" /> : null}
                 </span>
-                <span className="max-w-full truncate">{item.label}</span>
+                <span title={item.label} className="max-w-full truncate">{item.label}</span>
               </Link>
             </li>
           )
