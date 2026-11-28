@@ -10,6 +10,7 @@ import type {
   WorkflowChatRequest, WorkflowChatResponse,
   GrillFinishRequest, GrillFinishResponse, GrillQuestionsRequest, GrillQuestionsResponse, GrillResearchRequest, GrillResearchResponse,
   UpdateIssueRequest,
+  Skill, SkillDetail, SkillImportPreview, SkillImportRequest, SkillImportResult, SkillSource, UpdateSkillRequest,
   WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo,
   DashboardParams, DashboardResponse,
   BrainApproveRequest, BrainView, EntryHit, EnvCandidate, ExploreRequest, KnowledgeItem, KnowledgePrResult, KnowledgeView, LogsParams, LogsView, RepoProfileView, UpdateKnowledgeRequest,
@@ -80,6 +81,13 @@ export const api = {
   applyUpdate: (force: boolean, restart = false) => req<UpdateState>('POST', '/api/update/apply', { force, restart }),
   getMachineDoctor: () => req<DoctorReport>('GET', '/api/doctor'),
   // ---- global: workflow types (phase 4)
+  // ---- skills library
+  listSkills: () => req<Skill[]>('GET', '/api/skills'),
+  getSkill: (id: string) => req<SkillDetail>('GET', `/api/skills/${enc(id)}`),
+  previewSkillImport: (body: SkillSource) => req<SkillImportPreview>('POST', '/api/skills/import/preview', body),
+  importSkills: (body: SkillImportRequest) => req<SkillImportResult>('POST', '/api/skills/import', body),
+  updateSkill: (id: string, body: UpdateSkillRequest) => req<Skill>('PATCH', `/api/skills/${enc(id)}`, body),
+  deleteSkill: (id: string) => req<void>('DELETE', `/api/skills/${enc(id)}`),
   listWorkflowTypes: () => req<WorkflowType[]>('GET', '/api/workflow-types'),
   /** phase 5: templates of one type (or all), from seeds/templates/<type>/*.yaml */
   listWorkflowTemplates: (type?: string) =>
@@ -276,6 +284,8 @@ export const qk = {
   fsComplete: (prefix: string) => ['fs', 'complete', prefix] as const,
   fsInspect: (path: string) => ['fs', 'inspect', path] as const,
   workflowTypes: ['workflow-types'] as const,
+  skills: ['skills'] as const,
+  skill: (id: string) => ['skills', id] as const,
   /** phase 5 */
   workflowTemplates: (type?: string) => ['workflow-templates', type ?? '*'] as const,
   // per repo

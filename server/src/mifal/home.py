@@ -62,6 +62,9 @@ def home_engine(home: Home | Path) -> Engine:
             engine = make_engine(Home(root).db_path)
             create_home_tables(engine)
             _seed_builtin_types(engine)
+            from .skills import seed_builtin_skills  # skills imports this module
+
+            seed_builtin_skills(engine)
             _engines[root] = engine
         return engine
 

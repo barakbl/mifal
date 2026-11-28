@@ -9,11 +9,13 @@ interface Props {
   onOpenChange: (open: boolean) => void
   title: string
   description?: string
+  /** a larger dialog on desktop (lists, long text) */
+  wide?: boolean
   children: React.ReactNode
 }
 
 /** Centered dialog on desktop, bottom drawer on mobile. */
-export function ResponsiveModal({ open, onOpenChange, title, description, children }: Props) {
+export function ResponsiveModal({ open, onOpenChange, title, description, wide, children }: Props) {
   const isMobile = useIsMobile()
   if (isMobile) {
     return (
@@ -30,7 +32,7 @@ export function ResponsiveModal({ open, onOpenChange, title, description, childr
   }
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="gap-5 p-5 sm:max-w-md">
+      <DialogContent className={wide ? 'max-h-[90dvh] gap-5 overflow-y-auto p-5 sm:max-w-2xl' : 'gap-5 p-5 sm:max-w-md'}>
         <DialogHeader>
           <DialogTitle className="text-base">{title}</DialogTitle>
           {description && <DialogDescription>{description}</DialogDescription>}

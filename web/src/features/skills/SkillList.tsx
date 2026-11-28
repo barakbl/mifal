@@ -1,0 +1,71 @@
+import { ChevronRightIcon, GitBranchIcon, HardDriveIcon, LockIcon, TriangleAlertIcon } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
+import type { Skill } from '@/lib/api/types'
+import { SkillIcon } from './SkillIcon'
+
+/** "owner/repo/path", the folder on this machine, or "Built in". */
+export function sourceText(s: Pick<Skill, 'source_kind' | 'source'>): string {
+  if (s.source_kind === 'builtin') return 'Built in'
+  if (s.source_kind === 'github') return [s.source.repo, s.source.path].filter(Boolean).join('/')
+  return s.source.path ?? 'This machine'
+}
+
+export function SourceBadge({ skill }: { skill: Pick<Skill, 'source_kind' | 'source'> }) {
+  const Icon = skill.source_kind === 'github' ? GitBranchIcon : skill.source_kind === 'builtin' ? LockIcon : HardDriveIcon
+  const text = sourceText(skill)
+  return (
+    <span className="inline-flex min-w-0 items-center gap-1 text-xs text-muted-foreground" title={text}>
+      <Icon aria-hidden className="size-3 shrink-0" />
+      <span className="truncate">{skill.source_kind === 'github' ? text : skill.source_kind === 'builtin' ? 'Built in' : 'This machine'}</span>
+    </span>
+  )
+}
+
+export function RiskBadges({ risks, max = 3 }: { risks: string[]; max?: number }) {
+  if (risks.length === 0) return null
+  return (
+    <>
+      {risks.slice(0, max).map((r) => (
+        <Badge key={r} variant="outline" data-testid="skill-risk" className="max-w-full gap-1 border-amber-500/40 text-amber-700 dark:text-amber-400">
+          <TriangleAlertIcon aria-hidden className="size-3 shrink-0" />
+          <span className="truncate">{r}</span>
+        </Badge>
+      ))}
+      {risks.length > max && <Badge variant="outline" title={risks.slice(max).join(', ')}>+{risks.length - max}</Badge>}
+    </>
+  )
+}
+
+export function SkillList({ skills, onOpen }: { skills: Skill[]; onOpen: (id: string) => void }) {
+  return (
+    <ul className="space-y-2" data-testid="skill-list">
+      {skills.map((s) => (
+        <li key={s.id}>
+          <button
+            type="button"
+            data-testid="skill-row"
+            onClick={() => onOpen(s.id)}
+            className="flex w-full items-start gap-3 rounded-xl border bg-card p-4 text-left outline-none transition-colors hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50 max-md:min-h-11"
+          >
+            <span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-lg bg-muted text-foreground">
+              <SkillIcon name={s.icon} className="size-5" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span className="font-medium break-words">{s.label}</span>
+                <Badge variant="secondary" data-testid="skill-version">{s.builtin ? 'Built in' : `v${s.current_version}`}</Badge>
+                {!s.active && <Badge variant="outline" data-testid="skill-inactive" className="text-muted-foreground">Inactive</Badge>}
+              </span>
+              {s.purpose && <span className="mt-1 line-clamp-2 block text-sm text-muted-foreground">{s.purpose}</span>}
+              <span className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                <SourceBadge skill={s} />
+                <RiskBadges risks={s.risks} />
+              </span>
+            </span>
+            <ChevronRightIcon aria-hidden className="mt-2 size-4 shrink-0 text-muted-foreground" />
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
+}

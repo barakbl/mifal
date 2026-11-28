@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+import asyncio
+from contextlib import contextmanager
+from typing import Annotated, Iterator
 
 from pydantic import BaseModel
 from fastapi import APIRouter, HTTPException, Query, Request, Response
@@ -16,8 +18,11 @@ from .. import home as home_mod
 from .. import hub as hub_mod
 from .. import templates as templates_mod
 from .. import dashboard as dashboard_mod
+from .. import skills as skills_mod
+from ..runtime.ports import GitHubError
 from ..self_update import SelfUpdater
 from ..schemas import (
+    SKILL_ID_PATTERN,
     TYPE_ID_PATTERN,
     AddRepoRequest,
     AddRepoResult,
@@ -32,7 +37,14 @@ from ..schemas import (
     PathInspection,
     RepoList,
     RepoSummary,
+    SkillDetail,
+    SkillImportPreview,
+    SkillImportRequest,
+    SkillImportResult,
+    SkillSource,
+    SkillView,
     UpdateRepoRequest,
+    UpdateSkillRequest,
     UpdateState,
     UpdateWorkflowTypeRequest,
     WorkflowTemplateInfo,
@@ -42,6 +54,7 @@ from .deps import ApiError, RepoParam, get_hub
 from .sse import SSE_HEADERS, event_stream
 
 TypeIdParam = Annotated[str, PathParam(pattern=TYPE_ID_PATTERN)]
+SkillIdParam = Annotated[str, PathParam(pattern=SKILL_ID_PATTERN)]
 
 router = APIRouter(prefix="/api")
 
@@ -169,6 +182,57 @@ def delete_workflow_type(type_id: TypeIdParam, request: Request) -> Response:
     except home_mod.TypeNotFound as exc:
         raise HTTPException(404, str(exc)) from exc
     _types_changed(request)
+    return Response(status_code=204)
+
+
+# -- skills library (docs/skills.md) ---------------------------------------------------------------
+
+
+@contextmanager
+def _skill_errors() -> Iterator[None]:
+    """SkillError carries its status; a failed GitHub call is a bad gateway (404 when the repo or ref is missing)."""
+    try:
+        yield
+    except skills_mod.SkillError as exc:
+        raise ApiError(exc.status, str(exc), exc.reason) from exc
+    except GitHubError as exc:
+        raise ApiError(404 if "HTTP 404" in str(exc) else 502, str(exc), "github_error") from exc
+
+
+@router.get("/skills")
+def list_skills(request: Request) -> list[SkillView]:
+    return skills_mod.list_skills(get_hub(request).home)
+
+
+@router.post("/skills/import/preview")
+async def preview_skill_import(body: SkillSource, request: Request) -> SkillImportPreview:
+    """What a source contains: every folder with a SKILL.md, with its frontmatter name and description."""
+    with _skill_errors():
+        return await asyncio.to_thread(skills_mod.preview_import, get_hub(request).home, body)
+
+
+@router.post("/skills/import")
+async def import_skills(body: SkillImportRequest, request: Request) -> SkillImportResult:
+    with _skill_errors():
+        return await skills_mod.import_skills(get_hub(request).home, body.source, body.picks)
+
+
+@router.get("/skills/{skill_id}")
+def get_skill(skill_id: SkillIdParam, request: Request) -> SkillDetail:
+    with _skill_errors():
+        return skills_mod.get_skill(get_hub(request).home, skill_id)
+
+
+@router.patch("/skills/{skill_id}")
+def update_skill(skill_id: SkillIdParam, body: UpdateSkillRequest, request: Request) -> SkillView:
+    with _skill_errors():
+        return skills_mod.update_skill(get_hub(request).home, skill_id, body)
+
+
+@router.delete("/skills/{skill_id}", status_code=204)
+def delete_skill(skill_id: SkillIdParam, request: Request) -> Response:
+    with _skill_errors():
+        skills_mod.delete_skill(get_hub(request).home, skill_id)
     return Response(status_code=204)
 
 

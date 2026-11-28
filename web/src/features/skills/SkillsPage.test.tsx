@@ -1,0 +1,247 @@
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { renderApp, stubMatchMedia } from '@/features/repos/testUtils'
+import { api } from '@/lib/api/client'
+import type { Skill, SkillDetail, SkillImportPreview } from '@/lib/api/types'
+import SkillsPage from './SkillsPage'
+
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
+vi.mock('@/lib/api/client', async (orig) => {
+  const mod = await orig<typeof import('@/lib/api/client')>()
+  return {
+    ...mod,
+    api: {
+      listRepos: vi.fn(), listSkills: vi.fn(), getSkill: vi.fn(), previewSkillImport: vi.fn(), importSkills: vi.fn(),
+      updateSkill: vi.fn(), deleteSkill: vi.fn(),
+    },
+  }
+})
+const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
+
+const GRILL: Skill = {
+  id: 'grill-me', name: 'grill-me', source_kind: 'builtin', source: {}, label: 'Grill me', icon: 'flame',
+  purpose: 'Interviews you with probing questions.', when_to_use: 'When an idea is vague.', does: ['asks questions'], risks: [],
+  model: null, effort: null, budget_usd: 0.5, allowed_tools: [], priority: 0, builtin: true, current_version: 0, pin: null,
+  active: false, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+}
+const TIDY: Skill = {
+  ...GRILL, id: 'tidy-notes', name: 'Tidy Notes', source_kind: 'github', source: { repo: 'acme/skills', path: 'skills/tidy', ref: 'main' },
+  label: 'Tidy notes', icon: 'file-text', purpose: 'Tidies your notes.', when_to_use: 'After a meeting.', does: ['edits files'],
+  risks: ['runs run.sh', 'fetches URLs'], builtin: false, current_version: 2, pin: 'abcdef0123456789',
+}
+const TIDY_DETAIL: SkillDetail = {
+  ...TIDY,
+  files: [{ path: 'SKILL.md', size: 120 }, { path: 'notes/ref.md', size: 2048 }, { path: 'run.sh', size: 30 }],
+  skill_md: '---\nname: Tidy Notes\ndescription: Tidies your notes\n---\n\n# Tidy heading\n\nTidy the notes.\n',
+  versions: [{ version: 1, pin: 'a'.repeat(40), imported_at: '2026-01-01T00:00:00Z' }, { version: 2, pin: 'abcdef0123456789', imported_at: '2026-01-02T00:00:00Z' }],
+}
+const PREVIEW: SkillImportPreview = {
+  candidates: [
+    { path: 'skills/tidy', name: 'Tidy Notes', description: 'Tidies your notes', already_imported: null, origin: '' },
+    { path: 'skills/pdf', name: 'pdf-filler', description: 'Fills in PDF forms', already_imported: 'pdf-filler', origin: '' },
+  ],
+  ref: 'main', sha: '1'.repeat(40), notes: [],
+}
+
+function renderPage() {
+  return renderApp(<SkillsPage />, { path: '/skills', route: '/skills' })
+}
+
+describe('SkillsPage', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    stubMatchMedia()
+    m.listRepos.mockResolvedValue({ repos: [], last_repo: null })
+    m.listSkills.mockResolvedValue([GRILL, TIDY])
+    m.getSkill.mockResolvedValue(TIDY_DETAIL)
+  })
+
+  it('lists the library: label, source, version, risk badges and Inactive', async () => {
+    renderPage()
+    const rows = await screen.findAllByTestId('skill-row')
+    expect(rows).toHaveLength(2)
+    expect(within(rows[0]).getByText('Grill me')).toBeInTheDocument()
+    expect(within(rows[0]).getByText('Built in', { selector: '[data-testid="skill-version"]' })).toBeInTheDocument()
+    const tidy = rows[1]
+    expect(within(tidy).getByText('Tidy notes')).toBeInTheDocument()
+    expect(within(tidy).getByText('acme/skills/skills/tidy')).toBeInTheDocument()
+    expect(within(tidy).getByTestId('skill-version')).toHaveTextContent('v2')
+    expect(within(tidy).getAllByTestId('skill-risk').map((b) => b.textContent)).toEqual(['runs run.sh', 'fetches URLs'])
+    expect(screen.getAllByTestId('skill-inactive')).toHaveLength(2)
+    expect(screen.getByRole('tab', { name: 'Library' })).toBeInTheDocument()
+    expect(screen.queryByTestId('skills-empty')).not.toBeInTheDocument()
+  })
+
+  it('shows the empty state next to the built-in when nothing is imported', async () => {
+    m.listSkills.mockResolvedValue([GRILL])
+    renderPage()
+    expect(await screen.findByTestId('skills-empty')).toHaveTextContent('No imported skills yet')
+    expect(screen.getAllByTestId('skill-row')).toHaveLength(1)
+  })
+
+  it('shows a load error with a retry', async () => {
+    m.listSkills.mockRejectedValueOnce(new Error('boom'))
+    renderPage()
+    expect(await screen.findByRole('alert')).toHaveTextContent('boom')
+    await userEvent.click(screen.getByRole('button', { name: /retry/i }))
+    expect(await screen.findAllByTestId('skill-row')).toHaveLength(2)
+  })
+
+  it('opens the detail: summary, file tree and the SKILL.md as markdown', async () => {
+    renderPage()
+    await userEvent.click((await screen.findAllByTestId('skill-row'))[1])
+    const detail = await screen.findByTestId('skill-detail')
+    expect(m.getSkill).toHaveBeenCalledWith('tidy-notes')
+    expect(within(detail).getByLabelText('Label')).toHaveValue('Tidy notes')
+    expect(within(detail).getByLabelText('What it is for')).toHaveValue('Tidies your notes.')
+    expect(within(detail).getByLabelText('Risk flags')).toHaveValue('runs run.sh\nfetches URLs')
+    expect(within(detail).getByTestId('skill-source')).toHaveTextContent('acme/skills/skills/tidy @ main')
+    const files = within(detail).getByTestId('skill-files')
+    expect(within(files).getByText('notes')).toBeInTheDocument()
+    expect(within(files).getByText('ref.md')).toBeInTheDocument()
+    expect(within(files).getByText('2.0 KB')).toBeInTheDocument()
+    expect(within(detail).getByTestId('skill-md')).toHaveTextContent('Tidy heading')
+    expect(within(detail).getByTestId('skill-md')).not.toHaveTextContent('description: Tidies')
+  })
+
+  it('edits and saves the summary fields', async () => {
+    m.updateSkill.mockResolvedValue({ ...TIDY, label: 'Notes' })
+    renderPage()
+    await userEvent.click((await screen.findAllByTestId('skill-row'))[1])
+    const detail = await screen.findByTestId('skill-detail')
+    const save = within(detail).getByRole('button', { name: 'Save' })
+    expect(save).toBeDisabled()
+    const label = within(detail).getByLabelText('Label')
+    await userEvent.clear(label)
+    await userEvent.type(label, 'Notes')
+    await userEvent.click(within(detail).getByRole('button', { name: 'asks questions' }))
+    const risks = within(detail).getByLabelText('Risk flags')
+    await userEvent.clear(risks)
+    await userEvent.type(risks, 'only one')
+    expect(save).toBeEnabled()
+    await userEvent.click(save)
+    await waitFor(() => expect(m.updateSkill).toHaveBeenCalledWith('tidy-notes', {
+      label: 'Notes', icon: 'file-text', purpose: 'Tidies your notes.', when_to_use: 'After a meeting.',
+      does: ['edits files', 'asks questions'], risks: ['only one'],
+    }))
+  })
+
+  it('blocks an empty label and an invalid icon name', async () => {
+    renderPage()
+    await userEvent.click((await screen.findAllByTestId('skill-row'))[1])
+    const detail = await screen.findByTestId('skill-detail')
+    await userEvent.clear(within(detail).getByLabelText('Label'))
+    expect(within(detail).getByRole('button', { name: 'Save' })).toBeDisabled()
+    await userEvent.type(within(detail).getByLabelText('Label'), 'Ok')
+    await userEvent.clear(within(detail).getByLabelText('Icon'))
+    await userEvent.type(within(detail).getByLabelText('Icon'), 'not valid!')
+    expect(within(detail).getByRole('button', { name: 'Save' })).toBeDisabled()
+  })
+
+  it('deletes after a confirmation, and offers no delete for the built-in', async () => {
+    m.deleteSkill.mockResolvedValue(undefined)
+    renderPage()
+    const rows = await screen.findAllByTestId('skill-row')
+    m.getSkill.mockImplementation(async (id: string) => (id === 'grill-me' ? { ...GRILL, files: [], skill_md: '', versions: [] } : TIDY_DETAIL))
+    await userEvent.click(rows[0])
+    const grill = await screen.findByTestId('skill-detail')
+    expect(within(grill).queryByRole('button', { name: /delete/i })).not.toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('skill-detail')).not.toBeInTheDocument())
+
+    await userEvent.click(screen.getAllByTestId('skill-row')[1])
+    const detail = await screen.findByTestId('skill-detail')
+    await userEvent.click(within(detail).getByRole('button', { name: 'Delete' }))
+    expect(m.deleteSkill).not.toHaveBeenCalled()
+    await userEvent.click(within(detail).getByRole('button', { name: 'Delete for good' }))
+    await waitFor(() => expect(m.deleteSkill.mock.calls[0][0]).toBe('tidy-notes'))
+    await waitFor(() => expect(screen.queryByTestId('skill-detail')).not.toBeInTheDocument())
+  })
+
+  describe('import dialog', () => {
+    async function openDialog() {
+      renderPage()
+      await screen.findAllByTestId('skill-row')
+      await userEvent.click(screen.getByTestId('skills-import'))
+      return screen.findByTestId('import-dialog')
+    }
+
+    it('lists a GitHub source, picks, shows progress and then the result', async () => {
+      m.previewSkillImport.mockResolvedValue(PREVIEW)
+      let finish: (v: unknown) => void = () => {}
+      m.importSkills.mockReturnValue(new Promise((r) => { finish = r }))
+      const dialog = await openDialog()
+      expect(within(dialog).getByTestId('import-tab-github')).toBeInTheDocument()
+      expect(within(dialog).getByTestId('import-tab-local')).toHaveTextContent('From this machine')
+      expect(within(dialog).getByTestId('import-submit')).toBeDisabled()
+      await userEvent.type(within(dialog).getByLabelText('GitHub URL'), 'https://github.com/acme/skills')
+      await userEvent.click(within(dialog).getByRole('button', { name: /list skills/i }))
+      expect(m.previewSkillImport).toHaveBeenCalledWith({ kind: 'github', url: 'https://github.com/acme/skills' })
+      const list = await within(dialog).findByTestId('import-candidates')
+      expect(within(list).getByText('Fills in PDF forms')).toBeInTheDocument()
+      expect(within(list).getByText('already imported')).toBeInTheDocument()
+      await userEvent.click(within(list).getByLabelText('Tidy Notes'))
+      expect(within(dialog).getByText('1 of 2 selected')).toBeInTheDocument()
+      await userEvent.click(within(dialog).getByTestId('import-submit'))
+      expect(m.importSkills).toHaveBeenCalledWith({ source: { kind: 'github', url: 'https://github.com/acme/skills' }, picks: ['skills/tidy'] })
+      expect(await within(dialog).findByTestId('import-progress')).toHaveTextContent('writing the summaries')
+      expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled()
+      finish({ imported: [TIDY], unchanged: [], failed: [{ path: 'skills/pdf', error: 'too many files' }] })
+      const result = await within(dialog).findByTestId('import-result')
+      expect(result).toHaveTextContent('Imported Tidy notes')
+      expect(within(result).getByTestId('import-failed')).toHaveTextContent('skills/pdf: too many files')
+      expect(within(dialog).queryByTestId('import-progress')).not.toBeInTheDocument()
+    })
+
+    it('select all picks every candidate', async () => {
+      m.previewSkillImport.mockResolvedValue(PREVIEW)
+      const dialog = await openDialog()
+      await userEvent.type(within(dialog).getByLabelText('GitHub URL'), 'acme/skills{Enter}')
+      await within(dialog).findByTestId('import-candidates')
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Select all' }))
+      expect(within(dialog).getByText('2 of 2 selected')).toBeInTheDocument()
+      expect(within(dialog).getByTestId('import-submit')).toHaveTextContent('Import 2')
+    })
+
+    it('"From this machine" scans on its own and imports the picked ones', async () => {
+      m.previewSkillImport.mockResolvedValue({
+        candidates: [{ path: 'skills/mine', name: 'mine', description: 'my own', already_imported: null, origin: 'user' },
+          { path: 'plugins/x/skills/deploy', name: 'deploy', description: 'ships it', already_imported: null, origin: 'toolkit' }],
+        ref: null, sha: null, notes: [],
+      })
+      m.importSkills.mockResolvedValue({ imported: [TIDY], unchanged: [], failed: [] })
+      const dialog = await openDialog()
+      await userEvent.click(within(dialog).getByTestId('import-tab-local'))
+      expect(m.previewSkillImport).toHaveBeenCalledWith({ kind: 'local' })
+      const list = await within(dialog).findByTestId('import-candidates')
+      expect(within(list).getByText('plugin toolkit')).toBeInTheDocument()
+      await userEvent.click(within(list).getByLabelText('deploy'))
+      await userEvent.click(within(dialog).getByTestId('import-submit'))
+      expect(m.importSkills).toHaveBeenCalledWith({ source: { kind: 'local' }, picks: ['plugins/x/skills/deploy'] })
+      expect(await within(dialog).findByTestId('import-result')).toBeInTheDocument()
+    })
+
+    it('shows a source error and an empty source', async () => {
+      m.previewSkillImport.mockRejectedValueOnce(new Error('Only github.com URLs are supported'))
+      const dialog = await openDialog()
+      await userEvent.type(within(dialog).getByLabelText('GitHub URL'), 'https://example.com/a/b{Enter}')
+      expect(await within(dialog).findByTestId('import-error')).toHaveTextContent('Only github.com URLs')
+      m.previewSkillImport.mockResolvedValueOnce({ candidates: [], ref: 'main', sha: 'x', notes: [] })
+      await userEvent.click(within(dialog).getByRole('button', { name: /list skills/i }))
+      expect(await within(dialog).findByTestId('import-empty')).toBeInTheDocument()
+      expect(within(dialog).getByTestId('import-submit')).toBeDisabled()
+    })
+
+    it('shows an import error', async () => {
+      m.previewSkillImport.mockResolvedValue(PREVIEW)
+      m.importSkills.mockRejectedValue(new Error('server down'))
+      const dialog = await openDialog()
+      await userEvent.type(within(dialog).getByLabelText('GitHub URL'), 'acme/skills{Enter}')
+      await userEvent.click(await within(dialog).findByLabelText('Tidy Notes'))
+      await userEvent.click(within(dialog).getByTestId('import-submit'))
+      expect(await within(dialog).findByTestId('import-error')).toHaveTextContent('server down')
+    })
+  })
+})

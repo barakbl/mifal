@@ -15,7 +15,8 @@ UI and engine for every local repo you register. Specs: [`docs/phase1.md`](docs/
 [`docs/chat.md`](docs/chat.md) (drive mifal from a Telegram chat; add other chat services),
 [`docs/research-workflow.md`](docs/research-workflow.md) (deep research: a planner, Einstein or Opus agents, a research document, no PR),
 [`docs/workflows.md`](docs/workflows.md#release-workflow) (the `release` workflow: a CHANGELOG entry for a tag, then the GitHub release).
-[`docs/prod.md`](docs/prod.md) (production verify: the local `.mifal/prod/` deploy script, the Production settings section, agent isolation).
+[`docs/prod.md`](docs/prod.md) (production verify: the local `.mifal/prod/` deploy script, the Production settings section, agent isolation),
+[`docs/skills.md`](docs/skills.md) (the skills library: import from GitHub or this machine, pinned snapshots, agent summary).
 
 ## Install
 
@@ -108,7 +109,8 @@ scripts/           dev.sh, build.sh, install.sh
 
 Per repo, mifal keeps its state under `<repo>/.mifal/` (`config.yaml`, `mifal.db`, `agents/`, `checks/`,
 `workflows/<id>/` with `workflow.yaml`, `versions/v<N>.yaml` and the editor's `.draft.yaml`); the repo registry,
-global settings and workflow types live in `~/.mifal/mifal.db`.
+global settings, workflow types and the skills library live in `~/.mifal/mifal.db` (skill snapshots in
+`~/.mifal/skills/`, see [docs/skills.md](docs/skills.md)).
 
 ### Upgrading to workflows
 

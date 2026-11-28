@@ -15,6 +15,18 @@ FAKE_GITHUB_ENV = "MIFAL_FAKE_GITHUB"
 FAKE_AGENT_ENV = "MIFAL_FAKE_AGENT"
 
 
+def build_agent_runner() -> AgentRunner:
+    """The agent runner for this process: the fake one under `MIFAL_FAKE` / `MIFAL_FAKE_AGENT`, else the SDK one."""
+    fake_agent = os.environ.get(FAKE_AGENT_ENV)
+    if os.environ.get(FAKE_ENV) == "1" or fake_agent:
+        from .agent_fake import FakeAgentRunner
+
+        return FakeAgentRunner(Path(fake_agent) if fake_agent else None)
+    from .agent_sdk import SdkAgentRunner
+
+    return SdkAgentRunner()
+
+
 def build_ports(project: Project, settings: RuntimeSettings) -> Ports:
     fake_all = os.environ.get(FAKE_ENV) == "1"
     fake_github = os.environ.get(FAKE_GITHUB_ENV)
@@ -40,15 +52,7 @@ def build_ports(project: Project, settings: RuntimeSettings) -> Ports:
         else:
             github = None
 
-    agents: AgentRunner
-    if fake_all or fake_agent:
-        from .agent_fake import FakeAgentRunner
-
-        agents = FakeAgentRunner(Path(fake_agent) if fake_agent else None)
-    else:
-        from .agent_sdk import SdkAgentRunner
-
-        agents = SdkAgentRunner()
+    agents = build_agent_runner()
 
     from .checks_runner import ScriptCheckRunner
 

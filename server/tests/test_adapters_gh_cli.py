@@ -349,3 +349,28 @@ def test_other_403_is_not_a_rate_limit(h):
     with pytest.raises(GitHubError, match="HTTP 403") as exc:
         h.client().get_issue(1)
     assert not isinstance(exc.value, GitHubRateLimited)
+
+
+def test_repository_contents_for_the_skills_library(h):
+    import base64
+
+    h.route("repos/acme/widgets/commits/feat/x", {"sha": "c" * 40})
+    h.route("repos/acme/widgets/git/trees/" + "c" * 40 + "?recursive=1", {"truncated": True, "tree": [
+        {"path": "s", "type": "tree", "mode": "040000", "sha": "t1"},
+        {"path": "s/SKILL.md", "type": "blob", "mode": "100644", "sha": "b1", "size": 5},
+        {"path": "s/link", "type": "blob", "mode": "120000", "sha": "b2", "size": 3},
+    ]})
+    h.route("repos/acme/widgets/git/blobs/b1", {"encoding": "base64", "content": base64.b64encode(b"hello").decode()})
+    h.route("repos/acme/widgets/git/blobs/b9", {"encoding": "utf-8", "content": "x"})
+    c = h.client()
+    assert c.get_ref_sha("feat/x") == "c" * 40  # a slash in the ref stays in the path
+    entries, truncated = c.list_tree("c" * 40)
+    assert truncated and [(e.path, e.type, e.mode, e.size) for e in entries] == [
+        ("s", "tree", "040000", 0), ("s/SKILL.md", "blob", "100644", 5), ("s/link", "blob", "120000", 3)]
+    assert c.get_blob("b1") == b"hello"
+    with pytest.raises(GitHubError, match="Unexpected blob"):
+        c.get_blob("b9")
+    with pytest.raises(GitHubError, match="HTTP 404"):
+        c.get_ref_sha("missing")
+    h.route("repos/acme/widgets", {"default_branch": "trunk"})
+    assert c.default_branch() == "trunk"

@@ -1697,3 +1697,36 @@ export interface CleanupTicket {
   number: number
   url: string
 }
+
+// ---- skills library (docs/skills.md)
+export type SkillSourceKind = 'github' | 'local' | 'builtin'
+export type SkillDoes = 'asks questions' | 'edits files' | 'runs scripts' | 'uses the network' | 'reads the repo'
+export const SKILL_DOES: readonly SkillDoes[] = ['asks questions', 'edits files', 'runs scripts', 'uses the network', 'reads the repo']
+export const SKILL_LABEL_MAX = 20
+export interface Skill {
+  id: string; name: string; source_kind: SkillSourceKind
+  /** github: repo, path, ref; local: path; built-in: empty */
+  source: Record<string, string>
+  label: string; icon: string; purpose: string; when_to_use: string
+  does: string[]; risks: string[]
+  model: string | null; effort: Effort | null; budget_usd: number; allowed_tools: string[]; priority: number
+  builtin: boolean; current_version: number; pin: string | null
+  /** always false until scopes exist */
+  active: boolean
+  created_at: string; updated_at: string
+}
+export interface SkillFile { path: string; size: number }
+export interface SkillVersion { version: number; pin: string; imported_at: string }
+export interface SkillDetail extends Skill { files: SkillFile[]; skill_md: string; versions: SkillVersion[] }
+export interface SkillSource {
+  kind: 'github' | 'local'
+  url?: string | null; repo?: string | null; path?: string; ref?: string | null
+}
+export interface SkillCandidate { path: string; name: string; description: string; already_imported: string | null; origin: string }
+export interface SkillImportPreview { candidates: SkillCandidate[]; ref: string | null; sha: string | null; notes: string[] }
+export interface SkillImportRequest { source: SkillSource; picks: string[] }
+export interface SkillImportResult { imported: Skill[]; unchanged: Skill[]; failed: { path: string; error: string }[] }
+export interface UpdateSkillRequest {
+  label?: string; icon?: string; purpose?: string; when_to_use?: string; does?: SkillDoes[]; risks?: string[]
+  priority?: number; model?: string | null; effort?: Effort | null; budget_usd?: number
+}

@@ -33,6 +33,7 @@ const LogsPage = lazy(() => import('@/features/logs/LogsPage'))
 const KnowledgePage = lazy(() => import('@/features/knowledge/KnowledgePage'))
 const DashboardPage = lazy(() => import('@/features/dashboard/DashboardPage'))
 const TogglesPage = lazy(() => import('@/features/toggles/TogglesPage'))
+const SkillsPage = lazy(() => import('@/features/skills/SkillsPage'))
 const GlobalSettingsPage = lazy(() => import('@/features/settings/GlobalSettingsPage'))
 
 const queryClient = new QueryClient({
@@ -89,6 +90,7 @@ const router = createBrowserRouter([
       { path: '/', element: <Suspense fallback={<PageFallback label="Loading repos" />}><OverviewPage /></Suspense> },
       { path: '/dashboard', element: <Suspense fallback={<PageFallback label="Loading dashboard" />}><DashboardPage /></Suspense> },
       { path: '/toggles', element: <Suspense fallback={<PageFallback label="Loading toggles" />}><TogglesPage /></Suspense> },
+      { path: '/skills', element: <Suspense fallback={<PageFallback label="Loading skills" />}><SkillsPage /></Suspense> },
       {
         path: '/settings',
         element: <Suspense fallback={<PageFallback label="Loading settings" />}><GlobalSettingsPage /></Suspense>,
