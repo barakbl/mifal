@@ -107,7 +107,7 @@ export function filterOptions(cards: BoardCard[]): { labels: string[]; assignees
 
 export type CardAction =
   | 'send_ready' | 'move_backlog' | 'move_workflow' | 'cancel_run' | 'retry_scratch' | 'resume' | 'open_github' | 'open_run'
-  | 'open_pr' | 'answer' | 'rerun_reviews' | 'mark_reviewed' | 'unmark_reviewed' | 'close_failed'
+  | 'open_pr' | 'answer' | 'rerun_reviews' | 'mark_reviewed' | 'unmark_reviewed' | 'close_failed' | 'retry_merge'
 
 /** The quick "Mark reviewed" button: a finished, open PR nobody marked yet. Not for a merged PR, and not for a
  * conflicting one (it must be fixed before a review means anything). The board does not know the risk rule. */
@@ -150,6 +150,8 @@ export function availableActions(card: BoardCard, column: BoardColumn | undefine
   if (opts.merge && card.run?.pr && card.run.status === 'succeeded' && card.run.kind !== 'explore' && card.state !== 'closed' && card.merge_state !== 'merged') {
     out.push(card.merge_reviewed ? 'unmark_reviewed' : 'mark_reviewed')
   }
+  // a failed merge stage: start it again for this task (the card's Retry merge)
+  if (opts.merge && card.run?.pr && (card.merge_state === 'merge_failed' || card.merge_state === 'sha_mismatch')) out.push('retry_merge')
   // another workflow can take it over (done issues stay where they finished)
   if (kind !== 'done') out.push('move_workflow')
   if (card.run) out.push('open_run')

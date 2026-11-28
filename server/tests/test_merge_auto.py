@@ -204,3 +204,44 @@ def test_the_conflict_run_comments_that_it_resolved_the_conflict(tmp_path):
                        feedback=FeedbackRef(kind="conflict", pr_number=3, review_id=0, reviewer="m", submitted_at="t"))
     text = feedback_comment(None, record)  # type: ignore[arg-type]
     assert "resolved the merge conflicts with `main`" in text and "addressed the review" not in text
+
+
+def fail_on_red_checks(live, number: int) -> int:
+    pr = seed(live, number, "low")
+    fake(live).set_checks(sha_of(live, pr), [GhCheck(name="test", state="pending")])
+    set_state(live, pr, "unstable")
+    asyncio.run(ctx_of(live).runtime._merge_tick())
+    fake(live).set_check_state(sha_of(live, pr), "test", "failure")
+    wait_for_stages(live)
+    assert merge_manager.stage_records(ctx_of(live).engine)[number]["category"] == "checks"
+    return pr
+
+
+def test_a_tick_leaves_a_failed_stage_alone_while_the_checks_stay_red(live, waits):
+    pr = fail_on_red_checks(live, 95)
+    tick(live)
+    assert state_of(live, pr) == "open" and board_card(live, 95)["merge_state"] == "checks"
+    assert [s["name"] for s in merge_manager.stage_records(ctx_of(live).engine)[95]["steps"]] == ["Rebase", "Checks"]
+
+
+def test_a_tick_retries_once_after_the_checks_turn_green_and_merges(live, waits):
+    pr = fail_on_red_checks(live, 96)
+    fake(live).set_check_state(sha_of(live, pr), "test", "success")  # CI was rerun on the same commit
+    set_state(live, pr, "clean")
+    tick(live)
+    assert state_of(live, pr) == "merged" and board_card(live, 96)["merge_state"] == "merged"
+    record = merge_manager.stage_records(ctx_of(live).engine)[96]
+    assert record["steps"][0]["name"] == "Retry after checks passed" and record["auto_retried_head"] == sha_of(live, pr)
+
+
+def test_a_tick_makes_only_one_automatic_retry_per_head(live, waits):
+    pr = fail_on_red_checks(live, 97)
+    head = sha_of(live, pr)
+    fake(live).set_check_state(head, "test", "success")
+    set_state(live, pr, "clean")
+    record = merge_manager.stage_records(ctx_of(live).engine)[97]
+    merge_manager.write_stage(ctx_of(live).engine, 97, {**record, "auto_retried_head": head})  # it was used
+    tick(live)
+    assert state_of(live, pr) == "open" and board_card(live, 97)["merge_state"] == "merge_failed"
+    assert merge_manager.stage_records(ctx_of(live).engine)[97]["started_at"] == record["started_at"]
+    assert merge(live, 97) == {97: "merged"}  # a person can still retry

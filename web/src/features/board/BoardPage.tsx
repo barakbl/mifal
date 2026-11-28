@@ -30,6 +30,7 @@ import { BoardSkeleton } from './BoardSkeleton'
 import { BoardToolbar } from './BoardToolbar'
 import { BoardCtx, type BoardCtxValue, type PendingConfirm } from './context'
 import { useBoard, useBoardActions } from './hooks'
+import { useRetryMerge } from './merge'
 import { CloseTaskDialog } from './CloseTaskDialog'
 import { IssueCardView } from './IssueCard'
 import { IssuePreviewSheet } from './IssuePreviewSheet'
@@ -226,6 +227,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
   )
 
   // ---- actions ------------------------------------------------------------------------------------------------------
+  const retryMerge = useRetryMerge(workflow)
   const runAction = useCallback(
     (action: CardAction, n: number) => {
       const b = boardRef.current
@@ -241,6 +243,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
         case 'answer': if (card.run?.review) setReviewNumber(n); break
         case 'cancel_run': setConfirm({ kind: 'cancel', number: n }); break
         case 'rerun_reviews': setConfirm({ kind: 'rerun', number: n }); break
+        case 'retry_merge': void retryMerge(n); break
         case 'mark_reviewed': void actions.setReviewed(n, true); break
         case 'unmark_reviewed': void actions.setReviewed(n, false); break
         case 'retry_scratch': void actions.retry(n, 'scratch'); break
@@ -252,7 +255,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
         case 'open_github': window.open(card.url, '_blank', 'noopener,noreferrer'); break
       }
     },
-    [actions, openRun],
+    [actions, openRun, retryMerge],
   )
 
   const dnd = !isMobile

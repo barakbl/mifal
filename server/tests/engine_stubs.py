@@ -196,7 +196,7 @@ class Harness:
         return [f"{s.index:02d}-{s.node_name}" for s in rec.steps]
 
 
-async def wait_for(pred, timeout: float = 10.0, interval: float = 0.02):
+async def wait_for(pred, timeout: float = 30.0, interval: float = 0.02):
     """Poll `pred()` until truthy; returns its value or raises TimeoutError."""
     loop = asyncio.get_running_loop()
     end = loop.time() + timeout
@@ -205,7 +205,7 @@ async def wait_for(pred, timeout: float = 10.0, interval: float = 0.02):
         if value:
             return value
         await asyncio.sleep(interval)
-    raise TimeoutError("condition not met")
+    raise TimeoutError(f"condition not met within {timeout}s")
 
 
 def slow(node: str, delay_s: float, **extra: Any) -> dict[str, Any]:

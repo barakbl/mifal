@@ -430,6 +430,9 @@ class RepairOutput(BaseModel):
     env_needed: list[str] = Field(default_factory=list)  # names the user must allow (fix env_vars)
     verified: bool = False  # the repairer ran `command` and it passed
     learnings: list[LearningDraft] = Field(default_factory=list)
+    #: "flake": the failure is intermittent and the check should simply be run again (nothing is fixed);
+    #: "fault": a real problem; "unknown": no statement (also what older outputs mean)
+    verdict: Literal["flake", "fault", "unknown"] = "unknown"
 
 
 class RepairRecord(BaseModel):
@@ -793,6 +796,7 @@ class Activation(BaseModel):
     via_edge: str | None = None
     parents: list[str] = Field(default_factory=list)
     group: str | None = None
+    rerun: Literal["flake"] | None = None  # set when this activation reruns a check after a flake verdict
 
 
 class JoinState(BaseModel):
@@ -868,6 +872,8 @@ class RunRecord(BaseModel):
     explore_mode: Literal["full", "verify"] | None = None
     setup: SetupRecord | None = None
     repairs: dict[str, int] = Field(default_factory=dict)  # target (check node id | SETUP_TARGET) -> repairs run
+    #: check node id -> the failed step that got its one automatic rerun after a flake verdict (at most one per check)
+    flake_reruns: dict[str, str] = Field(default_factory=dict)
     retro: RetroRecord | None = None
     #: `verify` runs only
     verify: VerifyInfo | None = None

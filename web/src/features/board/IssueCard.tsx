@@ -11,7 +11,7 @@ import { formatWaiting, reviewBadgeText } from '@/features/review/lib'
 import { CardMenu } from './CardMenu'
 import { CardVerifyBlock } from './prodVerify'
 import { PendingSpinner } from './PendingSpinner'
-import { MERGE_OUTCOME, MERGE_TONE, isMergeBusy } from './merge'
+import { MERGE_OUTCOME, MERGE_TONE, canRetryMerge, isMergeBusy } from './merge'
 import { useBoardCtx } from './context'
 import { blockerLabel, canMarkReviewed, failReason, isDraggable, isMifalLabel } from './lib'
 
@@ -348,8 +348,8 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
 
       {!overlay && <CardMenu card={card} column={column} className="absolute top-1.5 right-1.5" />}
 
-      {!overlay && (isDone && run?.pr || isFailed || (isReview && review && !review.answered)) && (
-        <div className="flex items-center gap-2 px-3 pb-3 max-md:pb-3.5">
+      {!overlay && (isDone && run?.pr || isFailed || (isReview && review && !review.answered) || (ctx.merge && canRetryMerge(card))) && (
+        <div className="flex flex-wrap items-center gap-2 px-3 pb-3 max-md:pb-3.5">
           {isDone && run?.pr && (
             <a
               href={run.pr.url}
@@ -369,6 +369,11 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
           {isReview && review && !review.answered && (
             <Button size="sm" className="max-md:h-11 max-md:flex-1" data-testid={`answer-${card.number}`} onClick={() => ctx.openReview(card.number)}>
               {review.kind === 'environment' ? <><RotateCcwIcon /> Retry check…</> : <><MessageSquareReplyIcon /> Answer</>}
+            </Button>
+          )}
+          {ctx.merge && canRetryMerge(card) && (
+            <Button variant="outline" size="sm" className="max-md:h-11" data-testid={`retry-merge-${card.number}`} aria-label={`Retry merge of #${card.number}`} onClick={() => ctx.runAction('retry_merge', card.number)}>
+              <GitMergeIcon /> Retry merge
             </Button>
           )}
           {isFailed && (

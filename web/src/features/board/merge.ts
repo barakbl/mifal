@@ -1,4 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useCallback, useRef } from 'react'
+import { toast } from 'sonner'
 import { api, qk } from '@/lib/api/client'
 import type { BoardCard, MergeOutcomeKind, MergeRules } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
@@ -27,6 +29,39 @@ export function useRunMerge(workflow: string) {
       void qc.invalidateQueries({ queryKey: qk.workflowBoard(repo, workflow) })
     },
   })
+}
+
+/** Retry merge on a card: runs the merge manager for that one task (a failed stage on the same head always restarts)
+ * and toasts what the server answered. */
+export function useRetryMerge(workflow: string) {
+  const { mutateAsync } = useRunMerge(workflow)
+  const inFlight = useRef(new Set<number>())
+  return useCallback(
+    async (number: number) => {
+      // A double tap must not start two requests for the same task.
+      if (inFlight.current.has(number)) return
+      inFlight.current.add(number)
+      const id = toast.loading(`Retrying the merge of #${number}…`)
+      try {
+        const res = await mutateAsync(number)
+        const o = res.outcomes.find((x) => x.number === number)
+        if (!o) toast.error(`#${number} could not be merged`, { id, description: 'It has no finished run with an open PR.' })
+        else if (o.outcome === 'merging') toast.success(`Merging #${number} again`, { id, description: 'The card shows Merging, then Merged or Merge failed.' })
+        else if (o.outcome === 'merged') toast.success(`#${number} is merged`, { id })
+        else toast.error(`#${number}: ${MERGE_OUTCOME[o.outcome].label}`, { id, description: o.detail })
+      } catch (e) {
+        toast.error(`Could not retry the merge of #${number}`, { id, description: e instanceof Error ? e.message : undefined })
+      } finally {
+        inFlight.current.delete(number)
+      }
+    },
+    [mutateAsync],
+  )
+}
+
+/** A task whose merge failed: its card offers Retry merge. */
+export function canRetryMerge(card: Pick<BoardCard, 'merge_state'>): boolean {
+  return card.merge_state === 'merge_failed' || card.merge_state === 'sha_mismatch'
 }
 
 export const MERGE_OUTCOME: Record<MergeOutcomeKind, { label: string; tone: 'ok' | 'warn' | 'fail' | 'muted' | 'info' }> = {

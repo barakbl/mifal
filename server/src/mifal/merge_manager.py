@@ -19,6 +19,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy import Engine
@@ -405,6 +406,12 @@ def _decide(
         return out("merged", "The PR is already merged."), False
     if pr.state != "open":
         return None, False
+    if expected_head is not None and pr.head_sha != expected_head:
+        # The stage read the PR a moment ago and saw `expected_head`; this read sees another commit. Judging the new
+        # head here would fail the stage with whatever state that commit has (no checks yet: "unstable"). Wait
+        # instead: the stage's next look sees the new commit and ends with "a new commit arrived", or, right after its
+        # own push, waits for GitHub to show the pushed commit.
+        return out("pending", "The PR head moved while the merge was checked; looking again."), False
     conflicted = pr.mergeable is False or pr.mergeable_state == "dirty"
     if conflicted and not stage:
         if number in conflict_holds(engine):
@@ -498,13 +505,16 @@ def _mismatch(
 
 
 def run(
-    project: Project, engine: Engine, runtime: Any, workflow_id: str, only: int | None = None, bus: Any = None
+    project: Project, engine: Engine, runtime: Any, workflow_id: str, only: int | None = None, bus: Any = None,
+    by_person: bool = False,
 ) -> MergeRunResult:
     """Blocking (GitHub calls): callers use `asyncio.to_thread`. Raises MergeOff, MergeBusy, MergeUnavailable and the
     board's WorkflowNotFound / WorkflowInactive.
 
     Merges nothing itself: a task that passes the gates gets a merge stage (outcome `merging`). `only` is a person
-    pressing Merge on one task, which also retries a stage that failed on the same PR head; the minute tick does not."""
+    pressing Retry merge on one task: a stage that failed on the same PR head is always started again. `by_person` is
+    the dialog's Start merging (no `only`): a failed stage is retried when something changed (`_retry_reason`). The
+    minute tick retries only after the checks went green, once per head."""
     ensure_enabled(project)
     hub = runtime.ports.github
     if hub is None:
@@ -535,7 +545,8 @@ def run(
                                          card.author, project, bus, stage=True)
                     if outcome is not None and outcome.outcome == "merging":
                         outcome = _queue_stage(hub, engine, runtime, workflow_id, card.number, card_run.pr.number,
-                                               card_run.seq, level, card.author, explicit=only is not None)
+                                               card_run.seq, level, card.author,
+                                               source="task" if only is not None else "dialog" if by_person else "tick")
             except GitHubError as exc:
                 outcome = MergeOutcome(number=card.number, pr=card_run.pr.number, outcome="error",
                                        detail=str(exc)[:300])
@@ -575,22 +586,27 @@ def train_hold(runtime: Any, number: int) -> str | None:
 
 def _queue_stage(
     hub: GitHub, engine: Engine, runtime: Any, workflow_id: str, number: int, pr_number: int, run_seq: int, level: str,
-    author: str | None, *, explicit: bool,
+    author: str | None, *, source: str,
 ) -> MergeOutcome:
-    """Start the task's merge stage. A stage that already failed on this PR head is not started again by the minute
-    tick (it would fail the same way, and the Coder is not free): a person retries it from the board."""
+    """Start the task's merge stage. A stage that already failed on this PR head is started again when `source` allows
+    it (`_retry_reason`); otherwise the outcome says why it was not (it would fail the same way, and the Coder is not
+    free). `source`: "task" (Retry merge on the card: always), "dialog" (Start merging) or "tick" (the minute loop)."""
     from .merge_stage import StageRequest
 
     head = hub.get_pr(pr_number).head_sha
     previous = stage_records(engine).get(number)
-    if not explicit and previous is not None and previous.get("status") == "failed" and previous.get("head") == head:
-        return MergeOutcome(number=number, pr=pr_number, outcome="merge_failed",
-                            detail=str(previous.get("detail") or "The last merge failed."))
+    retry: str | None = None
+    if previous is not None and previous.get("status") == "failed" and previous.get("head") == head:
+        retry, skipped = _retry_reason(hub, previous, head, source)
+        if skipped is not None:
+            return MergeOutcome(number=number, pr=pr_number, outcome="merge_failed", detail=skipped)
     request = StageRequest(number=number, pr=pr_number, workflow_id=workflow_id, run_seq=run_seq, level=level,
-                           author=author, head=head)
+                           author=author, head=head, retry=retry)
     write_stage(engine, number, {
         "status": "running", "pr": pr_number, "head": head, "detail": "Starting the merge.", "category": None,
         "steps": [], "started_at": now_iso(), "finished_at": None,
+        # once per head: the tick's retry after a green rerun survives the new record
+        "auto_retried_head": head if source == "tick" and retry else (previous or {}).get("auto_retried_head"),
     })
     if not runtime.queue_merge_stage(request):
         write_stage(engine, number, previous)
@@ -598,6 +614,51 @@ def _queue_stage(
                             detail="The runtime is not running, so the merge could not start.")
     return MergeOutcome(number=number, pr=pr_number, outcome="merging",
                         detail="Merging: rebases if needed, waits for the GitHub checks, then merges.")
+
+
+def _ts(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _retry_reason(hub: GitHub, previous: dict[str, Any], head: str, source: str) -> tuple[str | None, str | None]:
+    """A stage failed on this PR head. (the name of the stage's first step when it is started again, None) or (None,
+    why it is not). A per-task retry always runs; a green rerun of the checks (the failure was `checks` or `timeout`)
+    retries from the dialog and, once per head, from the tick; the dialog also retries when a check ran after the
+    failure."""
+    if source == "task":
+        return "Retry merge", None
+    category = previous.get("category")
+    checks = hub.list_checks(head)
+    green = category in ("checks", "timeout") and bool(checks) and all(c.state == "success" for c in checks)
+    if green and source == "tick" and previous.get("auto_retried_head") == head:
+        return None, str(previous.get("detail") or "The last merge failed.")  # the one automatic retry is used up
+    if green:
+        return "Retry after checks passed", None
+    if source == "tick":
+        return None, str(previous.get("detail") or "The last merge failed.")
+    failed_at = _ts(previous.get("finished_at"))
+    newest = max((t for t in (_ts(c.completed_at) for c in checks) if t is not None), default=None)
+    if newest is not None and failed_at is not None and newest > failed_at:
+        return "Retry after new checks", None
+    title = _stage_title(category)
+    if category in ("checks", "timeout"):
+        why = ("checks still failing" if any(c.state == "failure" for c in checks) else
+               "checks still running" if any(c.state == "pending" for c in checks) else "no new checks since")
+    else:
+        why = "nothing changed since"
+    return None, f"Not retried: failed on this commit ({title}); {why}. Retry merge on the card starts it anyway."
+
+
+def _stage_title(category: Any) -> str:
+    from .merge_stage import _CATEGORY_TITLE
+
+    return _CATEGORY_TITLE.get(str(category), _CATEGORY_TITLE["error"])
 
 
 def _announce(gh: GitHub, outcome: MergeOutcome) -> None:

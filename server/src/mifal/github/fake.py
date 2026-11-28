@@ -366,6 +366,7 @@ class FakeGitHub:
             for c in s.checks.get(sha, []):
                 if c.name == name:
                     c.state = state  # type: ignore[assignment]
+                    c.completed_at = "" if state == "pending" else datetime.now(timezone.utc).isoformat()
                     return
             raise GitHubError(f"no check {name} on {sha}")
 

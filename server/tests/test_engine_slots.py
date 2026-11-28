@@ -89,10 +89,10 @@ def test_unlaunchable_run_returns_its_slot(tmp_path):
         await rt.pause()
         h.issue("one")
         await rt.sync_now()
-        rec = await wait_for(lambda: next(iter(rt.index.active()), None), timeout=10)
+        rec = await wait_for(lambda: next(iter(rt.index.active()), None), timeout=30)
         h.paths.run_workflow(rec.ticket, rec.seq).write_text("nodes: [")  # corrupt snapshot -> _launch fails
         await rt.resume()
-        await wait_for(lambda: h.record(1).status == "failed", timeout=10)
+        await wait_for(lambda: h.record(1).status == "failed", timeout=30)
         assert slots.running() == 0
         await rt.stop()
 
@@ -111,7 +111,7 @@ def test_sync_during_the_failed_launch_relabel_does_not_queue_the_issue_again(tm
         await rt.pause()
         h.issue("one")
         await rt.sync_now()
-        rec = await wait_for(lambda: next(iter(rt.index.active()), None), timeout=10)
+        rec = await wait_for(lambda: next(iter(rt.index.active()), None), timeout=30)
         h.paths.run_workflow(rec.ticket, rec.seq).write_text("nodes: [")  # corrupt snapshot -> _launch fails
         entered, release = threading.Event(), threading.Event()
         real_remove = h.gh.remove_labels

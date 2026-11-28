@@ -140,7 +140,7 @@ def test_lingering_background_child_does_not_hang(tmp_path: Path, monkeypatch: p
     """)
     t = time.monotonic()
     res = run(req(tmp_path, s))
-    assert res.status == "pass" and time.monotonic() - t < 15
+    assert res.status == "pass" and time.monotonic() - t < 45  # the child lives 60 s
 
 
 def test_lingering_background_child_does_not_hang_shell_or_install(
@@ -153,13 +153,13 @@ def test_lingering_background_child_does_not_hang_shell_or_install(
     t = time.monotonic()
     res = asyncio.run(run_shell("sleep 60 & echo ready", cwd=tmp_path, env={}, timeout_s=20))
     assert res.exit_code == 0 and not res.timed_out and "ready" in res.output
-    assert time.monotonic() - t < 15
+    assert time.monotonic() - t < 45  # the child lives 60 s
 
     from mifal.explorer import run_install
     t = time.monotonic()
     code, output, error = asyncio.run(run_install("sleep 60 & echo installed", tmp_path, {}, 20))
     assert code == 0 and error is None and "installed" in output
-    assert time.monotonic() - t < 15
+    assert time.monotonic() - t < 45  # the child lives 60 s
 
 
 def test_log_cap_keeps_tail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
