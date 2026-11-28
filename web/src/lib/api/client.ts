@@ -6,7 +6,7 @@ import type {
   MergeRules, MergeRunResult, ProdVerifyMode, ProdVerifySettings, RuntimeStatus, StepDetail, TracePage, UpdateRepoRequest,
   ClaimIssueRequest, CreateWorkflowRequest, CreateWorkflowTypeRequest, PublishRequest, SetActiveVersionRequest,
   UpdateWorkflowRequest, UpdateWorkflowTypeRequest, WorkflowDetail, WorkflowGraph, WorkflowSummary, WorkflowType,
-  CreatedIssue, CreatedIssues, CreateIssueRequest, CreateIssuesRequest, FlakyTest, FollowUp, FollowUpFilters, CreateFollowUpTicketRequest, LinkFollowUpsRequest, DraftChatRequest, DraftChatResponse, RunChatRequest, RunChatResponse,
+  CreatedIssue, CreatedIssues, CreateIssueRequest, CreateIssuesRequest, FlakyTest, FollowUp, FollowUpFilters, CreateFollowUpTicketRequest, FixedFollowUp, FollowUpsTicketRequest, LinkFollowUpsRequest, DraftChatRequest, DraftChatResponse, RunChatRequest, RunChatResponse,
   WorkflowChatRequest, WorkflowChatResponse,
   GrillFinishRequest, GrillFinishResponse, GrillQuestionsRequest, GrillQuestionsResponse, GrillResearchRequest, GrillResearchResponse,
   UpdateIssueRequest,
@@ -152,6 +152,9 @@ export const api = {
   closeFollowUp: (repo: string, id: number) => req<FollowUp>('POST', r(repo, `/follow-ups/${id}/close`)),
   ticketFromFollowUp: (repo: string, id: number, body?: CreateFollowUpTicketRequest) =>
     req<CreatedIssue>('POST', r(repo, `/follow-ups/${id}/ticket`), body),
+  closeFollowUps: (repo: string, ids: number[]) => req<FollowUp[]>('POST', r(repo, '/follow-ups/close'), { ids }),
+  ticketFromFollowUps: (repo: string, body: FollowUpsTicketRequest) => req<CreatedIssue>('POST', r(repo, '/follow-ups/ticket'), body),
+  checkFixedFollowUps: (repo: string, ids: number[]) => req<FixedFollowUp[]>('POST', r(repo, '/follow-ups/check-fixed'), { ids }),
   linkFollowUps: (repo: string, body: LinkFollowUpsRequest) => req<FollowUp[]>('POST', r(repo, '/follow-ups/link'), body),
   createIssue: (repo: string, body: CreateIssueRequest) => req<CreatedIssue>('POST', r(repo, '/issues'), body),
   createIssues: (repo: string, body: CreateIssuesRequest) => req<CreatedIssues>('POST', r(repo, '/issues/batch'), body),

@@ -479,4 +479,24 @@ A `nice_to_have` `Finding` also carries `impact` (`high` | `medium` | `low`: wha
 
 A row with status `ticket` closes by itself: each sync pass reads the issues of such rows that are not in the open list and sets `closed` when GitHub says the issue is closed.
 
-The web page is "Follow-ups" (`/r/:repo/follow-ups`).
+Each item in the list also carries `ticket_title` (the title of the source issue `run_ticket`, from the issue cache), `pr_url` (the PR page, when the repo's URL is known from that issue) and `file_url` (`file:line` on GitHub at the PR's head commit). The head sha is read from the host once per distinct PR per list call (at most 30 PRs, in parallel) and cached for five minutes; when the host cannot answer, `file_url` is `null` and the page links the PR instead. All three are `null` when unknown; none is stored.
+
+Bulk endpoints (all declared before the `{id}` routes):
+
+- `POST .../follow-ups/close` takes `{ids}` (1 to 200) and closes them all or none: 404 for an unknown id, 409 when any is not pending.
+- `POST .../follow-ups/ticket` takes `{ids, title, body, workflow?}` and opens **one** issue on the workflow's Backlog (same rules for the workflow as the single route, using the first item's own workflow while it is active). All items are claimed first with one conditional update, so a double click opens one issue; they all become `ticket` with the same `ticket_number`, `ticket_url` and `group_ticket`. A failure before the issue exists puts every item back to pending, as in the single route. `<!--` in the body is escaped.
+- `POST .../follow-ups/check-fixed` takes `{ids}` and answers `[{id, reason}]` for the pending items that look fixed on the default branch. The check is mechanical and reads git only (no fetch): it uses the repo's base branch (else `origin/<base>`), runs `git show <ref>:<file>` and flags an item when the cited file no longer exists there, or the cited `line` is past the file's last line. An item without a `file`, a path that tries to leave the repo, or a branch that cannot be read is never flagged. It changes nothing; the page asks for confirmation and then calls bulk close.
+
+### The page
+
+The web page is "Follow-ups" (`/r/:repo/follow-ups`). The redesign is behind the feature toggle `mifal-156-followups-grouped` (global setting `followups_grouped`, Settings > Global, default Off). Off, or when the setting cannot be read, the page is the flat list of one card per item with Create ticket and Close.
+
+With the toggle on:
+
+- **By ticket (default).** One collapsible group per source ticket: `#number title`, the PR link, the item count and the highest impact inside. Inside, items are grouped by run (`run N`, newest run first) and sorted by rank. Groups are ordered by their best item. A group with more than 3 items shows the first 3 and a "Show N more" button; groups are drawn 15 at a time.
+- **Ranked.** One flat list sorted by rank across tickets; each card names its ticket. Cards are drawn 50 at a time. The choice of view is saved in the browser (`localStorage`) and also written to the URL (`view`).
+- **Card.** Summary, impact badge (colour by level and the text), effort, category, reviewer, `file:line` (opens the file at the PR's head on GitHub), the suggested fix clamped to 3 lines with Show more, the run link and a "ranked later" hint for items ranked by the backfill. **Create ticket** opens a dialog with the board picker (default: the item's own workflow while it is active, else the first active workflow) and creates in that board's Backlog. **Close** closes it without a ticket.
+- **Filters.** Impact (high, medium, low, unranked), reviewer and category are multi-select, each option with a count among the items that pass the other filters. They sit in a bar above the list, and in a sheet on mobile. They are in the URL: `?impact=high&impact=low&reviewer=Code%20review&category=tests&view=ranked`.
+- **Bulk actions.** A checkbox per item and per group (select all of a group). A sticky bar shows the selected count and **One ticket** (a dialog drafts the title from the top-ranked summary and the body from the selected items; both editable, with the board picker; creates one Backlog issue and links every item), **Close selected** and **Close already-fixed**. "Find already-fixed" in the toolbar runs the same check on the selected items, or on the visible ones when none is selected, and lists what it found for confirmation.
+- **Locking.** An action locks only the items it touches (their buttons and checkboxes are disabled) until it finishes and the list is refreshed; everything else stays usable, and a second action can run meanwhile.
+- **Performance.** Collapsed groups draw no cards, the lists are drawn in chunks, and cards use `content-visibility: auto` with a reserved size, so 300 or more items stay smooth with no layout shift.

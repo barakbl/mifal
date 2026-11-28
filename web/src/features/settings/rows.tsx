@@ -383,6 +383,30 @@ export function BrainEvidenceRow({ values, set }: { values: FormValues; set: (k:
   )
 }
 
+const FOLLOWUPS_GROUPED_HELP =
+  'The Follow-ups page groups items by ticket (or one ranked list), with filters and bulk actions. Off keeps the flat list (toggle mifal-156-followups-grouped).'
+
+/** Global on/off switch of the redesigned Follow-ups page. */
+export function FollowUpsGroupedRow({ values, set }: { values: FormValues; set: (k: string, v: string) => void }) {
+  const f = useFieldIds()
+  const on = values.followups_grouped === 'on'
+  return (
+    <SettingRow label="Follow-ups: grouped page" htmlFor={f.id} descId={f.descId} testId="row-followups-grouped" help={FOLLOWUPS_GROUPED_HELP}>
+      <div className="flex h-10 items-center gap-2.5 md:h-9">
+        <Switch
+          id={f.id}
+          data-testid="settings-followups-grouped"
+          aria-label="Follow-ups: grouped page"
+          aria-describedby={describedBy(f.descId, true, false)}
+          checked={on}
+          onCheckedChange={(next) => set('followups_grouped', next ? 'on' : 'off')}
+        />
+        <span className="text-sm text-muted-foreground">{on ? 'On' : 'Off'}</span>
+      </div>
+    </SettingRow>
+  )
+}
+
 const PAUSE_DEPLOYS_HELP =
   'Kill switch for Prod verify: while on, no verify run deploys to production. Runs wait before the deploy (a deploy that is already running finishes) and every board shows a banner. Turn it off to let them go on.'
 

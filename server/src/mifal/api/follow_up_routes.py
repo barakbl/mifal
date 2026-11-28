@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
+import subprocess
+import time
+from urllib.parse import quote
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -11,14 +17,20 @@ from sqlalchemy import update as sa_update
 from sqlmodel import Session, col, select
 
 from ..db import FollowUp, IssueRow
+from ..hub import RepoContext
+from ..knowledge import base_branch_of
 from ..runtime.sync import pick_default_workflow
 from ..schemas import (
     MAX_NEW_ISSUE_TITLE,
     CreatedIssue,
     CreateFollowUpTicketRequest,
     CreateIssueRequest,
+    FixedFollowUp,
+    FollowUpIds,
+    FollowUpsTicketRequest,
     FollowUpView,
     LinkFollowUpsRequest,
+    pr_url_from_issue,
 )
 from .deps import ctx_of, resolve_ctx
 from .workflow_routes import create_ticket
@@ -32,9 +44,73 @@ def _iso(row: FollowUp) -> str:
     return row.created_at.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _view(row: FollowUp) -> FollowUpView:
+#: (repo id, PR number) -> (looked up at, head sha); the head moves, so an entry lives a few minutes
+_HEAD_CACHE: dict[tuple[str, int], tuple[float, str]] = {}
+_HEAD_TTL_S = 300.0
+_MAX_HEAD_LOOKUPS = 30  # distinct PRs asked of the host per list call; the rest link to the PR page
+
+
+def _head_shas(ctx: RepoContext, numbers: set[int]) -> dict[int, str]:
+    """PR number -> head sha, from the cache or the host; a PR the host cannot answer for is left out."""
+    out: dict[int, str] = {}
+    todo: list[int] = []
+    now = time.monotonic()
+    for n in sorted(numbers):
+        hit = _HEAD_CACHE.get((ctx.id, n))
+        if hit and now - hit[0] < _HEAD_TTL_S:
+            out[n] = hit[1]
+        else:
+            todo.append(n)
+    if todo and ctx.runtime is not None:
+        github = ctx.runtime.ports.github
+
+        def look(n: int) -> tuple[int, str]:
+            try:
+                return n, github.get_pr(n).head_sha
+            except Exception:  # noqa: BLE001 - the host is unreachable or the PR is gone: no file link
+                return n, ""
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            for n, sha in pool.map(look, todo[:_MAX_HEAD_LOOKUPS]):
+                if sha:
+                    _HEAD_CACHE[(ctx.id, n)] = (now, sha)
+                    out[n] = sha
+    return out
+
+
+def _file_url(pr_url: str, sha: str | None, row: FollowUp) -> str | None:
+    if not (pr_url and sha and row.file):
+        return None
+    repo_url = pr_url.rsplit("/pull/", 1)[0]
+    path = quote(row.file.lstrip("/"), safe="/")
+    return f"{repo_url}/blob/{sha}/{path}" + (f"#L{row.line}" if row.line else "")
+
+
+def _views(ctx: RepoContext, s: Session, rows: list[FollowUp]) -> list[FollowUpView]:
+    """The rows with their source ticket's title and the PR and file links (all best effort)."""
+    issues = {
+        n: s.get(IssueRow, n) for n in {int(r.run_ticket) for r in rows if r.run_ticket.isdigit()}
+    }
+    prs: dict[int, str] = {}
+    for r in rows:
+        issue = issues.get(int(r.run_ticket)) if r.run_ticket.isdigit() else None
+        if r.pr_number and issue is not None:
+            prs[r.pr_number] = pr_url_from_issue(issue.url, r.pr_number)
+    heads = _head_shas(ctx, {n for n, u in prs.items() if u}) if any(prs.values()) else {}
+    out = []
+    for r in rows:
+        issue = issues.get(int(r.run_ticket)) if r.run_ticket.isdigit() else None
+        pr_url = prs.get(r.pr_number or 0) or None
+        out.append(_view(r, ticket_title=issue.title if issue is not None else None, pr_url=pr_url,
+                         file_url=_file_url(pr_url or "", heads.get(r.pr_number or 0), r)))
+    return out
+
+
+def _view(row: FollowUp, *, ticket_title: str | None = None, pr_url: str | None = None,
+          file_url: str | None = None) -> FollowUpView:
     assert row.id is not None
     return FollowUpView(
+        ticket_title=ticket_title or None, pr_url=pr_url, file_url=file_url,
         id=row.id, summary=row.summary, detail=row.detail, reviewer=row.reviewer, run_ticket=row.run_ticket,
         run_seq=row.run_seq, step_id=row.step_id, status=row.status,  # type: ignore[arg-type]
         ticket_number=row.ticket_number, ticket_url=row.ticket_url, created_at=_iso(row),
@@ -126,7 +202,7 @@ def list_follow_ups(
         rows = list(s.exec(stmt).all())
         if sort == "rank":
             rows.sort(key=_rank_key)
-        return [_view(r) for r in rows]
+        return _views(ctx_of(request), s, rows)
 
 
 @router.post("/follow-ups/link")
@@ -150,6 +226,153 @@ def link_follow_ups(body: LinkFollowUpsRequest, request: Request) -> list[Follow
         for r in rows.values():
             s.refresh(r)
         return [_view(rows[i]) for i in ids]
+
+
+def _pending_rows(s: Session, ids: list[int]) -> list[FollowUp]:
+    """The rows of `ids` (duplicates dropped, order kept). 404 for an unknown id, 409 when one is not pending."""
+    ids = list(dict.fromkeys(ids))
+    rows = {r.id: r for r in s.exec(select(FollowUp).where(col(FollowUp.id).in_(ids))).all()}
+    missing = [i for i in ids if i not in rows]
+    if missing:
+        raise HTTPException(404, f"follow-up {missing[0]} not found")
+    busy = [rows[i] for i in ids if rows[i].status != "pending"]
+    if busy:
+        raise HTTPException(409, f"follow-up {busy[0].id} is already {busy[0].status}")
+    return [rows[i] for i in ids]
+
+
+@router.post("/follow-ups/close")
+def close_follow_ups(body: FollowUpIds, request: Request) -> list[FollowUpView]:
+    """Closes several pending items. All or nothing: 404 for an unknown id, 409 when any item is not pending."""
+    ctx = ctx_of(request)
+    with Session(ctx.engine) as s:
+        rows = _pending_rows(s, body.ids)
+        for r in rows:
+            r.status = "closed"
+            s.add(r)
+        s.commit()
+        for r in rows:
+            s.refresh(r)
+        return [_view(r) for r in rows]
+
+
+@router.post("/follow-ups/ticket")
+async def ticket_from_follow_ups(body: FollowUpsTicketRequest, request: Request) -> CreatedIssue:
+    """One issue (title and body as sent, on the workflow's Backlog) for several pending items, which all become
+    `ticket` with the same `group_ticket`. The items are claimed first, so a double click opens one issue; when the
+    issue cannot be created they go back to pending."""
+    ctx = ctx_of(request)
+    with Session(ctx.engine) as s:
+        rows = _pending_rows(s, body.ids)
+        ids = [r.id for r in rows if r.id is not None]
+        workflow = body.workflow
+        if workflow is None:
+            active = ctx.runtime.active_workflows() if ctx.runtime is not None else []
+            first = next((r.workflow_id for r in rows if r.workflow_id and any(m.id == r.workflow_id for m in active)), None)
+            workflow = first or pick_default_workflow(ctx.project, active)
+        claim = sa_update(FollowUp).where(col(FollowUp.id).in_(ids), col(FollowUp.status) == "pending").values(status="ticket")
+        if s.exec(claim).rowcount != len(ids):  # type: ignore[attr-defined]
+            s.rollback()
+            raise HTTPException(409, "some of the follow-ups are already taken")
+        s.commit()
+    try:
+        created = await create_ticket(
+            ctx, CreateIssueRequest(title=body.title.strip() or _title("Follow-ups"), body=_plain(body.body), workflow=workflow, start=False),
+        )
+    except HTTPException as e:
+        made = re.match(r"Created issue #(\d+)\b", str(e.detail))
+        with Session(ctx.engine) as s:
+            if made:
+                n = int(made.group(1))
+                s.exec(sa_update(FollowUp).where(col(FollowUp.id).in_(ids)).values(ticket_number=n, group_ticket=n))  # type: ignore[call-overload]
+            else:
+                s.exec(sa_update(FollowUp).where(col(FollowUp.id).in_(ids)).values(status="pending"))  # type: ignore[call-overload]
+            s.commit()
+        raise
+    with Session(ctx.engine) as s:
+        s.exec(sa_update(FollowUp).where(col(FollowUp.id).in_(ids)).values(ticket_number=created.number, ticket_url=created.url, group_ticket=created.number))  # type: ignore[call-overload]
+        s.commit()
+    return created
+
+
+_GIT_TIMEOUT_S = 10
+_MAX_FILE_BYTES = 5_000_000
+
+
+def _resolve_ref(root: Path, base: str) -> str | None:
+    """`base` if it exists in the clone, else `origin/<base>`, else None."""
+    for ref in (base, f"origin/{base}"):
+        try:
+            ok = subprocess.run(
+                ["git", "-C", str(root), "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
+                capture_output=True, timeout=_GIT_TIMEOUT_S, stdin=subprocess.DEVNULL,
+            ).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if ok:
+            return ref
+    return None
+
+
+def _show(root: Path, ref: str, path: str) -> tuple[bool, bytes | None]:
+    """(ref resolves, file bytes at `ref:path`); the bytes are None when the ref has no such file."""
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(root), "show", f"{ref}:{path}"], capture_output=True, timeout=_GIT_TIMEOUT_S,
+            stdin=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False, None
+    if proc.returncode == 0:
+        return True, proc.stdout[:_MAX_FILE_BYTES]
+    err = proc.stderr.decode("utf-8", "replace")
+    # "exists on disk, but not in" / "does not exist in" / "path ... not in": the ref is fine, the file is gone
+    return ("not in" in err or "does not exist" in err or "exists on disk" in err), None
+
+
+def _fixed_reason(root: Path, ref: str, row: FollowUp) -> str | None:
+    """Why the item looks fixed on `ref`, or None. Mechanical: the cited file is gone, or the cited line is past the
+    end of the file. A row without a file is never flagged, and neither is one whose ref cannot be read."""
+    path = (row.file or "").strip().lstrip("/")
+    if not path or ".." in path.split("/") or path.startswith("-"):
+        return None
+    resolved, data = _show(root, ref, path)
+    if not resolved:
+        return None
+    if data is None:
+        return f"{path} no longer exists on {ref}"
+    if row.line:
+        lines = data.count(b"\n") + (0 if data.endswith(b"\n") or not data else 1)
+        if row.line > lines:
+            return f"{path} has {lines} lines on {ref}, the item cites line {row.line}"
+    return None
+
+
+@router.post("/follow-ups/check-fixed")
+async def check_fixed_follow_ups(body: FollowUpIds, request: Request) -> list[FixedFollowUp]:
+    """Which of the pending items look fixed on the default branch: the cited file no longer exists there, or the cited
+    line is past its end. Reads git only (no fetch) and changes nothing; the page closes the confirmed ones."""
+    ctx = ctx_of(request)
+    ids = list(dict.fromkeys(body.ids))
+    with Session(ctx.engine) as s:
+        rows = [r for r in s.exec(select(FollowUp).where(col(FollowUp.id).in_(ids))).all() if r.status == "pending"]
+    github = ctx.runtime.ports.github if ctx.runtime is not None else None
+    base = await asyncio.to_thread(base_branch_of, ctx.project, github)
+
+    def check() -> list[FixedFollowUp]:
+        ref = _resolve_ref(ctx.project.root, base)
+        by_id = {r.id: r for r in rows}
+        out = []
+        for i in ids:
+            r = by_id.get(i)
+            if r is None:
+                continue
+            reason = _fixed_reason(ctx.project.root, ref, r) if ref else None
+            if reason is not None:
+                out.append(FixedFollowUp(id=i, reason=reason))
+        return out
+
+    return await asyncio.to_thread(check)
 
 
 @router.post("/follow-ups/{follow_up_id}/close")

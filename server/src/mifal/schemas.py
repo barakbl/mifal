@@ -1484,6 +1484,9 @@ class GlobalSettings(BaseModel):
     #: feature toggle `mifal-153-brain-evidence` (docs/brain.md §3): learnings need checked evidence and a bar before
     #: they reach the librarian, lint checks notes' evidence, the Knowledge page shows it. Off (default): as before
     brain_evidence: bool = False
+    #: feature toggle `mifal-156-followups-grouped` (docs/phase2.md, Follow-ups). Off (default): the Follow-ups page is
+    #: the flat list. On: grouped by ticket or ranked, filters, bulk actions
+    followups_grouped: bool = False
     #: this machine's name when several mifal nodes share a repo (docs/workflows.md §Multiple nodes); "" = one node,
     #: no claiming
     node_name: str = Field("", pattern=NODE_NAME_PATTERN)
@@ -1896,6 +1899,9 @@ class FollowUpView(BaseModel):
     workflow_id: str | None = None  # the workflow of the run that found it
     ranked_by: Literal["reviewer", "backfill"] | None = None
     group_ticket: int | None = None  # the issue number rows linked to one ticket share
+    ticket_title: str | None = None  # the source issue's title (run_ticket), when the cache has it
+    pr_url: str | None = None  # the PR page, when the repo's URL is known from the source issue
+    file_url: str | None = None  # `file:line` on GitHub at the PR's head commit; None when the head is unknown
 
 
 class CreateFollowUpTicketRequest(BaseModel):
@@ -1907,6 +1913,24 @@ class LinkFollowUpsRequest(BaseModel):
     ids: list[int] = Field(..., min_length=1, max_length=200)
     issue_number: int = Field(..., ge=1)
     issue_url: str | None = Field(default=None, max_length=500, pattern=r"^https?://")
+
+
+class FollowUpIds(BaseModel):
+    ids: list[int] = Field(..., min_length=1, max_length=200)
+
+
+class FollowUpsTicketRequest(BaseModel):
+    """One issue from several follow-ups: the dialog's edited title and body, on a board's Backlog."""
+
+    ids: list[int] = Field(..., min_length=1, max_length=200)
+    title: str = Field(min_length=1, max_length=MAX_NEW_ISSUE_TITLE)
+    body: str = Field("", max_length=MAX_NEW_ISSUE_BODY)
+    workflow: WorkflowId | None = None
+
+
+class FixedFollowUp(BaseModel):
+    id: int
+    reason: str
 
 
 class FlakyOccurrence(BaseModel):
