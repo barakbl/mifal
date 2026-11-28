@@ -405,6 +405,12 @@ def _decide(
         return out("merged", "The PR is already merged."), False
     if pr.state != "open":
         return None, False
+    if expected_head is not None and pr.head_sha != expected_head:
+        # The stage read the PR a moment ago and saw `expected_head`; this read sees another commit. Judging the new
+        # head here would fail the stage with whatever state that commit has (no checks yet: "unstable"). Wait
+        # instead: the stage's next look sees the new commit and ends with "a new commit arrived", or, right after its
+        # own push, waits for GitHub to show the pushed commit.
+        return out("pending", "The PR head moved while the merge was checked; looking again."), False
     conflicted = pr.mergeable is False or pr.mergeable_state == "dirty"
     if conflicted and not stage:
         if number in conflict_holds(engine):

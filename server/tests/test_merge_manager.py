@@ -657,11 +657,24 @@ def test_a_new_commit_while_waiting_fails_the_stage(live, waits):
     set_state(live, pr, "clean")
     wait_for_stages(live)
     assert state_of(live, pr) == "open"
-    # which check sees the new head first is a race (the stage's own look, or the merge gate's commit check); both
-    # refuse the merge and end the stage as failed
-    assert merge_manager.merge_states(ctx_of(live).engine)[84] in ("merge_failed", "sha_mismatch")
+    # whichever read sees the new head first (the stage's own look, or the gate's), the stage ends the same way
+    assert merge_manager.merge_states(ctx_of(live).engine)[84] == "merge_failed"
     assert stage_of(live, 84)["status"] == "failed"
-    assert "new commit" in stage_of(live, 84)["detail"] or "does not match" in stage_of(live, 84)["detail"]
+    assert "new commit" in stage_of(live, 84)["detail"]
+
+
+def test_the_gate_waits_when_the_head_moved_after_the_stage_looked(live, waits):
+    """The race behind the old flake, made certain: the stage saw the old head, the gate's own read sees a new commit
+    that has no checks yet (`unstable`). The gate must not judge that commit; the stage ends with "new commit"."""
+    pr = seed_running(live, 93)
+    old = sha_of(live, pr)
+    fake(live).set_head_sha(pr, "newsha")
+    fake(live).set_checks("newsha", [])
+    rules = merge_manager.get_rules(ctx_of(live).engine, "default", None)
+    outcome, merged = merge_manager._decide(fake(live), ctx_of(live).engine, rules, 93, pr, 1, "low",
+                                            expected_head=old)
+    assert not merged and outcome is not None and outcome.outcome == "pending"
+    assert state_of(live, pr) == "open"
 
 
 def test_a_closed_pr_ends_the_stage(live, waits):
