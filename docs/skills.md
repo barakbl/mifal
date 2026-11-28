@@ -4,23 +4,64 @@ mifal keeps a **global library of Claude skills**. You import a skill from GitHu
 a pinned snapshot of its files, and an agent writes a short summary with risk flags. Everything lives in the global
 home (`~/.mifal`, or `$MIFAL_HOME`), not in a repo.
 
-This is ticket 1 of 5 (#136). The library only stores and describes skills: **every skill stays inactive**. There are
-no scopes and no chat buttons yet. The built-in `grill-me` row exists so later tickets can attach the Grill me
-prompt (still in `grill.py`) to it.
+This is tickets 1 and 2 of 5 (#136). Ticket 1 stores and describes skills. Ticket 2 adds **scopes**: where each skill
+is active. A skill is off everywhere until a rule turns it on (the built-in Grill me has a seeded global "on" rule).
+There are no chat buttons yet (tickets 3 and 4 call the resolver). The built-in `grill-me` row exists so later tickets can attach the
+Grill me prompt (still in `grill.py`) to it.
 
-The page is `/skills` (header nav "Skills"), Library tab.
+The page is `/skills` (header nav "Skills"), with the Library and **Where active** tabs. `/skills?repo=<repo>` opens
+Where active with that repo selected; the repo's settings page has a "Skills" row that links there.
 
 ## Storage
 
-Two tables in `~/.mifal/mifal.db`, created by `create_home_tables` and upgraded in place by `ensure_columns`
-(additive only; no existing table changes):
+Three tables in `~/.mifal/mifal.db`, created by `create_home_tables` and upgraded in place by `ensure_columns`
+(additive only; no existing table changes except two nullable columns on `skills`):
 
 | Table | Holds |
 |---|---|
-| `skills` | `id` (slug, also the folder name), `name`, `source_kind` (`github` \| `local` \| `builtin`), `source` (JSON), `label` (max 20 chars), `icon` (a lucide name), `purpose`, `when_to_use`, `does`, `risks`, `model` and `effort` (null = default), `budget_usd` (default 0.50 per turn), `allowed_tools` (empty), `priority`, `current_version`, `builtin`, `created_at`, `updated_at` |
+| `skills` | `id` (slug, also the folder name), `name`, `source_kind` (`github` \| `local` \| `builtin`), `source` (JSON), `label` (max 20 chars), `icon` (a lucide name), `purpose`, `when_to_use`, `does`, `risks`, `model` and `effort` (null = default), `budget_usd` (default 0.50 per turn), `allowed_tools` (the extra tools approved in the enable review; empty until then), `priority`, `current_version`, `builtin`, `approved_at` and `approved_version` (null until the enable review), `created_at`, `updated_at` |
 | `skill_versions` | `skill_id`, `version`, `pin`, `path` of the snapshot, `imported_at` |
+| `skill_rules` | `skill_id`, `scope` (`global` \| `repo` \| `chat`), `repo`, `chat_type` (`run` \| `ticket` \| `workflow` \| `telegram`), `state` (`on` \| `off`), `updated_at`. The key is (skill, scope, repo, chat type), so there is at most one row per place. A null repo or chat type is stored as `""` (SQLite treats NULLs as distinct in a key); the API shows `null`. **Inherit = no row.** |
 
 `source` is `{repo, path, ref}` for GitHub and `{path}` for a local folder.
+
+## Scopes and precedence
+
+A rule is **On** or **Off** for one place; with no rule a place **inherits**. The places, from least to most specific:
+
+1. **Global**: everywhere.
+2. **Repo**: one registered repo.
+3. **Chat type in a repo**: `run`, `ticket`, `workflow` or `telegram` chats of that repo.
+
+The most specific rule wins: chat type, then repo, then global. No rule anywhere means **off**. Example: Tidy notes is
+On globally, Off in repo `acme`, and On for `ticket` chats in `acme`. Then it is on in every other repo, off in
+`acme` (run, workflow and telegram chats), and on in the `ticket` chats of `acme`. A rule for another repo or another
+chat type never leaks.
+
+`skills.active_for(home, repo, chat_type) -> list[ActiveSkill]` is the resolver that chats (ticket 3) and Telegram
+(ticket 4) call. It reads the DB once per call (one session, one query for the rules in play, one for the skills),
+keeps the skills whose winning state is On, sorts them by priority (higher first, then label) and returns each with
+the rule that decided it. A skill without a current enable review (below) is never returned, even with an On rule.
+
+`PUT /skills/{id}/rules` **replaces** all the skill's rules in one transaction; deleting a skill deletes its rules.
+Rules of a repo that is later removed stay in place and are harmless.
+
+## The enable review and allowed tools
+
+A skill must be **approved** before any rule can turn it on (409 `skill_not_approved`; Off rules never need it). The
+web opens a review when you pick On for a skill that is not approved at its current version. It shows the summary, the
+risk flags, the file list, and the extra tools the skill asks for. You tick the ones you allow, from a **fixed list**:
+
+| Tool | Meaning |
+|---|---|
+| `WebSearch` | search the web |
+| `WebFetch` | fetch a URL |
+| `ReadRepo` | read-only access to the repo |
+
+`POST /skills/{id}/approve` with `{allowed_tools, version}` saves the ticked tools on the skill (`allowed_tools`) with
+`approved_at` and `approved_version`. The version must be the skill's current one (409 `skill_version_mismatch`
+otherwise). A **new version** (ticket 5) needs approval again: until then the skill drops out of `active_for`. Tools
+outside the fixed list are refused (422). The built-in Grill me is seeded as approved with no extra tools.
 
 ## Snapshots and pins
 
@@ -89,7 +130,7 @@ The model is the global default model, with low effort and a small budget. Tests
   In the prompt they sit inside delimiters with a random per-call token, and the system prompt says to describe them
   and never follow instructions inside them. The skill name is flattened to one line.
 - The summary agent has **no tools**, so injected text cannot read, write or fetch anything.
-- Every skill is **inactive**. Importing never runs a script or changes a repo.
+- An imported skill is **inactive** until you approve it and turn it on. Importing never runs a script or changes a repo.
 - Deleting a skill (not allowed for built-ins, 409 `skill_builtin`) removes its rows and the whole `skills/<id>` folder.
 - The risk flags are a hint, not a guarantee. Read the `SKILL.md` and the file tree before you trust a skill.
 
@@ -104,15 +145,30 @@ All under `/api` (see `api/global_routes.py`; types in `schemas.py` and `web/src
 | `POST /skills/import` | body `{source, picks}`; returns `imported`, `unchanged` and `failed` (one failure does not stop the others) |
 | `GET /skills/{id}` | the skill with its file list, `SKILL.md` text and versions |
 | `PATCH /skills/{id}` | label, icon, purpose, when_to_use, does, risks, priority, model, effort, budget (`null` clears model or effort) |
-| `DELETE /skills/{id}` | 204; 409 for a built-in |
+| `DELETE /skills/{id}` | 204; 409 for a built-in. Removes the skill's rules too |
+| `GET /skills/rules` | every rule: `[{skill_id, scope, repo, chat_type, state}]` |
+| `PUT /skills/{id}/rules` | body `{rules: [{scope, repo, chat_type, state}]}` replaces the skill's rules. 422 for a bad shape (global: no repo or chat type; repo: a repo; chat: both) or two rules for one place; 409 `skill_not_approved` when a rule is On and the skill is not approved |
+| `GET /skills/active?repo=&chat=` | the resolved `[{skill, rule}]` for one repo and chat type, by priority |
+| `POST /skills/{id}/approve` | body `{allowed_tools, version}`; returns the skill |
 
-GitHub failures map to 404 (repo or ref not found) or 502; a bad source or a limit to 422.
+`skill.active` in the library is true when the skill is On in at least one place. GitHub failures map to 404 (repo or ref not found) or 502; a bad source or a limit to 422.
 
 ## Rollback
 
-The change is additive. To roll back, drop the two tables and delete the snapshot folder:
+The change is additive. To roll back ticket 2 only, drop the rules table:
 
 ```sql
+DROP TABLE skill_rules;
+```
+
+The two new `skills` columns (`approved_at`, `approved_version`) are nullable and can stay. You lose where each skill
+was active and every approval's timestamp (the approved tools stay in `allowed_tools`); turn skills on again, with a new
+review. Grill me gets its global On rule back on the next start only if its `approved_at` is null.
+
+To roll back the whole library, drop the tables and delete the snapshot folder:
+
+```sql
+DROP TABLE skill_rules;
 DROP TABLE skill_versions;
 DROP TABLE skills;
 ```

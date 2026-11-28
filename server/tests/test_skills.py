@@ -56,7 +56,7 @@ def home_of(client: TestClient) -> home_mod.Home:
 
 def test_builtin_grill_me_is_seeded_once(client):
     grill = next(s for s in client.get("/api/skills").json() if s["id"] == "grill-me")
-    assert grill["builtin"] and grill["source_kind"] == "builtin" and grill["active"] is False
+    assert grill["builtin"] and grill["source_kind"] == "builtin" and grill["active"] is True
     engine = home_mod.home_engine(home_of(client))
     create_home_tables(engine)
     skills_mod.seed_builtin_skills(engine)

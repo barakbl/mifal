@@ -1,5 +1,6 @@
 import { DownloadIcon, SparklesIcon } from 'lucide-react'
 import { useState } from 'react'
+import { useSearchParams } from 'react-router'
 import { ResponsiveModal } from '@/components/responsive-modal'
 import { SiteHeader } from '@/components/site-header'
 import { Button } from '@/components/ui/button'
@@ -10,9 +11,13 @@ import { useSkills } from './hooks'
 import { ImportDialog } from './ImportDialog'
 import { SkillDetail } from './SkillDetail'
 import { SkillList } from './SkillList'
+import { WhereActiveTab } from './WhereActiveTab'
 
 export default function SkillsPage() {
   const query = useSkills()
+  const [params] = useSearchParams()
+  const repoParam = params.get('repo')
+  const [tab, setTab] = useState(repoParam ? 'where' : 'library')
   const [openId, setOpenId] = useState<string | null>(null)
   const [importing, setImporting] = useState(false)
   const skills = query.data ?? []
@@ -25,12 +30,15 @@ export default function SkillsPage() {
   return (
     <div className="min-h-dvh max-md:pb-[calc(3.5rem+env(safe-area-inset-bottom))]">
       <SiteHeader />
-      <main className="mx-auto max-w-4xl px-4 py-8 sm:px-6 sm:py-10">
+      <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">
         <PageHeader title="Skills" description="Claude skills kept as pinned snapshots, each with a short summary and its risk flags.">
           {importButton}
         </PageHeader>
-        <Tabs defaultValue="library">
-          <TabsList><TabsTrigger value="library">Library</TabsTrigger></TabsList>
+        <Tabs value={tab} onValueChange={(v) => setTab(v as string)}>
+          <TabsList>
+            <TabsTrigger value="library">Library</TabsTrigger>
+            <TabsTrigger value="where" data-testid="tab-where">Where active</TabsTrigger>
+          </TabsList>
           <TabsContent value="library" className="mt-4">
             {query.isError ? (
               <LoadError title="Could not load the skills" error={query.error} onRetry={() => void query.refetch()} retrying={query.isFetching} />
@@ -52,6 +60,7 @@ export default function SkillsPage() {
               <SkillList skills={skills} onOpen={setOpenId} />
             )}
           </TabsContent>
+          <TabsContent value="where" className="mt-4"><WhereActiveTab initialRepo={repoParam} /></TabsContent>
         </Tabs>
       </main>
       <ResponsiveModal open={open != null} onOpenChange={(o) => { if (!o) setOpenId(null) }} title={open?.label ?? 'Skill'} description={open?.purpose || undefined} wide>

@@ -200,6 +200,9 @@ class SkillRow(SQLModel, table=True):
     priority: int = 0
     current_version: int = 0
     builtin: bool = False
+    #: the enable review (docs/skills.md): when and for which version the person approved `allowed_tools`
+    approved_at: datetime | None = None
+    approved_version: int | None = None
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
 
@@ -217,6 +220,19 @@ class SkillVersionRow(SQLModel, table=True):
     imported_at: datetime = Field(default_factory=utcnow)
 
 
+class SkillRuleRow(SQLModel, table=True):
+    """Where a skill is on or off. No row = inherit. A null repo / chat type is stored as "" so the key is unique."""
+
+    __tablename__ = "skill_rules"
+
+    skill_id: str = Field(primary_key=True)
+    scope: str = Field(primary_key=True)  # global | repo | chat
+    repo: str = Field(default="", primary_key=True)
+    chat_type: str = Field(default="", primary_key=True)  # run | ticket | workflow | telegram
+    state: str  # on | off
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
 #: tables of a repo's .mifal/mifal.db
 REPO_TABLES = [
     Check.__table__, CheckRun.__table__, IssueRow.__table__, RunRow.__table__, SettingRow.__table__,
@@ -225,6 +241,7 @@ REPO_TABLES = [
 #: tables of ~/.mifal/mifal.db (`settings` keys there: global_settings, last_repo)
 HOME_TABLES = [
     RepoRow.__table__, SettingRow.__table__, WorkflowTypeRow.__table__, SkillRow.__table__, SkillVersionRow.__table__,
+    SkillRuleRow.__table__,
 ]
 
 

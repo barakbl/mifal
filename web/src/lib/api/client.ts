@@ -10,7 +10,7 @@ import type {
   WorkflowChatRequest, WorkflowChatResponse,
   GrillFinishRequest, GrillFinishResponse, GrillQuestionsRequest, GrillQuestionsResponse, GrillResearchRequest, GrillResearchResponse,
   UpdateIssueRequest,
-  Skill, SkillDetail, SkillImportPreview, SkillImportRequest, SkillImportResult, SkillSource, UpdateSkillRequest,
+  ActiveSkill, ApproveSkillRequest, Skill, SkillChatType, SkillDetail, SkillRule, SkillRuleEntry, SkillImportPreview, SkillImportRequest, SkillImportResult, SkillSource, UpdateSkillRequest,
   WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo,
   DashboardParams, DashboardResponse,
   BrainApproveRequest, BrainView, EntryHit, EnvCandidate, ExploreRequest, KnowledgeItem, KnowledgePrResult, KnowledgeView, LogsParams, LogsView, RepoProfileView, UpdateKnowledgeRequest,
@@ -88,6 +88,10 @@ export const api = {
   importSkills: (body: SkillImportRequest) => req<SkillImportResult>('POST', '/api/skills/import', body),
   updateSkill: (id: string, body: UpdateSkillRequest) => req<Skill>('PATCH', `/api/skills/${enc(id)}`, body),
   deleteSkill: (id: string) => req<void>('DELETE', `/api/skills/${enc(id)}`),
+  listSkillRules: () => req<SkillRuleEntry[]>('GET', '/api/skills/rules'),
+  putSkillRules: (id: string, rules: SkillRule[]) => req<SkillRuleEntry[]>('PUT', `/api/skills/${enc(id)}/rules`, { rules }),
+  activeSkills: (repo: string, chat: SkillChatType) => req<ActiveSkill[]>('GET', `/api/skills/active?repo=${enc(repo)}&chat=${enc(chat)}`),
+  approveSkill: (id: string, body: ApproveSkillRequest) => req<Skill>('POST', `/api/skills/${enc(id)}/approve`, body),
   listWorkflowTypes: () => req<WorkflowType[]>('GET', '/api/workflow-types'),
   /** phase 5: templates of one type (or all), from seeds/templates/<type>/*.yaml */
   listWorkflowTemplates: (type?: string) =>
@@ -286,6 +290,8 @@ export const qk = {
   workflowTypes: ['workflow-types'] as const,
   skills: ['skills'] as const,
   skill: (id: string) => ['skills', id] as const,
+  skillRules: ['skill-rules'] as const,
+  skillsActive: (repo: string, chat: string) => ['skills-active', repo, chat] as const,
   /** phase 5 */
   workflowTemplates: (type?: string) => ['workflow-templates', type ?? '*'] as const,
   // per repo
