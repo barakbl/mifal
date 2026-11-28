@@ -1014,6 +1014,8 @@ export interface GlobalSettings {
   skill_buttons?: boolean
   /** toggle mifal-140-telegram-skills: a Skills button and skill sessions in Telegram; off by default */
   telegram_skills?: boolean
+  /** toggle mifal-141-skill-updates: update checks, versions, usage and budget of skills, and a skills entry on the dashboard; off by default */
+  skill_updates?: boolean
   /** kill switch: while on, no verify run deploys; runs wait before the deploy */
   pause_deploys?: boolean
   /** this machine's name when several mifal nodes share a repo; '' = one node, no claiming */
@@ -1740,7 +1742,11 @@ export interface Skill {
   created_at: string; updated_at: string
 }
 export interface SkillFile { path: string; size: number }
-export interface SkillVersion { version: number; pin: string; imported_at: string }
+export interface SkillVersion {
+  version: number; pin: string; imported_at: string
+  /** the version chats run (the enable review was saved for it) / the newest or rolled-back-to one */
+  approved?: boolean; current?: boolean
+}
 export interface SkillDetail extends Skill { files: SkillFile[]; skill_md: string; versions: SkillVersion[] }
 export interface SkillSource {
   kind: 'github' | 'local'
@@ -1754,6 +1760,31 @@ export interface UpdateSkillRequest {
   label?: string; icon?: string; purpose?: string; when_to_use?: string; does?: SkillDoes[]; risks?: string[]
   priority?: number; model?: string | null; effort?: Effort | null; budget_usd?: number
 }
+
+// ---- skill updates, usage (docs/skills.md)
+export interface SkillUpdateStatus {
+  skill_id: string
+  status: 'up_to_date' | 'available' | 'error' | 'unsupported'
+  latest_pin: string | null; error: string | null
+}
+export interface SkillFileDiff {
+  path: string; status: 'added' | 'removed' | 'changed'; binary: boolean
+  old: string | null; new: string | null; truncated: boolean
+}
+export interface SkillUpdatePreview {
+  skill_id: string; from_version: number; pin: string; files: SkillFileDiff[]
+  purpose: string; when_to_use: string; does: string[]; risks: string[]
+  /** risk flags the current version does not have */
+  new_risks: string[]
+}
+export interface SkillUsageBucket { key: string; uses: number; cost_usd: number }
+export interface SkillUsageItem {
+  skill_id: string; label: string; uses: number; last_used: string | null; cost_usd: number
+  avg_cost_usd: number | null; tokens: number; by_repo: SkillUsageBucket[]; by_chat_type: SkillUsageBucket[]
+}
+export interface SkillUsageReport { days: number; since: string; uses: number; cost_usd: number; skills: SkillUsageItem[] }
+export const SKILL_USAGE_RANGES = [7, 30, 90] as const
+export const MAX_SKILL_BUDGET_USD = 5
 
 // ---- skill scopes (docs/skills.md)
 export const SKILL_CHAT_TYPES = ['run', 'ticket', 'workflow', 'telegram'] as const

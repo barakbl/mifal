@@ -1,16 +1,20 @@
-import { FileIcon, FolderIcon, Trash2Icon } from 'lucide-react'
+import { FileIcon, FolderIcon, RefreshCwIcon, Trash2Icon, UndoIcon } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import { Badge } from '@/components/ui/badge'
+import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
 import { LoadError } from '@/features/settings/layout'
 import { MarkdownPreview, splitFrontmatter } from '@/features/editor/inspector/MarkdownPreview'
-import { SKILL_DOES, SKILL_LABEL_MAX, type SkillDetail as SkillDetailData, type SkillDoes, type SkillFile } from '@/lib/api/types'
+import { MAX_SKILL_BUDGET_USD, SKILL_DOES, SKILL_LABEL_MAX, type SkillDetail as SkillDetailData, type SkillDoes, type SkillExtraTool, type SkillFile, type SkillVersion } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
-import { useDeleteSkill, useSkill, useUpdateSkill } from './hooks'
+import { EnableReviewDialogBody } from './EnableReviewDialog'
+import { useApproveSkill, useCheckSkillUpdates, useDeleteSkill, useRollbackSkill, useSkill, useSkillUpdateStatus, useSkillUpdatesOn, useUpdateSkill } from './hooks'
 import { SKILL_ICONS, SkillIcon } from './SkillIcon'
 import { RiskBadges, sourceText } from './SkillList'
+import { UpdateReview } from './UpdateReview'
 
 interface TreeNode { name: string; size?: number; children: Map<string, TreeNode> }
 
@@ -61,7 +65,73 @@ function Field({ label, htmlFor, hint, children }: { label: string; htmlFor?: st
   )
 }
 
-function Editor({ skill, onDeleted }: { skill: SkillDetailData; onDeleted: () => void }) {
+/** The manual update check of one skill, and the way into its review. Only while the skill_updates setting is on. */
+function UpdateSection({ skill, onReview }: { skill: SkillDetailData; onReview: () => void }) {
+  const check = useCheckSkillUpdates()
+  const status = useSkillUpdateStatus()[skill.id]
+  const [checkedAt, setCheckedAt] = useState<Date | null>(null)
+  return (
+    <section aria-labelledby="skill-update-h" className="space-y-2" data-testid="skill-update-section">
+      <h3 id="skill-update-h" className="text-sm font-medium">Updates</h3>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" variant="outline" className="max-md:h-11" disabled={check.isPending} onClick={() => check.mutate([skill.id], { onSuccess: () => setCheckedAt(new Date()) })} data-testid="skill-check-update">
+          <RefreshCwIcon className={cn(check.isPending && 'animate-spin')} /> {check.isPending ? 'Checking…' : 'Check for updates'}
+        </Button>
+        {status?.status === 'available' && (
+          <>
+            <Badge data-testid="skill-update-available">Update available</Badge>
+            <Button type="button" className="max-md:h-11" onClick={onReview} data-testid="skill-review-update">Review update</Button>
+          </>
+        )}
+        {status?.status === 'up_to_date' && <span className="text-sm text-muted-foreground" data-testid="skill-up-to-date">Up to date{checkedAt ? ` · checked ${checkedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}</span>}
+        {status?.status === 'error' && <span role="alert" className="text-sm text-destructive" data-testid="skill-update-failed">{status.error ?? 'The check failed.'}</span>}
+      </div>
+    </section>
+  )
+}
+
+/** The saved versions: which one chats run, which one is current, and a Rollback for the others. */
+function VersionsSection({ skill, onApprove }: { skill: SkillDetailData; onApprove: () => void }) {
+  const rollback = useRollbackSkill(skill.id)
+  const [confirm, setConfirm] = useState<number | null>(null)
+  const ahead = skill.approved_version != null && skill.approved_version !== skill.current_version
+  const label = (v: SkillVersion) => `Version ${v.version}`
+  return (
+    <section aria-labelledby="skill-versions-h" className="space-y-2" data-testid="skill-versions">
+      <h3 id="skill-versions-h" className="text-sm font-medium">Versions</h3>
+      {ahead && (
+        <div role="status" className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm" data-testid="skill-needs-approval-note">
+          <span className="min-w-0 flex-1">Chats keep using v{skill.approved_version} until you approve v{skill.current_version}.</span>
+          <Button type="button" className="max-md:h-11" onClick={onApprove} data-testid="skill-approve-update">Approve update</Button>
+        </div>
+      )}
+      <ul className="divide-y rounded-lg border">
+        {[...skill.versions].reverse().map((v) => (
+          <li key={v.version} className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm" data-testid="skill-version-row">
+            <span className="font-medium">{label(v)}</span>
+            <span className="font-mono text-xs text-muted-foreground" title={v.pin}>{v.pin.slice(0, 10)}</span>
+            {v.current && <Badge variant="secondary">Current</Badge>}
+            {v.approved && <Badge variant="outline" className="border-emerald-500/40 text-emerald-700 dark:text-emerald-400">Chats use this</Badge>}
+            {!v.current && (
+              confirm === v.version ? (
+                <span className="ml-auto flex items-center gap-1">
+                  <Button type="button" size="sm" className="max-md:h-11" disabled={rollback.isPending} data-testid="skill-rollback-confirm" onClick={() => rollback.mutate(v.version, { onSettled: () => setConfirm(null) })}>Roll back</Button>
+                  <Button type="button" size="sm" variant="ghost" className="max-md:h-11" onClick={() => setConfirm(null)}>Cancel</Button>
+                </span>
+              ) : (
+                <Button type="button" size="sm" variant="outline" className="ml-auto max-md:h-11" data-testid="skill-rollback" aria-label={`Roll back to ${label(v)}`} onClick={() => setConfirm(v.version)}>
+                  <UndoIcon /> Roll back
+                </Button>
+              )
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+function Editor({ skill, onDeleted, updatesOn, onReview, onApprove }: { skill: SkillDetailData; onDeleted: () => void; updatesOn: boolean; onReview: () => void; onApprove: () => void }) {
   const update = useUpdateSkill(skill.id)
   const del = useDeleteSkill()
   const [label, setLabel] = useState(skill.label)
@@ -71,10 +141,14 @@ function Editor({ skill, onDeleted }: { skill: SkillDetailData; onDeleted: () =>
   const [does, setDoes] = useState<string[]>(skill.does)
   const [risks, setRisks] = useState(skill.risks.join('\n'))
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [budget, setBudget] = useState(String(skill.budget_usd))
   const riskList = risks.split('\n').map((r) => r.trim()).filter(Boolean)
   const iconOk = /^[a-z0-9]+(-[a-z0-9]+)*$/.test(icon)
   const labelOk = label.trim().length > 0 && label.length <= SKILL_LABEL_MAX
-  const dirty = label !== skill.label || icon !== skill.icon || purpose !== skill.purpose || when !== skill.when_to_use
+  const budgetNum = Number(budget)
+  const budgetOk = !updatesOn || (budget.trim() !== '' && Number.isFinite(budgetNum) && budgetNum > 0 && budgetNum <= MAX_SKILL_BUDGET_USD)
+  const budgetDirty = updatesOn && budgetOk && budgetNum !== skill.budget_usd
+  const dirty = budgetDirty || label !== skill.label || icon !== skill.icon || purpose !== skill.purpose || when !== skill.when_to_use
     || does.join('|') !== skill.does.join('|') || riskList.join('|') !== skill.risks.join('|')
   const toggleDoes = (d: string) => setDoes((cur) => (cur.includes(d) ? cur.filter((x) => x !== d) : [...cur, d]))
   const tree = useMemo(() => buildTree(skill.files), [skill.files])
@@ -90,7 +164,7 @@ function Editor({ skill, onDeleted }: { skill: SkillDetailData; onDeleted: () =>
           <p className="mt-0.5 text-xs text-muted-foreground">
             {skill.builtin ? 'Built in' : `Version ${skill.current_version}`}
             {skill.pin && <> · <span className="font-mono" title={skill.pin}>{skill.pin.slice(0, 10)}</span></>}
-            {' · Inactive'}
+            {!skill.builtin && ` · ${skill.active ? 'Active' : 'Inactive'}`}
           </p>
         </div>
       </div>
@@ -99,7 +173,7 @@ function Editor({ skill, onDeleted }: { skill: SkillDetailData; onDeleted: () =>
         className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault()
-          update.mutate({ label: label.trim(), icon, purpose, when_to_use: when, does: does as SkillDoes[], risks: riskList })
+          update.mutate({ label: label.trim(), icon, purpose, when_to_use: when, does: does as SkillDoes[], risks: riskList, ...(budgetDirty ? { budget_usd: budgetNum } : {}) })
         }}
       >
         <div className="grid gap-4 sm:grid-cols-2">
@@ -133,12 +207,17 @@ function Editor({ skill, onDeleted }: { skill: SkillDetailData; onDeleted: () =>
             ))}
           </div>
         </fieldset>
+        {updatesOn && (
+          <Field label="Budget per turn (USD)" htmlFor="skill-budget" hint={`A turn that reaches this cap stops and says so in the chat. Up to $${MAX_SKILL_BUDGET_USD}.`}>
+            <Input id="skill-budget" inputMode="decimal" autoComplete="off" value={budget} onChange={(e) => setBudget(e.target.value)} className="max-md:h-11 sm:max-w-40" aria-invalid={!budgetOk} />
+          </Field>
+        )}
         <Field label="Risk flags" htmlFor="skill-risks" hint="One per line. Review these before you rely on the skill.">
           <Textarea id="skill-risks" value={risks} rows={3} onChange={(e) => setRisks(e.target.value)} />
         </Field>
         {riskList.length > 0 && <div className="flex flex-wrap gap-1.5"><RiskBadges risks={riskList} max={20} /></div>}
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="submit" className="max-md:h-11" disabled={!dirty || !labelOk || !iconOk || update.isPending}>
+          <Button type="submit" className="max-md:h-11" disabled={!dirty || !labelOk || !iconOk || !budgetOk || update.isPending}>
             {update.isPending ? 'Saving…' : 'Save'}
           </Button>
           {!skill.builtin && (
@@ -157,6 +236,9 @@ function Editor({ skill, onDeleted }: { skill: SkillDetailData; onDeleted: () =>
           )}
         </div>
       </form>
+
+      {updatesOn && !skill.builtin && <UpdateSection skill={skill} onReview={onReview} />}
+      {updatesOn && !skill.builtin && <VersionsSection skill={skill} onApprove={onApprove} />}
 
       {skill.builtin && (
         <p className="rounded-lg bg-muted p-3 text-sm text-muted-foreground" data-testid="skill-builtin-note">
@@ -184,7 +266,27 @@ function Editor({ skill, onDeleted }: { skill: SkillDetailData; onDeleted: () =>
 /** The detail of one skill: the editable summary, the files and the SKILL.md. Keyed by id and version by the caller. */
 export function SkillDetail({ id, onDeleted }: { id: string; onDeleted: () => void }) {
   const query = useSkill(id)
+  const updatesOn = useSkillUpdatesOn()
+  const approve = useApproveSkill()
+  const [view, setView] = useState<'detail' | 'update' | 'approve'>('detail')
   if (query.isError) return <LoadError title="Could not load the skill" error={query.error} onRetry={() => void query.refetch()} retrying={query.isFetching} testId="skill-error" />
   if (query.isPending) return <div className="space-y-3" aria-busy="true" aria-label="Loading the skill"><Skeleton className="h-10 w-2/3" /><Skeleton className="h-40 w-full" /></div>
-  return <Editor key={`${query.data.id}-${query.data.updated_at}`} skill={query.data} onDeleted={onDeleted} />
+  const skill = query.data
+  const editor = <Editor key={`${skill.id}-${skill.updated_at}`} skill={skill} onDeleted={onDeleted} updatesOn={updatesOn} onReview={() => setView('update')} onApprove={() => setView('approve')} />
+  // The editor stays mounted (hidden) while a review is open, so unsaved edits survive Cancel.
+  return (
+    <>
+      <div hidden={view !== 'detail'}>{editor}</div>
+      {view === 'update' && <UpdateReview skillId={skill.id} label={skill.label} onClose={() => setView('detail')} />}
+      {view === 'approve' && (
+        <EnableReviewDialogBody
+          skill={skill} busy={approve.isPending} onCancel={() => setView('detail')} approveLabel={`Approve v${skill.current_version}`}
+          initialTools={skill.allowed_tools as SkillExtraTool[]}
+          onApprove={(tools) => approve.mutate({ id: skill.id, body: { allowed_tools: tools, version: skill.current_version } }, {
+            onSuccess: () => { toast.success(`Version ${skill.current_version} approved`); setView('detail') },
+          })}
+        />
+      )}
+    </>
+  )
 }

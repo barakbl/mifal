@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api, HttpError, qk } from '@/lib/api/client'
-import type { ApproveSkillRequest, SkillChatType, SkillRule, SkillSource, UpdateSkillRequest } from '@/lib/api/types'
+import type { ApproveSkillRequest, SkillChatType, SkillRule, SkillSource, SkillUpdateStatus, UpdateSkillRequest } from '@/lib/api/types'
 
 export function useSkills() {
   return useQuery({ queryKey: qk.skills, queryFn: () => api.listSkills() })
@@ -104,3 +104,67 @@ export const refusedNote = (label: string) => `The ${label} skill is no longer a
 
 /** The message a button press sends to start a skill. */
 export const startMessage = (label: string, args: string) => `Start the ${label} skill.${args ? `\n\nNotes: ${args}` : ''}`
+
+// ---- updates, versions, usage (toggle mifal-141-skill-updates)
+
+/** The `skill_updates` global setting: everything below is hidden while it is off. */
+export function useSkillUpdatesOn(): boolean {
+  const q = useQuery({ queryKey: qk.globalSettings, queryFn: () => api.getGlobalSettings(), staleTime: 30_000 })
+  return q.data?.skill_updates === true
+}
+
+/** The last update check per skill id (client state: nothing is stored on the server, nothing checks by itself). */
+export function useSkillUpdateStatus(): Record<string, SkillUpdateStatus> {
+  return useQuery<Record<string, SkillUpdateStatus>>({
+    queryKey: qk.skillUpdates, queryFn: () => Promise.resolve({}), initialData: {}, staleTime: Infinity, gcTime: Infinity,
+  }).data
+}
+
+/** The "Check for updates" button: all skills, or the given ids. */
+export function useCheckSkillUpdates() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (ids?: string[]) => api.checkSkillUpdates(ids),
+    onSuccess: (results) => {
+      qc.setQueryData<Record<string, SkillUpdateStatus>>(qk.skillUpdates, (cur) => ({ ...cur, ...Object.fromEntries(results.map((r) => [r.skill_id, r])) }))
+      const n = results.filter((r) => r.status === 'available').length
+      toast.success(n > 0 ? `${n} update${n === 1 ? '' : 's'} available` : 'Everything is up to date')
+    },
+    onError: (e: Error) => toast.error('Could not check for updates', { description: e.message }),
+  })
+}
+
+/** The diff and fresh summary of one skill's update; fetched when the review opens, never cached. */
+export function useSkillUpdatePreview(id: string | null) {
+  return useQuery({ queryKey: qk.skillUpdatePreview(id ?? ''), queryFn: () => api.previewSkillUpdate(id!), enabled: id != null, staleTime: 0, gcTime: 0, retry: false })
+}
+
+export function useApplySkillUpdate(id: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (pin: string) => api.applySkillUpdate(id, pin),
+    onSuccess: () => {
+      toast.success('Updated. Approve the new version to use it in chats.')
+      qc.setQueryData<Record<string, SkillUpdateStatus>>(qk.skillUpdates, (cur) => {
+        const { [id]: _gone, ...rest } = cur ?? {}
+        return rest
+      })
+    },
+    onSettled: () => { void qc.invalidateQueries({ queryKey: qk.skills }) },
+    onError: (e: Error) => toast.error('Could not update the skill', { description: e.message }),
+  })
+}
+
+export function useRollbackSkill(id: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (version: number) => api.rollbackSkill(id, version),
+    onSuccess: (_s, version) => { toast.success(`Rolled back to version ${version}`) },
+    onSettled: () => { void qc.invalidateQueries({ queryKey: qk.skills }) },
+    onError: (e: Error) => toast.error('Could not roll back', { description: e.message }),
+  })
+}
+
+export function useSkillUsage(days: number, enabled: boolean) {
+  return useQuery({ queryKey: qk.skillUsage(days), queryFn: () => api.skillUsage(days), enabled })
+}

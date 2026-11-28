@@ -1420,6 +1420,10 @@ class GlobalSettings(BaseModel):
     #: feature toggle `mifal-140-telegram-skills`: a Skills button and free-text skill sessions in Telegram (needs
     #: `skill_buttons` too). Off (default): the Telegram menu is unchanged
     telegram_skills: bool = False
+    #: feature toggle `mifal-141-skill-updates` (docs/skills.md, "Updates, versions, usage and cost"). Off (default):
+    #: no update check, rollback, usage or budget UI, the endpoints answer 409 `feature_off`, a turn that hits its
+    #: budget is an error as before, and the dashboard has no skills entry
+    skill_updates: bool = False
     #: this machine's name when several mifal nodes share a repo (docs/workflows.md §Multiple nodes); "" = one node,
     #: no claiming
     node_name: str = Field("", pattern=NODE_NAME_PATTERN)
@@ -2479,6 +2483,8 @@ class ProdVerifySettings(BaseModel):
 SKILL_ID_PATTERN = r"^[a-z0-9][a-z0-9-]{0,63}$"
 SKILL_ICON_PATTERN = r"^[a-z0-9]+(-[a-z0-9]+)*$"  # a lucide icon name
 SKILL_LABEL_MAX = 20
+#: ceiling on a skill's per-turn budget (the runner caps there too)
+MAX_SKILL_BUDGET_USD = 5.0
 SkillSourceKind = Literal["github", "local", "builtin"]
 SkillDoes = Literal["asks questions", "edits files", "runs scripts", "uses the network", "reads the repo"]
 SKILL_DOES: tuple[str, ...] = ("asks questions", "edits files", "runs scripts", "uses the network", "reads the repo")
@@ -2488,6 +2494,9 @@ class SkillVersionView(BaseModel):
     version: int
     pin: str  # the commit sha (github) or the content hash (local)
     imported_at: str
+    #: the version chats run (the enable review was saved for it) / the newest or rolled-back-to version
+    approved: bool = False
+    current: bool = False
 
 
 class SkillView(BaseModel):
@@ -2582,9 +2591,84 @@ class UpdateSkillRequest(BaseModel):
     priority: int | None = Field(None, ge=-1000, le=1000)
     model: str | None = Field(None, pattern=MODEL_PATTERN)
     effort: Effort | None = None
-    budget_usd: float | None = Field(None, gt=0, le=100)
+    budget_usd: float | None = Field(None, gt=0, le=MAX_SKILL_BUDGET_USD)
     #: fields explicitly sent as null clear `model` / `effort`
     model_config = ConfigDict(extra="forbid")
+
+
+class CheckSkillUpdatesRequest(BaseModel):
+    """`POST /skills/updates/check`: the skills to check; none = all of them."""
+
+    ids: list[Annotated[str, Field(pattern=SKILL_ID_PATTERN)]] | None = Field(None, max_length=200)
+    model_config = ConfigDict(extra="forbid")
+
+
+class SkillUpdateStatus(BaseModel):
+    skill_id: str
+    #: unsupported = a built-in skill (nothing to fetch)
+    status: Literal["up_to_date", "available", "error", "unsupported"]
+    latest_pin: str | None = None
+    error: str | None = None
+
+
+class SkillFileDiff(BaseModel):
+    path: str
+    status: Literal["added", "removed", "changed"]
+    binary: bool = False
+    #: the text of the old and the new file (None when added, removed or binary); cut at 200 KB
+    old: str | None = None
+    new: str | None = None
+    truncated: bool = False
+
+
+class SkillUpdatePreview(BaseModel):
+    skill_id: str
+    from_version: int
+    pin: str  # the source's new pin: send it back to apply exactly this update
+    files: list[SkillFileDiff]
+    #: the fresh agent summary of the new files; `new_risks` = flags that the current version does not have
+    purpose: str = ""
+    when_to_use: str = ""
+    does: list[str] = Field(default_factory=list)
+    risks: list[str] = Field(default_factory=list)
+    new_risks: list[str] = Field(default_factory=list)
+
+
+class ApplySkillUpdateRequest(BaseModel):
+    pin: str = Field(min_length=1, max_length=200)
+    model_config = ConfigDict(extra="forbid")
+
+
+class RollbackSkillRequest(BaseModel):
+    version: int = Field(ge=1)
+    model_config = ConfigDict(extra="forbid")
+
+
+class SkillUsageBucket(BaseModel):
+    key: str  # a repo id or a chat type
+    uses: int
+    cost_usd: float
+
+
+class SkillUsageItem(BaseModel):
+    skill_id: str
+    label: str
+    uses: int = 0
+    last_used: str | None = None
+    cost_usd: float = 0.0
+    #: total cost / uses; None with no uses
+    avg_cost_usd: float | None = None
+    tokens: int = 0
+    by_repo: list[SkillUsageBucket] = Field(default_factory=list)
+    by_chat_type: list[SkillUsageBucket] = Field(default_factory=list)
+
+
+class SkillUsageReport(BaseModel):
+    days: int
+    since: str
+    uses: int = 0
+    cost_usd: float = 0.0
+    skills: list[SkillUsageItem] = Field(default_factory=list)
 
 
 SKILL_CHAT_TYPES: tuple[str, ...] = ("run", "ticket", "workflow", "telegram")

@@ -122,6 +122,18 @@ describe('SpendPanel', () => {
     expect(onBoard).toHaveBeenCalledWith('widgets', 'default')
   })
 
+  it('shows skill turns as their own entry and does not filter by it', async () => {
+    const onBoard = vi.fn()
+    const skills = { key: 'skills', label: 'skills', count: 3, cost_usd: 2, duration_ms: 0 }
+    render(<SpendPanel {...props} onBoard={onBoard} byRole={[...props.byRole, skills]} byBoard={[...props.byBoard, { ...skills, label: 'Skills' }]} />)
+    expect(within(screen.getByTestId('spend-roles')).getByText('skills')).toBeInTheDocument()
+    await userEvent.click(screen.getByTestId('spend-where-boards'))
+    const places = within(screen.getByTestId('spend-places'))
+    expect(places.getAllByTestId('spend-row')).toHaveLength(2)
+    await userEvent.click(places.getByRole('group', { name: /^Skills:/ }))  // a plain row, not a button
+    expect(onBoard).not.toHaveBeenCalled()
+  })
+
   it('splits board keys; explore has no workflow', () => {
     expect(splitBoardKey('a:default')).toEqual({ repo: 'a', workflow: 'default' })
     expect(splitBoardKey('a:explore')).toEqual({ repo: 'a', workflow: null })

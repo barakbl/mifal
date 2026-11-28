@@ -80,13 +80,29 @@ def _source_dir(home: Home, view: SkillView) -> Path:
     with Session(home_engine(home)) as s:
         row = s.get(SkillRow, view.id)
         versions = skills_mod._version_rows(s, view.id)
-        version = next((v for v in versions if row is not None and v.version == row.current_version), None)
         if row is None:
             raise SkillRefused(f"skill {view.id!r} not found")
+        run_version = running_version(row)  # chats run the approved version; an update waits for its approval
+        version = next((v for v in versions if v.version == run_version), None)
         snap = skills_mod._snapshot_dir(home, row, version)
     if snap is None or not (snap / "SKILL.md").is_file():
-        raise SkillRefused(f"skill {view.id!r} has no stored files for version {view.current_version}")
+        raise SkillRefused(f"skill {view.id!r} has no stored files for version {run_version}")
     return snap
+
+
+def running_version(row: SkillRow) -> int:
+    """The version a chat runs: the approved one (docs/skills.md, "Updates"). `current_version` may be ahead of it."""
+    return row.approved_version if row.approved_version is not None else row.current_version
+
+
+def cap_message(home: Home, view: SkillView, result: AgentResult) -> str | None:
+    """The chat reply for a skill turn that hit its per-turn budget; None for any other outcome, and while the
+    `skill_updates` toggle (mifal-141-skill-updates) is Off, which keeps the old error."""
+    if result.status != "limit" or result.limit != "run_cost" or not load_global_settings(home).skill_updates:
+        return None
+    cap = min(view.budget_usd, MAX_SKILL_BUDGET_USD) if view.budget_usd else None
+    amount = f"its ${cap:.2f} per-turn budget" if cap else "its per-turn budget"
+    return f"{view.label} stopped: it reached {amount}. Raise the budget for this skill in Skills."
 
 
 def prepare(home: Home, skill: ResolvedSkill, scratch: Path) -> Path:
@@ -167,15 +183,29 @@ def apply(areq: AgentRequest, skill: ResolvedSkill, scratch: Path) -> AgentReque
     )
 
 
+def running_version_of(view: SkillView) -> int:
+    if view.builtin and view.current_version == 0:
+        return 0
+    return view.approved_version if view.approved_version is not None else view.current_version
+
+
+def _usage_status(results: list[AgentResult]) -> str:
+    if results and all(r.status == "ok" for r in results):
+        return "ok"
+    if any(r.status == "limit" and r.limit == "run_cost" for r in results):
+        return "capped"
+    return "error"
+
+
 def record_usage(home: Home, skill: ResolvedSkill, repo: str, chat_type: str, results: list[AgentResult]) -> None:
     """One `skill_usage` row per skill turn. Never raises: the answer matters more than the bookkeeping."""
     try:
         row = SkillUsageRow(
-            skill_id=skill.view.id, version=skill.view.current_version, repo=repo, chat_type=chat_type,
+            skill_id=skill.view.id, version=running_version_of(skill.view), repo=repo, chat_type=chat_type,
             cost_usd=sum(r.cost_usd for r in results), tokens_in=sum(r.tokens.input for r in results),
             tokens_out=sum(r.tokens.output for r in results), cache_read=sum(r.tokens.cache_read for r in results),
             cache_write=sum(r.tokens.cache_write for r in results),
-            status="ok" if results and all(r.status == "ok" for r in results) else "error",
+            status=_usage_status(results),
         )
         with Session(home_engine(home)) as s:
             s.add(row)

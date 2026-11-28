@@ -21,14 +21,15 @@ export function EnableReviewDialog({ skill, busy, onCancel, onApprove }: {
 }) {
   return (
     <ResponsiveModal open={skill != null} onOpenChange={(o) => { if (!o) onCancel() }} title={skill ? `Turn on ${skill.label}?` : 'Turn on skill'} description="Review the skill and choose which extra tools it may use." wide>
-      {skill && <ReviewBody key={`${skill.id}-${skill.current_version}`} skill={skill} busy={busy} onCancel={onCancel} onApprove={onApprove} />}
+      {skill && <EnableReviewDialogBody key={`${skill.id}-${skill.current_version}`} skill={skill} busy={busy} onCancel={onCancel} onApprove={onApprove} />}
     </ResponsiveModal>
   )
 }
 
-function ReviewBody({ skill, busy, onCancel, onApprove }: { skill: Skill; busy: boolean; onCancel: () => void; onApprove: (tools: SkillExtraTool[]) => void }) {
+/** The review itself, also shown inline in the skill detail to approve an update (no second modal on a phone). */
+export function EnableReviewDialogBody({ skill, busy, onCancel, onApprove, initialTools = [], approveLabel = 'Approve and turn on' }: { skill: Skill; busy: boolean; onCancel: () => void; onApprove: (tools: SkillExtraTool[]) => void; initialTools?: SkillExtraTool[]; approveLabel?: string }) {
   const detail = useSkill(skill.id)
-  const [tools, setTools] = useState<SkillExtraTool[]>([])
+  const [tools, setTools] = useState<SkillExtraTool[]>(initialTools)
   const files = detail.data?.files ?? []
   return (
     <div className="space-y-4" data-testid="enable-review">
@@ -72,7 +73,7 @@ function ReviewBody({ skill, busy, onCancel, onApprove }: { skill: Skill; busy: 
       </fieldset>
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
         <Button type="button" variant="outline" className="max-md:h-11" onClick={onCancel}>Cancel</Button>
-        <Button type="button" className="max-md:h-11" data-testid="review-approve" disabled={busy} onClick={() => onApprove(tools)}>Approve and turn on</Button>
+        <Button type="button" className="max-md:h-11" data-testid="review-approve" disabled={busy} onClick={() => onApprove(tools)}>{approveLabel}</Button>
       </div>
     </div>
   )

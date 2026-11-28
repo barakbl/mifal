@@ -1,6 +1,6 @@
 import { ChevronRightIcon, GitBranchIcon, HardDriveIcon, LockIcon, TriangleAlertIcon } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
-import type { Skill } from '@/lib/api/types'
+import type { Skill, SkillUpdateStatus } from '@/lib/api/types'
 import { SkillIcon } from './SkillIcon'
 
 /** "owner/repo/path", the folder on this machine, or "Built in". */
@@ -36,7 +36,8 @@ export function RiskBadges({ risks, max = 3 }: { risks: string[]; max?: number }
   )
 }
 
-export function SkillList({ skills, onOpen }: { skills: Skill[]; onOpen: (id: string) => void }) {
+/** `updates`: the last manual update check per skill id (empty while the skill_updates setting is off). */
+export function SkillList({ skills, onOpen, updates = {}, updatesOn = false }: { skills: Skill[]; onOpen: (id: string) => void; updates?: Record<string, SkillUpdateStatus>; updatesOn?: boolean }) {
   return (
     <ul className="space-y-2" data-testid="skill-list">
       {skills.map((s) => (
@@ -57,6 +58,9 @@ export function SkillList({ skills, onOpen }: { skills: Skill[]; onOpen: (id: st
                 {s.active
                   ? <Badge variant="outline" data-testid="skill-active" className="border-emerald-500/40 text-emerald-700 dark:text-emerald-400">Active</Badge>
                   : <Badge variant="outline" data-testid="skill-inactive" className="text-muted-foreground">Inactive</Badge>}
+                {updates[s.id]?.status === 'available' && <Badge data-testid="skill-update-available">Update available</Badge>}
+                {updates[s.id]?.status === 'error' && <Badge variant="outline" data-testid="skill-update-error" title={updates[s.id]?.error ?? undefined} className="border-amber-500/40 text-amber-700 dark:text-amber-400">Check failed</Badge>}
+                {updatesOn && s.approved_version != null && !s.builtin && s.approved_version !== s.current_version && <Badge variant="outline" data-testid="skill-needs-approval">Needs approval</Badge>}
               </span>
               {s.purpose && <span className="mt-1 line-clamp-2 block text-sm text-muted-foreground">{s.purpose}</span>}
               <span className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">

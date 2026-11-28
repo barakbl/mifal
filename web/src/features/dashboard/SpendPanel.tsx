@@ -8,6 +8,9 @@ import { roleColor } from './style'
 
 type Where = 'repos' | 'boards'
 
+/** The key of the skill turns' own entry in the role and board breakdowns (docs/dashboard.md). */
+const SKILLS_KEY = 'skills'
+
 interface Props {
   byRole: DashBreakdownRow[]
   byRepo: DashBreakdownRow[]
@@ -26,7 +29,7 @@ export function splitBoardKey(key: string): { repo: string; workflow: string | n
   return { repo: key.slice(0, i), workflow: wf === 'explore' ? null : wf }
 }
 
-function Bars({ rows, metric, testid, color, active, onPick }: { rows: ShareRow[]; metric: SpendMetric; testid: string; color: (r: ShareRow) => string; active?: (r: ShareRow) => boolean; onPick?: (r: ShareRow) => void }) {
+function Bars({ rows, metric, testid, color, active, onPick, canPick }: { rows: ShareRow[]; metric: SpendMetric; testid: string; color: (r: ShareRow) => string; active?: (r: ShareRow) => boolean; onPick?: (r: ShareRow) => void; canPick?: (r: ShareRow) => boolean }) {
   const max = Math.max(...rows.map((r) => r.value), 0)
   return (
     <ul className="flex flex-col gap-1" data-testid={testid}>
@@ -45,7 +48,7 @@ function Bars({ rows, metric, testid, color, active, onPick }: { rows: ShareRow[
         )
         return (
           <li key={r.key}>
-            {onPick ? (
+            {onPick && (canPick?.(r) ?? true) ? (
               <button
                 type="button"
                 data-testid="spend-row"
@@ -101,6 +104,7 @@ export function SpendPanel({ byRole, byRepo, byBoard, activeRepos, activeBoards,
                 metric={metric}
                 testid="spend-places"
                 color={() => 'bg-brand'}
+                canPick={(r) => where === 'repos' || r.key !== SKILLS_KEY} // skill turns belong to no board: nothing to filter by
                 active={(r) => (where === 'repos' ? activeRepos.includes(r.key) : (() => { const b = splitBoardKey(r.key); return b.workflow ? activeBoards.includes(b.workflow) && activeRepos.includes(b.repo) : activeRepos.includes(b.repo) })())}
                 onPick={(r) => (where === 'repos' ? onRepo(r.key) : (() => { const b = splitBoardKey(r.key); onBoard(b.repo, b.workflow) })())}
               />

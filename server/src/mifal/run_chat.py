@@ -351,6 +351,9 @@ async def run_run_chat(
                 skill_results.append(result)
             finally:
                 writer.close()
+            capped = skill_runner.cap_message(home, skill.view, result) if skill is not None else None
+            if capped is not None:  # the skill hit its per-turn budget: a normal reply, not an error
+                return RunChatResponse(reply=capped)
             if result.status != "ok":
                 raise RunChatError(result.error or f"The orchestrator ended with status {result.status}")
             try:

@@ -14,7 +14,8 @@ vi.mock('@/lib/api/client', async (orig) => {
     ...mod,
     api: {
       listRepos: vi.fn(), listSkills: vi.fn(), getSkill: vi.fn(), previewSkillImport: vi.fn(), importSkills: vi.fn(),
-      updateSkill: vi.fn(), deleteSkill: vi.fn(),
+      updateSkill: vi.fn(), deleteSkill: vi.fn(), getGlobalSettings: vi.fn(), checkSkillUpdates: vi.fn(), previewSkillUpdate: vi.fn(),
+      applySkillUpdate: vi.fn(), rollbackSkill: vi.fn(), approveSkill: vi.fn(), skillUsage: vi.fn(),
     },
   }
 })
@@ -56,6 +57,7 @@ describe('SkillsPage', () => {
     m.listRepos.mockResolvedValue({ repos: [], last_repo: null })
     m.listSkills.mockResolvedValue([GRILL, TIDY])
     m.getSkill.mockResolvedValue(TIDY_DETAIL)
+    m.getGlobalSettings.mockResolvedValue({ skill_updates: false })
   })
 
   it('lists the library: label, source, version, risk badges and Inactive', async () => {
@@ -243,5 +245,137 @@ describe('SkillsPage', () => {
       await userEvent.click(within(dialog).getByTestId('import-submit'))
       expect(await within(dialog).findByTestId('import-error')).toHaveTextContent('server down')
     })
+  })
+})
+
+
+describe('SkillsPage updates (toggle mifal-141-skill-updates)', () => {
+  const AHEAD: Skill = { ...TIDY, approved_version: 1, current_version: 2 }
+  const AHEAD_DETAIL: SkillDetail = {
+    ...TIDY_DETAIL, approved_version: 1, current_version: 2, allowed_tools: ['WebSearch'],
+    versions: [
+      { version: 1, pin: 'a'.repeat(40), imported_at: '2026-01-01T00:00:00Z', approved: true, current: false },
+      { version: 2, pin: 'abcdef0123456789', imported_at: '2026-01-02T00:00:00Z', approved: false, current: true },
+    ],
+  }
+  const openTidy = async () => {
+    await userEvent.click((await screen.findAllByTestId('skill-row'))[1])
+    return screen.findByTestId('skill-detail')
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    stubMatchMedia()
+    m.listRepos.mockResolvedValue({ repos: [], last_repo: null })
+    m.listSkills.mockResolvedValue([GRILL, AHEAD])
+    m.getSkill.mockResolvedValue(AHEAD_DETAIL)
+    m.getGlobalSettings.mockResolvedValue({ skill_updates: true })
+  })
+
+  it('hides every new control while the setting is off', async () => {
+    m.getGlobalSettings.mockResolvedValue({ skill_updates: false })
+    renderPage()
+    const detail = await openTidy()
+    expect(screen.queryByTestId('skills-check-updates')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('tab-usage')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('skill-needs-approval')).not.toBeInTheDocument()
+    for (const id of ['skill-update-section', 'skill-versions']) expect(within(detail).queryByTestId(id)).not.toBeInTheDocument()
+    expect(within(detail).queryByLabelText('Budget per turn (USD)')).not.toBeInTheDocument()
+  })
+
+  it('checks all skills on request and marks the ones with an update', async () => {
+    m.checkSkillUpdates.mockResolvedValue([
+      { skill_id: 'grill-me', status: 'unsupported', latest_pin: null, error: null },
+      { skill_id: 'tidy-notes', status: 'available', latest_pin: 'f'.repeat(40), error: null },
+    ])
+    renderPage()
+    await screen.findAllByTestId('skill-row')
+    expect(m.checkSkillUpdates).not.toHaveBeenCalled()  // nothing checks by itself
+    expect(screen.queryByTestId('skill-update-available')).not.toBeInTheDocument()
+    await userEvent.click(await screen.findByTestId('skills-check-updates'))
+    await waitFor(() => expect(m.checkSkillUpdates).toHaveBeenCalledWith(undefined))
+    const rows = screen.getAllByTestId('skill-row')
+    expect(await within(rows[1]).findByTestId('skill-update-available')).toHaveTextContent('Update available')
+    expect(within(rows[0]).queryByTestId('skill-update-available')).not.toBeInTheDocument()
+    expect(within(rows[1]).getByTestId('skill-needs-approval')).toBeInTheDocument()
+  })
+
+  it('checks one skill, reviews the update and saves it', async () => {
+    m.checkSkillUpdates.mockResolvedValue([{ skill_id: 'tidy-notes', status: 'available', latest_pin: 'f'.repeat(40), error: null }])
+    m.previewSkillUpdate.mockResolvedValue({
+      skill_id: 'tidy-notes', from_version: 2, pin: 'f'.repeat(40), purpose: 'New', when_to_use: '', does: [], risks: ['runs x.sh'], new_risks: ['runs x.sh'],
+      files: [{ path: 'x.sh', status: 'added', binary: false, old: null, new: 'echo', truncated: false }],
+    })
+    m.applySkillUpdate.mockResolvedValue(AHEAD)
+    renderPage()
+    const detail = await openTidy()
+    await userEvent.click(within(detail).getByTestId('skill-check-update'))
+    await waitFor(() => expect(m.checkSkillUpdates).toHaveBeenCalledWith(['tidy-notes']))
+    await userEvent.click(await within(detail).findByTestId('skill-review-update'))
+    expect(await screen.findByTestId('update-review')).toBeInTheDocument()
+    expect(screen.getByTestId('update-risk-new')).toHaveTextContent('runs x.sh')
+    await userEvent.click(screen.getByTestId('update-apply'))
+    await waitFor(() => expect(m.applySkillUpdate).toHaveBeenCalledWith('tidy-notes', 'f'.repeat(40)))
+    expect(await screen.findByTestId('skill-detail')).toBeInTheDocument()  // back to the detail
+  })
+
+  it('shows a failed check', async () => {
+    m.checkSkillUpdates.mockResolvedValue([{ skill_id: 'tidy-notes', status: 'error', latest_pin: null, error: 'Cannot find main' }])
+    renderPage()
+    const detail = await openTidy()
+    await userEvent.click(within(detail).getByTestId('skill-check-update'))
+    expect(await within(detail).findByTestId('skill-update-failed')).toHaveTextContent('Cannot find main')
+  })
+
+  it('lists the versions, says which one chats use, and rolls back after a confirm', async () => {
+    m.rollbackSkill.mockResolvedValue(AHEAD)
+    renderPage()
+    const detail = await openTidy()
+    expect(within(detail).getByTestId('skill-needs-approval-note')).toHaveTextContent('Chats keep using v1 until you approve v2.')
+    const rows = within(detail).getAllByTestId('skill-version-row')
+    expect(rows[0]).toHaveTextContent('Version 2')
+    expect(rows[0]).toHaveTextContent('Current')
+    expect(rows[1]).toHaveTextContent('Chats use this')
+    expect(within(rows[0]).queryByTestId('skill-rollback')).not.toBeInTheDocument()
+    await userEvent.click(within(rows[1]).getByTestId('skill-rollback'))
+    expect(m.rollbackSkill).not.toHaveBeenCalled()
+    await userEvent.click(within(rows[1]).getByTestId('skill-rollback-confirm'))
+    await waitFor(() => expect(m.rollbackSkill).toHaveBeenCalledWith('tidy-notes', 1))
+  })
+
+  it('approves the update for the current version, with the tools already allowed', async () => {
+    m.approveSkill.mockResolvedValue(AHEAD)
+    renderPage()
+    const detail = await openTidy()
+    await userEvent.click(within(detail).getByTestId('skill-approve-update'))
+    const review = await screen.findByTestId('enable-review')
+    expect(within(review).getByTestId('tool-WebSearch')).toBeChecked()
+    await userEvent.click(within(review).getByTestId('review-approve'))
+    await waitFor(() => expect(m.approveSkill).toHaveBeenCalledWith('tidy-notes', { allowed_tools: ['WebSearch'], version: 2 }))
+  })
+
+  it('edits the per-turn budget and keeps it within the cap', async () => {
+    m.updateSkill.mockResolvedValue(AHEAD)
+    renderPage()
+    const detail = await openTidy()
+    const budget = within(detail).getByLabelText('Budget per turn (USD)')
+    expect(budget).toHaveValue('0.5')
+    const save = within(detail).getByRole('button', { name: 'Save' })
+    expect(save).toBeDisabled()
+    await userEvent.clear(budget)
+    await userEvent.type(budget, '9')
+    expect(save).toBeDisabled()  // over the $5 cap
+    await userEvent.clear(budget)
+    await userEvent.type(budget, '1.5')
+    await userEvent.click(save)
+    await waitFor(() => expect(m.updateSkill).toHaveBeenCalledWith('tidy-notes', expect.objectContaining({ budget_usd: 1.5 })))
+  })
+
+  it('has a Usage tab with the usage panel', async () => {
+    m.skillUsage.mockResolvedValue({ days: 30, since: '', uses: 0, cost_usd: 0, skills: [] })
+    renderPage()
+    await userEvent.click(await screen.findByTestId('tab-usage'))
+    expect(await screen.findByTestId('usage-panel')).toBeInTheDocument()
+    expect(m.skillUsage).toHaveBeenCalledWith(30)
   })
 })

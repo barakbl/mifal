@@ -177,6 +177,9 @@ async def run_workflow_chat(
         _prune(root)
     except OSError as exc:  # housekeeping only
         log.info("workflow chat: cannot prune old runs: %s", exc)
+    capped = skill_runner.cap_message(home, skill.view, result) if skill is not None else None
+    if capped is not None:  # the skill hit its per-turn budget: a normal reply, not an error
+        return WorkflowChatResponse(reply=capped)
     if result.status != "ok":
         raise WorkflowChatError(result.error or f"The planner ended with status {result.status}")
     try:

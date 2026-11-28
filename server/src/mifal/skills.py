@@ -15,8 +15,10 @@ import re
 import shutil
 import tempfile
 import threading
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlparse
@@ -26,7 +28,7 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import Engine
 from sqlmodel import Session, col, select
 
-from .db import SkillRow, SkillRuleRow, SkillVersionRow, utcnow
+from .db import SkillRow, SkillRuleRow, SkillUsageRow, SkillVersionRow, utcnow
 from .home import Home, home_engine, load_global_settings
 from .runtime.ports import AgentRequest, GhTreeEntry, GitHubError
 from .schemas import (
@@ -35,16 +37,23 @@ from .schemas import (
     SKILL_ICON_PATTERN,
     SKILL_LABEL_MAX,
     ActiveSkill,
+    ApplySkillUpdateRequest,
     ApproveSkillRequest,
     SkillCandidate,
     SkillDetail,
     SkillFile,
+    SkillFileDiff,
     SkillImportFailure,
     SkillImportPreview,
     SkillImportResult,
     SkillRule,
     SkillRuleEntry,
     SkillSource,
+    SkillUpdatePreview,
+    SkillUpdateStatus,
+    SkillUsageBucket,
+    SkillUsageItem,
+    SkillUsageReport,
     SkillVersionView,
     SkillView,
     UpdateSkillRequest,
@@ -109,6 +118,39 @@ class SkillVersionMismatch(SkillError):
 
     def __init__(self, skill_id: str, current: int) -> None:
         super().__init__(f"skill {skill_id!r} is now at version {current}; review it again")
+
+
+class SkillFeatureOff(SkillError):
+    """The `skill_updates` toggle (mifal-141-skill-updates) is Off."""
+
+    status = 409
+    reason = "feature_off"
+
+    def __init__(self) -> None:
+        super().__init__("skill updates are turned off (the skill_updates setting)")
+
+
+class SkillNoUpdate(SkillError):
+    status = 409
+    reason = "skill_no_update"
+
+    def __init__(self, skill_id: str) -> None:
+        super().__init__(f"skill {skill_id!r} has no newer version at its source")
+
+
+class SkillSourceMoved(SkillError):
+    status = 409
+    reason = "skill_source_moved"
+
+    def __init__(self, skill_id: str) -> None:
+        super().__init__(f"the source of skill {skill_id!r} changed again since you reviewed it; review the update again")
+
+
+class SkillVersionNotFound(SkillError):
+    status = 404
+
+    def __init__(self, skill_id: str, version: int) -> None:
+        super().__init__(f"skill {skill_id!r} has no version {version}")
 
 
 class SkillLimitError(SkillError):
@@ -641,8 +683,14 @@ def _version_rows(s: Session, skill_id: str | None = None) -> list[SkillVersionR
 
 
 def needs_approval(row: SkillRow) -> bool:
-    """True until the enable review was saved for the current version (a new version needs it again)."""
+    """True until the enable review was saved for the current version (a new version needs it again). Chats keep
+    running the approved version meanwhile (`is_runnable`)."""
     return row.approved_at is None or row.approved_version != row.current_version
+
+
+def is_runnable(row: SkillRow) -> bool:
+    """A chat may run the skill: it has an enable review, for some version (the approved one is what runs)."""
+    return row.approved_at is not None
 
 
 def _view(row: SkillRow, pin: str | None, active: bool = False) -> SkillView:
@@ -705,7 +753,13 @@ def get_skill(home: Home, skill_id: str) -> SkillDetail:
             skill_md = md.read_bytes()[:200_000].decode("utf-8", errors="replace")
     return SkillDetail(
         **view.model_dump(), files=sorted(files, key=lambda f: f.path), skill_md=skill_md,
-        versions=[SkillVersionView(version=v.version, pin=v.pin, imported_at=_iso(v.imported_at)) for v in versions],
+        versions=[
+            SkillVersionView(
+                version=v.version, pin=v.pin, imported_at=_iso(v.imported_at),
+                approved=row.approved_at is not None and v.version == row.approved_version, current=v.version == row.current_version,
+            )
+            for v in versions
+        ],
     )
 
 
@@ -794,9 +848,11 @@ def put_rules(home: Home, skill_id: str, rules: list[SkillRule]) -> list[SkillRu
         raise SkillError("two rules for the same place")
     with _store_lock, Session(home_engine(home)) as s:
         row = _get_row(s, skill_id)
-        if any(r.state == "on" for r in rules) and needs_approval(row):
+        existing = list(s.exec(select(SkillRuleRow).where(SkillRuleRow.skill_id == skill_id)).all())
+        already_on = {(o.scope, o.repo or "", o.chat_type or "") for o in existing if o.state == "on"}
+        if needs_approval(row) and any(r.state == "on" and k not in already_on for r, k in zip(rules, keys)):
             raise SkillNotApproved(skill_id)
-        for old in s.exec(select(SkillRuleRow).where(SkillRuleRow.skill_id == skill_id)).all():
+        for old in existing:
             s.delete(old)
         s.flush()
         for r in rules:
@@ -822,7 +878,8 @@ def approve_skill(home: Home, skill_id: str, body: ApproveSkillRequest) -> Skill
 
 def active_for(home: Home, repo: str, chat_type: str) -> list[ActiveSkill]:
     """The skills that are on for `repo` and `chat_type`: the most specific rule wins (chat type, then repo, then
-    global), no rule is off, and a skill without a current enable review is never active. Sorted by priority.
+    global), no rule is off, and a skill that was never approved is not active. After an update the skill stays active
+    and chats run its approved version until the update is approved. Sorted by priority.
     One session: one query for the rules in play, one for the skills."""
     if chat_type not in SKILL_CHAT_TYPES:
         raise SkillError(f"unknown chat type {chat_type!r}")
@@ -843,7 +900,7 @@ def active_for(home: Home, repo: str, chat_type: str) -> list[ActiveSkill]:
         pins = {(v.skill_id, v.version): v.pin for v in s.exec(select(SkillVersionRow).where(col(SkillVersionRow.skill_id).in_(on))).all()}
         out = [
             (r, ActiveSkill(skill=_view(r, pins.get((r.id, r.current_version)), True), rule=_rule(winners[r.id])))
-            for r in rows if not needs_approval(r)
+            for r in rows if is_runnable(r)
         ]
     out.sort(key=lambda t: (-t[0].priority, t[0].label.lower(), t[0].id))
     return [a for _, a in out]
@@ -856,7 +913,7 @@ def grill_only(home: Home, chat_type: str) -> list[ActiveSkill]:
         return []
     with Session(home_engine(home)) as s:
         row = s.get(SkillRow, GRILL_ID)
-        if row is None or needs_approval(row):
+        if row is None or not is_runnable(row):
             return []
         return [ActiveSkill(skill=_view(row, None, True), rule=SkillRule(scope="global", state="on"))]
 
@@ -1010,3 +1067,247 @@ def _probe(home: Home, item: FetchedSkill) -> tuple[SkillView | None, bool]:
         return store_skill(home, item, None)
     except _NeedsSummary:
         return None, False
+
+
+# ---- updates, versions, usage (docs/skills.md, "Updates, versions, usage and cost") -----------------------
+# Nothing here runs by itself: every function is called by one request from the person.
+
+UPDATE_DIFF_MAX_CHARS = 200_000
+USAGE_RANGES = (7, 30, 90)
+_summary_cache: OrderedDict[tuple[str, str], Summary] = OrderedDict()  # (skill id, pin) -> the preview's summary
+_SUMMARY_CACHE_MAX = 20
+
+
+def require_updates_on(home: Home) -> None:
+    if not load_global_settings(home).skill_updates:  # toggle mifal-141-skill-updates
+        raise SkillFeatureOff()
+
+
+def _github_item(gh: Any, target: GithubTarget, ref: str, sha: str, folder: str) -> FetchedSkill:
+    entries, _ = gh.list_tree(sha)
+    skill_md = f"{folder}/SKILL.md" if folder else "SKILL.md"
+    if not any(e.type == "blob" and e.path == skill_md for e in entries):
+        raise SkillSourceError(f"The skill folder {folder or '.'!r} is no longer in {target.repo} at {ref!r}")
+    return _fetch_github_dir(gh, target, ref, sha, entries, folder)
+
+
+def _github_target(source: dict[str, str]) -> GithubTarget:
+    return parse_github_source(SkillSource(
+        kind="github", repo=source.get("repo", ""), path=source.get("path", ""), ref=source.get("ref") or None))
+
+
+def refetch(kind: str, source: dict[str, str]) -> FetchedSkill:
+    """The current files of a skill at its source. Blocking (network calls, file reads): call from a thread."""
+    if kind == "github":
+        target = _github_target(source)
+        gh = github_factory(target.repo)
+        ref, sha, folder = resolve_github(gh, target)
+        return _github_item(gh, target, ref, sha, folder)
+    if kind == "local":
+        root = claude_home()
+        try:
+            rel = Path(source.get("path", "")).relative_to(root).as_posix()
+        except ValueError as exc:
+            raise SkillSourceError("The skill is no longer under the Claude folder of this machine") from exc
+        fetched, failed = fetch_local([rel], root)
+        if failed or not fetched:
+            raise SkillSourceError(failed[0].error if failed else f"{rel!r} is not a skill on this machine")
+        return fetched[0]
+    raise SkillSourceError("A built-in skill has no source to check")
+
+
+def _snapshot_files(path: Path | None) -> dict[str, bytes]:
+    if path is None or not path.is_dir():
+        return {}
+    return {p.relative_to(path).as_posix(): p.read_bytes() for p in sorted(path.rglob("*")) if p.is_file() and not p.is_symlink()}
+
+
+def _current_snapshot(home: Home, row: SkillRow, versions: list[SkillVersionRow]) -> tuple[SkillVersionRow | None, Path | None]:
+    cur = next((v for v in versions if v.version == row.current_version), None)
+    return cur, _snapshot_dir(home, row, cur)
+
+
+def _check_one(row: SkillRow, cur: SkillVersionRow | None, snap: Path | None) -> SkillUpdateStatus:
+    if row.builtin or row.source_kind not in ("github", "local") or cur is None:
+        return SkillUpdateStatus(skill_id=row.id, status="unsupported")
+    source = _jd(row.source)
+    try:
+        if row.source_kind == "github":
+            target = _github_target(source)
+            gh = github_factory(target.repo)
+            ref, sha, folder = resolve_github(gh, target)
+            if sha == cur.pin:
+                return SkillUpdateStatus(skill_id=row.id, status="up_to_date")
+            item = _github_item(gh, target, ref, sha, folder)
+            # only this skill's path counts: a new commit that left its files alone is no update
+            same = snap is not None and _hash_dir(snap) == content_hash(item.files)
+        else:
+            item = refetch("local", source)
+            same = item.pin == cur.pin
+    except (SkillError, GitHubError, OSError) as exc:
+        return SkillUpdateStatus(skill_id=row.id, status="error", error=str(exc))
+    if same:
+        return SkillUpdateStatus(skill_id=row.id, status="up_to_date")
+    return SkillUpdateStatus(skill_id=row.id, status="available", latest_pin=item.pin)
+
+
+def check_updates(home: Home, ids: list[str] | None) -> list[SkillUpdateStatus]:
+    """Compare each skill with its source (one failure does not stop the others). Persists nothing. Blocking."""
+    with Session(home_engine(home)) as s:
+        rows = list(s.exec(select(SkillRow)).all())
+        if ids is not None:
+            known = {r.id for r in rows}
+            for sid in ids:
+                if sid not in known:
+                    raise SkillNotFound(sid)
+            rows = [r for r in rows if r.id in set(ids)]
+        versions = {r.id: _version_rows(s, r.id) for r in rows}
+        s.expunge_all()
+    rows.sort(key=lambda r: r.id)
+    out: list[SkillUpdateStatus] = []
+    for r in rows:
+        cur, snap = _current_snapshot(home, r, versions[r.id])
+        out.append(_check_one(r, cur, snap))
+    return out
+
+
+def _load_for_update(home: Home, skill_id: str) -> tuple[SkillRow, Path | None]:
+    with Session(home_engine(home)) as s:
+        row = _get_row(s, skill_id)
+        versions = _version_rows(s, skill_id)
+        s.expunge_all()
+    if row.builtin or row.source_kind not in ("github", "local"):
+        raise SkillError(f"skill {skill_id!r} is built in: it has no source to update from")
+    return row, _current_snapshot(home, row, versions)[1]
+
+
+def _text_of(data: bytes | None) -> tuple[str | None, bool]:
+    if data is None:
+        return None, False
+    if b"\0" in data[:2000]:
+        return None, True
+    return data.decode("utf-8", errors="replace"), False
+
+
+def diff_files(old: dict[str, bytes], new: dict[str, bytes]) -> list[SkillFileDiff]:
+    out: list[SkillFileDiff] = []
+    for path in sorted(set(old) | set(new)):
+        o, n = old.get(path), new.get(path)
+        if o == n:
+            continue
+        status = "added" if o is None else "removed" if n is None else "changed"
+        (ot, ob), (nt, nb) = _text_of(o), _text_of(n)
+        cut = False
+        if ot is not None and len(ot) > UPDATE_DIFF_MAX_CHARS:
+            ot, cut = ot[:UPDATE_DIFF_MAX_CHARS], True
+        if nt is not None and len(nt) > UPDATE_DIFF_MAX_CHARS:
+            nt, cut = nt[:UPDATE_DIFF_MAX_CHARS], True
+        out.append(SkillFileDiff(path=path, status=status, binary=ob or nb, old=ot, new=nt, truncated=cut))  # type: ignore[arg-type]
+    return out
+
+
+def _remember_summary(skill_id: str, pin: str, summary: Summary) -> None:
+    _summary_cache[(skill_id, pin)] = summary
+    while len(_summary_cache) > _SUMMARY_CACHE_MAX:
+        _summary_cache.popitem(last=False)
+
+
+async def preview_update(home: Home, skill_id: str) -> SkillUpdatePreview:
+    """The side-by-side changes and a fresh summary of the source's new files. Changes nothing."""
+    row, snap = await asyncio.to_thread(_load_for_update, home, skill_id)
+    item = await asyncio.to_thread(refetch, row.source_kind, _jd(row.source))
+    old = await asyncio.to_thread(_snapshot_files, snap)
+    files = diff_files(old, item.files)
+    if not files:
+        raise SkillNoUpdate(skill_id)
+    summary = await summarize(home, item)
+    _remember_summary(skill_id, item.pin, summary)
+    known = set(_jl(row.risks))
+    return SkillUpdatePreview(
+        skill_id=skill_id, from_version=row.current_version, pin=item.pin, files=files, purpose=summary.purpose,
+        when_to_use=summary.when_to_use, does=summary.does, risks=summary.risks,
+        new_risks=[r for r in summary.risks if r not in known],
+    )
+
+
+async def apply_update(home: Home, skill_id: str, body: ApplySkillUpdateRequest) -> SkillView:
+    """Store the source's new files as the next version. `body.pin` must be what the person reviewed. The skill keeps
+    its label, icon, priority, model, effort and budget, and its approval: chats keep running the approved version
+    until the new one is approved."""
+    row, snap = await asyncio.to_thread(_load_for_update, home, skill_id)
+    item = await asyncio.to_thread(refetch, row.source_kind, _jd(row.source))
+    if item.pin != body.pin:
+        raise SkillSourceMoved(skill_id)
+    if not diff_files(await asyncio.to_thread(_snapshot_files, snap), item.files):
+        raise SkillNoUpdate(skill_id)
+    summary = _summary_cache.pop((skill_id, item.pin), None) or await summarize(home, item)
+    view, changed = await asyncio.to_thread(store_skill, home, item, summary)
+    if not changed:
+        raise SkillNoUpdate(skill_id)
+    return view
+
+
+async def rollback_skill(home: Home, skill_id: str, version: int) -> SkillView:
+    """Make an older version the current one again (its summary is made afresh). It needs the enable review again
+    unless it is the approved version."""
+    with Session(home_engine(home)) as s:
+        row = _get_row(s, skill_id)
+        target = next((v for v in _version_rows(s, skill_id) if v.version == version), None)
+        s.expunge_all()
+    if target is None:
+        raise SkillVersionNotFound(skill_id, version)
+    files = await asyncio.to_thread(_snapshot_files, _snapshot_dir(home, row, target))
+    if "SKILL.md" not in files:
+        raise SkillSourceError(f"the stored files of version {version} are gone")
+    item = FetchedSkill(
+        key=row.id, name=row.name, description="", source_kind=row.source_kind, source=_jd(row.source), pin=target.pin, files=files)
+    summary = await summarize(home, item)
+    with _store_lock, Session(home_engine(home)) as s:
+        row = _get_row(s, skill_id)
+        row.current_version = version
+        row.purpose, row.when_to_use = summary.purpose, summary.when_to_use
+        row.does, row.risks = json.dumps(summary.does), json.dumps(summary.risks)
+        row.updated_at = utcnow()
+        s.add(row)
+        s.commit()
+        s.refresh(row)
+        return _view(row, target.pin, _is_on_somewhere(s, skill_id))
+
+
+def usage_report(home: Home, days: int, now: datetime | None = None) -> SkillUsageReport:
+    """Uses and cost per skill over the last `days` days (7, 30 or 90), with the split by repo and chat type."""
+    if days not in USAGE_RANGES:
+        raise SkillError(f"days must be one of {', '.join(str(d) for d in USAGE_RANGES)}")
+    since = (now or datetime.now(timezone.utc)).astimezone(timezone.utc) - timedelta(days=days)
+    with Session(home_engine(home)) as s:
+        rows = list(s.exec(select(SkillUsageRow).where(SkillUsageRow.created_at >= since)).all())
+        labels = {r.id: r.label for r in s.exec(select(SkillRow)).all()}
+    items: dict[str, SkillUsageItem] = {sid: SkillUsageItem(skill_id=sid, label=label) for sid, label in labels.items()}
+    repos: dict[str, dict[str, list[float]]] = {}
+    chats: dict[str, dict[str, list[float]]] = {}
+    last: dict[str, datetime] = {}
+    for u in rows:
+        it = items.setdefault(u.skill_id, SkillUsageItem(skill_id=u.skill_id, label=u.skill_id))
+        it.uses += 1
+        it.cost_usd += u.cost_usd
+        it.tokens += u.tokens_in + u.tokens_out + u.cache_read + u.cache_write
+        at = u.created_at if u.created_at.tzinfo else u.created_at.replace(tzinfo=timezone.utc)
+        if u.skill_id not in last or at > last[u.skill_id]:
+            last[u.skill_id] = at
+        for bucket, key in ((repos, u.repo), (chats, u.chat_type)):
+            b = bucket.setdefault(u.skill_id, {}).setdefault(key, [0, 0.0])
+            b[0] += 1
+            b[1] += u.cost_usd
+
+    def buckets(data: dict[str, list[float]] | None) -> list[SkillUsageBucket]:
+        return sorted(
+            (SkillUsageBucket(key=k, uses=int(v[0]), cost_usd=v[1]) for k, v in (data or {}).items()),
+            key=lambda b: (-b.cost_usd, b.key),
+        )
+
+    for sid, it in items.items():
+        it.avg_cost_usd = it.cost_usd / it.uses if it.uses else None
+        it.last_used = _iso(last[sid]) if sid in last else None
+        it.by_repo, it.by_chat_type = buckets(repos.get(sid)), buckets(chats.get(sid))
+    ordered = sorted(items.values(), key=lambda i: (-i.cost_usd, -i.uses, i.label.lower(), i.skill_id))
+    return SkillUsageReport(days=days, since=_iso(since), uses=len(rows), cost_usd=sum(i.cost_usd for i in ordered), skills=ordered)

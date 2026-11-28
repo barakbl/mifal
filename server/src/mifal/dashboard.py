@@ -3,7 +3,12 @@
 Everything but the step segments and the merge stages comes from the `runs` index; `run.json` is opened only for the
 runs of the lanes that are returned. The merge stages (`merge/stages/<n>.json`, docs/merge-stage.md) are read for the
 tickets that have a run in the window: they are drawn after the runs of their lane and their Coder cost is added to the
-totals. A stage is not a run, so it never counts in the success numbers."""
+totals. A stage is not a run, so it never counts in the success numbers.
+
+Skill turns (`skill_usage` rows of the global DB, docs/skills.md) are spend too, behind the `skill_updates` setting
+(toggle mifal-141-skill-updates): they add to the cost and tokens, the daily series and the repo breakdown, and get
+their own `skills` entry in the role and board breakdowns. They are not runs, so they never count in the
+finished/success numbers or the lanes."""
 
 from __future__ import annotations
 
@@ -22,7 +27,7 @@ from sqlmodel import Session, col, func, select
 
 from . import home as home_mod
 from . import merge_manager
-from .db import IssueRow, RunRow
+from .db import IssueRow, RunRow, SkillUsageRow
 from .runtime.paths import RuntimePaths
 from .runtime.runindex import is_review_run
 from .schemas import (
@@ -139,6 +144,19 @@ def _stage_activity(st: MergeStageRecord) -> datetime | None:
     return _dt(st.finished_at) or _stage_start(st)
 
 
+def _skill_rows(hub: Hub, q: DashQuery, lo: datetime) -> list[tuple[SkillUsageRow, datetime]]:
+    """Skill turns in [lo, q.to] (with their UTC time) that match the repo filter. A workflow filter drops them all:
+    a skill turn belongs to no workflow. Empty while the `skill_updates` setting is off."""
+    if q.workflows or not home_mod.load_global_settings(hub.home).skill_updates:
+        return []
+    stmt = select(SkillUsageRow).where(SkillUsageRow.created_at >= lo, SkillUsageRow.created_at <= q.to)
+    if q.repos:
+        stmt = stmt.where(col(SkillUsageRow.repo).in_(q.repos))
+    with Session(home_mod.home_engine(hub.home)) as s:
+        rows = list(s.exec(stmt).all())
+    return [(r, r.created_at if r.created_at.tzinfo else r.created_at.replace(tzinfo=timezone.utc)) for r in rows]
+
+
 def _stage_cost_in(stages: list[MergeStageRecord], lo: datetime, hi: datetime) -> list[MergeStageRecord]:
     return [st for st in stages if (a := _stage_activity(st)) is not None and lo <= a <= hi]
 
@@ -236,6 +254,7 @@ def _live(ctx: RepoContext, q: DashQuery) -> DashLive:
 def _kpi_window(
     lo: datetime, hi: datetime, rows: list[_Row], pr_rows: list[tuple[RepoContext, RunRow]],
     first_starts: dict[tuple[str, int], datetime], stages: list[MergeStageRecord] | None = None,
+    skills: list[tuple[SkillUsageRow, datetime]] | None = None,
 ) -> DashKpiWindow:
     k = DashKpiWindow(from_=iso(lo), to=iso(hi))
     tokens = TokenUsage()
@@ -266,6 +285,13 @@ def _kpi_window(
         tokens.output += st.tokens.output
         tokens.cache_read += st.tokens.cache_read
         tokens.cache_write += st.tokens.cache_write
+    for u, at in skills or []:  # skill turns: spend, not runs
+        if lo <= at <= hi:
+            k.cost_usd += u.cost_usd
+            tokens.input += u.tokens_in
+            tokens.output += u.tokens_out
+            tokens.cache_read += u.cache_read
+            tokens.cache_write += u.cache_write
     k.tokens = tokens
     done = k.succeeded + k.failed
     k.success_pct = round(100 * k.succeeded / done, 1) if done else None
@@ -373,11 +399,12 @@ def build_dashboard(hub: Hub, q: DashQuery) -> DashboardResponse:
     stages_of: dict[tuple[str, str], list[MergeStageRecord]] = {k: v for k, v in zip(stage_keys, read) if v}
     all_stages = [st for v in stages_of.values() for st in v]
 
+    skill_rows = _skill_rows(hub, q, prev_from)
     current = [r for r in rows if r.end is None or r.end >= q.from_]
     kpis = DashKpis(
         live=live,
-        current=_kpi_window(q.from_, q.to, rows, pr_rows, first_starts, all_stages),
-        previous=_kpi_window(prev_from, q.from_, rows, pr_rows, first_starts, all_stages),
+        current=_kpi_window(q.from_, q.to, rows, pr_rows, first_starts, all_stages, skill_rows),
+        previous=_kpi_window(prev_from, q.from_, rows, pr_rows, first_starts, all_stages, skill_rows),
     )
 
     # ---- lanes
@@ -454,6 +481,12 @@ def build_dashboard(hub: Hub, q: DashQuery) -> DashboardResponse:
         if d is not None:
             d.cost_usd = round(d.cost_usd + st.cost_usd, 6)
 
+    skill_now = [(u, at) for u, at in skill_rows if q.from_ <= at <= q.to]
+    for u, at in skill_now:
+        d = days.get(at.astimezone(q.tz).date())
+        if d is not None:
+            d.cost_usd = round(d.cost_usd + u.cost_usd, 6)
+
     # ---- breakdowns
     in_window = [r for r in rows if r.activity is not None and q.from_ <= r.activity <= q.to]
     by_role: dict[str, DashBreakdownRow] = {}
@@ -501,6 +534,17 @@ def build_dashboard(hub: Hub, q: DashQuery) -> DashboardResponse:
                 row = table.setdefault(tkey, DashBreakdownRow(key=tkey, label=label))
                 row.cost_usd = round(row.cost_usd + st.cost_usd, 6)
                 row.duration_ms += _stage_ms(st)
+
+    repo_names = {c.id: c.name for c in contexts}
+    for u, _ in skill_now:  # skill turns: cost and a turn count under their own `skills` entries, never a run count
+        for table, key, label in (
+            (by_role, "skills", "skills"), (by_board, "skills", "Skills"),
+            (by_repo, u.repo, repo_names.get(u.repo, u.repo or "(no repo)")),
+        ):
+            row = table.setdefault(key, DashBreakdownRow(key=key, label=label))
+            if table is not by_repo:  # a repo's count stays its run count
+                row.count += 1
+            row.cost_usd = round(row.cost_usd + u.cost_usd, 6)
 
     attention: list[tuple[datetime, _Row]] = []
     for r in rows:

@@ -22,6 +22,12 @@ from .. import skills as skills_mod
 from ..runtime.ports import GitHubError
 from ..self_update import SelfUpdater
 from ..schemas import (
+    ApplySkillUpdateRequest,
+    CheckSkillUpdatesRequest,
+    RollbackSkillRequest,
+    SkillUpdatePreview,
+    SkillUpdateStatus,
+    SkillUsageReport,
     REPO_ID_PATTERN,
     ActiveSkill,
     ApproveSkillRequest,
@@ -240,6 +246,47 @@ def active_skills(
         if not home_mod.load_global_settings(home).skill_buttons:  # toggle mifal-139-skill-buttons is Off: the old path
             return skills_mod.grill_only(home, chat)
         return skills_mod.active_for(home, repo, chat)
+
+
+@router.post("/skills/updates/check")
+async def check_skill_updates(body: CheckSkillUpdatesRequest, request: Request) -> list[SkillUpdateStatus]:
+    """The person asked: compare all skills (or `ids`) with their sources. Nothing is stored."""
+    home = get_hub(request).home
+    with _skill_errors():
+        skills_mod.require_updates_on(home)  # toggle mifal-141-skill-updates
+        return await asyncio.to_thread(skills_mod.check_updates, home, body.ids)
+
+
+@router.get("/skills/usage")
+def skill_usage(request: Request, days: int = 30) -> SkillUsageReport:
+    home = get_hub(request).home
+    with _skill_errors():
+        skills_mod.require_updates_on(home)
+        return skills_mod.usage_report(home, days)
+
+
+@router.post("/skills/{skill_id}/update/preview")
+async def preview_skill_update(skill_id: SkillIdParam, request: Request) -> SkillUpdatePreview:
+    home = get_hub(request).home
+    with _skill_errors():
+        skills_mod.require_updates_on(home)
+        return await skills_mod.preview_update(home, skill_id)
+
+
+@router.post("/skills/{skill_id}/update")
+async def apply_skill_update(skill_id: SkillIdParam, body: ApplySkillUpdateRequest, request: Request) -> SkillView:
+    home = get_hub(request).home
+    with _skill_errors():
+        skills_mod.require_updates_on(home)
+        return await skills_mod.apply_update(home, skill_id, body)
+
+
+@router.post("/skills/{skill_id}/rollback")
+async def rollback_skill(skill_id: SkillIdParam, body: RollbackSkillRequest, request: Request) -> SkillView:
+    home = get_hub(request).home
+    with _skill_errors():
+        skills_mod.require_updates_on(home)
+        return await skills_mod.rollback_skill(home, skill_id, body.version)
 
 
 @router.put("/skills/{skill_id}/rules")

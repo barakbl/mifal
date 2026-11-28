@@ -10,7 +10,7 @@ import type {
   WorkflowChatRequest, WorkflowChatResponse,
   GrillFinishRequest, GrillFinishResponse, GrillQuestionsRequest, GrillQuestionsResponse, GrillResearchRequest, GrillResearchResponse,
   UpdateIssueRequest,
-  ActiveSkill, ApproveSkillRequest, Skill, SkillChatType, SkillDetail, SkillRule, SkillRuleEntry, SkillImportPreview, SkillImportRequest, SkillImportResult, SkillSource, UpdateSkillRequest,
+  ActiveSkill, ApproveSkillRequest, Skill, SkillChatType, SkillDetail, SkillRule, SkillRuleEntry, SkillImportPreview, SkillImportRequest, SkillImportResult, SkillSource, SkillUpdatePreview, SkillUpdateStatus, SkillUsageReport, UpdateSkillRequest,
   WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo,
   DashboardParams, DashboardResponse,
   BrainApproveRequest, BrainView, EntryHit, EnvCandidate, ExploreRequest, KnowledgeItem, KnowledgePrResult, KnowledgeView, LogsParams, LogsView, RepoProfileView, UpdateKnowledgeRequest,
@@ -92,6 +92,12 @@ export const api = {
   putSkillRules: (id: string, rules: SkillRule[]) => req<SkillRuleEntry[]>('PUT', `/api/skills/${enc(id)}/rules`, { rules }),
   activeSkills: (repo: string, chat: SkillChatType) => req<ActiveSkill[]>('GET', `/api/skills/active?repo=${enc(repo)}&chat=${enc(chat)}`),
   approveSkill: (id: string, body: ApproveSkillRequest) => req<Skill>('POST', `/api/skills/${enc(id)}/approve`, body),
+  /** the person's button: compare skills (all, or `ids`) with their sources; stores nothing */
+  checkSkillUpdates: (ids?: string[]) => req<SkillUpdateStatus[]>('POST', '/api/skills/updates/check', { ids: ids ?? null }),
+  previewSkillUpdate: (id: string) => req<SkillUpdatePreview>('POST', `/api/skills/${enc(id)}/update/preview`),
+  applySkillUpdate: (id: string, pin: string) => req<Skill>('POST', `/api/skills/${enc(id)}/update`, { pin }),
+  rollbackSkill: (id: string, version: number) => req<Skill>('POST', `/api/skills/${enc(id)}/rollback`, { version }),
+  skillUsage: (days: number) => req<SkillUsageReport>('GET', `/api/skills/usage?days=${days}`),
   listWorkflowTypes: () => req<WorkflowType[]>('GET', '/api/workflow-types'),
   /** phase 5: templates of one type (or all), from seeds/templates/<type>/*.yaml */
   listWorkflowTemplates: (type?: string) =>
@@ -292,6 +298,9 @@ export const qk = {
   skills: ['skills'] as const,
   skill: (id: string) => ['skills', id] as const,
   skillRules: ['skill-rules'] as const,
+  skillUpdates: ['skill-updates'] as const,
+  skillUpdatePreview: (id: string) => ['skill-update-preview', id] as const,
+  skillUsage: (days: number) => ['skill-usage', days] as const,
   skillsActive: (repo: string, chat: string) => ['skills-active', repo, chat] as const,
   /** phase 5 */
   workflowTemplates: (type?: string) => ['workflow-templates', type ?? '*'] as const,

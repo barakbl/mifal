@@ -60,7 +60,7 @@ risk flags, the file list, and the extra tools the skill asks for. You tick the 
 
 `POST /skills/{id}/approve` with `{allowed_tools, version}` saves the ticked tools on the skill (`allowed_tools`) with
 `approved_at` and `approved_version`. The version must be the skill's current one (409 `skill_version_mismatch`
-otherwise). A **new version** (ticket 5) needs approval again: until then the skill drops out of `active_for`. Tools
+otherwise). A **new version** needs approval again (see "Updates, versions, usage and cost"): until then chats keep running the approved version, and a place that is not already On cannot be turned On. Tools
 outside the fixed list are refused (422). The built-in Grill me is seeded as approved with no extra tools.
 
 ## Snapshots and pins
@@ -149,16 +149,51 @@ The New ticket chat, the workflow editor chat and the run chat ask `GET /skills/
   `max_budget_usd`. The first turn (`resume` false) starts the skill and carries the notes (wrapped as untrusted text); later turns
   say that the skill is still loaded.
 - **Checked on every turn.** The server re-resolves the skill with `active_for` and refuses it (409 `skill_refused`) when it is
-  not active for this repo and chat type, has no approval for its current version, or has no stored files. Turning a skill off,
-  or a new version, takes effect on the next turn.
+  not active for this repo and chat type, was never approved, or has no stored files. Turning a skill off takes effect on the
+  next turn. A newer version that is not approved yet does not: the turn runs the approved version.
 - **Sticky skill.** The chats stay stateless: the client keeps the loaded skill and sends it with every request. A banner reads
   "‹label› · End". End, or starting another skill, unloads it.
 - **Output.** Replies are chat messages. Questions come in a small structured `questions` part of the output
   (`[{id, question, options: [{id, label}]}]`, at most 6 and 6) and show as selectable cards; "Send answers" sends the picks as
   the next message. In the ticket and workflow chats a skill turn keeps the chat's own output (draft proposal, board ops, graph
   edit), so a proposal gets the usual Apply button and nothing changes until it is pressed.
-- **Usage.** Every skill turn writes a row to the global `skill_usage` table: skill id, version, repo, chat type, cost, tokens
-  (in, out, cache), status and time. Ticket 5 shows it.
+- **Usage.** Every skill turn writes a row to the global `skill_usage` table: skill id, the version that ran (the approved
+  one), repo, chat type, cost, tokens (in, out, cache), status (`ok`, `error`, or `capped` for a turn that hit its budget) and
+  time. "Updates, versions, usage and cost" shows it.
+
+## Updates, versions, usage and cost
+
+- **Feature toggle `mifal-141-skill-updates`.** The global setting `skill_updates` (Settings → Skill updates and usage),
+  **Off by default**. Off: the update, version, usage and budget controls and the Usage tab are hidden, the endpoints below
+  answer 409 `feature_off`, a turn that hits its budget is an error as before, and the dashboard has no skills entry. The one
+  change that is not behind the toggle is that chats run the approved version (below), which only matters once a skill
+  has a second version. There is no schema change.
+- **Nothing checks by itself.** An update check only runs when you press **Check for updates** (all skills, on the Skills page,
+  or one skill, in its detail). A check stores nothing; the "Update available" badge lasts until the page reloads.
+  - GitHub: it resolves the source ref. The same commit as the pin is up to date. A different commit is compared by content:
+    only the skill's own folder counts, so a commit that touched other paths is up to date.
+  - Local: the content hash of the folder against the pin. Built-in skills are `unsupported`. One failure (a missing ref or
+    folder) is reported for that skill and does not stop the others.
+- **Review an update.** **Review update** shows a side-by-side diff of every changed file (added, removed, changed; binary
+  files are listed without content, text is cut at 200 KB per file) and a fresh agent summary of the new files, with the risk
+  flags the current version does not have highlighted. **Update** saves a new `skill_versions` row and snapshot and moves
+  `current_version`. The label, icon, priority, model, effort and budget stay. The update is only applied if the source still
+  has the reviewed pin (409 `skill_source_moved` otherwise).
+- **Approved version vs current version.** Chats run the **approved** version (`approved_version`). After an update (or a
+  rollback to another version) `current_version` is ahead of it, and the skill needs the enable review again: the detail shows
+  "Chats keep using vN until you approve vM" and an **Approve update** button (the enable review, with the tools already
+  allowed ticked). Until then the skill stays active on its approved version, but a rule that is not already On is refused (409
+  `skill_not_approved`). `skill_usage.version` is the version that ran.
+- **Versions and rollback.** Older versions stay in the list with their pin. **Roll back** makes an older version the current
+  one (its summary is made again). If it is the approved version nothing more is needed; otherwise it needs approval first, like
+  an update.
+- **Usage and cost.** The **Usage** tab shows, per skill over the last 7, 30 or 90 days, the uses, last used, total cost and the
+  average cost per turn, with a breakdown by repo and by chat type. It reads `skill_usage`. Skills without turns show zeros.
+- **Budget.** The skill detail has the per-turn budget in USD (more than 0, at most 5). A turn that reaches it stops, and the
+  chat shows "‹label› stopped: it reached its $X per-turn budget. Raise the budget for this skill in Skills." as a normal
+  reply. The usage row has status `capped`. Any other limit stays an error.
+- **Dashboard.** Skill turns add to the spend of `/dashboard`: the cost and tokens, the daily series, and the repo breakdown,
+  plus their own `skills` entry in `by_role` and `by_board` (docs/dashboard.md). They are not runs.
 
 ## Telegram
 
@@ -214,6 +249,13 @@ All under `/api` (see `api/global_routes.py`; types in `schemas.py` and `web/src
 | `PUT /skills/{id}/rules` | body `{rules: [{scope, repo, chat_type, state}]}` replaces the skill's rules. 422 for a bad shape (global: no repo or chat type; repo: a repo; chat: both) or two rules for one place; 409 `skill_not_approved` when a rule is On and the skill is not approved |
 | `GET /skills/active?repo=&chat=` | the resolved `[{skill, rule}]` for one repo and chat type, by priority |
 | `POST /skills/{id}/approve` | body `{allowed_tools, version}`; returns the skill |
+| `POST /skills/updates/check` | body `{ids?}` (none = all); `[{skill_id, status: up_to_date \| available \| error \| unsupported, latest_pin, error}]`. Stores nothing |
+| `POST /skills/{id}/update/preview` | the changed files with old and new text, a fresh summary and `new_risks`. 409 `skill_no_update` when nothing changed |
+| `POST /skills/{id}/update` | body `{pin}` (from the preview); saves the next version. 409 `skill_source_moved` when the source moved on |
+| `POST /skills/{id}/rollback` | body `{version}`; 404 for an unknown version |
+| `GET /skills/usage?days=7\|30\|90` | `{days, since, uses, cost_usd, skills: [{skill_id, label, uses, last_used, cost_usd, avg_cost_usd, tokens, by_repo, by_chat_type}]}`; 422 for another range |
+
+The last five answer 409 `feature_off` while the `skill_updates` setting is Off.
 
 `skill.active` in the library is true when the skill is On in at least one place. GitHub failures map to 404 (repo or ref not found) or 502; a bad source or a limit to 422.
 
@@ -228,6 +270,9 @@ DROP TABLE skill_usage;
 
 If you drop the table while the new code runs, usage rows are not recorded (a failed write is logged and the answer still
 returns); roll the code back too. To go back to the old path without a code change, switch the `skill_buttons` setting Off.
+
+Ticket 5 changes no tables. To turn it off without a code change, switch the `skill_updates` setting Off. Versions saved by
+updates stay in the library and can be rolled back to; a skill with an unapproved newer version keeps running its approved one.
 
 The change is additive. To roll back ticket 2 only, drop the rules table:
 
