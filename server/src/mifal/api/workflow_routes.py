@@ -20,6 +20,7 @@ from .. import settings as settings_mod
 from ..draft_chat import DraftChatError, run_draft_chat
 from ..grill import GrillError, run_finish, run_questions, run_research
 from ..hub import RepoContext
+from ..skill_runner import SkillRefused
 from ..runtime.toggle_plan import toggle_label
 from ..importer import import_workflow
 from ..runtime.engine import ActivationFailed, WorkflowInactive
@@ -375,7 +376,11 @@ async def workflow_chat(workflow_id: WorkflowParam, body: WorkflowChatRequest, r
     runtime = _runtime(request)
     settings = settings_mod.load_settings(ctx.project)
     try:
-        return await run_workflow_chat(ctx.project, settings, runtime.ports.agents, body, ctx.engine)
+        return await run_workflow_chat(
+            ctx.project, settings, runtime.ports.agents, body, ctx.engine, home=get_hub(request).home, repo_id=ctx.id,
+        )
+    except SkillRefused as exc:
+        raise ApiError(exc.status, str(exc), exc.reason) from exc
     except WorkflowChatError as exc:
         raise HTTPException(502, f"The planner could not answer: {exc}") from exc
 
@@ -603,7 +608,11 @@ async def draft_chat(body: DraftChatRequest, request: Request) -> DraftChatRespo
     runtime = _runtime(request)
     settings = settings_mod.load_settings(ctx.project)
     try:
-        return await run_draft_chat(ctx.project, settings, runtime.ports.agents, body)
+        return await run_draft_chat(
+            ctx.project, settings, runtime.ports.agents, body, home=get_hub(request).home, repo_id=ctx.id,
+        )
+    except SkillRefused as exc:
+        raise ApiError(exc.status, str(exc), exc.reason) from exc
     except DraftChatError as exc:
         raise HTTPException(502, f"The planner could not answer: {exc}") from exc
 

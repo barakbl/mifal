@@ -24,7 +24,7 @@ import {
   fromGlobalForm, isDirty, LIMIT_KEYS, SPECS, toGlobalForm, validateGlobal, type FormValues,
 } from './forms'
 import { FormSkeleton, LoadError, PageHeader, SaveBar, SectionCard, SectionNav, useScrollSpy } from './layout'
-import { EffortRow, LearnRow, MergeManagerRow, ModelRow, NumRow, PauseDeploysRow, SelfUpdateRow, TextRow } from './rows'
+import { EffortRow, LearnRow, MergeManagerRow, ModelRow, NumRow, PauseDeploysRow, SelfUpdateRow, SkillButtonsRow, TextRow } from './rows'
 import { WorkflowTypesSection } from './WorkflowTypesSection'
 
 const SECTIONS = [
@@ -193,6 +193,7 @@ function DefaultsForm({ data, children }: { data: GlobalSettings; children?: Rea
             <EffortRow values={values} set={set} />
             <LearnRow values={values} set={set} />
             <MergeManagerRow values={values} set={set} />
+            <SkillButtonsRow values={values} set={set} />
             <PauseDeploysRow values={values} set={set} />
             <SelfUpdateRow values={values} set={set} />
             {LIMIT_KEYS.map((k) => <NumRow key={k} spec={SPECS[k]} values={values} set={set} errors={errors} />)}

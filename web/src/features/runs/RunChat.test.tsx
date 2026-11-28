@@ -1,13 +1,14 @@
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { api } from '@/lib/api/client'
+import { api, HttpError } from '@/lib/api/client'
+import { activeSkill, GRILL } from '@/features/skills/testSkills'
 import { RunChat } from './RunChat'
 import { renderWithProviders } from './testUtils'
 
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { runChat: vi.fn(), retryIssue: vi.fn(), createIssue: vi.fn() } }
+  return { ...mod, api: { runChat: vi.fn(), activeSkills: vi.fn(), retryIssue: vi.fn(), createIssue: vi.fn() } }
 })
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
@@ -24,7 +25,10 @@ async function say(text: string) {
 }
 
 describe('RunChat', () => {
-  beforeEach(() => vi.clearAllMocks())
+  beforeEach(() => {
+    vi.clearAllMocks()
+    m.activeSkills.mockResolvedValue([])
+  })
 
   it('sends the conversation and shows the reply', async () => {
     m.runChat.mockResolvedValueOnce({ reply: 'The coder step failed.', actions: [] })
@@ -36,6 +40,70 @@ describe('RunChat', () => {
     await say('and then?')
     await screen.findByText('More.')
     expect(m.runChat.mock.calls[1][3].messages.map((x: { role: string }) => x.role)).toEqual(['user', 'assistant', 'user'])
+  })
+
+  it('shows no skill buttons without active skills', async () => {
+    await openChat()
+    await screen.findByLabelText('Message')
+    expect(m.activeSkills).toHaveBeenCalledWith('test', 'run')
+    expect(screen.queryByTestId('skill-bar')).not.toBeInTheDocument()
+  })
+
+  it('runs a skill: sends it with every turn, shows the banner and question cards, and End unloads it', async () => {
+    m.activeSkills.mockResolvedValue([GRILL, activeSkill('tidy', 'Tidy')])
+    m.runChat
+      .mockResolvedValueOnce({ reply: 'Question time.', actions: [], questions: [{ id: 'q1', question: 'Which step?', options: [{ id: 'a', label: 'Coder' }] }] })
+      .mockResolvedValueOnce({ reply: 'Got it.', actions: [] })
+      .mockResolvedValueOnce({ reply: 'Plain.', actions: [] })
+    await openChat()
+    await userEvent.click(await screen.findByRole('button', { name: 'Grill me with notes' }))
+    await userEvent.type(screen.getByLabelText('Notes for Grill me'), 'focus on cost')
+    await userEvent.click(screen.getByRole('button', { name: 'Run Grill me' }))
+    expect(await screen.findByText('Question time.')).toBeInTheDocument()
+    expect(m.runChat.mock.calls[0][3]).toEqual({
+      messages: [{ role: 'user', content: 'Start the Grill me skill.\n\nNotes: focus on cost' }],
+      skill: { id: 'grill-me', args: 'focus on cost' },
+    })
+    expect(screen.getByTestId('skill-banner')).toHaveTextContent('Grill me')
+    await userEvent.click(screen.getByRole('button', { name: 'Coder' }))
+    await userEvent.click(screen.getByTestId('question-send'))
+    await screen.findByText('Got it.')
+    expect(m.runChat.mock.calls[1][3].skill).toEqual({ id: 'grill-me', resume: true })
+    await userEvent.click(screen.getByTestId('skill-end'))
+    expect(screen.queryByTestId('skill-banner')).not.toBeInTheDocument()
+    await say('and now?')
+    await screen.findByText('Plain.')
+    expect(m.runChat.mock.calls[2][3].skill).toBeUndefined()
+  })
+
+  it('a refused skill is ended with a note, and a failed answer keeps the cards and picks', async () => {
+    m.activeSkills.mockResolvedValue([GRILL])
+    m.runChat
+      .mockResolvedValueOnce({ reply: 'Question time.', actions: [], questions: [{ id: 'q1', question: 'Which step?', options: [{ id: 'a', label: 'Coder' }] }] })
+      .mockRejectedValueOnce(new Error('boom'))
+      .mockRejectedValueOnce(new HttpError(409, 'off', { reason: 'skill_refused' }))
+    await openChat()
+    await userEvent.click(await screen.findByRole('button', { name: 'Grill me' }))
+    await screen.findByText('Question time.')
+    await userEvent.click(screen.getByRole('button', { name: 'Coder' }))
+    await userEvent.click(screen.getByTestId('question-send'))
+    await screen.findByText('boom')
+    expect(screen.getByRole('button', { name: 'Coder' })).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(screen.getByTestId('question-send'))
+    expect(await screen.findByText('The Grill me skill is no longer available and was ended.')).toBeInTheDocument()
+    expect(screen.queryByTestId('skill-banner')).not.toBeInTheDocument()
+  })
+
+  it('starting another skill replaces the loaded one', async () => {
+    m.activeSkills.mockResolvedValue([GRILL, activeSkill('tidy', 'Tidy')])
+    m.runChat.mockResolvedValue({ reply: 'ok', actions: [] })
+    await openChat()
+    await userEvent.click(await screen.findByRole('button', { name: 'Grill me' }))
+    await screen.findByText('ok')
+    await userEvent.click(screen.getByRole('button', { name: 'Tidy' }))
+    await waitFor(() => expect(m.runChat).toHaveBeenCalledTimes(2))
+    expect(m.runChat.mock.calls[1][3].skill).toEqual({ id: 'tidy' })
+    expect(screen.getByTestId('skill-banner')).toHaveTextContent('Tidy')
   })
 
   it('confirming a retry calls retryIssue and switches to the new run', async () => {

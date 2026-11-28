@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeList, makeRepo, renderApp, stubMatchMedia } from '@/features/repos/testUtils'
 import { api, HttpError } from '@/lib/api/client'
 import type { WorkflowDetail, WorkflowGraph, WorkflowType, WorkflowVersion } from '@/lib/api/types'
+import { activeSkill, GRILL } from '@/features/skills/testSkills'
 import { useView } from './lib/context'
 import { useEditorUi } from './lib/ui-store'
 import { sampleGraph } from './model/fixtures'
@@ -25,7 +26,7 @@ vi.mock('@/lib/api/client', async (orig) => {
     api: {
       listRepos: vi.fn(), listAgents: vi.fn(), listChecks: vi.fn(), listWorkflowTypes: vi.fn(),
       getWorkflow: vi.fn(), getWorkflowVersion: vi.fn(), publishWorkflow: vi.fn(), restoreWorkflowVersion: vi.fn(),
-      workflowChat: vi.fn(), grillQuestions: vi.fn(), grillResearch: vi.fn(), grillFinish: vi.fn(), setActiveVersion: vi.fn(), saveWorkflowDraft: vi.fn(), discardWorkflowDraft: vi.fn(), updateWorkflow: vi.fn(),
+      workflowChat: vi.fn(), activeSkills: vi.fn(), grillQuestions: vi.fn(), grillResearch: vi.fn(), grillFinish: vi.fn(), setActiveVersion: vi.fn(), saveWorkflowDraft: vi.fn(), discardWorkflowDraft: vi.fn(), updateWorkflow: vi.fn(),
     },
   }
 })
@@ -77,6 +78,7 @@ beforeEach(() => {
   m.listRepos.mockResolvedValue(makeList([makeRepo()]))
   m.listAgents.mockResolvedValue([])
   m.listChecks.mockResolvedValue([])
+  m.activeSkills.mockResolvedValue([])
   m.listWorkflowTypes.mockResolvedValue(TYPES)
   m.getWorkflow.mockResolvedValue(detail())
   m.getWorkflowVersion.mockImplementation(async (_r: string, _id: string, n: number) => version(n, n === 1 ? sampleGraph() : withExtra()))
@@ -368,10 +370,11 @@ describe('editor: chat panel', () => {
       questions: [{ id: 'q1', text: 'What if a check fails?', why: '', options: [{ id: 'o1', label: 'Retry' }, { id: 'o2', label: 'Stop' }] }],
     })
     m.grillFinish.mockResolvedValue({ summary: 'Retry on failure.', suggestions: ['Add a retry edge'], proposal_draft: null, proposal_graph: proposal() })
+    m.activeSkills.mockResolvedValue([GRILL])
     renderEditor()
     await user.click(await screen.findByTestId('chat-button'))
     await user.type(await screen.findByTestId('chat-input'), 'harden it')
-    await user.click(await screen.findByTestId('chat-grill'))
+    await user.click(await screen.findByRole('button', { name: 'Grill me' }))
     expect(screen.getByTestId('chat-input')).toHaveValue('')
     await user.click(screen.getByTestId('grill-start'))
     await user.click(await screen.findByTestId('grill-option-o1'))
@@ -386,6 +389,46 @@ describe('editor: chat panel', () => {
     expect(screen.getByTestId('editor-root')).toHaveAttribute('data-node-count', '2')
     await user.click(screen.getByTestId('undo-button'))
     expect(screen.getByTestId('editor-root')).toHaveAttribute('data-node-count', String(withExtra().nodes.length))
+  })
+
+  it('no Grill me button when the skill list does not have it', async () => {
+    renderEditor()
+    await userEvent.setup().click(await screen.findByTestId('chat-button'))
+    await screen.findByTestId('chat-input')
+    expect(m.activeSkills).toHaveBeenCalledWith('widgets', 'workflow')
+    expect(screen.queryByTestId('skill-bar')).not.toBeInTheDocument()
+    expect(screen.queryByText('Grill me')).not.toBeInTheDocument()
+  })
+
+  it('a skill runs through the chat, stays loaded with its banner, asks cards, and a proposal still needs Apply', async () => {
+    const user = userEvent.setup()
+    m.activeSkills.mockResolvedValue([activeSkill('tidy', 'Tidy')])
+    m.workflowChat
+      .mockResolvedValueOnce({ reply: 'Which scope?', proposal: proposal(), questions: [{ id: 'q1', question: 'Scope?', options: [{ id: 'a', label: 'Small' }] }] })
+      .mockResolvedValueOnce({ reply: 'Done.', proposal: null })
+    renderEditor()
+    await user.click(await screen.findByTestId('chat-button'))
+    await user.click(await screen.findByRole('button', { name: 'Tidy with notes' }))
+    await user.type(screen.getByLabelText('Notes for Tidy'), 'only nodes')
+    await user.click(screen.getByRole('button', { name: 'Run Tidy' }))
+    expect(await screen.findByText('Which scope?')).toBeInTheDocument()
+    expect(m.workflowChat.mock.calls[0][2].skill).toEqual({ id: 'tidy', args: 'only nodes' })
+    expect(screen.getByTestId('skill-banner')).toHaveTextContent('Tidy')
+    // the proposal waits for Apply
+    expect(screen.getByTestId('editor-root')).toHaveAttribute('data-node-count', String(withExtra().nodes.length))
+    await user.click(await screen.findByRole('button', { name: 'Small' }))
+    await user.click(screen.getByTestId('question-send'))
+    expect(await screen.findByText('Done.')).toBeInTheDocument()
+    expect(m.workflowChat.mock.calls[1][2].skill).toEqual({ id: 'tidy', resume: true })
+    expect(m.workflowChat.mock.calls[1][2].messages.at(-1).content).toBe('Scope? Small')
+    await user.click(screen.getAllByTestId('chat-apply')[0])
+    expect(screen.getByTestId('editor-root')).toHaveAttribute('data-node-count', '2')
+    await user.click(screen.getByTestId('skill-end'))
+    expect(screen.queryByTestId('skill-banner')).not.toBeInTheDocument()
+    m.workflowChat.mockResolvedValueOnce({ reply: 'Plain.', proposal: null })
+    await user.type(screen.getByTestId('chat-input'), 'hi{Enter}')
+    await screen.findByText('Plain.')
+    expect(m.workflowChat.mock.calls[2][2].skill).toBeUndefined()
   })
 
   it('still shows a reply that arrives after an earlier proposal was applied', async () => {

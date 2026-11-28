@@ -146,7 +146,7 @@ class FakeAgentRunner:
             duration_ms=int(plan.delay_s * 1000), stop_reason="end_turn", terminal_reason="completed",
             session_id="fake-session",
         ).model_dump()))
-        return AgentResult(status="ok", structured=plan.structured, **common)
+        return AgentResult(status="ok", structured=_skill_turn(req, plan.structured), **common)
 
     # ---- resolution ----
 
@@ -357,6 +357,18 @@ def _role_default(req: AgentRequest) -> _Base:
         return _Base(text="", structured=_orchestrator_default(req))
     return _Base(text="", structured=_explorer_output(req.cwd).model_dump(mode="json"),
                  tool_calls=[{"tool": "Glob", "input": {"pattern": "*"}, "output": "README.md"}])
+
+
+def _skill_turn(req: AgentRequest, structured: dict[str, Any] | None) -> dict[str, Any] | None:
+    """A skill turn (`Skill` among the tools): the reply names the skill, and `[fake:questions]` adds question cards."""
+    if "Skill" not in req.tools or structured is None or "questions" not in (req.output_schema or {}).get("properties", {}):
+        return structured
+    out = dict(structured)
+    m = re.search(r"[Tt]he `([\w-]+)` skill", req.prompt)
+    out["reply"] = f"[skill {m.group(1) if m else '?'}] {out.get('reply', '')}".strip()
+    if "[fake:questions]" in req.prompt:
+        out["questions"] = [{"id": "q1", "question": "Which scope?", "options": [{"id": "a", "label": "Small"}, {"id": "b", "label": "Large"}]}]
+    return out
 
 
 def _repairer_default(req: AgentRequest) -> _Base:

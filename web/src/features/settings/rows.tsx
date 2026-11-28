@@ -287,6 +287,30 @@ export function MergeManagerRow({ values, set }: { values: FormValues; set: (k: 
   )
 }
 
+const SKILL_BUTTONS_HELP =
+  'Shows the active skills as buttons in the Run chat, New ticket and Workflow editor chats, with a sticky banner and question cards. Off keeps the plain Grill me button only (toggle mifal-139-skill-buttons).'
+
+/** Global on/off switch of skills in the chats. */
+export function SkillButtonsRow({ values, set }: { values: FormValues; set: (k: string, v: string) => void }) {
+  const f = useFieldIds()
+  const on = values.skill_buttons === 'on'
+  return (
+    <SettingRow label="Skills in chats" htmlFor={f.id} descId={f.descId} testId="row-skill-buttons" help={SKILL_BUTTONS_HELP}>
+      <div className="flex h-10 items-center gap-2.5 md:h-9">
+        <Switch
+          id={f.id}
+          data-testid="settings-skill-buttons"
+          aria-label="Skills in chats"
+          aria-describedby={describedBy(f.descId, true, false)}
+          checked={on}
+          onCheckedChange={(next) => set('skill_buttons', next ? 'on' : 'off')}
+        />
+        <span className="text-sm text-muted-foreground">{on ? 'On' : 'Off'}</span>
+      </div>
+    </SettingRow>
+  )
+}
+
 const PAUSE_DEPLOYS_HELP =
   'Kill switch for Prod verify: while on, no verify run deploys to production. Runs wait before the deploy (a deploy that is already running finishes) and every board shows a banner. Turn it off to let them go on.'
 

@@ -16,14 +16,15 @@ from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
 
-from . import envvars
+from . import envvars, skill_runner
 from .config import Project
+from .home import Home
 from .runtime.paths import OUTPUT_MD, PROMPT_MD
 from .runtime.ports import AgentRequest, AgentResult, AgentRunner
 from .runtime.redact import Redactor, allowed_values
 from .runtime.roles import _schema_of
 from .runtime.trace import TraceWriter
-from .schemas import BoardOp, BoardPayload, DraftChatRequest, DraftChatResponse, DraftProposal, RuntimeSettings
+from .schemas import BoardOp, BoardPayload, ChatQuestion, DraftChatRequest, DraftChatResponse, DraftProposal, RuntimeSettings
 
 log = logging.getLogger("mifal.draft_chat")
 
@@ -65,6 +66,8 @@ class _Output(BaseModel):
     reply: str
     proposal: DraftProposal | None = Field(default=None)
     board_ops: list[BoardOp] = Field(default_factory=list, max_length=40)
+    #: only a skill turn asks these (rendered as selectable cards)
+    questions: list[ChatQuestion] = Field(default_factory=list, max_length=6)
 
 
 OUTPUT_SCHEMA: dict[str, Any] = _schema_of(_Output)
@@ -154,9 +157,14 @@ def _clean(proposal: DraftProposal) -> DraftProposal:
 
 
 async def run_draft_chat(
-    project: Project, settings: RuntimeSettings, agents: AgentRunner, req: DraftChatRequest
+    project: Project, settings: RuntimeSettings, agents: AgentRunner, req: DraftChatRequest,
+    *, home: Home | None = None, repo_id: str = "",
 ) -> DraftChatResponse:
-    """One agent call. Raises `DraftChatError` when the agent fails or its output does not validate."""
+    """One agent call. Raises `DraftChatError` when the agent fails or its output does not validate, and
+    `SkillRefused` when `req.skill` is not active for this repo and chat or not approved (checked on every turn)."""
+    skill = skill_runner.resolve(home, repo_id, "ticket", req.skill) if req.skill is not None and home is not None else None
+    if req.skill is not None and skill is None:
+        raise skill_runner.SkillRefused("skills are not available here")
     root = project.root / ".mifal" / "runtime" / "draft-chat"
     run_dir = root / uuid.uuid4().hex[:12]
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -174,9 +182,14 @@ async def run_draft_chat(
             max_turns=DRAFT_MAX_TURNS_IMAGE if png else DRAFT_MAX_TURNS, timeout_s=DRAFT_TIMEOUT_S, max_budget_usd=DRAFT_BUDGET_USD,
             output_schema=OUTPUT_SCHEMA, effort="low", ticket="draft-chat",
         )
+        if skill is not None:
+            areq = skill_runner.apply(areq, skill, skill_runner.scratch_dir(home))
+            skill_runner.prepare(home, skill, areq.cwd)
         result: AgentResult = await agents.run(areq, writer.sink)
     finally:
         writer.close()
+        if skill is not None:  # a turn that raised still leaves a (failed) usage row
+            skill_runner.record_usage(home, skill, repo_id, "ticket", [result] if "result" in locals() else [])
     try:
         _prune(root)
     except OSError as exc:  # housekeeping only
@@ -196,4 +209,5 @@ async def run_draft_chat(
             proposal = None
     known = {e.id for e in req.board.elements} if req.board else set()
     ops = _clean_ops(out.board_ops, red, known)
-    return DraftChatResponse(reply=reply or "Here is a suggestion.", proposal=proposal, board_ops=ops)
+    questions = skill_runner.clean_questions(out.questions, red) if skill is not None else []
+    return DraftChatResponse(reply=reply or "Here is a suggestion.", proposal=proposal, board_ops=ops, questions=questions)

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { BotMessageSquareIcon, CheckIcon, FlameIcon, PresentationIcon, ClockIcon, LoaderCircleIcon, PlayIcon, PlusIcon, SendIcon, SparklesIcon, XIcon } from 'lucide-react'
+import { BotMessageSquareIcon, CheckIcon, PresentationIcon, ClockIcon, LoaderCircleIcon, PlayIcon, PlusIcon, SendIcon, SparklesIcon, XIcon } from 'lucide-react'
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
   AlertDialogHeader, AlertDialogTitle,
@@ -11,11 +11,16 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Segmented } from '@/features/knowledge/Segmented'
 import { GrillFlow } from '@/features/grill/GrillFlow'
+import { QuestionCards, lastAnswerIndex } from '@/features/skills/QuestionCards'
+import { SkillBanner } from '@/features/skills/SkillBanner'
+import { SkillBar } from '@/features/skills/SkillBar'
+import { GRILL_SKILL_ID, isSkillRefused, loadSkill, refusedNote, skillRef, startMessage, useActiveSkills, type LoadedSkill } from '@/features/skills/hooks'
+import { useRepoId } from '@/lib/repo'
 import { LazyWhiteboard, type WhiteboardHandle } from '@/components/whiteboard/LazyWhiteboard'
 import { MAX_B64, needsImage, summarizeBoard, type SceneElement } from '@/components/whiteboard/whiteboard-model'
 import { useCreateIssue, useDraftChat, useUpdateIssue } from '@/hooks/use-runtime'
 import { MOD_LABEL } from '@/hooks/use-hotkey'
-import type { BoardOp, BoardPayload, DraftProposal, GrillContext, ToggleMode } from '@/lib/api/types'
+import type { ActiveSkill, BoardOp, BoardPayload, ChatQuestion, DraftProposal, GrillContext, ToggleMode } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { buildBody, draftFromIssue, draftFromProposal, EMPTY_DRAFT, isDirty, sameDraft, type TicketDraft } from './ticket-template'
 
@@ -27,6 +32,8 @@ interface ChatItem {
   error?: boolean
   /** shapes the planner drew on the board with this message */
   drew?: number
+  /** a skill's questions, shown as selectable cards under the latest reply */
+  questions?: ChatQuestion[]
 }
 
 const MAX_TITLE = 256
@@ -66,6 +73,9 @@ export function NewTicketDialog({
   const create = useCreateIssue()
   const update = useUpdateIssue()
   const chat = useDraftChat()
+  const repo = useRepoId()
+  const skills = useActiveSkills(repo, 'ticket')
+  const [skill, setSkill] = useState<LoadedSkill | null>(null)
   const editing = issue !== undefined
   const initial = useMemo(() => (issue ? draftFromIssue(issue.title, issue.body) : EMPTY_DRAFT), [issue?.number, issue?.title, issue?.body])
   const titleOk = draft.title.trim().length > 0
@@ -88,6 +98,7 @@ export function NewTicketDialog({
       setToggle('auto')
       setItems([])
       setGrill(null)
+      setSkill(null)
       setChatOpen(editing)
       setBoardOpen(false)
       setBoardSeen(false)
@@ -123,7 +134,7 @@ export function NewTicketDialog({
     update.mutate({ number: issue.number, title: draft.title.trim(), body: buildBody(draft) }, { onSuccess: close })
   }
 
-  const send = async (text: string) => {
+  const send = async (text: string, loaded: LoadedSkill | null = skill) => {
     const message = text.trim()
     if (!message || chat.isPending || sendingRef.current) return
     sendingRef.current = true
@@ -154,6 +165,7 @@ export function NewTicketDialog({
         acceptance: draft.acceptance.filter((a) => a.trim()),
         messages: history.filter((i) => !i.error).map(({ role, content }) => ({ role, content })),
         ...(board ? { board } : {}),
+        ...(skillRef(loaded) ? { skill: skillRef(loaded) } : {}),
       },
       {
         onSuccess: (res) => {
@@ -163,9 +175,14 @@ export function NewTicketDialog({
             setBoardOpen(true)
             setBoardSeen(true)
           }
-          setItems((cur) => [...cur, { role: 'assistant', content: res.reply, proposal: res.proposal, drew: ops.length }])
+          if (loaded) setSkill((cur) => (cur?.id === loaded.id ? { ...cur, resume: true } : cur))
+          setItems((cur) => [...cur, { role: 'assistant', content: res.reply, proposal: res.proposal, drew: ops.length, questions: res.questions }])
         },
-        onError: (e) => setItems((cur) => [...cur, { role: 'assistant', content: `The planner could not answer: ${e.message}`, error: true }]),
+        onError: (e) => {
+          const refused = loaded != null && isSkillRefused(e)
+          if (refused) setSkill((cur) => (cur?.id === loaded.id ? null : cur))
+          setItems((cur) => [...cur, { role: 'assistant', content: refused ? refusedNote(loaded.label) : `The planner could not answer: ${e.message}`, error: true }])
+        },
       },
     )
   }
@@ -187,6 +204,13 @@ export function NewTicketDialog({
       ...(elements.length > 0 ? { board: { elements: summarizeBoard(elements) } } : {}),
     },
   })
+
+  const startSkill = (s: { id: string; label: string; icon: string }, args: string) => {
+    if (s.id === GRILL_SKILL_ID) { setGrill({ text: args.trim(), base: draft }); return } // keeps its structured flow
+    const loaded = loadSkill(s, args)
+    setSkill(loaded)
+    void send(startMessage(s.label, args), loaded)
+  }
 
   const applyGrill = (proposal: DraftProposal) => {
     setDraft(draftFromProposal(proposal))
@@ -285,7 +309,10 @@ export function NewTicketDialog({
                 onSend={send}
                 onApply={apply}
                 grill={grill}
-                onGrill={(text) => setGrill({ text: text.trim(), base: draft })}
+                skills={skills.data ?? []}
+                skill={skill}
+                onStartSkill={startSkill}
+                onEndSkill={() => setSkill(null)}
                 grillNode={grill && (
                   <GrillFlow
                     text={grill.text}
@@ -587,7 +614,7 @@ function ToggleModeControl({ value, onChange, disabled }: { value: ToggleMode; o
 }
 
 function ChatPanel({
-  items, pending, canReview, editing, onSend, onApply, onShowBoard, grill, onGrill, grillNode, className,
+  items, pending, canReview, editing, onSend, onApply, onShowBoard, grill, skills, skill, onStartSkill, onEndSkill, grillNode, className,
 }: {
   items: ChatItem[]
   pending: boolean
@@ -597,7 +624,10 @@ function ChatPanel({
   onApply: (index: number) => void
   onShowBoard: () => void
   grill: unknown
-  onGrill: (text: string) => void
+  skills: ActiveSkill[]
+  skill: LoadedSkill | null
+  onStartSkill: (skill: { id: string; label: string; icon: string }, args: string) => void
+  onEndSkill: () => void
   grillNode: ReactNode
   className?: string
 }) {
@@ -606,10 +636,6 @@ function ChatPanel({
   useEffect(() => {
     end.current?.scrollIntoView?.({ block: 'end' })
   }, [items.length, pending, grill])
-  const startGrill = () => {
-    onGrill(text)
-    setText('')
-  }
   const submit = () => {
     onSend(text)
     setText('')
@@ -634,9 +660,6 @@ function ChatPanel({
             >
               <SparklesIcon /> {editing ? 'Review this ticket' : 'Review my draft'}
             </Button>
-            <Button type="button" variant="outline" size="sm" disabled={!canReview || pending} onClick={startGrill} data-testid="ticket-chat-grill" className="max-sm:min-h-11">
-              <FlameIcon /> Grill me
-            </Button>
           </div>
         )}
         {items.map((it, i) => (
@@ -650,6 +673,9 @@ function ChatPanel({
             >
               {it.content}
             </p>
+            {it.questions && it.questions.length > 0 && i === lastAnswerIndex(items) && (
+              <QuestionCards questions={it.questions} disabled={pending} onSend={onSend} />
+            )}
             {Boolean(it.drew) && (
               <p className="flex items-center gap-2 text-xs text-muted-foreground" data-testid="ticket-chat-drew">
                 <PresentationIcon className="size-3.5" aria-hidden /> The planner drew {it.drew} {it.drew === 1 ? 'item' : 'items'} on the board.
@@ -669,11 +695,11 @@ function ChatPanel({
         )}
         <div ref={end} />
       </div>
-      {items.length > 0 && !grill && (
-        <div className="flex justify-end border-t px-3 pt-2">
-          <Button type="button" variant="ghost" size="sm" disabled={!canReview || pending} onClick={startGrill} data-testid="ticket-chat-grill" className="text-muted-foreground max-sm:min-h-11">
-            <FlameIcon /> Grill me
-          </Button>
+      {((skills.length > 0) || skill) && (
+        <div className="space-y-2 border-t px-3 pt-2">
+          {skill && <SkillBanner label={skill.label} icon={skill.icon} onEnd={onEndSkill} disabled={pending} />}
+          <SkillBar skills={skills} onStart={onStartSkill} disabled={!canReview || pending || Boolean(grill)} />
+          {!canReview && <p className="pb-1 text-xs text-muted-foreground" data-testid="skill-hint">Write a title or some text first to use a skill.</p>}
         </div>
       )}
       <form

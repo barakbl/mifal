@@ -5,14 +5,18 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { api, qk } from '@/lib/api/client'
-import type { RunChatAction, RunChatMessage } from '@/lib/api/types'
+import type { ChatQuestion, RunChatAction, RunChatMessage } from '@/lib/api/types'
+import { QuestionCards, lastAnswerIndex } from '@/features/skills/QuestionCards'
+import { SkillBanner } from '@/features/skills/SkillBanner'
+import { SkillBar } from '@/features/skills/SkillBar'
+import { isSkillRefused, loadSkill, refusedNote, skillRef, startMessage, useActiveSkills, type LoadedSkill } from '@/features/skills/hooks'
 import { useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { useRunChat } from './hooks'
 
 type ActionStatus = 'idle' | 'busy' | 'done' | 'dismissed'
 interface ActionState { action: RunChatAction; status: ActionStatus; error?: string; link?: { label: string; href: string } }
-interface Item { role: 'user' | 'assistant'; content: string; actions?: ActionState[]; error?: boolean }
+interface Item { role: 'user' | 'assistant'; content: string; actions?: ActionState[]; error?: boolean; questions?: ChatQuestion[] }
 
 const SUGGESTIONS = ['What failed and what needs fixing?', 'Retry this run', 'Open a research ticket about this failure']
 const RESEARCH_SUGGESTIONS = ['Summarise the key findings', 'Create tickets from this research', 'What are the biggest open questions?']
@@ -48,24 +52,40 @@ function ChatPanel({ ticket, seq, onSelectSeq, research, onClose }: RunChatProps
   const chat = useRunChat(ticket, seq)
   const [items, setItems] = useState<Item[]>([])
   const [draft, setDraft] = useState('')
+  const skills = useActiveSkills(repo, 'run')
+  const [skill, setSkill] = useState<LoadedSkill | null>(null)
   const endRef = useRef<HTMLDivElement>(null)
   const issueNo = Number(ticket)
 
   useEffect(() => { endRef.current?.scrollIntoView?.({ block: 'end' }) }, [items, chat.isPending])
 
-  const send = (text: string) => {
+  const send = (text: string, loaded: LoadedSkill | null = skill) => {
     const message = text.trim()
     if (!message || chat.isPending) return
     const history: RunChatMessage[] = [...items.filter((i) => !i.error), { role: 'user' as const, content: message }]
       .map(({ role, content }) => ({ role, content }))
     setItems((cur) => [...cur, { role: 'user', content: message }])
     setDraft('')
-    chat.mutate(history, {
-      onSuccess: (res) => setItems((cur) => [...cur, {
-        role: 'assistant', content: res.reply, actions: res.actions.map((action) => ({ action, status: 'idle' as const })),
-      }]),
-      onError: (e) => setItems((cur) => [...cur, { role: 'assistant', content: e instanceof Error ? e.message : 'The chat failed.', error: true }]),
+    chat.mutate({ messages: history, skill: skillRef(loaded) }, {
+      onSuccess: (res) => {
+        if (loaded) setSkill((cur) => (cur?.id === loaded.id ? { ...cur, resume: true } : cur))
+        setItems((cur) => [...cur, {
+          role: 'assistant', content: res.reply, actions: res.actions.map((action) => ({ action, status: 'idle' as const })),
+          questions: res.questions,
+        }])
+      },
+      onError: (e) => {
+        const refused = loaded != null && isSkillRefused(e)
+        if (refused) setSkill((cur) => (cur?.id === loaded.id ? null : cur))
+        setItems((cur) => [...cur, { role: 'assistant', content: refused ? refusedNote(loaded.label) : e instanceof Error ? e.message : 'The chat failed.', error: true }])
+      },
     })
+  }
+
+  const startSkill = (s: { id: string; label: string; icon: string }, args: string) => {
+    const loaded = loadSkill(s, args)
+    setSkill(loaded)
+    send(startMessage(s.label, args), loaded)
   }
 
   const patch = (idx: number, ai: number, next: Partial<ActionState>) =>
@@ -124,6 +144,9 @@ function ChatPanel({ ticket, seq, onSelectSeq, research, onClose }: RunChatProps
             >
               {it.content}
             </div>
+            {it.questions && it.questions.length > 0 && idx === lastAnswerIndex(items) && (
+              <QuestionCards questions={it.questions} disabled={chat.isPending} onSend={(t) => send(t)} />
+            )}
             {it.actions?.map((a, ai) => <ActionCard key={ai} state={a} research={research} onConfirm={() => run(idx, ai, a.action)} onDismiss={() => patch(idx, ai, { status: 'dismissed' })} />)}
           </div>
         ))}
@@ -134,6 +157,12 @@ function ChatPanel({ ticket, seq, onSelectSeq, research, onClose }: RunChatProps
         )}
         <div ref={endRef} />
       </div>
+      {((skills.data?.length ?? 0) > 0 || skill) && (
+        <div className="space-y-2 border-t p-2">
+          {skill && <SkillBanner label={skill.label} icon={skill.icon} onEnd={() => setSkill(null)} disabled={chat.isPending} />}
+          <SkillBar skills={skills.data ?? []} onStart={startSkill} disabled={chat.isPending} />
+        </div>
+      )}
       <form
         className="flex items-end gap-2 border-t p-2"
         onSubmit={(e) => { e.preventDefault(); send(draft) }}

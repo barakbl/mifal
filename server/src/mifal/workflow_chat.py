@@ -15,14 +15,15 @@ from sqlmodel import Session
 
 from . import agents as agents_mod
 from . import checks as checks_mod
-from . import envvars, graph as graph_mod
+from . import envvars, graph as graph_mod, skill_runner
 from .config import Project
+from .home import Home
 from .runtime.paths import OUTPUT_MD, PROMPT_MD
 from .runtime.ports import AgentRequest, AgentResult, AgentRunner
 from .runtime.redact import Redactor, allowed_values
 from .runtime.roles import _schema_of
 from .runtime.trace import TraceWriter
-from .schemas import RuntimeSettings, WorkflowChatRequest, WorkflowChatResponse, WorkflowGraph
+from .schemas import ChatQuestion, RuntimeSettings, WorkflowChatRequest, WorkflowChatResponse, WorkflowGraph
 from .workflows import dump_graph
 
 log = logging.getLogger("mifal.workflow_chat")
@@ -57,6 +58,8 @@ class _Output(BaseModel):
     reply: str
     #: the complete edited graph (validated as a `WorkflowGraph` afterwards); null = advice only
     proposal: dict[str, Any] | None = Field(default=None)
+    #: only a skill turn asks these (rendered as selectable cards)
+    questions: list[ChatQuestion] = Field(default_factory=list, max_length=6)
 
 
 OUTPUT_SCHEMA: dict[str, Any] = _schema_of(_Output)
@@ -137,9 +140,14 @@ def _usable_proposal(
 
 
 async def run_workflow_chat(
-    project: Project, settings: RuntimeSettings, agents: AgentRunner, req: WorkflowChatRequest, engine: Any = None
+    project: Project, settings: RuntimeSettings, agents: AgentRunner, req: WorkflowChatRequest, engine: Any = None,
+    *, home: Home | None = None, repo_id: str = "",
 ) -> WorkflowChatResponse:
-    """One agent call. Raises `WorkflowChatError` when the agent fails or its output does not validate."""
+    """One agent call. Raises `WorkflowChatError` when the agent fails or its output does not validate, and
+    `SkillRefused` when `req.skill` is not active for this repo and chat or not approved (checked on every turn)."""
+    skill = skill_runner.resolve(home, repo_id, "workflow", req.skill) if req.skill is not None and home is not None else None
+    if req.skill is not None and skill is None:
+        raise skill_runner.SkillRefused("skills are not available here")
     root = project.root / ".mifal" / "runtime" / "workflow-chat"
     run_dir = root / uuid.uuid4().hex[:12]
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -157,9 +165,14 @@ async def run_workflow_chat(
             max_turns=CHAT_MAX_TURNS, timeout_s=CHAT_TIMEOUT_S, max_budget_usd=CHAT_BUDGET_USD,
             output_schema=OUTPUT_SCHEMA, effort="low", ticket=CHAT_TICKET,
         )
+        if skill is not None:
+            areq = skill_runner.apply(areq, skill, skill_runner.scratch_dir(home))
+            skill_runner.prepare(home, skill, areq.cwd)
         result: AgentResult = await agents.run(areq, writer.sink)
     finally:
         writer.close()
+        if skill is not None:  # a turn that raised still leaves a (failed) usage row
+            skill_runner.record_usage(home, skill, repo_id, "workflow", [result] if "result" in locals() else [])
     try:
         _prune(root)
     except OSError as exc:  # housekeeping only
@@ -175,4 +188,5 @@ async def run_workflow_chat(
     proposal = _usable_proposal(out.proposal, checks, agent_files, roles)
     if out.proposal is not None and proposal is None:
         reply = (reply + "\n\n(I could not produce a valid edit for this. Try asking again.)").strip()
-    return WorkflowChatResponse(reply=reply or "Here is a suggestion.", proposal=proposal)
+    questions = skill_runner.clean_questions(out.questions, red) if skill is not None else []
+    return WorkflowChatResponse(reply=reply or "Here is a suggestion.", proposal=proposal, questions=questions)

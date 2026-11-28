@@ -1,5 +1,6 @@
 import { create } from 'zustand'
-import type { Position, WorkflowGraph } from '@/lib/api/types'
+import type { ChatQuestion, Position, WorkflowGraph } from '@/lib/api/types'
+import type { LoadedSkill } from '@/features/skills/hooks'
 
 export interface CanvasApi {
   fitView: (opts?: { duration?: number }) => void
@@ -27,6 +28,8 @@ export interface ChatItem {
   applied?: boolean
   /** the graph the planner saw: the proposal is stale once the graph is no longer this one */
   baseGraph?: WorkflowGraph
+  /** a skill's questions, shown as selectable cards under the latest reply */
+  questions?: ChatQuestion[]
 }
 
 interface UiState {
@@ -35,6 +38,8 @@ interface UiState {
   /** the chat history lives for the editor session only (not saved) */
   chat: ChatItem[]
   chatPending: boolean
+  /** the skill the chat has loaded (client state: the chat is stateless) */
+  chatSkill: LoadedSkill | null
   /** bumped when the chat is cleared or the editor resets, so a reply to an older conversation is dropped */
   chatSession: number
   minimap: boolean
@@ -65,6 +70,7 @@ const initial = () => ({
   chatOpen: false,
   chat: [] as ChatItem[],
   chatPending: false,
+  chatSkill: null as LoadedSkill | null,
   chatSession: 0,
   minimap: loadMinimap(),
   validationOpen: false,

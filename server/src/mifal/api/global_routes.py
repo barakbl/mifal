@@ -235,8 +235,11 @@ def active_skills(
     chat: SkillChatType,
 ) -> list[ActiveSkill]:
     """The skills that are on for one repo and chat type (chats and Telegram call `skills.active_for`)."""
+    home = get_hub(request).home
     with _skill_errors():
-        return skills_mod.active_for(get_hub(request).home, repo, chat)
+        if not home_mod.load_global_settings(home).skill_buttons:  # toggle mifal-139-skill-buttons is Off: the old path
+            return skills_mod.grill_only(home, chat)
+        return skills_mod.active_for(home, repo, chat)
 
 
 @router.put("/skills/{skill_id}/rules")

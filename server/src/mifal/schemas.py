@@ -1413,6 +1413,10 @@ class GlobalSettings(BaseModel):
     merge_manager: bool = False
     #: kill switch: while on, no verify run deploys (docs/prod.md); runs wait before the deploy
     pause_deploys: bool = False
+    #: feature toggle `mifal-139-skill-buttons` (docs/skills.md, "Running skills in chats"). Off (default): the chats
+    #: show only the plain Grill me button, `GET /skills/active` lists nothing else and a `skill` on a chat request is
+    #: refused. On: skill buttons, the sticky banner and question cards
+    skill_buttons: bool = False
     #: this machine's name when several mifal nodes share a repo (docs/workflows.md §Multiple nodes); "" = one node,
     #: no claiming
     node_name: str = Field("", pattern=NODE_NAME_PATTERN)
@@ -1857,6 +1861,29 @@ class BoardOp(BaseModel):
     model_config = {"populate_by_name": True}
 
 
+class ChatSkillRef(BaseModel):
+    """The skill a chat turn runs (docs/skills.md, "Running skills in chats"). The client resends it on every turn
+    while the skill stays loaded; the server re-checks it each time."""
+
+    id: str = Field(max_length=64)
+    args: str = Field("", max_length=2_000)
+    #: false on the turn that starts the skill (it gets the args), true on the later turns that keep it loaded
+    resume: bool = False
+
+
+class ChatQuestionOption(BaseModel):
+    id: str = Field(max_length=64)
+    label: str = Field(max_length=300)
+
+
+class ChatQuestion(BaseModel):
+    """A question a skill asks, shown as a selectable card."""
+
+    id: str = Field(max_length=64)
+    question: str = Field(max_length=500)
+    options: list[ChatQuestionOption] = Field(default_factory=list, max_length=6)
+
+
 class DraftChatRequest(BaseModel):
     """`POST /issues/draft/chat` body: stateless; the client sends the draft and the conversation so far."""
 
@@ -1866,12 +1893,14 @@ class DraftChatRequest(BaseModel):
     context: str = Field("", max_length=MAX_NEW_ISSUE_BODY)
     messages: list[DraftChatMessage] = Field(default_factory=list, max_length=30)
     board: BoardPayload | None = None
+    skill: ChatSkillRef | None = None
 
 
 class DraftChatResponse(BaseModel):
     reply: str
     proposal: DraftProposal | None = None
     board_ops: list[BoardOp] = Field(default_factory=list, max_length=40)
+    questions: list[ChatQuestion] = Field(default_factory=list, max_length=6)
 
 
 class WorkflowChatRequest(BaseModel):
@@ -1879,6 +1908,7 @@ class WorkflowChatRequest(BaseModel):
 
     graph: WorkflowGraph
     messages: list[DraftChatMessage] = Field(default_factory=list, max_length=30)
+    skill: ChatSkillRef | None = None
 
     @field_validator("graph")
     @classmethod
@@ -1892,6 +1922,7 @@ class WorkflowChatResponse(BaseModel):
     reply: str
     #: a complete edited graph the person may apply (validated server-side); None = advice only
     proposal: WorkflowGraph | None = None
+    questions: list[ChatQuestion] = Field(default_factory=list, max_length=6)
 
 
 GrillLevel = Literal["quick", "normal", "deep"]
@@ -1984,6 +2015,7 @@ class RunChatRequest(BaseModel):
     """`POST /runs/{ticket}/{seq}/chat` body: stateless; the client sends the conversation so far."""
 
     messages: list[RunChatMessage] = Field(min_length=1, max_length=30)
+    skill: ChatSkillRef | None = None
 
 
 class RetryAction(BaseModel):
@@ -2008,6 +2040,7 @@ RunChatAction = Annotated[RetryAction | OpenTicketAction, Field(discriminator="t
 class RunChatResponse(BaseModel):
     reply: str
     actions: list[RunChatAction] = Field(default_factory=list)
+    questions: list[ChatQuestion] = Field(default_factory=list, max_length=6)
 
 
 class MoveIssueRequest(BaseModel):

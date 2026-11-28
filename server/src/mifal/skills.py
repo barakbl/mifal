@@ -849,6 +849,18 @@ def active_for(home: Home, repo: str, chat_type: str) -> list[ActiveSkill]:
     return [a for _, a in out]
 
 
+def grill_only(home: Home, chat_type: str) -> list[ActiveSkill]:
+    """The old path while the `skill_buttons` toggle is off: just the plain Grill me button, in the ticket and
+    workflow chats, whatever the rules say."""
+    if chat_type not in ("ticket", "workflow"):
+        return []
+    with Session(home_engine(home)) as s:
+        row = s.get(SkillRow, GRILL_ID)
+        if row is None or needs_approval(row):
+            return []
+        return [ActiveSkill(skill=_view(row, None, True), rule=SkillRule(scope="global", state="on"))]
+
+
 def _imported_map(home: Home) -> dict[tuple, str]:
     with Session(home_engine(home)) as s:
         rows = list(s.exec(select(SkillRow).where(SkillRow.builtin == False)).all())  # noqa: E712
