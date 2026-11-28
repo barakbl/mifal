@@ -146,7 +146,7 @@ export function buildRun(over: Partial<RunRecord> = {}, steps: StepRecord[] = bu
     limits: { agent_timeout_s: 1200, agent_max_turns: 60, check_timeout_s: 600, run_max_cost_usd: 5, run_max_duration_s: 7200 },
     ...over,
   }
-  return { record, workflow: f, columns, run_dir: '/p/.mifal/runtime/42/runs/2' }
+  return { record, workflow: f, columns, run_dir: '/p/.mifal/runtime/42/runs/2', merge_stages: [] }
 }
 
 export function buildFailedRun(): RunDetail {

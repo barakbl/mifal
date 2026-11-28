@@ -100,6 +100,8 @@
     --node-agent: oklch(0.54 0.2 275);
     --node-check: oklch(0.66 0.15 70);
     --node-join: oklch(0.56 0.12 200);
+    --stage-merge: oklch(0.5 0.2 300);
+    --stage-merge-soft: oklch(0.86 0.07 300);
     --node-end: oklch(0.52 0.02 260);
     /* phase 5: research swarm (fuchsia) and user review (sky); hues kept apart from agent indigo and join teal */
     --node-research: oklch(0.55 0.2 325);
@@ -163,6 +165,8 @@
     --node-agent: oklch(0.72 0.15 275);
     --node-check: oklch(0.8 0.14 75);
     --node-join: oklch(0.76 0.12 200);
+    --stage-merge: oklch(0.72 0.15 300);
+    --stage-merge-soft: oklch(0.32 0.08 300);
     --node-end: oklch(0.72 0.02 260);
     --node-research: oklch(0.75 0.15 325);
     --node-review: oklch(0.76 0.11 235);
@@ -186,6 +190,8 @@
   --color-node-agent: var(--node-agent);
   --color-node-check: var(--node-check);
   --color-node-join: var(--node-join);
+  --color-stage-merge: var(--stage-merge);
+  --color-stage-merge-soft: var(--stage-merge-soft);
   --color-node-end: var(--node-end);
   --color-node-research: var(--node-research);
   --color-node-review: var(--node-review);

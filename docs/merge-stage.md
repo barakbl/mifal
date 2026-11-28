@@ -9,7 +9,7 @@ in `merge_manager.py` (`run`, `_decide`).
 
 1. **Rebase**, when the PR conflicts with its base or is behind it. `git rebase origin/<base>` runs in the task's
    worktree. While files are conflicted the Coder resolves them and stages them (at most 5 rounds over the whole
-   rebase); mifal runs `rebase --continue`. If the conflict is still there after that, the rebase is aborted and the
+   rebase); mifal runs `rebase --continue`. The rounds are recorded as one step, Resolve conflict (Coder). If the conflict is still there after that, the rebase is aborted and the
    stage **fails** with the conflicted files (category `conflict`). A person resolves it by hand.
 2. **Targeted tests**, only after a rebase. `runtime/targeted_tests.py` maps the files the PR changes
    (`git diff origin/<base>...HEAD`) to test files: the changed tests themselves, the tests that import a changed file
@@ -31,8 +31,23 @@ in `merge_manager.py` (`run`, `_decide`).
   latest line (`BoardCard.merge_detail`), for example the failed test output.
 - A failed stage also comments on the issue ("mifal could not merge PR #N ... Resolve it by hand, then press Retry merge on the card (or Start merging) on the
   board"). That comment is the notification.
-- The stage record per task is in the `settings` table (`merge_stage`: status, PR head, steps, detail, category, cost).
+- The stage record per task is in the `settings` table (`merge_stage`: status, PR head, steps, detail, category, cost,
+  and `n`). It is only the board's **latest stage** view: a retry overwrites it.
   A stage that was running when the server stopped is marked failed on the next start (`interrupt_stages`).
+- **Every stage is also a file**: `.mifal/runtime/<ticket>/merge/stages/<n>.json` (`n` counts from 1, one more than the
+  highest file when a stage starts). It holds `n`, `status`, `pr`, `head`, `category`, `detail`, `cost_usd`, `tokens`
+  (the Coder's conflict rounds), `started_at`, `finished_at`, `run_seq` (the run that made the PR), the `steps` and
+  `resolve_dirs` (`merge/resolve-<k>`, the Coder's round `k`, whose `trace.jsonl` the run page can open). A retry adds a
+  new file and keeps the failed one. `interrupt_stages` closes the file of a running stage as failed too, with its
+  running steps. The files are written atomically (`merge_manager.write_stage_file`) and read by
+  `merge_manager.list_stages`; an unreadable file is skipped with a log warning. Stages saved before this change have no
+  file.
+- Every step has `name`, `status` (`running`, `succeeded`, `failed`, `skipped`), `detail`, `started_at` and `finished_at`
+  (null while it runs), like a run step. The steps are Rebase, Resolve conflict (Coder, one step for all rounds, only
+  when there is a conflict), Tests, Push, Checks and Merge (plus Review and Verify when they happen).
+- The **dashboard** draws each stage after its run and counts its cost (`docs/dashboard.md`). The **run page** of the run
+  whose PR the stage merges has a Merge section with every stage of that PR, also failed and retried ones
+  (`RunDetail.merge_stages`; `GET /runs/{ticket}/{seq}/merge/{n}/resolve/{k}/trace` serves a conflict round's trace).
 
 ## Retries
 

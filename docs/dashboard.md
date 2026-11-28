@@ -26,7 +26,10 @@ A bad time, an unknown `tz` or an empty window gives `422`.
   started before `from` and is still running is included. Each run has `seq`, `kind`, `feedback_kind` (`review`, `conflict` or
   `verify`), `status`, timestamps, `duration_ms`, `waited_ms`, `cost_usd`, `tokens`, `billing`, `error_reason`, `pr`
   (`number`, `url`, `state`, `merged_at`) and `steps` (segments: `id`, `role`, `node_type`, `status`, `started_at`,
-  `finished_at`; `finished_at` is null while a step runs). Running lanes come first, then the rest by latest activity.
+  `finished_at`; `finished_at` is null while a step runs). A lane also has `stages`: the task's merge stages that overlap
+  the window, oldest first (`docs/merge-stage.md`: `n`, `status`, `pr`, `head`, `category`, `detail`, `cost_usd`, `tokens`,
+  `started_at`, `finished_at`, `run_seq`, `steps` with their own times, `resolve_dirs`). A lane with a running stage is
+  running. Running lanes come first, then the rest by latest activity.
   `truncated` is true and `total_lanes` says how many matched when `limit` cut the list.
 - **kpis**: `current` (the window) and `previous` (the window of the same length right before it), plus `live`.
 - **series**: one row per local day (in `tz`) from `from` to `to`, zeros filled: runs by outcome and cost.
@@ -50,6 +53,12 @@ A bad time, an unknown `tz` or an empty window gives `422`.
   issue closes). It is saved on every run of that issue with that PR number.
 - **live** counts (`running`, `queued`, `waiting`) are right now, not windowed. They follow the `repo` and `workflow`
   filters only. `waiting` is the Review column: a run waiting at a User review, or a continuation queued after an answer.
+- **Merge stages** are not runs. They are read for the tickets that have a run in the window (a stage of a ticket with no
+  run in the window or the window before it is not shown or counted). A stage counts by its finish, or by its start
+  while it runs. Its cost and tokens (the Coder's conflict rounds) are added to `cost_usd` and `tokens` of the window, to
+  the series' daily cost, to `by_repo` and `by_board` (cost and time only, not the run count) and to `by_role` under the
+  key `merge` (one count per stage, its cost and its duration, so `coder` stays the pure run spend). They never count in
+  `finished`, `succeeded`, `failed` or `success_pct`.
 - **by_role** sums the steps of the runs in the returned lanes (so it follows `limit`); **by_repo** and **by_board** sum the
   runs counted in the window. **failure_reasons** ranks `error_reason` of failed runs by count. **attention** lists
   waiting, failed and interrupted runs, newest first (at most 20).
@@ -83,7 +92,12 @@ Times use the browser's time zone, which is also sent as `tz`. The window's end 
 created a second ago is inside it. Below `md` the timeline becomes a list grouped by day and the filters open in a sheet.
 
 The timeline pans by drag or scroll and zooms from an hour to a week (buttons, ctrl+wheel, pinch); "Jump to now" returns
-to the right edge. Clicking a bar opens the run drawer (a bottom sheet below `md`) with an Open run button to
+to the right edge. Each merge stage is drawn after the runs of its lane as a group of step segments (Rebase,
+Resolve conflict (Coder), Tests, Push, Checks, Merge) in the merge colour (the `--stage-merge` token, red for a failed
+step); a running stage pulses. Hovering or focusing a segment shows the step, its duration and its detail (the reason
+for a failure). Clicking one opens the Merge section of the run page (`#merge`). Below `md` the stages are a "Merges"
+list after the days.
+Clicking a bar opens the run drawer (a bottom sheet below `md`) with an Open run button to
 `/r/:repo/runs/:ticket/:seq`. Outside a repo the Dashboard item opens the unfiltered view.
 On `/dashboard` with exactly one `repo` param, the toolbar shows that repo's nav items. In the mobile tab bar, outside a repo, the Dashboard tab always opens the unfiltered view.
 

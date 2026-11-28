@@ -738,6 +738,34 @@ export interface IssueDetail {
   blocked_by?: BlockerRef[]
 }
 
+export interface MergeStageStep {
+  name: string
+  status: 'running' | 'succeeded' | 'failed' | 'skipped'
+  detail: string
+  started_at: string | null
+  /** null while the step runs */
+  finished_at: string | null
+}
+
+/** One merge stage of a task (`merge/stages/<n>.json`, docs/merge-stage.md). */
+export interface MergeStageRecord {
+  n: number
+  status: 'running' | 'succeeded' | 'failed'
+  pr: number
+  head: string
+  category: string | null
+  detail: string
+  cost_usd: number
+  tokens: TokenUsage
+  started_at: string | null
+  finished_at: string | null
+  /** the run whose PR the stage merges */
+  run_seq: number | null
+  steps: MergeStageStep[]
+  /** `merge/resolve-<k>`: the Coder's conflict rounds, relative to the ticket directory */
+  resolve_dirs: string[]
+}
+
 export interface RunDetail {
   record: RunRecord
   /** phase 4: the run's workflow snapshot (null for explore runs) */
@@ -746,6 +774,8 @@ export interface RunDetail {
   run_dir: string
   /** node id -> typical duration (ms) of a running test check; drives its progress bar */
   step_estimates?: Record<string, number>
+  /** the merge stages of this run's PR, oldest first (failed and retried ones too) */
+  merge_stages: MergeStageRecord[]
 }
 
 export interface DiffFileStat { path: string; additions: number; deletions: number }
@@ -1540,6 +1570,8 @@ export interface DashLane {
   running: boolean
   last_activity: string
   runs: DashRun[]
+  /** merge stages, drawn after the runs */
+  stages: MergeStageRecord[]
 }
 export interface DashLive { running: number; queued: number; waiting: number }
 export interface DashKpiWindow {

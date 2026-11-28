@@ -684,6 +684,10 @@ def test_a_closed_pr_ends_the_stage(live, waits):
     wait_for_stages(live)
     assert state_of(live, pr) == "closed"
     assert 85 not in merge_manager.merge_states(ctx_of(live).engine)
+    assert merge_manager.stage_records(ctx_of(live).engine).get(85) is None  # the board has no stale badge
+    from mifal.runtime.paths import RuntimePaths
+    [rec] = merge_manager.list_stages(RuntimePaths(ctx_of(live).project), "85")  # the file keeps the history, closed
+    assert rec.status == "failed" and rec.finished_at and all(s.status != "running" for s in rec.steps)
 
 
 def test_turning_the_manager_off_stops_the_stage(live, waits):

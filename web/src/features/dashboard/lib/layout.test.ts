@@ -93,7 +93,7 @@ describe('timeline layout', () => {
   it('pins running lanes first and groups the mobile list by day, newest first', () => {
     const lane = (key: string, runs: DashRun[], running = false): DashLane => ({
       key: `a:${key}`, repo: 'a', repo_name: 'A', workflow: { id: 'default', name: 'Dev', color: 'blue' }, explore: false, issue_number: Number(key), title: key,
-      url: null, running, last_activity: iso(t0), runs,
+      url: null, running, last_activity: iso(t0), runs, stages: [],
     })
     const lanes = [lane('1', [run()]), lane('2', [run({ status: 'running' })], true)]
     expect(pinRunning(lanes).map((l) => l.key)).toEqual(['a:2', 'a:1'])

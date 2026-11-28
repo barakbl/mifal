@@ -1,6 +1,6 @@
 // Shared visuals: kind icons, step-role colours, board colour chip.
 import { CircleDotIcon, GitMergeIcon, GitPullRequestIcon, RocketIcon, SearchIcon, SearchCheckIcon, type LucideIcon } from 'lucide-react'
-import type { DashLane, DashRun } from '@/lib/api/types'
+import type { DashLane, DashRun, MergeStageRecord, MergeStageStep } from '@/lib/api/types'
 import { WORKFLOW_COLOR_CLASSES } from '@/lib/workflow-style'
 import { cn } from '@/lib/utils'
 
@@ -56,3 +56,17 @@ export const BAR_BG: Record<DashRun['status'], string> = {
   cancelled: 'bg-muted-foreground/50',
   interrupted: 'bg-status-warn',
 }
+
+/** Merge-stage colours: one --stage-merge token family (the "merge" colour), a shade per step status; a failure keeps the fail red. */
+export const STAGE_STEP_BG: Record<MergeStageStep['status'], string> = {
+  running: 'bg-stage-merge/70',
+  succeeded: 'bg-stage-merge',
+  failed: 'bg-status-fail',
+  skipped: 'bg-stage-merge-soft',
+}
+export const STAGE_BG: Record<MergeStageRecord['status'], string> = {
+  running: 'bg-stage-merge/70',
+  succeeded: 'bg-stage-merge',
+  failed: 'bg-status-fail',
+}
+export const STAGE_LABEL: Record<MergeStageRecord['status'], string> = { running: 'Merging', succeeded: 'Merged', failed: 'Merge failed' }

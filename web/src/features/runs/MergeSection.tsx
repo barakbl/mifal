@@ -1,0 +1,101 @@
+import { useQuery } from '@tanstack/react-query'
+import { CircleAlertIcon, CircleCheckIcon, CircleDashedIcon, LoaderCircleIcon, MinusCircleIcon, ScrollTextIcon, type LucideIcon } from 'lucide-react'
+import { useState } from 'react'
+import { Button } from '@/components/ui/button'
+import { api } from '@/lib/api/client'
+import type { MergeStageRecord, MergeStageStep } from '@/lib/api/types'
+import { formatCost, formatDuration, formatTokens } from '@/lib/format-run'
+import { useRepoId } from '@/lib/repo'
+import { cn } from '@/lib/utils'
+
+const STEP_ICON: Record<MergeStageStep['status'], LucideIcon> = {
+  running: LoaderCircleIcon, succeeded: CircleCheckIcon, failed: CircleAlertIcon, skipped: MinusCircleIcon,
+}
+const STEP_TONE: Record<MergeStageStep['status'], string> = {
+  running: 'text-status-active', succeeded: 'text-status-ok', failed: 'text-status-fail', skipped: 'text-muted-foreground',
+}
+const STAGE_TITLE: Record<MergeStageRecord['status'], string> = { running: 'Merging', succeeded: 'Merged', failed: 'Merge failed' }
+
+const clock = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) : '—')
+const span = (a: string | null, b: string | null) => (a ? formatDuration((b ? Date.parse(b) : Date.now()) - Date.parse(a)) : '—')
+
+/** The Coder's trace of one conflict round: loaded when asked for (a compact list of what it did). */
+function ConflictTrace({ ticket, seq, stage, round }: { ticket: string; seq: number; stage: MergeStageRecord; round: number }) {
+  const repo = useRepoId()
+  const [open, setOpen] = useState(false)
+  const q = useQuery({
+    enabled: open,
+    queryKey: ['merge-trace', repo, ticket, seq, stage.n, round],
+    queryFn: () => api.getMergeResolveTrace(repo, ticket, seq, stage.n, round),
+    refetchInterval: stage.status === 'running' ? 3000 : false,
+  })
+  return (
+    <div data-testid="merge-trace">
+      <Button size="xs" variant="outline" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        <ScrollTextIcon /> Conflict trace {round}
+      </Button>
+      {open && (
+        <div className="mt-2 max-h-72 overflow-auto rounded-md border bg-muted/30 p-2 font-mono text-[11px] leading-relaxed">
+          {q.isPending ? <span className="text-muted-foreground">Loading…</span>
+            : q.isError ? <span className="text-status-fail">Could not load the trace.</span>
+            : q.data.entries.length === 0 ? <span className="text-muted-foreground">The trace is empty.</span>
+            : q.data.entries.map((e) => (
+              <div key={e.seq} className={cn('whitespace-pre-wrap break-words', e.is_error && 'text-status-fail')}>
+                <span className="text-muted-foreground">{e.kind}{e.tool ? ` ${e.tool}` : ''}</span> <span title={e.text ?? ''}>{(e.text ?? '').slice(0, 400)}{(e.text ?? '').length > 400 ? '…' : ''}</span>
+              </div>
+            ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Stage({ ticket, seq, stage }: { ticket: string; seq: number; stage: MergeStageRecord }) {
+  const tone = stage.status === 'failed' ? 'text-status-fail' : stage.status === 'succeeded' ? 'text-status-ok' : 'text-status-active'
+  const t = stage.tokens
+  return (
+    <li data-testid="merge-stage" data-status={stage.status} className="rounded-lg border bg-card p-3">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h3 className={cn('text-sm font-semibold', tone)}>Merge {stage.n} · {STAGE_TITLE[stage.status]}</h3>
+        <span className="text-xs text-muted-foreground tabular-nums">PR #{stage.pr} · head {stage.head.slice(0, 7)}</span>
+        <span className="text-xs text-muted-foreground tabular-nums">{clock(stage.started_at)} · {span(stage.started_at, stage.finished_at)}</span>
+        <span className="ml-auto text-xs tabular-nums" title={`${formatTokens(t.input + t.output + t.cache_read + t.cache_write)} tokens`}>{formatCost(stage.cost_usd)}</span>
+      </div>
+      {stage.status === 'failed' && stage.detail && <p className="mt-1.5 text-xs text-status-fail break-words">{stage.detail}</p>}
+      <ol className="mt-2 space-y-1">
+        {stage.steps.map((s) => {
+          const Icon = STEP_ICON[s.status]
+          return (
+            <li key={s.name} data-testid="merge-step" data-status={s.status} className="flex flex-wrap items-start gap-x-2 gap-y-0.5 text-xs sm:flex-nowrap">
+              <Icon aria-hidden className={cn('mt-0.5 size-3.5 shrink-0', STEP_TONE[s.status], s.status === 'running' && 'motion-safe:animate-spin')} />
+              <span className="min-w-0 flex-1 font-medium sm:w-44 sm:flex-none sm:shrink-0">{s.name}</span>
+              <span className="order-last w-full min-w-0 break-words pl-[22px] text-muted-foreground sm:order-none sm:w-auto sm:flex-1 sm:pl-0">{s.detail}</span>
+              <span className="shrink-0 tabular-nums text-muted-foreground" title={`${clock(s.started_at)} – ${clock(s.finished_at)}`}>{span(s.started_at, s.finished_at)}</span>
+            </li>
+          )
+        })}
+        {stage.steps.length === 0 && <li className="flex items-center gap-2 text-xs text-muted-foreground"><CircleDashedIcon aria-hidden className="size-3.5" /> No steps were recorded.</li>}
+      </ol>
+      {stage.resolve_dirs.length > 0 && (
+        <div className="mt-2.5 flex flex-wrap gap-2">
+          {stage.resolve_dirs.map((d) => {
+            const round = Number(/resolve-(\d+)$/.exec(d)?.[1])
+            return Number.isFinite(round) ? <ConflictTrace key={d} ticket={ticket} seq={seq} stage={stage} round={round} /> : null
+          })}
+        </div>
+      )}
+    </li>
+  )
+}
+
+/** The merge stages of the run's PR, oldest first: failed and retried ones too (docs/merge-stage.md). */
+export function MergeSection({ ticket, seq, stages }: { ticket: string; seq: number; stages: MergeStageRecord[] }) {
+  return (
+    <section id="merge" aria-label="Merge" data-testid="merge-section" className="scroll-mt-20 space-y-2">
+      <h2 className="text-sm font-semibold">Merge</h2>
+      <ol className="space-y-2">
+        {stages.map((st) => <Stage key={st.n} ticket={ticket} seq={seq} stage={st} />)}
+      </ol>
+    </section>
+  )
+}

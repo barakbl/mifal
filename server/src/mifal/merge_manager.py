@@ -16,11 +16,13 @@ A merge drops the mark too."""
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 import threading
 import time
 from datetime import datetime, timezone
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import Engine
 from sqlmodel import Session, col, select
@@ -32,8 +34,11 @@ from .db import RunRow
 from .home import load_global_settings
 from .runtime.runindex import RunIndex, now_iso
 from .runtime.ports import GhCheck, GhPr, GitHub, GitHubError
-from .schemas import MergeOutcome, MergeRules, MergeRunResult
+from .schemas import MergeOutcome, MergeRules, MergeRunResult, MergeStageRecord
 from .settings import get_setting, set_setting
+
+if TYPE_CHECKING:
+    from .runtime.paths import RuntimePaths
 
 log = logging.getLogger("mifal.merge")
 
@@ -291,8 +296,9 @@ def remember_outcomes(engine: Engine, outcomes: list[MergeOutcome]) -> None:
 
 def stage_records(engine: Engine) -> dict[int, dict[str, Any]]:
     """Issue number -> the task's latest merge stage: {"status": running|succeeded|failed, "pr", "head" (the PR head it
-    started on), "detail", "category" (conflict|tests|checks|timeout|error), "steps": [{"name", "status", "detail"}],
-    "started_at", "finished_at"}."""
+    started on), "detail", "category" (conflict|tests|checks|timeout|error), "steps": [{"name", "status", "detail",
+    "started_at", "finished_at"}], "started_at", "finished_at", "n" (its file `merge/stages/<n>.json`, which keeps every
+    stage; this record is only the board's latest-stage view)}."""
     raw = get_setting(engine, STAGE_KEY, {})
     if not isinstance(raw, dict):
         return {}
@@ -309,15 +315,59 @@ def write_stage(engine: Engine, number: int, record: dict[str, Any] | None) -> N
         set_setting(engine, STAGE_KEY, records)
 
 
-def interrupt_stages(engine: Engine) -> list[int]:
-    """A stage that was running when the server stopped is over: mark it failed so the card offers a retry."""
+def next_stage_number(paths: RuntimePaths, ticket: str) -> int:
+    """The number of the next stage file of this ticket: one more than the highest existing."""
+    d = paths.merge_stages_dir(ticket)
+    nums = [int(p.stem) for p in d.glob("*.json") if p.stem.isdigit()] if d.is_dir() else []
+    return max(nums, default=0) + 1
+
+
+def write_stage_file(paths: RuntimePaths, ticket: str, n: int, record: dict[str, Any]) -> None:
+    """Save the full record of stage `n` as `merge/stages/<n>.json` (atomic: tmp + replace). A failure to write is
+    logged, never raised: the board's record in the settings is the source of the card."""
+    d = paths.merge_stages_dir(ticket)
+    target = d / f"{n}.json"
+    tmp = d / f".{n}.json.tmp"
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(json.dumps({**record, "n": n}, indent=2), encoding="utf-8")
+        os.replace(tmp, target)
+    except OSError as exc:
+        log.warning("merge: could not write %s: %s", target, exc)
+
+
+def list_stages(paths: RuntimePaths, ticket: str) -> list[MergeStageRecord]:
+    """Every merge stage of the task, oldest first. An unreadable or invalid file is skipped with a warning."""
+    d = paths.merge_stages_dir(ticket)
+    if not d.is_dir():
+        return []
+    out: list[MergeStageRecord] = []
+    for p in d.glob("*.json"):
+        if not p.stem.isdigit():
+            continue
+        try:
+            out.append(MergeStageRecord.model_validate(json.loads(p.read_text(encoding="utf-8"))))
+        except (OSError, ValueError) as exc:  # ValidationError is a ValueError
+            log.warning("merge: skipping unreadable stage file %s: %s", p, exc)
+    return sorted(out, key=lambda s: s.n)
+
+
+def interrupt_stages(engine: Engine, paths: RuntimePaths | None = None) -> list[int]:
+    """A stage that was running when the server stopped is over: mark it failed so the card offers a retry. With
+    `paths` the stage's file under the ticket is closed the same way."""
     changed: list[int] = []
     for number, rec in stage_records(engine).items():
         if rec.get("status") != "running":
             continue
         detail = "The merge was interrupted by a restart; merge again."
-        write_stage(engine, number, {**rec, "status": "failed", "category": "error", "detail": detail,
-                                     "finished_at": now_iso()})
+        closed_at = now_iso()
+        steps = [({**s, "status": "failed", "finished_at": closed_at} if s.get("status") == "running" else s)
+                 for s in rec.get("steps") or []]
+        closed = {**rec, "status": "failed", "category": "error", "detail": detail, "steps": steps,
+                  "finished_at": closed_at}
+        write_stage(engine, number, closed)
+        if paths is not None and isinstance(rec.get("n"), int):
+            write_stage_file(paths, str(number), rec["n"], closed)
         remember_outcomes(engine, [MergeOutcome(number=number, pr=int(rec.get("pr") or 0), outcome="merge_failed",
                                                 detail=detail)])
         changed.append(number)

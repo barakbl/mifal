@@ -19,6 +19,7 @@ from sqlmodel import Session
 from .. import board as board_mod
 from .. import doctor as doctor_mod
 from .. import graph
+from .. import merge_manager
 from .. import settings as settings_mod
 from .. import entries as entries_mod
 from ..config import Project
@@ -73,6 +74,7 @@ from ..schemas import (
     RetryRequest,
     RunChatRequest,
     RunChatResponse,
+    MergeStageRecord,
     RunDetail,
     RunEvent,
     RunRecord,
@@ -436,6 +438,14 @@ async def cancel_verify(ticket: TicketParam, seq: SeqParam, request: Request) ->
         raise HTTPException(404, str(exc)) from exc
 
 
+def _merge_stages_of(paths: RuntimePaths, record: RunRecord, ticket: str, seq: int) -> list[MergeStageRecord]:
+    """The merge stages of the PR this run made (a stage knows its run; an older one is matched by the PR number)."""
+    if not ticket.isdigit() or record.pr is None:
+        return []
+    return [st for st in merge_manager.list_stages(paths, ticket)
+            if (st.run_seq == seq if st.run_seq is not None else st.pr == record.pr.number)]
+
+
 @router.get("/runs/{ticket}/{seq}")
 def get_run(ticket: TicketParam, seq: SeqParam, request: Request) -> RunDetail:
     record = _load_record(request, ticket, seq)
@@ -460,6 +470,7 @@ def get_run(ticket: TicketParam, seq: SeqParam, request: Request) -> RunDetail:
         columns=board_mod.flow_columns(workflow) if workflow else [],
         run_dir=run_dir.as_posix(),
         step_estimates=estimates,
+        merge_stages=_merge_stages_of(paths, record, ticket, seq),
     )
 
 
@@ -623,6 +634,29 @@ def get_trace(
     if sub is not None:  # a research sub-agent's trace ends with that agent, not with the whole swarm
         finished = finished or sub.status not in ("running", "pending")
     return TracePage(entries=entries, next_offset=next_offset, done=finished and next_offset >= _count_lines(path))
+
+
+@router.get("/runs/{ticket}/{seq}/merge/{n}/resolve/{k}/trace")
+def get_merge_resolve_trace(
+    ticket: TicketParam,
+    seq: SeqParam,
+    n: Annotated[int, PathParam(ge=1, le=100000)],
+    k: Annotated[int, PathParam(ge=1, le=100)],
+    request: Request,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=MAX_TRACE_LIMIT)] = 500,
+) -> TracePage:
+    """The trace of the Coder's round `k` on the conflicts of merge stage `n` (it must be a stage of this run's PR)."""
+    record = _load_record(request, ticket, seq)
+    paths = _paths(request)
+    stage = next((s for s in _merge_stages_of(paths, record, ticket, seq) if s.n == n), None)
+    rel = f"merge/resolve-{k}"
+    if stage is None or rel not in stage.resolve_dirs:
+        raise HTTPException(404, f"no conflict trace {k} in merge stage {n} of run {ticket}/{seq}")
+    path = paths.ticket_dir(ticket) / rel / TRACE_JSONL
+    entries, next_offset = read_trace(path, offset, limit)
+    return TracePage(entries=entries, next_offset=next_offset,
+                     done=stage.status != "running" and next_offset >= _count_lines(path))
 
 
 @router.get("/runs/{ticket}/{seq}/steps/{step_id}/files/{name:path}")
