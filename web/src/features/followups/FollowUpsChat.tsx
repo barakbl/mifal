@@ -254,7 +254,7 @@ export function WithFollowUpsChat({ children }: { children: React.ReactNode }) {
         type="button"
         data-testid="followups-chat-open"
         onClick={() => setOpen(true)}
-        className="fixed right-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 h-12 rounded-full px-4 shadow-lg [body:has([data-testid=bulk-bar])_&]:bottom-[calc(9rem+env(safe-area-inset-bottom))]"
+        className="fixed right-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 h-12 rounded-full px-4 shadow-lg [body:has([data-testid=bulk-bar])_&]:hidden"
       >
         <MessageSquareIcon /> Ask
       </Button>
