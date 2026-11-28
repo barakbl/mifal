@@ -42,7 +42,7 @@ failures, repairs, review answers, proposed learnings) instead of inbox items.
 
 Only the **librarian** (`runtime/librarian.py`, role `librarian`) writes notes. It works in the vault worktree on the
 single **pending branch** and commits there. `GET /brain/pending` returns the per-note diff (`BrainPending`, one
-`BrainPendingNote` per changed `.md` file except the shared `index.md`, `log.md` and `BRAIN.md`, which every librarian run touches: they are never listed or ticked, they merge together with the approved notes. `_hub.md` is listed). Each carries `why` and `solves`, read from the note's frontmatter keys of the same name (plain sentences written by the librarian, capped at 400 characters; empty when missing, and the UI then shows a fallback). `POST /brain/approve` takes
+`BrainPendingNote` per changed `.md` file except the shared `index.md`, `log.md` and `BRAIN.md`, which every librarian run touches: they are never listed or ticked, they merge together with the approved notes. `_hub.md` is listed). Each carries `trigger`, `evidence` and `runs` (see above) and `why` and `solves`, read from the note's frontmatter keys of the same name (plain sentences written by the librarian, capped at 400 characters; empty when missing, and the UI then shows a fallback). `POST /brain/approve` takes
 `accepted` note ids and `reasons`: unticked notes are reverted on the branch, the rest is merged (`--no-ff`), the
 branch and worktree are removed, reasons are saved to `raw/feedback/` (the next librarian run reads them) and the index
 is rebuilt. `POST /brain/reject` discards the branch. Agents read merged notes only.
@@ -52,6 +52,38 @@ The branch is one for the whole vault, but a repo's Knowledge page decides only 
 `Vault.approve(req, repo)` and `Vault.reject(reasons, repo)`. Other repos' pending notes are never merged by it: they
 are put back on a fresh pending branch after the merge. The Knowledge nav badge is `Vault.pending_count(repo)` (its
 pending notes) plus the phase 6 inbox items still waiting (those are only the ones nothing migrated yet).
+
+### Evidence and the bar (toggle `mifal-153-brain-evidence`)
+
+With the `brain_evidence` global setting on (Settings → "Brain: evidence for learnings"; off keeps the old behaviour),
+a fact needs evidence and has to clear a bar before it becomes a note. Without the toggle the retro's learnings go to
+the digest as before (the schema still asks for the fields).
+
+- **Every retro learning has a `trigger` and 1-3 `evidence` items** (`RetroLearning` in `schemas.py`). `trigger` is
+  `failure` (a check or command failed), `repair` (a Repair step fixed something), `answer` (a person answered a
+  question or a review) or `observation` (none of these). An evidence item is `path:line` in the repo, a
+  `` `command` → result ``, or `tr:<id>`, `ev:<id>` or a step id of the run (the same format as the evidence rule in
+  the agents' briefs). The retro prompt says a fact without evidence is not a learning, and its brief lists the step
+  ids, the review and question answers and the open candidates. A learning that does not validate (no evidence) is
+  dropped and counted. Agents' `## Learnings` bullets end with `— evidence: <source>` (`LEARNINGS_RULE`).
+- **The runtime checks the evidence** before the digest is written (`runtime/learning_gate.py`): a `path:line` must
+  exist (the line too) in the run's worktree at the run's final commit, a command must appear in the run's traces or
+  in a check's command and logs, an id must exist in the run's traces, events or steps. One item that checks out is
+  enough; the learning keeps only those. A learning with none is dropped, and the digest lists it as
+  "dropped: evidence not found".
+- **The bar.** `failure`, `repair` and `answer` learnings qualify at once. An `observation` becomes a **candidate** in
+  `raw/.candidates.json` (id, repo, title, body, evidence, the runs that saw it, first and last seen). The retro's
+  brief lists the open candidates, and it sets `same_as: <candidate id>` when a learning restates one. A candidate
+  qualifies when a **second run** reports it (the same run twice does not count). A candidate not confirmed within 30
+  days expires; the digest and the librarian's brief list it and the librarian writes it to `log.md` as expired.
+- **Only qualifying learnings reach the librarian**, in the digest's "Proposed learnings", each with its trigger,
+  evidence and number of runs. The digest also lists "Dropped learnings", "Candidates waiting" and "Candidates
+  expired", which are not sources for notes. The librarian writes a note only for a listed learning and puts its
+  evidence in the note body under an `Evidence:` line and in the frontmatter (`evidence`, `trigger`, `runs`).
+- **The counter.** `raw/.learning-events.jsonl` records every proposed, dropped, candidate, expired and qualified
+  learning. `BrainView.learning_stats` (null while the toggle is off) sums the last 30 days; the Knowledge page shows
+  it, and each pending card shows the note's trigger, evidence (a `path:line` links to the file on GitHub) and "Seen
+  in N runs". "Became notes" counts learnings handed to the librarian, not notes approved later.
 
 ## 4. The librarian
 
@@ -136,6 +168,17 @@ An agent working in a repo may read, read-only, only `repos/<owner>/<name>/`, `t
   `{started: false, reason}` without spending an agent run when nothing is waiting and the brain lints clean, or when
   the only lint problems are exactly those the last finished lint run was given (`raw/.lint-last.json`; retried after
   `LINT_RETRY_S`, 7 days, or as soon as new entries arrive or the problems change). A failed run is not remembered.
+- **Notes stay true** (toggle `mifal-153-brain-evidence`): `brain_index.lint(vault, repo_root, repo)` checks the
+  evidence of the repo's notes (frontmatter `evidence`, else the body's `Evidence:` line) against the repo's current
+  main branch (origin's HEAD, else `main`, `master`, `HEAD`). A cited file that is gone, or a cited symbol
+  (`path: name`) that is no longer in it, is reported as "`<note> cites missing code: <item>`"; the librarian gets it
+  as a lint problem and updates or removes the note through the normal pending diff. A line number is only a hint:
+  only the file is checked for `path:line`. Commands and run ids cannot be re-checked and are ignored. The lint run
+  of the librarian also sets `verified` to today on every note whose cited code all still exists (a metadata-only
+  commit on the merged branch); a new digest that confirms a note's fact does the same, through the librarian. The
+  page's own lint (`GET /brain`) never writes, and adds "cites missing code" and `learning_stats` only while
+  `brain_evidence` is on (it reads the repo's main tree once per call and caches symbol checks per commit). The 90-day stale flag therefore means "nothing has confirmed this in 90
+  days", not "the librarian wrote it 90 days ago".
 
 ## 8. Generated index and search
 
@@ -154,7 +197,7 @@ note in the linking note's own `repos/<owner>/<name>/` folder, and is reported a
 
 ## 9. API and UI
 
-`GET /api/repos/{repo}/brain` (view: pending diff, notes, waiting raw count, lint), `/pending`, `/notes`, `/search?q=`,
+`GET /api/repos/{repo}/brain` (view: pending diff, notes, waiting raw count, lint, `learning_stats`), `/pending`, `/notes`, `/search?q=`,
 `POST /approve`, `/reject`, `/update`, `/promote`. SSE event `brain`. The Knowledge page shows the pending diff with a
 checkbox per note (an unticked note takes a reason), an approve bar, the note list with stale/orphan markers and
 `obsidian://open?path=…` links; browsing happens in Obsidian.

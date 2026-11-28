@@ -122,6 +122,17 @@ def _explain(value: object) -> str:
     return text if len(text) <= 400 else text[:399].rstrip() + "…"
 
 
+def _evidence_list(value: object) -> list[str]:
+    """Frontmatter evidence as short one-line strings (at most 10)."""
+    if not isinstance(value, list):
+        return []
+    return [_explain(v)[:300] for v in value if isinstance(v, str) and v.strip()][:10]
+
+
+def _runs_of(value: object) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
+
+
 class Vault:
     """The brain folder. Every mutating method takes the vault's lock and refuses a non-temporary folder in tests."""
 
@@ -401,6 +412,8 @@ class Vault:
                 notes.append(BrainPendingNote(
                     id=rel[:-3], path=rel, change=change, title=title, type=str(meta.get("type") or "note"),  # type: ignore[arg-type]
                     team=bool(meta.get("team")), why=_explain(meta.get("why")), solves=_explain(meta.get("solves")),
+                    trigger=_explain(meta.get("trigger"))[:20], evidence=_evidence_list(meta.get("evidence")),
+                    runs=_runs_of(meta.get("runs")),
                     diff=self.git("diff", rng, "--", rel)[:60_000], body_md=body[:60_000],
                 ))
             notes.sort(key=lambda n: (n.type != "hub", n.path))

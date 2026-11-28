@@ -450,8 +450,29 @@ class RepairRecord(BaseModel):
     check_path: str | None = None  # the script written (check_command)
 
 
+LearningTrigger = Literal["failure", "repair", "answer", "observation"]
+
+
+class RetroLearning(LearningDraft):
+    """A retro learning (docs/brain.md §3): what produced the fact, and 1-3 evidence items the runtime checks."""
+
+    trigger: LearningTrigger
+    #: `path:line`, `` `command` → result ``, or `tr:<id>` / `ev:<id>` / a step id of the run
+    evidence: list[str] = Field(..., min_length=1, max_length=3)
+    #: an `observation` that restates an open candidate of the brain: that candidate's id
+    same_as: str | None = Field(None, max_length=80)
+
+    @field_validator("evidence")
+    @classmethod
+    def _evidence_items(cls, items: list[str]) -> list[str]:
+        out = [" ".join(i.split())[:300] for i in items if isinstance(i, str) and i.strip()]
+        if not out:
+            raise ValueError("a learning needs at least one evidence item")
+        return out
+
+
 class RetroOutput(BaseModel):
-    learnings: list[LearningDraft] = Field(default_factory=list, max_length=5)
+    learnings: list[RetroLearning] = Field(default_factory=list, max_length=5)
 
 
 class RetroRecord(BaseModel):
@@ -1445,6 +1466,9 @@ class GlobalSettings(BaseModel):
     #: no update check, rollback, usage or budget UI, the endpoints answer 409 `feature_off`, a turn that hits its
     #: budget is an error as before, and the dashboard has no skills entry
     skill_updates: bool = False
+    #: feature toggle `mifal-153-brain-evidence` (docs/brain.md §3): learnings need checked evidence and a bar before
+    #: they reach the librarian, lint checks notes' evidence, the Knowledge page shows it. Off (default): as before
+    brain_evidence: bool = False
     #: this machine's name when several mifal nodes share a repo (docs/workflows.md §Multiple nodes); "" = one node,
     #: no claiming
     node_name: str = Field("", pattern=NODE_NAME_PATTERN)
@@ -2255,6 +2279,9 @@ class BrainPendingNote(BaseModel):
     body_md: str = ""  # the new content ("" when deleted)
     why: str = ""  # plain-language: why the note was added ("" when the librarian gave none)
     solves: str = ""  # plain-language: what problem it solves ("" when none)
+    trigger: str = ""  # what produced the fact: failure | repair | answer | observation ("" for older notes)
+    evidence: list[str] = Field(default_factory=list)  # `path:line`, `command` → result, tr:/ev:/step ids
+    runs: int = 0  # how many runs reported the fact
 
 
 class BrainPending(BaseModel):
@@ -2281,12 +2308,24 @@ class BrainSearchHit(BaseModel):
     score: float = 0.0
 
 
+class LearningStats(BaseModel):
+    """The last 30 days of learnings (docs/brain.md §3): the counter on the Knowledge page."""
+
+    proposed: int = 0
+    dropped: int = 0  # evidence not found
+    candidates: int = 0  # waiting for a second run
+    expired: int = 0
+    notes: int = 0  # qualified and handed to the librarian
+
+
 class BrainView(BaseModel):
     brain_dir: str
     pending: BrainPending
     notes: list[BrainNote] = Field(default_factory=list)
     raw_waiting: int = 0
     lint: list[str] = Field(default_factory=list)
+    #: toggle `mifal-153-brain-evidence`: None while it is off
+    learning_stats: LearningStats | None = None
 
 
 # ---- dashboard (GET /api/dashboard, docs/dashboard.md) -----------------------------------------------

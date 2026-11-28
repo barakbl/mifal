@@ -359,7 +359,8 @@ def _migration_section(ctx: BriefContext) -> str:
 
 LEARNINGS_RULE = (
     "If you learned something reusable about working in this repo (how to run, test or set it up, traps to "
-    "avoid), add a `## Learnings` section (bullets) to your final summary."
+    "avoid), add a `## Learnings` section (bullets) to your final summary. End every bullet with its evidence, "
+    "`— evidence: <source>`, in the format of the evidence rule below; a bullet without evidence is dropped."
 )
 
 

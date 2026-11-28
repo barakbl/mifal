@@ -22,6 +22,7 @@ from .. import brain, brain_index, envvars
 from ..brain import HUB_MAX_WORDS, Vault
 from ..schemas import BrainRawEntry
 from ..util import utc_now_iso
+from . import learning_gate
 from .paths import OUTPUT_MD, PROMPT_MD
 from .ports import AgentRequest, AgentResult
 from .redact import Redactor, allowed_values
@@ -64,6 +65,16 @@ SYSTEM_PROMPT = (
     "and removed before the commit.\n"
     "- Keep repos/<owner>/<name>/_hub.md (the briefing agents read first) UNDER 1,500 words: rewrite it, do not append.\n"
     "- Every note must be linked from index.md (`[[link]]`, type, one-line summary) and have at least one backlink.\n"
+    "- Write a note only for a fact listed under \"Proposed learnings\" in a digest: those already cleared the bar "
+    "(a failure, repair or answer, or an observation seen in two runs) and their evidence was checked. Never write a "
+    "note from the plain step list, and never from the \"Dropped learnings\" or \"Candidates waiting\" lists.\n"
+    "- Put the evidence of each learning in the note body under an `Evidence:` line (the items as given, so a reader "
+    "can check them) and in the frontmatter: `evidence` (list), `trigger`, `runs` (how many runs saw it). When a "
+    "digest confirms a fact an existing note already states, merge it, add the evidence and set `verified` to "
+    "today.\n"
+    "- Lint problems named \"cites missing code\" mean the note cites a file or symbol that is gone from the repo: "
+    "update the note to the current code, or remove it, and drop the evidence that no longer holds.\n"
+    "- List every expired candidate (\"Candidates expired\") in log.md, one line each.\n"
     "- Append one line to log.md for what you changed and why.\n"
     "- You have no shell: look with Read, Glob and Grep, change files with Write and Edit (one call per file).\n"
     "- Never write secrets, tokens or values of environment variables. Never touch how-to-run.md (generated).\n"
@@ -119,7 +130,9 @@ def _redactor(env: ExecEnv) -> Redactor:
         return Redactor()
 
 
-def build_brief(vault: Vault, repo: str, entries: list[BrainRawEntry], problems: list[str]) -> str:
+def build_brief(
+    vault: Vault, repo: str, entries: list[BrainRawEntry], problems: list[str], expired: list[dict[str, Any]] | None = None,
+) -> str:
     hub = vault.read_note(f"repos/{repo}/_hub.md")
     parts = [f"# Update the brain for {repo}", f"Repo: {repo}", f"Hub: repos/{repo}/_hub.md ({HUB_MAX_WORDS} words max)"]
     parts.append(
@@ -131,6 +144,9 @@ def build_brief(vault: Vault, repo: str, entries: list[BrainRawEntry], problems:
     parts.append("## Current _hub.md\n" + (hub[:8000] or "(none yet: create it)"))
     if problems:
         parts.append("## Lint problems to fix\n" + "\n".join(f"- {p}" for p in problems[:60]))
+    if expired:
+        parts.append("## Candidates expired (list each in log.md)\n" + "\n".join(
+            f"- {c.get('title', '')} (first seen {str(c.get('first_seen', ''))[:10]})" for c in expired))
     used = 0
     raw_parts = []
     for e in entries:
@@ -213,12 +229,15 @@ def _remember_lint(vault: Vault, repo: str, problems: list[str]) -> None:
         log.info("librarian: cannot write the lint memo: %s", exc)
 
 
-def plan(vault: Vault, repo: str, mode: str) -> tuple[list[BrainRawEntry], list[str], str | None]:
-    """What a run would do: (waiting entries, lint problems, skip reason or None)."""
+def plan(
+    vault: Vault, repo: str, mode: str, repo_root: Path | None = None,
+) -> tuple[list[BrainRawEntry], list[str], str | None]:
+    """What a run would do: (waiting entries, lint problems, skip reason or None). `repo_root` (toggle
+    `mifal-153-brain-evidence`): the repo's checkout, so lint checks the notes' evidence against its main branch."""
     entries = vault.waiting(repo)
     problems: list[str] = []
     if mode == "lint":
-        found = brain_index.lint(vault)
+        found = brain_index.lint(vault, repo_root, repo, bump=True)
         problems = [p for p in found if f"repos/{repo}/" in p or "index.md" in p or "topics/" in p or "outside the vault layout" in p]
     if not entries and not problems:
         return entries, problems, "Nothing new: no raw entries are waiting and the brain has no lint problems."
@@ -233,14 +252,18 @@ def plan(vault: Vault, repo: str, mode: str) -> tuple[list[BrainRawEntry], list[
 
 
 async def _run_locked(env: ExecEnv, vault: Vault, repo: str, mode: str) -> LibrarianResult:
-    entries, problems, skip = await asyncio.to_thread(plan, vault, repo, mode)
+    gating = learning_gate.enabled(env.project.home)  # toggle mifal-153-brain-evidence
+    entries, problems, skip = await asyncio.to_thread(plan, vault, repo, mode, env.project.root if gating else None)
+    expired = await asyncio.to_thread(learning_gate.expire, vault) if gating else []
+    if skip is not None and expired:
+        skip = None  # expired candidates still go to log.md
     if skip is not None:
         return LibrarianResult("skipped", skip)
     wt = await asyncio.to_thread(vault.ensure_pending)
     run_dir = env.project.root / ".mifal" / "runtime" / "librarian" / utc_now_iso().replace(":", "")
     run_dir.mkdir(parents=True, exist_ok=True)
     red = _redactor(env)
-    prompt = build_brief(vault, repo, entries, problems)
+    prompt = build_brief(vault, repo, entries, problems, expired)
     red.write_text(run_dir / PROMPT_MD, SYSTEM_PROMPT + "\n\n---\n\n" + prompt)
     writer = TraceWriter(run_dir, red)
     try:

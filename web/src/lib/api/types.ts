@@ -1059,6 +1059,8 @@ export interface GlobalSettings {
   telegram_skills?: boolean
   /** toggle mifal-141-skill-updates: update checks, versions, usage and budget of skills, and a skills entry on the dashboard; off by default */
   skill_updates?: boolean
+  /** toggle mifal-153-brain-evidence: learnings need checked evidence and a bar before they become notes; off by default */
+  brain_evidence?: boolean
   /** kill switch: while on, no verify run deploys; runs wait before the deploy */
   pause_deploys?: boolean
   /** this machine's name when several mifal nodes share a repo; '' = one node, no claiming */
@@ -1565,6 +1567,10 @@ export interface BrainPendingNote {
   body_md: string
   why: string
   solves: string
+  /** failure | repair | answer | observation ("" for notes written before the evidence rule) */
+  trigger?: string
+  evidence?: string[]
+  runs?: number
 }
 export interface BrainPending {
   branch: string | null
@@ -1581,7 +1587,10 @@ export interface BrainView {
   notes: BrainNote[]
   raw_waiting: number
   lint: string[]
+  /** the last 30 days of learnings; null while the toggle mifal-153-brain-evidence is off */
+  learning_stats?: LearningStats | null
 }
+export interface LearningStats { proposed: number; dropped: number; candidates: number; expired: number; notes: number }
 export interface KnowledgePrResult { pr: PrRef; items: string[] }
 export interface EnvCandidate {
   name: string

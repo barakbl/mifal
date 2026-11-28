@@ -38,6 +38,61 @@ beforeEach(() => {
   m.listEnvCandidates.mockResolvedValue([])
 })
 
+const STATS = { proposed: 12, dropped: 3, candidates: 4, expired: 1, notes: 5 }
+
+describe('Knowledge page: evidence and the learning counter (mifal-153-brain-evidence)', () => {
+  const EVIDENCED = pnote({ trigger: 'observation', runs: 2, evidence: ['server/app.py:42', '`uv run pytest` → 3 passed', '04-coder'] })
+
+  it('shows the trigger, the evidence as links and how many runs saw it', async () => {
+    renderPage(view([EVIDENCED], { learning_stats: STATS }))
+    const card = await screen.findByTestId(`pending-${EVIDENCED.id}`)
+    expect(within(card).getByTestId('note-why')).toBeInTheDocument()
+    expect(within(card).getByTestId('note-trigger')).toHaveTextContent('Seen in more than one run')
+    const ev = within(card).getByTestId('note-evidence')
+    const link = within(ev).getByRole('link', { name: /server\/app\.py:42/ })
+    expect(link).toHaveAttribute('href', 'https://github.com/acme/widgets/blob/HEAD/server/app.py#L42')
+    expect(within(ev).getByText('`uv run pytest` → 3 passed').closest('a')).toBeNull() // a command is text, not a link
+    expect(within(ev).getByText('04-coder')).toBeInTheDocument()
+    expect(within(card).getByTestId('note-runs')).toHaveTextContent('Seen in2 runs')
+  })
+
+  it('says "1 run" and still renders a note without any evidence', async () => {
+    const one = pnote({ id: 'repos/acme/widgets/gotchas/one', path: 'repos/acme/widgets/gotchas/one.md', trigger: 'failure', runs: 1, evidence: ['01-tests'] })
+    const old = pnote({ id: 'repos/acme/widgets/gotchas/old', path: 'repos/acme/widgets/gotchas/old.md', title: 'Old style' })
+    renderPage(view([one, old], { learning_stats: STATS }))
+    expect(within(await screen.findByTestId(`pending-${one.id}`)).getByTestId('note-runs')).toHaveTextContent('1 run')
+    const o = screen.getByTestId(`pending-${old.id}`)
+    expect(within(o).getByTestId('note-why')).toBeInTheDocument()
+    expect(within(o).queryByTestId('note-evidence')).toBeNull()
+    expect(within(o).queryByTestId('note-trigger')).toBeNull()
+  })
+
+  it('shows the 30-day counter', async () => {
+    renderPage(view([EVIDENCED], { learning_stats: STATS }))
+    const c = await screen.findByTestId('learning-stats')
+    expect(within(c).getByTestId('learning-stat-proposed')).toHaveTextContent('12proposed')
+    expect(within(c).getByTestId('learning-stat-dropped')).toHaveTextContent('3dropped (no evidence)')
+    expect(within(c).getByTestId('learning-stat-candidates')).toHaveTextContent('4waiting for a second run')
+    expect(within(c).getByTestId('learning-stat-expired')).toHaveTextContent('1expired')
+    expect(within(c).getByTestId('learning-stat-notes')).toHaveTextContent('5sent to the librarian')
+  })
+
+  it('shows none of it while the toggle is off (no learning_stats)', async () => {
+    renderPage(view([EVIDENCED]))
+    const card = await screen.findByTestId(`pending-${EVIDENCED.id}`)
+    expect(screen.queryByTestId('learning-stats')).toBeNull()
+    expect(within(card).queryByTestId('note-evidence')).toBeNull()
+    expect(within(card).queryByTestId('note-runs')).toBeNull()
+  })
+
+  it('never links an evidence path that leaves the repo', async () => {
+    const sneaky = pnote({ trigger: 'failure', runs: 1, evidence: ['../outside.py:1', '/abs/path.py:1'] })
+    renderPage(view([sneaky], { learning_stats: STATS }))
+    const ev = await screen.findByTestId('note-evidence')
+    expect(within(ev).queryAllByRole('link')).toHaveLength(0)
+  })
+})
+
 describe('Knowledge page: the pending diff', () => {
   it('lists every pending note ticked, with its change and a diff', async () => {
     renderPage(view([UV, DEPLOY]))

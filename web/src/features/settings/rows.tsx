@@ -359,6 +359,30 @@ export function SkillUpdatesRow({ values, set }: { values: FormValues; set: (k: 
   )
 }
 
+const BRAIN_EVIDENCE_HELP =
+  'A learning needs evidence the runtime can check and clears a bar (a failure, a repair, an answer, or a second run) before it becomes a note. Lint flags notes whose cited code is gone, and the Knowledge page shows each note\u2019s evidence and a 30-day counter. Off keeps the old behaviour (toggle mifal-153-brain-evidence).'
+
+/** Global on/off switch of the brain's evidence rules. */
+export function BrainEvidenceRow({ values, set }: { values: FormValues; set: (k: string, v: string) => void }) {
+  const f = useFieldIds()
+  const on = values.brain_evidence === 'on'
+  return (
+    <SettingRow label="Brain: evidence for learnings" htmlFor={f.id} descId={f.descId} testId="row-brain-evidence" help={BRAIN_EVIDENCE_HELP}>
+      <div className="flex h-10 items-center gap-2.5 md:h-9">
+        <Switch
+          id={f.id}
+          data-testid="settings-brain-evidence"
+          aria-label="Brain: evidence for learnings"
+          aria-describedby={describedBy(f.descId, true, false)}
+          checked={on}
+          onCheckedChange={(next) => set('brain_evidence', next ? 'on' : 'off')}
+        />
+        <span className="text-sm text-muted-foreground">{on ? 'On' : 'Off'}</span>
+      </div>
+    </SettingRow>
+  )
+}
+
 const PAUSE_DEPLOYS_HELP =
   'Kill switch for Prod verify: while on, no verify run deploys to production. Runs wait before the deploy (a deploy that is already running finishes) and every board shows a banner. Turn it off to let them go on.'
 
