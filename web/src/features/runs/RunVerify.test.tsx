@@ -59,19 +59,25 @@ describe('RunVerify', () => {
 
   it('a failed run: Roll back now, Toggle off and Retry verify each ask first', async () => {
     m.verifyAction.mockResolvedValue({})
-    const confirm = vi.spyOn(window, 'confirm')
     setup(record({ status: 'failed', verify: info({ toggle: 'new-checkout' }) }))
-    confirm.mockReturnValueOnce(false)
     await userEvent.click(screen.getByTestId('run-rollback'))
+    await userEvent.click(await screen.findByRole('button', { name: 'Keep as is' }))
     expect(m.verifyAction).not.toHaveBeenCalled() // declined: nothing happens
-    confirm.mockReturnValue(true)
     await userEvent.click(screen.getByTestId('run-rollback'))
+    await userEvent.click(await screen.findByTestId('run-verify-confirm'))
     await waitFor(() => expect(m.verifyAction).toHaveBeenCalledWith('widgets', '12', 3, 'rollback'))
     await userEvent.click(screen.getByTestId('run-toggle-off'))
+    await userEvent.click(await screen.findByTestId('run-verify-confirm'))
     await waitFor(() => expect(m.verifyAction).toHaveBeenCalledWith('widgets', '12', 3, 'toggle-off'))
     await userEvent.click(screen.getByTestId('run-retry-verify'))
+    await userEvent.click(await screen.findByTestId('run-verify-confirm'))
     await waitFor(() => expect(m.verifyAction).toHaveBeenCalledWith('widgets', '12', 3, 'retry-verify'))
-    confirm.mockRestore()
+  })
+
+  it('hides the actions while one is running', () => {
+    setup(record({ status: 'failed', verify: info({ toggle: 'new-checkout', recovery: 'rolling_back' }) }))
+    expect(screen.getByTestId('run-verify-recovery')).toHaveTextContent('Rolling prod back…')
+    expect(screen.queryByTestId('run-rollback')).not.toBeInTheDocument()
   })
 
   it('shows what the failure policy did and hides the actions that no longer apply', () => {

@@ -4,6 +4,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ExternalLinkIcon, PauseIcon, RocketIcon, RotateCcwIcon, ToggleLeftIcon, TriangleAlertIcon, Undo2Icon } from 'lucide-react'
 import { toast } from 'sonner'
 import { Link } from 'react-router'
+import { useState } from 'react'
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
+  AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { api, qk } from '@/lib/api/client'
@@ -61,14 +66,15 @@ export function useCancelDeploy(workflow: string | null | undefined) {
 
 export type VerifyActionKind = 'rollback' | 'toggle-off' | 'retry-verify'
 
-const VERIFY_ACTIONS: Record<VerifyActionKind, { label: string; done: string; confirm: string }> = {
+const VERIFY_ACTIONS: Record<VerifyActionKind, { label: string; done: string; confirm: string; button: string }> = {
   rollback: {
     label: 'Roll back now',
     done: 'Rolling prod back',
     confirm: 'Roll prod back to the last verified release? mifal runs the base smoke tests and merges a revert PR so main matches prod.',
+    button: 'Roll back prod',
   },
-  'toggle-off': { label: 'Toggle off', done: 'Turning the toggle off', confirm: 'Turn the feature toggle Off in prod?' },
-  'retry-verify': { label: 'Retry verify', done: 'Verifying again', confirm: 'Deploy and verify the same merge again?' },
+  'toggle-off': { label: 'Toggle off', done: 'Turning the toggle off', confirm: 'Turn the feature toggle Off in prod?', button: 'Turn toggle off' },
+  'retry-verify': { label: 'Retry verify', done: 'Verifying again', confirm: 'Deploy and verify the same merge again after the failure?', button: 'Retry verify' },
 }
 
 export function useVerifyAction(workflow: string | null | undefined) {
@@ -91,7 +97,9 @@ export function useVerifyAction(workflow: string | null | undefined) {
 /** What the failure policy did to prod (docs/prod.md), as one line. */
 export function recoveryText(v: { recovery: string | null; toggle: string | null; rolled_back_to: string | null; revert_pr: number | null; fix_seq: number | null }): string | null {
   const parts: string[] = []
-  if (v.recovery === 'toggled_off') parts.push(`Toggle ${v.toggle ?? ''} turned off`)
+  if (v.recovery === 'rolling_back') parts.push('Rolling prod back…')
+  else if (v.recovery === 'toggling') parts.push(`Turning toggle ${v.toggle ?? ''} off…`)
+  else if (v.recovery === 'toggled_off') parts.push(`Toggle ${v.toggle ?? ''} turned off`)
   else if (v.recovery === 'rolled_back') parts.push(`Rolled back to ${v.rolled_back_to ?? 'the last verified release'}`)
   else if (v.recovery === 'rollback_failed') parts.push('Rollback failed: the repo is stopped')
   else if (v.recovery === 'revert_failed') parts.push('Revert PR could not be merged')
@@ -115,31 +123,52 @@ export function VerifyActionButtons({
   testPrefix: string
 }) {
   const act = useVerifyAction(workflow)
+  const [asking, setAsking] = useState<VerifyActionKind | null>(null)
   const finished = status === 'failed' || status === 'succeeded' || status === 'cancelled'
   if (!finished) return null
+  const running = recovery === 'rolling_back' || recovery === 'toggling'
   const safe = recovery === 'rolled_back'
   const kinds: { kind: VerifyActionKind; icon: typeof Undo2Icon }[] = []
   if (!safe && status !== 'cancelled') kinds.push({ kind: 'rollback', icon: Undo2Icon })
   if (toggle && !safe && recovery !== 'toggled_off' && status !== 'cancelled') kinds.push({ kind: 'toggle-off', icon: ToggleLeftIcon })
   if (status !== 'succeeded') kinds.push({ kind: 'retry-verify', icon: RotateCcwIcon })
-  if (!kinds.length) return null
+  if (!kinds.length || running) return null
   return (
     <div className="flex flex-wrap gap-2" data-testid={`${testPrefix}-verify-actions`}>
       {kinds.map(({ kind, icon: Icon }) => (
         <Button
           key={kind}
           size="sm"
-          variant="outline"
+          variant={kind === 'rollback' ? 'destructive' : 'outline'}
           data-testid={`${testPrefix}-${kind}`}
           disabled={act.isPending}
-          onClick={() => {
-            if (window.confirm(VERIFY_ACTIONS[kind].confirm)) act.mutate({ ticket, seq, action: kind })
-          }}
+          onClick={() => setAsking(kind)}
           className="h-8 w-fit max-md:h-11"
         >
           <Icon /> {VERIFY_ACTIONS[kind].label}
         </Button>
       ))}
+      <AlertDialog open={asking !== null} onOpenChange={(o) => { if (!o) setAsking(null) }}>
+        <AlertDialogContent data-testid={`${testPrefix}-verify-confirm-dialog`}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{asking ? VERIFY_ACTIONS[asking].label : ''}?</AlertDialogTitle>
+            <AlertDialogDescription>{asking ? VERIFY_ACTIONS[asking].confirm : ''}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep as is</AlertDialogCancel>
+            <AlertDialogAction
+              data-testid={`${testPrefix}-verify-confirm`}
+              variant={asking === 'rollback' ? 'destructive' : 'default'}
+              onClick={() => {
+                if (asking) act.mutate({ ticket, seq, action: asking })
+                setAsking(null)
+              }}
+            >
+              {asking ? VERIFY_ACTIONS[asking].button : ''}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }

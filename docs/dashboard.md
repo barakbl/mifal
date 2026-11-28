@@ -23,8 +23,8 @@ A bad time, an unknown `tz` or an empty window gives `422`.
 
 - **lanes**: one per ticket, or one "Repo exploration" lane per repo for its explore runs. A lane has the repo, the
   workflow (`id`, `name`, `color`), the issue number, title and URL, and its runs that overlap the window. A run that
-  started before `from` and is still running is included. Each run has `seq`, `kind`, `feedback_kind` (`review` or
-  `conflict`), `status`, timestamps, `duration_ms`, `waited_ms`, `cost_usd`, `tokens`, `billing`, `error_reason`, `pr`
+  started before `from` and is still running is included. Each run has `seq`, `kind`, `feedback_kind` (`review`, `conflict` or
+  `verify`), `status`, timestamps, `duration_ms`, `waited_ms`, `cost_usd`, `tokens`, `billing`, `error_reason`, `pr`
   (`number`, `url`, `state`, `merged_at`) and `steps` (segments: `id`, `role`, `node_type`, `status`, `started_at`,
   `finished_at`; `finished_at` is null while a step runs). Running lanes come first, then the rest by latest activity.
   `truncated` is true and `total_lanes` says how many matched when `limit` cut the list.

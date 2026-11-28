@@ -121,17 +121,15 @@ describe('Prod verify board', () => {
 
   it('a failed verify card has Roll back now and Retry verify behind a confirmation', async () => {
     m.verifyAction.mockResolvedValue({})
-    const confirm = vi.spyOn(window, 'confirm')
     setup(prodBoard())
     const failed = within(await screen.findByTestId('card-74'))
-    confirm.mockReturnValueOnce(false)
     await userEvent.click(failed.getByTestId('card-74-rollback'))
+    await userEvent.click(await screen.findByRole('button', { name: 'Keep as is' }))
     expect(m.verifyAction).not.toHaveBeenCalled()
-    confirm.mockReturnValue(true)
     await userEvent.click(failed.getByTestId('card-74-retry-verify'))
+    await userEvent.click(await screen.findByTestId('card-74-verify-confirm'))
     await waitFor(() => expect(m.verifyAction).toHaveBeenCalledWith('test', '74', 2, 'retry-verify'))
     expect(failed.queryByTestId('card-74-toggle-off')).not.toBeInTheDocument() // no toggle on this card
-    confirm.mockRestore()
   })
 
   it('a PR held by the train says who it waits for', async () => {

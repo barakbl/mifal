@@ -32,7 +32,7 @@ export function RunVerify({ record }: { record: RunRecord }) {
           Open prod <ExternalLinkIcon className="size-3.5" aria-hidden />
         </a>
       )}
-      {recoveryText(v) && <span className="text-foreground/80" data-testid="run-verify-recovery">{recoveryText(v)}</span>}
+      {recoveryText(v) && <span className="break-words text-foreground/80" data-testid="run-verify-recovery">{recoveryText(v)}</span>}
       <VerifyActionButtons
         ticket={record.ticket} seq={record.seq} status={record.status} toggle={v.toggle} recovery={v.recovery}
         workflow={record.workflow_id} testPrefix="run"

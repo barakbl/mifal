@@ -313,8 +313,8 @@ class GitCli:
         """`git revert` of the merge commit `sha` (a squash or rebase merge has one parent; a real merge commit is
         reverted against its first parent). True when a revert commit was made, False when `sha` changes nothing
         any more; GitError when it does not revert cleanly (the revert is aborted, the worktree is left clean)."""
-        parents = self._out(["rev-list", "--parents", "-n", "1", sha], cwd=worktree).split()[1:]
-        args = ["revert", "--no-edit", *(["-m", "1"] if len(parents) > 1 else []), sha]
+        parents = self._out(["rev-list", "--parents", "-n", "1", "--end-of-options", sha], cwd=worktree).split()[1:]
+        args = ["revert", "--no-edit", *(["-m", "1"] if len(parents) > 1 else []), "--end-of-options", sha]
         proc = self._run(args, cwd=worktree, check=False, identity=True)
         if proc.returncode == 0:
             return True

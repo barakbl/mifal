@@ -117,7 +117,7 @@ The steps are idempotent. A run that the server stopped is resumed on restart: a
 deploy that the release log already shows for this run is not repeated.
 
 **Board.** After Merge come the columns **Deploying** (waiting for approval, queued or deploying), **Verifying** (smoke
-tests) and **Done** (verified). A failed verify lands in Failed with its reason. The card shows the release, the prod link
+tests) and **Done** (verified). A failed verify lands in Failed with its reason (a first failure also starts one automatic fix run, see "When verify fails" below). The card shows the release, the prod link
 and a link to the verify run. A task whose board mode is Off keeps today's behaviour: it stays in the merge column.
 The `/api/dashboard` runs and the run page show verify runs with a rocket icon and the release.
 
@@ -131,7 +131,7 @@ and it runs while the failed verify run is still open, so the merge train holds 
 | What failed | Action |
 |---|---|
 | The task has a toggle, the base pass (toggle Off) passed and only the feature pass failed | Set the toggle to **Off** (`PUT` on the toggle service). Prod is safe without a redeploy. The release log gets a `toggle` entry. If the toggle cannot be set, the rule goes on to rollback. |
-| The base pass failed, the task has no toggle, or the deploy failed | **Roll back** to the last *verified* release: the newest `deploy` entry of the release log whose verify run succeeded (not the failing release). |
+| The base pass failed, the task has no toggle, or the deploy failed (`deploy.sh` does not say whether it had switched the code, so every failed deploy rolls back) | **Roll back** to the last *verified* release: the newest `deploy` entry of the release log whose verify run succeeded (not the failing release). |
 
 **Rollback.** `deploy.sh rollback <release>` (it downgrades the DB first, then switches the code), then the base smoke
 again (no toggle, no ticket spec) to confirm prod is healthy, then a **revert PR** for the merge: a branch

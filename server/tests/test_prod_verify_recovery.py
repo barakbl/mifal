@@ -277,6 +277,26 @@ def test_manual_actions_ask_first_and_refuse_what_does_not_apply(live, policy, p
     assert any(e.action == "toggle" and e.ticket == "603" for e in release_log(live))
 
 
+def test_a_running_manual_action_refuses_a_second_request(live, policy, prod, svc, monkeypatch):
+    from mifal.runtime.verify_recovery import RecoveryRefused
+
+    verified_first(live, prod)
+    with_toggle(monkeypatch)
+    seed(live, 602, "low")
+    assert merge(live, 602) == {602: "merged"}
+    run = finished(live, 602)
+    rec = ctx_of(live).runtime.recovery
+    record = ctx_of(live).runtime.index.load("602", run.seq)
+    for marker in ("rolling_back", "toggling"):
+        rec.mark_busy(record, marker)
+        with pytest.raises(RecoveryRefused):
+            rec.check_rollback(record)
+        with pytest.raises(RecoveryRefused):
+            rec.check_toggle_off(record)
+        assert live.post(f"{R}/runs/602/{run.seq}/rollback", json={"confirm": True}).status_code == 409
+    record.verify.recovery = None
+
+
 def test_retry_verify_deploys_the_same_merge_again(live, policy, prod, svc, monkeypatch):
     from mifal.runtime.verify_recovery import VerifyRecovery
 

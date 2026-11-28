@@ -1004,6 +1004,7 @@ class Runtime:
         if self._external is not None:
             write_request(self.paths, "rollback_now", number=number, payload={"seq": record.seq})
             return summarize(record)
+        self.recovery.mark_busy(record, "rolling_back")
         self._spawn(self.recovery.rollback_now(record), record, "Roll back now")
         return summarize(record)
 
@@ -1014,6 +1015,7 @@ class Runtime:
         if self._external is not None:
             write_request(self.paths, "toggle_off", number=number, payload={"seq": record.seq})
             return summarize(record)
+        self.recovery.mark_busy(record, "toggling")
         self._spawn(self.recovery.toggle_off_now(record), record, "Toggle off")
         return summarize(record)
 

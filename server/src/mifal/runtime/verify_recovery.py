@@ -112,6 +112,9 @@ def decide(record: RunRecord, svc: ProdService, index: Any) -> Decision:
     return Decision("rollback", last_verified_release(svc, index, info.release), why)
 
 
+BUSY = ("rolling_back", "toggling")  # `VerifyInfo.recovery` while a manual action runs
+
+
 class VerifyRecovery:
     """One per runtime. `on_failure` is called by the verify run itself; the `*_now` methods by a person."""
 
@@ -263,7 +266,6 @@ class VerifyRecovery:
             return False
         self._end(record, step, t0, True, f"Rolled back to {target}")
         info.rolled_back_to = target
-        info.release = info.release or target
         self._audit(record, "rollback", f"Rolled back to {target}", release=target)
         ok, line = await self._confirm_smoke(record)
         if not ok:
@@ -491,11 +493,13 @@ class VerifyRecovery:
 
     # ---- the manual actions ------------------------------------------------------------------
 
-    def check_rollback(self, record: RunRecord) -> str:
+    def check_rollback(self, record: RunRecord, started: bool = False) -> str:
         """The release a manual rollback goes to; RecoveryRefused when there is none."""
         info = record.verify
         if info is None or record.kind != "verify" or record.status not in ("failed", "succeeded"):
             raise RecoveryRefused("Only a finished verify run can be rolled back")
+        if info.recovery in BUSY and not started:
+            raise RecoveryRefused("A recovery action is already running for this run")
         if info.recovery == "rolled_back":
             raise RecoveryRefused("This change was already rolled back")
         target = last_verified_release(ProdService(self.rt.project), self.rt.index, info.release)
@@ -503,35 +507,54 @@ class VerifyRecovery:
             raise RecoveryRefused("There is no verified release to roll back to")
         return target
 
-    def check_toggle_off(self, record: RunRecord) -> str:
+    def check_toggle_off(self, record: RunRecord, started: bool = False) -> str:
         info = record.verify
         if info is None or record.kind != "verify" or record.status not in ("failed", "succeeded"):
             raise RecoveryRefused("Only a finished verify run can have its toggle turned off")
         if not info.toggle:
             raise RecoveryRefused("This change has no feature toggle")
+        if info.recovery in BUSY and not started:
+            raise RecoveryRefused("A recovery action is already running for this run")
         if info.recovery in ("toggled_off", "rolled_back"):
             raise RecoveryRefused("Prod was already made safe for this run")
         return info.toggle
 
-    async def rollback_now(self, record: RunRecord) -> None:
-        target = self.check_rollback(record)
-        info = record.verify
-        assert info is not None
-        info.manual = True
-        self._audit(record, "manual", f"Roll back now: requested by a person (to {target})", action="rollback")
-        if await self._rollback(record, target):
-            await self._revert(record)
+    def mark_busy(self, record: RunRecord, marker: str) -> None:
+        """Set the in-progress marker (saved) so a second request is refused until the action ends."""
+        assert record.verify is not None
+        record.verify.recovery = marker
         self._save(record)
 
-    async def toggle_off_now(self, record: RunRecord) -> None:
-        self.check_toggle_off(record)
+    async def rollback_now(self, record: RunRecord) -> None:
+        target = self.check_rollback(record, started=True)
         info = record.verify
         assert info is not None
+        previous = None if info.recovery in BUSY else info.recovery  # the marker is ours
+        info.manual = True
+        self._audit(record, "manual", f"Roll back now: requested by a person (to {target})", action="rollback")
+        try:
+            if await self._rollback(record, target):
+                await self._revert(record)
+        finally:
+            if info.recovery in BUSY:  # nothing set an outcome (a crash): back to what it was
+                info.recovery = previous
+            self._save(record)
+
+    async def toggle_off_now(self, record: RunRecord) -> None:
+        self.check_toggle_off(record, started=True)
+        info = record.verify
+        assert info is not None
+        previous = None if info.recovery in BUSY else info.recovery  # the marker is ours
         info.manual = True
         self._audit(record, "manual", "Toggle off: requested by a person", action="toggle_off")
-        if not await self._toggle_off(record):
+        try:
+            ok = await self._toggle_off(record)
+        finally:
+            if info.recovery in BUSY:
+                info.recovery = previous
+            self._save(record)
+        if not ok:
             raise RecoveryRefused("The toggle could not be turned off; see the run's events")
-        self._save(record)
 
 
 class _RevertFailed(Exception):
