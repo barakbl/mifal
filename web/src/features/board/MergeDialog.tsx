@@ -216,7 +216,7 @@ export function MergeDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2"><GitMergeIcon className="size-4" aria-hidden /> Merge manager</DialogTitle>
           <DialogDescription>
-            Starts a merge stage for each finished task's pull request that passes the rules. A pull request is merged on GitHub only after its checks pass; if a conflict can't be resolved or the tests fail, the stage fails and you resolve it by hand.
+            Starts a merge stage for each finished task's pull request that passes the rules. A pull request is merged on GitHub only after its checks pass; if a conflict can't be resolved or tests fail that the Coder can't fix, the stage fails and you resolve it by hand.
           </DialogDescription>
         </DialogHeader>
 

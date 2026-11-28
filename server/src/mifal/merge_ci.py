@@ -17,6 +17,7 @@ import asyncio
 import logging
 import re
 from dataclasses import dataclass, field
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 from . import flaky, quarantine_edit
@@ -101,7 +102,7 @@ class CiRecovery:
         """Read the run of `head`, record its flakes (and quarantine results). Never raises: a missing report is `none`."""
         scan = CiScan()
         try:
-            checks = await asyncio.to_thread(self.hub.list_checks, head)
+            checks = mm.counted(await asyncio.to_thread(self.hub.list_checks, head))
             scan.run_id, scan.run_url = run_id_of(checks)
             scan.job = ", ".join(c.name for c in checks if c.state == "failure")
             if scan.run_id is None:
@@ -138,7 +139,8 @@ class CiRecovery:
             scan.failed = list(failed_now)
             scan.flaked = [f[0] for f in flakes]
             scan.excerpt = junit.excerpt(text) if text else ""
-            st["failed"] = failed_now
+            if scan.source != "none":  # a missing report must not erase what failed on this head before
+                st["failed"] = failed_now
             _save_state(self.engine, self.number, st)
             for test_id, source, both in flakes:
                 await self._flake(test_id, head, scan.run_url, source, both, str((st.get("excerpts") or {}).get(test_id, "")))
@@ -170,6 +172,7 @@ class CiRecovery:
     # ---- the registry ---------------------------------------------------------------------
 
     async def _flake(self, test_id: str, head: str, run_url: str, source: str, both: bool, excerpt: str = "") -> None:
+        test_id = flaky.clean_id(test_id)
         rec = await asyncio.to_thread(
             flaky.record_flake, self.engine, test_id, pr=self.s.req.pr, head=head, run_url=run_url, source=source,
             both_attempts_failed=both)
@@ -183,7 +186,7 @@ class CiRecovery:
             await self._comment(rec.row.fix_ticket, f"`{test_id}` flaked again ({source}) on PR #{self.s.req.pr}, "
                                                     f"`{head[:7]}`" + (f": {run_url}" if run_url else "") + ".")
         fresh = await asyncio.to_thread(flaky.get, self.engine, test_id)
-        if fresh is not None and flaky.quarantine_due(fresh) and await asyncio.to_thread(flaky.quarantine, self.engine, test_id):
+        if fresh is not None and flaky.quarantine_due(fresh):
             await self._quarantine(test_id, fresh.fix_ticket or None)
 
     def _brain_note(self, row: Any) -> None:
@@ -241,16 +244,24 @@ class CiRecovery:
     # ---- quarantine -----------------------------------------------------------------------
 
     async def _quarantine(self, test_id: str, ticket: int | None) -> None:
-        """The registry already says `quarantined` (the targeted tests skip it at once); the marker goes to the repo in
-        a small mifal PR of its own, which the person merges."""
+        """The marker goes to the repo in a small mifal PR of its own, which the person merges. The registry flips to
+        `quarantined` (the targeted tests then skip the test) only once that PR exists; without one it stays `active`
+        and the next flake tries again."""
         pr = await self._quarantine_pr(test_id)
-        note = (f"`{test_id}` failed both attempts of the CI job twice in a week and passed on a rerun of the same "
-                "commit, so it is quarantined: it no longer blocks merges and runs in the `quarantine` job. "
-                + (f"The marker is in PR #{pr}. " if pr else "mifal could not open the PR that adds the marker; add "
-                   "`@pytest.mark.quarantine` by hand. ")
-                + f"It stays quarantined for at most {flaky.DEADLINE.days} days; this ticket's PR removes the marker.")
+        if pr is None:
+            if ticket:
+                await self._comment(ticket, f"`{test_id}` should be quarantined, but mifal could not open the PR that "
+                                            "adds the marker. Add `@pytest.mark.quarantine` by hand; mifal tries again "
+                                            "at the next flake.")
+            return
+        if not await asyncio.to_thread(flaky.quarantine, self.engine, test_id):
+            return
         if ticket:
-            await self._comment(ticket, note)
+            await self._comment(
+                ticket, f"`{test_id}` failed both attempts of the CI job twice in a week and passed on a rerun of the "
+                        f"same commit, so it is quarantined: the marker is in PR #{pr}. Once it merges the test no "
+                        "longer blocks merges and runs in the `quarantine` job. "
+                        f"It stays quarantined for at most {flaky.DEADLINE.days} days; this ticket's PR removes the marker.")
 
     async def _quarantine_pr(self, test_id: str) -> int | None:
         git, hub, rt = self.s.git, self.hub, self.s.rt
@@ -260,6 +271,8 @@ class CiRecovery:
             file_part, _, _ = quarantine_edit.split_id(test_id)
         except ValueError:
             return None  # a vitest test: web tests are not quarantined
+        if not file_part.endswith(".py") or PurePosixPath(file_part).is_absolute() or ".." in PurePosixPath(file_part).parts:
+            return None  # the id comes from a CI report: only a relative test file inside the repo
         slug = re.sub(r"[^a-z0-9]+", "-", test_id.lower()).strip("-")[:60]
         branch = f"mifal/quarantine-{slug}"
         wt = rt.paths.worktree(f"quarantine-{slug}")
@@ -269,8 +282,8 @@ class CiRecovery:
                 await asyncio.to_thread(git.fetch, base)
                 await asyncio.to_thread(git.create_branch_worktree, wt, branch, f"origin/{base}")
                 try:
-                    target = next((p for p in sorted(wt.rglob(file_part)) if p.as_posix().endswith(file_part)
-                                   and ".venv" not in p.parts and "node_modules" not in p.parts), None)
+                    target = next((c for c in (wt / "server" / file_part, wt / file_part, wt / "server" / "tests" / file_part)
+                                   if c.is_file() and c.resolve().is_relative_to(wt.resolve())), None)
                     edited = quarantine_edit.add_marker(target.read_text(encoding="utf-8"), test_id) if target else None
                     if target is None or edited is None:
                         return None
@@ -316,7 +329,7 @@ class CiRecovery:
         mapped = [t for t in scan.failed if is_mapped(t, selected)]
         if mapped and auto and st["feedback"] < FEEDBACK_LIMIT:
             text = (f"Failing tests (they failed again after the job's retry; CI run: {scan.run_url or 'unknown'}):\n"
-                    + "\n".join(f"- `{t}`" for t in scan.failed[:30]) + f"\n\n```\n{scan.excerpt}\n```")
+                    + "\n".join(f"- `{flaky.clean_id(t)}`" for t in scan.failed[:30]) + f"\n\n```\n{scan.excerpt}\n```")
             st["feedback"] += 1
             _save_state(self.engine, self.number, st)
             if await self.s.rt.start_checks_feedback_run(self.number, self.s.req.pr, text):

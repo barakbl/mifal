@@ -20,6 +20,11 @@ DEADLINE = timedelta(days=7)  # a test may stay quarantined this long before the
 FLAKES_FOR_TICKET = 2
 RELEASE_PASSES = 20  # quarantine runs in a row that pass: ready to leave quarantine
 MAX_OCCURRENCES = 10
+def clean_id(test_id: str) -> str:
+    """A test id comes from a CI report: no backticks or line breaks (they would break out of the markdown), capped."""
+    return " ".join(test_id.replace("`", "'").split())[:300]
+
+
 FIX_TITLE = "Fix flaky test `{}`"
 
 

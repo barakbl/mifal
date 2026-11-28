@@ -576,6 +576,20 @@ def test_a_failed_check_is_named_and_wins_over_a_running_one(live):
     assert o["outcome"] == "checks" and o["detail"] == "CI failed: test."
 
 
+def test_a_red_quarantine_job_never_blocks_the_merge(live, waits):
+    """The `quarantine` job may fail (it is not required): `unstable` with only it red still merges."""
+    pr = seed(live, 77, "low")
+    fake(live).set_checks(sha_of(live, pr), [GhCheck(name="test", state="success"), GhCheck(name="quarantine", state="failure")])
+    set_state(live, pr, "unstable")
+    assert outcome_of(live, 77)["outcome"] == "merging"
+    assert eventually(lambda: state_of(live, pr) == "merged", seen=lambda: (state_of(live, pr), stage_of(live, 77)))
+    other = seed(live, 78, "low")
+    fake(live).set_checks(sha_of(live, other), [GhCheck(name="test", state="failure"), GhCheck(name="quarantine", state="failure")])
+    set_state(live, other, "unstable")
+    o = outcome_of(live, 78)
+    assert o["outcome"] == "checks" and o["detail"] == "CI failed: test."
+
+
 def test_blocked_and_draft_have_their_own_messages(live):
     pr = seed(live, 73, "low")
     set_state(live, pr, "blocked")

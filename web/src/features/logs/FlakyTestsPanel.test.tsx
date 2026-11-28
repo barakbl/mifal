@@ -40,7 +40,8 @@ describe('FlakyTestsPanel', () => {
     expect(rows[0]).toHaveTextContent('over 7 days')
     expect(rows[0]).toHaveTextContent('9 days')
     expect(rows[0]).toHaveTextContent('#41')
-    expect(rows[1]).toHaveTextContent('active')
+    expect(rows[1]).toHaveTextContent('flaky')
+    expect(screen.getAllByRole('link', { name: '#41' })[0]).toHaveAttribute('href', '/r/widgets?issue=41')
     expect(rows[1]).toHaveTextContent('—')
     expect(screen.getAllByTestId('flaky-card')).toHaveLength(2) // the narrow-screen list carries the same rows
   })

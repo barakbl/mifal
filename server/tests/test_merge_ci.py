@@ -145,8 +145,8 @@ def test_a_lint_failure_gets_one_rerun_and_then_merges(live, waits):
     start(live, 90)
     red(live, pr, "lint")
     assert eventually(lambda: fake(live)._state.reruns == [900], seen=lambda: stage_of(live, 90))
-    steps = [s["name"] for s in stage_of(live, 90)["steps"]]
-    assert "Rerunning failed jobs (1 of 1)" in steps
+    assert eventually(lambda: "Rerunning failed jobs (1 of 1)" in [s["name"] for s in stage_of(live, 90)["steps"]],
+                      seen=lambda: stage_of(live, 90))
     assert stage_of(live, 90)["status"] == "running"  # the stage keeps waiting
     fake(live).set_check_state(sha_of(live, pr), "lint", "success")
     set_state(live, pr, "clean")

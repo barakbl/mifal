@@ -398,11 +398,28 @@ def may_auto_merge(rules: MergeRules, author: str | None) -> bool:
     return author is not None and author.lower() in {a.lower() for a in rules.auto_authors}
 
 
+QUARANTINE_CHECK = "quarantine"  # the name of the non-required CI job that runs quarantined tests (ci.yml)
+
+
+def counted(checks: list[GhCheck]) -> list[GhCheck]:
+    """The checks that can block a merge: the quarantine job is allowed to fail and is never one of them."""
+    return [c for c in checks if c.name != QUARANTINE_CHECK]
+
+
+def _only_quarantine_red(pr: GhPr, checks: list[GhCheck]) -> bool:
+    """`unstable` because only the (non-required) quarantine job is red, everything else passed: the PR can merge."""
+    if pr.mergeable_state != "unstable":
+        return False
+    rest = counted(checks)
+    return len(rest) < len(checks) and any(c.name == QUARANTINE_CHECK and c.state == "failure" for c in checks) \
+        and all(c.state == "success" for c in rest)
+
+
 def _names(checks: list[GhCheck]) -> str:
     return ", ".join(c.name for c in checks)
 
 
-def _blocker(gh: GitHub, pr: GhPr) -> tuple[str, str]:
+def _blocker(gh: GitHub, pr: GhPr, read: list[GhCheck] | None = None) -> tuple[str, str]:
     """Why a PR whose `mergeable_state` is not clean can't merge: (outcome kind, detail). Reads the head commit's
     checks with one GitHub call, and only when the state does not already say it (draft, behind)."""
     state = pr.mergeable_state
@@ -410,7 +427,7 @@ def _blocker(gh: GitHub, pr: GhPr) -> tuple[str, str]:
         return "draft", "The PR is a draft; mark it ready for review."
     if state == "behind":
         return "behind", "The branch is behind the base branch; update it first."
-    checks = gh.list_checks(pr.head_sha)
+    checks = counted(read if read is not None else gh.list_checks(pr.head_sha))
     failed = [c for c in checks if c.state == "failure"]
     if failed:
         return "checks", f"CI failed: {_names(failed)}."
@@ -491,13 +508,15 @@ def _decide(
                                            f"by {who}: waiting for a person to mark the task reviewed."), False
             return out("needs_review", f"Risk {level}: waiting for a person to mark the task reviewed."), False
     if stage:
-        if not conflicted and pr.mergeable_state not in _OK_STATES:
-            kind, detail = _blocker(gh, pr)
+        read = gh.list_checks(pr.head_sha) if pr.mergeable_state == "unstable" else None  # one read for both
+        if not conflicted and pr.mergeable_state not in _OK_STATES and not (read and _only_quarantine_red(pr, read)):
+            kind, detail = _blocker(gh, pr, read)
             if kind not in ("behind", "pending"):  # the stage rebases a branch that is behind and waits for CI
                 return out(kind, detail), False
         return out("merging", "Merging: rebases if needed, waits for the GitHub checks, then merges."), False
-    if pr.mergeable_state not in _OK_STATES:
-        kind, detail = _blocker(gh, pr)
+    read = gh.list_checks(pr.head_sha) if pr.mergeable_state == "unstable" else None
+    if pr.mergeable_state not in _OK_STATES and not (read and _only_quarantine_red(pr, read)):
+        kind, detail = _blocker(gh, pr, read)
         return out(kind, detail), False
     if needs_mark and not _mark_holds(review_marks(engine).get(number), pr, run_seq):
         return out("needs_review", "The review mark was withdrawn."), False  # read again just before merging
@@ -688,7 +707,7 @@ def _retry_reason(hub: GitHub, previous: dict[str, Any], head: str, source: str)
     if source == "task":
         return "Retry merge", None
     category = previous.get("category")
-    checks = hub.list_checks(head)
+    checks = counted(hub.list_checks(head))
     green = category in ("checks", "checks_unmapped", "timeout") and bool(checks) and all(c.state == "success" for c in checks)
     if green and source == "tick" and previous.get("auto_retried_head") == head:
         return None, str(previous.get("detail") or "The last merge failed.")  # the one automatic retry is used up

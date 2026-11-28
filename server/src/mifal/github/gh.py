@@ -389,6 +389,8 @@ class GhCliGitHub:
         found = next((a for a in (raw or {}).get("artifacts") or [] if a.get("name") == artifact and not a.get("expired")), None)
         if found is None:
             return None
+        if int(found.get("size_in_bytes") or 0) > 50_000_000:
+            return None  # far bigger than any JUnit report: not read into memory
         data = self._run_raw(self._repo_path(f"actions/artifacts/{found['id']}/zip"))
         try:
             with zipfile.ZipFile(io.BytesIO(data)) as z:
@@ -405,7 +407,7 @@ class GhCliGitHub:
         for job in (raw or {}).get("jobs") or []:
             if job.get("conclusion") in ("failure", "timed_out", "cancelled"):
                 try:
-                    logs.append(self._run_raw(self._repo_path(f"actions/jobs/{job['id']}/logs")).decode("utf-8", "replace"))
+                    logs.append(self._run_raw(self._repo_path(f"actions/jobs/{job['id']}/logs")).decode("utf-8", "replace")[-2_000_000:])  # the tail has the failures
                 except _NotFound:
                     continue  # the log expired or the job never started
         return "\n".join(logs)

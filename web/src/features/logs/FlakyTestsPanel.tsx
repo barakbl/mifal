@@ -1,8 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
 import { FlaskConicalIcon } from 'lucide-react'
+import { useState } from 'react'
+import { Link } from 'react-router'
+import { LoadError } from '@/features/settings/layout'
 import { api, qk } from '@/lib/api/client'
 import type { FlakyState, FlakyTest } from '@/lib/api/types'
-import { useRepoId } from '@/lib/repo'
+import { repoPath, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 
 const STATE_CLS: Record<FlakyState, string> = {
@@ -10,6 +13,8 @@ const STATE_CLS: Record<FlakyState, string> = {
   quarantined: 'bg-destructive/10 text-destructive',
   fixed: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
 }
+
+const STATE_LABEL: Record<FlakyState, string> = { active: 'flaky', quarantined: 'quarantined', fixed: 'fixed' }
 
 function day(ts: string): string {
   const d = new Date(ts)
@@ -24,24 +29,38 @@ function quarantine(t: FlakyTest): string {
 function State({ t }: { t: FlakyTest }) {
   return (
     <span className="inline-flex flex-wrap items-center gap-1.5">
-      <span className={cn('inline-flex rounded px-1.5 py-0.5 text-[11px] font-semibold capitalize', STATE_CLS[t.state])}>{t.state}</span>
-      {t.overdue && <span className="text-[11px] font-medium text-destructive">over 7 days</span>}
+      <span className={cn('inline-flex rounded px-1.5 py-0.5 text-xs font-semibold capitalize', STATE_CLS[t.state])}>{STATE_LABEL[t.state]}</span>
+      {t.overdue && <span className="text-xs font-medium text-destructive">over 7 days</span>}
     </span>
   )
 }
 
-const ticket = (t: FlakyTest) => (t.fix_ticket ? `#${t.fix_ticket}` : '—')
+function Ticket({ t, repo }: { t: FlakyTest; repo: string }) {
+  if (!t.fix_ticket) return <>—</>
+  return (
+    <Link to={`${repoPath(repo)}?issue=${t.fix_ticket}`} className="underline underline-offset-4">#{t.fix_ticket}</Link>
+  )
+}
+
+const VISIBLE = 10
 
 /** The flaky-test registry (docs/flaky-tests.md): every test seen to fail and then pass on the same commit. Hidden while
  * the registry is empty, so a repo without flakes sees nothing new on its Logs page. */
 export function FlakyTestsPanel() {
   const repo = useRepoId()
   const query = useQuery({ queryKey: qk.flakyTests(repo), queryFn: () => api.listFlakyTests(repo), staleTime: 15_000 })
-  const rows = query.data ?? []
+  const [all, setAll] = useState(false)
   if (query.isError) {
-    return <p data-testid="flaky-error" role="alert" className="mb-6 text-sm text-destructive">Couldn’t load the flaky tests.</p>
+    return (
+      <div className="mb-8">
+        <LoadError title="Couldn’t load the flaky tests" error={query.error} onRetry={() => void query.refetch()}
+          retrying={query.isFetching} testId="flaky-error" />
+      </div>
+    )
   }
-  if (rows.length === 0) return null
+  const every = query.data ?? []
+  if (every.length === 0) return null
+  const rows = all ? every : every.slice(0, VISIBLE)
   return (
     <section data-testid="flaky-panel" aria-labelledby="flaky-title" className="mb-8">
       <h2 id="flaky-title" className="mb-1 flex items-center gap-2 text-base font-semibold">
@@ -70,7 +89,7 @@ export function FlakyTestsPanel() {
                 <td className="px-3 py-2 text-right tabular-nums">{t.count}</td>
                 <td className="px-3 py-2 whitespace-nowrap">{day(t.last_seen)}</td>
                 <td className="px-3 py-2 whitespace-nowrap">{quarantine(t)}</td>
-                <td className="px-4 py-2">{ticket(t)}</td>
+                <td className="px-4 py-2"><Ticket t={t} repo={repo} /></td>
               </tr>
             ))}
           </tbody>
@@ -82,11 +101,17 @@ export function FlakyTestsPanel() {
             <span className="font-mono text-xs break-all">{t.test_id}</span>
             <State t={t} />
             <span className="text-xs text-muted-foreground">
-              {t.count}× · last seen {day(t.last_seen)} · in quarantine {quarantine(t)} · fix ticket {ticket(t)}
+              {t.count}× · last seen {day(t.last_seen)} · in quarantine {quarantine(t)} · fix ticket <Ticket t={t} repo={repo} />
             </span>
           </li>
         ))}
       </ul>
+      {every.length > VISIBLE && (
+        <button type="button" data-testid="flaky-toggle" onClick={() => setAll((v) => !v)}
+          className="mt-2 text-sm font-medium underline underline-offset-4 max-md:min-h-11">
+          {all ? 'Show fewer' : `Show all ${every.length}`}
+        </button>
+      )}
     </section>
   )
 }

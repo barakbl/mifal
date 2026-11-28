@@ -73,7 +73,7 @@ def failure_text(xml: str | bytes, ids: list[str]) -> str:
 
 
 _PYTEST_FAILED = re.compile(r"^(?:FAILED|ERROR)\s+(\S+?::\S+?)(?:\s+-\s.*)?$", re.M)
-_VITEST_FAIL = re.compile(r"^\s*(?:FAIL|✗|×|❯)\s+(\S+\.(?:test|spec)\.[mc]?[jt]sx?(?:\s+>\s+.+?)?)\s*(?:\d+ms)?$", re.M)
+_VITEST_FAIL = re.compile(r"^[ \t]*(?:FAIL|✗|×|❯)\s+(\S+\.(?:test|spec)\.[mc]?[jt]sx?(?:\s+>\s+.+?)?)\s*(?:\d+ms)?$", re.M)
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
