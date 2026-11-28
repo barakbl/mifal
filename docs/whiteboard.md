@@ -13,6 +13,7 @@ opens. Its fonts are copied into `dist/excalidraw-assets/fonts` at build time (`
 ## Turns
 Sending a chat message is the turn boundary. The board is session state, like the chat: it is not saved.
 
+- **Split suggestion.** The chat response can also carry an optional `split` (a list of tasks, each with `blocked_by` indexes), filled only for a big task of differently scoped features. See [phase1.md](phase1.md#create-task-with-tabs).
 - **The bot reads the board.** `POST /issues/draft/chat` takes an optional `board`:
   `{elements: [{id, type, text, x, y, w, h, color, from, to, count}], image_png_b64}`. `summarizeBoard()` builds
   `elements` (text folded into its shape, arrows carry `from`/`to` ids, strokes and pictures only counted, at most 150).

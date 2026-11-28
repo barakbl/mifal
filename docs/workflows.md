@@ -168,7 +168,7 @@ Release writer only edits `CHANGELOG.md`). Update those files in `.mifal/agents/
 
 ## Dependencies (task waits for other tasks)
 An issue can wait for others using GitHub's own **"blocked by"** relationship (issue page → Relationships → "Mark as
-blocked by"). There is no body syntax and nothing is stored only in mifal.
+blocked by"). There is no body syntax and nothing is stored only in mifal. The Create task tabs (`POST /issues/batch`) write this relationship through `GitHub.add_blocked_by`; `FakeGitHub.add_blocked_by` does the same in fake mode.
 - **Done = closed.** A blocker counts as done when its issue is closed (normally because its PR merged), since the run's
   branch is cut from the base branch and needs the blocker's code merged. An open PR does not unblock; there are no
   stacked branches. Blockers in other repos gate the same way.

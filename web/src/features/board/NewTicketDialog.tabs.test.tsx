@@ -114,9 +114,34 @@ describe('NewTicketDialog tabs', () => {
     await user.click(screen.getByTestId('task-add'))
     await user.click(screen.getByTestId('task-add'))
     await user.click(screen.getByRole('checkbox', { name: 'Task 1' }))
-    await user.click(screen.getByRole('button', { name: 'Close Task 1' }))
+    await user.click(tabs()[0]) // the empty first tab closes without asking
+    await user.click(screen.getByTestId('task-close'))
     expect(tabs()).toHaveLength(2)
+    expect(screen.queryByText('Close this task?')).toBeNull()
+    await user.click(tabs()[1])
     expect(screen.getByRole('checkbox', { name: 'Task 1' })).not.toBeChecked() // the old Task 2; the link to the closed tab is gone
+  })
+
+  it('closing a filled-in tab asks first', async () => {
+    const user = userEvent.setup()
+    setup()
+    await user.click(screen.getByTestId('task-add'))
+    await user.type(screen.getByTestId('ticket-title'), 'Keep me')
+    await user.click(screen.getByTestId('task-close'))
+    expect(await screen.findByText('Close this task?')).toBeInTheDocument()
+    await user.click(screen.getByTestId('task-close-confirm'))
+    await waitFor(() => expect(tabs()).toHaveLength(1))
+  })
+
+  it('the tabs are a roving tablist that arrow keys move through', async () => {
+    const user = userEvent.setup()
+    setup()
+    await user.click(screen.getByTestId('task-add'))
+    expect(tabs().map((t) => t.getAttribute('tabindex'))).toEqual(['-1', '0'])
+    tabs()[1].focus()
+    await user.keyboard('{ArrowLeft}')
+    expect(tabs()[0]).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tabpanel')).toHaveAttribute('aria-labelledby', tabs()[0].id)
   })
 
   it('the chat suggests a split and accepting adds a tab per task with blocked-by mapped', async () => {

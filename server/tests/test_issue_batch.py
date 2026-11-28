@@ -56,6 +56,7 @@ def test_batch_not_started_stays_in_backlog(live):
     [_task("a", blocked_by=["zzz"]), _task("b")],
     [_task("a"), _task("a")],
     [_task("a", blocked_by=["a"]), _task("b")],
+    [_task("a", blocked_by=["c"]), _task("b", blocked_by=["a"]), _task("c", blocked_by=["b"])],  # A -> B -> C -> A
 ])
 def test_batch_validation_is_422_and_creates_nothing(live, tasks):
     before = len(_fake(live).state.issues)

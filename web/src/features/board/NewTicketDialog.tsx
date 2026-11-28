@@ -76,6 +76,7 @@ export function NewTicketDialog({
   // an active "Grill me": the text typed when it started and the draft its questions are about
   const [grill, setGrill] = useState<{ text: string; base: TicketDraft } | null>(null)
   const [confirmClose, setConfirmClose] = useState(false)
+  const [confirmTab, setConfirmTab] = useState<string | null>(null) // a filled-in tab waiting for "close this task?"
   const [toggle, setToggle] = useState<ToggleMode>('auto') // "Behind a toggle": auto = the planner decides
   const [sending, setSending] = useState(false) // covers the board export, before the request is pending
   const sendingRef = useRef(false)
@@ -146,6 +147,13 @@ export function NewTicketDialog({
     setPane('form')
   }
 
+  // a tab with something in it asks first; an empty one closes straight away
+  const requestCloseTask = (id: string) => {
+    const t = tasks.find((x) => x.id === id)
+    if (t && (isDirty(t.draft) || t.blockedBy.length > 0)) setConfirmTab(id)
+    else closeTask(id)
+  }
+
   const closeTask = (id: string) => {
     if (tasks.length < 2) return
     const index = tasks.findIndex((t) => t.id === id)
@@ -194,6 +202,7 @@ export function NewTicketDialog({
           const rest = tasks.filter((t) => !gone.has(t.id)).map((t) => ({ ...t, blockedBy: t.blockedBy.filter((b) => !gone.has(b)) }))
           setTasks(rest)
           setActiveId(rest[0].id)
+          setPane('form') // the report sits in the form pane, which the chat pane hides below lg
           setSaveReport({
             created: res.items.flatMap((i) => (i.number === null ? [] : [i.number])),
             errors: failed.map((i) => `${taskLabel(tasks.find((t) => t.id === i.key) ?? tasks[0], tasks.findIndex((t) => t.id === i.key))}: ${i.error ?? 'could not be created'}`),
@@ -350,11 +359,13 @@ export function NewTicketDialog({
           }}
         >
           <DialogHeader className="gap-1 border-b p-4 pr-12 sm:p-5 sm:pr-14">
-            <DialogTitle className="text-base font-semibold">{editing ? `Edit ticket #${issue.number}` : 'New ticket'}</DialogTitle>
+            <DialogTitle className="text-base font-semibold">{editing ? `Edit ticket #${issue.number}` : multi ? 'Create tasks' : 'Create task'}</DialogTitle>
             <DialogDescription>
               {editing
                 ? 'Change the fields or ask the planner to. Nothing is saved until you press Save changes.'
-                : 'Describe the work. Save it to start now, keep it for later, or ask the planner to tighten it up.'}
+                : multi
+                  ? 'Each tab is one task. Saving creates them all and an umbrella issue that groups them.'
+                  : 'Describe the work. Save it to start now, keep it for later, or ask the planner to tighten it up.'}
             </DialogDescription>
           </DialogHeader>
 
@@ -365,7 +376,7 @@ export function NewTicketDialog({
               disabled={busy}
               onSelect={selectTask}
               onAdd={addTask}
-              onClose={closeTask}
+              onClose={requestCloseTask}
             />
           )}
 
@@ -396,7 +407,12 @@ export function NewTicketDialog({
               boardOpen && 'lg:grid-cols-[minmax(0,22rem)_22rem_minmax(0,1fr)]',
             )}
           >
-            <div className={cn('min-h-0 overflow-y-auto p-4 sm:p-5', showChat && pane !== 'form' && 'max-lg:hidden')}>
+            <div
+              role={editing ? undefined : 'tabpanel'}
+              id={editing ? undefined : 'task-panel'}
+              aria-labelledby={editing ? undefined : `task-tab-${active.id}`}
+              className={cn('min-h-0 overflow-y-auto p-4 sm:p-5', showChat && pane !== 'form' && 'max-lg:hidden')}
+            >
               {saveReport && (
                 <div
                   role="alert"
@@ -405,7 +421,7 @@ export function NewTicketDialog({
                 >
                   <p className="break-words">
                     {saveReport.created.length > 0
-                      ? `Created ${saveReport.created.map((n) => `#${n}`).join(', ')}. These tasks were not created, fix them and save again:`
+                      ? `Created ${saveReport.created.map((n) => `#${n}`).join(', ')}. These tasks were not created, fix them and save again. Saving again does not link them to the tasks already created or to their umbrella: add those links by hand.`
                       : 'These tasks were not created:'}
                   </p>
                   <ul className="list-disc pl-5">
@@ -525,7 +541,7 @@ export function NewTicketDialog({
               className="max-sm:h-11"
             >
               {busy && (multi ? createMany.variables?.start : create.variables?.start) === false ? <LoaderCircleIcon className="animate-spin" /> : <ClockIcon />}
-              {multi ? `Save ${tasks.length} tasks` : 'Save for later'}
+              {multi ? `Save ${tasks.length} for later` : 'Save for later'}
             </Button>
             <Button
               type="button"
@@ -543,6 +559,27 @@ export function NewTicketDialog({
           </div>
         </DialogContent>
       </Dialog>
+
+      <AlertDialog open={confirmTab !== null} onOpenChange={(o) => !o && setConfirmTab(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Close this task?</AlertDialogTitle>
+            <AlertDialogDescription>What you wrote in it will be lost.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep it</AlertDialogCancel>
+            <AlertDialogAction
+              data-testid="task-close-confirm"
+              onClick={() => {
+                if (confirmTab) closeTask(confirmTab)
+                setConfirmTab(null)
+              }}
+            >
+              Close task
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog open={confirmClose} onOpenChange={setConfirmClose}>
         <AlertDialogContent>
@@ -907,42 +944,63 @@ function TaskTabs({
   onClose: (id: string) => void
 }) {
   const many = tasks.length > 1
+  const activeIndex = Math.max(0, tasks.findIndex((t) => t.id === activeId))
+  const activeTask = tasks[activeIndex]
+  const strip = useRef<HTMLDivElement | null>(null)
+  // a tab added or picked past the visible width scrolls into view
+  useEffect(() => {
+    strip.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  }, [activeId, tasks.length])
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    const to = e.key === 'ArrowRight' ? activeIndex + 1 : e.key === 'ArrowLeft' ? activeIndex - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? tasks.length - 1 : null
+    if (to === null) return
+    e.preventDefault()
+    const next = tasks[(to + tasks.length) % tasks.length]
+    onSelect(next.id)
+    requestAnimationFrame(() => document.getElementById(`task-tab-${next.id}`)?.focus())
+  }
   return (
     <div className="flex items-center gap-1 border-b px-4 py-2 sm:px-5" data-testid="task-tabs">
-      <div role="tablist" aria-label="Tasks" className="flex min-w-0 flex-1 gap-1 overflow-x-auto">
+      <div ref={strip} role="tablist" aria-label="Tasks" onKeyDown={onKeyDown} className="flex min-w-0 flex-1 gap-1 overflow-x-auto">
         {tasks.map((t, i) => {
           const selected = t.id === activeId
           return (
-            <div
+            <button
               key={t.id}
-              className={cn('flex shrink-0 items-center rounded-md', selected ? 'bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted/50')}
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={selected}
-                disabled={disabled}
-                onClick={() => onSelect(t.id)}
-                title={taskLabel(t, i)}
-                className="h-11 max-w-44 truncate rounded-md px-3 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-9"
-              >
-                {taskLabel(t, i)}
-              </button>
-              {many && (
-                <button
-                  type="button"
-                  aria-label={`Close ${taskLabel(t, i)}`}
-                  disabled={disabled}
-                  onClick={() => onClose(t.id)}
-                  className="mr-1 flex size-9 items-center justify-center rounded-md outline-none hover:bg-background/60 focus-visible:ring-2 focus-visible:ring-ring sm:size-7"
-                >
-                  <XIcon className="size-3.5" aria-hidden />
-                </button>
+              id={`task-tab-${t.id}`}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              aria-controls="task-panel"
+              tabIndex={selected ? 0 : -1}
+              disabled={disabled}
+              onClick={() => onSelect(t.id)}
+              title={taskLabel(t, i)}
+              className={cn(
+                'h-11 max-w-44 shrink-0 truncate rounded-md border-b-2 px-3 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-9',
+                selected ? 'border-primary bg-muted text-foreground' : 'border-transparent text-muted-foreground hover:bg-muted/50',
               )}
-            </div>
+            >
+              {taskLabel(t, i)}
+            </button>
           )
         })}
       </div>
+      {many && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label={`Close ${taskLabel(activeTask, activeIndex)}`}
+          title="Close this task"
+          disabled={disabled}
+          onClick={() => onClose(activeTask.id)}
+          data-testid="task-close"
+          className="shrink-0 max-sm:size-11"
+        >
+          <XIcon />
+        </Button>
+      )}
       <Button
         type="button"
         variant="ghost"
