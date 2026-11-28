@@ -948,6 +948,19 @@ export interface DraftChatResponse { reply: string; proposal: DraftProposal | nu
 export interface WorkflowChatRequest { graph: WorkflowGraph; messages: DraftChatMessage[]; skill?: ChatSkillRef }
 export interface WorkflowChatResponse { reply: string; proposal: WorkflowGraph | null; questions?: ChatQuestion[] }
 /** The skill a chat turn runs: the client resends it on every turn while the skill stays loaded. */
+export interface FollowUpsChatRequest { messages: DraftChatMessage[]; skill?: ChatSkillRef }
+export interface FollowUpPick {
+  title: string
+  why: string
+  impact: string
+  effort: string
+  files: string[]
+  source_ids: number[]
+  /** the drafted ticket: the text Preview shows and Create sends */
+  draft: { title: string; body: string }
+}
+export interface FollowUpFixed { id: number; summary: string; reason: string }
+export interface FollowUpsChatResponse { reply: string; picks: FollowUpPick[]; already_fixed: FollowUpFixed[]; questions?: ChatQuestion[] }
 export interface ChatSkillRef { id: string; args?: string; /** false on the turn that starts the skill */ resume?: boolean }
 export interface ChatQuestionOption { id: string; label: string }
 /** A question a skill asks, shown as a selectable card. */
@@ -1078,6 +1091,8 @@ export interface GlobalSettings {
   /** toggle mifal-153-brain-evidence: learnings need checked evidence and a bar before they become notes; off by default */
   brain_evidence?: boolean
   followups_grouped?: boolean
+  /** toggle mifal-157-followups-chat: a chat panel and the built-in "Top 5 worth doing" skill on the Follow-ups page; off by default */
+  followups_chat?: boolean
   /** kill switch: while on, no verify run deploys; runs wait before the deploy */
   pause_deploys?: boolean
   /** this machine's name when several mifal nodes share a repo; '' = one node, no claiming */
@@ -1858,7 +1873,7 @@ export const SKILL_USAGE_RANGES = [7, 30, 90] as const
 export const MAX_SKILL_BUDGET_USD = 5
 
 // ---- skill scopes (docs/skills.md)
-export const SKILL_CHAT_TYPES = ['run', 'ticket', 'workflow', 'telegram'] as const
+export const SKILL_CHAT_TYPES = ['run', 'ticket', 'workflow', 'telegram', 'followups'] as const
 export type SkillChatType = (typeof SKILL_CHAT_TYPES)[number]
 /** the fixed list of extra tools a skill can ask for; ReadRepo = read-only repo */
 export const SKILL_EXTRA_TOOLS = ['WebSearch', 'WebFetch', 'ReadRepo'] as const

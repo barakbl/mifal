@@ -8,7 +8,7 @@ import { SKILL_USAGE_RANGES, type SkillUsageBucket, type SkillUsageItem } from '
 import { cn } from '@/lib/utils'
 import { useSkillUsage } from './hooks'
 
-const CHAT_TEXT: Record<string, string> = { run: 'Run chat', ticket: 'New ticket', workflow: 'Workflow editor', telegram: 'Telegram' }
+const CHAT_TEXT: Record<string, string> = { run: 'Run chat', ticket: 'New ticket', workflow: 'Workflow editor', telegram: 'Telegram', followups: 'Follow-ups chat' }
 
 function Buckets({ title, rows, label }: { title: string; rows: SkillUsageBucket[]; label: (k: string) => string }) {
   return (

@@ -17,6 +17,10 @@ describe('resolveState', () => {
     ['another chat type is not affected', [R('off'), C('on')], { repo: 'a', chat: 'ticket' }, 'off'],
     ['global cell ignores repo rules', [G('off'), R('on')], { repo: null, chat: null }, 'off'],
     ['repo cell ignores chat rules', [C('on')], { repo: 'a', chat: null }, 'off'],
+    ['a global rule for one chat type is on there only', [rule({ chat_type: 'followups' })], { repo: 'a', chat: 'followups' }, 'on'],
+    ['a global chat-type rule does not leak to other chats', [rule({ chat_type: 'followups' })], { repo: 'a', chat: 'run' }, 'off'],
+    ['a global chat-type rule beats a plain global off', [G('off'), rule({ chat_type: 'followups' })], { repo: 'a', chat: 'followups' }, 'on'],
+    ['a repo rule beats a global chat-type rule', [rule({ chat_type: 'followups' }), R('off')], { repo: 'a', chat: 'followups' }, 'off'],
   ] as const)('%s', (_n, rules, place, state) => {
     expect(resolveState([...rules], 's', { ...place } as never).state).toBe(state)
   })

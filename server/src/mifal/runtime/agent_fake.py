@@ -549,6 +549,29 @@ def _workflow_chat_default(req: AgentRequest) -> dict[str, Any]:
     return {"reply": "I renamed the End node. Apply it if you like.", "proposal": graph}
 
 
+def _followups_chat_default(req: AgentRequest) -> dict[str, Any]:
+    """The Follow-ups chat. The brief lists `#<id> | ...` lines, highest rank first: the top five become picks. Markers:
+    `[fake:fixed]` (the last listed id is "already fixed"), `[fake:merge]` (the first two ids become one pick),
+    `[fake:bad-ids]` (an extra pick for an id that is not in the brief)."""
+    ids = [int(i) for i in re.findall(r"^#(\d+) \|", req.prompt, re.MULTILINE)]
+    fixed: list[dict[str, Any]] = []
+    if "[fake:fixed]" in req.prompt and ids:
+        fixed = [{"id": ids.pop(), "summary": "Already handled", "reason": "The cited line was rewritten."}]
+    groups = [[i] for i in ids[:5]]
+    if "[fake:merge]" in req.prompt and len(groups) >= 2:
+        groups = [[groups[0][0], groups[1][0]], *groups[2:]]
+    if "[fake:bad-ids]" in req.prompt:
+        groups.append([999_999])
+    picks = [{
+        "title": f"Fix follow-up {g[0]}", "why": "High impact for a small change.", "impact": "high", "effort": "S",
+        "files": ["src/app.py"], "source_ids": g,
+        "draft": {"summary": f"Fix the issue raised in follow-up {g[0]}.", "why": "It keeps coming up.",
+                  "acceptance": ["The problem is gone", "A test covers it"], "files": ["src/app.py"]},
+    } for g in groups]
+    return {"reply": f"Here are my top {len(picks)}." if picks else "There is nothing to pick.", "picks": picks,
+            "already_fixed": fixed, "questions": []}
+
+
 def _orchestrator_default(req: AgentRequest) -> dict[str, Any]:
     """The run chat. Markers in the conversation: `[fake:retry]`, `[fake:ticket]`, `[fake:delegate]` (one call, then
     the answer once the agent's answer is in the prompt), `[fake:calls]` (always calls, to test the round cap)."""
@@ -642,6 +665,8 @@ def _planner_default(req: AgentRequest, title: str) -> _Base:
         return _Base(text="", structured=_grill_finish_default(req))
     if req.ticket == "workflow-chat":  # the workflow editor's chat
         return _Base(text="", structured=_workflow_chat_default(req))
+    if req.ticket == "followups-chat":  # the Follow-ups page's chat
+        return _Base(text="", structured=_followups_chat_default(req))
     if "proposal" in (req.output_schema or {}).get("properties", {}):  # the board's "New ticket" chat
         return _Base(text="", structured=_draft_chat_default(req))
     if not (req.output_schema or {}).get("properties", {}).get("plan_md"):

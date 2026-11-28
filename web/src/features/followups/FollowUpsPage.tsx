@@ -1,13 +1,15 @@
 import { SiteHeader } from '@/components/site-header'
 import { Skeleton } from '@/components/ui/skeleton'
 import GroupedFollowUps from './GroupedFollowUps'
-import { useGroupedFollowUps } from './hooks'
+import { WithFollowUpsChat } from './FollowUpsChat'
+import { useFollowUpsChatEnabled, useGroupedFollowUps } from './hooks'
 import LegacyFollowUps from './LegacyFollowUps'
 
 /** The Follow-ups page. The grouped page is behind the toggle `mifal-156-followups-grouped` (the
  *  `followups_grouped` global setting); off, or when the setting cannot be read, it is the flat list. */
 export default function FollowUpsPage() {
   const grouped = useGroupedFollowUps()
+  const chat = useFollowUpsChatEnabled()
   if (grouped === null) {
     return (
       <div className="min-h-dvh">
@@ -20,5 +22,6 @@ export default function FollowUpsPage() {
       </div>
     )
   }
-  return grouped ? <GroupedFollowUps /> : <LegacyFollowUps />
+  const page = grouped ? <GroupedFollowUps /> : <LegacyFollowUps />
+  return chat ? <WithFollowUpsChat>{page}</WithFollowUpsChat> : page
 }

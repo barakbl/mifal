@@ -57,8 +57,8 @@ describe('Where active tab', () => {
     expect(screen.getByRole('tab', { name: 'Where active' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByTestId('filter-repo')).toHaveTextContent('Widgets')
     expect(screen.queryByRole('columnheader', { name: /Gadgets/ })).not.toBeInTheDocument()
-    // the ?repo= repo starts expanded: its four chat types are columns
-    expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Skill', 'Global', 'Widgets', 'Run', 'Ticket', 'Workflow', 'Telegram'])
+    // the ?repo= repo starts expanded: its five chat types are columns
+    expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Skill', 'Global', 'Widgets', 'Run', 'Ticket', 'Workflow', 'Telegram', 'Follow-ups'])
     const global = cell('Grill me', 'Everywhere')
     expect(within(global).getByTestId('rule-result')).toHaveTextContent('On')
     expect(global).toHaveAttribute('title', 'On: set globally')

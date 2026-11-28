@@ -65,6 +65,7 @@ MAX_SKILL_BYTES = 2 * 1024 * 1024
 MAX_SKILL_FILES = 200
 MAX_CANDIDATES = 100
 GRILL_ID = "grill-me"
+TOP5_ID = "top-5-follow-ups"
 DEFAULT_ICON = "sparkles"
 SUMMARY_TIMEOUT_S, SUMMARY_BUDGET_USD, SUMMARY_MAX_TURNS = 120, 0.2, 3
 #: what the summariser sees of the other files: a listing of all of them, the text of at most this much
@@ -822,6 +823,27 @@ def seed_builtin_skills(engine: Engine) -> None:
             if s.get(SkillRuleRow, (GRILL_ID, "global", "", "")) is None:
                 s.add(SkillRuleRow(skill_id=GRILL_ID, scope="global", state="on"))
             s.commit()
+        _seed_top5(s)
+
+
+def _seed_top5(s: Session) -> None:
+    """The built-in "Top 5 worth doing" skill (Follow-ups chat, mifal-157-followups-chat). Approved with read access to
+    the repo, and turned on globally for the `followups` chat type only; a later removal of that rule sticks."""
+    row = s.get(SkillRow, TOP5_ID)
+    if row is None:
+        row = SkillRow(
+            id=TOP5_ID, name="top-5-follow-ups", source_kind="builtin", source="{}", label="Top 5 worth doing", icon="list-checks",
+            purpose="Reads the open follow-ups, checks them against the current code, merges duplicates and picks the five worth doing now.",
+            when_to_use="On the Follow-ups page, when there are more follow-ups than you can read.",
+            does=json.dumps(["reads the open follow-ups", "reads the cited files", "drafts a ticket for each pick"]), risks="[]",
+            builtin=True, current_version=0,
+        )
+    if row.approved_at is None:
+        row.approved_at, row.approved_version, row.allowed_tools = utcnow(), row.current_version, json.dumps(["ReadRepo"])
+        s.add(row)
+        if s.get(SkillRuleRow, (TOP5_ID, "global", "", "followups")) is None:
+            s.add(SkillRuleRow(skill_id=TOP5_ID, scope="global", chat_type="followups", state="on"))
+        s.commit()
 
 
 # ---- scopes: rules, approval, resolver ---------------------------------------------------------------
@@ -887,13 +909,16 @@ def active_for(home: Home, repo: str, chat_type: str) -> list[ActiveSkill]:
         raise SkillError(f"unknown chat type {chat_type!r}")
     with Session(home_engine(home)) as s:
         rules = list(s.exec(select(SkillRuleRow).where(
-            (SkillRuleRow.scope == "global") | ((SkillRuleRow.repo == repo) & (
+            ((SkillRuleRow.scope == "global") & (col(SkillRuleRow.chat_type).in_(["", chat_type])))
+            | ((SkillRuleRow.repo == repo) & (
                 (SkillRuleRow.scope == "repo") | ((SkillRuleRow.scope == "chat") & (SkillRuleRow.chat_type == chat_type)))))).all())
         winners: dict[str, SkillRuleRow] = {}
-        rank = {"global": 0, "repo": 1, "chat": 2}
+        def rank(r: SkillRuleRow) -> int:  # a global rule for one chat type beats a plain global rule
+            return {"global": 1 if r.chat_type else 0, "repo": 2, "chat": 3}[r.scope]
+
         for r in rules:
             cur = winners.get(r.skill_id)
-            if cur is None or rank[r.scope] > rank[cur.scope]:
+            if cur is None or rank(r) > rank(cur):
                 winners[r.skill_id] = r
         on = {sid for sid, r in winners.items() if r.state == "on"}
         if not on:
