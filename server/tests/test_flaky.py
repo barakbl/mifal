@@ -1,0 +1,140 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from sqlmodel import Session
+
+from mifal import flaky
+from mifal.db import FlakyTest, IssueRow, create_tables, make_engine
+
+T0 = datetime(2026, 11, 20, 12, 0, tzinfo=timezone.utc)
+TID = "tests/t.py::t"
+
+
+@pytest.fixture
+def engine(tmp_path):
+    e = make_engine(tmp_path / "db.sqlite")
+    create_tables(e)
+    return e
+
+
+def rec(engine, head="a1", source="retry", at=T0, both=False, test=TID):
+    return flaky.record_flake(engine, test, pr=7, head=head, run_url="https://x/runs/1", source=source,
+                              both_attempts_failed=both, now=at)
+
+
+def test_first_flake_is_new_and_counted(engine):
+    r = rec(engine)
+    assert r.new and r.added and r.row.count == 1 and r.row.state == "active"
+    assert flaky.get(engine, TID).count == 1
+
+
+def test_same_report_twice_is_one_occurrence(engine):
+    rec(engine)
+    again = rec(engine)
+    assert not again.added and again.row.count == 1
+
+
+def test_two_flakes_in_a_week_are_due_a_fix_ticket_once(engine):
+    rec(engine, "a1", at=T0)
+    assert not flaky.fix_ticket_due(flaky.get(engine, TID), T0)
+    rec(engine, "b2", at=T0 + timedelta(days=2))
+    assert flaky.claim_fix_ticket(engine, TID, T0 + timedelta(days=2))
+    assert not flaky.claim_fix_ticket(engine, TID, T0 + timedelta(days=2))  # claimed: no second ticket
+    flaky.set_fix_ticket(engine, TID, 55)
+    rec(engine, "c3", at=T0 + timedelta(days=3))
+    row = flaky.get(engine, TID)
+    assert row.fix_ticket == 55 and row.count == 3 and not flaky.fix_ticket_due(row, T0 + timedelta(days=3))
+
+
+def test_flakes_more_than_a_week_apart_do_not_open_a_ticket(engine):
+    rec(engine, "a1", at=T0)
+    rec(engine, "b2", at=T0 + timedelta(days=9))
+    assert not flaky.fix_ticket_due(flaky.get(engine, TID), T0 + timedelta(days=9))
+
+
+def test_release_fix_ticket_claim(engine):
+    rec(engine, "a1")
+    rec(engine, "b2")
+    assert flaky.claim_fix_ticket(engine, TID, T0)
+    flaky.release_fix_ticket(engine, TID)
+    assert flaky.claim_fix_ticket(engine, TID, T0)
+
+
+def test_quarantine_needs_two_double_failures(engine):
+    rec(engine, "a1", source="rerun", both=True)
+    assert not flaky.quarantine_due(flaky.get(engine, TID), T0)
+    rec(engine, "b2", source="rerun", both=False)
+    assert not flaky.quarantine_due(flaky.get(engine, TID), T0)
+    rec(engine, "c3", source="rerun", both=True)
+    row = flaky.get(engine, TID)
+    assert flaky.quarantine_due(row, T0)
+    assert flaky.quarantine(engine, row.test_id, T0)
+    assert not flaky.quarantine(engine, row.test_id, T0)
+    assert flaky.quarantined_ids(engine) == {TID}
+
+
+def test_only_the_last_ten_occurrences_are_kept(engine):
+    for i in range(12):
+        rec(engine, f"h{i}")
+    row = flaky.get(engine, TID)
+    assert row.count == 12 and len(flaky.occurrences(row)) == 10
+
+
+def test_fixed_then_flaky_again_starts_over(engine):
+    rec(engine, "a1")
+    flaky.set_fix_ticket(engine, TID, 9)
+    assert flaky.mark_fixed(engine, 9) == [TID]
+    assert flaky.get(engine, TID).state == "fixed"
+    r = rec(engine, "z9", at=T0 + timedelta(days=30))
+    assert r.new and r.row.state == "active" and r.row.count == 1 and r.row.fix_ticket is None
+
+
+def test_deadline_counts_and_escalates_the_fix_ticket(engine):
+    rec(engine, "a1")
+    flaky.set_fix_ticket(engine, TID, 55)
+    flaky.quarantine(engine, TID, T0)
+    with Session(engine) as s:
+        s.add(IssueRow(number=55, low_priority=True, queue_pos=9.0))
+        s.add(IssueRow(number=3, queue_pos=1.0))
+        s.commit()
+    assert flaky.overdue_count(engine, T0 + timedelta(days=6)) == 0
+    assert flaky.escalate_overdue(engine, T0 + timedelta(days=6)) == []
+    now = T0 + timedelta(days=8)
+    assert flaky.overdue_count(engine, now) == 1
+    assert flaky.days_quarantined(flaky.get(engine, TID), now) == 8
+    assert flaky.escalate_overdue(engine, now) == [55]
+    assert flaky.escalate_overdue(engine, now) == []  # once
+    with Session(engine) as s:
+        t = s.get(IssueRow, 55)
+        assert not t.low_priority and t.queue_pos < 1.0
+
+
+def test_twenty_quarantine_passes_in_a_row_are_ready_once(engine):
+    rec(engine, "a1")
+    flaky.quarantine(engine, TID, T0)
+    ready = []
+    for i in range(20):
+        ready += flaky.record_quarantine_run(engine, f"h{i}", {TID: True})
+    assert [r.test_id for r in ready] == [TID]
+    assert flaky.record_quarantine_run(engine, "h20", {TID: True}) == []
+    flaky.record_quarantine_run(engine, "h21", {TID: False})
+    assert flaky.get(engine, TID).quarantine_passes == 0
+
+
+def test_same_head_counts_once_for_the_streak(engine):
+    rec(engine, "a1")
+    flaky.quarantine(engine, TID, T0)
+    flaky.record_quarantine_run(engine, "h1", {TID: True})
+    flaky.record_quarantine_run(engine, "h1", {TID: True})
+    assert flaky.get(engine, TID).quarantine_passes == 1
+
+
+def test_ticket_body_lists_occurrences_and_docs(engine):
+    rec(engine, "abcdef1234")
+    row = flaky.get(engine, TID)
+    body = flaky.fix_ticket_body(row, {TID: "boom"})
+    assert "`abcdef1`" in body and "PR #7" in body and "docs/flaky-tests.md" in body and "boom" in body
+    assert isinstance(row, FlakyTest)
+

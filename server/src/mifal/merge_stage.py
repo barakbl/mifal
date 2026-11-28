@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from . import flaky, merge_ci
 from . import merge_manager as mm
 from . import profile as repo_profile
 from .runtime import targeted_tests
@@ -41,6 +42,7 @@ log = logging.getLogger("mifal.merge")
 MAX_RESOLVE_ROUNDS = 5  # Coder rounds over one rebase (each stopped commit may need one)
 PUSH_GRACE_S = 120.0  # after a push GitHub has not registered the checks yet: "blocked" is not final for a while
 _DETAIL_CAP = 700
+RERUN_GRACE_S = 60.0  # after a rerun GitHub may still show the old failure for a while: that is not a second failure
 RESOLVE_STEP = "Resolve conflict (Coder)"  # the Coder rounds of a rebase, one step for all of them
 
 _SYSTEM_PROMPT = (
@@ -52,6 +54,8 @@ _CATEGORY_TITLE = {
     "conflict": "the rebase could not resolve the merge conflict",
     "tests": "the tests for the changed files failed after the rebase",
     "checks": "the GitHub checks failed",
+    "checks_feedback": "CI failed: sent back to the Coder",
+    "checks_unmapped": "CI failed on tests this PR does not touch",
     "timeout": "the GitHub checks did not finish in time",
     "blocked": "GitHub does not allow the merge",
     "review": "the Coder changed the code to resolve conflicts, so the PR needs a new review",
@@ -101,6 +105,9 @@ class MergeStage:
         self.pushed_at: float | None = None
         self.pushed_head: str | None = None  # the commit this stage pushed: the only head it may merge afterwards
         self.rebasing = False  # a rebase is in progress in the worktree (to abort it when cancelled)
+        self.ci: dict[str, Any] | None = None  # the failing tests of the CI run: ids, job, run URL, log excerpt, triage
+        self.rerun_at: float | None = None  # when the failed jobs were last rerun (monotonic)
+        self.recovery: merge_ci.CiRecovery | None = None
         self.worktree: Path = rt.paths.worktree(str(req.number))
         self.dir: Path = rt.paths.merge_dir(str(req.number))
 
@@ -114,6 +121,7 @@ class MergeStage:
             **previous, "status": status, "pr": self.req.pr, "head": self.req.head, "detail": detail or
             previous.get("detail", ""), "category": category, "steps": self.steps, "cost_usd": round(self.cost_usd, 4),
             "finished_at": now_iso() if status != "running" else None, "n": self.n,
+            **({"ci": self.ci} if self.ci is not None else {}),
         }
         mm.write_stage(self.engine, self.req.number, record)
         mm.write_stage_file(self.rt.paths, str(self.req.number), self.n, {
@@ -341,7 +349,9 @@ class MergeStage:
             return
         profile = repo_profile.load_profile(self.project)
         command = profile.commands.get("test") if profile is not None else None
-        commands = targeted_tests.build_commands(command.command, tests) if command is not None else []
+        quarantined = sorted(await asyncio.to_thread(flaky.quarantined_ids, self.engine))
+        commands = targeted_tests.build_commands(command.command, tests, quarantined) if command is not None else []
+        skipped = targeted_tests.quarantined_in(quarantined, tests)
         if not commands:
             why = "no test command for this repo" if command is None else "the test command cannot be narrowed"
             self._step("Tests", "skipped", f"Not run: {why}. The full suite runs in GitHub.")
@@ -357,10 +367,13 @@ class MergeStage:
             result = await run_shell(cmd.command, cwd=wt / cmd.cwd if cmd.cwd else wt, env=env, timeout_s=timeout_s)
             if result.timed_out:
                 raise StageFailed("tests", f"The tests timed out after {timeout_s}s: {cmd.command}")
+            if result.exit_code == 5 and skipped:  # pytest: every test of the files is quarantined
+                continue
             if result.exit_code != 0:
                 tail = "\n".join(result.output.strip().splitlines()[-12:])
                 raise StageFailed("tests", f"`{_cap(cmd.command, 160)}` exited with {result.exit_code}:\n{tail}")
-        self._step("Tests", "succeeded", f"{len(tests)} test file(s) passed.")
+        note = f" Quarantined, not blocking: {', '.join(skipped)}." if skipped else ""
+        self._step("Tests", "succeeded", f"{len(tests)} test file(s) passed.{note}")
 
     # ---- checks and merge ------------------------------------------------------------------
 
@@ -371,6 +384,7 @@ class MergeStage:
         deadline = time.monotonic() + mm._WAIT_MAX_S
         viewer = await asyncio.to_thread(mm.viewer_login, hub)
         expected = self.pushed_head or req.head
+        self.recovery = recovery = merge_ci.CiRecovery(self)
         while True:
             if not mm.enabled(self.project):  # turned off while it waited: stop quietly, nothing is merged
                 self._step("Checks", "failed", "The merge manager was turned off.")
@@ -400,7 +414,9 @@ class MergeStage:
                 return
             kind = outcome.outcome
             if merged or kind == "merged":
-                self._step("Checks", "succeeded", "The checks passed.")
+                flaked = await self._scan_green(recovery, expected)
+                note = f" Retried and passed (recorded as flaky): {', '.join(flaked[:3])}." if flaked else ""
+                self._step("Checks", "succeeded", f"The checks passed.{note}")
                 self._step("Merge", "succeeded", outcome.detail)
                 mm._write_mark(self.engine, req.number, None)
                 mm.clear_conflict_hold(self.engine, req.number)
@@ -415,14 +431,40 @@ class MergeStage:
                                                  f"{int(mm._WAIT_MAX_S // 60)} minutes; merge again when CI finishes.")
                 await asyncio.sleep(mm._WAIT_INTERVAL_S)
                 continue
+            if kind == "checks":
+                if self.rerun_at is not None and time.monotonic() - self.rerun_at < RERUN_GRACE_S:
+                    self._step("Checks", "running", "Waiting for the rerun of the failed jobs.")
+                    if time.monotonic() >= deadline:
+                        raise StageFailed("timeout", "Still waiting for the rerun after "
+                                                     f"{int(mm._WAIT_MAX_S // 60)} minutes; merge again when CI finishes.")
+                    await asyncio.sleep(mm._WAIT_INTERVAL_S)
+                    continue
+                try:
+                    if await recovery.on_failed(current, expected, outcome.detail, rules.auto_ci_recovery):
+                        self.rerun_at = time.monotonic()
+                        await asyncio.sleep(mm._WAIT_INTERVAL_S)
+                        continue
+                except merge_ci.CiFailure as f:
+                    self._step("Checks", "failed", f.message)
+                    raise StageFailed(f.category, f.message) from f
             category = {"checks": "checks", "conflict": "conflict", "needs_review": "review",
                         "sha_mismatch": "sha_mismatch"}.get(kind, "blocked")
             self._step("Checks", "failed", outcome.detail)
             raise StageFailed(category, outcome.detail)
 
+    async def _scan_green(self, recovery: merge_ci.CiRecovery, head: str) -> list[str]:
+        """A green run can hold flakes (a test that passed on its retry): record them. Never fails the merge. Returns the
+        tests that were retried and passed."""
+        try:
+            return (await recovery.scan(head)).flaked
+        except Exception:  # noqa: BLE001 - the registry never blocks a merge that already happened
+            log.exception("merge: could not read the CI report of #%s", self.req.number)
+            return []
+
     # ---- the end ---------------------------------------------------------------------------
 
     async def _succeed(self, outcome: MergeOutcome) -> None:
+        await asyncio.to_thread(flaky.mark_fixed, self.engine, self.req.number)  # a flaky-test fix: those tests are fixed
         await self._start_verify()  # first: its step save must not overwrite the final "succeeded" record
         for step in self.steps:  # a step left open (the Review note) ends with the stage
             if step["status"] == "running":
@@ -471,7 +513,13 @@ class MergeStage:
         self.rt.bus.board(req.workflow_id)
         if mismatch:  # the merge manager already told a person, once per head commit
             return
-        body = (f"mifal could not merge PR #{req.pr}: {title}.\n\n```\n{_cap(failure.message, 1500)}\n```\n\n"
+        if failure.category == "checks_feedback":  # the Coder run that follows tells the story
+            return
+        if failure.category == "checks_unmapped" and self.recovery is not None and self.recovery.commented(
+                self.pushed_head or req.head):
+            return  # one comment per head, however often the stage is retried
+        excerpt = f"\n\nLog excerpt:\n```\n{str(self.ci['excerpt']).replace('```', chr(39) * 3)}\n```" if self.ci and self.ci.get("excerpt") else ""
+        body = (f"mifal could not merge PR #{req.pr}: {title}.\n\n```\n{_cap(failure.message, 1500)}\n```{excerpt}\n\n"
                 "Resolve it by hand, then press Retry merge on the card (or Start merging) on the board.")
         try:
             await asyncio.to_thread(self.hub.create_comment, req.number, body)  # type: ignore[union-attr]

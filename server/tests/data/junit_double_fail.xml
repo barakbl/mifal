@@ -1,0 +1,2 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" tests="2"><testcase classname="tests.test_a" name="test_one" time="0.1" /><testcase classname="tests.test_b" name="test_bad" time="0.1" /><testcase classname="tests.test_b" name="test_bad" time="0.1"><failure message="assert 1 == 2">E   assert 1 == 2
+tests/test_b.py:9: AssertionError</failure></testcase></testsuite></testsuites>

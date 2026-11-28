@@ -18,6 +18,10 @@ const RULES: { id: MergeRule; label: string }[] = [
   { id: 'auto', label: 'Auto-merge' },
   { id: 'review', label: 'Needs review' },
 ]
+const ON_OFF: { id: 'on' | 'off'; label: string }[] = [
+  { id: 'on', label: 'On' },
+  { id: 'off', label: 'Off' },
+]
 const METHODS: { id: MergeMethod; label: string }[] = [
   { id: 'squash', label: 'Squash' },
   { id: 'merge', label: 'Merge' },
@@ -212,7 +216,7 @@ export function MergeDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2"><GitMergeIcon className="size-4" aria-hidden /> Merge manager</DialogTitle>
           <DialogDescription>
-            Starts a merge stage for each finished task's pull request that passes the rules. A pull request is merged on GitHub only after its checks pass; if a conflict can't be resolved or the tests fail, the stage fails and you resolve it by hand.
+            Starts a merge stage for each finished task's pull request that passes the rules. A pull request is merged on GitHub only after its checks pass; if a conflict can't be resolved or tests fail that the Coder can't fix, the stage fails and you resolve it by hand.
           </DialogDescription>
         </DialogHeader>
 
@@ -253,6 +257,19 @@ export function MergeDialog({
               <span className="text-sm">Merge method</span>
               <Segmented label="Merge method" testId="rule-method" value={current.method} options={METHODS} onChange={(v) => change({ method: v })} />
             </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 max-sm:flex-col max-sm:items-stretch">
+              <span className="text-sm">Fix red CI automatically</span>
+              <Segmented
+                label="Fix red CI automatically"
+                testId="rule-ci-recovery"
+                value={current.auto_ci_recovery === false ? 'off' : 'on'}
+                options={ON_OFF}
+                onChange={(v) => change({ auto_ci_recovery: v === 'on' })}
+              />
+            </div>
+            <p className="text-xs text-muted-foreground" data-testid="ci-recovery-note">
+              On: when the required checks fail and no test failed, the failed jobs run once more; when a test the PR touches fails even after its retry, the Coder gets one try per commit. Off: the stage just fails.
+            </p>
             <p className="text-xs text-muted-foreground" data-testid="merge-stage-note">
               Each merge is one stage: it rebases a conflicting branch, runs only the tests of the changed files, then waits for the required GitHub checks (up to 15 minutes) before merging. Needs the server to stay running.
             </p>

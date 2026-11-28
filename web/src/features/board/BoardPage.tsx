@@ -392,7 +392,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
         ) : (
           <BoardCtx.Provider value={ctxValue}>
             <BoardToolbar board={board} summary={summary} />
-            <BoardBanners runtime={board.runtime} />
+            <BoardBanners runtime={board.runtime} quarantineOverdue={board.quarantine_overdue ?? 0} />
             {board.deploys_paused && <DeploysPausedBanner />}
             {needsWorkflow ? (
               <div className="min-h-0 flex-1 overflow-y-auto"><Onboarding runtime={board.runtime} /></div>

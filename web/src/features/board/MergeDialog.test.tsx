@@ -90,6 +90,17 @@ describe('MergeDialog', () => {
     expect(m.putMergeRules.mock.calls[0][2]).toEqual({ method: 'rebase', levels: { low: 'auto', medium: 'auto', high: 'review' }, auto_authors: ['barakbl'] })
   })
 
+  it('turns the automatic CI recovery off and saves it with the rules', async () => {
+    m.putMergeRules.mockImplementation(async (_r: string, _w: string, body: MergeRules) => body)
+    setup()
+    expect(await screen.findByTestId('rule-ci-recovery-on')).toHaveAttribute('aria-pressed', 'true') // on by default
+    await userEvent.click(screen.getByTestId('rule-ci-recovery-off'))
+    expect(screen.getByTestId('rule-ci-recovery-off')).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(screen.getByTestId('merge-save'))
+    await waitFor(() => expect(m.putMergeRules).toHaveBeenCalled())
+    expect((m.putMergeRules.mock.calls[0][2] as MergeRules).auto_ci_recovery).toBe(false)
+  })
+
   it('edits who may auto-merge', async () => {
     m.putMergeRules.mockImplementation(async (_r: string, _w: string, body: MergeRules) => body)
     setup()

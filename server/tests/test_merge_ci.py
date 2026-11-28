@@ -1,0 +1,380 @@
+"""CI recovery in the merge stage (fake GitHub with JUnit reports and logs, real git): flakes are recorded, a failure that
+is not a test failure reruns the failed jobs once, a failing test is triaged, and the limits and the off switch hold."""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+import pytest
+from api_helpers import R, ctx_of
+from test_api_integration import live  # noqa: F401  (fixture)
+from test_merge_manager import (  # noqa: F401  (fixtures and helpers)
+    board_card, eventually, fake, merge_manager, merge_on, merge_started, outcome_of, seed, set_state, sha_of, stage_of,
+    wait_for_stages, waits,
+)
+
+from mifal import flaky, merge_ci, merge_stage
+from mifal.runtime.ports import GhCheck
+
+DATA = Path(__file__).parent / "data"
+GREEN_RETRY = (DATA / "junit_green_retry.xml").read_text()  # tests/test_a.py::test_race failed once, then passed
+DOUBLE_FAIL = (DATA / "junit_double_fail.xml").read_text()  # tests/test_b.py::test_bad failed both attempts
+TEST_RACE = "tests/test_a.py::test_race"
+BAD = "tests/test_b.py::test_bad"
+
+
+def url(run: int) -> str:
+    return f"https://github.com/acme/widgets/actions/runs/{run}/job/1"
+
+
+def running(live, number: int, run: int, report: str | None = GREEN_RETRY) -> int:
+    """A task whose PR waits for the `test` check of workflow run `run`; its report is the artifact."""
+    pr = seed(live, number, "low")
+    fake(live).set_checks(sha_of(live, pr), [GhCheck(name="test", state="pending", url=url(run))])
+    set_state(live, pr, "unstable")
+    if report is not None:
+        fake(live).set_run_report(run, merge_ci.TEST_REPORT, report)
+    return pr
+
+
+def start(live, number: int) -> None:
+    assert outcome_of(live, number)["outcome"] == "merging"
+
+
+def green(live, pr: int) -> None:
+    fake(live).set_check_state(sha_of(live, pr), "test", "success")
+    set_state(live, pr, "clean")
+
+
+def red(live, pr: int, name: str = "test") -> None:
+    fake(live).set_check_state(sha_of(live, pr), name, "failure")
+
+
+def engine(live):
+    return ctx_of(live).engine
+
+
+def fix_tickets(live) -> list:
+    return [i for i in fake(live).list_open_issues() if i.title.startswith("Fix flaky test")]
+
+
+@pytest.fixture(autouse=True)
+def no_grace(monkeypatch):
+    monkeypatch.setattr(merge_stage, "RERUN_GRACE_S", 0.0)
+
+
+def finished(live, number: int, status: str) -> bool:
+    return stage_of(live, number).get("status") == status
+
+
+# ---- recording ---------------------------------------------------------------------------------------------------
+
+
+def test_a_retry_flake_is_recorded_from_a_green_job(live, waits):
+    pr = running(live, 70, 700)
+    start(live, 70)
+    green(live, pr)
+    wait_for_stages(live)
+
+    assert fake(live).get_pr(pr).state == "merged"
+    row = flaky.get(engine(live), TEST_RACE)
+    assert row is not None and row.count == 1 and row.state == "active"
+    occ = flaky.occurrences(row)[0]
+    assert occ["pr"] == pr and occ["head"] == sha_of(live, pr) and occ["source"] == "retry"
+    assert occ["run_url"] == url(700) and not occ["both_attempts_failed"]
+    assert flaky.get(engine(live), "tests/test_a.py::test_one") is None  # a test that never retried is not a flake
+
+
+def test_two_flakes_in_a_week_open_one_low_priority_fix_ticket_and_a_third_adds_a_comment(live, waits):
+    for number, run in ((81, 801), (82, 802), (83, 803)):
+        pr = running(live, number, run)
+        start(live, number)
+        green(live, pr)
+        wait_for_stages(live)
+        if number == 81:
+            assert fix_tickets(live) == []
+    tickets = fix_tickets(live)
+    assert len(tickets) == 1
+    t = tickets[0]
+    assert t.title == f"Fix flaky test `{TEST_RACE}`"
+    body = fake(live).get_issue(t.number).body
+    assert "docs/flaky-tests.md" in body and "PR #" in body
+    row = flaky.get(engine(live), TEST_RACE)
+    assert row.count == 3 and row.fix_ticket == t.number
+    # claimed for the board's workflow with low priority (it runs now only because no other task waits)
+    card = board_card(live, t.number)
+    assert card["workflow_id"] == "default" and card["low_priority"] is True
+    # the third flake commented on the open ticket instead of opening another
+    assert any("flaked again" in c for c in fake(live).comment_bodies(t.number))
+
+
+def test_a_flake_gets_a_raw_brain_note(live, waits):
+    from mifal.runtime import librarian
+
+    pr = running(live, 84, 804)
+    start(live, 84)
+    green(live, pr)
+    wait_for_stages(live)
+    vault = librarian.vault_of(ctx_of(live).runtime._exec_env())
+    notes = [e for e in vault.list_raw() if TEST_RACE in e.title]
+    assert len(notes) == 1 and "flaky" in notes[0].body_md
+
+
+def test_the_same_test_failing_on_two_commits_is_not_a_flake(live, waits):
+    """A failure on one commit and a pass on another is never recorded: it may be a real breakage."""
+    first = running(live, 85, 805, DOUBLE_FAIL)
+    clean = '<testsuites><testsuite><testcase classname="tests.test_b" name="test_bad"/></testsuite></testsuites>'
+    second = running(live, 86, 806, clean)
+    start(live, 85)
+    red(live, first)
+    wait_for_stages(live)
+    start(live, 86)
+    green(live, second)
+    wait_for_stages(live)
+    assert flaky.get(engine(live), BAD) is None
+
+
+# ---- the whole-job rerun (fallback) ------------------------------------------------------------------------------
+
+
+def test_a_lint_failure_gets_one_rerun_and_then_merges(live, waits):
+    pr = running(live, 90, 900, DATA.joinpath("junit_double_fail.xml").read_text().replace("<failure", "<skipped").replace("</failure>", "</skipped>"))
+    fake(live).set_checks(sha_of(live, pr), [GhCheck(name="lint", state="pending", url=url(900)),
+                                              GhCheck(name="test", state="success", url=url(900))])
+    start(live, 90)
+    red(live, pr, "lint")
+    assert eventually(lambda: fake(live)._state.reruns == [900], seen=lambda: stage_of(live, 90))
+    assert eventually(lambda: "Rerunning failed jobs (1 of 1)" in [s["name"] for s in stage_of(live, 90)["steps"]],
+                      seen=lambda: stage_of(live, 90))
+    assert stage_of(live, 90)["status"] == "running"  # the stage keeps waiting
+    fake(live).set_check_state(sha_of(live, pr), "lint", "success")
+    set_state(live, pr, "clean")
+    wait_for_stages(live)
+    assert fake(live).get_pr(pr).state == "merged"
+    assert fake(live)._state.reruns == [900]
+
+
+def test_a_second_infrastructure_failure_on_the_same_head_fails_the_stage(live, waits):
+    pr = running(live, 91, 910)
+    start(live, 91)
+    red(live, pr)
+    assert eventually(lambda: fake(live)._state.reruns == [910], seen=lambda: stage_of(live, 91))
+    # GitHub still shows the old red (or the rerun failed again): no second rerun
+    wait_for_stages(live)
+    rec = stage_of(live, 91)
+    assert rec["status"] == "failed" and rec["category"] == "checks"
+    assert fake(live)._state.reruns == [910]
+    assert rec["ci"]["triage"].startswith("failed")
+
+
+def test_the_off_switch_stops_the_rerun(live, waits):
+    live.put(f"{R}/workflows/default/merge-rules", json={"auto_ci_recovery": False})
+    pr = running(live, 92, 920)
+    start(live, 92)
+    red(live, pr)
+    wait_for_stages(live)
+    assert fake(live)._state.reruns == []
+    assert stage_of(live, 92)["category"] == "checks"
+
+
+def test_a_failure_without_a_run_url_is_not_rerun(live, waits):
+    pr = seed(live, 93, "low")
+    fake(live).set_checks(sha_of(live, pr), [GhCheck(name="test", state="pending")])
+    set_state(live, pr, "unstable")
+    start(live, 93)
+    red(live, pr)
+    wait_for_stages(live)
+    assert fake(live)._state.reruns == [] and stage_of(live, 93)["status"] == "failed"
+
+
+# ---- triage of a real test failure --------------------------------------------------------------------------------
+
+
+def git(cwd: Path, *args: str) -> None:
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True)
+
+
+def pr_touching_feature(live, number: int, run: int, report: str) -> int:
+    """A task whose branch changes `feature.py` and `tests/test_feature.py` (real git); main also has an untouched test."""
+    pr = running(live, number, run, report)
+    root = ctx_of(live).project.root
+    (root / "tests").mkdir(exist_ok=True)
+    if not (root / "tests" / "test_b.py").exists():
+        (root / "tests" / "test_b.py").write_text("def test_bad():\n    pass\n")
+        git(root, "add", "-A")
+        git(root, "commit", "-q", "-m", "an unrelated test")
+        git(root, "push", "-q", "origin", "main")
+    branch = f"mifal/issue-{number}"
+    git(root, "checkout", "-q", "-b", branch)
+    (root / "feature.py").write_text("VALUE = 1\n")
+    (root / "tests" / "test_feature.py").write_text("import feature\n\n\ndef test_it():\n    assert feature.VALUE\n")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "branch work")
+    git(root, "push", "-q", "origin", branch)
+    git(root, "checkout", "-q", "main")
+    return pr
+
+
+MAPPED_FAIL = DOUBLE_FAIL.replace("tests.test_b", "tests.test_feature").replace("test_bad", "test_it")
+
+
+@pytest.fixture
+def feedback_calls(live, monkeypatch):
+    calls: list[tuple[int, int, str]] = []
+
+    async def start_run(number, pr, text):
+        calls.append((number, pr, text))
+        return True
+
+    monkeypatch.setattr(ctx_of(live).runtime, "start_checks_feedback_run", start_run)
+    return calls
+
+
+def test_a_failing_test_the_pr_touches_goes_back_to_the_coder_once_per_head(live, waits, feedback_calls):
+    pr = pr_touching_feature(live, 100, 1000, MAPPED_FAIL)
+    start(live, 100)
+    red(live, pr)
+    wait_for_stages(live)
+
+    rec = stage_of(live, 100)
+    assert rec["status"] == "failed" and rec["category"] == "checks_feedback"
+    assert "sent back to the Coder" in rec["detail"]
+    assert [(n, p) for n, p, _ in feedback_calls] == [(100, pr)]
+    text = feedback_calls[0][2]
+    assert "tests/test_feature.py::test_it" in text and "assert 1 == 2" in text
+    assert rec["ci"]["test_ids"] == ["tests/test_feature.py::test_it"] and rec["ci"]["job"] == "test"
+    assert rec["ci"]["run_url"] == url(1000) and len(rec["ci"]["excerpt"].encode()) <= 2048
+    assert fake(live).comment_bodies(100) == []  # the Coder run tells the story: no "could not merge" comment
+    assert fake(live).get_pr(pr).state == "open"
+
+    # CI is rerun on the same head by a person and fails again: no second automatic run, a person decides
+    fake(live).set_check_state(sha_of(live, pr), "test", "pending")
+    start(live, 100)
+    red(live, pr)
+    wait_for_stages(live)
+    assert len(feedback_calls) == 1
+    assert stage_of(live, 100)["category"] == "checks"
+    assert "touches" in stage_of(live, 100)["detail"]
+
+
+def test_a_failing_test_the_pr_does_not_touch_fails_with_one_comment(live, waits, feedback_calls):
+    pr = pr_touching_feature(live, 101, 1010, DOUBLE_FAIL)
+    start(live, 101)
+    red(live, pr)
+    wait_for_stages(live)
+    rec = stage_of(live, 101)
+    assert rec["category"] == "checks_unmapped"
+    assert f"CI failed on tests this PR does not touch: {BAD}" in rec["detail"]
+    assert feedback_calls == [] and fake(live)._state.reruns == []  # no rerun: it is not infrastructure
+    comments = fake(live).comment_bodies(101)
+    assert len(comments) == 1 and BAD in comments[0]
+    # not a flake: it was not seen to pass on the same commit
+    assert flaky.get(engine(live), BAD) is None
+    # a rerun of CI on the same head fails again: still one comment
+    fake(live).set_check_state(sha_of(live, pr), "test", "pending")
+    start(live, 101)
+    red(live, pr)
+    wait_for_stages(live)
+    assert len(fake(live).comment_bodies(101)) == 1
+
+
+def test_the_log_is_the_fallback_when_there_is_no_report(live, waits, feedback_calls):
+    pr = pr_touching_feature(live, 102, 1020, None)
+    fake(live).set_run_log(1020, "..\nFAILED tests/test_feature.py::test_it - assert 0\n1 failed\n")
+    start(live, 102)
+    red(live, pr)
+    wait_for_stages(live)
+    rec = stage_of(live, 102)
+    assert rec["category"] == "checks_feedback" and rec["ci"]["test_ids"] == ["tests/test_feature.py::test_it"]
+    assert "FAILED tests/test_feature.py::test_it" in rec["ci"]["excerpt"]
+
+
+def test_automatic_feedback_off_leaves_a_mapped_failure_to_a_person(live, waits, feedback_calls):
+    live.put(f"{R}/workflows/default/merge-rules", json={"auto_ci_recovery": False})
+    pr = pr_touching_feature(live, 103, 1030, MAPPED_FAIL)
+    start(live, 103)
+    red(live, pr)
+    wait_for_stages(live)
+    assert feedback_calls == [] and stage_of(live, 103)["category"] == "checks"
+
+
+# ---- quarantine --------------------------------------------------------------------------------------------------
+
+
+def test_a_test_that_fails_both_attempts_twice_but_passes_on_a_rerun_is_quarantined(live, waits):
+    """Failed twice in the job, then passed when the same commit was rerun (two commits in a week): quarantined."""
+    root = ctx_of(live).project.root
+    (root / "tests").mkdir(exist_ok=True)
+    (root / "tests" / "test_b.py").write_text("def test_bad():\n    pass\n")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "a racy test")
+    git(root, "push", "-q", "origin", "main")
+    passing = DOUBLE_FAIL.replace("<failure", "<skipped").replace("</failure>", "</skipped>")
+    prs = []
+    for number, run in ((110, 1100), (111, 1110)):
+        pr = running(live, number, run, DOUBLE_FAIL)
+        prs.append(pr)
+        start(live, number)
+        red(live, pr)
+        wait_for_stages(live)
+        assert stage_of(live, number)["category"] == "checks_unmapped"
+        # a person reruns CI on the same commit and it is green
+        fake(live).set_run_report(run, merge_ci.TEST_REPORT, passing)
+        green(live, pr)
+        merge_started(live, number)
+        wait_for_stages(live)
+        assert fake(live).get_pr(pr).state == "merged"
+
+    row = flaky.get(engine(live), BAD)
+    assert row.state == "quarantined" and row.quarantined_at is not None
+    assert [o["source"] for o in flaky.occurrences(row)] == ["rerun", "rerun"]
+    assert all(o["both_attempts_failed"] for o in flaky.occurrences(row))
+    assert row.fix_ticket and fix_tickets(live)
+    # the marker goes to the repo in a small PR of its own, and the fix ticket is told
+    prs_open = [p for p in fake(live).list_prs("mifal/quarantine-", state="open")]
+    assert len(prs_open) == 1 and "Quarantine flaky test" in prs_open[0].title
+    assert any("quarantined" in c for c in fake(live).comment_bodies(row.fix_ticket))
+    subprocess.run(["git", "fetch", "-q", "origin"], cwd=root, check=True)
+    shown = subprocess.run(["git", "show", f"origin/{prs_open[0].head}:tests/test_b.py"], cwd=root, check=True,
+                           capture_output=True, text=True).stdout
+    assert "@pytest.mark.quarantine" in shown and "import pytest" in shown
+
+
+def test_the_quarantine_job_report_feeds_the_release_streak(live, waits, monkeypatch):
+    monkeypatch.setattr(flaky, "RELEASE_PASSES", 3)
+    flaky.record_flake(engine(live), BAD, pr=1, head="x", run_url="", source="rerun", both_attempts_failed=True)
+    flaky.quarantine(engine(live), BAD)
+    flaky.set_fix_ticket(engine(live), BAD, 4)  # task 4 exists in the fake
+    for i in range(flaky.RELEASE_PASSES):
+        number, run = 120 + i, 1200 + i
+        pr = running(live, number, run)
+        fake(live).set_run_report(run, merge_ci.QUARANTINE_REPORT,
+                                  '<testsuites><testsuite><testcase classname="tests.test_b" name="test_bad"/></testsuite></testsuites>')
+        start(live, number)
+        green(live, pr)
+        wait_for_stages(live)
+    assert flaky.get(engine(live), BAD).quarantine_passes == flaky.RELEASE_PASSES
+    ready = [c for c in fake(live).comment_bodies(4) if "ready to leave quarantine" in c]
+    assert len(ready) == 1
+
+
+# ---- CI workflow -------------------------------------------------------------------------------------------------
+
+
+def test_ci_retries_server_tests_and_runs_quarantined_ones_apart():
+    import yaml
+
+    wf = yaml.safe_load((Path(__file__).resolve().parents[2] / ".github" / "workflows" / "ci.yml").read_text())
+    steps = {s.get("name"): s for s in wf["jobs"]["test"]["steps"]}
+    server = steps["Server tests"]["run"]
+    assert "--reruns 1" in server and "--reruns-delay 1" in server and "-n auto" in server
+    assert '-m "not quarantine"' in server and "--junitxml" in server
+    assert "actions/upload-artifact" in steps["Upload the JUnit report"]["uses"]
+    assert steps["Upload the JUnit report"]["with"]["name"] == merge_ci.TEST_REPORT
+    assert "--reruns" not in steps["Web tests"]["run"]  # web tests are not retried
+    quarantine = wf["jobs"]["quarantine"]
+    assert quarantine["continue-on-error"] is True
+    run = " ".join(s.get("run", "") for s in quarantine["steps"])
+    assert "-m quarantine" in run
+    assert any(s.get("with", {}).get("name") == merge_ci.QUARANTINE_REPORT for s in quarantine["steps"])

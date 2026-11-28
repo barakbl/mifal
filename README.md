@@ -16,7 +16,8 @@ UI and engine for every local repo you register. Specs: [`docs/phase1.md`](docs/
 [`docs/research-workflow.md`](docs/research-workflow.md) (deep research: a planner, Einstein or Opus agents, a research document, no PR),
 [`docs/workflows.md`](docs/workflows.md#release-workflow) (the `release` workflow: a CHANGELOG entry for a tag, then the GitHub release).
 [`docs/prod.md`](docs/prod.md) (production verify: the local `.mifal/prod/` deploy script, the Production settings section, agent isolation),
-[`docs/skills.md`](docs/skills.md) (the skills library: import from GitHub or this machine, pinned snapshots, agent summary, where each skill is active, and manual updates with a diff, versions and rollback, usage and cost).
+[`docs/skills.md`](docs/skills.md) (the skills library: import from GitHub or this machine, pinned snapshots, agent summary, where each skill is active, and manual updates with a diff, versions and rollback, usage and cost),
+[`docs/ci.md`](docs/ci.md) and [`docs/flaky-tests.md`](docs/flaky-tests.md) (CI jobs, the in-job retry, the flaky-test registry, quarantine and fix tickets).
 
 ## Install
 

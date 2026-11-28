@@ -1,0 +1,42 @@
+"""The Flaky tests panel's API and the board's quarantine banner count."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+from api_helpers import R, ctx_of
+from test_api_integration import live  # noqa: F401  (fixture)
+
+from mifal import flaky
+
+
+def test_the_registry_is_listed_quarantined_first(live):
+    engine = ctx_of(live).engine
+    assert live.get(f"{R}/flaky-tests").json() == []
+    flaky.record_flake(engine, "tests/a.py::one", pr=5, head="abc", run_url="https://x/runs/1", source="retry")
+    flaky.record_flake(engine, "tests/b.py::two", pr=6, head="def", run_url="", source="rerun", both_attempts_failed=True)
+    flaky.set_fix_ticket(engine, "tests/b.py::two", 12)
+    flaky.quarantine(engine, "tests/b.py::two", datetime.now(timezone.utc) - timedelta(days=9))
+
+    rows = live.get(f"{R}/flaky-tests").json()
+
+    assert [r["test_id"] for r in rows] == ["tests/b.py::two", "tests/a.py::one"]
+    two, one = rows
+    assert two["state"] == "quarantined" and two["days_quarantined"] == 9 and two["overdue"] is True
+    assert two["fix_ticket"] == 12 and two["occurrences"][0]["both_attempts_failed"] is True
+    assert one["state"] == "active" and one["count"] == 1 and one["days_quarantined"] is None and one["overdue"] is False
+    assert one["fix_ticket"] is None and one["occurrences"][0]["pr"] == 5
+
+
+def test_the_board_counts_tests_quarantined_for_over_a_week(live):
+    engine = ctx_of(live).engine
+    board = lambda: live.get(f"{R}/workflows/default/board").json()  # noqa: E731
+    assert board()["quarantine_overdue"] == 0
+    for test_id, days in (("t.py::old", 8), ("t.py::new", 3), ("t.py::older", 30)):
+        flaky.record_flake(engine, test_id, pr=1, head=test_id, run_url="", source="rerun")
+        flaky.quarantine(engine, test_id, datetime.now(timezone.utc) - timedelta(days=days))
+    assert board()["quarantine_overdue"] == 2
+    flaky.set_fix_ticket(engine, "t.py::old", 7)
+    flaky.mark_fixed(engine, 7)  # its fix merged: no longer counted
+    assert board()["quarantine_overdue"] == 1
+

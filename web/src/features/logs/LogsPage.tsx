@@ -8,6 +8,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { LoadError, PageHeader } from '@/features/settings/layout'
 import type { LogEntry, LogLevel } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
+import { FlakyTestsPanel } from './FlakyTestsPanel'
 import { useLogs } from './hooks'
 import { ID_RE, REF_CLS, RefLink } from './RefLink'
 
@@ -81,6 +82,7 @@ export default function LogsPage() {
       <SiteHeader />
       <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6 sm:py-10">
         <PageHeader title="Logs" description="Server logs for this repo, newest first." />
+        <FlakyTestsPanel />
         {id && (
           <p className="mb-3 flex items-center gap-2 text-sm" data-testid="logs-id-filter">
             Showing <span className="font-mono">log:{id}</span> and lines that reference it (level and search filters still apply).

@@ -615,6 +615,8 @@ export interface BoardCard {
   updated_at: string
   column: string
   queue_pos: number | null
+  /** a flaky-test fix: waits behind every other Ready task */
+  low_priority?: boolean
   run: CardRun | null
   feedback_pending: boolean
   /** phase 4: claiming workflow (null = unclaimed) */
@@ -665,6 +667,8 @@ export interface MergeRules {
   auto_authors: string[]
   /** no longer read: the merge stage always waits for the required GitHub checks */
   wait_for_checks?: boolean
+  /** a red CI check: rerun the failed jobs once per head and send a failing test the PR touches back to the Coder (default on) */
+  auto_ci_recovery?: boolean
 }
 export interface MergeOutcome {
   number: number
@@ -712,6 +716,8 @@ export interface Board {
   prod_verify?: boolean
   prod_verify_mode?: ProdVerifyMode
   deploys_paused?: boolean
+  /** tests quarantined for over 7 days (docs/flaky-tests.md); absent = 0 */
+  quarantine_overdue?: number
 }
 
 export interface ProdVerifySettings {
@@ -764,6 +770,43 @@ export interface MergeStageRecord {
   steps: MergeStageStep[]
   /** `merge/resolve-<k>`: the Coder's conflict rounds, relative to the ticket directory */
   resolve_dirs: string[]
+  /** what the CI run showed when the checks failed */
+  ci?: MergeStageCi | null
+}
+
+export interface MergeStageCi {
+  /** tests that failed even after the in-job retry */
+  test_ids: string[]
+  job: string
+  run_url: string
+  /** at most 2 KB */
+  excerpt: string
+  /** "reran the failed jobs (1 of 1)", "sent back to the Coder", "failed on tests this PR does not touch" */
+  triage: string
+}
+
+export type FlakyState = 'active' | 'quarantined' | 'fixed'
+export interface FlakyOccurrence {
+  pr: number | null
+  head: string
+  run_url: string
+  date: string
+  source: string
+  both_attempts_failed: boolean
+}
+/** One row of the flaky-test registry (docs/flaky-tests.md). */
+export interface FlakyTest {
+  test_id: string
+  state: FlakyState
+  count: number
+  first_seen: string
+  last_seen: string
+  quarantined_at: string | null
+  days_quarantined: number | null
+  overdue: boolean
+  fix_ticket: number | null
+  quarantine_passes: number
+  occurrences: FlakyOccurrence[]
 }
 
 export interface RunDetail {
@@ -1565,7 +1608,7 @@ export interface DashPr { number: number; url: string; state: 'open' | 'closed' 
 export interface DashRun {
   seq: number
   kind: RunKind
-  feedback_kind: 'review' | 'conflict' | 'verify' | null
+  feedback_kind: 'review' | 'conflict' | 'verify' | 'checks' | null
   status: RunStatus
   created_at: string
   started_at: string | null

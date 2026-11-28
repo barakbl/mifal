@@ -67,6 +67,8 @@ class IssueRow(SQLModel, table=True):
     blocked_by_json: str = "[]"
     #: how many of those are still open; > 0 holds the unstarted run back in the scheduler
     blocked_open: int = 0
+    #: a low-priority ticket (a flaky-test fix, docs/flaky-tests.md) waits behind every other Ready task
+    low_priority: bool = False
 
 
 class RunRow(SQLModel, table=True):
@@ -178,6 +180,28 @@ class FollowUp(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utcnow)
 
 
+class FlakyTest(SQLModel, table=True):
+    """A test seen to fail and then pass on the same commit (docs/flaky-tests.md)."""
+
+    __tablename__ = "flaky_tests"
+
+    test_id: str = Field(primary_key=True)  # pytest node id, or a vitest `file > name`
+    first_seen: datetime = Field(default_factory=utcnow)
+    last_seen: datetime = Field(default_factory=utcnow)
+    count: int = 0
+    state: str = "active"  # active | quarantined | fixed
+    quarantined_at: datetime | None = None
+    fix_ticket: int | None = None
+    #: the last 10 occurrences: JSON list of {pr, head, run_url, date, source: retry|rerun|quarantine-job,
+    #: both_attempts_failed}
+    occurrences_json: str = "[]"
+    #: the quarantine job ran this test green this many times in a row (on distinct commits)
+    quarantine_passes: int = 0
+    last_pass_head: str = ""
+    ready_noted: bool = False  # the "ready to leave quarantine" comment was posted
+    escalated: bool = False  # the fix ticket was moved to the top of Ready after the quarantine deadline
+
+
 class SkillRow(SQLModel, table=True):
     """A skill of the global library (docs/skills.md). `source` is JSON text, `does`/`risks`/`allowed_tools` JSON lists."""
 
@@ -276,7 +300,7 @@ class ChatSessionRow(SQLModel, table=True):
 #: tables of a repo's .mifal/mifal.db
 REPO_TABLES = [
     Check.__table__, CheckRun.__table__, IssueRow.__table__, RunRow.__table__, SettingRow.__table__,
-    HandledReview.__table__, FollowUp.__table__,
+    HandledReview.__table__, FollowUp.__table__, FlakyTest.__table__,
 ]
 #: tables of ~/.mifal/mifal.db (`settings` keys there: global_settings, last_repo)
 HOME_TABLES = [

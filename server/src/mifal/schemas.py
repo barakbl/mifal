@@ -263,12 +263,15 @@ class RunRef(BaseModel):
 class FeedbackRef(BaseModel):
     #: `review`: a changes-requested review; `conflict`: the merge manager found the PR in conflict with its base;
     #: `verify`: Prod verify failed on the merged change (docs/prod.md), `verify_seq` is the failed verify run
-    kind: Literal["review", "conflict", "verify"] = "review"
+    #: `checks`: a CI test the PR touches failed even after its in-job retry (docs/merge-stage.md), `ci_text` has the ids
+    #: and the log excerpt
+    kind: Literal["review", "conflict", "verify", "checks"] = "review"
     pr_number: int
     review_id: int
     reviewer: str
     submitted_at: str
     verify_seq: int | None = None
+    ci_text: str | None = None
 
 
 class Finding(BaseModel):
@@ -1098,6 +1101,9 @@ class MergeRules(BaseModel):
     auto_authors: list[GitHubLogin] = Field(default_factory=list, max_length=100)
     #: when the only blocker is running checks, re-check in the background and merge once they pass
     wait_for_checks: bool = False
+    #: a red CI check: rerun the failed jobs once per head when no test failed, and send a failing test the PR touches
+    #: back to the Coder once per head (docs/merge-stage.md). Off: the stage just fails
+    auto_ci_recovery: bool = True
 
     @field_validator("auto_authors")
     @classmethod
@@ -1143,6 +1149,8 @@ class BoardCard(BaseModel):
     updated_at: str
     column: str  # BoardColumn.id
     queue_pos: float | None = None
+    #: a flaky-test fix: sorted after every other Ready card (docs/flaky-tests.md)
+    low_priority: bool = False
     run: CardRun | None = None
     feedback_pending: bool = False
     #: phase 4: the claiming workflow (None = unclaimed); `needs_workflow`: bare trigger label, no workflow chosen
@@ -1199,6 +1207,8 @@ class Board(BaseModel):
     prod_verify_mode: ProdVerifyMode = "off"
     #: the global "Pause all deploys" switch
     deploys_paused: bool = False
+    #: tests quarantined for over 7 days (docs/flaky-tests.md): the board shows a warning
+    quarantine_overdue: int = 0
 
 
 class IssueComment(BaseModel):
@@ -1233,6 +1243,16 @@ class MergeStageStep(BaseModel):
     finished_at: str | None = None  # None while the step runs
 
 
+class MergeStageCi(BaseModel):
+    """What the CI run of a merge stage showed (docs/merge-stage.md): the failing tests, where, and what mifal did."""
+
+    test_ids: list[str] = Field(default_factory=list)  # failed even after the in-job retry
+    job: str = ""
+    run_url: str = ""
+    excerpt: str = ""  # at most 2 KB
+    triage: str = ""  # "reran the failed jobs (1 of 1)", "sent back to the Coder", "failed on tests this PR does not touch"
+
+
 class MergeStageRecord(BaseModel):
     """One merge stage of a task, kept as `merge/stages/<n>.json` (docs/merge-stage.md)."""
 
@@ -1249,6 +1269,7 @@ class MergeStageRecord(BaseModel):
     run_seq: int | None = None  # the run whose PR the stage merges
     steps: list[MergeStageStep] = Field(default_factory=list)
     resolve_dirs: list[str] = Field(default_factory=list)  # `merge/resolve-<k>`, relative to the ticket directory
+    ci: MergeStageCi | None = None
 
 
 class RunDetail(BaseModel):
@@ -1829,6 +1850,31 @@ class FollowUpView(BaseModel):
     created_at: str
 
 
+class FlakyOccurrence(BaseModel):
+    pr: int | None = None
+    head: str = ""
+    run_url: str = ""
+    date: str = ""
+    source: str = ""  # retry | rerun | quarantine-job
+    both_attempts_failed: bool = False
+
+
+class FlakyTestView(BaseModel):
+    """One row of the flaky-test registry (docs/flaky-tests.md)."""
+
+    test_id: str
+    state: Literal["active", "quarantined", "fixed"]
+    count: int
+    first_seen: str
+    last_seen: str
+    quarantined_at: str | None = None
+    days_quarantined: int | None = None  # whole days in quarantine; None unless quarantined
+    overdue: bool = False  # quarantined for over 7 days
+    fix_ticket: int | None = None
+    quarantine_passes: int = 0  # quarantine runs in a row that passed
+    occurrences: list[FlakyOccurrence] = Field(default_factory=list)  # the last 10
+
+
 class UpdateIssueRequest(BaseModel):
     """`PATCH /issues/{number}` body: the edited title and body of an existing issue."""
 
@@ -2267,7 +2313,7 @@ class DashPr(BaseModel):
 class DashRun(BaseModel):
     seq: int
     kind: RunKind
-    feedback_kind: Literal["review", "conflict", "verify"] | None = None
+    feedback_kind: Literal["review", "conflict", "verify", "checks"] | None = None
     status: RunStatus
     created_at: str
     started_at: str | None = None

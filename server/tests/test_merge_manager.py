@@ -130,7 +130,7 @@ def test_turning_it_off_hides_marks_and_badges_and_on_brings_them_back(live):
 def test_default_rules_and_validation(live):
     assert live.get(f"{R}/workflows/default/merge-rules").json() == {
         "method": "squash", "levels": {"low": "auto", "medium": "review", "high": "review"}, "auto_authors": [ME],
-        "wait_for_checks": False}
+        "wait_for_checks": False, "auto_ci_recovery": True}
     r = live.put(f"{R}/workflows/default/merge-rules", json={"method": "rebase", "levels": {"medium": "auto"}})
     assert r.status_code == 200
     assert r.json()["levels"] == {"low": "auto", "medium": "auto", "high": "review"}
@@ -576,6 +576,20 @@ def test_a_failed_check_is_named_and_wins_over_a_running_one(live):
     assert o["outcome"] == "checks" and o["detail"] == "CI failed: test."
 
 
+def test_a_red_quarantine_job_never_blocks_the_merge(live, waits):
+    """The `quarantine` job may fail (it is not required): `unstable` with only it red still merges."""
+    pr = seed(live, 77, "low")
+    fake(live).set_checks(sha_of(live, pr), [GhCheck(name="test", state="success"), GhCheck(name="quarantine", state="failure")])
+    set_state(live, pr, "unstable")
+    assert outcome_of(live, 77)["outcome"] == "merging"
+    assert eventually(lambda: state_of(live, pr) == "merged", seen=lambda: (state_of(live, pr), stage_of(live, 77)))
+    other = seed(live, 78, "low")
+    fake(live).set_checks(sha_of(live, other), [GhCheck(name="test", state="failure"), GhCheck(name="quarantine", state="failure")])
+    set_state(live, other, "unstable")
+    o = outcome_of(live, 78)
+    assert o["outcome"] == "checks" and o["detail"] == "CI failed: test."
+
+
 def test_blocked_and_draft_have_their_own_messages(live):
     pr = seed(live, 73, "low")
     set_state(live, pr, "blocked")
@@ -603,7 +617,9 @@ def test_one_check_read_per_skipped_pr_and_none_for_clean_ones(live):
     calls = list_check_calls(fake(live))
     set_state(live, stuck, "unstable")
     assert merge(live) == {74: "merged", 75: "blocked"}
-    assert calls == [sha_of(live, stuck)]
+    # the gate reads the checks of the skipped PR once and none for the clean one; the merge stage of the clean PR reads
+    # them once after the merge, for the CI report (flakes are recorded from green runs too, docs/flaky-tests.md)
+    assert sorted(calls) == sorted([sha_of(live, stuck), sha_of(live, clean)])
     assert state_of(live, clean) == "merged"
 
 

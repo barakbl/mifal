@@ -57,11 +57,50 @@ jobs:
         run: uv sync --frozen
         working-directory: server
       - name: Server tests
-        run: env -u MIFAL_BIND_HOST uv run pytest -q -n auto
+        # One retry inside the job (docs/flaky-tests.md). A test that failed and then passed is a flake: mifal reads
+        # junit.xml, records it and never hides it. Quarantined tests run in the `quarantine` job.
+        run: env -u MIFAL_BIND_HOST uv run pytest -q -n auto --reruns 1 --reruns-delay 1 -m "not quarantine" --junitxml=junit.xml
         working-directory: server
+      - name: Upload the JUnit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: server-junit
+          path: server/junit.xml
+          if-no-files-found: ignore
       - name: Install web dependencies
         run: npm ci
         working-directory: web
       - name: Web tests
         run: npm test
         working-directory: web
+
+  quarantine:
+    name: quarantine
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: true  # not a required check: its results only feed mifal's flaky-test registry
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: server/uv.lock
+      - name: Configure git identity
+        run: |
+          git config --global user.name "ci"
+          git config --global user.email "ci@example.invalid"
+      - name: Install server dependencies
+        run: uv sync --frozen
+        working-directory: server
+      - name: Quarantined server tests
+        # exit code 5 = no test is quarantined right now
+        run: env -u MIFAL_BIND_HOST uv run pytest -q -m quarantine --reruns 1 --reruns-delay 1 --junitxml=junit.xml || [ $? -eq 5 ]
+        working-directory: server
+      - name: Upload the JUnit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quarantine-junit
+          path: server/junit.xml
+          if-no-files-found: ignore
