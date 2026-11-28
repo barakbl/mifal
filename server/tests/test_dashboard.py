@@ -188,8 +188,13 @@ def test_sync_persists_a_pr_merged_by_hand(tmp_path):
         pr = h.record(n).pr
         assert pr is not None
         h.gh.merge_pr(pr.number)  # someone merges it on GitHub
-        h.rt._syncer._last_cleanup = float("-inf")  # the PR listing is refreshed every 10 minutes
-        await h.rt.sync_now()
+        # The PR listing is refreshed every 10 minutes. A background pass that began before the merge stamps
+        # `_last_cleanup` when it ends, so one forced pass can be skipped as "not due": force it until it lands.
+        for _ in range(10):
+            h.rt._syncer._last_cleanup = float("-inf")
+            await h.rt.sync_now()
+            if h.record(n).pr.state == "merged":
+                break
         rec = h.record(n)
         assert rec.pr.state == "merged" and rec.pr.merged_at
         with Session(h.engine) as s:

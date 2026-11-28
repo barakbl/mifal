@@ -79,7 +79,7 @@ def test_cancel_explore_queued_and_running(tmp_path):
             pass
         await h.rt.resume()
         await h.rt.start_explore()
-        await wait_for(lambda: h.rt.index.load("explore", 2).status == "running", timeout=10)
+        await wait_for(lambda: h.rt.index.load("explore", 2).status == "running", timeout=30)
         out = await h.rt.cancel_explore()
         assert out.status == "cancelled" and h.rt.index.active() == []
         assert h.rt.slots.running() == 0 or not h.rt._run_tasks

@@ -197,15 +197,19 @@ class Harness:
 
 
 async def wait_for(pred, timeout: float = 30.0, interval: float = 0.02):
-    """Poll `pred()` until truthy; returns its value or raises TimeoutError."""
+    """Poll `pred()` until truthy; returns its value or raises TimeoutError.
+
+    The default is generous on purpose: under `pytest -n N` a loaded machine can starve the event loop for seconds,
+    and a passing test never waits the full time."""
     loop = asyncio.get_running_loop()
     end = loop.time() + timeout
-    while loop.time() < end:
-        value = pred()
-        if value:
-            return value
+    value = pred()
+    while not value and loop.time() < end:
         await asyncio.sleep(interval)
-    raise TimeoutError(f"condition not met within {timeout}s")
+        value = pred()
+    if not value:
+        raise TimeoutError(f"condition not met after {timeout}s (last value: {value!r}, predicate: {pred!r})")
+    return value
 
 
 def slow(node: str, delay_s: float, **extra: Any) -> dict[str, Any]:

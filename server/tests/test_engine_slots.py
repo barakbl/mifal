@@ -38,7 +38,7 @@ def test_two_runtimes_share_one_slot(tmp_path):
         await wait_for(done, timeout=60)
         # a run's record says "succeeded" before its task ends (the executor still flushes the issue comment), so
         # the slot comes back a moment later: wait for the tasks, not just the index
-        await wait_for(lambda: done() and slots.running() == 0 and not any(h.rt._run_tasks for h in hs), timeout=10)
+        await wait_for(lambda: done() and slots.running() == 0 and not any(h.rt._run_tasks for h in hs), timeout=30)
         assert peak == 1
         recs = [h.record(n) for h in hs for n in (1, 2)]
         assert all(r.status == "succeeded" for r in recs)
@@ -68,12 +68,12 @@ def test_stop_with_runs_in_flight_returns_every_slot(tmp_path):
         h.issue("one")
         h.issue("two")
         await rt.sync_now()
-        await wait_for(lambda: slots.held("a") == 2, timeout=10)
+        await wait_for(lambda: slots.held("a") == 2, timeout=30)
         await rt.stop()
         assert slots.running() == 0 and slots.waiting() == []
         # the restarted runtime (same key, as after a hub reopen) resumes both runs under the cap
         await rt.start()
-        await wait_for(lambda: slots.held("a") == 2, timeout=10)
+        await wait_for(lambda: slots.held("a") == 2, timeout=30)
         await rt.stop()
         assert slots.running() == 0
 
@@ -123,11 +123,11 @@ def test_sync_during_the_failed_launch_relabel_does_not_queue_the_issue_again(tm
 
         h.gh.remove_labels = held_remove  # type: ignore[method-assign]
         await rt.resume()
-        await wait_for(lambda: h.record(1, 1).status == "failed", timeout=10)
+        await wait_for(lambda: h.record(1, 1).status == "failed", timeout=30)
         await asyncio.to_thread(entered.wait, 10)
         await rt.sync_now()  # the relabel is still in flight: GitHub still has the trigger label
         release.set()
-        await wait_for(lambda: "mifal:ready" not in h.gh.labels_of(1), timeout=10)
+        await wait_for(lambda: "mifal:ready" not in h.gh.labels_of(1), timeout=30)
         await rt.sync_now()
         assert h.paths.list_seqs("1") == [1]
         await rt.stop()
@@ -144,16 +144,16 @@ def test_paused_repo_stops_waiting_and_unblocks_others(tmp_path):
         await rta.start()
         a.issue("one")
         await rta.sync_now()
-        await wait_for(lambda: slots.held("a") == 1, timeout=10)
+        await wait_for(lambda: slots.held("a") == 1, timeout=30)
         await rtb.start()
         b.issue("two")
         await rtb.sync_now()
-        await wait_for(lambda: "b" in slots.waiting(), timeout=10)
+        await wait_for(lambda: "b" in slots.waiting(), timeout=30)
         await rtb.pause()
         assert "b" not in slots.waiting()  # immediately, not on the next scheduler tick
         await rtb.resume()
         await wait_for(lambda: not rta.index.active() and not rtb.index.active(), timeout=30)
-        await wait_for(lambda: slots.running() == 0, timeout=10)
+        await wait_for(lambda: slots.running() == 0, timeout=30)
         await rta.stop()
         await rtb.stop()
 

@@ -381,7 +381,7 @@ def test_drain_keeps_waiting_runs_and_restart_keeps_waiting(tmp_path):
         assert h.record(n).status == "waiting"
         await rt2.answer_review(n, AnswerReviewRequest(note="go on"))
         try:
-            await wait_for(lambda: h.record(n).status in ("succeeded", "failed"), timeout=8)
+            await wait_for(lambda: h.record(n).status in ("succeeded", "failed"), timeout=30)
         except TimeoutError:
             raise AssertionError((h.record(n).status, [(s.node_name, s.status) for s in h.record(n).steps], rt2._run_tasks, rt2.status()))
         assert h.record(n).status == "succeeded", h.record(n).error
@@ -642,7 +642,7 @@ def test_cancel_while_the_run_parks_is_not_lost(tmp_path):
         await wait_for(lambda: h.record(n).status == "waiting")
         assert h.rt._run_tasks  # the parked executor is still flushing its comment
         await h.rt.move_issue(n, MoveIssueRequest(to="backlog"))
-        await wait_for(lambda: not h.rt._run_tasks, timeout=10)
+        await wait_for(lambda: not h.rt._run_tasks, timeout=30)
         rec = h.record(n)
         assert rec.status == "cancelled" and rec.waiting_step is None
         assert next(s for s in rec.steps if s.node_name == "Planner questions").status == "cancelled"
