@@ -142,3 +142,33 @@ def test_github_failure_keeps_it_pending(client, monkeypatch):
     monkeypatch.setattr(remote, "create_issue", boom)
     assert client.post(f"{R}/follow-ups/{i}/ticket").status_code == 502
     assert [x["id"] for x in client.get(f"{R}/follow-ups").json()] == [i]
+
+
+def test_failure_before_issue_exists_keeps_it_pending(client, monkeypatch):
+    from fastapi import HTTPException
+
+    from mifal.api import follow_up_routes
+
+    i = seed(client)
+
+    async def no_github(*a, **k):
+        raise HTTPException(409, "no GitHub remote")
+
+    monkeypatch.setattr(follow_up_routes, "create_ticket", no_github)
+    assert client.post(f"{R}/follow-ups/{i}/ticket").status_code == 409
+    assert [x["id"] for x in client.get(f"{R}/follow-ups").json()] == [i]
+
+
+def test_late_non_http_failure_keeps_ticket_claim(client, monkeypatch):
+    from mifal.api import follow_up_routes
+
+    i = seed(client)
+
+    async def late(*a, **k):
+        raise RuntimeError("sync failed after the issue was created")
+
+    monkeypatch.setattr(follow_up_routes, "create_ticket", late)
+    with pytest.raises(RuntimeError):
+        client.post(f"{R}/follow-ups/{i}/ticket")
+    assert client.get(f"{R}/follow-ups").json() == []
+    assert rows(ctx_of(client).engine)[0].status == "ticket"
