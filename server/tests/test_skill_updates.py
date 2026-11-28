@@ -10,7 +10,7 @@ from sqlmodel import Session
 from test_api_integration import live  # noqa: F401  (fixture)
 from test_run_chat import _failed_run
 from test_skill_runner import _add_skill, _home, _spy, _ticket, _usage
-from test_skill_scopes import approve, put
+from test_skill_scopes import R as rule, approve, put
 from test_skills import GH, SKILL_A, TIDY_FILES, client, fake_agents, gh, home_of, make_claude_home  # noqa: F401
 
 from mifal import home as home_mod
@@ -166,7 +166,11 @@ def test_apply_makes_version_2_keeps_settings_and_needs_approval_again(client, g
         assert skills_mod.needs_approval(s.get(SkillRow, "tidy-notes"))
     # still active (chats keep the approved version) but a new On rule needs the approval again
     assert "tidy-notes" in [a.skill.id for a in skills_mod.active_for(h, "a", "run")]
-    assert put(client, "tidy-notes", [G_ON]).status_code == 409
+    # an On rule that is already stored keeps saving (with other places added); a new On rule is refused
+    assert put(client, "tidy-notes", [G_ON, rule("off")]).status_code == 200
+    assert put(client, "tidy-notes", [G_ON, rule("on")]).status_code == 409
+    assert put(client, "tidy-notes", [rule("on")]).status_code == 409
+    assert put(client, "tidy-notes", [G_ON]).status_code == 200
     assert approve(client, "tidy-notes", ["WebSearch"], version=1).status_code == 409  # the old version is stale
     assert approve(client, "tidy-notes", ["WebSearch"], version=2).status_code == 200
     assert client.get("/api/skills/tidy-notes").json()["approved_version"] == 2

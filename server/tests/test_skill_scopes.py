@@ -124,7 +124,8 @@ def test_new_version_needs_approval_again_but_the_approved_one_stays_active(clie
         s.add(row)
         s.commit()
     assert "tidy" in active_ids(client)  # chats keep using the approved version (#141)
-    assert put(client, "tidy", [G_ON]).status_code == 409
+    assert put(client, "tidy", [G_ON]).status_code == 200  # an On rule that already exists keeps saving
+    assert put(client, "tidy", [G_ON, R("on")]).status_code == 409  # a new one needs the approval
 
 
 def test_put_replaces_and_validates(client):

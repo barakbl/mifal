@@ -60,7 +60,7 @@ risk flags, the file list, and the extra tools the skill asks for. You tick the 
 
 `POST /skills/{id}/approve` with `{allowed_tools, version}` saves the ticked tools on the skill (`allowed_tools`) with
 `approved_at` and `approved_version`. The version must be the skill's current one (409 `skill_version_mismatch`
-otherwise). A **new version** needs approval again (see "Updates, versions, usage and cost"): until then chats keep running the approved version, and a new On rule is refused. Tools
+otherwise). A **new version** needs approval again (see "Updates, versions, usage and cost"): until then chats keep running the approved version, and a place that is not already On cannot be turned On. Tools
 outside the fixed list are refused (422). The built-in Grill me is seeded as approved with no extra tools.
 
 ## Snapshots and pins
@@ -182,7 +182,7 @@ The New ticket chat, the workflow editor chat and the run chat ask `GET /skills/
 - **Approved version vs current version.** Chats run the **approved** version (`approved_version`). After an update (or a
   rollback to another version) `current_version` is ahead of it, and the skill needs the enable review again: the detail shows
   "Chats keep using vN until you approve vM" and an **Approve update** button (the enable review, with the tools already
-  allowed ticked). Until then the skill stays active on its approved version, but a new On rule is refused (409
+  allowed ticked). Until then the skill stays active on its approved version, but a rule that is not already On is refused (409
   `skill_not_approved`). `skill_usage.version` is the version that ran.
 - **Versions and rollback.** Older versions stay in the list with their pin. **Roll back** makes an older version the current
   one (its summary is made again). If it is the approved version nothing more is needed; otherwise it needs approval first, like

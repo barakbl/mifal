@@ -848,9 +848,11 @@ def put_rules(home: Home, skill_id: str, rules: list[SkillRule]) -> list[SkillRu
         raise SkillError("two rules for the same place")
     with _store_lock, Session(home_engine(home)) as s:
         row = _get_row(s, skill_id)
-        if any(r.state == "on" for r in rules) and needs_approval(row):
+        existing = list(s.exec(select(SkillRuleRow).where(SkillRuleRow.skill_id == skill_id)).all())
+        already_on = {(o.scope, o.repo or "", o.chat_type or "") for o in existing if o.state == "on"}
+        if needs_approval(row) and any(r.state == "on" and k not in already_on for r, k in zip(rules, keys)):
             raise SkillNotApproved(skill_id)
-        for old in s.exec(select(SkillRuleRow).where(SkillRuleRow.skill_id == skill_id)).all():
+        for old in existing:
             s.delete(old)
         s.flush()
         for r in rules:

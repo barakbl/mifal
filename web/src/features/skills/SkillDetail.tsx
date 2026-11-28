@@ -69,11 +69,12 @@ function Field({ label, htmlFor, hint, children }: { label: string; htmlFor?: st
 function UpdateSection({ skill, onReview }: { skill: SkillDetailData; onReview: () => void }) {
   const check = useCheckSkillUpdates()
   const status = useSkillUpdateStatus()[skill.id]
+  const [checkedAt, setCheckedAt] = useState<Date | null>(null)
   return (
     <section aria-labelledby="skill-update-h" className="space-y-2" data-testid="skill-update-section">
       <h3 id="skill-update-h" className="text-sm font-medium">Updates</h3>
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" variant="outline" className="max-md:h-11" disabled={check.isPending} onClick={() => check.mutate([skill.id])} data-testid="skill-check-update">
+        <Button type="button" variant="outline" className="max-md:h-11" disabled={check.isPending} onClick={() => check.mutate([skill.id], { onSuccess: () => setCheckedAt(new Date()) })} data-testid="skill-check-update">
           <RefreshCwIcon className={cn(check.isPending && 'animate-spin')} /> {check.isPending ? 'Checking…' : 'Check for updates'}
         </Button>
         {status?.status === 'available' && (
@@ -82,7 +83,7 @@ function UpdateSection({ skill, onReview }: { skill: SkillDetailData; onReview: 
             <Button type="button" className="max-md:h-11" onClick={onReview} data-testid="skill-review-update">Review update</Button>
           </>
         )}
-        {status?.status === 'up_to_date' && <span className="text-sm text-muted-foreground" data-testid="skill-up-to-date">Up to date</span>}
+        {status?.status === 'up_to_date' && <span className="text-sm text-muted-foreground" data-testid="skill-up-to-date">Up to date{checkedAt ? ` · checked ${checkedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}</span>}
         {status?.status === 'error' && <span role="alert" className="text-sm text-destructive" data-testid="skill-update-failed">{status.error ?? 'The check failed.'}</span>}
       </div>
     </section>
@@ -163,7 +164,7 @@ function Editor({ skill, onDeleted, updatesOn, onReview, onApprove }: { skill: S
           <p className="mt-0.5 text-xs text-muted-foreground">
             {skill.builtin ? 'Built in' : `Version ${skill.current_version}`}
             {skill.pin && <> · <span className="font-mono" title={skill.pin}>{skill.pin.slice(0, 10)}</span></>}
-            {' · Inactive'}
+            {!skill.builtin && ` · ${skill.active ? 'Active' : 'Inactive'}`}
           </p>
         </div>
       </div>
@@ -271,17 +272,21 @@ export function SkillDetail({ id, onDeleted }: { id: string; onDeleted: () => vo
   if (query.isError) return <LoadError title="Could not load the skill" error={query.error} onRetry={() => void query.refetch()} retrying={query.isFetching} testId="skill-error" />
   if (query.isPending) return <div className="space-y-3" aria-busy="true" aria-label="Loading the skill"><Skeleton className="h-10 w-2/3" /><Skeleton className="h-40 w-full" /></div>
   const skill = query.data
-  if (view === 'update') return <UpdateReview skillId={skill.id} label={skill.label} onClose={() => setView('detail')} />
-  if (view === 'approve') {
-    return (
-      <EnableReviewDialogBody
-        skill={skill} busy={approve.isPending} onCancel={() => setView('detail')} approveLabel={`Approve v${skill.current_version}`}
-        initialTools={skill.allowed_tools as SkillExtraTool[]}
-        onApprove={(tools) => approve.mutate({ id: skill.id, body: { allowed_tools: tools, version: skill.current_version } }, {
-          onSuccess: () => { toast.success(`Version ${skill.current_version} approved`); setView('detail') },
-        })}
-      />
-    )
-  }
-  return <Editor key={`${skill.id}-${skill.updated_at}`} skill={skill} onDeleted={onDeleted} updatesOn={updatesOn} onReview={() => setView('update')} onApprove={() => setView('approve')} />
+  const editor = <Editor key={`${skill.id}-${skill.updated_at}`} skill={skill} onDeleted={onDeleted} updatesOn={updatesOn} onReview={() => setView('update')} onApprove={() => setView('approve')} />
+  // The editor stays mounted (hidden) while a review is open, so unsaved edits survive Cancel.
+  return (
+    <>
+      <div hidden={view !== 'detail'}>{editor}</div>
+      {view === 'update' && <UpdateReview skillId={skill.id} label={skill.label} onClose={() => setView('detail')} />}
+      {view === 'approve' && (
+        <EnableReviewDialogBody
+          skill={skill} busy={approve.isPending} onCancel={() => setView('detail')} approveLabel={`Approve v${skill.current_version}`}
+          initialTools={skill.allowed_tools as SkillExtraTool[]}
+          onApprove={(tools) => approve.mutate({ id: skill.id, body: { allowed_tools: tools, version: skill.current_version } }, {
+            onSuccess: () => { toast.success(`Version ${skill.current_version} approved`); setView('detail') },
+          })}
+        />
+      )}
+    </>
+  )
 }

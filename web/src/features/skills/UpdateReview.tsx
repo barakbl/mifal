@@ -5,6 +5,7 @@ import { LoadError } from '@/features/settings/layout'
 import type { SkillFileDiff, SkillUpdatePreview } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { TriangleAlertIcon } from 'lucide-react'
+import { useMemo } from 'react'
 import { useApplySkillUpdate, useSkillUpdatePreview } from './hooks'
 import { sideBySide, type SideRow } from './lineDiff'
 
@@ -14,6 +15,8 @@ function Cell({ side, tone }: { side: SideRow['left']; tone: 'del' | 'add' | 'sa
   return (
     <div className={cn('flex min-w-0 gap-2 px-2', tone === 'del' && 'bg-red-500/10', tone === 'add' && 'bg-emerald-500/10', !side && 'bg-muted/30')}>
       <span aria-hidden className="w-7 shrink-0 select-none text-right text-muted-foreground/70">{side?.n ?? ''}</span>
+      <span aria-hidden className="w-3 shrink-0 select-none font-bold">{side && tone === 'del' ? '−' : side && tone === 'add' ? '+' : ''}</span>
+      {side && tone !== 'same' && <span className="sr-only">{tone === 'del' ? 'Removed: ' : 'Added: '}</span>}
       <span className="min-w-0 whitespace-pre-wrap break-all">{side?.text ?? ''}</span>
     </div>
   )
@@ -21,7 +24,7 @@ function Cell({ side, tone }: { side: SideRow['left']; tone: 'del' | 'add' | 'sa
 
 /** One changed file, old text on the left and new on the right (stacked on a phone). */
 export function FileDiff({ file }: { file: SkillFileDiff }) {
-  const rows = file.binary ? [] : sideBySide(file.old ?? '', file.new ?? '')
+  const rows = useMemo(() => (file.binary ? [] : sideBySide(file.old ?? '', file.new ?? '')), [file.binary, file.old, file.new])
   return (
     <details open={file.status !== 'changed' || rows.length < 80} className="rounded-lg border" data-testid="update-file" data-path={file.path}>
       <summary className="flex min-h-11 cursor-pointer items-center gap-2 px-3 py-2 text-sm md:min-h-0">
@@ -91,6 +94,7 @@ export function UpdateReview({ skillId, label, onClose }: { skillId: string; lab
           <UpdateSummary preview={q.data} />
           <section aria-labelledby="update-files-h" className="space-y-2">
             <h3 id="update-files-h" className="text-sm font-medium">Changed files ({q.data.files.length})</h3>
+            {q.data.files.length === 0 && <p className="text-sm text-muted-foreground" data-testid="update-no-files">No file changes.</p>}
             {q.data.files.map((f) => <FileDiff key={f.path} file={f} />)}
           </section>
         </>
