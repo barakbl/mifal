@@ -429,3 +429,42 @@ def test_thirty_days_across_repos_is_fast(client, two):
     elapsed = time.perf_counter() - began
     assert r.status_code == 200 and r.json()["truncated"] is True
     assert elapsed < 1.0, elapsed  # the spec is 300 ms on a real machine; keep slack for a loaded CI box
+
+
+def _stage(n: int, status: str, start: str, end: str | None, cost: float = 0.0, pr: int = 7, run_seq: int = 1) -> dict:
+    steps = [
+        {"name": "Rebase", "status": "succeeded", "detail": "Rebased.", "started_at": start, "finished_at": start},
+        {"name": "Checks", "status": status, "detail": "why",
+         "started_at": start, "finished_at": end},
+    ]
+    return {"status": status, "pr": pr, "head": "abc", "category": None, "detail": "", "cost_usd": cost,
+            "tokens": {"input": 10, "output": 5, "cache_read": 0, "cache_write": 0}, "started_at": start,
+            "finished_at": end, "run_seq": run_seq, "steps": steps, "resolve_dirs": ["merge/resolve-1"]}
+
+
+def test_merge_stages_are_segments_on_the_lane_and_their_cost_counts_but_they_are_not_runs(client, two):
+    a, _ = two
+    mk(a, "1", 1, "succeeded", t(9), t(9, 13), cost=1.0)
+    paths = RuntimePaths(a.project)
+    merge_manager.write_stage_file(paths, "1", 1, _stage(1, "failed", t(10), t(10, 2), cost=0.08))
+    merge_manager.write_stage_file(paths, "1", 2, _stage(2, "running", t(11), None))
+    d = dash(client)
+    [lane] = d["lanes"]
+    assert [(s["n"], s["status"]) for s in lane["stages"]] == [(1, "failed"), (2, "running")]
+    assert lane["stages"][0]["steps"][1]["finished_at"] == t(10, 2) and lane["running"] is True
+    k = d["kpis"]["current"]
+    assert k["cost_usd"] == pytest.approx(1.08) and k["tokens"]["input"] == 20
+    assert k["finished"] == 1 and k["succeeded"] == 1 and k["success_pct"] == 100.0  # a stage is not a run
+    role = {r["key"]: r for r in d["breakdowns"]["by_role"]}
+    assert role["merge"]["cost_usd"] == pytest.approx(0.08) and role["merge"]["count"] == 2
+    assert {r["key"]: r["cost_usd"] for r in d["breakdowns"]["by_repo"]}["test"] == pytest.approx(1.08)
+    assert {r["key"]: r["count"] for r in d["breakdowns"]["by_repo"]}["test"] == 1
+    assert sum(x["cost_usd"] for x in d["series"]) == pytest.approx(1.08)
+
+
+def test_a_stage_outside_the_window_is_not_on_the_lane(client, two):
+    a, _ = two
+    mk(a, "1", 1, "succeeded", t(9), t(9, 13), cost=1.0)
+    merge_manager.write_stage_file(RuntimePaths(a.project), "1", 1, _stage(1, "succeeded", t(1), t(1, 2), cost=0.5))
+    d = dash(client)
+    assert d["lanes"][0]["stages"] == [] and d["kpis"]["current"]["cost_usd"] == pytest.approx(1.0)

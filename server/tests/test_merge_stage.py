@@ -121,7 +121,8 @@ def test_a_conflict_is_rebased_tested_force_pushed_and_merged(live, stage_env):
     assert merge(live, 301) == {301: "merged"}
 
     assert state_of(live, pr) == "merged"
-    assert [s["name"] for s in stage(live, 301)["steps"]] == ["Rebase", "Tests", "Push", "Checks", "Merge"]
+    assert [s["name"] for s in stage(live, 301)["steps"]] == [
+        "Rebase", "Resolve conflict (Coder)", "Tests", "Push", "Checks", "Merge"]
     assert len(resolver.requests) == 1 and resolver.requests[0].role == "coder"
     assert "README.md" in resolver.requests[0].prompt
     # only the tests of the PR's files (test_feature.py imports feature.py; test_other.py is itself changed), not the
@@ -244,6 +245,65 @@ def test_stages_left_running_by_a_stopped_server_are_marked_failed(live):
     assert merge_manager.interrupt_stages(engine) == [77]
     assert merge_manager.stage_records(engine)[77]["status"] == "failed"
     assert merge_manager.merge_states(engine)[77] == "merge_failed"
+
+
+def stage_files(live, number: int) -> list[merge_stage.mm.MergeStageRecord]:
+    return merge_manager.list_stages(RuntimePaths(ctx_of(live).project), str(number))
+
+
+def test_every_stage_is_kept_in_a_file_with_timed_steps_cost_and_the_conflict_rounds(live, stage_env):
+    conflicting_pr(live, 311)
+    resolver = Resolver("# demo\nfrom main\nfrom the branch\n")
+    set_resolver(live, resolver)
+    assert merge(live, 311) == {311: "merged"}
+
+    [rec] = stage_files(live, 311)
+    assert rec.n == 1 and rec.status == "succeeded" and rec.pr and rec.head and rec.run_seq == 1
+    assert rec.started_at and rec.finished_at and rec.finished_at >= rec.started_at
+    assert rec.cost_usd == pytest.approx(0.01) and rec.resolve_dirs == ["merge/resolve-1"]
+    assert [s.name for s in rec.steps] == ["Rebase", "Resolve conflict (Coder)", "Tests", "Push", "Checks", "Merge"]
+    assert all(s.started_at and s.finished_at and s.status == "succeeded" for s in rec.steps)
+    assert stage(live, 311)["n"] == 1  # the board's latest-stage view points at the file
+    assert (RuntimePaths(ctx_of(live).project).merge_dir("311") / "resolve-1").is_dir()
+
+
+def test_a_retry_keeps_the_failed_stage_next_to_the_new_one(live, stage_env):
+    conflicting_pr(live, 312)
+    set_resolver(live, Resolver(None))  # the Coder resolves nothing: the stage fails
+    assert merge(live, 312) == {312: "merge_failed"}
+    [first] = stage_files(live, 312)
+    assert first.status == "failed" and first.category == "conflict" and first.finished_at
+    assert all(s.status != "running" and s.finished_at for s in first.steps)
+
+    set_resolver(live, Resolver("# demo\nfrom main\nfrom the branch\n"))
+    assert merge(live, 312) == {312: "merged"}
+    one, two = stage_files(live, 312)
+    assert (one.n, one.status, two.n, two.status) == (1, "failed", 2, "succeeded")
+    assert stage(live, 312)["n"] == 2 and stage(live, 312)["status"] == "succeeded"
+
+
+def test_an_interrupted_stage_is_closed_in_its_file_too(live):
+    ctx = ctx_of(live)
+    paths = RuntimePaths(ctx.project)
+    record = {"status": "running", "pr": 5, "head": "x", "detail": "", "n": 1, "started_at": "2026-06-01T10:00:00+00:00",
+              "steps": [{"name": "Rebase", "status": "succeeded", "detail": "", "started_at": "2026-06-01T10:00:00+00:00",
+                         "finished_at": "2026-06-01T10:00:01+00:00"},
+                        {"name": "Checks", "status": "running", "detail": "", "started_at": "2026-06-01T10:00:01+00:00",
+                         "finished_at": None}]}
+    merge_manager.write_stage(ctx.engine, 78, record)
+    merge_manager.write_stage_file(paths, "78", 1, record)
+    assert merge_manager.interrupt_stages(ctx.engine, paths) == [78]
+    [rec] = merge_manager.list_stages(paths, "78")
+    assert rec.status == "failed" and rec.category == "error" and rec.finished_at
+    assert [(s.status, bool(s.finished_at)) for s in rec.steps] == [("succeeded", True), ("failed", True)]
+
+
+def test_an_unreadable_stage_file_is_skipped(live):
+    paths = RuntimePaths(ctx_of(live).project)
+    merge_manager.write_stage_file(paths, "79", 1, {"status": "failed", "pr": 5})
+    (paths.merge_stages_dir("79") / "2.json").write_text("{not json")
+    assert [s.n for s in merge_manager.list_stages(paths, "79")] == [1]
+    assert merge_manager.next_stage_number(paths, "79") == 3
 
 
 def verified_of(live, number: int) -> str | None:

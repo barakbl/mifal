@@ -1,5 +1,5 @@
 // Timeline geometry. Pure functions: time <-> pixels, bar rectangles, axis ticks, zoom, windowed rows, mobile grouping.
-import type { DashLane, DashRun } from '@/lib/api/types'
+import type { DashLane, DashRun, MergeStageRecord, MergeStageStep } from '@/lib/api/types'
 
 export const MIN = 60_000
 export const HOUR = 3_600_000
@@ -68,6 +68,35 @@ export function barRect(run: DashRun, now: number, v: View): BarRect {
   const [start, end] = runSpan(run, now)
   const x = xOf(start, v)
   return { x, w: Math.max(MIN_BAR_PX, xOf(end, v) - x), start, end, live: !run.finished_at && isOpen(run) }
+}
+
+/** A merge stage as [startMs, endMs]; a running stage ends at `now`. */
+export function stageSpan(stage: MergeStageRecord, now: number): [number, number] {
+  const start = ts(stage.started_at) || now
+  const fin = ts(stage.finished_at)
+  return [start, Math.max(start, Number.isNaN(fin) ? now : fin)]
+}
+
+export const isStageOpen = (stage: Pick<MergeStageRecord, 'status'>) => stage.status === 'running'
+
+export function stageRect(stage: MergeStageRecord, now: number, v: View): BarRect {
+  const [start, end] = stageSpan(stage, now)
+  const x = xOf(start, v)
+  return { x, w: Math.max(MIN_BAR_PX, xOf(end, v) - x), start, end, live: isStageOpen(stage) }
+}
+
+/** The steps of a stage as fractions of its bar (a step without a start is dropped; a running step ends at `now`). */
+export function stageStepFractions(stage: MergeStageRecord, now: number): { step: MergeStageStep; left: number; width: number }[] {
+  const [start, end] = stageSpan(stage, now)
+  const len = end - start
+  const out = []
+  for (const step of stage.steps) {
+    if (!step.started_at) continue
+    const a = Math.max(start, Date.parse(step.started_at))
+    const b = Math.min(end, step.finished_at ? Date.parse(step.finished_at) : now)
+    out.push({ step, left: len > 0 ? (a - start) / len : 0, width: len > 0 ? Math.max(0, b - a) / len : 1 })
+  }
+  return out
 }
 
 /** The waited-for-you parts of a run as [startMs, endMs]. Review steps give their exact interval; without them the

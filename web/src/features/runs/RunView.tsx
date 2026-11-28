@@ -10,6 +10,7 @@ import { ActivityFeed } from './ActivityFeed'
 import { scrollToStep } from './common'
 import { FlowStrip } from './FlowStrip'
 import { useRun, useRunList } from './hooks'
+import { MergeSection } from './MergeSection'
 import { buildFlow, defaultExpanded, stepHash, stepIdFromHash } from './lib/model'
 import { RunChat } from './RunChat'
 import { ResearchDocument } from './ResearchDocument'
@@ -105,6 +106,12 @@ function RunViewInner({ ticket, seq, onSelectSeq }: RunViewProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loc.key, loc.hash])
 
+  // a link to `#merge` (the dashboard's merge segments) scrolls to the Merge section once it exists
+  const hasMerge = (detail?.merge_stages?.length ?? 0) > 0
+  useEffect(() => {
+    if (hasMerge && loc.hash === '#merge') window.setTimeout(() => document.getElementById('merge')?.scrollIntoView({ block: 'start' }), 50)
+  }, [hasMerge, loc.hash])
+
   const flow = useMemo(() => (detail ? buildFlow(detail.columns, detail.record.steps, detail.workflow) : []), [detail])
 
   if (run.isPending) return <RunSkeleton />
@@ -149,6 +156,7 @@ function RunViewInner({ ticket, seq, onSelectSeq }: RunViewProps) {
           <ActivityFeed ticket={ticket} seq={seq} />
         </TabsContent>
       </Tabs>
+      {detail.merge_stages && detail.merge_stages.length > 0 && <MergeSection ticket={ticket} seq={seq} stages={detail.merge_stages} />}
     </div>
   )
 }

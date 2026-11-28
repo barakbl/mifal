@@ -65,6 +65,13 @@ class RuntimePaths:
     def run_dir(self, ticket: str, seq: int) -> Path:
         return self.runs_dir(ticket) / str(seq)
 
+    def merge_dir(self, ticket: str) -> Path:
+        """The merge stage's files: `stages/<n>.json` and the Coder's `resolve-<k>/` rounds (docs/merge-stage.md)."""
+        return self.ticket_dir(ticket) / "merge"
+
+    def merge_stages_dir(self, ticket: str) -> Path:
+        return self.merge_dir(ticket) / "stages"
+
     def run_json(self, ticket: str, seq: int) -> Path:
         return self.run_dir(ticket, seq) / "run.json"
 

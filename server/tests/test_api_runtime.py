@@ -302,6 +302,34 @@ def run(api, project, engine):
     return steps
 
 
+def test_run_detail_lists_the_merge_stages_of_its_pr_and_serves_the_conflict_trace(api, project, engine):
+    from mifal import merge_manager
+    from mifal.schemas import PrRef
+
+    write_run(project, engine, "43", 1, status="succeeded", pr=PrRef(number=9, url="u"))
+    write_run(project, engine, "43", 2, status="succeeded")  # no PR: no stages
+    paths = RuntimePaths(project)
+    stage = {"status": "failed", "pr": 9, "head": "abc", "detail": "x", "run_seq": 1, "resolve_dirs": ["merge/resolve-1"],
+             "started_at": "2026-06-01T10:00:00+00:00", "finished_at": "2026-06-01T10:05:00+00:00", "cost_usd": 0.08,
+             "steps": [{"name": "Rebase", "status": "failed", "detail": "no", "started_at": "2026-06-01T10:00:00+00:00",
+                        "finished_at": "2026-06-01T10:05:00+00:00"}]}
+    merge_manager.write_stage_file(paths, "43", 1, stage)
+    merge_manager.write_stage_file(paths, "43", 2, {**stage, "status": "succeeded", "resolve_dirs": []})
+    merge_manager.write_stage_file(paths, "43", 3, {**stage, "run_seq": 5})  # another run's PR
+    body = api.get(f"{R}/runs/43/1").json()
+    assert [(s["n"], s["status"], s["cost_usd"]) for s in body["merge_stages"]] == [(1, "failed", 0.08), (2, "succeeded", 0.08)]
+    assert body["merge_stages"][0]["steps"][0]["finished_at"] == "2026-06-01T10:05:00+00:00"
+    assert api.get(f"{R}/runs/43/2").json()["merge_stages"] == []
+
+    trace = paths.ticket_dir("43") / "merge" / "resolve-1"
+    trace.mkdir(parents=True)
+    (trace / "trace.jsonl").write_text("")
+    ok = api.get(f"{R}/runs/43/1/merge/1/resolve/1/trace")
+    assert ok.status_code == 200 and ok.json()["entries"] == [] and ok.json()["done"] is True
+    assert api.get(f"{R}/runs/43/1/merge/2/resolve/1/trace").status_code == 404  # that stage had no round 1
+    assert api.get(f"{R}/runs/43/1/merge/3/resolve/1/trace").status_code == 404  # not this run's stage
+
+
 def test_list_runs(api, run):
     assert {(r["ticket"], r["seq"]) for r in api.get(f"{R}/runs").json()} == {("42", 1), ("explore", 1)}
     assert [r["ticket"] for r in api.get(f"{R}/runs?ticket=42").json()] == ["42"]

@@ -297,7 +297,7 @@ class Runtime:
                 self._lock_info = info
                 from .. import merge_manager  # local: merge_manager -> board -> this module
 
-                if merge_manager.interrupt_stages(self.engine):  # stages that died with the last server
+                if merge_manager.interrupt_stages(self.engine, self.paths):  # stages that died with the last server
                     self.bus.board()
                 await asyncio.to_thread(self.index.reindex)
                 recover_interrupted(self.paths, self.index)

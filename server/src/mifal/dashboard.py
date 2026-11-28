@@ -1,7 +1,9 @@
 """GET /api/dashboard: one cross-repo aggregate of runs (docs/dashboard.md).
 
-Everything but the step segments comes from the `runs` index (no run folder is read); `run.json` is opened only for
-the runs of the lanes that are returned."""
+Everything but the step segments and the merge stages comes from the `runs` index; `run.json` is opened only for the
+runs of the lanes that are returned. The merge stages (`merge/stages/<n>.json`, docs/merge-stage.md) are read for the
+tickets that have a run in the window: they are drawn after the runs of their lane and their Coder cost is added to the
+totals. A stage is not a run, so it never counts in the success numbers."""
 
 from __future__ import annotations
 
@@ -19,6 +21,7 @@ from sqlalchemy import or_
 from sqlmodel import Session, col, func, select
 
 from . import home as home_mod
+from . import merge_manager
 from .db import IssueRow, RunRow
 from .runtime.paths import RuntimePaths
 from .runtime.runindex import is_review_run
@@ -37,6 +40,7 @@ from .schemas import (
     DashRun,
     DashStep,
     DashWorkflow,
+    MergeStageRecord,
     TokenUsage,
 )
 from .util import iso
@@ -124,6 +128,19 @@ def _start_of(r: RunRow) -> datetime | None:
 def _activity(r: RunRow) -> datetime | None:
     """When the run counts for the windowed totals: its finish, or its start while it is unfinished."""
     return _dt(r.finished_at) or _start_of(r)
+
+
+def _stage_start(st: MergeStageRecord) -> datetime | None:
+    return _dt(st.started_at)
+
+
+def _stage_activity(st: MergeStageRecord) -> datetime | None:
+    """When a stage counts for the windowed totals: its finish, or its start while it runs (like a run)."""
+    return _dt(st.finished_at) or _stage_start(st)
+
+
+def _stage_cost_in(stages: list[MergeStageRecord], lo: datetime, hi: datetime) -> list[MergeStageRecord]:
+    return [st for st in stages if (a := _stage_activity(st)) is not None and lo <= a <= hi]
 
 
 @dataclass
@@ -218,7 +235,7 @@ def _live(ctx: RepoContext, q: DashQuery) -> DashLive:
 
 def _kpi_window(
     lo: datetime, hi: datetime, rows: list[_Row], pr_rows: list[tuple[RepoContext, RunRow]],
-    first_starts: dict[tuple[str, int], datetime],
+    first_starts: dict[tuple[str, int], datetime], stages: list[MergeStageRecord] | None = None,
 ) -> DashKpiWindow:
     k = DashKpiWindow(from_=iso(lo), to=iso(hi))
     tokens = TokenUsage()
@@ -243,6 +260,12 @@ def _kpi_window(
             k.billing_api += 1
         elif run.billing == "subscription":
             k.billing_subscription += 1
+    for st in _stage_cost_in(stages or [], lo, hi):  # the Coder's conflict fix: spend, not a run
+        k.cost_usd += st.cost_usd
+        tokens.input += st.tokens.input
+        tokens.output += st.tokens.output
+        tokens.cache_read += st.tokens.cache_read
+        tokens.cache_write += st.tokens.cache_write
     k.tokens = tokens
     done = k.succeeded + k.failed
     k.success_pct = round(100 * k.succeeded / done, 1) if done else None
@@ -305,6 +328,10 @@ def _read_step_costs(paths: RuntimePaths, ticket: str, seq: int) -> list[tuple[s
     ]
 
 
+def _read_stages(ctx: RepoContext, ticket: str) -> list[MergeStageRecord]:
+    return merge_manager.list_stages(RuntimePaths(ctx.project), ticket)
+
+
 def _titles(ctx: RepoContext, numbers: set[int]) -> dict[int, tuple[str, str]]:
     if not numbers:
         return {}
@@ -338,11 +365,19 @@ def build_dashboard(hub: Hub, q: DashQuery) -> DashboardResponse:
             t = types.get(meta.type)
             workflows[(ctx.id, meta.id)] = DashWorkflow(id=meta.id, name=meta.name, color=t.color if t else "")
 
+    # merge stages of the tickets that have a run in the (current or previous) window
+    stage_keys = sorted({(r.repo.id, r.run.ticket) for r in rows if r.run.kind != "explore" and r.run.ticket.isdigit()})
+    ctx_of = {c.id: c for c in contexts}
+    with ThreadPoolExecutor(max_workers=_STEP_READERS) as pool:
+        read = list(pool.map(lambda k: _read_stages(ctx_of[k[0]], k[1]), stage_keys))
+    stages_of: dict[tuple[str, str], list[MergeStageRecord]] = {k: v for k, v in zip(stage_keys, read) if v}
+    all_stages = [st for v in stages_of.values() for st in v]
+
     current = [r for r in rows if r.end is None or r.end >= q.from_]
     kpis = DashKpis(
         live=live,
-        current=_kpi_window(q.from_, q.to, rows, pr_rows, first_starts),
-        previous=_kpi_window(prev_from, q.from_, rows, pr_rows, first_starts),
+        current=_kpi_window(q.from_, q.to, rows, pr_rows, first_starts, all_stages),
+        previous=_kpi_window(prev_from, q.from_, rows, pr_rows, first_starts, all_stages),
     )
 
     # ---- lanes
@@ -382,14 +417,17 @@ def build_dashboard(hub: Hub, q: DashQuery) -> DashboardResponse:
         title, url = ("Repo exploration", None) if explore else titles[repo_id].get(number or -1, ("", None))
         if not explore and not title:
             title = f"#{number}" if number is not None else latest.ticket
+        lane_stages = [st for st in stages_of.get((repo_id, key), []) if _stage_overlaps(st, q)]
         wf = workflows.get((repo_id, latest.workflow_id or ""), DashWorkflow(id=latest.workflow_id)) \
             if not explore else DashWorkflow()
         lanes.append(DashLane(
             key=f"{repo_id}:{key}", repo=repo_id, repo_name=ctx.name, workflow=wf, explore=explore,
             issue_number=number, title=title, url=url or None,
-            running=any(r.run.status == "running" for r in rs),
-            last_activity=iso(max(r.activity or r.start or q.from_ for r in rs)),
+            running=any(r.run.status == "running" for r in rs) or any(st.status == "running" for st in lane_stages),
+            last_activity=iso(max([r.activity or r.start or q.from_ for r in rs]
+                                  + [a for st in lane_stages if (a := _stage_activity(st)) is not None])),
             runs=[_dash_run(r.run, steps_of[id(r)], releases.get(id(r))) for r in rs],
+            stages=lane_stages,
         ))
 
     # ---- series: per local day, by the day the run finished (or started while unfinished)
@@ -410,6 +448,11 @@ def build_dashboard(hub: Hub, q: DashQuery) -> DashboardResponse:
         else:
             d.other += 1
         d.cost_usd = round(d.cost_usd + r.run.cost_usd, 6)
+    for st in _stage_cost_in(all_stages, q.from_, q.to):
+        a = _stage_activity(st)
+        d = days.get(a.astimezone(q.tz).date()) if a is not None else None
+        if d is not None:
+            d.cost_usd = round(d.cost_usd + st.cost_usd, 6)
 
     # ---- breakdowns
     in_window = [r for r in rows if r.activity is not None and q.from_ <= r.activity <= q.to]
@@ -420,6 +463,14 @@ def build_dashboard(hub: Hub, q: DashQuery) -> DashboardResponse:
             row.count += 1
             row.cost_usd = round(row.cost_usd + cost, 6)
             row.duration_ms += dur
+    for _, rs in shown:  # merge stages: one `merge` entry (the Coder's conflict fixes and the wait for the checks)
+        if rs[0].run.kind == "explore":
+            continue
+        for st in _stage_cost_in(stages_of.get((rs[0].repo.id, rs[0].run.ticket), []), q.from_, q.to):
+            row = by_role.setdefault("merge", DashBreakdownRow(key="merge", label="merge"))
+            row.count += 1
+            row.cost_usd = round(row.cost_usd + st.cost_usd, 6)
+            row.duration_ms += _stage_ms(st)
     by_repo: dict[str, DashBreakdownRow] = {}
     by_board: dict[str, DashBreakdownRow] = {}
     reasons: dict[str, int] = defaultdict(int)
@@ -436,6 +487,20 @@ def build_dashboard(hub: Hub, q: DashQuery) -> DashboardResponse:
             row.duration_ms += run.duration_ms or 0
         if run.status == "failed":
             reasons[run.error_reason or "unknown"] += 1
+    latest_row: dict[tuple[str, str], _Row] = {}
+    for r in sorted(rows, key=lambda r: r.run.seq):
+        latest_row[(r.repo.id, r.run.ticket)] = r
+    for key, stage_list in stages_of.items():
+        r = latest_row[key]
+        for st in _stage_cost_in(stage_list, q.from_, q.to):  # the cost and time, not the count: it is not a run
+            for table, tkey, label in (
+                (by_repo, r.repo.id, r.repo.name),
+                (by_board, f"{r.repo.id}:{r.run.workflow_id or 'explore'}",
+                 f"{r.repo.name} / {workflows.get((r.repo.id, r.run.workflow_id or ''), DashWorkflow(name='Repo exploration')).name or r.run.workflow_id}"),
+            ):
+                row = table.setdefault(tkey, DashBreakdownRow(key=tkey, label=label))
+                row.cost_usd = round(row.cost_usd + st.cost_usd, 6)
+                row.duration_ms += _stage_ms(st)
 
     attention: list[tuple[datetime, _Row]] = []
     for r in rows:
@@ -468,6 +533,16 @@ def build_dashboard(hub: Hub, q: DashQuery) -> DashboardResponse:
         from_=iso(q.from_), to=iso(q.to), tz=q.tz_name, lanes=lanes, total_lanes=total_lanes,
         truncated=total_lanes > len(shown), kpis=kpis, series=list(days.values()), breakdowns=breakdowns,
     )
+
+
+def _stage_ms(st: MergeStageRecord) -> int:
+    start, end = _stage_start(st), _dt(st.finished_at)
+    return int((end - start).total_seconds() * 1000) if start and end and end >= start else 0
+
+
+def _stage_overlaps(st: MergeStageRecord, q: DashQuery) -> bool:
+    start, end = _stage_start(st), _dt(st.finished_at)
+    return start is not None and start <= q.to and (end is None or end >= q.from_)
 
 
 def _read_release(paths: RuntimePaths, ticket: str, seq: int) -> str | None:

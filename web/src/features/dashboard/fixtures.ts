@@ -1,4 +1,4 @@
-import type { DashKpiWindow, DashLane, DashRun, DashboardResponse } from '@/lib/api/types'
+import type { DashKpiWindow, DashLane, DashRun, DashboardResponse, MergeStageRecord } from '@/lib/api/types'
 
 const iso = (ms: number) => new Date(ms).toISOString()
 
@@ -17,7 +17,7 @@ export function makeRun(over: Partial<DashRun> = {}): DashRun {
 export function makeLane(over: Partial<DashLane> = {}): DashLane {
   return {
     key: 'widgets:12', repo: 'widgets', repo_name: 'Widgets', workflow: { id: 'default', name: 'Development', color: 'blue' }, explore: false,
-    issue_number: 12, title: 'Paginate the table', url: null, running: false, last_activity: iso(Date.now()), runs: [makeRun()], ...over,
+    issue_number: 12, title: 'Paginate the table', url: null, running: false, last_activity: iso(Date.now()), runs: [makeRun()], stages: [], ...over,
   }
 }
 
@@ -48,5 +48,22 @@ export function makeDashboard(over: Partial<DashboardResponse> = {}): DashboardR
       ],
     },
     ...over,
+  }
+}
+
+export function makeStage(over: Partial<MergeStageRecord> = {}): MergeStageRecord {
+  const t = Date.now() - 2 * 3_600_000
+  return {
+    n: 1, status: 'succeeded', pr: 7, head: 'abc1234', category: null, detail: 'Merged.', cost_usd: 0.08,
+    tokens: { input: 100, output: 50, cache_read: 0, cache_write: 0 }, started_at: iso(t), finished_at: iso(t + 1_200_000), run_seq: 1,
+    resolve_dirs: ['merge/resolve-1'],
+    steps: [
+      { name: 'Rebase', status: 'succeeded', detail: 'Rebased onto main.', started_at: iso(t), finished_at: iso(t + 120_000) },
+      { name: 'Resolve conflict (Coder)', status: 'succeeded', detail: 'Round 1 resolved 1 file(s).', started_at: iso(t + 30_000), finished_at: iso(t + 100_000) },
+      { name: 'Tests', status: 'succeeded', detail: '36 test file(s) passed.', started_at: iso(t + 120_000), finished_at: iso(t + 300_000) },
+      { name: 'Push', status: 'succeeded', detail: 'Pushed abc1234.', started_at: iso(t + 300_000), finished_at: iso(t + 320_000) },
+      { name: 'Checks', status: 'succeeded', detail: 'The checks passed.', started_at: iso(t + 320_000), finished_at: iso(t + 1_190_000) },
+      { name: 'Merge', status: 'succeeded', detail: 'Merged PR #7.', started_at: iso(t + 1_190_000), finished_at: iso(t + 1_200_000) },
+    ], ...over,
   }
 }

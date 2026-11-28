@@ -2,14 +2,15 @@ import { MinusIcon, PlusIcon, StepForwardIcon, TriangleAlertIcon } from 'lucide-
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { StatusIcon, STATUS_META } from '@/components/run-status'
 import { Button } from '@/components/ui/button'
-import type { DashLane, DashRun } from '@/lib/api/types'
+import type { DashLane, DashRun, MergeStageRecord, MergeStageStep } from '@/lib/api/types'
 import { formatCost, formatDuration } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
 import {
-  DAY, WEEK, barRect, clampSpan, clampView, daySeparators, fmtDateTime, isNowVisible, laneTicket, panBy, pinRunning, runSpan, spanOf, ticks, viewFromSpan,
+  DAY, WEEK, barRect, clampSpan, clampView, daySeparators, fmtDateTime, isNowVisible, laneTicket, panBy, pinRunning, runSpan, spanOf, stageRect, ticks, viewFromSpan,
   visibleRange, xOf, zoomAround, type View,
 } from './lib/layout'
 import { RunBar } from './RunBar'
+import { StageBar, StageCard } from './StageBar'
 import { BoardChip, KindIcon, kindInfo, laneLabel } from './style'
 
 export const ROW_H = 44
@@ -28,12 +29,14 @@ export interface TimelineProps {
   fitKey: string
   selected: string | null
   onSelect: (lane: DashLane, run: DashRun) => void
+  /** a click on a merge stage: open the task's merge details */
+  onOpenStage?: (lane: DashLane, stage: MergeStageRecord) => void
 }
 
 interface Pan { start: number; spanMs: number; following: boolean }
 
 /** Gantt swimlanes: one lane per ticket, bars from start to finish. Hand-rolled; pan, zoom and row windowing are local. */
-export function Timeline({ lanes: rawLanes, now, from, to, rolling, fitKey, selected, onSelect }: TimelineProps) {
+export function Timeline({ lanes: rawLanes, now, from, to, rolling, fitKey, selected, onSelect, onOpenStage }: TimelineProps) {
   const lanes = useMemo(() => pinRunning(rawLanes), [rawLanes])
   const areaRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -45,6 +48,7 @@ export function Timeline({ lanes: rawLanes, now, from, to, rolling, fitKey, sele
   const maxSpan = Math.max(WEEK, fitSpan)
   const [pan, setPan] = useState<Pan>(() => ({ start: rolling ? 0 : from - fitSpan * 0.025, spanMs: clampSpan(fitSpan, maxSpan), following: rolling }))
   const [hover, setHover] = useState<{ lane: DashLane; run: DashRun; rect: DOMRect } | null>(null)
+  const [stageHover, setStageHover] = useState<{ lane: DashLane; stage: MergeStageRecord; step: MergeStageStep; rect: DOMRect } | null>(null)
 
   // measure
   useLayoutEffect(() => {
@@ -118,6 +122,7 @@ export function Timeline({ lanes: rawLanes, now, from, to, rolling, fitKey, sele
       d.moved = true
       ;(e.currentTarget as HTMLElement).setPointerCapture?.(d.id)
       setHover(null)
+      setStageHover(null)
     }
     commit({ start: d.start - dx * view.msPerPx, msPerPx: view.msPerPx })
   }
@@ -139,6 +144,7 @@ export function Timeline({ lanes: rawLanes, now, from, to, rolling, fitKey, sele
   const zoom = (f: number) => commit(zoomAround(view, f, w / 2, w, maxSpan), pan.following)
   const onKeyDown = (e: React.KeyboardEvent) => {
     setHover(null)
+    setStageHover(null)
     if (e.key === 'ArrowLeft') { commit(panBy(view, w * 0.2)); e.preventDefault() }
     else if (e.key === 'ArrowRight') { commit(panBy(view, -w * 0.2)); e.preventDefault() }
     else if (e.key === '+' || e.key === '=') zoom(1.5)
@@ -151,6 +157,14 @@ export function Timeline({ lanes: rawLanes, now, from, to, rolling, fitKey, sele
       return { lane, run, rect: el.getBoundingClientRect() }
     })
   }, [])
+
+  const onStageActive = useCallback((lane: DashLane, stage: MergeStageRecord, step: MergeStageStep | null, el: HTMLElement | null) => {
+    setStageHover((h) => {
+      if (!el || !step) return h && h.lane === lane && h.stage === stage ? null : h
+      return { lane, stage, step, rect: el.getBoundingClientRect() }
+    })
+  }, [])
+  const openStage = useCallback((lane: DashLane, stage: MergeStageRecord) => onOpenStage?.(lane, stage), [onOpenStage])
 
   const [first, last] = visibleRange(scrollTop, viewportH || 600, ROW_H, lanes.length)
   const axis = useMemo(() => ticks(view.start, viewEnd, view.msPerPx), [view, viewEnd])
@@ -174,7 +188,7 @@ export function Timeline({ lanes: rawLanes, now, from, to, rolling, fitKey, sele
           <Button size="icon-sm" variant="ghost" aria-label="Zoom in" onClick={() => zoom(1.5)}><PlusIcon /></Button>
         </div>
       </div>
-      <div ref={scrollRef} onScroll={(e) => { setHover(null); setScrollTop(e.currentTarget.scrollTop) }} className="relative max-h-[min(70dvh,56rem)] overflow-y-auto overflow-x-hidden">
+      <div ref={scrollRef} onScroll={(e) => { setHover(null); setStageHover(null); setScrollTop(e.currentTarget.scrollTop) }} className="relative max-h-[min(70dvh,56rem)] overflow-y-auto overflow-x-hidden">
         <div className="flex">
           {/* labels */}
           <div className={cn('sticky left-0 z-20 shrink-0 border-r bg-card', LABEL_W)}>
@@ -237,6 +251,24 @@ export function Timeline({ lanes: rawLanes, now, from, to, rolling, fitKey, sele
                       />
                     )
                   })}
+                  {lane.stages.map((stage) => {
+                    const r = stageRect(stage, now, view)
+                    if (r.x + r.w < -2 || r.x > w + 2) return null
+                    const x = Math.max(r.x, -2)
+                    return (
+                      <StageBar
+                        key={`stage-${stage.n}`}
+                        lane={lane}
+                        stage={stage}
+                        x={x}
+                        w={Math.min(r.w - (x - r.x), w + 4)}
+                        now={now}
+                        activeStep={stageHover?.lane === lane && stageHover.stage === stage ? stageHover.step.name : null}
+                        onOpen={openStage}
+                        onActive={onStageActive}
+                      />
+                    )
+                  })}
                 </div>
               ))}
               {nowX >= 0 && nowX <= w && (
@@ -248,6 +280,7 @@ export function Timeline({ lanes: rawLanes, now, from, to, rolling, fitKey, sele
           </div>
         </div>
       </div>
+      {stageHover && <StageCard lane={stageHover.lane} stage={stageHover.stage} step={stageHover.step} rect={stageHover.rect} now={now} />}
       {hover && <BarCard lane={hover.lane} run={hover.run} rect={hover.rect} now={now} />}
     </section>
   )

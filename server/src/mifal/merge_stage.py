@@ -10,7 +10,8 @@ The board's Merge button (and the minute tick) only start it, `merge_manager.run
 4. **Checks and merge**: waits until the PR is mergeable on GitHub (its required checks passed on the head commit),
    then `merge_manager._decide` merges. The full suite runs in GitHub, not here.
 
-Progress and the outcome are kept per task (`merge_manager.stage_records`, plus the board's merge state), so the card
+Progress and the outcome are kept per task (`merge_manager.stage_records`, plus the board's merge state, and every stage
+in its own file `merge/stages/<n>.json`, which the dashboard and the run page read), so the card
 shows `merging` and then `merged` or `merge_failed` with the reason. A failed stage also comments on the issue.
 A failed stage on the same PR head is retried by Retry merge on the card, by Start merging when the checks were rerun,
 and once by the minute tick after the checks turned green (`merge_manager._retry_reason`)."""
@@ -32,7 +33,7 @@ from .runtime.ports import AgentRequest, GhPr, GitError, GitHubError
 from .runtime.roles import denied_tools_for, step_limits, tools_for
 from .runtime.runindex import now_iso
 from .runtime.trace import TraceWriter
-from .schemas import MergeOutcome
+from .schemas import MergeOutcome, TokenUsage
 from .settings import load_settings
 
 log = logging.getLogger("mifal.merge")
@@ -40,6 +41,7 @@ log = logging.getLogger("mifal.merge")
 MAX_RESOLVE_ROUNDS = 5  # Coder rounds over one rebase (each stopped commit may need one)
 PUSH_GRACE_S = 120.0  # after a push GitHub has not registered the checks yet: "blocked" is not final for a while
 _DETAIL_CAP = 700
+RESOLVE_STEP = "Resolve conflict (Coder)"  # the Coder rounds of a rebase, one step for all of them
 
 _SYSTEM_PROMPT = (
     "You resolve git rebase conflicts for the mifal merge stage. You change only what the conflicts require, keep the "
@@ -92,31 +94,45 @@ class MergeStage:
         self.git = rt.ports.git
         self.steps: list[dict[str, str]] = []
         self.cost_usd = 0.0
+        self.tokens = TokenUsage()
+        self.n: int | None = None  # the number of this stage's file `merge/stages/<n>.json`, taken on the first save
+        self.started_at = now_iso()
+        self.resolve_dirs: list[str] = []
         self.pushed_at: float | None = None
         self.pushed_head: str | None = None  # the commit this stage pushed: the only head it may merge afterwards
         self.rebasing = False  # a rebase is in progress in the worktree (to abort it when cancelled)
         self.worktree: Path = rt.paths.worktree(str(req.number))
-        self.dir: Path = rt.paths.ticket_dir(str(req.number)) / "merge"
+        self.dir: Path = rt.paths.merge_dir(str(req.number))
 
     # ---- records ---------------------------------------------------------------------------
 
     def _save(self, status: str = "running", detail: str = "", category: str | None = None) -> None:
         previous = mm.stage_records(self.engine).get(self.req.number, {})
-        mm.write_stage(self.engine, self.req.number, {
+        if self.n is None:
+            self.n = mm.next_stage_number(self.rt.paths, str(self.req.number))
+        record = {
             **previous, "status": status, "pr": self.req.pr, "head": self.req.head, "detail": detail or
             previous.get("detail", ""), "category": category, "steps": self.steps, "cost_usd": round(self.cost_usd, 4),
-            "finished_at": now_iso() if status != "running" else None,
+            "finished_at": now_iso() if status != "running" else None, "n": self.n,
+        }
+        mm.write_stage(self.engine, self.req.number, record)
+        mm.write_stage_file(self.rt.paths, str(self.req.number), self.n, {
+            **record, "started_at": record.get("started_at") or self.started_at, "run_seq": self.req.run_seq,
+            "tokens": self.tokens.model_dump(), "resolve_dirs": self.resolve_dirs,
         })
         self.rt.bus.board(self.req.workflow_id)
 
     def _step(self, name: str, status: str, detail: str = "") -> None:
         """Start or update the step `name`. The stage's detail line follows the latest step."""
+        now = now_iso()
         entry = next((s for s in self.steps if s["name"] == name), None)
         if entry is None:
-            entry = {"name": name, "status": status, "detail": detail}
+            entry = {"name": name, "status": status, "detail": detail, "started_at": now, "finished_at": None}
             self.steps.append(entry)
         else:
             entry.update(status=status, detail=detail or entry["detail"])
+            entry.setdefault("started_at", now)  # a step recorded before timestamps existed
+        entry["finished_at"] = None if status == "running" else now
         line = f"{name}: {detail}" if detail else name
         self._save(detail=_cap(line))
 
@@ -258,6 +274,8 @@ class MergeStage:
         max_turns, timeout_s = step_limits(None, limits)
         step_dir = self.dir / f"resolve-{round_no}"
         step_dir.mkdir(parents=True, exist_ok=True)
+        if (rel := f"merge/resolve-{round_no}") not in self.resolve_dirs:
+            self.resolve_dirs.append(rel)
         allowed = load_allowed_env(self.project)
         prompt = "\n".join([
             f"# Resolve the rebase conflict of PR #{self.req.pr}",
@@ -285,13 +303,19 @@ class MergeStage:
             attempt=round_no, effort=settings.default_effort, disallowed_tools=denied_tools_for("coder"),
             env=allowed,
         )
+        self._step(RESOLVE_STEP, "running", f"Round {round_no}: {', '.join(files[:5])}.")
         try:
             result = await self.rt.ports.agents.run(req, writer.sink)
         finally:
             writer.close()
         self.cost_usd += result.cost_usd
+        self.tokens = TokenUsage(
+            input=self.tokens.input + result.tokens.input, output=self.tokens.output + result.tokens.output,
+            cache_read=self.tokens.cache_read + result.tokens.cache_read,
+            cache_write=self.tokens.cache_write + result.tokens.cache_write)
         if result.status != "ok":
             raise StageFailed("conflict", f"The Coder could not resolve the conflict: {result.error or result.status}.")
+        self._step(RESOLVE_STEP, "succeeded", f"Round {round_no} resolved {len(files)} file(s).")
 
     # ---- targeted tests --------------------------------------------------------------------
 
@@ -393,6 +417,9 @@ class MergeStage:
 
     async def _succeed(self, outcome: MergeOutcome) -> None:
         await self._start_verify()  # first: its step save must not overwrite the final "succeeded" record
+        for step in self.steps:  # a step left open (the Review note) ends with the stage
+            if step["status"] == "running":
+                step.update(status="succeeded", finished_at=now_iso())
         self._save(status="succeeded", detail=outcome.detail)
         mm.remember_outcomes(self.engine, [outcome])
         self.rt.bus.board(self.req.workflow_id)
@@ -428,7 +455,7 @@ class MergeStage:
         detail = _cap(f"Merge failed: {title}. {failure.message}")
         for step in self.steps:
             if step["status"] == "running":
-                step.update(status="failed", detail=_cap(failure.message, 300))
+                step.update(status="failed", detail=_cap(failure.message, 300), finished_at=now_iso())
         self._save(status="failed", detail=detail, category=failure.category)
         mismatch = failure.category == "sha_mismatch"
         mm.remember_outcomes(self.engine, [MergeOutcome(number=req.number, pr=req.pr,

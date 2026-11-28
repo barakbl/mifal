@@ -176,6 +176,9 @@ export const api = {
   /** phase 5: `agent` = a research sub-agent's trace (1-based) */
   getTrace: (repo: string, ticket: string, seq: number, step: string, offset = 0, limit = 500, agent?: number | null) =>
     req<TracePage>('GET', r(repo, `/runs/${enc(ticket)}/${seq}/steps/${enc(step)}/trace?offset=${offset}&limit=${limit}${agent ? `&agent=${agent}` : ''}`)),
+  /** the Coder's round `k` on the conflicts of merge stage `n` of this run's PR */
+  getMergeResolveTrace: (repo: string, ticket: string, seq: number, n: number, k: number, offset = 0, limit = 500) =>
+    req<TracePage>('GET', r(repo, `/runs/${enc(ticket)}/${seq}/merge/${n}/resolve/${k}/trace?offset=${offset}&limit=${limit}`)),
   /** raw text: diff.patch, stdout.log, stderr.log, prompt.md, output.md, blobs/<n>.txt; `agent` = a research sub-agent */
   getStepFile: async (repo: string, ticket: string, seq: number, step: string, name: string, agent?: number | null): Promise<string> => {
     const q = agent ? `?agent=${agent}` : ''

@@ -1,12 +1,12 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useCallback, useMemo } from 'react'
-import { useSearchParams } from 'react-router'
+import { useNavigate, useSearchParams } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { SiteHeader } from '@/components/site-header'
 import { TAB_BAR_PAD } from '@/components/mobile-tab-bar'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { api, qk } from '@/lib/api/client'
-import type { DashAttention, DashLane, DashRun } from '@/lib/api/types'
+import type { DashAttention, DashLane, DashRun, MergeStageRecord } from '@/lib/api/types'
 import { useNow } from '@/lib/format-run'
 import { useRepos } from '@/lib/repo'
 import { cn } from '@/lib/utils'
@@ -19,7 +19,7 @@ import { ceilMinute, emptyFilters, parseFilters, parseSelection, selectionKey, t
 import { laneTicket } from './lib/layout'
 import { dayRange } from './lib/series'
 import { MobileList } from './MobileList'
-import { RunDrawer } from './RunDrawer'
+import { RunDrawer, runHref } from './RunDrawer'
 import { EmptyWindow, ErrorState, PanelsSkeleton, TimelineSkeleton } from './states'
 import { Timeline, TruncatedHint } from './Timeline'
 
@@ -28,6 +28,7 @@ const TICK_MS = 5000
 
 export default function DashboardPage() {
   const [params, setParams] = useSearchParams()
+  const navigate = useNavigate()
   const filters = useMemo(() => parseFilters(params), [params])
   const mobile = useIsMobile()
   const now = useNow(true, TICK_MS)
@@ -67,6 +68,11 @@ export default function DashboardPage() {
   const sel = parseSelection(filters.run)
   const selLane = data && sel ? data.lanes.find((l) => l.repo === sel.repo && laneTicket(l) === sel.ticket) ?? null : null
   const selRun = selLane && sel ? selLane.runs.find((r) => r.seq === sel.seq) ?? null : null
+  /** A merge stage opens the merge section of the run page of the run whose PR it merges. */
+  const openStage = useCallback((lane: DashLane, stage: MergeStageRecord) => {
+    const seq = stage.run_seq ?? lane.runs[lane.runs.length - 1]?.seq
+    if (seq != null) navigate(`${runHref(lane, seq)}#merge`)
+  }, [navigate])
   const select = useCallback((lane: DashLane, run: DashRun) => update({ run: selectionKey(lane.repo, laneTicket(lane), run.seq) }), [update])
 
   const zoomDay = useCallback(
@@ -139,7 +145,7 @@ export default function DashboardPage() {
                 onClear={reset}
               />
             ) : mobile ? (
-              <MobileList lanes={data.lanes} now={now} selected={filters.run} onSelect={select} />
+              <MobileList lanes={data.lanes} now={now} selected={filters.run} onSelect={select} onOpenStage={openStage} />
             ) : (
               <Timeline
                 lanes={data.lanes}
@@ -150,6 +156,7 @@ export default function DashboardPage() {
                 fitKey={`${filters.win}|${filters.from}|${filters.to}`}
                 selected={filters.run}
                 onSelect={select}
+                onOpenStage={openStage}
               />
             )}
             {data.lanes.length > 0 && (
