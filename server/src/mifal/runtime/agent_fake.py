@@ -289,6 +289,12 @@ def _role_default(req: AgentRequest) -> _Base:
     title = m.group(1).strip() if m else "the requested change"
     if req.role == "planner":
         return _planner_default(req, title)
+    if req.ticket == "telegram-skill":  # a Telegram skill session turn (chat/skill_session.py)
+        if "[fake:fail]" in req.prompt:
+            return _Base(text="", error="Fake skill failure")
+        return _Base(text="", structured=_skill_turn(req, {"reply": "Fake skill reply", "questions": []}))
+    if req.ticket == "telegram-ticket":  # the one-shot ticket draft of a session
+        return _Base(text="", structured={"title": "Fake drafted ticket", "body": "Drafted from the chat.\n\n- [ ] Do it"})
     if req.ticket == "grill-research":
         return _Base(text="", structured={
             "suggested_option_id": "o1", "answer": "Fake research: the first option fits best.",

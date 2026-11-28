@@ -160,6 +160,34 @@ The New ticket chat, the workflow editor chat and the run chat ask `GET /skills/
 - **Usage.** Every skill turn writes a row to the global `skill_usage` table: skill id, version, repo, chat type, cost, tokens
   (in, out, cache), status and time. Ticket 5 shows it.
 
+## Telegram
+
+Behind the toggle `mifal-140-telegram-skills` (the global setting `telegram_skills`, **Skills in Telegram** in Settings;
+it also needs **Skills in chats**). With it off the Telegram menu is unchanged. Telegram has no free-form model chat:
+outside a session it stays buttons and commands, and free text gets the menu.
+
+- **Menu.** A **🧩 Skills** button (when a repo is selected) lists `active_for(selected repo, "telegram")` with each
+  skill's label and purpose. Tap one, then pick what to work on: the repo, or one running or failed task (the task
+  screen has a Skills button too). A task session gives the skill the issue and the latest run's state.
+- **Turns.** In a session your text messages go to the skill runner of "Running skills in chats": the repo is
+  read-only (the Run chat's tool set plus the skill's approved extras, never a write tool or Bash), with the session
+  history, the per-turn budget and the skill's own budget cap. Replies are plain text, split at Telegram's length limit.
+  A skill's questions are inline buttons: a tap is sent as the next turn (the other cards of that message are dropped).
+  A typing indicator shows while a turn runs. A message sent while a turn runs is refused ("Still working…").
+- **Buttons.** **⏹ End** ends the session. **🎫 Create ticket** writes a one-shot draft (title and body, no tools) from
+  the conversation and shows it; **✅ Create** opens the issue in the selected repo (in the backlog, not started),
+  **Cancel** drops the draft. The session goes on after either.
+- **Sessions.** The global `chat_sessions` table: service, user id (unique together: one active session per user),
+  skill id and version, repo, optional issue and run, the last 30 messages (redacted), the open question cards, a
+  pending draft, created and last-active time. Starting a skill replaces the user's session. A session expires after
+  24 hours idle or on End; expired rows (of everybody) are deleted on the next access.
+- **Access.** Only allow-listed users (`MIFAL_TELEGRAM_ALLOWED_IDS`), taps included. The server re-checks the skill on
+  **every** turn (toggles, active rules, current version approved): a skill turned off mid-session ends the session
+  with a note.
+- **Usage.** Every turn, and every ticket draft, writes a `skill_usage` row with chat type `telegram`.
+
+Rollback: turn the setting off (sessions are ignored and ended on their next message), or `DROP TABLE chat_sessions;`.
+
 ## Safety model
 
 - **File contents are untrusted data.** They are copied, listed, hashed and shown to the summariser, never executed.

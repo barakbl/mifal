@@ -23,7 +23,7 @@ class Fake:
 
     def __call__(self, method, params, timeout):
         self.calls.append((method, dict(params)))
-        if method in ("sendMessage", "editMessageText", "answerCallbackQuery"):
+        if method in ("sendMessage", "editMessageText", "answerCallbackQuery", "sendChatAction"):
             return {}
         if not self.batches:
             time.sleep(0.02)  # idle poll
@@ -360,3 +360,38 @@ def test_escaping_never_pushes_a_chunk_over_the_limit():
 
     sent = asyncio.run(run())
     assert len(sent) == 1 and len(sent[0]["text"]) <= 4096 and "parse_mode" not in sent[0]
+
+
+def test_send_typing_calls_send_chat_action_and_swallows_errors():
+    asyncio.run(_typing())
+
+
+async def _typing():
+    t = Fake([])
+    svc = TelegramService("tok", transport=t)
+    await svc.send_typing("7")
+    assert ("sendChatAction", {"chat_id": "7", "action": "typing"}) in t.calls
+
+    def boom(method, params, timeout):
+        raise TelegramError("sendChatAction: HTTP 502")
+
+    await TelegramService("tok", transport=boom).send_typing("7")  # cosmetic: no exception
+
+
+def test_plain_reply_has_no_bold_title_and_is_split_at_the_limit():
+    asyncio.run(_plain_reply())
+
+
+async def _plain_reply():
+    t = Fake([])
+    svc = TelegramService("tok", transport=t)
+    await svc.send_reply(IncomingMessage("telegram", "7", "7", "hi"),
+                         Reply("First <line>\nrest", ((Button("End", "ze"),),), plain=True))
+    [one] = [p for m, p in t.calls if m == "sendMessage"]
+    assert one["text"] == "First &lt;line&gt;\nrest" and "<b>" not in one["text"]
+    t.calls.clear()
+    await svc.send_reply(IncomingMessage("telegram", "7", "7", "hi"),
+                         Reply("word " * 2000, ((Button("End", "ze"),),), plain=True))
+    sent = [p for m, p in t.calls if m == "sendMessage"]
+    assert len(sent) >= 3 and all(len(p["text"]) <= MAX_MESSAGE for p in sent)
+    assert "reply_markup" in sent[-1] and all("reply_markup" not in p for p in sent[:-1])

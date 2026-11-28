@@ -311,6 +311,30 @@ export function SkillButtonsRow({ values, set }: { values: FormValues; set: (k: 
   )
 }
 
+const TELEGRAM_SKILLS_HELP =
+  'Adds a Skills button to the Telegram menu and lets people chat with a skill there, one session per person (needs Skills in chats). Off keeps the Telegram menu as it is (toggle mifal-140-telegram-skills).'
+
+/** Global on/off switch of skill sessions in Telegram. */
+export function TelegramSkillsRow({ values, set }: { values: FormValues; set: (k: string, v: string) => void }) {
+  const f = useFieldIds()
+  const on = values.telegram_skills === 'on'
+  return (
+    <SettingRow label="Skills in Telegram" htmlFor={f.id} descId={f.descId} testId="row-telegram-skills" help={TELEGRAM_SKILLS_HELP}>
+      <div className="flex h-10 items-center gap-2.5 md:h-9">
+        <Switch
+          id={f.id}
+          data-testid="settings-telegram-skills"
+          aria-label="Skills in Telegram"
+          aria-describedby={describedBy(f.descId, true, false)}
+          checked={on}
+          onCheckedChange={(next) => set('telegram_skills', next ? 'on' : 'off')}
+        />
+        <span className="text-sm text-muted-foreground">{on ? 'On' : 'Off'}</span>
+      </div>
+    </SettingRow>
+  )
+}
+
 const PAUSE_DEPLOYS_HELP =
   'Kill switch for Prod verify: while on, no verify run deploys to production. Runs wait before the deploy (a deploy that is already running finishes) and every board shows a banner. Turn it off to let them go on.'
 

@@ -53,6 +53,16 @@ confirmation first. Every screen has a ⬅️ Exit button back to the main menu,
 place. New task asks for the title as your next message. Unknown text and `/help` show the menu or the help with an
 Exit button. Slash commands still work. Button taps are authorised like messages.
 
+### Skills (Telegram)
+
+With the setting **Skills in Telegram** on (toggle `mifal-140-telegram-skills`, needs **Skills in chats**) the menu has a
+🧩 Skills button. It lists the skills active for the selected repo and the `telegram` chat type, then asks what to work
+on (the repo or a task) and opens a session: one per user, 24 hours idle expiry. While a session is open, plain text
+messages are turns of the skill (read-only on the repo, the server re-checks the skill on each turn); outside a session
+free text still just shows the menu. Callbacks: `z` (skills), `z:<i>` (what to work on), `z:<i>:<n>` (start; `0` is the
+repo, `n` a task), `zq:<q>:<o>` (a question's option), `zt` / `zy` / `zn` (Create ticket, confirm, cancel), `ze` (End).
+See [skills.md](skills.md#telegram).
+
 ## Commands
 
 | Command | What it does |
@@ -70,7 +80,7 @@ Exit button. Slash commands still work. Button taps are authorised like messages
 
 All in `server/src/mifal/chat/`:
 
-- `base.py`: `ChatService` (abstract), `IncomingMessage(service, chat_id, user_id, text, callback=None, message_id=None)`, `Button(label, data)`, `Reply(text, buttons)`, `register_service`.
+- `base.py`: `ChatService` (abstract), `IncomingMessage(service, chat_id, user_id, text, callback=None, message_id=None)`, `Button(label, data)`, `Reply(text, buttons, plain=False)` (`plain`: free text, no bold title line), `register_service`.
 - `core.py`: `ChatController`, service-agnostic: authorisation, commands, repo selection, calls into the hub.
 - `manager.py`: `ChatManager` reads the settings, builds and starts enabled services, and reloads on settings save.
 - `telegram.py`: the Telegram implementation (long polling with stdlib `urllib`, no extra dependency).
@@ -82,6 +92,7 @@ class ChatService(ABC):
     async def stop(self) -> None               # end it; safe to call twice
     async def send(self, chat_id: str, text: str) -> None
     async def send_reply(self, incoming, reply) -> None  # default: send(reply.text); Telegram renders an inline keyboard and edits the tapped message
+    async def send_typing(self, chat_id: str) -> None  # default: nothing; Telegram sends the `typing` chat action
     # optional, with defaults: last_error, last_ok_at, identity, retry_after_s(), async check()
 ```
 

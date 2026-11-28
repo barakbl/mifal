@@ -31,6 +31,7 @@ class Reply:
 
     text: str
     buttons: tuple[tuple[Button, ...], ...] = ()
+    plain: bool = False  # free text (a skill's answer): no bold title line
 
 
 #: returns the reply (text or text with buttons), or None for "say nothing"
@@ -67,6 +68,10 @@ class ChatService(ABC):
 
     @abstractmethod
     async def send(self, chat_id: str, text: str) -> None: ...
+
+    async def send_typing(self, chat_id: str) -> None:
+        """Show a typing indicator while a slow answer is prepared. Services without one do nothing."""
+        return None
 
     async def send_buttons(self, chat_id: str, reply: Reply) -> None:
         """A message nobody asked for (a notification), with its buttons. Services without buttons send the text."""

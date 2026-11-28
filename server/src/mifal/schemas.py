@@ -1417,6 +1417,9 @@ class GlobalSettings(BaseModel):
     #: show only the plain Grill me button, `GET /skills/active` lists nothing else and a `skill` on a chat request is
     #: refused. On: skill buttons, the sticky banner and question cards
     skill_buttons: bool = False
+    #: feature toggle `mifal-140-telegram-skills`: a Skills button and free-text skill sessions in Telegram (needs
+    #: `skill_buttons` too). Off (default): the Telegram menu is unchanged
+    telegram_skills: bool = False
     #: this machine's name when several mifal nodes share a repo (docs/workflows.md §Multiple nodes); "" = one node,
     #: no claiming
     node_name: str = Field("", pattern=NODE_NAME_PATTERN)
