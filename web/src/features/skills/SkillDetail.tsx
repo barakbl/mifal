@@ -9,7 +9,7 @@ import { MarkdownPreview, splitFrontmatter } from '@/features/editor/inspector/M
 import { SKILL_DOES, SKILL_LABEL_MAX, type SkillDetail as SkillDetailData, type SkillDoes, type SkillFile } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { useDeleteSkill, useSkill, useUpdateSkill } from './hooks'
-import { SkillIcon } from './SkillIcon'
+import { SKILL_ICONS, SkillIcon } from './SkillIcon'
 import { RiskBadges, sourceText } from './SkillList'
 
 interface TreeNode { name: string; size?: number; children: Map<string, TreeNode> }
@@ -106,7 +106,10 @@ function Editor({ skill, onDeleted }: { skill: SkillDetailData; onDeleted: () =>
           <Field label="Label" htmlFor="skill-label" hint={`${label.length}/${SKILL_LABEL_MAX} characters`}>
             <Input id="skill-label" value={label} maxLength={SKILL_LABEL_MAX} onChange={(e) => setLabel(e.target.value)} className="max-md:h-11" aria-invalid={!labelOk} />
           </Field>
-          <Field label="Icon" htmlFor="skill-icon" hint="A lucide icon name, e.g. file-text">
+          <Field
+            label="Icon" htmlFor="skill-icon"
+            hint={iconOk && !(icon in SKILL_ICONS) ? 'Unknown icon, shown as sparkles' : `A lucide icon name, e.g. file-text`}
+          >
             <Input id="skill-icon" value={icon} maxLength={40} onChange={(e) => setIcon(e.target.value.toLowerCase())} className="max-md:h-11" aria-invalid={!iconOk} />
           </Field>
         </div>
@@ -155,6 +158,11 @@ function Editor({ skill, onDeleted }: { skill: SkillDetailData; onDeleted: () =>
         </div>
       </form>
 
+      {skill.builtin && (
+        <p className="rounded-lg bg-muted p-3 text-sm text-muted-foreground" data-testid="skill-builtin-note">
+          Built in: its prompt ships with mifal and cannot be deleted.
+        </p>
+      )}
       {!skill.builtin && (
         <section aria-labelledby="skill-files-h" className="space-y-2">
           <h3 id="skill-files-h" className="text-sm font-medium">Files ({skill.files.length})</h3>

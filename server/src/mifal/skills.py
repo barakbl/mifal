@@ -218,7 +218,19 @@ def parse_github_source(src: SkillSource) -> GithubTarget:
     path = src.path.strip().strip("/")
     if path and any(p in ("", ".", "..") for p in path.split("/")):
         raise SkillSourceError("Invalid path")
-    return GithubTarget(f"{owner}/{name.removesuffix('.git')}", None, (src.ref or "").strip() or None, path)
+    ref = (src.ref or "").strip()
+    if ref:
+        _check_ref(ref)
+    return GithubTarget(f"{owner}/{name.removesuffix('.git')}", None, ref or None, path)
+
+
+_REF_OK = re.compile(r"^[A-Za-z0-9._][A-Za-z0-9._/-]*$")
+
+
+def _check_ref(ref: str) -> None:
+    """Refuse refs that could steer the GitHub API path: `..`, empty segments, a leading `-`, odd characters."""
+    if not _REF_OK.match(ref) or any(p in ("", ".", "..") for p in ref.split("/")):
+        raise SkillSourceError("Invalid branch, tag or commit")
 
 
 def _is_missing(exc: GitHubError) -> bool:
@@ -230,6 +242,10 @@ def resolve_github(gh: Any, target: GithubTarget) -> tuple[str, str, str]:
     if target.segments:
         for i in range(min(len(target.segments), 8), 0, -1):
             ref = "/".join(target.segments[:i])
+            try:
+                _check_ref(ref)
+            except SkillSourceError:
+                continue  # not a plausible ref: try a shorter prefix
             try:
                 return ref, gh.get_ref_sha(ref), "/".join(target.segments[i:])
             except GitHubError as exc:
@@ -305,6 +321,8 @@ def _fetch_github_dir(gh: Any, target: GithubTarget, ref: str, sha: str, entries
         if not e.path.startswith(lead):
             continue
         if e.type != "blob" or e.mode in ("120000", "160000"):  # folders, symlinks and submodules are skipped
+            continue
+        if _SKIP_DIRS.intersection(e.path[len(lead):].split("/")[:-1]):  # same skip list as the local copy
             continue
         wanted.append((safe_relpath(e.path[len(lead):]), e))
     check_limits(len(wanted), sum(e.size for _, e in wanted))
@@ -694,7 +712,7 @@ def delete_skill(home: Home, skill_id: str) -> None:
             s.delete(v)
         s.delete(row)
         s.commit()
-    shutil.rmtree(skills_root(home) / skill_id, ignore_errors=True)
+        shutil.rmtree(skills_root(home) / skill_id, ignore_errors=True)
 
 
 def seed_builtin_skills(engine: Engine) -> None:
@@ -763,7 +781,16 @@ def store_skill(home: Home, item: FetchedSkill, summary: Summary | None) -> tupl
         current = next((v for v in versions if v.version == row.current_version), None) if row else None
         if row is not None and current is not None:
             snap = _snapshot_dir(home, row, current)
-            if current.pin == item.pin or (snap is not None and _hash_dir(snap) == content_hash(item.files)):
+            if current.pin == item.pin:
+                return _view(row, current.pin), False
+            if snap is not None and _hash_dir(snap) == content_hash(item.files):
+                # same files under a newer commit: keep the version, move its pin to what was just imported
+                current.pin = item.pin
+                row.source = json.dumps(item.source, sort_keys=True)
+                s.add(current)
+                s.add(row)
+                s.commit()
+                s.refresh(row)
                 return _view(row, current.pin), False
         if summary is None:
             raise _NeedsSummary()

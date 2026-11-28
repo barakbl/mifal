@@ -109,7 +109,8 @@ scripts/           dev.sh, build.sh, install.sh
 
 Per repo, mifal keeps its state under `<repo>/.mifal/` (`config.yaml`, `mifal.db`, `agents/`, `checks/`,
 `workflows/<id>/` with `workflow.yaml`, `versions/v<N>.yaml` and the editor's `.draft.yaml`); the repo registry,
-global settings and workflow types live in `~/.mifal/mifal.db`.
+global settings, workflow types and the skills library live in `~/.mifal/mifal.db` (skill snapshots in
+`~/.mifal/skills/`, see [docs/skills.md](docs/skills.md)).
 
 ### Upgrading to workflows
 

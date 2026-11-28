@@ -135,7 +135,7 @@ export function ImportDialog({ open, onOpenChange }: { open: boolean; onOpenChan
         {busy && (
           <p data-testid="import-progress" role="status" className="flex items-center gap-2 rounded-lg bg-muted p-3 text-sm">
             <Loader2Icon aria-hidden className="size-4 shrink-0 animate-spin" />
-            Copying {picked.size === 1 ? 'the skill' : `${picked.size} skills`} and writing the summaries. This takes a moment.
+            Copying {picked.size === 1 ? 'the skill' : `${picked.size} skills`} and writing the summaries. Please wait, this cannot be cancelled.
           </p>
         )}
         {importM.isError && (

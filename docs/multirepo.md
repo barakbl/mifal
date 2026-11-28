@@ -11,7 +11,8 @@ Decisions (grilled 2026-11-19) are binding; this file is the contract every buil
 ~/dev/mifal/                  # the install (git clone). Code only, never user data.
   scripts/install.sh          # builds web/dist, symlinks `mifal` onto PATH (~/.local/bin/mifal)
 ~/.mifal/                     # $MIFAL_HOME overrides (dev: <clone>/.sandbox-home, tests: tmp)
-  mifal.db                    # global SQLite: `repos` table + `settings` key/value
+  mifal.db                    # global SQLite: `repos` table + `settings` key/value (+ workflow types, skills)
+  skills/<id>/<version>/      # skill snapshots (docs/skills.md)
 ~/dev/bblog/.mifal/           # one per registered repo (unchanged phase-1/2 layout minus .core/ + launcher)
   config.yaml                 # `runtime:` = per-repo overrides (RepoSettings), committable
   agents/ checks/ factories/ context/
@@ -34,6 +35,8 @@ Tables (separate metadata set from the per-repo DB — `db.HOME_TABLES` / `db.RE
   `added_at`.
 - `settings` (`db.SettingRow`, same model as the per-repo key/value table): keys `global_settings`
   (`GlobalSettings` JSON), `last_repo` (repo id).
+- `workflow_types` (`db.WorkflowTypeRow`): the global workflow types.
+- `skills` (`db.SkillRow`) and `skill_versions` (`db.SkillVersionRow`): the skills library, see `docs/skills.md`.
 
 `mifal.home`: `home_dir()` (`$MIFAL_HOME` or `~/.mifal`), `Home(root)`, `home_engine(home)` (cached per path),
 `load_global_settings(home|None)`, `save_global_settings(home, s)`, `get_last_repo/set_last_repo`.

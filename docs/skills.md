@@ -32,7 +32,8 @@ first and renamed into place, so a failed import leaves nothing behind.
 - **This machine**: the pin is a **content hash** (sha256 over the sorted relative paths and bytes).
 
 Importing a skill whose source is already in the library adds a new version only when something changed. The same
-pin, or the same file content under a new commit, is a no-op ("already up to date"). Older versions are kept and the
+pin, or the same file content under a new commit, is a no-op ("already up to date"; in the second case the stored
+version's pin moves to the new commit). Older versions are kept and the
 new one becomes `current_version`. Re-importing a changed skill rewrites its summary fields but keeps your label,
 icon, priority, model, effort and budget.
 
@@ -43,10 +44,13 @@ The skill id is a slug of the frontmatter `name` (`^[a-z0-9][a-z0-9-]{0,63}$`), 
 **GitHub.** Paste `https://github.com/<owner>/<repo>[/tree/<ref>/<path>]`, or give owner/repo with a path and ref.
 mifal lists every folder under that path with a `SKILL.md`, with its frontmatter `name` and `description`, and you
 pick which to import. A ref can contain slashes (`feat/x`): mifal tries the longest prefix of the URL that resolves.
+A ref may only use letters, digits, `.`, `_`, `-` and `/`, with no `..`, empty parts or leading `-`. The detail view
+edits the summary only; model, effort, budget and priority are in the API and get their UI in later tickets.
 Files are read through the same adapter as the rest of mifal (`gh api`, your `gh` login), so private repos work.
 
 **From this machine.** Lists `~/.claude/skills/*/SKILL.md` and the skills of installed plugins
-(`~/.claude/plugins/**/skills/*/SKILL.md`; `node_modules` and `.git` are skipped). The Claude folder is
+(`~/.claude/plugins/**/skills/*/SKILL.md`; `node_modules`, `.git`, `__pycache__` and `.venv` are skipped, also when a local skill folder is copied; the same
+folders are skipped when a GitHub skill folder is fetched). The Claude folder is
 `$MIFAL_CLAUDE_DIR`, else `$CLAUDE_CONFIG_DIR`, else `~/.claude`. The client sends back only the folder paths the scan
 listed; any other path is refused.
 

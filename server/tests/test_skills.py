@@ -152,6 +152,8 @@ def test_reimport_is_a_noop_and_a_changed_skill_is_version_two(client, gh):
     gh.set_tree({**TIDY_FILES, "x": "y"}, sha="3" * 40)
     again = client.post("/api/skills/import", json=pick).json()
     assert again["imported"] == [] and len(again["unchanged"]) == 1
+    # ... but the stored pin follows the commit that was just imported
+    assert client.get("/api/skills/tidy-notes").json()["versions"][0]["pin"] == "3" * 40
     # changed content
     gh.set_tree({"skills/tidy/SKILL.md": SKILL_A + "\nMore.\n"}, sha="4" * 40)
     changed = client.post("/api/skills/import", json=pick).json()
@@ -192,6 +194,26 @@ def test_github_limits_and_symlinks(client, gh):
     assert len(r["imported"]) == 1
     names = {f["path"] for f in client.get("/api/skills/tidy-notes").json()["files"]}
     assert "link" not in names and len(names) == 200
+
+
+def test_github_import_skips_node_modules_and_git_dirs(client, gh):
+    gh.set_tree(
+        {"s/SKILL.md": SKILL_A, "s/node_modules/a/b.js": "x", "s/.git/config": "x", "s/docs/a.md": "ok"},
+        sha="a" * 40,
+    )
+    assert len(client.post("/api/skills/import", json={"source": GH, "picks": ["s"]}).json()["imported"]) == 1
+    names = {f["path"] for f in client.get("/api/skills/tidy-notes").json()["files"]}
+    assert names == {"SKILL.md", "docs/a.md"}
+
+
+@pytest.mark.parametrize("ref", ["../x", "a/../b", "-rf", "a//b", "a b", "x?y=1", "a#b"])
+def test_odd_refs_are_refused(ref):
+    with pytest.raises(skills_mod.SkillSourceError):
+        skills_mod.parse_github_source(SkillSource(kind="github", repo="o/r", ref=ref))
+    gh = FakeGitHub()
+    target = skills_mod.GithubTarget("o/r", ["..", "x"])
+    with pytest.raises(skills_mod.SkillSourceError):
+        skills_mod.resolve_github(gh, target)
 
 
 def test_github_tree_with_an_escaping_path_is_refused(client, gh):
