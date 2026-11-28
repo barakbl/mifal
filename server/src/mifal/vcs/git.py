@@ -308,3 +308,20 @@ class GitCli:
         self.remove_worktree(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         self._run(["worktree", "add", "-b", branch, str(path), base_ref])
+
+    def revert_commit(self, worktree: Path, sha: str) -> bool:
+        """`git revert` of the merge commit `sha` (a squash or rebase merge has one parent; a real merge commit is
+        reverted against its first parent). True when a revert commit was made, False when `sha` changes nothing
+        any more; GitError when it does not revert cleanly (the revert is aborted, the worktree is left clean)."""
+        parents = self._out(["rev-list", "--parents", "-n", "1", sha], cwd=worktree).split()[1:]
+        args = ["revert", "--no-edit", *(["-m", "1"] if len(parents) > 1 else []), sha]
+        proc = self._run(args, cwd=worktree, check=False, identity=True)
+        if proc.returncode == 0:
+            return True
+        self._run(["revert", "--abort"], cwd=worktree, check=False)
+        text = (proc.stdout + proc.stderr).lower()
+        if "nothing to commit" in text or "empty" in text:
+            self._run(["reset", "--hard", "HEAD"], cwd=worktree, check=False)
+            return False
+        tail = "\n".join(proc.stderr.strip().splitlines()[-8:]) or proc.stdout.strip()[-400:]
+        raise GitError(f"`git revert {sha[:7]}` failed ({proc.returncode}): {tail}")

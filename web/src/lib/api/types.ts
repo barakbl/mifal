@@ -195,6 +195,13 @@ export interface VerifyInfo {
   url: string
   phase: 'deploy' | 'smoke' | 'outcome'
   toggle: string | null
+  /** failure policy (docs/prod.md): the smoke pass that failed and what was done to prod */
+  failed_pass: 'base' | 'feature' | null
+  recovery: string | null
+  rolled_back_to: string | null
+  revert_pr: number | null
+  fix_seq: number | null
+  manual: boolean
 }
 export type Verdict = 'approve' | 'request_changes'
 export type FindingSeverity = 'blocking' | 'should_fix' | 'nice_to_have'
@@ -640,6 +647,11 @@ export interface CardVerify {
   url: string
   sha: string
   error: RunError | null
+  toggle: string | null
+  recovery: string | null
+  rolled_back_to: string | null
+  revert_pr: number | null
+  fix_seq: number | null
 }
 
 export type MergeMethod = 'merge' | 'squash' | 'rebase'
@@ -878,7 +890,7 @@ export interface DoctorReport { checks: DoctorCheck[]; ok: boolean }
 export interface ProdResult { status: 'ok' | 'failed'; release: string; url: string; db_revision: string; summary: string; logs_hint: string | null }
 export interface ProdRelease {
   at: string
-  action: 'deploy' | 'rollback' | 'restore' | 'dry_run'
+  action: 'deploy' | 'rollback' | 'restore' | 'dry_run' | 'toggle'
   release: string
   sha: string | null
   db_revision: string
@@ -1492,7 +1504,7 @@ export interface DashPr { number: number; url: string; state: 'open' | 'closed' 
 export interface DashRun {
   seq: number
   kind: RunKind
-  feedback_kind: 'review' | 'conflict' | null
+  feedback_kind: 'review' | 'conflict' | 'verify' | null
   status: RunStatus
   created_at: string
   started_at: string | null

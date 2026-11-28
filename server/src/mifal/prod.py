@@ -33,6 +33,8 @@ SCRIPT = "deploy.sh"
 CONFIG = "prod.yaml"
 CURRENT_TIMEOUT_S = 30
 HISTORY_CAP = 200
+LOGS_TIMEOUT_S = 30
+LOGS_CAP = 12000
 _TAIL = 2000
 _SHA_RE = re.compile(PROD_SHA_PATTERN)
 _RELEASE_RE = re.compile(PROD_RELEASE_PATTERN)
@@ -224,6 +226,40 @@ class ProdService:
         self._check_release(release)
         result = await self._exclusive(["restore-backup", release])
         return self._record("restore", result, fallback_release=release), result
+
+    async def logs(self, timeout_s: float = LOGS_TIMEOUT_S) -> str:
+        """Recent production logs: the output of prod.yaml's `logs` command (redacted, capped), "" when there is none.
+        Never raises: a broken command is reported in the text, the failure policy goes on without logs."""
+        try:
+            cfg = load_config(self.project)
+        except ProdError as exc:
+            return f"(logs unavailable: {exc})"
+        if not cfg.logs or not cfg.logs.strip():
+            return ""
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                "bash", "-c", cfg.logs, cwd=self.project.root, env=self._env(cfg), stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, start_new_session=True,
+            )
+        except OSError as exc:
+            return f"(logs unavailable: could not start the command: {exc})"
+        try:
+            out_b, _ = await asyncio.wait_for(proc.communicate(), timeout_s)
+        except asyncio.TimeoutError:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            with contextlib.suppress(Exception):
+                await proc.wait()
+            return f"(logs unavailable: the command timed out after {timeout_s:g}s)"
+        return self.redactor().text(out_b.decode("utf-8", errors="replace"))[-LOGS_CAP:]
+
+    def record_toggle(self, toggle: str, state: str, ticket: str | None = None, run: int | None = None,
+                      ok: bool = True, summary: str = "") -> ProdRelease:
+        """Audit: a toggle change made by mifal goes in the release log (the Production tab shows it)."""
+        current = next((e.release for e in self.history(HISTORY_CAP) if e.action in ("deploy", "rollback") and e.result == "ok"), "")
+        result = ProdResult(status="ok" if ok else "failed", release=current,
+                            summary=summary or f"toggle {toggle} set to {state}")
+        return self._record("toggle", result, ticket=ticket, run=run, fallback_release=current)
 
     @staticmethod
     def _check_release(release: str) -> None:

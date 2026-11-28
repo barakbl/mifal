@@ -144,6 +144,9 @@ export const api = {
     req<ProdVerifySettings>('PUT', r(repo, `/workflows/${workflow}/prod-verify`), { mode }),
   approveDeploy: (repo: string, ticket: string, seq: number) =>
     req<RunSummary>('POST', r(repo, `/runs/${ticket}/${seq}/approve-deploy`)),
+  /** Roll back now / Toggle off / Retry verify of a verify run: the server refuses without `confirm` */
+  verifyAction: (repo: string, ticket: string, seq: number, action: 'rollback' | 'toggle-off' | 'retry-verify') =>
+    req<RunSummary>('POST', r(repo, `/runs/${ticket}/${seq}/${action}`), { confirm: true }),
   cancelVerify: (repo: string, ticket: string, seq: number) =>
     req<RunSummary>('POST', r(repo, `/runs/${ticket}/${seq}/cancel`)),
   runMerge: (repo: string, workflow: string, number?: number) =>

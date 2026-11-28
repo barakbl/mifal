@@ -317,7 +317,8 @@ async def deliver(env: DeliverEnv, record: RunRecord, issue_title: str) -> Deliv
     head = await _call(git.rev_parse, "HEAD", worktree)
     env.emit("info", f"Verified commit {head[:7]}", sha=head)
 
-    if record.kind == "feedback":
+    if record.kind == "feedback" and not (record.feedback is not None and record.feedback.kind == "verify"):
+        # (a Prod verify fix run is not a reply: the PR it fixes is merged, so it opens a new one)
         if record.feedback is None:
             raise RunFailure("github_error", "Feedback run has no PR to reply on")
         pr_number = record.feedback.pr_number

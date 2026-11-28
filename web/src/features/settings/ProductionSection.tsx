@@ -16,7 +16,7 @@ import { cn } from '@/lib/utils'
 import { CopyCommand } from './HealthSection'
 import { SectionCard } from './layout'
 
-const ACTION_LABEL: Record<ProdRelease['action'], string> = { deploy: 'Deploy', rollback: 'Rollback', restore: 'DB restore', dry_run: 'Dry run' }
+const ACTION_LABEL: Record<ProdRelease['action'], string> = { deploy: 'Deploy', rollback: 'Rollback', restore: 'DB restore', dry_run: 'Dry run', toggle: 'Toggle' }
 const SHA_RE = /^[0-9a-f]{7,40}$/
 
 function safeUrl(url: string | null | undefined): string | null {

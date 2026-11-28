@@ -299,7 +299,8 @@ def _card_verify(record: RunRecord) -> CardVerify | None:
         return None
     return CardVerify(
         seq=record.seq, status=record.status, phase=info.phase, awaiting_approval=info.awaiting_approval,
-        release=info.release, url=info.url, sha=info.sha, error=record.error,
+        release=info.release, url=info.url, sha=info.sha, error=record.error, toggle=info.toggle,
+        recovery=info.recovery, rolled_back_to=info.rolled_back_to, revert_pr=info.revert_pr, fix_seq=info.fix_seq,
     )
 
 

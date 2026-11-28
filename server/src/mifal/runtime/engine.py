@@ -89,6 +89,7 @@ from .nodes import release_issue
 from .paths import EXPLORE_TICKET, REVIEW_JSON, RuntimePaths
 from .ports import GhIssueDetail, GitHubRateLimited, Ports
 from .verify import VerifyExecutor
+from .verify_recovery import RecoveryRefused, VerifyRecovery
 from .recovery import copy_step_folders, mark_stopped, plan_resume, recover_interrupted
 from .redact import project_redactor
 from .requests import (
@@ -203,6 +204,8 @@ class Runtime:
         self._baseline: BaselineService | None = None
         #: phase 6: background work of finished runs (retros); cancelled by `stop`
         self._background: set[asyncio.Task[Any]] = set()
+        #: Prod verify failure policy (docs/prod.md): toggle off or roll back, revert PR, one fix run
+        self.recovery = VerifyRecovery(self)
         #: tunables (tests shorten them)
         self.comment_debounce_s = 5.0
         self.watch_interval_s = 1.0
@@ -915,9 +918,12 @@ class Runtime:
             return None
         return plan.toggle.name if plan.toggle else None
 
-    def queue_verify(self, number: int, workflow_id: str, sha: str, pr_number: int | None = None) -> RunRecord | None:
+    def queue_verify(
+        self, number: int, workflow_id: str, sha: str, pr_number: int | None = None, force: bool = False,
+    ) -> RunRecord | None:
         """After a merge: start the task's `verify` run. None when this board does not verify (no Prod verify node, mode
-        Off, or no `.mifal/prod/`). Ask mode parks the run until `approve_deploy`."""
+        Off, or no `.mifal/prod/`). Ask mode parks the run until `approve_deploy`. `force`: a person retries a failed
+        verify, so the same merge is verified again."""
         try:
             _, version = self.load_active(workflow_id)
         except (WorkflowNotFound, WorkflowInactive):
@@ -927,7 +933,7 @@ class Runtime:
         if node is None or mode == "off" or not prod_verify.prod_ready(self.project) or not sha:
             return None
         for earlier in self.index.list(ticket=str(number), limit=100):  # the same merge is never verified twice
-            if earlier.kind == "verify" and earlier.verify is not None and earlier.verify.sha == sha:
+            if not force and earlier.kind == "verify" and earlier.verify is not None and earlier.verify.sha == sha:
                 return self.index.load(earlier.ticket, earlier.seq)
         latest = self.index.latest_for_issue(number)
         info = VerifyInfo(
@@ -966,6 +972,69 @@ class Runtime:
         self.bus.board()
         self._wake.set()
         return summarize(record)
+
+    # ---- prod verify: the manual actions (docs/prod.md, "When verify fails") ---------------------
+
+    def _verify_record(self, number: int, seq: int | None) -> RunRecord:
+        """The task's verify run a manual action is about (the latest one unless `seq` says which)."""
+        runs = [r for r in self.index.list(ticket=str(number), limit=200) if r.kind == "verify" and (seq is None or r.seq == seq)]
+        if not runs:
+            raise LookupError(f"Task #{number} has no verify run")
+        return self.index.load(str(number), max(runs, key=lambda r: r.seq).seq)
+
+    def _spawn(self, coro: Any, record: RunRecord, what: str) -> None:
+        async def go() -> None:
+            try:
+                await coro
+            except RecoveryRefused as exc:
+                append_event(self.paths, record.ticket, record.seq, "error", f"{what}: {exc}")
+            except Exception as exc:  # noqa: BLE001 - reported on the run, never lost
+                log.exception("%s of %s/%s failed", what, record.ticket, record.seq)
+                append_event(self.paths, record.ticket, record.seq, "error", f"{what} failed: {type(exc).__name__}: {exc}")
+
+        task = asyncio.create_task(go(), name=f"verify-{what}-{record.ticket}-{record.seq}")
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
+
+    async def rollback_now(self, number: int, seq: int | None = None) -> RunSummary:
+        """Roll prod back to the last verified release, run the base smoke and merge the revert PR. Raises
+        `RecoveryRefused` when it does not apply (HTTP 409), `LookupError` when there is no verify run."""
+        record = self._verify_record(number, seq)
+        self.recovery.check_rollback(record)
+        if self._external is not None:
+            write_request(self.paths, "rollback_now", number=number, payload={"seq": record.seq})
+            return summarize(record)
+        self._spawn(self.recovery.rollback_now(record), record, "Roll back now")
+        return summarize(record)
+
+    async def toggle_off(self, number: int, seq: int | None = None) -> RunSummary:
+        """Set the task's feature toggle to Off in prod."""
+        record = self._verify_record(number, seq)
+        self.recovery.check_toggle_off(record)
+        if self._external is not None:
+            write_request(self.paths, "toggle_off", number=number, payload={"seq": record.seq})
+            return summarize(record)
+        self._spawn(self.recovery.toggle_off_now(record), record, "Toggle off")
+        return summarize(record)
+
+    async def retry_verify(self, number: int, seq: int | None = None) -> RunSummary:
+        """Verify the same merge again after a failed verify run. `RecoveryRefused` when the last verify did not fail
+        or the task is busy."""
+        record = self._verify_record(number, seq)
+        if record.kind != "verify" or record.verify is None or record.status not in ("failed", "cancelled"):
+            raise RecoveryRefused("Only a failed verify run can be retried")
+        if any(r.ticket == str(number) and r.seq > record.seq for r in self.index.list(ticket=str(number), limit=200)):
+            raise RecoveryRefused("The task has a newer run: retry that one")
+        if self._external is not None:
+            write_request(self.paths, "retry_verify", number=number, payload={"seq": record.seq})
+            return summarize(record)
+        if record.workflow_id is None:
+            raise RecoveryRefused("The run has no workflow")
+        again = self.queue_verify(number, record.workflow_id, record.verify.sha, record.verify.pr, force=True)
+        if again is None:
+            raise RecoveryRefused("This board does not verify (Prod verify is off or prod is not set up)")
+        append_event(self.paths, again.ticket, again.seq, "info", f"Retry of verify run {record.seq}")
+        return summarize(again)
 
     async def cancel_verify(self, number: int, seq: int) -> RunSummary:
         record = next((r for r in prod_verify.open_verify_runs(self.index) if r.ticket == str(number) and r.seq == seq), None)
@@ -1126,6 +1195,9 @@ class Runtime:
         elif req.action == "approve_deploy" and req.number is not None:
             seq = (req.payload or {}).get("seq")
             await self.approve_deploy(req.number, seq if isinstance(seq, int) else None)
+        elif req.action in ("rollback_now", "toggle_off", "retry_verify") and req.number is not None:
+            seq = (req.payload or {}).get("seq")
+            await getattr(self, req.action)(req.number, seq if isinstance(seq, int) else None)
 
     async def _observer_loop(self) -> None:
         last = self.index.last_update()
@@ -1376,6 +1448,7 @@ class Runtime:
             comment_debounce_s=self.comment_debounce_s, watch_interval_s=self.watch_interval_s,
             git_lock=self._git_lock, baseline=self.baseline, reverify=self.maybe_reverify,
             background=self._background, notify=self._notify_verify,
+            recover=self.recovery.on_failure,
         )
 
     def _claim_reverify(self, target: str) -> bool:

@@ -22,14 +22,15 @@ vi.mock('@/lib/api/client', async (orig) => {
     api: {
       getWorkflowBoard: vi.fn(), getRuntime: vi.fn(), moveIssue: vi.fn(), cancelIssue: vi.fn(), retryIssue: vi.fn(), getIssue: vi.fn(),
       listWorkflows: vi.fn(), listWorkflowTypes: vi.fn(), listRuns: vi.fn(), listRepos: vi.fn(), getProdVerify: vi.fn(), setProdVerify: vi.fn(),
-      approveDeploy: vi.fn(),
+      approveDeploy: vi.fn(), verifyAction: vi.fn(),
     },
   }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
 const verify = (over: Partial<CardVerify> = {}): CardVerify => ({
-  seq: 2, status: 'running', phase: 'deploy', awaiting_approval: false, release: '', url: '', sha: 'abc1234', error: null, ...over,
+  seq: 2, status: 'running', phase: 'deploy', awaiting_approval: false, release: '', url: '', sha: 'abc1234', error: null,
+  toggle: null, recovery: null, rolled_back_to: null, revert_pr: null, fix_seq: null, ...over,
 })
 
 function prodBoard(over: Partial<Board> = {}): Board {
@@ -116,6 +117,21 @@ describe('Prod verify board', () => {
     const failed = within(await screen.findByTestId('card-74'))
     expect(failed.getByText('Verify failed')).toBeInTheDocument()
     expect(failed.getByTestId('verify-error-74')).toHaveTextContent('GET /api/health returned 500')
+  })
+
+  it('a failed verify card has Roll back now and Retry verify behind a confirmation', async () => {
+    m.verifyAction.mockResolvedValue({})
+    const confirm = vi.spyOn(window, 'confirm')
+    setup(prodBoard())
+    const failed = within(await screen.findByTestId('card-74'))
+    confirm.mockReturnValueOnce(false)
+    await userEvent.click(failed.getByTestId('card-74-rollback'))
+    expect(m.verifyAction).not.toHaveBeenCalled()
+    confirm.mockReturnValue(true)
+    await userEvent.click(failed.getByTestId('card-74-retry-verify'))
+    await waitFor(() => expect(m.verifyAction).toHaveBeenCalledWith('test', '74', 2, 'retry-verify'))
+    expect(failed.queryByTestId('card-74-toggle-off')).not.toBeInTheDocument() // no toggle on this card
+    confirm.mockRestore()
   })
 
   it('a PR held by the train says who it waits for', async () => {

@@ -1,13 +1,13 @@
 // Prod verify on the board (docs/prod.md): the board's autonomy setting, the Approve deploy action, the paused banner
 // and the release / prod link block of a card after the merge.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ExternalLinkIcon, PauseIcon, RocketIcon, TriangleAlertIcon } from 'lucide-react'
+import { ExternalLinkIcon, PauseIcon, RocketIcon, RotateCcwIcon, ToggleLeftIcon, TriangleAlertIcon, Undo2Icon } from 'lucide-react'
 import { toast } from 'sonner'
 import { Link } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { api, qk } from '@/lib/api/client'
-import type { BoardCard, ProdVerifyMode } from '@/lib/api/types'
+import type { BoardCard, ProdVerifyMode, RunStatus } from '@/lib/api/types'
 import { repoPath, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 
@@ -57,6 +57,91 @@ export function useCancelDeploy(workflow: string | null | undefined) {
       if (workflow) void qc.invalidateQueries({ queryKey: qk.workflowBoard(repo, workflow) })
     },
   })
+}
+
+export type VerifyActionKind = 'rollback' | 'toggle-off' | 'retry-verify'
+
+const VERIFY_ACTIONS: Record<VerifyActionKind, { label: string; done: string; confirm: string }> = {
+  rollback: {
+    label: 'Roll back now',
+    done: 'Rolling prod back',
+    confirm: 'Roll prod back to the last verified release? mifal runs the base smoke tests and merges a revert PR so main matches prod.',
+  },
+  'toggle-off': { label: 'Toggle off', done: 'Turning the toggle off', confirm: 'Turn the feature toggle Off in prod?' },
+  'retry-verify': { label: 'Retry verify', done: 'Verifying again', confirm: 'Deploy and verify the same merge again?' },
+}
+
+export function useVerifyAction(workflow: string | null | undefined) {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ ticket, seq, action }: { ticket: string; seq: number; action: VerifyActionKind }) =>
+      api.verifyAction(repo, ticket, seq, action),
+    onSuccess: (_run, v) => toast.success(VERIFY_ACTIONS[v.action].done),
+    onError: (e: Error, v) => toast.error(`${VERIFY_ACTIONS[v.action].label} failed`, { description: e.message }),
+    onSettled: () => {
+      if (workflow) void qc.invalidateQueries({ queryKey: qk.workflowBoard(repo, workflow) })
+      void qc.invalidateQueries({ queryKey: qk.runsAll(repo) })
+      void qc.invalidateQueries({ queryKey: ['repo', repo, 'run'] })
+      void qc.invalidateQueries({ queryKey: qk.prod(repo) })
+    },
+  })
+}
+
+/** What the failure policy did to prod (docs/prod.md), as one line. */
+export function recoveryText(v: { recovery: string | null; toggle: string | null; rolled_back_to: string | null; revert_pr: number | null; fix_seq: number | null }): string | null {
+  const parts: string[] = []
+  if (v.recovery === 'toggled_off') parts.push(`Toggle ${v.toggle ?? ''} turned off`)
+  else if (v.recovery === 'rolled_back') parts.push(`Rolled back to ${v.rolled_back_to ?? 'the last verified release'}`)
+  else if (v.recovery === 'rollback_failed') parts.push('Rollback failed: the repo is stopped')
+  else if (v.recovery === 'revert_failed') parts.push('Revert PR could not be merged')
+  else if (v.recovery === 'no_target') parts.push('No verified release to roll back to')
+  else if (v.recovery === 'needs_you') parts.push('Failed again: needs you')
+  if (v.revert_pr) parts.push(`revert PR #${v.revert_pr}`)
+  if (v.fix_seq) parts.push(`fix run ${v.fix_seq}`)
+  return parts.length ? parts.join(' · ') : null
+}
+
+/** Roll back now / Toggle off / Retry verify for a finished verify run; each asks first. */
+export function VerifyActionButtons({
+  ticket, seq, status, toggle, recovery, workflow, testPrefix,
+}: {
+  ticket: string
+  seq: number
+  status: RunStatus
+  toggle: string | null
+  recovery: string | null
+  workflow: string | null | undefined
+  testPrefix: string
+}) {
+  const act = useVerifyAction(workflow)
+  const finished = status === 'failed' || status === 'succeeded' || status === 'cancelled'
+  if (!finished) return null
+  const safe = recovery === 'rolled_back'
+  const kinds: { kind: VerifyActionKind; icon: typeof Undo2Icon }[] = []
+  if (!safe && status !== 'cancelled') kinds.push({ kind: 'rollback', icon: Undo2Icon })
+  if (toggle && !safe && recovery !== 'toggled_off' && status !== 'cancelled') kinds.push({ kind: 'toggle-off', icon: ToggleLeftIcon })
+  if (status !== 'succeeded') kinds.push({ kind: 'retry-verify', icon: RotateCcwIcon })
+  if (!kinds.length) return null
+  return (
+    <div className="flex flex-wrap gap-2" data-testid={`${testPrefix}-verify-actions`}>
+      {kinds.map(({ kind, icon: Icon }) => (
+        <Button
+          key={kind}
+          size="sm"
+          variant="outline"
+          data-testid={`${testPrefix}-${kind}`}
+          disabled={act.isPending}
+          onClick={() => {
+            if (window.confirm(VERIFY_ACTIONS[kind].confirm)) act.mutate({ ticket, seq, action: kind })
+          }}
+          className="h-8 w-fit max-md:h-11"
+        >
+          <Icon /> {VERIFY_ACTIONS[kind].label}
+        </Button>
+      ))}
+    </div>
+  )
 }
 
 /** The board's autonomy: Off / Ask before deploy / Auto. */
@@ -140,6 +225,11 @@ export function CardVerifyBlock({ card, workflow }: { card: BoardCard; workflow:
         </Link>
       </span>
       {failed && v.error && <span className="line-clamp-3 break-words text-status-fail" data-testid={`verify-error-${card.number}`}>{v.error.message}</span>}
+      {recoveryText(v) && <span className="break-words text-foreground/80" data-testid={`verify-recovery-${card.number}`}>{recoveryText(v)}</span>}
+      <VerifyActionButtons
+        ticket={String(card.number)} seq={v.seq} status={v.status} toggle={v.toggle} recovery={v.recovery}
+        workflow={workflow} testPrefix={`card-${card.number}`}
+      />
       {v.awaiting_approval && (
         <div className="flex flex-wrap gap-2">
         <Button
