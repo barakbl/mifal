@@ -79,6 +79,24 @@ mifal keeps `.mifal/runtime/prod/releases.json` (git-ignored, the last 200 entri
 - **Restore DB backup**: runs `deploy.sh restore-backup <release>`. It overwrites the production database, so the dialog
   asks you to type the release name, and the server refuses the request unless `confirm` equals the release.
 
+### Setup wizard
+
+When the section reports production as not set up (status `none`, no `prod.yaml`), it offers **Set up with the wizard** (the manual steps stay under "Set up by
+hand"). The wizard is a chat:
+
+1. A read-only agent explores the repo (Dockerfile, compose, CI, `.env.example`, health and toggle routes) and lists the
+   settings production needs, with why and how to set each one up. The list shows as a checklist next to the chat.
+2. You answer in chat; the answers fill the settings (`url`, `toggles_base`, the token variable NAMES, `deploy_timeout_s`,
+   `logs`, other variable names). Secret values are never collected: put them in the repo's `.env`. Replies are redacted.
+3. A summary shows the final settings and the files that will change. Nothing is written until you press **Apply**.
+
+Apply is done by the server, not the agent (agents cannot touch this folder). It writes `prod.yaml` (keeping keys it does
+not know), adds the variable names to the repo's `env_allow`, copies `deploy.sh.example` to `deploy.sh` only when there is
+no `deploy.sh`, and git-excludes the folder. An existing `prod.yaml` is only changed after you confirm an overwrite (409
+otherwise). The 409 overwrite path is only reachable through the API, because the wizard is only offered when there is no
+`prod.yaml`. The chat is not stored; closing the wizard drops it. Each chat turn is one read-only agent call (max 12
+turns, 5 minutes, $0.50); its run files are kept under `.mifal/runtime/prod-setup` (the last 20).
+
 Deploy and rollback are not started from the UI; `ProdService` (`server/src/mifal/prod.py`) exposes them to the verify run
 (next section).
 
@@ -193,6 +211,8 @@ Under `/api/repos/{repo}/prod`:
 | `GET /prod/history` | The release log, newest first |
 | `POST /prod/dry-run` `{sha}` | Dry run; `{result, entry}` |
 | `POST /prod/restore` `{release, confirm}` | Restore the DB backup; 422 unless `confirm == release` |
+| `POST /prod/setup/chat` `{messages, settings}` | Wizard turn: `{reply, items, settings, ready}`; nothing is saved; 502 when the agent fails |
+| `POST /prod/setup/apply` `{settings, overwrite}` | Write the confirmed setup: `{written, env_allow}`; 422 for a bad URL, name or secret value; 409 if `prod.yaml` exists and `overwrite` is false |
 
 `sha` must match `^[0-9a-f]{7,40}$` and `release` `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`. Only one production action runs per
 repo at a time (409 otherwise).

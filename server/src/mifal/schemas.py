@@ -2635,6 +2635,52 @@ class ProdStatus(BaseModel):
     history: list[ProdRelease] = Field(default_factory=list)
 
 
+class ProdSetupItem(BaseModel):
+    """One production setting the wizard found a need for, with how to set it up."""
+
+    key: str = Field(max_length=64)
+    label: str = Field(max_length=200)
+    why: str = Field("", max_length=1000)
+    how_to: str = Field("", max_length=4000)
+    status: Literal["needed", "answered", "skipped"] = "needed"
+
+
+class ProdSetupSettings(BaseModel):
+    """The proposed production settings: the `prod.yaml` fields plus env var NAMES (never values)."""
+
+    model_config = ConfigDict(extra="ignore")
+    url: str = Field("", max_length=500)
+    toggles_base: str = Field("", max_length=500)
+    admin_token_env: str | None = Field(default=None, pattern=ENV_NAME_PATTERN)
+    smoke_token_env: str | None = Field(default=None, pattern=ENV_NAME_PATTERN)
+    deploy_timeout_s: int = Field(default=600, ge=1, le=7200)
+    logs: str | None = Field(default=None, max_length=1000)
+    env_names: list[Annotated[str, Field(pattern=ENV_NAME_PATTERN)]] = Field(default_factory=list, max_length=50)
+    write_deploy_script: bool = True  # copy deploy.sh.example when there is no deploy.sh
+
+
+class ProdSetupChatRequest(BaseModel):
+    messages: list[DraftChatMessage] = Field(default_factory=list, max_length=30)
+    settings: ProdSetupSettings = Field(default_factory=ProdSetupSettings)
+
+
+class ProdSetupChatResponse(BaseModel):
+    reply: str
+    items: list[ProdSetupItem] = Field(default_factory=list)
+    settings: ProdSetupSettings = Field(default_factory=ProdSetupSettings)
+    ready: bool = False  # the agent has what it needs: show the summary
+
+
+class ProdSetupApplyRequest(BaseModel):
+    settings: ProdSetupSettings
+    overwrite: bool = False  # replace the values of an existing prod.yaml
+
+
+class ProdSetupApplyResult(BaseModel):
+    written: list[str] = Field(default_factory=list)
+    env_allow: list[str] = Field(default_factory=list)
+
+
 class ProdDryRunRequest(BaseModel):
     sha: str = Field(..., pattern=PROD_SHA_PATTERN)
 

@@ -2,11 +2,24 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 
+from .. import settings as settings_mod
 from ..prod import ProdBusy, ProdError, ProdService
-from ..schemas import ProdActionResult, ProdDryRunRequest, ProdRelease, ProdRestoreRequest, ProdStatus
+from ..prod_setup import ProdSetupError, ProdSetupExists, apply_setup, run_prod_setup_chat
+from ..schemas import (
+    ProdActionResult,
+    ProdDryRunRequest,
+    ProdRelease,
+    ProdRestoreRequest,
+    ProdSetupApplyRequest,
+    ProdSetupApplyResult,
+    ProdSetupChatRequest,
+    ProdSetupChatResponse,
+    ProdStatus,
+)
 from .deps import ApiError, ctx_of, resolve_ctx
+from .runtime_routes import _runtime
 
 router = APIRouter(prefix="/api/repos/{repo}/prod", dependencies=[Depends(resolve_ctx)])
 
@@ -27,6 +40,29 @@ async def get_prod(request: Request) -> ProdStatus:
 @router.get("/history")
 def get_history(request: Request) -> list[ProdRelease]:
     return _service(request).history()
+
+
+@router.post("/setup/chat")
+async def setup_chat(body: ProdSetupChatRequest, request: Request) -> ProdSetupChatResponse:
+    """The setup wizard's chat: explores the repo and explains each setting. Nothing is saved."""
+    ctx = ctx_of(request)
+    runtime = _runtime(request)
+    settings = settings_mod.load_settings(ctx.project)
+    try:
+        return await run_prod_setup_chat(ctx.project, settings, runtime.ports.agents, body)
+    except ProdSetupError as exc:
+        raise HTTPException(502, f"The wizard could not answer: {exc}") from exc
+
+
+@router.post("/setup/apply")
+def setup_apply(body: ProdSetupApplyRequest, request: Request) -> ProdSetupApplyResult:
+    """Write the confirmed settings as the production setup (the server writes, never the agent)."""
+    try:
+        return apply_setup(ctx_of(request).project, body)
+    except ProdSetupExists as exc:
+        raise ApiError(409, str(exc), "exists") from exc
+    except ProdError as exc:
+        raise _error(exc) from exc
 
 
 @router.post("/dry-run")

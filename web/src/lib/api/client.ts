@@ -1,7 +1,7 @@
 // SHARED CONTRACT — thin typed fetch client. Query keys: see `qk` below. Phase 3: repo-scoped calls take `repo` first.
 import type {
   AddRepoRequest, AddRepoResult, AgentDetail, AgentSummary, Board, CheckDetail, CheckSummary,
-  ChatStatus, DoctorReport, GlobalSettings, ProdActionResult, ProdStatus, UpdateState, IssueDetail, MoveIssueRequest, PathCompletion,
+  ChatStatus, DoctorReport, GlobalSettings, ProdActionResult, ProdSetupApplyRequest, ProdSetupApplyResult, ProdSetupChatRequest, ProdSetupChatResponse, ProdStatus, UpdateState, IssueDetail, MoveIssueRequest, PathCompletion,
   PathInspection, RepoList, RepoSettings, RepoSettingsView, RepoSummary, RetryRequest, RunDetail, RunEvent, RunSummary,
   MergeRules, MergeRunResult, ProdVerifyMode, ProdVerifySettings, RuntimeStatus, StepDetail, TracePage, UpdateRepoRequest,
   ClaimIssueRequest, CreateWorkflowRequest, CreateWorkflowTypeRequest, PublishRequest, SetActiveVersionRequest,
@@ -234,6 +234,8 @@ export const api = {
   /** production verify (docs/prod.md): setup state, live release, release log */
   getProd: (repo: string) => req<ProdStatus>('GET', r(repo, '/prod')),
   prodDryRun: (repo: string, sha: string) => req<ProdActionResult>('POST', r(repo, '/prod/dry-run'), { sha }),
+  prodSetupChat: (repo: string, body: ProdSetupChatRequest) => req<ProdSetupChatResponse>('POST', r(repo, '/prod/setup/chat'), body),
+  prodSetupApply: (repo: string, body: ProdSetupApplyRequest) => req<ProdSetupApplyResult>('POST', r(repo, '/prod/setup/apply'), body),
   prodRestore: (repo: string, release: string, confirm: string) => req<ProdActionResult>('POST', r(repo, '/prod/restore'), { release, confirm }),
   /** phase 6: mode verify = re-check the profile only (no workflow, no agents) */
   explore: (repo: string, body?: ExploreRequest) => req<RunSummary>('POST', r(repo, '/explore'), body ?? { mode: 'full' }),

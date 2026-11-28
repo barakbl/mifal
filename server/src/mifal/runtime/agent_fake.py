@@ -572,6 +572,42 @@ def _followups_chat_default(req: AgentRequest) -> dict[str, Any]:
             "already_fixed": fixed, "questions": []}
 
 
+def _prod_setup_default(req: AgentRequest) -> dict[str, Any]:
+    """The production setup wizard: a fixed list of needs. The first answer is the URL, the second ends the chat."""
+    m = _YAML_FENCE_RE.search(req.prompt)
+    settings = yaml.safe_load(m.group(1)) if m else None
+    settings = dict(settings) if isinstance(settings, dict) else {}
+    answers = re.findall(r"^Person: (.*)$", req.prompt, re.MULTILINE)
+    if answers:
+        url = re.search(r"https?://\S+", answers[0])
+        settings["url"] = url.group(0) if url else settings.get("url") or "https://prod.example"
+    if len(answers) >= 2:
+        settings["admin_token_env"] = settings.get("admin_token_env") or "PROD_ADMIN_TOKEN"
+    ready = len(answers) >= 2
+
+    def status(n: int) -> str:
+        return "answered" if len(answers) >= n else "needed"
+
+    items = [
+        {"key": "url", "label": "Production URL", "status": status(1),
+         "why": "The Dockerfile exposes a web app; mifal checks it after a deploy.",
+         "how_to": "Give the public https URL of the app."},
+        {"key": "admin_token", "label": "Admin token variable", "status": status(2),
+         "why": "The toggle API in the code needs an admin token.",
+         "how_to": "Put the token in the repo's .env as PROD_ADMIN_TOKEN and tell me the variable name."},
+        {"key": "deploy", "label": "deploy.sh", "status": "needed" if not ready else "answered",
+         "why": "mifal deploys by running .mifal/prod/deploy.sh.",
+         "how_to": "The wizard copies an example; edit its CONFIG block for your host."},
+    ]
+    if ready:
+        reply = "That is everything I need. Review the summary and apply it."
+    elif answers:
+        reply = "Thanks. Next: which environment variable holds the admin token? Give the NAME, never the value."
+    else:
+        reply = "I explored the repo. What is the public URL of your production app?"
+    return {"reply": reply, "items": items, "settings": settings, "ready": ready}
+
+
 def _orchestrator_default(req: AgentRequest) -> dict[str, Any]:
     """The run chat. Markers in the conversation: `[fake:retry]`, `[fake:ticket]`, `[fake:delegate]` (one call, then
     the answer once the agent's answer is in the prompt), `[fake:calls]` (always calls, to test the round cap)."""
@@ -663,6 +699,10 @@ def _planner_default(req: AgentRequest, title: str) -> _Base:
         return _Base(text="", structured=_skill_summary_default(req))
     if req.ticket == "grill-finish":
         return _Base(text="", structured=_grill_finish_default(req))
+    if req.ticket == "prod-setup":  # the production setup wizard
+        if "[fake:fail]" in req.prompt:
+            return _Base(text="", error="Fake prod setup failure")
+        return _Base(text="", structured=_prod_setup_default(req))
     if req.ticket == "workflow-chat":  # the workflow editor's chat
         return _Base(text="", structured=_workflow_chat_default(req))
     if req.ticket == "followups-chat":  # the Follow-ups page's chat
