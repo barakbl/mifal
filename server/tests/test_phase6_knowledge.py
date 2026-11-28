@@ -442,6 +442,32 @@ async def test_retro_writes_raw_digest_and_cost(project, tmp_path) -> None:
 
 
 @aio
+async def test_retro_keeps_what_others_saved_on_the_run_while_it_ran(project, tmp_path) -> None:
+    """The retro runs after the run finished; sync (a PR merged by hand) and the merge stage (the rebased verified
+    commit) may save the record meanwhile. The retro's save must not put the executor's older copy back."""
+    from mifal.schemas import PrRef
+
+    ex, _ = _executor(project, tmp_path, {"learnings": []})
+    ex.record.pr = PrRef(number=12, url="u")
+    agents = ex.env.ports.agents
+    real_run = agents.run
+
+    async def run_while_others_save(req, sink):
+        result = await real_run(req, sink)
+        ex.env.index.set_pr_state(9, 12, "merged", "2026-11-28T00:00:00+00:00")
+        ex.env.index.set_verified_sha("9", 1, "rebased")
+        return result
+
+    agents.run = run_while_others_save  # type: ignore[method-assign]
+    retro.schedule(ex)
+    await retro.wait_idle()
+    saved = RunRecord.model_validate_json(ex.paths.run_json("9", 1).read_text())
+    assert saved.pr is not None and saved.pr.state == "merged" and saved.verified_sha == "rebased"
+    assert saved.retro is not None and saved.retro.status == "succeeded"
+    assert saved.cost_usd == pytest.approx(0.52) and saved.tokens.input > 0  # the retro's own fields still land
+
+
+@aio
 async def test_retro_dedupes_known_titles(project, tmp_path) -> None:
     KnowledgeStore(project).add_drafts([draft("Use uv run")], None)
     ex, _ = _executor(project, tmp_path, {"learnings": [{"title": "use uv run", "body_md": "b"}]})

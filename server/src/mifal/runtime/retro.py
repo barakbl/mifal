@@ -270,11 +270,23 @@ def write_run_digest(executor: RunExecutor, learnings: list[Any], redactor: Reda
 
 
 def _persist(executor: RunExecutor) -> None:
-    """Save the record without touching the GitHub status comment (the run is already finished)."""
+    """Save the retro without touching the GitHub status comment (the run is already finished).
+
+    The run finished before the retro, so others may have saved the record since: sync records a PR merged by hand,
+    the merge stage stores the rebased `verified_sha`. The executor's copy (the retro's working copy) does not have
+    those, so only what the retro owns (`retro`, `cost_usd`, `tokens`) goes onto the record as it is on disk now;
+    saving the old copy would undo them."""
     r = executor.record
-    save_record(executor.paths, r)
-    executor.env.index.upsert(r)
-    executor.env.bus.run(r.ticket, r.seq)
+    try:
+        current = executor.env.index.load(r.ticket, r.seq)
+    except (OSError, ValueError) as exc:  # unreadable: the executor's copy is the best there is
+        log.warning("retro: could not reload run %s/%s, saving its own copy: %s", r.ticket, r.seq, exc)
+        current = r
+    else:
+        current.retro, current.cost_usd, current.tokens = r.retro, r.cost_usd, r.tokens
+    save_record(executor.paths, current)
+    executor.env.index.upsert(current)
+    executor.env.bus.run(current.ticket, current.seq)
 
 
 async def run_retro(executor: RunExecutor) -> None:
