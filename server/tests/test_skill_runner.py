@@ -133,17 +133,19 @@ def test_skill_that_is_not_active_is_refused_every_turn(live):
     assert _ticket(live, {"id": "tidy", "resume": True}).status_code == 409
 
 
-def test_unapproved_or_changed_version_is_refused(live):
+def test_unapproved_skill_is_refused_and_an_unapproved_update_keeps_the_approved_version(live):
     _add_skill(live, approved=False)
     assert _ticket(live, {"id": "tidy"}).status_code == 409
     _add_skill(live, sid="other")
     assert _ticket(live, {"id": "other"}).status_code == 200
-    with Session(home_engine(_home(live))) as s:  # a new version needs a new approval
+    spy = _spy(live)
+    with Session(home_engine(_home(live))) as s:  # a new version needs a new approval, but v1 keeps running meanwhile
         row = s.get(SkillRow, "other")
         row.current_version = 2
         s.add(row)
         s.commit()
-    assert _ticket(live, {"id": "other"}).status_code == 409
+    assert _ticket(live, {"id": "other"}).status_code == 200
+    assert "Body" in spy.files[-1]
 
 
 def test_write_tools_are_never_added_even_for_all_extras(live):

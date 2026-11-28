@@ -335,6 +335,30 @@ export function TelegramSkillsRow({ values, set }: { values: FormValues; set: (k
   )
 }
 
+const SKILL_UPDATES_HELP =
+  'Adds a manual update check with a diff, versions with rollback, usage and cost per skill, a per-turn budget and a skills entry in the dashboard spend. Nothing checks in the background. Off hides all of it (toggle mifal-141-skill-updates).'
+
+/** Global on/off switch of skill update checks, versions, usage and cost. */
+export function SkillUpdatesRow({ values, set }: { values: FormValues; set: (k: string, v: string) => void }) {
+  const f = useFieldIds()
+  const on = values.skill_updates === 'on'
+  return (
+    <SettingRow label="Skill updates and usage" htmlFor={f.id} descId={f.descId} testId="row-skill-updates" help={SKILL_UPDATES_HELP}>
+      <div className="flex h-10 items-center gap-2.5 md:h-9">
+        <Switch
+          id={f.id}
+          data-testid="settings-skill-updates"
+          aria-label="Skill updates and usage"
+          aria-describedby={describedBy(f.descId, true, false)}
+          checked={on}
+          onCheckedChange={(next) => set('skill_updates', next ? 'on' : 'off')}
+        />
+        <span className="text-sm text-muted-foreground">{on ? 'On' : 'Off'}</span>
+      </div>
+    </SettingRow>
+  )
+}
+
 const PAUSE_DEPLOYS_HELP =
   'Kill switch for Prod verify: while on, no verify run deploys to production. Runs wait before the deploy (a deploy that is already running finishes) and every board shows a banner. Turn it off to let them go on.'
 

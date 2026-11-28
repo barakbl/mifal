@@ -28,6 +28,7 @@ export function roleColor(role: string | null, nodeType?: string): string {
     case 'explorer': return 'bg-node-start'
     case 'researcher': return 'bg-node-research'
     case 'repairer': return 'bg-status-warn'
+    case 'skills': return 'bg-brand' // skill turns in chats: the spend breakdown's own entry
     case null: return nodeType === 'check' ? 'bg-node-check' : 'bg-muted-foreground/50'
     default: return 'bg-muted-foreground/50'
   }

@@ -468,3 +468,70 @@ def test_a_stage_outside_the_window_is_not_on_the_lane(client, two):
     merge_manager.write_stage_file(RuntimePaths(a.project), "1", 1, _stage(1, "succeeded", t(1), t(1, 2), cost=0.5))
     d = dash(client)
     assert d["lanes"][0]["stages"] == [] and d["kpis"]["current"]["cost_usd"] == pytest.approx(1.0)
+
+
+# ---- skill turns (#141, toggle mifal-141-skill-updates) -----------------------------------------------
+
+
+def _skill_turn(client, repo: str, cost: float, at: str, chat: str = "run") -> None:
+    from mifal import home as home_mod
+    from mifal.db import SkillUsageRow
+
+    with Session(home_mod.home_engine(client.app.state.hub.home)) as s:
+        s.add(SkillUsageRow(skill_id="grill-me", repo=repo, chat_type=chat, cost_usd=cost, tokens_in=7, tokens_out=3,
+                            created_at=datetime.fromisoformat(at)))
+        s.commit()
+
+
+def _skills_toggle(client, on: bool = True) -> None:
+    from mifal import home as home_mod
+
+    h = client.app.state.hub.home
+    home_mod.save_global_settings(h, home_mod.load_global_settings(h).model_copy(update={"skill_updates": on}))
+
+
+def _seed_skill_spend(client, two):
+    a, b = two
+    mk(a, "1", 1, "succeeded", t(9), t(9, 13), cost=1.0)
+    _skill_turn(client, "test", 0.5, t(9, 14))
+    _skill_turn(client, "other", 0.25, t(10), "ticket")
+    _skill_turn(client, "test", 2.0, t(3))  # the previous window
+
+
+def test_skill_turns_are_spend_but_not_runs(client, two):
+    _skills_toggle(client)
+    _seed_skill_spend(client, two)
+    d = dash(client)
+    cur, prev = d["kpis"]["current"], d["kpis"]["previous"]
+    assert cur["cost_usd"] == pytest.approx(1.75) and prev["cost_usd"] == pytest.approx(2.0)
+    assert cur["tokens"]["input"] == 14 and cur["tokens"]["output"] == 6
+    assert (cur["finished"], cur["succeeded"], cur["failed"]) == (1, 1, 0) and cur["success_pct"] == 100  # runs only
+    assert len(d["lanes"]) == 1  # a skill turn is no lane
+    assert {x["date"]: x["cost_usd"] for x in d["series"]}["2026-06-09"] == pytest.approx(1.5)
+    assert {x["date"]: x["cost_usd"] for x in d["series"]}["2026-06-10"] == pytest.approx(0.25)
+    b = d["breakdowns"]
+    role = {r["key"]: r for r in b["by_role"]}["skills"]
+    board = {r["key"]: r for r in b["by_board"]}["skills"]
+    assert (role["count"], role["cost_usd"]) == (2, pytest.approx(0.75)) and board["label"] == "Skills"
+    assert (board["count"], board["cost_usd"]) == (2, pytest.approx(0.75))
+    repos = {r["key"]: r for r in b["by_repo"]}
+    assert repos["test"]["cost_usd"] == pytest.approx(1.5) and repos["test"]["count"] == 1  # the count stays runs
+    assert repos["other"]["cost_usd"] == pytest.approx(0.25) and repos["other"]["count"] == 0
+
+
+def test_skill_turns_follow_the_repo_filter_and_a_workflow_filter_drops_them(client, two):
+    _skills_toggle(client)
+    _seed_skill_spend(client, two)
+    d = dash(client, repo="other")
+    assert d["kpis"]["current"]["cost_usd"] == pytest.approx(0.25)
+    assert {r["key"]: r for r in d["breakdowns"]["by_role"]}["skills"]["count"] == 1
+    d = dash(client, workflow="default")
+    assert d["kpis"]["current"]["cost_usd"] == pytest.approx(1.0)
+    assert "skills" not in {r["key"] for r in d["breakdowns"]["by_role"]}
+
+
+def test_skill_turns_are_left_out_while_the_toggle_is_off(client, two):
+    _seed_skill_spend(client, two)
+    d = dash(client)
+    assert d["kpis"]["current"]["cost_usd"] == pytest.approx(1.0)
+    assert "skills" not in {r["key"] for r in d["breakdowns"]["by_role"]} | {r["key"] for r in d["breakdowns"]["by_board"]}

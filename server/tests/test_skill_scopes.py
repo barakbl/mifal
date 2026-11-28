@@ -114,7 +114,7 @@ def test_approve_validates(client):
     assert approve(client, "nope").status_code == 404
 
 
-def test_new_version_needs_approval_again(client):
+def test_new_version_needs_approval_again_but_the_approved_one_stays_active(client):
     approve(client, "tidy")
     put(client, "tidy", [G_ON])
     assert "tidy" in active_ids(client)
@@ -123,7 +123,7 @@ def test_new_version_needs_approval_again(client):
         row.current_version = 2
         s.add(row)
         s.commit()
-    assert "tidy" not in active_ids(client)
+    assert "tidy" in active_ids(client)  # chats keep using the approved version (#141)
     assert put(client, "tidy", [G_ON]).status_code == 409
 
 
