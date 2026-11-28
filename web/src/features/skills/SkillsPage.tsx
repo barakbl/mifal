@@ -1,0 +1,63 @@
+import { DownloadIcon, SparklesIcon } from 'lucide-react'
+import { useState } from 'react'
+import { ResponsiveModal } from '@/components/responsive-modal'
+import { SiteHeader } from '@/components/site-header'
+import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { LoadError, PageHeader } from '@/features/settings/layout'
+import { useSkills } from './hooks'
+import { ImportDialog } from './ImportDialog'
+import { SkillDetail } from './SkillDetail'
+import { SkillList } from './SkillList'
+
+export default function SkillsPage() {
+  const query = useSkills()
+  const [openId, setOpenId] = useState<string | null>(null)
+  const [importing, setImporting] = useState(false)
+  const skills = query.data ?? []
+  const open = openId ? skills.find((s) => s.id === openId) : undefined
+  const importButton = (
+    <Button type="button" className="max-md:h-11" data-testid="skills-import" onClick={() => setImporting(true)}>
+      <DownloadIcon /> Import skills
+    </Button>
+  )
+  return (
+    <div className="min-h-dvh max-md:pb-[calc(3.5rem+env(safe-area-inset-bottom))]">
+      <SiteHeader />
+      <main className="mx-auto max-w-4xl px-4 py-8 sm:px-6 sm:py-10">
+        <PageHeader title="Skills" description="Claude skills kept as pinned snapshots, each with a short summary and its risk flags.">
+          {importButton}
+        </PageHeader>
+        <Tabs defaultValue="library">
+          <TabsList><TabsTrigger value="library">Library</TabsTrigger></TabsList>
+          <TabsContent value="library" className="mt-4">
+            {query.isError ? (
+              <LoadError title="Could not load the skills" error={query.error} onRetry={() => void query.refetch()} retrying={query.isFetching} />
+            ) : query.isPending ? (
+              <div className="space-y-2" aria-busy="true" aria-label="Loading skills">
+                {[0, 1, 2].map((i) => <Skeleton key={i} className="h-24 w-full rounded-xl" />)}
+              </div>
+            ) : skills.every((s) => s.builtin) ? (
+              <div className="space-y-4">
+                <SkillList skills={skills} onOpen={setOpenId} />
+                <div data-testid="skills-empty" className="flex flex-col items-center rounded-2xl border border-dashed px-6 py-12 text-center">
+                  <div className="mb-4 grid size-11 place-items-center rounded-full bg-muted text-muted-foreground"><SparklesIcon className="size-5" /></div>
+                  <h2 className="text-base font-semibold">No imported skills yet</h2>
+                  <p className="mt-1 max-w-sm text-sm text-muted-foreground">Import skills from a GitHub repository or from this machine.</p>
+                  <div className="mt-5">{importButton}</div>
+                </div>
+              </div>
+            ) : (
+              <SkillList skills={skills} onOpen={setOpenId} />
+            )}
+          </TabsContent>
+        </Tabs>
+      </main>
+      <ResponsiveModal open={open != null} onOpenChange={(o) => { if (!o) setOpenId(null) }} title={open?.label ?? 'Skill'} description={open?.purpose || undefined} wide>
+        {openId && <SkillDetail id={openId} onDeleted={() => setOpenId(null)} />}
+      </ResponsiveModal>
+      <ImportDialog open={importing} onOpenChange={setImporting} />
+    </div>
+  )
+}

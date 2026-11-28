@@ -140,6 +140,16 @@ class GhReviewComment(BaseModel):
     body: str = ""
 
 
+class GhTreeEntry(BaseModel):
+    """One entry of a recursive git tree. `mode` 120000 is a symlink, 160000 a submodule."""
+
+    path: str
+    type: Literal["blob", "tree", "commit"] = "blob"
+    mode: str = "100644"
+    sha: str = ""
+    size: int = 0
+
+
 LabelSpec = tuple[str, str, str]  # (name, color hex without '#', description)
 
 
@@ -210,6 +220,24 @@ class GitHub(Protocol):
 
     def list_review_comments(self, pr_number: int, review_id: int) -> list[GhReviewComment]: ...
 
+    # ---- skills library: read-only repository contents (docs/skills.md) ----
+
+    def default_branch(self) -> str:
+        """The repository's default branch."""
+        ...
+
+    def get_ref_sha(self, ref: str) -> str:
+        """The commit sha a branch, tag or sha resolves to; GitHubError (HTTP 404) when it does not exist."""
+        ...
+
+    def list_tree(self, sha: str) -> tuple[list[GhTreeEntry], bool]:
+        """Every entry of the commit's tree, recursively, and whether GitHub truncated the listing."""
+        ...
+
+    def get_blob(self, sha: str) -> bytes:
+        """The bytes of one blob."""
+        ...
+
 
 class FakeGitHubState(BaseModel):
     """JSON file behind FakeGitHub (MIFAL_FAKE_GITHUB). Tests seed and inspect it."""
@@ -228,6 +256,11 @@ class FakeGitHubState(BaseModel):
     pr_checks: dict[str, str] = Field(default_factory=dict)  # str(pr number) -> mergeable_state (default clean)
     checks: dict[str, list[GhCheck]] = Field(default_factory=dict)  # head sha -> CI checks
     blocked_by: dict[int, list[int]] = Field(default_factory=dict)  # issue number -> blocker numbers (same repo)
+    #: skills library: commit sha -> {path: text}; `refs` maps a branch or tag to a commit sha; `modes` overrides a
+    #: file's git mode (symlink = 120000). Empty = the built-in demo tree on `main`.
+    trees: dict[str, dict[str, str]] = Field(default_factory=dict)
+    refs: dict[str, str] = Field(default_factory=dict)
+    modes: dict[str, dict[str, str]] = Field(default_factory=dict)
     next_id: int = 1000  # comment / review / PR id allocator
     calls: list[str] = Field(default_factory=list)  # audit log, e.g. "add_labels 7 mifal:in-progress"
 

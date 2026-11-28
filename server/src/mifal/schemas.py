@@ -2391,3 +2391,113 @@ class ProdVerifySettings(BaseModel):
     #: the workflow has a Prod verify node, and the repo has `.mifal/prod/`
     available: bool = False
     paused: bool = False
+
+
+# -- skills library (docs/skills.md) ----------------------------------------------------------------
+
+SKILL_ID_PATTERN = r"^[a-z0-9][a-z0-9-]{0,63}$"
+SKILL_ICON_PATTERN = r"^[a-z0-9]+(-[a-z0-9]+)*$"  # a lucide icon name
+SKILL_LABEL_MAX = 20
+SkillSourceKind = Literal["github", "local", "builtin"]
+SkillDoes = Literal["asks questions", "edits files", "runs scripts", "uses the network", "reads the repo"]
+SKILL_DOES: tuple[str, ...] = ("asks questions", "edits files", "runs scripts", "uses the network", "reads the repo")
+
+
+class SkillVersionView(BaseModel):
+    version: int
+    pin: str  # the commit sha (github) or the content hash (local)
+    imported_at: str
+
+
+class SkillView(BaseModel):
+    id: str
+    name: str
+    source_kind: SkillSourceKind
+    #: github: `repo`, `path`, `ref`; local: `path`; built-in: empty
+    source: dict[str, str] = Field(default_factory=dict)
+    label: str
+    icon: str
+    purpose: str = ""
+    when_to_use: str = ""
+    does: list[str] = Field(default_factory=list)
+    risks: list[str] = Field(default_factory=list)
+    model: str | None = None
+    effort: Effort | None = None
+    budget_usd: float = 0.5
+    allowed_tools: list[str] = Field(default_factory=list)
+    priority: int = 0
+    builtin: bool = False
+    current_version: int = 0
+    pin: str | None = None
+    #: always false until scopes exist (ticket 2)
+    active: bool = False
+    created_at: str
+    updated_at: str
+
+
+class SkillFile(BaseModel):
+    path: str
+    size: int
+
+
+class SkillDetail(SkillView):
+    files: list[SkillFile] = Field(default_factory=list)
+    skill_md: str = ""
+    versions: list[SkillVersionView] = Field(default_factory=list)
+
+
+class SkillSource(BaseModel):
+    """Where to import from. github: a `url`, or `repo` (owner/repo) with `path` and `ref`. local: this machine."""
+
+    kind: Literal["github", "local"]
+    url: str | None = Field(None, max_length=500)
+    repo: str | None = Field(None, max_length=200)
+    path: str = Field("", max_length=500)
+    ref: str | None = Field(None, max_length=200)
+
+
+class SkillCandidate(BaseModel):
+    #: github: the skill folder path in the repo; local: the folder relative to the Claude home (`skills/foo`)
+    path: str
+    name: str
+    description: str = ""
+    already_imported: str | None = None  # the skill id when this folder was imported before
+    origin: str = ""  # local: "user" or the plugin name
+
+
+class SkillImportPreview(BaseModel):
+    candidates: list[SkillCandidate]
+    ref: str | None = None
+    sha: str | None = None
+    notes: list[str] = Field(default_factory=list)
+
+
+class SkillImportRequest(BaseModel):
+    source: SkillSource
+    picks: list[str] = Field(min_length=1, max_length=50)
+
+
+class SkillImportFailure(BaseModel):
+    path: str
+    error: str
+
+
+class SkillImportResult(BaseModel):
+    imported: list[SkillView] = Field(default_factory=list)
+    unchanged: list[SkillView] = Field(default_factory=list)  # same pin as the stored version: nothing to do
+    failed: list[SkillImportFailure] = Field(default_factory=list)
+
+
+class UpdateSkillRequest(BaseModel):
+    label: str | None = Field(None, min_length=1, max_length=SKILL_LABEL_MAX)
+    icon: str | None = Field(None, max_length=40, pattern=SKILL_ICON_PATTERN)
+    purpose: str | None = Field(None, max_length=600)
+    when_to_use: str | None = Field(None, max_length=600)
+    does: list[SkillDoes] | None = Field(None, max_length=5)
+    risks: list[Annotated[str, Field(min_length=1, max_length=160)]] | None = Field(None, max_length=20)
+    priority: int | None = Field(None, ge=-1000, le=1000)
+    model: str | None = Field(None, pattern=MODEL_PATTERN)
+    effort: Effort | None = None
+    budget_usd: float | None = Field(None, gt=0, le=100)
+    #: fields explicitly sent as null clear `model` / `effort`
+    model_config = ConfigDict(extra="forbid")

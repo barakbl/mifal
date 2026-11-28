@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 import subprocess
@@ -19,6 +20,7 @@ from ..runtime.ports import (
     GhPr,
     GhReview,
     GhReviewComment,
+    GhTreeEntry,
     GitHubError,
     GitHubRateLimited,
     LabelSpec,
@@ -383,6 +385,39 @@ class GhCliGitHub:
             )
             for d in raw
         ]
+
+    # ------------------------------------------------------------------ skills library: repository contents
+
+    def default_branch(self) -> str:
+        data = self._get(f"repos/{self._repo}")
+        return (data or {}).get("default_branch") or "main"
+
+    def get_ref_sha(self, ref: str) -> str:
+        """The commit a branch, tag or sha points at (`GET commits/<ref>`); HTTP 404 when it does not exist."""
+        data = self._get(self._repo_path(f"commits/{quote(ref, safe='/')}"))
+        sha = (data or {}).get("sha") if isinstance(data, dict) else None
+        if not sha:
+            raise GitHubError(f"GitHub returned no commit for {ref!r}")
+        return str(sha)
+
+    def list_tree(self, sha: str) -> tuple[list[GhTreeEntry], bool]:
+        data = self._get(self._repo_path(f"git/trees/{quote(sha, safe='')}?recursive=1"))
+        data = data if isinstance(data, dict) else {}
+        entries = [
+            GhTreeEntry(path=d["path"], type=d.get("type") or "blob", mode=str(d.get("mode") or ""),
+                        sha=d.get("sha") or "", size=int(d.get("size") or 0))
+            for d in data.get("tree") or [] if isinstance(d, dict) and d.get("path")
+        ]
+        return entries, bool(data.get("truncated"))
+
+    def get_blob(self, sha: str) -> bytes:
+        data = self._get(self._repo_path(f"git/blobs/{quote(sha, safe='')}"))
+        if not isinstance(data, dict) or data.get("encoding") != "base64":
+            raise GitHubError(f"Unexpected blob response for {sha}")
+        try:
+            return base64.b64decode(data.get("content") or "")
+        except ValueError as e:
+            raise GitHubError(f"Cannot decode blob {sha}") from e
 
 
 # ------------------------------------------------------------------ doctor helpers

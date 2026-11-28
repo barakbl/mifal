@@ -178,13 +178,54 @@ class FollowUp(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utcnow)
 
 
+class SkillRow(SQLModel, table=True):
+    """A skill of the global library (docs/skills.md). `source` is JSON text, `does`/`risks`/`allowed_tools` JSON lists."""
+
+    __tablename__ = "skills"
+
+    id: str = Field(primary_key=True)  # SKILL_ID_PATTERN slug, also the folder name under ~/.mifal/skills/
+    name: str
+    source_kind: str  # github | local | builtin
+    source: str = "{}"
+    label: str
+    icon: str = "sparkles"
+    purpose: str = ""
+    when_to_use: str = ""
+    does: str = "[]"
+    risks: str = "[]"
+    model: str | None = None
+    effort: str | None = None
+    budget_usd: float = 0.5
+    allowed_tools: str = "[]"
+    priority: int = 0
+    current_version: int = 0
+    builtin: bool = False
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
+class SkillVersionRow(SQLModel, table=True):
+    """One pinned snapshot of a skill: `~/.mifal/skills/<skill_id>/<version>/`."""
+
+    __tablename__ = "skill_versions"
+
+    id: int | None = Field(default=None, primary_key=True)
+    skill_id: str = Field(index=True)
+    version: int
+    pin: str  # the source commit sha (github) or the content hash (local)
+    path: str  # the snapshot folder
+    imported_at: datetime = Field(default_factory=utcnow)
+
+
 #: tables of a repo's .mifal/mifal.db
 REPO_TABLES = [
     Check.__table__, CheckRun.__table__, IssueRow.__table__, RunRow.__table__, SettingRow.__table__,
     HandledReview.__table__, FollowUp.__table__,
 ]
 #: tables of ~/.mifal/mifal.db (`settings` keys there: global_settings, last_repo)
-HOME_TABLES = [RepoRow.__table__, SettingRow.__table__, WorkflowTypeRow.__table__]
+HOME_TABLES = [
+    RepoRow.__table__, SettingRow.__table__, WorkflowTypeRow.__table__, SkillRow.__table__, SkillVersionRow.__table__,
+]
 
 
 def make_engine(db_path) -> Engine:

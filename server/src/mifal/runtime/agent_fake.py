@@ -174,7 +174,7 @@ class FakeAgentRunner:
             text=_fill(str(text), subst), structured=structured,
             edits=[{k: _fill(v, subst) if isinstance(v, str) else v for k, v in e.items()} for e in edits],
             tool_calls=tool_calls, delay_s=float(merged["delay_s"]), cost_usd=float(merged["cost_usd"]),
-            turns=int(merged["turns"]), error=merged.get("error"), limit=limit,
+            turns=int(merged["turns"]), error=merged.get("error") or base.error, limit=limit,
             billing="subscription" if merged.get("billing") == "subscription" else "api",
         )
 
@@ -277,6 +277,7 @@ class _Base:
     edits: list[dict[str, Any]] | None = None
     tool_calls: list[dict[str, Any]] | None = None
     plan_file: str | None = None  # planner default: written to plan.md in the step folder
+    error: str | None = None  # the default response is a failure (the skill summary's `[fake:fail]` marker)
 
     def __post_init__(self) -> None:
         self.edits = self.edits or []
@@ -523,6 +524,18 @@ def _grill_questions_default(req: AgentRequest) -> dict[str, Any]:
     ]}
 
 
+_SKILL_NAME_RE = re.compile(r"^Skill name: (.+)$", re.M)
+
+
+def _skill_summary_default(req: AgentRequest) -> dict[str, Any]:
+    m = _SKILL_NAME_RE.search(req.prompt)
+    name = m.group(1).strip() if m else "skill"
+    return {
+        "purpose": f"Fake summary of the {name} skill.", "when_to_use": f"When you need {name}.",
+        "does": ["reads the repo"], "risks": [], "label": name[:20], "icon": "sparkles",
+    }
+
+
 def _grill_finish_default(req: AgentRequest) -> dict[str, Any]:
     out: dict[str, Any] = {"summary": "You chose to keep things simple.", "suggestions": ["Add a test for the edge case", "State the expected behaviour"]}
     m = _DRAFT_TITLE_RE.search(req.prompt)
@@ -553,6 +566,10 @@ def _planner_default(req: AgentRequest, title: str) -> _Base:
     ]
     if req.ticket == "grill-questions":
         return _Base(text="", structured=_grill_questions_default(req))
+    if req.ticket == "skill-summary":
+        if "[fake:fail]" in req.prompt:
+            return _Base(text="", error="Fake skill summary failure")
+        return _Base(text="", structured=_skill_summary_default(req))
     if req.ticket == "grill-finish":
         return _Base(text="", structured=_grill_finish_default(req))
     if req.ticket == "workflow-chat":  # the workflow editor's chat

@@ -25,6 +25,7 @@ from ..runtime.ports import (
     GhPr,
     GhReview,
     GhReviewComment,
+    GhTreeEntry,
     GitHubError,
     LabelSpec,
     RepoInfo,
@@ -408,3 +409,65 @@ class FakeGitHub:
     def comment_bodies(self, number: int) -> list[str]:
         with self._locked():
             return [c.body for c in self._issue(self._state, number).comments]
+
+    # ------------------------------------------------------------------ skills library: repository contents
+
+    #: what an unseeded fake serves (dev `--fake` and e2e): one skill on `main`
+    DEMO_SHA = "d" * 40
+    DEMO_TREE = {
+        "skills/demo-skill/SKILL.md": "---\nname: demo-skill\ndescription: A demo skill that tidies notes\n---\n\n# Demo skill\n\nTidy the notes.\n",
+        "skills/demo-skill/notes.md": "Reference notes.\n",
+    }
+
+    def _trees(self) -> tuple[dict[str, dict[str, str]], dict[str, str]]:
+        s = self._state
+        if s.trees:
+            return s.trees, s.refs
+        return {self.DEMO_SHA: dict(self.DEMO_TREE)}, {"main": self.DEMO_SHA}
+
+    def default_branch(self) -> str:
+        with self._locked():
+            return self._state.repo.default_branch
+
+    def get_ref_sha(self, ref: str) -> str:
+        with self._locked():
+            trees, refs = self._trees()
+            if ref in refs:
+                return refs[ref]
+            if ref in trees:
+                return ref
+            raise GitHubError(f"GitHub returned HTTP 404 for GET commits/{ref}: No commit found for SHA: {ref}")
+
+    @staticmethod
+    def _blob_sha(tree_sha: str, path: str) -> str:
+        return hashlib.sha1(f"{tree_sha}:{path}".encode()).hexdigest()  # noqa: S324
+
+    def list_tree(self, sha: str) -> tuple[list[GhTreeEntry], bool]:
+        with self._locked():
+            trees, _ = self._trees()
+            files = trees.get(sha)
+            if files is None:
+                raise GitHubError(f"GitHub returned HTTP 404 for GET git/trees/{sha}: Not Found")
+            modes = self._state.modes.get(sha, {})
+            return [
+                GhTreeEntry(path=p, mode=modes.get(p, "100644"), sha=self._blob_sha(sha, p), size=len(c.encode()))
+                for p, c in sorted(files.items())
+            ], False
+
+    def get_blob(self, sha: str) -> bytes:
+        with self._locked():
+            trees, _ = self._trees()
+            for tree_sha, files in trees.items():
+                for path, content in files.items():
+                    if self._blob_sha(tree_sha, path) == sha:
+                        return content.encode()
+            raise GitHubError(f"GitHub returned HTTP 404 for GET git/blobs/{sha}: Not Found")
+
+    def set_tree(self, files: dict[str, str], sha: str = "a" * 40, ref: str = "main",
+                 modes: dict[str, str] | None = None) -> None:
+        """Test helper: serve `files` ({path: text}) as commit `sha`, reachable as `ref`."""
+        with self._mutate() as s:
+            s.trees[sha] = dict(files)
+            s.refs[ref] = sha
+            if modes:
+                s.modes[sha] = dict(modes)
