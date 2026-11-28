@@ -6,11 +6,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { api } from '@/lib/api/client'
 import { NewTicketDialog, type EditableIssue } from './NewTicketDialog'
+import { activeSkill, GRILL } from '@/features/skills/testSkills'
 import { buildBody, draftFromIssue, draftFromProposal, isDirty } from './ticket-template'
 
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { createIssue: vi.fn(), updateIssue: vi.fn(), draftChat: vi.fn(), grillQuestions: vi.fn(), grillFinish: vi.fn(), grillResearch: vi.fn() } }
+  return { ...mod, api: { createIssue: vi.fn(), updateIssue: vi.fn(), draftChat: vi.fn(), activeSkills: vi.fn(), grillQuestions: vi.fn(), grillFinish: vi.fn(), grillResearch: vi.fn() } }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -32,6 +33,7 @@ function setup(onOpenChange = vi.fn(), issue?: EditableIssue) {
 
 beforeEach(() => {
   vi.resetAllMocks()
+  m.activeSkills.mockResolvedValue([])
 })
 
 describe('ticket template', () => {
@@ -253,11 +255,12 @@ describe('NewTicketDialog editing an existing ticket', () => {
       summary: 'Small it is.', suggestions: ['Add a test'], proposal_graph: null,
       proposal_draft: { title: 'Grilled title', summary: 'Grilled summary', acceptance: ['It works'], context: '' },
     })
+    m.activeSkills.mockResolvedValue([GRILL])
     const user = userEvent.setup()
     setup()
     await user.type(screen.getByTestId('ticket-title'), 'fix login')
     await user.click(screen.getByTestId('ticket-chat-toggle'))
-    await user.click(screen.getByTestId('ticket-chat-grill'))
+    await user.click(await screen.findByRole('button', { name: 'Grill me' }))
     await user.click(screen.getByTestId('grill-start'))
     await user.click(await screen.findByTestId('grill-option-o1'))
     await user.click(screen.getByTestId('grill-next'))
@@ -267,6 +270,48 @@ describe('NewTicketDialog editing an existing ticket', () => {
     await user.click(screen.getByTestId('grill-approve'))
     expect(screen.getByTestId('ticket-title')).toHaveValue('Grilled title')
     expect(screen.getByLabelText('Acceptance criterion 1')).toHaveValue('It works')
+  })
+
+  it('has no Grill me button when the skill list does not have it', async () => {
+    const user = userEvent.setup()
+    setup()
+    await user.type(screen.getByTestId('ticket-title'), 'fix login')
+    await user.click(screen.getByTestId('ticket-chat-toggle'))
+    await screen.findByTestId('ticket-chat-review')
+    expect(m.activeSkills).toHaveBeenCalledWith('test', 'ticket')
+    expect(screen.queryByTestId('skill-bar')).not.toBeInTheDocument()
+  })
+
+  it('a skill runs in the planner chat: banner, questions as cards, End, and a proposal still needs Apply', async () => {
+    m.activeSkills.mockResolvedValue([activeSkill('tidy', 'Tidy')])
+    m.draftChat
+      .mockResolvedValueOnce({
+        reply: 'Pick one.', proposal: { title: 'Skill title', summary: 's', acceptance: ['ok'], context: '' },
+        questions: [{ id: 'q1', question: 'Scope?', options: [{ id: 'a', label: 'Small' }, { id: 'b', label: 'Large' }] }],
+      })
+      .mockResolvedValueOnce({ reply: 'Thanks.', proposal: null })
+      .mockResolvedValueOnce({ reply: 'Plain.', proposal: null })
+    const user = userEvent.setup()
+    setup()
+    await user.type(screen.getByTestId('ticket-title'), 'fix login')
+    await user.click(screen.getByTestId('ticket-chat-toggle'))
+    await user.click(await screen.findByRole('button', { name: 'Tidy' }))
+    await screen.findByText('Pick one.')
+    expect(m.draftChat.mock.calls[0][1].skill).toEqual({ id: 'tidy' })
+    expect(screen.getByTestId('skill-banner')).toHaveTextContent('Tidy')
+    expect(screen.getByTestId('ticket-title')).toHaveValue('fix login') // nothing changes until Apply
+    await user.click(screen.getByRole('radio', { name: 'Large' }))
+    await user.click(screen.getByTestId('question-send'))
+    await screen.findByText('Thanks.')
+    expect(m.draftChat.mock.calls[1][1].skill).toEqual({ id: 'tidy', resume: true })
+    expect(m.draftChat.mock.calls[1][1].messages.at(-1).content).toBe('Scope? Large')
+    await user.click(screen.getByTestId('ticket-apply'))
+    expect(screen.getByTestId('ticket-title')).toHaveValue('Skill title')
+    await user.click(screen.getByTestId('skill-end'))
+    expect(screen.queryByTestId('skill-banner')).not.toBeInTheDocument()
+    await user.type(screen.getByTestId('ticket-chat-input'), 'again{Enter}')
+    await screen.findByText('Plain.')
+    expect(m.draftChat.mock.calls[2][1].skill).toBeUndefined()
   })
 
   it('the chat opens with the current fields; Apply then Save changes updates and never creates', async () => {

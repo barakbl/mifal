@@ -858,6 +858,7 @@ export interface DraftChatRequest {
   context: string
   messages: DraftChatMessage[]
   board?: BoardPayload
+  skill?: ChatSkillRef
 }
 /** One whiteboard element as the bot reads it; freehand strokes and pictures are only counted (`count`) */
 export interface BoardElement {
@@ -871,10 +872,15 @@ export interface BoardOp {
   id?: string | null; x?: number | null; y?: number | null; w?: number | null; h?: number | null
   text?: string; color?: string | null; from?: string | null; to?: string | null
 }
-export interface DraftChatResponse { reply: string; proposal: DraftProposal | null; board_ops?: BoardOp[] }
+export interface DraftChatResponse { reply: string; proposal: DraftProposal | null; board_ops?: BoardOp[]; questions?: ChatQuestion[] }
 /** the workflow editor's chat: the client sends the graph it is editing; `proposal` is a complete edited graph to apply */
-export interface WorkflowChatRequest { graph: WorkflowGraph; messages: DraftChatMessage[] }
-export interface WorkflowChatResponse { reply: string; proposal: WorkflowGraph | null }
+export interface WorkflowChatRequest { graph: WorkflowGraph; messages: DraftChatMessage[]; skill?: ChatSkillRef }
+export interface WorkflowChatResponse { reply: string; proposal: WorkflowGraph | null; questions?: ChatQuestion[] }
+/** The skill a chat turn runs: the client resends it on every turn while the skill stays loaded. */
+export interface ChatSkillRef { id: string; args?: string; /** false on the turn that starts the skill */ resume?: boolean }
+export interface ChatQuestionOption { id: string; label: string }
+/** A question a skill asks, shown as a selectable card. */
+export interface ChatQuestion { id: string; question: string; options: ChatQuestionOption[] }
 /** "Grill me": questions with selectable options, optional deep research (costly), then a summary and a proposal to approve */
 export type GrillLevel = 'quick' | 'normal' | 'deep'
 export type GrillContext =
@@ -901,8 +907,8 @@ export interface RunChatMessage { role: 'user' | 'assistant'; content: string }
 export type RunChatAction =
   | { type: 'retry'; mode: 'scratch' | 'resume'; from_seq: number | null }
   | { type: 'open_ticket'; title: string; body: string }
-export interface RunChatRequest { messages: RunChatMessage[] }
-export interface RunChatResponse { reply: string; actions: RunChatAction[] }
+export interface RunChatRequest { messages: RunChatMessage[]; skill?: ChatSkillRef }
+export interface RunChatResponse { reply: string; actions: RunChatAction[]; questions?: ChatQuestion[] }
 
 export interface ValidationIssue {
   severity: 'error' | 'warning'

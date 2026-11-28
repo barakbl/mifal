@@ -25,6 +25,7 @@ from .. import entries as entries_mod
 from ..config import Project
 from ..db import IssueRow
 from ..run_chat import RunChatError, run_run_chat
+from ..skill_runner import SkillRefused
 from ..runtime.bus import ScopedBus
 from ..runtime.engine import (
     GitHubNotConfigured,
@@ -485,7 +486,10 @@ async def run_chat(ticket: TicketParam, seq: SeqParam, body: RunChatRequest, req
     try:
         return await run_run_chat(
             _project(request), settings, runtime.ports.agents, record, body, runtime.index.list(ticket=ticket),
+            home=get_hub(request).home, repo_id=ctx_of(request).id,
         )
+    except SkillRefused as exc:
+        raise ApiError(exc.status, str(exc), exc.reason) from exc
     except RunChatError as exc:
         raise HTTPException(502, f"The orchestrator could not answer: {exc}") from exc
 

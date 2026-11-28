@@ -18,8 +18,9 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
-from . import brain, brain_index, envvars
+from . import brain, brain_index, envvars, skill_runner
 from .config import Project
+from .home import Home
 from .runtime.paths import OUTPUT_MD, PROMPT_MD, RESEARCH_MD, RESULT_JSON, RuntimePaths
 from .runtime.ports import AgentRequest, AgentResult, AgentRunner
 from .runtime.redact import Redactor, allowed_values
@@ -28,6 +29,7 @@ from .runtime.roles import READ_ONLY_TOOLS, _schema_of, brain_search_tool
 from .runtime.trace import TraceWriter
 from .schemas import (
     MAX_NEW_ISSUE_TITLE,
+    ChatQuestion,
     OpenTicketAction,
     ResearchFinding,
     RetryAction,
@@ -112,6 +114,8 @@ class _Output(BaseModel):
     reply: str
     calls: list[_Call] = Field(default_factory=list)
     actions: list[_Action] = Field(default_factory=list)
+    #: only a skill turn asks these (rendered as selectable cards)
+    questions: list[ChatQuestion] = Field(default_factory=list, max_length=6)
 
 
 OUTPUT_SCHEMA: dict[str, Any] = _schema_of(_Output)
@@ -298,9 +302,14 @@ async def _run_sub(
 
 async def run_run_chat(
     project: Project, settings: RuntimeSettings, agents: AgentRunner, record: RunRecord, req: RunChatRequest,
-    siblings: list[RunSummary] | None = None,
+    siblings: list[RunSummary] | None = None, *, home: Home | None = None, repo_id: str = "",
 ) -> RunChatResponse:
-    """Run the orchestrator, serving its agent calls, until it answers. Raises `RunChatError` when it cannot."""
+    """Run the orchestrator, serving its agent calls, until it answers. Raises `RunChatError` when it cannot, and
+    `SkillRefused` when `req.skill` is not active for this repo and chat or not approved (checked on every turn)."""
+    skill = skill_runner.resolve(home, repo_id, "run", req.skill) if req.skill is not None and home is not None else None
+    if req.skill is not None and skill is None:
+        raise skill_runner.SkillRefused("skills are not available here")
+    skill_results: list[AgentResult] = []
     siblings = siblings or []
     paths = RuntimePaths(project)
     root = project.root / ".mifal" / "runtime" / "run-chat"
@@ -326,14 +335,19 @@ async def run_run_chat(
             step_dir.mkdir(exist_ok=True)
             writer = TraceWriter(step_dir, red)
             try:
-                result: AgentResult = await agents.run(AgentRequest(
+                areq = AgentRequest(
                     step_dir=step_dir, cwd=paths.run_dir(record.ticket, record.seq), role="orchestrator",
                     agent_file=None, node_name="Run chat", system_prompt=SYSTEM_PROMPT, prompt=prompt,
                     model=settings.default_model,
                     tools=[*READ_ONLY_TOOLS, *([brain_search_tool()] if brain_text else [])], max_turns=CHAT_MAX_TURNS,
                     read_dirs=brain_dirs, timeout_s=CHAT_TIMEOUT_S, max_budget_usd=CHAT_BUDGET_USD, output_schema=OUTPUT_SCHEMA,
                     effort="low", ticket=record.ticket,
-                ), writer.sink)
+                )
+                if skill is not None:
+                    areq = skill_runner.apply(areq, skill, skill_runner.scratch_dir(home))
+                    skill_runner.prepare(home, skill, areq.cwd)
+                result: AgentResult = await agents.run(areq, writer.sink)
+                skill_results.append(result)
             finally:
                 writer.close()
             if result.status != "ok":
@@ -352,6 +366,8 @@ async def run_run_chat(
                 )
                 answers.append(f"## {call.agent}: {call.question}\n\n{answer}")
     finally:
+        if skill is not None and skill_results:
+            skill_runner.record_usage(home, skill, repo_id, "run", skill_results)
         try:
             _prune(root)
         except OSError as exc:  # housekeeping only
@@ -361,4 +377,5 @@ async def run_run_chat(
     reply = red.text(out.reply).strip()
     research_run = (paths.run_dir(record.ticket, record.seq) / RESEARCH_MD).is_file()
     actions = valid_actions(out.actions, record, siblings, red, research_run=research_run)
-    return RunChatResponse(reply=reply or "I have no answer for that.", actions=actions)
+    questions = skill_runner.clean_questions(out.questions, red) if skill is not None else []
+    return RunChatResponse(reply=reply or "I have no answer for that.", actions=actions, questions=questions)

@@ -6,8 +6,8 @@ home (`~/.mifal`, or `$MIFAL_HOME`), not in a repo.
 
 This is tickets 1 and 2 of 5 (#136). Ticket 1 stores and describes skills. Ticket 2 adds **scopes**: where each skill
 is active. A skill is off everywhere until a rule turns it on (the built-in Grill me has a seeded global "on" rule).
-There are no chat buttons yet (tickets 3 and 4 call the resolver). The built-in `grill-me` row exists so later tickets can attach the
-Grill me prompt (still in `grill.py`) to it.
+Ticket 3 adds the **chat buttons and the runner** (see "Running skills in chats"). The built-in `grill-me` skill
+drives the Grill me buttons of the ticket and workflow chats; their structured flow (`grill.py`) is unchanged.
 
 The page is `/skills` (header nav "Skills"), with the Library and **Where active** tabs. `/skills?repo=<repo>` opens
 Where active with that repo selected; the repo's settings page has a "Skills" row that links there.
@@ -124,6 +124,38 @@ If the agent fails, the import still succeeds: the summary is the frontmatter `d
 The model is the global default model, with low effort and a small budget. Tests and `--fake` mode use the fake agent
 (`ticket == "skill-summary"` in `runtime/agent_fake.py`; a `[fake:fail]` marker in the skill text makes it fail).
 
+## Running skills in chats
+
+The New ticket chat, the workflow editor chat and the run chat ask `GET /skills/active?repo=&chat=` (chat types `ticket`,
+`workflow`, `run`) and show the result as buttons.
+
+- **Buttons.** Up to 3 inline, in priority order. The rest are in a searchable "Skills ⋯" menu; on mobile everything is
+  in the menu. Each skill has a "with notes" (⋯) way in that opens a box for its arguments (2000 characters at most). With
+  no active skills nothing shows. The Grill me button of the ticket and workflow chats is just the `grill-me` entry of this
+  list, so it can be turned off or limited by scope; pressing it starts `GrillFlow`, not the runner. The run chat gets
+  Grill me only where a rule enables it (the seeded global rule does), and there it runs through the runner.
+- **Runner** (`skill_runner.py`, used by `draft_chat.py`, `workflow_chat.py` and `run_chat.py`). The chat request takes an
+  optional `skill: {id, args, resume}`. For that call only the server copies the skill's approved version (the built-in
+  `grill-me` from `seeds/skills/grill-me/`) to `$MIFAL_HOME/skill-scratch/<id>/.claude/skills/<name>/` and runs the agent
+  there, so the SDK's project settings are the copied skill and never the repo's own `.claude/`. The dirs the chat read
+  before (its run dir) stay readable through `read_dirs`. It adds `Skill` to the chat's tools, plus the extras approved for the
+  skill (`WebSearch`, `WebFetch`, and `ReadRepo` as `Read`/`Grep`/`Glob`). Write tools and `Bash` are never added, `DENIED_TOOLS`
+  and the path rules still apply (an approved web tool is lifted from the deny list for that call only), so skill scripts
+  do not run. The skill's `model` and `effort` apply when set, otherwise the chat's. `budget_usd` is the call's
+  `max_budget_usd`. The first turn (`resume` false) starts the skill and carries the notes (wrapped as untrusted text); later turns
+  say that the skill is still loaded.
+- **Checked on every turn.** The server re-resolves the skill with `active_for` and refuses it (409 `skill_refused`) when it is
+  not active for this repo and chat type, has no approval for its current version, or has no stored files. Turning a skill off,
+  or a new version, takes effect on the next turn.
+- **Sticky skill.** The chats stay stateless: the client keeps the loaded skill and sends it with every request. A banner reads
+  "‹label› · End". End, or starting another skill, unloads it.
+- **Output.** Replies are chat messages. Questions come in a small structured `questions` part of the output
+  (`[{id, question, options: [{id, label}]}]`, at most 6 and 6) and show as selectable cards; "Send answers" sends the picks as
+  the next message. In the ticket and workflow chats a skill turn keeps the chat's own output (draft proposal, board ops, graph
+  edit), so a proposal gets the usual Apply button and nothing changes until it is pressed.
+- **Usage.** Every skill turn writes a row to the global `skill_usage` table: skill id, version, repo, chat type, cost, tokens
+  (in, out, cache), status and time. Ticket 5 shows it.
+
 ## Safety model
 
 - **File contents are untrusted data.** They are copied, listed, hashed and shown to the summariser, never executed.
@@ -154,6 +186,15 @@ All under `/api` (see `api/global_routes.py`; types in `schemas.py` and `web/src
 `skill.active` in the library is true when the skill is On in at least one place. GitHub failures map to 404 (repo or ref not found) or 502; a bad source or a limit to 422.
 
 ## Rollback
+
+Ticket 3 adds the `skill_usage` table only (created on start, no data change). To roll it back, drop it; you lose the usage
+history, nothing else:
+
+```sql
+DROP TABLE skill_usage;
+```
+
+The chat buttons stay but every skill turn is then refused with a server error until the code is rolled back too.
 
 The change is additive. To roll back ticket 2 only, drop the rules table:
 

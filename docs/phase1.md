@@ -209,6 +209,8 @@ editor session only (not saved).
 ### Grill me
 
 Both chats (the editor's and the board's "New ticket" chat) have a **Grill me** button, inspired by the grill-me skill.
+The button comes from the skill list (`GET /skills/active`, the built-in `grill-me` skill, see `docs/skills.md`), so it can be
+turned off or limited by scope; the chats show other active skills next to it. Pressing it starts the structured flow below.
 The person picks a level (quick 3 questions, normal 6 (default), deep 10); the text typed in the chat input seeds it.
 The planner asks the questions one at a time, each with 2 to 5 selectable options plus "Something else…". Every
 question has a **Deep research** action, marked *Costly*: it runs the Einstein agent's model (`model` in

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api, qk } from '@/lib/api/client'
-import type { ApproveSkillRequest, SkillRule, SkillSource, UpdateSkillRequest } from '@/lib/api/types'
+import type { ApproveSkillRequest, SkillChatType, SkillRule, SkillSource, UpdateSkillRequest } from '@/lib/api/types'
 
 export function useSkills() {
   return useQuery({ queryKey: qk.skills, queryFn: () => api.listSkills() })
@@ -79,3 +79,22 @@ export function useReorderSkills() {
     onError: (e: Error) => toast.error('Could not change the priority', { description: e.message }),
   })
 }
+
+/** The skills that are on for a repo and chat type, in priority order (the chats' buttons). */
+export function useActiveSkills(repo: string, chat: SkillChatType) {
+  return useQuery({ queryKey: qk.skillsActive(repo, chat), queryFn: () => api.activeSkills(repo, chat), enabled: Boolean(repo), staleTime: 30_000 })
+}
+
+/** The built-in Grill me: in the ticket and workflow chats its button starts the structured GrillFlow. */
+export const GRILL_SKILL_ID = 'grill-me'
+
+/** The skill a chat has loaded (client state: the chats are stateless). `resume` flips after its first answer. */
+export interface LoadedSkill { id: string; label: string; icon: string; args: string; resume: boolean }
+
+export const loadSkill = (s: { id: string; label: string; icon: string }, args: string): LoadedSkill => ({ id: s.id, label: s.label, icon: s.icon, args, resume: false })
+
+/** The `skill` field of a chat request: the notes go with the first turn only. */
+export const skillRef = (s: LoadedSkill | null) => (s ? { id: s.id, ...(s.resume ? { resume: true } : s.args ? { args: s.args } : {}) } : undefined)
+
+/** The message a button press sends to start a skill. */
+export const startMessage = (label: string, args: string) => `Start the ${label} skill.${args ? `\n\nNotes: ${args}` : ''}`

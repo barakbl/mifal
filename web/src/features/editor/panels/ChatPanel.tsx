@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { CheckIcon, FlameIcon, LoaderCircleIcon, RotateCcwIcon, SendIcon, SparklesIcon, XIcon } from 'lucide-react'
+import { CheckIcon, LoaderCircleIcon, RotateCcwIcon, SendIcon, SparklesIcon, XIcon } from 'lucide-react'
 import { Drawer, DrawerClose, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from '@/components/ui/drawer'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
@@ -7,6 +7,11 @@ import { useWorkflowChat } from '@/hooks/use-runtime'
 import type { WorkflowGraph } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { GrillFlow } from '@/features/grill/GrillFlow'
+import { QuestionCards } from '@/features/skills/QuestionCards'
+import { SkillBanner } from '@/features/skills/SkillBanner'
+import { SkillBar } from '@/features/skills/SkillBar'
+import { GRILL_SKILL_ID, loadSkill, skillRef, startMessage, useActiveSkills, type LoadedSkill } from '@/features/skills/hooks'
+import { useRepoId } from '@/lib/repo'
 import { useEditor, useEditorStoreApi } from '../lib/context'
 import { diffGraphs, type GraphDiff } from '../lib/diff'
 import { useEditorUi, type ChatItem } from '../lib/ui-store'
@@ -40,6 +45,9 @@ export function ChatPanel({ className }: { className?: string }) {
   const pending = useEditorUi((s) => s.chatPending)
   const set = useEditorUi((s) => s.set)
   const chat = useWorkflowChat(p.id)
+  const repo = useRepoId()
+  const skills = useActiveSkills(repo, 'workflow')
+  const skill = useEditorUi((s) => s.chatSkill)
   const [text, setText] = useState('')
   // an active "Grill me": the text typed when it started and the graph its questions are about
   const [grill, setGrill] = useState<{ text: string; base: WorkflowGraph } | null>(null)
@@ -53,7 +61,7 @@ export function ChatPanel({ className }: { className?: string }) {
     if (near || last?.role === 'user' || pending) end.current?.scrollIntoView?.({ block: 'end' })
   }, [items.length, pending, grill]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const ask = async (history: ChatItem[]) => {
+  const ask = async (history: ChatItem[], loaded: LoadedSkill | null = skill) => {
     const send = history.filter((i) => !i.error).map(({ role, content }) => ({ role, content }))
     const session = useEditorUi.getState().chatSession
     const sent = storeApi.getState().graph
@@ -64,8 +72,13 @@ export function ChatPanel({ className }: { className?: string }) {
       set({ chat: [...st.chat, item], chatPending: false })
     }
     try {
-      const res = await chat.mutateAsync({ graph: sent, messages: send })
-      append(withId({ role: 'assistant', content: res.reply, proposal: res.proposal, baseGraph: sent }))
+      const ref = skillRef(loaded)
+      const res = await chat.mutateAsync({ graph: sent, messages: send, ...(ref ? { skill: ref } : {}) })
+      if (loaded && useEditorUi.getState().chatSession === session) {
+        const cur = useEditorUi.getState().chatSkill
+        if (cur?.id === loaded.id) set({ chatSkill: { ...cur, resume: true } })
+      }
+      append(withId({ role: 'assistant', content: res.reply, proposal: res.proposal, baseGraph: sent, questions: res.questions }))
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Unknown error'
       append(withId({ role: 'assistant', content: `Could not get an answer: ${msg}`, error: true }))
@@ -73,16 +86,23 @@ export function ChatPanel({ className }: { className?: string }) {
   }
   const clear = () => {
     setGrill(null)
-    set({ chat: [], chatPending: false, chatSession: useEditorUi.getState().chatSession + 1 })
+    set({ chat: [], chatPending: false, chatSkill: null, chatSession: useEditorUi.getState().chatSession + 1 })
   }
-  const startGrill = () => {
+  const startGrill = (notes?: string) => {
     if (pending || grill) return
-    setGrill({ text: text.trim(), base: storeApi.getState().graph })
+    setGrill({ text: [text.trim(), notes?.trim()].filter(Boolean).join('\n\n'), base: storeApi.getState().graph })
     setText('')
   }
   const applyGrill = (proposal: WorkflowGraph) => {
     storeApi.getState().applyGraph(proposal)
     set({ chat: [...useEditorUi.getState().chat, withId({ role: 'assistant', content: 'Applied the grill-me suggestions to the workflow. Undo reverts it.' })] })
+  }
+  const startSkill = (s: { id: string; label: string; icon: string }, args: string) => {
+    if (pending) return
+    if (s.id === GRILL_SKILL_ID) { startGrill(args); return } // keeps its structured flow
+    const loaded = loadSkill(s, args)
+    set({ chatSkill: loaded })
+    void ask([...items.filter((i) => !i.error), withId({ role: 'user', content: startMessage(s.label, args) })], loaded)
   }
   const full = items.filter((i) => !i.error).length >= MAX_MESSAGES
 
@@ -108,7 +128,6 @@ export function ChatPanel({ className }: { className?: string }) {
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4" role="log" aria-label="Messages" data-testid="chat-messages" ref={log}>
         {items.length > 0 && (
           <div className="flex items-center justify-end gap-1">
-            <GrillButton onClick={startGrill} disabled={pending || grill !== null} />
             <Button type="button" variant="ghost" size="sm" onClick={clear} data-testid="chat-clear" className="text-muted-foreground max-md:min-h-11">
               New chat
             </Button>
@@ -126,7 +145,6 @@ export function ChatPanel({ className }: { className?: string }) {
                   <SparklesIcon /> {s}
                 </Button>
               ))}
-              <GrillButton onClick={startGrill} disabled={pending} variant="outline" />
             </div>
           </div>
         )}
@@ -142,6 +160,9 @@ export function ChatPanel({ className }: { className?: string }) {
             >
               {it.content}
             </p>
+            {it.questions && it.questions.length > 0 && i === items.length - 1 && (
+              <QuestionCards questions={it.questions} disabled={pending} onSend={(t) => sendText(t)} />
+            )}
             {it.error && (
               <Button type="button" variant="outline" size="sm" onClick={retry} disabled={pending} data-testid="chat-retry" className="max-md:min-h-11">
                 <RotateCcwIcon /> Retry
@@ -169,6 +190,12 @@ export function ChatPanel({ className }: { className?: string }) {
         )}
         <div ref={end} />
       </div>
+      {((skills.data?.length ?? 0) > 0 || skill) && (
+        <div className="space-y-2 border-t px-3 pt-2">
+          {skill && <SkillBanner label={skill.label} icon={skill.icon} onEnd={() => set({ chatSkill: null })} disabled={pending} />}
+          <SkillBar skills={skills.data ?? []} onStart={startSkill} disabled={pending || grill !== null} />
+        </div>
+      )}
       <form
         className="flex items-end gap-2 border-t p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
         onSubmit={(e) => {
@@ -197,14 +224,6 @@ export function ChatPanel({ className }: { className?: string }) {
         </Button>
       </form>
     </section>
-  )
-}
-
-function GrillButton({ onClick, disabled, variant = 'ghost' }: { onClick: () => void; disabled: boolean; variant?: 'ghost' | 'outline' }) {
-  return (
-    <Button type="button" variant={variant} size="sm" onClick={onClick} disabled={disabled} data-testid="chat-grill" className={cn('max-md:min-h-11', variant === 'ghost' && 'text-muted-foreground')}>
-      <FlameIcon /> Grill me
-    </Button>
   )
 }
 

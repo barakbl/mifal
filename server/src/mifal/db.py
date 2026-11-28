@@ -233,6 +233,25 @@ class SkillRuleRow(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=utcnow)
 
 
+class SkillUsageRow(SQLModel, table=True):
+    """One skill turn in a chat (docs/skills.md): what ran, where, and what it cost."""
+
+    __tablename__ = "skill_usage"
+
+    id: int | None = Field(default=None, primary_key=True)
+    skill_id: str = Field(index=True)
+    version: int = 0
+    repo: str = ""
+    chat_type: str = ""  # run | ticket | workflow
+    cost_usd: float = 0.0
+    tokens_in: int = 0
+    tokens_out: int = 0
+    cache_read: int = 0
+    cache_write: int = 0
+    status: str = "ok"
+    created_at: datetime = Field(default_factory=utcnow)
+
+
 #: tables of a repo's .mifal/mifal.db
 REPO_TABLES = [
     Check.__table__, CheckRun.__table__, IssueRow.__table__, RunRow.__table__, SettingRow.__table__,
@@ -241,7 +260,7 @@ REPO_TABLES = [
 #: tables of ~/.mifal/mifal.db (`settings` keys there: global_settings, last_repo)
 HOME_TABLES = [
     RepoRow.__table__, SettingRow.__table__, WorkflowTypeRow.__table__, SkillRow.__table__, SkillVersionRow.__table__,
-    SkillRuleRow.__table__,
+    SkillRuleRow.__table__, SkillUsageRow.__table__,
 ]
 
 
