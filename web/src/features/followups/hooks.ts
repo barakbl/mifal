@@ -1,11 +1,14 @@
+import { useMemo } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api, qk } from '@/lib/api/client'
+import type { FollowUpsTicketRequest } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
 
-export function useFollowUps() {
+/** `links`: also ask the server for the file links, which cost a host lookup (the grouped page shows them). */
+export function useFollowUps(links = false) {
   const repo = useRepoId()
-  return useQuery({ queryKey: qk.followUps(repo), queryFn: () => api.listFollowUps(repo) })
+  return useQuery({ queryKey: [...qk.followUps(repo), { links }], queryFn: () => (links ? api.listFollowUps(repo, {}, true) : api.listFollowUps(repo)) })
 }
 
 /** Close an item, or open a ticket from it; either way it leaves the pending list. */
@@ -24,4 +27,25 @@ export function useFollowUpActions() {
     onError: (e: Error) => { toast.error('Could not create the ticket', { description: e.message }); void done() },
   })
   return { close, ticket }
+}
+
+/** The `mifal-156-followups-grouped` toggle: `null` while loading, false when off or the setting cannot be read. */
+export function useGroupedFollowUps(): boolean | null {
+  const q = useQuery({ queryKey: qk.globalSettings, queryFn: () => api.getGlobalSettings(), staleTime: 30_000, retry: false })
+  if (q.isPending) return null
+  return q.data?.followups_grouped === true
+}
+
+/** Per-id actions of the grouped page. They share no state, so two can run at once. */
+export function useFollowUpOps() {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMemo(() => ({
+    refresh: () => qc.invalidateQueries({ queryKey: qk.followUps(repo) }),
+    close: (id: number) => api.closeFollowUp(repo, id),
+    closeMany: (ids: number[]) => api.closeFollowUps(repo, ids),
+    ticket: (id: number, workflow: string) => api.ticketFromFollowUp(repo, id, { workflow }),
+    ticketFromMany: (body: FollowUpsTicketRequest) => api.ticketFromFollowUps(repo, body),
+    checkFixed: (ids: number[]) => api.checkFixedFollowUps(repo, ids),
+  }), [repo, qc])
 }

@@ -10,7 +10,7 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { listRepos: vi.fn(), listFollowUps: vi.fn(), closeFollowUp: vi.fn(), ticketFromFollowUp: vi.fn() } }
+  return { ...mod, api: { listRepos: vi.fn(), getGlobalSettings: vi.fn(), listFollowUps: vi.fn(), closeFollowUp: vi.fn(), ticketFromFollowUp: vi.fn() } }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -29,6 +29,7 @@ describe('FollowUpsPage', () => {
     vi.clearAllMocks()
     stubMatchMedia()
     m.listRepos.mockResolvedValue({ repos: [], last_repo: null })
+    m.getGlobalSettings.mockResolvedValue({ followups_grouped: false })  // the toggle is off: the flat list
   })
 
   it('lists pending items with a link to the run', async () => {

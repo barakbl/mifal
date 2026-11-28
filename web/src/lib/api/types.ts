@@ -896,12 +896,16 @@ export interface FollowUp {
   workflow_id: string | null; ranked_by: 'reviewer' | 'backfill' | null
   /** The issue number rows grouped into one ticket share. */
   group_ticket: number | null
+  /** The source issue's title, the PR page and `file:line` at the PR's head; null when unknown. */
+  ticket_title?: string | null; pr_url?: string | null; file_url?: string | null
 }
 export type FollowUpImpact = 'high' | 'medium' | 'low'
 export type FollowUpEffort = 'S' | 'M' | 'L'
 export interface FollowUpFilters { impact?: FollowUpImpact; reviewer?: string; category?: string; sort?: 'rank' | 'newest' }
 /** `workflow` default: the item's own workflow, else the repo's default; `start` puts the issue in Ready. */
 export interface CreateFollowUpTicketRequest { workflow?: string | null; start?: boolean }
+export interface FollowUpsTicketRequest { ids: number[]; title: string; body: string; workflow?: string | null }
+export interface FixedFollowUp { id: number; reason: string }
 export interface LinkFollowUpsRequest { ids: number[]; issue_number: number; issue_url?: string | null }
 export interface CreatedIssue { number: number; url: string; started: boolean; workflow: string | null }
 export interface DraftChatMessage { role: 'user' | 'assistant'; content: string }
@@ -1073,6 +1077,7 @@ export interface GlobalSettings {
   skill_updates?: boolean
   /** toggle mifal-153-brain-evidence: learnings need checked evidence and a bar before they become notes; off by default */
   brain_evidence?: boolean
+  followups_grouped?: boolean
   /** kill switch: while on, no verify run deploys; runs wait before the deploy */
   pause_deploys?: boolean
   /** this machine's name when several mifal nodes share a repo; '' = one node, no claiming */
