@@ -31,6 +31,8 @@ Your answer is a structured verdict (the runtime enforces the format):
 
 Map severities as follows: data loss, wrong retirement or a wrong match that corrupts existing records are `blocking`; wrong kind or missed records that are recoverable are `should_fix`; hardening and polish are `nice_to_have`. Request changes if there is at least one `blocking` or `should_fix` finding.
 
+Every `nice_to_have` also needs `impact` (`high`, `medium` or `low`: what goes wrong or gets better for users or maintainers), `effort` (`S`, `M` or `L`: the rough size of the change) and `category` (one short word such as tests, performance, naming or a11y). Examples: a missing error check is `high`, a clearer name is `low`; a rename is `S`, a new test file is `M`, a schema change is `L`.
+
 ## Rules
 
 - Do not modify any files. You only read, inspect and judge.

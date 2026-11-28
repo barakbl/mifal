@@ -169,7 +169,7 @@ class FollowUp(SQLModel, table=True):
 
     id: int | None = Field(default=None, primary_key=True)
     summary: str
-    detail: str = ""  # the suggested fix and `file:line`
+    detail: str = ""  # the suggested fix as text (rows before the rank fields also hold "Where: file:line")
     reviewer: str = ""
     run_ticket: str = Field(index=True)
     run_seq: int
@@ -178,6 +178,15 @@ class FollowUp(SQLModel, table=True):
     ticket_number: int | None = None
     ticket_url: str | None = None
     created_at: datetime = Field(default_factory=utcnow)
+    impact: str | None = None  # high | medium | low
+    effort: str | None = None  # S | M | L
+    category: str | None = None
+    file: str | None = None
+    line: int | None = None
+    pr_number: int | None = None
+    workflow_id: str | None = None  # the source run's workflow
+    ranked_by: str | None = None  # reviewer | backfill
+    group_ticket: int | None = Field(default=None, index=True)  # issue number shared by rows grouped into one ticket
 
 
 class FlakyTest(SQLModel, table=True):
@@ -337,6 +346,8 @@ def ensure_columns(engine: Engine, tables: list) -> list[str]:
                     default = " DEFAULT 0" if ddl.upper() in ("BOOLEAN", "INTEGER", "FLOAT") else " DEFAULT ''"
                 conn.exec_driver_sql(f'ALTER TABLE "{table.name}" ADD COLUMN "{col.name}" {ddl}{default}')
                 added.append(f"{table.name}.{col.name}")
+            for idx in table.indexes:  # create_all skips indexes of tables that already exist
+                idx.create(conn, checkfirst=True)
     return added
 
 

@@ -17,6 +17,7 @@ const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 const item = (id: number, summary: string): FollowUp => ({
   id, summary, detail: 'Where: a.py:3', reviewer: 'Code review', run_ticket: '7', run_seq: 2, step_id: '05-code-review',
   status: 'pending', ticket_number: null, ticket_url: null, created_at: '2026-01-02T03:04:05Z',
+  impact: null, effort: null, category: null, file: null, line: null, pr_number: null, workflow_id: null, ranked_by: null, group_ticket: null,
 })
 
 function renderPage() {

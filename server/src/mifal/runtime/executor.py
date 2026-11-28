@@ -736,15 +736,15 @@ class RunExecutor:
                     )
                     if s.exec(stmt).first() is not None:
                         continue
-                    parts = []
-                    if f.fix:
-                        parts.append(f"Suggested fix: {self.redactor.text(f.fix.strip())}")
-                    if f.file:
-                        where = self.redactor.text(f.file)
-                        parts.append(f"Where: {where}:{f.line}" if f.line else f"Where: {where}")
+                    detail = f"Suggested fix: {self.redactor.text(f.fix.strip())}" if f.fix else ""
+                    file = self.redactor.text(f.file.strip())[:500] if f.file else None
                     s.add(FollowUp(
-                        summary=summary, detail="\n".join(parts)[:_FOLLOW_UP_MAX], reviewer=step.node_name,
+                        summary=summary, detail=detail[:_FOLLOW_UP_MAX], reviewer=step.node_name,
                         run_ticket=r.ticket, run_seq=r.seq, step_id=step.id,
+                        impact=f.impact, effort=f.effort, category=f.category,
+                        file=file or None, line=f.line if file else None,
+                        pr_number=r.pr.number if r.pr else None, workflow_id=r.workflow_id,
+                        ranked_by="reviewer" if f.impact else None,
                     ))
                 s.commit()
         except Exception:  # noqa: BLE001 - a DB hiccup must not fail the review

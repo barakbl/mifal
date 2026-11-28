@@ -49,7 +49,8 @@ def test_nice_to_have_findings_are_saved_once(tmp_path):
         assert [r.summary for r in saved] == ["Rename the helper"]
         row = saved[0]
         assert (row.status, row.run_ticket, row.run_seq, row.reviewer) == ("pending", str(n), 1, "Code review")
-        assert "load_x" in row.detail and "a.py:3" in row.detail and row.created_at is not None
+        assert row.detail == "Suggested fix: call it load_x" and (row.file, row.line) == ("a.py", 3)
+        assert row.created_at is not None and (row.impact, row.ranked_by) == (None, None)
         # saving the same verdict again (a resumed step) does not duplicate
         rec = h.record(n)
         step = next(s for s in rec.steps if s.node_name == "Code review")
@@ -172,3 +173,168 @@ def test_late_non_http_failure_keeps_ticket_claim(client, monkeypatch):
         client.post(f"{R}/follow-ups/{i}/ticket")
     assert client.get(f"{R}/follow-ups").json() == []
     assert rows(ctx_of(client).engine)[0].status == "ticket"
+
+
+# ---- #155: rank fields, board-aware create, link, filters and sort ---------------------------------------
+
+
+def test_finding_rank_fields_are_optional_and_validated():
+    from pydantic import ValidationError
+
+    from mifal.schemas import Finding
+
+    old = Finding.model_validate({"severity": "nice_to_have", "summary": "x"})
+    assert (old.impact, old.effort, old.category) == (None, None, None)
+    new = Finding.model_validate({"severity": "nice_to_have", "summary": "x", "impact": "high", "effort": "S", "category": "  Tests  "})
+    assert (new.impact, new.effort, new.category) == ("high", "S", "tests")
+    assert Finding.model_validate({"severity": "nice_to_have", "summary": "x", "category": "a" * 60}).category == "a" * 24
+    for bad in ({"impact": "huge"}, {"effort": "XL"}):
+        with pytest.raises(ValidationError):
+            Finding.model_validate({"severity": "nice_to_have", "summary": "x", **bad})
+    verdict = VerdictOutput.model_validate({"verdict": "approve", "summary": "s", "findings": [{"severity": "nice_to_have", "summary": "x"}]})
+    assert verdict.findings[0].impact is None
+
+
+def test_save_copies_the_rank_the_location_and_the_run(tmp_path):
+    ranked = {
+        "match": {"node": "Code review"},
+        "structured": {
+            "verdict": "approve", "summary": "Code review approves the change after reading the whole diff and tests",
+            "findings": [
+                {"severity": "nice_to_have", "summary": "Rank me", "file": "a.py", "line": 3, "fix": "do it",
+                 "impact": "medium", "effort": "M", "category": "tests"},
+                {"severity": "nice_to_have", "summary": "Plain"},
+            ],
+        },
+    }
+
+    async def main():
+        h = Harness(tmp_path, responses=[ranked])
+        await h.rt.start()
+        h.issue()
+        await h.run_to_idle()
+        by = {r.summary: r for r in code_review_rows(h.engine)}
+        r = by["Rank me"]
+        assert (r.impact, r.effort, r.category, r.ranked_by) == ("medium", "M", "tests", "reviewer")
+        assert (r.file, r.line, r.workflow_id) == ("a.py", 3, "default")
+        assert r.detail == "Suggested fix: do it"  # the location has its own columns
+        assert (by["Plain"].impact, by["Plain"].ranked_by, by["Plain"].file) == (None, None, None)
+
+    asyncio.run(main())
+
+
+def test_columns_are_added_to_an_old_follow_ups_table(tmp_path):
+    from sqlalchemy import create_engine, inspect, text
+
+    from mifal.db import REPO_TABLES, ensure_columns
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'old.db'}")
+    with engine.begin() as c:
+        c.execute(text(
+            "CREATE TABLE follow_ups (id INTEGER PRIMARY KEY, summary VARCHAR, detail VARCHAR, reviewer VARCHAR, "
+            "run_ticket VARCHAR, run_seq INTEGER, step_id VARCHAR, status VARCHAR, ticket_number INTEGER, "
+            "ticket_url VARCHAR, created_at DATETIME)"))
+    ensure_columns(engine, REPO_TABLES)
+    names = {col["name"] for col in inspect(engine).get_columns("follow_ups")}
+    assert {"impact", "effort", "category", "file", "line", "pr_number", "workflow_id", "ranked_by", "group_ticket"} <= names
+
+
+def ranked(c, summary, impact=None, effort=None, **kw) -> int:
+    with Session(ctx_of(c).engine) as s:
+        row = FollowUp(summary=summary, reviewer=kw.pop("reviewer", "Code review"), run_ticket="7", run_seq=2,
+                       impact=impact, effort=effort, **kw)
+        s.add(row)
+        s.commit()
+        s.refresh(row)
+        return row.id
+
+
+def test_filters_and_rank_sort(client):
+    old_low = ranked(client, "old low", "low", "S", category="naming")
+    high_l = ranked(client, "high L", "high", "L", category="tests", reviewer="Security review")
+    high_s = ranked(client, "high S", "high", "S", category="tests")
+    med = ranked(client, "med", "medium", "M", category="a11y")
+    none = ranked(client, "unranked")
+    ids = lambda **q: [i["id"] for i in client.get(f"{R}/follow-ups", params=q).json()]  # noqa: E731
+    assert ids() == [none, med, high_s, high_l, old_low]  # newest first, as before
+    assert ids(sort="rank") == [high_s, high_l, med, old_low, none]
+    assert ids(impact="high", sort="rank") == [high_s, high_l]
+    assert ids(reviewer="Security review") == [high_l]
+    assert ids(category="Tests", sort="rank") == [high_s, high_l]
+    assert ids(impact="low", category="tests") == []
+    assert client.get(f"{R}/follow-ups", params={"impact": "huge"}).status_code == 422
+    first = client.get(f"{R}/follow-ups", params={"sort": "rank"}).json()[0]
+    assert (first["impact"], first["effort"], first["category"]) == ("high", "S", "tests")
+
+
+def board_cards(client, workflow="default") -> dict[int, dict]:
+    return {c["number"]: c for c in client.get(f"{R}/workflows/{workflow}/board").json()["cards"]}
+
+
+def issue_labels(client, number) -> list[str]:
+    return list(ctx_of(client).runtime.ports.github.get_issue(number).labels)
+
+
+def test_ticket_lands_in_backlog_of_the_chosen_board(client):
+    i = seed(client)
+    with Session(ctx_of(client).engine) as s:
+        row = s.get(FollowUp, i)
+        row.pr_number, row.workflow_id = 12, "default"
+        s.add(row)
+        s.commit()
+    patched = client.patch(f"{R}/workflows/default", json={"filter_labels": ["tech-debt"]})
+    assert patched.status_code == 200, patched.text
+    resp = client.post(f"{R}/follow-ups/{i}/ticket", json={"workflow": "default"})
+    assert resp.status_code == 200, resp.text
+    out = resp.json()
+    assert out["workflow"] == "default" and out["started"] is False
+    assert board_cards(client)[out["number"]]["column"] == "backlog"
+    labels = issue_labels(client, out["number"])
+    assert "tech-debt" in labels and "mifal:wf:default" not in labels  # Backlog: the board's label, not claimed yet
+    body = ctx_of(client).runtime.ports.github.get_issue(out["number"]).body
+    assert "Pull request: " in body and "#12" in body and "/runs/7/2" in body
+    saved = rows(ctx_of(client).engine)[0]
+    assert (saved.status, saved.group_ticket) == ("ticket", out["number"])
+
+
+def test_ticket_with_start_lands_in_ready(client):
+    i = seed(client)
+    out = client.post(f"{R}/follow-ups/{i}/ticket", json={"workflow": "default", "start": True}).json()
+    assert out["started"] is True and out["workflow"] == "default"
+    assert board_cards(client)[out["number"]]["column"] == "ready"
+    assert "mifal:wf:default" in issue_labels(client, out["number"])  # started: claimed for the board
+
+
+def test_ticket_workflow_falls_back_to_the_rows_then_the_repo_default(client):
+    a, b = seed(client, "a"), seed(client, "b")
+    with Session(ctx_of(client).engine) as s:
+        s.get(FollowUp, a).workflow_id = "default"
+        s.get(FollowUp, b).workflow_id = "gone"  # no longer exists: the repo default
+        s.commit()
+    assert client.post(f"{R}/follow-ups/{a}/ticket").json()["workflow"] == "default"
+    assert client.post(f"{R}/follow-ups/{b}/ticket").json()["workflow"] == "default"
+    assert client.post(f"{R}/follow-ups/{seed(client, 'c')}/ticket", json={"workflow": "nope"}).status_code == 404
+
+
+def test_link_marks_all_or_none(client):
+    a, b, closed = seed(client, "a"), seed(client, "b"), seed(client, "c", "closed")
+    body = {"ids": [a, b], "issue_number": 41, "issue_url": "https://example.test/issues/41"}
+    assert client.post(f"{R}/follow-ups/link", json={**body, "ids": [a, closed]}).status_code == 409
+    assert client.post(f"{R}/follow-ups/link", json={**body, "ids": [a, 999]}).status_code == 404
+    assert [r.status for r in rows(ctx_of(client).engine) if r.id in (a, b)] == ["pending", "pending"]
+    resp = client.post(f"{R}/follow-ups/link", json=body)
+    assert resp.status_code == 200, resp.text
+    assert [(v["status"], v["ticket_number"], v["group_ticket"]) for v in resp.json()] == [("ticket", 41, 41)] * 2
+    assert client.post(f"{R}/follow-ups/link", json=body).status_code == 409
+
+
+def test_a_ticketed_row_closes_when_its_issue_closes(client):
+    a = seed(client, "a")
+    out = client.post(f"{R}/follow-ups/{a}/ticket", json={"workflow": "default"}).json()
+    linked = seed(client, "b")
+    client.post(f"{R}/follow-ups/link", json={"ids": [linked], "issue_number": out["number"]})
+    client.post(f"{R}/sync")
+    assert {r.status for r in rows(ctx_of(client).engine)} == {"ticket"}  # still open
+    ctx_of(client).runtime.ports.github.close_issue(out["number"])
+    client.post(f"{R}/sync")
+    assert {r.status for r in rows(ctx_of(client).engine)} == {"closed"}

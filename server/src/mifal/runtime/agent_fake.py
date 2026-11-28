@@ -290,6 +290,12 @@ def _role_default(req: AgentRequest) -> _Base:
     title = m.group(1).strip() if m else "the requested change"
     if req.role == "planner":
         return _planner_default(req, title)
+    if req.ticket == "follow-up-backfill":  # the one-time follow-up ranking (runtime/follow_up_backfill.py)
+        ids = [int(i) for i in re.findall(r"^## Item (\d+)$", req.prompt, re.MULTILINE)]
+        impacts, efforts = ("high", "medium", "low"), ("S", "M", "L")
+        return _Base(text="", structured={"items": [
+            {"id": i, "impact": impacts[i % 3], "effort": efforts[i % 3], "category": "backfill"} for i in ids
+        ]})
     if req.ticket == "telegram-skill":  # a Telegram skill session turn (chat/skill_session.py)
         if "[fake:fail]" in req.prompt:
             return _Base(text="", error="Fake skill failure")
@@ -340,7 +346,10 @@ def _role_default(req: AgentRequest) -> _Base:
         deep = "[fake:deep]" in req.prompt or ("[fake:shallow-once]" in req.prompt and retried)
         verdict = VerdictOutput(
             verdict="approve", summary="Looks good: the change matches the plan and the tests cover it.",
-            findings=[Finding(severity="nice_to_have", summary="Consider adding a short note to the docs.")],
+            findings=[Finding(
+                severity="nice_to_have", summary="Consider adding a short note to the docs.",
+                impact="low", effort="S", category="docs",
+            )],
             files_read=[] if shallow else ["README.md"] if deep else [],
             claims_checked=[] if shallow else ["The change matches the plan: compared the diff with it"],
         )

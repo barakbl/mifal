@@ -29,6 +29,7 @@ from . import home as home_mod
 from . import merge_manager
 from .db import IssueRow, RunRow, SkillUsageRow
 from .runtime.paths import RuntimePaths
+from .settings import get_setting
 from .runtime.runindex import is_review_run
 from .schemas import (
     DashAttention,
@@ -157,6 +158,41 @@ def _skill_rows(hub: Hub, q: DashQuery, lo: datetime) -> list[tuple[SkillUsageRo
     return [(r, r.created_at if r.created_at.tzinfo else r.created_at.replace(tzinfo=timezone.utc)) for r in rows]
 
 
+@dataclass
+class _Spend:
+    """Spend that is not a run (the same fields a `SkillUsageRow` has, so the KPI loop treats both alike)."""
+
+    cost_usd: float
+    tokens_in: int = 0
+    tokens_out: int = 0
+    cache_read: int = 0
+    cache_write: int = 0
+
+
+def _backfill_rows(contexts: list[RepoContext], q: DashQuery, lo: datetime) -> list[tuple[_Spend, datetime]]:
+    """The one-time follow-up ranking batches (`follow_up_backfill` repo setting) in [lo, q.to]. Like a skill turn
+    they belong to no workflow, so a workflow filter drops them."""
+    if q.workflows:
+        return []
+    out: list[tuple[_Spend, datetime]] = []
+    for ctx in contexts:
+        try:
+            state = get_setting(ctx.engine, "follow_up_backfill", None)
+        except Exception:  # noqa: BLE001 - a repo without a readable DB must not break the dashboard
+            log.warning("dashboard: unreadable backfill spend of %s", ctx.id, exc_info=True)
+            continue
+        for run in state.get("runs", []) if isinstance(state, dict) else []:
+            at = _dt(run.get("at")) if isinstance(run, dict) else None
+            if at is None or not (lo <= at <= q.to):
+                continue
+            t = run.get("tokens") or {}
+            out.append((_Spend(
+                float(run.get("cost_usd") or 0), int(t.get("input") or 0), int(t.get("output") or 0),
+                int(t.get("cache_read") or 0), int(t.get("cache_write") or 0),
+            ), at))
+    return out
+
+
 def _stage_cost_in(stages: list[MergeStageRecord], lo: datetime, hi: datetime) -> list[MergeStageRecord]:
     return [st for st in stages if (a := _stage_activity(st)) is not None and lo <= a <= hi]
 
@@ -254,7 +290,7 @@ def _live(ctx: RepoContext, q: DashQuery) -> DashLive:
 def _kpi_window(
     lo: datetime, hi: datetime, rows: list[_Row], pr_rows: list[tuple[RepoContext, RunRow]],
     first_starts: dict[tuple[str, int], datetime], stages: list[MergeStageRecord] | None = None,
-    skills: list[tuple[SkillUsageRow, datetime]] | None = None,
+    skills: list[tuple[Any, datetime]] | None = None,
 ) -> DashKpiWindow:
     k = DashKpiWindow(from_=iso(lo), to=iso(hi))
     tokens = TokenUsage()
@@ -400,11 +436,12 @@ def build_dashboard(hub: Hub, q: DashQuery) -> DashboardResponse:
     all_stages = [st for v in stages_of.values() for st in v]
 
     skill_rows = _skill_rows(hub, q, prev_from)
+    spend_rows = [*skill_rows, *_backfill_rows(contexts, q, prev_from)]  # spend that is not a run
     current = [r for r in rows if r.end is None or r.end >= q.from_]
     kpis = DashKpis(
         live=live,
-        current=_kpi_window(q.from_, q.to, rows, pr_rows, first_starts, all_stages, skill_rows),
-        previous=_kpi_window(prev_from, q.from_, rows, pr_rows, first_starts, all_stages, skill_rows),
+        current=_kpi_window(q.from_, q.to, rows, pr_rows, first_starts, all_stages, spend_rows),
+        previous=_kpi_window(prev_from, q.from_, rows, pr_rows, first_starts, all_stages, spend_rows),
     )
 
     # ---- lanes

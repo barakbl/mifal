@@ -6,7 +6,7 @@ import type {
   MergeRules, MergeRunResult, ProdVerifyMode, ProdVerifySettings, RuntimeStatus, StepDetail, TracePage, UpdateRepoRequest,
   ClaimIssueRequest, CreateWorkflowRequest, CreateWorkflowTypeRequest, PublishRequest, SetActiveVersionRequest,
   UpdateWorkflowRequest, UpdateWorkflowTypeRequest, WorkflowDetail, WorkflowGraph, WorkflowSummary, WorkflowType,
-  CreatedIssue, CreatedIssues, CreateIssueRequest, CreateIssuesRequest, FlakyTest, FollowUp, DraftChatRequest, DraftChatResponse, RunChatRequest, RunChatResponse,
+  CreatedIssue, CreatedIssues, CreateIssueRequest, CreateIssuesRequest, FlakyTest, FollowUp, FollowUpFilters, CreateFollowUpTicketRequest, LinkFollowUpsRequest, DraftChatRequest, DraftChatResponse, RunChatRequest, RunChatResponse,
   WorkflowChatRequest, WorkflowChatResponse,
   GrillFinishRequest, GrillFinishResponse, GrillQuestionsRequest, GrillQuestionsResponse, GrillResearchRequest, GrillResearchResponse,
   UpdateIssueRequest,
@@ -144,9 +144,15 @@ export const api = {
   sync: (repo: string) => req<RuntimeStatus>('POST', r(repo, '/sync')),
   getIssue: (repo: string, n: number) => req<IssueDetail>('GET', r(repo, `/issues/${n}`)),
   listFlakyTests: (repo: string) => req<FlakyTest[]>('GET', r(repo, '/flaky-tests')),
-  listFollowUps: (repo: string) => req<FollowUp[]>('GET', r(repo, '/follow-ups')),
+  listFollowUps: (repo: string, filters: FollowUpFilters = {}) => {
+    const q = new URLSearchParams()
+    for (const [k, v] of Object.entries(filters)) if (v) q.set(k, v)
+    return req<FollowUp[]>('GET', r(repo, `/follow-ups${q.size ? `?${q}` : ''}`))
+  },
   closeFollowUp: (repo: string, id: number) => req<FollowUp>('POST', r(repo, `/follow-ups/${id}/close`)),
-  ticketFromFollowUp: (repo: string, id: number) => req<CreatedIssue>('POST', r(repo, `/follow-ups/${id}/ticket`)),
+  ticketFromFollowUp: (repo: string, id: number, body?: CreateFollowUpTicketRequest) =>
+    req<CreatedIssue>('POST', r(repo, `/follow-ups/${id}/ticket`), body),
+  linkFollowUps: (repo: string, body: LinkFollowUpsRequest) => req<FollowUp[]>('POST', r(repo, '/follow-ups/link'), body),
   createIssue: (repo: string, body: CreateIssueRequest) => req<CreatedIssue>('POST', r(repo, '/issues'), body),
   createIssues: (repo: string, body: CreateIssuesRequest) => req<CreatedIssues>('POST', r(repo, '/issues/batch'), body),
   updateIssue: (repo: string, n: number, body: UpdateIssueRequest) =>

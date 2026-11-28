@@ -890,7 +890,19 @@ export interface FollowUp {
   id: number; summary: string; detail: string; reviewer: string
   run_ticket: string; run_seq: number; step_id: string
   status: FollowUpStatus; ticket_number: number | null; ticket_url: string | null; created_at: string
+  /** The rank: set by the reviewer or by the one-time backfill; null while unranked. */
+  impact: FollowUpImpact | null; effort: FollowUpEffort | null; category: string | null
+  file: string | null; line: number | null; pr_number: number | null
+  workflow_id: string | null; ranked_by: 'reviewer' | 'backfill' | null
+  /** The issue number rows grouped into one ticket share. */
+  group_ticket: number | null
 }
+export type FollowUpImpact = 'high' | 'medium' | 'low'
+export type FollowUpEffort = 'S' | 'M' | 'L'
+export interface FollowUpFilters { impact?: FollowUpImpact; reviewer?: string; category?: string; sort?: 'rank' | 'newest' }
+/** `workflow` default: the item's own workflow, else the repo's default; `start` puts the issue in Ready. */
+export interface CreateFollowUpTicketRequest { workflow?: string | null; start?: boolean }
+export interface LinkFollowUpsRequest { ids: number[]; issue_number: number; issue_url?: string | null }
 export interface CreatedIssue { number: number; url: string; started: boolean; workflow: string | null }
 export interface DraftChatMessage { role: 'user' | 'assistant'; content: string }
 export interface DraftProposal { title: string; summary: string; acceptance: string[]; context: string }
