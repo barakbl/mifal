@@ -98,10 +98,13 @@ async def ticket_from_follow_up(follow_up_id: FollowUpParam, request: Request) -
         s.commit()
     try:
         created = await create_ticket(ctx, CreateIssueRequest(title=title, body=body))
-    except BaseException:
-        with Session(ctx.engine) as s:
-            s.exec(sa_update(FollowUp).where(col(FollowUp.id) == follow_up_id).values(status="pending"))  # type: ignore[call-overload]
-            s.commit()
+    except HTTPException as e:
+        # Only a refusal from GitHub (502) means no issue exists; any other late failure keeps the claim so a retry
+        # cannot open a duplicate.
+        if e.status_code == 502:
+            with Session(ctx.engine) as s:
+                s.exec(sa_update(FollowUp).where(col(FollowUp.id) == follow_up_id).values(status="pending"))  # type: ignore[call-overload]
+                s.commit()
         raise
     with Session(ctx.engine) as s:
         s.exec(sa_update(FollowUp).where(col(FollowUp.id) == follow_up_id).values(ticket_number=created.number, ticket_url=created.url))  # type: ignore[call-overload]

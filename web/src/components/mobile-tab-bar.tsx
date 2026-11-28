@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import { Link, useLocation } from 'react-router'
 import { NavBadge, navKeyOf, tabBarItems, useLastRepo, usePendingKnowledge } from '@/components/app-nav'
 import { useOptionalRepoId } from '@/lib/repo'
@@ -14,21 +15,27 @@ export function MobileTabBar() {
   const repo = useOptionalRepoId()
   const lastRepo = useLastRepo()
   const pending = usePendingKnowledge(repo ?? lastRepo)
+  const listRef = useRef<HTMLUListElement>(null)
+  const section = navKeyOf(pathname)
+  useEffect(() => {
+    // Keep the active tab visible in the scrollable bar (instant, so reduced-motion users are unaffected).
+    const el = listRef.current?.querySelector<HTMLElement>('[aria-current="page"]')
+    el?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' })
+  }, [section])
   if (hasOwnMobileChrome(pathname)) return null
   const items = tabBarItems(repo, lastRepo, pending)
-  const section = navKeyOf(pathname)
   return (
     <nav
       aria-label="Primary"
       data-testid="mobile-tab-bar"
       className="fixed inset-x-0 bottom-0 z-40 border-t bg-background/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-md supports-[backdrop-filter]:bg-background/80 md:hidden"
     >
-      <ul className="mx-auto flex h-14 max-w-md overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <ul ref={listRef} className="mx-auto flex h-14 max-w-md overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {items.map((item) => {
           const active = item.key === section
           const Icon = item.icon
           return (
-            <li key={item.key} className="flex min-w-[3.75rem] flex-1">
+            <li key={item.key} className="flex min-w-[3rem] flex-1">
               <Link
                 to={item.to}
                 aria-current={active ? 'page' : undefined}

@@ -13,7 +13,7 @@ function when(iso: string): string {
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 
-function Item({ item, busy, onTicket, onClose }: { item: FollowUp; busy: boolean; onTicket: () => void; onClose: () => void }) {
+function Item({ item, busy, locked, onTicket, onClose }: { item: FollowUp; busy: boolean; locked: boolean; onTicket: () => void; onClose: () => void }) {
   const repo = useRepoId()
   return (
     <li data-testid="follow-up" className="flex flex-col gap-3 rounded-xl border bg-card p-4 sm:flex-row sm:items-start sm:gap-4">
@@ -33,10 +33,10 @@ function Item({ item, busy, onTicket, onClose }: { item: FollowUp; busy: boolean
         </p>
       </div>
       <div className="flex shrink-0 gap-2 max-sm:w-full">
-        <Button type="button" size="sm" className="max-md:h-11 max-sm:flex-1" disabled={busy} onClick={onTicket}>
+        <Button type="button" size="sm" className="max-md:h-11 max-sm:flex-1" disabled={locked} onClick={onTicket}>
           <TicketPlusIcon /> {busy ? 'Working…' : 'Create ticket'}
         </Button>
-        <Button type="button" size="sm" variant="outline" className="max-md:h-11" disabled={busy} onClick={onClose} aria-label="Close without a ticket" title="Close without creating a ticket">
+        <Button type="button" size="sm" variant="outline" className="max-md:h-11" disabled={locked} onClick={onClose} aria-label="Close without a ticket" title="Close without creating a ticket">
           <XIcon /> Close
         </Button>
       </div>
@@ -69,7 +69,7 @@ export default function FollowUpsPage() {
         ) : (
           <ul className="space-y-3">
             {items.map((it) => (
-              <Item key={it.id} item={it} busy={busyId === it.id} onTicket={() => ticket.mutate(it.id)} onClose={() => close.mutate(it.id)} />
+              <Item key={it.id} item={it} busy={busyId === it.id} locked={busyId != null} onTicket={() => ticket.mutate(it.id)} onClose={() => close.mutate(it.id)} />
             ))}
           </ul>
         )}
