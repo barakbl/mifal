@@ -208,8 +208,9 @@ editor session only (not saved).
 
 ### Create task with tabs
 
-The board's "New ticket" (Create task) dialog has a tab strip: one tab by default, **+** adds a task (up to 8) and **x**
-closes one (never the last). Editing an existing ticket stays single. With more than one tab each task has a
+The board's "New ticket" (Create task) dialog has a tab strip: one tab by default, **+** adds a task (up to 8); the close
+button next to it closes the active task (never the last) and asks "Close this task?" when the tab has content or
+blockers. Editing an existing ticket stays single. With more than one tab each task has a
 **Blocked by** list of the other tabs (options that would make two tasks wait for each other are disabled); it is stored
 as GitHub's native "blocked by" link, which the scheduler already honours.
 
