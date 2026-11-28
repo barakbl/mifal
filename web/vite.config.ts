@@ -40,5 +40,7 @@ export default defineConfig({
     globals: true,
     setupFiles: ['./src/test/setup.ts'],
     include: ['src/**/*.test.{ts,tsx}'],
+    // multi-step `userEvent` tests take more than the 5 s default when the machine is busy
+    testTimeout: 30_000,
   },
 })

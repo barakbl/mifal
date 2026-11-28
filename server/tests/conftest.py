@@ -39,6 +39,15 @@ def no_ui_process_markers(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def reset_telegram_rate_limit() -> None:
+    """`_BLOCKED_UNTIL` is module-level: a 429 provoked by one test would otherwise block the next test that uses the
+    same bot token (order-dependent failure under xdist)."""
+    from mifal.chat import telegram
+
+    telegram._BLOCKED_UNTIL.clear()
+
+
+@pytest.fixture(autouse=True)
 def mifal_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Every test gets its own MIFAL_HOME; the real ~/.mifal is never touched."""
     home = tmp_path / "mifal-home"
