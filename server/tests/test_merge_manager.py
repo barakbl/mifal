@@ -586,6 +586,18 @@ def test_blocked_and_draft_have_their_own_messages(live):
     assert o["outcome"] == "draft" and "draft" in o["detail"]
 
 
+def test_unstable_with_every_check_green_waits_instead_of_failing(live, waits):
+    """GitHub recomputes `mergeable_state` a moment after the checks finish; in between a green PR still reads
+    `unstable`. The stage waits through it and merges instead of failing as blocked."""
+    pr = seed_running(live, 79)
+    assert outcome_of(live, 79)["outcome"] == "merging"
+    fake(live).set_check_state(sha_of(live, pr), "test", "success")  # green, but the state still says unstable
+    assert eventually(lambda: "update the PR" in stage_of(live, 79).get("detail", ""), seen=lambda: stage_of(live, 79))
+    assert stage_of(live, 79)["status"] == "running"
+    set_state(live, pr, "clean")
+    assert eventually(lambda: state_of(live, pr) == "merged", seen=lambda: (state_of(live, pr), stage_of(live, 79)))
+
+
 def test_one_check_read_per_skipped_pr_and_none_for_clean_ones(live):
     clean, stuck = seed(live, 74, "low"), seed(live, 75, "low")
     calls = list_check_calls(fake(live))

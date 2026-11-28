@@ -420,6 +420,10 @@ def _blocker(gh: GitHub, pr: GhPr) -> tuple[str, str]:
         return "pending", f"Waiting for CI: {_names(running)} {verb} still running."
     if state == "blocked":
         return "blocked", "Blocked: required reviews or branch rules are not met."
+    if state == "unstable" and checks and all(c.state == "success" for c in checks):
+        # every check passed: GitHub has not recomputed the PR's state since they finished (it lags a little).
+        # Waiting is right; a merge stage that read it as blocked would fail a green PR.
+        return "pending", "Waiting for GitHub to update the PR after its checks finished."
     return "blocked", f"Not merged: the PR is {state or 'not ready'} (branch rules or checks)."
 
 
