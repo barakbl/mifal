@@ -11,7 +11,7 @@ import sqlite3
 from datetime import date, timedelta
 from pathlib import Path
 
-from .brain import HUB_MAX_WORDS, Vault, _title_of, split_frontmatter, word_count
+from .brain import HUB_MAX_WORDS, Vault, _title_of, make_note, split_frontmatter, word_count
 from .schemas import BrainNote, BrainSearchHit
 
 DB_NAME = ".index.db"
@@ -217,9 +217,92 @@ def _in_layout(path: str) -> bool:
     return (parts[0] == "repos" and len(parts) >= 4) or (parts[0] == "topics" and len(parts) >= 2)
 
 
-def lint(vault: Vault) -> list[str]:
-    """Problems found in the merged vault: index.md mismatches, broken links, orphans, an over-long hub."""
+_EVIDENCE_LINE_RE = re.compile(r"^\**Evidence:?\**:?\s*(.+)$", re.MULTILINE | re.IGNORECASE)
+_CODE_ITEM_RE = re.compile(r"^(?P<path>[\w@+./-]+\.\w+)(?::\s*(?P<rest>.+))?$")
+
+
+def evidence_of(meta: dict, body: str) -> list[str]:
+    """The evidence items of a note: the frontmatter `evidence` list, else the `Evidence:` line of its body."""
+    raw = meta.get("evidence")
+    if isinstance(raw, list):
+        return [" ".join(str(i).split()) for i in raw if str(i).strip()]
+    m = _EVIDENCE_LINE_RE.search(body)
+    if m is None:
+        return []
+    return [p.strip().strip("`").strip() for p in m.group(1).split(";") if p.strip()]
+
+
+def _code_items(items: list[str]) -> list[tuple[str, str, str]]:
+    """The items that cite code: (item, path, symbol or ""). `path:line` and `path: name` (a line number is only a
+    hint: lines move, so only the file is checked for it). Commands and run ids cannot be re-checked later."""
+    out: list[tuple[str, str, str]] = []
+    for item in items:
+        m = _CODE_ITEM_RE.match(item)
+        if m is None or "/" not in m["path"] and "." not in m["path"]:
+            continue
+        rest = (m["rest"] or "").strip()
+        symbol = "" if not rest or re.fullmatch(r"\d+(-\d+)?", rest) else rest
+        if symbol and not re.fullmatch(r"[A-Za-z_][\w.]*", symbol):
+            continue
+        out.append((item, m["path"], symbol))
+    return out
+
+
+def main_branch(repo_root: Path) -> str | None:
+    """The repo's main branch: origin's HEAD, else main, master, HEAD (None when it is no git repo)."""
+    from .runtime.learning_gate import _git
+
+    head = _git(repo_root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+    candidates = ([head.strip()] if head and head.strip() else []) + ["main", "master", "HEAD"]
+    for c in candidates:
+        if _git(repo_root, "rev-parse", "--verify", "-q", c) is not None:
+            return c
+    return None
+
+
+def verify_evidence(vault: Vault, repo_root: Path, repo: str, bump: bool = False) -> list[str]:
+    """Check the evidence of every note of `repo` against the repo's main branch (docs/brain.md §7).
+
+    A cited file or symbol that is gone is reported as "<path> cites missing code: <item>". A note whose cited code
+    all still exists gets `verified` set to today when `bump` (the 90-day stale flag means "nothing confirmed this")."""
+    from .runtime.learning_gate import file_at
+
+    rev = main_branch(repo_root)
+    if rev is None:
+        return []
+    today = date.today().isoformat()
     problems: list[str] = []
+    bumped = False
+    for p in note_files(vault):
+        rel = p.relative_to(vault.path).as_posix()
+        if not rel.startswith(f"repos/{repo}/") or rel in _SPECIAL:
+            continue
+        meta, body = split_frontmatter(p.read_text(encoding="utf-8", errors="replace"))
+        code = _code_items(evidence_of(meta, body))
+        if not code:
+            continue
+        missing = []
+        for item, path, symbol in code:
+            text = file_at(repo_root, rev, path)
+            if text is None or (symbol and symbol not in text):
+                missing.append(item)
+        problems.extend(f"{rel} cites missing code: {item}" for item in missing)
+        if not missing and bump and str(meta.get("verified") or "")[:10] != today:
+            meta["verified"] = today
+            vault.write_main(rel, make_note(meta, body), f"Verified {rel}: its evidence still holds")
+            bumped = True
+    if bumped:
+        rebuild(vault)
+    return problems
+
+
+def lint(vault: Vault, repo_root: Path | None = None, repo: str | None = None, bump: bool = False) -> list[str]:
+    """Problems found in the merged vault: index.md mismatches, broken links, orphans, an over-long hub.
+
+    With `repo_root` and `repo` (toggle `mifal-153-brain-evidence`) also notes of `repo` that cite code gone from the
+    repo's main branch ("cites missing code"); `bump` sets `verified` on the notes whose evidence still holds."""
+    problems: list[str] = []
+    cites = verify_evidence(vault, repo_root, repo, bump) if repo_root is not None and repo else []
     con = _connect(vault)
     try:
         notes = {r["id"]: r for r in con.execute("SELECT * FROM notes")}
@@ -262,7 +345,7 @@ def lint(vault: Vault) -> list[str]:
                 problems.append(f"{r['path']} was last verified {r['verified']} (stale)")
     finally:
         con.close()
-    return problems
+    return problems + cites
 
 
 MENU_MAX_LINES = 80

@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, Query, Request
 
 from .. import brain, brain_index, knowledge
 from ..hub import RepoContext
-from ..runtime import librarian
+from ..runtime import learning_gate, librarian
 from ..schemas import (
     BrainApproveRequest,
     BrainNote,
@@ -44,10 +44,12 @@ def _view(ctx: RepoContext) -> BrainView:
     pending = vault.pending(repo)
     pending.updating = bool(repo and librarian.repo_lock(repo).locked())
     notes = brain_index.list_notes(vault, repo) if repo else []
+    gating = learning_gate.enabled(ctx.project.home)  # toggle mifal-153-brain-evidence
     return BrainView(
         brain_dir=str(vault.path), pending=pending, notes=notes,
         raw_waiting=len(vault.waiting(repo)) if repo else 0,
-        lint=brain_index.lint(vault) if repo else [],
+        lint=brain_index.lint(vault, ctx.project.root if gating else None, repo) if repo else [],
+        learning_stats=learning_gate.stats(vault, repo) if gating and repo else None,
     )
 
 

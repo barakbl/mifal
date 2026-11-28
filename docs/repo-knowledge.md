@@ -223,8 +223,9 @@ The explore run has three steps, all in `executor._run_explore_step` (S1):
 - **Tools:** `WRITE_TOOLS` and the explorer's and repairer's tools add `Monitor`, `ToolSearch`, `TaskOutput` and
   `TaskStop`.
 - **Runtime rules in every brief:** the memory dir path, readable only, and "If you learned something reusable
-  about working in this repo, add a `## Learnings` section (bullets) to your final summary." The retro (§9) reads
-  it.
+  about working in this repo, add a `## Learnings` section (bullets) to your final summary", ending every bullet
+  with `— evidence: <source>` in the format of the evidence rule (`path:line`, `` `command` → result ``, `tr:<id>`,
+  `ev:<id>`). A bullet without evidence is dropped by the retro. The retro (§9) reads it.
 
 ## 6. Environment problems: classify → repair once → ask (S1)
 
@@ -423,13 +424,18 @@ that are succeeded or failed, never cancelled or explore):
 - It is one agent call (role `retro`) in a background task:
   - no tools;
   - `effort="low"` and the default model;
-  - structured `RetroOutput{learnings: list[LearningDraft] (max 5)}`.
+  - structured `RetroOutput{learnings: list[RetroLearning] (max 5)}`: a `LearningDraft` plus a required `trigger`
+    (`failure`, `repair`, `answer` or `observation`), 1-3 required `evidence` items and an optional `same_as`
+    (an open candidate id). The runtime checks the evidence, and an observation waits for a second run before it
+    reaches the librarian (docs/brain.md §3, toggle `mifal-153-brain-evidence`).
 - The brief (`retro.build_retro_brief(record, run_dir, existing_titles)`) contains:
   - the issue title;
   - every step's name, status and summary;
   - failed check tails with `failure_category`;
   - repair outputs;
   - every `## Learnings` section from agent outputs;
+  - the review and question answers, and each step's id (to cite as evidence);
+  - the open candidates (id and title);
   - the existing titles.
 
   It asks for reusable, repo-level facts only (how to run, test, set up and avoid traps), not task details, and

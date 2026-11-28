@@ -54,6 +54,7 @@ from ..schemas import (
     LearningDraft,
     RepairOutput,
     ResearchFinding,
+    RetroLearning,
     RetroOutput,
     TokenUsage,
     TraceEntry,
@@ -433,14 +434,43 @@ def _librarian_default(req: AgentRequest) -> _Base:
     return _Base(text=f"Compiled {len(entries)} raw entries.", tool_calls=[{"tool": "Write", "input": {"file_path": str(hub)}, "output": ""}])
 
 
+_RETRO_STEP_RE = re.compile(r"^- \[(\d{2,3}-[a-z0-9-]+)\]", re.MULTILINE)
+_RETRO_SAME_RE = re.compile(r"\[fake:same-as:([\w-]+)\]")
+_RETRO_CAND_RE = re.compile(r"^- (c-[0-9a-f]{8}): ", re.MULTILINE)
+
+
 def _retro_default(req: AgentRequest) -> _Base:
-    drafts: list[LearningDraft] = []
+    """`[fake:learn]`: a `failure` learning citing the first step of the run; `[fake:learn-observation]`: an
+    `observation` (with `same_as` from `[fake:same-as:<id>]`, or the first open candidate of the brief when the prompt
+    has `[fake:same-as:any]`); `[fake:learn-bad]`: evidence that does not exist."""
+    drafts: list[RetroLearning] = []
+    m = _RETRO_TITLE_RE.search(req.prompt)
+    title = (m.group(1) if m else "the run")
+    for marker in ("[fake:learn]", "[fake:learn-observation]", "[fake:learn-bad]"):
+        title = title.replace(marker, "")
+    title = title.strip() or "the run"
+    step = _RETRO_STEP_RE.search(req.prompt)
+    step_ref = step.group(1) if step else "ev:fake"
+    body = "Fake learning: run the tests with the repo's own script."
     if "[fake:learn]" in req.prompt:
-        m = _RETRO_TITLE_RE.search(req.prompt)
-        title = (m.group(1) if m else "the run").replace("[fake:learn]", "").strip() or "the run"
-        drafts.append(LearningDraft(
-            title=f"Learning from {title}"[:120], body_md="Fake learning: run the tests with the repo's own script.",
-            destination="memory",
+        drafts.append(RetroLearning(
+            title=f"Learning from {title}"[:120], body_md=body, destination="memory", trigger="failure",
+            evidence=[step_ref],
+        ))
+    if "[fake:learn-observation]" in req.prompt:
+        same = _RETRO_SAME_RE.search(req.prompt)
+        same_as = same.group(1) if same else None
+        if same_as == "any":
+            cand = _RETRO_CAND_RE.search(req.prompt)
+            same_as = cand.group(1) if cand else None
+        drafts.append(RetroLearning(
+            title=f"Observation from {title}"[:120], body_md=body, destination="memory", trigger="observation",
+            evidence=[step_ref], same_as=same_as,
+        ))
+    if "[fake:learn-bad]" in req.prompt:
+        drafts.append(RetroLearning(
+            title=f"Unfounded fact from {title}"[:120], body_md=body, destination="memory", trigger="failure",
+            evidence=["nowhere/missing.py:99"],
         ))
     return _Base(text="", structured=RetroOutput(learnings=drafts).model_dump(mode="json"))
 

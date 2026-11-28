@@ -3,7 +3,7 @@ import { AlertTriangleIcon, CheckIcon, ExternalLinkIcon, LoaderCircleIcon, BotIc
 import { ABOVE_TAB_BAR } from '@/components/mobile-tab-bar'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import type { BrainNote, BrainPendingNote, BrainView } from '@/lib/api/types'
+import type { BrainNote, BrainPendingNote, BrainView, LearningStats } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { useBrain, useBrainActions } from './hooks'
 
@@ -49,8 +49,68 @@ function Explain({ label, value, testId }: { label: string; value: string; testI
   )
 }
 
-function PendingCard({ note, accepted, reason, onToggle, onReason }: {
-  note: BrainPendingNote; accepted: boolean; reason: string; onToggle: () => void; onReason: (v: string) => void
+const TRIGGER_LABEL: Record<string, string> = {
+  failure: 'A check or command failed',
+  repair: 'A repair fixed something',
+  answer: 'A person answered',
+  observation: 'Seen in more than one run',
+}
+
+/** A `path:line` item links to the file on GitHub (the owner and name are in the note's path); anything else is text. */
+function evidenceHref(item: string, notePath: string): string | null {
+  const m = /^([\w@+./-]+\.\w+)(?::\s*(\d+)(?:-\d+)?)?$/.exec(item.trim())
+  const repo = /^repos\/([^/]+\/[^/]+)\//.exec(notePath)
+  if (!m || !repo || m[1].startsWith('/') || m[1].split('/').includes('..')) return null
+  return `https://github.com/${repo[1]}/blob/HEAD/${m[1].split('/').map(encodeURIComponent).join('/')}${m[2] ? `#L${m[2]}` : ''}`
+}
+
+/** Where a fact came from: what triggered it, the evidence to check, and how many runs saw it. Only with the toggle on. */
+function Provenance({ note }: { note: BrainPendingNote }) {
+  const runs = note.runs ?? 0
+  const evidence = note.evidence ?? []
+  const trigger = note.trigger ?? ''
+  if (!trigger && evidence.length === 0 && runs === 0) return null
+  return (
+    <>
+      {trigger && (
+        <div data-testid="note-trigger" className="min-w-0">
+          <dt className="text-xs font-medium text-muted-foreground">What produced it</dt>
+          <dd className="text-sm break-words">{TRIGGER_LABEL[trigger] ?? trigger}</dd>
+        </div>
+      )}
+      {evidence.length > 0 && (
+        <div data-testid="note-evidence" className="min-w-0">
+          <dt className="text-xs font-medium text-muted-foreground">Evidence</dt>
+          <dd>
+            <ul className="space-y-0.5">
+              {evidence.map((item, i) => {
+                const href = evidenceHref(item, note.path)
+                return (
+                  <li key={i} className="font-mono text-xs break-all">
+                    {href ? (
+                      <a href={href} target="_blank" rel="noreferrer" className="inline-flex items-baseline gap-1 underline underline-offset-2 hover:text-foreground">
+                        {item}<ExternalLinkIcon className="size-3 shrink-0 self-center" aria-hidden />
+                      </a>
+                    ) : item}
+                  </li>
+                )
+              })}
+            </ul>
+          </dd>
+        </div>
+      )}
+      {runs > 0 && (
+        <div data-testid="note-runs" className="min-w-0">
+          <dt className="text-xs font-medium text-muted-foreground">Seen in</dt>
+          <dd className="text-sm">{runs} {runs === 1 ? 'run' : 'runs'}</dd>
+        </div>
+      )}
+    </>
+  )
+}
+
+function PendingCard({ note, accepted, reason, showProvenance, onToggle, onReason }: {
+  note: BrainPendingNote; accepted: boolean; reason: string; showProvenance: boolean; onToggle: () => void; onReason: (v: string) => void
 }) {
   const id = `pending-${note.id.replace(/[^a-z0-9]+/gi, '-')}`
   const reasonId = `${id}-reason`
@@ -79,10 +139,11 @@ function PendingCard({ note, accepted, reason, onToggle, onReason }: {
             {note.team && <Badge tone="warn">team</Badge>}
           </label>
           <p className="mt-0.5 break-all font-mono text-xs text-muted-foreground">{note.path}</p>
-          {note.why.trim() || note.solves.trim() ? (
+          {note.why.trim() || note.solves.trim() || (showProvenance && (note.trigger || note.evidence?.length)) ? (
             <dl className="mt-2 space-y-1.5" data-testid="note-explain">
               <Explain label={note.change === 'deleted' ? 'Why it is removed' : 'Why it was added'} value={note.why} testId="note-why" />
               <Explain label="What it solves" value={note.solves} testId="note-solves" />
+              {showProvenance && <Provenance note={note} />}
             </dl>
           ) : (
             <p className="mt-2 text-sm break-words text-muted-foreground italic" data-testid="note-explain-missing">No explanation was recorded for this note.</p>
@@ -133,7 +194,7 @@ function Pending({ view }: { view: BrainView }) {
     <div data-testid="brain-pending" className="space-y-3">
       <ul className="space-y-3" aria-label="Pending notes">
         {notes.map((n) => (
-          <PendingCard key={n.id} note={n} accepted={!rejected.has(n.id)} reason={reasons[n.id] ?? ''} onToggle={() => toggle(n.id)} onReason={(v) => setReasons((r) => ({ ...r, [n.id]: v }))} />
+          <PendingCard key={n.id} note={n} showProvenance={view.learning_stats != null} accepted={!rejected.has(n.id)} reason={reasons[n.id] ?? ''} onToggle={() => toggle(n.id)} onReason={(v) => setReasons((r) => ({ ...r, [n.id]: v }))} />
         ))}
       </ul>
       <div data-testid="approve-bar" className={cn('sticky bottom-3 z-10 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border bg-card/95 px-4 py-3 shadow-lg backdrop-blur', ABOVE_TAB_BAR)}>
@@ -235,6 +296,30 @@ function Notes({ view }: { view: BrainView }) {
   )
 }
 
+/** The last 30 days of learnings: how many were proposed, dropped for missing evidence, wait, expired, became notes. */
+function LearningCounter({ stats }: { stats: LearningStats }) {
+  const items: [string, number, string][] = [
+    ['proposed', stats.proposed, 'proposed'],
+    ['dropped', stats.dropped, 'dropped (no evidence)'],
+    ['candidates', stats.candidates, 'waiting for a second run'],
+    ['expired', stats.expired, 'expired'],
+    ['notes', stats.notes, 'became notes'],
+  ]
+  return (
+    <div data-testid="learning-stats" role="group" aria-label="Learnings in the last 30 days" className="rounded-xl border bg-card px-4 py-3">
+      <p className="text-xs font-medium text-muted-foreground">Learnings, last 30 days</p>
+      <dl className="mt-1.5 flex flex-wrap gap-x-5 gap-y-1.5">
+        {items.map(([key, n, label]) => (
+          <div key={key} data-testid={`learning-stat-${key}`} className="flex items-baseline gap-1.5">
+            <dd className="text-base font-semibold tabular-nums">{n}</dd>
+            <dt className="text-xs text-muted-foreground">{label}</dt>
+          </div>
+        ))}
+      </dl>
+    </div>
+  )
+}
+
 function BrainBody({ view }: { view: BrainView }) {
   const { update } = useBrainActions()
   const updating = view.pending.updating || update.isPending
@@ -267,6 +352,7 @@ function BrainBody({ view }: { view: BrainView }) {
       {updating && (
         <p data-testid="brain-updating" role="status" className="flex items-center gap-2 rounded-xl border bg-card px-4 py-3 text-sm text-muted-foreground"><LoaderCircleIcon className="size-4 animate-spin" aria-hidden /> The librarian is compiling notes…</p>
       )}
+      {view.learning_stats && <LearningCounter stats={view.learning_stats} />}
       {pending.length > 0 ? (
         <div>
           <h3 className="mb-3 text-sm font-semibold">Pending changes <span className="font-normal text-muted-foreground">({pending.length})</span></h3>

@@ -16,10 +16,10 @@ from pydantic import ValidationError
 
 from .. import brain
 from ..knowledge import KnowledgeStore
-from ..schemas import RetroOutput, RetroRecord, RunRecord
+from ..schemas import RetroLearning, RetroOutput, RetroRecord, RunRecord
 from ..settings import load_settings
 from ..util import utc_now_iso
-from . import librarian, roles
+from . import learning_gate, librarian, roles
 from .brief import Brief
 from .paths import OUTPUT_MD, PROMPT_MD, TRACE_JSONL, RuntimePaths
 from .ports import AgentRequest, AgentResult
@@ -57,6 +57,14 @@ SYSTEM_PROMPT = (
     "- Each learning has a short title, a body in Markdown (a few lines), and a destination: `memory` for anything "
     "private (hosts, deploy steps, personal config, the existence of secrets), `claude_md` otherwise.\n"
     "- Never include secret values, tokens or passwords.\n"
+    "- Every learning has a `trigger`: `failure` (a check or command failed), `repair` (a Repair step fixed "
+    "something), `answer` (a person answered a question or a review) or `observation` (none of these).\n"
+    "- Every learning has 1 to 3 `evidence` items, each one of: `path:line` in the repo, `` `command` → result `` "
+    "of a command the run ran, or an id of this run (`tr:<id>` trace entry, `ev:<id>` event, or a step id such as "
+    "`04-coder` from the Steps list). The runtime checks each item; a learning whose evidence is not found is "
+    "dropped. A fact without evidence is not a learning: leave it out.\n"
+    "- When an `observation` restates one of the open candidates listed in the brief, set `same_as` to that "
+    "candidate's id instead of proposing it as new.\n"
     f"- {roles.STRUCTURED_RULE}\n"
     "Reply with the structured result only."
 )
@@ -98,7 +106,7 @@ def _step_lines(record: RunRecord, run_dir: Path) -> tuple[list[str], list[str],
     learn: list[str] = []
     for s in sorted(record.steps, key=lambda s: s.index):
         summary = " ".join(s.summary.split())[:_CAP_SUMMARY]
-        steps.append(f"- {s.node_name} ({s.node_type}): {s.status}{' - ' + summary if summary else ''}")
+        steps.append(f"- [{s.id}] {s.node_name} ({s.node_type}): {s.status}{' - ' + summary if summary else ''}")
         step_dir = run_dir / "steps" / s.id
         if s.node_type == "check" and s.status == "failed":
             cat = f", {s.failure_category} failure" if s.failure_category else ""
@@ -117,7 +125,27 @@ def _step_lines(record: RunRecord, run_dir: Path) -> tuple[list[str], list[str],
     return steps, fails, learn
 
 
-def build_retro_brief(record: RunRecord, run_dir: Path, existing_titles: list[str]) -> Brief:
+def _answer_lines(record: RunRecord) -> list[str]:
+    """What reviewers said and what people answered: review summaries, question answers, review notes."""
+    out: list[str] = []
+    for s in sorted(record.steps, key=lambda s: s.index):
+        if s.node_type == "reviewer" and s.summary:
+            out.append(f"- [{s.id}] {s.node_name}: {' '.join(s.summary.split())[:_CAP_SUMMARY]}")
+        rv = s.review
+        if rv is None or rv.answered_at is None:
+            continue
+        who = rv.answered_by or "a person"
+        for q, a in zip(rv.questions, rv.answers, strict=False):
+            if a.strip():
+                out.append(f"- [{s.id}] {who} answered \"{' '.join(q.split())[:300]}\": {' '.join(a.split())[:500]}")
+        if rv.note.strip():
+            out.append(f"- [{s.id}] {who} wrote: {' '.join(rv.note.split())[:500]}")
+    return out
+
+
+def build_retro_brief(
+    record: RunRecord, run_dir: Path, existing_titles: list[str], candidates: list[dict[str, Any]] | None = None,
+) -> Brief:
     steps, fails, learn = _step_lines(record, run_dir)
     title = record.issue.title if record.issue else "(no issue)"
     parts = [
@@ -131,26 +159,47 @@ def build_retro_brief(record: RunRecord, run_dir: Path, existing_titles: list[st
         parts.append("## Failures and repairs\n" + "\n\n".join(fails))
     if learn:
         parts.append("## Learnings the agents wrote down\n" + "\n\n".join(learn))
+    answers = _answer_lines(record)
+    if answers:
+        parts.append("## Review and question answers\n" + "\n".join(answers))
+    if candidates:
+        parts.append(
+            "## Open candidates (id: title)\nObservations seen once. If this run saw the same fact again, propose it "
+            "as an `observation` with `same_as` set to the id.\n"
+            + "\n".join(f"- {c['id']}: {str(c.get('title', ''))[:_CAP_TITLES]}" for c in candidates[:40])
+        )
     titles = [f"- {t[:_CAP_TITLES]}" for t in existing_titles[:80]]
     parts.append("## Already known titles (do not repeat)\n" + ("\n".join(titles) or "(none)"))
     parts.append("Propose the learnings now.")
     return Brief(system_prompt=SYSTEM_PROMPT, prompt="\n\n".join(parts))
 
 
-def parse_retro(structured: dict[str, Any] | None) -> RetroOutput | None:
-    if not isinstance(structured, dict):
-        return None
-    try:
-        out = RetroOutput.model_validate(structured)
-    except ValidationError:
-        learnings = structured.get("learnings")
-        if not isinstance(learnings, list):  # try the valid part when the list is too long
-            return None
+def split_learnings(structured: dict[str, Any] | None) -> tuple[list[RetroLearning], list[str]]:
+    """(the valid learnings, the titles of the invalid ones) of a structured retro result, at most MAX_LEARNINGS items.
+    A learning without a trigger or evidence is invalid: it is not a learning."""
+    items = structured.get("learnings") if isinstance(structured, dict) else None
+    if not isinstance(items, list):
+        return [], []
+    valid: list[RetroLearning] = []
+    invalid: list[str] = []
+    for item in items[:MAX_LEARNINGS]:
         try:
-            return RetroOutput.model_validate({"learnings": learnings[:MAX_LEARNINGS]})
+            valid.append(RetroLearning.model_validate(item))
         except ValidationError:
-            return None
-    return out
+            title = item.get("title") if isinstance(item, dict) else None
+            invalid.append(title if isinstance(title, str) and title.strip() else "(untitled)")
+    return valid, invalid
+
+
+def parse_retro(structured: dict[str, Any] | None) -> RetroOutput | None:
+    """The retro's result. A list too long is cut to the first MAX_LEARNINGS; a learning that is invalid (no
+    evidence) is left out; None when nothing valid is left or the result has no list."""
+    if not isinstance(structured, dict) or not isinstance(structured.get("learnings"), list):
+        return None
+    valid, invalid = split_learnings(structured)
+    if invalid and not valid:
+        return None
+    return RetroOutput(learnings=valid)
 
 
 def _retro_schema() -> dict[str, Any]:
@@ -221,8 +270,33 @@ def _review_depth_lines(record: RunRecord) -> list[str]:
     return out
 
 
-def run_digest(record: RunRecord, run_dir: Path, learnings: list[Any], vault: Path | None = None) -> str:
-    """The raw digest of a run (docs/brain.md §3): steps, check failures, repairs, review summaries, learnings."""
+def _gated_parts(gated: learning_gate.Gated) -> list[str]:
+    """The digest sections of a gated retro: what qualified (with trigger, evidence and run count), what was dropped,
+    what waits as a candidate and what expired (the librarian lists the expired ones in log.md)."""
+    parts: list[str] = []
+    if gated.qualified:
+        parts.append("## Proposed learnings\n" + "\n\n".join(
+            f"### {q.learning.title} ({q.learning.destination})\n"
+            f"Trigger: {q.trigger}. Seen in {q.runs} run{'s' if q.runs != 1 else ''}.\n"
+            f"Evidence: {'; '.join(q.evidence)}\n\n{q.learning.body_md}" for q in gated.qualified))
+    if gated.dropped:
+        parts.append("## Dropped learnings\n" + "\n".join(f"- {t} - dropped: evidence not found" for t in gated.dropped))
+    if gated.waiting:
+        parts.append("## Candidates waiting\n" + "\n".join(
+            f"- {t} - waiting for a second run (not a note yet)" for t in gated.waiting))
+    if gated.expired:
+        parts.append("## Candidates expired\n" + "\n".join(
+            f"- {c.get('title', '')} - expired: not confirmed within {learning_gate.EXPIRE_DAYS} days" for c in gated.expired))
+    return parts
+
+
+def run_digest(
+    record: RunRecord, run_dir: Path, learnings: list[Any], vault: Path | None = None,
+    gated: learning_gate.Gated | None = None,
+) -> str:
+    """The raw digest of a run (docs/brain.md §3): steps, check failures, repairs, review summaries, learnings.
+    With `gated` (toggle `mifal-153-brain-evidence`) only the learnings that cleared the bar are listed, each with
+    its trigger, evidence and run count."""
     steps, fails, learn = _step_lines(record, run_dir)
     reviews = [
         f"- {s.node_name}: {' '.join(s.summary.split())[:_CAP_SUMMARY]}"
@@ -245,19 +319,24 @@ def run_digest(record: RunRecord, run_dir: Path, learnings: list[Any], vault: Pa
     depth = _review_depth_lines(record)
     if depth:
         parts.append("## Review depth\n" + "\n".join(depth))
-    if learnings:
+    if gated is not None:
+        parts.extend(_gated_parts(gated))
+    elif learnings:
         parts.append("## Proposed learnings\n" + "\n\n".join(
             f"### {d.title} ({d.destination})\n{d.body_md}" for d in learnings))
     return "\n\n".join(parts)
 
 
-def write_run_digest(executor: RunExecutor, learnings: list[Any], redactor: Redactor, *, wake: bool = True) -> None:
+def write_run_digest(
+    executor: RunExecutor, learnings: list[Any], redactor: Redactor, *, wake: bool = True,
+    gated: learning_gate.Gated | None = None,
+) -> None:
     """Write the run's raw digest into the brain (redacted) and, with `wake`, wake the librarian. Never raises."""
     r, env = executor.record, executor.env
     try:
         repo = librarian.repo_name(env)
         vault = librarian.vault_of(env)
-        body = run_digest(r, executor.paths.run_dir(r.ticket, r.seq), learnings, vault.path)
+        body = run_digest(r, executor.paths.run_dir(r.ticket, r.seq), learnings, vault.path, gated)
         vault.write_raw(
             "run", f"{r.ticket} {r.issue.title if r.issue else r.kind}", body, repo=repo, redactor=redactor,
             stem=f"{(r.finished_at or utc_now_iso())[:10]}-{brain.repo_slug(repo or 'repo')}-{r.ticket}-{r.seq}",
@@ -289,6 +368,35 @@ def _persist(executor: RunExecutor) -> None:
     executor.env.bus.run(current.ticket, current.seq)
 
 
+def _open_candidates(vault: brain.Vault, repo: str) -> list[dict[str, Any]]:
+    try:
+        return learning_gate.open_candidates(vault, repo)
+    except Exception:  # noqa: BLE001 - the candidate list is a hint; the retro runs without it
+        log.exception("could not read the brain's candidates")
+        return []
+
+
+def _gate(
+    executor: RunExecutor, vault: brain.Vault, repo: str, structured: dict[str, Any] | None,
+    learnings: list[RetroLearning],
+) -> learning_gate.Gated | None:
+    """Check the evidence and apply the bar (docs/brain.md §3). A learning the agent sent without evidence counts as
+    proposed and dropped. A failure of the gate itself leaves the digest without learnings: nothing unchecked reaches
+    the librarian."""
+    r = executor.record
+    try:
+        vault.ensure()
+        gated = learning_gate.gate(vault, repo, learnings, learning_gate.run_evidence(executor.paths, r))
+        for title in split_learnings(structured)[1]:
+            learning_gate.log_event(vault, "proposed", repo, title)
+            learning_gate.log_event(vault, "dropped", repo, title)
+            gated.dropped.append(title)
+        return gated
+    except Exception:  # noqa: BLE001 - the brain never fails the retro
+        log.exception("could not apply the learning bar for run %s/%s", r.ticket, r.seq)
+        return learning_gate.Gated()
+
+
 async def run_retro(executor: RunExecutor) -> None:
     """The retro of a finished run (awaitable; `schedule` runs it in the background)."""
     r, env = executor.record, executor.env
@@ -303,7 +411,11 @@ async def run_retro(executor: RunExecutor) -> None:
     digested = False
     try:
         retro_dir.mkdir(parents=True, exist_ok=True)
-        brief = build_retro_brief(r, paths.run_dir(r.ticket, r.seq), store.existing_titles())
+        gating = learning_gate.enabled(env.project.home)  # toggle mifal-153-brain-evidence
+        vault = librarian.vault_of(env)
+        repo = librarian.repo_name(env)
+        candidates = _open_candidates(vault, repo) if gating and repo else []
+        brief = build_retro_brief(r, paths.run_dir(r.ticket, r.seq), store.existing_titles(), candidates)
         redactor.write_text(retro_dir / PROMPT_MD, brief.system_prompt + "\n\n---\n\n" + brief.prompt)
         writer = TraceWriter(retro_dir, redactor)
         req = AgentRequest(
@@ -328,13 +440,18 @@ async def run_retro(executor: RunExecutor) -> None:
         if parsed is None:
             raise RuntimeError("The retro returned no valid structured result")
         learnings = parsed.learnings[:MAX_LEARNINGS]
-        write_run_digest(executor, learnings, redactor)
+        gated = _gate(executor, vault, repo, result.structured, learnings) if gating and repo else None
+        write_run_digest(executor, learnings, redactor, gated=gated)
         digested = True
         ids: list[str] = []
+        listing = (
+            "\n".join(f"- {q.learning.title} ({q.learning.destination}, {q.trigger}, {q.runs} run(s))" for q in gated.qualified)
+            + "".join(f"\n- dropped: evidence not found: {t}" for t in gated.dropped)
+            + "".join(f"\n- waiting as a candidate: {t}" for t in gated.waiting)
+            if gated is not None else "\n".join(f"- {d.title} ({d.destination})" for d in learnings)
+        )
         redactor.write_text(
-            retro_dir / OUTPUT_MD,
-            (result.text.strip() + "\n\n" if result.text.strip() else "")
-            + "\n".join(f"- {d.title} ({d.destination})" for d in learnings) + "\n",
+            retro_dir / OUTPUT_MD, (result.text.strip() + "\n\n" if result.text.strip() else "") + listing + "\n",
         )
         r.retro.status, r.retro.items = "succeeded", ids
     except asyncio.CancelledError:
