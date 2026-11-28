@@ -328,6 +328,11 @@ class Git(Protocol):
         """A fresh worktree at `path` on a NEW local branch `branch` from `base_ref` (knowledge PRs)."""
         ...
 
+    def revert_commit(self, worktree: Path, sha: str) -> bool:
+        """Revert the merge commit `sha` in the worktree (a new commit). False when it changes nothing any more;
+        GitError when it does not revert cleanly."""
+        ...
+
     def commit_all(self, worktree: Path, message: str) -> str | None:
         """`git add -A` + commit; returns the new sha or None when there was nothing to commit."""
         ...

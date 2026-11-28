@@ -55,6 +55,8 @@ class FakeService:
                     return self._send(200, "<html><body><h1>home</h1><a href='/flow/page1'>start</a></body></html>", "text/html")
                 if path == "/api/health":
                     return self._send(200, {"status": "ok", "version": {"n": 1}, "items": [{"id": 7}]})
+                if path == "/api/feature":  # healthy with the toggle Off, broken once the feature is on
+                    return self._send(200 if outer.toggles["newflow"] == "off" else 500, {"feature": outer.toggles["newflow"]})
                 if path == "/api/slow":
                     time.sleep(1.0)
                     return self._send(200, {"status": "ok"})
@@ -102,7 +104,7 @@ class FakeService:
                     state = self._body()["state"]
                     outer.toggles[name] = state
                     outer.toggle_log.append((name, state))
-                    return self._send(200, {"state": state})
+                    return self._send(200, {"name": name, "state": state})
                 self._send(401, {"error": "no"})
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)

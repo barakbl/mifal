@@ -69,7 +69,7 @@ Production section loads.
 ## Release log
 
 mifal keeps `.mifal/runtime/prod/releases.json` (git-ignored, the last 200 entries): action (`deploy`, `rollback`,
-`restore`, `dry_run`), release, sha, `db_revision`, time, result and the ticket and run that caused it.
+`restore`, `dry_run`, `toggle`), release, sha, `db_revision`, time, result and the ticket and run that caused it.
 
 ## Production section (repo settings)
 
@@ -93,7 +93,7 @@ node: it has no connections and sits outside the flow. Its settings:
 |---|---|
 | Smoke suites | Which of `api` (`smoke/api.yaml`), `flows` (`smoke/flows/*.spec.ts`) and `ticket` (`smoke/tickets/<n>.spec.ts`) run. Empty = all. |
 | Extra wait | Seconds to wait after the deploy, before the smoke tests (0 to 3600). |
-| On failure | Reserved for the failure policy (a later release). A failed verify moves the task to Failed. |
+| On failure | Reserved for later options. The failure policy below always applies. |
 
 Existing workflows have the section empty, so nothing changes until the node is added. The `dev` template includes it.
 
@@ -117,9 +117,54 @@ The steps are idempotent. A run that the server stopped is resumed on restart: a
 deploy that the release log already shows for this run is not repeated.
 
 **Board.** After Merge come the columns **Deploying** (waiting for approval, queued or deploying), **Verifying** (smoke
-tests) and **Done** (verified). A failed verify lands in Failed with its reason. The card shows the release, the prod link
+tests) and **Done** (verified). A failed verify lands in Failed with its reason (a first failure also starts one automatic fix run, see "When verify fails" below). The card shows the release, the prod link
 and a link to the verify run. A task whose board mode is Off keeps today's behaviour: it stays in the merge column.
 The `/api/dashboard` runs and the run page show verify runs with a rocket icon and the release.
+
+## When verify fails
+
+A failed verify run first makes prod safe, then fixes the change once. The code is `server/src/mifal/runtime/verify_recovery.py`
+and it runs while the failed verify run is still open, so the merge train holds until prod is safe.
+
+**Decision rule.**
+
+| What failed | Action |
+|---|---|
+| The task has a toggle, the base pass (toggle Off) passed and only the feature pass failed | Set the toggle to **Off** (`PUT` on the toggle service). Prod is safe without a redeploy. The release log gets a `toggle` entry. If the toggle cannot be set, the rule goes on to rollback. |
+| The base pass failed, the task has no toggle, or the deploy failed (`deploy.sh` does not say whether it had switched the code, so every failed deploy rolls back) | **Roll back** to the last *verified* release: the newest `deploy` entry of the release log whose verify run succeeded (not the failing release). |
+
+**Rollback.** `deploy.sh rollback <release>` (it downgrades the DB first, then switches the code), then the base smoke
+again (no toggle, no ticket spec) to confirm prod is healthy, then a **revert PR** for the merge: a branch
+`mifal/revert-<sha7>` from the base branch with `git revert` of the merge commit. It is merged without waiting for a review
+and without the risk rules, but it still has to pass the GitHub checks, so main keeps matching prod. The steps show on the
+verify run as `Rollback`, `Confirm smoke` and `Revert PR`. If there is no verified release yet, nothing is rolled back (the
+card says so) and the fix run starts. If the revert PR cannot merge, a person is told and no fix run starts (main and prod
+would disagree). **If the rollback itself fails** (the script fails or prod is not healthy afterwards), the repo is stopped
+(the same switch as Pause) and an urgent message goes out. Nothing more happens by itself.
+
+**One automatic fix run.** After prod is safe, a run of kind `feedback` with `feedback.kind = "verify"` starts on the task,
+on a fresh branch from the base branch (a rollback's revert is already on it) and opens a new PR. Its Coder brief has the
+failing checks and flows with the screenshot and trace paths, the deploy output, the service logs (the output of the `logs`
+command of `prod.yaml`, redacted, when there is one) and whether the toggle was turned off or prod was rolled back. The
+bundle is `verify-failure.json` in the failed verify run's folder. The fix goes through the normal review, merge and Prod
+verify path.
+
+**A second failure** of the same task makes prod safe again and then stops: the card stays Failed with the runs attached and a
+"needs you" message goes out. A task never gets a second automatic fix run.
+
+**Manual actions** on the run page, the board card and Telegram: **Roll back now** (to the last verified release, with the
+smoke and the revert PR), **Toggle off** and **Retry verify** (the same merge again, only after a failed verify run). Each
+asks for confirmation (a dialog; a second button in Telegram). A manual action starts no fix run.
+
+| Route | Meaning |
+|---|---|
+| `POST /runs/{ticket}/{seq}/rollback` `{confirm: true}` | Roll back now. 422 without `confirm`, 409 when there is no verified release or it was rolled back already |
+| `POST /runs/{ticket}/{seq}/toggle-off` `{confirm: true}` | Toggle off. 409 without a toggle or when prod was made safe already |
+| `POST /runs/{ticket}/{seq}/retry-verify` `{confirm: true}` | Retry verify. 409 unless the run failed and is the task's newest |
+
+**Messages** (Telegram, Prod verify events): toggle turned off, rollback started, rollback finished, revert PR opened, fix run
+started, verify failed again (needs you), and the urgent "rollback failed". **Audit:** every toggle change, deploy and
+rollback is in the release log (Production tab) and, with a `kind` in the event data, in the verify run's events.
 
 **The merge train.** Per repo, the merge manager starts the merge of the next ready PR only when no verify run of that repo
 is queued, running or waiting for approval, and no other task's merge is in progress. A held PR shows the outcome `train`

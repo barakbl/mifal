@@ -261,12 +261,14 @@ class RunRef(BaseModel):
 
 
 class FeedbackRef(BaseModel):
-    #: `review`: a changes-requested review; `conflict`: the merge manager found the PR in conflict with its base
-    kind: Literal["review", "conflict"] = "review"
+    #: `review`: a changes-requested review; `conflict`: the merge manager found the PR in conflict with its base;
+    #: `verify`: Prod verify failed on the merged change (docs/prod.md), `verify_seq` is the failed verify run
+    kind: Literal["review", "conflict", "verify"] = "review"
     pr_number: int
     review_id: int
     reviewer: str
     submitted_at: str
+    verify_seq: int | None = None
 
 
 class Finding(BaseModel):
@@ -821,6 +823,16 @@ class VerifyInfo(BaseModel):
     #: deploy | smoke | outcome: the step the run is at (the board column)
     phase: Literal["deploy", "smoke", "outcome"] = "deploy"
     toggle: str | None = None  # the feature toggle of the ticket, when the plan had one (both smoke passes run)
+    #: failure policy (docs/prod.md): which smoke pass failed (`base` = toggle Off, `feature` = toggle on Testers)
+    failed_pass: Literal["base", "feature"] | None = None
+    #: what was done to make prod safe: toggled_off | rolled_back, or what went wrong: rollback_failed | revert_failed |
+    #: no_target (nothing verified to go back to) | needs_you (the second failure)
+    recovery: str | None = None
+    rolled_back_to: str | None = None  # the release prod was rolled back to
+    revert_pr: int | None = None  # the revert PR that keeps main matching prod
+    fix_seq: int | None = None  # the automatic fix run (feedback, kind `verify`)
+    #: a person asked for this run's outcome to be acted on (Roll back now, Toggle off): no automatic fix follows
+    manual: bool = False
 
 
 class RunRecord(BaseModel):
@@ -1044,6 +1056,12 @@ class CardVerify(BaseModel):
     url: str = ""
     sha: str = ""
     error: RunError | None = None
+    #: the failure policy (docs/prod.md): what was done to prod, the revert PR and the fix run
+    toggle: str | None = None
+    recovery: str | None = None
+    rolled_back_to: str | None = None
+    revert_pr: int | None = None
+    fix_seq: int | None = None
 
 
 class BlockerRef(BaseModel):
@@ -2134,7 +2152,7 @@ class DashPr(BaseModel):
 class DashRun(BaseModel):
     seq: int
     kind: RunKind
-    feedback_kind: Literal["review", "conflict"] | None = None
+    feedback_kind: Literal["review", "conflict", "verify"] | None = None
     status: RunStatus
     created_at: str
     started_at: str | None = None
@@ -2297,7 +2315,7 @@ class ProdRelease(BaseModel):
     """One entry of the per-repo release log (`.mifal/runtime/prod/releases.json`)."""
 
     at: str
-    action: Literal["deploy", "rollback", "restore", "dry_run"]
+    action: Literal["deploy", "rollback", "restore", "dry_run", "toggle"]
     release: str
     sha: str | None = None
     db_revision: str = ""

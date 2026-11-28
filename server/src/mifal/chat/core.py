@@ -44,6 +44,22 @@ _VERIFY_TITLES = {
     "passed": "✅ Verify passed",
     "failed": "❌ Verify failed",
     "approval": "🛑 Approve deploy?",
+    "toggle_off": "🔌 Toggle turned off: prod is safe",
+    "rollback_started": "↩️ Rolling prod back",
+    "rollback_finished": "↩️ Rollback finished: prod is healthy",
+    "revert_pr": "🔁 Revert PR opened",
+    "fix_started": "🛠 Fix run started",
+    "second_failure": "🆘 Verify failed again: needs you",
+    "toggle_failed": "⚠️ The toggle could not be turned off",
+    "no_rollback": "⚠️ Verify failed: no verified release to roll back to",
+    "revert_failed": "⚠️ The revert PR could not be merged: needs you",
+    "rollback_failed": "🚨 URGENT: the rollback failed, this repo is stopped",
+}
+#: the manual actions of a failed verify run (Telegram: ask first, then do): short code -> (runtime method, label, asks)
+VERIFY_ACTIONS = {
+    "rb": ("rollback_now", "↩️ Roll back now", "Roll prod back to the last verified release, run the base smoke and merge a revert PR?"),
+    "to": ("toggle_off", "🔌 Toggle off", "Turn the feature toggle Off in prod?"),
+    "rv": ("retry_verify", "🔁 Retry verify", "Deploy and verify the same merge again?"),
 }
 EXIT = Button("⬅️ Exit", "m")
 
@@ -64,6 +80,17 @@ def verify_reply(hub: Hub, repo_id: str, event: str, record: RunRecord) -> Reply
             lines.append(step.summary)
     if event == "failed" and record.error is not None:
         lines.append(record.error.message[:300])
+    if info is not None and event in ("toggle_off", "rollback_started", "rollback_finished"):
+        if info.toggle and event == "toggle_off":
+            lines.append(f"Toggle {info.toggle} is Off.")
+        if info.rolled_back_to:
+            lines.append(f"Release {info.rolled_back_to}")
+    if info is not None and event == "revert_pr" and info.revert_pr:
+        lines.append(f"Revert PR #{info.revert_pr}: merged without review once the checks pass.")
+    if info is not None and event == "fix_started" and info.fix_seq:
+        lines.append(f"Fix run {info.fix_seq} started: the one automatic attempt.")
+    if event in ("second_failure", "rollback_failed", "revert_failed", "no_rollback"):
+        lines.append("Nothing more happens automatically." if event != "no_rollback" else "Prod was left as it is.")
     if event == "approval":
         lines.append("Ask mode: nothing is deployed until you approve.")
     if info is not None and info.url:
@@ -75,6 +102,10 @@ def verify_reply(hub: Hub, repo_id: str, event: str, record: RunRecord) -> Reply
     buttons = ()
     if event == "approval" and len(data.encode()) <= 64:
         buttons = _rows([Button("🚀 Approve deploy", data)])
+    if event in ("failed", "second_failure", "no_rollback", "revert_failed"):
+        acts = [Button(label, f"k:{code}:{repo_id}:{record.ticket}:{record.seq}")
+                for code, (_, label, _) in VERIFY_ACTIONS.items() if code != "to" or (info is not None and info.toggle)]
+        buttons = _rows(*[[b] for b in acts if len(b.data.encode()) <= 64])
     return Reply("\n".join(lines), buttons)
 
 
@@ -264,6 +295,8 @@ class ChatController:
             return await self._action(msg, number, args[1])
         if kind == "d" and len(args) == 3:
             return await self._approve_deploy(args[0], args[1], args[2])
+        if kind in ("k", "y") and len(args) == 4:
+            return await self._verify_action(kind, *args)
         if kind == "g" and not arg:
             ctx = self._ctx(msg)
             if not merge_manager.enabled(ctx.project):
@@ -277,6 +310,27 @@ class ChatController:
         if kind == "h":
             return self._exit(HELP)
         return await self._menu(msg)  # "m", or a stale/unknown button
+
+    async def _verify_action(self, kind: str, code: str, repo_id: str, ticket: str, seq: str) -> Reply:
+        """Roll back now / Toggle off / Retry verify of a failed verify run: `k` asks, `y` (the confirmed button) does."""
+        from ..runtime.engine import RecoveryRefused
+
+        action = VERIFY_ACTIONS.get(code)
+        number, run = _int(ticket), _int(seq)
+        ctx = self.hub.get(repo_id)
+        if action is None or number is None or run is None or ctx.runtime is None:
+            return self._exit("That action is not available from here.")
+        method, label, question = action
+        if kind == "k":
+            return self._exit(f"{label}\n\n#{number}: {question}",
+                              [Button(f"Yes: {label}", f"y:{code}:{repo_id}:{ticket}:{seq}")])
+        try:
+            await getattr(ctx.runtime, method)(number, run)
+        except RecoveryRefused as exc:
+            return self._exit(f"{label}\n\nNot done: {exc}.")
+        except LookupError as exc:
+            return self._exit(f"{label}\n\nNot done: {exc}.")
+        return self._exit(f"{label}\n\n#{number}: started. You get a message when it is done.")
 
     async def _approve_deploy(self, repo_id: str, ticket: str, seq: str) -> Reply:
         """The Approve deploy button of a Prod verify approval message (Ask mode)."""

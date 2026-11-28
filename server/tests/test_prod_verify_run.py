@@ -143,9 +143,11 @@ def test_a_smoke_failure_ends_the_task_failed(live, prod, svc):
     run = finished(live, 502)
     assert run.status == "failed" and run.error.reason == "verify_failed" and "smoke" in run.error.message.lower()
     assert [(s.node_id, s.status) for s in run.steps] == [("deploy", "succeeded"), ("smoke", "failed")]
-    assert len(calls(prod)) == 1  # deployed, then failed: #119 decides what happens next
-    assert board_card(live, 502)["column"] == "failed"
-    assert [e for e, _ in seen][-1] == "failed"
+    # deployed, then failed; nothing was verified before, so there is no release to roll back to: the failure policy
+    # (tests/test_prod_verify_recovery.py) notes it and starts the one automatic fix run
+    assert len(calls(prod)) == 1 and run.verify.recovery == "no_target" and run.verify.fix_seq is not None
+    assert board_card(live, 502)["column"] == "ready"
+    assert [e for e, _ in seen][-3:] == ["failed", "no_rollback", "fix_started"]
 
 
 def test_a_failed_deploy_fails_the_run_before_the_smoke_tests(live, prod, svc):
@@ -324,7 +326,9 @@ def test_the_other_messages_have_links_and_no_button(live, prod):
 
     for event, title in (("deploy_started", "Deploy started"), ("deploy_finished", "Deploy finished"), ("passed", "Verify passed"), ("failed", "Verify failed")):
         reply = verify_reply(hub, "test", event, run)
-        assert title in reply.text.splitlines()[0] and reply.buttons == ()
+        assert title in reply.text.splitlines()[0]
+        # a failed verify offers the manual actions; every other message has no button
+        assert (len(reply.buttons) == 2) == (event == "failed") and (reply.buttons == ()) == (event != "failed")
         assert f"/r/test/runs/521/{run.seq}" in reply.text and "Prod: https://prod.example" in reply.text
 
 

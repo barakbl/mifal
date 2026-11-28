@@ -47,6 +47,8 @@ class FeedbackBrief:
     conflict: bool = False
     conflict_files: list[str] = field(default_factory=list)
     base: str = ""
+    #: Prod verify failed on the merged change (docs/prod.md): the failure bundle as text
+    verify_text: str | None = None
 
 
 @dataclass
@@ -579,6 +581,16 @@ def _research_section(ctx: BriefContext) -> str:
 def _feedback_section(fb: FeedbackBrief | None) -> str:
     if fb is None:
         return ""
+    if fb.verify_text is not None:
+        return "\n".join([
+            "## Prod verify failed",
+            "",
+            "The change of this task was merged and deployed, and the production checks failed. Fix it: your branch is "
+            "a fresh one from the base branch and a new PR is opened for it; it goes through review, merge and Prod "
+            "verify again. This is the only automatic attempt.",
+            "",
+            _cap(fb.verify_text, _OUTPUT_CAP),
+        ])
     if fb.conflict:
         parts = [
             "## Merge conflict",

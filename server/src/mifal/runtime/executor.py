@@ -299,6 +299,8 @@ class ExecEnv:
     background: set[asyncio.Task[Any]] | None = None
     #: Prod verify messages (`deploy_started`, `deploy_finished`, `passed`, `failed`, `approval`) for chat and the board
     notify: Callable[[str, RunRecord], None] | None = None
+    #: the failure policy of a failed verify run (`VerifyRecovery.on_failure`): prod is made safe, one fix run starts
+    recover: Callable[[RunRecord], Awaitable[None]] | None = None
 
     @property
     def paths(self) -> RuntimePaths:
@@ -1080,6 +1082,16 @@ class RunExecutor:
                 conflict_files=list(self._conflict_files or []),
                 base=self.record.base_branch or "the base branch",
             )
+        if fb.kind == "verify":
+            if self._feedback is None:
+                from .verify_recovery import bundle_text, load_bundle
+
+                bundle = load_bundle(self.paths, self.record.ticket, fb.verify_seq or 0)
+                self._feedback = FeedbackBrief(
+                    review_body="", reviewer=fb.reviewer, comments=[], base=self.record.base_branch or "",
+                    verify_text=bundle_text(bundle) if bundle else "_(the failure details are missing: see the verify run)_",
+                )
+            return self._feedback
         if self._feedback is None:
             body, comments = "", []
             try:

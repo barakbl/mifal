@@ -9,13 +9,14 @@ import { RunVerify } from './RunVerify'
 
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { approveDeploy: vi.fn() } }
+  return { ...mod, api: { approveDeploy: vi.fn(), verifyAction: vi.fn() } }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
 const info = (over: Partial<VerifyInfo> = {}): VerifyInfo => ({
   sha: 'abcdef1234567', pr: 4, mode: 'ask', suites: [], wait_s: 0, on_failure: null, awaiting_approval: false, approved_at: null,
-  release: '', url: '', phase: 'deploy', toggle: null, ...over,
+  release: '', url: '', phase: 'deploy', toggle: null,
+  failed_pass: null, recovery: null, rolled_back_to: null, revert_pr: null, fix_seq: null, manual: false, ...over,
 })
 const record = (over: Partial<RunRecord> = {}) => ({ ticket: '12', seq: 3, kind: 'verify', status: 'waiting', workflow_id: 'default', verify: info(), ...over }) as unknown as RunRecord
 
@@ -54,5 +55,42 @@ describe('RunVerify', () => {
   it('renders nothing for other run kinds', () => {
     const { container } = setup(record({ kind: 'issue' }))
     expect(container).toBeEmptyDOMElement()
+  })
+
+  it('a failed run: Roll back now, Toggle off and Retry verify each ask first', async () => {
+    m.verifyAction.mockResolvedValue({})
+    setup(record({ status: 'failed', verify: info({ toggle: 'new-checkout' }) }))
+    await userEvent.click(screen.getByTestId('run-rollback'))
+    await userEvent.click(await screen.findByRole('button', { name: 'Keep as is' }))
+    expect(m.verifyAction).not.toHaveBeenCalled() // declined: nothing happens
+    await userEvent.click(screen.getByTestId('run-rollback'))
+    await userEvent.click(await screen.findByTestId('run-verify-confirm'))
+    await waitFor(() => expect(m.verifyAction).toHaveBeenCalledWith('widgets', '12', 3, 'rollback'))
+    await userEvent.click(screen.getByTestId('run-toggle-off'))
+    await userEvent.click(await screen.findByTestId('run-verify-confirm'))
+    await waitFor(() => expect(m.verifyAction).toHaveBeenCalledWith('widgets', '12', 3, 'toggle-off'))
+    await userEvent.click(screen.getByTestId('run-retry-verify'))
+    await userEvent.click(await screen.findByTestId('run-verify-confirm'))
+    await waitFor(() => expect(m.verifyAction).toHaveBeenCalledWith('widgets', '12', 3, 'retry-verify'))
+  })
+
+  it('hides the actions while one is running', () => {
+    setup(record({ status: 'failed', verify: info({ toggle: 'new-checkout', recovery: 'rolling_back' }) }))
+    expect(screen.getByTestId('run-verify-recovery')).toHaveTextContent('Rolling prod back…')
+    expect(screen.queryByTestId('run-rollback')).not.toBeInTheDocument()
+  })
+
+  it('shows what the failure policy did and hides the actions that no longer apply', () => {
+    setup(record({ status: 'failed', verify: info({ toggle: 'new-checkout', recovery: 'rolled_back', rolled_back_to: 'r1', revert_pr: 9, fix_seq: 5 }) }))
+    expect(screen.getByTestId('run-verify-recovery')).toHaveTextContent('Rolled back to r1 · revert PR #9 · fix run 5')
+    expect(screen.queryByTestId('run-rollback')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('run-toggle-off')).not.toBeInTheDocument()
+    expect(screen.getByTestId('run-retry-verify')).toBeInTheDocument()
+  })
+
+  it('a succeeded run offers a manual rollback but no retry', () => {
+    setup(record({ status: 'succeeded' }))
+    expect(screen.getByTestId('run-rollback')).toBeInTheDocument()
+    expect(screen.queryByTestId('run-retry-verify')).not.toBeInTheDocument()
   })
 })

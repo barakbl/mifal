@@ -1,7 +1,7 @@
 // The Prod verify facts of a `verify` run (docs/prod.md): commit, release, prod link and, in Ask mode, Approve deploy.
 import { ExternalLinkIcon, RocketIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { useApproveDeploy, useCancelDeploy } from '@/features/board/prodVerify'
+import { recoveryText, useApproveDeploy, useCancelDeploy, VerifyActionButtons } from '@/features/board/prodVerify'
 import type { RunRecord } from '@/lib/api/types'
 
 export function RunVerify({ record }: { record: RunRecord }) {
@@ -32,6 +32,11 @@ export function RunVerify({ record }: { record: RunRecord }) {
           Open prod <ExternalLinkIcon className="size-3.5" aria-hidden />
         </a>
       )}
+      {recoveryText(v) && <span className="break-words text-foreground/80" data-testid="run-verify-recovery">{recoveryText(v)}</span>}
+      <VerifyActionButtons
+        ticket={record.ticket} seq={record.seq} status={record.status} toggle={v.toggle} recovery={v.recovery}
+        workflow={record.workflow_id} testPrefix="run"
+      />
       {awaiting && (
         <>
           <span className="text-muted-foreground" data-testid="run-verify-awaiting">Ask mode: nothing is deployed until you approve.</span>

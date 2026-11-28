@@ -104,7 +104,7 @@ class RunRow(SQLModel, table=True):
     workflow_version: int | None = None
     pr_state: str | None = None  # open | closed | merged
     pr_merged_at: str | None = None
-    feedback_kind: str | None = None  # review | conflict
+    feedback_kind: str | None = None  # review | conflict | verify
     waited_ms: int = 0
     updated_at: datetime = Field(default_factory=utcnow)
 

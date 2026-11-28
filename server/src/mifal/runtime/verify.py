@@ -24,6 +24,7 @@ from .deliver import RunFailure
 from .executor import ExecEnv
 from .paths import step_id
 from .runindex import append_event, end_wait, now_iso, run_duration_ms, save_record, save_step
+from .verify_recovery import failed_pass_of
 
 log = logging.getLogger("mifal.runtime")
 
@@ -224,6 +225,7 @@ class VerifyExecutor:
         s = report.summary
         line = f"{s.passed}/{s.total} checks passed" + (f", {s.failed} failed" if s.failed else "")
         if not report.ok:
+            info.failed_pass = failed_pass_of(report) if info.toggle else None  # type: ignore[assignment]
             reason = report.errors[0] if report.errors else line
             self._fail_step(step, f"The smoke tests failed: {reason}")
         self._end(step, "succeeded", line)
@@ -245,6 +247,11 @@ class VerifyExecutor:
             r.error = RunError(reason=failure.reason, message=failure.message, step=failure.step)
             if failure.reason == "cancelled":
                 r.error.step = min((s.id for s in r.steps if s.status == "cancelled"), default=None)
+        if status == "failed" and self.env.recover is not None and failure is not None:
+            # prod is made safe and the fix run starts while the run is still open: the train holds until then
+            self._save()
+            self._notify("failed")
+            await self.env.recover(r)
         r.status = status  # type: ignore[assignment]
         r.frontier, r.active = [], []
         end_wait(r)
@@ -254,7 +261,7 @@ class VerifyExecutor:
         self._save()
         if status == "succeeded":
             self._notify("passed")
-        elif status == "failed":
+        elif status == "failed" and (self.env.recover is None or failure is None):
             self._notify("failed")
 
 
