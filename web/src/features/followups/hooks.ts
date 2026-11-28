@@ -20,7 +20,7 @@ export function useFollowUpActions() {
   })
   const ticket = useMutation({
     mutationFn: (id: number) => api.ticketFromFollowUp(repo, id),
-    onSuccess: (c) => { toast.success(`Created ticket #${c.number}`, c.url ? { action: { label: 'Open', onClick: () => window.open(c.url, '_blank', 'noopener') } } : undefined); void done() },
+    onSuccess: (c) => { toast.success(`Created ticket #${c.number}${c.workflow ? ` in ${c.workflow} ${c.started ? 'Ready' : 'Backlog'}` : ''}`, c.url ? { action: { label: 'Open', onClick: () => window.open(c.url, '_blank', 'noopener') } } : undefined); void done() },
     onError: (e: Error) => { toast.error('Could not create the ticket', { description: e.message }); void done() },
   })
   return { close, ticket }

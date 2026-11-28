@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -189,11 +190,16 @@ async def ticket_from_follow_up(
     try:
         created = await create_ticket(ctx, CreateIssueRequest(title=title, body=body, workflow=workflow, start=options.start))
     except HTTPException as e:
-        # Every HTTPException create_ticket raises (503 runtime off, 409 no GitHub, 502 GitHub refused) comes before
-        # the issue exists, so the item goes back to pending. Any other (non-HTTP) late failure keeps the claim so a
-        # retry cannot open a duplicate.
+        # create_ticket raises before the issue exists (503 runtime off, 409 no GitHub, 502 GitHub refused): back to
+        # pending. After it exists (start failed: "Created issue #N, but ..."), keep the link so a retry cannot open
+        # a duplicate. Any other (non-HTTP) late failure keeps the claim too.
+        made = re.match(r"Created issue #(\d+)\b", str(e.detail))
         with Session(ctx.engine) as s:
-            s.exec(sa_update(FollowUp).where(col(FollowUp.id) == follow_up_id).values(status="pending"))  # type: ignore[call-overload]
+            if made:
+                n = int(made.group(1))
+                s.exec(sa_update(FollowUp).where(col(FollowUp.id) == follow_up_id).values(ticket_number=n, group_ticket=n))  # type: ignore[call-overload]
+            else:
+                s.exec(sa_update(FollowUp).where(col(FollowUp.id) == follow_up_id).values(status="pending"))  # type: ignore[call-overload]
             s.commit()
         raise
     with Session(ctx.engine) as s:

@@ -323,14 +323,20 @@ class Syncer:
                     if r.ticket_number is not None and r.ticket_number not in open_numbers
                 }
             closed: list[int] = []
+            self._ticket_pass = getattr(self, "_ticket_pass", 0) + 1
+            misses: dict[int, int] = self.__dict__.setdefault("_ticket_misses", {})
             for n in sorted(numbers):
                 if not self._may_touch(n):
                     continue
+                if misses.get(n, 0) >= 3 and self._ticket_pass % 30:  # unreadable issue: look rarely, not every pass
+                    continue
                 try:
                     detail = await asyncio.to_thread(gh.get_issue, n)
-                except Exception as exc:  # noqa: BLE001 - not found / transient: look again next pass
+                except Exception as exc:  # noqa: BLE001 - not found / transient: look again later
+                    misses[n] = misses.get(n, 0) + 1
                     log.info("could not read ticket #%s of a follow-up: %s", n, exc)
                     continue
+                misses.pop(n, None)
                 if detail.state == "closed":
                     closed.append(n)
             if not closed:

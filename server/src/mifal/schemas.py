@@ -1882,7 +1882,7 @@ class CreateFollowUpTicketRequest(BaseModel):
 class LinkFollowUpsRequest(BaseModel):
     ids: list[int] = Field(..., min_length=1, max_length=200)
     issue_number: int = Field(..., ge=1)
-    issue_url: str | None = None
+    issue_url: str | None = Field(default=None, max_length=500, pattern=r"^https?://")
 
 
 class FlakyOccurrence(BaseModel):

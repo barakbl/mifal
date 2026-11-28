@@ -346,6 +346,8 @@ def ensure_columns(engine: Engine, tables: list) -> list[str]:
                     default = " DEFAULT 0" if ddl.upper() in ("BOOLEAN", "INTEGER", "FLOAT") else " DEFAULT ''"
                 conn.exec_driver_sql(f'ALTER TABLE "{table.name}" ADD COLUMN "{col.name}" {ddl}{default}')
                 added.append(f"{table.name}.{col.name}")
+            for idx in table.indexes:  # create_all skips indexes of tables that already exist
+                idx.create(conn, checkfirst=True)
     return added
 
 
