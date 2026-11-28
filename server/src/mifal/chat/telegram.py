@@ -146,6 +146,12 @@ class TelegramService(ChatService):
         for chunk in split_message(text):
             await asyncio.to_thread(self._transport, "sendMessage", {"chat_id": chat_id, "text": chunk}, 15.0)
 
+    async def send_typing(self, chat_id: str) -> None:
+        try:
+            await asyncio.to_thread(self._transport, "sendChatAction", {"chat_id": chat_id, "action": "typing"}, 10.0)
+        except Exception as exc:  # noqa: BLE001 - cosmetic
+            log.info("telegram typing indicator failed: %s", type(exc).__name__)
+
     async def send_buttons(self, chat_id: str, reply: Reply) -> None:
         await self.send_reply(IncomingMessage(self.name, chat_id, "", ""), reply)
 
@@ -154,7 +160,7 @@ class TelegramService(ChatService):
         chunks = split_message(reply.text, MAX_MESSAGE * 3 // 4)  # headroom: HTML escaping grows the text
         for chunk in chunks[:-1]:
             await self.send(incoming.chat_id, chunk)
-        body = _html(chunks[-1]) if len(chunks) == 1 else html.escape(chunks[-1])  # a title only on a single chunk
+        body = _html(chunks[-1]) if len(chunks) == 1 and not reply.plain else html.escape(chunks[-1])  # a title only on a single chunk
         params: dict[str, Any] = {
             "chat_id": incoming.chat_id, "text": body, "parse_mode": "HTML",
             "reply_markup": {"inline_keyboard": [

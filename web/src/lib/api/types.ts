@@ -1012,6 +1012,8 @@ export interface GlobalSettings {
   merge_manager: boolean
   /** toggle mifal-139-skill-buttons: skill buttons, banner and question cards in the chats; off by default */
   skill_buttons?: boolean
+  /** toggle mifal-140-telegram-skills: a Skills button and skill sessions in Telegram; off by default */
+  telegram_skills?: boolean
   /** kill switch: while on, no verify run deploys; runs wait before the deploy */
   pause_deploys?: boolean
   /** this machine's name when several mifal nodes share a repo; '' = one node, no claiming */

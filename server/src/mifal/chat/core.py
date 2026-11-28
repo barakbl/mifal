@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Awaitable
 from typing import TYPE_CHECKING, Callable
 
 from fastapi import HTTPException
@@ -12,6 +13,8 @@ from sqlmodel import Session
 
 from .. import board as board_mod
 from .. import merge_manager
+from .. import skill_runner
+from .. import skills as skills_mod
 from ..db import IssueRow
 from ..home import home_engine
 from ..hub import RepoNotFound, RepoUnavailable
@@ -19,6 +22,7 @@ from ..runtime.engine import WorkflowInactive
 from ..runtime.ports import GitHubError
 from ..schemas import BoardCard, CreateIssueRequest, RunRecord, RunSummary
 from ..settings import get_setting, set_setting
+from . import skill_session
 from .base import Button, IncomingMessage, Reply
 
 if TYPE_CHECKING:
@@ -143,6 +147,8 @@ class ChatController:
     def __init__(self, hub: Hub, allowed: Callable[[str], frozenset[str]]) -> None:
         self.hub = hub
         self._allowed = allowed  # service name -> allowed user ids (read per message: the env file may change)
+        #: shows a typing indicator: (service, chat_id); set by the manager, None in tests without a service
+        self.typing: Callable[[str, str], Awaitable[None]] | None = None
 
     # ---- entry point ---------------------------------------------------------------------------
 
@@ -157,6 +163,10 @@ class ChatController:
             pending = self._take_pending_new(msg)
             if pending and not cmd and arg:  # the next plain message after "New task" is the title
                 return await self._new(msg, arg)
+            if not cmd and arg:  # free text only means something inside a skill session (otherwise: the menu)
+                session = skill_session.get(self.hub.home, msg.service, msg.user_id)
+                if session is not None:
+                    return await self._skill_turn(msg, session, arg)
             if cmd in ("start", "menu"):
                 return await self._menu(msg)
             if cmd == "repos":
@@ -248,16 +258,22 @@ class ChatController:
         text = self._header(msg)
         if note:
             text += "\n\n" + note
+        session = skill_session.get(self.hub.home, msg.service, msg.user_id) if self._skills_on() else None
+        if session is not None:
+            text += f"\n\n🧩 A skill session is open ({session.skill_id}): send a message to continue it."
         if repo_id is None:
             text += "\n\nChoose a repo to start."
         else:
             text += "\n\nWhat do you want to do?"
         row1 = [Button("📦 Repos", "r"), Button("🔀 Workflows", "w"), Button("📊 Status", "s")]
         row2 = [Button("➕ New task", "n")]
+        if repo_id is not None and self._skills_on():  # toggle mifal-140-telegram-skills
+            row2.append(Button("🧩 Skills", "z"))
         if repo_id is not None and merge_manager.enabled(self.hub.get(repo_id).project):
             row2.append(Button("🔗 Merge", "g"))
         row2.append(Button("❓ Help", "h"))
-        return Reply(text, _rows(row1, row2))
+        row3 = [Button("⏹ End session", "ze")] if session is not None else []
+        return Reply(text, _rows(row1, row2, row3))
 
     def _exit(self, text: str, *rows: list[Button]) -> Reply:
         return Reply(text, _rows(*rows, [EXIT]))
@@ -309,7 +325,200 @@ class ChatController:
                               "description. Tap Exit to cancel.")
         if kind == "h":
             return self._exit(HELP)
+        if kind in ("z", "zq", "ze", "zt", "zy", "zn"):
+            return await self._skill_screen(msg, kind, args)
         return await self._menu(msg)  # "m", or a stale/unknown button
+
+    # ---- skill sessions (docs/skills.md, "Telegram") -------------------------------------------
+
+    def _skills_on(self) -> bool:
+        return skill_session.enabled(self.hub.home)
+
+    def _session_reply(self, text: str, questions: list | None = None) -> Reply:
+        """A session message: free text, the skill's questions as buttons, then Create ticket and End."""
+        rows: list[list[Button]] = []
+        questions = questions or []
+        lines = [text]
+        for qi, q in enumerate(questions):
+            prefix = f"{qi + 1}. " if len(questions) > 1 else ""
+            if len(questions) > 1:
+                lines.append(f"{prefix}{q.question}")
+            elif q.options:
+                lines.append(q.question)
+            rows += [[Button(_label(f"{prefix}{o.label}"), f"zq:{qi}:{oi}")] for oi, o in enumerate(q.options)]
+        rows.append([Button("🎫 Create ticket", "zt"), Button("⏹ End", "ze")])
+        return Reply("\n\n".join(lines), _rows(*rows), plain=True)
+
+    async def _typing_once(self, msg: IncomingMessage) -> None:
+        if self.typing is not None:
+            try:
+                await self.typing(msg.service, msg.chat_id)
+            except Exception:  # noqa: BLE001 - cosmetic
+                log.info("chat: typing indicator failed")
+
+    async def _typing_loop(self, msg: IncomingMessage) -> None:
+        while True:
+            await asyncio.sleep(4)  # Telegram clears the indicator after ~5 seconds
+            await self._typing_once(msg)
+
+    async def _skill_turn(self, msg: IncomingMessage, session: skill_session.SkillSession, text: str) -> Reply | str:
+        lock = skill_session.lock_for(msg.service, msg.user_id)
+        if lock.locked():
+            return "Still working on your last message."
+        async with lock:
+            await self._typing_once(msg)
+            typer = asyncio.create_task(self._typing_loop(msg))
+            try:
+                result = await skill_session.run_turn(self.hub, session, text)
+            except skill_runner.SkillRefused as exc:
+                return await self._end_session(msg, f"The skill {session.skill_id} was turned off, so the session ended ({exc}).")
+            except (RepoNotFound, RepoUnavailable) as exc:
+                return await self._end_session(msg, f"The session ended: {str(exc) or 'that repo is not available.'}")
+            except skill_session.SkillTurnError as exc:
+                return self._session_reply(f"The skill could not answer: {exc}", session.questions)
+            finally:
+                typer.cancel()
+        return self._session_reply(result.reply, result.questions)
+
+    async def _end_session(self, msg: IncomingMessage, note: str) -> Reply:
+        skill_session.end(self.hub.home, msg.service, msg.user_id)
+        return await self._menu(msg, note)
+
+    async def _skill_screen(self, msg: IncomingMessage, kind: str, args: list[str]) -> Reply:
+        home = self.hub.home
+        if kind == "z":
+            if not self._skills_on():
+                return await self._menu(msg)
+            if not args:
+                return self._skills_list(msg)
+            if len(args) == 1:
+                return await self._skill_pick(msg, args[0])
+            return await self._skill_start(msg, args[0], args[1])
+        session = skill_session.get(home, msg.service, msg.user_id)
+        if kind == "ze":
+            skill_session.end(home, msg.service, msg.user_id)
+            return await self._menu(msg, "The skill session ended." if session is not None else "")
+        if session is None:
+            return await self._menu(msg, "That skill session is over. Start a new one from Skills.")
+        if kind == "zq":
+            qi, oi = (_int(a) for a in (args + ["", ""])[:2])
+            if qi is None or oi is None or qi >= len(session.questions) or oi >= len(session.questions[qi].options):
+                return self._session_reply("That question is no longer open. Send your answer as a message.")
+            q = session.questions[qi]
+            reply = await self._skill_turn(msg, session, f"{q.question} → {q.options[oi].label}")
+            return reply if isinstance(reply, Reply) else self._session_reply(reply, session.questions)
+        if kind == "zt":
+            return await self._ticket_draft(msg, session)
+        if kind == "zn":
+            session.draft = None
+            skill_session.save(home, session)
+            return self._session_reply("Cancelled: no ticket was created.")
+        return await self._ticket_create(msg, session)  # zy
+
+    def _active_skills(self, repo_id: str) -> list:
+        try:
+            return skills_mod.active_for(self.hub.home, repo_id, skill_session.CHAT_TYPE)
+        except skills_mod.SkillError:
+            return []
+
+    def _skills_list(self, msg: IncomingMessage) -> Reply:
+        ctx = self._ctx(msg)
+        active = self._active_skills(ctx.id)
+        if not active:
+            return self._exit(f"🧩 Skills\n\nNo skill is active for {ctx.id} in Telegram. Turn one on in the web app, "
+                              "Skills, Where active.")
+        lines = [f"🧩 Skills for {ctx.id}", "", "Tap a skill to start a session with it."]
+        rows = []
+        for i, a in enumerate(active):
+            lines += ["", a.skill.label + (f": {a.skill.purpose}" if a.skill.purpose else "")]
+            rows.append([Button(_label(f"🧩 {a.skill.label}"), f"z:{i}")])
+        return self._exit("\n".join(lines), *rows)
+
+    def _skill_at(self, msg: IncomingMessage, raw: str):
+        """(ctx, the active skill) for a button index (`*` is a stale index kept for the task screen), or None."""
+        ctx = self._ctx(msg)
+        index = _int(raw)
+        active = self._active_skills(ctx.id)
+        if index is None or index >= len(active):
+            return ctx, None
+        return ctx, active[index].skill
+
+    async def _skill_pick(self, msg: IncomingMessage, raw: str) -> Reply:
+        """What to work on: the repo, or one of the running or failed tasks."""
+        ctx, skill = self._skill_at(msg, raw)
+        if skill is None:
+            return self._skills_list(msg)
+        rows = [[Button("📦 The repo", f"z:{raw}:0")]]
+        for _, _, _, interesting in await self._boards(ctx):
+            for c in interesting[:MAX_LIST]:
+                state = c.run.status if c.run else c.column
+                rows.append([Button(_label(f"#{c.number} {c.title} · {state}"), f"z:{raw}:{c.number}")])
+        text = f"🧩 {skill.label}" + (f"\n\n{skill.purpose}" if skill.purpose else "")
+        return self._exit(f"{text}\n\nWhat do you want to work on?", *rows)
+
+    async def _skill_start(self, msg: IncomingMessage, raw: str, target: str) -> Reply:
+        number = _int(target)
+        if raw == "*":  # the task screen's button: pick the skill for that task
+            if number is None:
+                return self._skills_list(msg)
+            ctx = self._ctx(msg)
+            active = self._active_skills(ctx.id)
+            if not active:
+                return self._skills_list(msg)
+            rows = [[Button(_label(f"🧩 {a.skill.label}"), f"z:{i}:{number}")] for i, a in enumerate(active)]
+            return self._exit(f"🧩 Skills on #{number}\n\nTap a skill to work on this task.", *rows,
+                              [Button(f"📋 Task #{number}", f"t:{number}")])
+        ctx, skill = self._skill_at(msg, raw)
+        if skill is None or number is None:
+            return self._skills_list(msg)
+        issue = run_seq = None
+        what = f"the repo {ctx.id}"
+        if number:
+            with Session(ctx.engine) as s:
+                row = s.get(IssueRow, number)
+            if row is None:
+                return self._exit(f"#{number} is not a known task of {ctx.id}.", [Button("🧩 Skills", "z")])
+            issue, what = number, f"task #{number} {row.title[:60]}".strip()
+            runs = ctx.runtime.index.list(ticket=str(number), limit=1) if ctx.runtime else []
+            run_seq = runs[0].seq if runs else None
+        skill_session.start(self.hub.home, skill_session.SkillSession(
+            service=msg.service, user_id=msg.user_id, skill_id=skill.id, skill_version=skill.current_version,
+            repo=ctx.id, issue=issue, run_seq=run_seq))
+        text = (f"🧩 {skill.label}\n\n" + (f"{skill.purpose}\n\n" if skill.purpose else "")
+                + f"Working on {what} (read-only).\nSend your first message. Tap End to stop; the session also "
+                "ends after 24 hours idle.")
+        return Reply(text, _rows([Button("⏹ End", "ze")]))
+
+    async def _ticket_draft(self, msg: IncomingMessage, session: skill_session.SkillSession) -> Reply:
+        await self._typing_once(msg)
+        lock = skill_session.lock_for(msg.service, msg.user_id)
+        if lock.locked():
+            return self._session_reply("Still working on your last message.")
+        async with lock:
+            typer = asyncio.create_task(self._typing_loop(msg))
+            try:
+                draft = await skill_session.draft_ticket(self.hub, session)
+            except skill_runner.SkillRefused as exc:
+                return await self._end_session(msg, f"The skill {session.skill_id} was turned off, so the session ended ({exc}).")
+            except skill_session.SkillTurnError as exc:
+                return self._session_reply(str(exc), session.questions)
+            finally:
+                typer.cancel()
+        body = draft["body"] if len(draft["body"]) <= 2500 else draft["body"][:2500] + "…"
+        text = f"🎫 Create this ticket in {session.repo}?\n\n{draft['title']}\n\n{body}"
+        return Reply(text, _rows([Button("✅ Create", "zy"), Button("Cancel", "zn")]), plain=True)
+
+    async def _ticket_create(self, msg: IncomingMessage, session: skill_session.SkillSession) -> Reply:
+        from ..api.workflow_routes import create_ticket  # api imports hub: import late
+
+        draft = session.draft
+        if not draft:
+            return self._session_reply("There is no draft to create. Tap Create ticket to write one.")
+        ctx = self.hub.get(session.repo)
+        created = await create_ticket(ctx, CreateIssueRequest(title=draft["title"], body=draft["body"], start=False))
+        session.draft = None
+        skill_session.save(self.hub.home, session)
+        return self._session_reply(f"Created #{created.number} in {ctx.id} (in the backlog, not started).\n{created.url}".strip())
 
     async def _verify_action(self, kind: str, code: str, repo_id: str, ticket: str, seq: str) -> Reply:
         """Roll back now / Toggle off / Retry verify of a failed verify run: `k` asks, `y` (the confirmed button) does."""
@@ -410,7 +619,8 @@ class ChatController:
         if merge_manager.enabled(ctx.project):
             row2 = [Button("👀 Mark reviewed", f"a:{number}:v"), Button("🔗 Merge", f"c:{number}:g")]
         nav = [Button("🔀 Workflow", f"w:{back}")] if back is not None else [Button("📊 Status", "s")]
-        return self._exit(f"{head}\n\n{text}", row1, row2, nav)
+        row3 = [Button("🧩 Skills", f"z:*:{number}")] if self._skills_on() else []
+        return self._exit(f"{head}\n\n{text}", row1, row2, row3, nav)
 
     async def _confirm(self, msg: IncomingMessage, number: int, act: str) -> Reply:
         if act == "s":

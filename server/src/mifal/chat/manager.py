@@ -64,12 +64,18 @@ class ChatManager:
     def __init__(self, hub: Hub) -> None:
         self.hub = hub
         self.controller = ChatController(hub, self._allowed)
+        self.controller.typing = self._typing
         self._running: dict[str, ChatService] = {}
         self._errors: dict[str, str] = {}
         #: the connection test run once after a service starts (it learns the bot's @username)
         self._checks: dict[str, asyncio.Task[None]] = {}
         self._lock = asyncio.Lock()
         self._loop: asyncio.AbstractEventLoop | None = None
+
+    async def _typing(self, service: str, chat_id: str) -> None:
+        svc = self._running.get(service)
+        if svc is not None:
+            await svc.send_typing(chat_id)
 
     def _env(self) -> dict[str, str]:
         return load_chat_env(self.hub.home.root)

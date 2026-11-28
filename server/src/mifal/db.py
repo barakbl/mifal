@@ -242,7 +242,7 @@ class SkillUsageRow(SQLModel, table=True):
     skill_id: str = Field(index=True)
     version: int = 0
     repo: str = ""
-    chat_type: str = ""  # run | ticket | workflow
+    chat_type: str = ""  # run | ticket | workflow | telegram
     cost_usd: float = 0.0
     tokens_in: int = 0
     tokens_out: int = 0
@@ -250,6 +250,27 @@ class SkillUsageRow(SQLModel, table=True):
     cache_write: int = 0
     status: str = "ok"
     created_at: datetime = Field(default_factory=utcnow)
+
+
+class ChatSessionRow(SQLModel, table=True):
+    """A Telegram skill session (docs/skills.md, "Telegram"): one per user, expires after 24 hours idle."""
+
+    __tablename__ = "chat_sessions"
+    __table_args__ = (UniqueConstraint("service", "user_id"),)
+
+    id: int | None = Field(default=None, primary_key=True)
+    service: str = ""
+    user_id: str = ""
+    skill_id: str = ""
+    skill_version: int = 0
+    repo: str = ""
+    issue: int | None = None
+    run_seq: int | None = None
+    messages: str = "[]"  # JSON: the last 30 {role, content}, redacted
+    questions: str = "[]"  # JSON: the question cards of the last reply
+    draft: str = ""  # JSON: the pending ticket draft {title, body}
+    created_at: datetime = Field(default_factory=utcnow)
+    last_active_at: datetime = Field(default_factory=utcnow)
 
 
 #: tables of a repo's .mifal/mifal.db
@@ -260,7 +281,7 @@ REPO_TABLES = [
 #: tables of ~/.mifal/mifal.db (`settings` keys there: global_settings, last_repo)
 HOME_TABLES = [
     RepoRow.__table__, SettingRow.__table__, WorkflowTypeRow.__table__, SkillRow.__table__, SkillVersionRow.__table__,
-    SkillRuleRow.__table__, SkillUsageRow.__table__,
+    SkillRuleRow.__table__, SkillUsageRow.__table__, ChatSessionRow.__table__,
 ]
 
 
