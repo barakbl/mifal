@@ -304,6 +304,7 @@ class Runtime:
                     self.bus.board()
                 await asyncio.to_thread(self.index.reindex)
                 recover_interrupted(self.paths, self.index)
+                self.recovery.reset_stale_markers()  # a manual recovery action the last server died in
                 self._loops = [
                     asyncio.create_task(self._sync_loop()),
                     asyncio.create_task(self._scheduler_loop()),

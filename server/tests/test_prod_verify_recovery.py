@@ -297,6 +297,42 @@ def test_a_running_manual_action_refuses_a_second_request(live, policy, prod, sv
     record.verify.recovery = None
 
 
+def test_a_stale_marker_is_cleared_when_the_runtime_starts(live, policy, prod, svc, monkeypatch):
+    verified_first(live, prod)
+    seed(live, 602, "low")
+    assert merge(live, 602) == {602: "merged"}
+    run = finished(live, 602)
+    rt = ctx_of(live).runtime
+    rec = rt.recovery
+    rec.mark_busy(rt.index.load("602", run.seq), "rolling_back")  # a server that died mid-action
+    assert rt.index.load("602", run.seq).verify.recovery == "rolling_back"
+    assert rec.reset_stale_markers() == 1
+    assert rt.index.load("602", run.seq).verify.recovery is None
+    assert rec.reset_stale_markers() == 0
+
+
+def test_a_failed_manual_toggle_off_stays_visible_and_can_be_retried(live, policy, prod, svc, monkeypatch):
+    from mifal import toggles
+
+    verified_first(live, prod)
+    with_toggle(monkeypatch)
+    seed(live, 602, "low")
+    assert merge(live, 602) == {602: "merged"}
+    run = finished(live, 602)
+    rt = ctx_of(live).runtime
+
+    def boom(self, *a, **k):
+        raise toggles.ToggleServiceError("service down")
+
+    monkeypatch.setattr(toggles.Service, "put_toggle", boom)
+    assert live.post(f"{R}/runs/602/{run.seq}/toggle-off", json={"confirm": True}).status_code == 200
+    wait_for(lambda: rt.index.load("602", run.seq).verify.recovery == "toggle_failed")
+    monkeypatch.undo()  # the service is back: the same button works again
+    rec = rt.recovery
+    rec.check_toggle_off(rt.index.load("602", run.seq))
+    rec.check_rollback(rt.index.load("602", run.seq))
+
+
 def test_retry_verify_deploys_the_same_merge_again(live, policy, prod, svc, monkeypatch):
     from mifal.runtime.verify_recovery import VerifyRecovery
 

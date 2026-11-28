@@ -547,14 +547,34 @@ class VerifyRecovery:
         previous = None if info.recovery in BUSY else info.recovery  # the marker is ours
         info.manual = True
         self._audit(record, "manual", "Toggle off: requested by a person", action="toggle_off")
+        ok: bool | None = None  # stays None when the call raised
         try:
             ok = await self._toggle_off(record)
         finally:
             if info.recovery in BUSY:
-                info.recovery = previous
+                # a failure stays visible on the card ("toggle_failed"); a crash goes back to what it was
+                info.recovery = "toggle_failed" if ok is False else previous
             self._save(record)
         if not ok:
+            self._notify("toggle_failed", record)
             raise RecoveryRefused("The toggle could not be turned off; see the run's events")
+
+    def reset_stale_markers(self) -> int:
+        """On runtime start: an in-progress marker left by a server that stopped mid-action is cleared, so the
+        buttons come back. Returns how many runs were reset."""
+        fixed = 0
+        for summary in self.rt.index.list(limit=10000):
+            if summary.kind != "verify":
+                continue
+            record = self.rt.index.load(summary.ticket, summary.seq)
+            info = record.verify
+            if info is None or info.recovery not in BUSY:
+                continue
+            info.recovery = None
+            self._save(record)
+            self._audit(record, "interrupted", "A manual recovery action was interrupted by a restart; try it again")
+            fixed += 1
+        return fixed
 
 
 class _RevertFailed(Exception):

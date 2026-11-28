@@ -50,6 +50,7 @@ _VERIFY_TITLES = {
     "revert_pr": "🔁 Revert PR opened",
     "fix_started": "🛠 Fix run started",
     "second_failure": "🆘 Verify failed again: needs you",
+    "toggle_failed": "⚠️ The toggle could not be turned off",
     "no_rollback": "⚠️ Verify failed: no verified release to roll back to",
     "revert_failed": "⚠️ The revert PR could not be merged: needs you",
     "rollback_failed": "🚨 URGENT: the rollback failed, this repo is stopped",

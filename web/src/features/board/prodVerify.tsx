@@ -100,6 +100,7 @@ export function recoveryText(v: { recovery: string | null; toggle: string | null
   if (v.recovery === 'rolling_back') parts.push('Rolling prod back…')
   else if (v.recovery === 'toggling') parts.push(`Turning toggle ${v.toggle ?? ''} off…`)
   else if (v.recovery === 'toggled_off') parts.push(`Toggle ${v.toggle ?? ''} turned off`)
+  else if (v.recovery === 'toggle_failed') parts.push('Toggle could not be turned off: see the run events')
   else if (v.recovery === 'rolled_back') parts.push(`Rolled back to ${v.rolled_back_to ?? 'the last verified release'}`)
   else if (v.recovery === 'rollback_failed') parts.push('Rollback failed: the repo is stopped')
   else if (v.recovery === 'revert_failed') parts.push('Revert PR could not be merged')
