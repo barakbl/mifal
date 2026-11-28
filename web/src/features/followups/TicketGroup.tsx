@@ -21,26 +21,36 @@ function Group({ group, selected, locked, onSelectMany, ...card }: Props) {
   const [open, setOpen] = useState(true)
   const [all, setAll] = useState(false)
   const box = useRef<HTMLInputElement>(null)
-  const chosen = group.ids.filter((id) => selected.has(id)).length
-  useEffect(() => { if (box.current) box.current.indeterminate = chosen > 0 && chosen < group.count }, [chosen, group.count])
   const shown = all ? null : firstIds(group, GROUP_PREVIEW)
   const hidden = shown ? group.count - shown.size : 0
+  // select-all covers what the reader can see (the first items of a large group, or all once shown), never hidden ones
+  const target = (shown ? group.ids.filter((id) => shown.has(id)) : group.ids).filter((id) => !locked.has(id))
+  const picked = target.filter((id) => selected.has(id)).length
+  const anyPicked = group.ids.some((id) => selected.has(id))
+  const allPicked = target.length > 0 && picked === target.length
+  useEffect(() => { if (box.current) box.current.indeterminate = anyPicked && !allPicked }, [anyPicked, allPicked])
   const bodyId = `fu-group-${group.ticket}`
   const label = group.title ? `#${group.ticket} ${group.title}` : `Ticket #${group.ticket}`
   return (
     <section data-testid="follow-up-group" aria-label={label} className="rounded-2xl border bg-muted/20">
       <header className="flex items-start gap-3 p-3 sm:p-4">
-        <input
-          ref={box}
-          type="checkbox"
-          className="mt-1.5 size-4 shrink-0 cursor-pointer accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:size-5"
-          aria-label={`Select all in ${label}`}
-          checked={chosen === group.count}
-          onChange={(e) => onSelectMany(group.ids.filter((id) => !locked.has(id)), e.target.checked)}
-        />
+        <label className="mt-1.5 flex size-4 shrink-0 cursor-pointer items-center justify-center max-md:-m-1.5 max-md:size-11">
+          <input
+            ref={box}
+            type="checkbox"
+            className="size-4 cursor-pointer accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:size-5"
+            aria-label={`Select all in ${label}`}
+            checked={allPicked}
+            onChange={(e) => {
+              if (e.target.checked) setOpen(true)  // the items being ticked must be on screen
+              onSelectMany(target, e.target.checked)
+            }}
+          />
+        </label>
+        <h2 className="min-w-0 flex-1">
         <button
           type="button"
-          className="flex min-w-0 flex-1 items-start gap-2 rounded-md text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:min-h-11"
+          className="flex w-full min-w-0 items-start gap-2 rounded-md text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:min-h-11"
           aria-expanded={open}
           aria-controls={bodyId}
           onClick={() => setOpen((o) => !o)}
@@ -56,6 +66,7 @@ function Group({ group, selected, locked, onSelectMany, ...card }: Props) {
             </span>
           </span>
         </button>
+        </h2>
         {group.prUrl && (
           <a href={group.prUrl} target="_blank" rel="noopener noreferrer" data-testid="group-pr" className="inline-flex shrink-0 items-center gap-1 rounded-sm text-xs underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-ring max-md:min-h-11">
             PR<ExternalLinkIcon className="size-3" aria-hidden /><span className="sr-only">(opens on GitHub)</span>

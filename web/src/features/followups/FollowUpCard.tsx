@@ -56,14 +56,16 @@ function Card({ item, repo, selected, locked, showTicket, onSelect, onClose, onC
         selected && 'border-primary/50 bg-primary/5', locked && 'opacity-60',
       )}
     >
-      <input
-        type="checkbox"
-        className="mt-1 size-4 shrink-0 cursor-pointer accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:size-5"
-        aria-label={`Select: ${item.summary}`}
-        checked={selected}
-        disabled={locked}
-        onChange={(e) => onSelect(item.id, e.target.checked)}
-      />
+      <label className="mt-1 flex size-4 shrink-0 cursor-pointer items-center justify-center max-md:-m-3 max-md:size-11">
+        <input
+          type="checkbox"
+          className="size-4 cursor-pointer accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:size-5"
+          aria-label={`Select: ${item.summary}`}
+          checked={selected}
+          disabled={locked}
+          onChange={(e) => onSelect(item.id, e.target.checked)}
+        />
+      </label>
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <ImpactBadge impact={item.impact} />
@@ -113,7 +115,7 @@ function Card({ item, repo, selected, locked, showTicket, onSelect, onClose, onC
         </p>
         <div className="flex gap-2 pt-1 max-sm:w-full">
           <Button type="button" size="sm" className="max-md:h-11 max-sm:flex-1" disabled={locked} onClick={() => onCreate(item)}>
-            <TicketPlusIcon /> {locked ? 'Working…' : 'Create ticket'}
+            <TicketPlusIcon /> Create ticket
           </Button>
           <Button type="button" size="sm" variant="outline" className="max-md:h-11" disabled={locked} onClick={() => onClose(item)} aria-label={`Close: ${item.summary}`} title="Close without creating a ticket">
             <XIcon /> Close

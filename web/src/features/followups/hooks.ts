@@ -5,9 +5,10 @@ import { api, qk } from '@/lib/api/client'
 import type { FollowUpsTicketRequest } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
 
-export function useFollowUps() {
+/** `links`: also ask the server for the file links, which cost a host lookup (the grouped page shows them). */
+export function useFollowUps(links = false) {
   const repo = useRepoId()
-  return useQuery({ queryKey: qk.followUps(repo), queryFn: () => api.listFollowUps(repo) })
+  return useQuery({ queryKey: [...qk.followUps(repo), { links }], queryFn: () => (links ? api.listFollowUps(repo, {}, true) : api.listFollowUps(repo)) })
 }
 
 /** Close an item, or open a ticket from it; either way it leaves the pending list. */

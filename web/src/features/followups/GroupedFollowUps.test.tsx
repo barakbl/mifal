@@ -186,8 +186,41 @@ describe('GroupedFollowUps (toggle on)', () => {
     await userEvent.click(await screen.findByLabelText(/Select all in #2 Beta work/))
     expect(screen.getByTestId('bulk-count')).toHaveTextContent('2 selected')
     await userEvent.click(screen.getByRole('button', { name: /Close selected/ }))
+    expect(m.closeFollowUps).not.toHaveBeenCalled()  // several items: asks first
+    const dialog = await screen.findByTestId('confirm-close-dialog')
+    expect(dialog).toHaveTextContent('Close 2 items?')
+    await userEvent.click(within(dialog).getByTestId('confirm-close'))
     await waitFor(() => expect(m.closeFollowUps).toHaveBeenCalledWith('widgets', [2, 3]))
     await waitFor(() => expect(screen.queryByTestId('bulk-bar')).toBeNull())
+  })
+
+  it('does not close anything when the confirmation is cancelled', async () => {
+    m.listFollowUps.mockResolvedValue(seed())
+    renderPage()
+    await userEvent.click(await screen.findByLabelText(/Select all in #2 Beta work/))
+    await userEvent.click(screen.getByRole('button', { name: /Close selected/ }))
+    await userEvent.click(within(await screen.findByTestId('confirm-close-dialog')).getByRole('button', { name: 'Cancel' }))
+    expect(m.closeFollowUps).not.toHaveBeenCalled()
+    expect(screen.getByTestId('bulk-count')).toHaveTextContent('2 selected')
+  })
+
+  it('selects only the visible items of a large group, and opens a collapsed group first', async () => {
+    m.listFollowUps.mockResolvedValue([1, 2, 3, 4, 5].map((i) => item({ run_ticket: '9', impact: 'high', effort: 'S', summary: `big ${i}` })))
+    renderPage()
+    const head = await screen.findByRole('button', { name: /#9/ })
+    await userEvent.click(head)  // collapse
+    await userEvent.click(screen.getByLabelText(/Select all in Ticket #9/))
+    expect(head).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getAllByTestId('follow-up')).toHaveLength(3)
+    expect(screen.getByTestId('bulk-count')).toHaveTextContent('3 selected')  // not the 2 hidden ones
+    expect(screen.getByLabelText(/Select all in Ticket #9/)).toBeChecked()
+  })
+
+  it('asks the server for the file links, which the flat list does not', async () => {
+    m.listFollowUps.mockResolvedValue(seed())
+    renderPage()
+    await screen.findAllByTestId('follow-up-group')
+    expect(m.listFollowUps).toHaveBeenCalledWith('widgets', {}, true)
   })
 
   it('drafts one ticket from several selected items and links them all', async () => {
@@ -210,6 +243,27 @@ describe('GroupedFollowUps (toggle on)', () => {
     expect(repo).toBe('widgets')
     expect(body).toMatchObject({ ids: [2, 3], title: 'Tidy B', workflow: 'default' })
     expect(body.body).toContain('Medium in B')
+  })
+
+  it('keeps the draft and the dialog open when creating the ticket fails', async () => {
+    m.listFollowUps.mockResolvedValue(seed())
+    m.ticketFromFollowUps.mockRejectedValueOnce(new Error('GitHub is down')).mockResolvedValue({ number: 12, url: '', started: false, workflow: 'default' })
+    renderPage()
+    await userEvent.click(await screen.findByLabelText('Select: High in B'))
+    await userEvent.click(screen.getByLabelText('Select: Medium in B'))
+    await userEvent.click(screen.getByRole('button', { name: /One ticket/ }))
+    const dialog = await screen.findByTestId('merge-ticket-dialog')
+    const title = within(dialog).getByTestId('merge-title') as HTMLInputElement
+    await userEvent.clear(title)
+    await userEvent.type(title, 'My edit')
+    await within(dialog).findByTestId('board-picker')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create ticket' }))
+    expect(await within(dialog).findByTestId('dialog-error')).toHaveTextContent('GitHub is down')
+    expect((within(dialog).getByTestId('merge-title') as HTMLInputElement).value).toBe('My edit')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create ticket' }))  // retry with the same draft
+    await waitFor(() => expect(m.ticketFromFollowUps).toHaveBeenCalledTimes(2))
+    expect(m.ticketFromFollowUps.mock.calls[1][1]).toMatchObject({ title: 'My edit' })
+    await waitFor(() => expect(screen.queryByTestId('merge-ticket-dialog')).toBeNull())
   })
 
   it('closes the already-fixed items the server flags, after a confirmation', async () => {

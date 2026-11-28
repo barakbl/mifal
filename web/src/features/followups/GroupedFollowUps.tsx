@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { CheckCheckIcon, ListOrderedIcon, Rows3Icon } from 'lucide-react'
 import { useSearchParams } from 'react-router'
 import { toast } from 'sonner'
@@ -10,7 +10,7 @@ import type { CreatedIssue, FixedFollowUp, FollowUp } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { BulkBar } from './BulkBar'
-import { CreateTicketDialog, FixedDialog, MergeTicketDialog } from './Dialogs'
+import { ConfirmCloseDialog, CreateTicketDialog, FixedDialog, MergeTicketDialog } from './Dialogs'
 import { FilterBar } from './FilterBar'
 import { FollowUpCard } from './FollowUpCard'
 import {
@@ -39,7 +39,7 @@ function ViewToggle({ view, onChange }: { view: View; onChange: (v: View) => voi
       data-testid={`view-${v}`}
       onClick={() => onChange(v)}
       className={cn(
-        'inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring max-md:h-10',
+        'inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring max-md:h-11',
         view === v ? 'bg-background shadow-sm' : 'text-muted-foreground hover:text-foreground',
       )}
     >
@@ -56,7 +56,7 @@ function ViewToggle({ view, onChange }: { view: View; onChange: (v: View) => voi
 
 export default function GroupedFollowUps() {
   const repo = useRepoId()
-  const query = useFollowUps()
+  const query = useFollowUps(true)
   const ops = useFollowUpOps()
   const [params, setParams] = useSearchParams()
   const viewParam = params.get('view')
@@ -68,7 +68,9 @@ export default function GroupedFollowUps() {
   const [groupLimit, setGroupLimit] = useState(GROUP_PAGE)
   const [rankedLimit, setRankedLimit] = useState(RANKED_PAGE)
   const [createFor, setCreateFor] = useState<FollowUp | null>(null)
-  const [merging, setMerging] = useState(false)
+  const [merging, setMerging] = useState<FollowUp[] | null>(null)
+  const [confirmClose, setConfirmClose] = useState<number[] | null>(null)
+  const mainRef = useRef<HTMLElement>(null)
   const [fixed, setFixed] = useState<{ items: FollowUp[]; found: FixedFollowUp[] } | null>(null)
   const [checking, setChecking] = useState(false)
 
@@ -88,19 +90,28 @@ export default function GroupedFollowUps() {
     setParams(filtersToParams(filters, v, params), { replace: true })
   }
 
-  /** Locks only the items the action touches, runs it, refreshes the list, then unlocks them. */
-  const run = useCallback(async (ids: number[], task: () => Promise<void>, failed: string) => {
+  /** Locks only the items the action touches, runs it, refreshes the list, then unlocks them. Errors propagate. */
+  const locking = useCallback(async (ids: number[], task: () => Promise<void>) => {
     setLocked((l) => new Set([...l, ...ids]))
-    setSelected((s) => new Set([...s].filter((id) => !ids.includes(id))))
     try {
       await task()
-    } catch (e) {
-      toast.error(failed, { description: message(e) })
+      setSelected((s) => new Set([...s].filter((id) => !ids.includes(id))))
     } finally {
       await ops.refresh()
       setLocked((l) => new Set([...l].filter((id) => !ids.includes(id))))
+      // the card that held focus is gone: keep keyboard users on the page instead of the document body
+      if (document.activeElement === document.body) mainRef.current?.focus()
     }
   }, [ops])
+  /** Like `locking`, but a failure is a toast (the action has no dialog to keep open). */
+  const run = useCallback(async (ids: number[], task: () => Promise<void>, failed: string) => {
+    try {
+      await locking(ids, task)
+    } catch (e) {
+      const text = message(e)
+      toast.error(failed, { description: /already/.test(text) ? `${text}. The list was refreshed; try again.` : text })
+    }
+  }, [locking])
 
   const onSelect = useCallback((id: number, on: boolean) => {
     setSelected((s) => { const n = new Set(s); if (on) n.add(id); else n.delete(id); return n })
@@ -113,10 +124,13 @@ export default function GroupedFollowUps() {
   }, [run, ops])
   const onCreate = useCallback((item: FollowUp) => setCreateFor(item), [])
 
+  const closeIds = (ids: number[]) => {
+    void run(ids, async () => { await ops.closeMany(ids); toast.success(`Closed ${ids.length}`) }, 'Could not close them')
+  }
   const closeSelected = () => {
     const ids = chosen.map((i) => i.id).filter((id) => !locked.has(id))
-    if (ids.length === 0) return
-    void run(ids, async () => { await ops.closeMany(ids); toast.success(`Closed ${ids.length}`) }, 'Could not close them')
+    if (ids.length === 1) closeIds(ids)
+    else if (ids.length > 1) setConfirmClose(ids)
   }
 
   const checkFixed = async () => {
@@ -141,7 +155,7 @@ export default function GroupedFollowUps() {
   return (
     <div className="min-h-dvh max-md:pb-[calc(3.5rem+env(safe-area-inset-bottom))]">
       <SiteHeader />
-      <main className="mx-auto max-w-4xl px-4 py-8 pb-28 sm:px-6 sm:py-10">
+      <main ref={mainRef} tabIndex={-1} className={cn('mx-auto max-w-4xl px-4 py-8 outline-none sm:px-6 sm:py-10', chosen.length > 0 ? 'pb-48 md:pb-28' : 'pb-28')}>
         <PageHeader title="Follow-ups" description="Nice-to-fix items the reviewers noted but did not block on. Open a ticket for one or several, or close them." />
         {query.isError ? (
           <LoadError title="Could not load the follow-ups" error={query.error} onRetry={() => void query.refetch()} retrying={query.isFetching} />
@@ -202,28 +216,35 @@ export default function GroupedFollowUps() {
         )}
       </main>
       {chosen.length > 0 && (
-        <BulkBar count={chosen.length} checking={checking} onClose={closeSelected} onMerge={() => setMerging(true)} onFixed={() => void checkFixed()} onClear={() => setSelected(new Set())} />
+        <BulkBar count={chosen.length} checking={checking} onClose={closeSelected} onMerge={() => setMerging(chosen.filter((i) => !locked.has(i.id)))} onFixed={() => void checkFixed()} onClear={() => setSelected(new Set())} />
       )}
       {createFor && (
         <CreateTicketDialog
           item={createFor}
           onCancel={() => setCreateFor(null)}
-          onCreate={(workflow) => {
+          onCreate={async (workflow) => {
             const item = createFor
+            await locking([item.id], async () => created(await ops.ticket(item.id, workflow)))
             setCreateFor(null)
-            void run([item.id], async () => created(await ops.ticket(item.id, workflow)), 'Could not create the ticket')
           }}
         />
       )}
       {merging && (
         <MergeTicketDialog
-          items={chosen}
-          onCancel={() => setMerging(false)}
-          onCreate={({ title, body, workflow }) => {
-            const ids = chosen.map((i) => i.id).filter((id) => !locked.has(id))
-            setMerging(false)
-            void run(ids, async () => created(await ops.ticketFromMany({ ids, title, body, workflow })), 'Could not create the ticket')
+          items={merging}
+          onCancel={() => setMerging(null)}
+          onCreate={async ({ title, body, workflow }) => {
+            const ids = merging.map((i) => i.id)
+            await locking(ids, async () => created(await ops.ticketFromMany({ ids, title, body, workflow })))
+            setMerging(null)
           }}
+        />
+      )}
+      {confirmClose && (
+        <ConfirmCloseDialog
+          count={confirmClose.length}
+          onCancel={() => setConfirmClose(null)}
+          onConfirm={() => { const ids = confirmClose; setConfirmClose(null); closeIds(ids) }}
         />
       )}
       {fixed && (

@@ -479,17 +479,17 @@ A `nice_to_have` `Finding` also carries `impact` (`high` | `medium` | `low`: wha
 
 A row with status `ticket` closes by itself: each sync pass reads the issues of such rows that are not in the open list and sets `closed` when GitHub says the issue is closed.
 
-Each item in the list also carries `ticket_title` (the title of the source issue `run_ticket`, from the issue cache), `pr_url` (the PR page, when the repo's URL is known from that issue) and `file_url` (`file:line` on GitHub at the PR's head commit). The head sha is read from the host once per distinct PR per list call (at most 30 PRs, in parallel) and cached for five minutes; when the host cannot answer, `file_url` is `null` and the page links the PR instead. All three are `null` when unknown; none is stored.
+Each item in the list also carries `ticket_title` (the title of the source issue `run_ticket`, from the issue cache), `pr_url` (the PR page, when the repo's URL is known from that issue) and `file_url` (`file:line` on GitHub at the PR's head commit). `file_url` is only filled when the list is asked with `links=1` (the grouped page does; the flat list does not, so it makes no host calls). The head sha is read from the host once per distinct PR per list call (at most 30 PRs, in parallel) and cached for five minutes; when the host cannot answer, `file_url` is `null` and the page links the PR instead. All three are `null` when unknown; none is stored.
 
 Bulk endpoints (all declared before the `{id}` routes):
 
 - `POST .../follow-ups/close` takes `{ids}` (1 to 200) and closes them all or none: 404 for an unknown id, 409 when any is not pending.
 - `POST .../follow-ups/ticket` takes `{ids, title, body, workflow?}` and opens **one** issue on the workflow's Backlog (same rules for the workflow as the single route, using the first item's own workflow while it is active). All items are claimed first with one conditional update, so a double click opens one issue; they all become `ticket` with the same `ticket_number`, `ticket_url` and `group_ticket`. A failure before the issue exists puts every item back to pending, as in the single route. `<!--` in the body is escaped.
-- `POST .../follow-ups/check-fixed` takes `{ids}` and answers `[{id, reason}]` for the pending items that look fixed on the default branch. The check is mechanical and reads git only (no fetch): it uses the repo's base branch (else `origin/<base>`), runs `git show <ref>:<file>` and flags an item when the cited file no longer exists there, or the cited `line` is past the file's last line. An item without a `file`, a path that tries to leave the repo, or a branch that cannot be read is never flagged. It changes nothing; the page asks for confirmation and then calls bulk close.
+- `POST .../follow-ups/check-fixed` takes `{ids}` and answers `[{id, reason}]` for the pending items that look fixed on the default branch. The check is mechanical and reads git only (no fetch): it uses the repo's base branch (else `origin/<base>`), runs `git show <ref>:<file>` and flags an item when the cited file no longer exists there, or the cited `line` is past the file's last line. An item whose source ticket is not closed in the issue cache (its PR may not be merged yet, so main lacks its files), an item without a `file`, a path that tries to leave the repo, or a branch that cannot be read is never flagged. It changes nothing; the page asks for confirmation and then calls bulk close.
 
 ### The page
 
-The web page is "Follow-ups" (`/r/:repo/follow-ups`). The redesign is behind the feature toggle `mifal-156-followups-grouped` (global setting `followups_grouped`, Settings > Global, default Off). Off, or when the setting cannot be read, the page is the flat list of one card per item with Create ticket and Close.
+The web page is "Follow-ups" (`/r/:repo/follow-ups`). The redesign is behind the feature toggle `mifal-156-followups-grouped` (global setting `followups_grouped`, Settings > Global, default Off; see `docs/toggles.md`). Off, or when the setting cannot be read, the page is the flat list of one card per item with Create ticket and Close.
 
 With the toggle on:
 

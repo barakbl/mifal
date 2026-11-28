@@ -144,8 +144,9 @@ export const api = {
   sync: (repo: string) => req<RuntimeStatus>('POST', r(repo, '/sync')),
   getIssue: (repo: string, n: number) => req<IssueDetail>('GET', r(repo, `/issues/${n}`)),
   listFlakyTests: (repo: string) => req<FlakyTest[]>('GET', r(repo, '/flaky-tests')),
-  listFollowUps: (repo: string, filters: FollowUpFilters = {}) => {
+  listFollowUps: (repo: string, filters: FollowUpFilters = {}, links = false) => {
     const q = new URLSearchParams()
+    if (links) q.set('links', '1')
     for (const [k, v] of Object.entries(filters)) if (v) q.set(k, v)
     return req<FollowUp[]>('GET', r(repo, `/follow-ups${q.size ? `?${q}` : ''}`))
   },

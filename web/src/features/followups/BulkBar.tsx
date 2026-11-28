@@ -23,7 +23,7 @@ export function BulkBar({ count, checking, onClose, onMerge, onFixed, onClear }:
         <span className="mr-auto text-sm font-medium" data-testid="bulk-count" aria-live="polite">{count} selected</span>
         <Button type="button" size="sm" className="max-md:h-11" onClick={onMerge}><LayersIcon /> One ticket</Button>
         <Button type="button" size="sm" variant="outline" className="max-md:h-11" onClick={onClose}><XIcon /> Close selected</Button>
-        <Button type="button" size="sm" variant="outline" className="max-md:h-11" disabled={checking} onClick={onFixed}><CheckCheckIcon /> {checking ? 'Checking…' : 'Close already-fixed'}</Button>
+        <Button type="button" size="sm" variant="outline" className="max-md:h-11" disabled={checking} onClick={onFixed}><CheckCheckIcon /> {checking ? 'Checking…' : 'Find already-fixed'}</Button>
         <Button type="button" size="sm" variant="ghost" className="max-md:h-11" onClick={onClear}>Clear</Button>
       </div>
     </div>

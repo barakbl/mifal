@@ -38,10 +38,33 @@ function useBoard(preferred?: string | null) {
   return { value, setPicked, ready: value != null }
 }
 
-export function CreateTicketDialog({ item, onCancel, onCreate }: { item: FollowUp; onCancel: () => void; onCreate: (workflow: string) => void }) {
+/** Runs `task` while the dialog stays open: busy while it runs, an inline error when it fails, so the draft survives. */
+function useSubmit(task: () => Promise<void>) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const submit = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      await task()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+      setBusy(false)
+    }
+  }
+  return { busy, error, submit }
+}
+
+function SubmitError({ error }: { error: string | null }) {
+  return error ? <p role="alert" className="text-sm break-words text-destructive" data-testid="dialog-error">{error}</p> : null
+}
+
+/** `onCreate` resolves when the ticket exists (the page then closes the dialog) and rejects to keep it open. */
+export function CreateTicketDialog({ item, onCancel, onCreate }: { item: FollowUp; onCancel: () => void; onCreate: (workflow: string) => Promise<void> }) {
   const board = useBoard(item.workflow_id)
+  const send = useSubmit(async () => { if (board.value) await onCreate(board.value) })
   return (
-    <Dialog open onOpenChange={(o) => { if (!o) onCancel() }}>
+    <Dialog open onOpenChange={(o) => { if (!o && !send.busy) onCancel() }}>
       <DialogContent data-testid="create-ticket-dialog">
         <DialogHeader>
           <DialogTitle>Create ticket</DialogTitle>
@@ -50,9 +73,10 @@ export function CreateTicketDialog({ item, onCancel, onCreate }: { item: FollowU
         <label htmlFor="fu-board" className="text-sm font-medium">Board</label>
         <BoardPicker id="fu-board" preferred={item.workflow_id} value={board.value} onChange={board.setPicked} />
         <p className="text-xs text-muted-foreground">The ticket is created in the board&apos;s Backlog.</p>
+        <SubmitError error={send.error} />
         <DialogFooter>
-          <Button type="button" variant="outline" onClick={onCancel}>Cancel</Button>
-          <Button type="button" disabled={!board.ready} onClick={() => board.value && onCreate(board.value)}>Create ticket</Button>
+          <Button type="button" variant="outline" disabled={send.busy} onClick={onCancel}>Cancel</Button>
+          <Button type="button" disabled={!board.ready || send.busy} onClick={() => void send.submit()}>{send.busy ? 'Creating…' : 'Create ticket'}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -77,13 +101,14 @@ export function draftFrom(items: FollowUp[]): { title: string; body: string } {
   return { title, body }
 }
 
-export function MergeTicketDialog({ items, onCancel, onCreate }: { items: FollowUp[]; onCancel: () => void; onCreate: (v: { title: string; body: string; workflow: string }) => void }) {
+export function MergeTicketDialog({ items, onCancel, onCreate }: { items: FollowUp[]; onCancel: () => void; onCreate: (v: { title: string; body: string; workflow: string }) => Promise<void> }) {
   const first = [...items].sort(compareRank)[0]
   const board = useBoard(first?.workflow_id)
   const [draft, setDraft] = useState(() => draftFrom(items))
   const title = draft.title.trim()
+  const send = useSubmit(async () => { if (board.value) await onCreate({ title, body: draft.body, workflow: board.value }) })
   return (
-    <Dialog open onOpenChange={(o) => { if (!o) onCancel() }}>
+    <Dialog open onOpenChange={(o) => { if (!o && !send.busy) onCancel() }}>
       <DialogContent className="sm:max-w-xl" data-testid="merge-ticket-dialog">
         <DialogHeader>
           <DialogTitle>One ticket from {items.length} items</DialogTitle>
@@ -95,9 +120,10 @@ export function MergeTicketDialog({ items, onCancel, onCreate }: { items: Follow
         <Textarea id="fu-merge-body" data-testid="merge-body" rows={9} className="font-mono text-xs" value={draft.body} onChange={(e) => setDraft({ ...draft, body: e.target.value })} />
         <label htmlFor="fu-merge-board" className="text-sm font-medium">Board</label>
         <BoardPicker id="fu-merge-board" preferred={first?.workflow_id} value={board.value} onChange={board.setPicked} />
+        <SubmitError error={send.error} />
         <DialogFooter>
-          <Button type="button" variant="outline" onClick={onCancel}>Cancel</Button>
-          <Button type="button" disabled={!board.ready || !title} onClick={() => board.value && onCreate({ title, body: draft.body, workflow: board.value })}>Create ticket</Button>
+          <Button type="button" variant="outline" disabled={send.busy} onClick={onCancel}>Cancel</Button>
+          <Button type="button" disabled={!board.ready || !title || send.busy} onClick={() => void send.submit()}>{send.busy ? 'Creating…' : 'Create ticket'}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -137,6 +163,24 @@ export function FixedDialog({ items, fixed, onCancel, onConfirm }: { items: Foll
         <DialogFooter>
           <Button type="button" variant="outline" onClick={onCancel}>Cancel</Button>
           <Button type="button" disabled={ids.length === 0} onClick={() => onConfirm(ids)}>Close {ids.length}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/** Asks before closing several items at once: a closed item cannot be reopened from the page. */
+export function ConfirmCloseDialog({ count, onCancel, onConfirm }: { count: number; onCancel: () => void; onConfirm: () => void }) {
+  return (
+    <Dialog open onOpenChange={(o) => { if (!o) onCancel() }}>
+      <DialogContent data-testid="confirm-close-dialog">
+        <DialogHeader>
+          <DialogTitle>Close {count} items?</DialogTitle>
+          <DialogDescription>They are closed without a ticket and leave this list. A closed item cannot be reopened from here.</DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={onCancel}>Cancel</Button>
+          <Button type="button" variant="destructive" data-testid="confirm-close" onClick={onConfirm}>Close {count} items</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

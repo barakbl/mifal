@@ -31,7 +31,7 @@ function Chips({ title, field, items, filters, onChange }: PanelProps & { title:
             data-testid={`filter-${field}-${o.value}`}
             onClick={() => toggle(o.value)}
             className={cn(
-              'inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring max-md:h-10 max-md:px-3.5 max-md:text-sm',
+              'inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring max-md:h-11 max-md:px-3.5 max-md:text-sm',
               on ? 'border-primary bg-primary text-primary-foreground' : 'bg-background hover:bg-muted',
             )}
           >

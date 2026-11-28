@@ -55,6 +55,8 @@ def _head_shas(ctx: RepoContext, numbers: set[int]) -> dict[int, str]:
     out: dict[int, str] = {}
     todo: list[int] = []
     now = time.monotonic()
+    for key in [k for k, (at, _) in _HEAD_CACHE.items() if now - at >= _HEAD_TTL_S]:
+        del _HEAD_CACHE[key]  # expired entries would otherwise pile up
     for n in sorted(numbers):
         hit = _HEAD_CACHE.get((ctx.id, n))
         if hit and now - hit[0] < _HEAD_TTL_S:
@@ -86,8 +88,9 @@ def _file_url(pr_url: str, sha: str | None, row: FollowUp) -> str | None:
     return f"{repo_url}/blob/{sha}/{path}" + (f"#L{row.line}" if row.line else "")
 
 
-def _views(ctx: RepoContext, s: Session, rows: list[FollowUp]) -> list[FollowUpView]:
-    """The rows with their source ticket's title and the PR and file links (all best effort)."""
+def _views(ctx: RepoContext, s: Session, rows: list[FollowUp], *, heads: bool = True) -> list[FollowUpView]:
+    """The rows with their source ticket's title and the PR and file links (all best effort). `heads=False` skips the
+    host lookup behind `file_url`."""
     issues = {
         n: s.get(IssueRow, n) for n in {int(r.run_ticket) for r in rows if r.run_ticket.isdigit()}
     }
@@ -96,13 +99,13 @@ def _views(ctx: RepoContext, s: Session, rows: list[FollowUp]) -> list[FollowUpV
         issue = issues.get(int(r.run_ticket)) if r.run_ticket.isdigit() else None
         if r.pr_number and issue is not None:
             prs[r.pr_number] = pr_url_from_issue(issue.url, r.pr_number)
-    heads = _head_shas(ctx, {n for n, u in prs.items() if u}) if any(prs.values()) else {}
+    head_of = _head_shas(ctx, {n for n, u in prs.items() if u}) if heads and any(prs.values()) else {}
     out = []
     for r in rows:
         issue = issues.get(int(r.run_ticket)) if r.run_ticket.isdigit() else None
         pr_url = prs.get(r.pr_number or 0) or None
         out.append(_view(r, ticket_title=issue.title if issue is not None else None, pr_url=pr_url,
-                         file_url=_file_url(pr_url or "", heads.get(r.pr_number or 0), r)))
+                         file_url=_file_url(pr_url or "", head_of.get(r.pr_number or 0), r)))
     return out
 
 
@@ -186,8 +189,10 @@ def list_follow_ups(
     reviewer: str | None = None,
     category: str | None = None,
     sort: Literal["rank", "newest"] = "newest",
+    links: bool = False,
 ) -> list[FollowUpView]:
-    """The pending items, optionally filtered; `sort=rank` is impact, then effort, then newest (unranked last)."""
+    """The pending items, optionally filtered; `sort=rank` is impact, then effort, then newest (unranked last).
+    `links=1` also looks up each PR's head on the host for `file_url` (the grouped page asks; the flat list does not)."""
     with Session(ctx_of(request).engine) as s:
         stmt = (
             select(FollowUp).where(FollowUp.status == "pending")
@@ -202,7 +207,7 @@ def list_follow_ups(
         rows = list(s.exec(stmt).all())
         if sort == "rank":
             rows.sort(key=_rank_key)
-        return _views(ctx_of(request), s, rows)
+        return _views(ctx_of(request), s, rows, heads=links)
 
 
 @router.post("/follow-ups/link")
@@ -351,11 +356,18 @@ def _fixed_reason(root: Path, ref: str, row: FollowUp) -> str | None:
 @router.post("/follow-ups/check-fixed")
 async def check_fixed_follow_ups(body: FollowUpIds, request: Request) -> list[FixedFollowUp]:
     """Which of the pending items look fixed on the default branch: the cited file no longer exists there, or the cited
-    line is past its end. Reads git only (no fetch) and changes nothing; the page closes the confirmed ones."""
+    line is past its end. Items whose source ticket is still open (the PR may not be merged) are never flagged. Reads git only (no fetch) and changes nothing; the page closes the confirmed ones."""
     ctx = ctx_of(request)
     ids = list(dict.fromkeys(body.ids))
     with Session(ctx.engine) as s:
         rows = [r for r in s.exec(select(FollowUp).where(col(FollowUp.id).in_(ids))).all() if r.status == "pending"]
+        # an item from a PR that is still in flight cites files that main does not have yet: only closed tickets count
+        merged = {
+            r.id for r in rows
+            if r.run_ticket.isdigit() and (issue := s.get(IssueRow, int(r.run_ticket))) is not None
+            and issue.state == "closed"
+        }
+        rows = [r for r in rows if r.id in merged]
     github = ctx.runtime.ports.github if ctx.runtime is not None else None
     base = await asyncio.to_thread(base_branch_of, ctx.project, github)
 

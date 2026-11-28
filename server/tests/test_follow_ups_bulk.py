@@ -45,8 +45,9 @@ def test_view_carries_the_ticket_title_and_the_pr_and_file_links(client):
         s.add(IssueRow(number=7, title="Add the widget", url="https://github.com/acme/widgets/issues/7"))
         s.commit()
     i = seed(client, pr_number=pr.number, file="src/a.py", line=3)
+    assert client.get(f"{R}/follow-ups").json()[0]["file_url"] is None  # no host lookup unless asked
     no_pr = seed(client, "no pr", run_ticket="99")
-    by_id = {v["id"]: v for v in client.get(f"{R}/follow-ups").json()}
+    by_id = {v["id"]: v for v in client.get(f"{R}/follow-ups?links=1").json()}
     v = by_id[i]
     assert v["ticket_title"] == "Add the widget"
     assert v["pr_url"] == f"https://github.com/acme/widgets/pull/{pr.number}"
@@ -59,7 +60,7 @@ def test_file_link_is_null_when_the_host_cannot_find_the_pr(client):
         s.add(IssueRow(number=7, title="T", url="https://github.com/acme/widgets/issues/7"))
         s.commit()
     i = seed(client, pr_number=4040, file="a.py", line=1)
-    v = client.get(f"{R}/follow-ups").json()[0]
+    v = client.get(f"{R}/follow-ups?links=1").json()[0]
     assert v["id"] == i and v["file_url"] is None and v["pr_url"].endswith("/pull/4040")
 
 
@@ -121,6 +122,11 @@ def test_check_fixed_flags_a_missing_file_or_a_line_past_the_end(client):
 
     subprocess.run(["git", "add", "-A"], cwd=root, check=True)
     subprocess.run(["git", "commit", "-qm", "add big"], cwd=root, check=True)
+    with Session(ctx_of(client).engine) as s:
+        s.add(IssueRow(number=7, title="T", state="closed", url="https://github.com/acme/widgets/issues/7"))
+        s.add(IssueRow(number=8, title="In flight", state="open", url="https://github.com/acme/widgets/issues/8"))
+        s.commit()
+    in_flight = seed(client, "in flight", run_ticket="8", file="new-in-pr.py", line=1)
     gone = seed(client, "gone", file="deleted.py", line=4)
     short = seed(client, "short", file="big.py", line=9)
     last = seed(client, "last", file="big.py", line=3)
@@ -129,10 +135,10 @@ def test_check_fixed_flags_a_missing_file_or_a_line_past_the_end(client):
     traversal = seed(client, "outside", file="../secret.txt", line=1)
     closed = seed(client, "closed", file="deleted.py", status="closed")
     before = statuses(client)
-    resp = client.post(f"{R}/follow-ups/check-fixed", json={"ids": [gone, short, last, present, no_file, traversal, closed, 999]})
+    resp = client.post(f"{R}/follow-ups/check-fixed", json={"ids": [in_flight, gone, short, last, present, no_file, traversal, closed, 999]})
     assert resp.status_code == 200, resp.text
     flagged = {f["id"]: f["reason"] for f in resp.json()}
-    assert set(flagged) == {gone, short}
+    assert set(flagged) == {gone, short}  # not in_flight: its PR may not be merged
     assert "deleted.py" in flagged[gone] and "no longer exists" in flagged[gone]
     assert "3 lines" in flagged[short] and "line 9" in flagged[short]
     assert statuses(client) == before  # the check changes nothing
