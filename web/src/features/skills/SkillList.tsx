@@ -54,7 +54,9 @@ export function SkillList({ skills, onOpen }: { skills: Skill[]; onOpen: (id: st
               <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <span className="font-medium break-words">{s.label}</span>
                 <Badge variant="secondary" data-testid="skill-version">{s.builtin ? 'Built in' : `v${s.current_version}`}</Badge>
-                {!s.active && <Badge variant="outline" data-testid="skill-inactive" className="text-muted-foreground">Inactive</Badge>}
+                {s.active
+                  ? <Badge variant="outline" data-testid="skill-active" className="border-emerald-500/40 text-emerald-700 dark:text-emerald-400">Active</Badge>
+                  : <Badge variant="outline" data-testid="skill-inactive" className="text-muted-foreground">Inactive</Badge>}
               </span>
               {s.purpose && <span className="mt-1 line-clamp-2 block text-sm text-muted-foreground">{s.purpose}</span>}
               <span className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">

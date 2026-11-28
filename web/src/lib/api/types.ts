@@ -1711,8 +1711,10 @@ export interface Skill {
   does: string[]; risks: string[]
   model: string | null; effort: Effort | null; budget_usd: number; allowed_tools: string[]; priority: number
   builtin: boolean; current_version: number; pin: string | null
-  /** always false until scopes exist */
+  /** on in at least one place (a rule with state on) */
   active: boolean
+  /** the enable review: when and for which version `allowed_tools` was approved (null = never) */
+  approved_at: string | null; approved_version: number | null
   created_at: string; updated_at: string
 }
 export interface SkillFile { path: string; size: number }
@@ -1730,3 +1732,17 @@ export interface UpdateSkillRequest {
   label?: string; icon?: string; purpose?: string; when_to_use?: string; does?: SkillDoes[]; risks?: string[]
   priority?: number; model?: string | null; effort?: Effort | null; budget_usd?: number
 }
+
+// ---- skill scopes (docs/skills.md)
+export const SKILL_CHAT_TYPES = ['run', 'ticket', 'workflow', 'telegram'] as const
+export type SkillChatType = (typeof SKILL_CHAT_TYPES)[number]
+/** the fixed list of extra tools a skill can ask for; ReadRepo = read-only repo */
+export const SKILL_EXTRA_TOOLS = ['WebSearch', 'WebFetch', 'ReadRepo'] as const
+export type SkillExtraTool = (typeof SKILL_EXTRA_TOOLS)[number]
+export type SkillScope = 'global' | 'repo' | 'chat'
+export type SkillRuleState = 'on' | 'off'
+export interface SkillRule { scope: SkillScope; repo: string | null; chat_type: SkillChatType | null; state: SkillRuleState }
+export interface SkillRuleEntry extends SkillRule { skill_id: string }
+export interface PutSkillRulesRequest { rules: SkillRule[] }
+export interface ApproveSkillRequest { allowed_tools: SkillExtraTool[]; version: number }
+export interface ActiveSkill { skill: Skill; rule: SkillRule }

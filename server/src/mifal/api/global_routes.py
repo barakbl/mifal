@@ -22,6 +22,12 @@ from .. import skills as skills_mod
 from ..runtime.ports import GitHubError
 from ..self_update import SelfUpdater
 from ..schemas import (
+    REPO_ID_PATTERN,
+    ActiveSkill,
+    ApproveSkillRequest,
+    PutSkillRulesRequest,
+    SkillChatType,
+    SkillRuleEntry,
     SKILL_ID_PATTERN,
     TYPE_ID_PATTERN,
     AddRepoRequest,
@@ -215,6 +221,34 @@ async def preview_skill_import(body: SkillSource, request: Request) -> SkillImpo
 async def import_skills(body: SkillImportRequest, request: Request) -> SkillImportResult:
     with _skill_errors():
         return await skills_mod.import_skills(get_hub(request).home, body.source, body.picks)
+
+
+@router.get("/skills/rules")
+def list_skill_rules(request: Request) -> list[SkillRuleEntry]:
+    return skills_mod.list_rules(get_hub(request).home)
+
+
+@router.get("/skills/active")
+def active_skills(
+    request: Request,
+    repo: Annotated[str, Query(min_length=1, max_length=200, pattern=REPO_ID_PATTERN)],
+    chat: SkillChatType,
+) -> list[ActiveSkill]:
+    """The skills that are on for one repo and chat type (chats and Telegram call `skills.active_for`)."""
+    with _skill_errors():
+        return skills_mod.active_for(get_hub(request).home, repo, chat)
+
+
+@router.put("/skills/{skill_id}/rules")
+def put_skill_rules(skill_id: SkillIdParam, body: PutSkillRulesRequest, request: Request) -> list[SkillRuleEntry]:
+    with _skill_errors():
+        return skills_mod.put_rules(get_hub(request).home, skill_id, body.rules)
+
+
+@router.post("/skills/{skill_id}/approve")
+def approve_skill(skill_id: SkillIdParam, body: ApproveSkillRequest, request: Request) -> SkillView:
+    with _skill_errors():
+        return skills_mod.approve_skill(get_hub(request).home, skill_id, body)
 
 
 @router.get("/skills/{skill_id}")

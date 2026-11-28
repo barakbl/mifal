@@ -2429,8 +2429,11 @@ class SkillView(BaseModel):
     builtin: bool = False
     current_version: int = 0
     pin: str | None = None
-    #: always false until scopes exist (ticket 2)
+    #: on in at least one place (a rule with state on)
     active: bool = False
+    #: the enable review: when, and for which version, `allowed_tools` was approved (null = never)
+    approved_at: str | None = None
+    approved_version: int | None = None
     created_at: str
     updated_at: str
 
@@ -2501,3 +2504,50 @@ class UpdateSkillRequest(BaseModel):
     budget_usd: float | None = Field(None, gt=0, le=100)
     #: fields explicitly sent as null clear `model` / `effort`
     model_config = ConfigDict(extra="forbid")
+
+
+SKILL_CHAT_TYPES: tuple[str, ...] = ("run", "ticket", "workflow", "telegram")
+#: the fixed list of extra tools a skill can ask for; ReadRepo = read-only access to the repo
+SKILL_EXTRA_TOOLS: tuple[str, ...] = ("WebSearch", "WebFetch", "ReadRepo")
+SkillScope = Literal["global", "repo", "chat"]
+SkillChatType = Literal["run", "ticket", "workflow", "telegram"]
+SkillExtraTool = Literal["WebSearch", "WebFetch", "ReadRepo"]
+SkillRuleState = Literal["on", "off"]
+
+
+class SkillRule(BaseModel):
+    scope: SkillScope
+    repo: str | None = Field(None, pattern=REPO_ID_PATTERN)
+    chat_type: SkillChatType | None = None
+    state: SkillRuleState
+    model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="after")
+    def _shape(self) -> "SkillRule":
+        if self.scope == "global" and (self.repo or self.chat_type):
+            raise ValueError("a global rule has no repo and no chat type")
+        if self.scope == "repo" and (not self.repo or self.chat_type):
+            raise ValueError("a repo rule needs a repo and no chat type")
+        if self.scope == "chat" and (not self.repo or not self.chat_type):
+            raise ValueError("a chat rule needs a repo and a chat type")
+        return self
+
+
+class SkillRuleEntry(SkillRule):
+    skill_id: str
+
+
+class PutSkillRulesRequest(BaseModel):
+    rules: list[SkillRule] = Field(max_length=500)
+    model_config = ConfigDict(extra="forbid")
+
+
+class ApproveSkillRequest(BaseModel):
+    allowed_tools: list[SkillExtraTool] = Field(max_length=len(SKILL_EXTRA_TOOLS))
+    version: int
+    model_config = ConfigDict(extra="forbid")
+
+
+class ActiveSkill(BaseModel):
+    skill: SkillView
+    rule: SkillRule  # the rule that decided it

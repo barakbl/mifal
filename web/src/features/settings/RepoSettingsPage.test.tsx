@@ -54,6 +54,12 @@ beforeEach(() => {
 })
 
 describe('RepoSettingsPage', () => {
+  it('has a Skills row that links to the skills page for this repo', async () => {
+    renderPage()
+    const row = await screen.findByTestId('row-skills')
+    expect(within(row).getByRole('link', { name: /Manage skills/ })).toHaveAttribute('href', '/skills?repo=widgets')
+  })
+
   it('shows the repo header, inherited values as placeholders and Overridden badges', async () => {
     renderPage()
     expect(await screen.findByTestId('repo-id')).toHaveTextContent('widgets')

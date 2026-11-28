@@ -24,7 +24,7 @@ const GRILL: Skill = {
   id: 'grill-me', name: 'grill-me', source_kind: 'builtin', source: {}, label: 'Grill me', icon: 'flame',
   purpose: 'Interviews you with probing questions.', when_to_use: 'When an idea is vague.', does: ['asks questions'], risks: [],
   model: null, effort: null, budget_usd: 0.5, allowed_tools: [], priority: 0, builtin: true, current_version: 0, pin: null,
-  active: false, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+  active: false, approved_at: '2026-01-01T00:00:00Z', approved_version: 0, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
 }
 const TIDY: Skill = {
   ...GRILL, id: 'tidy-notes', name: 'Tidy Notes', source_kind: 'github', source: { repo: 'acme/skills', path: 'skills/tidy', ref: 'main' },

@@ -26,19 +26,24 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import Engine
 from sqlmodel import Session, col, select
 
-from .db import SkillRow, SkillVersionRow, utcnow
+from .db import SkillRow, SkillRuleRow, SkillVersionRow, utcnow
 from .home import Home, home_engine, load_global_settings
 from .runtime.ports import AgentRequest, GhTreeEntry, GitHubError
 from .schemas import (
     SKILL_DOES,
+    SKILL_CHAT_TYPES,
     SKILL_ICON_PATTERN,
     SKILL_LABEL_MAX,
+    ActiveSkill,
+    ApproveSkillRequest,
     SkillCandidate,
     SkillDetail,
     SkillFile,
     SkillImportFailure,
     SkillImportPreview,
     SkillImportResult,
+    SkillRule,
+    SkillRuleEntry,
     SkillSource,
     SkillVersionView,
     SkillView,
@@ -88,6 +93,22 @@ class SkillBuiltin(SkillError):
 
     def __init__(self, skill_id: str) -> None:
         super().__init__(f"skill {skill_id!r} is built in and cannot be deleted")
+
+
+class SkillNotApproved(SkillError):
+    status = 409
+    reason = "skill_not_approved"
+
+    def __init__(self, skill_id: str) -> None:
+        super().__init__(f"skill {skill_id!r} needs its enable review (approve its tools) before it can be turned on")
+
+
+class SkillVersionMismatch(SkillError):
+    status = 409
+    reason = "skill_version_mismatch"
+
+    def __init__(self, skill_id: str, current: int) -> None:
+        super().__init__(f"skill {skill_id!r} is now at version {current}; review it again")
 
 
 class SkillLimitError(SkillError):
@@ -619,13 +640,20 @@ def _version_rows(s: Session, skill_id: str | None = None) -> list[SkillVersionR
     return list(s.exec(q).all())
 
 
-def _view(row: SkillRow, pin: str | None) -> SkillView:
+def needs_approval(row: SkillRow) -> bool:
+    """True until the enable review was saved for the current version (a new version needs it again)."""
+    return row.approved_at is None or row.approved_version != row.current_version
+
+
+def _view(row: SkillRow, pin: str | None, active: bool = False) -> SkillView:
     return SkillView(
         id=row.id, name=row.name, source_kind=row.source_kind,  # type: ignore[arg-type]
         source=_jd(row.source), label=row.label, icon=row.icon, purpose=row.purpose, when_to_use=row.when_to_use,
         does=_jl(row.does), risks=_jl(row.risks), model=row.model, effort=row.effort,  # type: ignore[arg-type]
         budget_usd=row.budget_usd, allowed_tools=_jl(row.allowed_tools), priority=row.priority, builtin=row.builtin,
-        current_version=row.current_version, pin=pin, active=False, created_at=_iso(row.created_at), updated_at=_iso(row.updated_at),
+        current_version=row.current_version, pin=pin, active=active,
+        approved_at=_iso(row.approved_at) if row.approved_at else None, approved_version=row.approved_version,
+        created_at=_iso(row.created_at), updated_at=_iso(row.updated_at),
     )
 
 
@@ -633,8 +661,9 @@ def list_skills(home: Home) -> list[SkillView]:
     with Session(home_engine(home)) as s:
         rows = list(s.exec(select(SkillRow)).all())
         pins = {(v.skill_id, v.version): v.pin for v in _version_rows(s)}
+        on_somewhere = set(s.exec(select(SkillRuleRow.skill_id).where(SkillRuleRow.state == "on")).all())
     rows.sort(key=lambda r: (not r.builtin, -r.priority, r.label.lower(), r.id))
-    return [_view(r, pins.get((r.id, r.current_version))) for r in rows]
+    return [_view(r, pins.get((r.id, r.current_version)), r.id in on_somewhere) for r in rows]
 
 
 def _get_row(s: Session, skill_id: str) -> SkillRow:
@@ -656,9 +685,10 @@ def get_skill(home: Home, skill_id: str) -> SkillDetail:
     with Session(home_engine(home)) as s:
         row = _get_row(s, skill_id)
         versions = _version_rows(s, skill_id)
+        is_on = s.exec(select(SkillRuleRow).where(SkillRuleRow.skill_id == skill_id, SkillRuleRow.state == "on")).first() is not None
         s.expunge_all()
     current = next((v for v in versions if v.version == row.current_version), None)
-    view = _view(row, current.pin if current else None)
+    view = _view(row, current.pin if current else None, is_on)
     files: list[SkillFile] = []
     skill_md = ""
     snap = _snapshot_dir(home, row, current)
@@ -698,7 +728,7 @@ def update_skill(home: Home, skill_id: str, body: UpdateSkillRequest) -> SkillVi
         s.commit()
         s.refresh(row)
         pin = next((v.pin for v in _version_rows(s, skill_id) if v.version == row.current_version), None)
-        return _view(row, pin)
+        return _view(row, pin, _is_on_somewhere(s, skill_id))
 
 
 def delete_skill(home: Home, skill_id: str) -> None:
@@ -710,23 +740,113 @@ def delete_skill(home: Home, skill_id: str) -> None:
             raise SkillBuiltin(skill_id)
         for v in _version_rows(s, skill_id):
             s.delete(v)
+        for r in s.exec(select(SkillRuleRow).where(SkillRuleRow.skill_id == skill_id)).all():
+            s.delete(r)
         s.delete(row)
         s.commit()
         shutil.rmtree(skills_root(home) / skill_id, ignore_errors=True)
 
 
 def seed_builtin_skills(engine: Engine) -> None:
-    """Insert the built-in Grill me row when it is missing (never overwrites edits). Its prompt stays in grill.py."""
+    """Insert the built-in Grill me row when it is missing (never overwrites edits). Its prompt stays in grill.py.
+    Grill me is approved with no extra tools and gets a global `on` rule once, so today's behaviour stays: a later
+    removal of that rule sticks, because the seeding is keyed on `approved_at`."""
     with Session(engine) as s:
-        if s.get(SkillRow, GRILL_ID) is not None:
-            return
-        s.add(SkillRow(
-            id=GRILL_ID, name="grill-me", source_kind="builtin", source="{}", label="Grill me", icon="flame",
-            purpose="Interviews you with probing questions until the gaps in an idea are closed, then proposes improvements.",
-            when_to_use="When a ticket or a workflow is still vague.", does=json.dumps(["asks questions"]), risks="[]",
-            builtin=True, current_version=0,
-        ))
+        row = s.get(SkillRow, GRILL_ID)
+        if row is None:
+            row = SkillRow(
+                id=GRILL_ID, name="grill-me", source_kind="builtin", source="{}", label="Grill me", icon="flame",
+                purpose="Interviews you with probing questions until the gaps in an idea are closed, then proposes improvements.",
+                when_to_use="When a ticket or a workflow is still vague.", does=json.dumps(["asks questions"]), risks="[]",
+                builtin=True, current_version=0,
+            )
+        if row.approved_at is None:
+            row.approved_at, row.approved_version, row.allowed_tools = utcnow(), row.current_version, "[]"
+            s.add(row)
+            if s.get(SkillRuleRow, (GRILL_ID, "global", "", "")) is None:
+                s.add(SkillRuleRow(skill_id=GRILL_ID, scope="global", state="on"))
+            s.commit()
+
+
+# ---- scopes: rules, approval, resolver ---------------------------------------------------------------
+
+
+def _is_on_somewhere(s: Session, skill_id: str) -> bool:
+    q = select(SkillRuleRow).where(SkillRuleRow.skill_id == skill_id, SkillRuleRow.state == "on")
+    return s.exec(q).first() is not None
+
+
+def _rule(r: SkillRuleRow) -> SkillRule:
+    return SkillRule(scope=r.scope, repo=r.repo or None, chat_type=r.chat_type or None, state=r.state)  # type: ignore[arg-type]
+
+
+def list_rules(home: Home) -> list[SkillRuleEntry]:
+    with Session(home_engine(home)) as s:
+        rows = list(s.exec(select(SkillRuleRow).order_by(
+            col(SkillRuleRow.skill_id), col(SkillRuleRow.scope), col(SkillRuleRow.repo), col(SkillRuleRow.chat_type))).all())
+    return [SkillRuleEntry(skill_id=r.skill_id, **_rule(r).model_dump()) for r in rows]
+
+
+def put_rules(home: Home, skill_id: str, rules: list[SkillRule]) -> list[SkillRuleEntry]:
+    """Replace the skill's rules. Turning it on anywhere needs the enable review at the current version."""
+    keys = [(r.scope, r.repo or "", r.chat_type or "") for r in rules]
+    if len(set(keys)) != len(keys):
+        raise SkillError("two rules for the same place")
+    with _store_lock, Session(home_engine(home)) as s:
+        row = _get_row(s, skill_id)
+        if any(r.state == "on" for r in rules) and needs_approval(row):
+            raise SkillNotApproved(skill_id)
+        for old in s.exec(select(SkillRuleRow).where(SkillRuleRow.skill_id == skill_id)).all():
+            s.delete(old)
+        s.flush()
+        for r in rules:
+            s.add(SkillRuleRow(skill_id=skill_id, scope=r.scope, repo=r.repo or "", chat_type=r.chat_type or "", state=r.state))
         s.commit()
+    return [SkillRuleEntry(skill_id=skill_id, **r.model_dump()) for r in rules]
+
+
+def approve_skill(home: Home, skill_id: str, body: ApproveSkillRequest) -> SkillView:
+    """Save the enable review: the extra tools the person allows, and the version they reviewed."""
+    with _store_lock, Session(home_engine(home)) as s:
+        row = _get_row(s, skill_id)
+        if body.version != row.current_version:
+            raise SkillVersionMismatch(skill_id, row.current_version)
+        row.allowed_tools = json.dumps(sorted(set(body.allowed_tools)))
+        row.approved_at, row.approved_version, row.updated_at = utcnow(), body.version, utcnow()
+        s.add(row)
+        s.commit()
+        s.refresh(row)
+        pin = next((v.pin for v in _version_rows(s, skill_id) if v.version == row.current_version), None)
+        return _view(row, pin, _is_on_somewhere(s, skill_id))
+
+
+def active_for(home: Home, repo: str, chat_type: str) -> list[ActiveSkill]:
+    """The skills that are on for `repo` and `chat_type`: the most specific rule wins (chat type, then repo, then
+    global), no rule is off, and a skill without a current enable review is never active. Sorted by priority.
+    One session: one query for the rules in play, one for the skills."""
+    if chat_type not in SKILL_CHAT_TYPES:
+        raise SkillError(f"unknown chat type {chat_type!r}")
+    with Session(home_engine(home)) as s:
+        rules = list(s.exec(select(SkillRuleRow).where(
+            (SkillRuleRow.scope == "global") | ((SkillRuleRow.repo == repo) & (
+                (SkillRuleRow.scope == "repo") | ((SkillRuleRow.scope == "chat") & (SkillRuleRow.chat_type == chat_type)))))).all())
+        winners: dict[str, SkillRuleRow] = {}
+        rank = {"global": 0, "repo": 1, "chat": 2}
+        for r in rules:
+            cur = winners.get(r.skill_id)
+            if cur is None or rank[r.scope] > rank[cur.scope]:
+                winners[r.skill_id] = r
+        on = {sid for sid, r in winners.items() if r.state == "on"}
+        if not on:
+            return []
+        rows = list(s.exec(select(SkillRow).where(col(SkillRow.id).in_(on))).all())
+        pins = {(v.skill_id, v.version): v.pin for v in s.exec(select(SkillVersionRow).where(col(SkillVersionRow.skill_id).in_(on))).all()}
+        out = [
+            (r, ActiveSkill(skill=_view(r, pins.get((r.id, r.current_version)), True), rule=_rule(winners[r.id])))
+            for r in rows if not needs_approval(r)
+        ]
+    out.sort(key=lambda t: (-t[0].priority, t[0].label.lower(), t[0].id))
+    return [a for _, a in out]
 
 
 def _imported_map(home: Home) -> dict[tuple, str]:

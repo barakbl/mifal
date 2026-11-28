@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { CompassIcon, LoaderCircleIcon, PauseIcon, PlayIcon, TriangleAlertIcon } from 'lucide-react'
+import { CompassIcon, LoaderCircleIcon, PauseIcon, PlayIcon, SparklesIcon, TriangleAlertIcon } from 'lucide-react'
 import { Link, useNavigate } from 'react-router'
 import { toast } from 'sonner'
 import { SiteHeader } from '@/components/site-header'
@@ -32,6 +32,7 @@ const SECTIONS = [
   { id: 'engine', label: 'Engine' },
   { id: 'limits', label: 'Limits & model' },
   { id: 'explorer', label: 'Explorer' },
+  { id: 'skills', label: 'Skills' },
   { id: 'learning', label: 'Learning' },
   { id: 'env', label: 'Environment' },
   { id: 'production', label: 'Production' },
@@ -136,6 +137,17 @@ function PauseRow({ repo }: { repo: string }) {
       >
         {toggle.isPending ? <LoaderCircleIcon className="animate-spin" /> : paused ? <PlayIcon /> : <PauseIcon />}
         {paused ? 'Resume engine' : 'Pause engine'}
+      </Button>
+    </SettingRow>
+  )
+}
+
+function SkillsRow({ repo }: { repo: string }) {
+  const f = useFieldIds()
+  return (
+    <SettingRow label="Skills" htmlFor={f.id} descId={f.descId} testId="row-skills" help="Choose which skills are active in this repo, and in which chat types.">
+      <Button id={f.id} variant="outline" data-testid="settings-skills" className="max-md:h-11" render={<Link to={`/skills?repo=${encodeURIComponent(repo)}`} />}>
+        <SparklesIcon /> Manage skills
       </Button>
     </SettingRow>
   )
@@ -276,6 +288,10 @@ function OverridesForm({ repo, summary, view, onRemove }: { repo: string; summar
 
           <SectionCard id="explorer" title="Explorer" description="Let an agent read the repo and write context and a draft workflow.">
             <ExplorerRow repo={repo} />
+          </SectionCard>
+
+          <SectionCard id="skills" title="Skills" description="Where skills are active in this repo.">
+            <SkillsRow repo={repo} />
           </SectionCard>
 
           <SectionCard id="learning" title="Learning" description="What mifal proposes to remember about this repo.">
