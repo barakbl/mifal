@@ -21,13 +21,13 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import Engine
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from .. import claude_memory, envvars, explorer
 from .. import profile as repo_profile
 from ..agents import AgentMeta, load_agent_meta
 from ..config import Project
-from ..db import Check, CheckRun, IssueRow
+from ..db import Check, CheckRun, FollowUp, IssueRow
 from ..knowledge import KnowledgeStore
 from ..schemas import (
     SETUP_TARGET,
@@ -175,6 +175,9 @@ from .status_comment import StatusComment, render_review_comment
 from .trace import TraceWriter, last_trace_ref
 
 log = logging.getLogger("mifal.runtime")
+
+#: cap on a saved follow-up's summary and detail (reviewer text is untrusted and ends up in an issue body)
+_FOLLOW_UP_MAX = 2000
 
 EXPLORE_NODE = "explore"
 VERIFY_NODE = "verify"
@@ -710,6 +713,40 @@ class RunExecutor:
             for name in change.add:
                 self._event("label.added", f"Added label {name}", label=name)
             self._mirror_labels(change)
+
+    def _save_follow_ups(self, step: StepRecord, verdict: VerdictOutput) -> None:
+        """Keep the reviewer's `nice_to_have` findings as pending follow-ups. Never fails the review; a retried
+        step does not save the same item twice."""
+        items = [f for f in verdict.findings if f.severity == "nice_to_have"]
+        if not items:
+            return
+        r = self.record
+        try:
+            with Session(self.env.engine) as s:
+                for f in items:
+                    summary = self.redactor.text(f.summary.strip())[:_FOLLOW_UP_MAX]
+                    if not summary:
+                        continue
+                    # one item per reviewer and summary in a run: a review loop re-reports the same finding each pass
+                    stmt = select(FollowUp.id).where(
+                        FollowUp.run_ticket == r.ticket, FollowUp.run_seq == r.seq,
+                        FollowUp.reviewer == step.node_name, FollowUp.summary == summary,
+                    )
+                    if s.exec(stmt).first() is not None:
+                        continue
+                    parts = []
+                    if f.fix:
+                        parts.append(f"Suggested fix: {self.redactor.text(f.fix.strip())}")
+                    if f.file:
+                        where = self.redactor.text(f.file)
+                        parts.append(f"Where: {where}:{f.line}" if f.line else f"Where: {where}")
+                    s.add(FollowUp(
+                        summary=summary, detail="\n".join(parts)[:_FOLLOW_UP_MAX], reviewer=step.node_name,
+                        run_ticket=r.ticket, run_seq=r.seq, step_id=step.id,
+                    ))
+                s.commit()
+        except Exception:  # noqa: BLE001 - a DB hiccup must not fail the review
+            log.warning("could not save follow-ups of %s run %s", r.ticket, r.seq, exc_info=True)
 
     def _cached_labels(self) -> list[str]:
         assert self.record.issue is not None
@@ -1411,6 +1448,7 @@ class RunExecutor:
             verdict = verdict.model_copy(update={"verdict": _effective_verdict(verdict)})
             step.verdict = verdict.verdict
             step.findings = _finding_counts(verdict)
+            self._save_follow_ups(step, verdict)
             self.redactor.write_text(step_dir / VERDICT_JSON, verdict.model_dump_json(indent=1))
             step.files.verdict = VERDICT_JSON
             self.redactor.write_text(step_dir / OUTPUT_MD, render_verdict_md(verdict))

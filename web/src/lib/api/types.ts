@@ -799,6 +799,13 @@ export interface CreateIssueRequest {
   toggle?: ToggleMode
 }
 export interface UpdateIssueRequest { title: string; body: string }
+export type FollowUpStatus = 'pending' | 'closed' | 'ticket'
+/** A reviewer's non-blocking "nice to fix" item; its run page is `/r/<repo>/runs/<run_ticket>/<run_seq>`. */
+export interface FollowUp {
+  id: number; summary: string; detail: string; reviewer: string
+  run_ticket: string; run_seq: number; step_id: string
+  status: FollowUpStatus; ticket_number: number | null; ticket_url: string | null; created_at: string
+}
 export interface CreatedIssue { number: number; url: string; started: boolean; workflow: string | null }
 export interface DraftChatMessage { role: 'user' | 'assistant'; content: string }
 export interface DraftProposal { title: string; summary: string; acceptance: string[]; context: string }

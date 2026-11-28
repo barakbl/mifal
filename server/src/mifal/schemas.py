@@ -1720,6 +1720,25 @@ class CreateIssueRequest(BaseModel):
     toggle: ToggleMode = "auto"
 
 
+FollowUpStatus = Literal["pending", "closed", "ticket"]
+
+
+class FollowUpView(BaseModel):
+    """A saved reviewer "nice to fix" item; the run link is `/r/<repo>/runs/<run_ticket>/<run_seq>`."""
+
+    id: int
+    summary: str
+    detail: str = ""
+    reviewer: str = ""
+    run_ticket: str
+    run_seq: int
+    step_id: str = ""
+    status: FollowUpStatus
+    ticket_number: int | None = None
+    ticket_url: str | None = None
+    created_at: str
+
+
 class UpdateIssueRequest(BaseModel):
     """`PATCH /issues/{number}` body: the edited title and body of an existing issue."""
 

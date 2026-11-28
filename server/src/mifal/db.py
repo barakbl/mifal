@@ -160,10 +160,28 @@ class WorkflowTypeRow(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utcnow)
 
 
+class FollowUp(SQLModel, table=True):
+    """A reviewer's non-blocking "nice to fix" finding, kept until closed or turned into a ticket."""
+
+    __tablename__ = "follow_ups"
+
+    id: int | None = Field(default=None, primary_key=True)
+    summary: str
+    detail: str = ""  # the suggested fix and `file:line`
+    reviewer: str = ""
+    run_ticket: str = Field(index=True)
+    run_seq: int
+    step_id: str = ""
+    status: str = "pending"  # pending | closed | ticket
+    ticket_number: int | None = None
+    ticket_url: str | None = None
+    created_at: datetime = Field(default_factory=utcnow)
+
+
 #: tables of a repo's .mifal/mifal.db
 REPO_TABLES = [
     Check.__table__, CheckRun.__table__, IssueRow.__table__, RunRow.__table__, SettingRow.__table__,
-    HandledReview.__table__,
+    HandledReview.__table__, FollowUp.__table__,
 ]
 #: tables of ~/.mifal/mifal.db (`settings` keys there: global_settings, last_repo)
 HOME_TABLES = [RepoRow.__table__, SettingRow.__table__, WorkflowTypeRow.__table__]

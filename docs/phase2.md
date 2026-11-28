@@ -89,6 +89,7 @@ blocks, plus the literal values of environment variables whose name matches
 num_turns, duration_ms, stop_reason, terminal_reason, session_id` (the SDK and fake runners both write it).
 An agent step lists `files.prompt` and `files.trace` in `run.json` as soon as the agent starts, so the run view can
 follow the trace live. Reviewer steps also carry `findings` (`FindingCounts`: blocking / should_fix / nice_to_have).
+`nice_to_have` findings are also saved as follow-ups (see Follow-ups below).
 
 **Truncation**: a tool result over 32 KB is written to `blobs/<n>.txt` (redacted) and the trace entry keeps the
 first 2 KB with `truncated: true, blob: "blobs/<n>.txt", bytes: <full size>`.
@@ -453,3 +454,9 @@ with dirty state; validation inline.
 ## Billing: credits vs subscription
 
 The SDK's `init` message carries `apiKeySource`. `"none"` (no API key, i.e. a claude.ai login) is recorded as `billing: "subscription"` on the run; any other value (`ANTHROPIC_API_KEY`, `apiKeyHelper`, ...) is `"api"`. Bedrock/Vertex also report `"none"` and are shown as a subscription. A run that mixes both counts as a subscription. In subscription mode `cost_usd` stays the SDK's API-equivalent estimate; the run header shows a "Subscription" badge and the token usage, plus an info icon whose tooltip gives that price. On credits the header is unchanged. Fake mode: set `billing: subscription` in a response rule of the fake script.
+
+## Follow-ups (reviewer "nice to fix" items)
+
+Every `nice_to_have` finding a reviewer step emits is saved by the executor, right after the verdict is parsed, as a row of the repo's `follow_ups` table (`db.FollowUp`): `summary`, `detail` (suggested fix and `file:line`), `reviewer`, `run_ticket` + `run_seq` (the link to the run, shown as `/r/<repo>/runs/<ticket>/<seq>`), `created_at`, and `status` = `pending` (default) | `closed` | `ticket`. A run saves each (reviewer, summary) pair once, so review-loop passes and retried steps do not duplicate it. Saved text goes through the run redactor and is capped at 2000 characters; `<!--` is escaped in the ticket body so reviewer text cannot pose as a `<!-- mifal:` marker. A DB error is logged, never failing the review. The PR is not linked; the run page shows it.
+
+`GET /api/repos/{repo}/follow-ups` lists the pending items (newest first). `POST .../follow-ups/{id}/close` sets `closed`. `POST .../follow-ups/{id}/ticket` opens a Backlog issue prefilled with the description, creation time, reviewer and run reference (ticket/seq and the `.mifal/runtime/<ticket>/runs/<seq>` path; no UI URL), then sets `ticket` (+ `ticket_number`, `ticket_url`); if the issue cannot be created (409 no GitHub, 502 GitHub refused, 503 runtime off), the item stays pending. Any other failure after the issue was created leaves the item at `ticket` without `ticket_number`, so a retry cannot open a duplicate. A non-pending item, or a second concurrent ticket request, answers 409. The web page is "Follow-ups" (`/r/:repo/follow-ups`).
