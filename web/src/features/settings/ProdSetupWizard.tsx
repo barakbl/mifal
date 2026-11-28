@@ -16,9 +16,9 @@ const EMPTY: ProdSetupSettings = {
 type Stage = 'chat' | 'summary' | 'done'
 
 function ItemIcon({ status }: { status: ProdSetupItem['status'] }) {
-  if (status === 'answered') return <CircleCheckIcon className="mt-0.5 size-4 shrink-0 text-status-ok" aria-label="answered" />
-  if (status === 'skipped') return <SkipForwardIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-label="skipped" />
-  return <CircleDashedIcon className="mt-0.5 size-4 shrink-0 text-status-warn" aria-label="needed" />
+  if (status === 'answered') return <CircleCheckIcon className="mt-0.5 size-4 shrink-0 text-status-ok" role="img" aria-label="answered" />
+  if (status === 'skipped') return <SkipForwardIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" role="img" aria-label="skipped" />
+  return <CircleDashedIcon className="mt-0.5 size-4 shrink-0 text-status-warn" role="img" aria-label="needed" />
 }
 
 function Checklist({ items }: { items: ProdSetupItem[] }) {
@@ -48,7 +48,7 @@ function Checklist({ items }: { items: ProdSetupItem[] }) {
 function summaryRows(s: ProdSetupSettings): [string, string][] {
   const rows: [string, string][] = [
     ['URL', s.url], ['Toggles API', s.toggles_base], ['Admin token variable', s.admin_token_env ?? ''],
-    ['Smoke token variable', s.smoke_token_env ?? ''], ['Deploy timeout', `${s.deploy_timeout_s}s`], ['Logs command', s.logs ?? ''],
+    ['Smoke token variable', s.smoke_token_env ?? ''], ['Deploy timeout', `${s.deploy_timeout_s}s`], ['Logs command (runs in a shell with your allowed variables)', s.logs ?? ''],
     ['Other variables', s.env_names.join(', ')],
   ]
   return rows
@@ -123,11 +123,13 @@ export function ProdSetupWizard({ repo, open, onOpenChange }: { repo: string; op
     setDraft('')
     chat.mutate(next)
   }
+  const canReview = ready || !!settings.url
   const retry = () => chat.mutate(messages)
   const exists = apply.error instanceof HttpError && apply.error.status === 409
 
   const close = (o: boolean) => {
     if (!o && apply.isPending) return
+    if (!o && stage === 'chat' && messages.length > 1 && !window.confirm('Close the wizard? This conversation will be discarded.')) return
     onOpenChange(o)
   }
 
@@ -147,7 +149,7 @@ export function ProdSetupWizard({ repo, open, onOpenChange }: { repo: string; op
         {stage === 'chat' ? (
           <div className="grid min-h-0 flex-1 gap-3 overflow-y-auto md:grid-cols-[1fr_16rem]">
             <div className="flex min-h-[16rem] min-w-0 flex-col gap-2">
-              <div data-testid="prod-wizard-messages" className="flex-1 space-y-2 overflow-y-auto rounded-lg border p-2.5">
+              <div data-testid="prod-wizard-messages" role="log" aria-live="polite" aria-label="Conversation" className="flex-1 space-y-2 overflow-y-auto rounded-lg border p-2.5">
                 {messages.map((m, i) => (
                   <div key={i} data-role={m.role} className={cn('flex', m.role === 'user' ? 'justify-end' : 'justify-start')}>
                     <p
@@ -161,7 +163,7 @@ export function ProdSetupWizard({ repo, open, onOpenChange }: { repo: string; op
                   </div>
                 ))}
                 {chat.isPending ? (
-                  <p data-testid="prod-wizard-thinking" className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <p data-testid="prod-wizard-thinking" role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
                     <LoaderCircleIcon className="size-3.5 animate-spin" aria-hidden />
                     {messages.length === 0 ? 'Exploring the repository…' : 'Thinking…'}
                   </p>
@@ -185,9 +187,9 @@ export function ProdSetupWizard({ repo, open, onOpenChange }: { repo: string; op
                   rows={2}
                   value={draft}
                   placeholder="Answer here (never paste secret values)"
-                  disabled={chat.isPending}
+                  readOnly={chat.isPending}
                   onChange={(e) => setDraft(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() } }}
                   className="min-h-0 flex-1 resize-none"
                 />
                 <Button type="button" size="icon" aria-label="Send" className="max-md:size-11" disabled={!draft.trim() || chat.isPending} onClick={send}>
@@ -220,15 +222,21 @@ export function ProdSetupWizard({ repo, open, onOpenChange }: { repo: string; op
               {(apply.data?.written ?? []).map((w) => <li key={w} className="font-mono">{w}</li>)}
               <li>env_allow: {(apply.data?.env_allow ?? []).join(', ') || 'unchanged'}</li>
             </ul>
-            <p className="text-xs text-muted-foreground">Put the token values in the repo’s <code className="font-mono">.env</code>, edit <code className="font-mono">deploy.sh</code> for your host, then refresh the status.</p>
+            <p className="text-xs text-muted-foreground">Put the token values in the repo’s <code className="font-mono">.env</code>, edit <code className="font-mono">deploy.sh</code> for your host, then press Re-check.</p>
           </div>
         ) : null}
 
         <DialogFooter className="max-md:flex-col-reverse">
+          {stage === 'chat' && !canReview ? (
+            <p data-testid="prod-wizard-review-hint" className="text-xs text-muted-foreground sm:mr-auto sm:self-center">Answer the open items (at least the URL) to review the settings.</p>
+          ) : null}
+          {stage === 'summary' && !settings.url ? (
+            <p data-testid="prod-wizard-apply-hint" className="text-xs text-status-warn sm:mr-auto sm:self-center">The URL is required. Go back and give it in the chat.</p>
+          ) : null}
           {stage === 'chat' ? (
             <>
-              <Button type="button" variant="outline" className="max-md:h-11" onClick={() => onOpenChange(false)}>Cancel</Button>
-              <Button type="button" className="max-md:h-11" disabled={!ready || chat.isPending} onClick={() => setStage('summary')} data-testid="prod-wizard-review">
+              <Button type="button" variant="outline" className="max-md:h-11" onClick={() => close(false)}>Cancel</Button>
+              <Button type="button" className="max-md:h-11" disabled={!canReview || chat.isPending} onClick={() => setStage('summary')} data-testid="prod-wizard-review">
                 Review settings
               </Button>
             </>
@@ -243,7 +251,7 @@ export function ProdSetupWizard({ repo, open, onOpenChange }: { repo: string; op
             </>
           ) : null}
           {stage === 'done' ? (
-            <Button type="button" className="max-md:h-11" onClick={() => onOpenChange(false)} data-testid="prod-wizard-close">Refresh status</Button>
+            <Button type="button" className="max-md:h-11" onClick={() => onOpenChange(false)} data-testid="prod-wizard-close">Done</Button>
           ) : null}
         </DialogFooter>
       </DialogContent>

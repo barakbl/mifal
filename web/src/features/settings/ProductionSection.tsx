@@ -39,8 +39,7 @@ function ResultBadge({ result }: { result: 'ok' | 'failed' }) {
   )
 }
 
-function Missing({ status, repo }: { status: ProdStatus; repo: string }) {
-  const [wizard, setWizard] = useState(false)
+function Missing({ status, onWizard }: { status: ProdStatus; onWizard: () => void }) {
   const [mkdir, ...rest] = status.setup_steps
   const copies = rest.filter((s) => s.startsWith('cp '))
   const notes = rest.filter((s) => !s.startsWith('cp '))
@@ -56,13 +55,12 @@ function Missing({ status, repo }: { status: ProdStatus; repo: string }) {
         </div>
       </div>
       <div className="space-y-1.5">
-        <Button type="button" className="max-md:h-11" data-testid="prod-wizard-open" onClick={() => setWizard(true)}>
+        <Button type="button" className="max-md:h-11" data-testid="prod-wizard-open" onClick={onWizard}>
           <WandSparklesIcon aria-hidden />
           Set up with the wizard
         </Button>
         <p className="text-xs text-muted-foreground">A chat that reads your code, explains each production setting and saves your answers. Nothing is written until you confirm.</p>
       </div>
-      {wizard ? <ProdSetupWizard repo={repo} open={wizard} onOpenChange={setWizard} /> : null}
       <details data-testid="prod-manual">
         <summary className="cursor-pointer text-xs font-medium max-md:py-2">Set up by hand</summary>
         <ol className="mt-1.5 list-decimal space-y-2 pl-4 text-xs text-muted-foreground">
@@ -265,6 +263,8 @@ function History({ history }: { history: ProdRelease[] }) {
 export function ProductionSection({ repo }: { repo: string }) {
   const q = useQuery({ queryKey: qk.prod(repo), queryFn: () => api.getProd(repo), staleTime: 15_000, refetchOnWindowFocus: false })
   const status = q.data
+  // Lives here (not in Missing) so the "done" screen survives the section switching to Live after Apply.
+  const [wizard, setWizard] = useState(false)
   const releases = status
     ? [...new Set([
       status.current?.status === 'ok' ? status.current.release : '',
@@ -297,7 +297,7 @@ export function ProductionSection({ repo }: { repo: string }) {
           </div>
         </div>
       ) : status && status.prod === 'none' ? (
-        <Missing status={status} repo={repo} />
+        <Missing status={status} onWizard={() => setWizard(true)} />
       ) : status ? (
         <>
           <Live status={status} />
@@ -306,6 +306,7 @@ export function ProductionSection({ repo }: { repo: string }) {
           <Restore repo={repo} releases={releases} />
         </>
       ) : null}
+      {wizard ? <ProdSetupWizard repo={repo} open={wizard} onOpenChange={setWizard} /> : null}
     </SectionCard>
   )
 }

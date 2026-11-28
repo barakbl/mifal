@@ -81,7 +81,7 @@ mifal keeps `.mifal/runtime/prod/releases.json` (git-ignored, the last 200 entri
 
 ### Setup wizard
 
-When production is not set up, the section offers **Set up with the wizard** (the manual steps stay under "Set up by
+When the section reports production as not set up (status `none`, no `prod.yaml`), it offers **Set up with the wizard** (the manual steps stay under "Set up by
 hand"). The wizard is a chat:
 
 1. A read-only agent explores the repo (Dockerfile, compose, CI, `.env.example`, health and toggle routes) and lists the
@@ -93,7 +93,9 @@ hand"). The wizard is a chat:
 Apply is done by the server, not the agent (agents cannot touch this folder). It writes `prod.yaml` (keeping keys it does
 not know), adds the variable names to the repo's `env_allow`, copies `deploy.sh.example` to `deploy.sh` only when there is
 no `deploy.sh`, and git-excludes the folder. An existing `prod.yaml` is only changed after you confirm an overwrite (409
-otherwise). The chat is not stored; closing the wizard drops it.
+otherwise). The 409 overwrite path is only reachable through the API, because the wizard is only offered when there is no
+`prod.yaml`. The chat is not stored; closing the wizard drops it. Each chat turn is one read-only agent call (max 12
+turns, 5 minutes, $0.50); its run files are kept under `.mifal/runtime/prod-setup` (the last 20).
 
 Deploy and rollback are not started from the UI; `ProdService` (`server/src/mifal/prod.py`) exposes them to the verify run
 (next section).

@@ -197,6 +197,9 @@ def apply_setup(project: Project, req: ProdSetupApplyRequest) -> ProdSetupApplyR
     for name, value in (("url", s.url), ("toggles_base", s.toggles_base), ("logs", s.logs or "")):
         if value and red.text(value) != value:
             raise ProdError(f"{name} contains a secret value: keep secrets in .env and use the variable name")
+    for name in env_names_of(s):
+        if red.text(name) != name:
+            raise ProdError("a variable name looks like a secret value: give the NAME, keep the value in .env")
     repo = settings_mod.load_repo_settings(project)
     merged = list(dict.fromkeys([*repo.env_allow, *env_names_of(s)]))
     if len(merged) > 50:
