@@ -146,7 +146,10 @@ def test_a_smoke_failure_ends_the_task_failed(live, prod, svc):
     # deployed, then failed; nothing was verified before, so there is no release to roll back to: the failure policy
     # (tests/test_prod_verify_recovery.py) notes it and starts the one automatic fix run
     assert len(calls(prod)) == 1 and run.verify.recovery == "no_target" and run.verify.fix_seq is not None
-    assert board_card(live, 502)["column"] == "ready"
+    # the fix run is the task's run now; whether it still waits in Ready or the engine already started it is a race
+    card = board_card(live, 502)
+    assert card["run"]["seq"] == run.verify.fix_seq
+    assert card["column"] not in ("done", "verified", "deploying", "verifying")
     assert [e for e, _ in seen][-3:] == ["failed", "no_rollback", "fix_started"]
 
 
