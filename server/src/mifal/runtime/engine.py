@@ -23,6 +23,7 @@ from sqlmodel import Session, select
 from ..config import Project
 from ..db import IssueRow, utcnow
 from .. import profile as repo_profile
+from .. import prod_verify
 from ..graph import load_graph_file, validate_for_activation
 from ..logs import repo_context
 from ..schemas import (
@@ -32,12 +33,15 @@ from ..schemas import (
     FeedbackRef,
     IssueRef,
     MoveIssueRequest,
+    PlannerOutput,
+    PrRef,
     RunError,
     RunKind,
     RunRecord,
     RunRef,
     RunSummary,
     RuntimeStatus,
+    VerifyInfo,
     ValidationIssue,
     WorkflowGraph,
     WorkflowMeta,
@@ -84,6 +88,7 @@ from .nodes import claim_issue as claim_node_issue
 from .nodes import release_issue
 from .paths import EXPLORE_TICKET, REVIEW_JSON, RuntimePaths
 from .ports import GhIssueDetail, GitHubRateLimited, Ports
+from .verify import VerifyExecutor
 from .recovery import copy_step_folders, mark_stopped, plan_resume, recover_interrupted
 from .redact import project_redactor
 from .requests import (
@@ -234,6 +239,8 @@ class Runtime:
         #: merge stages (`merge_stage.py`): issue number -> its task (None between queueing and spawning). Queued from
         #: the merge manager's worker thread, so guarded, and spawned on the runtime's own event loop
         self._stages: dict[int, asyncio.Task[None] | None] = {}
+        #: set by the hub: Prod verify messages (`deploy_started`, ..., `approval`) go to chat
+        self.on_verify_event: Callable[[str, RunRecord], None] | None = None
         self._stages_guard = threading.Lock()
         self._loop: asyncio.AbstractEventLoop | None = None
 
@@ -576,7 +583,8 @@ class Runtime:
     def create_run(
         self, kind: RunKind, ticket: str, issue: GhIssueDetail | None = None, *, workflow_id: str | None = None,
         feedback: FeedbackRef | None = None, reset: bool = False, resume: RunRecord | None = None,
-        explore_mode: Literal["full", "verify"] | None = None,
+        explore_mode: Literal["full", "verify"] | None = None, verify: VerifyInfo | None = None,
+        issue_ref: IssueRef | None = None, pr: PrRef | None = None,
     ) -> RunRecord:
         """Write a queued run (files + index) on the workflow's CURRENT active version, snapshotted into the run
         folder. A resume reuses the old run's snapshot and workflow. Raises `WorkflowNotFound`, `WorkflowInactive` or
@@ -585,7 +593,12 @@ class Runtime:
         version: int | None = None
         graph: WorkflowGraph | None = None
         graph_text = ""
-        if kind != "explore":
+        if kind == "verify":  # no graph to snapshot: the run carries its settings (`verify`)
+            if not workflow_id or verify is None:
+                raise ValueError("a verify run needs a workflow and its VerifyInfo")
+            _, wv = self.load_active(workflow_id)
+            version = wv.version
+        elif kind != "explore":
             if resume is not None:
                 snapshot = self.paths.run_snapshot(resume.ticket, resume.seq)
                 graph = load_graph_file(snapshot)
@@ -602,9 +615,11 @@ class Runtime:
         record = RunRecord(
             ticket=ticket, seq=seq, kind=kind, workflow_id=workflow_id, workflow_version=version, created_at=now_iso(),
             limits=settings.limits, feedback=feedback, explore_mode=(explore_mode or "full") if kind == "explore" else None,
-            issue=IssueRef(number=issue.number, title=issue.title, url=issue.url) if issue else None,
-            frontier=initial_frontier(graph, kind, self.project),
+            issue=IssueRef(number=issue.number, title=issue.title, url=issue.url) if issue else issue_ref,
+            frontier=initial_frontier(graph, kind, self.project), verify=verify, pr=pr,
         )
+        if verify is not None and verify.awaiting_approval:  # Ask mode: parked until a person approves the deploy
+            record.status, record.started_at, record.waiting_since = "waiting", now_iso(), now_iso()
         plan = None
         if resume is not None:
             plan = plan_resume(resume, graph)
@@ -847,11 +862,15 @@ class Runtime:
         from .. import merge_manager
 
         held = merge_manager.active_conflict_holds(self.engine, self.index)
+        active = self.index.active()
+        deploys_paused = any(r.kind == "verify" for r in active) and prod_verify.deploys_paused(self.project)
+        verify_busy = any(r.kind == "verify" and (r.ticket, r.seq) in self._run_tasks for r in active)
         candidates = [
-            r for r in self.index.active()
+            r for r in active
             if (r.ticket, r.seq) not in self._run_tasks and not self._blocked(r, rows)
             and not (held and self._fresh_issue_run(r))
-            and not (r.ticket.isdigit() and self.merge_stage_active(int(r.ticket)))  # the stage owns the worktree
+            and not (r.kind != "verify" and r.ticket.isdigit() and self.merge_stage_active(int(r.ticket)))  # the stage owns the worktree
+            and not (r.kind == "verify" and deploys_paused and not any(s.status == "succeeded" and s.node_id == "deploy" for s in r.steps))
         ]
         wanted = min(len(candidates), room)
         if wanted <= 0:
@@ -861,13 +880,115 @@ class Runtime:
         if granted <= 0:
             return
         for record in sorted(candidates, key=lambda r: self._priority(r, rows))[:granted]:
+            if record.kind == "verify":  # one deploy at a time per repo: the train never overlaps two verifications
+                if verify_busy:
+                    self.slots.release(key)
+                    continue
+                verify_busy = True
             if not self._launch(record):
                 self.slots.release(key)  # nothing was started, so the slot goes back
+
+    # ---- prod verify (docs/prod.md) ---------------------------------------------------------
+
+    def _notify_verify(self, event: str, record: RunRecord) -> None:
+        """A Prod verify message for chat. Never raises."""
+        if self.on_verify_event is None:
+            return
+        try:
+            self.on_verify_event(event, record)
+        except Exception:  # noqa: BLE001 - a message that cannot be sent never changes the run
+            log.exception("verify event %s could not be sent", event)
+
+    def _plan_toggle(self, number: int) -> str | None:
+        """The feature toggle the task's planner chose, if any (the smoke tests then run both passes)."""
+        run = self.index.latest_for_issue(number)
+        if run is None:
+            return None
+        planners = [s for s in run.steps if s.role == "planner" and s.node_type == "agent" and s.status == "succeeded" and s.files.planner]
+        if not planners:
+            return None
+        step = max(planners, key=lambda s: s.index)
+        try:
+            raw = (self.paths.step_dir(run.ticket, run.seq, step.id) / str(step.files.planner)).read_text(encoding="utf-8")
+            plan = PlannerOutput.model_validate_json(raw)
+        except (OSError, ValueError):
+            return None
+        return plan.toggle.name if plan.toggle else None
+
+    def queue_verify(self, number: int, workflow_id: str, sha: str, pr_number: int | None = None) -> RunRecord | None:
+        """After a merge: start the task's `verify` run. None when this board does not verify (no Prod verify node, mode
+        Off, or no `.mifal/prod/`). Ask mode parks the run until `approve_deploy`."""
+        try:
+            _, version = self.load_active(workflow_id)
+        except (WorkflowNotFound, WorkflowInactive):
+            return None
+        node = prod_verify.verify_node(version.graph)
+        mode = prod_verify.get_mode(self.engine, workflow_id)
+        if node is None or mode == "off" or not prod_verify.prod_ready(self.project) or not sha:
+            return None
+        for earlier in self.index.list(ticket=str(number), limit=100):  # the same merge is never verified twice
+            if earlier.kind == "verify" and earlier.verify is not None and earlier.verify.sha == sha:
+                return self.index.load(earlier.ticket, earlier.seq)
+        latest = self.index.latest_for_issue(number)
+        info = VerifyInfo(
+            sha=sha, pr=pr_number, mode=mode, suites=list(node.suites), wait_s=node.wait_s, on_failure=node.on_failure,
+            awaiting_approval=mode == "ask", toggle=self._plan_toggle(number),
+        )
+        record = self.create_run(
+            "verify", str(number), workflow_id=workflow_id, verify=info,
+            issue_ref=latest.issue if latest else None, pr=latest.pr if latest else None,
+        )
+        if info.awaiting_approval:
+            self._notify_verify("approval", record)
+        return record
+
+    async def approve_deploy(self, number: int, seq: int | None = None) -> RunSummary:
+        """Ask mode: let the parked verify run deploy. `NotWaiting` when the task has no verify run waiting for it."""
+        record = next(
+            (r for r in prod_verify.open_verify_runs(self.index)
+             if r.ticket == str(number) and (seq is None or r.seq == seq) and r.status == "waiting"
+             and r.verify is not None and r.verify.awaiting_approval),
+            None,
+        )
+        if record is None or record.verify is None:
+            raise NotWaiting(number)
+        if self._external is not None:
+            write_request(self.paths, "approve_deploy", number=number, payload={"seq": record.seq})
+            return summarize(record.model_copy(update={"status": "queued"}))
+        record.verify.awaiting_approval = False
+        record.verify.approved_at = now_iso()
+        end_wait(record)
+        record.status = "queued"
+        save_record(self.paths, record)
+        append_event(self.paths, record.ticket, record.seq, "info", "Deploy approved")
+        self.index.upsert(record)
+        self.bus.run(record.ticket, record.seq)
+        self.bus.board()
+        self._wake.set()
+        return summarize(record)
+
+    async def cancel_verify(self, number: int, seq: int) -> RunSummary:
+        record = next((r for r in prod_verify.open_verify_runs(self.index) if r.ticket == str(number) and r.seq == seq), None)
+        if record is None:
+            raise LookupError(f"Task #{number} has no verify run {seq} in progress")
+        return await self._cancel_record(record, number, relabel=False)
+
+    def wake(self) -> None:
+        """Run the scheduler now (the settings changed: the Pause all deploys switch)."""
+        self._wake.set()
 
     def _launch(self, record: RunRecord) -> bool:
         """Start the run's executor; False when it could not start (the caller returns the slot)."""
         key = (record.ticket, record.seq)
         graph: WorkflowGraph | None = None
+        if record.kind == "verify":
+            executor: Any = VerifyExecutor(self._exec_env(), record)
+            task = asyncio.create_task(self._supervise(executor), name=f"run-{record.ticket}-{record.seq}")
+            self._executors[key] = executor
+            self._run_tasks[key] = task
+            task.add_done_callback(lambda _t, k=key: self._run_done(k))
+            self.bus.runtime()
+            return True
         if record.kind != "explore":
             try:
                 graph = load_graph_file(self.paths.run_snapshot(record.ticket, record.seq))
@@ -1002,6 +1123,9 @@ class Runtime:
             await self.close_review(req.number, CloseReviewRequest.model_validate(req.payload or {}))
         elif req.action == "close_failed" and req.number is not None:
             await self.close_failed(req.number, CloseFailedRequest.model_validate(req.payload or {}))
+        elif req.action == "approve_deploy" and req.number is not None:
+            seq = (req.payload or {}).get("seq")
+            await self.approve_deploy(req.number, seq if isinstance(seq, int) else None)
 
     async def _observer_loop(self) -> None:
         last = self.index.last_update()
@@ -1251,7 +1375,7 @@ class Runtime:
             settings=load_settings(self.project), is_paused=self.is_paused,
             comment_debounce_s=self.comment_debounce_s, watch_interval_s=self.watch_interval_s,
             git_lock=self._git_lock, baseline=self.baseline, reverify=self.maybe_reverify,
-            background=self._background,
+            background=self._background, notify=self._notify_verify,
         )
 
     def _claim_reverify(self, target: str) -> bool:

@@ -79,8 +79,64 @@ mifal keeps `.mifal/runtime/prod/releases.json` (git-ignored, the last 200 entri
 - **Restore DB backup**: runs `deploy.sh restore-backup <release>`. It overwrites the production database, so the dialog
   asks you to type the release name, and the server refuses the request unless `confirm` equals the release.
 
-Deploy and rollback are not started from the UI; `ProdService` (`server/src/mifal/prod.py`) exposes them for the workflow
-stages that follow.
+Deploy and rollback are not started from the UI; `ProdService` (`server/src/mifal/prod.py`) exposes them to the verify run
+(next section).
+
+## After merge: the verify run
+
+Prod verify runs after every merge. It deploys the merged commit, smoke-tests prod and only then is the task Done.
+
+**The Prod verify node.** The workflow editor has an **After merge** section below the End node. It holds one **Prod verify**
+node: it has no connections and sits outside the flow. Its settings:
+
+| Setting | Meaning |
+|---|---|
+| Smoke suites | Which of `api` (`smoke/api.yaml`), `flows` (`smoke/flows/*.spec.ts`) and `ticket` (`smoke/tickets/<n>.spec.ts`) run. Empty = all. |
+| Extra wait | Seconds to wait after the deploy, before the smoke tests (0 to 3600). |
+| On failure | Reserved for the failure policy (a later release). A failed verify moves the task to Failed. |
+
+Existing workflows have the section empty, so nothing changes until the node is added. The `dev` template includes it.
+
+**Autonomy (per board).** The board toolbar has a Prod verify setting: **Off** (default), **Ask before deploy** or **Auto**.
+It is kept per board in the repo's database (`prod_verify_mode:<workflow>`) and read through
+`GET/PUT /api/repos/{repo}/workflows/{workflow}/prod-verify` (`{mode, available, paused}`). A merge starts a verify run only
+when the workflow has the node, the mode is not Off and the repo has a valid `.mifal/prod/`.
+
+**The run** (`kind: verify`, `server/src/mifal/runtime/verify.py`; no workflow snapshot, the settings are on the run
+record as `verify`):
+
+1. `deploy`: `ProdService.deploy <merge commit>`. The merge commit is read from the merged PR (`merge_commit_sha`), then
+   from `origin/<base>`. The release and the prod URL go on the run, the release log gets the entry (ticket and run).
+2. After the extra wait, `smoke`: `run_smoke` with the node's suites. When the task's plan had a feature toggle, both passes
+   run (toggle Off, then On for testers). The report is `smoke.json` in the step folder. The smoke token is read from the
+   repo's `env_allow` values, then mifal's environment.
+3. `outcome`: the run succeeds, the task moves to **Done**. A failed deploy or a failed smoke test ends the run `failed` with
+   the reason `verify_failed` and the task goes to **Failed**.
+
+The steps are idempotent. A run that the server stopped is resumed on restart: a step that succeeded is not run again, and a
+deploy that the release log already shows for this run is not repeated.
+
+**Board.** After Merge come the columns **Deploying** (waiting for approval, queued or deploying), **Verifying** (smoke
+tests) and **Done** (verified). A failed verify lands in Failed with its reason. The card shows the release, the prod link
+and a link to the verify run. A task whose board mode is Off keeps today's behaviour: it stays in the merge column.
+The `/api/dashboard` runs and the run page show verify runs with a rocket icon and the release.
+
+**The merge train.** Per repo, the merge manager starts the merge of the next ready PR only when no verify run of that repo
+is queued, running or waiting for approval, and no other task's merge is in progress. A held PR shows the outcome `train`
+and the text "waiting for the train (#N verifying)". Different repos have their own train and run in parallel. Verify runs
+themselves also never overlap inside a repo. Boards without Prod verify have no train.
+
+**Ask before deploy.** The verify run is created in the waiting state and nothing is deployed. The card, the run page and a
+Telegram message have an **Approve deploy** button (`POST /api/repos/{repo}/runs/{ticket}/{seq}/approve-deploy`; 409 when
+the run is not waiting). `POST …/runs/{ticket}/{seq}/cancel` cancels a waiting or queued verify run.
+
+**Pause all deploys.** A global switch in Settings (`pause_deploys` in the global settings). While it is on, a verify run that
+has not deployed yet stays queued (a deploy that is running finishes), every board shows a banner, and clearing the switch
+lets the runs go on at once.
+
+**Telegram.** With the Telegram bot on, every allowed user gets a message for: deploy started, deploy finished, verify
+passed, verify failed, and (Ask mode) the approval request with the **Approve deploy** button. Each has the commit, the
+release, the prod URL and the link to the run page. The button works for allowed users only, like every other action.
 
 ## API
 

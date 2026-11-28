@@ -287,6 +287,30 @@ export function MergeManagerRow({ values, set }: { values: FormValues; set: (k: 
   )
 }
 
+const PAUSE_DEPLOYS_HELP =
+  'Kill switch for Prod verify: while on, no verify run deploys to production. Runs wait before the deploy (a deploy that is already running finishes) and every board shows a banner. Turn it off to let them go on.'
+
+/** Global "Pause all deploys" kill switch of Prod verify (docs/prod.md). */
+export function PauseDeploysRow({ values, set }: { values: FormValues; set: (k: string, v: string) => void }) {
+  const f = useFieldIds()
+  const on = values.pause_deploys === 'on'
+  return (
+    <SettingRow label="Pause all deploys" htmlFor={f.id} descId={f.descId} testId="row-pause-deploys" help={PAUSE_DEPLOYS_HELP}>
+      <div className="flex h-10 items-center gap-2.5 md:h-9">
+        <Switch
+          id={f.id}
+          data-testid="settings-pause-deploys"
+          aria-label="Pause all deploys"
+          aria-describedby={describedBy(f.descId, true, false)}
+          checked={on}
+          onCheckedChange={(next) => set('pause_deploys', next ? 'on' : 'off')}
+        />
+        <span className={cn('text-sm', on ? 'font-medium text-status-warn' : 'text-muted-foreground')}>{on ? 'Paused' : 'Deploys allowed'}</span>
+      </div>
+    </SettingRow>
+  )
+}
+
 const SELF_UPDATE_ITEMS = [
   { value: 'off', label: 'Off' },
   { value: 'notify', label: 'Notify' },

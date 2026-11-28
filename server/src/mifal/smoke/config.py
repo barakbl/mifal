@@ -7,6 +7,8 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from collections.abc import Collection
+
 import yaml
 from pydantic import BaseModel, Field, ValidationError
 
@@ -31,23 +33,28 @@ class ProdConfig(BaseModel):
     timeout_s: float = Field(default=15.0, gt=0)
     flow_timeout_s: float = Field(default=300.0, gt=0)
     test_timeout_s: float = Field(default=30.0, gt=0)
+    #: extra variables to read `smoke_token_env` from before mifal's own environment (a verify run passes the repo's
+    #: `env_allow` values); never read from or written to the file
+    env: dict[str, str] = Field(default_factory=dict, exclude=True)
 
     def token(self) -> str | None:
-        return self.smoke_token or os.environ.get(self.smoke_token_env) or None
+        return self.smoke_token or self.env.get(self.smoke_token_env) or os.environ.get(self.smoke_token_env) or None
 
 
 def load_prod(repo_root: Path) -> ProdConfig:
-    for p in (repo_root / ".mifal" / "prod.yaml", repo_root / "prod.yaml"):
+    for p in (repo_root / ".mifal" / "prod" / "prod.yaml", repo_root / ".mifal" / "prod.yaml", repo_root / "prod.yaml"):
         if p.is_file():
             try:
-                cfg = ProdConfig.model_validate(yaml.safe_load(p.read_text()) or {})
+                raw = yaml.safe_load(p.read_text()) or {}
+                # `.mifal/prod/prod.yaml` (docs/prod.md) writes null for what it does not set: take the defaults
+                cfg = ProdConfig.model_validate({k: v for k, v in raw.items() if v is not None} if isinstance(raw, dict) else raw)
             except (yaml.YAMLError, ValidationError) as e:
                 raise SmokeConfigError(f"{p}: {e}") from e
             if not re.match(r"^https?://[^/\s]+", cfg.url):
                 raise SmokeConfigError(f"{p}: url must be an http(s) URL, got {cfg.url!r}")
             cfg.url = cfg.url.rstrip("/")
             return cfg
-    raise SmokeConfigError(f"no prod.yaml in {repo_root} (looked in .mifal/prod.yaml and prod.yaml)")
+    raise SmokeConfigError(f"no prod.yaml in {repo_root} (looked in .mifal/prod/prod.yaml, .mifal/prod.yaml and prod.yaml)")
 
 
 @dataclass
@@ -58,7 +65,22 @@ class SmokeSuite:
     warnings: list[str] = field(default_factory=list)
 
 
-def load_suite(repo_root: Path, ticket: str | None = None) -> SmokeSuite:
+def load_suite(repo_root: Path, ticket: str | None = None, suites: Collection[str] | None = None) -> SmokeSuite:
+    """`suites` (any of "api", "flows", "ticket"; empty or None = all) narrows what runs."""
+    suite = _load_suite(repo_root, ticket)
+    if suites:
+        if "api" not in suites:
+            suite.checks = []
+        if "flows" not in suites:
+            suite.flows = []
+        if "ticket" not in suites:
+            suite.ticket_spec = None
+        if not suite.checks and not suite.flows and suite.ticket_spec is None:
+            return SmokeSuite(checks=[DEFAULT_CHECK], warnings=[*suite.warnings, f"suites {sorted(suites)} matched nothing: only the default check ran"])
+    return suite
+
+
+def _load_suite(repo_root: Path, ticket: str | None = None) -> SmokeSuite:
     smoke = repo_root / "smoke"
     if not smoke.is_dir():
         return SmokeSuite(checks=[DEFAULT_CHECK], warnings=[MINIMAL_WARNING])

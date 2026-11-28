@@ -2,12 +2,13 @@ import { cn } from '@/lib/utils'
 import { useEditorActions } from '../actions'
 import { PALETTE_MIME } from '../canvas/Canvas'
 import { useEditor } from '../lib/context'
-import { NODE_META, NODE_TYPES } from '../lib/node-meta'
+import { AFTER_MERGE_TYPES, NODE_META, NODE_TYPES } from '../lib/node-meta'
 import type { NodeType } from '@/lib/api/types'
 
 export function Palette() {
   const actions = useEditorActions()
   const hasStart = useEditor((s) => s.graph.nodes.some((n) => n.type === 'start'))
+  const hasProd = useEditor((s) => s.graph.nodes.some((n) => n.type === 'prod_verify'))
   return (
     <aside aria-label="Node palette" data-testid="palette" className="hidden w-60 shrink-0 flex-col border-r bg-background lg:flex">
       <div className="px-4 pt-4 pb-2">
@@ -17,9 +18,12 @@ export function Palette() {
       <ul className="flex min-h-0 flex-col gap-1.5 overflow-y-auto p-3">
         {NODE_TYPES.map((t: NodeType) => {
           const m = NODE_META[t]
-          const disabled = t === 'start' && hasStart
+          const disabled = (t === 'start' && hasStart) || (t === 'prod_verify' && hasProd)
           return (
             <li key={t}>
+              {t === AFTER_MERGE_TYPES[0] && (
+                <h3 className="px-1 pt-2 pb-1.5 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">After merge</h3>
+              )}
               <button
                 type="button"
                 data-testid={`palette-item-${t}`}
@@ -27,7 +31,7 @@ export function Palette() {
                 aria-disabled={disabled || undefined}
                 disabled={disabled}
                 draggable={!disabled}
-                title={disabled ? 'This workflow already has a Start node' : undefined}
+                title={disabled ? `This workflow already has a ${m.label} node` : undefined}
                 onDragStart={(e) => {
                   e.dataTransfer.setData(PALETTE_MIME, t)
                   e.dataTransfer.setData('text/plain', t)

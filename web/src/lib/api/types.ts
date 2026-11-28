@@ -1,7 +1,7 @@
 // SHARED CONTRACT — mirrors server/src/mifal/schemas.py. See docs/phase1.md §4–5 and docs/phase2.md.
 // Do not change without updating the server and the spec.
 
-export type NodeType = 'start' | 'agent' | 'check' | 'join' | 'end' | 'research' | 'review'
+export type NodeType = 'start' | 'agent' | 'check' | 'join' | 'end' | 'research' | 'review' | 'prod_verify'
 /** phase 5 (docs/research-review.md): research / ask (planner), no_changes (coder), answered (review) */
 export type Outcome = 'done' | 'pass' | 'fail' | 'research' | 'ask' | 'no_changes' | 'answered' | 'deep'
 
@@ -18,6 +18,8 @@ export const NODE_OUTCOMES: Record<NodeType, Outcome[]> = {
   end: [],
   research: ['done'],
   review: ['answered'],
+  /** the After merge section: settings only, no edges */
+  prod_verify: [],
 }
 
 /** phase 5: agent outcomes by resolved role (planner may research/ask, coder may report no_changes) */
@@ -100,7 +102,22 @@ export interface ReviewNode extends BaseNode {
   type: 'review'
   instructions: string | null
 }
-export type WorkflowNode = StartNode | AgentNode | CheckNode | JoinNode | EndNode | ResearchNode | ReviewNode
+/** smoke suites a Prod verify node can run; an empty list runs all of them */
+export type SmokeSuite = 'api' | 'flows' | 'ticket'
+export const SMOKE_SUITES: SmokeSuite[] = ['api', 'flows', 'ticket']
+/**
+ * Prod verify (docs/prod.md): the "After merge" section. After the merge stage merges a PR, a `verify` run deploys the
+ * merged commit and smoke-tests prod. Settings only: it has no edges and sits outside the flow.
+ */
+export interface ProdVerifyNode extends BaseNode {
+  type: 'prod_verify'
+  suites: SmokeSuite[]
+  /** extra wait after the deploy, before the smoke tests (seconds) */
+  wait_s: number
+  /** what to do when the verify fails (reserved: the task goes to Failed) */
+  on_failure?: string | null
+}
+export type WorkflowNode = StartNode | AgentNode | CheckNode | JoinNode | EndNode | ResearchNode | ReviewNode | ProdVerifyNode
 
 export interface WorkflowEdge {
   id: string
@@ -161,7 +178,24 @@ export type RunStatus = 'queued' | 'running' | 'waiting' | 'succeeded' | 'failed
 export type StepStatus =
   | 'pending' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted' | 'skipped'
 /** 'review' = a rerun of only the reviews on the PR branch (docs/phase2.md) */
-export type RunKind = 'issue' | 'feedback' | 'explore' | 'review'
+export type RunKind = 'issue' | 'feedback' | 'explore' | 'review' | 'verify'
+/** per-board autonomy of Prod verify: off = no deploy, ask = a person approves each deploy, auto = deploy at once */
+export type ProdVerifyMode = 'off' | 'ask' | 'auto'
+/** what a `verify` run deploys and how (RunRecord.verify) */
+export interface VerifyInfo {
+  sha: string
+  pr: number | null
+  mode: ProdVerifyMode
+  suites: SmokeSuite[]
+  wait_s: number
+  on_failure: string | null
+  awaiting_approval: boolean
+  approved_at: string | null
+  release: string
+  url: string
+  phase: 'deploy' | 'smoke' | 'outcome'
+  toggle: string | null
+}
 export type Verdict = 'approve' | 'request_changes'
 export type FindingSeverity = 'blocking' | 'should_fix' | 'nice_to_have'
 export type AgentRole = 'planner' | 'coder' | 'reviewer' | 'explorer' | 'researcher' | 'repairer' | 'retro' | 'librarian' | 'orchestrator'
@@ -422,6 +456,8 @@ export interface RunRecord {
   setup?: SetupRecord | null
   repairs?: Record<string, number>
   retro?: RetroRecord | null
+  /** `verify` runs only (docs/prod.md) */
+  verify?: VerifyInfo | null
 }
 
 export type RunEventType =
@@ -501,10 +537,12 @@ export interface RunSummary {
   risk?: Risk | null
   waiting_step?: string | null
   waited_ms?: number
+  /** `verify` runs: the commit, release and prod link */
+  verify?: VerifyInfo | null
 }
 
 /** phase 5: 'review' = every User review node of the workflow in one column */
-export type BoardColumnKind = 'backlog' | 'ready' | 'node' | 'group' | 'review' | 'done' | 'failed'
+export type BoardColumnKind = 'backlog' | 'ready' | 'node' | 'group' | 'review' | 'done' | 'deploying' | 'verifying' | 'verified' | 'failed'
 export interface BoardColumn {
   id: string // "backlog" | "ready" | "node:<id>" | "group:<join id>" | "review" | "done" | "failed"
   kind: BoardColumnKind
@@ -588,12 +626,26 @@ export interface BoardCard {
   merge_state?: MergeOutcomeKind | null
   /** merge stage: what it is doing, or why it failed (shown next to the merge badge) */
   merge_detail?: string | null
+  /** Prod verify: the card's verify run after the merge (release, prod link, waiting for approval) */
+  verify?: CardVerify | null
+}
+
+/** the card's Prod verify run (docs/prod.md) */
+export interface CardVerify {
+  seq: number
+  status: RunStatus
+  phase: 'deploy' | 'smoke' | 'outcome'
+  awaiting_approval: boolean
+  release: string
+  url: string
+  sha: string
+  error: RunError | null
 }
 
 export type MergeMethod = 'merge' | 'squash' | 'rebase'
 export type MergeRule = 'auto' | 'review'
 export type MergeOutcomeKind =
-  | 'merged' | 'needs_review' | 'conflict' | 'resolving' | 'checks' | 'pending' | 'blocked' | 'behind' | 'draft' | 'unknown' | 'error' | 'merging' | 'merge_failed' | 'sha_mismatch'
+  | 'merged' | 'needs_review' | 'conflict' | 'resolving' | 'checks' | 'pending' | 'blocked' | 'behind' | 'draft' | 'unknown' | 'error' | 'merging' | 'merge_failed' | 'sha_mismatch' | 'train'
 export interface MergeRules {
   method: MergeMethod
   levels: Record<RiskLevel, MergeRule>
@@ -644,6 +696,17 @@ export interface Board {
   synced_at: string | null
   /** the merge manager is on (global setting); absent = off */
   merge_enabled?: boolean
+  /** the workflow has a Prod verify node, the board's autonomy setting and the global Pause all deploys switch */
+  prod_verify?: boolean
+  prod_verify_mode?: ProdVerifyMode
+  deploys_paused?: boolean
+}
+
+export interface ProdVerifySettings {
+  mode: ProdVerifyMode
+  /** the workflow has a Prod verify node and the repo has `.mifal/prod/` */
+  available: boolean
+  paused: boolean
 }
 
 export interface IssueComment { author: string | null; body: string; created_at: string }
@@ -880,6 +943,8 @@ export interface GlobalSettings {
   chat: ChatSettings
   /** the board merge manager; off by default (it merges PRs on GitHub) */
   merge_manager: boolean
+  /** kill switch: while on, no verify run deploys; runs wait before the deploy */
+  pause_deploys?: boolean
   /** this machine's name when several mifal nodes share a repo; '' = one node, no claiming */
   node_name: string
   /** issue authors (GitHub login or email) whose Ready tasks a node takes by itself */
@@ -1439,6 +1504,8 @@ export interface DashRun {
   billing: 'api' | 'subscription' | null
   error_reason: string | null
   pr: DashPr | null
+  /** `verify` runs: the release that was deployed */
+  release?: string | null
   steps: DashStep[]
 }
 export interface DashWorkflow { id: string | null; name: string; color: string }

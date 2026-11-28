@@ -4,6 +4,7 @@ import { ReactFlowProvider } from '@xyflow/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeList, makeRepo, renderApp, stubMatchMedia } from '@/features/repos/testUtils'
 import { api } from '@/lib/api/client'
+import type { WorkflowNode } from '@/lib/api/types'
 import { EditorStoreContext, ViewContext } from '../lib/context'
 import { phase5Graph, sampleAgents } from '../model/fixtures'
 import { createEditorStore } from '../model/store'
@@ -226,5 +227,51 @@ describe('inspector: reviewer web access', () => {
   it('is disabled in the read-only view', async () => {
     setupAgent('n_code', 'agent-reviewer.md', true)
     expect(await screen.findByTestId('inspector-allow-curl')).toHaveAttribute('aria-disabled', 'true')
+  })
+})
+
+describe('inspector: Prod verify node (After merge)', () => {
+  function setupProd() {
+    const graph = phase5Graph()
+    graph.nodes.push({ id: 'n_pv', type: 'prod_verify', name: 'Prod verify', position: { x: 900, y: 600 }, suites: [], wait_s: 0, on_failure: null })
+    const store = createEditorStore(graph)
+    store.getState().selectNode('n_pv')
+    renderApp(
+      <EditorStoreContext.Provider value={store}>
+        <ReactFlowProvider><InspectorBody /></ReactFlowProvider>
+      </EditorStoreContext.Provider>,
+      { path: '/r/widgets/workflows/dev', route: '/r/:repo/workflows/:id' },
+    )
+    return { store, node: () => store.getState().graph.nodes.find((n) => n.id === 'n_pv') as Extract<WorkflowNode, { type: 'prod_verify' }> }
+  }
+
+  it('explains the node, lists every suite checked and has no connections section', async () => {
+    setupProd()
+    expect(await screen.findByTestId('prod-verify-help')).toHaveTextContent(/deploys the merged commit/)
+    for (const s of ['api', 'flows', 'ticket']) expect(screen.getByTestId(`inspector-suite-${s}`)).toBeChecked()
+    expect(screen.getByTestId('inspector-failure-policy')).toBeDisabled()
+    expect(screen.queryByRole('region', { name: /connections/i })).not.toBeInTheDocument()
+  })
+
+  it('unchecking a suite keeps the rest, checking them all again means "all" (empty list)', async () => {
+    const { node } = setupProd()
+    const user = userEvent.setup()
+    await user.click(await screen.findByTestId('inspector-suite-flows'))
+    expect(node().suites).toEqual(['api', 'ticket'])
+    expect(screen.getByTestId('inspector-suite-flows')).not.toBeChecked()
+    await user.click(screen.getByTestId('inspector-suite-flows'))
+    expect(node().suites).toEqual([])
+  })
+
+  it('edits the extra wait and keeps it within 0..3600', async () => {
+    const { node } = setupProd()
+    const user = userEvent.setup()
+    const wait = await screen.findByTestId('inspector-wait-s')
+    await user.clear(wait)
+    await user.type(wait, '45')
+    expect(node().wait_s).toBe(45)
+    await user.clear(wait)
+    await user.type(wait, '99999')
+    expect(node().wait_s).toBe(3600)
   })
 })

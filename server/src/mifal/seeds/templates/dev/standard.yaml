@@ -28,6 +28,7 @@ nodes:
   - {id: n_ask, type: review, name: Planner questions, position: {x: 448, y: 480}, instructions: null}
   - {id: n_verify, type: review, name: Verify task, position: {x: 896, y: 260}, instructions: null}
   - {id: n_end, type: end, name: Done, position: {x: 3584, y: 144}, final_label: "mifal:done"}
+  - {id: n_prod_verify, type: prod_verify, name: Prod verify, position: {x: 3584, y: 400}, suites: [], wait_s: 0, on_failure: null}
 edges:
   - {id: e_start_plan, source: n_start, target: n_plan, outcome: done, label: null, max_retries: null}
   - {id: e_plan_code, source: n_plan, target: n_code, outcome: done, label: "mifal:coding", max_retries: null}

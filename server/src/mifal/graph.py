@@ -85,10 +85,16 @@ def validate_graph(
     if starts:
         reach = reachable_from(graph, [s.id for s in starts])
         for n in graph.nodes:
-            if n.id not in reach:
+            if n.id not in reach and n.type != "prod_verify":  # the After merge section sits outside the flow
                 push("warning", "unreachable", f'"{n.name or "Unnamed"}" is not reachable from Start.', n.id)
     if graph.nodes and not any(n.type == "end" for n in graph.nodes):
         push("warning", "no-end", "No End node: issues will never finish.")
+
+    # 2b. Prod verify: one node, settings only (it has no connections)
+    prod_nodes = [n for n in graph.nodes if n.type == "prod_verify"]
+    if len(prod_nodes) > 1:
+        for n in prod_nodes:
+            push("error", "multiple-prod-verify", f"A workflow can only have one Prod verify node (found {len(prod_nodes)}).", n.id)
 
     # 3. names unique + non-empty
     by_name: dict[str, list[WorkflowNode]] = defaultdict(list)
@@ -143,6 +149,10 @@ def validate_graph(
         tgt = node_by_id.get(e.target)
         if src is None or tgt is None:
             push("error", "dangling-edge", "Connection points to a node that no longer exists.", edge_id=e.id)
+            continue
+        if src.type == "prod_verify" or tgt.type == "prod_verify":
+            node = src if src.type == "prod_verify" else tgt
+            push("error", "prod-verify-edge", f'"{node.name}" is in the After merge section and cannot have connections.', node.id, e.id)
             continue
         if src.type == "end":
             push("error", "end-output", f'End node "{src.name}" cannot have outgoing connections.', src.id, e.id)

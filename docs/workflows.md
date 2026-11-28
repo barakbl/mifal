@@ -140,6 +140,16 @@ example `barakbl-laptop`); empty means a single node and nothing below applies.
 - Concurrency: the repo cap (`max_concurrent`) and the global cap are shared by all workflows of a repo. Scheduler
   order across workflows: queue position (one repo-wide Ready order), then ready_since.
 
+## After merge: the Prod verify node
+
+The editor has an **After merge** section below the End node with one `prod_verify` node (`suites`, `wait_s`, `on_failure`).
+It is a settings-only node: it has no edges, it is not reachable from Start, and the validator allows at most one (rule
+`multiple-prod-verify`) and no connections (`prod-verify-edge`). After the merge stage merges a PR, a `verify` run uses its
+settings to deploy and smoke-test the merged commit; see `docs/prod.md` for the run, the board columns **Deploying**,
+**Verifying** and **Done**, the per-board autonomy (Off / Ask before deploy / Auto), the merge train and the global
+**Pause all deploys** switch. The columns appear on a board once its mode is not Off. A new built-in node type breaks the
+fixed-list tests (the `dev` template now has 18 nodes). Existing workflows are not rewritten: add the node from the palette.
+
 ## Run an agent node only when some paths change (`paths`, issue #25)
 
 An agent node may set `paths: ["web/**"]` (optional list of git pathspec globs; the editor's node panel calls it "Run

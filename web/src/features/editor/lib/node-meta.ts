@@ -1,4 +1,4 @@
-import { Bot, Flag, FlaskConical, Merge, MessageSquareMore, Play, ShieldCheck, Wrench, type LucideIcon } from 'lucide-react'
+import { Bot, Flag, FlaskConical, Merge, MessageSquareMore, Play, Rocket, ShieldCheck, Wrench, type LucideIcon } from 'lucide-react'
 import type { CheckKind, NodeType, Outcome, StepNodeType } from '@/lib/api/types'
 
 export interface NodeMeta {
@@ -56,6 +56,12 @@ export const NODE_META: Record<NodeType, NodeMeta> = {
     stripe: 'bg-node-review', tile: 'bg-node-review/15 text-node-review', text: 'text-node-review',
     selected: 'border-node-review ring-node-review/25', cssVar: 'var(--node-review)',
   },
+  prod_verify: {
+    label: 'Prod verify', icon: Rocket,
+    description: 'After the merge: deploys the merged commit and smoke-tests prod, then the task is Done.',
+    stripe: 'bg-node-prod', tile: 'bg-node-prod/15 text-node-prod', text: 'text-node-prod',
+    selected: 'border-node-prod ring-node-prod/25', cssVar: 'var(--node-prod)',
+  },
 }
 
 /** Run steps include the synthetic Repair step, which has no editor node. */
@@ -74,7 +80,12 @@ export const CHECK_KIND_LABEL: Record<CheckKind, string> = { test: 'Test', lint:
 /** Canvas subtitle of a check node that follows the repo profile: "Test · profile". */
 export const checkKindSubtitle = (kind: CheckKind): string => `${CHECK_KIND_LABEL[kind]} · profile`
 
-export const NODE_TYPES: NodeType[] = ['start', 'agent', 'check', 'join', 'end', 'research', 'review']
+export const NODE_TYPES: NodeType[] = ['start', 'agent', 'check', 'join', 'end', 'research', 'review', 'prod_verify']
+
+/** Node types a workflow holds once: adding a second one is refused (the palette entry is disabled). */
+export const SINGLE_NODE_TYPES: NodeType[] = ['start', 'prod_verify']
+/** The "After merge" section of the editor: nodes that sit outside the flow and have no connections. */
+export const AFTER_MERGE_TYPES: NodeType[] = ['prod_verify']
 
 export const OUTCOME_COLOR: Record<Outcome, string> = {
   pass: 'var(--node-start)',

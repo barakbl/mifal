@@ -11,10 +11,11 @@ from typing import TYPE_CHECKING
 
 from ..envvars import parse_dotenv
 from ..home import load_global_settings
-from ..schemas import ChatServiceStatus, ChatStatus
+from ..schemas import ChatServiceStatus, ChatStatus, RunRecord
 from . import telegram as telegram_mod
 from .base import ChatService, register_service, registered_services
-from .core import ChatController
+from .base import Reply
+from .core import ChatController, verify_reply
 
 if TYPE_CHECKING:
     from ..hub import Hub
@@ -68,6 +69,7 @@ class ChatManager:
         #: the connection test run once after a service starts (it learns the bot's @username)
         self._checks: dict[str, asyncio.Task[None]] = {}
         self._lock = asyncio.Lock()
+        self._loop: asyncio.AbstractEventLoop | None = None
 
     def _env(self) -> dict[str, str]:
         return load_chat_env(self.hub.home.root)
@@ -82,6 +84,7 @@ class ChatManager:
     async def reload(self) -> None:
         """Make the running services match the settings and env (start, stop or restart on a new token)."""
         async with self._lock:
+            self._loop = asyncio.get_running_loop()
             env = self._env()
             self._errors.clear()
             for name, factory in registered_services().items():
@@ -138,6 +141,27 @@ class ChatManager:
                 except Exception:  # noqa: BLE001
                     log.exception("chat service %s did not stop cleanly", name)
             self._running.clear()
+
+    def notify_verify(self, repo_id: str, event: str, record: RunRecord) -> None:
+        """A Prod verify message (deploy started / finished, verify passed / failed, approval request) to every allowed
+        person on every running service. Callable from any thread; never raises."""
+        loop = self._loop
+        if loop is None or not self._running:
+            return
+        try:
+            reply = verify_reply(self.hub, repo_id, event, record)
+        except Exception:  # noqa: BLE001 - a message that cannot be built is not worth failing a run
+            log.exception("could not build the verify message")
+            return
+        loop.call_soon_threadsafe(lambda: loop.create_task(self._broadcast(reply)))
+
+    async def _broadcast(self, reply: Reply) -> None:
+        for name, service in list(self._running.items()):
+            for chat_id in sorted(self._allowed(name)):
+                try:
+                    await service.send_buttons(chat_id, reply)
+                except Exception as exc:  # noqa: BLE001 - one unreachable chat must not stop the others
+                    log.warning("chat %s: could not notify %s: %s", name, chat_id, type(exc).__name__)
 
     def status(self) -> ChatStatus:
         env = self._env()

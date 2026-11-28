@@ -17,7 +17,7 @@ from ..home import home_engine
 from ..hub import RepoNotFound, RepoUnavailable
 from ..runtime.engine import WorkflowInactive
 from ..runtime.ports import GitHubError
-from ..schemas import BoardCard, CreateIssueRequest, RunSummary
+from ..schemas import BoardCard, CreateIssueRequest, RunRecord, RunSummary
 from ..settings import get_setting, set_setting
 from .base import Button, IncomingMessage, Reply
 
@@ -38,7 +38,44 @@ HELP = """mifal chat: tap the buttons of /start, or use the commands:
 /help - this text"""
 
 MAX_LIST = 15
+_VERIFY_TITLES = {
+    "deploy_started": "🚀 Deploy started",
+    "deploy_finished": "📦 Deploy finished",
+    "passed": "✅ Verify passed",
+    "failed": "❌ Verify failed",
+    "approval": "🛑 Approve deploy?",
+}
 EXIT = Button("⬅️ Exit", "m")
+
+
+def verify_reply(hub: Hub, repo_id: str, event: str, record: RunRecord) -> Reply:
+    """The Telegram message for a Prod verify event: what happened, links to the run and the prod site, and (Ask mode)
+    an Approve deploy button."""
+    from ..home import load_global_settings
+
+    info = record.verify
+    title = record.issue.title if record.issue else ""
+    lines = [f"{_VERIFY_TITLES.get(event, 'Prod verify')}", f"#{record.ticket} {title}".strip()]
+    if info is not None:
+        lines.append(f"Commit {info.sha[:7]}" + (f" · release {info.release}" if info.release else ""))
+    if event == "deploy_finished" and record.steps:
+        step = next((s for s in reversed(record.steps) if s.node_id == "deploy"), None)
+        if step is not None and step.summary:
+            lines.append(step.summary)
+    if event == "failed" and record.error is not None:
+        lines.append(record.error.message[:300])
+    if event == "approval":
+        lines.append("Ask mode: nothing is deployed until you approve.")
+    if info is not None and info.url:
+        lines.append(f"Prod: {info.url}")
+    settings = load_global_settings(hub.home)
+    host = "localhost" if settings.host in ("0.0.0.0", "127.0.0.1", "::") else settings.host
+    lines.append(f"Run: http://{host}:{settings.port}/r/{repo_id}/runs/{record.ticket}/{record.seq}")
+    data = f"d:{repo_id}:{record.ticket}:{record.seq}"
+    buttons = ()
+    if event == "approval" and len(data.encode()) <= 64:
+        buttons = _rows([Button("🚀 Approve deploy", data)])
+    return Reply("\n".join(lines), buttons)
 
 
 def _rows(*rows: list[Button]) -> tuple[tuple[Button, ...], ...]:
@@ -225,6 +262,8 @@ class ChatController:
             return await self._confirm(msg, number, args[1])
         if kind == "a" and len(args) == 2 and number is not None:
             return await self._action(msg, number, args[1])
+        if kind == "d" and len(args) == 3:
+            return await self._approve_deploy(args[0], args[1], args[2])
         if kind == "g" and not arg:
             ctx = self._ctx(msg)
             if not merge_manager.enabled(ctx.project):
@@ -238,6 +277,20 @@ class ChatController:
         if kind == "h":
             return self._exit(HELP)
         return await self._menu(msg)  # "m", or a stale/unknown button
+
+    async def _approve_deploy(self, repo_id: str, ticket: str, seq: str) -> Reply:
+        """The Approve deploy button of a Prod verify approval message (Ask mode)."""
+        from ..runtime.engine import NotWaiting
+
+        number, run = _int(ticket), _int(seq)
+        ctx = self.hub.get(repo_id)
+        if number is None or run is None or ctx.runtime is None:
+            return self._exit("That deploy cannot be approved from here.")
+        try:
+            await ctx.runtime.approve_deploy(number, run)  # type: ignore[attr-defined]
+        except NotWaiting:
+            return self._exit(f"🚀 Deploy of #{number}\n\nNothing to approve: it was approved or cancelled already.")
+        return self._exit(f"🚀 Deploy approved\n\n#{number} is deploying.")
 
     async def _repos_screen(self, msg: IncomingMessage, arg: str) -> Reply:
         repos = self.hub.summaries().repos

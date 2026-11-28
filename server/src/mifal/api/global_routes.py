@@ -200,6 +200,9 @@ async def put_settings(body: GlobalSettings, request: Request) -> GlobalSettings
     hub.slots.notify()  # a larger global cap lets waiting repos start now, not on their next tick
     for ctx in hub.contexts():
         ctx.bus.runtime()
+        ctx.bus.board()  # the paused banner
+        if ctx.runtime is not None:
+            ctx.runtime.wake()  # clearing "Pause all deploys" releases the verify runs it held
     hub.bus.repos()
     await hub.chat.reload()  # the Telegram toggle takes effect now
     return saved

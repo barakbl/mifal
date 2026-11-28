@@ -51,6 +51,10 @@ function useSubtitle(node: FlowNode['data']['node']): { text: string; muted?: bo
     }
     case 'review':
       return { text: 'Waits for you' }
+    case 'prod_verify': {
+      const suites = node.suites.length ? node.suites.join(' + ') : 'all suites'
+      return { text: `${suites}${node.wait_s ? ` · wait ${node.wait_s}s` : ''}` }
+    }
   }
 }
 
@@ -150,7 +154,16 @@ function WorkflowNodeCardImpl({ id, data, selected }: NodeProps<FlowNode>) {
     >
       {diff && <DiffBadge mark={diff} />}
 
-      {node.type !== 'start' && (
+      {node.type === 'prod_verify' && !collapsed && (
+        <span
+          data-testid="after-merge-label"
+          className="absolute -top-6 left-1 text-[11px] font-semibold tracking-wide text-node-prod uppercase"
+        >
+          After merge
+        </span>
+      )}
+
+      {node.type !== 'start' && node.type !== 'prod_verify' && (
         <Handle
           id="in"
           type="target"

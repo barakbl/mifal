@@ -128,6 +128,9 @@ class RuntimeLike(Protocol):
 
     async def retry_issue(self, number: int, mode: str, from_seq: int | None = None) -> RunSummary: ...
     async def rerun_reviews(self, number: int) -> RunSummary: ...
+    async def approve_deploy(self, number: int, seq: int | None = None) -> RunSummary: ...
+    async def cancel_verify(self, number: int, seq: int) -> RunSummary: ...
+    def wake(self) -> None: ...
 
     async def answer_review(
         self, number: int, req: AnswerReviewRequest, *, source: str = "ui", author: str | None = None
@@ -368,6 +371,28 @@ def list_runs(
     ticket: Annotated[str | None, Query(pattern=TICKET_PATTERN)] = None,
 ) -> list[RunSummary]:
     return _runtime(request).index.list(ticket=ticket)
+
+
+@router.post("/runs/{ticket}/{seq}/approve-deploy")
+async def approve_deploy(ticket: TicketParam, seq: SeqParam, request: Request) -> RunSummary:
+    """Ask mode: the verify run waits for this before it deploys (docs/prod.md)."""
+    if not ticket.isdigit():
+        raise HTTPException(404, "only a task's verify run can be approved")
+    try:
+        return await _runtime(request).approve_deploy(int(ticket), seq)
+    except NotWaiting as exc:
+        raise ApiError(409, "This run is not waiting for a deploy approval", "not_waiting") from exc
+
+
+@router.post("/runs/{ticket}/{seq}/cancel")
+async def cancel_verify(ticket: TicketParam, seq: SeqParam, request: Request) -> RunSummary:
+    """Cancel a verify run that is waiting, queued or running (a task's own run is cancelled through the task)."""
+    if not ticket.isdigit():
+        raise HTTPException(404, "only a task's verify run can be cancelled here")
+    try:
+        return await _runtime(request).cancel_verify(int(ticket), seq)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
 
 
 @router.get("/runs/{ticket}/{seq}")

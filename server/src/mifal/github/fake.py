@@ -7,6 +7,7 @@ disk (browser e2e tests and pytest edit it from outside) and rewritten atomicall
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import threading
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -390,6 +391,7 @@ class FakeGitHub:
                 raise GitHubError(f"GitHub returned HTTP 409 for PUT pulls/{number}/merge: Head branch was modified")
             pr.state = "merged"
             pr.merged_at = _now()
+            pr.merge_commit_sha = hashlib.sha1(f"merge:{number}:{pr.head_sha}".encode()).hexdigest()  # noqa: S324
 
     def close_pr(self, number: int) -> None:
         self._set_pr_state(number, "closed")

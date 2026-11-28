@@ -178,6 +178,19 @@ describe('GlobalSettingsPage', () => {
     expect((m.saveGlobalSettings.mock.calls[0][0] as GlobalSettings).merge_manager).toBe(true)
   })
 
+  it('has a Pause all deploys switch (off by default) and saves it on', async () => {
+    m.saveGlobalSettings.mockImplementation(async (b: GlobalSettings) => b)
+    renderApp(<GlobalSettingsPage />, { path: '/settings', route: '/settings' })
+    const sw = await screen.findByRole('switch', { name: 'Pause all deploys' })
+    expect(sw).not.toBeChecked()
+    await userEvent.click(sw)
+    expect(sw).toBeChecked()
+    expect(screen.getByText('Paused')).toBeInTheDocument()
+    await userEvent.click(screen.getByTestId('settings-save'))
+    await waitFor(() => expect(m.saveGlobalSettings).toHaveBeenCalled())
+    expect((m.saveGlobalSettings.mock.calls[0][0] as GlobalSettings).pause_deploys).toBe(true)
+  })
+
   it('saves the node name and the auto-take authors, and refuses a bad node name', async () => {
     m.saveGlobalSettings.mockImplementation(async (b: GlobalSettings) => b)
     renderApp(<GlobalSettingsPage />, { path: '/settings', route: '/settings' })

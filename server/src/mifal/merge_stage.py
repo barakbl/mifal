@@ -388,9 +388,35 @@ class MergeStage:
     # ---- the end ---------------------------------------------------------------------------
 
     async def _succeed(self, outcome: MergeOutcome) -> None:
+        await self._start_verify()  # first: its step save must not overwrite the final "succeeded" record
         self._save(status="succeeded", detail=outcome.detail)
         mm.remember_outcomes(self.engine, [outcome])
         self.rt.bus.board(self.req.workflow_id)
+
+    async def _start_verify(self) -> None:
+        """Prod verify (docs/prod.md): the merge is done, so the task's `verify` run deploys the merge commit. Does
+        nothing for a board without a Prod verify node, with the mode Off, or a repo without `.mifal/prod/`. The merge
+        has happened whatever goes wrong here, so a failure is logged, never raised."""
+        try:
+            sha = await self._merge_sha()
+            record = self.rt.queue_verify(self.req.number, self.req.workflow_id, sha, self.req.pr)  # on the loop: it wakes the scheduler
+            if record is not None:
+                self._step("Verify", "succeeded", f"Prod verify queued (run {record.seq}).")
+        except Exception:  # noqa: BLE001
+            log.exception("merge: could not start the Prod verify run of #%s", self.req.number)
+
+    async def _merge_sha(self) -> str:
+        """The commit the merge made on the base branch; falls back to the base branch's tip, then the PR head."""
+        pr = await asyncio.to_thread(self.hub.get_pr, self.req.pr)  # type: ignore[union-attr]
+        if pr.merge_commit_sha:
+            return pr.merge_commit_sha
+        if self.git is not None:
+            try:
+                await asyncio.to_thread(self.git.fetch, pr.base)
+                return str(await asyncio.to_thread(self.git.rev_parse, f"origin/{pr.base}"))
+            except GitError as exc:
+                log.warning("merge: could not read the merge commit of PR #%s: %s", self.req.pr, exc)
+        return self.pushed_head or pr.head_sha or self.req.head
 
     async def _fail(self, failure: StageFailed) -> None:
         req = self.req

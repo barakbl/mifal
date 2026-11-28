@@ -107,6 +107,9 @@ class StubRuntime:
         if name in self.errors:
             raise self.errors[name]
 
+    def wake(self) -> None:
+        self.calls.append(("wake", None))
+
     async def sync_now(self) -> RuntimeStatus:
         self.calls.append(("sync", None))
         return self.status()

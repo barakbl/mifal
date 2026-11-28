@@ -24,6 +24,7 @@ import { WorkflowTypeIcon } from '@/lib/workflow-style'
 import { ReviewPanel } from '@/features/review/ReviewPanel'
 import { RerunReviewsConfirm } from '@/features/runs/RerunReviewsDialog'
 import { BoardBanners } from './Banners'
+import { DeploysPausedBanner } from './prodVerify'
 import { BoardColumnView, DragCtx, type DragState } from './BoardColumn'
 import { BoardSkeleton } from './BoardSkeleton'
 import { BoardToolbar } from './BoardToolbar'
@@ -389,6 +390,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
           <BoardCtx.Provider value={ctxValue}>
             <BoardToolbar board={board} summary={summary} />
             <BoardBanners runtime={board.runtime} />
+            {board.deploys_paused && <DeploysPausedBanner />}
             {needsWorkflow ? (
               <div className="min-h-0 flex-1 overflow-y-auto"><Onboarding runtime={board.runtime} /></div>
             ) : isMobile ? (

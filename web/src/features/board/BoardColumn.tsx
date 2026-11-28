@@ -1,7 +1,7 @@
 import { createContext, memo, useContext, useMemo, useState } from 'react'
 import { useDraggable, useDroppable } from '@dnd-kit/core'
 import {
-  BanIcon, CircleCheckIcon, CircleXIcon, FilterIcon, InboxIcon, MergeIcon, SearchIcon, ZapIcon, XIcon, type LucideIcon,
+  BanIcon, CircleCheckIcon, CircleXIcon, FilterIcon, InboxIcon, MergeIcon, RocketIcon, SearchIcon, ShieldCheckIcon, ZapIcon, XIcon, type LucideIcon,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -30,6 +30,9 @@ export function columnLook(c: Pick<ColumnT, 'kind' | 'node_type'>): ColumnLook {
     case 'backlog': return { icon: InboxIcon, text: 'text-muted-foreground', stripe: 'bg-muted-foreground/40', chip: 'bg-muted-foreground', tile: 'bg-foreground/10 text-foreground' }
     case 'ready': return { icon: ZapIcon, text: 'text-status-idle', stripe: 'bg-status-idle', chip: 'bg-status-idle', tile: 'bg-status-idle/15 text-status-idle' }
     case 'done': return { icon: CircleCheckIcon, text: 'text-status-ok', stripe: 'bg-status-ok', chip: 'bg-status-ok', tile: 'bg-status-ok/15 text-status-ok' }
+    case 'deploying': return { icon: RocketIcon, text: 'text-node-prod', stripe: 'bg-node-prod', chip: 'bg-node-prod', tile: 'bg-node-prod/15 text-node-prod' }
+    case 'verifying': return { icon: ShieldCheckIcon, text: 'text-node-prod', stripe: 'bg-node-prod', chip: 'bg-node-prod', tile: 'bg-node-prod/15 text-node-prod' }
+    case 'verified': return { icon: CircleCheckIcon, text: 'text-status-ok', stripe: 'bg-status-ok', chip: 'bg-status-ok', tile: 'bg-status-ok/15 text-status-ok' }
     case 'failed': return { icon: CircleXIcon, text: 'text-status-fail', stripe: 'bg-status-fail', chip: 'bg-status-fail', tile: 'bg-status-fail/15 text-status-fail' }
     case 'review': return { icon: NODE_META.review.icon, text: NODE_META.review.text, stripe: NODE_META.review.stripe, chip: NODE_META.review.stripe, tile: NODE_META.review.tile }
     case 'group': return { icon: MergeIcon, text: NODE_META.join.text, stripe: NODE_META.join.stripe, chip: NODE_META.join.stripe, tile: NODE_META.join.tile }
@@ -47,6 +50,9 @@ const EMPTY: Record<ColumnT['kind'], { title: string; body: string }> = {
   group: { title: 'No issues here', body: 'Issues show up while the workflow works on them.' },
   review: { title: 'Nothing waiting for you', body: 'Runs that need an answer or a check land here.' },
   done: { title: 'Nothing delivered yet', body: 'Issues with an open pull request land here.' },
+  deploying: { title: 'Nothing deploying', body: 'Merged tasks land here while their release goes out, or wait for your approval.' },
+  verifying: { title: 'Nothing being verified', body: 'Tasks show here while the smoke tests run against prod.' },
+  verified: { title: 'Nothing verified yet', body: 'Tasks are Done once their release passed the smoke tests.' },
   failed: { title: 'No failures', body: 'Failed and cancelled runs show up here.' },
 }
 

@@ -15,7 +15,7 @@ from .. import board as board_mod
 from .. import checks, graph, templates
 from .. import home as home_mod
 from ..db import IssueRow
-from .. import merge_manager
+from .. import merge_manager, prod_verify
 from .. import settings as settings_mod
 from ..draft_chat import DraftChatError, run_draft_chat
 from ..grill import GrillError, run_finish, run_questions, run_research
@@ -48,6 +48,8 @@ from ..schemas import (
     GrillResearchResponse,
     MergeRequest,
     MergeRules,
+    ProdVerifyModeBody,
+    ProdVerifySettings,
     MergeRunResult,
     MoveIssueRequest,
     ReviewedRequest,
@@ -407,6 +409,36 @@ def put_merge_rules(workflow_id: WorkflowParam, body: MergeRules, request: Reque
     merge_manager.set_rules(ctx.engine, workflow_id, body)
     gh = ctx.runtime.ports.github if ctx.runtime is not None else None
     return merge_manager.get_rules(ctx.engine, workflow_id, merge_manager.viewer_login(gh))
+
+
+def _prod_verify_settings(ctx: RepoContext, workflow_id: str) -> ProdVerifySettings:
+    try:
+        graph = ctx.workflows.active(workflow_id)
+    except WorkflowNotFound:
+        graph = None
+    has_node = prod_verify.verify_node(graph.graph if graph is not None else None) is not None
+    return ProdVerifySettings(
+        mode=prod_verify.get_mode(ctx.engine, workflow_id),
+        available=has_node and prod_verify.prod_ready(ctx.project),
+        paused=prod_verify.deploys_paused(ctx.project),
+    )
+
+
+@router.get("/workflows/{workflow_id}/prod-verify")
+def get_prod_verify(workflow_id: WorkflowParam, request: Request) -> ProdVerifySettings:
+    """The board's Prod verify autonomy (Off / Ask before deploy / Auto), docs/prod.md."""
+    ctx = ctx_of(request)
+    ctx.workflows.meta(workflow_id)  # 404
+    return _prod_verify_settings(ctx, workflow_id)
+
+
+@router.put("/workflows/{workflow_id}/prod-verify")
+def put_prod_verify(workflow_id: WorkflowParam, body: ProdVerifyModeBody, request: Request) -> ProdVerifySettings:
+    ctx = ctx_of(request)
+    ctx.workflows.meta(workflow_id)  # 404
+    prod_verify.set_mode(ctx.engine, workflow_id, body.mode)
+    ctx.bus.board(workflow_id)
+    return _prod_verify_settings(ctx, workflow_id)
 
 
 @router.post("/issues/{number}/reviewed")

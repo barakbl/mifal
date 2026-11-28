@@ -214,3 +214,47 @@ def test_parallel_groups_ignore_fanout_with_different_joins_or_checks():
     f.edges = [e for e in f.edges if e.id != "j2"]  # r2 no longer reaches the join
     assert parallel_groups(f) == []
     assert parallel_groups(WorkflowGraph.model_validate(sample())) == []
+
+
+# ---- Prod verify: the "After merge" section ----------------------------------------------------------------------
+
+
+def with_prod(data: dict, **kw) -> dict:
+    data["nodes"].append(node("n_pv", "prod_verify", "Prod verify", y=500, **kw))
+    return data
+
+
+def test_prod_verify_sits_outside_the_flow_without_connections():
+    data = with_prod(sample(), suites=["api"], wait_s=30)
+    assert validate(data) == []  # not "unreachable", not an orphan
+    g = WorkflowGraph.model_validate(data)
+    assert "n_pv" not in flow_order(g)
+    assert parallel_groups(g) == []
+
+
+def test_only_one_prod_verify_node():
+    data = with_prod(sample())
+    data["nodes"].append(node("n_pv2", "prod_verify", "Prod verify 2", y=600))
+    issues = [i for i in validate(data) if i.code == "multiple-prod-verify"]
+    assert sorted(i.node_id for i in issues) == ["n_pv", "n_pv2"] and issues[0].severity == "error"
+
+
+def test_prod_verify_takes_no_connections():
+    into = with_prod(sample())
+    into["edges"].append(edge("e_in", "n_code", "n_pv"))
+    out = with_prod(sample())
+    out["edges"].append(edge("e_out", "n_pv", "n_end"))
+    for data in (into, out):
+        issue = next(i for i in validate(data) if i.code == "prod-verify-edge")
+        assert issue.severity == "error" and issue.node_id == "n_pv"
+
+
+def test_prod_verify_settings_are_checked():
+    import pytest
+    from pydantic import ValidationError
+
+    for bad in ({"wait_s": -1}, {"wait_s": 3601}, {"suites": ["everything"]}):
+        with pytest.raises(ValidationError):
+            WorkflowGraph.model_validate(with_prod(sample(), **bad))
+    node_ = WorkflowGraph.model_validate(with_prod(sample())).nodes[-1]
+    assert (node_.suites, node_.wait_s, node_.on_failure) == ([], 0, None)

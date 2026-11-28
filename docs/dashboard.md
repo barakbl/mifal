@@ -11,7 +11,7 @@ the runs of the lanes it returns, to read their step segments.
 | `from`, `to` | ISO times. Default: the last 7 days up to now. `from` must be before `to`; the window is at most 400 days. |
 | `repo` | Repo id; repeat it for several. Default: every repo. Unknown ids match nothing. |
 | `workflow` | Workflow id; repeat for several. Explore runs have no workflow, so they drop out when it is set. |
-| `status`, `kind` | One run status (`running`, `failed`, ...) or run kind (`issue`, `feedback`, `explore`, `review`). |
+| `status`, `kind` | One run status (`running`, `failed`, ...) or run kind (`issue`, `feedback`, `explore`, `review`, `verify`). |
 | `q` | A ticket number (`12` or `#12`) or part of the ticket title (case-insensitive). |
 | `reason` | A failure reason (`step_error`, `limit:run_cost`, ...). Keeps only failed runs with that `error_reason`; `unknown` matches failed runs without one. |
 | `tz` | IANA zone for the daily `series` (default `UTC`). The client sends its own. |

@@ -206,6 +206,7 @@ class GhCliGitHub:
             url=d.get("html_url") or "",
             state=state,
             merged_at=d.get("merged_at") or None,
+            merge_commit_sha=d.get("merge_commit_sha") or "" if d.get("merged_at") else "",
             head=(d.get("head") or {}).get("ref", ""),
             head_sha=(d.get("head") or {}).get("sha", "") or "",
             updated_at=d.get("updated_at") or "",
