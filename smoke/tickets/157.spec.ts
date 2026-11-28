@@ -28,4 +28,7 @@ test("the chat panel has a message box and answers a free question", async ({ pa
   await expect(panel).toBeVisible();
   await expect(panel.getByTestId("chat-input")).toBeVisible();
   await expect(panel.getByTestId("chat-send")).toBeDisabled();
+  await panel.getByTestId("chat-input").fill("What are the security ones about?");
+  await panel.getByTestId("chat-send").click();
+  await expect(panel.getByTestId("chat-assistant").first()).toBeVisible();
 });

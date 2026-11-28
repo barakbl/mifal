@@ -1,9 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { LoaderCircleIcon, MessageSquareIcon, RotateCcwIcon, SendIcon, SparklesIcon, XIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Drawer, DrawerClose, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from '@/components/ui/drawer'
 import { Textarea } from '@/components/ui/textarea'
-import { useIsMobile } from '@/hooks/use-mobile'
 import { QuestionCards, lastAnswerIndex } from '@/features/skills/QuestionCards'
 import { SkillBanner } from '@/features/skills/SkillBanner'
 import { SkillBar } from '@/features/skills/SkillBar'
@@ -11,9 +10,21 @@ import { isSkillRefused, loadSkill, refusedNote, skillRef, startMessage, useActi
 import type { ChatQuestion, FollowUpFixed, FollowUpPick } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
-import { BoardPicker } from './Dialogs'
+import { BoardPicker, useBoard } from './Dialogs'
 import { useFollowUps, useFollowUpsChat } from './hooks'
 import { FixedList, PickCard } from './PickCard'
+
+const NARROW = '(max-width: 1023px)'
+const subscribeNarrow = (cb: () => void) => {
+  if (typeof window === 'undefined' || !window.matchMedia) return () => {}
+  const mq = window.matchMedia(NARROW)
+  mq.addEventListener('change', cb)
+  return () => mq.removeEventListener('change', cb)
+}
+/** True below the lg breakpoint (1024px): the chat is a sheet there, so the list keeps its width. */
+function useIsNarrow(): boolean {
+  return useSyncExternalStore(subscribeNarrow, () => typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia(NARROW).matches, () => false)
+}
 
 const MAX_MESSAGES = 30 // the server's limit per request
 const STARTERS = ['What are the security ones about?', 'Which follow-ups come up most often?']
@@ -60,7 +71,6 @@ export function FollowUpsChat({ state, className }: { state: ChatState; classNam
   const skills = useActiveSkills(repo, 'followups')
   const list = useFollowUps()
   const [text, setText] = useState('')
-  const [picked, setPicked] = useState<string | null>(null)
   const end = useRef<HTMLDivElement>(null)
   const sessionRef = useRef(session)
   sessionRef.current = session
@@ -71,8 +81,7 @@ export function FollowUpsChat({ state, className }: { state: ChatState; classNam
   const pendingIds = useMemo(() => (list.data ? new Set(list.data.map((f) => f.id)) : null), [list.data])
   const workflowOf = useMemo(() => new Map((list.data ?? []).map((f) => [f.id, f.workflow_id] as const)), [list.data])
   const lastPicks = [...items].reverse().find((i) => i.picks && i.picks.length > 0)?.picks ?? []
-  const preferred = commonBoard(lastPicks, workflowOf)
-  const board = picked ?? preferred
+  const board = useBoard(commonBoard(lastPicks, workflowOf))
   const full = items.filter((i) => !i.error).length >= MAX_MESSAGES
 
   const ask = async (history: Item[], loaded: LoadedSkill | null = skill) => {
@@ -158,7 +167,7 @@ export function FollowUpsChat({ state, className }: { state: ChatState; classNam
             >
               {it.content}
             </p>
-            {it.picks?.map((p, n) => <PickCard key={`${p.source_ids.join('-')}-${n}`} pick={p} index={n} board={board} pendingIds={pendingIds} />)}
+            {it.picks?.map((p, n) => <PickCard key={`${p.source_ids.join('-')}-${n}`} pick={p} index={n} board={board.value} pendingIds={pendingIds} />)}
             {it.fixed && it.fixed.length > 0 && <FixedList fixed={it.fixed} pendingIds={pendingIds} />}
             {it.questions && it.questions.length > 0 && i === lastIdx && (
               <QuestionCards questions={it.questions} disabled={pending} onSend={(t) => sendText(t)} />
@@ -180,7 +189,7 @@ export function FollowUpsChat({ state, className }: { state: ChatState; classNam
       {lastPicks.length > 0 && (
         <div className="space-y-1 border-t px-3 pt-2" data-testid="pick-board">
           <label htmlFor="followups-chat-board" className="text-xs font-medium text-muted-foreground">Create tickets on board</label>
-          <BoardPicker id="followups-chat-board" preferred={preferred} value={picked} onChange={setPicked} />
+          <BoardPicker id="followups-chat-board" value={board.value} onChange={board.setPicked} />
         </div>
       )}
       {((skills.data?.length ?? 0) > 0 || skill) && (
@@ -220,9 +229,9 @@ export function FollowUpsChat({ state, className }: { state: ChatState; classNam
   )
 }
 
-/** The Follow-ups page with the chat: a docked panel on the right at md+, a bottom sheet (opened by a button) below. */
+/** The Follow-ups page with the chat: a docked panel on the right at lg+, a bottom sheet (opened by a button) below. */
 export function WithFollowUpsChat({ children }: { children: React.ReactNode }) {
-  const mobile = useIsMobile()
+  const mobile = useIsNarrow()
   const state = useFollowUpsChatState()
   const [open, setOpen] = useState(false)
   if (!mobile) {
@@ -245,7 +254,7 @@ export function WithFollowUpsChat({ children }: { children: React.ReactNode }) {
         type="button"
         data-testid="followups-chat-open"
         onClick={() => setOpen(true)}
-        className="fixed right-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 h-12 rounded-full px-4 shadow-lg"
+        className="fixed right-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 h-12 rounded-full px-4 shadow-lg [body:has([data-testid=bulk-bar])_&]:bottom-[calc(9rem+env(safe-area-inset-bottom))]"
       >
         <MessageSquareIcon /> Ask
       </Button>

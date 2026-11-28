@@ -30,7 +30,7 @@ export function BoardPicker({ preferred, value, onChange, id }: { preferred?: st
   )
 }
 
-function useBoard(preferred?: string | null) {
+export function useBoard(preferred?: string | null) {
   const q = useWorkflows()
   const boards = activeWorkflows(q.data)
   const [picked, setPicked] = useState<string | null>(null)

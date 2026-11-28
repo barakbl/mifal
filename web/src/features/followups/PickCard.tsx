@@ -4,6 +4,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import type { FollowUpFixed, FollowUpPick } from '@/lib/api/types'
+import { ConfirmCloseDialog } from './Dialogs'
 import { useFollowUpOps } from './hooks'
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -19,7 +20,7 @@ export function PickCard({ pick, index, board, pendingIds }: { pick: FollowUpPic
   const [error, setError] = useState<string | null>(null)
   const [preview, setPreview] = useState(false)
   // sources that were closed or turned into a ticket elsewhere since the answer (only known once the list is loaded)
-  const gone = created || !pendingIds ? [] : pick.source_ids.filter((id) => !pendingIds.has(id))
+  const gone = !pendingIds || linked ? [] : pick.source_ids.filter((id) => !pendingIds.has(id))
 
   const create = async () => {
     if (busy || !board) return
@@ -60,13 +61,13 @@ export function PickCard({ pick, index, board, pendingIds }: { pick: FollowUpPic
       {pick.files.length > 0 && (
         <p className="mt-1.5 font-mono text-xs break-all text-muted-foreground" data-testid="pick-files">{pick.files.join(', ')}</p>
       )}
-      {gone.length > 0 && !linked && (
+      {gone.length > 0 && (
         <p className="mt-2 text-xs text-status-fail" data-testid="pick-gone">
-          {gone.length === 1 ? `#${gone[0]} is` : `${gone.map((i) => `#${i}`).join(' ')} are`} no longer open, so this pick is out of date.
+          {gone.length === 1 ? `#${gone[0]} is` : `${gone.map((i) => `#${i}`).join(' ')} are`} no longer open, so this pick is out of date.{number ? ` Ticket #${number} was already created.` : ''}
         </p>
       )}
       {error && (
-        <p role="alert" className="mt-2 text-xs break-words text-destructive" data-testid="pick-error">
+        <p role="alert" className="mt-2 text-xs break-words text-status-fail" data-testid="pick-error">
           {number ? `Created #${number}, but linking the follow-ups failed: ${error}` : `Could not create the ticket: ${error}`}
         </p>
       )}
@@ -78,7 +79,7 @@ export function PickCard({ pick, index, board, pendingIds }: { pick: FollowUpPic
             <span className="font-normal text-muted-foreground">in Ready</span>
           </p>
         ) : (
-          <Button type="button" size="sm" onClick={() => void create()} disabled={busy || !board || gone.length > 0} data-testid="pick-create" className="max-md:min-h-11">
+          <Button type="button" size="sm" onClick={() => void create()} disabled={busy || (!board && !number) || gone.length > 0} data-testid="pick-create" className="max-md:min-h-11">
             {busy ? <LoaderCircleIcon className="animate-spin motion-reduce:animate-none" /> : <TicketPlusIcon />}
             {number ? 'Retry linking' : 'Create ticket in Ready'}
           </Button>
@@ -87,7 +88,7 @@ export function PickCard({ pick, index, board, pendingIds }: { pick: FollowUpPic
           <EyeIcon /> Preview
         </Button>
       </div>
-      {!board && !linked && <p className="mt-2 text-xs text-muted-foreground">Pick a board to create it in.</p>}
+      {!board && !number && !linked && <p className="mt-2 text-xs text-muted-foreground">Pick a board to create it in.</p>}
       <Dialog open={preview} onOpenChange={setPreview}>
         <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-xl" data-testid="pick-preview-dialog">
           <DialogHeader>
@@ -109,9 +110,11 @@ export function FixedList({ fixed, pendingIds }: { fixed: FollowUpFixed[]; pendi
   const ops = useFollowUpOps()
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState(false)
+  const [confirm, setConfirm] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const open = pendingIds ? fixed.filter((f) => pendingIds.has(f.id)) : fixed
   const close = async () => {
+    setConfirm(false)
     setBusy(true)
     setError(null)
     try {
@@ -136,15 +139,16 @@ export function FixedList({ fixed, pendingIds }: { fixed: FollowUpFixed[]; pendi
           </li>
         ))}
       </ul>
-      {error && <p role="alert" className="mt-2 text-xs break-words text-destructive" data-testid="fixed-error">Could not close them: {error}</p>}
+      {error && <p role="alert" className="mt-2 text-xs break-words text-status-fail" data-testid="fixed-error">Could not close them: {error}</p>}
       {done || open.length === 0 ? (
         <p role="status" className="mt-2 inline-flex items-center gap-1.5 text-sm font-medium" data-testid="fixed-done"><CheckIcon className="size-4" aria-hidden /> Closed</p>
       ) : (
-        <Button type="button" size="sm" variant="outline" onClick={() => void close()} disabled={busy} data-testid="fixed-close" className="mt-3 max-md:min-h-11">
+        <Button type="button" size="sm" variant="outline" onClick={() => setConfirm(true)} disabled={busy} data-testid="fixed-close" className="mt-3 max-md:min-h-11">
           {busy ? <LoaderCircleIcon className="animate-spin motion-reduce:animate-none" /> : <XIcon />}
           Close these {open.length}
         </Button>
       )}
+      {confirm && <ConfirmCloseDialog count={open.length} onCancel={() => setConfirm(false)} onConfirm={() => void close()} />}
     </div>
   )
 }

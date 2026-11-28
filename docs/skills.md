@@ -140,8 +140,8 @@ The model is the global default model, with low effort and a small budget. Tests
 
 ## Running skills in chats
 
-The New ticket chat, the workflow editor chat and the run chat ask `GET /skills/active?repo=&chat=` (chat types `ticket`,
-`workflow`, `run`) and show the result as buttons.
+The New ticket chat, the workflow editor chat, the run chat and the Follow-ups chat ask `GET /skills/active?repo=&chat=`
+(chat types `ticket`, `workflow`, `run`, `followups`; the Follow-ups chat is described below) and show the result as buttons.
 
 - **Feature toggle `mifal-139-skill-buttons`.** This repo has no toggle service of its own, so the toggle is the global
   setting `skill_buttons` (Settings → Skills in chats). It is **Off by default**. Off keeps the old path: `GET /skills/active`

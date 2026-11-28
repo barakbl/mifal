@@ -168,6 +168,8 @@ describe('Follow-ups chat', () => {
     const panel = await screen.findByTestId('followups-chat-panel')
     await startTop5(panel)
     await userEvent.click(await within(panel).findByRole('button', { name: 'Close these 2' }))
+    expect(m.closeFollowUps).not.toHaveBeenCalled()
+    await userEvent.click(await screen.findByTestId('confirm-close'))
     await waitFor(() => expect(within(panel).getByTestId('fixed-done')).toBeInTheDocument())
     expect(m.closeFollowUps).toHaveBeenCalledWith('widgets', [1, 2])
   })

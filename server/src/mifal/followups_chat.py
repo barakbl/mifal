@@ -111,6 +111,10 @@ def build_brief(rows: list[FollowUp], titles: dict[str, str] | None = None) -> s
     titles = titles or {}
     open_rows = [r for r in rows if r.status == "pending" and r.id is not None]
     shown = open_rows[:MAX_BRIEF_ITEMS]
+    per_file: dict[str, int] = {}
+    for r in open_rows:
+        if r.file:
+            per_file[r.file] = per_file.get(r.file, 0) + 1
     lines = []
     for n, r in enumerate(shown, 1):
         rank = "/".join(x for x in (r.impact, r.effort, r.category) if x) or "unranked"
@@ -120,6 +124,7 @@ def build_brief(rows: list[FollowUp], titles: dict[str, str] | None = None) -> s
         lines.append(
             f"#{r.id} | rank {n} ({rank}) | {where} | by {r.reviewer or 'reviewer'} | {ticket}, run {r.run_ticket}/{r.run_seq}"
             + (f" | workflow {r.workflow_id}" if r.workflow_id else "")
+            + (f" | {per_file[r.file]} open follow-ups in this file" if r.file and per_file.get(r.file, 0) > 1 else "")
             + f" | {_flat(r.summary, _SUMMARY_CHARS)}"
         )
     head = f"# Open follow-ups ({len(open_rows)})"
