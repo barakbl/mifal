@@ -1413,6 +1413,10 @@ class GlobalSettings(BaseModel):
     merge_manager: bool = False
     #: kill switch: while on, no verify run deploys (docs/prod.md); runs wait before the deploy
     pause_deploys: bool = False
+    #: feature toggle `mifal-139-skill-buttons` (docs/skills.md, "Running skills in chats"). Off (default): the chats
+    #: show only the plain Grill me button, `GET /skills/active` lists nothing else and a `skill` on a chat request is
+    #: refused. On: skill buttons, the sticky banner and question cards
+    skill_buttons: bool = False
     #: this machine's name when several mifal nodes share a repo (docs/workflows.md §Multiple nodes); "" = one node,
     #: no claiming
     node_name: str = Field("", pattern=NODE_NAME_PATTERN)

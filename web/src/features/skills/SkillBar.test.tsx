@@ -88,16 +88,16 @@ describe('QuestionCards', () => {
     { id: 'q1', question: 'Which scope?', options: [{ id: 'a', label: 'Small' }, { id: 'b', label: 'Large' }] },
     { id: 'q2', question: 'Tests?', options: [{ id: 'y', label: 'Yes' }] },
   ]
-  it('sends the picks as one message, once', async () => {
+  it('sends the picks as one message', async () => {
     const onSend = vi.fn()
     render(<QuestionCards questions={qs} onSend={onSend} />)
     expect(screen.getByTestId('question-send')).toBeDisabled()
-    await userEvent.click(screen.getByRole('radio', { name: 'Large' }))
-    await userEvent.click(screen.getByRole('radio', { name: 'Yes' }))
-    expect(screen.getByRole('radio', { name: 'Large' })).toHaveAttribute('aria-checked', 'true')
+    await userEvent.click(screen.getByRole('button', { name: 'Large' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Yes' }))
+    expect(screen.getByRole('button', { name: 'Large' })).toHaveAttribute('aria-pressed', 'true')
     await userEvent.click(screen.getByTestId('question-send'))
     expect(onSend).toHaveBeenCalledWith('Which scope? Large\nTests? Yes')
-    expect(screen.getByTestId('question-send')).toBeDisabled()
+    expect(screen.getByTestId('question-send')).toBeEnabled() // locked only while the chat is busy, so a failed send can be retried
   })
   it('only includes answered questions', () => {
     expect(answersText(qs, { q1: 'a' })).toBe('Which scope? Small')

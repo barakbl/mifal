@@ -282,6 +282,17 @@ describe('NewTicketDialog editing an existing ticket', () => {
     expect(screen.queryByTestId('skill-bar')).not.toBeInTheDocument()
   })
 
+  it('explains why the skill buttons are disabled while the draft is empty', async () => {
+    m.activeSkills.mockResolvedValue([activeSkill('tidy', 'Tidy')])
+    const user = userEvent.setup()
+    setup()
+    await user.click(screen.getByTestId('ticket-chat-toggle'))
+    expect(await screen.findByRole('button', { name: 'Tidy' })).toBeDisabled()
+    expect(screen.getByTestId('skill-hint')).toHaveTextContent('Write a title or some text first')
+    await user.type(screen.getByTestId('ticket-title'), 'fix login')
+    expect(screen.queryByTestId('skill-hint')).not.toBeInTheDocument()
+  })
+
   it('a skill runs in the planner chat: banner, questions as cards, End, and a proposal still needs Apply', async () => {
     m.activeSkills.mockResolvedValue([activeSkill('tidy', 'Tidy')])
     m.draftChat
@@ -300,7 +311,7 @@ describe('NewTicketDialog editing an existing ticket', () => {
     expect(m.draftChat.mock.calls[0][1].skill).toEqual({ id: 'tidy' })
     expect(screen.getByTestId('skill-banner')).toHaveTextContent('Tidy')
     expect(screen.getByTestId('ticket-title')).toHaveValue('fix login') // nothing changes until Apply
-    await user.click(screen.getByRole('radio', { name: 'Large' }))
+    await user.click(screen.getByRole('button', { name: 'Large' }))
     await user.click(screen.getByTestId('question-send'))
     await screen.findByText('Thanks.')
     expect(m.draftChat.mock.calls[1][1].skill).toEqual({ id: 'tidy', resume: true })

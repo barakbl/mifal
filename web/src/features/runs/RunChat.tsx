@@ -6,10 +6,10 @@ import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { api, qk } from '@/lib/api/client'
 import type { ChatQuestion, RunChatAction, RunChatMessage } from '@/lib/api/types'
-import { QuestionCards } from '@/features/skills/QuestionCards'
+import { QuestionCards, lastAnswerIndex } from '@/features/skills/QuestionCards'
 import { SkillBanner } from '@/features/skills/SkillBanner'
 import { SkillBar } from '@/features/skills/SkillBar'
-import { loadSkill, skillRef, startMessage, useActiveSkills, type LoadedSkill } from '@/features/skills/hooks'
+import { isSkillRefused, loadSkill, refusedNote, skillRef, startMessage, useActiveSkills, type LoadedSkill } from '@/features/skills/hooks'
 import { useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { useRunChat } from './hooks'
@@ -74,7 +74,11 @@ function ChatPanel({ ticket, seq, onSelectSeq, research, onClose }: RunChatProps
           questions: res.questions,
         }])
       },
-      onError: (e) => setItems((cur) => [...cur, { role: 'assistant', content: e instanceof Error ? e.message : 'The chat failed.', error: true }]),
+      onError: (e) => {
+        const refused = loaded != null && isSkillRefused(e)
+        if (refused) setSkill((cur) => (cur?.id === loaded.id ? null : cur))
+        setItems((cur) => [...cur, { role: 'assistant', content: refused ? refusedNote(loaded.label) : e instanceof Error ? e.message : 'The chat failed.', error: true }])
+      },
     })
   }
 
@@ -140,7 +144,7 @@ function ChatPanel({ ticket, seq, onSelectSeq, research, onClose }: RunChatProps
             >
               {it.content}
             </div>
-            {it.questions && it.questions.length > 0 && idx === items.length - 1 && (
+            {it.questions && it.questions.length > 0 && idx === lastAnswerIndex(items) && (
               <QuestionCards questions={it.questions} disabled={chat.isPending} onSend={(t) => send(t)} />
             )}
             {it.actions?.map((a, ai) => <ActionCard key={ai} state={a} research={research} onConfirm={() => run(idx, ai, a.action)} onDismiss={() => patch(idx, ai, { status: 'dismissed' })} />)}

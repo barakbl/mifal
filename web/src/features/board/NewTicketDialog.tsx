@@ -11,10 +11,10 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Segmented } from '@/features/knowledge/Segmented'
 import { GrillFlow } from '@/features/grill/GrillFlow'
-import { QuestionCards } from '@/features/skills/QuestionCards'
+import { QuestionCards, lastAnswerIndex } from '@/features/skills/QuestionCards'
 import { SkillBanner } from '@/features/skills/SkillBanner'
 import { SkillBar } from '@/features/skills/SkillBar'
-import { GRILL_SKILL_ID, loadSkill, skillRef, startMessage, useActiveSkills, type LoadedSkill } from '@/features/skills/hooks'
+import { GRILL_SKILL_ID, isSkillRefused, loadSkill, refusedNote, skillRef, startMessage, useActiveSkills, type LoadedSkill } from '@/features/skills/hooks'
 import { useRepoId } from '@/lib/repo'
 import { LazyWhiteboard, type WhiteboardHandle } from '@/components/whiteboard/LazyWhiteboard'
 import { MAX_B64, needsImage, summarizeBoard, type SceneElement } from '@/components/whiteboard/whiteboard-model'
@@ -178,7 +178,11 @@ export function NewTicketDialog({
           if (loaded) setSkill((cur) => (cur?.id === loaded.id ? { ...cur, resume: true } : cur))
           setItems((cur) => [...cur, { role: 'assistant', content: res.reply, proposal: res.proposal, drew: ops.length, questions: res.questions }])
         },
-        onError: (e) => setItems((cur) => [...cur, { role: 'assistant', content: `The planner could not answer: ${e.message}`, error: true }]),
+        onError: (e) => {
+          const refused = loaded != null && isSkillRefused(e)
+          if (refused) setSkill((cur) => (cur?.id === loaded.id ? null : cur))
+          setItems((cur) => [...cur, { role: 'assistant', content: refused ? refusedNote(loaded.label) : `The planner could not answer: ${e.message}`, error: true }])
+        },
       },
     )
   }
@@ -669,7 +673,7 @@ function ChatPanel({
             >
               {it.content}
             </p>
-            {it.questions && it.questions.length > 0 && i === items.length - 1 && (
+            {it.questions && it.questions.length > 0 && i === lastAnswerIndex(items) && (
               <QuestionCards questions={it.questions} disabled={pending} onSend={onSend} />
             )}
             {Boolean(it.drew) && (
@@ -695,6 +699,7 @@ function ChatPanel({
         <div className="space-y-2 border-t px-3 pt-2">
           {skill && <SkillBanner label={skill.label} icon={skill.icon} onEnd={onEndSkill} disabled={pending} />}
           <SkillBar skills={skills} onStart={onStartSkill} disabled={!canReview || pending || Boolean(grill)} />
+          {!canReview && <p className="pb-1 text-xs text-muted-foreground" data-testid="skill-hint">Write a title or some text first to use a skill.</p>}
         </div>
       )}
       <form

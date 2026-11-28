@@ -7,10 +7,10 @@ import { useWorkflowChat } from '@/hooks/use-runtime'
 import type { WorkflowGraph } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { GrillFlow } from '@/features/grill/GrillFlow'
-import { QuestionCards } from '@/features/skills/QuestionCards'
+import { QuestionCards, lastAnswerIndex } from '@/features/skills/QuestionCards'
 import { SkillBanner } from '@/features/skills/SkillBanner'
 import { SkillBar } from '@/features/skills/SkillBar'
-import { GRILL_SKILL_ID, loadSkill, skillRef, startMessage, useActiveSkills, type LoadedSkill } from '@/features/skills/hooks'
+import { GRILL_SKILL_ID, isSkillRefused, loadSkill, refusedNote, skillRef, startMessage, useActiveSkills, type LoadedSkill } from '@/features/skills/hooks'
 import { useRepoId } from '@/lib/repo'
 import { useEditor, useEditorStoreApi } from '../lib/context'
 import { diffGraphs, type GraphDiff } from '../lib/diff'
@@ -80,6 +80,11 @@ export function ChatPanel({ className }: { className?: string }) {
       }
       append(withId({ role: 'assistant', content: res.reply, proposal: res.proposal, baseGraph: sent, questions: res.questions }))
     } catch (e) {
+      if (loaded && isSkillRefused(e)) {
+        if (useEditorUi.getState().chatSession === session && useEditorUi.getState().chatSkill?.id === loaded.id) set({ chatSkill: null })
+        append(withId({ role: 'assistant', content: refusedNote(loaded.label), error: true }))
+        return
+      }
       const msg = e instanceof Error ? e.message : 'Unknown error'
       append(withId({ role: 'assistant', content: `Could not get an answer: ${msg}`, error: true }))
     }
@@ -98,7 +103,7 @@ export function ChatPanel({ className }: { className?: string }) {
     set({ chat: [...useEditorUi.getState().chat, withId({ role: 'assistant', content: 'Applied the grill-me suggestions to the workflow. Undo reverts it.' })] })
   }
   const startSkill = (s: { id: string; label: string; icon: string }, args: string) => {
-    if (pending) return
+    if (pending || full) return
     if (s.id === GRILL_SKILL_ID) { startGrill(args); return } // keeps its structured flow
     const loaded = loadSkill(s, args)
     set({ chatSkill: loaded })
@@ -160,7 +165,7 @@ export function ChatPanel({ className }: { className?: string }) {
             >
               {it.content}
             </p>
-            {it.questions && it.questions.length > 0 && i === items.length - 1 && (
+            {it.questions && it.questions.length > 0 && i === lastAnswerIndex(items) && (
               <QuestionCards questions={it.questions} disabled={pending} onSend={(t) => sendText(t)} />
             )}
             {it.error && (
@@ -193,7 +198,7 @@ export function ChatPanel({ className }: { className?: string }) {
       {((skills.data?.length ?? 0) > 0 || skill) && (
         <div className="space-y-2 border-t px-3 pt-2">
           {skill && <SkillBanner label={skill.label} icon={skill.icon} onEnd={() => set({ chatSkill: null })} disabled={pending} />}
-          <SkillBar skills={skills.data ?? []} onStart={startSkill} disabled={pending || grill !== null} />
+          <SkillBar skills={skills.data ?? []} onStart={startSkill} disabled={pending || full || grill !== null} />
         </div>
       )}
       <form

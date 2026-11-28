@@ -18,7 +18,7 @@ from sqlmodel import Session
 
 from . import skills as skills_mod
 from .db import SkillRow, SkillUsageRow
-from .home import Home, home_engine
+from .home import Home, home_engine, load_global_settings
 from .runtime.ports import AgentRequest, AgentResult
 from .runtime.roles import DENIED_TOOLS
 from .schemas import ChatQuestion, ChatSkillRef, SkillView
@@ -32,6 +32,8 @@ EXTRA_TOOLS: dict[str, list[str]] = {
 }
 SCRATCH = "skill-scratch"
 _KEEP_SCRATCH = 20
+#: ceiling on a skill's own per-turn budget; a skill with none uses the chat's budget
+MAX_SKILL_BUDGET_USD = 5.0
 MAX_SKILL_TURN_BYTES = skills_mod.MAX_SKILL_BYTES
 
 
@@ -52,6 +54,8 @@ class ResolvedSkill:
 
 def resolve(home: Home, repo: str, chat_type: str, ref: ChatSkillRef) -> ResolvedSkill:
     """Re-checks the skill against the rules and its approval. Raises `SkillRefused`."""
+    if not load_global_settings(home).skill_buttons:  # feature toggle mifal-139-skill-buttons
+        raise SkillRefused("skills in chats are turned off (the skill_buttons setting)")
     try:
         active = skills_mod.active_for(home, repo, chat_type)
     except skills_mod.SkillError as exc:
@@ -159,7 +163,7 @@ def apply(areq: AgentRequest, skill: ResolvedSkill, scratch: Path) -> AgentReque
     return dataclasses.replace(
         areq, tools=tools, disallowed_tools=denied, cwd=scratch, read_dirs=list(dict.fromkeys(read_dirs)),
         model=skill.view.model or areq.model, effort=skill.view.effort or areq.effort,
-        max_budget_usd=skill.view.budget_usd, prompt=skill_prompt(skill, skill.first_turn) + "\n\n" + areq.prompt,
+        max_budget_usd=(min(skill.view.budget_usd, MAX_SKILL_BUDGET_USD) if skill.view.budget_usd else areq.max_budget_usd), prompt=skill_prompt(skill, skill.first_turn) + "\n\n" + areq.prompt,
     )
 
 

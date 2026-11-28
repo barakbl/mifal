@@ -171,8 +171,8 @@ async def run_workflow_chat(
         result: AgentResult = await agents.run(areq, writer.sink)
     finally:
         writer.close()
-    if skill is not None:
-        skill_runner.record_usage(home, skill, repo_id, "workflow", [result])
+        if skill is not None:  # a turn that raised still leaves a (failed) usage row
+            skill_runner.record_usage(home, skill, repo_id, "workflow", [result] if "result" in locals() else [])
     try:
         _prune(root)
     except OSError as exc:  # housekeeping only

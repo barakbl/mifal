@@ -998,6 +998,8 @@ export interface GlobalSettings {
   chat: ChatSettings
   /** the board merge manager; off by default (it merges PRs on GitHub) */
   merge_manager: boolean
+  /** toggle mifal-139-skill-buttons: skill buttons, banner and question cards in the chats; off by default */
+  skill_buttons?: boolean
   /** kill switch: while on, no verify run deploys; runs wait before the deploy */
   pause_deploys?: boolean
   /** this machine's name when several mifal nodes share a repo; '' = one node, no claiming */

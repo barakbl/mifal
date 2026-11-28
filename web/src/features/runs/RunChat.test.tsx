@@ -1,7 +1,7 @@
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { api } from '@/lib/api/client'
+import { api, HttpError } from '@/lib/api/client'
 import { activeSkill, GRILL } from '@/features/skills/testSkills'
 import { RunChat } from './RunChat'
 import { renderWithProviders } from './testUtils'
@@ -65,7 +65,7 @@ describe('RunChat', () => {
       skill: { id: 'grill-me', args: 'focus on cost' },
     })
     expect(screen.getByTestId('skill-banner')).toHaveTextContent('Grill me')
-    await userEvent.click(screen.getByRole('radio', { name: 'Coder' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Coder' }))
     await userEvent.click(screen.getByTestId('question-send'))
     await screen.findByText('Got it.')
     expect(m.runChat.mock.calls[1][3].skill).toEqual({ id: 'grill-me', resume: true })
@@ -74,6 +74,24 @@ describe('RunChat', () => {
     await say('and now?')
     await screen.findByText('Plain.')
     expect(m.runChat.mock.calls[2][3].skill).toBeUndefined()
+  })
+
+  it('a refused skill is ended with a note, and a failed answer keeps the cards and picks', async () => {
+    m.activeSkills.mockResolvedValue([GRILL])
+    m.runChat
+      .mockResolvedValueOnce({ reply: 'Question time.', actions: [], questions: [{ id: 'q1', question: 'Which step?', options: [{ id: 'a', label: 'Coder' }] }] })
+      .mockRejectedValueOnce(new Error('boom'))
+      .mockRejectedValueOnce(new HttpError(409, 'off', { reason: 'skill_refused' }))
+    await openChat()
+    await userEvent.click(await screen.findByRole('button', { name: 'Grill me' }))
+    await screen.findByText('Question time.')
+    await userEvent.click(screen.getByRole('button', { name: 'Coder' }))
+    await userEvent.click(screen.getByTestId('question-send'))
+    await screen.findByText('boom')
+    expect(screen.getByRole('button', { name: 'Coder' })).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(screen.getByTestId('question-send'))
+    expect(await screen.findByText('The Grill me skill is no longer available and was ended.')).toBeInTheDocument()
+    expect(screen.queryByTestId('skill-banner')).not.toBeInTheDocument()
   })
 
   it('starting another skill replaces the loaded one', async () => {

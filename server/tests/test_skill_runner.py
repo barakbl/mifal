@@ -12,7 +12,7 @@ from test_run_chat import _failed_run
 
 from mifal import skills as skills_mod
 from mifal.db import SkillRow, SkillRuleRow, SkillUsageRow, SkillVersionRow
-from mifal.home import home_engine
+from mifal.home import home_engine, load_global_settings, save_global_settings
 from mifal.runtime.agent_sdk import build_options
 from mifal.runtime.roles import DENIED_TOOLS
 from mifal.schemas import DraftChatMessage, WorkflowChatRequest
@@ -45,8 +45,14 @@ def _spy(live):
     return spy
 
 
+def _toggle(live, on=True):
+    home = _home(live)
+    save_global_settings(home, load_global_settings(home).model_copy(update={"skill_buttons": on}))
+
+
 def _add_skill(live, sid="tidy", tools=(), approved=True, on="global", **fields):
     home = _home(live)
+    _toggle(live)
     body = f"---\nname: {sid}\ndescription: d\n---\nBody\n".encode()
     path = skills_mod.write_snapshot(home, sid, 1, {"SKILL.md": body, "ref.md": b"x"})
     with Session(home_engine(home)) as s:
@@ -216,6 +222,7 @@ def test_run_chat_skill_turn_keeps_read_only_tools(live):
 
 
 def test_grill_me_builtin_prepares_from_the_seed(live):
+    _toggle(live)
     spy = _spy(live)
     res = _ticket(live, {"id": "grill-me", "args": "focus on edge cases"})
     assert res.status_code == 200, res.text
@@ -262,3 +269,33 @@ def test_skill_usage_table_is_added_to_an_existing_home_db_and_can_be_dropped(tm
     assert "skill_usage" not in inspect(engine).get_table_names()
     create_home_tables(engine)
     assert "skill_usage" in inspect(engine).get_table_names()
+
+
+def test_toggle_off_refuses_skills_and_lists_only_plain_grill_me(live):
+    _add_skill(live)
+    _toggle(live, on=False)
+    spy = _spy(live)
+    r = _ticket(live, {"id": "tidy"})
+    assert r.status_code == 409 and spy.requests == []
+    assert _usage(live) == []
+    ticket = live.get(f"/api/skills/active?repo={'test'}&chat=ticket").json()
+    assert [a["skill"]["id"] for a in ticket] == ["grill-me"]
+    run = live.get(f"/api/skills/active?repo={'test'}&chat=run").json()
+    assert run == []
+
+
+def test_toggle_on_lists_active_skills(live):
+    _add_skill(live)
+    ids = [a["skill"]["id"] for a in live.get(f"/api/skills/active?repo={'test'}&chat=run").json()]
+    assert "tidy" in ids
+
+
+def test_skill_budget_is_capped_and_falls_back_to_the_chat_budget(live):
+    from mifal.skill_runner import MAX_SKILL_BUDGET_USD
+    _add_skill(live, "big", budget_usd=500.0)
+    _add_skill(live, "plain")
+    spy = _spy(live)
+    assert _ticket(live, {"id": "big"}).status_code == 200
+    assert _ticket(live, {"id": "plain"}).status_code == 200
+    assert spy.requests[0].max_budget_usd == MAX_SKILL_BUDGET_USD
+    assert spy.requests[1].max_budget_usd == 0.5

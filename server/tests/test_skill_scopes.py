@@ -32,6 +32,8 @@ def client(project: Project, web_dist: Path, monkeypatch):
     with app_client(project, web_dist) as c:
         r = c.post("/api/skills/import", json={"source": GH, "picks": ["skills/tidy", "skills/pdf"]})
         assert len(r.json()["imported"]) == 2, r.text
+        h = home_of(c)  # the toggle mifal-139-skill-buttons: on, so the rules decide
+        home_mod.save_global_settings(h, home_mod.load_global_settings(h).model_copy(update={"skill_buttons": True}))
         yield c
 
 

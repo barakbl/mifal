@@ -416,7 +416,7 @@ describe('editor: chat panel', () => {
     expect(screen.getByTestId('skill-banner')).toHaveTextContent('Tidy')
     // the proposal waits for Apply
     expect(screen.getByTestId('editor-root')).toHaveAttribute('data-node-count', String(withExtra().nodes.length))
-    await user.click(await screen.findByRole('radio', { name: 'Small' }))
+    await user.click(await screen.findByRole('button', { name: 'Small' }))
     await user.click(screen.getByTestId('question-send'))
     expect(await screen.findByText('Done.')).toBeInTheDocument()
     expect(m.workflowChat.mock.calls[1][2].skill).toEqual({ id: 'tidy', resume: true })

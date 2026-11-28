@@ -129,6 +129,10 @@ The model is the global default model, with low effort and a small budget. Tests
 The New ticket chat, the workflow editor chat and the run chat ask `GET /skills/active?repo=&chat=` (chat types `ticket`,
 `workflow`, `run`) and show the result as buttons.
 
+- **Feature toggle `mifal-139-skill-buttons`.** This repo has no toggle service of its own, so the toggle is the global
+  setting `skill_buttons` (Settings → Skills in chats). It is **Off by default**. Off keeps the old path: `GET /skills/active`
+  returns only the plain Grill me entry (ticket and workflow chats), no banner or question cards show, and a `skill` on a
+  chat request is refused with 409 `skill_refused`. On turns everything below on. Turning it on for good is a cleanup ticket.
 - **Buttons.** Up to 3 inline, in priority order. The rest are in a searchable "Skills ⋯" menu; on mobile everything is
   in the menu. Each skill has a "with notes" (⋯) way in that opens a box for its arguments (2000 characters at most). With
   no active skills nothing shows. The Grill me button of the ticket and workflow chats is just the `grill-me` entry of this
@@ -141,7 +145,7 @@ The New ticket chat, the workflow editor chat and the run chat ask `GET /skills/
   before (its run dir) stay readable through `read_dirs`. It adds `Skill` to the chat's tools, plus the extras approved for the
   skill (`WebSearch`, `WebFetch`, and `ReadRepo` as `Read`/`Grep`/`Glob`). Write tools and `Bash` are never added, `DENIED_TOOLS`
   and the path rules still apply (an approved web tool is lifted from the deny list for that call only), so skill scripts
-  do not run. The skill's `model` and `effort` apply when set, otherwise the chat's. `budget_usd` is the call's
+  do not run. The skill's `model` and `effort` apply when set, otherwise the chat's. `budget_usd` (capped at 5 USD) is the call's
   `max_budget_usd`. The first turn (`resume` false) starts the skill and carries the notes (wrapped as untrusted text); later turns
   say that the skill is still loaded.
 - **Checked on every turn.** The server re-resolves the skill with `active_for` and refuses it (409 `skill_refused`) when it is
@@ -194,7 +198,8 @@ history, nothing else:
 DROP TABLE skill_usage;
 ```
 
-The chat buttons stay but every skill turn is then refused with a server error until the code is rolled back too.
+If you drop the table while the new code runs, usage rows are not recorded (a failed write is logged and the answer still
+returns); roll the code back too. To go back to the old path without a code change, switch the `skill_buttons` setting Off.
 
 The change is additive. To roll back ticket 2 only, drop the rules table:
 

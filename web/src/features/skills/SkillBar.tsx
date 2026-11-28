@@ -55,13 +55,13 @@ export function SkillBar({ skills, onStart, disabled, className }: SkillBarProps
           <span key={s.id} className="inline-flex items-center" data-testid={`skill-${s.id}`}>
             <Button
               type="button" variant="outline" size="sm" disabled={disabled} onClick={() => start(s)}
-              title={s.purpose || undefined} className="rounded-r-none max-md:min-h-11"
+              title={s.purpose || undefined} className="rounded-r-none max-md:min-h-11 pointer-coarse:min-h-11"
             >
-              <SkillIcon name={s.icon} /> {s.label}
+              <SkillIcon name={s.icon} /> <span className="max-w-[12rem] truncate">{s.label}</span>
             </Button>
             <Button
               type="button" variant="outline" size="sm" disabled={disabled} onClick={() => openNotes(s)}
-              aria-label={`${s.label} with notes`} title="with notes" className="-ml-px rounded-l-none px-1.5 max-md:min-h-11"
+              aria-label={`${s.label} with notes`} title="with notes" className="-ml-px rounded-l-none px-1.5 max-md:min-h-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
             >
               <EllipsisIcon />
             </Button>

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { api, qk } from '@/lib/api/client'
+import { api, HttpError, qk } from '@/lib/api/client'
 import type { ApproveSkillRequest, SkillChatType, SkillRule, SkillSource, UpdateSkillRequest } from '@/lib/api/types'
 
 export function useSkills() {
@@ -95,6 +95,12 @@ export const loadSkill = (s: { id: string; label: string; icon: string }, args: 
 
 /** The `skill` field of a chat request: the notes go with the first turn only. */
 export const skillRef = (s: LoadedSkill | null) => (s ? { id: s.id, ...(s.resume ? { resume: true } : s.args ? { args: s.args } : {}) } : undefined)
+
+/** True when the server refused the skill (turned off, no longer active, or its version changed). */
+export const isSkillRefused = (e: unknown): boolean =>
+  e instanceof HttpError && e.status === 409 && (e.body as { reason?: string } | undefined)?.reason === 'skill_refused'
+
+export const refusedNote = (label: string) => `The ${label} skill is no longer available and was ended.`
 
 /** The message a button press sends to start a skill. */
 export const startMessage = (label: string, args: string) => `Start the ${label} skill.${args ? `\n\nNotes: ${args}` : ''}`

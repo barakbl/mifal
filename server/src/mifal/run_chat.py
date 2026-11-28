@@ -310,6 +310,7 @@ async def run_run_chat(
     if req.skill is not None and skill is None:
         raise skill_runner.SkillRefused("skills are not available here")
     skill_results: list[AgentResult] = []
+    scratch = skill_runner.scratch_dir(home) if skill is not None else None
     siblings = siblings or []
     paths = RuntimePaths(project)
     root = project.root / ".mifal" / "runtime" / "run-chat"
@@ -343,8 +344,8 @@ async def run_run_chat(
                     read_dirs=brain_dirs, timeout_s=CHAT_TIMEOUT_S, max_budget_usd=CHAT_BUDGET_USD, output_schema=OUTPUT_SCHEMA,
                     effort="low", ticket=record.ticket,
                 )
-                if skill is not None:
-                    areq = skill_runner.apply(areq, skill, skill_runner.scratch_dir(home))
+                if skill is not None and scratch is not None:
+                    areq = skill_runner.apply(areq, skill, scratch)
                     skill_runner.prepare(home, skill, areq.cwd)
                 result: AgentResult = await agents.run(areq, writer.sink)
                 skill_results.append(result)

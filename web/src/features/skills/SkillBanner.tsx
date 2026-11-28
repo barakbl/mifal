@@ -11,7 +11,7 @@ export function SkillBanner({ label, icon, onEnd, disabled, className }: { label
       className={cn('flex items-center gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-1.5 text-sm', className)}
     >
       <SkillIcon name={icon ?? 'sparkles'} className="text-primary" />
-      <span className="min-w-0 truncate font-medium">{label}</span>
+      <span className="min-w-0 truncate font-medium" title={label}>{label}</span>
       <span aria-hidden className="text-muted-foreground">·</span>
       <Button type="button" variant="ghost" size="xs" onClick={onEnd} disabled={disabled} data-testid="skill-end" className="ml-auto max-md:min-h-11">
         <XIcon /> End
