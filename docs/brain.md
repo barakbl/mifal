@@ -176,7 +176,8 @@ An agent working in a repo may read, read-only, only `repos/<owner>/<name>/`, `t
   only the file is checked for `path:line`. Commands and run ids cannot be re-checked and are ignored. The lint run
   of the librarian also sets `verified` to today on every note whose cited code all still exists (a metadata-only
   commit on the merged branch); a new digest that confirms a note's fact does the same, through the librarian. The
-  page's own lint (`GET /brain`) never writes. The 90-day stale flag therefore means "nothing has confirmed this in 90
+  page's own lint (`GET /brain`) never writes, and adds "cites missing code" and `learning_stats` only while
+  `brain_evidence` is on (it reads the repo's main tree once per call and caches symbol checks per commit). The 90-day stale flag therefore means "nothing has confirmed this in 90
   days", not "the librarian wrote it 90 days ago".
 
 ## 8. Generated index and search

@@ -88,7 +88,7 @@ function Provenance({ note }: { note: BrainPendingNote }) {
                 return (
                   <li key={i} className="font-mono text-xs break-all">
                     {href ? (
-                      <a href={href} target="_blank" rel="noreferrer" className="inline-flex items-baseline gap-1 underline underline-offset-2 hover:text-foreground">
+                      <a href={href} target="_blank" rel="noreferrer" aria-label={`${item} (opens GitHub)`} className="inline-flex items-baseline gap-1 underline underline-offset-2 hover:text-foreground">
                         {item}<ExternalLinkIcon className="size-3 shrink-0 self-center" aria-hidden />
                       </a>
                     ) : item}
@@ -141,8 +141,12 @@ function PendingCard({ note, accepted, reason, showProvenance, onToggle, onReaso
           <p className="mt-0.5 break-all font-mono text-xs text-muted-foreground">{note.path}</p>
           {note.why.trim() || note.solves.trim() || (showProvenance && (note.trigger || note.evidence?.length)) ? (
             <dl className="mt-2 space-y-1.5" data-testid="note-explain">
-              <Explain label={note.change === 'deleted' ? 'Why it is removed' : 'Why it was added'} value={note.why} testId="note-why" />
-              <Explain label="What it solves" value={note.solves} testId="note-solves" />
+              {(note.why.trim() || note.solves.trim() || !showProvenance) && (
+                <>
+                  <Explain label={note.change === 'deleted' ? 'Why it is removed' : 'Why it was added'} value={note.why} testId="note-why" />
+                  <Explain label="What it solves" value={note.solves} testId="note-solves" />
+                </>
+              )}
               {showProvenance && <Provenance note={note} />}
             </dl>
           ) : (
@@ -303,16 +307,18 @@ function LearningCounter({ stats }: { stats: LearningStats }) {
     ['dropped', stats.dropped, 'dropped (no evidence)'],
     ['candidates', stats.candidates, 'waiting for a second run'],
     ['expired', stats.expired, 'expired'],
-    ['notes', stats.notes, 'became notes'],
+    ['notes', stats.notes, 'sent to the librarian'],
   ]
+  const none = items.every(([, n]) => n === 0)
   return (
     <div data-testid="learning-stats" role="group" aria-label="Learnings in the last 30 days" className="rounded-xl border bg-card px-4 py-3">
       <p className="text-xs font-medium text-muted-foreground">Learnings, last 30 days</p>
+      {none && <p className="mt-1 text-xs text-muted-foreground">No learnings proposed yet in the last 30 days.</p>}
       <dl className="mt-1.5 flex flex-wrap gap-x-5 gap-y-1.5">
         {items.map(([key, n, label]) => (
           <div key={key} data-testid={`learning-stat-${key}`} className="flex items-baseline gap-1.5">
             <dd className="text-base font-semibold tabular-nums">{n}</dd>
-            <dt className="text-xs text-muted-foreground">{label}</dt>
+            <dt className="text-xs text-muted-foreground" title={key === 'notes' ? 'Learnings handed to the librarian; you still approve each note.' : undefined}>{label}</dt>
           </div>
         ))}
       </dl>

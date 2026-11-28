@@ -248,6 +248,9 @@ def _code_items(items: list[str]) -> list[tuple[str, str, str]]:
     return out
 
 
+_SYMBOL_CACHE: dict[tuple[str, str, str, str], bool] = {}
+
+
 def main_branch(repo_root: Path) -> str | None:
     """The repo's main branch: origin's HEAD, else main, master, HEAD (None when it is no git repo)."""
     from .runtime.learning_gate import _git
@@ -265,11 +268,33 @@ def verify_evidence(vault: Vault, repo_root: Path, repo: str, bump: bool = False
 
     A cited file or symbol that is gone is reported as "<path> cites missing code: <item>". A note whose cited code
     all still exists gets `verified` set to today when `bump` (the 90-day stale flag means "nothing confirmed this")."""
-    from .runtime.learning_gate import file_at
+    from .runtime.learning_gate import _git, file_at
 
     rev = main_branch(repo_root)
     if rev is None:
         return []
+    # one rev-parse and one ls-tree for the whole call; a symbol's file is read once per commit (cached), so the
+    # page's lint stays cheap while main has not moved
+    sha = (_git(repo_root, "rev-parse", rev) or "").strip()
+    listing = _git(repo_root, "ls-tree", "-r", "--name-only", sha) if sha else None
+    files = set(listing.splitlines()) if listing is not None else None
+
+    def gone(path: str, symbol: str) -> bool:
+        if files is not None and path not in files:
+            return True
+        if not symbol:
+            return files is None and file_at(repo_root, rev, path) is None
+        key = (str(repo_root), sha, path, symbol)
+        if sha and key in _SYMBOL_CACHE:
+            return _SYMBOL_CACHE[key]
+        text = file_at(repo_root, rev, path)
+        result = text is None or symbol not in text
+        if sha:
+            if len(_SYMBOL_CACHE) > 5000:
+                _SYMBOL_CACHE.clear()
+            _SYMBOL_CACHE[key] = result
+        return result
+
     today = date.today().isoformat()
     problems: list[str] = []
     bumped = False
@@ -281,11 +306,7 @@ def verify_evidence(vault: Vault, repo_root: Path, repo: str, bump: bool = False
         code = _code_items(evidence_of(meta, body))
         if not code:
             continue
-        missing = []
-        for item, path, symbol in code:
-            text = file_at(repo_root, rev, path)
-            if text is None or (symbol and symbol not in text):
-                missing.append(item)
+        missing = [item for item, path, symbol in code if gone(path, symbol)]
         problems.extend(f"{rel} cites missing code: {item}" for item in missing)
         if not missing and bump and str(meta.get("verified") or "")[:10] != today:
             meta["verified"] = today

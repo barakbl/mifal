@@ -528,7 +528,7 @@ def test_retro_brief_collects_learnings_sections(project, tmp_path) -> None:
     assert "Tests need REDIS" in brief.prompt and "ignored" not in brief.prompt and "- Known one" in brief.prompt
     assert retro.parse_retro({"learnings": [{"title": "t", "body_md": "b", "trigger": "failure", "evidence": ["x"]}] * 7}) is not None  # truncated to 5
     assert len(retro.parse_retro({"learnings": [{"title": "t", "body_md": "b", "trigger": "failure", "evidence": ["x"]}] * 7}).learnings) == 5
-    assert retro.parse_retro(None) is None and retro.parse_retro({"learnings": [{"x": 1}]}) is None
+    assert retro.parse_retro(None) is None and retro.parse_retro({"learnings": [{"x": 1}]}).learnings == []
 
 
 # ---- API -------------------------------------------------------------------------------------------

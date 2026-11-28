@@ -89,7 +89,8 @@ def test_parse_retro_drops_a_learning_without_evidence_and_keeps_the_rest() -> N
     out = retro.parse_retro({"learnings": [{"title": "t", "body_md": "b"}, learning("kept")]})
     assert out is not None and [d.title for d in out.learnings] == ["kept"]
     assert retro.split_learnings({"learnings": [{"title": "t", "body_md": "b"}, learning("kept")]})[1] == ["t"]
-    assert retro.parse_retro({"learnings": [{"title": "t", "body_md": "b"}]}) is None
+    all_bad = retro.parse_retro({"learnings": [{"title": "t", "body_md": "b"}]})
+    assert all_bad is not None and all_bad.learnings == []  # the retro does not fail; _gate counts "t" as dropped
 
 
 # ---- evidence checks -------------------------------------------------------------------------------------

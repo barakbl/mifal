@@ -1059,6 +1059,7 @@ export interface GlobalSettings {
   telegram_skills?: boolean
   /** toggle mifal-141-skill-updates: update checks, versions, usage and budget of skills, and a skills entry on the dashboard; off by default */
   skill_updates?: boolean
+  /** toggle mifal-153-brain-evidence: learnings need checked evidence and a bar before they become notes; off by default */
   brain_evidence?: boolean
   /** kill switch: while on, no verify run deploys; runs wait before the deploy */
   pause_deploys?: boolean

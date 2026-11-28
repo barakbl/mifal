@@ -4,7 +4,8 @@ Status: contract. Builds on docs/phase2.md (runtime), docs/workflows.md and docs
 
 > **Phase 7 (docs/brain.md) replaced the Knowledge inbox**: the retro now writes a raw run digest into the brain, the
 > librarian compiles notes, and the Knowledge page reviews the pending diff. The inbox store survives only for the
-> migration and the CLAUDE.md pull request flow.
+> migration and the CLAUDE.md pull request flow. With `brain_evidence` on, the digest also lists dropped learnings,
+> waiting candidates and expired candidates (docs/brain.md §3).
 
 **Motivating case: eifo#174, run 1, which failed with `retries_exhausted`.**
 

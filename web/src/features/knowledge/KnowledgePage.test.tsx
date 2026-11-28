@@ -74,7 +74,7 @@ describe('Knowledge page: evidence and the learning counter (mifal-153-brain-evi
     expect(within(c).getByTestId('learning-stat-dropped')).toHaveTextContent('3dropped (no evidence)')
     expect(within(c).getByTestId('learning-stat-candidates')).toHaveTextContent('4waiting for a second run')
     expect(within(c).getByTestId('learning-stat-expired')).toHaveTextContent('1expired')
-    expect(within(c).getByTestId('learning-stat-notes')).toHaveTextContent('5became notes')
+    expect(within(c).getByTestId('learning-stat-notes')).toHaveTextContent('5sent to the librarian')
   })
 
   it('shows none of it while the toggle is off (no learning_stats)', async () => {

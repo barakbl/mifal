@@ -193,13 +193,10 @@ def split_learnings(structured: dict[str, Any] | None) -> tuple[list[RetroLearni
 
 def parse_retro(structured: dict[str, Any] | None) -> RetroOutput | None:
     """The retro's result. A list too long is cut to the first MAX_LEARNINGS; a learning that is invalid (no
-    evidence) is left out; None when nothing valid is left or the result has no list."""
+    evidence) is left out (`_gate` counts it as dropped); None when the result has no list."""
     if not isinstance(structured, dict) or not isinstance(structured.get("learnings"), list):
         return None
-    valid, invalid = split_learnings(structured)
-    if invalid and not valid:
-        return None
-    return RetroOutput(learnings=valid)
+    return RetroOutput(learnings=split_learnings(structured)[0])
 
 
 def _retro_schema() -> dict[str, Any]:
