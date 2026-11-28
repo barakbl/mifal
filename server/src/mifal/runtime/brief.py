@@ -108,6 +108,17 @@ TEST_SCOPE_RULE = (
     "failure output in the next brief. Run only the tests that cover what you changed (single files or test "
     "names), never the whole suite."
 )
+RANK_RULE = (
+    "Rank every `nice_to_have` so the team can pick the best follow-ups first: set `impact`, `effort` and "
+    "`category` on each one. `impact` is what goes wrong, or gets better, for users or maintainers: `high` = "
+    "users hit a bug or a maintainer is misled (an unchecked error path, a wrong doc of a public API), `medium` = "
+    "a real but contained cost (a missing test for a branch, a slow query on a small table), `low` = polish "
+    "(a clearer name, a typo). `effort` is the rough size of the change: `S` = a few lines, under half an hour "
+    "(rename a variable), `M` = a few hours in one area (add a test file, extract a helper), `L` = a day or more, "
+    "or it spans modules (change a schema, redo a flow). `category` is one short lowercase word such as tests, "
+    "performance, naming, a11y, docs, security or errors. "
+)
+
 TEST_SCOPE_REVIEW_RULE = (
     "The runtime runs the repository's checks on this change; when they ran before you, their results are in the "
     "progress above. Do not run the test suite; run a single test file only when you need it to confirm a finding."
@@ -146,6 +157,7 @@ _ROLE_RULES: dict[str, str] = {
         "Show your work: `files_read` lists the repo paths you opened beyond the diff, and `claims_checked` has one "
         "line per claim from the coder's summary or the plan that you verified, saying how (it may be empty when "
         "the coder made no claims). mifal measures your depth from your tool calls, not from these lists. "
+        + RANK_RULE
         + TEST_SCOPE_REVIEW_RULE
     ),
     "researcher": (

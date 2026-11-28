@@ -20,6 +20,11 @@ function Item({ item, busy, locked, onTicket, onClose }: { item: FollowUp; busy:
       <div className="min-w-0 flex-1">
         <p className="font-medium break-words">{item.summary}</p>
         {item.detail && <p className="mt-1 text-sm break-words whitespace-pre-wrap text-muted-foreground">{item.detail}</p>}
+        {item.file && (
+          <p className="mt-1 font-mono text-xs break-all text-muted-foreground">
+            {item.file}{item.line ? `:${item.line}` : ''}
+          </p>
+        )}
         <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
           <time dateTime={item.created_at}>{when(item.created_at)}</time>
           {item.reviewer && <span>{item.reviewer}</span>}

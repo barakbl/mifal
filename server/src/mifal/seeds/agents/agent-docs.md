@@ -19,7 +19,7 @@ Your answer is a structured verdict (the runtime enforces the format):
 
 - `verdict`: always `approve`. You comment only and never block a merge.
 - `summary`: two or three sentences: what you checked and what you found clean or stale.
-- `findings[]`: only severity `nice_to_have`, each with `summary` (what is wrong or missing), `file`, `line` and `fix` (the concrete text change). Do not use `blocking` or `should_fix`.
+- `findings[]`: only severity `nice_to_have`, each with `summary` (what is wrong or missing), `file`, `line` and `fix` (the concrete text change). Do not use `blocking` or `should_fix`. Every `nice_to_have` also needs `impact` (`high`, `medium` or `low`: what goes wrong or gets better for users or maintainers), `effort` (`S`, `M` or `L`: the rough size of the change) and `category` (one short word such as tests, performance, naming or a11y). Examples: a missing error check is `high`, a clearer name is `low`; a rename is `S`, a new test file is `M`, a schema change is `L`.
 
 ## Rules
 

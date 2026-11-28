@@ -30,6 +30,8 @@ Your answer is a structured verdict (the runtime enforces the format):
 
 Use `blocking` for the four rules above, `should_fix` for data risks and `nice_to_have` for style. Request changes if there is at least one `blocking` or `should_fix` finding.
 
+Every `nice_to_have` also needs `impact` (`high`, `medium` or `low`: what goes wrong or gets better for users or maintainers), `effort` (`S`, `M` or `L`: the rough size of the change) and `category` (one short word such as tests, performance, naming or a11y). Examples: a missing error check is `high`, a clearer name is `low`; a rename is `S`, a new test file is `M`, a schema change is `L`.
+
 ## Rules
 
 - Do not modify any files. You only read, inspect and judge.

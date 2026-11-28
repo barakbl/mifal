@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 from sqlmodel import Session, select
 
 from ..config import Project
-from ..db import HandledReview, IssueRow, utcnow
+from ..db import FollowUp, HandledReview, IssueRow, utcnow
 from ..schemas import AnswerReviewRequest, FeedbackRef, WorkflowMeta, WorkflowVersion
 from ..settings import load_repo_settings, load_settings
 from ..util import atomic_write
@@ -90,6 +90,7 @@ class Syncer:
         await self._refresh_blockers(gh, issues)
         await self._cancel_closed_waiting({i.number for i in issues})
         await self._refresh_closed(gh, {i.number for i in issues})
+        await self._close_ticketed_follow_ups(gh, {i.number for i in issues})
         self._refresh_snapshots(issues)
         await self._collect_answers(gh)
         await rt._release_inactive()
@@ -311,6 +312,37 @@ class Syncer:
             self._cleanup_due = True
         if newly_closed and notify is not None:  # usually a merged PR: let self-update look for new commits
             notify()
+
+    async def _close_ticketed_follow_ups(self, gh: GitHub, open_numbers: set[int]) -> None:
+        """A follow-up with status `ticket` closes by itself when its issue is closed. The open list holds at most 200
+        issues, so a ticket missing from it is read from GitHub before the row closes. Never fails the pass."""
+        try:
+            with Session(self.rt.engine) as s:
+                numbers = {
+                    r.ticket_number for r in s.exec(select(FollowUp).where(FollowUp.status == "ticket")).all()
+                    if r.ticket_number is not None and r.ticket_number not in open_numbers
+                }
+            closed: list[int] = []
+            for n in sorted(numbers):
+                if not self._may_touch(n):
+                    continue
+                try:
+                    detail = await asyncio.to_thread(gh.get_issue, n)
+                except Exception as exc:  # noqa: BLE001 - not found / transient: look again next pass
+                    log.info("could not read ticket #%s of a follow-up: %s", n, exc)
+                    continue
+                if detail.state == "closed":
+                    closed.append(n)
+            if not closed:
+                return
+            with Session(self.rt.engine) as s:
+                for row in s.exec(select(FollowUp).where(FollowUp.status == "ticket")).all():
+                    if row.ticket_number in closed:
+                        row.status = "closed"
+                        s.add(row)
+                s.commit()
+        except Exception:  # noqa: BLE001 - bookkeeping; the pass must not fail on it
+            log.warning("could not close the follow-ups of closed tickets", exc_info=True)
 
     def _refresh_snapshots(self, issues: list[GhIssue]) -> None:
         """Update issue.json of tickets that have runs, keeping the comments saved at run creation."""

@@ -309,6 +309,7 @@ class Runtime:
                     asyncio.create_task(self._sync_loop()),
                     asyncio.create_task(self._scheduler_loop()),
                     asyncio.create_task(self._merge_loop()),
+                    asyncio.create_task(self._follow_up_backfill()),  # one-time; cancelled with the loops
                 ]
                 log.info("runtime started (%s) for %s", self.mode, self.project.root)
             else:
@@ -317,6 +318,17 @@ class Runtime:
                 log.info("runtime is an observer; owner: %s", info.describe())
         self.bus.runtime()
         self.bus.board()
+
+    async def _follow_up_backfill(self) -> None:
+        """Rank the follow-ups saved before reviewers ranked them (once per repo, see follow_up_backfill)."""
+        from .follow_up_backfill import run_backfill
+
+        try:
+            await run_backfill(self)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - a background job; the next start retries
+            log.exception("follow-up backfill failed")
 
     async def stop(self) -> None:
         """Stop the loops. Running runs keep status `running` and are resumed by the next owner."""

@@ -23,7 +23,7 @@ Your answer is a structured verdict (the runtime enforces the format):
 
 - `verdict`: `approve` or `request_changes`.
 - `summary`: two or three sentences on the overall state of the change.
-- `findings[]`: each with `severity` (`blocking`, `should_fix` or `nice_to_have`), `summary`, and where possible `file`, `line` and `fix` (a concrete suggestion).
+- `findings[]`: each with `severity` (`blocking`, `should_fix` or `nice_to_have`), `summary`, and where possible `file`, `line` and `fix` (a concrete suggestion). Every `nice_to_have` also needs `impact` (`high`, `medium` or `low`: what goes wrong or gets better for users or maintainers), `effort` (`S`, `M` or `L`: the rough size of the change) and `category` (one short word such as tests, performance, naming or a11y). Examples: a missing error check is `high`, a clearer name is `low`; a rename is `S`, a new test file is `M`, a schema change is `L`.
 
 Request changes if there is at least one `blocking` or `should_fix` finding; approve only when every finding is `nice_to_have` or there are none. Order findings most important first.
 

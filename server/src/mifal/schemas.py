@@ -274,15 +274,30 @@ class FeedbackRef(BaseModel):
     ci_text: str | None = None
 
 
+FollowUpImpact = Literal["high", "medium", "low"]
+FollowUpEffort = Literal["S", "M", "L"]
+FOLLOW_UP_CATEGORY_MAX = 24
+
+
 class Finding(BaseModel):
     severity: FindingSeverity
     summary: str
     file: str | None = None
     line: int | None = None
     fix: str | None = None
+    #: the rank of a `nice_to_have` (optional so old verdicts load): impact, rough effort and a short category word
+    impact: FollowUpImpact | None = None
+    effort: FollowUpEffort | None = None
+    category: str | None = None
     reviewer: str | None = None  # node name; filled in when the join merges findings
     #: what backs the claim: `path:line`, `cmd → result`, or a `tr:<id>` trace reference
     evidence: list[str] = Field(default_factory=list)
+
+    @field_validator("category", mode="after")
+    @classmethod
+    def _short_category(cls, v: str | None) -> str | None:
+        v = " ".join((v or "").split())[:FOLLOW_UP_CATEGORY_MAX].lower()
+        return v or None
 
 
 class VerdictOutput(BaseModel):
@@ -1848,6 +1863,26 @@ class FollowUpView(BaseModel):
     ticket_number: int | None = None
     ticket_url: str | None = None
     created_at: str
+    impact: FollowUpImpact | None = None
+    effort: FollowUpEffort | None = None
+    category: str | None = None
+    file: str | None = None
+    line: int | None = None
+    pr_number: int | None = None
+    workflow_id: str | None = None  # the workflow of the run that found it
+    ranked_by: Literal["reviewer", "backfill"] | None = None
+    group_ticket: int | None = None  # the issue number rows linked to one ticket share
+
+
+class CreateFollowUpTicketRequest(BaseModel):
+    workflow: WorkflowId | None = None  # default: the row's workflow, else the repo's default
+    start: bool = False  # True: the issue lands in Ready instead of Backlog
+
+
+class LinkFollowUpsRequest(BaseModel):
+    ids: list[int] = Field(..., min_length=1, max_length=200)
+    issue_number: int = Field(..., ge=1)
+    issue_url: str | None = None
 
 
 class FlakyOccurrence(BaseModel):
