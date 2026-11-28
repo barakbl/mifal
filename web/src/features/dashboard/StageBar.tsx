@@ -34,7 +34,7 @@ export const StageBar = memo(function StageBar({ lane, stage, x, w, now, activeS
       data-status={stage.status}
       aria-label={stageLabel(lane, stage)}
       className={cn(
-        'absolute top-1/2 h-6 -translate-y-1/2 overflow-hidden rounded-md bg-violet-200 dark:bg-violet-950',
+        'absolute top-1/2 h-6 -translate-y-1/2 overflow-hidden rounded-md bg-stage-merge/15',
         stage.status === 'failed' && 'ring-1 ring-status-fail/70',
         stage.status === 'running' && 'motion-safe:animate-pulse',
       )}

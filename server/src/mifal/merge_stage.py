@@ -162,16 +162,25 @@ class MergeStage:
             if pr.state == "merged":
                 await self._succeed(MergeOutcome(number=self.req.number, pr=pr.number, outcome="merged",
                                                  detail="The PR is already merged."))
-            else:  # closed without merging: nothing to do, and no stale "merging" badge
-                mm.write_stage(self.engine, self.req.number, None)
-                self._forget_state()
-                self.rt.bus.board(self.req.workflow_id)
+            else:
+                self._close_unmerged()
             return
         if pr.mergeable is False or pr.mergeable_state in ("dirty", "behind"):
             await self._rebase_and_verify(pr)
         else:
             self._step("Rebase", "skipped", "The branch is up to date with the base.")
         await self._wait_and_merge()
+
+    def _close_unmerged(self) -> None:
+        """The PR was closed without merging: nothing to do and no stale "merging" badge. The stage's file is closed as
+        failed first (it keeps the history), then the board's record is cleared."""
+        for step in self.steps:
+            if step["status"] == "running":
+                step.update(status="failed", finished_at=now_iso())
+        self._save(status="failed", detail="The PR was closed without merging.", category="error")
+        mm.write_stage(self.engine, self.req.number, None)
+        self._forget_state()
+        self.rt.bus.board(self.req.workflow_id)
 
     def _forget_state(self) -> None:
         with mm._store_lock:
@@ -387,9 +396,7 @@ class MergeStage:
             except GitHubError as exc:
                 raise StageFailed("error", f"GitHub: {exc}") from exc
             if outcome is None:  # closed while it waited
-                mm.write_stage(self.engine, req.number, None)
-                self._forget_state()
-                self.rt.bus.board(req.workflow_id)
+                self._close_unmerged()
                 return
             kind = outcome.outcome
             if merged or kind == "merged":

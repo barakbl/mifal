@@ -56,16 +56,16 @@ export const BAR_BG: Record<DashRun['status'], string> = {
   interrupted: 'bg-status-warn',
 }
 
-/** Merge-stage colours: one violet family (the "merge" colour), a shade per step status; a failure keeps the fail red. */
+/** Merge-stage colours: one --stage-merge token family (the "merge" colour), a shade per step status; a failure keeps the fail red. */
 export const STAGE_STEP_BG: Record<MergeStageStep['status'], string> = {
-  running: 'bg-violet-400 dark:bg-violet-500',
-  succeeded: 'bg-violet-600 dark:bg-violet-400',
+  running: 'bg-stage-merge/70',
+  succeeded: 'bg-stage-merge',
   failed: 'bg-status-fail',
-  skipped: 'bg-violet-300 dark:bg-violet-900',
+  skipped: 'bg-stage-merge-soft',
 }
 export const STAGE_BG: Record<MergeStageRecord['status'], string> = {
-  running: 'bg-violet-400 dark:bg-violet-500',
-  succeeded: 'bg-violet-600 dark:bg-violet-400',
+  running: 'bg-stage-merge/70',
+  succeeded: 'bg-stage-merge',
   failed: 'bg-status-fail',
 }
 export const STAGE_LABEL: Record<MergeStageRecord['status'], string> = { running: 'Merging', succeeded: 'Merged', failed: 'Merge failed' }

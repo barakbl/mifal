@@ -9,7 +9,7 @@ in `merge_manager.py` (`run`, `_decide`).
 
 1. **Rebase**, when the PR conflicts with its base or is behind it. `git rebase origin/<base>` runs in the task's
    worktree. While files are conflicted the Coder resolves them and stages them (at most 5 rounds over the whole
-   rebase); mifal runs `rebase --continue`. If the conflict is still there after that, the rebase is aborted and the
+   rebase); mifal runs `rebase --continue`. The rounds are recorded as one step, Resolve conflict (Coder). If the conflict is still there after that, the rebase is aborted and the
    stage **fails** with the conflicted files (category `conflict`). A person resolves it by hand.
 2. **Targeted tests**, only after a rebase. `runtime/targeted_tests.py` maps the files the PR changes
    (`git diff origin/<base>...HEAD`) to test files: the changed tests themselves, the tests that import a changed file

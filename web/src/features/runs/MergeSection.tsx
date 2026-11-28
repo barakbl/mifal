@@ -41,7 +41,7 @@ function ConflictTrace({ ticket, seq, stage, round }: { ticket: string; seq: num
             : q.data.entries.length === 0 ? <span className="text-muted-foreground">The trace is empty.</span>
             : q.data.entries.map((e) => (
               <div key={e.seq} className={cn('whitespace-pre-wrap break-words', e.is_error && 'text-status-fail')}>
-                <span className="text-muted-foreground">{e.kind}{e.tool ? ` ${e.tool}` : ''}</span> {(e.text ?? '').slice(0, 400)}
+                <span className="text-muted-foreground">{e.kind}{e.tool ? ` ${e.tool}` : ''}</span> <span title={e.text ?? ''}>{(e.text ?? '').slice(0, 400)}{(e.text ?? '').length > 400 ? '…' : ''}</span>
               </div>
             ))}
         </div>
@@ -66,10 +66,10 @@ function Stage({ ticket, seq, stage }: { ticket: string; seq: number; stage: Mer
         {stage.steps.map((s) => {
           const Icon = STEP_ICON[s.status]
           return (
-            <li key={s.name} data-testid="merge-step" data-status={s.status} className="flex items-start gap-2 text-xs">
+            <li key={s.name} data-testid="merge-step" data-status={s.status} className="flex flex-wrap items-start gap-x-2 gap-y-0.5 text-xs sm:flex-nowrap">
               <Icon aria-hidden className={cn('mt-0.5 size-3.5 shrink-0', STEP_TONE[s.status], s.status === 'running' && 'motion-safe:animate-spin')} />
-              <span className="w-44 shrink-0 font-medium">{s.name}</span>
-              <span className="min-w-0 flex-1 break-words text-muted-foreground">{s.detail}</span>
+              <span className="min-w-0 flex-1 font-medium sm:w-44 sm:flex-none sm:shrink-0">{s.name}</span>
+              <span className="order-last w-full min-w-0 break-words pl-[22px] text-muted-foreground sm:order-none sm:w-auto sm:flex-1 sm:pl-0">{s.detail}</span>
               <span className="shrink-0 tabular-nums text-muted-foreground" title={`${clock(s.started_at)} – ${clock(s.finished_at)}`}>{span(s.started_at, s.finished_at)}</span>
             </li>
           )

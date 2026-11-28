@@ -92,10 +92,11 @@ Times use the browser's time zone, which is also sent as `tz`. The window's end 
 created a second ago is inside it. Below `md` the timeline becomes a list grouped by day and the filters open in a sheet.
 
 The timeline pans by drag or scroll and zooms from an hour to a week (buttons, ctrl+wheel, pinch); "Jump to now" returns
-to the right edge. Each merge stage is drawn after the runs of its lane as a group of step segments (Rebase, Resolve conflict (Coder), Tests,
-Push, Checks, Merge) in the merge colour (violet, red for a failed step); a running stage pulses. Hovering or focusing a
-segment shows the step, its duration and its detail (the reason for a failure); clicking one opens the Merge section of
-the run page (`#merge`). Below `md` the stages are a "Merges" list after the days.
+to the right edge. Each merge stage is drawn after the runs of its lane as a group of step segments (Rebase,
+Resolve conflict (Coder), Tests, Push, Checks, Merge) in the merge colour (the `--stage-merge` token, red for a failed
+step); a running stage pulses. Hovering or focusing a segment shows the step, its duration and its detail (the reason
+for a failure). Clicking one opens the Merge section of the run page (`#merge`). Below `md` the stages are a "Merges"
+list after the days.
 Clicking a bar opens the run drawer (a bottom sheet below `md`) with an Open run button to
 `/r/:repo/runs/:ticket/:seq`. Outside a repo the Dashboard item opens the unfiltered view.
 On `/dashboard` with exactly one `repo` param, the toolbar shows that repo's nav items. In the mobile tab bar, outside a repo, the Dashboard tab always opens the unfiltered view.
