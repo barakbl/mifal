@@ -1772,6 +1772,37 @@ class CreateIssueRequest(BaseModel):
     toggle: ToggleMode = "auto"
 
 
+MAX_BATCH_TASKS = 8
+
+
+class NewTask(BaseModel):
+    """One task of a batch: `key` is the client's id for it, `blocked_by` lists the keys of tasks that must finish first."""
+
+    key: str = Field(min_length=1, max_length=64)
+    title: str = Field(min_length=1, max_length=MAX_NEW_ISSUE_TITLE)
+    body: str = Field("", max_length=MAX_NEW_ISSUE_BODY)
+    blocked_by: list[str] = Field(default_factory=list, max_length=MAX_BATCH_TASKS)
+
+
+class CreateIssuesRequest(BaseModel):
+    """`POST /issues/batch` body: several tasks from the "Create task" tabs; two or more get an umbrella issue."""
+
+    tasks: list[NewTask] = Field(min_length=2, max_length=MAX_BATCH_TASKS)
+    start: bool = False
+    workflow: WorkflowId | None = None
+    toggle: ToggleMode = "auto"
+    umbrella_title: str | None = Field(default=None, max_length=MAX_NEW_ISSUE_TITLE)
+
+
+class BatchItem(BaseModel):
+    key: str
+    number: int | None = None
+    url: str = ""
+    started: bool = False
+    error: str | None = None  # the task was not created (number is None) or could not be started/linked
+    warning: str | None = None
+
+
 FollowUpStatus = Literal["pending", "closed", "ticket"]
 
 
@@ -1803,6 +1834,12 @@ class CreatedIssue(BaseModel):
     url: str = ""
     started: bool = False
     workflow: str | None = None
+
+
+class CreatedIssues(BaseModel):
+    items: list[BatchItem]
+    umbrella: CreatedIssue | None = None
+    umbrella_error: str | None = None
 
 
 class DraftChatMessage(BaseModel):
@@ -1896,9 +1933,17 @@ class DraftChatRequest(BaseModel):
     skill: ChatSkillRef | None = None
 
 
+class SplitTask(DraftProposal):
+    """One task of a suggested split; `blocked_by` holds 0-based indexes of the other tasks in the list."""
+
+    blocked_by: list[int] = Field(default_factory=list, max_length=MAX_BATCH_TASKS)
+
+
 class DraftChatResponse(BaseModel):
     reply: str
     proposal: DraftProposal | None = None
+    #: only for a big task of differently scoped features: the tasks to split it into (empty = no split)
+    split: list[SplitTask] = Field(default_factory=list, max_length=MAX_BATCH_TASKS)
     board_ops: list[BoardOp] = Field(default_factory=list, max_length=40)
     questions: list[ChatQuestion] = Field(default_factory=list, max_length=6)
 

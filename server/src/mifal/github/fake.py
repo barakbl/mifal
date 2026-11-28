@@ -174,6 +174,14 @@ class FakeGitHub:
             else:
                 s.blocked_by.pop(number, None)
 
+    def add_blocked_by(self, number: int, blocker: int) -> None:
+        with self._mutate(f"add_blocked_by {number} {blocker}") as s:
+            self._issue(s, number)
+            self._issue(s, blocker)
+            current = s.blocked_by.setdefault(number, [])
+            if blocker not in current:
+                current.append(blocker)
+
     def ensure_labels(self, labels: list[LabelSpec]) -> None:
         with self._mutate("ensure_labels " + " ".join(name for name, _, _ in labels)) as s:
             for name, color, _description in labels:

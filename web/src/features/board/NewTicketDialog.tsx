@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { BotMessageSquareIcon, CheckIcon, PresentationIcon, ClockIcon, LoaderCircleIcon, PlayIcon, PlusIcon, SendIcon, SparklesIcon, XIcon } from 'lucide-react'
+import { BotMessageSquareIcon, CheckIcon, PresentationIcon, ClockIcon, LoaderCircleIcon, PlayIcon, PlusIcon, SendIcon, SparklesIcon, SplitIcon, XIcon } from 'lucide-react'
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
   AlertDialogHeader, AlertDialogTitle,
@@ -18,17 +18,23 @@ import { GRILL_SKILL_ID, isSkillRefused, loadSkill, refusedNote, skillRef, start
 import { useRepoId } from '@/lib/repo'
 import { LazyWhiteboard, type WhiteboardHandle } from '@/components/whiteboard/LazyWhiteboard'
 import { MAX_B64, needsImage, summarizeBoard, type SceneElement } from '@/components/whiteboard/whiteboard-model'
-import { useCreateIssue, useDraftChat, useUpdateIssue } from '@/hooks/use-runtime'
+import { useCreateIssue, useCreateIssues, useDraftChat, useUpdateIssue } from '@/hooks/use-runtime'
 import { MOD_LABEL } from '@/hooks/use-hotkey'
-import type { ActiveSkill, BoardOp, BoardPayload, ChatQuestion, DraftProposal, GrillContext, ToggleMode } from '@/lib/api/types'
+import type { ActiveSkill, BoardOp, BoardPayload, ChatQuestion, DraftProposal, GrillContext, SplitTask, ToggleMode } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
-import { buildBody, draftFromIssue, draftFromProposal, EMPTY_DRAFT, isDirty, sameDraft, type TicketDraft } from './ticket-template'
+import {
+  buildBody, draftFromIssue, draftFromProposal, EMPTY_DRAFT, isDirty, MAX_TASKS, newTask, sameDraft, taskLabel, tasksFromSplit,
+  wouldCycle, type TicketDraft, type TicketTask,
+} from './ticket-template'
 
 interface ChatItem {
   role: 'user' | 'assistant'
   content: string
   proposal?: DraftProposal | null
+  /** the planner's suggestion to split a big task into several */
+  split?: SplitTask[]
   applied?: boolean
+  splitApplied?: boolean
   error?: boolean
   /** shapes the planner drew on the board with this message */
   drew?: number
@@ -54,7 +60,10 @@ export function NewTicketDialog({
   workflow: string | null
   issue?: EditableIssue
 }) {
-  const [draft, setDraft] = useState<TicketDraft>(EMPTY_DRAFT)
+  // the "Create task" tabs: one task by default; `draft` below is the active one so the form, chat and grill work on it
+  const [tasks, setTasks] = useState<TicketTask[]>(() => [newTask()])
+  const [activeId, setActiveId] = useState(() => tasks[0].id)
+  const [saveReport, setSaveReport] = useState<{ created: number[]; errors: string[] } | null>(null)
   const [chatOpen, setChatOpen] = useState(false)
   const [pane, setPane] = useState<'form' | 'chat' | 'board'>('form') // below lg only one pane shows
   const [boardOpen, setBoardOpen] = useState(false)
@@ -67,10 +76,12 @@ export function NewTicketDialog({
   // an active "Grill me": the text typed when it started and the draft its questions are about
   const [grill, setGrill] = useState<{ text: string; base: TicketDraft } | null>(null)
   const [confirmClose, setConfirmClose] = useState(false)
+  const [confirmTab, setConfirmTab] = useState<string | null>(null) // a filled-in tab waiting for "close this task?"
   const [toggle, setToggle] = useState<ToggleMode>('auto') // "Behind a toggle": auto = the planner decides
   const [sending, setSending] = useState(false) // covers the board export, before the request is pending
   const sendingRef = useRef(false)
   const create = useCreateIssue()
+  const createMany = useCreateIssues()
   const update = useUpdateIssue()
   const chat = useDraftChat()
   const repo = useRepoId()
@@ -78,9 +89,13 @@ export function NewTicketDialog({
   const [skill, setSkill] = useState<LoadedSkill | null>(null)
   const editing = issue !== undefined
   const initial = useMemo(() => (issue ? draftFromIssue(issue.title, issue.body) : EMPTY_DRAFT), [issue?.number, issue?.title, issue?.body])
-  const titleOk = draft.title.trim().length > 0
-  const busy = create.isPending || update.isPending
-  const changed = editing ? !sameDraft(draft, initial) : isDirty(draft)
+  const active = tasks.find((t) => t.id === activeId) ?? tasks[0]
+  const draft = active.draft
+  const setDraft = (d: TicketDraft) => setTasks((cur) => cur.map((t) => (t.id === active.id ? { ...t, draft: d } : t)))
+  const multi = tasks.length > 1
+  const titleOk = tasks.every((t) => t.draft.title.trim().length > 0)
+  const busy = create.isPending || update.isPending || createMany.isPending
+  const changed = editing ? !sameDraft(draft, initial) : multi || isDirty(draft)
   const hasBoard = elements.length > 0
   // blank items are dropped from the body, so only a non-blank criterion counts
   const acceptanceOk = draft.acceptance.some((a) => a.trim())
@@ -93,7 +108,10 @@ export function NewTicketDialog({
   // a fresh form every time the dialog opens
   useEffect(() => {
     if (open) {
-      setDraft(initial)
+      const first = newTask(initial)
+      setTasks([first])
+      setActiveId(first.id)
+      setSaveReport(null)
       setAcceptanceError(false)
       setToggle('auto')
       setItems([])
@@ -106,6 +124,7 @@ export function NewTicketDialog({
       setBotOps(null)
       setPane('form')
       create.reset()
+      createMany.reset()
       update.reset()
       chat.reset()
     }
@@ -115,18 +134,97 @@ export function NewTicketDialog({
   const close = () => onOpenChange(false)
   const requestClose = () => ((changed || hasBoard) && !busy ? setConfirmClose(true) : close())
 
+  const selectTask = (id: string) => {
+    setActiveId(id)
+    setAcceptanceError(false)
+  }
+
+  const addTask = () => {
+    if (tasks.length >= MAX_TASKS) return
+    const t = newTask()
+    setTasks((cur) => [...cur, t])
+    selectTask(t.id)
+    setPane('form')
+  }
+
+  // a tab with something in it asks first; an empty one closes straight away
+  const requestCloseTask = (id: string) => {
+    const t = tasks.find((x) => x.id === id)
+    if (t && (isDirty(t.draft) || t.blockedBy.length > 0)) setConfirmTab(id)
+    else closeTask(id)
+  }
+
+  const closeTask = (id: string) => {
+    if (tasks.length < 2) return
+    const index = tasks.findIndex((t) => t.id === id)
+    const rest = tasks.filter((t) => t.id !== id).map((t) => ({ ...t, blockedBy: t.blockedBy.filter((b) => b !== id) }))
+    setTasks(rest)
+    if (id === active.id) selectTask(rest[Math.max(0, index - 1)].id)
+  }
+
+  const toggleBlocker = (blockerId: string) =>
+    setTasks((cur) =>
+      cur.map((t) => {
+        if (t.id !== active.id) return t
+        return { ...t, blockedBy: t.blockedBy.includes(blockerId) ? t.blockedBy.filter((b) => b !== blockerId) : [...t.blockedBy, blockerId] }
+      }),
+    )
+
   const save = (start: boolean) => {
     if (!titleOk || busy) return
-    if (!acceptanceOk) {
+    const invalid = tasks.find((t) => !t.draft.acceptance.some((a) => a.trim()))
+    if (invalid) {
+      selectTask(invalid.id)
       setAcceptanceError(true)
       setPane('form') // below lg the chat pane hides the form, and with it the alert
       setAcceptanceFocus((n) => n + 1)
       return
     }
-    create.mutate(
-      { title: draft.title.trim(), body: buildBody(draft), start, workflow, toggle },
-      { onSuccess: close },
+    setSaveReport(null)
+    if (tasks.length === 1) {
+      create.mutate(
+        { title: draft.title.trim(), body: buildBody(draft), start, workflow, toggle },
+        { onSuccess: close },
+      )
+      return
+    }
+    createMany.mutate(
+      {
+        tasks: tasks.map((t) => ({ key: t.id, title: t.draft.title.trim(), body: buildBody(t.draft), blocked_by: t.blockedBy })),
+        start, workflow, toggle,
+      },
+      {
+        onSuccess: (res) => {
+          const failed = res.items.filter((i) => i.number === null)
+          if (failed.length === 0) return close()
+          // keep the tabs that were not created so they can be fixed and saved again
+          const gone = new Set(res.items.filter((i) => i.number !== null).map((i) => i.key))
+          const rest = tasks.filter((t) => !gone.has(t.id)).map((t) => ({ ...t, blockedBy: t.blockedBy.filter((b) => !gone.has(b)) }))
+          setTasks(rest)
+          setActiveId(rest[0].id)
+          setPane('form') // the report sits in the form pane, which the chat pane hides below lg
+          setSaveReport({
+            created: res.items.flatMap((i) => (i.number === null ? [] : [i.number])),
+            errors: failed.map((i) => `${taskLabel(tasks.find((t) => t.id === i.key) ?? tasks[0], tasks.findIndex((t) => t.id === i.key))}: ${i.error ?? 'could not be created'}`),
+          })
+        },
+      },
     )
+  }
+
+  const applySplit = (index: number) => {
+    const split = items[index]?.split
+    if (!split || split.length < 2) return
+    if (tasks.length - 1 + split.length > MAX_TASKS) return
+    const made = tasksFromSplit(split)
+    // the active tab becomes task 1 (keeping its id, so links other tabs have to it stay); the rest are appended
+    const head = made[0].id
+    const rename = (id: string) => (id === head ? active.id : id)
+    const fixed = made.map((t) => ({ ...t, id: rename(t.id), blockedBy: t.blockedBy.map(rename) }))
+    setTasks((cur) => cur.flatMap((t) => (t.id === active.id ? fixed : [t])))
+    setItems((cur) => cur.map((it, i) => (i === index ? { ...it, splitApplied: true } : it)))
+    setSaveReport(null)
+    setPane('form')
   }
 
   const saveChanges = () => {
@@ -176,7 +274,8 @@ export function NewTicketDialog({
             setBoardSeen(true)
           }
           if (loaded) setSkill((cur) => (cur?.id === loaded.id ? { ...cur, resume: true } : cur))
-          setItems((cur) => [...cur, { role: 'assistant', content: res.reply, proposal: res.proposal, drew: ops.length, questions: res.questions }])
+          const split = res.split && res.split.length >= 2 ? res.split : undefined
+          setItems((cur) => [...cur, { role: 'assistant', content: res.reply, proposal: res.proposal, split, drew: ops.length, questions: res.questions }])
         },
         onError: (e) => {
           const refused = loaded != null && isSkillRefused(e)
@@ -260,13 +359,26 @@ export function NewTicketDialog({
           }}
         >
           <DialogHeader className="gap-1 border-b p-4 pr-12 sm:p-5 sm:pr-14">
-            <DialogTitle className="text-base font-semibold">{editing ? `Edit ticket #${issue.number}` : 'New ticket'}</DialogTitle>
+            <DialogTitle className="text-base font-semibold">{editing ? `Edit ticket #${issue.number}` : multi ? 'Create tasks' : 'Create task'}</DialogTitle>
             <DialogDescription>
               {editing
                 ? 'Change the fields or ask the planner to. Nothing is saved until you press Save changes.'
-                : 'Describe the work. Save it to start now, keep it for later, or ask the planner to tighten it up.'}
+                : multi
+                  ? 'Each tab is one task. Saving creates them all and an umbrella issue that groups them.'
+                  : 'Describe the work. Save it to start now, keep it for later, or ask the planner to tighten it up.'}
             </DialogDescription>
           </DialogHeader>
+
+          {!editing && (
+            <TaskTabs
+              tasks={tasks}
+              activeId={active.id}
+              disabled={busy}
+              onSelect={selectTask}
+              onAdd={addTask}
+              onClose={requestCloseTask}
+            />
+          )}
 
           {showChat && (
             <div role="tablist" aria-label="Pane" className="flex gap-1 border-b px-4 py-2 lg:hidden">
@@ -295,8 +407,40 @@ export function NewTicketDialog({
               boardOpen && 'lg:grid-cols-[minmax(0,22rem)_22rem_minmax(0,1fr)]',
             )}
           >
-            <div className={cn('min-h-0 overflow-y-auto p-4 sm:p-5', showChat && pane !== 'form' && 'max-lg:hidden')}>
-              <TicketForm draft={draft} onChange={setDraft} disabled={busy} acceptanceError={showAcceptanceError} focusAcceptance={acceptanceFocus} onAskChat={openChat} toggle={editing ? undefined : toggle} onToggle={setToggle} />
+            <div
+              role={editing ? undefined : 'tabpanel'}
+              id={editing ? undefined : 'task-panel'}
+              aria-labelledby={editing ? undefined : `task-tab-${active.id}`}
+              className={cn('min-h-0 overflow-y-auto p-4 sm:p-5', showChat && pane !== 'form' && 'max-lg:hidden')}
+            >
+              {saveReport && (
+                <div
+                  role="alert"
+                  data-testid="ticket-save-report"
+                  className="mb-4 flex flex-col gap-1 rounded-md border border-status-fail/40 bg-status-fail/5 p-3 text-sm text-status-fail"
+                >
+                  <p className="break-words">
+                    {saveReport.created.length > 0
+                      ? `Created ${saveReport.created.map((n) => `#${n}`).join(', ')}. These tasks were not created, fix them and save again. Saving again does not link them to the tasks already created or to their umbrella: add those links by hand.`
+                      : 'These tasks were not created:'}
+                  </p>
+                  <ul className="list-disc pl-5">
+                    {saveReport.errors.map((e, i) => (
+                      <li key={i} className="break-words">{e}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              <TicketForm
+                key={active.id}
+                blockers={multi && !editing ? tasks.filter((t) => t.id !== active.id).map((t) => ({
+                  id: t.id,
+                  label: taskLabel(t, tasks.indexOf(t)),
+                  checked: active.blockedBy.includes(t.id),
+                  blocked: !active.blockedBy.includes(t.id) && wouldCycle(tasks, active.id, t.id),
+                })) : undefined}
+                onToggleBlocker={toggleBlocker}
+                draft={draft} onChange={setDraft} disabled={busy} acceptanceError={showAcceptanceError} focusAcceptance={acceptanceFocus} onAskChat={openChat} toggle={editing ? undefined : toggle} onToggle={setToggle} />
             </div>
             {showChat && (
               <ChatPanel
@@ -308,6 +452,8 @@ export function NewTicketDialog({
                 editing={editing}
                 onSend={send}
                 onApply={apply}
+                onApplySplit={applySplit}
+                taskCount={tasks.length}
                 grill={grill}
                 skills={skills.data ?? []}
                 skill={skill}
@@ -394,8 +540,8 @@ export function NewTicketDialog({
               data-testid="ticket-save-later"
               className="max-sm:h-11"
             >
-              {busy && create.variables?.start === false ? <LoaderCircleIcon className="animate-spin" /> : <ClockIcon />}
-              Save for later
+              {busy && (multi ? createMany.variables?.start : create.variables?.start) === false ? <LoaderCircleIcon className="animate-spin" /> : <ClockIcon />}
+              {multi ? `Save ${tasks.length} for later` : 'Save for later'}
             </Button>
             <Button
               type="button"
@@ -405,8 +551,8 @@ export function NewTicketDialog({
               title={`${MOD_LABEL}+Enter`}
               className="max-sm:h-11"
             >
-              {busy && create.variables?.start === true ? <LoaderCircleIcon className="animate-spin" /> : <PlayIcon />}
-              Save &amp; start
+              {busy && (multi ? createMany.variables?.start : create.variables?.start) === true ? <LoaderCircleIcon className="animate-spin" /> : <PlayIcon />}
+              {multi ? `Save ${tasks.length} & start` : <>Save &amp; start</>}
             </Button>
               </>
             )}
@@ -414,10 +560,31 @@ export function NewTicketDialog({
         </DialogContent>
       </Dialog>
 
+      <AlertDialog open={confirmTab !== null} onOpenChange={(o) => !o && setConfirmTab(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Close this task?</AlertDialogTitle>
+            <AlertDialogDescription>What you wrote in it will be lost.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep it</AlertDialogCancel>
+            <AlertDialogAction
+              data-testid="task-close-confirm"
+              onClick={() => {
+                if (confirmTab) closeTask(confirmTab)
+                setConfirmTab(null)
+              }}
+            >
+              Close task
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       <AlertDialog open={confirmClose} onOpenChange={setConfirmClose}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{editing ? 'Discard your changes?' : 'Discard this ticket?'}</AlertDialogTitle>
+            <AlertDialogTitle>{editing ? 'Discard your changes?' : multi ? 'Discard these tasks?' : 'Discard this ticket?'}</AlertDialogTitle>
             <AlertDialogDescription>{editing ? 'The ticket stays as it is.' : hasBoard ? 'The ticket and your whiteboard will be lost.' : 'What you wrote will be lost.'}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -438,9 +605,14 @@ export function NewTicketDialog({
   )
 }
 
+interface BlockerOption { id: string; label: string; checked: boolean; blocked: boolean }
+
 function TicketForm({
-  draft, onChange, disabled, acceptanceError, focusAcceptance = 0, onAskChat, toggle, onToggle,
+  draft, onChange, disabled, acceptanceError, focusAcceptance = 0, onAskChat, toggle, onToggle, blockers, onToggleBlocker,
 }: {
+  /** the other tabs this task can wait for (only with more than one tab) */
+  blockers?: BlockerOption[]
+  onToggleBlocker?: (id: string) => void
   draft: TicketDraft
   onChange: (d: TicketDraft) => void
   disabled: boolean
@@ -589,6 +761,28 @@ function TicketForm({
           onChange={(e) => set('context', e.target.value)}
         />
       </div>
+      {blockers && onToggleBlocker && (
+        <fieldset className="flex flex-col gap-1.5" data-testid="ticket-blocked-by">
+          <legend className="mb-1.5 text-sm leading-none font-medium">Blocked by</legend>
+          <p className="text-xs text-muted-foreground">This task starts only after the ticked tasks are done.</p>
+          {blockers.map((b) => (
+            <label
+              key={b.id}
+              className={cn('flex min-h-11 items-center gap-2 rounded-md px-1 text-sm sm:min-h-8', b.blocked && 'text-muted-foreground')}
+            >
+              <input
+                type="checkbox"
+                checked={b.checked}
+                disabled={disabled || b.blocked}
+                onChange={() => onToggleBlocker(b.id)}
+                className="size-4 shrink-0 accent-primary"
+              />
+              <span className="break-words">{b.label}</span>
+              {b.blocked && <span className="text-xs">(would wait for each other)</span>}
+            </label>
+          ))}
+        </fieldset>
+      )}
       {toggle !== undefined && onToggle && <ToggleModeControl value={toggle} onChange={onToggle} disabled={disabled} />}
     </div>
   )
@@ -614,8 +808,10 @@ function ToggleModeControl({ value, onChange, disabled }: { value: ToggleMode; o
 }
 
 function ChatPanel({
-  items, pending, canReview, editing, onSend, onApply, onShowBoard, grill, skills, skill, onStartSkill, onEndSkill, grillNode, className,
+  items, pending, canReview, editing, onSend, onApply, onApplySplit, taskCount, onShowBoard, grill, skills, skill, onStartSkill, onEndSkill, grillNode, className,
 }: {
+  onApplySplit: (index: number) => void
+  taskCount: number
   items: ChatItem[]
   pending: boolean
   canReview: boolean
@@ -684,6 +880,9 @@ function ChatPanel({
                 </button>
               </p>
             )}
+            {it.split && (
+              <SplitCard split={it.split} applied={Boolean(it.splitApplied)} tooMany={taskCount - 1 + it.split.length > MAX_TASKS} onApply={() => onApplySplit(i)} />
+            )}
             {it.proposal && <ProposalCard proposal={it.proposal} applied={Boolean(it.applied)} onApply={() => onApply(i)} />}
           </div>
         ))}
@@ -730,6 +929,123 @@ function ChatPanel({
         </Button>
       </form>
     </section>
+  )
+}
+
+/** The tab strip of "Create task": one tab per task, "+" to add one, "x" to close one (never the last). */
+function TaskTabs({
+  tasks, activeId, disabled, onSelect, onAdd, onClose,
+}: {
+  tasks: TicketTask[]
+  activeId: string
+  disabled: boolean
+  onSelect: (id: string) => void
+  onAdd: () => void
+  onClose: (id: string) => void
+}) {
+  const many = tasks.length > 1
+  const activeIndex = Math.max(0, tasks.findIndex((t) => t.id === activeId))
+  const activeTask = tasks[activeIndex]
+  const strip = useRef<HTMLDivElement | null>(null)
+  // a tab added or picked past the visible width scrolls into view
+  useEffect(() => {
+    strip.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  }, [activeId, tasks.length])
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    const to = e.key === 'ArrowRight' ? activeIndex + 1 : e.key === 'ArrowLeft' ? activeIndex - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? tasks.length - 1 : null
+    if (to === null) return
+    e.preventDefault()
+    const next = tasks[(to + tasks.length) % tasks.length]
+    onSelect(next.id)
+    requestAnimationFrame(() => document.getElementById(`task-tab-${next.id}`)?.focus())
+  }
+  return (
+    <div className="flex items-center gap-1 border-b px-4 py-2 sm:px-5" data-testid="task-tabs">
+      <div ref={strip} role="tablist" aria-label="Tasks" onKeyDown={onKeyDown} className="flex min-w-0 flex-1 gap-1 overflow-x-auto">
+        {tasks.map((t, i) => {
+          const selected = t.id === activeId
+          return (
+            <button
+              key={t.id}
+              id={`task-tab-${t.id}`}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              aria-controls="task-panel"
+              tabIndex={selected ? 0 : -1}
+              disabled={disabled}
+              onClick={() => onSelect(t.id)}
+              title={taskLabel(t, i)}
+              className={cn(
+                'h-11 max-w-44 shrink-0 truncate rounded-md border-b-2 px-3 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-9',
+                selected ? 'border-primary bg-muted text-foreground' : 'border-transparent text-muted-foreground hover:bg-muted/50',
+              )}
+            >
+              {taskLabel(t, i)}
+            </button>
+          )
+        })}
+      </div>
+      {many && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label={`Close ${taskLabel(activeTask, activeIndex)}`}
+          title="Close this task"
+          disabled={disabled}
+          onClick={() => onClose(activeTask.id)}
+          data-testid="task-close"
+          className="shrink-0 max-sm:size-11"
+        >
+          <XIcon />
+        </Button>
+      )}
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        aria-label="Add a task"
+        title={tasks.length >= MAX_TASKS ? `At most ${MAX_TASKS} tasks` : 'Add a task'}
+        disabled={disabled || tasks.length >= MAX_TASKS}
+        onClick={onAdd}
+        data-testid="task-add"
+        className="shrink-0 max-sm:size-11"
+      >
+        <PlusIcon />
+      </Button>
+    </div>
+  )
+}
+
+/** The planner's suggestion to split a big task: accepting makes one tab per task. */
+function SplitCard({ split, applied, tooMany, onApply }: { split: SplitTask[]; applied: boolean; tooMany: boolean; onApply: () => void }) {
+  return (
+    <div className="w-full rounded-xl border bg-card p-3 text-sm shadow-xs" data-testid="ticket-split">
+      <p className="mb-1.5 text-xs font-medium tracking-wide text-muted-foreground uppercase">Split into {split.length} tasks</p>
+      <ol className="list-decimal space-y-1 pl-5">
+        {split.map((t, i) => (
+          <li key={i} className="break-words">
+            {t.title}
+            {t.blocked_by.length > 0 && (
+              <span className="text-xs text-muted-foreground"> (after {t.blocked_by.map((b) => `${b + 1}`).join(', ')})</span>
+            )}
+          </li>
+        ))}
+      </ol>
+      <Button
+        type="button"
+        size="sm"
+        variant={applied ? 'secondary' : 'default'}
+        disabled={applied || tooMany}
+        onClick={onApply}
+        data-testid="ticket-split-apply"
+        className="mt-3 max-sm:h-10"
+      >
+        {applied ? <CheckIcon /> : <SplitIcon />}
+        {applied ? 'Tabs created' : tooMany ? `Too many tabs (${MAX_TASKS} at most)` : `Create ${split.length} tabs`}
+      </Button>
+    </div>
   )
 }
 

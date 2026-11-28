@@ -297,6 +297,25 @@ def test_list_blocked_by_paginates_and_derives_the_repo(h):
     assert "--paginate" in h.log()[0]["args"]
 
 
+def test_add_blocked_by_looks_up_the_blocker_id_then_posts_it(h):
+    h.route("GET repos/acme/widgets/issues/3", {"id": 9001, "number": 3})
+    h.route("POST repos/acme/widgets/issues/7/dependencies/blocked_by", {})
+    h.client().add_blocked_by(7, 3)
+    log = h.log()
+    assert [(e["method"], e["path"]) for e in log] == [
+        ("GET", "repos/acme/widgets/issues/3"),
+        ("POST", "repos/acme/widgets/issues/7/dependencies/blocked_by"),
+    ]
+    assert json.loads(log[1]["stdin"]) == {"issue_id": 9001}
+
+
+def test_add_blocked_by_treats_an_existing_link_as_done(h):
+    h.route("GET repos/acme/widgets/issues/3", {"id": 9001})
+    h.route("POST repos/acme/widgets/issues/7/dependencies/blocked_by",
+            stderr="gh: Validation Failed: issue is already blocked (HTTP 422)\n", code=1)
+    h.client().add_blocked_by(7, 3)  # no error
+
+
 def test_get_and_merge_pr(h):
     h.route("GET repos/acme/widgets/pulls/9", {**pr(9, "mifal/issue-1"), "mergeable": False, "mergeable_state": "dirty"})
     h.route("PUT repos/acme/widgets/pulls/9/merge", {"merged": True})

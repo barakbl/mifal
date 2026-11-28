@@ -1,4 +1,4 @@
-import type { DraftProposal } from '@/lib/api/types'
+import type { DraftProposal, SplitTask } from '@/lib/api/types'
 
 /** The form behind the "New ticket" dialog. */
 export interface TicketDraft {
@@ -59,4 +59,50 @@ export function draftFromProposal(p: DraftProposal): TicketDraft {
 /** True when the form holds anything worth a "discard changes?" question. */
 export function isDirty(d: TicketDraft): boolean {
   return Boolean(d.title.trim() || d.summary.trim() || d.context.trim() || d.acceptance.some((a) => a.trim()))
+}
+
+/** The most tasks one "Create task" can hold (the server's batch limit). */
+export const MAX_TASKS = 8
+
+/** One tab of the "Create task" dialog: its form, and the ids of the tabs that must finish before it. */
+export interface TicketTask {
+  id: string
+  draft: TicketDraft
+  blockedBy: string[]
+}
+
+let taskSeq = 0
+export function newTask(draft: TicketDraft = EMPTY_DRAFT): TicketTask {
+  taskSeq += 1
+  return { id: `t${taskSeq}`, draft, blockedBy: [] }
+}
+
+/** The tabs a suggested split makes: `blocked_by` indexes become the ids of the new tabs (bad indexes are ignored). */
+export function tasksFromSplit(split: SplitTask[]): TicketTask[] {
+  const tasks = split.map((s) => newTask(draftFromProposal(s)))
+  split.forEach((s, i) => {
+    tasks[i].blockedBy = [...new Set(s.blocked_by)].filter((j) => j !== i && j >= 0 && j < tasks.length).map((j) => tasks[j].id)
+  })
+  return tasks
+}
+
+/** True when making `id` wait for `blockerId` would loop (the blocker already waits, directly or not, on `id`). */
+export function wouldCycle(tasks: TicketTask[], id: string, blockerId: string): boolean {
+  if (id === blockerId) return true
+  const byId = new Map(tasks.map((t) => [t.id, t]))
+  const seen = new Set<string>()
+  const stack = [blockerId]
+  while (stack.length) {
+    const cur = stack.pop() as string
+    if (cur === id) return true
+    if (seen.has(cur)) continue
+    seen.add(cur)
+    stack.push(...(byId.get(cur)?.blockedBy ?? []))
+  }
+  return false
+}
+
+/** The tab's name: its title, or "Task N" while it has none. */
+export function taskLabel(t: TicketTask, index: number): string {
+  return t.draft.title.trim() || `Task ${index + 1}`
 }

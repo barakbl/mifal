@@ -252,6 +252,18 @@ class GhCliGitHub:
         raw = self._get(self._repo_path(f"issues/{number}/dependencies/blocked_by?per_page={_PER_PAGE}"), paginate=True)
         return [self._blocker(d) for d in raw if isinstance(d, dict) and "number" in d]
 
+    def add_blocked_by(self, number: int, blocker: int) -> None:
+        data = self._get(self._repo_path(f"issues/{blocker}"))
+        issue_id = data.get("id") if isinstance(data, dict) else None
+        if not isinstance(issue_id, int):
+            raise GitHubError(f"cannot read the id of issue #{blocker}")
+        try:
+            self._run("POST", self._repo_path(f"issues/{number}/dependencies/blocked_by"), {"issue_id": issue_id})
+        except GitHubError as exc:
+            if "422" in str(exc) and "already" in str(exc).lower():
+                return  # the link exists
+            raise
+
     def _latest_comments(self, number: int, count: int) -> list[GhComment]:
         if count <= 0:
             return []
