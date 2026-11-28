@@ -28,6 +28,7 @@ const EditorPage = lazy(() => import('@/features/editor/EditorPage'))
 const RunPage = lazy(() => import('@/features/runs/RunPage'))
 const OverviewPage = lazy(() => import('@/features/overview/OverviewPage'))
 const RepoSettingsPage = lazy(() => import('@/features/settings/RepoSettingsPage'))
+const FollowUpsPage = lazy(() => import('@/features/followups/FollowUpsPage'))
 const LogsPage = lazy(() => import('@/features/logs/LogsPage'))
 const KnowledgePage = lazy(() => import('@/features/knowledge/KnowledgePage'))
 const DashboardPage = lazy(() => import('@/features/dashboard/DashboardPage'))
@@ -109,6 +110,10 @@ const router = createBrowserRouter([
           {
             path: 'knowledge',
             element: <Suspense fallback={<PageFallback label="Loading knowledge" />}><KnowledgePage /></Suspense>,
+          },
+          {
+            path: 'follow-ups',
+            element: <Suspense fallback={<PageFallback label="Loading follow-ups" />}><FollowUpsPage /></Suspense>,
           },
           {
             path: 'logs',

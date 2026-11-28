@@ -1,9 +1,9 @@
-import { BookOpenIcon, ChartNoAxesGanttIcon, KanbanSquareIcon, ScrollTextIcon, LayoutGridIcon, SettingsIcon, ToggleRightIcon, WorkflowIcon, type LucideIcon } from 'lucide-react'
+import { BookOpenIcon, ChartNoAxesGanttIcon, KanbanSquareIcon, ListTodoIcon, ScrollTextIcon, LayoutGridIcon, SettingsIcon, ToggleRightIcon, WorkflowIcon, type LucideIcon } from 'lucide-react'
 import { Link, useLocation, useSearchParams } from 'react-router'
 import { repoPath, useOptionalRepoId, useRepos } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 
-export type NavKey = 'overview' | 'dashboard' | 'board' | 'workflows' | 'knowledge' | 'logs' | 'toggles' | 'settings'
+export type NavKey = 'overview' | 'dashboard' | 'board' | 'workflows' | 'knowledge' | 'followups' | 'logs' | 'toggles' | 'settings'
 
 export interface NavItem {
   key: NavKey
@@ -25,6 +25,7 @@ export function navKeyOf(pathname: string): NavKey | null {
   const rest = m[1] ?? ''
   if (rest.startsWith('/workflows') || rest.startsWith('/factories') || rest.startsWith('/f/')) return 'workflows'
   if (rest.startsWith('/knowledge')) return 'knowledge'
+  if (rest.startsWith('/follow-ups')) return 'followups'
   if (rest.startsWith('/logs')) return 'logs'
   if (rest.startsWith('/settings')) return 'settings'
   return 'board'
@@ -41,6 +42,7 @@ export function repoNavItems(repo: string | null, pending = 0): NavItem[] {
       { key: 'dashboard', to: `/dashboard?repo=${encodeURIComponent(repo)}`, label: 'Dashboard', icon: ChartNoAxesGanttIcon },
       { key: 'workflows', to: repoPath(repo, '/workflows'), label: 'Workflows', icon: WorkflowIcon },
       { key: 'knowledge', to: repoPath(repo, '/knowledge'), label: 'Knowledge', icon: BookOpenIcon, badge: pending },
+      { key: 'followups', to: repoPath(repo, '/follow-ups'), label: 'Follow-ups', icon: ListTodoIcon },
       { key: 'logs', to: repoPath(repo, '/logs'), label: 'Logs', icon: ScrollTextIcon },
       TOGGLES_ITEM,
       { key: 'settings', to: repoPath(repo, '/settings'), label: 'Settings', icon: SettingsIcon },
@@ -63,8 +65,8 @@ export function tabBarItems(repo: string | null, lastRepo: string | null, pendin
   const overview: NavItem = { key: 'overview', to: '/', label: 'Repos', icon: LayoutGridIcon }
   const dashboard: NavItem = { key: 'dashboard', to: '/dashboard', label: 'Dashboard', icon: ChartNoAxesGanttIcon }
   if (!target) return [overview, dashboard, TOGGLES_ITEM, { key: 'settings', to: '/settings', label: 'Settings', icon: SettingsIcon }]
-  const [board, repoDashboard, workflows, knowledge, logs, toggles, settings] = repoNavItems(target, pending)
-  return [overview, board, repo ? repoDashboard : dashboard, workflows, knowledge, logs, toggles, repo ? settings : { ...settings, to: '/settings' }]
+  const [board, repoDashboard, workflows, knowledge, followups, logs, toggles, settings] = repoNavItems(target, pending)
+  return [overview, board, repo ? repoDashboard : dashboard, workflows, knowledge, followups, logs, toggles, repo ? settings : { ...settings, to: '/settings' }]
 }
 
 /** Last-used repo if it still exists, else null. */

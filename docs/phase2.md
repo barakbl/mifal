@@ -453,3 +453,9 @@ with dirty state; validation inline.
 ## Billing: credits vs subscription
 
 The SDK's `init` message carries `apiKeySource`. `"none"` (no API key, i.e. a claude.ai login) is recorded as `billing: "subscription"` on the run; any other value (`ANTHROPIC_API_KEY`, `apiKeyHelper`, ...) is `"api"`. Bedrock/Vertex also report `"none"` and are shown as a subscription. A run that mixes both counts as a subscription. In subscription mode `cost_usd` stays the SDK's API-equivalent estimate; the run header shows a "Subscription" badge and the token usage, plus an info icon whose tooltip gives that price. On credits the header is unchanged. Fake mode: set `billing: subscription` in a response rule of the fake script.
+
+## Follow-ups (reviewer "nice to fix" items)
+
+Every `nice_to_have` finding a reviewer step emits is saved by the executor, right after the verdict is parsed, as a row of the repo's `follow_ups` table (`db.FollowUp`): `summary`, `detail` (suggested fix and `file:line`), `reviewer`, `run_ticket` + `run_seq` (the link to the run, shown as `/r/<repo>/runs/<ticket>/<seq>`), `created_at`, and `status` = `pending` (default) | `closed` | `ticket`. The same step never saves the same summary twice, and a DB error is logged, never failing the review. The PR is not linked; the run page shows it.
+
+`GET /api/repos/{repo}/follow-ups` lists the pending items (newest first). `POST .../follow-ups/{id}/close` sets `closed`. `POST .../follow-ups/{id}/ticket` opens a Backlog issue prefilled with the description, creation time and run link, then sets `ticket` (+ `ticket_number`, `ticket_url`); if GitHub refuses, the item stays pending. A non-pending item answers 409. The web page is "Follow-ups" (`/r/:repo/follow-ups`).
