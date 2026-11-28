@@ -51,6 +51,7 @@ from ..schemas import (
     RepoSummary,
     SkillDetail,
     SkillImportPreview,
+    SkillHubSearchResponse,
     SkillImportRequest,
     SkillImportResult,
     SkillSource,
@@ -214,6 +215,15 @@ def _skill_errors() -> Iterator[None]:
 @router.get("/skills")
 def list_skills(request: Request) -> list[SkillView]:
     return skills_mod.list_skills(get_hub(request).home)
+
+
+@router.get("/skills/hub/search")
+async def search_hub_skills(q: Annotated[str, Query(max_length=100)] = "") -> SkillHubSearchResponse:
+    """Type-ahead search of skills-hub.ai. A hub failure is a 400 with a readable message; nothing is stored."""
+    from .. import skill_hub
+
+    with _skill_errors():
+        return await asyncio.to_thread(skill_hub.search, q)
 
 
 @router.post("/skills/import/preview")

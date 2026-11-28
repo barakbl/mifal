@@ -2531,7 +2531,7 @@ SKILL_ICON_PATTERN = r"^[a-z0-9]+(-[a-z0-9]+)*$"  # a lucide icon name
 SKILL_LABEL_MAX = 20
 #: ceiling on a skill's per-turn budget (the runner caps there too)
 MAX_SKILL_BUDGET_USD = 5.0
-SkillSourceKind = Literal["github", "local", "builtin"]
+SkillSourceKind = Literal["github", "local", "hub", "builtin"]
 SkillDoes = Literal["asks questions", "edits files", "runs scripts", "uses the network", "reads the repo"]
 SKILL_DOES: tuple[str, ...] = ("asks questions", "edits files", "runs scripts", "uses the network", "reads the repo")
 
@@ -2586,9 +2586,9 @@ class SkillDetail(SkillView):
 
 
 class SkillSource(BaseModel):
-    """Where to import from. github: a `url`, or `repo` (owner/repo) with `path` and `ref`. local: this machine."""
+    """Where to import from. github: a `url`, or `repo` (owner/repo) with `path` and `ref`. local: this machine. hub: skills-hub.ai (the picks are skill slugs)."""
 
-    kind: Literal["github", "local"]
+    kind: Literal["github", "local", "hub"]
     url: str | None = Field(None, max_length=500)
     repo: str | None = Field(None, max_length=200)
     path: str = Field("", max_length=500)
@@ -2609,6 +2609,21 @@ class SkillImportPreview(BaseModel):
     ref: str | None = None
     sha: str | None = None
     notes: list[str] = Field(default_factory=list)
+
+
+class SkillHubResult(BaseModel):
+    slug: str
+    name: str
+    description: str = ""
+    version: str = ""
+    author: str = ""
+    source_name: str = ""
+    installs: int = 0
+
+
+class SkillHubSearchResponse(BaseModel):
+    results: list[SkillHubResult]
+    has_more: bool = False
 
 
 class SkillImportRequest(BaseModel):

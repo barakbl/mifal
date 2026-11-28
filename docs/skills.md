@@ -95,6 +95,18 @@ folders are skipped when a GitHub skill folder is fetched). The Claude folder is
 `$MIFAL_CLAUDE_DIR`, else `$CLAUDE_CONFIG_DIR`, else `~/.claude`. The client sends back only the folder paths the scan
 listed; any other path is refused.
 
+### skills-hub.ai
+
+The importer has a third tab, "skills-hub.ai": a search box (debounced 300 ms, at least 2 characters) lists matching skills, and
+the Import button on a result imports it. Only the server calls the hub (`server/src/mifal/skill_hub.py`); the browser never does.
+
+- Search: `GET /api/skills/hub/search?q=` calls `https://api.skills-hub.ai/api/v1/skills?q=&limit=20` (public, no auth).
+- Import: `POST /api/skills/import` with `{source: {kind: "hub"}, picks: [<slug>]}` downloads `/skills/<slug>/install-bundle` (latest version only).
+- A hub skill has no GitHub path or sha. Its pin is `<version>:<contentDigest>`; `source` is `{slug}`. Update checks compare that pin.
+- The bundle goes through the same limits and path checks as other sources, and each file's `sha256` is verified.
+- If the hub is unreachable, answers 4xx/5xx/429, or returns something unexpected, a readable error is shown and nothing is stored.
+- In fake mode (`MIFAL_FAKE=1`) the hub is replaced by two canned skills.
+
 ## Limits and refused paths
 
 Per skill: at most **2 MB** and **200 files** (a 422 with the reason). Over the limit nothing is stored.

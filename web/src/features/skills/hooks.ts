@@ -16,6 +16,15 @@ export function usePreviewSkillImport() {
   return useMutation({ mutationFn: (source: SkillSource) => api.previewSkillImport(source) })
 }
 
+/** Type-ahead search of skills-hub.ai; only runs for a query of at least two characters. */
+export const HUB_MIN_QUERY = 2
+export function useHubSearch(q: string) {
+  return useQuery({
+    queryKey: ['skills', 'hub-search', q], queryFn: () => api.searchHubSkills(q), enabled: q.length >= HUB_MIN_QUERY,
+    staleTime: 30_000, retry: false,
+  })
+}
+
 /** Import the picked skills; the call returns once every summary is written. */
 export function useImportSkills() {
   const qc = useQueryClient()

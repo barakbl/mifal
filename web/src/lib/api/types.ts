@@ -1766,7 +1766,7 @@ export interface CleanupTicket {
 }
 
 // ---- skills library (docs/skills.md)
-export type SkillSourceKind = 'github' | 'local' | 'builtin'
+export type SkillSourceKind = 'github' | 'local' | 'hub' | 'builtin'
 export type SkillDoes = 'asks questions' | 'edits files' | 'runs scripts' | 'uses the network' | 'reads the repo'
 export const SKILL_DOES: readonly SkillDoes[] = ['asks questions', 'edits files', 'runs scripts', 'uses the network', 'reads the repo']
 export const SKILL_LABEL_MAX = 20
@@ -1792,9 +1792,11 @@ export interface SkillVersion {
 }
 export interface SkillDetail extends Skill { files: SkillFile[]; skill_md: string; versions: SkillVersion[] }
 export interface SkillSource {
-  kind: 'github' | 'local'
+  kind: 'github' | 'local' | 'hub'
   url?: string | null; repo?: string | null; path?: string; ref?: string | null
 }
+export interface SkillHubResult { slug: string; name: string; description: string; version: string; author: string; source_name: string; installs: number }
+export interface SkillHubSearch { results: SkillHubResult[]; has_more: boolean }
 export interface SkillCandidate { path: string; name: string; description: string; already_imported: string | null; origin: string }
 export interface SkillImportPreview { candidates: SkillCandidate[]; ref: string | null; sha: string | null; notes: string[] }
 export interface SkillImportRequest { source: SkillSource; picks: string[] }
