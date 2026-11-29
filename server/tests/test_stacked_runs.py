@@ -1,0 +1,576 @@
+"""Stacked umbrellas (docs/workflows.md, "Stacked umbrellas"): a sub-ticket starts on top of its blocker's branch once
+the blocker passed review, is restacked when the blocker moves, merges bottom-up and pauses when a blocker fails.
+Real git with a bare origin, FakeGitHub, scripted agents."""
+
+from __future__ import annotations
+
+import asyncio
+import subprocess
+from pathlib import Path
+from typing import Any
+
+from engine_stubs import Harness, sh, wait_for
+from sqlmodel import Session
+
+from mifal.db import IssueRow
+from mifal.home import load_global_settings, open_home, save_global_settings
+from mifal.runtime.runindex import now_iso, save_record
+from mifal.schemas import RunError
+
+UMBRELLA = 1  # the umbrella is the first issue of every test; its sub-tickets are #2, #3, #4
+
+
+def coder(ticket: int, path: str, content: str, **extra: Any) -> dict[str, Any]:
+    return {"match": {"role": "coder", "ticket": str(ticket)}, "edits": [{"path": path, "content": content}], **extra}
+
+
+def make(tmp_path: Path, *, stack: bool = True, responses: list[dict[str, Any]] | None = None, **settings: Any) -> Harness:
+    own = {"match": {"role": "coder"}, "edits": [{"path": "f-{ticket}.txt", "content": "ticket {ticket}\n"}]}
+    h = Harness(
+        tmp_path, defaults={}, responses=[*(responses or []), own],  # the first rule that matches wins
+        runtime_settings={"max_concurrent": 4, "stack_umbrellas": stack, **settings},
+    )
+    home = open_home()
+    object.__setattr__(h.project, "home", home.root)
+    save_global_settings(home, load_global_settings(home).model_copy(update={"umbrellas": True}))
+    return h
+
+
+def umbrella(h: Harness, children: int, labels: tuple[str, ...] = ()) -> list[int]:
+    """The umbrella #1 and `children` sub-tickets chained one after the other (#3 blocked by #2, ...)."""
+    assert h.issue("Umbrella", labels=labels) == UMBRELLA
+    kids = [h.issue(f"Part {i + 1}") for i in range(children)]
+    h.gh.set_sub_issues(UMBRELLA, kids)
+    for blocker, blocked in zip(kids, kids[1:]):
+        h.gh.set_blockers(blocked, [blocker])
+    return kids
+
+
+def row(h: Harness, number: int) -> IssueRow:
+    with Session(h.engine) as s:
+        r = s.get(IssueRow, number)
+        assert r is not None
+        s.expunge(r)
+        return r
+
+
+def git(cwd: Path, *args: str) -> str:
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def remote(h: Harness, *args: str) -> str:
+    return git(h.bare, *args)
+
+
+class Clone:
+    """A second clone of origin: what a person or the blocker's merge stage does to a branch behind mifal's back."""
+
+    def __init__(self, h: Harness) -> None:
+        self.dir = h.tmp / "clone"
+        sh("git", "clone", str(h.bare), str(self.dir), cwd=h.tmp)
+        sh("git", "config", "user.email", "p@example.com", cwd=self.dir)
+        sh("git", "config", "user.name", "Person", cwd=self.dir)
+
+    def push_commit(self, branch: str, path: str, content: str) -> str:
+        git(self.dir, "fetch", "origin")
+        git(self.dir, "checkout", "-q", "-B", branch, f"origin/{branch}")
+        (self.dir / path).write_text(content)
+        git(self.dir, "add", "-A")
+        git(self.dir, "commit", "-q", "-m", f"change {path}")
+        git(self.dir, "push", "-q", "origin", branch)
+        return git(self.dir, "rev-parse", "HEAD")
+
+    def squash_merge(self, h: Harness, branch: str, pr: int) -> None:
+        """What GitHub does when the PR is squash-merged: one new commit on main, and the PR is `merged`."""
+        git(self.dir, "fetch", "origin")
+        git(self.dir, "checkout", "-q", "-B", "main", "origin/main")
+        git(self.dir, "merge", "--squash", f"origin/{branch}")
+        git(self.dir, "commit", "-q", "-m", f"{branch} (#{pr})")
+        git(self.dir, "push", "-q", "origin", "main")
+        h.gh.merge_pr(pr)
+
+
+def branch_files(h: Harness, ref: str, base: str) -> list[str]:
+    return sorted(remote(h, "diff", "--name-only", f"{base}...{ref}").splitlines())
+
+
+def pr_of(h: Harness, number: int):
+    return h.gh.find_pr(f"mifal/issue-{number}")
+
+
+async def settle(h: Harness) -> None:
+    """Sync and run until nothing is queued or running, then let a stack tick finish."""
+    await h.run_to_idle()
+    await h.rt.stack.tick()
+    await h.rt.run_until_idle(30)
+
+
+def stack_events(h: Harness, number: int, kind: str) -> list[dict[str, Any]]:
+    return [e for seq in h.paths.list_seqs(str(number)) for e in h.events(number, seq) if e["type"] == kind]
+
+
+async def first_done(h: Harness, number: int) -> None:
+    """Sync and wait until the ticket's run succeeded (a blocked ticket stays queued, so `run_until_idle` never ends)."""
+    await h.rt.sync_now()
+    await wait_for(lambda: h.rt.index.latest_for_issue(number) is not None and h.record(number).status == "succeeded")
+
+
+async def stacked_pair(tmp_path: Path, **kw: Any) -> Harness:
+    h = make(tmp_path, **kw)
+    umbrella(h, 2)
+    await h.rt.start()
+    await settle(h)
+    return h
+
+
+# -- when to stack ------------------------------------------------------------------------------
+
+
+def test_a_sub_ticket_starts_when_its_blocker_passes_review_from_the_blockers_branch_with_a_stacked_pr(tmp_path):
+    async def main():
+        h = make(tmp_path)
+        a, b = umbrella(h, 2)
+
+        class Spy:
+            def __init__(self, inner):
+                self.inner, self.requests = inner, []
+
+            async def run(self, req, on_trace):
+                self.requests.append(req)
+                return await self.inner.run(req, on_trace)
+
+        spy = h.ports.agents = Spy(h.agents)  # type: ignore[assignment]
+        await h.rt.start()
+        await settle(h)
+        ra, rb = h.record(a), h.record(b)
+        assert ra.status == "succeeded" and rb.status == "succeeded"
+        assert ra.stack_on is None and rb.stack_on == a
+        head_a = remote(h, "rev-parse", f"mifal/issue-{a}")
+        assert rb.base_branch == f"mifal/issue-{a}" and rb.stack_base_sha == head_a == rb.base_sha
+        assert rb.stack_pr == pr_of(h, a).number
+        # the stacked PR is opened on the blocker's branch, closes its own issue and says what it is stacked on
+        pr = pr_of(h, b)
+        assert pr.base == f"mifal/issue-{a}"
+        assert pr.body.startswith(f"Closes #{b}\n") and f"Stacked on #{pr_of(h, a).number}" in pr.body
+        # the branch holds the blocker's work, but the diff is only this ticket's
+        assert remote(h, "merge-base", "--is-ancestor", head_a, f"mifal/issue-{b}") == ""
+        assert branch_files(h, f"mifal/issue-{b}", f"mifal/issue-{a}") == [f"f-{b}.txt"]
+        assert h.git.has_diff(h.paths.worktree(str(b)), rb.base_sha)
+        stat = h.git.diff_stat(h.paths.worktree(str(b)), rb.base_sha)
+        assert [s[0] for s in stat] == [f"f-{b}.txt"]
+        reviews = [r for r in spy.requests if r.ticket == str(b) and r.role == "reviewer"]
+        assert reviews and all(f"f-{b}.txt" in r.prompt and f"f-{a}.txt" not in r.prompt for r in reviews)
+        planner = next(r for r in spy.requests if r.ticket == str(b) and r.role == "planner")
+        assert f"stacked** on #{a} (PR #{pr_of(h, a).number})" in planner.prompt
+        assert not any("stacked**" in r.prompt for r in spy.requests if r.ticket == str(a))
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_a_sub_ticket_with_two_open_blockers_waits(tmp_path):
+    async def main():
+        h = make(tmp_path)
+        a, b = umbrella(h, 2)
+        extra = h.issue("Another blocker", labels=())  # never runs, stays open
+        h.gh.set_sub_issues(UMBRELLA, [a, b, extra])
+        h.gh.set_blockers(b, [a, extra])
+        await h.rt.start()
+        await first_done(h, a)
+        await asyncio.sleep(0.4)
+        assert row(h, b).blocked_open == 2
+        rb = h.record(b)
+        assert rb.status == "queued" and not rb.started_at and rb.stack_on is None
+        # one is left: it stacks
+        h.gh.close_issue(extra)
+        await h.rt.sync_now()
+        await wait_for(lambda: h.record(b).status == "succeeded")
+        assert h.record(b).stack_on == a
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_a_blocker_in_another_workflow_does_not_stack(tmp_path):
+    async def main():
+        h = make(tmp_path)
+        h.add_workflow("other", trigger="mifal:other")
+        assert h.issue("Umbrella", labels=()) == UMBRELLA
+        a = h.issue("Part 1")
+        b = h.issue("Part 2", labels=("mifal:other",))
+        h.gh.set_sub_issues(UMBRELLA, [a, b])
+        h.gh.set_blockers(b, [a])
+        await h.rt.start()
+        await first_done(h, a)
+        assert h.record(a).workflow_id == "default"
+        await asyncio.sleep(0.4)
+        rb = h.record(b)
+        assert rb.workflow_id == "other" and rb.status == "queued" and not rb.started_at and rb.stack_on is None
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_no_stacking_with_the_setting_off_or_with_the_no_stack_label(tmp_path):
+    async def main(sub: str, **kw: Any) -> None:
+        h = make(tmp_path / sub, **kw)
+        a, b = umbrella(h, 2, labels=("mifal:no-stack",) if sub == "label" else ())
+        await h.rt.start()
+        await first_done(h, a)
+        await asyncio.sleep(0.4)
+        rb = h.record(b)  # as before: it waits while its blocker is open
+        assert rb.status == "queued" and not rb.started_at and rb.stack_on is None
+        h.gh.close_issue(a)
+        await h.rt.sync_now()
+        await wait_for(lambda: h.record(b).status == "succeeded")
+        assert h.record(b).stack_on is None and h.record(b).base_branch == "main"
+        await h.rt.stop()
+
+    asyncio.run(main("off", stack=False))
+    asyncio.run(main("label"))
+
+
+def test_the_slot_hint_counts_ready_sub_tickets_per_umbrella(tmp_path):
+    async def main():
+        h = make(tmp_path, max_concurrent=1)
+        assert h.issue("Umbrella", labels=()) == UMBRELLA
+        kids = [h.issue(f"Part {i}") for i in range(3)]  # no blockers: all could start now
+        h.gh.set_sub_issues(UMBRELLA, kids)
+        await h.rt.start()
+        await h.rt.sync_now()
+        h.rt._wake.set()
+        await wait_for(lambda: h.rt.status().waiting_for_slot.get(UMBRELLA) == 2)  # one runs, two wait for the slot
+        await h.rt.run_until_idle(60)
+        assert h.rt.status().waiting_for_slot == {}
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+# -- restack ------------------------------------------------------------------------------------
+
+
+def test_a_blocker_push_restacks_the_branch_without_a_new_review(tmp_path):
+    async def main():
+        h = await stacked_pair(tmp_path)
+        a, b = 2, 3
+        old = h.record(b)
+        assert h.paths.list_seqs(str(b)) == [1]
+        new_head = Clone(h).push_commit(f"mifal/issue-{a}", "extra-a.txt", "a fix\n")
+        await h.rt.stack.tick()
+        rb = h.record(b)
+        assert rb.stack_base_sha == rb.base_sha == new_head != old.stack_base_sha
+        assert remote(h, "rev-parse", f"mifal/issue-{b}") == rb.verified_sha != old.verified_sha
+        assert branch_files(h, f"mifal/issue-{b}", f"mifal/issue-{a}") == [f"f-{b}.txt"]
+        assert remote(h, "merge-base", "--is-ancestor", new_head, f"mifal/issue-{b}") == ""
+        assert h.paths.list_seqs(str(b)) == [1]  # no new run: the reviews are not run again
+        events = stack_events(h, b, "stack.restacked")
+        assert [e["message"] for e in events] == [f"Restacked on {new_head[:7]}"]
+        await h.rt.stack.tick()  # idempotent
+        assert len(stack_events(h, b, "stack.restacked")) == 1
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_a_restack_conflict_goes_to_the_coder_and_back_through_review(tmp_path):
+    async def main():
+        h = make(tmp_path, responses=[coder(2, "shared.txt", "A\n"), coder(3, "shared.txt", "B\n")])
+        umbrella(h, 2)
+        await h.rt.start()
+        await settle(h)
+        a, b = 2, 3
+        assert h.record(b).stack_on == a and h.paths.list_seqs(str(b)) == [1]
+        new_head = Clone(h).push_commit(f"mifal/issue-{a}", "shared.txt", "A2\n")
+        await h.rt.stack.tick()
+        seqs = h.paths.list_seqs(str(b))
+        assert seqs == [1, 2]  # a conflict run for the Coder; nothing was pushed
+        conflict = h.record(b, 2)
+        assert conflict.kind == "feedback" and conflict.feedback is not None and conflict.feedback.kind == "conflict"
+        assert conflict.stack_on == a
+        await h.rt.run_until_idle(60)
+        conflict = h.record(b, 2)
+        assert conflict.status == "succeeded"
+        assert [s.node_name for s in conflict.steps if s.node_type == "agent" and s.role == "reviewer"]  # reviewed again
+        assert conflict.stack_base_sha == conflict.base_sha == new_head
+        assert git(h.bare, "show", f"mifal/issue-{b}:shared.txt") == "B"
+        assert remote(h, "merge-base", "--is-ancestor", new_head, f"mifal/issue-{b}") == ""
+        assert [s[0] for s in h.git.diff_stat(h.paths.worktree(str(b)), conflict.base_sha)] == ["shared.txt"]
+        await h.rt.stack.tick()  # nothing left to restack
+        assert h.paths.list_seqs(str(b)) == [1, 2]
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_the_restack_waits_while_the_stacked_runs_own_step_is_running_then_happens(tmp_path):
+    async def main():
+        h = make(tmp_path, responses=[coder(3, "f-3.txt", "ticket 3\n", delay_s=1.5)])
+        a, b = umbrella(h, 2)
+        await h.rt.start()
+        await h.rt.sync_now()
+        await wait_for(lambda: h.rt.index.latest_for_issue(b) is not None and h.record(b).status == "running")
+        await wait_for(lambda: h.record(b).stack_base_sha)
+        old = h.record(b).stack_base_sha
+        new_head = Clone(h).push_commit(f"mifal/issue-{a}", "extra-a.txt", "fix\n")
+        await h.rt.stack.tick()
+        assert h.record(b).stack_base_sha == old and h.record(b).status == "running"  # its agent may be writing
+        await h.rt.run_until_idle(60)  # the run ends; the kick from its end restacks it
+        await wait_for(lambda: h.record(b).stack_base_sha == new_head)
+        assert len(stack_events(h, b, "stack.restacked")) == 1
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+# -- bottom-up merge ----------------------------------------------------------------------------
+
+
+def test_the_stacked_pr_waits_for_its_base_then_is_retargeted_to_main_after_a_squash(tmp_path):
+    async def main():
+        h = await stacked_pair(tmp_path)
+        a, b = 2, 3
+        clone = Clone(h)
+        pr_a, pr_b = pr_of(h, a), pr_of(h, b)
+        await h.rt.stack.tick()
+        assert pr_of(h, b).base == f"mifal/issue-{a}" and h.record(b).stack_on == a  # base not merged yet
+        clone.squash_merge(h, f"mifal/issue-{a}", pr_a.number)
+        # a person's other commit on main: the rebase has something to move onto
+        clone.push_commit("main", "other.txt", "x\n")
+        branch_before = remote(h, "rev-parse", f"mifal/issue-{b}")
+        await h.rt.stack.tick()
+        rb = h.record(b)
+        assert pr_of(h, b).base == "main" and pr_of(h, b).body.startswith(f"Closes #{b}\n")
+        assert rb.stack_on is None and rb.stack_base_sha is None and rb.base_branch == "main"
+        main_sha = remote(h, "rev-parse", "main")
+        assert rb.base_sha == main_sha
+        assert remote(h, "rev-parse", f"mifal/issue-{b}") != branch_before
+        assert remote(h, "merge-base", "--is-ancestor", main_sha, f"mifal/issue-{b}") == ""
+        assert branch_files(h, f"mifal/issue-{b}", "main") == [f"f-{b}.txt"]  # only its own change on top of main
+        assert remote(h, "rev-list", "--count", f"main..mifal/issue-{b}") == "1"
+        assert [e["message"] for e in stack_events(h, b, "stack.retargeted")] == [f"Retargeted onto main (was stacked on #{a})"]
+        assert f"mifal/issue-{a}" in remote(h, "branch", "--list", f"mifal/issue-{a}")  # the blocker's branch is kept
+        assert pr_b.number == pr_of(h, b).number  # the same PR
+        await h.rt.stack.tick()  # idempotent
+        assert len(stack_events(h, b, "stack.retargeted")) == 1
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_a_merged_blockers_worktree_is_kept_until_the_stack_is_retargeted(tmp_path):
+    async def main():
+        h = await stacked_pair(tmp_path)
+        a, b = 2, 3
+        wt = h.paths.worktree(str(a))
+        assert wt.exists()
+        Clone(h).squash_merge(h, f"mifal/issue-{a}", pr_of(h, a).number)
+        h.rt._syncer._cleanup_due = True
+        await h.rt.sync_now()
+        assert wt.exists()  # the PR stacked on it still names its branch as the base
+        await h.rt.stack.tick()
+        assert h.record(b).stack_on is None
+        h.rt._syncer._cleanup_due = True
+        await h.rt.sync_now()
+        assert not wt.exists()  # nothing is based on it any more: the usual cleanup
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_a_restart_in_the_middle_of_a_retarget_finishes_it(tmp_path):
+    async def main():
+        h = await stacked_pair(tmp_path)
+        a, b = 2, 3
+        clone = Clone(h)
+        clone.squash_merge(h, f"mifal/issue-{a}", pr_of(h, a).number)
+        calls: list[str] = []
+        real = h.gh.update_pr_base
+
+        def crash(number: int, base: str) -> None:  # the process dies after the push, before the PR is retargeted
+            calls.append(base)
+            raise RuntimeError("killed")
+
+        h.gh.update_pr_base = crash  # type: ignore[method-assign]
+        await h.rt.stack.tick()
+        assert calls == ["main"] and pr_of(h, b).base == f"mifal/issue-{a}" and h.record(b).stack_on == a
+        pushed = remote(h, "rev-parse", f"mifal/issue-{b}")
+        assert remote(h, "merge-base", "--is-ancestor", remote(h, "rev-parse", "main"), f"mifal/issue-{b}") == ""
+        h.gh.update_pr_base = real  # type: ignore[method-assign]
+        await h.rt.stop()
+        h.rt = h.make_runtime()  # a new server
+        await h.rt.start()
+        await h.rt.stack.tick()
+        rb = h.record(b)
+        assert pr_of(h, b).base == "main" and rb.stack_on is None and rb.base_branch == "main"
+        assert remote(h, "rev-parse", f"mifal/issue-{b}") == pushed  # not rebased or pushed a second time
+        assert len(stack_events(h, b, "stack.retargeted")) == 1
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_the_merge_manager_holds_a_stacked_pr_until_its_base_merged(tmp_path):
+    async def main():
+        from mifal import merge_manager
+
+        h = await stacked_pair(tmp_path)
+        home = open_home()
+        save_global_settings(home, load_global_settings(home).model_copy(update={"merge_manager": True}))
+        result = await asyncio.to_thread(merge_manager.run, h.project, h.engine, h.rt, "default")
+        by = {o.number: o for o in result.outcomes}
+        assert by[3].outcome == "train" and "Waiting for #2 to merge first" in by[3].detail
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_a_three_level_stack_merges_in_order(tmp_path):
+    async def main():
+        h = make(tmp_path)
+        a, b, c = umbrella(h, 3)
+        await h.rt.start()
+        await settle(h)
+        assert [h.record(n).stack_on for n in (a, b, c)] == [None, a, b]
+        assert pr_of(h, c).base == f"mifal/issue-{b}"
+        clone = Clone(h)
+        clone.squash_merge(h, f"mifal/issue-{a}", pr_of(h, a).number)
+        await h.rt.stack.tick()  # B moves onto main, and C follows B's new head
+        assert pr_of(h, b).base == "main" and h.record(b).stack_on is None
+        assert pr_of(h, c).base == f"mifal/issue-{b}" and h.record(c).stack_on == b  # not before B merged
+        assert h.record(c).stack_base_sha == remote(h, "rev-parse", f"mifal/issue-{b}")
+        assert branch_files(h, f"mifal/issue-{c}", f"mifal/issue-{b}") == [f"f-{c}.txt"]
+        clone.squash_merge(h, f"mifal/issue-{b}", pr_of(h, b).number)
+        await h.rt.stack.tick()
+        assert pr_of(h, c).base == "main" and h.record(c).stack_on is None
+        assert branch_files(h, f"mifal/issue-{c}", "main") == [f"f-{c}.txt"]
+        clone.squash_merge(h, f"mifal/issue-{c}", pr_of(h, c).number)
+        assert {p.state for p in h.gh.list_prs()} == {"merged"}
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+# -- a blocker fails ----------------------------------------------------------------------------
+
+
+def fail_run(h: Harness, number: int) -> None:
+    rec = h.record(number)
+    rec.status, rec.finished_at = "failed", now_iso()
+    rec.error = RunError(reason="step_error", message="boom")
+    save_record(h.paths, rec)
+    h.rt.index.upsert(rec)
+
+
+async def failed_stack(tmp_path: Path, **kw: Any) -> tuple[Harness, int, int, int]:
+    h = make(tmp_path, **kw)
+    a, b, c = umbrella(h, 3)
+    await h.rt.start()
+    await settle(h)
+    assert [h.record(n).stack_on for n in (b, c)] == [a, b]
+    fail_run(h, a)
+    await h.rt.stack.tick()
+    return h, a, b, c
+
+
+def test_a_failed_blocker_pauses_every_run_stacked_on_it(tmp_path):
+    async def main():
+        h, a, b, c = await failed_stack(tmp_path)
+        for n in (b, c):
+            rec = h.record(n)
+            assert rec.stack_hold is not None and rec.stack_hold.blocker == a
+            assert rec.stack_hold.reason == f"Blocker #{a} failed"
+            assert [e["message"] for e in stack_events(h, n, "stack.paused")] == [f"Blocker #{a} failed"]
+        # the board shows it, and the merge manager does not touch it
+        summary = h.rt.index.list(str(b))[0]
+        assert summary.stack_on == a and summary.stack_hold is not None
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_a_run_in_the_middle_of_a_step_pauses_as_waiting_and_a_closed_blocker_pr_pauses_too(tmp_path):
+    async def main():
+        h = make(tmp_path, responses=[coder(3, "f-3.txt", "ticket 3\n", delay_s=3)])
+        a, b = umbrella(h, 2)
+        await h.rt.start()
+        await h.rt.sync_now()
+        await wait_for(lambda: h.rt.index.latest_for_issue(b) is not None and h.record(b).status == "running")
+        h.gh.close_pr(pr_of(h, a).number)  # closed without merging
+        await h.rt.stack.tick()
+        rb = h.record(b)
+        assert rb.status == "waiting" and rb.stack_hold is not None and rb.stack_hold.reason == f"Blocker #{a} failed"
+        assert rb.waiting_step is None and not h.rt._run_tasks and "mifal:failed" not in h.gh.labels_of(b)
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_retry_blocker_resumes_the_stack_when_the_blocker_passes_review_again(tmp_path):
+    async def main():
+        h, a, b, c = await failed_stack(tmp_path)
+        queued = await h.rt.stack_retry_blocker(c)  # asked on any paused run of the stack
+        assert queued.ticket == str(a) and queued.status == "queued"
+        await h.rt.run_until_idle(60)
+        assert h.record(a).status == "succeeded"
+        await h.rt.stack.tick()
+        for n in (b, c):
+            assert h.record(n).stack_hold is None
+            assert len(stack_events(h, n, "stack.resumed")) == 1
+        # the blocker was rebuilt from scratch, so its head moved: the stack is rebased onto it
+        await h.rt.stack.tick()
+        assert h.record(b).stack_base_sha == remote(h, "rev-parse", f"mifal/issue-{a}")
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_unstack_rebases_the_run_onto_main_and_it_continues_as_a_normal_run(tmp_path):
+    async def main():
+        h, a, b, c = await failed_stack(tmp_path)
+        await h.rt.stack_unstack(b)
+        rb = h.record(b)
+        assert rb.stack_on is None and rb.stack_hold is None and rb.base_branch == "main"
+        assert pr_of(h, b).base == "main"
+        assert branch_files(h, f"mifal/issue-{b}", "main") == [f"f-{b}.txt"]  # without the failed blocker's work
+        assert remote(h, "rev-list", "--count", f"main..mifal/issue-{b}") == "1"
+        # the run above it now waits for this one, not for the failed blocker
+        rc = h.record(c)
+        assert rc.stack_on == b and rc.stack_hold is not None and rc.stack_hold.blocker == b
+        await h.rt.stack.tick()  # B is healthy (succeeded): C resumes and is restacked onto B's new head
+        assert h.record(c).stack_hold is None
+        await h.rt.stack.tick()
+        assert h.record(c).stack_base_sha == remote(h, "rev-parse", f"mifal/issue-{b}")
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_cancel_stack_cancels_every_run_stacked_on_the_blocker(tmp_path):
+    async def main():
+        h, a, b, c = await failed_stack(tmp_path)
+        out = await h.rt.stack_cancel(b)
+        assert sorted(r.ticket for r in out) == [str(b), str(c)]
+        for n in (b, c):
+            assert h.record(n).status == "cancelled" and h.record(n).stack_hold is None
+        assert h.record(a).status == "failed"  # the blocker itself is untouched
+        await h.rt.stack.tick()
+        assert h.record(b).status == "cancelled"
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_a_stack_action_on_a_run_that_is_not_paused_is_refused(tmp_path):
+    async def main():
+        h = await stacked_pair(tmp_path)
+        for call in (h.rt.stack_retry_blocker, h.rt.stack_unstack, h.rt.stack_cancel):
+            try:
+                await call(3)
+            except ValueError as exc:
+                assert "not paused" in str(exc)
+            else:
+                raise AssertionError("expected a refusal")
+        await h.rt.stop()
+
+    asyncio.run(main())

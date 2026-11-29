@@ -250,7 +250,7 @@ def _card_run(
         return CardRun(
             ticket=row.ticket, seq=row.seq, kind=row.kind, status=row.status,  # type: ignore[arg-type]
             started_at=row.started_at, duration_ms=row.duration_ms, cost_usd=row.cost_usd, error=error, pr=pr,
-            risk=_row_risk(row),
+            risk=_row_risk(row), stack_on=row.stack_on,
         )
     current_steps = [s for nid in record.active if (s := _latest_step(record, nid)) is not None]
     attempt = next((f"try {s.attempt}/{s.max_attempts}" for s in current_steps if s.max_attempts), None)
@@ -271,6 +271,8 @@ def _card_run(
         risk=record.risk,
         review=_card_review(record) if is_review_card(record, record.status) else None,
         research=_research_progress(record),
+        stack_on=record.stack_on,
+        stack_hold=record.stack_hold,
     )
 
 
@@ -415,7 +417,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
             if issue.state == "closed" and row is None:
                 continue
             record: RunRecord | None = None
-            if row is not None and row.status in _NEEDS_RECORD:
+            if row is not None and (row.status in _NEEDS_RECORD or row.stack_held):
                 try:
                     record = runtime.index.load(row.ticket, row.seq)
                 except (FileNotFoundError, ValueError):

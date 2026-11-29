@@ -396,6 +396,14 @@ def test_get_and_merge_pr(h):
     assert json.loads(put["stdin"]) == {"merge_method": "rebase"}
 
 
+def test_update_pr_base_patches_the_pull_request(h):
+    h.route("PATCH repos/acme/widgets/pulls/9", {"number": 9})
+    h.client().update_pr_base(9, "main")
+    patch = h.log()[-1]
+    assert (patch["method"], patch["path"]) == ("PATCH", "repos/acme/widgets/pulls/9")
+    assert json.loads(patch["stdin"]) == {"base": "main"}
+
+
 def test_merge_pr_sends_the_expected_head_sha(h):
     h.route("PUT repos/acme/widgets/pulls/9/merge", {"merged": True})
     h.client().merge_pr(9, "squash", sha="abc123")

@@ -170,8 +170,8 @@ Release writer only edits `CHANGELOG.md`). Update those files in `.mifal/agents/
 An issue can wait for others using GitHub's own **"blocked by"** relationship (issue page → Relationships → "Mark as
 blocked by"). There is no body syntax and nothing is stored only in mifal. The Create task tabs (`POST /issues/batch`) write this relationship through `GitHub.add_blocked_by`; `FakeGitHub.add_blocked_by` does the same in fake mode.
 - **Done = closed.** A blocker counts as done when its issue is closed (normally because its PR merged), since the run's
-  branch is cut from the base branch and needs the blocker's code merged. An open PR does not unblock; there are no
-  stacked branches. Blockers in other repos gate the same way.
+  branch is cut from the base branch and needs the blocker's code merged. An open PR does not unblock, except for a
+  sub-ticket that stacks on it (see "Stacked umbrellas"). Blockers in other repos gate the same way.
 - **The gate is at scheduling, not at Ready.** A blocked issue can still be moved to Ready and its run is queued as
   usual, but the scheduler leaves it out while any blocker is open, before slots are handed out, so a waiting run never
   holds a slot and the issues behind it start. Never held back: runs that already started (running, interrupted,
@@ -197,7 +197,7 @@ An umbrella is an issue that groups other issues. mifal never runs an umbrella: 
 - **Ready on an umbrella.** Moving an umbrella to Ready (or labelling it with the trigger label) queues every open sub-ticket in the umbrella's workflow that is not running or done, in sub-issue order, and removes the trigger label from the umbrella. The umbrella is then **Tracking**: it shows in the first in-progress column with a `Tracking done/total` badge. Moving a single sub-ticket to Ready works as before. The engine refuses to create a run for an umbrella.
 - **Ticks.** When a sub-ticket closes as completed, mifal ticks its box in the umbrella body (a short, retried `PATCH`; a body without a checklist is left alone). It posts no comment. A sub-ticket closed as not planned stays unticked.
 - **Auto-close.** When every sub-ticket is closed (completed or not planned), sync closes the umbrella as completed and posts one summary comment (marker `<!-- mifal:umbrella-summary -->`): each sub-ticket with its PR and state (merged, or closed not planned), the cost and tokens of their runs, and the open follow-ups with a pointer to the Follow-ups page. The marker stops a second comment. A reopened umbrella stays open until a sub-ticket changes (the closed set is remembered in the `settings` table under `umbrella_closed:<n>`).
-- **Settings.** The repo setting `stack_umbrellas` (default on; Settings page, "Umbrellas") is read by stacked umbrella runs (ticket 2 of #166). The label `mifal:no-stack` on an umbrella opts it out; sync stores it as `no_stack` on the row.
+- **Settings.** The repo setting `stack_umbrellas` (default on; Settings page, "Umbrellas") turns stacked runs on (see "Stacked umbrellas"). The label `mifal:no-stack` on an umbrella opts it out; sync stores it as `no_stack` on the row.
 
 | Marker comment | Where | Meaning |
 |---|---|---|
@@ -205,6 +205,32 @@ An umbrella is an issue that groups other issues. mifal never runs an umbrella: 
 | `<!-- mifal:umbrella-summary -->` | the closing comment | the umbrella was closed with its summary; no second one is posted |
 
 Rollback: turn the toggle off. The new columns stay unused; the umbrella marker and sub-issue links on GitHub are harmless.
+
+## Stacked umbrellas (issue #168)
+
+Behind the same toggle as umbrellas. A sub-ticket does not have to wait for its blocker to *merge*: it can start on top of the blocker's branch as soon as the blocker passed review. Its PR is stacked on the blocker's PR, and mifal keeps the stack in sync (code: `server/src/mifal/runtime/stack.py`).
+
+**When a run stacks.** A queued issue run stacks when all of these hold, else it keeps the rule under "Dependencies" (wait while a blocker is open):
+
+- the repo setting `stack_umbrellas` is on and its umbrella has no `mifal:no-stack` label;
+- exactly **one** of its blockers is open, and that blocker is a sibling under the same umbrella, in this repo and the same workflow (with two or more open blockers the run waits until one is left);
+- the blocker's latest run **succeeded** (every review approved and the checks green: it is at the merge stage or waits for one) and its PR is open.
+
+**The run.** The run record stores `stack_on` (the blocker's number), `stack_base_sha` (the blocker head it started from) and `stack_pr`. The worktree starts from `origin/mifal/issue-<blocker>`, `base_branch` is the blocker's branch, and `base_sha` is `stack_base_sha`. So the review diff, `has_diff`, the diff stat, the reviewer brief and the Coder see **only this ticket's changes**, and the PR is opened on the blocker's branch. Its body starts with `Closes #n`, then says `Stacked on #<blocker PR>`. The planner brief says the ticket is stacked and names the blocker's PR. Reruns (feedback, rerun reviews, a resume) stay stacked. Stacked runs use the normal limits (`max_concurrent`, the global slots); `GET /runtime/status` reports `waiting_for_slot`: per umbrella, how many queued sub-ticket runs wait only for a free slot.
+
+**Restack.** When the blocker's branch moves after the stacked run started (a reviewer fix, a merge-stage rebase, feedback), mifal rebases the stacked branch with `git rebase --onto origin/<blocker branch> <stack_base_sha>`, runs the targeted tests (as the merge stage does), pushes with `--force-with-lease`, and sets `stack_base_sha` (and `base_sha`) to the new head. A clean restack is **not reviewed again**. The run's timeline shows a `Restacked on <sha>` event (`stack.restacked`). A conflict goes to the Coder as a `conflict` feedback run (the blocker's branch is merged in, then Lint, Typecheck, Tests and the reviews run again). The restack never touches a run while its own agent or merge stage is active; it happens when that ends. It runs from the merge loop tick and whenever a run or a merge stage ends.
+
+**Bottom-up merge.** The merge stage of a stacked PR waits (merge outcome `train`: "Waiting for #n to merge first") until its base PR merged. Then mifal rebases the stacked branch onto the base branch with `git rebase --onto origin/<base> <old blocker head>` (a squash merge breaks the ancestry, so a plain rebase would replay the blocker's commits), pushes with the lease, retargets the PR's base to the base branch (`GitHub.update_pr_base`), and clears `stack_on`. The PR then waits for CI and merges under the normal merge rules, and its `Closes #n` works because it now targets the default branch. The next PR of the stack follows the same path. mifal never deletes a merged blocker's branch while a run is stacked on it (GitHub would close the stacked PR). A conflict while rebasing onto the base branch is left for a person (the run's events say so).
+
+**A blocker fails.** When the blocker's run fails or is cancelled, or its PR is closed without merging, every run stacked on it (directly or further up) **pauses**: `stack_hold` is set with the reason `Blocker #N failed` and a `stack.paused` event. A run in the middle of a step stops and ends `waiting`; a run that already succeeded keeps its status and the merge manager skips it. Three actions on a paused run, by API (`POST /issues/{n}/stack/...`):
+
+| Action | What happens |
+|---|---|
+| `retry-blocker` | retries the failed blocker's run; the stack resumes (`stack.resumed`) when it passes review again |
+| `unstack` | rebases the run onto the base branch, retargets its PR and continues as a normal run; the runs above it wait for it |
+| `cancel-stack` | cancels every run stacked on the failed blocker |
+
+**Recovery.** The stack fields live in `run.json`; the tick compares the stored shas with the real ones before each restack or retarget, so a restart in the middle repeats the step safely (push first, retarget second; a PR whose base is already right is left alone).
 
 ## Reviewer web access and the data reviewer
 

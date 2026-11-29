@@ -473,6 +473,9 @@ export type RunEventType =
   | 'run.created' | 'run.started' | 'run.resumed' | 'run.finished' | 'step.started' | 'step.finished'
   | 'label.added' | 'label.removed' | 'comment.created' | 'comment.updated' | 'pr.opened' | 'pr.replied'
   | 'git.commit' | 'git.push' | 'limit.hit' | 'error' | 'info'
+  | 'stack.restacked' | 'stack.retargeted' | 'stack.paused' | 'stack.resumed'
+/** stacked umbrellas: why a stacked run is paused ("Blocker #N failed") */
+export interface StackHold { blocker: number; reason: string; since: string }
 export interface RunEvent {
   ts: string
   type: RunEventType
@@ -548,6 +551,9 @@ export interface RunSummary {
   waited_ms?: number
   /** `verify` runs: the commit, release and prod link */
   verify?: VerifyInfo | null
+  /** stacked umbrellas: the sub-ticket this run is stacked on, and the hold while its blocker failed */
+  stack_on?: number | null
+  stack_hold?: StackHold | null
 }
 
 /** phase 5: 'review' = every User review node of the workflow in one column */
@@ -594,6 +600,9 @@ export interface CardRun {
   waited_ms?: number
   /** research step running: [agents finished, total] */
   research?: [number, number] | null
+  /** stacked umbrellas: the sub-ticket this run is stacked on, and the hold while its blocker failed */
+  stack_on?: number | null
+  stack_hold?: StackHold | null
 }
 
 /** An open issue blocking another one (GitHub "blocked by"; may live in another repo). */
@@ -708,6 +717,8 @@ export interface RuntimeStatus {
   needs_setup: SetupNeed[]
   /** phase 6: the repo has a profile (`.mifal/context/profile.json`); null/absent = unknown */
   has_profile?: boolean | null
+  /** stacked umbrellas: umbrella number → queued sub-ticket runs that wait only for a free slot */
+  waiting_for_slot?: Record<string, number>
 }
 
 export interface Board {

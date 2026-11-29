@@ -244,9 +244,11 @@ def _nice_to_have(env: DeliverEnv, record: RunRecord, steps: list[StepRecord]) -
     return ["### Nice to have", "", *out, ""] if out else []
 
 
-def pr_body(env: DeliverEnv, record: RunRecord) -> str:
+def pr_body(env: DeliverEnv, record: RunRecord, stacked_on_pr: int | None = None) -> str:
     n = record.issue.number if record.issue else record.ticket
     out = [f"Closes #{n}", ""]
+    if stacked_on_pr is not None:
+        out += [f"Stacked on #{stacked_on_pr}", ""]
     out += _open_findings(env, record)
     plan = _plan(env, record)
     if plan:
@@ -334,7 +336,9 @@ async def deliver(env: DeliverEnv, record: RunRecord, issue_title: str) -> Deliv
     if existing is not None and existing.state == "open":
         env.emit("info", f"Reusing open PR #{existing.number}")
         return Delivered(PrRef(number=existing.number, url=existing.url), f"updated PR #{existing.number}", head)
-    created = await _call(gh.create_pr, branch, record.base_branch, f"{issue_title} (#{n})", pr_body(env, record))
+    # stacked umbrellas: `base_branch` is the blocker's branch, so the PR opens on top of the blocker's PR
+    created = await _call(gh.create_pr, branch, record.base_branch, f"{issue_title} (#{n})",
+                          pr_body(env, record, record.stack_pr if record.stack_on is not None else None))
     env.emit("pr.opened", f"Opened PR #{created.number}", pr=created.number, url=created.url)
     return Delivered(PrRef(number=created.number, url=created.url), f"opened PR #{created.number}", head)
 

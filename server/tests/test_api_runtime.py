@@ -178,6 +178,19 @@ def test_cancel_and_retry(api, rt):
 
 
 
+def test_stack_action_routes(api, rt):
+    for action, call in (("retry-blocker", "stack_retry_blocker"), ("unstack", "stack_unstack"),
+                         ("cancel-stack", "stack_cancel")):
+        r = api.post(f"{R}/issues/5/stack/{action}")
+        assert r.status_code == 200, r.text
+        assert rt.calls[-1] == (call, 5)
+        rt.errors[call] = ValueError("The run of #5 is not paused on a failed blocker")
+        assert api.post(f"{R}/issues/5/stack/{action}").status_code == 409
+        rt.errors[call] = LookupError("Issue #5 has no runs")
+        assert api.post(f"{R}/issues/5/stack/{action}").status_code == 404
+        del rt.errors[call]
+
+
 def test_rerun_reviews_route(api, rt):
     assert api.post(f"{R}/issues/5/rerun-reviews").json()["status"] == "queued"
     assert rt.calls[-1] == ("rerun_reviews", 5)

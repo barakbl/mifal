@@ -650,6 +650,13 @@ def _step_section(ctx: BriefContext) -> str:
         lines.append(f"- Why this step runs: {ctx.reason}")
     if ctx.role == "planner":
         contract = _planner_contract(ctx)
+        if ctx.run.stack_on is not None:
+            blocker_pr = f" (PR #{ctx.run.stack_pr})" if ctx.run.stack_pr else ""
+            contract += (
+                f"\n\nThis ticket is **stacked** on #{ctx.run.stack_on}{blocker_pr}: its branch starts from that "
+                f"ticket's branch `{ctx.run.base_branch}`, and its PR is opened on top of it. The blocker's changes are "
+                "already in the working tree: do not redo them, and plan only what this ticket adds."
+            )
     elif ctx.role == "reviewer" and ctx.review_diff.strip():
         contract = (
             "Review the current state of the changes and return the structured verdict. The change is under "

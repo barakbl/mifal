@@ -282,6 +282,10 @@ issue (respects Pause and concurrency). It reuses the worktree (recreated from t
 starts at `feedback_target`, follows the normal graph, and at End pushes to the same branch and replies on the PR.
 The board shows a "PR feedback" badge on the card while queued/running.
 
+### Stacked runs
+
+A sub-ticket of an umbrella can start on its blocker's branch once the blocker passed review (docs/workflows.md, "Stacked umbrellas"). The run record has `stack_on`, `stack_base_sha`, `stack_pr` and `stack_hold`; run events `stack.restacked`, `stack.retargeted`, `stack.paused` and `stack.resumed`; the API `POST /issues/{n}/stack/retry-blocker | unstack | cancel-stack`; and `RuntimeStatus.waiting_for_slot` (umbrella number to the count of runs waiting only for a slot). A paused run has status `waiting` with no `waiting_step`.
+
 ### Rerun reviews
 
 A `review` run redoes only a run's reviews, without re-planning or re-coding. Use it when the review prompts or

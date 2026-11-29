@@ -30,6 +30,10 @@ const ICON: Record<RunEventType, { icon: LucideIcon; tone: string }> = {
   'limit.hit': { icon: TimerOffIcon, tone: 'text-status-fail' },
   error: { icon: AlertTriangleIcon, tone: 'text-status-fail' },
   info: { icon: InfoIcon, tone: 'text-muted-foreground' },
+  'stack.restacked': { icon: GitBranchIcon, tone: 'text-node-check' },
+  'stack.retargeted': { icon: GitBranchIcon, tone: 'text-status-ok' },
+  'stack.paused': { icon: AlertTriangleIcon, tone: 'text-status-warn' },
+  'stack.resumed': { icon: PlayIcon, tone: 'text-status-active' },
 }
 
 function Chips({ e }: { e: RunEvent }) {

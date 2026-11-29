@@ -186,6 +186,16 @@ def test_merge_with_a_sha_refuses_a_different_head():
     assert fake.get_pr(pr.number).state == "merged"
 
 
+def test_update_pr_base_retargets_a_pr_and_refuses_an_unknown_one():
+    fake = FakeGitHub()
+    pr = fake.create_pr("mifal/issue-3", "mifal/issue-2", "T", "")
+    assert fake.get_pr(pr.number).base == "mifal/issue-2"
+    fake.update_pr_base(pr.number, "main")
+    assert fake.get_pr(pr.number).base == "main" and fake.find_pr("mifal/issue-3").base == "main"
+    with pytest.raises(GitHubError, match="404"):
+        fake.update_pr_base(999, "main")
+
+
 def test_fake_ci_reports_logs_and_reruns():
     from mifal.github.fake import FakeGitHub
 

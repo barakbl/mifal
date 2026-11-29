@@ -1,0 +1,563 @@
+"""Stacked umbrellas (docs/workflows.md, "Stacked umbrellas"): the sub-tickets of an umbrella run as stacked PRs.
+
+A queued sub-ticket whose only open blocker is a sibling that passed review starts on top of the blocker's branch
+(`stackable_blocker`). The `Stacker` then keeps the stack in sync:
+
+- **restack**: the blocker's branch moved (a reviewer fix, a merge-stage rebase, feedback) -> the stacked branch is
+  rebased onto the new head (`git rebase --onto <new> <stack_base_sha>`), pushed with a lease, and its targeted tests
+  run. A conflict goes to the Coder as a `conflict` feedback run. A clean restack is not reviewed again.
+- **bottom-up merge**: once the base PR merged, the branch is rebased onto the base branch (`--onto origin/<base>
+  <old blocker head>`, a squash merge breaks the ancestry), the PR is retargeted to it, `stack_on` is cleared, and the
+  PR then merges like any other.
+- **blocker failure**: when the blocker's run fails or is cancelled, or its PR is closed unmerged, every run stacked on
+  it (directly or further up) pauses with a `StackHold`. Three actions follow: retry the blocker, unstack, cancel the
+  stack.
+
+Every step compares the stored shas with the real ones first, so a restart in the middle of one repeats it safely.
+The tick runs from the merge loop and whenever a run or a merge stage ends; it never touches a run whose own executor
+or merge stage is active (the agent may be writing in the worktree)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from typing import TYPE_CHECKING, Any
+
+from sqlmodel import Session, select
+
+from ..db import IssueRow
+from ..schemas import BlockerRef, FeedbackRef, RunRecord, StackHold
+from ..settings import load_settings
+from .paths import issue_branch
+from .ports import GitError, GitHubError
+from .runindex import append_event, end_wait, now_iso, save_record
+
+if TYPE_CHECKING:
+    from .engine import Runtime
+
+log = logging.getLogger("mifal.stack")
+
+
+def open_blockers(blocked_by_json: str) -> list[BlockerRef]:
+    try:
+        found = [BlockerRef.model_validate(b) for b in json.loads(blocked_by_json or "[]")]
+    except (ValueError, TypeError):
+        return []
+    return [b for b in found if b.state == "open"]
+
+
+def stackable_blocker(
+    index: Any, rows: dict[int, IssueRow], settings: Any, record: RunRecord, repo: str | None,
+) -> int | None:
+    """The blocker `record` (a queued, fresh issue run) would stack on, or None when it waits as today.
+
+    All of: `stack_umbrellas` on (and umbrellas on); the ticket is a sub-ticket of an umbrella without `mifal:no-stack`;
+    exactly one blocker is open, a sibling under the same umbrella, in this repo and the same workflow; and that
+    blocker's latest run passed every review with green checks (it succeeded: it is at the merge stage or waiting for
+    one) and still has its PR open."""
+    if record.kind != "issue" or record.status != "queued" or record.started_at or not record.ticket.isdigit():
+        return None
+    if not (settings.umbrellas and settings.stack_umbrellas):
+        return None
+    row = rows.get(int(record.ticket))
+    if row is None or row.parent is None or row.blocked_open != 1:
+        return None
+    umbrella = rows.get(row.parent)
+    if umbrella is None or umbrella.no_stack:
+        return None
+    blockers = open_blockers(row.blocked_by_json)
+    if len(blockers) != 1:
+        return None
+    blocker = blockers[0]
+    if repo and blocker.repo.lower() != repo.lower():
+        return None
+    sibling = rows.get(blocker.number)
+    if sibling is None or sibling.parent != row.parent:
+        return None
+    latest = index.latest_for_issue(blocker.number)
+    if (
+        latest is None or latest.kind not in ("issue", "feedback") or latest.status != "succeeded"
+        or latest.workflow_id != record.workflow_id or latest.stack_hold is not None or not latest.branch
+        or latest.pr is None or latest.pr.state not in (None, "open")
+    ):
+        return None
+    return blocker.number
+
+
+def depth_of(record: RunRecord, by_ticket: dict[int, RunRecord]) -> int:
+    """How many runs are below it in its stack."""
+    depth, seen, cur = 0, {int(record.ticket)}, record
+    while cur.stack_on is not None and cur.stack_on not in seen:
+        seen.add(cur.stack_on)
+        depth += 1
+        nxt = by_ticket.get(cur.stack_on)
+        if nxt is None:
+            break
+        cur = nxt
+    return depth
+
+
+class _Conflict(Exception):
+    """The restack's rebase conflicts: leaves the git lock before the Coder run is queued."""
+
+
+class Stacker:
+    """Owned by the `Runtime`; one tick at a time."""
+
+    def __init__(self, rt: Runtime) -> None:
+        self.rt = rt
+        self._lock = asyncio.Lock()
+        self._kicked: asyncio.Task[None] | None = None
+        self._again = False
+        #: (ticket, sha) of restacks and retargets that failed on that head: not tried again until it moves (memory only:
+        #: a restart tries once more)
+        self._failed: set[tuple[str, str]] = set()
+
+    # ---- the stacks --------------------------------------------------------------------------
+
+    def _rows(self) -> dict[int, IssueRow]:
+        with Session(self.rt.engine) as s:
+            return {r.number: r for r in s.exec(select(IssueRow)).all()}
+
+    def stacked_runs(self, rows: dict[int, IssueRow] | None = None) -> list[RunRecord]:
+        """The latest run of every open sub-ticket that is stacked, bottom of the stack first."""
+        rows = rows if rows is not None else self._rows()
+        runs: list[RunRecord] = []
+        for number, row in rows.items():
+            if row.parent is None or row.state != "open":
+                continue
+            latest = self.rt.index.latest_for_issue(number)
+            if latest is not None and latest.stack_on is not None:
+                runs.append(latest)
+        by_ticket = {int(r.ticket): r for r in runs}
+        return sorted(runs, key=lambda r: (depth_of(r, by_ticket), int(r.ticket)))
+
+    @staticmethod
+    def walk(runs: list[RunRecord], number: int) -> list[RunRecord]:
+        """The runs stacked on `number`, directly and further up, nearest first."""
+        found: list[RunRecord] = []
+        below = {number}
+        while True:
+            level = [r for r in runs if r.stack_on in below and r not in found]
+            if not level:
+                return found
+            found += level
+            below = {int(r.ticket) for r in level}
+
+    def _idle(self, rec: RunRecord) -> bool:
+        """No executor, no merge stage and no other queued run of the ticket: nothing writes in its worktree."""
+        rt = self.rt
+        if (rec.ticket, rec.seq) in rt._run_tasks or rt.merge_stage_active(int(rec.ticket)):
+            return False
+        return not any(r.ticket == rec.ticket for r in rt.index.active())
+
+    # ---- the tick ----------------------------------------------------------------------------
+
+    def kick(self) -> None:
+        """Run a tick soon (a run or a merge stage ended). Several kicks while one tick runs make one more tick."""
+        rt = self.rt
+        if not rt._started or rt._external is not None:
+            return
+        if self._kicked is not None and not self._kicked.done():
+            self._again = True
+            return
+        task = asyncio.ensure_future(self._kicked_ticks())
+        self._kicked = task
+        rt._background.add(task)
+        task.add_done_callback(rt._background.discard)
+
+    async def _kicked_ticks(self) -> None:
+        while True:
+            self._again = False
+            await self.tick()
+            if not self._again:
+                return
+
+    async def tick(self) -> None:
+        """Pause what a failed blocker holds up, resume what healed, then restack or retarget every stacked run.
+        Never raises (except cancellation)."""
+        rt = self.rt
+        if rt._external is not None or rt.ports.github is None or rt.ports.git is None:
+            return
+        async with self._lock:
+            try:
+                await self._pause_failed()
+                await self._resume_healed()
+                for rec in self.stacked_runs():
+                    await self._tend(rec)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("stack tick failed")
+
+    async def _tend(self, rec: RunRecord) -> None:
+        rt = self.rt
+        fresh = rt.index.latest_for_issue(int(rec.ticket))
+        if fresh is None or fresh.stack_on is None or fresh.stack_hold is not None:
+            return
+        blocker = rt.index.latest_for_issue(fresh.stack_on)
+        number = (blocker.pr.number if blocker is not None and blocker.pr is not None else fresh.stack_pr)
+        if number is None:
+            return
+        try:
+            pr = await asyncio.to_thread(rt.ports.github.get_pr, number)  # type: ignore[union-attr]
+        except GitHubError as exc:
+            log.info("stack: could not read PR #%s: %s", number, exc)
+            return
+        if pr.state == "merged":
+            await self.retarget(fresh)
+        elif pr.state == "closed":  # closed without merging: the blocker failed
+            await asyncio.to_thread(rt.index.set_pr_state, fresh.stack_on, pr.number, pr.state, pr.merged_at)
+            await self.pause(fresh.stack_on)
+        else:
+            await self.restack(fresh)
+
+    # ---- git helpers -------------------------------------------------------------------------
+
+    def _event(self, rec: RunRecord, type_: str, message: str, **data: object) -> None:
+        append_event(self.rt.paths, rec.ticket, rec.seq, type_, message, **data)
+
+    def _store(self, rec: RunRecord) -> None:
+        save_record(self.rt.paths, rec)
+        self.rt.index.upsert(rec)
+        self.rt.bus.run(rec.ticket, rec.seq)
+        self.rt.bus.board()
+
+    async def _prepare_worktree(self, rec: RunRecord, base_ref: str, *, remote: bool) -> str | None:
+        """The ticket's worktree on its branch, clean and in step with the PR branch. Returns the head sha, or None
+        when the local branch differs from GitHub (someone pushed: do not rewrite it). Call under the git lock."""
+        git = self.rt.ports.git
+        assert git is not None and rec.branch is not None
+        wt = self.rt.paths.worktree(rec.ticket)
+        if remote:
+            await asyncio.to_thread(git.fetch, rec.branch)
+        await asyncio.to_thread(git.ensure_worktree, wt, rec.branch, base_ref, False)
+        await asyncio.to_thread(git.rebase_abort, wt)  # left over from a stopped restack
+        await asyncio.to_thread(git.discard_changes, wt)
+        if remote:
+            try:
+                await asyncio.to_thread(git.fast_forward, wt, rec.branch)
+            except GitError as exc:
+                log.info("stack: could not fast-forward %s: %s", rec.branch, exc)
+        local = await asyncio.to_thread(git.rev_parse, "HEAD", wt)
+        if remote and local != await asyncio.to_thread(git.rev_parse, f"origin/{rec.branch}"):
+            return None
+        return local
+
+    async def _targeted_failure(self, rec: RunRecord, base_ref: str) -> str | None:
+        """Run the tests mapped to the changed files, like the merge stage after a rebase. None = passed or none."""
+        from .. import flaky
+        from .. import profile as repo_profile
+        from . import targeted_tests
+        from .check_slots import worker_env
+        from .checks_runner import run_shell
+        from .executor import load_allowed_env
+
+        rt, git = self.rt, self.rt.ports.git
+        assert git is not None
+        wt = rt.paths.worktree(rec.ticket)
+        changed = await asyncio.to_thread(git.changed_files, wt, base_ref)
+        tests = await asyncio.to_thread(targeted_tests.select_tests, wt, changed)
+        profile = repo_profile.load_profile(rt.project)
+        command = profile.commands.get("test") if profile is not None else None
+        if not tests or command is None:
+            return None
+        quarantined = sorted(await asyncio.to_thread(flaky.quarantined_ids, rt.engine))
+        commands = targeted_tests.build_commands(command.command, tests, quarantined)
+        skipped = targeted_tests.quarantined_in(quarantined, tests)
+        allowed = load_allowed_env(rt.project)
+        env = {**allowed, **worker_env(allowed), "MIFAL_PROJECT": str(rt.project.root), "MIFAL_WORKTREE": str(wt)}
+        timeout_s = load_settings(rt.project).limits.check_timeout_s
+        for cmd in commands:
+            result = await run_shell(cmd.command, cwd=wt / cmd.cwd if cmd.cwd else wt, env=env, timeout_s=timeout_s)
+            if result.timed_out:
+                return f"The tests timed out after {timeout_s}s: {cmd.command[:160]}"
+            if result.exit_code == 5 and skipped:
+                continue
+            if result.exit_code != 0:
+                tail = "\n".join(result.output.strip().splitlines()[-8:])
+                return f"`{cmd.command[:160]}` exited with {result.exit_code}:\n{tail}"
+        return None
+
+    def _move_review_mark(self, rec: RunRecord, pr: Any, new_head: str) -> None:
+        """A person's review mark follows a clean rebase (the same commits, replayed), like the merge stage does."""
+        from .. import merge_manager as mm
+
+        mark = mm.review_marks(self.rt.engine).get(int(rec.ticket))
+        if mm._mark_holds(mark, pr, rec.seq):
+            mm._write_mark(self.rt.engine, int(rec.ticket), {"pr": pr.number, "sha": new_head, "run": rec.seq})
+
+    # ---- restack -----------------------------------------------------------------------------
+
+    async def restack(self, rec: RunRecord) -> bool:
+        """The blocker's branch head moved since `stack_base_sha`: rebase this branch onto the new head. True when the
+        branch was restacked. Waits (False) while the run's own executor or merge stage is active."""
+        rt = self.rt
+        git, gh = rt.ports.git, rt.ports.github
+        if (
+            git is None or gh is None or rec.stack_on is None or rec.status != "succeeded" or rec.pr is None
+            or not rec.branch or not rec.stack_base_sha or not self._idle(rec)
+        ):
+            return False
+        blocker_branch = issue_branch(rec.stack_on)
+        old = rec.stack_base_sha
+        head = ""
+        conflicts: list[str] = []
+        try:
+            async with rt.git_lock:
+                await asyncio.to_thread(git.fetch, blocker_branch)
+                head = await asyncio.to_thread(git.rev_parse, f"origin/{blocker_branch}")
+                if head == old or (rec.ticket, head) in self._failed:
+                    return False
+                local = await self._prepare_worktree(rec, f"origin/{blocker_branch}", remote=True)
+                if local is None:
+                    self._failed.add((rec.ticket, head))
+                    self._event(rec, "error", f"Not restacked: {rec.branch} differs from the PR on GitHub; resolve by hand")
+                    return False
+                wt = rt.paths.worktree(rec.ticket)
+                if await asyncio.to_thread(git.merge_base, head, "HEAD", wt) == head:
+                    conflicted: list[str] = []  # already on the new head: a restack that stopped before its record
+                else:
+                    conflicted = await asyncio.to_thread(git.rebase_onto, wt, f"origin/{blocker_branch}", old)
+                if conflicted:
+                    await asyncio.to_thread(git.rebase_abort, wt)
+                    await asyncio.to_thread(git.reset_hard, wt, local)
+                    self._failed.add((rec.ticket, head))
+                    conflicts = conflicted
+                    raise _Conflict
+                failure = await self._targeted_failure(rec, f"origin/{blocker_branch}")
+                if failure is not None:
+                    await asyncio.to_thread(git.reset_hard, wt, local)
+                    self._failed.add((rec.ticket, head))
+                    self._event(rec, "error", f"Not restacked on {head[:7]}: the tests failed after the rebase\n{failure}")
+                    return False
+                pr_before = await asyncio.to_thread(gh.get_pr, rec.pr.number)
+                new_head = await asyncio.to_thread(git.rev_parse, "HEAD", wt)
+                if new_head != local:
+                    await asyncio.to_thread(git.push, wt, rec.branch, True)  # the lease: a push since the fetch wins
+        except _Conflict:
+            await self._conflict_run(rec, conflicts, blocker_branch)  # (the git lock is free again)
+            return False
+        except (GitError, GitHubError) as exc:
+            self._failed.add((rec.ticket, head))
+            log.warning("stack: could not restack #%s on #%s: %s", rec.ticket, rec.stack_on, exc)
+            self._event(rec, "error", f"Not restacked: {exc}")
+            return False
+        fresh = rt.index.load(rec.ticket, rec.seq)
+        fresh.stack_base_sha = fresh.base_sha = head
+        fresh.verified_sha = new_head
+        self._store(fresh)
+        if new_head != local:
+            self._move_review_mark(fresh, pr_before, new_head)
+        self._event(fresh, "stack.restacked", f"Restacked on {head[:7]}", sha=head, head=new_head)
+        rt._wake.set()
+        return True
+
+    async def _conflict_run(self, rec: RunRecord, files: list[str], blocker_branch: str) -> None:
+        """The restack conflicts: the Coder resolves it in a `conflict` feedback run (the blocker's branch is merged
+        into the stacked branch), then Lint, Typecheck, Tests and the reviews run again."""
+        rt = self.rt
+        assert rec.pr is not None and rec.workflow_id is not None
+        self._event(rec, "info", f"Restack on {blocker_branch} conflicts in {', '.join(files[:5])}: sent to the Coder")
+        feedback = FeedbackRef(
+            kind="conflict", pr_number=rec.pr.number, review_id=0, reviewer="mifal stack", submitted_at=now_iso(),
+        )
+        detail = await asyncio.to_thread(rt.ports.github.get_issue, int(rec.ticket))  # type: ignore[union-attr]
+        async with rt.issue_guard(int(rec.ticket)):
+            rt.create_run("feedback", rec.ticket, detail, workflow_id=rec.workflow_id, feedback=feedback)
+
+    # ---- bottom-up merge ---------------------------------------------------------------------
+
+    async def retarget(self, rec: RunRecord, *, force: bool = False) -> bool:
+        """Move the run onto the repo's base branch: rebase `--onto origin/<base> <old blocker head>`, push with the
+        lease, retarget the PR, clear `stack_on`. Called when the base PR merged (or by `unstack`: `force`). Every part
+        compares with what is there first, so it can run again after a restart. True when the run is no longer stacked.
+        Waits (False) while the run's executor or merge stage is active."""
+        rt = self.rt
+        git, gh = rt.ports.git, rt.ports.github
+        if git is None or gh is None or rec.stack_on is None or not rec.branch or not self._idle(rec):
+            return False
+        if not force and (rec.status != "succeeded" or rec.pr is None):
+            return False
+        base = load_settings(rt.project).base_branch or (await asyncio.to_thread(gh.repo)).default_branch
+        wt = rt.paths.worktree(rec.ticket)
+        try:
+            async with rt.git_lock:
+                await asyncio.to_thread(git.fetch, base)
+                remote = await asyncio.to_thread(git.remote_branch_exists, rec.branch)
+                local = await self._prepare_worktree(rec, f"origin/{base}", remote=remote)
+                if local is None:
+                    self._event(rec, "error", f"Not retargeted: {rec.branch} differs from the PR on GitHub; resolve by hand")
+                    return False
+                main_sha = await asyncio.to_thread(git.rev_parse, f"origin/{base}")
+                if (rec.ticket, main_sha) in self._failed and not force:
+                    return False
+                # rebased already (a restart after the push) = it holds the base branch and no longer the blocker's old head
+                has_main = await asyncio.to_thread(git.merge_base, main_sha, "HEAD", wt) == main_sha
+                has_old = bool(rec.stack_base_sha) and (
+                    await asyncio.to_thread(git.merge_base, rec.stack_base_sha, "HEAD", wt) == rec.stack_base_sha)
+                if not has_main or has_old:
+                    if not rec.stack_base_sha:
+                        raise GitError("the run has no recorded blocker head to rebase from")
+                    conflicted = await asyncio.to_thread(git.rebase_onto, wt, f"origin/{base}", rec.stack_base_sha)
+                    if conflicted:
+                        await asyncio.to_thread(git.rebase_abort, wt)
+                        await asyncio.to_thread(git.reset_hard, wt, local)
+                        self._failed.add((rec.ticket, main_sha))
+                        self._event(rec, "error", f"Not retargeted: rebasing onto {base} conflicts in "
+                                                  f"{', '.join(conflicted[:5])}; rebase it by hand")
+                        return False
+                    failure = await self._targeted_failure(rec, f"origin/{base}")
+                    if failure is not None:
+                        await asyncio.to_thread(git.reset_hard, wt, local)
+                        self._failed.add((rec.ticket, main_sha))
+                        self._event(rec, "error", f"Not retargeted: the tests failed after the rebase\n{failure}")
+                        return False
+                new_head = await asyncio.to_thread(git.rev_parse, "HEAD", wt)
+                pr_before = await asyncio.to_thread(gh.get_pr, rec.pr.number) if rec.pr is not None else None
+                if remote and new_head != local:
+                    await asyncio.to_thread(git.push, wt, rec.branch, True)
+                new_base_sha = await asyncio.to_thread(git.merge_base, f"origin/{base}", "HEAD", wt)
+            if rec.pr is not None and pr_before is not None and pr_before.state == "open" and pr_before.base != base:
+                # after the push: a retargeted PR on a branch that still holds the blocker's commits would show them
+                await asyncio.to_thread(gh.update_pr_base, rec.pr.number, base)
+        except (GitError, GitHubError) as exc:
+            log.warning("stack: could not retarget #%s onto %s: %s", rec.ticket, base, exc)
+            self._event(rec, "error", f"Not retargeted onto {base}: {exc}")
+            return False
+        fresh = rt.index.load(rec.ticket, rec.seq)
+        was = fresh.stack_on
+        fresh.stack_on = fresh.stack_base_sha = fresh.stack_pr = None
+        fresh.base_branch, fresh.base_sha = base, new_base_sha
+        fresh.verified_sha = new_head if fresh.verified_sha else fresh.verified_sha
+        self._store(fresh)
+        if pr_before is not None and new_head != local:
+            self._move_review_mark(fresh, pr_before, new_head)
+        self._event(fresh, "stack.retargeted", f"Retargeted onto {base} (was stacked on #{was})", base=base, sha=new_head)
+        rt._wake.set()
+        return True
+
+    # ---- blocker failure ---------------------------------------------------------------------
+
+    async def _pause_failed(self) -> None:
+        for rec in self.stacked_runs():
+            if rec.stack_hold is not None or rec.stack_on is None:
+                continue
+            blocker = self.rt.index.latest_for_issue(rec.stack_on)
+            if blocker is not None and blocker.status in ("failed", "cancelled"):
+                await self.pause(rec.stack_on)
+
+    async def pause(self, blocker: int) -> int:
+        """Pause every run stacked on `blocker`, directly and further up ("Blocker #N failed"). Returns how many."""
+        paused = 0
+        for rec in self.walk(self.stacked_runs(), blocker):
+            if rec.stack_hold is not None or rec.status in ("failed", "cancelled"):
+                continue
+            await self._hold(rec, StackHold(blocker=blocker, reason=f"Blocker #{blocker} failed", since=now_iso()))
+            paused += 1
+        return paused
+
+    async def _hold(self, rec: RunRecord, hold: StackHold) -> None:
+        rt = self.rt
+        key = (rec.ticket, rec.seq)
+        task, executor = rt._run_tasks.get(key), rt._executors.get(key)
+        if task is not None and executor is not None:
+            executor.pause_for_stack(hold)  # the executor ends `waiting` itself (no failed label)
+            await asyncio.wait({task}, timeout=30)
+            return
+        fresh = rt.index.load(rec.ticket, rec.seq)
+        if fresh.status in ("queued", "running", "interrupted"):  # no executor: stop it on the files
+            rt._end_unstarted(fresh, "stack_paused", hold.reason, status="cancelled")
+            fresh = rt.index.load(rec.ticket, rec.seq)
+            fresh.status, fresh.finished_at = "waiting", None
+        fresh.stack_hold = hold
+        self._event(fresh, "stack.paused", hold.reason, blocker=hold.blocker)
+        self._store(fresh)
+
+    def _healthy(self, blocker: int) -> bool:
+        latest = self.rt.index.latest_for_issue(blocker)
+        return (
+            latest is not None and latest.status == "succeeded" and latest.stack_hold is None
+            and (latest.pr is None or latest.pr.state != "closed")
+        )
+
+    async def _resume_healed(self) -> None:
+        for rec in self.stacked_runs():
+            if rec.stack_hold is not None and self._healthy(rec.stack_hold.blocker):
+                await self._resume(rec)
+
+    async def _resume(self, rec: RunRecord) -> None:
+        """Clear the hold. A run that was stopped in the middle (`waiting`, no review) continues as a resumed run."""
+        rt = self.rt
+        fresh = rt.index.load(rec.ticket, rec.seq)
+        hold, fresh.stack_hold = fresh.stack_hold, None
+        parked = fresh.status == "waiting" and fresh.waiting_step is None
+        if parked:
+            end_wait(fresh)
+            fresh.status, fresh.finished_at = "cancelled", now_iso()
+        self._event(fresh, "stack.resumed", f"Blocker #{hold.blocker if hold else '?'} passed review again: resumed")
+        self._store(fresh)
+        if not parked:
+            return
+        detail = await rt._fresh_issue(int(fresh.ticket))
+        try:
+            async with rt.issue_guard(int(fresh.ticket)):
+                rt.create_run("issue", fresh.ticket, detail, resume=fresh)
+        except ValueError as exc:  # stopped between two steps: nothing to resume from
+            log.warning("stack: could not resume #%s: %s", fresh.ticket, exc)
+            fresh.status = "failed"
+            self._store(fresh)
+
+    # ---- the three actions on a paused run ---------------------------------------------------
+
+    def _paused(self, number: int) -> RunRecord:
+        rec = self.rt.index.latest_for_issue(number)
+        if rec is None:
+            raise LookupError(f"Issue #{number} has no runs")
+        if rec.stack_on is None or rec.stack_hold is None:
+            raise ValueError(f"The run of #{number} is not paused on a failed blocker")
+        return rec
+
+    async def retry_blocker(self, number: int) -> Any:
+        """Retry the failed blocker's run; the stack resumes when it passes review again (the tick sees it)."""
+        rec = self._paused(number)
+        assert rec.stack_hold is not None
+        blocker = rec.stack_hold.blocker
+        try:
+            return await self.rt.retry_issue(blocker, "resume")
+        except ValueError as exc:
+            if "nothing to resume" not in str(exc):
+                raise
+            return await self.rt.retry_issue(blocker, "scratch")
+
+    async def unstack(self, number: int) -> RunRecord:
+        """Rebase the run onto the base branch and continue it as a normal run. The runs stacked on it now wait for
+        this one (their hold points at it)."""
+        rec = self._paused(number)
+        async with self._lock:
+            if not await self.retarget(rec, force=True):
+                raise ValueError(f"#{number} could not be rebased onto the base branch (see its run events)")
+            above = self.walk(self.stacked_runs(), number)
+            for up in above:
+                fresh = self.rt.index.load(up.ticket, up.seq)
+                fresh.stack_hold = StackHold(
+                    blocker=number, reason=f"Waiting for #{number}, which left the stack", since=now_iso())
+                self._store(fresh)
+            await self._resume(rec)
+        return self.rt.index.latest_for_issue(number) or rec
+
+    async def cancel_stack(self, number: int) -> list[RunRecord]:
+        """Cancel every run stacked on the failed blocker of this paused run (this one included)."""
+        rec = self._paused(number)
+        assert rec.stack_hold is not None
+        victims = [r for r in self.walk(self.stacked_runs(), rec.stack_hold.blocker) if r.stack_hold is not None]
+        out: list[RunRecord] = []
+        async with self._lock:
+            for victim in reversed(victims):  # the top first: nothing is left stacked on a run that is gone
+                fresh = self.rt.index.load(victim.ticket, victim.seq)
+                fresh.stack_hold = None
+                self._store(fresh)
+                await self.rt._cancel_record(fresh, int(fresh.ticket))
+                out.append(self.rt.index.load(victim.ticket, victim.seq))
+        return out

@@ -533,9 +533,11 @@ class Syncer:
         if git is None:
             return
         open_heads = {p.head for p in prs if p.state == "open"}
+        # a merged blocker's branch stays until the PRs stacked on it are retargeted (GitHub would close them)
+        stacked_bases = {r.base_branch for r in self.rt.stack.stacked_runs() if r.base_branch}
         for pr in prs:
             m = _BRANCH_RE.match(pr.head)
-            if not m or pr.state == "open" or pr.head in open_heads:
+            if not m or pr.state == "open" or pr.head in open_heads or pr.head in stacked_bases:
                 continue
             number = int(m.group(1))
             worktree = self.rt.paths.worktree(str(number))

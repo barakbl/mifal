@@ -119,6 +119,9 @@ class RunRow(SQLModel, table=True):
     pr_merged_at: str | None = None
     feedback_kind: str | None = None  # review | conflict | verify
     waited_ms: int = 0
+    #: stacked umbrellas: the sub-ticket this run is stacked on, and whether the stack is paused
+    stack_on: int | None = None
+    stack_held: bool = False
     updated_at: datetime = Field(default_factory=utcnow)
 
 

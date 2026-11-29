@@ -245,6 +245,16 @@ def test_merge_in_leaves_conflicts_for_the_caller(repo, tmp_path):
     assert (wt / ".git").exists() and sh(wt, "status", "--porcelain").startswith("UU")
 
 
+def test_commit_all_concludes_a_merge_resolved_in_favour_of_our_side(repo, tmp_path):
+    git, project, bare = repo
+    wt = _diverge(git, project, bare, tmp_path, same_file=True)
+    assert git.merge_in(wt, "origin/main") == ["README.md"]
+    sh(wt, "checkout", "--ours", "README.md")  # the resolution is the branch's own file: nothing is staged
+    assert git.commit_all(wt, "resolved") is not None  # the merge commit, although it stages no change
+    assert len(sh(wt, "log", "--merges", "--format=%H").splitlines()) == 1
+    assert sh(wt, "merge-base", "--is-ancestor", "origin/main", "HEAD") == ""
+
+
 def test_merge_in_merges_cleanly_and_is_a_no_op_when_up_to_date(repo, tmp_path):
     git, project, bare = repo
     wt = _diverge(git, project, bare, tmp_path, same_file=False)
