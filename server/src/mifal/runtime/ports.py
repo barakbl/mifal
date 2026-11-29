@@ -233,6 +233,10 @@ class GitHub(Protocol):
 
     def list_prs(self, head_prefix: str = "mifal/issue-", state: str = "all", limit: int = 100) -> list[GhPr]: ...
 
+    def update_pr_base(self, number: int, base: str) -> None:
+        """Retarget the PR to the branch `base` (a stacked PR after its base PR merged)."""
+        ...
+
     def get_pr(self, number: int) -> GhPr:
         """One PR with `mergeable` / `mergeable_state` filled in (the list endpoints leave them empty)."""
         ...
@@ -362,6 +366,11 @@ class Git(Protocol):
     def rebase(self, worktree: Path, ref: str) -> list[str]:
         """`git rebase <ref>` in the worktree. Returns the conflicted files ([] = rebased cleanly or up to date). A
         conflicted rebase is left in progress for the caller: resolve, `git add`, then `rebase_continue`."""
+        ...
+
+    def rebase_onto(self, worktree: Path, newbase: str, upstream: str) -> list[str]:
+        """`git rebase --onto <newbase> <upstream>`: replay the commits after `upstream` onto `newbase` (a stacked branch
+        after its base moved or was squash-merged). Returns the conflicted files, like `rebase`."""
         ...
 
     def rebase_continue(self, worktree: Path) -> list[str]:

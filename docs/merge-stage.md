@@ -95,6 +95,10 @@ reads the JUnit report of the run (artifact `server-junit`) and falls back to th
 - Flakes are recorded whatever the outcome, green runs included ("Retried and passed (recorded as flaky)" on the Checks
   step).
 
+## Stacked PRs
+
+A PR stacked on another sub-ticket's PR (docs/workflows.md, "Stacked umbrellas") is merged bottom-up. The merge manager does not start a stage for it while its base PR is open: the card shows `Waiting for #n to merge first (stacked)`, or `Blocker #n failed: the stack is paused`. When the base PR merged, mifal rebases the branch `--onto origin/<base> <old blocker head>`, pushes it, retargets the PR to the base branch and clears `stack_on` (the stack tick, once a minute and after a run or stage ends). From then on it is a normal PR: the stage, `_decide` and the merge rules apply as always. When a merge stage pushes a rebased blocker branch, the PRs stacked on it are restacked by the same tick.
+
 ## Legacy: conflict runs
 
 Earlier versions resolved a conflict with a feedback run of kind `conflict` (the Coder merged the base in, then Lint,

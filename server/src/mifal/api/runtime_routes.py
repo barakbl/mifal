@@ -7,7 +7,7 @@ import inspect
 import json
 from collections.abc import Awaitable
 from pathlib import Path
-from typing import Annotated, Protocol
+from typing import Annotated, Any, Protocol
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi import Path as PathParam
@@ -132,6 +132,9 @@ class RuntimeLike(Protocol):
 
     async def retry_issue(self, number: int, mode: str, from_seq: int | None = None) -> RunSummary: ...
     async def rerun_reviews(self, number: int) -> RunSummary: ...
+    async def stack_retry_blocker(self, number: int) -> RunSummary: ...
+    async def stack_unstack(self, number: int) -> RunSummary: ...
+    async def stack_cancel(self, number: int) -> list[RunSummary]: ...
     async def approve_deploy(self, number: int, seq: int | None = None) -> RunSummary: ...
     async def rollback_now(self, number: int, seq: int | None = None) -> RunSummary: ...
     async def toggle_off(self, number: int, seq: int | None = None) -> RunSummary: ...
@@ -315,6 +318,35 @@ async def retry_issue(number: IssueParam, body: RetryRequest, request: Request) 
         raise HTTPException(404, str(exc) or f"issue #{number} has no run to retry") from exc
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
+
+
+async def _stack_action(number: int, call: Any) -> Any:
+    try:
+        return await call(number)
+    except WorkflowInactive as exc:
+        raise ApiError(409, str(exc), "workflow_inactive") from exc
+    except LookupError as exc:
+        raise HTTPException(404, str(exc) or f"issue #{number} has no run") from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/issues/{number}/stack/retry-blocker")
+async def stack_retry_blocker(number: IssueParam, request: Request) -> RunSummary:
+    """A stacked run paused on a failed blocker: retry the blocker's run (the stack resumes when it passes review)."""
+    return await _stack_action(number, _runtime(request).stack_retry_blocker)  # type: ignore[no-any-return]
+
+
+@router.post("/issues/{number}/stack/unstack")
+async def stack_unstack(number: IssueParam, request: Request) -> RunSummary:
+    """A paused stacked run: rebase it onto the base branch, retarget its PR and continue as a normal run."""
+    return await _stack_action(number, _runtime(request).stack_unstack)  # type: ignore[no-any-return]
+
+
+@router.post("/issues/{number}/stack/cancel-stack")
+async def stack_cancel(number: IssueParam, request: Request) -> list[RunSummary]:
+    """A paused stacked run: cancel every run stacked on its failed blocker."""
+    return await _stack_action(number, _runtime(request).stack_cancel)  # type: ignore[no-any-return]
 
 
 @router.post("/issues/{number}/rerun-reviews")

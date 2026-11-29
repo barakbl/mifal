@@ -611,6 +611,12 @@ def run(
                 if runtime.merge_stage_active(card.number):
                     outcome: MergeOutcome | None = MergeOutcome(
                         number=card.number, pr=card_run.pr.number, outcome="merging", detail="A merge is in progress.")
+                elif card_run.stack_hold is not None:  # stacked umbrellas: the stack is paused
+                    outcome = MergeOutcome(number=card.number, pr=card_run.pr.number, outcome="train",
+                                           detail=f"{card_run.stack_hold.reason}: the stack is paused.")
+                elif card_run.stack_on is not None:  # bottom-up: the base PR merges first, then this one is retargeted
+                    outcome = MergeOutcome(number=card.number, pr=card_run.pr.number, outcome="train",
+                                           detail=f"Waiting for #{card_run.stack_on} to merge first (stacked).")
                 elif train and card_run.pr.state not in ("merged", "closed") and (hold := train_hold(runtime, card.number)) is not None:
                     outcome = MergeOutcome(number=card.number, pr=card_run.pr.number, outcome="train", detail=hold)
                 else:

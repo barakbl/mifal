@@ -112,6 +112,7 @@ from .runindex import (
     summarize,
 )
 from .slots import RunSlots
+from .stack import Stacker, stackable_blocker
 from .status_comment import StatusComment
 from . import umbrella as umbrella_mod
 from .sync import Syncer, apply_issue, pick_default_workflow
@@ -247,6 +248,10 @@ class Runtime:
         self.on_verify_event: Callable[[str, RunRecord], None] | None = None
         self._stages_guard = threading.Lock()
         self._loop: asyncio.AbstractEventLoop | None = None
+        #: stacked umbrellas (runtime/stack.py): restack, bottom-up merge, pause on a failed blocker
+        self.stack = Stacker(self)
+        #: umbrella number -> queued sub-ticket runs that wait only for a slot (set by `_schedule`)
+        self._slot_wait: dict[int, int] = {}
 
     # ---- ports ----------------------------------------------------------------------------
 
@@ -408,6 +413,7 @@ class Runtime:
             sync_error=self._sync_error or self._workflow_error, needs_setup=needs,
             poll_interval_override_s=poll_interval_override(),
             has_profile=repo_profile.profile_path(self.project).is_file(),
+            waiting_for_slot=dict(self._slot_wait),
         )
 
     async def pause(self) -> RuntimeStatus:
@@ -654,6 +660,11 @@ class Runtime:
             record.resume_of = RunRef(ticket=resume.ticket, seq=resume.seq, from_step=plan.failed.id)
             record.kind = resume.kind
             record.feedback = resume.feedback
+        if kind in ("issue", "feedback", "review") and ticket.isdigit() and (resume is not None or kind != "issue"):
+            # a rerun of a stacked ticket stays stacked (the blocker's branch is its base) until it is retargeted
+            prev = resume or self.index.latest_for_issue(int(ticket))
+            if prev is not None and prev.stack_on is not None:
+                record.stack_on, record.stack_base_sha, record.stack_pr = prev.stack_on, prev.stack_base_sha, prev.stack_pr
         run_dir = self.paths.run_dir(ticket, seq)
         run_dir.mkdir(parents=True, exist_ok=True)
         if graph is not None:
@@ -750,6 +761,7 @@ class Runtime:
         from .. import merge_manager  # local: merge_manager -> board -> this module
 
         try:
+            await self.stack.tick()  # restack, retarget after a base PR merged, pause on a failed blocker
             if not merge_manager.enabled(self.project) or self.ports.github is None:
                 if merge_manager.clear_conflict_hold(self.engine):  # nothing would release the hold any more
                     self._wake.set()
@@ -808,6 +820,7 @@ class Runtime:
             with self._stages_guard:
                 if self._stages.get(request.number) is task:
                     del self._stages[request.number]
+            self.stack.kick()  # a merged PR retargets the runs stacked on it; a stage that pushed restacks them
 
         task.add_done_callback(done)
 
@@ -914,8 +927,10 @@ class Runtime:
         key = self.repo_key
         if self.is_paused():
             self.slots.acquire(key, 0)  # not waiting for slots while paused
+            self._slot_wait = {}
             return
-        room = load_settings(self.project).max_concurrent - len(self._run_tasks)
+        settings = load_settings(self.project)
+        room = settings.max_concurrent - len(self._run_tasks)
         with Session(self.engine) as s:
             rows = {r.number: r for r in s.exec(select(IssueRow)).all()}
         from .. import merge_manager
@@ -924,28 +939,66 @@ class Runtime:
         active = self.index.active()
         deploys_paused = any(r.kind == "verify" for r in active) and prod_verify.deploys_paused(self.project)
         verify_busy = any(r.kind == "verify" and (r.ticket, r.seq) in self._run_tasks for r in active)
+        stacking: dict[tuple[str, int], int] = {}  # fresh runs that start now on top of their one open blocker
+
+        def gated(r: RunRecord) -> bool:
+            if not self._blocked(r, rows):
+                return False
+            if r.stack_on is not None:  # a resumed stacked run: already decided
+                return False
+            blocker = stackable_blocker(self.index, rows, settings, r, self._repo or settings.repo)
+            if blocker is None:
+                return True
+            stacking[(r.ticket, r.seq)] = blocker
+            return False
+
         candidates = [
             r for r in active
-            if (r.ticket, r.seq) not in self._run_tasks and not self._blocked(r, rows)
+            if (r.ticket, r.seq) not in self._run_tasks and not gated(r)
             and not (held and self._fresh_issue_run(r))
             and not (r.kind != "verify" and r.ticket.isdigit() and self.merge_stage_active(int(r.ticket)))  # the stage owns the worktree
             and not (r.kind == "verify" and deploys_paused and not any(s.status == "succeeded" and s.node_id == "deploy" for s in r.steps))
         ]
         wanted = min(len(candidates), room)
-        if wanted <= 0:
-            self.slots.acquire(key, 0)
-            return
-        granted = self.slots.acquire(key, wanted)
+        ordered = sorted(candidates, key=lambda r: self._priority(r, rows))
+        granted = self.slots.acquire(key, wanted) if wanted > 0 else self.slots.acquire(key, 0)
+        granted = max(granted, 0) if wanted > 0 else 0
+        self._note_slot_waiters(ordered[granted:], rows)
         if granted <= 0:
             return
-        for record in sorted(candidates, key=lambda r: self._priority(r, rows))[:granted]:
+        for record in ordered[:granted]:
             if record.kind == "verify":  # one deploy at a time per repo: the train never overlaps two verifications
                 if verify_busy:
                     self.slots.release(key)
                     continue
                 verify_busy = True
+            blocker = stacking.get((record.ticket, record.seq))
+            if blocker is not None and not self._begin_stack(record, blocker):
+                self.slots.release(key)
+                continue
             if not self._launch(record):
                 self.slots.release(key)  # nothing was started, so the slot goes back
+
+    def _note_slot_waiters(self, waiting: list[RunRecord], rows: dict[int, IssueRow]) -> None:
+        """Per umbrella: the fresh sub-ticket runs that could start now and wait only for a free slot."""
+        counts: dict[int, int] = {}
+        for r in waiting:
+            row = rows.get(int(r.ticket)) if r.ticket.isdigit() else None
+            if r.kind == "issue" and self._fresh_issue_run(r) and row is not None and row.parent is not None:
+                counts[row.parent] = counts.get(row.parent, 0) + 1
+        self._slot_wait = counts
+
+    def _begin_stack(self, record: RunRecord, blocker: int) -> bool:
+        """The run starts on top of `blocker`: record it before the executor starts (it reads `stack_on`). The blocker is
+        read again: it may have changed since the candidates were chosen. False = no longer stackable, the run waits."""
+        latest = self.index.latest_for_issue(blocker)
+        if latest is None or latest.status != "succeeded" or latest.pr is None or latest.stack_hold is not None:
+            return False
+        record.stack_on, record.stack_pr = blocker, latest.pr.number
+        save_record(self.paths, record)
+        self.index.upsert(record)
+        append_event(self.paths, record.ticket, record.seq, "info", f"Stacked on #{blocker} (PR #{latest.pr.number})")
+        return True
 
     # ---- prod verify (docs/prod.md) ---------------------------------------------------------
 
@@ -1141,11 +1194,14 @@ class Runtime:
         self._executors.pop(key, None)
         self._wake.set()
         self.bus.runtime()
+        self.stack.kick()  # the run pushed (restack what is stacked on it), or ended (pause what it blocks)
 
     def _end_unstarted(self, record: RunRecord, reason: str, message: str, status: str = "failed") -> None:
         """End a run that has no executor (still queued, or recovered but never launched); files and index only."""
         record.status = status  # type: ignore[assignment]
         record.error = RunError(reason=reason, message=message)
+        if reason != "stack_paused":
+            record.stack_hold = None  # an ended run is no longer paused (a pause itself sets the hold afterwards)
         end_wait(record)
         record.finished_at = now_iso()
         if record.started_at:
@@ -1363,6 +1419,18 @@ class Runtime:
             record = self.create_run("issue", str(number), issue, workflow_id=workflow_id, reset=True)
             self._set_claim(number, workflow_id, add=[claim_label(workflow_id)])
         return summarize(record)
+
+    async def stack_retry_blocker(self, number: int) -> RunSummary:
+        """A paused stacked run: retry the run of the blocker that failed; the stack resumes when it passes review."""
+        return await self.stack.retry_blocker(number)
+
+    async def stack_unstack(self, number: int) -> RunSummary:
+        """A paused stacked run: rebase it onto the base branch and continue it as a normal run."""
+        return summarize(await self.stack.unstack(number))
+
+    async def stack_cancel(self, number: int) -> list[RunSummary]:
+        """A paused stacked run: cancel every run stacked on its failed blocker."""
+        return [summarize(r) for r in await self.stack.cancel_stack(number)]
 
     async def rerun_reviews(self, number: int) -> RunSummary:
         """Start a `review` run: only the workflow's reviewers and their join, on the PR branch as it is now.

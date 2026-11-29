@@ -162,6 +162,21 @@ class StubRuntime:
         self._maybe_raise("rerun_reviews")
         return self._summary(str(number))
 
+    async def stack_retry_blocker(self, number: int) -> RunSummary:
+        self.calls.append(("stack_retry_blocker", number))
+        self._maybe_raise("stack_retry_blocker")
+        return self._summary(str(number))
+
+    async def stack_unstack(self, number: int) -> RunSummary:
+        self.calls.append(("stack_unstack", number))
+        self._maybe_raise("stack_unstack")
+        return self._summary(str(number))
+
+    async def stack_cancel(self, number: int) -> list[RunSummary]:
+        self.calls.append(("stack_cancel", number))
+        self._maybe_raise("stack_cancel")
+        return [self._summary(str(number))]
+
     async def start_explore(self) -> RunSummary:
         self.calls.append(("explore", None))
         self._maybe_raise("explore")

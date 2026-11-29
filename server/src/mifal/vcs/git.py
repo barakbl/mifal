@@ -175,6 +175,10 @@ class GitCli:
         proc = self._run(["rebase", ref], cwd=worktree, check=False, identity=True)
         return self._rebase_result(worktree, proc, f"git rebase {ref}")
 
+    def rebase_onto(self, worktree: Path, newbase: str, upstream: str) -> list[str]:
+        proc = self._run(["rebase", "--onto", newbase, upstream], cwd=worktree, check=False, identity=True)
+        return self._rebase_result(worktree, proc, f"git rebase --onto {newbase} {upstream}")
+
     def rebase_continue(self, worktree: Path) -> list[str]:
         self._run(["add", "-A"], cwd=worktree)  # the resolved files, in case the agent did not stage them
         proc = self._run(["-c", "core.editor=true", "rebase", "--continue"], cwd=worktree, check=False, identity=True)
@@ -239,9 +243,12 @@ class GitCli:
 
     def commit_all(self, worktree: Path, message: str) -> str | None:
         self._run(["add", "-A"], cwd=worktree)
-        if self._run(["diff", "--cached", "--quiet"], cwd=worktree, check=False).returncode == 0:
+        # a merge the Coder resolved in favour of its own side stages nothing, but it must still be concluded: the
+        # merge commit is what puts the other branch's head into this one
+        merging = self._run(["rev-parse", "-q", "--verify", "MERGE_HEAD"], cwd=worktree, check=False).returncode == 0
+        if not merging and self._run(["diff", "--cached", "--quiet"], cwd=worktree, check=False).returncode == 0:
             return None
-        self._run(["commit", "-m", message], cwd=worktree, identity=True)
+        self._run(["commit", "--allow-empty", "-m", message], cwd=worktree, identity=True)
         return self.rev_parse("HEAD", cwd=worktree)
 
     def show_patch(self, worktree: Path, sha: str) -> str:

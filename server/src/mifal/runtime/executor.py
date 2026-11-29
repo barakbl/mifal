@@ -58,6 +58,7 @@ from ..schemas import (
     RunRecord,
     RuntimeSettings,
     SetupRecord,
+    StackHold,
     StartNode,
     StepRecord,
     StepReview,
@@ -406,6 +407,8 @@ class RunExecutor:
         #: failed check step id -> (target, failed step, reason, output tail) of its environment problem (handled after the step ends)
         self._env_flags: dict[str, tuple[str, StepRecord, str, str]] = {}
         self._force_setup = False
+        #: stacked umbrellas: set when the blocker failed; the run then ends `waiting` instead of cancelled
+        self._stack_pause: StackHold | None = None
 
     # ---- small helpers ---------------------------------------------------------------------
 
@@ -454,6 +457,12 @@ class RunExecutor:
     def cancel(self) -> None:
         """Stop the run: cancel running steps, finish as `cancelled`."""
         self._abort_run(RunFailure("cancelled", "Cancelled"))
+
+    def pause_for_stack(self, hold: StackHold) -> None:
+        """Stop the run because the blocker it is stacked on failed: it ends `waiting` with the hold (no failed label),
+        and `Runtime.resume_stack` resumes it from the step that was stopped."""
+        self._stack_pause = hold
+        self._abort_run(RunFailure("stack_paused", hold.reason))
 
     def _abort_run(self, failure: RunFailure) -> None:
         if self._abort is None:
@@ -577,7 +586,12 @@ class RunExecutor:
                 raise RunFailure("github_error", "No GitHub repository is configured")
             git, gh = ports.git, ports.github
             assert r.issue is not None
-            base = self.env.settings.base_branch or (await self._gh(gh.repo)).default_branch
+            stacked = r.stack_on is not None and r.kind in ("issue", "feedback")
+            if stacked:  # stacked umbrellas: the blocker's branch is the base of this ticket
+                assert r.stack_on is not None
+                base = issue_branch(r.stack_on)
+            else:
+                base = self.env.settings.base_branch or (await self._gh(gh.repo)).default_branch
             branch = issue_branch(r.issue.number)
             async with self.env.git_lock:
                 await self._git(git.fetch, base)
@@ -588,6 +602,14 @@ class RunExecutor:
                         log.info("could not fetch %s: %s", branch, exc)
                 r.base_branch = base
                 r.base_sha = await self._git(git.rev_parse, f"origin/{base}")
+                if stacked:
+                    # a fresh start and a conflict run begin from the blocker's head; any other rerun keeps the head
+                    # the branch was stacked on (the restack moves it), so its diff is still only this ticket's
+                    conflict = r.feedback is not None and r.feedback.kind == "conflict"
+                    if r.stack_base_sha is None or conflict:
+                        r.stack_base_sha = r.base_sha
+                    else:
+                        r.base_sha = r.stack_base_sha
                 r.branch = branch
                 await self._git(git.ensure_worktree, self.worktree, branch, f"origin/{base}", self._wants_reset())
                 if r.kind == "feedback" and r.feedback is not None and r.feedback.kind == "conflict":
@@ -2344,6 +2366,9 @@ class RunExecutor:
         for s in r.steps:  # first: the cancelled run's error names the step that was cancelled
             if s.status in ("running", "waiting"):
                 self._finish_step(s, "cancelled")
+        if failure is not None and failure.reason == "stack_paused" and self._stack_pause is not None:
+            await self._finish_paused(failure)
+            return
         if failure is not None:
             r.error = RunError(reason=failure.reason, message=failure.message, step=failure.step)
             if failure.reason == "cancelled":
@@ -2371,6 +2396,22 @@ class RunExecutor:
                 retro.schedule(self)
             except Exception:  # noqa: BLE001 - a stub or failing retro never breaks a run
                 log.exception("could not schedule the retro of run %s/%s", r.ticket, r.seq)
+
+    async def _finish_paused(self, failure: RunFailure) -> None:
+        """The blocker failed: park the run as `waiting` with its hold. Steps already stopped; labels stay as they are
+        (the run is not failed) and no retro is scheduled."""
+        r = self.record
+        r.error = RunError(reason=failure.reason, message=failure.message,
+                           step=min((s.id for s in r.steps if s.status == "cancelled"), default=None))
+        r.stack_hold = self._stack_pause
+        r.waiting_step = None
+        r.status = "waiting"
+        r.frontier = []
+        r.waiting_since = r.waiting_since or now_iso()
+        self._event("stack.paused", failure.message, blocker=self._stack_pause.blocker if self._stack_pause else None)
+        self._save()
+        if self.comment is not None:
+            await self.comment.flush()
 
 
 def fallback_plan(plan_path: Path, text: str) -> tuple[PlannerOutput | None, str]:

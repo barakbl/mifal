@@ -878,6 +878,14 @@ class VerifyInfo(BaseModel):
     manual: bool = False
 
 
+class StackHold(BaseModel):
+    """Why a stacked run is paused: the blocker (the ticket the stack broke at) failed."""
+
+    blocker: int
+    reason: str
+    since: str
+
+
 class RunRecord(BaseModel):
     """`.mifal/runtime/<ticket>/runs/<seq>/run.json`."""
 
@@ -932,6 +940,14 @@ class RunRecord(BaseModel):
     retro: RetroRecord | None = None
     #: `verify` runs only
     verify: VerifyInfo | None = None
+    #: stacked umbrellas (docs/workflows.md): the sub-ticket (its blocker) this run is stacked on, and the blocker head
+    #: the branch was started from (or last restacked onto); both are cleared when the PR is retargeted to the base
+    stack_on: int | None = None
+    stack_base_sha: str | None = None
+    #: the blocker's PR number ("Stacked on #n" in the PR body and the planner brief)
+    stack_pr: int | None = None
+    #: set while the stack is paused because a blocker failed (status `waiting`, no waiting step)
+    stack_hold: StackHold | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -955,6 +971,7 @@ class RunEvent(BaseModel):
         "run.waiting", "run.continued", "review.answered", "setup.finished",
         "label.added", "label.removed", "comment.created", "comment.updated", "pr.opened",
         "pr.replied", "git.commit", "git.push", "limit.hit", "error", "info",
+        "stack.restacked", "stack.retargeted", "stack.paused", "stack.resumed",
     ]
     message: str
     data: dict[str, object] = Field(default_factory=dict)
@@ -1031,6 +1048,8 @@ class RunSummary(BaseModel):
     waiting_step: str | None = None  # phase 5
     waited_ms: int = 0  # phase 5: finished waits at User reviews (excluded from duration_ms)
     verify: VerifyInfo | None = None  # `verify` runs: the release and prod link
+    stack_on: int | None = None  # stacked umbrellas: the sub-ticket this run is stacked on
+    stack_hold: StackHold | None = None  # the stack is paused ("Blocker #N failed")
 
     @model_validator(mode="before")
     @classmethod
@@ -1085,6 +1104,9 @@ class CardRun(BaseModel):
     waited_ms: int = 0  # phase 5: excluded from live elapsed time (started_at → now − waited_ms)
     #: phase 5: research step running: "Research 4/6" (agents finished / total)
     research: tuple[int, int] | None = None
+    #: stacked umbrellas: the sub-ticket this run is stacked on; `stack_hold` = paused ("Blocker #N failed")
+    stack_on: int | None = None
+    stack_hold: StackHold | None = None
 
 
 class CardVerify(BaseModel):
@@ -1235,6 +1257,8 @@ class RuntimeStatus(BaseModel):
     #: phase 6: `.mifal/context/profile.json` exists (the board's "Verify" banner renders with the board, no extra
     #: request and no layout shift); None = unknown
     has_profile: bool | None = None
+    #: stacked umbrellas: umbrella number -> queued sub-ticket runs that wait only for a slot
+    waiting_for_slot: dict[int, int] = Field(default_factory=dict)
 
 
 class Board(BaseModel):
