@@ -215,7 +215,10 @@ class MergeStage:
     async def _rebase_locked(self, pr: GhPr, n: int = 1, moved_by: str | None = None) -> bool:
         """Rebase one stage at a time per board. After the wait for the lock the PR is read again: another stage may
         have fixed it meanwhile. False when no rebase was needed any more."""
-        async with self.rt.merge_lock(self.req.workflow_id):
+        lock = self.rt.merge_lock(self.req.workflow_id)
+        if lock.locked():
+            self._step("Checks", "running", "Waiting for another merge of this board to finish.")
+        async with lock:
             if self.hub is not None:
                 try:
                     pr = await asyncio.to_thread(self.hub.get_pr, self.req.pr)
@@ -242,7 +245,7 @@ class MergeStage:
             log.warning("merge: could not read the new tip of %s: %s", pr.base, exc)
             return f"new commits on {pr.base}"
 
-    async def _rerebase(self, pr: GhPr) -> None:
+    async def _rerebase(self, pr: GhPr) -> bool:
         """Main moved while the stage waited: go back to the Rebase step, at most MAX_REREBASES times."""
         moved_by = await self._moved_by(pr)
         self.moved_by = moved_by
@@ -253,9 +256,12 @@ class MergeStage:
         n = self.rebases + 2  # the first rebase is attempt 1
         moved = f"main moved, {moved_by} merged" if moved_by.startswith("#") else f"main moved to {moved_by}"
         self._step("Checks", "running", f"{moved[0].upper()}{moved[1:]} while waiting; rebasing again.")
-        if await self._rebase_locked(pr, n, moved_by):
-            self.rebases += 1
+        if not await self._rebase_locked(pr, n, moved_by):  # fine again once the lock was ours: nothing was rebased
+            self._step("Checks", "running", "Waiting for the required GitHub checks.")
+            return False
+        self.rebases += 1
         self.rerun_at = None
+        return True
 
     async def _rebase_and_verify(self, pr: GhPr, n: int = 1, moved_by: str | None = None) -> None:
         git = self.git
@@ -471,12 +477,18 @@ class MergeStage:
                     continue
                 if current.state == "open" and _needs_rebase(current):  # main moved: back to the Rebase step
                     if self._in_push_grace():  # GitHub may still show the state of the old head
-                        self._step("Checks", "running", "Waiting for GitHub to work out the pushed commit.")
+                        self._step("Checks", "running", "The branch looks out of date; waiting for GitHub to settle on "
+                                                        "the pushed commit before rebasing again.")
                         if time.monotonic() >= deadline:
                             raise StageFailed("timeout", "GitHub did not settle on the pushed commit in time.")
                         await asyncio.sleep(mm._WAIT_INTERVAL_S)
                         continue
-                    await self._rerebase(current)
+                    if not await self._rerebase(current):
+                        if time.monotonic() >= deadline:
+                            raise StageFailed("timeout", "Still waiting for the GitHub checks after "
+                                                         f"{int(mm._WAIT_MAX_S // 60)} minutes; merge again when CI "
+                                                         "finishes.")
+                        await asyncio.sleep(mm._WAIT_INTERVAL_S)
                     continue
                 async with self.rt.merge_lock(req.workflow_id):  # not while another stage of the board rebases
                     outcome, merged = await asyncio.to_thread(
@@ -484,11 +496,14 @@ class MergeStage:
                         self.project, self.rt.bus, expected_head=expected)
             except GitHubError as exc:
                 raise StageFailed("error", f"GitHub: {exc}") from exc
-            if outcome is not None and outcome.outcome == "conflict" and not self._in_push_grace():
+            if outcome is not None and outcome.outcome in ("conflict", "behind") \
+                    and not self._in_push_grace():
                 try:  # it turned conflicting between the read and the decision
-                    await self._rerebase(await asyncio.to_thread(hub.get_pr, req.pr))
+                    rebased = await self._rerebase(await asyncio.to_thread(hub.get_pr, req.pr))
                 except GitHubError as exc:
                     raise StageFailed("error", f"GitHub: {exc}") from exc
+                if not rebased:
+                    await asyncio.sleep(mm._WAIT_INTERVAL_S)
                 continue
             if outcome is None:  # closed while it waited
                 self._close_unmerged()
@@ -505,7 +520,7 @@ class MergeStage:
                 await self._succeed(outcome)
                 return
             grace = self.pushed_at is not None and time.monotonic() - self.pushed_at < PUSH_GRACE_S
-            if kind in ("pending", "unknown") or (kind in ("blocked", "conflict") and grace):
+            if kind in ("pending", "unknown") or (kind in ("blocked", "conflict", "behind") and grace):
                 self._step("Checks", "running", outcome.detail)
                 if time.monotonic() >= deadline:
                     raise StageFailed("timeout", "Still waiting for the GitHub checks after "

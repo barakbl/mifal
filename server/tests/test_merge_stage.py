@@ -573,3 +573,20 @@ def test_the_merge_lock_is_per_board_and_per_runtime(live):
     rt = ctx_of(live).runtime
     assert rt.merge_lock("default") is rt.merge_lock("default")
     assert rt.merge_lock("default") is not rt.merge_lock("other")
+
+
+def test_a_pr_that_turns_behind_between_the_poll_and_the_decision_is_rebased_again(live, moving):
+    pr = clean_pr(live, 405)
+    calls: list[int] = []
+
+    def hold(number: int) -> bool:
+        if not calls:  # runs inside the decision, after the poll read the PR as clean
+            calls.append(number)
+            move_main(live, pr, "behind")
+        return False
+
+    moving["hold"] = hold
+
+    assert merge(live, 405) == {405: "merged"}
+    assert any(n.startswith("Rebase (2)") for n in step_names(live, 405))
+    assert state_of(live, pr) == "merged"
