@@ -126,6 +126,11 @@ class ProdService:
     def configured(self) -> bool:
         return not self.problems()
 
+    def busy(self) -> bool:
+        """A deploy, rollback or restore is running for this repo right now."""
+        lock = _locks.get(str(self.project.root))
+        return lock is not None and lock.locked()
+
     def redactor(self) -> Redactor:
         return project_redactor(self.project)
 

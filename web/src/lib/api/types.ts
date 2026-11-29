@@ -1129,6 +1129,43 @@ export interface TogglesSetupView {
 /** The one copy action: the token value for one click. */
 export interface TogglesSetupReveal { name: string; value: string }
 
+/** The Smoke tests card (docs/smoke.md "Getting a suite"). */
+export type SmokeCardState = 'none' | 'suite' | 'invalid'
+export interface SmokeLastRun {
+  /** "<ticket>/<seq>" for a verify run, the timestamp id of a manual run */
+  id: string
+  source: 'verify' | 'manual'
+  at: string
+  ok: boolean
+  passed: number
+  failed: number
+  total: number
+  ticket: string | null
+  seq: number | null
+  step: string | null
+}
+export interface SmokeCardView {
+  state: SmokeCardState
+  ref: string
+  checks: number
+  flows: number
+  tickets: number
+  error: string
+  prod_url_set: boolean
+  prod_configured: boolean
+  setup_ticket: TogglesSetupTicket | null
+  running: { id: string; started_at: string } | null
+  last_run: SmokeLastRun | null
+}
+export interface SmokeRunView {
+  id: string
+  state: 'running' | 'done' | 'error' | 'interrupted'
+  started_at: string
+  finished_at: string | null
+  error: string
+  report: SmokeReport | null
+}
+
 /** The production setup wizard (docs/prod.md). Env fields are variable NAMES, never values. */
 export interface ProdSetupItem { key: string; label: string; why: string; how_to: string; status: 'needed' | 'answered' | 'skipped' }
 export interface ProdSetupSettings {

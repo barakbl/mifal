@@ -302,6 +302,17 @@ class GitCli:
                 entries.append((name, parts[2]))
         return sorted(entries)
 
+    def list_files(self, ref: str, prefix: str) -> list[str]:
+        """The blobs under `prefix/` at `ref` (sorted); GitError for an unknown ref."""
+        self.rev_parse(ref)
+        out = self._out(["ls-tree", "-r", "--name-only", "--full-tree", ref, "--", prefix])
+        return sorted(line for line in out.splitlines() if line)
+
+    def show_file(self, ref: str, path: str) -> str | None:
+        """The text of `path` at `ref`, or None when it is not there."""
+        proc = self._run(["show", f"{ref}:{path}"], check=False)
+        return proc.stdout if proc.returncode == 0 else None
+
     def discard_changes(self, worktree: Path) -> bool:
         dirty = bool(self._out(["status", "--porcelain"], cwd=worktree).strip())
         if dirty:
