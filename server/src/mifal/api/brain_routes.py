@@ -8,7 +8,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from .. import brain, brain_index, knowledge
+from .. import brain, brain_index
 from ..hub import RepoContext
 from ..runtime import learning_gate, librarian
 from ..schemas import (
@@ -17,7 +17,6 @@ from ..schemas import (
     BrainPending,
     BrainSearchHit,
     BrainView,
-    KnowledgeItem,
 )
 from ..settings import load_settings
 from .deps import ApiError, ctx_of, resolve_ctx
@@ -141,18 +140,3 @@ async def update_now(request: Request) -> dict[str, bool | str | None]:
         return {"started": False, "reason": skip}
     started = librarian.schedule(env, repo, "lint") is not None
     return {"started": started, "reason": None}
-
-
-@router.post("/promote")
-async def promote(request: Request) -> list[KnowledgeItem]:
-    """Team notes (`team: true`) become approved CLAUDE.md items; the existing "Open pull request" then ships them."""
-    ctx = ctx_of(request)
-    vault, repo = vault_of(ctx), _repo_name(ctx)
-    if repo is None or not (vault.path / ".git").exists():
-        return []
-    notes = [n for n in await asyncio.to_thread(brain_index.list_notes, vault, repo) if n.team]
-    pairs = [
-        (n.title, brain.split_frontmatter(vault.read_note(n.path))[1].strip()) for n in notes
-    ]
-    store = knowledge.KnowledgeStore(ctx.project, lambda: _changed(ctx))
-    return await asyncio.to_thread(store.promote_team_notes, pairs)

@@ -553,22 +553,57 @@ def test_repair_leaves_no_changes_behind(tmp_path):
     run(main())
 
 
-def test_repair_learnings_reach_the_inbox_and_failures_do_not_matter(tmp_path):
+def _repair_harness(tmp_path, learning):
+    return harness(tmp_path, {"run-tests.sh": ["env", "pass"]}, responses=[
+        {"match": {"role": "repairer"}, "structured": {
+            "diagnosis_md": "pytest outside uv: the check script calls pytest directly but the project needs uv run pytest", "cause": "check_script", "fix": "check_command",
+            "command": "uv run pytest", "verified": True, "learnings": [learning]}},
+    ])
+
+
+def test_repair_learnings_become_raw_brain_entries_and_wake_the_librarian(tmp_path, monkeypatch):
+    from mifal import brain
+    from mifal.runtime import executor as executor_mod
+
+    woken = []
+    monkeypatch.setattr(executor_mod.librarian, "schedule", lambda env, repo=None, mode="ingest": woken.append(repo))
+
     async def main():
         learning = {"title": "Run tests with uv", "body_md": "Use `uv run pytest`.", "destination": "claude_md"}
-        h = harness(tmp_path, {"run-tests.sh": ["env", "pass"]}, responses=[
-            {"match": {"role": "repairer"}, "structured": {
-                "diagnosis_md": "pytest outside uv: the check script calls pytest directly but the project needs uv run pytest", "cause": "check_script", "fix": "check_command",
-                "command": "uv run pytest", "verified": True, "learnings": [learning]}},
-        ])
+        h = _repair_harness(tmp_path, learning)
         await h.rt.start()
         n = h.issue()
         await h.run_to_idle()
         assert h.record(n).status == "succeeded"
-        from mifal.knowledge import KnowledgeStore
+        env = h.rt._exec_env()
+        vault = brain.Vault(brain.brain_dir(env.settings.brain_dir))
+        entries = [e for e in vault.list_raw() if e.kind == "inbox"]
+        assert [e.title for e in entries] == ["Run tests with uv"]
+        body = entries[0].body_md
+        assert "Use `uv run pytest`." in body and "destination: claude_md" in body
+        assert f"ticket #{n}" in body and "run 1" in body and "repair-run-tests" in body and "check " in body
+        assert entries[0].repo and woken == [entries[0].repo]
+        assert not (h.project.mifal_dir / "knowledge").exists()  # the old inbox is gone
+        await h.rt.stop()
 
-        items = KnowledgeStore(h.project).list()
-        assert [i.title for i in items] == ["Run tests with uv"] and items[0].source.step.endswith("repair-run-tests")
+    run(main())
+
+
+def test_repair_learnings_are_dropped_without_a_repo_and_never_fail_the_run(tmp_path, monkeypatch):
+    from mifal import brain
+    from mifal.runtime import executor as executor_mod
+
+    monkeypatch.setattr(executor_mod.librarian, "repo_name", lambda env: None)
+
+    async def main():
+        learning = {"title": "Run tests with uv", "body_md": "Use `uv run pytest`.", "destination": "claude_md"}
+        h = _repair_harness(tmp_path, learning)
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        assert h.record(n).status == "succeeded"
+        vault = brain.Vault(brain.brain_dir(h.rt._exec_env().settings.brain_dir))
+        assert [e for e in vault.list_raw() if e.kind == "inbox"] == []
         await h.rt.stop()
 
     run(main())

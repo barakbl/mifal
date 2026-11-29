@@ -17,6 +17,12 @@ beforeEach(() => {
 })
 
 describe('KnowledgeCommands', () => {
+  it('has no pending count in the title when the brain has nothing to review', async () => {
+    m.listRepos.mockResolvedValue(makeList([makeRepo({ knowledge_pending: 0 })]))
+    renderApp(<KnowledgeCommands />, { path: '/r/widgets', route: '/r/:repo' })
+    await vi.waitFor(() => expect(useCommandStore.getState().commands['nav.knowledge']?.title).toBe('Go to Knowledge'))
+  })
+
   it('registers "Go to Knowledge" with the pending count and navigates', async () => {
     m.listRepos.mockResolvedValue(makeList([makeRepo({ knowledge_pending: 3 })]))
     const { router } = renderApp(<KnowledgeCommands />, { path: '/r/widgets', route: '/r/:repo' })

@@ -210,7 +210,7 @@ export function TextRow({ name, label, help, values, set, errors, placeholder, t
   )
 }
 
-const LEARN_HELP = 'After each run an agent reads what happened and proposes notes for the Knowledge inbox. Nothing is saved until you approve it.'
+const LEARN_HELP = 'After each run an agent reads what happened and writes what it learned into the brain. Nothing becomes a note until you approve it.'
 
 /** "Learn from runs". Global (no `inheritLabel`): an on/off switch. Per repo: Inherit / On / Off. */
 export function LearnRow({ values, set, inheritLabel }: {

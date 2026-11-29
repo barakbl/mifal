@@ -1,5 +1,5 @@
-"""Phase 6, S3: env allow-list, Claude memory writer, knowledge store, CLAUDE.md PR, retro, API, settings, board
-(docs/repo-knowledge.md §8, §9)."""
+"""Phase 6, S3: env allow-list, Claude memory paths, CLAUDE.md helpers and PR from brain team notes, retro, API,
+settings, board (docs/repo-knowledge.md §8, §9)."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ from api_helpers import (
 )
 from engine_stubs import make_repo, sh
 
-from mifal import claude_memory, envvars, knowledge
+from mifal import brain, brain_index, claude_md, claude_memory, envvars, repo_base
 from mifal import profile as profile_mod
 from mifal import settings as settings_mod
 from sqlmodel import Session
@@ -33,7 +33,7 @@ from mifal.board import build_board
 from mifal.config import load_project
 from mifal.db import IssueRow, create_tables, make_engine
 from mifal.github.fake import FakeGitHub
-from mifal.knowledge import KnowledgeStore, NothingApproved, WrongStatus, apply_claude_md
+from mifal.claude_md import ClaudeMdEntry, NothingToPropose, apply_claude_md
 from mifal.runtime import retro
 from mifal.runtime.agent_fake import FakeAgentRunner
 from mifal.runtime.bus import EventBus
@@ -45,14 +45,11 @@ from mifal.schemas import (
     EnvVarNote,
     GlobalSettings,
     IssueRef,
-    KnowledgeItem,
-    KnowledgeSource,
-    LearningDraft,
+    BrainApproveRequest,
     RepoProfile,
     RepoSettings,
     RunRecord,
     StepReview,
-    UpdateKnowledgeRequest,
 )
 from mifal.vcs.git import GitCli
 
@@ -67,18 +64,29 @@ def aio(fn):
     return wrapper
 
 
-def draft(title: str, body: str = "Body.", **kw) -> LearningDraft:
-    kw.setdefault("destination", "claude_md")
-    return LearningDraft(title=title, body_md=body, **kw)
+def entry(title: str = "T", body: str = "Body.") -> ClaudeMdEntry:
+    return ClaudeMdEntry(title=title, body=body)
 
 
-def item(title: str = "T", body: str = "Body.", **kw) -> KnowledgeItem:
-    kind = kw.pop("kind", "learning")
-    dest = kw.pop("destination", "claude_md")
-    return KnowledgeItem(
-        id="k20261122T153000-ab12", kind=kind, title=title, body_md=body, suggested_destination=dest,
-        destination=dest, name="t", created_at="2026-11-22T15:30:00+00:00", **kw,
-    )
+def merge_notes(vault: brain.Vault, files: dict[str, str]) -> None:
+    """Merged brain notes: write into the pending worktree, commit, approve."""
+    vault.ensure_pending()
+    for rel, text in files.items():
+        f = vault.worktree / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text, encoding="utf-8")
+    vault.commit_pending("x")
+    vault.approve(BrainApproveRequest(accepted=[r[:-3] for r in files]))
+
+
+def team_note(repo: str, title: str, body: str, *, team: bool = True) -> str:
+    meta: dict = {"type": "gotcha", "repos": [repo], "sources": []}
+    if team:
+        meta["team"] = True
+    return brain.make_note(meta, f"# {title}\n\n{body}")
+
+
+REPO = "acme/widgets"
 
 
 # ---- env ------------------------------------------------------------------------------------------
@@ -145,179 +153,38 @@ def test_project_key(tmp_path) -> None:
     assert key.startswith("-") and "/" not in key and "." not in key
 
 
-def test_write_note_appends_and_never_overwrites(project, claude_dir) -> None:
-    mem = claude_memory.memory_dir(project.root)
-    mem.mkdir(parents=True)
-    (mem / "MEMORY.md").write_text("# Memory\n- [User note](user.md) — mine")  # no trailing newline
-    (mem / "user.md").write_text("mine")
-    it = item("Deploy host", "ssh into prod-1", destination="memory", memory_type="reference", description="Where to deploy")
-    it.name = "deploy-host"
-    first = claude_memory.write_note(project.root, it)
-    second = claude_memory.write_note(project.root, it)
-    assert (first, second) == ("mifal-deploy-host.md", "mifal-deploy-host-2.md")
-    text = (mem / first).read_text()
-    assert text.startswith("---\nname: \"deploy-host\"\ndescription: \"Where to deploy\"\nmetadata:\n  type: reference\n")
-    assert "  source: mifal\n  mifal_item: k20261122T153000-ab12\n---\n\nssh into prod-1\n" in text
-    index = (mem / "MEMORY.md").read_text()
-    assert index.startswith("# Memory\n- [User note](user.md) — mine\n")  # existing lines untouched
-    assert index.endswith("- [Deploy host](mifal-deploy-host-2.md) — Where to deploy (mifal)\n")
-    assert index.count("(mifal)") == 2
-    assert (mem / "user.md").read_text() == "mine"
-    assert claude_memory.index_titles(project.root) == ["User note", "Deploy host", "Deploy host"]
-
-
-def test_write_note_creates_index(project) -> None:
-    it = item("A fact", "line one\nline two", destination="memory")
-    claude_memory.write_note(project.root, it)
-    index = (claude_memory.memory_dir(project.root) / "MEMORY.md").read_text()
-    assert index.startswith("# Memory index\n\n- [A fact](mifal-t.md) — line one (mifal)")
-    assert claude_memory.index_titles(project.root) == ["A fact"]
-
-
 def test_index_titles_missing(project) -> None:
     assert claude_memory.index_titles(project.root) == []
-
-
-# ---- store ---------------------------------------------------------------------------------------
-
-
-def test_add_drafts_dedupe_and_cap(project) -> None:
-    changes: list[int] = []
-    store = KnowledgeStore(project, lambda: changes.append(1))
-    (project.root / "CLAUDE.md").write_text("# Repo\n\n## Testing\n\n- **Run pytest with uv**: use `uv run pytest`.\n")
-    mem = claude_memory.memory_dir(project.root)
-    mem.mkdir(parents=True)
-    (mem / "MEMORY.md").write_text("# Memory\n- [Deploy Host!](deploy.md) — x\n")
-    src = KnowledgeSource(ticket="7", seq=1, issue_title="Seven")
-    ids = store.add_drafts(
-        [draft("Needs Redis"), draft("needs  redis!"), draft("run pytest WITH uv"), draft("Testing"),
-         draft("deploy host"), draft("Fresh one", destination="claude_md", section="Gotchas")],
-        src,
-    )
-    assert len(ids) == 2 and changes
-    items = {i.title: i for i in store.list()}
-    assert set(items) == {"Needs Redis", "Fresh one"}
-    fresh = items["Fresh one"]
-    assert fresh.status == "pending" and fresh.suggested_destination == fresh.destination == "claude_md"
-    assert fresh.section == "Gotchas" and fresh.source == src and fresh.name == "fresh-one"
-    assert fresh.id.startswith("k") and (project.mifal_dir / "knowledge" / "items" / f"{fresh.id}.json").is_file()
-    # a rejected item may be proposed again; a pending one may not
-    store.reject(items["Needs Redis"].id)
-    assert len(store.add_drafts([draft("Needs Redis")], None)) == 1
-    assert store.add_drafts([draft("needs redis")], None) == []
-    many = store.add_drafts([draft(f"Fact number {n}") for n in range(15)], None)
-    assert len(many) == knowledge.MAX_DRAFTS_PER_CALL
-    assert "Fact number 0" in store.existing_titles() and "Run pytest with uv" in store.existing_titles()
-    assert "Deploy Host!" in store.existing_titles()
-
-
-def test_counts_and_status_flow(project) -> None:
-    store = KnowledgeStore(project)
-    a, b, c = store.add_drafts([
-        draft("Mem", destination="memory"), draft("Doc", destination="claude_md"), draft("Rejectme"),
-    ], None)
-    assert store.counts().pending == 3
-    mem = store.approve(a)
-    assert mem.status == "applied" and mem.applied_ref == "mifal-mem.md" and mem.applied_at and mem.decided_at
-    assert (claude_memory.memory_dir(project.root) / "mifal-mem.md").is_file()
-    doc = store.approve(b)
-    assert doc.status == "approved" and doc.applied_ref is None
-    assert store.reject(c).status == "rejected"
-    counts = store.counts()
-    assert (counts.pending, counts.approved, counts.applied) == (0, 1, 1)
-    for bad in (store.approve, store.reject):
-        with pytest.raises(WrongStatus):
-            bad(a)
-    with pytest.raises(WrongStatus):
-        store.approve(c)
-    with pytest.raises(WrongStatus):
-        store.update(c, UpdateKnowledgeRequest(title="x"))
-    with pytest.raises(KeyError):
-        store.get("k20200101T000000-0000")
-    with pytest.raises(KeyError):
-        store.get("../etc/passwd")
-
-
-def test_memory_failure_then_retry(project, monkeypatch) -> None:
-    store = KnowledgeStore(project)
-    (a,) = store.add_drafts([draft("Mem", destination="memory")], None)
-
-    def boom(root, it):
-        raise PermissionError("read-only")
-
-    with monkeypatch.context() as m:  # never monkeypatch.undo(): it would drop the conftest MIFAL_CLAUDE_DIR too
-        m.setattr(claude_memory, "write_note", boom)
-        failed = store.approve(a)
-    assert failed.status == "failed" and "read-only" in (failed.error or "")
-    assert store.approve(a).status == "applied"
-    assert store.get(a).error is None
-
-
-def test_update_rules(project) -> None:
-    store = KnowledgeStore(project)
-    (a,) = store.add_drafts([draft("Doc", destination="claude_md", section="Testing")], None)
-    out = store.update(a, UpdateKnowledgeRequest(title="New title", body_md="New body", section="Setup", memory_type="reference"))
-    assert (out.title, out.body_md, out.section, out.memory_type, out.name) == ("New title", "New body", "Setup", "reference", "new-title")
-    assert out.suggested_destination == "claude_md"
-    with pytest.raises(ValueError):
-        store.update(a, UpdateKnowledgeRequest(body_md="x" * 8001))
-    store.approve(a)
-    flipped = store.update(a, UpdateKnowledgeRequest(destination="memory"))  # approved claude_md -> memory: decide again
-    assert flipped.destination == "memory" and flipped.status == "pending" and flipped.suggested_destination == "claude_md"
-    assert store.approve(a).status == "applied"
-    # drafts: 24000 cap, claude_md only
-    draft_id = store.add_claude_md_draft("# CLAUDE\n\nHello", None)
-    assert draft_id and store.add_claude_md_draft("again", None) is None and store.add_claude_md_draft("  ", None) is None
-    assert store.update(draft_id, UpdateKnowledgeRequest(body_md="y" * 9000)).body_md == "y" * 9000
-    with pytest.raises(ValueError):
-        store.update(draft_id, UpdateKnowledgeRequest(destination="memory"))
 
 
 # ---- apply_claude_md -------------------------------------------------------------------------------
 
 
-def test_apply_no_file_draft_becomes_the_file() -> None:
-    d = item("CLAUDE.md draft", "# Proj\n\nStuff", kind="claude_md_draft")
-    assert apply_claude_md(None, [d]) == "# Proj\n\nStuff\n"
-    out = apply_claude_md("  \n", [d, item("Trap", "Careful", section="Gotchas")])
-    assert out == "# Proj\n\nStuff\n\n## Gotchas\n\n- **Trap**: Careful\n"
+def test_apply_without_a_file_starts_a_new_one() -> None:
+    assert apply_claude_md(None, [entry("Trap", "Careful")]) == "# CLAUDE.md\n\n## Notes\n\n- **Trap**: Careful\n"
+    assert apply_claude_md("  \n", [entry("Trap", "Careful")]) == "# CLAUDE.md\n\n## Notes\n\n- **Trap**: Careful\n"
+    assert apply_claude_md(None, []) == "\n"
 
 
-def test_apply_draft_appended_under_from_mifal() -> None:
-    d = item("CLAUDE.md draft", "More facts", kind="claude_md_draft")
-    out = apply_claude_md("# Proj\n\nText\n", [d])
-    assert out == "# Proj\n\nText\n\n## From mifal\n\nMore facts\n"
-    again = apply_claude_md(out, [item("CLAUDE.md draft", "Even more", kind="claude_md_draft")])
-    assert again.count("## From mifal") == 1 and again.endswith("More facts\n\nEven more\n")
-
-
-def test_apply_learning_sections() -> None:
-    current = (
-        "# Proj\n\n## Testing\n\nSome intro.\n\n- **Existing**: a\n\n## Setup\n\n- one\n\n```\n## Notes\n```\n"
-    )
-    items = [
-        item("Run uv", "Use `uv run pytest`.\nSecond line.\n\nThird after blank", section="testing"),
-        item("Plain", "Goes to notes"),
-        item("Another", "also notes"),
-        item("Setup thing", "do x", section="Setup"),
-    ]
-    out = apply_claude_md(current, items)
-    assert "- **Existing**: a\n- **Run uv**: Use `uv run pytest`.\n  Second line.\n\n  Third after blank\n" in out
-    assert out.count("## Notes") == 2 and "## Notes\n\n- **Plain**: Goes to notes\n- **Another**: also notes\n" in out
-    assert out.index("## Setup") < out.index("- **Setup thing**") < out.rindex("## Notes")
+def test_apply_adds_bullets_under_notes() -> None:
+    current = "# Proj\n\n## Testing\n\n```\n## Notes\n```\n\n- **Existing**: a\n\n## Notes\n\n- one\n"
+    out = apply_claude_md(current, [
+        entry("Run uv", "Use `uv run pytest`.\nSecond line.\n\nThird after blank"), entry("Another", "also notes"),
+    ])
+    assert "- one\n- **Run uv**: Use `uv run pytest`.\n  Second line.\n\n  Third after blank\n- **Another**: also notes\n" in out
+    assert out.count("## Notes") == 2  # the fenced one is not a heading
     assert out.endswith("\n") and not out.endswith("\n\n")
 
 
-def test_apply_section_after_paragraph_and_empty_heading() -> None:
-    out = apply_claude_md("## Commands\n\nRun things.\n\n## Other\n", [item("X", "y", section="Commands")])
-    assert out == "## Commands\n\nRun things.\n\n- **X**: y\n\n## Other\n"
-    out2 = apply_claude_md("## Commands\n", [item("X", "y", section="Commands")])
-    assert out2 == "## Commands\n\n- **X**: y\n"
+def test_apply_creates_the_notes_section_when_missing() -> None:
+    out = apply_claude_md("# Proj\n\nText\n", [entry("X", "y")])
+    assert out == "# Proj\n\nText\n\n## Notes\n\n- **X**: y\n"
+    assert apply_claude_md("## Notes\n", [entry("X", "y")]) == "## Notes\n\n- **X**: y\n"
 
 
 def test_claude_md_titles() -> None:
     text = "# Title\n## Sec\n- **Bold one**: x\n* **Other:** y\n```\n# not a heading\n```\n"
-    assert knowledge.claude_md_titles(text) == ["Title", "Sec", "Bold one", "Other"]
+    assert claude_md.claude_md_titles(text) == ["Title", "Sec", "Bold one", "Other"]
 
 
 # ---- CLAUDE.md PR ---------------------------------------------------------------------------------
@@ -333,35 +200,41 @@ def repo(tmp_path):
     return load_project(root), bare
 
 
-def test_open_pr_with_real_git_and_fake_github(repo) -> None:
-    project, bare = repo
+def _team_vault(project) -> brain.Vault:
+    vault = brain.Vault(brain.brain_dir(""))
+    merge_notes(vault, {
+        f"repos/{REPO}/gotchas/use-uv.md": team_note(REPO, "Use uv", "`uv run pytest`"),
+        f"repos/{REPO}/gotchas/cache-dir.md": team_note(REPO, "Cache dir", "~/.cache"),
+        f"repos/{REPO}/gotchas/private.md": team_note(REPO, "Private fact", "not for the team", team=False),
+        f"repos/{REPO}/gotchas/known.md": team_note(REPO, "Already there", "in CLAUDE.md"),
+        "repos/other/repo/gotchas/other.md": team_note("other/repo", "Other repo", "x"),
+    })
+    return vault
+
+
+def test_team_entries_skip_what_claude_md_has_and_other_notes(project) -> None:
+    vault = _team_vault(project)
+    entries = claude_md.team_entries(vault, REPO, "# Proj\n\n- **already there**: yes\n")
+    assert [e.title for e in entries] == ["Cache dir", "Use uv"]
+    assert entries[1].body == "`uv run pytest`" and entries[1].path == f"repos/{REPO}/gotchas/use-uv.md"
+    assert [e.title for e in claude_md.team_entries(vault, REPO, "")] == ["Cache dir", "Already there", "Use uv"]
+
+
+def test_open_pr_from_team_notes_with_real_git_and_fake_github(repo) -> None:
+    project, _bare = repo
     git, gh = GitCli(project.root), FakeGitHub(state=FakeGitHubState())
-    store = KnowledgeStore(project)
-    with pytest.raises(NothingApproved):
-        store.open_claude_md_pr(git, gh, "main")
-    src = KnowledgeSource(ticket="174", seq=2, node_name="Coder", issue_title="Fix")
-    a, b, c = store.add_drafts(
-        [draft("Use uv", "`uv run pytest`", section="Testing"), draft("Cache dir", "~/.cache", destination="claude_md"),
-         draft("Left out")], src,
-    )
-    store.add_claude_md_draft("# Proj\n\nGenerated overview", KnowledgeSource(ticket="explore", seq=3))
-    for i in (a, b):
-        store.approve(i)
-    (d,) = [i.id for i in store.list() if i.kind == "claude_md_draft"]
-    store.approve(d)
-    result = store.open_claude_md_pr(git, gh, "main")
-    assert set(result.items) == {a, b, d} and result.pr.number >= 1
+    with pytest.raises(NothingToPropose):
+        claude_md.open_claude_md_pr(project, git, gh, "main", [])
+    entries = claude_md.team_entries(_team_vault(project), REPO, "")
+    result = claude_md.open_claude_md_pr(project, git, gh, "main", entries)
+    assert set(result.items) == {"Use uv", "Cache dir", "Already there"} and result.pr.number >= 1
     pr = gh.list_prs("mifal/knowledge-", "open")[0]
     assert pr.base == "main" and pr.head.startswith("mifal/knowledge-") and pr.title == "docs: update CLAUDE.md (mifal knowledge)"
-    assert "Testing: Use uv" in pr.body and "issue #174, run 2, step Coder" in pr.body and "explorer run 3" in pr.body
-    for i in (a, b, d):
-        got = store.get(i)
-        assert got.status == "applied" and got.pr and got.pr.number == pr.number and got.applied_ref == pr.url
-    assert store.get(c).status == "pending"
+    assert "Notes: Use uv" in pr.body and "team note" in pr.body
     # the branch is on origin with the new file; the main checkout and the worktree are untouched
     sh("git", "fetch", "origin", cwd=project.root)
     shown = sh("git", "show", f"origin/{pr.head}:CLAUDE.md", cwd=project.root)
-    assert shown.startswith("# Proj\n\nGenerated overview") and "- **Use uv**: `uv run pytest`" in shown
+    assert shown.startswith("# CLAUDE.md") and "- **Use uv**: `uv run pytest`" in shown and "Private fact" not in shown
     assert not (project.root / "CLAUDE.md").exists()
     assert not (project.mifal_dir / "runtime" / "knowledge" / "worktree").exists()
     assert "mifal/knowledge-" not in sh("git", "branch", "--list", cwd=project.root)
@@ -369,18 +242,14 @@ def test_open_pr_with_real_git_and_fake_github(repo) -> None:
     assert log == "docs: update CLAUDE.md (mifal knowledge)"
 
 
-def test_open_pr_error_keeps_items_approved(repo) -> None:
+def test_open_pr_error_propagates_and_cleans_up(repo) -> None:
     project, _ = repo
     git, gh = GitCli(project.root), FakeGitHub(state=FakeGitHubState())
-    store = KnowledgeStore(project)
-    (a,) = store.add_drafts([draft("Fact")], None)
-    store.approve(a)
     with pytest.raises(GitError):
-        store.open_claude_md_pr(git, gh, "no-such-branch")
-    got = store.get(a)
-    assert got.status == "approved" and got.error
-    result = store.open_claude_md_pr(git, gh, "main")  # retry works, clears the error
-    assert result.items == [a] and store.get(a).error is None
+        claude_md.open_claude_md_pr(project, git, gh, "no-such-branch", [entry("Fact")])
+    assert not (project.mifal_dir / "runtime" / "knowledge" / "worktree").exists()
+    result = claude_md.open_claude_md_pr(project, git, gh, "main", [entry("Fact")])  # a retry works
+    assert result.items == ["Fact"]
 
 
 # ---- retro ------------------------------------------------------------------------------------------
@@ -426,7 +295,7 @@ async def test_retro_writes_raw_digest_and_cost(project, tmp_path) -> None:
     assert r is not None and r.status == "succeeded" and r.items == [] and r.cost_usd == pytest.approx(0.02)
     assert ex.record.cost_usd == pytest.approx(0.52) and r.finished_at
     assert ex.record.tokens.input > 0 and ex.record.tokens.output > 0  # the retro's tokens count, like its cost
-    assert KnowledgeStore(project).list() == []  # the inbox is replaced by the brain's pending diff
+    assert not (project.mifal_dir / "knowledge").exists()  # no inbox items: the brain holds them
     from mifal import brain
 
     raws = brain.Vault(brain.brain_dir(ex.env.settings.brain_dir)).list_raw()
@@ -469,13 +338,19 @@ async def test_retro_keeps_what_others_saved_on_the_run_while_it_ran(project, tm
 
 
 @aio
-async def test_retro_dedupes_known_titles(project, tmp_path) -> None:
-    KnowledgeStore(project).add_drafts([draft("Use uv run")], None)
+async def test_retro_dedupes_against_brain_notes_and_claude_md_headings(project, tmp_path) -> None:
     ex, _ = _executor(project, tmp_path, {"learnings": [{"title": "use uv run", "body_md": "b", "trigger": "failure", "evidence": ["01-tests"]}]})
+    ex.env.settings.repo = REPO
+    merge_notes(brain.Vault(brain.brain_dir("")), {
+        f"repos/{REPO}/gotchas/use-uv.md": team_note(REPO, "Use uv run", "x"),
+        "repos/other/repo/gotchas/o.md": team_note("other/repo", "Other repos secret", "x"),
+    })
+    (project.root / "CLAUDE.md").write_text("# Proj\n\n## Deploy steps\n")
     retro.schedule(ex)
     await retro.wait_idle()
     assert ex.record.retro.status == "succeeded" and ex.record.retro.items == []
-    assert "Use uv run" in (ex.paths.run_dir("9", 1) / "retro" / "prompt.md").read_text()
+    prompt = (ex.paths.run_dir("9", 1) / "retro" / "prompt.md").read_text()
+    assert "- Use uv run" in prompt and "- Deploy steps" in prompt and "Other repos secret" not in prompt
 
 
 @aio
@@ -502,7 +377,7 @@ async def test_retro_skipped_when_learning_is_off(project, tmp_path) -> None:
     ex, _ = _executor(project, tmp_path, {"learnings": []})
     assert retro.schedule(ex) is None
     assert ex.record.retro.status == "skipped"
-    assert KnowledgeStore(project).list() == []
+    assert not (project.mifal_dir / "knowledge").exists()
 
 
 @aio
@@ -545,105 +420,90 @@ def api(project, web_dist, stub):
         yield c
 
 
-def test_knowledge_routes_flow(api, project, stub) -> None:
-    store = KnowledgeStore(project)
-    mem_id, doc_id, rej_id = store.add_drafts([
-        draft("Mem fact", destination="memory"), draft("Doc fact", destination="claude_md"), draft("Reject me"),
-    ], KnowledgeSource(ticket="3", seq=1))
-    (project.root / "CLAUDE.md").write_text("# x\n")
-    view = api.get(f"{R}/knowledge").json()
-    assert view["counts"] == {"pending": 3, "approved": 0, "applied": 0}
-    assert view["claude_md_exists"] is True and view["claude_md_pr"] is None and view["repo_public"] is None
-    assert view["memory_dir"] == str(claude_memory.memory_dir(project.root))
-    assert {i["id"] for i in view["items"]} == {mem_id, doc_id, rej_id}
-    r = api.patch(f"{R}/knowledge/{doc_id}", json={"title": "Doc renamed", "section": "Setup"})
-    assert r.status_code == 200 and r.json()["title"] == "Doc renamed" and r.json()["section"] == "Setup"
-    assert api.patch(f"{R}/knowledge/{doc_id}", json={"destination": "memory"}).json()["destination"] == "memory"
-    assert api.patch(f"{R}/knowledge/{doc_id}", json={"body_md": "x" * 8001}).status_code == 422
-    assert api.patch(f"{R}/knowledge/{doc_id}", json={"destination": "bogus"}).status_code == 422
-    a = api.post(f"{R}/knowledge/{mem_id}/approve")
-    assert a.status_code == 200 and a.json()["status"] == "applied" and a.json()["applied_ref"] == "mifal-mem-fact.md"
-    again = api.post(f"{R}/knowledge/{mem_id}/approve")
-    assert again.status_code == 409 and again.json()["reason"] == "wrong_status"
-    assert api.post(f"{R}/knowledge/{rej_id}/reject").json()["status"] == "rejected"
-    assert api.post(f"{R}/knowledge/{rej_id}/reject").json()["reason"] == "wrong_status"
-    assert api.patch(f"{R}/knowledge/{rej_id}", json={"title": "z"}).status_code == 409
-    assert api.post(f"{R}/knowledge/k20200101T000000-0000/approve").status_code == 404
-    assert api.post(f"{R}/knowledge/not-an-id/approve").status_code == 422
-    pending = api.get(f"{R}/knowledge").json()
-    assert pending["counts"] == {"pending": 1, "approved": 0, "applied": 1}
-    assert len(pending["items"]) == 3
-    r = api.post(f"{R}/knowledge/claude-md/pr")
-    assert r.status_code == 409 and r.json()["reason"] == "nothing_approved"
+def _wire_brain(rt, project) -> None:
+    """The stub runtime has no executor env: give the routes the repo name and ports the real one has."""
+    from types import SimpleNamespace
+
+    settings = settings_mod.load_settings(project)
+    settings.repo = REPO
+    rt._exec_env = lambda: SimpleNamespace(settings=settings, ports=rt.ports)
 
 
-def test_knowledge_view_history_cap(api, project) -> None:
-    store = KnowledgeStore(project)
-    ids = store.add_drafts([draft(f"Fact {n}") for n in range(10)], None)
-    for _ in range(6):
-        ids += store.add_drafts([draft(f"More {len(ids)}-{n}") for n in range(10)], None)
-    for i in ids[:-3]:
-        store.reject(i)
-    view = api.get(f"{R}/knowledge").json()
-    statuses = [i["status"] for i in view["items"]]
-    assert statuses.count("pending") == 3 and statuses.count("rejected") == knowledge_history_cap()
+def test_the_inbox_item_routes_are_gone(api) -> None:
+    assert api.get(f"{R}/knowledge").status_code in (404, 405)
+    assert api.patch(f"{R}/knowledge/k20261122T153000-ab12", json={"title": "x"}).status_code in (404, 405)
+    assert api.post(f"{R}/knowledge/k20261122T153000-ab12/approve").status_code in (404, 405)
+    assert api.post(f"{R}/knowledge/k20261122T153000-ab12/reject").status_code in (404, 405)
+    assert api.post(f"{R}/brain/promote").status_code in (404, 405)
 
 
-def knowledge_history_cap() -> int:
-    from mifal.api.knowledge_routes import HISTORY_LIMIT
-
-    return HISTORY_LIMIT
-
-
-def test_knowledge_pr_route_and_visibility(project, web_dist, stub, tmp_path) -> None:
+def test_knowledge_pr_route_builds_the_pr_from_team_notes(project, web_dist, stub, tmp_path) -> None:
     make_repo(project.root)
     with app_client(project, web_dist, runtime_factory=stub_factory(stub)) as api:
         rt = stub[0]
         rt.ports = Ports(github=FakeGitHub(state=FakeGitHubState()), git=GitCli(project.root), agents=None, checks=None, fake=True)  # type: ignore[arg-type]
-        rt.ports.github._state.repo.visibility = "public"  # type: ignore[union-attr]
-        store = KnowledgeStore(project)
-        (a,) = store.add_drafts([draft("Run it", "bare")], None)
-        assert api.post(f"{R}/knowledge/{a}/approve").json()["status"] == "approved"
-        view = api.get(f"{R}/knowledge").json()
-        assert view["repo_public"] is True and view["counts"]["approved"] == 1
+        _wire_brain(rt, project)
+        # no brain yet / no team notes: 409 nothing_approved
+        r = api.post(f"{R}/knowledge/claude-md/pr")
+        assert r.status_code == 409 and r.json()["reason"] == "nothing_approved"
+        merge_notes(brain.Vault(brain.brain_dir("")), {
+            f"repos/{REPO}/gotchas/run-it.md": team_note(REPO, "Run it", "bare"),
+            f"repos/{REPO}/gotchas/mine.md": team_note(REPO, "Not shared", "private", team=False),
+        })
+        events: list[dict] = []
+        ctx_of(api).bus.parent.publish = events.append  # type: ignore[method-assign]
         r = api.post(f"{R}/knowledge/claude-md/pr")
         assert r.status_code == 200, r.text
         body = r.json()
-        assert body["items"] == [a] and body["pr"]["number"] >= 1
-        view = api.get(f"{R}/knowledge").json()
-        assert view["claude_md_pr"] == body["pr"] and view["counts"]["applied"] == 1
-        assert view["items"][0]["pr"] == body["pr"]
-        # 502 on git failure, items stay approved
-        (b,) = store.add_drafts([draft("Second")], None)
-        api.post(f"{R}/knowledge/{b}/approve")
-        ctx_of(api).extra.clear()
+        assert body["items"] == ["Run it"] and body["pr"]["number"] >= 1
+        assert {"type": "knowledge", "repo": "test"} in events
+        pr = rt.ports.github.list_prs("mifal/knowledge-", "open")[0]  # type: ignore[union-attr]
+        assert pr.head.startswith("mifal/knowledge-")
+        # the note is in CLAUDE.md on the base branch now: nothing left to propose
+        (project.root / "CLAUDE.md").write_text("# Proj\n\n- **Run it**: bare\n")
+        r = api.post(f"{R}/knowledge/claude-md/pr")
+        assert r.status_code == 409 and r.json()["reason"] == "nothing_approved"
+        # 502 on git failure
+        (project.root / "CLAUDE.md").unlink()
         rt.ports.git = type("Broken", (), {"fetch": lambda self, br: (_ for _ in ()).throw(GitError("offline"))})()  # type: ignore[assignment]
         r = api.post(f"{R}/knowledge/claude-md/pr")
         assert r.status_code == 502 and "offline" in r.json()["detail"]
-        assert store.get(b).status == "approved" and "offline" in (store.get(b).error or "")
 
 
-def test_knowledge_pr_without_github(api) -> None:
-    store = KnowledgeStore(ctx_of(api).project)
-    (a,) = store.add_drafts([draft("Run it")], None)
-    api.post(f"{R}/knowledge/{a}/approve")
+def test_knowledge_pr_without_github(api, project, stub) -> None:
+    _wire_brain(ctx_of(api).runtime, project)
     stub_rt = ctx_of(api).runtime
     stub_rt.ports.git = None  # type: ignore[union-attr]
     r = api.post(f"{R}/knowledge/claude-md/pr")
     assert r.status_code == 409 and r.json()["reason"] == "github_not_configured"
 
 
-def test_knowledge_sse_event_and_badge(api, project) -> None:
-    ctx = ctx_of(api)
-    events: list[dict] = []
-    ctx.bus.parent.publish = events.append  # type: ignore[method-assign]
-    store = KnowledgeStore(project)
-    store.add_drafts([draft("One"), draft("Two")], None)
-    assert api.get("/api/repos").json()["repos"][0]["knowledge_pending"] == 2
-    (first, *_rest) = [i.id for i in store.list()]
-    api.post(f"{R}/knowledge/{first}/reject")
-    assert {"type": "knowledge", "repo": "test"} in events and {"type": "repos"} in events
-    assert api.get("/api/repos").json()["repos"][0]["knowledge_pending"] == 1
+def test_knowledge_badge_counts_pending_notes_and_raw_entries_waiting(api, project, stub) -> None:
+    _wire_brain(ctx_of(api).runtime, project)
+
+    def badge() -> int:
+        return api.get("/api/repos").json()["repos"][0]["knowledge_pending"]
+
+    # settings.repo of the hub summary comes from the repo settings
+    settings_mod.save_repo_settings(project, RepoSettings(repo=REPO))
+    assert badge() == 0  # no brain at all: no badge
+    vault = brain.Vault(brain.brain_dir(""))
+    vault.ensure()
+    assert badge() == 0  # a brain with nothing waiting: no badge
+    vault.write_raw("inbox", "A repair learning", "body", repo=REPO)
+    vault.write_raw("inbox", "Other repo", "body", repo="other/repo")
+    assert badge() == 1  # a raw entry the librarian has not compiled yet
+    vault.mark_ingested([e.id for e in vault.waiting(REPO)])
+    assert badge() == 0
+    vault.ensure_pending()
+    for name in ("a", "b"):
+        f = vault.worktree / "repos" / REPO / "gotchas" / f"{name}.md"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(team_note(REPO, name.upper(), "x"), encoding="utf-8")
+    vault.commit_pending("two notes")
+    assert badge() == 2  # notes waiting for approval
+    vault.approve(BrainApproveRequest(accepted=[f"repos/{REPO}/gotchas/a", f"repos/{REPO}/gotchas/b"]), REPO)
+    assert badge() == 0
 
 
 def test_profile_route(api, project, stub, monkeypatch) -> None:
@@ -837,17 +697,3 @@ def test_environment_review_on_the_card(project, api) -> None:
     again = build_board(project, engine, StubRuntime(project, engine, EventBus()), "p6")
     assert again.cards[0].column in {c.id for c in again.columns}
     assert GlobalSettings().learn_from_runs is True
-
-
-def test_ids_never_collide_within_one_second(project, monkeypatch) -> None:
-    import itertools
-
-    from mifal import knowledge
-
-    suffixes = itertools.chain(["aaaa", "aaaa", "aaaa"], itertools.repeat("bbbb"))
-    monkeypatch.setattr(knowledge.secrets, "token_hex", lambda n: next(suffixes) if n == 2 else "x" * (2 * n))
-    frozen = knowledge._now()
-    monkeypatch.setattr(knowledge, "_now", lambda: frozen)
-    store = KnowledgeStore(project)
-    ids = store.add_drafts([draft("One"), draft("Two")], None)
-    assert len(set(ids)) == 2 and len(store.list()) == 2  # the second draft drew a used id and retried

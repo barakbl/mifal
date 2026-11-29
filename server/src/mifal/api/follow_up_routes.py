@@ -21,7 +21,7 @@ from ..db import FollowUp, IssueRow
 from ..followups_chat import FollowUpsChatError, run_followups_chat
 from ..home import load_global_settings
 from ..hub import RepoContext
-from ..knowledge import base_branch_of
+from ..repo_base import base_branch_of
 from ..runtime.sync import pick_default_workflow
 from ..skill_runner import SkillRefused
 from ..schemas import (

@@ -2,9 +2,9 @@
 
 Status: contract. Builds on docs/phase2.md (runtime), docs/workflows.md and docs/research-review.md (phase 5).
 
-> **Phase 7 (docs/brain.md) replaced the Knowledge inbox**: the retro now writes a raw run digest into the brain, the
-> librarian compiles notes, and the Knowledge page reviews the pending diff. The inbox store survives only for the
-> migration and the CLAUDE.md pull request flow. With `brain_evidence` on, the digest also lists dropped learnings,
+> **Phase 7 (docs/brain.md) replaced the Knowledge inbox**: the retro, the repair agent and the explorer write raw
+> entries into the brain, the librarian compiles notes, and the Knowledge page reviews the pending diff. The inbox
+> store (`KnowledgeStore`) is gone; a one-time migration moved the items it still held. With `brain_evidence` on, the digest also lists dropped learnings,
 > waiting candidates and expired candidates (docs/brain.md §3).
 
 **Motivating case: eifo#174, run 1, which failed with `retries_exhausted`.**
@@ -23,8 +23,8 @@ Status: contract. Builds on docs/phase2.md (runtime), docs/workflows.md and docs
 - Knowledge is layered:
   - a committed CLAUDE.md for public-safe facts, updated only through PRs the user merges;
   - the repo's Claude Code memory folder for private facts.
-- Agents propose learnings; the user approves them in a per-repo Knowledge inbox. Each item carries the agent's
-  suggested destination, and the user can flip it. Approved CLAUDE.md items are batched into one PR.
+- Agents propose learnings; they became raw brain entries (docs/brain.md) and the user approves the notes the librarian
+  compiles. Team notes (`team: true`) that CLAUDE.md lacks are batched into one PR.
 - mifal writes only approved notes into `~/.claude/projects/<key>/memory/`.
   - Each note is tagged `source: mifal`, and the index gets one line per note.
   - mifal never edits or deletes the user's notes.
@@ -302,7 +302,7 @@ The explore run has three steps, all in `executor._run_explore_step` (S1):
     - If the rerun passes, the run goes on. If it fails again, the Environment review opens as below and its
       `diagnosis_md` has both failures ("First failure" and "Failure of the rerun").
   - Anything else (`env_vars`, `code`, `none` without a flake verdict) goes to a review.
-  - `RepairOutput.learnings` go to the inbox (§9). `repairs[target]` becomes 1.
+  - `RepairOutput.learnings` become raw brain entries (§9, docs/brain.md §3). `repairs[target]` becomes 1.
 - **Otherwise**, including a re-run check that again fails as an environment problem: an **Environment review**.
   - It is a synthetic step with `node_type: "review"`, `node_id = target` and name "Environment problem".
   - Its `StepReview` has `kind="environment"`, `target`, `diagnosis_md` (the repair diagnosis, or the reason plus
@@ -356,23 +356,13 @@ The explore run has three steps, all in `executor._run_explore_step` (S1):
 - **API:** `GET /api/repos/{repo}/env` returns `EnvCandidate[]`. Values never leave the server. Saving uses
   `PUT /settings` (`env_allow`).
 
-## 9. Knowledge: inbox, memory, CLAUDE.md PRs (S3)
+## 9. Knowledge: brain, memory pointer, CLAUDE.md PRs
 
-**Store.** Items live in `.mifal/knowledge/items/<id>.json`, as `KnowledgeItem`.
-
-- `knowledge.KnowledgeStore(project)` provides `list()`, `get(id)`, `add_drafts(drafts, source) -> list[str]`,
-  `update(id, UpdateKnowledgeRequest)`, `approve(id)`, `reject(id)`, `open_claude_md_pr(...)` and `counts()`.
-- Ids look like `k20261122T153000-ab12`.
-- `add_drafts` drops a draft whose normalized title (lowercase alphanumerics) equals an existing pending, approved
-  or applied item's title, a CLAUDE.md heading or bullet title, or a MEMORY.md index title. It also caps 10 per call.
-- **Status flow:**
-  - `pending` → `approved`, then `applied` or `failed`;
-  - `pending` → `rejected`.
-  - Memory items are applied on approval. A failure becomes `failed` with `error`, and approving again retries.
-  - CLAUDE.md items stay `approved` until a PR is opened. Then they become `applied`, with `pr` and `applied_ref`
-    set to the PR URL.
-- **Editing:** while an item is pending or approved, the user can change `title`, `body_md`, `destination`,
-  `section` and `memory_type`.
+**The inbox was replaced by the brain** (docs/brain.md). Learnings of the retro, the repair agent and the explorer are
+raw entries in the vault, the librarian compiles them into notes, and the user approves the notes on the Knowledge
+page. The old store (`.mifal/knowledge/items/<id>.json`, `KnowledgeStore`) and its routes (`GET /knowledge`,
+`PATCH /knowledge/{id}`, `approve`, `reject`) were removed. Items it still held (pending or approved) were copied to
+`raw/inbox/<id>.md` once, the folder was backed up under `.mifal/backups/` and deleted (docs/brain.md §10).
 
 **Memory writer** (`claude_memory.py`):
 
@@ -381,41 +371,29 @@ The explore run has three steps, all in `executor._run_explore_step` (S1):
 - `project_key(root)` is `re.sub(r"[^A-Za-z0-9]", "-", str(root.resolve()))`; for example `/Users/x/dev/tvil`
   becomes `-Users-x-dev-tvil`.
 - `memory_dir(root)` is `claude_dir()/projects/<key>/memory`.
-- `write_note(root, item) -> str` writes `mifal-<name>.md`, adding `-2`, `-3`… and never overwriting. The file is
-  frontmatter followed by the body:
-  ```
-  ---
-  name: <name>
-  description: <description>
-  metadata:
-    type: <memory_type>
-    source: mifal
-    mifal_item: <id>
-  ---
+- `write_brain_pointer(root, hub)` appends one line to `MEMORY.md` that points at the repo's brain hub; the file is
+  created with `# Memory index\n\n` if it is missing, and no other line is ever changed. mifal writes no other memory
+  notes.
+- `index_titles(root) -> list[str]` lists the index titles.
 
-  <body_md>
-  ```
-- It then appends `- [<title>](<file>) — <description> (mifal)` to `MEMORY.md`. The file is created with
-  `# Memory index\n\n` if it is missing; no other line is ever changed.
-- `index_titles(root) -> list[str]` serves dedupe.
+**CLAUDE.md PR:** `POST /knowledge/claude-md/pr` (the "Open CLAUDE.md PR" button).
 
-**CLAUDE.md PR:** `POST /knowledge/claude-md/pr`.
-
-- It returns 409 `nothing_approved` when there are no approved claude_md items, and 502 on GitHub or git errors
-  (items stay approved, with `error` set).
-- Steps:
+- It is built straight from the repo's merged brain notes marked `team: true` whose title (normalized: lowercase
+  alphanumerics) is not a CLAUDE.md heading or bullet title yet (`claude_md.team_entries`). The note's own `# Title`
+  line is dropped and the body is capped at 8000 characters.
+- It returns 409 `nothing_approved` when there is no such note, 409 `github_not_configured` without a remote, and 502 on
+  GitHub or git errors.
+- Steps (`claude_md.open_claude_md_pr`):
   1. Fetch.
   2. Create `.mifal/runtime/knowledge/worktree` on a new branch `mifal/knowledge-<YYYYMMDD-HHMMSS>` from
      `origin/<base>`.
-  3. Rewrite CLAUDE.md with the pure `knowledge.apply_claude_md(current: str | None, items) -> str`:
-     - A `claude_md_draft` becomes the file when there is none, and is otherwise appended under `## From mifal`.
-     - Each learning becomes `- **<title>**: <body>`, with continuation lines indented 2, under `## <section>`.
-       Missing sections are created at the end, and the default section is `Notes`.
-  4. Commit as `docs: update CLAUDE.md (mifal knowledge)`, push and create the PR. The body lists the items with
-     their source runs.
+  3. Rewrite CLAUDE.md with the pure `claude_md.apply_claude_md(current: str | None, entries) -> str`: each entry
+     becomes `- **<title>**: <body>`, with continuation lines indented 2, under `## Notes` (created at the end when
+     missing; a new file starts with `# CLAUDE.md`).
+  4. Commit as `docs: update CLAUDE.md (mifal knowledge)`, push and create the PR. The body lists the notes.
   5. Remove the worktree.
-- The result is `KnowledgePrResult{pr, items}`.
-- `KnowledgeView.claude_md_pr` is the newest open `mifal/knowledge-*` PR, if any (`list_prs(head_prefix=…)`).
+- The result is `KnowledgePrResult{pr, items}` (`items` = the note titles).
+- `base_branch_of` and `refresh_staleness` live in `repo_base.py`.
 
 **Retro** (`runtime/retro.py`, S3; S1 calls `retro.schedule(executor)` after `_finish` for issue and feedback runs
 that are succeeded or failed, never cancelled or explore):
@@ -445,19 +423,15 @@ that are succeeded or failed, never cancelled or explore):
 - Files go to `runs/<seq>/retro/` (prompt.md, trace.jsonl, output.md).
 - `RunRecord.retro = RetroRecord{status running|succeeded|failed|skipped, cost_usd, items, error}`. The cost is
   added to the run.
-- It emits `bus.knowledge()`.
+- It emits `bus.knowledge()`. `existing_titles` for the brief are the titles of the repo's brain notes plus the
+  CLAUDE.md headings (`retro.existing_titles`).
 
 **API** (S3, repo-scoped, new `api/knowledge_routes.py`):
 
-- `GET /knowledge` returns a `KnowledgeView`:
-  - `items`: pending and approved, plus the last 50 applied, rejected or failed, newest first;
-  - `counts`;
-  - `claude_md_exists`, `claude_md_pr` and `memory_dir`;
-  - `repo_public: bool | None`, from GitHub repo visibility. `RepoInfo` gains `visibility`.
-- `PATCH /knowledge/{id}` takes an `UpdateKnowledgeRequest` and returns the item.
-- `POST /knowledge/{id}/approve` and `POST /knowledge/{id}/reject` return the item (409 `wrong_status`).
+- The old item routes (`GET /knowledge`, `PATCH /knowledge/{id}`, `approve`, `reject`) were removed with the inbox.
 - `POST /knowledge/claude-md/pr` is described above.
-- `RepoSummary.knowledge_pending: int` feeds the nav badge.
+- `RepoSummary.knowledge_pending: int` feeds the nav badge: the brain's pending notes plus the raw entries waiting for
+  the librarian (docs/brain.md §3).
 - The bus gains `knowledge()` and `profile()` (SSE types `knowledge` and `profile`, repo-scoped).
 
 ## 10. UI
@@ -474,19 +448,8 @@ that are succeeded or failed, never cancelled or explore):
   - env names needed, marked allowed or not, linking to settings;
   - actions: **Re-verify** (mode verify) and **Explore again** (full);
   - "Stale: setup files changed on main" when `stale`.
-- **Inbox** tabs:
-  - Pending (count);
-  - For CLAUDE.md (approved and not applied; primary **Open PR** button, plus a link to the open PR);
-  - History.
-- **Each item card:**
-  - title and rendered markdown;
-  - inline Edit (title and body);
-  - a destination segmented control: **CLAUDE.md · public** or **Memory · private**. When `repo_public`, a
-    CLAUDE.md choice shows the warning "This repo is public".
-  - a section select for CLAUDE.md and a type select for memory;
-  - the source link to the run or step;
-  - **Approve** and **Reject** buttons.
-- **Keyboard:** `j`/`k` to move, `a` to approve, `x` to reject, `e` to edit.
+- **Brain review** (docs/brain.md §9): the pending notes, the approve bar, the note list and **Open CLAUDE.md PR**
+  for the `team: true` notes CLAUDE.md lacks.
 - **States:** empty, loading and error, all polished on mobile and desktop.
 - **Board banner** (Banners.tsx) when there is no profile: "mifal hasn't verified how to run this repo yet" with a
   Verify button.
@@ -520,8 +483,8 @@ that are succeeded or failed, never cancelled or explore):
   - `tests/test_phase6_profile.py` (S2): fingerprint, resolve, migration, seeds, explorer verify, baseline.
   - `tests/test_phase6_runtime.py` (S1): classify, repair, no-progress, environment review and retry, setup,
     guard, timeouts.
-  - `tests/test_phase6_knowledge.py` (S3): store, dedupe, memory writer in a tmp dir, apply_claude_md, PR via fake
-    GitHub, retro, env, API.
+  - `tests/test_phase6_knowledge.py` (S3): apply_claude_md, team notes → CLAUDE.md PR via fake GitHub, retro, env, API.
+  - `tests/test_inbox_migration.py`: the one-time inbox migration.
 - **Web:** vitest for each new component, plus `e2e/phase6.spec.ts` (QA).
 - **Fake runner** defaults (S1):
   - `repairer`: `cause=unknown`, `fix=none`, unless the prompt contains `[fake:repair:<command>]`, which gives

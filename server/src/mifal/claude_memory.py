@@ -1,7 +1,7 @@
-"""Claude Code memory folder of a repo: read paths for agents, append-only writes of approved notes.
+"""Claude Code memory folder of a repo: read paths for agents and the one brain pointer line.
 
-docs/repo-knowledge.md §9. Tests MUST set MIFAL_CLAUDE_DIR (never touch ~/.claude). Only two things are ever
-written: a brand-new note file, and one appended line in MEMORY.md. Nothing is edited or deleted.
+docs/repo-knowledge.md §9. Tests MUST set MIFAL_CLAUDE_DIR (never touch ~/.claude). Only one thing is ever
+written: one appended line in MEMORY.md. Nothing is edited or deleted.
 """
 
 from __future__ import annotations
@@ -9,8 +9,6 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path
-
-from .schemas import KnowledgeItem
 
 ENV_DIR = "MIFAL_CLAUDE_DIR"
 INDEX = "MEMORY.md"
@@ -35,71 +33,6 @@ def project_key(root: Path) -> str:
 def memory_dir(root: Path) -> Path:
     """claude_dir()/projects/<project_key(root)>/memory (may not exist)."""
     return claude_dir() / "projects" / project_key(root) / "memory"
-
-
-def _one_line(text: str) -> str:
-    return " ".join(text.split())
-
-
-def _yaml_str(text: str) -> str:
-    return '"' + _one_line(text).replace("\\", "\\\\").replace('"', '\\"') + '"'
-
-
-def _description(item: KnowledgeItem) -> str:
-    if item.description.strip():
-        return _one_line(item.description)[:200]
-    for line in item.body_md.splitlines():
-        line = line.strip().lstrip("#-*> ").strip()
-        if line:
-            return line[:200]
-    return item.title
-
-
-def _slug(name: str) -> str:
-    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:60].strip("-")
-    return slug or "note"
-
-
-def write_note(root: Path, item: KnowledgeItem) -> str:
-    """Write `mifal-<name>.md` (never overwriting: -2, -3, …) and append its line to MEMORY.md. Returns the file name."""
-    if os.environ.get("PYTEST_CURRENT_TEST") and not os.environ.get(ENV_DIR):
-        raise RuntimeError(f"refusing to write Claude memory under pytest without {ENV_DIR} (would touch the real dir)")
-    folder = memory_dir(root)
-    folder.mkdir(parents=True, exist_ok=True)
-    base = f"mifal-{_slug(item.name or item.title)}"
-    n = 1
-    while True:
-        fname = f"{base}.md" if n == 1 else f"{base}-{n}.md"
-        description = _description(item)
-        text = (
-            "---\n"
-            f"name: {_yaml_str(item.name or item.title)}\n"
-            f"description: {_yaml_str(description)}\n"
-            "metadata:\n"
-            f"  type: {item.memory_type}\n"
-            "  source: mifal\n"
-            f"  mifal_item: {item.id}\n"
-            "---\n\n"
-            f"{item.body_md.strip()}\n"
-        )
-        try:
-            with (folder / fname).open("x", encoding="utf-8") as fh:  # exclusive: never overwrite
-                fh.write(text)
-            break
-        except FileExistsError:
-            n += 1
-    index = folder / INDEX
-    line = f"- [{_one_line(item.title).replace(']', ')')}]({fname}) — {description} (mifal)\n"
-    existing = ""
-    if index.exists():
-        existing = index.read_text(encoding="utf-8", errors="replace")
-    with index.open("a", encoding="utf-8") as fh:
-        if not index.stat().st_size:
-            fh.write(_INDEX_HEADER)
-        elif not existing.endswith("\n"):
-            fh.write("\n")
-        fh.write(line)
-    return fname
 
 
 def index_titles(root: Path) -> list[str]:

@@ -28,7 +28,6 @@ from .. import profile as repo_profile
 from ..agents import AgentMeta, load_agent_meta
 from ..config import Project
 from ..db import Check, CheckRun, FollowUp, IssueRow
-from ..knowledge import KnowledgeStore
 from ..schemas import (
     SETUP_TARGET,
     Activation,
@@ -44,7 +43,6 @@ from ..schemas import (
     JoinNode,
     JoinState,
     Outcome,
-    KnowledgeSource,
     PlannerOutput,
     RepairOutput,
     RepairRecord,
@@ -70,7 +68,7 @@ from ..schemas import (
     WorkflowGraph,
 )
 from .. import brain, brain_index
-from . import retro
+from . import librarian, retro
 from .depth import matches_paths, trace_depth
 from .depth import retry_note as retry_note_fn
 from .agent_sdk import claude_temp_dirs
@@ -179,6 +177,7 @@ log = logging.getLogger("mifal.runtime")
 
 #: cap on a saved follow-up's summary and detail (reviewer text is untrusted and ends up in an issue body)
 _FOLLOW_UP_MAX = 2000
+_MAX_LEARNINGS = 10  # repair learnings kept per repair step
 
 EXPLORE_NODE = "explore"
 VERIFY_NODE = "verify"
@@ -1993,7 +1992,7 @@ class RunExecutor:
             self.redactor.write_text(step_dir / OUTPUT_MD, out.diagnosis_md)
             step.files.output = OUTPUT_MD
             applied = await self._apply_fix(step, step_dir, record, out, failed)
-            self._offer_learnings(step, out)
+            self._offer_learnings(step, out, failed)
         step.outcome = "done"
         step.summary = (
             record.applied_summary or (first_line_summary(out.diagnosis_md) if out is not None else "")
@@ -2051,18 +2050,46 @@ class RunExecutor:
                 explorer.repo_name(self.env.project),
             )
 
-    def _offer_learnings(self, step: StepRecord, out: RepairOutput) -> None:
+    def _explorer_brain(self) -> tuple[brain.Vault, str, Redactor] | None:
+        """(vault, repo, redactor) the explorer writes its raw entries to; None when the repo has no name."""
+        try:
+            repo = librarian.repo_name(self.env)
+            return (librarian.vault_of(self.env), repo, self.redactor) if repo else None
+        except Exception:  # noqa: BLE001 - the brain never fails the explorer
+            log.warning("could not resolve the brain for the explorer", exc_info=True)
+            return None
+
+    def _offer_learnings(self, step: StepRecord, out: RepairOutput, failed: StepRecord | None = None) -> None:
+        """Each learning of the repair agent becomes a raw brain entry (redacted, with its source) and wakes the
+        librarian. No vault or repo: logged and dropped. Never fails the run."""
         if not out.learnings:
             return
         r = self.record
         try:
-            on_change = getattr(self.env.bus, "knowledge", None)
-            KnowledgeStore(self.env.project, on_change).add_drafts(
-                out.learnings, KnowledgeSource(
-                    ticket=r.ticket, seq=r.seq, step=step.id, node_name=step.node_name,
-                    issue_title=r.issue.title if r.issue else None,
-                ),
+            repo = librarian.repo_name(self.env)
+            if repo is None:
+                log.info("dropping %d repair learnings: no repo name for the brain", len(out.learnings))
+                return
+            vault = librarian.vault_of(self.env)
+            target = step.repair.target if step.repair is not None else ""
+            check = (failed.check_kind if failed is not None and failed.check_kind else None) or target
+            source = (
+                f"Source: ticket #{r.ticket}" + (f" ({r.issue.title})" if r.issue else "")
+                + f", run {r.seq}, step {step.id} {step.node_name}, check {check}"
             )
+            written = 0
+            for d in out.learnings[:_MAX_LEARNINGS]:
+                if not d.title.strip() or not d.body_md.strip():
+                    continue
+                where = f"destination: {d.destination}" + (f", section: {d.section}" if d.section else "")
+                vault.write_raw(
+                    "inbox", d.title.strip()[:120], f"{d.body_md.strip()}\n\n({where})\n\n{source}", repo=repo,
+                    redactor=self.redactor,
+                )
+                written += 1
+            if written:
+                self.env.bus.brain()
+                librarian.schedule(self.env, repo)
         except Exception as exc:  # noqa: BLE001 - best effort
             log.warning("could not store repair learnings: %s", exc)
 
@@ -2274,6 +2301,7 @@ class RunExecutor:
             r.explore = await asyncio.to_thread(
                 explorer.materialize, self.env.project, out, self.env.engine, step_dir,
                 mode=mode, verified=verified, base_branch=r.base_branch, base_sha=r.base_sha, git=self.env.ports.git,
+                brain=self._explorer_brain(),
             )
         except Exception as exc:
             raise RunFailure("step_error", f"Could not write the explorer results: {exc}", step.id) from exc
@@ -2285,7 +2313,8 @@ class RunExecutor:
         self.env.bus.workflows()  # the Workflows page lists it right away
         self.env.bus.profile()
         if r.explore.knowledge_items:
-            self.env.bus.knowledge()
+            self.env.bus.brain()
+            librarian.schedule(self.env, librarian.repo_name(self.env))
         await asyncio.to_thread(self._seed_baselines, verified)
         return "done"
 

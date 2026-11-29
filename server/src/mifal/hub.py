@@ -30,7 +30,7 @@ from .db import IssueRow, RepoRow, RunRow, create_tables, make_engine, utcnow
 from .home import Home, get_last_repo, home_engine, load_global_settings
 from .home import set_last_repo as _set_last_repo
 from .initialize import is_legacy_install, migrate_factories, migrate_legacy, seed_repo
-from .knowledge import KnowledgeStore, base_branch_of, refresh_staleness
+from .repo_base import base_branch_of, refresh_staleness
 from .runtime.bus import EventBus, ScopedBus
 from .runtime.labels import trigger_label
 from .runtime.paths import RuntimePaths
@@ -375,13 +375,17 @@ class Hub:
 
     @staticmethod
     def _brain_pending(ctx: RepoContext, repo: str | None) -> int:
-        """Notes of the brain's pending diff under this repo's folder (the Knowledge nav badge)."""
+        """What the Knowledge page offers for review: the brain's pending notes under this repo's folder plus the raw
+        entries the librarian has not compiled yet (the nav badge; same as `BrainView.raw_waiting`)."""
         from . import brain
         from .settings import load_settings
 
         if not repo:
             return 0
-        return brain.Vault(brain.brain_dir(load_settings(ctx.project).brain_dir)).pending_count(repo)
+        vault = brain.Vault(brain.brain_dir(load_settings(ctx.project).brain_dir))
+        if not (vault.path / ".git").exists():
+            return 0
+        return vault.pending_count(repo) + len(vault.waiting(repo))
 
     async def _migrate_brain(self, ctx: RepoContext) -> None:
         """Phase 7 (docs/brain.md §10): marker-guarded migration of the inbox and memory notes into the brain."""
@@ -398,6 +402,7 @@ class Hub:
                 return
             vault = brain.Vault(brain.brain_dir(load_settings(ctx.project).brain_dir))
             changes = await asyncio.to_thread(brain_migration.migrate_brain, ctx.project, vault, repo)
+            changes += await asyncio.to_thread(brain_migration.migrate_inbox, ctx.project, vault, repo)
         except Exception:  # a failed migration must never keep the runtime from starting
             log.exception("repo %s: brain migration failed", ctx.id)
             return
@@ -741,8 +746,7 @@ class Hub:
             out.github = load_repo_settings(ctx.project).repo or row.github
             out.counts, out.workflows = self._counts(ctx)
             out.live = self._live(ctx)
-            out.knowledge_pending = KnowledgeStore(ctx.project).counts().pending
-            out.knowledge_pending += self._brain_pending(ctx, out.github)
+            out.knowledge_pending = self._brain_pending(ctx, out.github)
         except Exception:
             log.exception("could not summarize repo %s", row.id, extra={"repo": row.id})
         if ctx.runtime is not None:

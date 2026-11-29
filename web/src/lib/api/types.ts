@@ -1263,7 +1263,7 @@ export interface RepoSummary {
   live: RunSummary[]
   /** phase 4: per active workflow */
   workflows: WorkflowCounts[]
-  /** phase 6: pending knowledge items (nav badge) */
+  /** brain notes + raw entries waiting for review (nav badge) */
   knowledge_pending?: number
 }
 
@@ -1471,8 +1471,6 @@ export type ProfileStatus = 'verified' | 'partial' | 'failed' | 'unverified'
 export type KnowledgeDestination = 'claude_md' | 'memory'
 export type MemoryType = 'project' | 'reference' | 'feedback'
 export const CLAUDE_MD_SECTIONS = ['Commands', 'Testing', 'Setup', 'Layout', 'Conventions', 'Gotchas', 'Notes'] as const
-export type KnowledgeKind = 'learning' | 'claude_md_draft'
-export type KnowledgeStatus = 'pending' | 'approved' | 'rejected' | 'applied' | 'failed'
 
 export interface LearningDraft {
   title: string
@@ -1563,53 +1561,6 @@ export interface RetroRecord {
   items: string[]
   error: string | null
   finished_at: string | null
-}
-export interface KnowledgeSource {
-  ticket: string
-  seq: number
-  step: string | null
-  node_name: string | null
-  issue_title: string | null
-}
-export interface KnowledgeItem {
-  schema_version: 1
-  id: string
-  kind: KnowledgeKind
-  title: string
-  body_md: string
-  suggested_destination: KnowledgeDestination
-  destination: KnowledgeDestination
-  section: string | null
-  memory_type: MemoryType
-  name: string
-  description: string
-  status: KnowledgeStatus
-  created_at: string
-  decided_at: string | null
-  applied_at: string | null
-  /** memory file name, or the PR url */
-  applied_ref: string | null
-  pr: PrRef | null
-  error: string | null
-  source: KnowledgeSource | null
-}
-export interface UpdateKnowledgeRequest {
-  title?: string
-  body_md?: string
-  destination?: KnowledgeDestination
-  section?: string | null
-  memory_type?: MemoryType
-}
-export interface KnowledgeCounts { pending: number; approved: number; applied: number }
-export interface KnowledgeView {
-  /** pending + approved, then the last 50 applied/rejected/failed; newest first */
-  items: KnowledgeItem[]
-  counts: KnowledgeCounts
-  claude_md_exists: boolean
-  claude_md_pr: PrRef | null
-  memory_dir: string
-  /** null = unknown */
-  repo_public: boolean | null
 }
 /** Phase 7: the brain (docs/brain.md) — mirrors schemas.py */
 export type BrainChange = 'added' | 'modified' | 'deleted'

@@ -68,7 +68,7 @@ export function RunPicker({ runs, current, onSelect }: { runs: RunSummary[]; cur
   )
 }
 
-/** "N learnings proposed" (links to the Knowledge inbox) and a quiet retro status. */
+/** "N learnings proposed" (links to the Knowledge page) and a quiet retro status. */
 function RetroLine({ retro, repo }: { retro: NonNullable<RunDetail['record']['retro']>; repo: string }) {
   const n = retro.items.length
   if (n === 0 && retro.status !== 'running' && retro.status !== 'failed') return null

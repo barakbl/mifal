@@ -5,14 +5,14 @@ into. It follows Andrej Karpathy's "LLM knowledge base" pattern: **raw sources**
 **librarian agent** compiles them into linked notes plus `index.md` and `log.md`; **agents query** the brain by reading
 the briefing and index and following links; a periodic **lint** keeps it consistent.
 
-It extends phase 6 (`docs/repo-knowledge.md`): `knowledge.py`, `claude_memory.py`, `runtime/retro.py` and the Knowledge
-page. The pending diff replaces the phase 6 inbox.
+It extends phase 6 (`docs/repo-knowledge.md`): `claude_md.py`, `claude_memory.py`, `runtime/retro.py` and the Knowledge
+page. The pending diff replaced the phase 6 inbox, which is gone.
 
 ## 1. Location
 
 `brain_dir` (global setting; `""` = `<mifal home>/brain`). `$MIFAL_BRAIN_DIR` overrides it. The vault is its own git
 repo (branch `main` = merged notes). `.mifal/` is in this repo's `.gitignore`. Tests set `MIFAL_BRAIN_DIR` to a temp
-folder; under pytest `brain.py` refuses any other location (like `claude_memory.write_note`).
+folder; under pytest `brain.py` refuses any other location (like `claude_memory.write_brain_pointer`).
 
 ```
 <brain_dir>/
@@ -30,15 +30,25 @@ Note frontmatter: `type` (hub, how-to-run, gotcha, convention, decision, topic, 
 ## 2. The brain is the source of truth
 
 All learnings go in, private ones included. Claude Code memory (`MEMORY.md`) only gets one pointer line to the repo's
-`_hub.md` (`claude_memory.write_brain_pointer`). A note with `team: true` can be promoted to the repo's CLAUDE.md:
-`POST /brain/promote` turns them into approved CLAUDE.md knowledge items and the existing "Open pull request" flow
-(`KnowledgeStore.open_claude_md_pr`) ships them.
+`_hub.md` (`claude_memory.write_brain_pointer`). A note with `team: true` can be shipped to the repo's CLAUDE.md:
+"Open CLAUDE.md PR" (`POST /knowledge/claude-md/pr`) builds one pull request straight from the merged `team: true` notes
+that CLAUDE.md does not have yet (`claude_md.team_entries`, `claude_md.open_claude_md_pr`). No store sits in between.
 
 ## 3. Writing and approval
 
 Raw entries (`Vault.write_raw`) are written once, redacted with the values of the repo's allowed `.env` variables
 (`runtime/redact.Redactor`), never edited. `runtime/retro.py` writes one raw run digest per finished run (steps, check
 failures, repairs, review answers, proposed learnings) instead of inbox items.
+
+The other raw sources, all `raw/inbox/` entries written with the repo name:
+- **The repair agent** (`executor._offer_learnings`): one entry per learning (at most 10 per repair), with a source line
+  (ticket, run, step, check) and the agent's suggested destination.
+- **The explorer** (`explorer._knowledge`): one entry per learning, and the CLAUDE.md draft as one entry titled
+  `CLAUDE.md proposal` that starts with a line telling the librarian to turn its parts into notes, with `team: true`
+  for the parts that belong in CLAUDE.md.
+
+Each of them wakes the librarian (`librarian.schedule`) like the retro. With no vault or no repo name the entries are
+logged and dropped.
 
 Only the **librarian** (`runtime/librarian.py`, role `librarian`) writes notes. It works in the vault worktree on the
 single **pending branch** and commits there. `GET /brain/pending` returns the per-note diff (`BrainPending`, one
@@ -50,8 +60,9 @@ is rebuilt. `POST /brain/reject` discards the branch. Agents read merged notes o
 The branch is one for the whole vault, but a repo's Knowledge page decides only on **its own** notes
 (`repos/<owner>/<name>/**`) and `topics/**`: `Vault.pending(repo)`,
 `Vault.approve(req, repo)` and `Vault.reject(reasons, repo)`. Other repos' pending notes are never merged by it: they
-are put back on a fresh pending branch after the merge. The Knowledge nav badge is `Vault.pending_count(repo)` (its
-pending notes) plus the phase 6 inbox items still waiting (those are only the ones nothing migrated yet).
+are put back on a fresh pending branch after the merge. The Knowledge nav badge (`knowledge_pending`) is `Vault.pending_count(repo)` (its
+pending notes) plus the raw entries of the repo the librarian has not compiled yet (`BrainView.raw_waiting`). With
+nothing to review there is no badge.
 
 ### Evidence and the bar (toggle `mifal-153-brain-evidence`)
 
@@ -198,12 +209,16 @@ note in the linking note's own `repos/<owner>/<name>/` folder, and is reported a
 ## 9. API and UI
 
 `GET /api/repos/{repo}/brain` (view: pending diff, notes, waiting raw count, lint, `learning_stats`), `/pending`, `/notes`, `/search?q=`,
-`POST /approve`, `/reject`, `/update`, `/promote`. SSE event `brain`. The Knowledge page shows the pending diff with a
+`POST /approve`, `/reject`, `/update`. SSE event `brain`. The Knowledge page shows the pending diff with a
 checkbox per note (an unticked note takes a reason), an approve bar, the note list with stale/orphan markers and
 `obsidian://open?path=…` links; browsing happens in Obsidian.
 
 ## 10. Migration
 
-Marker `.mifal/.migrations/brain` (`brain_migration.migrate_brain`, run when a repo's runtime starts): inbox items and
-`mifal-*.md` memory notes become raw entries, MEMORY.md gets one pointer line (the user's notes are never edited or
-deleted), `how-to-run.md` is generated for a repo with a profile.
+Marker `.mifal/.migrations/brain` (`brain_migration.migrate_brain`, run when a repo's runtime starts): `mifal-*.md` memory notes become raw entries, MEMORY.md gets one pointer line (the user's notes are never edited or
+
+
+Marker `.mifal/.migrations/brain-inbox` (`brain_migration.migrate_inbox`, run at every runtime start, also for repos that
+already have the `brain` marker): each pending or approved item left in the old inbox (`.mifal/knowledge/items/`) with
+no `raw/inbox/<id>.md` yet becomes one (rejected, applied and failed items are skipped). Only when every one of them has
+its raw file and none was unreadable is the folder copied to `.mifal/backups/knowledge-items-<UTC time>/` and deleted;
