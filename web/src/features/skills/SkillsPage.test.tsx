@@ -197,6 +197,27 @@ describe('SkillsPage', () => {
       expect(within(dialog).queryByTestId('import-progress')).not.toBeInTheDocument()
     })
 
+    it('lets the user retry after a failed import without reopening', async () => {
+      m.previewSkillImport.mockResolvedValue(PREVIEW)
+      m.importSkills.mockResolvedValueOnce({ imported: [], unchanged: [], failed: [{ path: 'skills/tidy', error: 'boom' }] })
+      m.importSkills.mockResolvedValueOnce({ imported: [TIDY], unchanged: [], failed: [] })
+      const dialog = await openDialog()
+      await userEvent.type(within(dialog).getByLabelText('GitHub URL'), 'https://github.com/acme/skills')
+      await userEvent.click(within(dialog).getByRole('button', { name: /list skills/i }))
+      await userEvent.click(await within(dialog).findByLabelText('Tidy Notes'))
+      await userEvent.click(within(dialog).getByTestId('import-submit'))
+      expect(await within(dialog).findByTestId('import-result')).toHaveTextContent('skills/tidy: boom')
+      expect(within(dialog).queryByTestId('import-candidates')).not.toBeInTheDocument()
+      await userEvent.click(within(dialog).getByTestId('import-retry'))
+      expect(within(dialog).queryByTestId('import-result')).not.toBeInTheDocument()
+      expect(within(dialog).getByTestId('import-candidates')).toBeInTheDocument()
+      expect(within(dialog).getByText('1 of 2 selected')).toBeInTheDocument()
+      await userEvent.click(within(dialog).getByTestId('import-submit'))
+      expect(await within(dialog).findByTestId('import-result')).toHaveTextContent('Imported Tidy notes')
+      expect(m.importSkills).toHaveBeenCalledTimes(2)
+      expect(within(dialog).queryByTestId('import-retry')).not.toBeInTheDocument()
+    })
+
     describe('skills-hub.ai tab', () => {
       const HUB = { slug: 'pdf', name: 'pdf', description: 'Fills PDFs', version: '1.0.4', author: 'bob', source_name: 'Sci', installs: 3 }
       async function openHub() {
