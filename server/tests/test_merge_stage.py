@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import subprocess
 from pathlib import Path
 
@@ -357,3 +358,218 @@ def test_quarantined_tests_are_skipped_by_the_targeted_tests_and_reported(live, 
         f"{PYTEST} tests/test_feature.py tests/test_other.py --deselect tests/test_feature.py::test_it"]
     tests_step = next(s for s in stage(live, 340)["steps"] if s["name"] == "Tests")
     assert "Quarantined, not blocking: tests/test_feature.py::test_it" in tests_step["detail"]
+
+
+# ---- main moves while the stage waits (docs/merge-stage.md, "When main moves during the wait") -------------------
+
+def clean_pr(live, number: int, level: str = "low") -> int:
+    """A PR that does not conflict (yet): its branch adds `feat<number>.py` and its test, and changes README.md."""
+    pr = seed(live, number, level)
+    root = ctx_of(live).project.root
+    branch = f"mifal/issue-{number}"
+    git(root, "checkout", "-q", "main")
+    git(root, "checkout", "-q", "-b", branch)
+    (root / "README.md").write_text(f"# demo\nfrom the branch {number}\n")
+    (root / f"feat{number}.py").write_text("VALUE = 1\n")
+    (root / "tests").mkdir(exist_ok=True)
+    (root / "tests" / f"test_feat{number}.py").write_text(
+        f"import feat{number}\n\n\ndef test_it():\n    assert feat{number}.VALUE\n")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "branch work")
+    git(root, "push", "-q", "origin", branch)
+    git(root, "checkout", "-q", "main")
+    return pr
+
+
+def move_main(live, pr: int, how: str, merged: int | None = None) -> None:
+    """Another PR lands on main: a commit on origin/main plus the state GitHub would then show for `pr`.
+    how: "dirty" (README.md conflicts for real), "flag" (GitHub says dirty, git rebases cleanly), "behind"."""
+    root = ctx_of(live).project.root
+    git(root, "checkout", "-q", "main")
+    if how == "dirty":
+        (root / "README.md").write_text("# demo\nfrom main\n")
+    else:
+        (root / f"landed{len(list(root.glob('landed*.txt')))}.txt").write_text("landed\n")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "another PR merged")
+    git(root, "push", "-q", "origin", "main")
+    if merged is not None:
+        fake(live).merge_pr(merged)
+    with fake(live)._mutate() as s:
+        if how == "behind":
+            s.pr_checks[str(pr)] = "behind"
+        else:
+            s.conflicts.append(pr)
+
+
+@pytest.fixture
+def moving(live, stage_env, monkeypatch):
+    """The stage's own polls (not the gate's) call `hooks["hold"](number)` first; a True answer is a "still pending"
+    poll. A push of the stage also makes GitHub show a clean PR again, whatever moved it."""
+    monkeypatch.setattr(merge_stage, "PUSH_GRACE_S", 0.0)
+    original = merge_manager._decide
+    hooks: dict = {"hold": lambda number: False}
+
+    def decide(*args, **kwargs):
+        if not kwargs.get("stage") and hooks["hold"](args[3]):
+            return merge_stage.MergeOutcome(number=args[3], pr=args[4], outcome="pending", detail="Waiting for CI."), False
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(merge_manager, "_decide", decide)
+    rt = ctx_of(live).runtime
+    pushed = rt.ports.git.push  # stage_env's: takes a conflict off the PR
+
+    def push(worktree, branch, force_with_lease=True):
+        pushed(worktree, branch, force_with_lease)
+        pr = next(p for p in fake(live).list_prs(state="open") if p.head == branch)
+        with fake(live)._mutate() as s:
+            s.pr_checks[str(pr.number)] = "clean"
+
+    monkeypatch.setattr(rt.ports.git, "push", push)
+    return hooks
+
+
+def once(fn):
+    """A hold hook that runs `fn` on its first call and holds that poll."""
+    calls: list[int] = []
+
+    def hold(number: int) -> bool:
+        if calls:
+            return False
+        calls.append(number)
+        fn()
+        return True
+
+    return hold
+
+
+def step_names(live, number: int) -> list[str]:
+    return [s["name"] for s in stage(live, number)["steps"]]
+
+
+def test_a_pr_that_turns_dirty_while_waiting_is_rebased_again_and_merged(live, stage_env, moving):
+    _, _, pushes = stage_env
+    pr = clean_pr(live, 401)
+    other = seed(live, 499, "low")
+    moving["hold"] = once(lambda: move_main(live, pr, "flag", merged=other))
+
+    assert merge(live, 401) == {401: "merged"}
+
+    assert state_of(live, pr) == "merged"
+    names = step_names(live, 401)
+    assert names[:2] == ["Rebase", "Checks"] and f"Rebase (2): main moved, #{other} merged" in names
+    assert "Tests (2)" in names and "Push (2)" in names and names[-2:] == ["Push (2)", "Merge"]
+    assert not [n for n in names if n.startswith("Resolve")]  # a clean rebase: no Coder
+    assert len(pushes) == 1  # only the re-rebase pushed; the stage's own push was not "a new commit arrived"
+    assert stage(live, 401)["status"] == "succeeded"
+    assert not any("new commit arrived" in s["detail"] for s in stage(live, 401)["steps"])
+
+
+def test_a_conflict_that_appears_while_waiting_goes_to_the_coder_and_withdraws_the_mark(live, moving):
+    pr = clean_pr(live, 402, "medium")
+    engine = ctx_of(live).engine
+    head = fake(live).get_pr(pr).head_sha
+    merge_manager._write_mark(engine, 402, {"pr": pr, "sha": head, "run": 1})
+    resolver = Resolver("# demo\nfrom main\nfrom the branch\n")
+    set_resolver(live, resolver)
+    moving["hold"] = once(lambda: move_main(live, pr, "dirty"))
+
+    assert merge_started(live, 402) == {402: "merging"}
+    wait_for_stages(live)
+
+    names = step_names(live, 402)
+    assert any(n.startswith("Rebase (2): main moved") for n in names) and "Resolve conflict (Coder) (2)" in names
+    assert len(resolver.requests) == 1 and "README.md" in resolver.requests[0].prompt
+    assert (ctx_of(live).runtime.paths.merge_dir("402") / "resolve-2-1").is_dir()
+    assert merge_manager.review_marks(engine).get(402) is None  # a person has not seen the Coder's edits
+    assert stage(live, 402)["category"] == "review"
+    assert state_of(live, pr) == "open"
+
+
+def test_a_branch_that_is_behind_is_rebased_again_and_names_the_new_base_commit(live, moving):
+    pr = clean_pr(live, 403)
+    root = ctx_of(live).project.root
+    moving["hold"] = once(lambda: move_main(live, pr, "behind"))
+
+    assert merge(live, 403) == {403: "merged"}
+
+    tip = git(root, "rev-parse", "origin/main")[:7]
+    assert f"Rebase (2): main moved to {tip}" in step_names(live, 403)  # no merged PR to name: the sha
+    assert state_of(live, pr) == "merged"
+
+
+def test_a_stage_that_keeps_losing_the_race_fails_after_three_re_rebases(live, moving):
+    pr = clean_pr(live, 404)
+    other = seed(live, 498, "low")
+    moves = {"n": 0}
+
+    def hold(number: int) -> bool:
+        moves["n"] += 1
+        move_main(live, pr, "flag", merged=other if moves["n"] == 1 else None)
+        return True
+
+    moving["hold"] = hold
+
+    assert merge(live, 404) == {404: "merge_failed"}
+
+    rec = stage(live, 404)
+    assert rec["category"] == "conflict" and merge_stage.MAX_REREBASES == 3
+    assert "main kept moving while the merge waited" in rec["detail"]
+    assert "re-rebased 3 times; retry the merge" in rec["detail"]
+    names = step_names(live, 404)
+    assert [n.split(":")[0] for n in names if n.startswith("Rebase (")] == ["Rebase (2)", "Rebase (3)", "Rebase (4)"]
+    assert f"Rebase (2): main moved, #{other} merged" in names
+    assert state_of(live, pr) == "open"
+    bodies = fake(live).comment_bodies(404)
+    assert any("main kept moving while the merge waited" in b and f"#{other}" in b for b in bodies)
+    assert not any("rebase could not resolve" in b for b in bodies)
+    assert "main kept moving while the merge waited" in board_card(live, 404)["merge_detail"]
+
+
+def test_a_real_rebase_conflict_keeps_its_own_wording(live, stage_env):
+    conflicting_pr(live, 405)
+    set_resolver(live, Resolver(None))
+    assert merge(live, 405) == {405: "merge_failed"}
+    assert any("the rebase could not resolve the merge conflict" in b for b in fake(live).comment_bodies(405))
+
+
+def test_two_stages_of_one_board_take_turns_and_the_second_rebases_once(live, moving, monkeypatch):
+    prs = {406: clean_pr(live, 406), 407: clean_pr(live, 407)}
+    landed: list[int] = []
+    original = merge_manager._decide
+
+    def decide(*args, **kwargs):  # the first PR to merge moves main under the other one
+        out = original(*args, **kwargs)
+        if not kwargs.get("stage") and out[1] and not landed:
+            landed.append(args[3])
+            (other,) = [n for n in prs if n != args[3]]
+            move_main(live, prs[other], "flag")
+        return out
+
+    monkeypatch.setattr(merge_manager, "_decide", decide)
+    active = {"now": 0, "max": 0}
+    original_rebase = merge_stage.MergeStage._rebase_and_verify
+
+    async def rebase(self, pr, n=1, moved_by=None):
+        active["now"] += 1
+        active["max"] = max(active["max"], active["now"])
+        try:
+            await asyncio.sleep(0.05)  # long enough for the other stage to want its turn
+            return await original_rebase(self, pr, n, moved_by)
+        finally:
+            active["now"] -= 1
+
+    monkeypatch.setattr(merge_stage.MergeStage, "_rebase_and_verify", rebase)
+
+    assert merge(live) == {406: "merged", 407: "merged"}
+
+    assert active["max"] == 1
+    second = 407 if landed[0] == 406 else 406
+    assert len([n for n in step_names(live, second) if n.startswith("Rebase (")]) == 1
+    assert not [n for n in step_names(live, landed[0]) if n.startswith("Rebase (")]
+
+
+def test_the_merge_lock_is_per_board_and_per_runtime(live):
+    rt = ctx_of(live).runtime
+    assert rt.merge_lock("default") is rt.merge_lock("default")
+    assert rt.merge_lock("default") is not rt.merge_lock("other")

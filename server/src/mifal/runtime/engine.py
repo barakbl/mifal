@@ -244,6 +244,8 @@ class Runtime:
         #: merge stages (`merge_stage.py`): issue number -> its task (None between queueing and spawning). Queued from
         #: the merge manager's worker thread, so guarded, and spawned on the runtime's own event loop
         self._stages: dict[int, asyncio.Task[None] | None] = {}
+        #: one lock per board (workflow id): its merge stages rebase and merge one at a time (merge_stage.py)
+        self._merge_locks: dict[str, asyncio.Lock] = {}
         #: set by the hub: Prod verify messages (`deploy_started`, ..., `approval`) go to chat
         self.on_verify_event: Callable[[str, RunRecord], None] | None = None
         self._stages_guard = threading.Lock()
@@ -786,6 +788,11 @@ class Runtime:
             log.exception("auto-merge tick failed")
 
     # ---- merge stages ------------------------------------------------------------------------
+
+    def merge_lock(self, workflow_id: str) -> asyncio.Lock:
+        """The lock of a board's merge stages. Call it on the runtime's loop (the stages do). One runtime serves one
+        repo, so stages of other repos never share it."""
+        return self._merge_locks.setdefault(workflow_id, asyncio.Lock())
 
     def merge_stage_active(self, number: int) -> bool:
         with self._stages_guard:

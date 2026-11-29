@@ -26,6 +26,32 @@ in `merge_manager.py` (`run`, `_decide`).
    (`checks`); running out of time fails it too (`timeout`). A new commit on the PR while it waits fails the stage, so
    what merges is what was checked. The full suite runs in GitHub, not in the stage.
 
+### When main moves during the wait
+
+The stage rebases at the start, but another PR of the board may merge while it waits for CI. Each poll that sees the PR
+**conflicting** (`dirty`) or **behind** (GitHub reports `behind` only when "require up to date" is on; with it off the
+state stays `clean`, and nothing happens) sends the stage **back to step 1** instead of failing it:
+
+- The stage records "main moved, #184 merged" (the latest merged PR on the base; if none is found, the new base sha),
+  runs `git rebase origin/<base>` again (the Coder resolves conflicts as before), reruns the targeted tests, pushes with
+  the lease and waits for the checks again. A Coder edit withdraws the review mark, as in the first rebase.
+- Each re-rebase is its own timeline step: `Rebase (2): main moved, #184 merged`, `Resolve conflict (Coder) (2)`,
+  `Tests (2)`, `Push (2)`. The card's merge detail shows the latest one, so the extra time has an explanation.
+- The stage's own push is not "a new commit arrived": the head it expects is updated after every push.
+- **Bound:** at most `MAX_REREBASES` (3) re-rebases per stage. After that the stage fails with category `conflict`,
+  "main kept moving while the merge waited" and the detail "main kept moving: re-rebased 3 times; retry the merge".
+  A branch that is only `behind` without the GitHub setting needs no rebase and does not count.
+- **One at a time per board:** a stage holds the board's merge lock (`Runtime.merge_lock(workflow_id)`) while it
+  rebases, runs the tests and pushes, and around the call that merges. It does not hold it while it waits for CI. A
+  stage that wants to rebase re-reads the PR once it has the lock: if the PR is fine by then it does not rebase. So when
+  two PRs of one board are ready, one merges and the other re-rebases once, instead of both racing to fail. Stages of
+  other repos have their own runtime and never wait for each other.
+- Right after a push GitHub may still show the old state for a while (`PUSH_GRACE_S`); the stage waits that out.
+
+Two `conflict` messages: "the rebase could not resolve the merge conflict" (a real rebase ran and the files are
+listed) and "main kept moving while the merge waited" (the bound above). The issue comment, the card's merge detail and the
+steps use the same wording; the comment names the PR that moved main.
+
 ## Where it shows
 
 - The card's merge badge: `Merging` (spinner), then `Merged` or `Merge failed` (a failed card also shows a **Retry merge** action). The badge's tooltip is the stage's
