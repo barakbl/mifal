@@ -237,6 +237,7 @@ describe('mifal (this server)', () => {
     expect(row).toHaveTextContent(GROUPED)
     expect(row).toHaveTextContent(`${GROUPED} description`)
     expect(within(row).getByTestId('toggle-ticket')).toHaveTextContent('#156')
+    expect(within(row).getByTestId('toggle-ticket')).toHaveAttribute('href', 'https://github.com/barakbl/mifal/issues/156')
     expect(within(row).queryByRole('radio', { name: 'Testers' })).toBeNull()
     expect(within(row).getAllByRole('radio').map((r) => r.textContent)).toEqual(['Off', 'On'])
   })
@@ -299,6 +300,8 @@ describe('mifal (this server)', () => {
     expect(screen.getByTestId('toggle-new-badge')).toBeInTheDocument()
     expect(screen.getByTestId('toggle-removed-badge')).toHaveTextContent('Removed from code')
     await userEvent.click(screen.getByTestId('toggle-delete-@mifal-mifal-1-gone'))
+    expect(m.deleteFeature).not.toHaveBeenCalled()
+    await userEvent.click(await screen.findByTestId('toggle-delete-ok'))
     await waitFor(() => expect(m.deleteFeature).toHaveBeenCalledWith('mifal-1-gone'))
   })
 

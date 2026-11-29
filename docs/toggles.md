@@ -95,7 +95,7 @@ mifal has no prod, so its own features cannot sit behind a service's `/__mifal/`
   empty description are refreshed from the code; a state is never touched. A toggle in the table that is no longer declared
   shows as **Removed from code** and can be deleted (`DELETE /api/features/{name}`, 409 while it is still declared).
 - **Helpers.**
-  - Server: `features.is_on(name, home=None) -> bool`. It is cached per home and refreshed on every change; `home` defaults to
+  - Server: `features.is_on(name, home=None) -> bool`. It is cached per home and refreshed on every change made in the same process (a single-process assumption: a change by another process, such as a second CLI, shows after a restart); `home` defaults to
     `$MIFAL_HOME` / `~/.mifal`, and code that has one passes it (`features.is_on("mifal-139-skill-buttons", home)`).
   - Web: `useFeature(name): boolean | null` (`web/src/features/toggles/useFeature.ts`): `null` while loading, `false` when
     off, unknown or unreadable. It reads `GET /api/features` through one shared query, which a `features` server event
@@ -116,7 +116,8 @@ mifal has no prod, so its own features cannot sit behind a service's `/__mifal/`
   key to its toggle with its current value, records the history entry "migrated from the setting `<key>`", and removes the key
   from the stored settings (no key left means nothing to do, so it is idempotent). Settings files that still carry the keys load
   without error. `features.downgrade_settings` is the reverse for a rollback to a build that still reads the settings: it writes
-  every toggle's state back as the boolean (the next start migrates it again, the setting being the newer value).
+  every toggle's state back as the boolean (the next start migrates it again, the setting being the newer value). To run it by hand:
+  `cd server && uv run python -c "from mifal.home import open_home, home_engine; from mifal.features import downgrade_settings; print(downgrade_settings(home_engine(open_home())))"`.
 - **Cleanup.** After 14 days On, **Create cleanup ticket** opens a mifal ticket that removes the toggle and its old code path.
   Remove the `Feature` line from `FEATURES` in that ticket, then delete the leftover toggle from the page.
 - **Agents.** For mifal's own repo the Coder's brief says: declare the toggle in `features.py` with its ticket, use

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { SparklesIcon, XIcon } from 'lucide-react'
 import { Link } from 'react-router'
 import { Button } from '@/components/ui/button'
+import { useFeatures } from '@/features/toggles/useFeature'
 
 /** A one-line, dismissible notice while a feature that replaces this page is off: it links to the toggle on the
  *  Toggles page. Dismissal is remembered per toggle in localStorage. */
@@ -14,7 +15,10 @@ export function NewFeatureNotice({ toggle, children }: { toggle: string; childre
       return false
     }
   })
-  if (gone) return null
+  const q = useFeatures()
+  // only when the toggles loaded and this one is declared and off: not while loading or when /api/features failed
+  const known = q.isSuccess && q.data.toggles.some((t) => t.name === toggle && t.state === 'off')
+  if (gone || !known) return null
   const dismiss = () => {
     try {
       window.localStorage.setItem(key, '1')

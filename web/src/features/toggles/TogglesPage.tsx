@@ -16,7 +16,7 @@ import type { FeatureToggle, ServiceToggles, ToggleState, ToggleView } from '@/l
 import { cn } from '@/lib/utils'
 import { HistoryDrawer } from './HistoryDrawer'
 import { useCleanupTicket, useDeleteFeature, useMarkFeaturesSeen, useSetToggle, useToggles } from './hooks'
-import { age, cleanupDue, MIFAL_NAME, MIFAL_REPO, MIFAL_STATES, STATES } from './lib'
+import { age, cleanupDue, MIFAL_GITHUB, MIFAL_NAME, MIFAL_REPO, MIFAL_STATES, STATES } from './lib'
 import { StateSwitch } from './StateSwitch'
 import { TestersPanel } from './TestersPanel'
 import { useFeatures } from './useFeature'
@@ -67,12 +67,16 @@ function Unreachable({ service, onRetry, retrying }: { service: ServiceToggles; 
   )
 }
 
-function Refs({ t }: { t: ToggleView }) {
+function Refs({ t, own = false }: { t: ToggleView; own?: boolean }) {
   if (t.ticket === null && t.pr === null) return <span className="text-muted-foreground">–</span>
   return (
     <span className="inline-flex flex-wrap gap-1.5 font-mono text-xs">
-      {t.ticket !== null && <span data-testid="toggle-ticket" title="Ticket">#{t.ticket}</span>}
-      {t.pr !== null && <span data-testid="toggle-pr" title="Pull request" className="text-muted-foreground">PR #{t.pr}</span>}
+      {t.ticket !== null && (own
+        ? <a data-testid="toggle-ticket" title="Ticket" href={`${MIFAL_GITHUB}/issues/${t.ticket}`} target="_blank" rel="noreferrer" className="underline underline-offset-4 hover:text-brand max-md:inline-block max-md:py-2">#{t.ticket}</a>
+        : <span data-testid="toggle-ticket" title="Ticket">#{t.ticket}</span>)}
+      {t.pr !== null && (own
+        ? <a data-testid="toggle-pr" title="Pull request" href={`${MIFAL_GITHUB}/pull/${t.pr}`} target="_blank" rel="noreferrer" className="text-muted-foreground underline underline-offset-4 hover:text-brand max-md:inline-block max-md:py-2">PR #{t.pr}</a>
+        : <span data-testid="toggle-pr" title="Pull request" className="text-muted-foreground">PR #{t.pr}</span>)}
     </span>
   )
 }
@@ -93,6 +97,7 @@ interface Actions {
   cleaning: string | null
   tickets: Record<string, { number: number; url: string }>
   onDelete: (row: Row) => void
+  deleting: string | null
   /** toggles that arrived since the page was last opened (mifal's own) */
   fresh: string[]
 }
@@ -107,9 +112,9 @@ function RowActions({ row, a }: { row: Row; a: Actions }) {
       {removedFromCode(row) && (
         <Button
           type="button" variant="outline" size="sm" data-testid={`toggle-delete-${id}`} className="max-md:h-11"
-          onClick={() => a.onDelete(row)} title="The code no longer declares this toggle: delete it"
+          disabled={a.deleting === row.toggle.name} onClick={() => a.onDelete(row)} title="The code no longer declares this toggle: delete it"
         >
-          <TrashIcon /> Delete
+          <TrashIcon /> {a.deleting === row.toggle.name ? 'Deleting…' : 'Delete'}
         </Button>
       )}
       {a.tickets[id] ? (
@@ -165,12 +170,12 @@ function Table({ rows, a, own = false }: { rows: Row[]; a: Actions; own?: boolea
                 {!own && <td className="px-3 py-2.5 text-muted-foreground">{row.service.name}</td>}
                 <td className="max-w-72 px-3 py-2.5">
                   <p className="font-mono text-[13px] font-medium">{row.toggle.name}<Badges row={row} a={a} /></p>
-                  {row.toggle.description && <p className="truncate text-xs text-muted-foreground" title={row.toggle.description}>{row.toggle.description}</p>}
+                  {row.toggle.description && <p className="line-clamp-2 text-xs text-muted-foreground" title={row.toggle.description}>{row.toggle.description}</p>}
                 </td>
                 <td className="px-3 py-2.5">
                   <StateSwitch id={id} label={row.toggle.name} value={row.toggle.state} states={switchStates(row)} disabled={a.busy === id} onChange={(s) => a.onChange(row, s)} />
                 </td>
-                <td className="px-3 py-2.5 max-lg:hidden"><Refs t={row.toggle} /></td>
+                <td className="px-3 py-2.5 max-lg:hidden"><Refs t={row.toggle} own={isMifal(row)} /></td>
                 <td className="px-3 py-2.5 tabular-nums text-muted-foreground max-lg:hidden" title={row.toggle.created_at}>{age(row.toggle.created_at)}</td>
                 <td className="px-3 py-2.5"><Meta t={row.toggle} /></td>
                 <td className="px-3 py-2.5 text-right"><RowActions row={row} a={a} /></td>
@@ -195,7 +200,7 @@ function Cards({ rows, a, own = false }: { rows: Row[]; a: Actions; own?: boolea
             {row.toggle.description && <p className="mt-0.5 text-xs text-muted-foreground">{row.toggle.description}</p>}
             <StateSwitch id={id} label={row.toggle.name} value={row.toggle.state} states={switchStates(row)} disabled={a.busy === id} className="mt-3 max-md:flex max-md:w-full" onChange={(s) => a.onChange(row, s)} />
             <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-              <Refs t={row.toggle} />
+              <Refs t={row.toggle} own={isMifal(row)} />
               <span className="text-xs text-muted-foreground">age {age(row.toggle.created_at)}</span>
             </div>
             <div className="mt-1"><Meta t={row.toggle} /></div>
@@ -253,6 +258,8 @@ export default function TogglesPage() {
   const [busy, setBusy] = useState<string | null>(null)
   const [cleaning, setCleaning] = useState<string | null>(null)
   const [tickets, setTickets] = useState<Record<string, { number: number; url: string }>>({})
+  const [deleting, setDeleting] = useState<string | null>(null)
+  const [confirmingDelete, setConfirmingDelete] = useState<Row | null>(null)
   const [history, setHistory] = useState<{ repo: string; service: string; name: string } | null>(null)
   const features = useFeatures()
   const markSeen = useMarkFeaturesSeen()
@@ -296,8 +303,10 @@ export default function TogglesPage() {
   }
   // mifal's own toggles apply at once (one machine, nobody else is affected); a service's live toggle asks first
   const onChange = (row: Row, to: ToggleState) => (to === 'testers' || isMifal(row) ? apply(row, to) : setPending({ row, to }))
-  const onDelete = (row: Row) => {
+  const confirmDelete = (row: Row) => {
+    setDeleting(row.toggle.name)
     deleteFeature.mutate(row.toggle.name, {
+      onSettled: () => setDeleting(null),
       onSuccess: () => toast.success(`Deleted ${row.toggle.name}`),
       onError: (e) => toast.error(`Could not delete ${row.toggle.name}`, { description: (e as Error).message }),
     })
@@ -318,7 +327,7 @@ export default function TogglesPage() {
     )
   }
   const actions: Actions = {
-    busy, cleaning, tickets, onChange, onCleanup, onDelete, fresh: fresh ?? [],
+    busy, cleaning, tickets, onChange, onCleanup, onDelete: setConfirmingDelete, deleting, fresh: fresh ?? [],
     onHistory: (row) => setHistory({ repo: row.service.repo, service: row.service.name, name: row.toggle.name }),
   }
   const filtered = repoFilter !== '' || stateFilter !== ''
@@ -391,6 +400,23 @@ export default function TogglesPage() {
               onClick={() => { if (pending) apply(pending.row, pending.to); setPending(null) }}
             >
               {pending?.to === 'on' ? 'Turn on' : 'Turn off'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <AlertDialog open={confirmingDelete !== null} onOpenChange={(o) => !o && setConfirmingDelete(null)}>
+        <AlertDialogContent data-testid="toggle-delete-confirm">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete {confirmingDelete?.toggle.name}?</AlertDialogTitle>
+            <AlertDialogDescription>Its history is removed too.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel data-testid="toggle-delete-cancel">Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              data-testid="toggle-delete-ok" variant="destructive"
+              onClick={() => { if (confirmingDelete) confirmDelete(confirmingDelete); setConfirmingDelete(null) }}
+            >
+              Delete
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

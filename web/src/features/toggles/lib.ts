@@ -4,6 +4,8 @@ import type { ToggleState, ToggleView } from '@/lib/api/types'
 export const CLEANUP_AFTER_DAYS = 14
 /** The reserved repo id of mifal's own toggles ("mifal (this server)"): its rows route to `/api/features`. */
 export const MIFAL_REPO = '@mifal'
+/** where mifal's own tickets and PRs live (the Ticket / PR cells link there) */
+export const MIFAL_GITHUB = 'https://github.com/barakbl/mifal'
 export const MIFAL_NAME = 'mifal (this server)'
 /** mifal runs on one machine: on means on, so there is no `testers` state. */
 export const MIFAL_STATES: ToggleState[] = ['off', 'on']
