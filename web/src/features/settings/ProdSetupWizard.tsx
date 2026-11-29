@@ -189,7 +189,13 @@ export function ProdSetupWizard({ repo, open, onOpenChange }: { repo: string; op
                   placeholder="Answer here (never paste secret values)"
                   readOnly={chat.isPending}
                   onChange={(e) => setDraft(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() } }}
+                  onKeyDown={(e) => {
+                    if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return
+                    // Touch keyboards have no Shift+Enter: let Enter add a newline and use the Send button.
+                    if (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches) return
+                    e.preventDefault()
+                    send()
+                  }}
                   className="min-h-0 flex-1 resize-none"
                 />
                 <Button type="button" size="icon" aria-label="Send" className="max-md:size-11" disabled={!draft.trim() || chat.isPending} onClick={send}>
