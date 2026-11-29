@@ -8,7 +8,9 @@ The board's Merge button (and the minute tick) only start it, `merge_manager.run
    the whole suite. A failure fails the stage and blocks the merge.
 3. **Push** the rebased branch with `--force-with-lease`. The review mark moves to the new head when it held on the old.
 4. **Checks and merge**: waits until the PR is mergeable on GitHub (its required checks passed on the head commit),
-   then `merge_manager._decide` merges. The full suite runs in GitHub, not here.
+   then `merge_manager._decide` merges. The full suite runs in GitHub, not here. When the base moves during the wait
+   and the PR turns conflicting or behind, the stage goes back to step 1 ("Rebase (2): main moved, #184 merged"), at
+   most `MAX_REREBASES` times. Rebasing and merging happen one stage at a time per board (`Runtime.merge_lock`).
 
 Progress and the outcome are kept per task (`merge_manager.stage_records`, plus the board's merge state, and every stage
 in its own file `merge/stages/<n>.json`, which the dashboard and the run page read), so the card
@@ -44,6 +46,8 @@ PUSH_GRACE_S = 120.0  # after a push GitHub has not registered the checks yet: "
 _DETAIL_CAP = 700
 RERUN_GRACE_S = 60.0  # after a rerun GitHub may still show the old failure for a while: that is not a second failure
 RESOLVE_STEP = "Resolve conflict (Coder)"  # the Coder rounds of a rebase, one step for all of them
+MAX_REREBASES = 3  # times one stage goes back to Rebase because main moved while it waited; then it fails (docs/merge-stage.md)
+MOVED_TITLE = "main kept moving while the merge waited"
 
 _SYSTEM_PROMPT = (
     "You resolve git rebase conflicts for the mifal merge stage. You change only what the conflicts require, keep the "
@@ -77,10 +81,17 @@ class StageRequest:
 
 
 class StageFailed(Exception):
-    def __init__(self, category: str, message: str) -> None:
+    def __init__(self, category: str, message: str, title: str | None = None) -> None:
         super().__init__(message)
         self.category = category
         self.message = message
+        self.title = title  # replaces the category's title in the comment, the card detail and the steps
+
+
+def _needs_rebase(pr: GhPr) -> bool:
+    """GitHub reports `behind` only when the branch must be up to date to merge (otherwise the state is `clean`), so
+    both states mean a rebase is needed. `mergeable` None (not computed yet) is not."""
+    return pr.mergeable is False or pr.mergeable_state in ("dirty", "behind")
 
 
 def _cap(text: str, limit: int = _DETAIL_CAP) -> str:
@@ -104,6 +115,8 @@ class MergeStage:
         self.resolve_dirs: list[str] = []
         self.pushed_at: float | None = None
         self.pushed_head: str | None = None  # the commit this stage pushed: the only head it may merge afterwards
+        self.rebases = 0  # re-rebases after the first one: main moved while the stage waited
+        self.moved_by: str | None = None  # who moved main the last time ("#184" or a short sha)
         self.rebasing = False  # a rebase is in progress in the worktree (to abort it when cancelled)
         self.ci: dict[str, Any] | None = None  # the failing tests of the CI run: ids, job, run URL, log excerpt, triage
         self.rerun_at: float | None = None  # when the failed jobs were last rerun (monotonic)
@@ -173,8 +186,9 @@ class MergeStage:
             else:
                 self._close_unmerged()
             return
-        if pr.mergeable is False or pr.mergeable_state in ("dirty", "behind"):
-            await self._rebase_and_verify(pr)
+        if _needs_rebase(pr):
+            if not await self._rebase_locked(pr):
+                self._step("Rebase", "skipped", "The branch is up to date with the base.")
         else:
             self._step("Rebase", "skipped", "The branch is up to date with the base.")
         await self._wait_and_merge()
@@ -198,7 +212,58 @@ class MergeStage:
 
     # ---- rebase ----------------------------------------------------------------------------
 
-    async def _rebase_and_verify(self, pr: GhPr) -> None:
+    async def _rebase_locked(self, pr: GhPr, n: int = 1, moved_by: str | None = None) -> bool:
+        """Rebase one stage at a time per board. After the wait for the lock the PR is read again: another stage may
+        have fixed it meanwhile. False when no rebase was needed any more."""
+        lock = self.rt.merge_lock(self.req.workflow_id)
+        if lock.locked():
+            self._step("Checks", "running", "Waiting for another merge of this board to finish.")
+        async with lock:
+            if self.hub is not None:
+                try:
+                    pr = await asyncio.to_thread(self.hub.get_pr, self.req.pr)
+                except GitHubError as exc:
+                    raise StageFailed("error", f"GitHub: {exc}") from exc
+                if pr.state != "open" or not _needs_rebase(pr):
+                    return False
+            await self._rebase_and_verify(pr, n, moved_by)
+            return True
+
+    async def _moved_by(self, pr: GhPr) -> str:
+        """The PR that moved the base: the latest merged PR on it, else the new tip of the base. Never raises."""
+        try:
+            merged = await asyncio.to_thread(self.hub.list_prs, "", "merged")  # type: ignore[union-attr]
+            merged = [p for p in merged if p.base == pr.base and p.number != self.req.pr]
+            if merged:
+                return f"#{max(merged, key=lambda p: (p.merged_at or '', p.number)).number}"
+        except Exception as exc:  # noqa: BLE001 - only a label for the message
+            log.warning("merge: could not list the merged PRs: %s", exc)
+        try:
+            await asyncio.to_thread(self.git.fetch, pr.base)  # type: ignore[union-attr]
+            return str(await asyncio.to_thread(self.git.rev_parse, f"origin/{pr.base}"))[:7]  # type: ignore[union-attr]
+        except Exception as exc:  # noqa: BLE001
+            log.warning("merge: could not read the new tip of %s: %s", pr.base, exc)
+            return f"new commits on {pr.base}"
+
+    async def _rerebase(self, pr: GhPr) -> bool:
+        """Main moved while the stage waited: go back to the Rebase step, at most MAX_REREBASES times."""
+        moved_by = await self._moved_by(pr)
+        self.moved_by = moved_by
+        if self.rebases >= MAX_REREBASES:
+            msg = f"main kept moving: re-rebased {self.rebases} times; retry the merge. Last moved by {moved_by}."
+            self._step("Checks", "failed", msg)
+            raise StageFailed("conflict", msg, title=MOVED_TITLE)
+        n = self.rebases + 2  # the first rebase is attempt 1
+        moved = f"main moved, {moved_by} merged" if moved_by.startswith("#") else f"main moved to {moved_by}"
+        self._step("Checks", "running", f"{moved[0].upper()}{moved[1:]} while waiting; rebasing again.")
+        if not await self._rebase_locked(pr, n, moved_by):  # fine again once the lock was ours: nothing was rebased
+            self._step("Checks", "running", "Waiting for the required GitHub checks.")
+            return False
+        self.rebases += 1
+        self.rerun_at = None
+        return True
+
+    async def _rebase_and_verify(self, pr: GhPr, n: int = 1, moved_by: str | None = None) -> None:
         git = self.git
         if git is None:
             raise StageFailed("error", "This project is not a git repository.")
@@ -207,7 +272,11 @@ class MergeStage:
             raise StageFailed("error", f"Refusing to rebase the branch name {branch!r}.")
         wt = self.worktree
         mark_held = mm._mark_holds(mm.review_marks(self.engine).get(self.req.number), pr, self.req.run_seq)
-        self._step("Rebase", "running", f"Rebasing {branch} onto {base}.")
+        suffix = "" if n == 1 else f" ({n})"
+        rebase_step = "Rebase" if n == 1 else f"Rebase ({n}): " + (
+            f"main moved, {moved_by} merged" if moved_by and moved_by.startswith("#")
+            else f"main moved to {moved_by}" if moved_by else "main moved")
+        self._step(rebase_step, "running", f"Rebasing {branch} onto {base}.")
         async with self.rt.git_lock:
             busy = next((r for r in self.rt.index.active() if r.ticket == str(self.req.number)), None)
             if busy is not None:
@@ -233,9 +302,9 @@ class MergeStage:
             if rounds > MAX_RESOLVE_ROUNDS:
                 await self._abort_rebase()
                 raise StageFailed("conflict", "Could not resolve the conflict in " + ", ".join(conflicted[:10]) + ".")
-            self._step("Rebase", "running", f"Resolving conflicts in {', '.join(conflicted[:5])} (round {rounds}).")
+            self._step(rebase_step, "running", f"Resolving conflicts in {', '.join(conflicted[:5])} (round {rounds}).")
             try:
-                await self._resolve(conflicted, base, rounds)
+                await self._resolve(conflicted, base, rounds, n)
                 left = await self._git(git.unresolved_conflicts, wt)
                 if left:
                     conflicted = left
@@ -245,10 +314,10 @@ class MergeStage:
                 await self._abort_rebase()
                 raise
         self.rebasing = False
-        self._step("Rebase", "succeeded", f"Rebased onto {base}.")
+        self._step(rebase_step, "succeeded", f"Rebased onto {base}.")
         try:
-            await self._run_targeted_tests(base)
-            self._step("Push", "running", f"Pushing {branch}.")
+            await self._run_targeted_tests(base, suffix)
+            self._step(f"Push{suffix}", "running", f"Pushing {branch}.")
             await self._git(git.push, wt, branch, True)  # the lease: a push from anyone else since the fetch wins
         except StageFailed:
             # Nothing was pushed: put the worktree back on the PR head, or the next stage would find the local branch
@@ -268,7 +337,7 @@ class MergeStage:
         elif mark_held:  # the Coder wrote part of this head: a person has not seen it
             mm._write_mark(self.engine, self.req.number, None)
             self._step("Review", "running", "The Coder resolved conflicts, so the review mark was withdrawn.")
-        self._step("Push", "succeeded", f"Pushed {new_head[:7]}.")
+        self._step(f"Push{suffix}", "succeeded", f"Pushed {new_head[:7]}.")
 
     async def _abort_rebase(self) -> None:
         try:
@@ -282,16 +351,18 @@ class MergeStage:
         except GitError as exc:
             raise StageFailed("error", f"git failed: {exc}") from exc
 
-    async def _resolve(self, files: list[str], base: str, round_no: int) -> None:
+    async def _resolve(self, files: list[str], base: str, round_no: int, n: int = 1) -> None:
         """One Coder round: resolve the conflicted files in the worktree and `git add` them."""
         from .runtime.executor import load_allowed_env, redactor_for
 
         settings = load_settings(self.project)
         limits = settings.limits
         max_turns, timeout_s = step_limits(None, limits)
-        step_dir = self.dir / f"resolve-{round_no}"
+        label = f"{round_no}" if n == 1 else f"{n}-{round_no}"
+        resolve_step = RESOLVE_STEP if n == 1 else f"{RESOLVE_STEP} ({n})"
+        step_dir = self.dir / f"resolve-{label}"
         step_dir.mkdir(parents=True, exist_ok=True)
-        if (rel := f"merge/resolve-{round_no}") not in self.resolve_dirs:
+        if (rel := f"merge/resolve-{label}") not in self.resolve_dirs:
             self.resolve_dirs.append(rel)
         allowed = load_allowed_env(self.project)
         prompt = "\n".join([
@@ -320,7 +391,7 @@ class MergeStage:
             attempt=round_no, effort=settings.default_effort, disallowed_tools=denied_tools_for("coder"),
             env=allowed,
         )
-        self._step(RESOLVE_STEP, "running", f"Round {round_no}: {', '.join(files[:5])}.")
+        self._step(resolve_step, "running", f"Round {round_no}: {', '.join(files[:5])}.")
         try:
             result = await self.rt.ports.agents.run(req, writer.sink)
         finally:
@@ -332,19 +403,19 @@ class MergeStage:
             cache_write=self.tokens.cache_write + result.tokens.cache_write)
         if result.status != "ok":
             raise StageFailed("conflict", f"The Coder could not resolve the conflict: {result.error or result.status}.")
-        self._step(RESOLVE_STEP, "succeeded", f"Round {round_no} resolved {len(files)} file(s).")
+        self._step(resolve_step, "succeeded", f"Round {round_no} resolved {len(files)} file(s).")
 
     # ---- targeted tests --------------------------------------------------------------------
 
-    async def _run_targeted_tests(self, base: str) -> None:
+    async def _run_targeted_tests(self, base: str, suffix: str = "") -> None:
         git = self.git
         assert git is not None
         wt = self.worktree
-        self._step("Tests", "running", "Choosing the tests for the changed files.")
+        self._step(f"Tests{suffix}", "running", "Choosing the tests for the changed files.")
         changed = await self._git(git.changed_files, wt, f"origin/{base}")
         tests = await asyncio.to_thread(targeted_tests.select_tests, wt, changed)
         if not tests:
-            self._step("Tests", "skipped", f"No tests map to the {len(changed)} changed file(s); the full suite runs "
+            self._step(f"Tests{suffix}", "skipped", f"No tests map to the {len(changed)} changed file(s); the full suite runs "
                                            "in GitHub.")
             return
         profile = repo_profile.load_profile(self.project)
@@ -354,7 +425,7 @@ class MergeStage:
         skipped = targeted_tests.quarantined_in(quarantined, tests)
         if not commands:
             why = "no test command for this repo" if command is None else "the test command cannot be narrowed"
-            self._step("Tests", "skipped", f"Not run: {why}. The full suite runs in GitHub.")
+            self._step(f"Tests{suffix}", "skipped", f"Not run: {why}. The full suite runs in GitHub.")
             return
         from .runtime.executor import load_allowed_env
         from .runtime.check_slots import worker_env
@@ -363,7 +434,7 @@ class MergeStage:
         env = {**allowed, **worker_env(allowed), "MIFAL_PROJECT": str(self.project.root), "MIFAL_WORKTREE": str(wt)}
         timeout_s = load_settings(self.project).limits.check_timeout_s
         for cmd in commands:
-            self._step("Tests", "running", f"{len(tests)} test file(s): {_cap(cmd.command, 160)}")
+            self._step(f"Tests{suffix}", "running", f"{len(tests)} test file(s): {_cap(cmd.command, 160)}")
             result = await run_shell(cmd.command, cwd=wt / cmd.cwd if cmd.cwd else wt, env=env, timeout_s=timeout_s)
             if result.timed_out:
                 raise StageFailed("tests", f"The tests timed out after {timeout_s}s: {cmd.command}")
@@ -373,7 +444,7 @@ class MergeStage:
                 tail = "\n".join(result.output.strip().splitlines()[-12:])
                 raise StageFailed("tests", f"`{_cap(cmd.command, 160)}` exited with {result.exit_code}:\n{tail}")
         note = f" Quarantined, not blocking: {', '.join(skipped)}." if skipped else ""
-        self._step("Tests", "succeeded", f"{len(tests)} test file(s) passed.{note}")
+        self._step(f"Tests{suffix}", "succeeded", f"{len(tests)} test file(s) passed.{note}")
 
     # ---- checks and merge ------------------------------------------------------------------
 
@@ -383,7 +454,6 @@ class MergeStage:
         self._step("Checks", "running", "Waiting for the required GitHub checks.")
         deadline = time.monotonic() + mm._WAIT_MAX_S
         viewer = await asyncio.to_thread(mm.viewer_login, hub)
-        expected = self.pushed_head or req.head
         self.recovery = recovery = merge_ci.CiRecovery(self)
         while True:
             if not mm.enabled(self.project):  # turned off while it waited: stop quietly, nothing is merged
@@ -391,6 +461,7 @@ class MergeStage:
                 self._save(status="failed", detail="The merge manager was turned off.", category="error")
                 return
             rules = mm.get_rules(self.engine, req.workflow_id, viewer)
+            expected = self.pushed_head or req.head  # follows the stage's own pushes: those are not "a new commit"
             try:
                 current = await asyncio.to_thread(hub.get_pr, req.pr)
                 if current.state == "open" and current.head_sha != expected:
@@ -404,11 +475,36 @@ class MergeStage:
                         raise StageFailed("timeout", "GitHub did not show the pushed commit in time.")
                     await asyncio.sleep(mm._WAIT_INTERVAL_S)
                     continue
-                outcome, merged = await asyncio.to_thread(
-                    mm._decide, hub, self.engine, rules, req.number, req.pr, req.run_seq, req.level, req.author,
-                    self.project, self.rt.bus, expected_head=expected)
+                if current.state == "open" and _needs_rebase(current):  # main moved: back to the Rebase step
+                    if self._in_push_grace():  # GitHub may still show the state of the old head
+                        self._step("Checks", "running", "The branch looks out of date; waiting for GitHub to settle on "
+                                                        "the pushed commit before rebasing again.")
+                        if time.monotonic() >= deadline:
+                            raise StageFailed("timeout", "GitHub did not settle on the pushed commit in time.")
+                        await asyncio.sleep(mm._WAIT_INTERVAL_S)
+                        continue
+                    if not await self._rerebase(current):
+                        if time.monotonic() >= deadline:
+                            raise StageFailed("timeout", "Still waiting for the GitHub checks after "
+                                                         f"{int(mm._WAIT_MAX_S // 60)} minutes; merge again when CI "
+                                                         "finishes.")
+                        await asyncio.sleep(mm._WAIT_INTERVAL_S)
+                    continue
+                async with self.rt.merge_lock(req.workflow_id):  # not while another stage of the board rebases
+                    outcome, merged = await asyncio.to_thread(
+                        mm._decide, hub, self.engine, rules, req.number, req.pr, req.run_seq, req.level, req.author,
+                        self.project, self.rt.bus, expected_head=expected)
             except GitHubError as exc:
                 raise StageFailed("error", f"GitHub: {exc}") from exc
+            if outcome is not None and outcome.outcome in ("conflict", "behind") \
+                    and not self._in_push_grace():
+                try:  # it turned conflicting between the read and the decision
+                    rebased = await self._rerebase(await asyncio.to_thread(hub.get_pr, req.pr))
+                except GitHubError as exc:
+                    raise StageFailed("error", f"GitHub: {exc}") from exc
+                if not rebased:
+                    await asyncio.sleep(mm._WAIT_INTERVAL_S)
+                continue
             if outcome is None:  # closed while it waited
                 self._close_unmerged()
                 return
@@ -424,7 +520,7 @@ class MergeStage:
                 await self._succeed(outcome)
                 return
             grace = self.pushed_at is not None and time.monotonic() - self.pushed_at < PUSH_GRACE_S
-            if kind in ("pending", "unknown") or (kind == "blocked" and grace):
+            if kind in ("pending", "unknown") or (kind in ("blocked", "conflict", "behind") and grace):
                 self._step("Checks", "running", outcome.detail)
                 if time.monotonic() >= deadline:
                     raise StageFailed("timeout", "Still waiting for the GitHub checks after "
@@ -451,6 +547,9 @@ class MergeStage:
                         "sha_mismatch": "sha_mismatch"}.get(kind, "blocked")
             self._step("Checks", "failed", outcome.detail)
             raise StageFailed(category, outcome.detail)
+
+    def _in_push_grace(self) -> bool:
+        return self.pushed_at is not None and time.monotonic() - self.pushed_at < PUSH_GRACE_S
 
     async def _scan_green(self, recovery: merge_ci.CiRecovery, head: str) -> list[str]:
         """A green run can hold flakes (a test that passed on its retry): record them. Never fails the merge. Returns the
@@ -500,7 +599,7 @@ class MergeStage:
 
     async def _fail(self, failure: StageFailed) -> None:
         req = self.req
-        title = _CATEGORY_TITLE.get(failure.category, _CATEGORY_TITLE["error"])
+        title = failure.title or _CATEGORY_TITLE.get(failure.category, _CATEGORY_TITLE["error"])
         detail = _cap(f"Merge failed: {title}. {failure.message}")
         for step in self.steps:
             if step["status"] == "running":
