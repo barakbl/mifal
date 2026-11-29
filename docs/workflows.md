@@ -119,11 +119,12 @@ line in the summary.
   - *Output labels* (`mifal:in-progress`, the final label, `mifal:failed`, edge labels, `mifal:risk:*`,
     `mifal:needs-input`) are never requests: for an issue with a claim, sync puts them back to what the latest settled
     run says (one add and one remove call at most, only when something differs; closed issues are left alone).
-  - *Node labels* (`mifal:node:<name>`): the node that owns the active run puts its label back and removes another
+  - *Node labels* (`mifal:node:<name>`, only when this repo is set up as a named node): the node that owns the active run puts its label back and removes another
     node's, so two nodes never take one ticket.
   - mifal's own changes are never read as hand edits: an issue with a mutation in flight, or one changed after the
     pass took its snapshot, is skipped until the next pass.
-  - Repo setting **Only mifal changes labels** (`runtime.labels_locked`, default off): a claim label added by hand on
+  - Repo setting **Only mifal changes labels** (`runtime.labels_locked`, default off; Settings page row "Only mifal
+    changes labels"): a claim label added by hand on
     an unclaimed issue the board already knows is reverted instead of adopted, and every status-label correction is
     explained with the comment. Adding `mifal:ready` is still a request to start.
 - **Default workflow**: `RepoSettings.default_workflow` (`config.yaml` `runtime.default_workflow`); null = the first

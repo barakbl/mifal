@@ -196,6 +196,8 @@ def test_status_labels_edited_by_hand_are_put_back(tmp_path):
         h.gh.add_labels(n, ["mifal:failed", "mifal:in-progress"])
         before = len(label_calls(h, n))
         await h.rt.sync_now()
+        assert sorted(h.gh.labels_of(n)) != good  # a first sighting waits one pass (the run may have just settled)
+        await h.rt.sync_now()
         assert sorted(h.gh.labels_of(n)) == good
         assert len(label_calls(h, n)) - before == 2  # one add, one remove
         again = len(label_calls(h, n))
@@ -233,6 +235,7 @@ def test_labels_locked_reverts_hand_edits_but_honours_ready(tmp_path):
         await h.rt.run_until_idle(30)
 
         h.gh.add_labels(n, ["mifal:failed"])
+        await h.rt.sync_now()
         await h.rt.sync_now()
         assert "mifal:failed" not in h.gh.labels_of(n)
         assert len(comments(h, n)) == 1

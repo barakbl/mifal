@@ -121,8 +121,9 @@ first 2 KB with `truncated: true, blob: "blobs/<n>.txt", bytes: <full size>`.
   applies a claim change like the UI when no run has started, cancels a queued unstarted run when the trigger is
   removed, and otherwise reverts. All other labels in the table above, `mifal:risk:*` and `mifal:needs-input` are
   *output*: each sync puts them back to what the latest run says (one add + one remove call at most; closed issues are
-  left alone). A reverted edit gets one comment starting `<!-- mifal:label-reverted -->` and a `label.request` event on
-  the run. `runtime.labels_locked` ("Only mifal changes labels") makes the revert strict. A run that ends up on a
+  left alone). A reverted claim edit gets one comment starting `<!-- mifal:label-reverted -->`; status-label corrections are
+  commented only when `labels_locked` is on, and are applied when the same difference shows on two syncs in a row.
+  Every revert gets a `label.request` event on the run. `runtime.labels_locked` ("Only mifal changes labels") makes the revert strict. A run that ends up on a
   re-run of a finished ticket starts on a fresh `mifal/issue-<n>` branch from the base branch.
 - **Status comment**: one comment per run, created at run start and edited (debounced to ≥ 5 s) as steps finish.
   First line is the marker `<!-- mifal:run <ticket>/<seq> -->`. Content: title "🏭 mifal run <seq> · <status>",

@@ -67,6 +67,7 @@ class LabelReconciler:
     def __init__(self, syncer: Syncer) -> None:
         self.sync = syncer
         self.rt: Runtime = syncer.rt
+        self._status_seen: dict[int, tuple] = {}  # issue -> the status difference seen on the previous pass
 
     async def run(
         self, gh: GitHub, issues: list[GhIssue], active: dict[str, tuple[WorkflowMeta, WorkflowVersion]],
@@ -108,7 +109,7 @@ class LabelReconciler:
         number, rt = req.number, self.rt
         known = rt.store.ids()
         foreign = [c for c in req.claims if c != req.local]
-        labels = ", ".join(f"`{claim_label(c)}`" for c in foreign)
+        labels = ", ".join(f"`{claim_label(c).replace('`', '')}`" for c in foreign)
         #: the one workflow a clean swap names; two claim labels or an unknown workflow are never a move
         target = foreign[0] if len(req.claims) == 1 and foreign and foreign[0] in known else None
         current = rt._active_run(number)
@@ -198,7 +199,15 @@ class LabelReconciler:
         add = sorted((desired | risk_wanted) - present)
         remove = sorted(((managed - desired) & present) | ({x for x in present if x.startswith(RISK_PREFIX)} - risk_wanted if risk_wanted else set()))
         if not add and not remove:
+            self._status_seen.pop(number, None)
             return False
+        # The run may have settled after this pass took its issue snapshot (executor label writes are not guarded by
+        # `_may_touch`), so act only when the same difference shows on two passes in a row.
+        diff = (latest.seq if latest else 0, tuple(add), tuple(remove))
+        if self._status_seen.get(number) != diff:
+            self._status_seen[number] = diff
+            return False
+        self._status_seen.pop(number, None)
         if remove:
             await asyncio.to_thread(gh.remove_labels, number, remove)
         if add:
@@ -259,6 +268,7 @@ class LabelReconciler:
 
     def _event(self, number: int, message: str, *, run: RunRecord | None = None, **data: object) -> None:
         """A timeline event on the run (the latest one, or `run`); an issue without runs only gets a log line."""
+        message = message.replace("`", "")  # the timeline shows plain text, not markdown
         record = run or self.rt.index.latest_for_issue(number)
         if record is None:
             log.info("#%s: %s", number, message)

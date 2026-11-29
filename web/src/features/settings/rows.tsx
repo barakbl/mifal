@@ -493,8 +493,9 @@ const LABELS_LOCKED_HELP =
 export function LabelsLockedRow({ values, set }: { values: FormValues; set: (k: string, v: string) => void }) {
   const f = useFieldIds()
   const on = values.labels_locked === 'on'
+  const overridden = (values.labels_locked ?? INHERIT) !== INHERIT
   return (
-    <SettingRow label="Only mifal changes labels" htmlFor={f.id} descId={f.descId} testId="row-labels-locked" help={LABELS_LOCKED_HELP}>
+    <SettingRow label="Only mifal changes labels" htmlFor={f.id} descId={f.descId} testId="row-labels-locked" badge={<OverrideBadge overridden={overridden} />} help={LABELS_LOCKED_HELP}>
       <div className="flex h-10 items-center gap-2.5 md:h-9">
         <Switch
           id={f.id}
@@ -505,6 +506,7 @@ export function LabelsLockedRow({ values, set }: { values: FormValues; set: (k: 
           onCheckedChange={(next) => set('labels_locked', next ? 'on' : 'off')}
         />
         <span className="text-sm text-muted-foreground">{on ? 'On' : 'Off'}</span>
+        {overridden && <ResetButton label="only mifal changes labels" onClick={() => set('labels_locked', INHERIT)} />}
       </div>
     </SettingRow>
   )

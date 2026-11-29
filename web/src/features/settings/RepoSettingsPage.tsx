@@ -35,6 +35,7 @@ const SECTIONS = [
   { id: 'skills', label: 'Skills' },
   { id: 'learning', label: 'Learning' },
   { id: 'umbrellas', label: 'Umbrellas' },
+  { id: 'labels', label: 'Labels' },
   { id: 'env', label: 'Environment' },
   { id: 'production', label: 'Production' },
   { id: 'health', label: 'Health' },
