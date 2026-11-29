@@ -69,7 +69,7 @@ A service has toggles only when it hosts the `/__mifal/` contract. The **Feature
 
 A repo whose service already answers shows **Connected** straight away.
 
-**The button** (only in Not set up) looks at the repo read-only (`pyproject.toml`, `requirements.txt`): FastAPI + SQLAlchemy uses the reference module `contrib/toggles-fastapi/`; any other stack implements the contract from this page in its own language. It then:
+**The button** (only in Not set up) looks at the repo read-only (`pyproject.toml` / `requirements*.txt`, also under `server/`, `backend/`, `api/`): FastAPI + SQLAlchemy uses the reference module `contrib/toggles-fastapi/`; any other stack implements the contract from this page in its own language. It then:
 
 1. opens **one** setup ticket on the repo's default workflow, in **Ready**, with the marker `<!-- mifal:toggle-setup -->` and the label `mifal:toggle:no` (the setup is not behind a toggle). The criteria: the router mounted, the three tables through the repo's migrations, `is_on(request, name)` exported, a non-admin smoke user and `mint_session`, `MIFAL_ADMIN_TOKEN` / `MIFAL_SMOKE_TOKEN` / `MIFAL_TRUSTED_PROXIES` read from the environment and added to the deploy config with no values, a public `GET /api/features` that returns the names that are on for the caller (same IP rules) plus a small web helper if there is a frontend, tests that check every endpoint and error code, and docs;
 2. generates two random tokens into the repo's `.env` as `MIFAL_TOGGLES_<REPO>_ADMIN_TOKEN` and `MIFAL_TOGGLES_<REPO>_SMOKE_TOKEN` (mode 600, never rotated by a second click) and adds the names to `env_allow`. The tokens never go in the ticket, an API answer, a log or GitHub, except the copy action;

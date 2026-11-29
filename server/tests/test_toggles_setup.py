@@ -77,9 +77,9 @@ def src_of(live, **kw) -> ts.Sources:
     return src
 
 
-def seed_ticket(live, number: int, state: str) -> None:
+def seed_ticket(live, number: int, state: str, labels: str = '["mifal:toggle:no"]') -> None:
     with Session(ctx_of(live).engine) as s:
-        s.add(IssueRow(number=number, title=ts.TITLE, body=f"{ts.MARKER}\nbody", state=state, url=f"https://x/issues/{number}"))
+        s.add(IssueRow(number=number, title=ts.TITLE, body=f"{ts.MARKER}\nbody", state=state, url=f"https://x/issues/{number}", labels_json=labels))
         s.commit()
 
 
@@ -145,6 +145,20 @@ def test_closed_without_merge_does_not_count(live: TestClient):
     assert view.state == "not_set_up"
 
 
+def test_marker_without_the_label_is_not_a_setup_ticket(live: TestClient):
+    seed_ticket(live, 43, "open", labels="[]")
+    assert ts.compute_state(src_of(live, index=Idx(), github=Gh())).state == "not_set_up"
+
+
+def test_button_reopens_setup_when_configured_but_no_ticket(live: TestClient):
+    root = ctx_of(live).project.root
+    write_prod(root, toggles=True)
+    assert live.get(URL).json()["state"] == "cannot_connect"
+    r = live.post(URL)
+    assert r.status_code == 200, r.text
+    assert r.json()["state"] == "ticket_open" and len(setup_issues(live)) == 1
+
+
 def test_connected_without_any_ticket(live: TestClient, svc):
     root = ctx_of(live).project.root
     write_prod(root, svc.url, toggles=True)
@@ -199,7 +213,7 @@ def test_button_opens_one_ticket_and_writes_tokens(live: TestClient, caplog):
     admin, smoke = names_of(root)
     assert prod["toggles"] == {"base_url": "http://127.0.0.1:9", "admin_token_env": admin, "smoke_token_env": smoke}
     assert admin.startswith("MIFAL_TOGGLES_") and admin.endswith("_ADMIN_TOKEN")
-    assert {admin, smoke} <= set(load_repo_settings(ctx_of(live).project).env_allow)
+    assert not ({admin, smoke} & set(load_repo_settings(ctx_of(live).project).env_allow))
     for t in tokens:
         assert t not in issue.body and t not in json.dumps(body) and t not in caplog.text and t not in live.get(URL).text
 

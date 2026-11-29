@@ -9,6 +9,7 @@ except the one `reveal` copy action."""
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 import secrets
@@ -144,16 +145,9 @@ production's environment.
 
 
 def ensure_tokens(project: Project) -> None:
-    """Both tokens into `.env` (only the missing ones, so a second click never rotates) and their names into
-    `env_allow`."""
-    names = env_names(project)
-    envvars.set_missing(project, {n: secrets.token_urlsafe(32) for n in names})
-    repo = settings_mod.load_repo_settings(project)
-    merged = list(dict.fromkeys([*repo.env_allow, *names]))
-    if merged != repo.env_allow:
-        if len(merged) > 50:
-            raise SetupError("env_allow would exceed 50 names", 422)
-        settings_mod.save_repo_settings(project, repo.model_copy(update={"env_allow": merged}))
+    """Both tokens into `.env` (only the missing ones, so a second click never rotates). They are not added to
+    `env_allow`: mifal's own `Service` reads them directly, and agents and checks must not see them."""
+    envvars.set_missing(project, {n: secrets.token_urlsafe(32) for n in env_names(project)})
 
 
 def write_prod_toggles(project: Project, dry: bool = False) -> None:
@@ -257,11 +251,24 @@ def cached_check(project: Project) -> CheckResult:
 # -- the ticket and the deploy ----------------------------------------------------------------
 
 
+TOGGLE_NO_LABEL = "mifal:toggle:no"
+
+
+def _labels(row: IssueRow) -> list[str]:
+    try:
+        raw = json.loads(row.labels_json or "[]")
+    except ValueError:
+        return []
+    return [x if isinstance(x, str) else str(x.get("name", "")) for x in raw if isinstance(x, (str, dict))]
+
+
 def find_ticket(src: Sources) -> TogglesSetupTicket | None:
     """The newest setup ticket that is open, else the newest closed one whose PR was merged. A ticket closed without
     a merge does not count (the button can open a new one)."""
     with Session(src.engine) as s:
         rows = list(s.exec(select(IssueRow).where(col(IssueRow.body).contains(MARKER)).order_by(col(IssueRow.number).desc())).all())
+    # the marker alone is not enough: anyone can file an issue with it, only mifal's ticket carries the no-toggle label
+    rows = [r for r in rows if TOGGLE_NO_LABEL in _labels(r)]
     for row in rows:
         if row.state == "open":
             return _ticket_view(src, row)
@@ -414,9 +421,11 @@ async def start(ctx: RepoContext) -> TogglesSetupView:
     lock = _locks.setdefault(str(ctx.project.root), asyncio.Lock())
     async with lock:
         view = await asyncio.to_thread(compute_state, src)
-        if view.state not in ("not_set_up", "ticket_open"):
+        # cannot_connect without a ticket (toggles configured, setup ticket closed unmerged): a new one may open
+        reopen = view.state == "cannot_connect" and view.ticket is None
+        if view.state not in ("not_set_up", "ticket_open") and not reopen:
             return view
-        if view.state == "not_set_up":
+        if view.state != "ticket_open":
             runtime = ctx.runtime
             if runtime is None or runtime.ports.github is None:
                 raise SetupError("GitHub is not configured for this repo")

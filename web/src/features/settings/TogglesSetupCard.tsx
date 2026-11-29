@@ -34,7 +34,7 @@ function CopyToken({ repo, which, label, name }: { repo: string; which: 'admin' 
     <li className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0 text-xs">
         <code className="font-mono font-medium break-all">{label}</code>
-        <span className="text-muted-foreground"> = mifal’s <code className="font-mono break-all">{name}</code></span>
+        <span className="text-muted-foreground"> — copies mifal’s stored value (<code className="font-mono break-all">{name}</code>)</span>
       </div>
       <Button
         type="button" variant="outline" size="sm" data-testid={`toggles-copy-${which}`} className="max-md:h-11"
@@ -70,7 +70,7 @@ function Body({ view }: { view: TogglesSetupView }) {
   const ticket = t ? (
     <span className="inline-flex flex-wrap items-center gap-2">
       {link ? (
-        <a href={link} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium underline-offset-2 hover:underline" data-testid="toggles-ticket-link">
+        <a href={link} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium underline-offset-2 hover:underline max-md:min-h-11" data-testid="toggles-ticket-link">
           #{t.number}<ExternalLinkIcon className="size-3" aria-hidden />
         </a>
       ) : <span className="font-medium">#{t.number}</span>}
@@ -96,7 +96,7 @@ function Body({ view }: { view: TogglesSetupView }) {
         <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
           <CircleCheckIcon className="size-4 shrink-0 text-status-ok" aria-hidden />
           <span data-testid="toggles-count">{view.toggle_count ?? 0} {view.toggle_count === 1 ? 'toggle' : 'toggles'}</span>
-          <Link to="/toggles" className="font-medium underline-offset-2 hover:underline" data-testid="toggles-link">Open the Toggles page</Link>
+          <Link to="/toggles" className="inline-flex items-center font-medium underline-offset-2 hover:underline max-md:min-h-11" data-testid="toggles-link">Open the Toggles page</Link>
         </p>
       )
     default:
@@ -152,13 +152,23 @@ export function TogglesSetupCard({ repo }: { repo: string }) {
           </Button>
         ) : null}
       </div>
+      <p role="status" aria-live="polite" className={check.isPending ? 'text-xs text-muted-foreground' : 'sr-only'}>
+        {check.isPending ? 'Checking…' : view?.checked_at ? `Checked ${new Date(view.checked_at).toLocaleTimeString()}` : ''}
+      </p>
       {q.isPending ? (
         <p role="status" className="text-xs text-muted-foreground">Checking the toggle service…</p>
       ) : q.isError || !view ? (
         <p role="alert" data-testid="toggles-error" className="break-words text-xs text-status-fail">Couldn’t load the toggle setup: {(q.error as Error | null)?.message ?? 'unknown error'}</p>
       ) : (
         <>
-          {view.state === 'not_set_up' ? (
+          {view.state === 'cannot_connect' && !view.ticket ? (
+            <div className="space-y-2">
+              <Body view={view} />
+              <Button type="button" data-testid="toggles-start" className="max-md:h-11 max-md:w-full" disabled={busy} onClick={() => start.mutate()}>
+                {start.isPending ? <LoaderCircleIcon className="animate-spin" aria-hidden /> : null} Add feature toggle support
+              </Button>
+            </div>
+          ) : view.state === 'not_set_up' ? (
             <div className="space-y-2">
               <p className="text-sm text-muted-foreground">
                 Feature toggles let each new feature ship Off, switch to Testers (your own IPs) and then On. mifal runs the smoke
