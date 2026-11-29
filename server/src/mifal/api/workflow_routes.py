@@ -4,6 +4,7 @@ per-workflow boards, issue move + claim."""
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -25,6 +26,7 @@ from ..runtime.toggle_plan import toggle_label
 from ..importer import import_workflow
 from ..runtime.engine import ActivationFailed, WorkflowInactive
 from ..runtime.ports import GitHubError
+from ..runtime.status_comment import UMBRELLA_MARKER
 from ..schemas import (
     MAX_NEW_ISSUE_TITLE,
     WORKFLOW_ID_PATTERN,
@@ -87,6 +89,8 @@ from .runtime_routes import _runtime, issue_error_response
 WorkflowParam = Annotated[str, PathParam(pattern=WORKFLOW_ID_PATTERN)]
 VersionParam = Annotated[int, PathParam(ge=1)]
 IssueParam = Annotated[int, PathParam(ge=1)]
+
+log = logging.getLogger("mifal.api")
 
 router = APIRouter(prefix="/api/repos/{repo}", dependencies=[Depends(resolve_ctx)])
 
@@ -625,7 +629,7 @@ def _check_batch(tasks: list[NewTask]) -> None:
 
 
 def _umbrella_body(created: list[tuple[int, str]]) -> str:
-    return "## Tasks\n\n" + "\n".join(f"- [ ] #{n} {t}" for n, t in created)
+    return f"{UMBRELLA_MARKER}\n## Tasks\n\n" + "\n".join(f"- [ ] #{n} {t}" for n, t in created)
 
 
 @router.post("/issues/batch")
@@ -686,9 +690,19 @@ async def create_issues(body: CreateIssuesRequest, request: Request) -> CreatedI
         try:
             u = await asyncio.to_thread(remote.create_issue, title[:MAX_NEW_ISSUE_TITLE], _umbrella_body(created), labels)
             umbrella = CreatedIssue(number=u.number, url=u.url, workflow=workflow)
-            await runtime.sync_now()
         except GitHubError as exc:
             umbrella_error = f"GitHub refused the umbrella issue: {exc}"
+        if umbrella is not None:
+            failed: list[str] = []
+            for n, _title in created:  # link the tasks as sub-issues, in order; a failure only warns
+                try:
+                    await asyncio.to_thread(remote.add_sub_issue, umbrella.number, n)
+                except Exception as exc:  # noqa: BLE001 - sync backfills the links of a checklist umbrella
+                    log.warning("could not link #%s as a sub-issue of #%s: %s", n, umbrella.number, exc)
+                    failed.append(f"#{n}")
+            if failed:
+                umbrella_error = f"Could not link {', '.join(failed)} as sub-issues of the umbrella: they stay in its checklist"
+            await runtime.sync_now()
     return CreatedIssues(items=[items[t.key] for t in body.tasks], umbrella=umbrella, umbrella_error=umbrella_error)
 
 

@@ -728,6 +728,10 @@ class RuntimeSettings(BaseModel):
     #: multiple nodes (GlobalSettings.node_name / auto_take_authors)
     node_name: str = ""
     auto_take_authors: list[str] = Field(default_factory=list)
+    #: umbrellas (docs/workflows.md, "Umbrellas"): `umbrellas` is the global toggle `mifal-167-umbrellas`;
+    #: `stack_umbrellas` is read by the stacked-umbrella runs
+    umbrellas: bool = False
+    stack_umbrellas: bool = True
 
 
 class FindingCounts(BaseModel):
@@ -1205,6 +1209,12 @@ class BoardCard(BaseModel):
     merge_detail: str | None = None
     #: the card's Prod verify run (after the merge), None when it has none
     verify: CardVerify | None = None
+    #: umbrellas: the issue has sub-issues; `tracking` = its sub-tickets were queued by Ready; `sub_done` / `sub_total`
+    #: count its closed and all sub-tickets
+    umbrella: bool = False
+    tracking: bool = False
+    sub_done: int = 0
+    sub_total: int = 0
 
 
 class RuntimeStatus(BaseModel):
@@ -1490,6 +1500,9 @@ class GlobalSettings(BaseModel):
     #: feature toggle `mifal-157-followups-chat` (docs/phase2.md, Follow-ups): a chat panel and the built-in "Top 5
     #: worth doing" skill on the Follow-ups page. Off (default): no panel, the route answers 404
     followups_chat: bool = False
+    #: feature toggle `mifal-167-umbrellas` (docs/workflows.md, "Umbrellas"): umbrella issues get a Tracking state, ticked
+    #: checklists and an automatic close with a summary. Off (default): umbrellas are plain issues
+    umbrellas: bool = False
     #: this machine's name when several mifal nodes share a repo (docs/workflows.md §Multiple nodes); "" = one node,
     #: no claiming
     node_name: str = Field("", pattern=NODE_NAME_PATTERN)
@@ -1554,6 +1567,8 @@ class RepoSettings(BaseModel):
     #: phase 6: env var names (from the main checkout's .env / mifal's environment) passed to agents and checks
     env_allow: list[Annotated[str, Field(pattern=ENV_NAME_PATTERN)]] = Field(default_factory=list, max_length=50)
     learn_from_runs: bool | None = None  # None = inherit GlobalSettings.learn_from_runs
+    #: stacked umbrella runs (docs/workflows.md, "Umbrellas"); None = the default, on
+    stack_umbrellas: bool | None = None
 
 
 class RepoSettingsView(BaseModel):

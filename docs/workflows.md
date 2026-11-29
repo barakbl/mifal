@@ -188,6 +188,24 @@ blocked by"). There is no body syntax and nothing is stored only in mifal. The C
 - **Fake GitHub.** `FakeGitHubState.blocked_by` (`{issue: [blocker numbers]}`, same repo only) and
   `FakeGitHub.set_blockers(n, [..])`; `scripts/dev.sh --fake` seeds issue #7 blocked by #1.
 
+## Umbrellas (issue #167)
+
+An umbrella is an issue that groups other issues. mifal never runs an umbrella: its sub-tickets run. The feature sits behind the global toggle `mifal-167-umbrellas` (`GlobalSettings.umbrellas`, off by default). Off, an umbrella is a plain issue.
+
+- **Detection.** Sync marks an issue as an umbrella when it has GitHub **sub-issues**, or when its body is a mifal checklist umbrella (the `<!-- mifal:umbrella -->` marker that "Create task" writes, followed by `- [ ] #n` lines). A checklist umbrella without sub-issue links gets them once (best effort: a failure is logged and the next sync retries). Each sub-ticket stores its umbrella as `parent`. The issues table has the columns `umbrella`, `parent`, `no_stack`, `tracking`, `sub_done` and `sub_total` (added by `ensure_columns`; nothing is dropped).
+- **"Create task".** `POST /issues/batch` links each new task as a sub-issue of the umbrella it creates, in order. A failed link is only a warning (`umbrella_error`); sync links it later from the checklist.
+- **Ready on an umbrella.** Moving an umbrella to Ready (or labelling it with the trigger label) queues every open sub-ticket in the umbrella's workflow that is not running or done, in sub-issue order, and removes the trigger label from the umbrella. The umbrella is then **Tracking**: it shows in the first in-progress column with a `Tracking done/total` badge. Moving a single sub-ticket to Ready works as before. The engine refuses to create a run for an umbrella.
+- **Ticks.** When a sub-ticket closes as completed, mifal ticks its box in the umbrella body (a short, retried `PATCH`; a body without a checklist is left alone). It posts no comment. A sub-ticket closed as not planned stays unticked.
+- **Auto-close.** When every sub-ticket is closed (completed or not planned), sync closes the umbrella as completed and posts one summary comment (marker `<!-- mifal:umbrella-summary -->`): each sub-ticket with its PR and state (merged, or closed not planned), the cost and tokens of their runs, and the open follow-ups with a pointer to the Follow-ups page. The marker stops a second comment. A reopened umbrella stays open until a sub-ticket changes (the closed set is remembered in the `settings` table under `umbrella_closed:<n>`).
+- **Settings.** The repo setting `stack_umbrellas` (default on; Settings page, "Umbrellas") is read by stacked umbrella runs (ticket 2 of #166). The label `mifal:no-stack` on an umbrella opts it out; sync stores it as `no_stack` on the row.
+
+| Marker comment | Where | Meaning |
+|---|---|---|
+| `<!-- mifal:umbrella -->` | first line of an umbrella body written by "Create task" | the body is a mifal checklist umbrella |
+| `<!-- mifal:umbrella-summary -->` | the closing comment | the umbrella was closed with its summary; no second one is posted |
+
+Rollback: turn the toggle off. The new columns stay unused; the umbrella marker and sub-issue links on GitHub are harmless.
+
 ## Reviewer web access and the data reviewer
 
 An agent node has `allow_curl` (default `false`; workflows saved before it existed load unchanged). It is honoured

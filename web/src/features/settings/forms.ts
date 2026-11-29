@@ -128,6 +128,7 @@ export function toGlobalForm(g: GlobalSettings): FormValues {
     brain_evidence: g.brain_evidence ? 'on' : 'off',
     followups_grouped: g.followups_grouped ? 'on' : 'off',
     followups_chat: g.followups_chat ? 'on' : 'off',
+    umbrellas: g.umbrellas ? 'on' : 'off',
     pause_deploys: g.pause_deploys ? 'on' : 'off',
     node_name: g.node_name ?? '',
     auto_take_authors: (g.auto_take_authors ?? []).join(', '),
@@ -172,6 +173,7 @@ export function fromGlobalForm(v: FormValues, base: GlobalSettings): GlobalSetti
     brain_evidence: v.brain_evidence === 'on',
     followups_grouped: v.followups_grouped === 'on',
     followups_chat: v.followups_chat === 'on',
+    umbrellas: v.umbrellas === 'on',
     pause_deploys: v.pause_deploys === 'on',
     node_name: v.node_name.trim(),
     auto_take_authors: v.auto_take_authors.split(/[\s,]+/).filter(Boolean),
@@ -189,6 +191,7 @@ export function toRepoForm(o: RepoSettings): FormValues {
     ...modelToForm(o.default_model),
     effort_choice: effortToForm(o.default_effort),
     learn_from_runs: learnToForm(o.learn_from_runs),
+    stack_umbrellas: learnToForm(o.stack_umbrellas),
     env_allow: envToForm(o.env_allow),
   }
   for (const k of LIMIT_KEYS) v[k] = o.limits[k] == null ? '' : toDisplay(SPECS[k], o.limits[k])
@@ -223,5 +226,6 @@ export function fromRepoForm(v: FormValues, base: RepoSettings): RepoSettings {
     default_workflow: v.default_workflow && v.default_workflow !== INHERIT ? v.default_workflow : null,
     env_allow: envFromForm(v.env_allow),
     learn_from_runs: learnFromForm(v.learn_from_runs),
+    stack_umbrellas: learnFromForm(v.stack_umbrellas),
   }
 }

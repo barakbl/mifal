@@ -197,3 +197,17 @@ def test_fake_ci_reports_logs_and_reruns():
     assert fake.run_report(5, "server-junit") == "<xml/>"
     assert fake.failed_job_log(5) == "FAILED tests/a.py::t"
     assert fake._state.reruns == [5]
+
+
+def test_sub_issues_are_ordered_deduped_and_have_a_parent():
+    fake = FakeGitHub()
+    u, a, b = (fake.add_issue(t).number for t in ("umbrella", "a", "b"))
+    fake.add_sub_issue(u, b)
+    fake.add_sub_issue(u, a)
+    fake.add_sub_issue(u, b)
+    assert [x.number for x in fake.list_sub_issues(u)] == [b, a]
+    assert fake.parent_issue(a) == u and fake.parent_issue(u) is None
+    assert fake.get_issue(u).model_dump().get("sub_issues_total") is not None
+    assert {i.number: i.sub_issues_total for i in fake.list_open_issues()}[u] == 2
+    fake.close_issue(a, reason="not_planned")
+    assert [(x.number, x.state, x.state_reason) for x in fake.list_sub_issues(u)] == [(b, "open", None), (a, "closed", "not_planned")]

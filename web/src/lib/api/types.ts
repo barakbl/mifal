@@ -339,6 +339,8 @@ export interface RuntimeSettings {
   /** phase 6 */
   env_allow?: string[]
   learn_from_runs?: boolean
+  /** umbrellas: stack the sub-tickets of an umbrella (default on) */
+  stack_umbrellas?: boolean
 }
 
 export interface StepFiles {
@@ -637,6 +639,13 @@ export interface BoardCard {
   merge_detail?: string | null
   /** Prod verify: the card's verify run after the merge (release, prod link, waiting for approval) */
   verify?: CardVerify | null
+  /** umbrellas: the issue has sub-issues; it never runs */
+  umbrella?: boolean
+  /** its sub-tickets were queued by Ready: it shows as in progress */
+  tracking?: boolean
+  /** closed / all sub-tickets */
+  sub_done?: number
+  sub_total?: number
 }
 
 /** the card's Prod verify run (docs/prod.md) */
@@ -1110,6 +1119,8 @@ export interface GlobalSettings {
   followups_grouped?: boolean
   /** toggle mifal-157-followups-chat: a chat panel and the built-in "Top 5 worth doing" skill on the Follow-ups page; off by default */
   followups_chat?: boolean
+  /** toggle mifal-167-umbrellas: umbrella issues get a Tracking state, ticked checklists and an automatic close with a summary; off by default */
+  umbrellas?: boolean
   /** kill switch: while on, no verify run deploys; runs wait before the deploy */
   pause_deploys?: boolean
   /** this machine's name when several mifal nodes share a repo; '' = one node, no claiming */
@@ -1201,6 +1212,8 @@ export interface RepoSettings {
   env_allow: string[]
   /** phase 6: null = inherit */
   learn_from_runs: boolean | null
+  /** umbrellas: null = inherit (on) */
+  stack_umbrellas?: boolean | null
 }
 
 export interface RepoSettingsView {

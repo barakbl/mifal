@@ -24,6 +24,7 @@ from .runtime.engine import (  # noqa: F401 - re-exported for the HTTP layer
 from .runtime.labels import trigger_label
 from .runtime.runindex import is_review_run, run_duration_ms
 from .runtime.status_comment import review_comment_url
+from .settings import load_settings
 from .schemas import (
     BlockerRef,
     Board,
@@ -396,6 +397,8 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
     merge_state = merge_states(engine) if merge_on else {}
     stages = stage_records(engine) if merge_on else {}
 
+    umbrellas_on = load_settings(project).umbrellas  # toggle mifal-167-umbrellas
+    tracking_column = flow[0].id if flow else "ready"
     cards: list[BoardCard] = []
     ready_since: dict[int, datetime | None] = {}
     for issue in issues:
@@ -438,6 +441,9 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
             else:
                 continue
 
+        tracking = umbrellas_on and mine and issue.umbrella and issue.tracking and issue.state == "open"
+        if tracking:
+            column_id = tracking_column  # Tracking: the umbrella is in progress while its sub-tickets run
         verify_card: CardVerify | None = None
         vrow = latest_verify.get(issue.number) if mine and verifies else None
         if vrow is not None and (row is None or vrow.seq > row.seq):
@@ -479,6 +485,10 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
                 merge_state=merge_state.get(issue.number) if mine else None,  # type: ignore[arg-type]
                 merge_detail=_merge_detail(stages.get(issue.number), merge_state.get(issue.number), train_text) if mine else None,
                 verify=verify_card,
+                umbrella=umbrellas_on and issue.umbrella,
+                tracking=tracking,
+                sub_done=issue.sub_done if umbrellas_on else 0,
+                sub_total=issue.sub_total if umbrellas_on else 0,
             )
         )
 

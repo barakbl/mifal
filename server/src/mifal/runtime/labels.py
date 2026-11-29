@@ -15,10 +15,12 @@ DEFAULT_FINAL = "mifal:done"
 RISK_PREFIX = "mifal:risk:"
 RISK_LEVELS = ("low", "medium", "high")
 NEEDS_INPUT = "mifal:needs-input"
+#: on an umbrella: its sub-tickets are not stacked (docs/workflows.md, "Umbrellas")
+NO_STACK = "mifal:no-stack"
 
 _COLORS = {
     "trigger": "0e8a16", "in_progress": "1d76db", "edge": "c5def5", "final": "5319e7", "failed": "d93f0b",
-    "claim": "bfdadc",
+    "claim": "bfdadc", "no_stack": "e4e669",
     "risk_low": "0e8a16", "risk_medium": "fbca04", "risk_high": "d93f0b", "needs_input": "8a63d2",
 }
 
@@ -67,6 +69,7 @@ def required_labels(graphs: list[WorkflowGraph], claim_ids: list[str] | None = N
     for lvl in RISK_LEVELS:
         add(risk_label(lvl), _COLORS[f"risk_{lvl}"], f"mifal: planner ranked the risk {lvl}")
     add(NEEDS_INPUT, _COLORS["needs_input"], "mifal: waiting for your answer")
+    add(NO_STACK, _COLORS["no_stack"], "mifal: do not stack this umbrella's sub-tickets")
     for wid in claim_ids or []:
         add(claim_label(wid), _COLORS["claim"], "mifal: claimed by a workflow")
     return list(specs.values())

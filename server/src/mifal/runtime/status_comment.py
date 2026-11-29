@@ -149,6 +149,12 @@ def review_comment_url(issue_url: str | None, comment_id: int | None) -> str | N
     return f"{issue_url}#issuecomment-{comment_id}"
 
 
+#: first line of an umbrella issue's body written by mifal (the checklist of its tasks)
+UMBRELLA_MARKER = "<!-- mifal:umbrella -->"
+#: the comment mifal posts when it closes an umbrella whose sub-tickets are all closed
+UMBRELLA_SUMMARY_MARKER = "<!-- mifal:umbrella-summary -->"
+
+
 def is_mifal_comment(body: str) -> bool:
     """True for comments mifal wrote (status comments, review questions, PR replies): never an answer."""
     return "<!-- mifal:" in body
