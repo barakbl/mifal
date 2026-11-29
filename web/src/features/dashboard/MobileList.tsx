@@ -3,7 +3,7 @@ import type { DashLane, DashRun, MergeStageRecord } from '@/lib/api/types'
 import { formatCost, formatDuration } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
 import { groupByDay, laneTicket, runSpan, stageSpan, stageStepFractions, stepFractions } from './lib/layout'
-import { BAR_BG, STAGE_BG, stageStatusLabel, STAGE_STEP_BG, KindIcon, kindInfo, laneLabel, roleColor, BoardChip } from './style'
+import { BAR_BG, stageBg, stageStatusLabel, STAGE_STEP_BG, KindIcon, kindInfo, laneLabel, roleColor, BoardChip } from './style'
 
 /** Steps as a thin strip: segments in order with their share of the run's time (role colours). */
 export function MiniSteps({ run, now }: { run: DashRun; now: number }) {
@@ -86,7 +86,7 @@ export function MobileList({ lanes, now, selected, onSelect, onOpenStage }: { la
                       <BoardChip lane={lane} className="ml-auto" />
                     </div>
                     <div aria-hidden className="relative h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                      {stage.steps.length === 0 && <span className={cn('absolute inset-0 opacity-60', STAGE_BG[stage.status])} />}
+                      {stage.steps.length === 0 && <span className={cn('absolute inset-0 opacity-60', stageBg(stage))} />}
                       {stageStepFractions(stage, now).map(({ step, left, width }) => (
                         <span key={step.name} className={cn('absolute inset-y-0 min-w-[2px]', STAGE_STEP_BG[step.status])} style={{ left: `${left * 100}%`, width: `${width * 100}%` }} />
                       ))}

@@ -864,6 +864,55 @@ def test_a_permanent_github_error_fails_at_once(live, waits, fast_clock, monkeyp
     assert stage["category"] == "error" and stage["detail"].count("HTTP 404") == 1 and not stage.get("cause")
 
 
+def test_the_real_adapter_messages_are_classified_as_the_stage_expects():
+    from mifal.github.gh import GhCliGitHub
+
+    for status in (403, 404, 422):
+        err = GhCliGitHub._error("GET", "repos/o/r/pulls/1", "", f"gh: Not Found (HTTP {status})")
+        assert merge_stage._GH_PERMANENT.search(str(err)), status
+    transient = GhCliGitHub._error("GET", "repos/o/r/pulls/1", "", "gh: Bad Gateway (HTTP 502)")
+    assert not merge_stage._GH_PERMANENT.search(str(transient))
+
+
+def test_a_rate_limit_in_the_wait_loop_waits_and_goes_on(live, waits, fast_clock, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from mifal.runtime.ports import GitHubRateLimited
+
+    pr = seed_running(live, 99)
+    outcome_of(live, 99)
+    assert eventually(lambda: stage_of(live, 99).get("steps"), seen=lambda: stage_of(live, 99))
+    gh, real, left = fake(live), fake(live).get_pr, {"n": 1}
+
+    def limited_get_pr(number):
+        if left["n"] > 0:
+            left["n"] -= 1
+            err = GitHubRateLimited("GitHub rate limit exceeded")
+            err.reset_at = datetime.now(timezone.utc) + timedelta(seconds=1)
+            raise err
+        return real(number)
+
+    go_green(live, pr)  # before the patch: the helpers read the PR too
+    monkeypatch.setattr(gh, "get_pr", limited_get_pr)
+    wait_for_stages(live)
+    assert left["n"] == 0 and state_of(live, pr) == "merged"
+
+
+def test_waiting_for_ci_then_red_checks_take_the_checks_path(live, waits, fast_clock):
+    set_max_wait(live, 5)
+    pr = seed_running(live, 100)
+    outcome_of(live, 100)
+    wait_for_stages(live)
+    assert stage_of(live, 100)["waiting"] is True and comments_of(live) == 0
+    fake(live).set_check_state(sha_of(live, pr), "test", "failure")
+    tick(live)
+    wait_for_stages(live)
+    stage = stage_of(live, 100)
+    assert stage["category"] == "checks" and not stage.get("waiting")
+    assert merge_manager.merge_states(ctx_of(live).engine)[100] == "merge_failed"
+    assert comments_of(live) == 1
+
+
 def fail_on_red_checks(live, number: int) -> int:
     """A stage that waits for its check, then fails because the check went red; returns the PR number."""
     pr = seed_running(live, number)

@@ -64,7 +64,7 @@ steps use the same wording; the comment names the PR that moved main.
 
 ## Where it shows
 
-- The card's merge badge: `Merging` (spinner), then `Merged` or `Merge failed` (a failed card also shows a **Retry merge** action). The badge's tooltip is the stage's
+- The card's merge badge: `Merging` (spinner), then `Merged`, an amber `Waiting for CI` (the stage hit its ceiling with checks still running; the tooltip says which check; no comment, no Retry merge needed) or `Merge failed` (a failed card also shows a **Retry merge** action). The badge's tooltip is the stage's
   latest line (`BoardCard.merge_detail`), for example the failed test output.
 - A failed stage also comments on the issue ("mifal could not merge PR #N ... Resolve it by hand, then press Retry merge on the card (or Start merging) on the
   board"). That comment is the notification.

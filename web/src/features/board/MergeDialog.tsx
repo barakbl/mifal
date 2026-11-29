@@ -284,6 +284,7 @@ export function MergeDialog({
                 max={MAX_WAIT}
                 value={waitText ?? String(maxWait)}
                 aria-invalid={waitText !== null && !validWait(waitText) ? true : undefined}
+                aria-describedby={waitText !== null && !validWait(waitText) ? 'rule-max-wait-hint' : undefined}
                 onChange={(e) => {
                   setWaitText(e.target.value)
                   if (validWait(e.target.value)) change({ checks_max_wait_min: Number(e.target.value) })
@@ -292,6 +293,9 @@ export function MergeDialog({
                 className="h-8 w-24 max-sm:h-11 max-sm:w-full"
               />
             </div>
+            {waitText !== null && !validWait(waitText) && (
+              <p id="rule-max-wait-hint" role="alert" className="text-xs text-status-fail">Enter {MIN_WAIT} to {MAX_WAIT}.</p>
+            )}
             <p className="text-xs text-muted-foreground" data-testid="ci-recovery-note">
               On: when the required checks fail and no test failed, the failed jobs run once more; when a test the PR touches fails even after its retry, the Coder gets one try per commit. Off: the stage just fails.
             </p>

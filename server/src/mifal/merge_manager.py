@@ -622,7 +622,7 @@ def run(
                 else:
                     outcome, _ = _decide(hub, engine, rules, card.number, card_run.pr.number, card_run.seq, level,
                                          card.author, project, bus, stage=True)
-                    if outcome is not None and outcome.outcome == "merging":
+                    if outcome is not None and (outcome.outcome == "merging" or _waiting_went_red(engine, card.number, outcome)):
                         outcome = _queue_stage(hub, engine, runtime, workflow_id, card.number, card_run.pr.number,
                                                card_run.seq, level, card.author,
                                                source="task" if only is not None else "dialog" if by_person else "tick")
@@ -661,6 +661,15 @@ def train_hold(runtime: Any, number: int) -> str | None:
     if others:
         return f"waiting for the train (#{others[0]} merging)"
     return None
+
+
+def _waiting_went_red(engine: Engine, number: int, outcome: MergeOutcome) -> bool:
+    """The stage is parked as Waiting for CI and the checks have since failed: a stage runs again so the normal
+    `checks` path (CI recovery, the failure comment) applies instead of leaving the card amber."""
+    if outcome.outcome != "checks":
+        return False
+    previous = stage_records(engine).get(number)
+    return previous is not None and previous.get("status") == "failed" and bool(previous.get("waiting"))
 
 
 def _queue_stage(
@@ -724,6 +733,8 @@ def _retry_reason(hub: GitHub, previous: dict[str, Any], head: str, source: str)
         return None, str(previous.get("detail") or "The last merge failed.")  # the one automatic retry is used up
     if green:
         return "Retry after checks passed", None
+    if previous.get("waiting") and any(c.state == "failure" for c in checks):
+        return "Retry after checks finished", None  # was Waiting for CI; the checks failed: the normal `checks` path
     if source == "tick":
         return None, str(previous.get("detail") or "The last merge failed.")
     failed_at = _ts(previous.get("finished_at"))
