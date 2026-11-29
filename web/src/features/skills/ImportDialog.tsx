@@ -202,6 +202,11 @@ export function ImportDialog({ open, onOpenChange }: { open: boolean; onOpenChan
 
         <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
           <Button type="button" variant="outline" className="max-md:h-11" disabled={busy} onClick={() => onOpenChange(false)}>{importM.data ? 'Close' : 'Cancel'}</Button>
+          {importM.data && importM.data.failed.length > 0 && (
+            <Button type="button" variant="outline" className="max-md:h-11" data-testid="import-retry" disabled={busy} onClick={() => importM.reset()}>
+              Try again
+            </Button>
+          )}
           {!importM.data && tab !== 'hub' && (
             <Button
               type="button" className="max-md:h-11" data-testid="import-submit"
