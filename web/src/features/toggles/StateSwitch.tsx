@@ -8,16 +8,19 @@ const ACTIVE: Record<ToggleState, string> = {
   on: 'bg-emerald-500/20 text-emerald-800 dark:text-emerald-200',
 }
 
-/** Three-way Off / Testers / On switch (a radio group). */
-export function StateSwitch({ id, label, value, disabled, className, onChange }: {
-  id: string; label: string; value: ToggleState; disabled?: boolean; className?: string; onChange: (s: ToggleState) => void
+/** Off / Testers / On switch (a radio group); `states` narrows it (mifal's own toggles have no testers). */
+export function StateSwitch({ id, label, value, disabled, className, states, onChange }: {
+  id: string; label: string; value: ToggleState; disabled?: boolean; className?: string
+  /** the states offered (default: all three) */
+  states?: ToggleState[]
+  onChange: (s: ToggleState) => void
 }) {
   return (
     <div
       role="radiogroup" aria-label={`${label} state`} data-testid={`toggle-switch-${id}`} data-value={value}
       className={cn('inline-flex rounded-lg border bg-background p-0.5', className)}
     >
-      {STATES.map((s) => {
+      {STATES.filter((s) => !states || states.includes(s.value)).map((s) => {
         const checked = s.value === value
         return (
           <button

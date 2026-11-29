@@ -6,7 +6,7 @@ import { api } from '@/lib/api/client'
 import type { FollowUp } from '@/lib/api/types'
 import FollowUpsPage from './FollowUpsPage'
 import { VIEW_KEY } from './grouping'
-
+import { featuresOn } from '@/test/features'
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
 vi.mock('sonner', () => ({ toast }))
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
@@ -15,7 +15,7 @@ vi.mock('@/lib/api/client', async (orig) => {
   return {
     ...mod,
     api: {
-      listRepos: vi.fn(), getGlobalSettings: vi.fn(), listWorkflows: vi.fn(), listFollowUps: vi.fn(), closeFollowUp: vi.fn(),
+      listRepos: vi.fn(), getFeatures: vi.fn(), listWorkflows: vi.fn(), listFollowUps: vi.fn(), closeFollowUp: vi.fn(),
       closeFollowUps: vi.fn(), ticketFromFollowUp: vi.fn(), ticketFromFollowUps: vi.fn(), checkFixedFollowUps: vi.fn(),
     },
   }
@@ -54,7 +54,7 @@ describe('GroupedFollowUps (toggle on)', () => {
     stubMatchMedia()
     n = 0
     m.listRepos.mockResolvedValue({ repos: [], last_repo: null })
-    m.getGlobalSettings.mockResolvedValue({ followups_grouped: true })
+    m.getFeatures.mockResolvedValue(featuresOn('mifal-156-followups-grouped'))
     m.listWorkflows.mockResolvedValue([board('default', 'Default'), board('alpha', 'Alpha')])
   })
 

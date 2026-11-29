@@ -18,10 +18,10 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel, Field, ValidationError
 from sqlmodel import Session, col, delete, select
 
-from .. import run_chat, skill_runner
+from .. import features, run_chat, skill_runner
 from .. import settings as settings_mod
 from ..db import ChatSessionRow, IssueRow, utcnow
-from ..home import Home, home_engine, load_global_settings
+from ..home import Home, home_engine
 from ..runtime.paths import PROMPT_MD, RuntimePaths
 from ..runtime.ports import AgentRequest, AgentResult
 from ..runtime.roles import READ_ONLY_TOOLS, _schema_of
@@ -94,8 +94,7 @@ class TurnResult:
 
 def enabled(home: Home) -> bool:
     """Both toggles: `skill_buttons` (#139) and `telegram_skills` (mifal-140-telegram-skills)."""
-    g = load_global_settings(home)
-    return bool(g.skill_buttons and g.telegram_skills)
+    return features.is_on("mifal-139-skill-buttons", home) and features.is_on("mifal-140-telegram-skills", home)
 
 
 # ---- the store -------------------------------------------------------------------------------------

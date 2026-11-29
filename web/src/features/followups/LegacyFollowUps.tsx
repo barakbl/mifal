@@ -4,6 +4,7 @@ import { SiteHeader } from '@/components/site-header'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { LoadError, PageHeader } from '@/features/settings/layout'
+import { NewFeatureNotice } from './NewFeatureNotice'
 import type { FollowUp } from '@/lib/api/types'
 import { repoPath, useRepoId } from '@/lib/repo'
 import { useFollowUpActions, useFollowUps } from './hooks'
@@ -58,6 +59,7 @@ export default function LegacyFollowUps() {
     <div className="min-h-dvh max-md:pb-[calc(3.5rem+env(safe-area-inset-bottom))]">
       <SiteHeader />
       <main className="mx-auto max-w-4xl px-4 py-8 sm:px-6 sm:py-10">
+        <NewFeatureNotice toggle="mifal-156-followups-grouped">Grouped Follow-ups is available</NewFeatureNotice>
         <PageHeader title="Follow-ups" description="Nice-to-fix items the reviewers noted but did not block on. Open a ticket for one, or close it." />
         {query.isError ? (
           <LoadError title="Could not load the follow-ups" error={query.error} onRetry={() => void query.refetch()} retrying={query.isFetching} />

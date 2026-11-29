@@ -55,7 +55,7 @@ Exit button. Slash commands still work. Button taps are authorised like messages
 
 ### Skills (Telegram)
 
-With the setting **Skills in Telegram** on (toggle `mifal-140-telegram-skills`, needs **Skills in chats**) the menu has a
+With the toggle `mifal-140-telegram-skills` on (Toggles page; needs `mifal-139-skill-buttons`) the menu has a
 🧩 Skills button. It lists the skills active for the selected repo and the `telegram` chat type, then asks what to work
 on (the repo or a task) and opens a session: one per user, 24 hours idle expiry. While a session is open, plain text
 messages are turns of the skill (read-only on the repo, the server re-checks the skill on each turn); outside a session

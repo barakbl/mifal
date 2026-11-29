@@ -331,6 +331,8 @@ def _toggle_section(ctx: BriefContext) -> str:
     name, reason = ctx.toggle
     head = f"## Feature toggle\n\nThe plan ships this change behind the toggle `{name}`" + (f" ({reason})." if reason else ".")
     n = ctx.run.ticket
+    if _is_mifal_repo(ctx):
+        return _mifal_toggle_section(ctx, head, name)
     if ctx.role == "reviewer":
         return (
             f"{head}\n\nCheck, and report a `blocking` finding for each that fails:\n\n"
@@ -348,6 +350,38 @@ def _toggle_section(ctx: BriefContext) -> str:
         f"- Register `{name}` so the service creates it Off on deploy.\n"
         f"- Write `smoke/tickets/{n}.spec.ts` covering the new feature, with the smoke fixtures "
         "(`docs/smoke.md`, \"Flows and ticket tests\")."
+    )
+
+
+def _is_mifal_repo(ctx: BriefContext) -> bool:
+    """The ticket's repo is mifal itself: it has the toggle registry `features.py` (mifal has no prod)."""
+    src = ctx.project.root / "server" / "src" / "mifal"
+    return (src / "features.py").is_file() or (
+        ctx.brain_repo.rsplit("/", 1)[-1].lower() == "mifal" and src.is_dir()
+    )
+
+
+def _mifal_toggle_section(ctx: BriefContext, head: str, name: str) -> str:
+    """The toggle rules for mifal's own repo (docs/toggles.md, "mifal's own toggles"): local store, no prod."""
+    if ctx.role == "reviewer":
+        return (
+            f"{head}\n\nThis is mifal's own repo: its toggles live in `server/src/mifal/features.py`, not in a prod "
+            "service. Check, and report a `blocking` finding for each that fails:\n\n"
+            f"- `{name}` is declared in `FEATURES` in `server/src/mifal/features.py`, with the ticket;\n"
+            f"- the server uses `features.is_on(\"{name}\")` and the web app `useFeature(\"{name}\")` where the plan "
+            "puts the new behaviour (no new `GlobalSettings` boolean);\n"
+            "- the old path is still the default (toggle off or still loading = the old behaviour);\n"
+            "- no `smoke/tickets/<n>.spec.ts` is needed: mifal has no prod."
+        )
+    return (
+        f"{head}\n\nThis is mifal's own repo: its toggles live in the local store, declared in code "
+        "(`docs/toggles.md`, \"mifal's own toggles\").\n\n"
+        f"- Declare `{name}` in `FEATURES` in `server/src/mifal/features.py`, with its ticket "
+        f"(`Feature(\"{name}\", \"<description>\", ticket={ctx.run.ticket})`); startup creates it Off.\n"
+        f"- Use `features.is_on(\"{name}\")` on the server and `useFeature(\"{name}\")` in the web app. Do not add a "
+        "`GlobalSettings` boolean.\n"
+        "- The old path stays the default: off, or still loading (`useFeature` is null), means the old behaviour.\n"
+        "- No `smoke/tickets/<n>.spec.ts` is needed: mifal has no prod."
     )
 
 

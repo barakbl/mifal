@@ -467,7 +467,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
     merge_state = merge_states(engine) if merge_on else {}
     stages = stage_records(engine) if merge_on else {}
 
-    umbrellas_on = load_settings(project).umbrellas  # toggle mifal-167-umbrellas
+    umbrellas_on = load_settings(project).umbrellas  # toggle mifal-167-umbrellas (features.is_on)
     stack_setting = load_settings(project).stack_umbrellas
     tracking_column = flow[0].id if flow else "ready"
     cards: list[BoardCard] = []

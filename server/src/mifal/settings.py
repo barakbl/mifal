@@ -14,6 +14,7 @@ from sqlalchemy import Engine
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlmodel import Session
 
+from . import features
 from .config import Project, load_project
 from .db import SettingRow
 from .home import load_global_settings
@@ -49,7 +50,7 @@ def load_repo_settings(project: Project) -> RepoSettings:
         return RepoSettings()
 
 
-def effective_settings(global_: GlobalSettings, repo: RepoSettings) -> RuntimeSettings:
+def effective_settings(global_: GlobalSettings, repo: RepoSettings, *, umbrellas: bool = False) -> RuntimeSettings:
     """global ⊕ repo overrides, in the phase-2 `RuntimeSettings` shape the engine uses."""
     limits = global_.limits.model_copy(
         update={k: v for k, v in repo.limits.model_dump().items() if v is not None}
@@ -68,7 +69,7 @@ def effective_settings(global_: GlobalSettings, repo: RepoSettings) -> RuntimeSe
         brain_dir=global_.brain_dir,
         node_name=global_.node_name,
         auto_take_authors=list(global_.auto_take_authors),
-        umbrellas=global_.umbrellas,
+        umbrellas=umbrellas,
         stack_umbrellas=repo.stack_umbrellas if repo.stack_umbrellas is not None else True,
         labels_locked=bool(repo.labels_locked),
     )
@@ -77,7 +78,10 @@ def effective_settings(global_: GlobalSettings, repo: RepoSettings) -> RuntimeSe
 def load_settings(project: Project, *, apply_env: bool = True) -> RuntimeSettings:
     """Effective settings (global ⊕ repo), fresh from disk/DB. The engine applies env overrides; the settings API
     does not (`apply_env=False`)."""
-    s = effective_settings(load_global_settings(project.home), load_repo_settings(project))
+    s = effective_settings(
+        load_global_settings(project.home), load_repo_settings(project),
+        umbrellas=features.is_on("mifal-167-umbrellas", project.home),  # the toggle, not a setting
+    )
     override = poll_interval_override() if apply_env else None
     if override is not None:
         s = s.model_copy(update={"poll_interval_s": override})

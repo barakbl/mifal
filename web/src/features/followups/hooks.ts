@@ -29,19 +29,6 @@ export function useFollowUpActions() {
   return { close, ticket }
 }
 
-/** The `mifal-156-followups-grouped` toggle: `null` while loading, false when off or the setting cannot be read. */
-export function useGroupedFollowUps(): boolean | null {
-  const q = useQuery({ queryKey: qk.globalSettings, queryFn: () => api.getGlobalSettings(), staleTime: 30_000, retry: false })
-  if (q.isPending) return null
-  return q.data?.followups_grouped === true
-}
-
-/** The `mifal-157-followups-chat` toggle: false while loading, when off, or when the setting cannot be read. */
-export function useFollowUpsChatEnabled(): boolean {
-  const q = useQuery({ queryKey: qk.globalSettings, queryFn: () => api.getGlobalSettings(), staleTime: 30_000, retry: false })
-  return q.data?.followups_chat === true
-}
-
 export function useFollowUpsChat() {
   const repo = useRepoId()
   return useMutation({ mutationFn: (body: FollowUpsChatRequest) => api.followUpsChat(repo, body) })

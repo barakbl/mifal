@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from api_helpers import R, ctx_of
+from api_helpers import ctx_of, R, set_features
 from sqlmodel import Session, select
 from test_api_integration import live  # noqa: F401  (fixture)
 from test_run_chat import _failed_run
@@ -47,7 +47,7 @@ def _spy(live):
 
 def _toggle(live, on=True):
     home = _home(live)
-    save_global_settings(home, load_global_settings(home).model_copy(update={"skill_buttons": on}))
+    set_features(home, skill_buttons=on)
 
 
 def _add_skill(live, sid="tidy", tools=(), approved=True, on="global", **fields):

@@ -1412,7 +1412,7 @@ class DoctorReport(BaseModel):
 
 
 class ServerEvent(BaseModel):
-    type: Literal["board", "run", "step", "trace", "runtime", "repos", "workflows", "types", "knowledge", "profile", "brain", "update"]
+    type: Literal["board", "run", "step", "trace", "runtime", "repos", "workflows", "types", "knowledge", "profile", "brain", "update", "features"]
     #: phase 4: `board` events: the workflow whose board changed (None = every board of the repo)
     workflow: str | None = None
     #: phase 3: the repo id the event belongs to (None only for the global `repos` event)
@@ -1506,31 +1506,8 @@ class GlobalSettings(BaseModel):
     merge_manager: bool = False
     #: kill switch: while on, no verify run deploys (docs/prod.md); runs wait before the deploy
     pause_deploys: bool = False
-    #: feature toggle `mifal-139-skill-buttons` (docs/skills.md, "Running skills in chats"). Off (default): the chats
-    #: show only the plain Grill me button, `GET /skills/active` lists nothing else and a `skill` on a chat request is
-    #: refused. On: skill buttons, the sticky banner and question cards
-    skill_buttons: bool = False
     #: the style of the TL;DR summary the built-in `tldr` skill adds to chat replies while it is On (docs/skills.md)
     tldr_style: Literal["technical", "human"] = "technical"
-    #: feature toggle `mifal-140-telegram-skills`: a Skills button and free-text skill sessions in Telegram (needs
-    #: `skill_buttons` too). Off (default): the Telegram menu is unchanged
-    telegram_skills: bool = False
-    #: feature toggle `mifal-141-skill-updates` (docs/skills.md, "Updates, versions, usage and cost"). Off (default):
-    #: no update check, rollback, usage or budget UI, the endpoints answer 409 `feature_off`, a turn that hits its
-    #: budget is an error as before, and the dashboard has no skills entry
-    skill_updates: bool = False
-    #: feature toggle `mifal-153-brain-evidence` (docs/brain.md §3): learnings need checked evidence and a bar before
-    #: they reach the librarian, lint checks notes' evidence, the Knowledge page shows it. Off (default): as before
-    brain_evidence: bool = False
-    #: feature toggle `mifal-156-followups-grouped` (docs/phase2.md, Follow-ups). Off (default): the Follow-ups page is
-    #: the flat list. On: grouped by ticket or ranked, filters, bulk actions
-    followups_grouped: bool = False
-    #: feature toggle `mifal-157-followups-chat` (docs/phase2.md, Follow-ups): a chat panel and the built-in "Top 5
-    #: worth doing" skill on the Follow-ups page. Off (default): no panel, the route answers 404
-    followups_chat: bool = False
-    #: feature toggle `mifal-167-umbrellas` (docs/workflows.md, "Umbrellas"): umbrella issues get a Tracking state, ticked
-    #: checklists and an automatic close with a summary. Off (default): umbrellas are plain issues
-    umbrellas: bool = False
     #: this machine's name when several mifal nodes share a repo (docs/workflows.md §Multiple nodes); "" = one node,
     #: no claiming
     node_name: str = Field("", pattern=NODE_NAME_PATTERN)

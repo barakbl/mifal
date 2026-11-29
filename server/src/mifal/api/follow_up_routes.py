@@ -19,7 +19,7 @@ from sqlmodel import Session, col, select
 from .. import settings as settings_mod
 from ..db import FollowUp, IssueRow
 from ..followups_chat import FollowUpsChatError, run_followups_chat
-from ..home import load_global_settings
+from .. import features
 from ..hub import RepoContext
 from ..repo_base import base_branch_of
 from ..runtime.sync import pick_default_workflow
@@ -223,8 +223,8 @@ async def follow_ups_chat(body: FollowUpsChatRequest, request: Request) -> Follo
     go in the brief; the agent reads the repo and the brain and cannot change anything. Nothing is saved."""
     ctx = ctx_of(request)
     hub = get_hub(request)
-    if not load_global_settings(hub.home).followups_chat:
-        raise HTTPException(404, "the follow-ups chat is turned off (the followups_chat setting)")
+    if not features.is_on("mifal-157-followups-chat", hub.home):
+        raise HTTPException(404, "the follow-ups chat is turned off (the mifal-157-followups-chat toggle)")
     runtime = _runtime(request)
     with Session(ctx.engine) as s:
         rows = list(s.exec(select(FollowUp).where(FollowUp.status == "pending")).all())

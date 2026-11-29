@@ -1,5 +1,6 @@
 import { BookOpenIcon, ChartNoAxesGanttIcon, KanbanSquareIcon, ListTodoIcon, ScrollTextIcon, LayoutGridIcon, SettingsIcon, SparklesIcon, ToggleRightIcon, WorkflowIcon, type LucideIcon } from 'lucide-react'
 import { Link, useLocation, useSearchParams } from 'react-router'
+import { useNewFeatureCount } from '@/features/toggles/useFeature'
 import { repoPath, useOptionalRepoId, useRepos } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 
@@ -102,6 +103,18 @@ export function NavBadge({ count, className }: { count: number; className?: stri
   )
 }
 
+/** A small dot: something is new on this item (a toggle that arrived since the Toggles page was last opened). */
+export function NavDot({ className }: { className?: string }) {
+  return (
+    <span data-testid="nav-dot" role="img" aria-label="New" className={cn('inline-block size-2 rounded-full bg-brand', className)} />
+  )
+}
+
+/** The dot of the Toggles nav item; nothing while no toggle is new. */
+export function TogglesDot({ className }: { className?: string }) {
+  return useNewFeatureCount() > 0 ? <NavDot className={className} /> : null
+}
+
 /** Primary navigation in the desktop header. */
 export function AppNav({ className }: { className?: string }) {
   const { pathname } = useLocation()
@@ -129,6 +142,7 @@ export function AppNav({ className }: { className?: string }) {
           >
             {item.label}
             {item.badge ? <NavBadge count={item.badge} /> : null}
+            {item.key === 'toggles' && <TogglesDot />}
             {active && <span aria-hidden className="absolute inset-x-3 -bottom-[11px] h-0.5 rounded-full bg-brand" />}
           </Link>
         )

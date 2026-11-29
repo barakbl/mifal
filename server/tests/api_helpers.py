@@ -270,3 +270,11 @@ def add_repo_dir(client: TestClient, path: Path, repo_id: str, github: str | Non
     if github:
         subprocess.run(["git", "-C", str(path), "remote", "add", "origin", f"https://github.com/{github}.git"], check=True)
     client.portal.call(client.app.state.hub.add, AddRepoRequest(path=str(path), id=repo_id, explore=False))
+
+
+def set_features(home, **by_setting: bool) -> None:
+    """Turn mifal's own toggles on or off, named by the setting each replaced (`skill_buttons=True`, ...)."""
+    from mifal import features
+
+    for key, on in by_setting.items():
+        features.set_feature(home, features.LEGACY_SETTINGS[key], "on" if on else "off", by="test")

@@ -81,6 +81,49 @@ The card then shows the prod step: set `MIFAL_ADMIN_TOKEN` and `MIFAL_SMOKE_TOKE
 
 **Checks.** The check runs on **Check again**, after every verify run, and hourly with the `whoami` refresh. The result is cached for a minute.
 
+## mifal's own toggles
+
+mifal has no prod, so its own features cannot sit behind a service's `/__mifal/` contract. They use the **same model**
+(name, description, state, ticket, PR, history, the 14-day cleanup ticket), backed by the hub database instead.
+
+- **Store.** `mifal_toggles` (`name`, `description`, `state`, `ticket`, `pr`, `created_at`, `changed_at`, `changed_by`) and
+  `mifal_toggle_history` (`name`, `at`, `by`, `from_state`, `to_state`, `description`) in `~/.mifal/mifal.db`. `state` is `off` or
+  `on`: mifal is one machine, so there is no `testers`. An unknown name evaluates **off**.
+- **Registry.** `server/src/mifal/features.py` declares every toggle in `FEATURES`:
+  `Feature("mifal-156-followups-grouped", "Follow-ups grouped by ticket, ...", ticket=156, pr=162)`. When a home database is
+  opened, a declared toggle that is missing is created **Off** (history "created from features.py"), and the ticket, PR and an
+  empty description are refreshed from the code; a state is never touched. A toggle in the table that is no longer declared
+  shows as **Removed from code** and can be deleted (`DELETE /api/features/{name}`, 409 while it is still declared).
+- **Helpers.**
+  - Server: `features.is_on(name, home=None) -> bool`. It is cached per home and refreshed on every change made in the same process (a single-process assumption: a change by another process, such as a second CLI, shows after a restart); `home` defaults to
+    `$MIFAL_HOME` / `~/.mifal`, and code that has one passes it (`features.is_on("mifal-139-skill-buttons", home)`).
+  - Web: `useFeature(name): boolean | null` (`web/src/features/toggles/useFeature.ts`): `null` while loading, `false` when
+    off, unknown or unreadable. It reads `GET /api/features` through one shared query, which a `features` server event
+    invalidates when a toggle changes. The old path is the default, so treat `null` like `false`.
+- **API** (the new routes, not a reserved repo id on `/api/toggles`): `GET /api/features` → `{toggles, new}` (each toggle is a
+  `ToggleView` plus `declared` and `cleanup`), `PUT /api/features/{name}` (`state` `off|on` and/or `description`; `testers` is a
+  422), `GET /api/features/{name}/history`, `DELETE /api/features/{name}`, `POST /api/features/seen` and
+  `POST /api/features/{name}/cleanup-ticket` (409 before 14 days On; the ticket opens in the registered repo whose folder is
+  mifal's own checkout, or the `repo` of the request body).
+- **Toggles page.** The first section, **mifal (this server)**, is always there, even when no service has a prod. It has the
+  same table, switch (Off / On), history drawer and "Create cleanup ticket" action as a service, with each toggle's description,
+  ticket and PR links and its age. A change applies at once, without the confirmation a live service asks for.
+- **New features.** A declared toggle created since the Toggles page was last opened puts a dot on the "Toggles" nav item and is
+  listed under **New** in the section; opening the page marks them seen. Where a feature replaces a page, that page shows a
+  dismissible one-line notice while the feature is off ("Grouped Follow-ups is available. Turn it on", linking to the toggle).
+- **Migration.** The first seven toggles were `GlobalSettings` booleans (`skill_buttons`, `telegram_skills`, `skill_updates`,
+  `brain_evidence`, `followups_grouped`, `followups_chat`, `umbrellas`). On first start `features.migrate_settings` moves each
+  key to its toggle with its current value, records the history entry "migrated from the setting `<key>`", and removes the key
+  from the stored settings (no key left means nothing to do, so it is idempotent). Settings files that still carry the keys load
+  without error. `features.downgrade_settings` is the reverse for a rollback to a build that still reads the settings: it writes
+  every toggle's state back as the boolean (the next start migrates it again, the setting being the newer value). To run it by hand:
+  `cd server && uv run python -c "from mifal.home import open_home, home_engine; from mifal.features import downgrade_settings; print(downgrade_settings(home_engine(open_home())))"`.
+- **Cleanup.** After 14 days On, **Create cleanup ticket** opens a mifal ticket that removes the toggle and its old code path.
+  Remove the `Feature` line from `FEATURES` in that ticket, then delete the leftover toggle from the page.
+- **Agents.** For mifal's own repo the Coder's brief says: declare the toggle in `features.py` with its ticket, use
+  `features.is_on("<name>")` / `useFeature("<name>")`, keep the old path as the default, and skip `smoke/tickets/<n>.spec.ts`
+  (no prod). The reviewer checks the same. The repo counts as mifal's own when it has `server/src/mifal/features.py`.
+
 ## How agents use toggles
 
 - **Planner.** The structured plan has `toggle: {name, reason} | null`. A change to what users see or do gets a toggle named `<repo>-<ticket>-<slug>`; fixes, refactors and infra changes get `null`. The plan also has `migration` (true or false) and a one-line `migration_reason`.

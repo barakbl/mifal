@@ -1,6 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api, HttpError, qk } from '@/lib/api/client'
+import { useFeature } from '@/features/toggles/useFeature'
 import type { ApproveSkillRequest, SkillChatType, SkillRule, SkillSource, SkillUpdateStatus, UpdateSkillRequest } from '@/lib/api/types'
 
 export function useSkills() {
@@ -116,10 +117,9 @@ export const startMessage = (label: string, args: string) => `Start the ${label}
 
 // ---- updates, versions, usage (toggle mifal-141-skill-updates)
 
-/** The `skill_updates` global setting: everything below is hidden while it is off. */
+/** The `mifal-141-skill-updates` toggle: everything below is hidden while it is off. */
 export function useSkillUpdatesOn(): boolean {
-  const q = useQuery({ queryKey: qk.globalSettings, queryFn: () => api.getGlobalSettings(), staleTime: 30_000 })
-  return q.data?.skill_updates === true
+  return useFeature('mifal-141-skill-updates') === true
 }
 
 /** The last update check per skill id (client state: nothing is stored on the server, nothing checks by itself). */

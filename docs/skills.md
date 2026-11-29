@@ -143,8 +143,8 @@ The model is the global default model, with low effort and a small budget. Tests
 The New ticket chat, the workflow editor chat, the run chat and the Follow-ups chat ask `GET /skills/active?repo=&chat=`
 (chat types `ticket`, `workflow`, `run`, `followups`; the Follow-ups chat is described below) and show the result as buttons.
 
-- **Feature toggle `mifal-139-skill-buttons`.** This repo has no toggle service of its own, so the toggle is the global
-  setting `skill_buttons` (Settings → Skills in chats). It is **Off by default**. Off keeps the old path: `GET /skills/active`
+- **Feature toggle `mifal-139-skill-buttons`.** It is one of mifal's own toggles (Toggles page, "mifal (this server)",
+  `features.is_on`; see `docs/toggles.md`). It is **Off by default**. Off keeps the old path: `GET /skills/active`
   returns only the plain Grill me entry (ticket and workflow chats), no banner or question cards show, and a `skill` on a
   chat request is refused with 409 `skill_refused`. On turns everything below on. Turning it on for good is a cleanup ticket.
 - **Buttons.** Up to 3 inline, in priority order. The rest are in a searchable "Skills ⋯" menu; on mobile everything is
@@ -178,7 +178,7 @@ The New ticket chat, the workflow editor chat, the run chat and the Follow-ups c
 ### The Follow-ups chat and "Top 5 worth doing"
 
 A fifth chat type, `followups`, is the chat on the Follow-ups page (`POST /follow-ups/chat`, `followups_chat.py`; see
-`docs/phase2.md`, "Follow-ups"). It sits behind the toggle `mifal-157-followups-chat` (the global setting `followups_chat`,
+`docs/phase2.md`, "Follow-ups"). It sits behind the toggle `mifal-157-followups-chat` (on the Toggles page,
 default Off: no panel, the route answers 404). Like the workflow chat it is stateless and runs one agent call per turn, with
 `skill_runner.resolve`, `apply`, `prepare`, `record_usage` (chat type `followups`), `cap_message` and `clean_questions`. The
 agent gets read-only repo tools and the brain search, no write tools. The page shows `SkillBar` and `SkillBanner` like the other
@@ -210,7 +210,7 @@ prompt of every turn (`skill_runner.tldr_addendum`), so it follows the rules at 
 
 ## Updates, versions, usage and cost
 
-- **Feature toggle `mifal-141-skill-updates`.** The global setting `skill_updates` (Settings → Skill updates and usage),
+- **Feature toggle `mifal-141-skill-updates`.** On the Toggles page ("mifal (this server)"),
   **Off by default**. Off: the update, version, usage and budget controls and the Usage tab are hidden, the endpoints below
   answer 409 `feature_off`, a turn that hits its budget is an error as before, and the dashboard has no skills entry. The one
   change that is not behind the toggle is that chats run the approved version (below), which only matters once a skill
@@ -244,8 +244,8 @@ prompt of every turn (`skill_runner.tldr_addendum`), so it follows the rules at 
 
 ## Telegram
 
-Behind the toggle `mifal-140-telegram-skills` (the global setting `telegram_skills`, **Skills in Telegram** in Settings;
-it also needs **Skills in chats**). With it off the Telegram menu is unchanged. Telegram has no free-form model chat:
+Behind the toggle `mifal-140-telegram-skills` (Toggles page; it also needs
+`mifal-139-skill-buttons`). With it off the Telegram menu is unchanged. Telegram has no free-form model chat:
 outside a session it stays buttons and commands, and free text gets the menu.
 
 - **Menu.** A **🧩 Skills** button (when a repo is selected) lists `active_for(selected repo, "telegram")` with each
@@ -303,7 +303,7 @@ All under `/api` (see `api/global_routes.py`; types in `schemas.py` and `web/src
 | `POST /skills/{id}/rollback` | body `{version}`; 404 for an unknown version |
 | `GET /skills/usage?days=7\|30\|90` | `{days, since, uses, cost_usd, skills: [{skill_id, label, uses, last_used, cost_usd, avg_cost_usd, tokens, by_repo, by_chat_type}]}`; 422 for another range |
 
-The last five answer 409 `feature_off` while the `skill_updates` setting is Off.
+The last five answer 409 `feature_off` while the `mifal-141-skill-updates` toggle is Off.
 
 `skill.active` in the library is true when the skill is On in at least one place. GitHub failures map to 404 (repo or ref not found) or 502; a bad source or a limit to 422.
 
@@ -317,9 +317,9 @@ DROP TABLE skill_usage;
 ```
 
 If you drop the table while the new code runs, usage rows are not recorded (a failed write is logged and the answer still
-returns); roll the code back too. To go back to the old path without a code change, switch the `skill_buttons` setting Off.
+returns); roll the code back too. To go back to the old path without a code change, switch the `mifal-139-skill-buttons` toggle Off on the Toggles page.
 
-Ticket 5 changes no tables. To turn it off without a code change, switch the `skill_updates` setting Off. Versions saved by
+Ticket 5 changes no tables. To turn it off without a code change, switch the `mifal-141-skill-updates` toggle Off on the Toggles page. Versions saved by
 updates stay in the library and can be rolled back to; a skill with an unapproved newer version keeps running its approved one.
 
 The change is additive. To roll back ticket 2 only, drop the rules table:

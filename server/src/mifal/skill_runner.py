@@ -16,6 +16,7 @@ from pathlib import Path
 
 from sqlmodel import Session
 
+from . import features
 from . import skills as skills_mod
 from .db import SkillRow, SkillUsageRow
 from .home import Home, home_engine, load_global_settings
@@ -54,8 +55,8 @@ class ResolvedSkill:
 
 def resolve(home: Home, repo: str, chat_type: str, ref: ChatSkillRef) -> ResolvedSkill:
     """Re-checks the skill against the rules and its approval. Raises `SkillRefused`."""
-    if not load_global_settings(home).skill_buttons:  # feature toggle mifal-139-skill-buttons
-        raise SkillRefused("skills in chats are turned off (the skill_buttons setting)")
+    if not features.is_on("mifal-139-skill-buttons", home):
+        raise SkillRefused("skills in chats are turned off (the mifal-139-skill-buttons toggle)")
     try:
         active = skills_mod.active_for(home, repo, chat_type)
     except skills_mod.SkillError as exc:
@@ -124,7 +125,7 @@ def running_version(row: SkillRow) -> int:
 def cap_message(home: Home, view: SkillView, result: AgentResult) -> str | None:
     """The chat reply for a skill turn that hit its per-turn budget; None for any other outcome, and while the
     `skill_updates` toggle (mifal-141-skill-updates) is Off, which keeps the old error."""
-    if result.status != "limit" or result.limit != "run_cost" or not load_global_settings(home).skill_updates:
+    if result.status != "limit" or result.limit != "run_cost" or not features.is_on("mifal-141-skill-updates", home):
         return None
     cap = min(view.budget_usd, MAX_SKILL_BUDGET_USD) if view.budget_usd else None
     amount = f"its ${cap:.2f} per-turn budget" if cap else "its per-turn budget"

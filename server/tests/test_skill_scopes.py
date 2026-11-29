@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from api_helpers import app_client
+from api_helpers import app_client, set_features
 from sqlalchemy import event
 from sqlmodel import Session, select
 
@@ -33,7 +33,7 @@ def client(project: Project, web_dist: Path, monkeypatch):
         r = c.post("/api/skills/import", json={"source": GH, "picks": ["skills/tidy", "skills/pdf"]})
         assert len(r.json()["imported"]) == 2, r.text
         h = home_of(c)  # the toggle mifal-139-skill-buttons: on, so the rules decide
-        home_mod.save_global_settings(h, home_mod.load_global_settings(h).model_copy(update={"skill_buttons": True}))
+        set_features(h, skill_buttons=True)
         yield c
 
 

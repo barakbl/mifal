@@ -13,6 +13,7 @@ from engine_stubs import Harness, sh, wait_for
 from sqlmodel import Session
 
 from mifal.db import IssueRow
+from mifal import features
 from mifal.home import load_global_settings, open_home, save_global_settings
 from mifal.runtime.runindex import now_iso, save_record
 from mifal.schemas import RunError
@@ -32,7 +33,7 @@ def make(tmp_path: Path, *, stack: bool = True, responses: list[dict[str, Any]] 
     )
     home = open_home()
     object.__setattr__(h.project, "home", home.root)
-    save_global_settings(home, load_global_settings(home).model_copy(update={"umbrellas": True}))
+    features.set_feature(home, "mifal-167-umbrellas", "on", by="test")
     return h
 
 

@@ -5,7 +5,7 @@ runs of the lanes that are returned. The merge stages (`merge/stages/<n>.json`, 
 tickets that have a run in the window: they are drawn after the runs of their lane and their Coder cost is added to the
 totals. A stage is not a run, so it never counts in the success numbers.
 
-Skill turns (`skill_usage` rows of the global DB, docs/skills.md) are spend too, behind the `skill_updates` setting
+Skill turns (`skill_usage` rows of the global DB, docs/skills.md) are spend too, behind the `mifal-141-skill-updates` toggle
 (toggle mifal-141-skill-updates): they add to the cost and tokens, the daily series and the repo breakdown, and get
 their own `skills` entry in the role and board breakdowns. They are not runs, so they never count in the
 finished/success numbers or the lanes."""
@@ -25,6 +25,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy import or_
 from sqlmodel import Session, col, func, select
 
+from . import features
 from . import home as home_mod
 from . import merge_manager
 from .db import IssueRow, RunRow, SkillUsageRow
@@ -147,8 +148,8 @@ def _stage_activity(st: MergeStageRecord) -> datetime | None:
 
 def _skill_rows(hub: Hub, q: DashQuery, lo: datetime) -> list[tuple[SkillUsageRow, datetime]]:
     """Skill turns in [lo, q.to] (with their UTC time) that match the repo filter. A workflow filter drops them all:
-    a skill turn belongs to no workflow. Empty while the `skill_updates` setting is off."""
-    if q.workflows or not home_mod.load_global_settings(hub.home).skill_updates:
+    a skill turn belongs to no workflow. Empty while the `mifal-141-skill-updates` toggle is off."""
+    if q.workflows or not features.is_on("mifal-141-skill-updates", hub.home):
         return []
     stmt = select(SkillUsageRow).where(SkillUsageRow.created_at >= lo, SkillUsageRow.created_at <= q.to)
     if q.repos:

@@ -4,7 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from 'sonner'
 import { renderApp, stubMatchMedia } from '@/features/repos/testUtils'
 import { api } from '@/lib/api/client'
-import type { ServiceToggles, ToggleView, TogglesView } from '@/lib/api/types'
+import { featuresOn } from '@/test/features'
+import type { FeaturesView, ServiceToggles, ToggleView, TogglesView } from '@/lib/api/types'
 import TogglesPage from './TogglesPage'
 import { age, cleanupDue } from './lib'
 
@@ -14,7 +15,9 @@ vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
   return {
     ...mod,
-    api: { listRepos: vi.fn(), getToggles: vi.fn(), setToggle: vi.fn(), getToggleHistory: vi.fn(), putTesters: vi.fn(), createCleanupTicket: vi.fn() },
+    api: { listRepos: vi.fn(), getToggles: vi.fn(), setToggle: vi.fn(), getToggleHistory: vi.fn(), putTesters: vi.fn(), createCleanupTicket: vi.fn(),
+      getFeatures: vi.fn(), setFeature: vi.fn(), getFeatureHistory: vi.fn(), createFeatureCleanup: vi.fn(), deleteFeature: vi.fn(), markFeaturesSeen: vi.fn(),
+    },
   }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
@@ -39,6 +42,8 @@ describe('TogglesPage', () => {
     vi.clearAllMocks()
     stubMatchMedia()
     m.listRepos.mockResolvedValue({ repos: [], last_repo: null })
+    m.getFeatures.mockResolvedValue(featuresOn())
+    m.markFeaturesSeen.mockResolvedValue({ ...featuresOn(), new: [] })
   })
 
   it('shows a loading skeleton, then the table', async () => {
@@ -202,6 +207,109 @@ describe('TogglesPage', () => {
     await userEvent.click(screen.getByTestId('toggle-cleanup-shop-old'))
     await waitFor(() => expect(m.createCleanupTicket).toHaveBeenCalledWith('shop', 'old'))
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Created ticket #99', expect.anything()))
+  })
+})
+
+describe('mifal (this server)', () => {
+  const GROUPED = 'mifal-156-followups-grouped'
+  const withAge = (name: string, days: number, over: Partial<FeaturesView['toggles'][number]> = {}): FeaturesView => {
+    const v = featuresOn(name)
+    return { ...v, toggles: v.toggles.map((t) => (t.name === name ? { ...t, changed_at: daysAgo(days), ...over } : t)) }
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    stubMatchMedia()
+    m.listRepos.mockResolvedValue({ repos: [], last_repo: null })
+    m.getFeatures.mockResolvedValue(featuresOn())
+    m.markFeaturesSeen.mockResolvedValue(featuresOn())
+    m.getToggles.mockResolvedValue(view())
+  })
+
+  it('is the first section, there even when no service has a prod, without a testers state', async () => {
+    renderPage()
+    const section = await screen.findByTestId('toggles-mifal')
+    expect(section).toHaveTextContent('mifal (this server)')
+    expect(await within(section).findAllByTestId('feature-row')).toHaveLength(7)
+    expect(await screen.findByTestId('toggles-empty')).toBeInTheDocument() // the services below say so on their own
+    expect(section.compareDocumentPosition(screen.getByTestId('toggles-empty')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const row = within(section).getAllByTestId('feature-row')[4]
+    expect(row).toHaveTextContent(GROUPED)
+    expect(row).toHaveTextContent(`${GROUPED} description`)
+    expect(within(row).getByTestId('toggle-ticket')).toHaveTextContent('#156')
+    expect(within(row).getByTestId('toggle-ticket')).toHaveAttribute('href', 'https://github.com/barakbl/mifal/issues/156')
+    expect(within(row).queryByRole('radio', { name: 'Testers' })).toBeNull()
+    expect(within(row).getAllByRole('radio').map((r) => r.textContent)).toEqual(['Off', 'On'])
+  })
+
+  it('is reachable while the services fail to load', async () => {
+    m.getToggles.mockRejectedValue(new Error('boom'))
+    renderPage()
+    expect(await screen.findByTestId('toggles-error')).toBeInTheDocument()
+    expect(await screen.findAllByTestId('feature-row')).toHaveLength(7)
+  })
+
+  it('switches a toggle at once through the features API', async () => {
+    m.setFeature.mockResolvedValue({})
+    renderPage()
+    await userEvent.click(await screen.findByTestId(`toggle-state-@mifal-${GROUPED}-on`))
+    await waitFor(() => expect(m.setFeature).toHaveBeenCalledWith(GROUPED, { state: 'on' }))
+    expect(screen.queryByTestId('toggle-confirm')).toBeNull()
+    expect(m.setToggle).not.toHaveBeenCalled()
+  })
+
+  it('opens the history drawer from the features API', async () => {
+    m.getFeatureHistory.mockResolvedValue([{ at: daysAgo(1), by: 'migration', from_state: null, to_state: 'on', description: 'migrated from the setting `followups_grouped`' }])
+    renderPage()
+    await userEvent.click(await screen.findByTestId(`toggle-history-@mifal-${GROUPED}`))
+    expect(await screen.findByTestId('history-entry')).toHaveTextContent('Created as On')
+    expect(m.getFeatureHistory).toHaveBeenCalledWith(GROUPED)
+    expect(m.getToggleHistory).not.toHaveBeenCalled()
+  })
+
+  it('offers the cleanup ticket after 14 days On and opens it', async () => {
+    m.getFeatures.mockResolvedValue(withAge(GROUPED, 20))
+    m.createFeatureCleanup.mockResolvedValue({ number: 77, url: 'https://github.com/x/y/issues/77' })
+    renderPage()
+    await screen.findAllByTestId('feature-row')
+    expect(screen.getAllByRole('button', { name: /cleanup ticket/i })).toHaveLength(1)
+    await userEvent.click(screen.getByTestId(`toggle-cleanup-@mifal-${GROUPED}`))
+    await waitFor(() => expect(m.createFeatureCleanup).toHaveBeenCalledWith(GROUPED))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Created ticket #77', expect.anything()))
+  })
+
+  it('no cleanup ticket before 14 days', async () => {
+    m.getFeatures.mockResolvedValue(withAge(GROUPED, 3))
+    renderPage()
+    await screen.findAllByTestId('feature-row')
+    expect(screen.queryByRole('button', { name: /cleanup ticket/i })).toBeNull()
+  })
+
+  it('lists what is new, marks it seen, and badges removed-from-code toggles with a Delete', async () => {
+    const v = withAge(GROUPED, 1)
+    v.new = [GROUPED]
+    v.toggles.push({ ...v.toggles[0], name: 'mifal-1-gone', declared: false })
+    m.getFeatures.mockResolvedValue(v)
+    m.markFeaturesSeen.mockResolvedValue({ ...v, new: [] })
+    m.deleteFeature.mockResolvedValue(undefined)
+    renderPage()
+    const fresh = await screen.findByTestId('toggles-new')
+    expect(fresh).toHaveTextContent('New')
+    expect(fresh).toHaveTextContent(GROUPED)
+    await waitFor(() => expect(m.markFeaturesSeen).toHaveBeenCalledTimes(1))
+    expect(screen.getByTestId('toggle-new-badge')).toBeInTheDocument()
+    expect(screen.getByTestId('toggle-removed-badge')).toHaveTextContent('Removed from code')
+    await userEvent.click(screen.getByTestId('toggle-delete-@mifal-mifal-1-gone'))
+    expect(m.deleteFeature).not.toHaveBeenCalled()
+    await userEvent.click(await screen.findByTestId('toggle-delete-ok'))
+    await waitFor(() => expect(m.deleteFeature).toHaveBeenCalledWith('mifal-1-gone'))
+  })
+
+  it('does not mark anything seen when nothing is new', async () => {
+    renderPage()
+    await screen.findAllByTestId('feature-row')
+    expect(screen.queryByTestId('toggles-new')).toBeNull()
+    expect(m.markFeaturesSeen).not.toHaveBeenCalled()
   })
 })
 

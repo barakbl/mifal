@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from api_helpers import R, ctx_of
+from api_helpers import ctx_of, R, set_features
 from sqlmodel import Session
 from test_api_integration import live  # noqa: F401  (fixture)
 from test_run_chat import _failed_run
@@ -26,7 +26,7 @@ V2 = {**TIDY_FILES, "skills/tidy/notes/ref.md": "reference v2", "skills/tidy/evi
 
 def toggle(c, on=True):
     h = home_of(c)
-    home_mod.save_global_settings(h, home_mod.load_global_settings(h).model_copy(update={"skill_updates": on}))
+    set_features(h, skill_updates=on)
 
 
 def import_tidy(c) -> dict:
@@ -325,7 +325,7 @@ def _limit(live, limit="run_cost"):
 def test_a_turn_that_hits_its_budget_ends_with_a_clear_message(live):
     _add_skill(live, budget_usd=0.5)
     home = _home(live)
-    home_mod.save_global_settings(home, home_mod.load_global_settings(home).model_copy(update={"skill_updates": True}))
+    set_features(home, skill_updates=True)
     _limit(live)
     r = _ticket(live, {"id": "tidy"})
     assert r.status_code == 200, r.text
@@ -346,7 +346,7 @@ def test_other_limits_and_the_toggle_off_stay_errors(live):
     home = _home(live)
     _limit(live)
     assert _ticket(live, {"id": "tidy"}).status_code == 502  # toggle off: the old error
-    home_mod.save_global_settings(home, home_mod.load_global_settings(home).model_copy(update={"skill_updates": True}))
+    set_features(home, skill_updates=True)
     _limit(live, "agent_turns")
     assert _ticket(live, {"id": "tidy"}).status_code == 502  # a non-budget limit is still an error
     ids = [u.status for u in _usage(live)]

@@ -9,7 +9,7 @@ import { api, readFakeGithub, wp } from './helpers'
 // "Start stack"; its card lists the sub-tickets as a tree with their state, the second ticket stacks on the first
 // ("on #2"), the run page shows the stack, and once the pull requests are merged and the issues closed the umbrella
 // closes with a summary. The spec owns the repo `iota` (registered here, like theta in prod-verify.spec.ts) and
-// turns the global `umbrellas` toggle on for its duration, so it runs serially on the desktop project only.
+// turns mifal's `mifal-167-umbrellas` toggle on for its duration, so it runs serially on the desktop project only.
 test.describe.configure({ mode: 'serial' })
 
 const TITLES: [string, string, string[]][] = [
@@ -20,8 +20,7 @@ const TITLES: [string, string, string[]][] = [
 ]
 
 async function setUmbrellas(request: APIRequestContext, on: boolean) {
-  const settings = await (await request.get('/api/settings')).json()
-  const res = await request.put('/api/settings', { data: { ...settings, umbrellas: on } })
+  const res = await request.put('/api/features/mifal-167-umbrellas', { data: { state: on ? 'on' : 'off' } })
   expect(res.ok(), await res.text()).toBe(true)
 }
 

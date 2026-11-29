@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from ..brain import Vault
-from ..home import load_global_settings
+from .. import features
 from ..schemas import LearningStats, RunRecord
 from ..util import atomic_write
 from .paths import TRACE_JSONL, RuntimePaths
@@ -44,9 +44,9 @@ _GIT_TIMEOUT_S = 20
 
 
 def enabled(home: Any) -> bool:
-    """The `mifal-153-brain-evidence` toggle (the `brain_evidence` global setting). Off (default): the old pipeline."""
+    """The `mifal-153-brain-evidence` toggle. Off (default): the old pipeline."""
     try:
-        return bool(load_global_settings(home).brain_evidence)
+        return features.is_on("mifal-153-brain-evidence", home)
     except Exception:  # noqa: BLE001 - a broken settings store must not break the retro
         return False
 

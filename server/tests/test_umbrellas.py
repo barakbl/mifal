@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-from api_helpers import R, ctx_of
+from api_helpers import ctx_of, R, set_features
 from engine_stubs import Harness
 from sqlmodel import Session
 from test_api_integration import live  # noqa: F401  (fixture)
@@ -23,7 +23,7 @@ def make(tmp_path, on: bool = True) -> Harness:
     h = Harness(tmp_path, defaults={})
     home = open_home()
     object.__setattr__(h.project, "home", home.root)
-    save_global_settings(home, load_global_settings(home).model_copy(update={"umbrellas": on}))
+    set_features(home, umbrellas=on)
     return h
 
 

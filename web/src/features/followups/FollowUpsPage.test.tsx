@@ -5,12 +5,12 @@ import { renderApp, stubMatchMedia } from '@/features/repos/testUtils'
 import { api } from '@/lib/api/client'
 import type { FollowUp } from '@/lib/api/types'
 import FollowUpsPage from './FollowUpsPage'
-
+import { featuresOn } from '@/test/features'
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { listRepos: vi.fn(), getGlobalSettings: vi.fn(), listFollowUps: vi.fn(), closeFollowUp: vi.fn(), ticketFromFollowUp: vi.fn() } }
+  return { ...mod, api: { listRepos: vi.fn(), getFeatures: vi.fn(), listFollowUps: vi.fn(), closeFollowUp: vi.fn(), ticketFromFollowUp: vi.fn() } }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -24,12 +24,17 @@ function renderPage() {
   return renderApp(<FollowUpsPage />, { path: '/r/widgets/follow-ups', route: '/r/:repo/follow-ups' })
 }
 
+const store = new Map<string, string>()
+const memoryStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) }
+
 describe('FollowUpsPage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    store.clear()
+    vi.stubGlobal('localStorage', memoryStorage)
     stubMatchMedia()
     m.listRepos.mockResolvedValue({ repos: [], last_repo: null })
-    m.getGlobalSettings.mockResolvedValue({ followups_grouped: false })  // the toggle is off: the flat list
+    m.getFeatures.mockResolvedValue(featuresOn())  // the toggle is off: the flat list
   })
 
   it('lists pending items with a link to the run', async () => {
@@ -63,5 +68,29 @@ describe('FollowUpsPage', () => {
     m.listFollowUps.mockRejectedValue(new Error('server down'))
     renderPage()
     expect(await screen.findByTestId('settings-error')).toHaveTextContent('server down')
+  })
+
+  it('says grouped Follow-ups is available while the toggle is off, and the notice can be dismissed for good', async () => {
+    m.listFollowUps.mockResolvedValue([item(1, 'Rename the helper')])
+    const first = renderPage()
+    const notice = await screen.findByTestId('feature-notice')
+    expect(notice).toHaveTextContent('Grouped Follow-ups is available')
+    expect(screen.getByTestId('feature-notice-link')).toHaveAttribute('href', '/toggles#mifal-156-followups-grouped')
+    await userEvent.click(screen.getByTestId('feature-notice-dismiss'))
+    expect(screen.queryByTestId('feature-notice')).toBeNull()
+    expect(store.get('mifal:notice-dismissed:mifal-156-followups-grouped')).toBe('1')
+    first.unmount()
+    renderPage()
+    await screen.findAllByTestId('follow-up')
+    expect(screen.queryByTestId('feature-notice')).toBeNull()
+  })
+
+  it('has no notice once the toggle is on', async () => {
+    m.getFeatures.mockResolvedValue(featuresOn('mifal-156-followups-grouped'))
+    m.listFollowUps.mockResolvedValue([])
+    renderPage()
+    await waitFor(() => expect(m.getFeatures).toHaveBeenCalled())
+    await new Promise((r) => setTimeout(r, 30))
+    expect(screen.queryByTestId('feature-notice')).toBeNull()
   })
 })

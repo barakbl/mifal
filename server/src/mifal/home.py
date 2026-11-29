@@ -65,6 +65,9 @@ def home_engine(home: Home | Path) -> Engine:
             from .skills import seed_builtin_skills  # skills imports this module
 
             seed_builtin_skills(engine)
+            from . import features  # features imports this module
+
+            features.startup(engine)
             _engines[root] = engine
         return engine
 
@@ -75,6 +78,9 @@ def dispose_home_engines() -> None:
         for engine in _engines.values():
             engine.dispose()
         _engines.clear()
+    from . import features
+
+    features.clear_cache()
 
 
 def load_global_settings(home: Home | Path | None) -> GlobalSettings:

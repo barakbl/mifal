@@ -5,7 +5,7 @@ import { renderApp, stubMatchMedia } from '@/features/repos/testUtils'
 import { api } from '@/lib/api/client'
 import type { Skill, SkillDetail, SkillImportPreview } from '@/lib/api/types'
 import SkillsPage from './SkillsPage'
-
+import { featuresOn } from '@/test/features'
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
 vi.mock('@/lib/api/client', async (orig) => {
@@ -14,7 +14,7 @@ vi.mock('@/lib/api/client', async (orig) => {
     ...mod,
     api: {
       listRepos: vi.fn(), listSkills: vi.fn(), getSkill: vi.fn(), previewSkillImport: vi.fn(), importSkills: vi.fn(), searchHubSkills: vi.fn(),
-      updateSkill: vi.fn(), deleteSkill: vi.fn(), getGlobalSettings: vi.fn(), checkSkillUpdates: vi.fn(), previewSkillUpdate: vi.fn(),
+      updateSkill: vi.fn(), deleteSkill: vi.fn(), getFeatures: vi.fn(), checkSkillUpdates: vi.fn(), previewSkillUpdate: vi.fn(),
       applySkillUpdate: vi.fn(), rollbackSkill: vi.fn(), approveSkill: vi.fn(), skillUsage: vi.fn(),
     },
   }
@@ -57,7 +57,7 @@ describe('SkillsPage', () => {
     m.listRepos.mockResolvedValue({ repos: [], last_repo: null })
     m.listSkills.mockResolvedValue([GRILL, TIDY])
     m.getSkill.mockResolvedValue(TIDY_DETAIL)
-    m.getGlobalSettings.mockResolvedValue({ skill_updates: false })
+    m.getFeatures.mockResolvedValue(featuresOn())
   })
 
   it('lists the library: label, source, version, risk badges and Inactive', async () => {
@@ -325,11 +325,11 @@ describe('SkillsPage updates (toggle mifal-141-skill-updates)', () => {
     m.listRepos.mockResolvedValue({ repos: [], last_repo: null })
     m.listSkills.mockResolvedValue([GRILL, AHEAD])
     m.getSkill.mockResolvedValue(AHEAD_DETAIL)
-    m.getGlobalSettings.mockResolvedValue({ skill_updates: true })
+    m.getFeatures.mockResolvedValue(featuresOn('mifal-141-skill-updates'))
   })
 
   it('hides every new control while the setting is off', async () => {
-    m.getGlobalSettings.mockResolvedValue({ skill_updates: false })
+    m.getFeatures.mockResolvedValue(featuresOn())
     renderPage()
     const detail = await openTidy()
     expect(screen.queryByTestId('skills-check-updates')).not.toBeInTheDocument()

@@ -59,7 +59,7 @@ A bad time, an unknown `tz` or an empty window gives `422`.
   the series' daily cost, to `by_repo` and `by_board` (cost and time only, not the run count) and to `by_role` under the
   key `merge` (one count per stage, its cost and its duration, so `coder` stays the pure run spend). They never count in
   `finished`, `succeeded`, `failed` or `success_pct`.
-- **Skill turns** (docs/skills.md, behind the `skill_updates` setting; none while it is Off) are spend, not runs. Each turn in
+- **Skill turns** (docs/skills.md, behind the `mifal-141-skill-updates` toggle; none while it is Off) are spend, not runs. Each turn in
   a chat that ran a skill is a `skill_usage` row. In the window it adds its cost and tokens to `cost_usd` and `tokens`, its
   cost to the series' daily cost (by its time in `tz`) and to `by_repo` (cost only, not the run count), and one count and its
   cost to a `skills` entry in `by_role` and in `by_board` (label "Skills"; clicking it in the page does not filter). The `repo`
