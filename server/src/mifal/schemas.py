@@ -2677,6 +2677,53 @@ class TogglesSetupView(BaseModel):
     checked_at: str | None = None
 
 
+class SmokeLastRun(BaseModel):
+    """The newest smoke result of the Smoke tests card: a verify run's smoke step, or a manual run."""
+
+    id: str  # "181/3" for a verify run (ticket/seq), the timestamp id of a manual run
+    source: Literal["verify", "manual"]
+    at: str
+    ok: bool
+    passed: int = 0
+    failed: int = 0
+    total: int = 0
+    ticket: str | None = None
+    seq: int | None = None
+    step: str | None = None
+
+
+class SmokeRunning(BaseModel):
+    id: str
+    started_at: str
+
+
+class SmokeCardView(BaseModel):
+    """`GET /prod/smoke`: read from the default branch every time (issue #181, docs/smoke.md "Getting a suite")."""
+
+    state: Literal["none", "suite", "invalid"]
+    ref: str = ""
+    checks: int = 0
+    flows: int = 0
+    tickets: int = 0
+    error: str = ""
+    prod_url_set: bool = False
+    prod_configured: bool = False
+    setup_ticket: TogglesSetupTicket | None = None
+    running: SmokeRunning | None = None
+    last_run: SmokeLastRun | None = None
+
+
+class SmokeRunView(BaseModel):
+    """`GET /prod/smoke/runs/{id}` (a manual run) and the answer of `POST /prod/smoke/run`."""
+
+    id: str
+    state: Literal["running", "done", "error", "interrupted"]
+    started_at: str
+    finished_at: str | None = None
+    error: str = ""
+    report: dict[str, Any] | None = None  # the SmokeReport (smoke.json)
+
+
 class TogglesSetupRevealRequest(BaseModel):
     which: Literal["admin", "smoke"]
 

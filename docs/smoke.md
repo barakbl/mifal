@@ -93,6 +93,30 @@ TypeScript runs by type stripping (Node's native support): use erasable syntax o
 
 Only the default check runs (`GET /` returns 2xx or 3xx) and the report warns that coverage is minimal.
 
+Nothing writes a first suite for you by itself. The **Smoke tests** card in Settings, Production, does (next section).
+
+## Getting a suite
+
+The **Smoke tests** card sits next to the Feature toggles card. Every time it loads, it reads the repo's **default branch** (`origin/<base>`, else `<base>`), never the working copy, and shows one of three states:
+
+- **No suite**: no `smoke/` files, so verify only checks `GET /`.
+- **Suite**: the number of API checks (`smoke/api.yaml`), flows (`smoke/flows/*.spec.ts`) and ticket specs (`smoke/tickets/*.spec.ts`), and the last run (a verify run or a manual one): when, passed/failed, and a link to its Smoke tab.
+- **Invalid**: `api.yaml` does not parse (the error is the one the loader gives), or a spec destructures a fixture outside `page`, `context`, `request`, `baseURL`, `toggle`.
+
+The card also hints when `prod.yaml` has no URL (with a link to the setup wizard), since smoke needs it.
+
+**Create smoke tests** (in a Suite it reads **Add more**) opens one ticket on the default workflow, in Ready, with the `<!-- mifal:smoke-setup -->` marker and the label `mifal:toggle:no`. While such a ticket is open, the button is disabled: a second click opens nothing. The ticket asks the agents to read the repo's routes and main pages and write:
+
+- `smoke/api.yaml`: a health check and the 3 to 8 most important read endpoints (status, key JSON fields, a latency bound), plus `session` checks when the service has the smoke session (toggle support, `docs/toggles.md`);
+- 2 to 4 `smoke/flows/*.spec.ts`: the main happy paths (sign in, the core page, one main action that changes no data), using only the documented fixtures and erasable TypeScript;
+- a **dry run** before merge: `mifal smoke --repo <id>` against prod, with the result in the PR body. A failing check is fixed or explained before review passes.
+
+**The read-only rule.** No check or flow may create, change or delete real data in production. Anything that has to write uses the smoke user's own data, and says so in a comment. Smoke tests run against live prod after every merge.
+
+**Run smoke now** runs the default branch's suite against prod (no toggle, a single pass) in the background. The card shows progress, then the result with a link to `smoke.json` and the artifacts of failed checks. A manual run is stored in `.mifal/runtime/smoke/<id>/` (`state.json`, `smoke.json`, `artifacts/`). One run at a time per repo, and it is refused while prod is deploying or a verify run is open. A run that a restart cut short shows as interrupted.
+
+API (under `/api/repos/{repo}/prod`): `GET /smoke` (status, counts, last run), `POST /smoke/setup` (the ticket), `POST /smoke/run` (202, the run as `running`), `GET /smoke/runs/{id}` (state and report) and `GET /smoke/runs/{id}/files/{name}` (`smoke.json`, artifacts).
+
 ## Result model
 
 `smoke.json` in the output (step) folder:

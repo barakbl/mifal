@@ -16,6 +16,7 @@ import { cn } from '@/lib/utils'
 import { CopyCommand } from './HealthSection'
 import { SectionCard } from './layout'
 import { ProdSetupWizard } from './ProdSetupWizard'
+import { SmokeCard } from './SmokeCard'
 import { TogglesSetupCard } from './TogglesSetupCard'
 
 const ACTION_LABEL: Record<ProdRelease['action'], string> = { deploy: 'Deploy', rollback: 'Rollback', restore: 'DB restore', dry_run: 'Dry run', toggle: 'Toggle' }
@@ -303,6 +304,7 @@ export function ProductionSection({ repo }: { repo: string }) {
         <>
           <Live status={status} />
           <TogglesSetupCard repo={repo} />
+          <SmokeCard repo={repo} onWizard={() => setWizard(true)} />
           <History history={status.history} />
           <DryRun repo={repo} />
           <Restore repo={repo} releases={releases} />
