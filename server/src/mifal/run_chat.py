@@ -330,6 +330,7 @@ async def run_run_chat(
             prompt = build_prompt(state, req, answers)
             if brain_text:
                 prompt = brain_text + "\n\n" + prompt
+            prompt += skill_runner.tldr_addendum(home, repo_id, "run")
             red.write_text(run_dir / f"{PROMPT_MD}" if round_no == 0 else run_dir / f"prompt-{round_no}.md",
                            SYSTEM_PROMPT + "\n\n---\n\n" + prompt)
             step_dir = run_dir / f"orchestrator-{round_no}"

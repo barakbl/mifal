@@ -277,6 +277,7 @@ async def run_turn(hub: Hub, session: SkillSession, text: str) -> TurnResult:
     user_text = red.text(text.strip())[:MAX_USER_TEXT]
     messages = [*session.messages, {"role": "user", "content": user_text}]
     prompt = f"{context}\n\n# Conversation\n\n{_history(messages)}"
+    prompt += skill_runner.tldr_addendum(hub.home, session.repo, CHAT_TYPE)
     results: list[AgentResult] = []
     try:
         structured = await _call(

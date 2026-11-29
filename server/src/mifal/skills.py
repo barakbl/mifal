@@ -66,6 +66,9 @@ MAX_SKILL_FILES = 200
 MAX_CANDIDATES = 100
 GRILL_ID = "grill-me"
 TOP5_ID = "top-5-follow-ups"
+TLDR_ID = "tldr"
+#: built-in skills that are a mode of every chat reply, not a button (no skill chip, no Telegram session)
+MODE_SKILL_IDS = (TLDR_ID,)
 DEFAULT_ICON = "sparkles"
 SUMMARY_TIMEOUT_S, SUMMARY_BUDGET_USD, SUMMARY_MAX_TURNS = 120, 0.2, 3
 #: what the summariser sees of the other files: a listing of all of them, the text of at most this much
@@ -824,6 +827,7 @@ def seed_builtin_skills(engine: Engine) -> None:
                 s.add(SkillRuleRow(skill_id=GRILL_ID, scope="global", state="on"))
             s.commit()
         _seed_top5(s)
+        _seed_tldr(s)
 
 
 def _seed_top5(s: Session) -> None:
@@ -843,6 +847,23 @@ def _seed_top5(s: Session) -> None:
         s.add(row)
         if s.get(SkillRuleRow, (TOP5_ID, "global", "", "followups")) is None:
             s.add(SkillRuleRow(skill_id=TOP5_ID, scope="global", chat_type="followups", state="on"))
+        s.commit()
+
+
+def _seed_tldr(s: Session) -> None:
+    """The built-in "TL;DR" mode skill: while On, each chat reply ends with a summary (skill_runner.tldr_addendum).
+    Approved, and seeded Off (no rule), so nothing changes until the person turns it on."""
+    row = s.get(SkillRow, TLDR_ID)
+    if row is None:
+        row = SkillRow(
+            id=TLDR_ID, name="tldr", source_kind="builtin", source="{}", label="TL;DR", icon="file-text",
+            purpose="Adds a short summary of the conversation to the end of every chat reply, technical or in plain language.",
+            when_to_use="When replies are long and you want the gist at a glance.", does=json.dumps(["adds a summary to each reply"]),
+            risks="[]", builtin=True, current_version=0,
+        )
+    if row.approved_at is None:
+        row.approved_at, row.approved_version, row.allowed_tools = utcnow(), row.current_version, "[]"
+        s.add(row)
         s.commit()
 
 

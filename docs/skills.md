@@ -63,7 +63,7 @@ risk flags, the file list, and the extra tools the skill asks for. You tick the 
 `POST /skills/{id}/approve` with `{allowed_tools, version}` saves the ticked tools on the skill (`allowed_tools`) with
 `approved_at` and `approved_version`. The version must be the skill's current one (409 `skill_version_mismatch`
 otherwise). A **new version** needs approval again (see "Updates, versions, usage and cost"): until then chats keep running the approved version, and a place that is not already On cannot be turned On. Tools
-outside the fixed list are refused (422). The built-in Grill me is seeded as approved with no extra tools; Top 5 worth doing is seeded as approved with `ReadRepo`.
+outside the fixed list are refused (422). The built-in Grill me is seeded as approved with no extra tools; Top 5 worth doing is seeded as approved with `ReadRepo`; TL;DR is seeded as approved with no extra tools and Off.
 
 ## Snapshots and pins
 
@@ -193,6 +193,20 @@ drafted ticket) and `already_fixed`, so the page renders cards. The server keeps
 picks at five and composes each ticket's text (summary, why, acceptance criteria, files, links to the source follow-ups and
 runs; no `<!--`). **Create ticket in Ready** creates the issue on the chosen board with `start=true` and then links all the
 sources (`POST /follow-ups/link`); **Close these N** uses the bulk close. A skill turn uses the skill's per-turn budget.
+
+### TL;DR (a mode skill)
+
+The built-in skill **TL;DR** (`tldr`, `seeds/skills/tldr/SKILL.md`, `source_kind=builtin`) is a mode, not a button. While it is
+On for a repo and chat type, each chat reply (run, ticket, workflow, Follow-ups and Telegram skill sessions) ends with a
+`**TL;DR**` section that sums up the conversation so far; the normal answer stays as it is. Mifal appends the instruction to the
+prompt of every turn (`skill_runner.tldr_addendum`), so it follows the rules at once and needs no `skill` on the request.
+
+- It is seeded approved and **Off** (no rule): nothing changes until the person turns it on. On and Off use the normal rules
+  (Skills, Where active): globally, per repo or per chat type. They persist in the home database.
+- The style is the global setting `tldr_style` (`technical`, the default, or `human`), set on the skill's page. Technical is at
+  most 3 short lines that keep file names and ids; human is 2 to 3 plain sentences without jargon.
+- It is hidden from the skill buttons: `GET /skills/active` and the Telegram skill list leave it out.
+- It summarises the conversation, not text the person pastes in. The summary relies on the model following the prompt.
 
 ## Updates, versions, usage and cost
 

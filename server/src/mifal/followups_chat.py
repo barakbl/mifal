@@ -226,7 +226,7 @@ async def run_followups_chat(
     run_dir.mkdir(parents=True, exist_ok=True)
     red = _redactor(project)
     brief = red.text(build_brief(rows, titles))
-    prompt = build_prompt(req, brief)
+    prompt = build_prompt(req, brief) + skill_runner.tldr_addendum(home, repo_id, "followups")
     brain_text, brain_dirs = _brain_for_chat(settings, "\n".join(m.content for m in req.messages))
     if brain_text:
         prompt = brain_text + "\n\n" + prompt

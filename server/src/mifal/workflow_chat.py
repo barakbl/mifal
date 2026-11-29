@@ -155,7 +155,7 @@ async def run_workflow_chat(
     checks, agent_files, roles = _registered(project, engine)
     agent_names = sorted(agent_files or [])
     check_names = sorted(c.path for c in checks or [])
-    prompt = build_prompt(req, agent_names, check_names)
+    prompt = build_prompt(req, agent_names, check_names) + skill_runner.tldr_addendum(home, repo_id, "workflow")
     red.write_text(run_dir / PROMPT_MD, SYSTEM_PROMPT + "\n\n---\n\n" + prompt)
     writer = TraceWriter(run_dir, red)
     try:

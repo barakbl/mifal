@@ -147,7 +147,7 @@ class FakeAgentRunner:
             duration_ms=int(plan.delay_s * 1000), stop_reason="end_turn", terminal_reason="completed",
             session_id="fake-session",
         ).model_dump()))
-        return AgentResult(status="ok", structured=_skill_turn(req, plan.structured), **common)
+        return AgentResult(status="ok", structured=_tldr_turn(req, _skill_turn(req, plan.structured)), **common)
 
     # ---- resolution ----
 
@@ -385,6 +385,13 @@ def _skill_turn(req: AgentRequest, structured: dict[str, Any] | None) -> dict[st
     if "[fake:questions]" in req.prompt:
         out["questions"] = [{"id": "q1", "question": "Which scope?", "options": [{"id": "a", "label": "Small"}, {"id": "b", "label": "Large"}]}]
     return out
+
+
+def _tldr_turn(req: AgentRequest, structured: dict[str, Any] | None) -> dict[str, Any] | None:
+    """While TL;DR mode is on (its marker is in the prompt), a chat reply ends with a fake summary."""
+    if structured is None or "TL;DR mode is on." not in req.prompt or not isinstance(structured.get("reply"), str):
+        return structured
+    return {**structured, "reply": f"{structured['reply']}\n\n**TL;DR** Fake summary of the conversation."}
 
 
 def _repairer_default(req: AgentRequest) -> _Base:
