@@ -208,6 +208,30 @@ describe('TogglesPage', () => {
     await waitFor(() => expect(m.createCleanupTicket).toHaveBeenCalledWith('shop', 'old'))
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Created ticket #99', expect.anything()))
   })
+
+  it('lists orphan ticket specs and opens the cleanup ticket of an On toggle', async () => {
+    m.getToggles.mockResolvedValue(view(service({
+      toggles: [toggle({ name: 'old', ticket: 5, state: 'on', changed_at: daysAgo(20) })],
+      ticket_specs: [5, 9],
+      orphan_specs: [{ ticket: 5, toggle: 'old', reason: 'on-14d' }, { ticket: 9, toggle: null, reason: 'no-toggle' }],
+    })))
+    m.createCleanupTicket.mockResolvedValue({ number: 99, url: 'https://github.com/x/y/issues/99' })
+    renderPage()
+    const box = await screen.findByTestId('orphan-specs-shop')
+    expect(box).toHaveTextContent('smoke/tickets/5.spec.ts')
+    expect(box).toHaveTextContent('smoke/tickets/9.spec.ts')
+    expect(screen.queryByTestId('orphan-cleanup-shop-9')).toBeNull()
+    await userEvent.click(screen.getByTestId('orphan-cleanup-shop-5'))
+    await waitFor(() => expect(m.createCleanupTicket).toHaveBeenCalledWith('shop', 'old'))
+    expect(await screen.findByTestId('orphan-ticket-shop-5')).toHaveAttribute('href', 'https://github.com/x/y/issues/99')
+  })
+
+  it('shows no orphan list without orphans', async () => {
+    m.getToggles.mockResolvedValue(view(service()))
+    renderPage()
+    await screen.findByTestId('toggles-list')
+    expect(screen.queryByTestId('orphan-specs-shop')).toBeNull()
+  })
 })
 
 describe('mifal (this server)', () => {

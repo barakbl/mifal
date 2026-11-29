@@ -15,7 +15,7 @@ Exit code 0 means every check passed, 1 means a failure or an error. Without `--
 | `.mifal/prod.yaml` (or `prod.yaml` at the repo root) | Where the service lives. |
 | `smoke/api.yaml` | API checks. |
 | `smoke/flows/*.spec.ts` | Playwright flows, run in every pass. |
-| `smoke/tickets/<n>.spec.ts` | Tests the Coder writes for ticket `n`, run in the feature pass only. |
+| `smoke/tickets/<n>.spec.ts` | Tests the Coder writes for ticket `n`, run in the feature pass only. Lives until the toggle's cleanup, then becomes a flow or is deleted. |
 
 ### prod.yaml
 
@@ -62,6 +62,8 @@ test("checkout", async ({ page, baseURL, toggle }) => {
 ```
 
 Fixtures: `page` (already signed in), `context`, `request`, `baseURL` (from prod.yaml) and `toggle` (`{name, state}` for this pass, or `null`). Use only these. `expect` supports `toBe`, `toEqual`, `toContain`, `toMatch`, `toBeTruthy`, `toBeFalsy` and, for locators and pages, `toBeVisible`, `toBeHidden`, `toHaveText`, `toContainText`, `toHaveURL`, `toHaveTitle`, `toHaveCount`, all with `.not`. Also `test.describe` and `test.skip`.
+
+**Ticket tests.** A ticket spec lives until its toggle's cleanup. The cleanup ticket tells the Coder to move it into `smoke/flows/<slug>.spec.ts` as a lasting flow, rewritten for the toggle-free path (no `toggle` checks, no skips for Off), or to delete it when an existing flow already covers the feature, and to remove `smoke/tickets/<n>.spec.ts`. The cleanup reviewer checks it. The Toggles page lists orphan specs: ticket specs whose toggle is gone or has been On for more than 14 days.
 
 TypeScript runs by type stripping (Node's native support): use erasable syntax only (no `enum` or parameter properties).
 

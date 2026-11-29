@@ -385,6 +385,29 @@ def _mifal_toggle_section(ctx: BriefContext, head: str, name: str) -> str:
     )
 
 
+def _cleanup_section(ctx: BriefContext) -> str:
+    """The smoke spec rule of a toggle cleanup ticket (its body has a Smoke test section). "" for any other ticket."""
+    from ..toggles import CLEANUP_TITLE_PREFIX
+
+    issue = ctx.issue
+    if issue is None or ctx.role not in ("coder", "reviewer"):
+        return ""
+    if not issue.title.startswith(CLEANUP_TITLE_PREFIX) or "smoke/tickets/" not in issue.body:
+        return ""
+    head = "## Smoke test of the removed toggle\n\n"
+    if ctx.role == "reviewer":
+        return (
+            head + "Check, and report a `blocking` finding if it fails: the ticket's smoke spec was moved into "
+            "`smoke/flows/<slug>.spec.ts` rewritten for the toggle-free path (no `toggle` checks, no skips for Off), "
+            "or deleted because an existing flow covers the feature; and the `smoke/tickets/<n>.spec.ts` file is gone."
+        )
+    return (
+        head + "Move the ticket's smoke spec into `smoke/flows/<slug>.spec.ts` rewritten for the toggle-free path "
+        "(no `toggle` checks, no skips for Off), or delete it if an existing flow covers the feature. "
+        "Remove the `smoke/tickets/<n>.spec.ts` file."
+    )
+
+
 def _migration_section(ctx: BriefContext) -> str:
     """The migration rules of the plan. "" when the plan flagged none."""
     if not ctx.migration or ctx.role not in ("coder", "reviewer"):
@@ -790,7 +813,7 @@ def build_brief(ctx: BriefContext) -> Brief:
     change = (
         review_diff_section(ctx.review_diff, ctx.run.base_sha or "HEAD~1") if ctx.role == "reviewer" else ""
     )
-    tail = [x for x in (requested, failure_notes_section(ctx.failure_notes), previous, _feedback_section(ctx.feedback), change, _toggle_section(ctx), _migration_section(ctx), _step_section(ctx)) if x]
+    tail = [x for x in (requested, failure_notes_section(ctx.failure_notes), previous, _feedback_section(ctx.feedback), change, _toggle_section(ctx), _cleanup_section(ctx), _migration_section(ctx), _step_section(ctx)) if x]
     progress = _progress(ctx)
     research = [x for x in (_research_section(ctx),) if x]
 

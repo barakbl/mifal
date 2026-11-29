@@ -7,6 +7,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
+import subprocess
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -30,6 +32,8 @@ MACHINE_LABEL = "this machine"
 MACHINE_IP_KEY = "toggles_machine_ip"
 TIMEOUT_S = 4.0
 CLEANUP_AFTER_DAYS = 14
+CLEANUP_TITLE_PREFIX = "Remove feature toggle"
+TICKET_SPECS_DIR = "smoke/tickets"
 MAX_BODY = 1_000_000
 ACTOR = "mifal"
 TOKEN_ENV_PREFIX = "MIFAL_TOGGLES_"  # prod.yaml is repo-controlled: only these env vars may be read as service tokens
@@ -69,6 +73,14 @@ class Tester(BaseModel):
     label: str = Field("", max_length=200)
 
 
+class OrphanSpec(BaseModel):
+    """A ticket smoke spec whose toggle is gone (`no-toggle`) or has been On for 14+ days (`on-14d`)."""
+
+    ticket: int
+    toggle: str | None = None
+    reason: Literal["no-toggle", "on-14d"]
+
+
 class ServiceView(BaseModel):
     repo: str
     name: str
@@ -77,6 +89,8 @@ class ServiceView(BaseModel):
     toggles: list[ToggleView] = []
     testers: list[Tester] = []
     machine_ip: str | None = None
+    ticket_specs: list[int] = []
+    orphan_specs: list[OrphanSpec] = []
 
 
 class TogglesView(BaseModel):
@@ -239,6 +253,50 @@ def refresh_machine_ip(ctx: RepoContext, svc: Service | None = None) -> str | No
     return ip
 
 
+def ticket_specs(ctx: RepoContext) -> set[int]:
+    """Ticket numbers with a `smoke/tickets/<n>.spec.ts` on the repo's default branch. Blocking. A failed git call
+    means no specs (logged, never raised)."""
+    from .settings import load_settings
+
+    root = ctx.project.root
+    base = load_settings(ctx.project).base_branch
+    if base is None:
+        try:
+            out = subprocess.run(
+                ["git", "-C", str(root), "symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+                capture_output=True, text=True, timeout=15, check=False,
+            )
+            base = out.stdout.strip().removeprefix("origin/") if out.returncode == 0 and out.stdout.strip() else "main"
+        except (OSError, subprocess.SubprocessError):
+            base = "main"
+    for ref in (f"origin/{base}", base):
+        try:
+            out = subprocess.run(
+                ["git", "-C", str(root), "ls-tree", "-r", "--name-only", ref, "--", TICKET_SPECS_DIR],
+                capture_output=True, text=True, timeout=15, check=False,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            log.info("repo %s: listing ticket specs failed: %s", ctx.id, exc, extra={"repo": ctx.id})
+            return set()
+        if out.returncode == 0:
+            found = (re.fullmatch(rf"{TICKET_SPECS_DIR}/(\d+)\.spec\.ts", line) for line in out.stdout.splitlines())
+            return {int(m.group(1)) for m in found if m}
+    return set()
+
+
+def orphan_specs(specs: set[int], toggles: list[ToggleView], now: datetime | None = None) -> list[OrphanSpec]:
+    """Ticket specs whose toggle is gone or has been On for CLEANUP_AFTER_DAYS or more."""
+    by_ticket = {t.ticket: t for t in toggles if t.ticket}
+    out: list[OrphanSpec] = []
+    for n in sorted(specs):
+        t = by_ticket.get(n)
+        if t is None:
+            out.append(OrphanSpec(ticket=n, reason="no-toggle"))
+        elif cleanup_eligible(t, now):
+            out.append(OrphanSpec(ticket=n, toggle=t.name, reason="on-14d"))
+    return out
+
+
 def _snapshot(ctx: RepoContext, svc: Service) -> ServiceView:
     view = ServiceView(repo=ctx.id, name=ctx.name, reachable=False)
     try:
@@ -255,6 +313,9 @@ def _snapshot(ctx: RepoContext, svc: Service) -> ServiceView:
             view.testers = svc.testers()
         except (ToggleServiceError, ValueError):
             pass
+    specs = ticket_specs(ctx)
+    view.ticket_specs = sorted(specs)
+    view.orphan_specs = orphan_specs(specs, toggles)
     ip = ctx.extra.get(MACHINE_IP_KEY)
     view.machine_ip = ip if isinstance(ip, str) else None
     return view
@@ -291,8 +352,8 @@ def cleanup_eligible(toggle: ToggleView, now: datetime | None = None) -> bool:
     return (now or datetime.now(timezone.utc)) - changed >= timedelta(days=CLEANUP_AFTER_DAYS)
 
 
-def cleanup_ticket_text(toggle: ToggleView) -> tuple[str, str]:
-    title = f"Remove feature toggle `{toggle.name}` and its old code path"
+def cleanup_ticket_text(toggle: ToggleView, spec_exists: bool = False) -> tuple[str, str]:
+    title = f"{CLEANUP_TITLE_PREFIX} `{toggle.name}` and its old code path"
     origin = ""
     if toggle.ticket:
         origin = f"Introduced in #{toggle.ticket}" + (f" (PR #{toggle.pr})" if toggle.pr else "") + ".\n"
@@ -302,6 +363,20 @@ def cleanup_ticket_text(toggle: ToggleView) -> tuple[str, str]:
         + "Remove the toggle and the old (toggle-off) code path so the feature is always on, "
         "then delete the toggle from the service.\n\n" + origin
     )
+    if toggle.ticket and spec_exists:
+        spec = f"smoke/tickets/{toggle.ticket}.spec.ts"
+        body += (
+            f"\n## Smoke test\n\nMove this ticket's smoke test into `smoke/flows/<slug>.spec.ts` as a lasting flow, "
+            "rewritten for the toggle-free path (no `toggle` checks, no skips for Off), or delete it if an existing "
+            f"flow already covers the feature. Remove `{spec}`.\n"
+        )
+    elif not toggle.ticket:
+        body += (
+            f"\n## Smoke test\n\nThe ticket that introduced the toggle is unknown. Search `smoke/tickets/` for specs "
+            f"that use `{toggle.name}`. Move each into `smoke/flows/<slug>.spec.ts` as a lasting flow, rewritten for "
+            "the toggle-free path (no `toggle` checks, no skips for Off), or delete it if an existing flow already "
+            "covers the feature. Remove the `smoke/tickets/` file.\n"
+        )
     return title, body
 
 
