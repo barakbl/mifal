@@ -145,6 +145,19 @@ def test_briefs_have_sections_only_when_needed(project, tmp_path: Path):
     assert "Behind a toggle:" not in prompt("planner")
 
 
+def test_cleanup_ticket_brief_checks_the_smoke_spec(project, tmp_path: Path):
+    from test_runner_brief import make_ctx  # noqa: PLC0415
+
+    ctx = make_ctx(project, tmp_path)
+    cleanup = ctx.issue.model_copy(
+        update={"title": "Remove feature toggle `x` and its old code path", "body": "## Smoke test\n\nRemove `smoke/tickets/5.spec.ts`."}
+    )
+    rev = build_brief(replace(ctx, role="reviewer", issue=cleanup)).prompt
+    assert "## Smoke test of the removed toggle" in rev and "`blocking`" in rev
+    assert "## Smoke test of the removed toggle" in build_brief(replace(ctx, role="coder", issue=cleanup)).prompt
+    assert "## Smoke test of the removed toggle" not in build_brief(replace(ctx, role="reviewer")).prompt
+
+
 # ---- fake-agent engine runs ---------------------------------------------------------------------
 
 

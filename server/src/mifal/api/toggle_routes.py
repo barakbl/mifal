@@ -109,6 +109,7 @@ async def cleanup_ticket(repo: RepoParam, name: NameParam, request: Request) -> 
         raise HTTPException(404, f"no toggle {name!r}")
     if not tg.cleanup_eligible(toggle):
         raise HTTPException(409, f"a cleanup ticket needs the toggle On for {tg.CLEANUP_AFTER_DAYS} days or more")
-    title, text = tg.cleanup_ticket_text(toggle)
+    specs = await asyncio.to_thread(tg.ticket_specs, ctx)
+    title, text = tg.cleanup_ticket_text(toggle, spec_exists=toggle.ticket in specs)
     created = await create_ticket(ctx, CreateIssueRequest(title=title, body=text))
     return CleanupTicket(number=created.number, url=created.url)

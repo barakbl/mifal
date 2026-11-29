@@ -247,6 +247,47 @@ function MifalSection({ a, mobile, fresh }: { a: Actions; mobile: boolean; fresh
   )
 }
 
+function OrphanSpecs({ service, a }: { service: ServiceToggles; a: Actions }) {
+  const orphans = service.orphan_specs ?? []
+  if (orphans.length === 0) return null
+  return (
+    <section data-testid={`orphan-specs-${service.repo}`} className="rounded-xl border bg-card p-3.5" aria-label={`Orphan smoke tests of ${service.name}`}>
+      <h3 className="text-sm font-semibold">Orphan smoke tests · {service.name}</h3>
+      <p className="mt-0.5 text-xs text-muted-foreground">Ticket specs whose toggle is gone or has been On for more than 14 days. Move each into a flow or delete it.</p>
+      <ul className="mt-2 divide-y">
+        {orphans.map((o) => {
+          const toggle = o.toggle ? service.toggles.find((t) => t.name === o.toggle) : undefined
+          const row = toggle ? { service, toggle } : null
+          const id = toggle ? `${service.repo}-${toggle.name}` : ''
+          return (
+            <li key={o.ticket} data-testid="orphan-spec" className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2">
+              <span className="min-w-0 text-sm">
+                <span className="font-mono text-[13px] break-all">smoke/tickets/{o.ticket}.spec.ts</span>
+                <span className="block text-xs text-muted-foreground">{o.reason === 'no-toggle' ? 'The toggle is gone' : `Toggle ${o.toggle} has been On for more than 14 days`}</span>
+              </span>
+              {row && (a.tickets[id] ? (
+                <a
+                  href={a.tickets[id].url} target="_blank" rel="noreferrer" data-testid={`orphan-ticket-${service.repo}-${o.ticket}`}
+                  className="inline-flex items-center gap-1 rounded-lg px-2.5 text-sm font-medium underline underline-offset-4 hover:text-brand max-md:min-h-11"
+                >
+                  Cleanup ticket #{a.tickets[id].number}
+                </a>
+              ) : (
+                <Button
+                  type="button" variant="outline" size="sm" data-testid={`orphan-cleanup-${service.repo}-${o.ticket}`} className="max-md:h-11"
+                  disabled={a.cleaning === id} onClick={() => a.onCleanup(row)}
+                >
+                  <TrashIcon /> {a.cleaning === id ? 'Creating…' : 'Create cleanup ticket'}
+                </Button>
+              ))}
+            </li>
+          )
+        })}
+      </ul>
+    </section>
+  )
+}
+
 export default function TogglesPage() {
   const query = useToggles()
   const set = useSetToggle()
@@ -375,6 +416,7 @@ export default function TogglesPage() {
                 </p>
               </div>
             )}
+            {services.filter((s) => s.reachable && (!repoFilter || s.repo === repoFilter)).map((s) => <OrphanSpecs key={s.repo} service={s} a={actions} />)}
             <TestersPanel services={services} />
           </div>
         )}

@@ -284,3 +284,53 @@ def test_hourly_loop_runs_the_refresh(api, monkeypatch):
 
     api.portal.call(run_loop)
     assert calls == [1]
+
+
+# ---- ticket smoke specs (issue #182) -------------------------------------------------------------
+
+
+def _on(name: str, ticket: int | None, days: float, state: str = "on") -> tg.ToggleView:
+    at = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    return tg.ToggleView(name=name, state=state, ticket=ticket, changed_at=at)  # type: ignore[arg-type]
+
+
+def test_cleanup_ticket_text_smoke_section():
+    t = _on("shop-5-menu", 5, 20)
+    _, with_spec = tg.cleanup_ticket_text(t, spec_exists=True)
+    assert "## Smoke test" in with_spec and "smoke/flows/<slug>.spec.ts" in with_spec
+    assert "no `toggle` checks, no skips for Off" in with_spec and "Remove `smoke/tickets/5.spec.ts`" in with_spec
+    _, no_spec = tg.cleanup_ticket_text(t, spec_exists=False)
+    assert "Smoke test" not in no_spec
+    _, no_ticket = tg.cleanup_ticket_text(_on("legacy", None, 20))
+    assert "Search `smoke/tickets/`" in no_ticket and "`legacy`" in no_ticket
+    assert tg.cleanup_ticket_text(t)[0].startswith(tg.CLEANUP_TITLE_PREFIX)
+
+
+def test_ticket_specs_reads_the_default_branch(tmp_path):
+    from cli_helpers import sh
+
+    root = make_git_repo(tmp_path / "repo", origin=True)
+    (root / "smoke" / "tickets").mkdir(parents=True)
+    (root / "smoke" / "tickets" / "5.spec.ts").write_text("x")
+    (root / "smoke" / "tickets" / "notes.md").write_text("x")
+    sh("git", "add", "-A", cwd=root)
+    sh("git", "commit", "-m", "spec", cwd=root)
+    assert tg.ticket_specs(type("C", (), {"project": load_project(root), "id": "t"})()) == set()  # origin/main lacks it
+    sh("git", "update-ref", "refs/remotes/origin/main", "HEAD", cwd=root)
+    ctx = type("C", (), {"project": load_project(root), "id": "t"})()
+    assert tg.ticket_specs(ctx) == {5}  # type: ignore[arg-type]
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    assert tg.ticket_specs(type("C", (), {"project": load_project(plain), "id": "p"})()) == set()  # type: ignore[arg-type]
+
+
+def test_orphan_specs():
+    toggles = [_on("a", 1, 20), _on("b", 2, 2), _on("c", 3, 40, state="off")]
+    found = tg.orphan_specs({1, 2, 3, 4}, toggles)
+    assert [(o.ticket, o.toggle, o.reason) for o in found] == [(1, "a", "on-14d"), (4, None, "no-toggle")]
+
+
+def test_repo_has_no_ticket_smoke_specs():
+    from pathlib import Path
+
+    assert not (Path(__file__).resolve().parents[2] / "smoke" / "tickets").exists()

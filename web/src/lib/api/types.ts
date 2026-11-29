@@ -1841,6 +1841,12 @@ export interface Tester {
   label: string
 }
 
+export interface OrphanSpec {
+  ticket: number
+  toggle: string | null
+  reason: 'no-toggle' | 'on-14d'
+}
+
 export interface ServiceToggles {
   repo: string
   name: string
@@ -1849,6 +1855,8 @@ export interface ServiceToggles {
   toggles: ToggleView[]
   testers: Tester[]
   machine_ip: string | null
+  ticket_specs?: number[]
+  orphan_specs?: OrphanSpec[]
 }
 
 export interface TogglesView {
