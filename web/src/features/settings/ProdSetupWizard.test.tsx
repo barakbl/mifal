@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderApp, stubMatchMedia } from '@/features/repos/testUtils'
@@ -51,6 +51,47 @@ describe('ProdSetupWizard', () => {
     })
     expect(screen.getByTestId('prod-wizard-item')).toHaveAttribute('data-status', 'answered')
     expect(screen.getByTestId('prod-wizard-review')).toBeEnabled()
+  })
+
+  describe('Enter key', () => {
+    async function typed() {
+      m.prodSetupChat.mockResolvedValue(FIRST)
+      renderIt()
+      await screen.findByText('What is the public URL?')
+      const input = screen.getByTestId('prod-wizard-input')
+      fireEvent.change(input, { target: { value: 'https://app.example.com' } })
+      m.prodSetupChat.mockClear()
+      return input
+    }
+
+    it('sends on a plain Enter', async () => {
+      const input = await typed()
+      fireEvent.keyDown(input, { key: 'Enter' })
+      await waitFor(() => expect(m.prodSetupChat).toHaveBeenCalledTimes(1))
+    })
+
+    it('does not send during IME composition', async () => {
+      const input = await typed()
+      const notPrevented = fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
+      expect(notPrevented).toBe(true)
+      expect(m.prodSetupChat).not.toHaveBeenCalled()
+    })
+
+    it('does not send on Shift+Enter', async () => {
+      const input = await typed()
+      fireEvent.keyDown(input, { key: 'Enter', shiftKey: true })
+      expect(m.prodSetupChat).not.toHaveBeenCalled()
+    })
+
+    it('leaves Enter as a newline on touch devices', async () => {
+      const input = await typed()
+      window.matchMedia = ((q: string) => ({
+        matches: q === '(pointer: coarse)', media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {},
+      })) as unknown as typeof window.matchMedia
+      const notPrevented = fireEvent.keyDown(input, { key: 'Enter' })
+      expect(notPrevented).toBe(true)
+      expect(m.prodSetupChat).not.toHaveBeenCalled()
+    })
   })
 
   it('shows an error with a retry', async () => {
