@@ -197,7 +197,7 @@ An umbrella is an issue that groups other issues. mifal never runs an umbrella: 
 - **Ready on an umbrella.** Moving an umbrella to Ready (or labelling it with the trigger label) queues every open sub-ticket in the umbrella's workflow that is not running or done, in sub-issue order, and removes the trigger label from the umbrella. The umbrella is then **Tracking**: it shows in the first in-progress column with a `Tracking done/total` badge. Moving a single sub-ticket to Ready works as before. The engine refuses to create a run for an umbrella.
 - **Ticks.** When a sub-ticket closes as completed, mifal ticks its box in the umbrella body (a short, retried `PATCH`; a body without a checklist is left alone). It posts no comment. A sub-ticket closed as not planned stays unticked.
 - **Auto-close.** When every sub-ticket is closed (completed or not planned), sync closes the umbrella as completed and posts one summary comment (marker `<!-- mifal:umbrella-summary -->`): each sub-ticket with its PR and state (merged, or closed not planned), the cost and tokens of their runs, and the open follow-ups with a pointer to the Follow-ups page. The marker stops a second comment. A reopened umbrella stays open until a sub-ticket changes (the closed set is remembered in the `settings` table under `umbrella_closed:<n>`).
-- **Settings.** The repo setting `stack_umbrellas` (default on; Settings page, "Umbrellas") turns stacked runs on (see "Stacked umbrellas"). The label `mifal:no-stack` on an umbrella opts it out; sync stores it as `no_stack` on the row.
+- **Settings.** The repo setting `stack_umbrellas` (default on; Settings page, "Stack umbrellas", Default (on) / On / Off) turns stacked runs on (see "Stacked umbrellas"). The label `mifal:no-stack` on an umbrella opts it out; sync stores it as `no_stack` on the row.
 
 | Marker comment | Where | Meaning |
 |---|---|---|
@@ -231,6 +231,17 @@ Behind the same toggle as umbrellas. A sub-ticket does not have to wait for its 
 | `cancel-stack` | cancels every run stacked on the failed blocker |
 
 **Recovery.** The stack fields live in `run.json`; the tick compares the stored shas with the real ones before each restack or retarget, so a restart in the middle repeats the step safely (push first, retarget second; a PR whose base is already right is left alone).
+
+### Stack UI (issue #169)
+
+Behind the same toggle (`umbrellas`); with it off every field below is empty. The board and the issue sheet carry what the UI shows (code: `board.py`, `build_sub_tickets`, `stack_of`):
+
+- `BoardCard.sub_tickets` (umbrellas only): the sub-tickets in issue-number order, each `{number, title, url, state, stack_state, blocked_by, stack_on, run_seq, pr, stack_hold}`. `blocked_by` lists the sibling blockers (open or not): the web hangs a sub-ticket under the first one, so the tree keeps its shape as tickets merge. `stack_on` is the blocker the ticket's run is stacked on. `BoardCard.stack_enabled` says whether stacking is on for the umbrella (the repo setting and no `mifal:no-stack`; `null` for a card that is not an umbrella), `stack_hold` is the first hold among its sub-tickets, and `parent` / `no_stack` mirror the issue row.
+- `stack_state` comes from the issue row and the latest run row alone (no `run.json` read except for a held run's reason): `merged` (closed, its PR merged), `closed_not_planned` (closed otherwise), `paused` (held, failed or cancelled), `waiting_blocker` (unstarted with an open blocker), `waiting_slot` (an unstarted run that only waits for a free slot), `ready_to_merge` (the run succeeded), `in_review` (parked at a review, or running a review step), `restacking` (a conflict run resolving a restack; a clean restack is instant and shows as the `stack.restacked` event), `coding` (running any other step) and `queued` (no run yet, nothing blocks it).
+- `GET /runs/{ticket}/{seq}` adds `stack: {on, above}`: the blocker below this run and the runs stacked on top, each `{number, title, url, state, stack_state, run_seq}`.
+- `GET /issues/{n}` adds `umbrella`, `parent`, `no_stack`, `stack_enabled`, `sub_tickets` and `summary_url` (a link to the umbrella's closing summary comment; only when the issue came from GitHub, `null` otherwise).
+
+The web (`web/src/features/board/stack.tsx`, `features/runs/StackStrip.tsx`) draws the tree on the umbrella card and preview, the "on #N" badge on a stacked run's card (in place of "Blocked by"), the slot hint (`waiting_for_slot`, linked to the repo's concurrency setting), the paused panel (retry blocker, rebase onto main, cancel stack with a confirmation) and the run page's stack strip. The preview of an umbrella that is not started shows "Start stack".
 
 ## Reviewer web access and the data reviewer
 

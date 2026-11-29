@@ -1,5 +1,5 @@
 // Realistic Board fixtures for unit tests and visual checks.
-import type { Board, BoardCard, BoardColumn, CardRun, RuntimeStatus } from '@/lib/api/types'
+import type { Board, BoardCard, BoardColumn, CardRun, RuntimeStatus, StackState, SubTicket } from '@/lib/api/types'
 
 export const NOW = Date.parse('2026-11-18T12:00:00Z')
 const ago = (min: number) => new Date(NOW - min * 60_000).toISOString()
@@ -127,4 +127,26 @@ export function makeReviewBoard(): Board {
   ]
   const columns = [...b.columns.slice(0, 5), reviewCol, ...b.columns.slice(5)].map((c) => ({ ...c, count: cards.filter((x) => x.column === c.id).length }))
   return { ...b, cards, columns }
+}
+
+/** a sub-ticket of an umbrella (stacked umbrellas UI) */
+export function subTicket(number: number, stack_state: StackState, extra: Partial<SubTicket> = {}): SubTicket {
+  return {
+    number, title: `Part ${number}`, url: `https://github.com/acme/widgets/issues/${number}`,
+    state: stack_state === 'merged' || stack_state === 'closed_not_planned' ? 'closed' : 'open',
+    stack_state, blocked_by: [], stack_on: null, run_seq: null, pr: null, stack_hold: null, ...extra,
+  }
+}
+
+/** an umbrella that tracks a chain of three sub-tickets: #11 merged, #12 stacked on it and in review, #13 waiting */
+export function umbrellaCard(extra: Partial<BoardCard> = {}): BoardCard {
+  return card(10, 'node:coder', {
+    title: 'Umbrella: stacked work', umbrella: true, tracking: true, sub_done: 1, sub_total: 3, stack_enabled: true,
+    sub_tickets: [
+      subTicket(11, 'merged'),
+      subTicket(12, 'in_review', { blocked_by: [11], stack_on: 11, run_seq: 1 }),
+      subTicket(13, 'waiting_blocker', { blocked_by: [12] }),
+    ],
+    ...extra,
+  })
 }

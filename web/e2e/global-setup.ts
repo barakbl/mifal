@@ -40,6 +40,8 @@ export const ZETA = repoDef('zeta', 'initrode', 'zeta-svc')
 export const ETA = repoDef('eta', 'vandelay', 'eta-svc')
 /** prod-verify.spec.ts creates and registers it itself (like gamma): a repo with a fake `.mifal/prod/deploy.sh`. */
 export const THETA = repoDef('theta', 'umbrella', 'prod-svc')
+/** stacked-umbrella.spec.ts creates and registers it itself (like theta): an umbrella (#1) with a three-ticket chain (#2-#4). */
+export const IOTA = repoDef('iota', 'stackco', 'stacks')
 /** Phase-3 install (`.mifal/factories/…` + an active_factory setting), registered at startup to test the migration. */
 export const LEGACY = repoDef('legacy', 'oldco', 'relics')
 export const E2E_FAKE_GITHUB = ALPHA.fakeGithub

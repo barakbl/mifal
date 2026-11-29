@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowRightIcon, ExternalLinkIcon, MessageSquareIcon, MessageSquareReplyIcon, RotateCwIcon, SparklesIcon } from 'lucide-react'
+import { ArrowRightIcon, ExternalLinkIcon, LayersIcon, MessageSquareIcon, MessageSquareReplyIcon, RotateCwIcon, SparklesIcon } from 'lucide-react'
 import { StatusBadge } from '@/components/run-status'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
@@ -13,6 +13,8 @@ import { useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { Labels } from './IssueCard'
 import { NewTicketDialog } from './NewTicketDialog'
+import { useBoardCtxOptional } from './context'
+import { StackBadge, StackSection } from './stack'
 
 /** Lightweight read-only issue view for cards that have no run yet (Backlog / Ready). */
 export function IssuePreviewSheet({
@@ -27,6 +29,7 @@ export function IssuePreviewSheet({
   onOpenRun: (ticket: string, seq: number) => void
 }) {
   const repo = useRepoId()
+  const board = useBoardCtxOptional()
   const [answering, setAnswering] = useState(false)
   const [editing, setEditing] = useState(false)
   const { data, isPending, isError, error, refetch, isFetching } = useQuery({
@@ -88,6 +91,37 @@ export function IssuePreviewSheet({
           )}
           {data && (
             <div className="flex flex-col gap-6">
+              {data.parent != null && (
+                <StackBadge cardNumber={data.number} on={data.parent} url={data.url.replace(/\/\d+$/, `/${data.parent}`)} label="in umbrella" />
+              )}
+              {data.umbrella && (
+                <section aria-labelledby="stack-h" data-testid="issue-sheet-stack" className="flex flex-col gap-3">
+                  <h3 id="stack-h" className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+                    <LayersIcon className="size-3.5" aria-hidden /> Sub-tickets
+                  </h3>
+                  {(data.sub_tickets?.length ?? 0) > 0 ? (
+                    <StackSection
+                      subTickets={data.sub_tickets!}
+                      waitingForSlot={board?.waitingForSlot?.[String(number)] ?? 0}
+                      onOpen={(n) => board?.openIssue?.(n)}
+                    />
+                  ) : (
+                    <p className="text-sm text-muted-foreground">No sub-tickets yet.</p>
+                  )}
+                  {canSend && (
+                    <p data-testid="issue-sheet-stack-note" className="text-xs text-muted-foreground">
+                      {data.stack_enabled === false
+                        ? 'Stacking is off for this umbrella (the repo setting or the mifal:no-stack label): each sub-ticket waits for its blockers to merge before it starts.'
+                        : `Starts ${data.sub_tickets?.filter((t) => t.state === 'open').length ?? 0} sub-tickets in order. Each stacks on the one it depends on, so reviews run ahead of merges.`}
+                    </p>
+                  )}
+                  {data.state === 'closed' && data.summary_url && (
+                    <a href={data.summary_url} target="_blank" rel="noreferrer noopener" data-testid="issue-sheet-summary" className="inline-flex w-fit items-center gap-1 text-sm underline underline-offset-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none">
+                      <ExternalLinkIcon className="size-3.5" aria-hidden /> Summary comment
+                    </a>
+                  )}
+                </section>
+              )}
               {data.body.trim() ? <MarkdownPreview source={data.body} /> : <p className="text-sm text-muted-foreground italic">No description provided.</p>}
 
               {data.runs.length > 0 && (
@@ -164,7 +198,7 @@ export function IssuePreviewSheet({
           )}
           {canSend && (
             <Button className="max-md:h-11" data-testid="issue-sheet-send" onClick={onSend}>
-              <ArrowRightIcon /> Send to Ready
+              <ArrowRightIcon /> {data?.umbrella ? 'Start stack' : 'Send to Ready'}
             </Button>
           )}
         </div>

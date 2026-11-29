@@ -1199,6 +1199,46 @@ class MergeRequest(BaseModel):
     number: int | None = Field(None, ge=1)  # one task only; None = every task of the board
 
 
+StackState = Literal[
+    "queued", "waiting_blocker", "waiting_slot", "coding", "in_review", "restacking", "ready_to_merge", "merged",
+    "paused", "closed_not_planned",
+]
+
+
+class SubTicket(BaseModel):
+    """One sub-ticket of an umbrella as the board shows it (docs/workflows.md, "Stack UI")."""
+
+    number: int
+    title: str
+    url: str
+    state: Literal["open", "closed"]
+    stack_state: StackState
+    #: the sibling sub-tickets it is blocked by (open or not); the first is its parent in the stack tree
+    blocked_by: list[int] = Field(default_factory=list)
+    #: the sub-ticket its run is stacked on right now (None = not stacked)
+    stack_on: int | None = None
+    run_seq: int | None = None
+    pr: int | None = None
+    stack_hold: StackHold | None = None
+
+
+class StackRef(BaseModel):
+    """A run next to this one in a stack (the run page strip)."""
+
+    number: int
+    title: str = ""
+    url: str = ""
+    state: Literal["open", "closed"] = "open"
+    stack_state: StackState
+    run_seq: int | None = None
+
+
+class RunStack(BaseModel):
+    #: the blocker this run is stacked on (below), and the runs stacked on it (above)
+    on: StackRef | None = None
+    above: list[StackRef] = Field(default_factory=list)
+
+
 class BoardCard(BaseModel):
     number: int
     title: str
@@ -1237,6 +1277,13 @@ class BoardCard(BaseModel):
     tracking: bool = False
     sub_done: int = 0
     sub_total: int = 0
+    #: stacked umbrellas UI: the sub-ticket issue's umbrella and `mifal:no-stack`; for an umbrella its sub-tickets in
+    #: issue order, whether stacking is on for it (None = not an umbrella) and the first stack hold among them
+    parent: int | None = None
+    no_stack: bool = False
+    sub_tickets: list[SubTicket] = Field(default_factory=list)
+    stack_enabled: bool | None = None
+    stack_hold: StackHold | None = None
 
 
 class RuntimeStatus(BaseModel):
@@ -1301,6 +1348,14 @@ class IssueDetail(BaseModel):
     comments: list[IssueComment] = Field(default_factory=list)
     runs: list[RunSummary] = Field(default_factory=list)
     blocked_by: list[BlockerRef] = Field(default_factory=list)  # open blockers only
+    #: umbrellas (toggle on): the issue is one, its sub-tickets, whether stacking is on for it, and the link to the
+    #: closing summary comment (None when it has none, or the issue came from the cache)
+    umbrella: bool = False
+    parent: int | None = None
+    no_stack: bool = False
+    stack_enabled: bool | None = None
+    sub_tickets: list[SubTicket] = Field(default_factory=list)
+    summary_url: str | None = None
 
 
 class MergeStageStep(BaseModel):
@@ -1351,6 +1406,8 @@ class RunDetail(BaseModel):
     step_estimates: dict[str, int] = Field(default_factory=dict)
     #: the merge stages of this run's PR, oldest first (failed and retried ones too)
     merge_stages: list[MergeStageRecord] = Field(default_factory=list)
+    #: stacked umbrellas: the run below and the runs stacked on top (None / empty when it is not part of a stack)
+    stack: RunStack | None = None
 
 
 class DiffFileStat(BaseModel):

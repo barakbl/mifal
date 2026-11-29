@@ -14,7 +14,7 @@ from fastapi import Path as PathParam
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 from pydantic import BaseModel, ValidationError
 from sqlalchemy import Engine
-from sqlmodel import Session
+from sqlmodel import Session, col, select
 
 from .. import board as board_mod
 from .. import doctor as doctor_mod
@@ -23,7 +23,7 @@ from .. import merge_manager
 from .. import settings as settings_mod
 from .. import entries as entries_mod
 from ..config import Project
-from ..db import IssueRow
+from ..db import IssueRow, RunRow
 from ..run_chat import RunChatError, run_run_chat
 from ..skill_runner import SkillRefused
 from ..runtime.bus import ScopedBus
@@ -53,7 +53,7 @@ from ..runtime.paths import (
     RuntimePaths,
 )
 from ..runtime.ports import GitHub, GitHubError, Ports
-from ..runtime.status_comment import review_comment_url
+from ..runtime.status_comment import UMBRELLA_SUMMARY_MARKER, review_comment_url
 from ..runtime.trace import read_trace
 from ..schemas import (
     STEP_ID_PATTERN,
@@ -244,6 +244,9 @@ def _issue_from_github(gh: GitHub, number: int) -> IssueDetail:
         labels=issue.labels, author=issue.author, assignees=issue.assignees,
         created_at=issue.created_at, updated_at=issue.updated_at,
         comments=[IssueComment(author=c.author, body=c.body, created_at=c.created_at) for c in issue.comments],
+        summary_url=next(
+            (f"{issue.url}#issuecomment-{c.id}" for c in reversed(issue.comments) if UMBRELLA_SUMMARY_MARKER in c.body), None
+        ),
     )
 
 
@@ -278,7 +281,32 @@ async def get_issue(number: IssueParam, request: Request) -> IssueDetail:
     if not detail.blocked_by:  # GitHub detail carries no blockers: use what the last sync saw
         cached = _issue_from_cache(_engine(request), number)
         detail.blocked_by = cached.blocked_by if cached else []
+    _fill_umbrella(detail, runtime, _engine(request), _project(request))
     return detail
+
+
+def _fill_umbrella(detail: IssueDetail, runtime: Any, engine: Engine, project: Project) -> None:
+    """The stacked-umbrella fields of an issue sheet: only when the umbrellas toggle is on."""
+    settings = settings_mod.load_settings(project)
+    if not settings.umbrellas:
+        return
+    with Session(engine) as session:
+        row = session.get(IssueRow, detail.number)
+        if row is None:
+            return
+        issues = list(session.exec(select(IssueRow)).all()) if row.umbrella else []
+        latest: dict[int, RunRow] = {}
+        if row.umbrella:
+            subs = {i.number for i in issues if i.parent == row.number}
+            for r in session.exec(select(RunRow).where(col(RunRow.issue_number).in_(subs))).all():
+                if r.kind not in ("review", "verify") and r.issue_number is not None and (
+                    r.issue_number not in latest or r.seq > latest[r.issue_number].seq
+                ):
+                    latest[r.issue_number] = r
+    detail.umbrella, detail.parent, detail.no_stack = row.umbrella, row.parent, row.no_stack
+    if row.umbrella:
+        detail.stack_enabled = settings.stack_umbrellas and not row.no_stack
+        detail.sub_tickets = board_mod.build_sub_tickets(issues, latest, row.number, runtime)
 
 
 def issue_error_response(exc: Exception, number: int) -> HTTPException | ApiError | None:
@@ -504,6 +532,7 @@ def get_run(ticket: TicketParam, seq: SeqParam, request: Request) -> RunDetail:
         run_dir=run_dir.as_posix(),
         step_estimates=estimates,
         merge_stages=_merge_stages_of(paths, record, ticket, seq),
+        stack=board_mod.stack_of(_engine(request), _runtime(request).index, ticket, record.stack_on),
     )
 
 

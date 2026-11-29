@@ -15,6 +15,7 @@ import { buildFlow, defaultExpanded, stepHash, stepIdFromHash } from './lib/mode
 import { RunChat } from './RunChat'
 import { ResearchDocument } from './ResearchDocument'
 import { RunHeader } from './RunHeader'
+import { StackStrip } from './StackStrip'
 import { Timeline } from './Timeline'
 
 export function RunSkeleton() {
@@ -137,6 +138,7 @@ function RunViewInner({ ticket, seq, onSelectSeq }: RunViewProps) {
   return (
     <div className="@container space-y-5" data-testid="run-view" data-run-status={r.status}>
       <RunHeader detail={detail} runs={runs.data ?? []} onSelectSeq={onSelectSeq} onGotoStep={goto} />
+      <StackStrip stack={detail.stack} ticket={ticket} />
       {isResearch && <ResearchDocument ticket={ticket} seq={seq} />}
       {r.kind !== 'explore' && <RunChat ticket={ticket} seq={seq} onSelectSeq={onSelectSeq} research={isResearch} />}
       <FlowStrip columns={flow} status={r.status} onSelect={goto} />
