@@ -25,7 +25,7 @@ import {
 import { FormSkeleton, LoadError, PageHeader, SaveBar, SectionCard, SectionNav, useScrollSpy } from './layout'
 import { EnvSection } from './EnvSection'
 import { ProductionSection } from './ProductionSection'
-import { EffortRow, LearnRow, ModelRow, NumRow, StackUmbrellasRow, TextRow } from './rows'
+import { EffortRow, LabelsLockedRow, LearnRow, ModelRow, NumRow, StackUmbrellasRow, TextRow } from './rows'
 
 const SECTIONS = [
   { id: 'github', label: 'GitHub' },
@@ -35,6 +35,7 @@ const SECTIONS = [
   { id: 'skills', label: 'Skills' },
   { id: 'learning', label: 'Learning' },
   { id: 'umbrellas', label: 'Umbrellas' },
+  { id: 'labels', label: 'Labels' },
   { id: 'env', label: 'Environment' },
   { id: 'production', label: 'Production' },
   { id: 'health', label: 'Health' },
@@ -301,6 +302,10 @@ function OverridesForm({ repo, summary, view, onRemove }: { repo: string; summar
 
           <SectionCard id="umbrellas" title="Umbrellas" description="Issues that group sub-tickets.">
             <StackUmbrellasRow values={values} set={set} />
+          </SectionCard>
+
+          <SectionCard id="labels" title="Labels" description="How mifal treats label edits made on GitHub.">
+            <LabelsLockedRow values={values} set={set} />
           </SectionCard>
 
           <EnvSection repo={repo} values={values} set={set} errors={errors} />

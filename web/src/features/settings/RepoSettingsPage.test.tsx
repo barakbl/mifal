@@ -89,6 +89,7 @@ describe('RepoSettingsPage', () => {
     expect(body).toEqual({
       repo: null, base_branch: null, max_concurrent: null, default_model: null, default_effort: null,
       limits: { ...none, agent_timeout_s: 2700 }, default_workflow: null, env_allow: [], learn_from_runs: null, stack_umbrellas: null,
+      labels_locked: null,
     })
   })
 
@@ -260,5 +261,16 @@ describe('Stack umbrellas (repo)', () => {
     await userEvent.click(screen.getByTestId('settings-save'))
     await waitFor(() => expect(m.saveRepoSettings).toHaveBeenCalled())
     expect((m.saveRepoSettings.mock.calls[0][1] as RepoSettings).stack_umbrellas).toBe(false)
+  })
+
+  it('has an "Only mifal changes labels" switch, off by default, that is saved', async () => {
+    m.saveRepoSettings.mockImplementation(async (_r: string, b: RepoSettings) => view(b))
+    renderPage()
+    const sw = await screen.findByTestId('settings-labels-locked')
+    expect(sw).toHaveAttribute('aria-checked', 'false')
+    await userEvent.click(sw)
+    await userEvent.click(screen.getByTestId('settings-save'))
+    await waitFor(() => expect(m.saveRepoSettings).toHaveBeenCalled())
+    expect((m.saveRepoSettings.mock.calls[0][1] as RepoSettings).labels_locked).toBe(true)
   })
 })

@@ -80,6 +80,9 @@ class IssueRow(SQLModel, table=True):
     #: umbrellas: how many sub-tickets are closed / how many there are, as of the last sync (the board's "2/5")
     sub_done: int = 0
     sub_total: int = 0
+    #: signature of the last hand edit of a mifal label that sync reverted with a comment (so one change gets one
+    #: comment); cleared when the labels are in line again. Added with `ensure_columns`
+    label_revert_sig: str | None = None
 
 
 class RunRow(SQLModel, table=True):

@@ -486,6 +486,32 @@ export function StackUmbrellasRow({ values, set }: { values: FormValues; set: (k
   )
 }
 
+const LABELS_LOCKED_HELP =
+  'Every hand edit of a mifal label on GitHub is put back, with a comment saying why. Adding mifal:ready still starts a run.'
+
+/** Per-repo "Only mifal changes labels" switch (default off). */
+export function LabelsLockedRow({ values, set }: { values: FormValues; set: (k: string, v: string) => void }) {
+  const f = useFieldIds()
+  const on = values.labels_locked === 'on'
+  const overridden = (values.labels_locked ?? INHERIT) !== INHERIT
+  return (
+    <SettingRow label="Only mifal changes labels" htmlFor={f.id} descId={f.descId} testId="row-labels-locked" badge={<OverrideBadge overridden={overridden} />} help={LABELS_LOCKED_HELP}>
+      <div className="flex h-10 items-center gap-2.5 md:h-9">
+        <Switch
+          id={f.id}
+          data-testid="settings-labels-locked"
+          aria-label="Only mifal changes labels"
+          aria-describedby={describedBy(f.descId, true, false)}
+          checked={on}
+          onCheckedChange={(next) => set('labels_locked', next ? 'on' : 'off')}
+        />
+        <span className="text-sm text-muted-foreground">{on ? 'On' : 'Off'}</span>
+        {overridden && <ResetButton label="only mifal changes labels" onClick={() => set('labels_locked', INHERIT)} />}
+      </div>
+    </SettingRow>
+  )
+}
+
 const PAUSE_DEPLOYS_HELP =
   'Kill switch for Prod verify: while on, no verify run deploys to production. Runs wait before the deploy (a deploy that is already running finishes) and every board shows a banner. Turn it off to let them go on.'
 

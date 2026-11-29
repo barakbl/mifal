@@ -341,6 +341,8 @@ export interface RuntimeSettings {
   learn_from_runs?: boolean
   /** umbrellas: stack the sub-tickets of an umbrella (default on) */
   stack_umbrellas?: boolean
+  /** "Only mifal changes labels": hand edits of mifal labels on GitHub are reverted */
+  labels_locked?: boolean
 }
 
 export interface StepFiles {
@@ -474,6 +476,7 @@ export type RunEventType =
   | 'label.added' | 'label.removed' | 'comment.created' | 'comment.updated' | 'pr.opened' | 'pr.replied'
   | 'git.commit' | 'git.push' | 'limit.hit' | 'error' | 'info'
   | 'stack.restacked' | 'stack.retargeted' | 'stack.paused' | 'stack.resumed'
+  | 'label.request'
 /** stacked umbrellas: why a stacked run is paused ("Blocker #N failed") */
 export interface StackHold { blocker: number; reason: string; since: string }
 /** stacked umbrellas: the state chip of one sub-ticket */
@@ -1273,6 +1276,8 @@ export interface RepoSettings {
   learn_from_runs: boolean | null
   /** umbrellas: null = inherit (on) */
   stack_umbrellas?: boolean | null
+  /** null = inherit (off) */
+  labels_locked?: boolean | null
 }
 
 export interface RepoSettingsView {

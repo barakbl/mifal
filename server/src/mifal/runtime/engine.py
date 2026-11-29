@@ -115,7 +115,7 @@ from .slots import RunSlots
 from .stack import Stacker, stackable_blocker
 from .status_comment import StatusComment
 from . import umbrella as umbrella_mod
-from .sync import Syncer, apply_issue, pick_default_workflow
+from .sync import RESET_STATUSES, Syncer, apply_issue, pick_default_workflow
 
 log = logging.getLogger("mifal.runtime")
 
@@ -1633,7 +1633,7 @@ class Runtime:
             self._place_in_ready(detail, trigger, req.before, workflow_id)
             if self._external is None and self._active_run(number) is None:
                 latest = self.index.latest_for_issue(number)
-                reset = latest is not None and latest.status in ("failed", "cancelled")
+                reset = latest is not None and latest.status in RESET_STATUSES
                 self.create_run("issue", str(number), detail, workflow_id=workflow_id, reset=reset)
         self.bus.board()
         return workflow_id

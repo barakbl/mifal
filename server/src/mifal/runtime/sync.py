@@ -18,6 +18,7 @@ from ..schemas import AnswerReviewRequest, FeedbackRef, MoveIssueRequest, Workfl
 from ..settings import load_repo_settings, load_settings
 from ..util import atomic_write
 from ..workflows import WorkflowNotFound, claim_label, claimed_workflow
+from .label_requests import ClaimRequest, LabelReconciler, claim_ids
 from .labels import required_labels, trigger_label
 from .nodes import claim_issue, may_auto_take, node_claim_state
 from .paths import issue_branch
@@ -34,6 +35,10 @@ log = logging.getLogger("mifal.runtime")
 
 #: a run in one of these states still owns its issue (nothing new is queued for it)
 ACTIVE_STATUSES = ("queued", "running", "waiting", "interrupted")
+
+#: a new run after one of these starts on a fresh branch from the base: the old `mifal/issue-N` is stale (after a
+#: success the base moved on, and the review diff `base..HEAD` would show its later commits as deletions)
+RESET_STATUSES = ("failed", "cancelled", "succeeded")
 
 _BRANCH_RE = re.compile(r"^mifal/issue-(\d+)$")
 
@@ -73,6 +78,10 @@ class Syncer:
         self._last_cleanup = float("-inf")
         #: an issue closed: the next pass cleans up worktrees without waiting for the interval
         self._cleanup_due = False
+        #: hand edits of mifal labels seen by the last `_upsert`, for the `LabelReconciler` (docs/workflows.md §4)
+        self._claim_requests: list[ClaimRequest] = []
+        self._trigger_removed: list[int] = []
+        self._labels = LabelReconciler(self)
 
     def _may_touch(self, number: int) -> bool:
         return self.rt.sync_may_touch(number, self._started)
@@ -99,6 +108,7 @@ class Syncer:
         for number, workflow_id in claim_adds:
             if self._may_touch(number):
                 await self._label_claim(gh, number, workflow_id)
+        await self._labels.run(gh, issues, active, self._claim_requests, self._trigger_removed)
         if active:
             await self._queue_ready(gh, issues, active)
             await self._queue_feedback(gh, active)
@@ -220,28 +230,43 @@ class Syncer:
         default = pick_default_workflow(self.rt.project, [m for m, _ in active.values()])
         known = self.rt.store.ids()
         to_label: list[tuple[int, str]] = []
+        self._claim_requests, self._trigger_removed = [], []
+        locked = load_settings(self.rt.project).labels_locked
         with Session(self.rt.engine) as s:
             rows = {r.number: r for r in s.exec(select(IssueRow)).all()}
             for issue in issues:
                 if not self._may_touch(issue.number):
                     continue  # a move/claim is changing it: our snapshot of its labels may be stale
-                row = rows.get(issue.number) or IssueRow(number=issue.number)
+                seen = rows.get(issue.number)
+                row = seen or IssueRow(number=issue.number)
+                before = set(json.loads(row.labels_json)) if seen is not None else None  # the labels as last cached
                 apply_issue(row, issue)
                 labels = set(issue.labels)
-                on_github = claimed_workflow(issue.labels)
-                if on_github is not None and on_github not in known:
-                    on_github = None  # a label of a workflow that does not exist (here): not a claim
-                if on_github is not None:
-                    row.workflow_id = on_github
-                elif row.workflow_id is not None and row.workflow_id not in known:
+                claims = claim_ids(issue.labels)
+                if row.workflow_id is not None and row.workflow_id not in known:
                     row.workflow_id = None  # its workflow was deleted
-                elif row.workflow_id is not None and row.workflow_id in active:
-                    to_label.append((issue.number, row.workflow_id))
+                if row.workflow_id is not None:
+                    if not claims:
+                        if row.workflow_id in active:
+                            to_label.append((issue.number, row.workflow_id))
+                    elif claims != [row.workflow_id]:  # a hand edit of the claim: a request, the local claim stays
+                        self._claim_requests.append(ClaimRequest(issue.number, tuple(claims), row.workflow_id, tuple(issue.labels)))
+                else:
+                    on_github = claimed_workflow(issue.labels)
+                    if on_github is not None and on_github not in known:
+                        on_github = None  # a label of a workflow that does not exist (here): not a claim
+                    if on_github is not None and locked and seen is not None:
+                        # "Only mifal changes labels": a claim label nobody set through mifal is not adopted
+                        self._claim_requests.append(ClaimRequest(issue.number, tuple(claims), None, tuple(issue.labels)))
+                    elif on_github is not None:
+                        row.workflow_id = on_github
                 owner = row.workflow_id
                 row.needs_workflow = False
                 ready = False
                 if owner is not None:
                     ready = owner in active and triggers[owner] in labels
+                    if owner in active and before is not None and triggers[owner] in before and triggers[owner] not in labels:
+                        self._trigger_removed.append(issue.number)  # taken out of Ready on GitHub: a request to unqueue
                 else:
                     candidates = [wid for wid, trig in triggers.items() if trig in labels]
                     chosen = candidates[0] if len(candidates) == 1 else (default if default in candidates else None)
@@ -425,7 +450,7 @@ class Syncer:
         from .engine import WorkflowInactive
 
         detail = await asyncio.to_thread(gh.get_issue, number)
-        reset = latest is not None and getattr(latest, "status", None) in ("failed", "cancelled")
+        reset = latest is not None and getattr(latest, "status", None) in RESET_STATUSES
         try:
             self.rt.create_run("issue", str(number), detail, workflow_id=workflow_id, reset=reset)
         except (WorkflowInactive, WorkflowNotFound):  # deactivated or deleted during this pass
