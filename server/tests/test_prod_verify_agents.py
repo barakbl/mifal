@@ -28,6 +28,12 @@ def run(coro):
     return asyncio.run(coro)
 
 
+@pytest.fixture(autouse=True)
+def toggles_connected(monkeypatch):
+    """These tests are about toggle planning itself: the repo's toggle service counts as connected (issue #180)."""
+    monkeypatch.setattr("mifal.toggles_setup.planner_block_reason", lambda src: None)
+
+
 def _plan(**kw) -> PlannerOutput:
     return PlannerOutput(risk=Risk(level="low", note="small"), **kw)
 
@@ -128,7 +134,7 @@ def test_briefs_have_sections_only_when_needed(project, tmp_path: Path):
     plain = prompt("coder")
     assert "## Feature toggle" not in plain and "## Migration" not in plain
     toggled = prompt("coder", toggle=("app-7-menu", "UI"))
-    assert 'is_on(request, "app-7-menu")' in toggled and "smoke/tickets/" in toggled and "contrib/toggles-fastapi" in toggled
+    assert 'is_on(request, "app-7-menu")' in toggled and "smoke/tickets/" in toggled and "contrib/toggles-fastapi" not in toggled
     assert "## Migration" not in toggled
     mig = prompt("coder", migration=True, migration_reason="adds a column")
     assert "never `pass`" in mig and "round-trip" in mig and "## Rollback plan" in mig and "## Feature toggle" not in mig
@@ -180,6 +186,24 @@ def test_toggle_yes_label_forces_a_toggle(tmp_path: Path):
         n = h.issue("Fix typo", labels=("mifal:ready", "mifal:toggle:yes"))
         await h.run_to_idle()
         assert "## Feature toggle" in _prompts(h, n, "coder")[0]
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_no_toggle_until_the_service_is_connected(tmp_path: Path, monkeypatch):
+    """Issue #180: a repo whose toggle service is not connected gets no toggle, even when the ticket asks for one."""
+    monkeypatch.setattr("mifal.toggles_setup.planner_block_reason", lambda src: "feature toggles are being set up in #7")
+
+    async def main():
+        h = Harness(tmp_path, responses=[PLAIN])
+        await h.rt.start()
+        n = h.issue("New menu [fake:toggle]", labels=("mifal:ready", "mifal:toggle:yes"))
+        await h.run_to_idle()
+        assert "## Feature toggle" not in _prompts(h, n, "coder")[0]
+        planner = _prompts(h, n, "planner")[0]
+        assert "feature toggles are being set up in #7" in planner
+        assert any("feature toggles are being set up in #7" in str(e.get("message", "")) for e in h.events(n))
         await h.rt.stop()
 
     run(main())

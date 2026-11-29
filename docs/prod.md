@@ -75,6 +75,7 @@ mifal keeps `.mifal/runtime/prod/releases.json` (git-ignored, the last 200 entri
 
 - Setup missing: the problems found and the setup steps. A repo without `.mifal/prod/` reports `prod: none`.
 - Configured: the prod URL, the live release from `current`, and the release log.
+- **Feature toggles**: the card that adds toggle support to the service and tracks it until mifal can connect (`docs/toggles.md`, "Adding toggle support to a service").
 - **Dry run**: runs `deploy.sh deploy <sha> --dry-run` and shows the output.
 - **Restore DB backup**: runs `deploy.sh restore-backup <release>`. It overwrites the production database, so the dialog
   asks you to type the release name, and the server refuses the request unless `confirm` equals the release.

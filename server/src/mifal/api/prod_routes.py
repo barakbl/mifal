@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+import asyncio
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from .. import settings as settings_mod
+from .. import toggles_setup
 from ..prod import ProdBusy, ProdError, ProdService
 from ..prod_setup import ProdSetupError, ProdSetupExists, apply_setup, run_prod_setup_chat
 from ..schemas import (
@@ -17,6 +20,9 @@ from ..schemas import (
     ProdSetupChatRequest,
     ProdSetupChatResponse,
     ProdStatus,
+    TogglesSetupReveal,
+    TogglesSetupRevealRequest,
+    TogglesSetupView,
 )
 from .deps import ApiError, ctx_of, resolve_ctx
 from .runtime_routes import _runtime
@@ -86,3 +92,47 @@ async def restore(body: ProdRestoreRequest, request: Request) -> ProdActionResul
         raise _error(exc) from exc
     return ProdActionResult(result=result, entry=entry)
 
+
+
+# -- Feature toggles card (docs/toggles.md "Adding toggle support to a service") ----------------
+
+
+def _setup_error(exc: toggles_setup.SetupError) -> ApiError:
+    return ApiError(exc.status, str(exc), "toggles_setup")
+
+
+@router.get("/toggles-setup")
+async def get_toggles_setup(request: Request) -> TogglesSetupView:
+    return await asyncio.to_thread(toggles_setup.compute_state, toggles_setup.sources_of(ctx_of(request)))
+
+
+@router.post("/toggles-setup")
+async def start_toggles_setup(request: Request) -> TogglesSetupView:
+    """The "Add feature toggle support" button: one setup ticket in Ready, tokens in `.env`, names in `prod.yaml`."""
+    if _service(request).problems():
+        raise ApiError(422, "production is not set up for this repo", "prod")
+    try:
+        return await toggles_setup.start(ctx_of(request))
+    except toggles_setup.SetupError as exc:
+        raise _setup_error(exc) from exc
+
+
+@router.post("/toggles-setup/check")
+async def check_toggles_setup(request: Request) -> TogglesSetupView:
+    """"Check again": a fresh connection check now."""
+    return await asyncio.to_thread(toggles_setup.compute_state, toggles_setup.sources_of(ctx_of(request)), True)
+
+
+@router.post("/toggles-setup/reveal")
+async def reveal_toggles_token(body: TogglesSetupRevealRequest, request: Request, response: Response) -> TogglesSetupReveal:
+    """The copy button: the token value, once per click, only until the service is connected."""
+    ctx = ctx_of(request)
+    view = await asyncio.to_thread(toggles_setup.compute_state, toggles_setup.sources_of(ctx))
+    if view.state == "connected":
+        raise ApiError(409, "the service is connected: the tokens are no longer shown", "connected")
+    try:
+        name, value = toggles_setup.reveal(ctx.project, body.which)
+    except toggles_setup.SetupError as exc:
+        raise _setup_error(exc) from exc
+    response.headers["Cache-Control"] = "no-store"
+    return TogglesSetupReveal(name=name, value=value)

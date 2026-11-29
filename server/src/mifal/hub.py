@@ -25,6 +25,7 @@ from sqlalchemy import Engine, delete, update
 from sqlmodel import Session, col, select
 
 from . import toggles as toggles_mod
+from . import toggles_setup
 from .config import Project, load_project
 from .db import IssueRow, RepoRow, RunRow, create_tables, make_engine, utcnow
 from .home import Home, get_last_repo, home_engine, load_global_settings
@@ -435,6 +436,10 @@ class Hub:
                 await toggles_mod.refresh_all_machine_ips(self)
             except Exception:
                 log.exception("toggles machine-IP refresh failed")
+            try:
+                await toggles_setup.check_all(self)
+            except Exception:
+                log.exception("toggle setup check failed")
             await asyncio.sleep(TOGGLES_INTERVAL_S)
 
     async def refresh_machine_ip(self, repo_id: str) -> str | None:

@@ -1103,6 +1103,32 @@ export interface ProdStatus {
 }
 export interface ProdActionResult { result: ProdResult; entry: ProdRelease }
 
+/** The Feature toggles card of the Production section (docs/toggles.md). Never carries a token value. */
+export type TogglesSetupState = 'not_set_up' | 'ticket_open' | 'waiting_deploy' | 'cannot_connect' | 'connected'
+export interface TogglesSetupTicket {
+  number: number
+  url: string
+  state: 'open' | 'closed'
+  run_status: RunStatus | null
+  run_current: string[]
+  pr: PrRef | null
+}
+export interface TogglesSetupView {
+  state: TogglesSetupState
+  stack: 'fastapi-sqlalchemy' | 'other'
+  ticket: TogglesSetupTicket | null
+  reason: string
+  hint: string
+  toggle_count: number | null
+  admin_env: string
+  smoke_env: string
+  /** the variables to set in prod's environment */
+  prod_env_names: string[]
+  checked_at: string | null
+}
+/** The one copy action: the token value for one click. */
+export interface TogglesSetupReveal { name: string; value: string }
+
 /** The production setup wizard (docs/prod.md). Env fields are variable NAMES, never values. */
 export interface ProdSetupItem { key: string; label: string; why: string; how_to: string; status: 'needed' | 'answered' | 'skipped' }
 export interface ProdSetupSettings {

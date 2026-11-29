@@ -90,6 +90,8 @@ class BriefContext:
     previous_findings: list[Finding] = field(default_factory=list)
     #: issue #120 (planner steps): the ticket form's "Behind a toggle" value (auto, yes, no)
     toggle_mode: str = "auto"
+    #: issue #180 (planner steps): why this repo's tickets get no toggle yet (its toggle service is not connected)
+    toggle_unavailable: str | None = None
     #: issue #120 (coder and reviewer steps): the latest plan's toggle (name, reason) and migration flag
     toggle: tuple[str, str] | None = None
     migration: bool = False
@@ -313,7 +315,9 @@ def _toggle_planning(ctx: BriefContext) -> str:
         "`migration_reason` is one line saying which. A migration is `risk` high. Plan it so a destructive step "
         "(drop, rename, type narrowing) lands in a later ticket, not in the release that stops using the old shape.",
     ]
-    if ctx.toggle_mode == "yes":
+    if ctx.toggle_unavailable:
+        lines += ["", f"Feature toggles are unavailable for this repo: {ctx.toggle_unavailable}. Set `toggle` to `null`; the runtime drops any toggle."]
+    elif ctx.toggle_mode == "yes":
         lines += ["", "The person who opened the ticket chose **Behind a toggle: Yes**. Set `toggle`; this overrides your own judgement."]
     elif ctx.toggle_mode == "no":
         lines += ["", "The person who opened the ticket chose **Behind a toggle: No**. Set `toggle` to `null`; this overrides your own judgement."]
@@ -339,8 +343,8 @@ def _toggle_section(ctx: BriefContext) -> str:
     return (
         f"{head}\n\n"
         f"- Put the new path behind `is_on(request, \"{name}\")`, with the old path as the default.\n"
-        "- Use the repo's toggle helper; if the repo has none, add the contract from `contrib/toggles-fastapi/` "
-        "(see `docs/toggles.md`).\n"
+        "- Use the repo's toggle helper (`docs/toggles.md`); adding the contract to the repo is the setup ticket's job, "
+        "not this ticket's.\n"
         f"- Register `{name}` so the service creates it Off on deploy.\n"
         f"- Write `smoke/tickets/{n}.spec.ts` covering the new feature, with the smoke fixtures "
         "(`docs/smoke.md`, \"Flows and ticket tests\")."

@@ -2670,6 +2670,47 @@ class ProdRelease(BaseModel):
     run: int | None = None
 
 
+TogglesSetupStateName = Literal["not_set_up", "ticket_open", "waiting_deploy", "cannot_connect", "connected"]
+
+
+class TogglesSetupTicket(BaseModel):
+    """The setup ticket of the Feature toggles card (issue #180)."""
+
+    number: int
+    url: str = ""
+    state: Literal["open", "closed"] = "open"
+    run_status: str | None = None
+    run_current: list[str] = Field(default_factory=list)
+    pr: PrRef | None = None
+
+
+class TogglesSetupView(BaseModel):
+    """`GET /prod/toggles-setup`: worked out from what mifal can see each time. Never carries a token value."""
+
+    state: TogglesSetupStateName
+    stack: Literal["fastapi-sqlalchemy", "other"] = "other"
+    ticket: TogglesSetupTicket | None = None
+    reason: str = ""
+    hint: str = ""
+    toggle_count: int | None = None
+    admin_env: str = ""
+    smoke_env: str = ""
+    #: the variables to set in prod's environment, and what each one is
+    prod_env_names: list[str] = Field(default_factory=list)
+    checked_at: str | None = None
+
+
+class TogglesSetupRevealRequest(BaseModel):
+    which: Literal["admin", "smoke"]
+
+
+class TogglesSetupReveal(BaseModel):
+    """The one copy action: a token value, no-store."""
+
+    name: str
+    value: str
+
+
 class ProdStatus(BaseModel):
     prod: Literal["none", "configured"]
     #: why `prod` is "none" / what is wrong with the setup

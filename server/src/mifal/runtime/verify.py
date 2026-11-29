@@ -16,10 +16,11 @@ import logging
 import time
 from typing import Any
 
-from .. import prod_verify
+from .. import prod_verify, toggles_setup
 from ..prod import ProdBusy, ProdError, ProdService
 from ..schemas import RunError, RunRecord, StepRecord, StepStatus
 from ..smoke import run_smoke
+from ..toggles import load_prod
 from .deliver import RunFailure
 from .executor import ExecEnv
 from .paths import step_id
@@ -234,9 +235,18 @@ class VerifyExecutor:
 
     async def _outcome(self) -> None:
         step = self._begin(OUTCOME)
+        await self._check_toggles()
         self.info.phase = OUTCOME
         self._end(step, "succeeded", f"Verified: {self.info.sha[:7]} is live" + (f" as {self.info.release}" if self.info.release else ""))
         await self._finish("succeeded")
+
+    async def _check_toggles(self) -> None:
+        """Best effort: the deploy may have just made the toggle service reachable (issue #180)."""
+        try:
+            if load_prod(self.env.project) is not None:
+                await asyncio.to_thread(toggles_setup.check, self.env.project)
+        except Exception:  # noqa: BLE001 - never fails a verify run
+            log.exception("toggle setup check failed")
 
     async def _finish(self, status: str, failure: RunFailure | None = None) -> None:
         r = self.record

@@ -88,6 +88,7 @@ from .checks_runner import run_shell
 from .envcheck import classify_failure
 from .bus import Bus
 from .deliver import DeliverEnv, RunFailure, deliver, post_rerun_comment
+from .. import toggles_setup
 from .toggle_plan import apply_override, toggle_mode
 from .labels import (
     RISK_PREFIX,
@@ -1447,6 +1448,8 @@ class RunExecutor:
             else []
         )
         plan_ctx = self._plan_context(role)
+        if planner:
+            plan_ctx["toggle_unavailable"] = await self._toggle_block_reason()
         brief = build_brief(BriefContext(
             project=env.project, run=r, run_dir=self.run_dir, workflow=self.workflow, node=node, step=step, role=role,
             agent_body=meta.body if meta else "", issue=self._issue, worktree=self.worktree, reason=reason,
@@ -1527,6 +1530,10 @@ class RunExecutor:
                 plan, toggle_mode(self._issue_labels()), explorer.repo_name(self.env.project), self.record.ticket,
                 self._issue.title if self._issue is not None else "",
             )
+        blocked = await self._toggle_block_reason()
+        if blocked and plan.toggle is not None:  # no toggle until the service is connected (issue #180)
+            plan = apply_override(plan, "no", explorer.repo_name(self.env.project), self.record.ticket, "")
+            self._event("info", f"{step.node_name}: no feature toggle, {blocked}")
         self.redactor.write_text(step_dir / OUTPUT_MD, plan.plan_md)
         self.redactor.write_text(step_dir / PLANNER_JSON, plan.model_dump_json(indent=1))
         step.files.planner = PLANNER_JSON
@@ -1537,6 +1544,11 @@ class RunExecutor:
         return _PLANNER_OUTCOMES[plan.next]
 
     # ---- step: research --------------------------------------------------------------------
+
+    async def _toggle_block_reason(self) -> str | None:
+        """Why this repo's tickets get no toggle yet (its toggle service is not connected), else None."""
+        src = toggles_setup.Sources(self.env.project, self.env.engine, self.env.index, self.env.ports.github)
+        return await asyncio.to_thread(toggles_setup.planner_block_reason, src)
 
     def _issue_labels(self) -> list[str]:
         if self._issue is not None:
