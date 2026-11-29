@@ -53,10 +53,39 @@ Base path `/__mifal`. Every endpoint except `POST /session` requires `Authorizat
 
 `GET /api/toggles` (all services, reachable or not), `PUT /api/toggles/{repo}/{name}`, `GET /api/toggles/{repo}/{name}/history`, `GET|PUT /api/toggles/{repo}/testers`, `POST /api/toggles/{repo}/{name}/cleanup-ticket` (only for a toggle that has been `on` for 14 days or more; the ticket removes the toggle and the old code path). A service that cannot be reached is returned as `reachable: false` and does not fail the list.
 
+`GET /api/repos/{repo}/prod/toggles-setup` (the card's state), `POST .../toggles-setup` (the **Add feature toggle support** button), `POST .../toggles-setup/check` (**Check again**) and `POST .../toggles-setup/reveal` (`{which: "admin" | "smoke"}`: the one-click token copy, `Cache-Control: no-store`, refused once the service is connected). See the next section.
+
+## Adding toggle support to a service
+
+A service has toggles only when it hosts the `/__mifal/` contract. The **Feature toggles** card in the repo's **Production** section (Settings) gets it there and tracks the work until mifal can talk to the service in prod. Its state is worked out from what mifal can see each time. There is no stored "done" flag.
+
+| State | What mifal sees |
+|---|---|
+| **Not set up** | no `toggles` in `prod.yaml` and no setup ticket. The card shows the button. |
+| **Ticket open #N** | the setup ticket is open. The card shows its run state and links to it. |
+| **Merged, waiting for deploy** | the ticket closed with a merged PR, but no ok deploy in the release log (or verify run of the ticket) has that commit yet. |
+| **Deployed, cannot connect** | the commit is live, but the check fails: `401` (the admin token is not set in prod), `404` (the router is not mounted), or unreachable. The card shows the reason and what to do. |
+| **Connected** | `GET /__mifal/whoami` and `GET /__mifal/toggles` pass with the admin token. The service shows on the Toggles page and the card shows the toggle count. |
+
+A repo whose service already answers shows **Connected** straight away.
+
+**The button** (only in Not set up) looks at the repo read-only (`pyproject.toml`, `requirements.txt`): FastAPI + SQLAlchemy uses the reference module `contrib/toggles-fastapi/`; any other stack implements the contract from this page in its own language. It then:
+
+1. opens **one** setup ticket on the repo's default workflow, in **Ready**, with the marker `<!-- mifal:toggle-setup -->` and the label `mifal:toggle:no` (the setup is not behind a toggle). The criteria: the router mounted, the three tables through the repo's migrations, `is_on(request, name)` exported, a non-admin smoke user and `mint_session`, `MIFAL_ADMIN_TOKEN` / `MIFAL_SMOKE_TOKEN` / `MIFAL_TRUSTED_PROXIES` read from the environment and added to the deploy config with no values, a public `GET /api/features` that returns the names that are on for the caller (same IP rules) plus a small web helper if there is a frontend, tests that check every endpoint and error code, and docs;
+2. generates two random tokens into the repo's `.env` as `MIFAL_TOGGLES_<REPO>_ADMIN_TOKEN` and `MIFAL_TOGGLES_<REPO>_SMOKE_TOKEN` (mode 600, never rotated by a second click) and adds the names to `env_allow`. The tokens never go in the ticket, an API answer, a log or GitHub, except the copy action;
+3. fills `toggles:` in `prod.yaml` (`base_url` defaults to the prod `url`, plus the two env var names).
+
+The card then shows the prod step: set `MIFAL_ADMIN_TOKEN` and `MIFAL_SMOKE_TOKEN` in prod's environment (each has a copy button that fetches the value on click and never shows it), and set `MIFAL_TRUSTED_PROXIES`. Setting them is yours: mifal does not touch prod's environment. Clicking twice, or with a setup ticket open, opens no second ticket.
+
+**The planner rule.** While a repo is in any state before **Connected**, the planner gives its tickets **no toggle**, whatever the ticket form says. The plan says why ("feature toggles are being set up in #N"). It uses the same override as the ticket form's **No**, and nothing waits. The Coder brief no longer tells a feature ticket to add the contract.
+
+**Checks.** The check runs on **Check again**, after every verify run, and hourly with the `whoami` refresh. The result is cached for a minute.
+
 ## How agents use toggles
 
 - **Planner.** The structured plan has `toggle: {name, reason} | null`. A change to what users see or do gets a toggle named `<repo>-<ticket>-<slug>`; fixes, refactors and infra changes get `null`. The plan also has `migration` (true or false) and a one-line `migration_reason`.
 - **Ticket form override.** The "New ticket" dialog has **Behind a toggle**: Auto (the planner decides), Yes or No. Yes and No are stored as the issue label `mifal:toggle:yes` / `mifal:toggle:no`, and after planning the runtime forces the plan to match: No clears `toggle`, Yes fills in a name from the ticket when the planner gave none.
-- **Coder.** When the plan has a toggle, the Coder's brief says: put the new path behind `is_on(request, "<name>")` with the old path as the default; use the repo's toggle helper, or add the contract from `contrib/toggles-fastapi/` when the repo has none; register the toggle so the service creates it Off on deploy; write `smoke/tickets/<n>.spec.ts` for the new feature with the smoke fixtures (`docs/smoke.md`). Without a toggle in the plan the brief has no such section.
+- **Coder.** When the plan has a toggle, the Coder's brief says: put the new path behind `is_on(request, "<name>")` with the old path as the default; use the repo's toggle helper (adding the contract to a repo is the setup ticket's job, see "Adding toggle support to a service"); register the toggle so the service creates it Off on deploy; write `smoke/tickets/<n>.spec.ts` for the new feature with the smoke fixtures (`docs/smoke.md`). Without a toggle in the plan the brief has no such section.
 - **Code review.** The reviewer's brief checks that the toggle is used where planned, that the old path is still the default, and that the ticket's smoke test exists. A miss is a `blocking` finding.
+- **Until connected.** No toggle is planned for a repo whose toggle service is not connected (see above).
 - **Cleanup.** Turning the toggle on for good, and removing it and the old path, is a separate cleanup ticket (see above).

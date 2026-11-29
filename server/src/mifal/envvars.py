@@ -130,3 +130,25 @@ def env_candidates(project: Project) -> list[EnvCandidate]:
             suggested=note is not None, purpose=note.purpose if note else "", secret=note.secret if note else False,
         ))
     return out
+
+
+def set_missing(project: Project, values: dict[str, str]) -> list[str]:
+    """Append `NAME=value` lines to the repo's `.env` for the names it does not set yet (an existing value is never
+    changed). Written atomically, mode 600. Returns the names that were added."""
+    from .util import atomic_write
+
+    path = project.root / ".env"
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        text = ""
+    have = parse_dotenv(text)
+    added = [n for n in values if n not in have and _NAME_RE.match(n)]
+    if not added:
+        return []
+    if text and not text.endswith("\n"):
+        text += "\n"
+    text += "".join(f"{n}={values[n]}\n" for n in added)
+    atomic_write(path, text)
+    path.chmod(0o600)
+    return added
