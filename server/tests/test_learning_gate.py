@@ -17,7 +17,6 @@ from pydantic import ValidationError
 from mifal import brain, brain_index
 from mifal import settings as settings_mod
 from mifal.db import create_tables, make_engine
-from mifal.knowledge import KnowledgeStore
 from mifal.runtime import learning_gate, retro
 from mifal.runtime.agent_fake import FakeAgentRunner
 from mifal.runtime.bus import EventBus
@@ -263,7 +262,6 @@ async def test_retro_sends_a_failure_learning_and_drops_a_fake_one(project, tmp_
     assert "Real fact" in out and "dropped: evidence not found: Made up" in out
     stats = learning_gate.stats(brain.Vault(brain.brain_dir(ex.env.settings.brain_dir)), REPO)
     assert (stats.proposed, stats.dropped, stats.notes, stats.candidates) == (4, 2, 1, 1)
-    assert KnowledgeStore(project).list() == []
 
 
 @aio

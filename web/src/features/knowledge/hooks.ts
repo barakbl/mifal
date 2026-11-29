@@ -52,13 +52,18 @@ export function useBrainActions() {
   })
   const promote = useMutation({
     mutationFn: async () => {
-      const items = await api.promoteBrain(repo)
-      if (items.length === 0) return null
-      return api.openClaudeMdPr(repo)
+      try {
+        return await api.openClaudeMdPr(repo)
+      } catch (e) {
+        const reason = e instanceof HttpError && e.body && typeof e.body === 'object' ? (e.body as { reason?: string }).reason : undefined
+        // nothing_approved: no team notes CLAUDE.md lacks (pr_already_open is a real error with the PR link)
+        if (e instanceof HttpError && e.status === 409 && reason !== 'pr_already_open') return null
+        throw e
+      }
     },
     onSuccess: (res) => {
       if (res) toast.success('Pull request opened', { description: `#${res.pr.number} · ${res.items.length} ${res.items.length === 1 ? 'note' : 'notes'}` })
-      else toast.info('No team notes', { description: 'Mark a note team: true to promote it.' })
+      else toast.info('No team notes', { description: 'Mark a note as a team note and it will be offered once CLAUDE.md lacks it.' })
     },
     onError: (e) => toast.error('Could not open the pull request', { description: errMsg(e) }),
     onSettled: settle,

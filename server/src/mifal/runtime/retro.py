@@ -14,8 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
 
-from .. import brain
-from ..knowledge import KnowledgeStore
+from .. import brain, brain_index, claude_md
 from ..schemas import RetroLearning, RetroOutput, RetroRecord, RunRecord
 from ..settings import load_settings
 from ..util import utc_now_iso
@@ -394,12 +393,23 @@ def _gate(
         return learning_gate.Gated()
 
 
+def existing_titles(env: Any, vault: brain.Vault, repo: str | None) -> list[str]:
+    """Titles the retro must not repeat: the repo's brain notes and the CLAUDE.md headings of the main checkout."""
+    titles: list[str] = []
+    if repo and (vault.path / ".git").exists():
+        try:
+            titles += [n.title for n in brain_index.list_notes(vault, repo)]
+        except Exception:  # noqa: BLE001 - the list is a hint; the retro runs without it
+            log.exception("could not list the brain notes of %s", repo)
+    titles += claude_md.claude_md_titles(claude_md.read_claude_md(env.project.root))
+    return list(dict.fromkeys(titles))
+
+
 async def run_retro(executor: RunExecutor) -> None:
     """The retro of a finished run (awaitable; `schedule` runs it in the background)."""
     r, env = executor.record, executor.env
     paths: RuntimePaths = executor.paths
     retro_dir = paths.run_dir(r.ticket, r.seq) / RETRO_DIR
-    store = KnowledgeStore(env.project, env.bus.knowledge)
     redactor: Redactor = getattr(executor, "redactor", None) or default_redactor()
     if r.retro is None or r.retro.status != "running":
         r.retro = RetroRecord(status="running")
@@ -412,7 +422,7 @@ async def run_retro(executor: RunExecutor) -> None:
         vault = librarian.vault_of(env)
         repo = librarian.repo_name(env)
         candidates = _open_candidates(vault, repo) if gating and repo else []
-        brief = build_retro_brief(r, paths.run_dir(r.ticket, r.seq), store.existing_titles(), candidates)
+        brief = build_retro_brief(r, paths.run_dir(r.ticket, r.seq), existing_titles(env, vault, repo), candidates)
         redactor.write_text(retro_dir / PROMPT_MD, brief.system_prompt + "\n\n---\n\n" + brief.prompt)
         writer = TraceWriter(retro_dir, redactor)
         req = AgentRequest(

@@ -21,7 +21,6 @@ from mifal import profile as repo_profile
 from mifal.brain import Vault
 from mifal.checks import scan_checks
 from mifal.explorer import check_script
-from mifal.knowledge import KnowledgeStore
 from mifal.runtime import librarian, retro
 from mifal.runtime.baseline import BaselineService
 from mifal.runtime.checks_runner import ScriptCheckRunner
@@ -307,7 +306,7 @@ def test_allowed_env_values_are_redacted_everywhere(tmp_path, web_dist):
     with app_client(h.project, web_dist, runtime_factory=stub_factory()) as c:
         ticket = str(h.gh.state.issues[0].number)
         for url in (f"/api/repos/test/runs/{ticket}/1", f"/api/repos/test/runs?ticket={ticket}", "/api/repos/test/env",
-                    "/api/repos/test/knowledge", "/api/repos/test/profile"):
+                    "/api/repos/test/profile"):
             r = c.get(url)
             assert r.status_code == 200, (url, r.text)
             assert SECRET not in r.text and f"token={TOKEN}" not in r.text, url
@@ -315,17 +314,24 @@ def test_allowed_env_values_are_redacted_everywhere(tmp_path, web_dist):
         assert {e["name"] for e in env if e["allowed"]} == {"DEMO_CFG", "DEMO_TOKEN"}
 
 
-def test_agent_learnings_are_redacted_before_they_reach_the_inbox(project):
+def test_agent_learnings_are_redacted_before_they_reach_the_brain(project, tmp_path):
+    from mifal.brain import Vault
+    from mifal.runtime.redact import project_redactor
+
     (project.root / ".env").write_text(f"DEMO_CFG={SECRET}\n")
     save_repo_settings(project, RepoSettings(env_allow=["DEMO_CFG"]))
-    store = KnowledgeStore(project)
-    [item_id] = store.add_drafts([LearningDraft(title=f"Connect with {SECRET}", body_md=f"export DEMO_CFG={SECRET}")], None)
-    item = store.get(item_id)
-    assert SECRET not in item.title and SECRET not in item.body_md and "«redacted»" in item.body_md
+    vault = Vault(tmp_path / "brain")
+    entry = vault.write_raw(
+        "inbox", f"Connect with {SECRET}", f"export DEMO_CFG={SECRET}", repo="acme/widgets",
+        redactor=project_redactor(project),
+    )
+    assert SECRET not in entry.title and SECRET not in entry.body_md and "«redacted»" in entry.body_md
+    on_disk = "".join(p.read_text(encoding="utf-8") for p in (vault.path / "raw").rglob("*.md"))
+    assert SECRET not in on_disk
 
 
 # --------------------------------------------------------------------------------------------
-# 6. retro end to end: run → retro → pending item → API → (UI in e2e)
+# 6. retro end to end: run → retro → raw digest in the brain → API → (UI in e2e)
 # --------------------------------------------------------------------------------------------
 
 
@@ -347,7 +353,7 @@ def test_retro_end_to_end_with_the_fake_agent(tmp_path, web_dist):
     assert rec.retro.items == []
     retro_dir = h.paths.run_dir(str(n), 1) / "retro"
     assert (retro_dir / "prompt.md").is_file() and (retro_dir / "output.md").is_file()
-    assert KnowledgeStore(h.project).list() == []
+    assert not (h.project.mifal_dir / "knowledge").exists()
     vault = Vault(brain.brain_dir(""))
     raw = [e for e in vault.list_raw() if e.kind == "run"]
     assert len(raw) == 1 and "Learning from Speed up imports" in raw[0].body_md and "## Steps" in raw[0].body_md
@@ -355,8 +361,7 @@ def test_retro_end_to_end_with_the_fake_agent(tmp_path, web_dist):
     from api_helpers import app_client, stub_factory
 
     with app_client(h.project, web_dist, runtime_factory=stub_factory()) as c:
-        view = c.get("/api/repos/test/knowledge").json()
-        assert view["counts"]["pending"] == 0
+        assert c.get("/api/repos/test/knowledge").status_code == 404  # the item routes are gone
         run_view = c.get(f"/api/repos/test/runs/{n}/1").json()
         assert run_view["record"]["retro"]["status"] == "succeeded" and run_view["record"]["retro"]["items"] == []
 

@@ -15,10 +15,9 @@ from mifal import claude_memory as cm
 from mifal.brain import Vault
 from mifal.cli import app
 from mifal.config import load_project
-from mifal.knowledge import KnowledgeStore
 from mifal.runtime import engine as engine_mod
 from mifal.runtime import librarian
-from mifal.schemas import BrainApproveRequest, LearningDraft, RepoProfile, VerifiedCommand
+from mifal.schemas import BrainApproveRequest, RepoProfile, VerifiedCommand
 
 A, B = "acme/app", "globex/gadgets"
 
@@ -76,7 +75,6 @@ def test_scoped_approve_keeps_other_repos_deletions(vault: Vault) -> None:
 
 def test_migration_is_idempotent_and_never_touches_user_notes(vault: Vault, tmp_path: Path) -> None:
     project = load_project(tmp_path / "proj")
-    KnowledgeStore(project).add_drafts([LearningDraft(title="Use uv", body_md="Run `uv sync`.", destination="claude_md")], None)
     memdir = cm.memory_dir(project.root)
     memdir.mkdir(parents=True)
     (memdir / "mifal-deploys.md").write_text("---\nname: deploys\ntype: reference\n---\nDeploy from staging.\n", encoding="utf-8")
@@ -85,8 +83,8 @@ def test_migration_is_idempotent_and_never_touches_user_notes(vault: Vault, tmp_
     (memdir / "MEMORY.md").write_text("- [mine](my-own-note.md) — keep\n", encoding="utf-8")
 
     changes = brain_migration.migrate_brain(project, vault, A)
-    assert any("inbox" in c for c in changes) and any("memory note" in c for c in changes)
-    assert {e.kind for e in vault.list_raw()} >= {"inbox", "memory"}
+    assert any("memory note" in c for c in changes)
+    assert {e.kind for e in vault.list_raw()} >= {"memory"}
     index = (memdir / "MEMORY.md").read_text(encoding="utf-8")
     assert "- [mine](my-own-note.md) — keep" in index and index.count("brain") >= 1
     assert mine.read_text(encoding="utf-8") == "mine\n" and (memdir / "mifal-deploys.md").exists()
@@ -170,12 +168,3 @@ def test_search_cli_respects_the_repo_scope(vault: Vault) -> None:
     assert f"{a}.md" in res.output and f"{b}.md" not in res.output
     assert "index.db" not in res.output
     assert {h.id for h in brain_index.search(vault, "zebra")} >= {a, b}
-
-
-def test_promote_team_notes_feeds_the_claude_md_flow(tmp_path: Path) -> None:
-    project = load_project(tmp_path / "proj")
-    store = KnowledgeStore(project)
-    items = store.promote_team_notes([("Run tests with uv", "Use `uv run pytest`."), ("", "no title"), ("Empty", " ")])
-    assert [i.title for i in items] == ["Run tests with uv"]
-    assert items[0].status == "approved" and items[0].destination == "claude_md"
-    assert store.promote_team_notes([("Run tests with uv", "again")]) == []  # known titles are skipped

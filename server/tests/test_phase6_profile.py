@@ -549,26 +549,15 @@ def test_profile_status_rules():
 # ---- explorer: materialize ------------------------------------------------------------------
 
 
-class FakeStore:
-    calls: list = []
-
-    def __init__(self, project):
-        pass
-
-    def add_claude_md_draft(self, text, source):
-        FakeStore.calls.append(("claude_md", text, source))
-        return "k-claude"
-
-    def add_drafts(self, drafts, source, *, kind="learning"):
-        FakeStore.calls.append(("drafts", [d.title for d in drafts], source))
-        return [f"k-{i}" for i, _ in enumerate(drafts)]
+REPO = "acme/widgets"
 
 
 @pytest.fixture
-def fake_knowledge(monkeypatch):
-    FakeStore.calls = []
-    monkeypatch.setattr("mifal.knowledge.KnowledgeStore", FakeStore)
-    return FakeStore
+def brain_args(tmp_path):
+    from mifal.brain import Vault
+    from mifal.runtime.redact import Redactor
+
+    return Vault(tmp_path / "brain"), REPO, Redactor()
 
 
 def step_dir(tmp_path: Path) -> Path:
@@ -577,7 +566,7 @@ def step_dir(tmp_path: Path) -> Path:
     return d
 
 
-def test_materialize_full_with_verified_profile(proj, engine, tmp_path, fake_knowledge):
+def test_materialize_full_with_verified_profile(proj, engine, tmp_path, brain_args):
     root = tmp_path / "repo"
     make_repo(root)
     git = GitCli(root)
@@ -593,10 +582,18 @@ def test_materialize_full_with_verified_profile(proj, engine, tmp_path, fake_kno
     wt = tmp_path / "wt"
     wt.mkdir()
     verified = run(verify(proj, out, wt, ports(), {}, sd, 60))
-    res = materialize(proj, out, engine, sd, mode="full", verified=verified, base_branch="main", base_sha=sha, git=git)
+    res = materialize(
+        proj, out, engine, sd, mode="full", verified=verified, base_branch="main", base_sha=sha, git=git, brain=brain_args,
+    )
     assert res.workflow_id == "explored" and res.profile_status == "partial"
-    assert res.knowledge_items == ["k-claude", "k-0"]
-    assert fake_knowledge.calls[0][2].ticket == "explore" and fake_knowledge.calls[0][2].seq == 3
+    vault = brain_args[0]
+    assert len(res.knowledge_items) == 2 and all(i.startswith("inbox/") for i in res.knowledge_items)
+    raw = {e.title: e for e in vault.list_raw() if e.kind == "inbox"}
+    assert set(raw) == {"CLAUDE.md proposal", "Slow suite"}
+    proposal = raw["CLAUDE.md proposal"]
+    assert proposal.repo == REPO and "Proposed CLAUDE.md" in proposal.body_md and "team: true" in proposal.body_md
+    assert "# CLAUDE.md\n\nuse uv" in proposal.body_md and "explorer run 3" in proposal.body_md
+    assert "takes 6 min" in raw["Slow suite"].body_md and "explorer run 3" in raw["Slow suite"].body_md
     assert ".mifal/context/profile.json" in res.files and ".mifal/context/repo.md" in res.files
 
     prof = profile.load_profile(proj)
@@ -616,10 +613,10 @@ def test_materialize_full_with_verified_profile(proj, engine, tmp_path, fake_kno
     assert "Profile:** partial" in (sd / "output.md").read_text()
 
 
-def test_materialize_without_verified_is_unverified_and_survives_stub_knowledge(proj, engine, tmp_path):
-    # the real KnowledgeStore may still be a stub (NotImplementedError): materialize must not fail
+def test_materialize_without_a_brain_drops_the_knowledge_and_still_works(proj, engine, tmp_path):
     out = sample_out(claude_md="# hi", learnings=[LearningDraft(title="t", body_md="b")])
     res = materialize(proj, out, engine, step_dir(tmp_path))
+    assert res.knowledge_items == []
     assert res.profile_status == "unverified" and res.workflow_id == "explored"
     prof = profile.load_profile(proj)
     assert prof.status == "unverified" and prof.verified_at is None and prof.setup_fingerprint == ""
@@ -627,7 +624,7 @@ def test_materialize_without_verified_is_unverified_and_survives_stub_knowledge(
     assert not (proj.mifal_dir / "runtime").exists()
 
 
-def test_materialize_verify_mode_overwrites_in_place(proj, engine, tmp_path, fake_knowledge):
+def test_materialize_verify_mode_overwrites_in_place(proj, engine, tmp_path):
     first = materialize(proj, sample_out(), engine, step_dir(tmp_path))
     assert first.workflow_id == "explored"
     agents_before = sorted(p.name for p in proj.agents_dir.iterdir())

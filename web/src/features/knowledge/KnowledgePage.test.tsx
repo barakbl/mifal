@@ -15,7 +15,7 @@ vi.mock('@/lib/api/client', async (orig) => {
   return {
     ...mod,
     api: {
-      listRepos: vi.fn(), getBrain: vi.fn(), approveBrain: vi.fn(), rejectBrain: vi.fn(), updateBrain: vi.fn(), promoteBrain: vi.fn(),
+      listRepos: vi.fn(), getBrain: vi.fn(), approveBrain: vi.fn(), rejectBrain: vi.fn(), updateBrain: vi.fn(),
       getProfile: vi.fn(), listEnvCandidates: vi.fn(), openClaudeMdPr: vi.fn(), explore: vi.fn(),
     },
   }
@@ -246,12 +246,20 @@ describe('Knowledge page: the notes', () => {
 
   it('promotes team notes to CLAUDE.md through one pull request', async () => {
     const user = userEvent.setup()
-    m.promoteBrain.mockResolvedValue([{ id: 'k1' }])
-    m.openClaudeMdPr.mockResolvedValue({ pr: { number: 7, url: 'u' }, items: ['k1'] })
+    m.openClaudeMdPr.mockResolvedValue({ pr: { number: 7, url: 'u' }, items: ['Ship rules'] })
     renderPage(view([], { notes }))
     await user.click(await screen.findByTestId('promote-team'))
     await waitFor(() => expect(m.openClaudeMdPr).toHaveBeenCalledTimes(1))
     expect(toast.success).toHaveBeenCalledWith('Pull request opened', expect.anything())
+  })
+
+  it('says so when no team note is missing from CLAUDE.md (409)', async () => {
+    const user = userEvent.setup()
+    m.openClaudeMdPr.mockRejectedValue(new HttpError(409, 'No team notes that CLAUDE.md does not have yet', 'nothing_approved'))
+    renderPage(view([], { notes }))
+    await user.click(await screen.findByTestId('promote-team'))
+    await waitFor(() => expect(toast.info).toHaveBeenCalledWith('No team notes', expect.anything()))
+    expect(toast.success).not.toHaveBeenCalled()
   })
 
   it('lists lint problems', async () => {

@@ -13,7 +13,7 @@ import type {
   ActiveSkill, ApproveSkillRequest, Skill, SkillChatType, SkillDetail, SkillRule, SkillRuleEntry, SkillHubSearch, SkillImportPreview, SkillImportRequest, SkillImportResult, SkillSource, SkillUpdatePreview, SkillUpdateStatus, SkillUsageReport, UpdateSkillRequest,
   WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo,
   DashboardParams, DashboardResponse,
-  BrainApproveRequest, BrainView, EntryHit, EnvCandidate, ExploreRequest, KnowledgeItem, KnowledgePrResult, KnowledgeView, LogsParams, LogsView, RepoProfileView, UpdateKnowledgeRequest,
+  BrainApproveRequest, BrainView, EntryHit, EnvCandidate, ExploreRequest, KnowledgePrResult, LogsParams, LogsView, RepoProfileView,
   CleanupTicket, HistoryEntry, TestersView, Tester, ToggleState, ToggleView, TogglesView,
 } from './types'
 
@@ -268,18 +268,11 @@ export const api = {
   createCleanupTicket: (repo: string, name: string) =>
     req<CleanupTicket>('POST', `/api/toggles/${enc(repo)}/${enc(name)}/cleanup-ticket`),
   getEntry: (repo: string, ref: string) => req<EntryHit>('GET', r(repo, `/entries/${encodeURIComponent(ref)}`)),
-  getKnowledge: (repo: string) => req<KnowledgeView>('GET', r(repo, '/knowledge')),
-  /** 409 wrong_status */
-  updateKnowledge: (repo: string, id: string, body: UpdateKnowledgeRequest) =>
-    req<KnowledgeItem>('PATCH', r(repo, `/knowledge/${enc(id)}`), body),
-  approveKnowledge: (repo: string, id: string) => req<KnowledgeItem>('POST', r(repo, `/knowledge/${enc(id)}/approve`)),
-  rejectKnowledge: (repo: string, id: string) => req<KnowledgeItem>('POST', r(repo, `/knowledge/${enc(id)}/reject`)),
-  /** 409 nothing_approved; 502 git/GitHub failure */
   getBrain: (repo: string) => req<BrainView>('GET', r(repo, '/brain')),
   approveBrain: (repo: string, body: BrainApproveRequest) => req<BrainView>('POST', r(repo, '/brain/approve'), body),
   rejectBrain: (repo: string) => req<BrainView>('POST', r(repo, '/brain/reject'), { accepted: [], reasons: {} }),
   updateBrain: (repo: string) => req<{ started: boolean; reason?: string | null }>('POST', r(repo, '/brain/update')),
-  promoteBrain: (repo: string) => req<KnowledgeItem[]>('POST', r(repo, '/brain/promote')),
+  /** 409 nothing_approved (no team notes CLAUDE.md lacks); 502 git/GitHub failure */
   openClaudeMdPr: (repo: string) => req<KnowledgePrResult>('POST', r(repo, '/knowledge/claude-md/pr')),
   /** the Markdown research document of a finished deep-research run (404 when there is none) */
   getResearch: async (repo: string, ticket: string, seq: number): Promise<string> => {

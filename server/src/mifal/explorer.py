@@ -36,7 +36,6 @@ from .runtime.paths import EXPLORE_TICKET, RuntimePaths, slugify
 from .schemas import (
     ExploreResult,
     ExplorerOutput,
-    KnowledgeSource,
     RepoProfile,
     RunRef,
     VerifiedCommand,
@@ -48,8 +47,10 @@ from .util import atomic_write, iso
 from .workflows import WorkflowStore
 
 if TYPE_CHECKING:  # pragma: no cover
+    from .brain import Vault
     from .runtime.brief import Brief
     from .runtime.ports import Git, Ports
+    from .runtime.redact import Redactor
 
 log = logging.getLogger("mifal.explorer")
 
@@ -306,6 +307,7 @@ def explorer_brief(project: Project, mode: ExploreMode = "full", previous: RepoP
     """System prompt = explorer agent body; prompt = cheap repo facts + task + output contract.
 
     `mode="verify"` re-checks the commands of `previous` (the existing profile) instead of exploring from scratch."""
+    from .brain import Vault
     from .runtime.brief import Brief
 
     _, body = _split_frontmatter(_agent_text(project, EXPLORER_AGENT))
@@ -564,12 +566,12 @@ _EXIT_CODE_RE = re.compile(r"exit code (\d+)")
 _COMMAND_KINDS = profile_mod.KINDS
 
 
-def _step_source(step_dir: Path) -> KnowledgeSource | None:
-    """The explore run/step a step folder belongs to (`.../explore/runs/<seq>/steps/<step>`)."""
+def _step_run(step_dir: Path) -> RunRef | None:
+    """The explore run a step folder belongs to (`.../explore/runs/<seq>/steps/<step>`)."""
     seq = step_dir.parent.parent.name
     if not seq.isdigit():
         return None
-    return KnowledgeSource(ticket=EXPLORE_TICKET, seq=int(seq), step=step_dir.name, node_name="Explore")
+    return RunRef(ticket=EXPLORE_TICKET, seq=int(seq))
 
 
 def _tail(text: str, limit: int = _OUTPUT_TAIL) -> str:
@@ -757,42 +759,57 @@ def _build_profile(
             prof.setup_fingerprint = profile_mod.setup_fingerprint(git, ref, prof.setup_files)
         except Exception as exc:  # noqa: BLE001 - an unknown ref leaves the fingerprint unknown
             log.warning("could not fingerprint setup files at %s: %s", ref, exc)
-    source = _step_source(step_dir)
-    if source is not None:
-        prof.explore_run = RunRef(ticket=source.ticket, seq=source.seq)
+    run = _step_run(step_dir)
+    if run is not None:
+        prof.explore_run = run
     return prof
 
 
-def _knowledge(project: Project, out: ExplorerOutput, step_dir: Path) -> list[str]:
-    """Pending knowledge items for the CLAUDE.md draft and the learnings; [] when the store is unavailable."""
-    ids: list[str] = []
-    if not (out.claude_md.strip() or out.learnings):
-        return ids
-    try:
-        from .knowledge import KnowledgeStore
+CLAUDE_MD_PROPOSAL_TITLE = "CLAUDE.md proposal"
+_CLAUDE_MD_PROPOSAL_INTRO = (
+    "Proposed CLAUDE.md (turn its parts into notes; set team: true for the parts that belong in CLAUDE.md)"
+)
+_MAX_LEARNINGS = 10
+_CLAUDE_MD_MAX = 24000
 
-        store = KnowledgeStore(project)
-        source = _step_source(step_dir)
+
+def _knowledge(
+    out: ExplorerOutput, step_dir: Path, vault: Vault | None, repo: str | None, redactor: Redactor | None,
+) -> list[str]:
+    """Raw brain entries (redacted) for the CLAUDE.md draft and the learnings; the ids written. With no vault or repo
+    the output is logged and dropped: [] (the caller wakes the librarian)."""
+    if not (out.claude_md.strip() or out.learnings):
+        return []
+    if vault is None or not repo:
+        log.info("dropping the explorer knowledge: no brain for this repo")
+        return []
+    ids: list[str] = []
+    try:
+        run = _step_run(step_dir)
+        origin = f"explorer run {run.seq}" if run is not None else "explorer run"
         if out.claude_md.strip():
-            item = store.add_claude_md_draft(out.claude_md, source)
-            if item:
-                ids.append(item)
-        if out.learnings:
-            ids.extend(store.add_drafts(list(out.learnings), source))
+            body = f"{_CLAUDE_MD_PROPOSAL_INTRO}\n\n{out.claude_md.strip()[:_CLAUDE_MD_MAX]}\n\nSource: {origin}"
+            ids.append(vault.write_raw("inbox", CLAUDE_MD_PROPOSAL_TITLE, body, repo=repo, redactor=redactor).id)
+        for d in list(out.learnings)[:_MAX_LEARNINGS]:
+            if not d.title.strip() or not d.body_md.strip():
+                continue
+            where = f"destination: {d.destination}" + (f", section: {d.section}" if d.section else "")
+            body = f"{d.body_md.strip()}\n\n({where})\n\nSource: {origin}"
+            ids.append(vault.write_raw("inbox", d.title.strip()[:120], body, repo=repo, redactor=redactor).id)
     except Exception as exc:  # noqa: BLE001 - knowledge must never fail an explore
-        log.warning("could not store explorer knowledge items: %s", exc)
+        log.warning("could not write the explorer knowledge: %s", exc)
     return ids
 
 
 def materialize(
     project: Project, out: ExplorerOutput, engine: Engine, step_dir: Path, *, mode: ExploreMode = "full",
     verified: list[VerifiedCommand] | None = None, base_branch: str | None = None, base_sha: str | None = None,
-    git: "Git | None" = None,
+    git: "Git | None" = None, brain: tuple[Vault, str, Redactor] | None = None,
 ) -> ExploreResult:
     """Write everything described in docs/repo-knowledge.md §2 (and docs/phase2.md §9).
 
     Always: `context/profile.json` (fingerprinted when `git` and a base are given), the check scripts and the
-    knowledge items. In verify mode the profile's scripts are overwritten in place (old copies in
+    raw brain entries (`brain` = vault, repo, redactor; None drops them). In verify mode the profile's scripts are overwritten in place (old copies in
     `.mifal/checks/.history/`) and nothing else is written. In full mode also `context/repo.md`, tailored agents
     and a new INACTIVE workflow `explored` (deduped) with check nodes by `check_kind`; nothing is ever activated."""
     store = WorkflowStore(project)
@@ -821,7 +838,8 @@ def materialize(
     written.append(profile_mod.profile_path(project))
 
     # 4. knowledge items
-    knowledge_items = _knowledge(project, out, step_dir)
+    vault, brain_repo, redactor = brain if brain is not None else (None, None, None)
+    knowledge_items = _knowledge(out, step_dir, vault, brain_repo, redactor)
 
     wf_id: str | None = None
     chain = [(k, paths[k]) for k in _CHAIN_KINDS if k in paths]

@@ -1,22 +1,30 @@
-"""One-time migration into the brain (docs/brain.md §10, marker `.mifal/.migrations/brain`).
+"""One-time migrations into the brain (docs/brain.md §10).
 
-The Knowledge inbox items and the `mifal-*.md` Claude memory notes become raw entries; MEMORY.md gets one pointer line
-(the user's own notes are never edited or deleted); `how-to-run.md` is generated for a repo with a profile.
+`migrate_brain` (marker `.mifal/.migrations/brain`): the `mifal-*.md` Claude memory notes become raw entries; MEMORY.md
+gets one pointer line (the user's own notes are never edited or deleted); `how-to-run.md` is generated for a repo with
+a profile.
+`migrate_inbox` (marker `.mifal/.migrations/brain-inbox`): the items still in the old Knowledge inbox
+(`.mifal/knowledge/items/`) become raw entries, then the folder is backed up and deleted.
 """
 
 from __future__ import annotations
 
+import json
 import logging
+import shutil
+from datetime import datetime, timezone
+from pathlib import Path
 
 from . import claude_memory
 from . import profile as profile_mod
-from .brain import Vault, make_note, split_frontmatter
+from .brain import Vault, make_note, slug, split_frontmatter
 from .config import Project
-from .knowledge import KnowledgeStore
 from .runtime.redact import project_redactor
 
 log = logging.getLogger("mifal.brain")
 MARKER = "brain"
+INBOX_MARKER = "brain-inbox"
+_OPEN_STATUSES = ("pending", "approved")
 
 
 def migrate_brain(project: Project, vault: Vault, repo: str) -> list[str]:
@@ -27,16 +35,6 @@ def migrate_brain(project: Project, vault: Vault, repo: str) -> list[str]:
     changes: list[str] = []
     vault.ensure()
     redactor = project_redactor(project)  # allowed .env values never reach raw/ (docs/brain.md)
-    for item in KnowledgeStore(project).list():
-        if item.status == "rejected":
-            continue
-        if (vault.path / "raw" / "inbox" / f"{item.id}.md").exists():
-            continue
-        vault.write_raw(
-            "inbox", item.title, f"{item.body_md}\n\n(destination: {item.destination}, status: {item.status})",
-            repo=repo, stem=item.id, redactor=redactor,
-        )
-        changes.append(f"inbox item {item.id} -> raw/inbox")
     folder = claude_memory.memory_dir(project.root)
     for path in sorted(folder.glob("mifal-*.md")) if folder.is_dir() else []:
         if (vault.path / "raw" / "memory" / f"{path.stem}.md").exists():
@@ -55,4 +53,77 @@ def migrate_brain(project: Project, vault: Vault, repo: str) -> list[str]:
         changes.append("how-to-run.md")
     marker.parent.mkdir(parents=True, exist_ok=True)
     marker.write_text(make_note({"migrated": True}, "brain migration done"), encoding="utf-8")
+    return changes
+
+
+def _items_dir(project: Project) -> Path:
+    return project.mifal_dir / "knowledge" / "items"
+
+
+def _read_items(project: Project) -> tuple[list[dict], int]:
+    """(readable items of the old inbox as plain dicts, number of unreadable files)."""
+    folder = _items_dir(project)
+    items: list[dict] = []
+    unreadable = 0
+    for path in sorted(folder.glob("k*.json")) if folder.is_dir() else []:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict) or not isinstance(data.get("id"), str) or not isinstance(data.get("title"), str):
+                raise ValueError("not an inbox item")
+            items.append(data)
+        except (OSError, ValueError):
+            log.warning("unreadable knowledge item %s", path.name)
+            unreadable += 1
+    return items, unreadable
+
+
+def _raw_exists(vault: Vault, item_id: str) -> bool:
+    return (vault.path / "raw" / "inbox" / f"{slug(item_id, 100)}.md").exists()
+
+
+def migrate_inbox(project: Project, vault: Vault, repo: str) -> list[str]:
+    """Idempotent; returns what changed. Pending and approved items without a `raw/inbox/<id>.md` get one (rejected,
+    applied and failed ones are skipped). Only after every one of them has its raw file is the folder copied under
+    `.mifal/backups/` and deleted; the marker is written last, so a failed run is retried."""
+    marker = project.mifal_dir / ".migrations" / INBOX_MARKER
+    if marker.exists():
+        return []
+    changes: list[str] = []
+    folder = _items_dir(project)
+    if folder.is_dir():
+        items, unreadable = _read_items(project)
+        open_items = [i for i in items if i.get("status") in _OPEN_STATUSES]
+        if open_items:
+            vault.ensure()
+        redactor = project_redactor(project)  # allowed .env values never reach raw/ (docs/brain.md)
+        for item in open_items:
+            if _raw_exists(vault, item["id"]):
+                continue
+            body = str(item.get("body_md") or "")
+            vault.write_raw(
+                "inbox", item["title"], f"{body}\n\n(destination: {item.get('destination')}, status: {item.get('status')})",
+                repo=repo, stem=item["id"], redactor=redactor,
+            )
+            changes.append(f"inbox item {item['id']} -> raw/inbox")
+        if unreadable or not all(_raw_exists(vault, i["id"]) for i in open_items):
+            log.warning("the knowledge inbox was not fully copied; its folder is kept")
+            return changes
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+        backup = project.mifal_dir / "backups" / f"knowledge-items-{stamp}"
+        n = 1
+        while backup.exists():
+            n += 1
+            backup = project.mifal_dir / "backups" / f"knowledge-items-{stamp}-{n}"
+        backup.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(folder, backup)
+        if sorted(p.name for p in backup.iterdir()) != sorted(p.name for p in folder.iterdir()):
+            raise OSError(f"the backup {backup} is incomplete; the knowledge inbox folder is kept")
+        shutil.rmtree(folder)
+        try:
+            folder.parent.rmdir()  # `.mifal/knowledge/` when nothing else is in it
+        except OSError:
+            pass
+        changes.append(f"inbox folder backed up to {backup.name} and removed")
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(make_note({"migrated": True}, "brain inbox migration done"), encoding="utf-8")
     return changes

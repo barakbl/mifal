@@ -327,7 +327,7 @@ CLAUDE_MD_SECTIONS: tuple[str, ...] = ("Commands", "Testing", "Setup", "Layout",
 
 
 class LearningDraft(BaseModel):
-    """A reusable fact an agent proposes (explorer / repairer / retro). Becomes a pending KnowledgeItem."""
+    """A reusable fact an agent proposes (explorer / repairer / retro). Becomes a raw brain entry for the librarian."""
 
     title: str = Field(..., min_length=1, max_length=120)
     body_md: str = Field(..., min_length=1, max_length=8000)
@@ -495,73 +495,16 @@ class RetroRecord(BaseModel):
 
     status: Literal["running", "succeeded", "failed", "skipped"]
     cost_usd: float = 0.0
-    items: list[str] = Field(default_factory=list)  # KnowledgeItem ids created
+    items: list[str] = Field(default_factory=list)  # raw brain entry ids created
     error: str | None = None
     finished_at: str | None = None
 
 
-# ---- phase 6: knowledge items, env candidates (docs/repo-knowledge.md §8, §9) ------------------------
-
-KnowledgeKind = Literal["learning", "claude_md_draft"]
-KnowledgeStatus = Literal["pending", "approved", "rejected", "applied", "failed"]
-
-
-class KnowledgeSource(BaseModel):
-    ticket: str  # "174" | "explore"
-    seq: int
-    step: str | None = None
-    node_name: str | None = None
-    issue_title: str | None = None
-
-
-class KnowledgeItem(BaseModel):
-    schema_version: Literal[1] = 1
-    id: str  # "k20261122T153000-ab12"
-    kind: KnowledgeKind = "learning"
-    title: str = Field(..., min_length=1, max_length=120)
-    body_md: str = Field(..., min_length=1, max_length=24000)  # learnings ≤ 8000 (enforced on update)
-    suggested_destination: KnowledgeDestination
-    destination: KnowledgeDestination
-    section: str | None = Field(None, max_length=60)
-    memory_type: MemoryType = "project"
-    name: str  # memory file slug (kebab-case), derived from the title
-    description: str = Field("", max_length=200)
-    status: KnowledgeStatus = "pending"
-    created_at: str
-    decided_at: str | None = None
-    applied_at: str | None = None
-    applied_ref: str | None = None  # memory file name, or the PR url
-    pr: PrRef | None = None
-    error: str | None = None
-    source: KnowledgeSource | None = None
-
-
-class UpdateKnowledgeRequest(BaseModel):
-    title: str | None = Field(None, min_length=1, max_length=120)
-    body_md: str | None = Field(None, min_length=1, max_length=24000)
-    destination: KnowledgeDestination | None = None
-    section: str | None = Field(None, max_length=60)
-    memory_type: MemoryType | None = None
-
-
-class KnowledgeCounts(BaseModel):
-    pending: int = 0
-    approved: int = 0  # approved claude_md items waiting for a PR
-    applied: int = 0
-
-
-class KnowledgeView(BaseModel):
-    items: list[KnowledgeItem]
-    counts: KnowledgeCounts
-    claude_md_exists: bool
-    claude_md_pr: PrRef | None = None  # newest open mifal/knowledge-* PR
-    memory_dir: str  # where approved memory notes go (display only)
-    repo_public: bool | None = None  # None = unknown (no GitHub)
-
+# ---- phase 6: CLAUDE.md PR result, env candidates (docs/repo-knowledge.md §8, §9) ------------------------
 
 class KnowledgePrResult(BaseModel):
     pr: PrRef
-    items: list[str]
+    items: list[str]  # titles of the team notes added
 
 
 class EnvCandidate(BaseModel):
