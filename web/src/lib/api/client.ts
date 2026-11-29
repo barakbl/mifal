@@ -1,7 +1,7 @@
 // SHARED CONTRACT — thin typed fetch client. Query keys: see `qk` below. Phase 3: repo-scoped calls take `repo` first.
 import type {
   AddRepoRequest, AddRepoResult, AgentDetail, AgentSummary, Board, CheckDetail, CheckSummary,
-  ChatStatus, DoctorReport, GlobalSettings, ProdActionResult, ProdSetupApplyRequest, ProdSetupApplyResult, ProdSetupChatRequest, ProdSetupChatResponse, ProdStatus, UpdateState, IssueDetail, MoveIssueRequest, PathCompletion,
+  ChatStatus, DoctorReport, GlobalSettings, ProdActionResult, ProdSetupApplyRequest, ProdSetupApplyResult, ProdSetupChatRequest, ProdSetupChatResponse, ProdStatus, SmokeCardStatus, SmokeRunState, SmokeSetupResult, UpdateState, IssueDetail, MoveIssueRequest, PathCompletion,
   PathInspection, RepoList, RepoSettings, RepoSettingsView, RepoSummary, RetryRequest, RunDetail, RunEvent, RunSummary,
   MergeRules, MergeRunResult, ProdVerifyMode, ProdVerifySettings, RuntimeStatus, StepDetail, TracePage, UpdateRepoRequest,
   ClaimIssueRequest, CreateWorkflowRequest, CreateWorkflowTypeRequest, PublishRequest, SetActiveVersionRequest,
@@ -236,6 +236,12 @@ export const api = {
   getDoctor: (repo: string) => req<DoctorReport>('GET', r(repo, '/doctor')),
   /** production verify (docs/prod.md): setup state, live release, release log */
   getProd: (repo: string) => req<ProdStatus>('GET', r(repo, '/prod')),
+  getSmoke: (repo: string) => req<SmokeCardStatus>('GET', r(repo, '/prod/smoke')),
+  smokeSetup: (repo: string) => req<SmokeSetupResult>('POST', r(repo, '/prod/smoke/setup')),
+  smokeRun: (repo: string) => req<{ id: string }>('POST', r(repo, '/prod/smoke/run')),
+  getSmokeRun: (repo: string, id: string) => req<SmokeRunState>('GET', r(repo, `/prod/smoke/runs/${enc(id)}`)),
+  smokeRunFileUrl: (repo: string, id: string, name: string) =>
+    r(repo, `/prod/smoke/runs/${enc(id)}/files/${name.split('/').map(enc).join('/')}`),
   prodDryRun: (repo: string, sha: string) => req<ProdActionResult>('POST', r(repo, '/prod/dry-run'), { sha }),
   prodSetupChat: (repo: string, body: ProdSetupChatRequest) => req<ProdSetupChatResponse>('POST', r(repo, '/prod/setup/chat'), body),
   prodSetupApply: (repo: string, body: ProdSetupApplyRequest) => req<ProdSetupApplyResult>('POST', r(repo, '/prod/setup/apply'), body),
@@ -333,6 +339,8 @@ export const qk = {
   settings: (repo: string) => ['repo', repo, 'settings'] as const,
   doctor: (repo: string) => ['repo', repo, 'doctor'] as const,
   prod: (repo: string) => ['repo', repo, 'prod'] as const,
+  smoke: (repo: string) => ['repo', repo, 'prod', 'smoke'] as const,
+  smokeRun: (repo: string, id: string) => ['repo', repo, 'prod', 'smoke', 'run', id] as const,
   issue: (repo: string, n: number) => ['repo', repo, 'issue', n] as const,
   /** prefix of every runs list of a repo */
   runsAll: (repo: string) => ['repo', repo, 'runs'] as const,

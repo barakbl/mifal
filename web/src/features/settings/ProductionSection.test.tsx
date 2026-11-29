@@ -9,7 +9,7 @@ import { ProductionSection } from './ProductionSection'
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { getProd: vi.fn(), prodDryRun: vi.fn(), prodRestore: vi.fn(), prodSetupChat: vi.fn(), prodSetupApply: vi.fn() } }
+  return { ...mod, api: { getProd: vi.fn(), prodDryRun: vi.fn(), prodRestore: vi.fn(), prodSetupChat: vi.fn(), prodSetupApply: vi.fn(), getGlobalSettings: vi.fn() } }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -129,5 +129,25 @@ describe('ProductionSection', () => {
     m.getProd.mockResolvedValue({ ...OK, current: { ...OK.current!, status: 'failed' }, history: [] })
     renderIt()
     expect(await screen.findByTestId('prod-restore-open')).toBeDisabled()
+  })
+
+  it('shows the Smoke tests card only while the toggle is on', async () => {
+    m.getProd.mockResolvedValue(OK)
+    m.getGlobalSettings.mockResolvedValue({ smoke_card: false })
+    renderIt()
+    await screen.findByTestId('prod-history')
+    await waitFor(() => expect(m.getGlobalSettings).toHaveBeenCalled())
+    expect(screen.queryByTestId('smoke-card')).toBeNull()
+  })
+
+  it('shows the Smoke tests card when the toggle is on', async () => {
+    m.getProd.mockResolvedValue(OK)
+    m.getGlobalSettings.mockResolvedValue({ smoke_card: true })
+    ;(api as unknown as Record<string, ReturnType<typeof vi.fn>>).getSmoke = vi.fn().mockResolvedValue({
+      state: 'none', api_checks: 0, flows: 0, ticket_specs: 0, error: null, branch: 'main', prod_url_missing: false,
+      setup_ticket: null, setup_ticket_url: null, last_run: null, running_run: null,
+    })
+    renderIt()
+    expect(await screen.findByTestId('smoke-card')).toBeInTheDocument()
   })
 })

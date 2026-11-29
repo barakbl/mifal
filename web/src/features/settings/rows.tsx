@@ -431,6 +431,30 @@ export function FollowUpsChatRow({ values, set }: { values: FormValues; set: (k:
   )
 }
 
+const SMOKE_CARD_HELP =
+  'The Smoke tests card in Settings → Production: what the repo\'s smoke suite covers, a button that opens a ticket to write it, and Run smoke now. Off hides the card (toggle mifal-181-smoke-card).'
+
+/** Global on/off switch of the Smoke tests card. */
+export function SmokeCardRow({ values, set }: { values: FormValues; set: (k: string, v: string) => void }) {
+  const f = useFieldIds()
+  const on = values.smoke_card === 'on'
+  return (
+    <SettingRow label="Production: smoke tests card" htmlFor={f.id} descId={f.descId} testId="row-smoke-card" help={SMOKE_CARD_HELP}>
+      <div className="flex h-10 items-center gap-2.5 md:h-9">
+        <Switch
+          id={f.id}
+          data-testid="settings-smoke-card"
+          aria-label="Production: smoke tests card"
+          aria-describedby={describedBy(f.descId, true, false)}
+          checked={on}
+          onCheckedChange={(next) => set('smoke_card', next ? 'on' : 'off')}
+        />
+        <span className="text-sm text-muted-foreground">{on ? 'On' : 'Off'}</span>
+      </div>
+    </SettingRow>
+  )
+}
+
 const UMBRELLAS_HELP =
   'Umbrella issues (an issue with sub-issues) never run. Ready on one queues its sub-tickets, it shows as Tracking, its checklist ticks as they close and it closes with a summary when all are closed. Off treats umbrellas as plain issues (toggle mifal-167-umbrellas).'
 

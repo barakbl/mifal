@@ -7,6 +7,8 @@ from typing import Annotated, Any, Literal, Union
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .smoke.models import SmokeReport
+
 NodeType = Literal["start", "agent", "check", "join", "end", "research", "review", "prod_verify"]
 #: phase 5 (docs/research-review.md): research / ask (planner), no_changes (coder), answered (review)
 Outcome = Literal["done", "pass", "fail", "research", "ask", "no_changes", "answered", "deep"]
@@ -1528,6 +1530,9 @@ class GlobalSettings(BaseModel):
     #: feature toggle `mifal-157-followups-chat` (docs/phase2.md, Follow-ups): a chat panel and the built-in "Top 5
     #: worth doing" skill on the Follow-ups page. Off (default): no panel, the route answers 404
     followups_chat: bool = False
+    #: feature toggle `mifal-181-smoke-card` (docs/smoke.md, "Getting a suite"): the Smoke tests card in Settings →
+    #: Production (status, "Create smoke tests" ticket, run now). Off (default): no card and the routes answer 404
+    smoke_card: bool = False
     #: feature toggle `mifal-167-umbrellas` (docs/workflows.md, "Umbrellas"): umbrella issues get a Tracking state, ticked
     #: checklists and an automatic close with a summary. Off (default): umbrellas are plain issues
     umbrellas: bool = False
@@ -2678,6 +2683,64 @@ class ProdStatus(BaseModel):
     setup_steps: list[str] = Field(default_factory=list)
     current: ProdResult | None = None
     history: list[ProdRelease] = Field(default_factory=list)
+
+
+class SmokeLastRun(BaseModel):
+    """The newest smoke result: a verify run's smoke step, or a manual run (smoke_card.py)."""
+
+    source: Literal["verify", "manual"]
+    at: str
+    ok: bool
+    passed: int = 0
+    failed: int = 0
+    total: int = 0
+    error: str | None = None
+    #: a verify run's step (the run page's Smoke tab) ...
+    ticket: str | None = None
+    seq: int | None = None
+    step: str | None = None
+    #: ... or a manual run's id (`GET /smoke/runs/{id}`)
+    run_id: str | None = None
+
+
+class SmokeStatus(BaseModel):
+    """`GET /prod/smoke`: what the repo's default branch holds under `smoke/`."""
+
+    state: Literal["none", "suite", "invalid"]
+    api_checks: int = 0
+    flows: int = 0
+    ticket_specs: int = 0
+    #: the loader's error text (`invalid`)
+    error: str | None = None
+    branch: str = ""
+    #: prod.yaml has no usable URL, so smoke cannot run
+    prod_url_missing: bool = False
+    setup_ticket: int | None = None
+    setup_ticket_url: str | None = None
+    last_run: SmokeLastRun | None = None
+    #: id of the manual run in progress, if any
+    running_run: str | None = None
+
+
+class SmokeSetupResult(BaseModel):
+    number: int
+    url: str = ""
+    #: False: a smoke-setup ticket was already open, nothing new was created
+    created: bool = True
+
+
+class SmokeRunStarted(BaseModel):
+    id: str
+
+
+class SmokeRunState(BaseModel):
+    id: str
+    status: Literal["running", "done", "error"]
+    started_at: str | None = None
+    finished_at: str | None = None
+    ok: bool = False
+    error: str | None = None
+    report: SmokeReport | None = None
 
 
 class ProdSetupItem(BaseModel):

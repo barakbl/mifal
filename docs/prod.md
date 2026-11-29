@@ -102,7 +102,7 @@ Deploy and rollback are not started from the UI; `ProdService` (`server/src/mifa
 
 ## After merge: the verify run
 
-Prod verify runs after every merge. It deploys the merged commit, smoke-tests prod and only then is the task Done.
+Prod verify runs after every merge. (To get a smoke suite for it, see [Getting a suite](smoke.md#getting-a-suite).) It deploys the merged commit, smoke-tests prod and only then is the task Done.
 
 **The Prod verify node.** The workflow editor has an **After merge** section below the End node. It holds one **Prod verify**
 node: it has no connections and sits outside the flow. Its settings:

@@ -1,6 +1,6 @@
 # Smoke runner
 
-`mifal smoke` checks a deployed service from this machine: the main API responses, headless happy flows and the extra tests a ticket brings. It is runtime code (`server/src/mifal/smoke/`, `run_smoke()`), not an agent tool. Agents get no browser. No workflow node runs smoke yet: a caller calls `run_smoke()`, creates the step and sets `files.smoke = "smoke.json"`.
+`mifal smoke` checks a deployed service from this machine: the main API responses, headless happy flows and the extra tests a ticket brings. It is runtime code (`server/src/mifal/smoke/`, `run_smoke()`), not an agent tool. Agents get no browser. Prod verify (docs/prod.md) calls `run_smoke()` after every deploy and sets `files.smoke = "smoke.json"` on the step.
 
 ```
 mifal smoke --repo <id> [--ticket <n>] [--toggle <name>] [--out <dir>] [--json]
@@ -64,6 +64,36 @@ test("checkout", async ({ page, baseURL, toggle }) => {
 Fixtures: `page` (already signed in), `context`, `request`, `baseURL` (from prod.yaml) and `toggle` (`{name, state}` for this pass, or `null`). Use only these. `expect` supports `toBe`, `toEqual`, `toContain`, `toMatch`, `toBeTruthy`, `toBeFalsy` and, for locators and pages, `toBeVisible`, `toBeHidden`, `toHaveText`, `toContainText`, `toHaveURL`, `toHaveTitle`, `toHaveCount`, all with `.not`. Also `test.describe` and `test.skip`.
 
 TypeScript runs by type stripping (Node's native support): use erasable syntax only (no `enum` or parameter properties).
+
+## Getting a suite
+
+Verify only runs what the repo has. Without `smoke/` it falls back to `GET /` and "coverage is minimal". The **Smoke tests**
+card in Settings → Production (feature toggle `mifal-181-smoke-card`, the global setting `smoke_card`, Off by default) shows
+the state and gets you a suite. It reads `smoke/` from the repo's **default branch** every time:
+
+| State | Meaning |
+|---|---|
+| None | no `smoke/`: verify only checks `GET /`. Shows **Create smoke tests**. |
+| Suite | N API checks (`api.yaml`), N flows (`flows/*.spec.ts`), N ticket specs, and the last run (the newest verify or manual run: when, pass and fail counts, a link to its Smoke tab). **Add more** opens another ticket. |
+| Invalid | `api.yaml` does not parse, or a spec uses a fixture outside `page`, `context`, `request`, `baseURL`, `toggle`. Shows the loader's error. |
+
+The card also warns when `prod.yaml` has no URL, since smoke needs it.
+
+**Create smoke tests** opens one ticket on the default workflow, in Ready, with the marker `<!-- mifal:smoke-setup -->` and
+the label `mifal:toggle:no`. It asks the agents to read the repo's routes and main pages and write `smoke/api.yaml` (a
+health check, the 3-8 most important read endpoints, `session` checks when the repo has the smoke session) and 2-4
+`smoke/flows/*.spec.ts` (the main happy paths). Clicking again while that ticket is open does not open a second one.
+
+**Read-only against prod.** No flow or check may create, change or delete real data. Anything that has to write uses the
+smoke user's own data and says so. The ticket also asks for a **dry run before merge**: `mifal smoke --repo <id>` against
+prod, with the result in the PR body; a failing check is fixed or explained before review passes.
+
+**Run smoke now** runs the suite once against prod in the background (no toggle, one `single` pass, the default branch's
+files). The report (`smoke.json` and the artifacts) is kept under `runtime/smoke/<id>/` in the repo's mifal state folder.
+One run at a time per repo, and never while a deploy or a verify run is in progress (409).
+
+API (`/api/repos/{repo}/prod`): `GET /smoke`, `POST /smoke/setup`, `POST /smoke/run`, `GET /smoke/runs/{id}` and
+`GET /smoke/runs/{id}/files/{path}` (`smoke.json` and artifacts). All answer 404 while the toggle is Off.
 
 ## How it runs
 

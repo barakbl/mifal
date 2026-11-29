@@ -1103,6 +1103,46 @@ export interface ProdStatus {
 }
 export interface ProdActionResult { result: ProdResult; entry: ProdRelease }
 
+/** The Smoke tests card (docs/smoke.md, "Getting a suite"). */
+export interface SmokeLastRun {
+  source: 'verify' | 'manual'
+  at: string
+  ok: boolean
+  passed: number
+  failed: number
+  total: number
+  error: string | null
+  /** a verify run's step (the run page's Smoke tab) */
+  ticket: string | null
+  seq: number | null
+  step: string | null
+  /** a manual run */
+  run_id: string | null
+}
+export interface SmokeCardStatus {
+  state: 'none' | 'suite' | 'invalid'
+  api_checks: number
+  flows: number
+  ticket_specs: number
+  error: string | null
+  branch: string
+  prod_url_missing: boolean
+  setup_ticket: number | null
+  setup_ticket_url: string | null
+  last_run: SmokeLastRun | null
+  running_run: string | null
+}
+export interface SmokeSetupResult { number: number; url: string; created: boolean }
+export interface SmokeRunState {
+  id: string
+  status: 'running' | 'done' | 'error'
+  started_at: string | null
+  finished_at: string | null
+  ok: boolean
+  error: string | null
+  report: SmokeReport | null
+}
+
 /** The production setup wizard (docs/prod.md). Env fields are variable NAMES, never values. */
 export interface ProdSetupItem { key: string; label: string; why: string; how_to: string; status: 'needed' | 'answered' | 'skipped' }
 export interface ProdSetupSettings {
@@ -1181,6 +1221,7 @@ export interface GlobalSettings {
   followups_grouped?: boolean
   /** toggle mifal-157-followups-chat: a chat panel and the built-in "Top 5 worth doing" skill on the Follow-ups page; off by default */
   followups_chat?: boolean
+  smoke_card?: boolean
   /** toggle mifal-167-umbrellas: umbrella issues get a Tracking state, ticked checklists and an automatic close with a summary; off by default */
   umbrellas?: boolean
   /** kill switch: while on, no verify run deploys; runs wait before the deploy */

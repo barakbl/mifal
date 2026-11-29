@@ -24,7 +24,7 @@ import {
   fromGlobalForm, isDirty, LIMIT_KEYS, SPECS, toGlobalForm, validateGlobal, type FormValues,
 } from './forms'
 import { FormSkeleton, LoadError, PageHeader, SaveBar, SectionCard, SectionNav, useScrollSpy } from './layout'
-import { EffortRow, LearnRow, MergeManagerRow, ModelRow, NumRow, PauseDeploysRow, SelfUpdateRow, SkillButtonsRow, SkillUpdatesRow, BrainEvidenceRow, FollowUpsGroupedRow, FollowUpsChatRow, UmbrellasRow, TelegramSkillsRow, TextRow } from './rows'
+import { EffortRow, LearnRow, MergeManagerRow, ModelRow, NumRow, PauseDeploysRow, SelfUpdateRow, SkillButtonsRow, SkillUpdatesRow, BrainEvidenceRow, FollowUpsGroupedRow, FollowUpsChatRow, SmokeCardRow, UmbrellasRow, TelegramSkillsRow, TextRow } from './rows'
 import { WorkflowTypesSection } from './WorkflowTypesSection'
 
 const SECTIONS = [
@@ -199,6 +199,7 @@ function DefaultsForm({ data, children }: { data: GlobalSettings; children?: Rea
             <BrainEvidenceRow values={values} set={set} />
             <FollowUpsGroupedRow values={values} set={set} />
             <FollowUpsChatRow values={values} set={set} />
+            <SmokeCardRow values={values} set={set} />
             <UmbrellasRow values={values} set={set} />
             <PauseDeploysRow values={values} set={set} />
             <SelfUpdateRow values={values} set={set} />
