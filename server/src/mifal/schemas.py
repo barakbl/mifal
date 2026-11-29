@@ -1111,6 +1111,8 @@ class MergeRules(BaseModel):
     #: a red CI check: rerun the failed jobs once per head when no test failed, and send a failing test the PR touches
     #: back to the Coder once per head (docs/merge-stage.md). Off: the stage just fails
     auto_ci_recovery: bool = True
+    #: the merge stage's hard ceiling when it waits for the GitHub checks, in minutes (docs/merge-stage.md)
+    checks_max_wait_min: int = Field(60, ge=5, le=240)
 
     @field_validator("auto_authors")
     @classmethod
@@ -1340,6 +1342,8 @@ class MergeStageRecord(BaseModel):
     steps: list[MergeStageStep] = Field(default_factory=list)
     resolve_dirs: list[str] = Field(default_factory=list)  # `merge/resolve-<k>`, relative to the ticket directory
     ci: MergeStageCi | None = None
+    waiting: bool = False  # timed out with the checks still running: the card shows Waiting for CI, not Merge failed
+    cause: str | None = None  # "github": GitHub did not answer (the tick retries it once)
 
 
 class RunDetail(BaseModel):

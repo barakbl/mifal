@@ -392,7 +392,8 @@ def _merge_detail(stage: dict[str, Any] | None, state: str | None, train_text: s
     held by the merge train shows who it waits for."""
     if state == "train":
         return train_text or "waiting for the train"
-    if stage is None or state not in ("merging", "merge_failed"):
+    waiting = state == "pending" and stage is not None and stage.get("waiting") is True
+    if stage is None or (state not in ("merging", "merge_failed") and not waiting):
         return None
     detail = stage.get("detail")
     return str(detail) if detail else None

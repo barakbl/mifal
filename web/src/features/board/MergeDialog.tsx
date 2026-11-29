@@ -9,6 +9,10 @@ import { cn } from '@/lib/utils'
 import { PendingSpinner } from './PendingSpinner'
 import { MERGE_OUTCOME, MERGE_TONE, mergeCandidates, useMergeRules, useRunMerge, useSaveMergeRules } from './merge'
 
+const MIN_WAIT = 5
+const MAX_WAIT = 240
+const validWait = (v: string) => /^\d+$/.test(v) && Number(v) >= MIN_WAIT && Number(v) <= MAX_WAIT
+
 const LEVELS: { id: RiskLevel; label: string }[] = [
   { id: 'low', label: 'Low risk' },
   { id: 'medium', label: 'Medium risk' },
@@ -156,6 +160,7 @@ export function MergeDialog({
   const run = useRunMerge(workflow)
   const [draft, setDraft] = useState<MergeRules | null>(null)
   const [result, setResult] = useState<MergeRunResult | null>(null)
+  const [waitText, setWaitText] = useState<string | null>(null)  // the field while it is typed (may be out of range)
 
   useEffect(() => {
     if (open) {
@@ -168,6 +173,7 @@ export function MergeDialog({
 
   const current = draft ?? rules.data ?? null
   const dirty = draft !== null
+  const maxWait = current?.checks_max_wait_min ?? 60
   const change = (patch: Partial<MergeRules>) => current && setDraft({ ...current, ...patch })
 
   const saveRules = async () => {
@@ -267,11 +273,30 @@ export function MergeDialog({
                 onChange={(v) => change({ auto_ci_recovery: v === 'on' })}
               />
             </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 max-sm:flex-col max-sm:items-stretch">
+              <label htmlFor="rule-max-wait" className="text-sm">Longest wait for checks (minutes)</label>
+              <Input
+                id="rule-max-wait"
+                data-testid="rule-max-wait"
+                type="number"
+                inputMode="numeric"
+                min={MIN_WAIT}
+                max={MAX_WAIT}
+                value={waitText ?? String(maxWait)}
+                aria-invalid={waitText !== null && !validWait(waitText) ? true : undefined}
+                onChange={(e) => {
+                  setWaitText(e.target.value)
+                  if (validWait(e.target.value)) change({ checks_max_wait_min: Number(e.target.value) })
+                }}
+                onBlur={() => setWaitText(null)}
+                className="h-8 w-24 max-sm:h-11 max-sm:w-full"
+              />
+            </div>
             <p className="text-xs text-muted-foreground" data-testid="ci-recovery-note">
               On: when the required checks fail and no test failed, the failed jobs run once more; when a test the PR touches fails even after its retry, the Coder gets one try per commit. Off: the stage just fails.
             </p>
             <p className="text-xs text-muted-foreground" data-testid="merge-stage-note">
-              Each merge is one stage: it rebases a conflicting branch, runs only the tests of the changed files, then waits for the required GitHub checks (up to 15 minutes) before merging. Needs the server to stay running.
+              Each merge is one stage: it rebases a conflicting branch, runs only the tests of the changed files, then waits for the required GitHub checks before merging: as long as one is still running, up to {maxWait} minutes, then it shows Waiting for CI and merges when they pass. Needs the server to stay running.
             </p>
           </section>
         )}

@@ -3,10 +3,10 @@ import type { DashLane, MergeStageRecord, MergeStageStep } from '@/lib/api/types
 import { formatCost, formatDuration } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
 import { fmtDateTime, stageSpan, stageStepFractions } from './lib/layout'
-import { STAGE_BG, STAGE_LABEL, STAGE_STEP_BG, laneLabel } from './style'
+import { STAGE_BG, stageStatusLabel, STAGE_STEP_BG, laneLabel } from './style'
 
 export function stageLabel(lane: Pick<DashLane, 'issue_number' | 'explore' | 'title'>, stage: MergeStageRecord): string {
-  return `${laneLabel(lane)} ${lane.title}, merge stage ${stage.n}, ${STAGE_LABEL[stage.status]}`
+  return `${laneLabel(lane)} ${lane.title}, merge stage ${stage.n}, ${stageStatusLabel(stage)}`
 }
 
 export interface StageBarProps {
@@ -87,7 +87,7 @@ export function StageCard({ lane, stage, step, rect, now }: { lane: DashLane; st
       </div>
       <dl className="mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 tabular-nums">
         <dt className="text-muted-foreground">Merge</dt>
-        <dd>#{stage.n} · PR #{stage.pr} · {STAGE_LABEL[stage.status]}</dd>
+        <dd>#{stage.n} · PR #{stage.pr} · {stageStatusLabel(stage)}</dd>
         <dt className="text-muted-foreground">Step</dt>
         <dd>{step.name} · {step.status}</dd>
         <dt className="text-muted-foreground">Duration</dt>

@@ -724,6 +724,8 @@ export interface MergeRules {
   wait_for_checks?: boolean
   /** a red CI check: rerun the failed jobs once per head and send a failing test the PR touches back to the Coder (default on) */
   auto_ci_recovery?: boolean
+  /** the merge stage's ceiling when it waits for the GitHub checks, in minutes (5-240, default 60) */
+  checks_max_wait_min?: number
 }
 export interface MergeOutcome {
   number: number
@@ -822,6 +824,8 @@ export interface MergeStageStep {
 export interface MergeStageRecord {
   n: number
   status: 'running' | 'succeeded' | 'failed'
+  /** timed out with the checks still running: shown as Waiting for CI, not Merge failed */
+  waiting?: boolean
   pr: number
   head: string
   category: string | null

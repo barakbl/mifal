@@ -70,7 +70,7 @@ export const MERGE_OUTCOME: Record<MergeOutcomeKind, { label: string; tone: 'ok'
   conflict: { label: 'Conflict', tone: 'fail' },
   resolving: { label: 'Resolving conflict', tone: 'warn' },
   checks: { label: 'Checks not passing', tone: 'warn' },
-  pending: { label: 'Waiting for CI', tone: 'muted' },
+  pending: { label: 'Waiting for CI', tone: 'warn' },
   blocked: { label: 'Blocked', tone: 'warn' },
   behind: { label: 'Behind base', tone: 'warn' },
   draft: { label: 'Draft', tone: 'muted' },

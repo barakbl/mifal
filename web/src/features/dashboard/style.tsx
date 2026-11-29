@@ -71,3 +71,7 @@ export const STAGE_BG: Record<MergeStageRecord['status'], string> = {
   failed: 'bg-status-fail',
 }
 export const STAGE_LABEL: Record<MergeStageRecord['status'], string> = { running: 'Merging', succeeded: 'Merged', failed: 'Merge failed' }
+/** The label of a stage: a stage that waits for CI is not a failure. */
+export function stageStatusLabel(stage: Pick<MergeStageRecord, 'status' | 'waiting'>): string {
+  return stage.waiting ? 'Waiting for CI' : STAGE_LABEL[stage.status]
+}

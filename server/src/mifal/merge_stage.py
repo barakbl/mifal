@@ -22,7 +22,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
+from datetime import datetime, timezone
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -32,7 +34,7 @@ from . import merge_manager as mm
 from . import profile as repo_profile
 from .runtime import targeted_tests
 from .runtime.checks_runner import run_shell
-from .runtime.ports import AgentRequest, GhPr, GitError, GitHubError
+from .runtime.ports import AgentRequest, GhPr, GitError, GitHubError, GitHubRateLimited
 from .runtime.roles import denied_tools_for, step_limits, tools_for
 from .runtime.runindex import now_iso
 from .runtime.trace import TraceWriter
@@ -48,6 +50,8 @@ RERUN_GRACE_S = 60.0  # after a rerun GitHub may still show the old failure for 
 RESOLVE_STEP = "Resolve conflict (Coder)"  # the Coder rounds of a rebase, one step for all of them
 MAX_REREBASES = 3  # times one stage goes back to Rebase because main moved while it waited; then it fails (docs/merge-stage.md)
 MOVED_TITLE = "main kept moving while the merge waited"
+_GH_BACKOFF_S = (30.0, 60.0, 120.0)  # a GitHub error inside the wait is retried after these; the 3rd failure in a row fails the stage
+_GH_PERMANENT = re.compile(r"HTTP (?:403|404|405|422)\b")  # an answer that will not change by asking again
 
 _SYSTEM_PROMPT = (
     "You resolve git rebase conflicts for the mifal merge stage. You change only what the conflicts require, keep the "
@@ -81,11 +85,32 @@ class StageRequest:
 
 
 class StageFailed(Exception):
-    def __init__(self, category: str, message: str, title: str | None = None) -> None:
+    def __init__(self, category: str, message: str, title: str | None = None, github: bool = False) -> None:
         super().__init__(message)
         self.category = category
         self.message = message
+        self.github = github  # GitHub did not answer: the tick retries it once (`merge_manager._retry_reason`)
         self.title = title  # replaces the category's title in the comment, the card detail and the steps
+
+
+class StageWaiting(Exception):
+    """The ceiling was reached while checks still run on GitHub: not a failure, the tick merges it when they are green."""
+
+
+class _Wait:
+    """What the checks wait knows: the progress deadline, the hard ceiling and the checks seen running."""
+
+    def __init__(self, max_s: float) -> None:
+        now = time.monotonic()
+        self.ceiling = now + max_s
+        self.idle_deadline = now + mm._CHECKS_IDLE_S
+        self.pending: dict[str, float] = {}  # check name -> when this stage first saw it running
+
+    def running_text(self) -> str:
+        now = time.monotonic()
+        names = list(self.pending)
+        shown = ", ".join(f"`{n}`" for n in names[:2]) + (f" and {len(names) - 2} more" if len(names) > 2 else "")
+        return f"Waiting for {shown} (running {int((now - min(self.pending.values())) // 60)}m)"
 
 
 def _needs_rebase(pr: GhPr) -> bool:
@@ -121,6 +146,8 @@ class MergeStage:
         self.ci: dict[str, Any] | None = None  # the failing tests of the CI run: ids, job, run URL, log excerpt, triage
         self.rerun_at: float | None = None  # when the failed jobs were last rerun (monotonic)
         self.recovery: merge_ci.CiRecovery | None = None
+        self.gh_fails = 0  # GitHub errors in a row inside the wait
+        self.extra: dict[str, Any] = {}  # `cause` / `waiting` of the stage record
         self.worktree: Path = rt.paths.worktree(str(req.number))
         self.dir: Path = rt.paths.merge_dir(str(req.number))
 
@@ -134,7 +161,7 @@ class MergeStage:
             **previous, "status": status, "pr": self.req.pr, "head": self.req.head, "detail": detail or
             previous.get("detail", ""), "category": category, "steps": self.steps, "cost_usd": round(self.cost_usd, 4),
             "finished_at": now_iso() if status != "running" else None, "n": self.n,
-            **({"ci": self.ci} if self.ci is not None else {}),
+            **({"ci": self.ci} if self.ci is not None else {}), "cause": None, "waiting": False, **self.extra,
         }
         mm.write_stage(self.engine, self.req.number, record)
         mm.write_stage_file(self.rt.paths, str(self.req.number), self.n, {
@@ -162,6 +189,8 @@ class MergeStage:
     async def run(self) -> None:
         try:
             await self._run()
+        except StageWaiting as w:
+            await self._wait_out(str(w))
         except StageFailed as f:
             await self._fail(f)
         except asyncio.CancelledError:
@@ -452,8 +481,8 @@ class MergeStage:
         req, hub = self.req, self.hub
         assert hub is not None
         self._step("Checks", "running", "Waiting for the required GitHub checks.")
-        deadline = time.monotonic() + mm._WAIT_MAX_S
-        viewer = await asyncio.to_thread(mm.viewer_login, hub)
+        viewer = await self._gh(mm.viewer_login, hub)
+        wait = _Wait(mm.get_rules(self.engine, req.workflow_id, viewer).checks_max_wait_min * 60.0)  # read once, at the start
         self.recovery = recovery = merge_ci.CiRecovery(self)
         while True:
             if not mm.enabled(self.project):  # turned off while it waited: stop quietly, nothing is merged
@@ -471,23 +500,18 @@ class MergeStage:
                         raise StageFailed("error", "A new commit arrived on the PR while the merge waited; review it "
                                                    "and merge again.")
                     self._step("Checks", "running", "Waiting for GitHub to show the pushed commit.")
-                    if time.monotonic() >= deadline:
-                        raise StageFailed("timeout", "GitHub did not show the pushed commit in time.")
+                    self._expire(wait, "GitHub did not show the pushed commit in time.")
                     await asyncio.sleep(mm._WAIT_INTERVAL_S)
                     continue
                 if current.state == "open" and _needs_rebase(current):  # main moved: back to the Rebase step
                     if self._in_push_grace():  # GitHub may still show the state of the old head
                         self._step("Checks", "running", "The branch looks out of date; waiting for GitHub to settle on "
                                                         "the pushed commit before rebasing again.")
-                        if time.monotonic() >= deadline:
-                            raise StageFailed("timeout", "GitHub did not settle on the pushed commit in time.")
+                        self._expire(wait, "GitHub did not settle on the pushed commit in time.")
                         await asyncio.sleep(mm._WAIT_INTERVAL_S)
                         continue
                     if not await self._rerebase(current):
-                        if time.monotonic() >= deadline:
-                            raise StageFailed("timeout", "Still waiting for the GitHub checks after "
-                                                         f"{int(mm._WAIT_MAX_S // 60)} minutes; merge again when CI "
-                                                         "finishes.")
+                        self._expire(wait, "Still waiting for the GitHub checks; merge again when CI finishes.")
                         await asyncio.sleep(mm._WAIT_INTERVAL_S)
                     continue
                 async with self.rt.merge_lock(req.workflow_id):  # not while another stage of the board rebases
@@ -495,13 +519,16 @@ class MergeStage:
                         mm._decide, hub, self.engine, rules, req.number, req.pr, req.run_seq, req.level, req.author,
                         self.project, self.rt.bus, expected_head=expected)
             except GitHubError as exc:
-                raise StageFailed("error", f"GitHub: {exc}") from exc
+                await self._gh_failed(exc, wait)
+                continue
+            self.gh_fails = 0
             if outcome is not None and outcome.outcome in ("conflict", "behind") \
                     and not self._in_push_grace():
                 try:  # it turned conflicting between the read and the decision
                     rebased = await self._rerebase(await asyncio.to_thread(hub.get_pr, req.pr))
                 except GitHubError as exc:
-                    raise StageFailed("error", f"GitHub: {exc}") from exc
+                    await self._gh_failed(exc, wait)
+                    continue
                 if not rebased:
                     await asyncio.sleep(mm._WAIT_INTERVAL_S)
                 continue
@@ -521,18 +548,14 @@ class MergeStage:
                 return
             grace = self.pushed_at is not None and time.monotonic() - self.pushed_at < PUSH_GRACE_S
             if kind in ("pending", "unknown") or (kind in ("blocked", "conflict", "behind") and grace):
-                self._step("Checks", "running", outcome.detail)
-                if time.monotonic() >= deadline:
-                    raise StageFailed("timeout", "Still waiting for the GitHub checks after "
-                                                 f"{int(mm._WAIT_MAX_S // 60)} minutes; merge again when CI finishes.")
+                await self._note_progress(wait, expected, outcome.detail)
+                self._expire(wait, "Still waiting for the GitHub checks; merge again when CI finishes.")
                 await asyncio.sleep(mm._WAIT_INTERVAL_S)
                 continue
             if kind == "checks":
                 if self.rerun_at is not None and time.monotonic() - self.rerun_at < RERUN_GRACE_S:
                     self._step("Checks", "running", "Waiting for the rerun of the failed jobs.")
-                    if time.monotonic() >= deadline:
-                        raise StageFailed("timeout", "Still waiting for the rerun after "
-                                                     f"{int(mm._WAIT_MAX_S // 60)} minutes; merge again when CI finishes.")
+                    self._expire(wait, "Still waiting for the rerun; merge again when CI finishes.")
                     await asyncio.sleep(mm._WAIT_INTERVAL_S)
                     continue
                 try:
@@ -547,6 +570,76 @@ class MergeStage:
                         "sha_mismatch": "sha_mismatch"}.get(kind, "blocked")
             self._step("Checks", "failed", outcome.detail)
             raise StageFailed(category, outcome.detail)
+
+    async def _gh(self, fn: Any, *args: Any) -> Any:
+        """A GitHub read of the wait, retried like the loop's other calls (`_gh_failed`)."""
+        wait = _Wait(60 * 60.0)
+        while True:
+            try:
+                result = await asyncio.to_thread(fn, *args)
+            except GitHubError as exc:
+                await self._gh_failed(exc, wait)
+                continue
+            self.gh_fails = 0
+            return result
+
+    async def _gh_failed(self, exc: GitHubError, wait: _Wait) -> None:
+        """A GitHub error inside the wait. A rate limit waits for its reset (not counted); an answer that will not change
+        (403/404/405/422) fails at once; anything else (timeout, 5xx, reset) is retried after 30s, 60s and 120s and
+        fails the stage on the third in a row."""
+        if isinstance(exc, GitHubRateLimited):
+            now = time.monotonic()
+            if now >= wait.ceiling:
+                raise StageFailed("error", f"GitHub rate limit: {exc}", github=True) from exc
+            reset = exc.reset_at
+            delay = (reset - datetime.now(timezone.utc if reset.tzinfo else None)).total_seconds() if reset else 60.0
+            self._step("Checks", "running", "GitHub rate limit reached; waiting for it to reset.")
+            await asyncio.sleep(max(1.0, min(delay, wait.ceiling - now)))
+            return
+        if _GH_PERMANENT.search(str(exc)):
+            raise StageFailed("error", f"GitHub: {exc}") from exc
+        self.gh_fails += 1
+        if self.gh_fails >= len(_GH_BACKOFF_S):
+            raise StageFailed("error", f"GitHub did not answer: {exc} ({self.gh_fails} attempts)", github=True) from exc
+        delay = _GH_BACKOFF_S[self.gh_fails - 1]
+        log.warning("merge: GitHub error for #%s, retrying in %ss: %s", self.req.number, delay, exc)
+        self._step("Checks", "running", f"GitHub did not answer ({exc}); trying again in {int(delay)}s.")
+        await asyncio.sleep(delay)
+
+    async def _note_progress(self, wait: _Wait, head: str, fallback: str) -> None:
+        """Read the checks of the expected head: while one is queued or running the wait makes progress (the idle deadline
+        moves) and the step names it."""
+        checks = mm.counted(await self._gh(self.hub.list_checks, head))  # type: ignore[union-attr]
+        names = [c.name for c in checks if c.state == "pending"]
+        now = time.monotonic()
+        wait.pending = {n: wait.pending.get(n, now) for n in names}
+        if names:
+            wait.idle_deadline = now + mm._CHECKS_IDLE_S
+            self._step("Checks", "running", wait.running_text())
+        else:
+            self._step("Checks", "running", fallback)
+
+    def _expire(self, wait: _Wait, message: str) -> None:
+        """The ceiling with checks still running is a wait (the tick merges when they pass); with nothing running, or
+        no progress for `checks_idle_timeout`, it is a timeout."""
+        now = time.monotonic()
+        if now >= wait.ceiling and wait.pending:
+            raise StageWaiting(f"{wait.running_text()} on GitHub; merges when they pass.")
+        if now >= wait.ceiling or now >= wait.idle_deadline:
+            raise StageFailed("timeout", message)
+
+    async def _wait_out(self, message: str) -> None:
+        """The ceiling was reached while checks still run: the card shows Waiting for CI, nothing is commented. The record
+        stays `failed`/`timeout` so the tick's retry (once per head, when green) picks it up."""
+        req = self.req
+        detail = _cap(message)
+        for step in self.steps:
+            if step["status"] == "running":
+                step.update(status="skipped", detail=_cap(message, 300), finished_at=now_iso())
+        self.extra = {"waiting": True}
+        self._save(status="failed", detail=detail, category="timeout")
+        mm.remember_outcomes(self.engine, [MergeOutcome(number=req.number, pr=req.pr, outcome="pending", detail=detail)])
+        self.rt.bus.board(req.workflow_id)
 
     def _in_push_grace(self) -> bool:
         return self.pushed_at is not None and time.monotonic() - self.pushed_at < PUSH_GRACE_S
@@ -604,6 +697,7 @@ class MergeStage:
         for step in self.steps:
             if step["status"] == "running":
                 step.update(status="failed", detail=_cap(failure.message, 300), finished_at=now_iso())
+        self.extra = {"cause": "github"} if failure.github else {}
         self._save(status="failed", detail=detail, category=failure.category)
         mismatch = failure.category == "sha_mismatch"
         mm.remember_outcomes(self.engine, [MergeOutcome(number=req.number, pr=req.pr,

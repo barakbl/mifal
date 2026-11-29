@@ -52,7 +52,7 @@ _RETRIES = 3  # GitHub answers `mergeable: null` while it computes it
 _RETRY_DELAY_S = 1.0
 _OK_STATES = {"clean", "has_hooks"}
 _WAIT_INTERVAL_S = 30.0  # the merge stage: how often a PR waiting for its checks is looked at again
-_WAIT_MAX_S = 15 * 60.0  # ... and how long it is waited for
+_CHECKS_IDLE_S = 10 * 60.0  # ... and how long it waits with no check running and the PR still not mergeable (the ceiling is the board rule `checks_max_wait_min`)
 
 #: one merge run at a time per repo (keyed by the repo root)
 _run_locks: dict[str, threading.Lock] = {}
@@ -715,6 +715,11 @@ def _retry_reason(hub: GitHub, previous: dict[str, Any], head: str, source: str)
     category = previous.get("category")
     checks = counted(hub.list_checks(head))
     green = category in ("checks", "checks_unmapped", "timeout") and bool(checks) and all(c.state == "success" for c in checks)
+    github_error = category == "error" and previous.get("cause") == "github"  # GitHub did not answer: nothing else is wrong
+    if github_error and source == "tick":
+        if previous.get("auto_retried_head") == head:
+            return None, str(previous.get("detail") or "The last merge failed.")
+        return "Retry after GitHub error", None
     if green and source == "tick" and previous.get("auto_retried_head") == head:
         return None, str(previous.get("detail") or "The last merge failed.")  # the one automatic retry is used up
     if green:
