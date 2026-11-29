@@ -93,3 +93,19 @@ def release_issue(gh: GitHub, number: int, node: str, labels: list[str]) -> None
         return
     gh.create_comment(number, release_comment(node))
     gh.remove_labels(number, mine)
+
+
+def ensure_node_label(gh: GitHub, number: int, node: str, labels: list[str]) -> bool:
+    """This node owns an active run on the issue: put its label back when someone removed it, and take off another
+    node's label (two nodes must never both work on one ticket). `labels` is the issue's current GitHub labels.
+    Makes no call when nothing differs; returns True when it changed something. Blocking calls, raises on GitHub errors."""
+    foreign = foreign_node_labels(labels, node)
+    mine = node_label(node)
+    if not foreign and mine in labels:
+        return False
+    if foreign:
+        gh.remove_labels(number, foreign)
+    if mine not in labels:
+        gh.ensure_labels([(mine, "5319e7", "mifal: taken by this node")])
+        gh.add_labels(number, [mine])
+    return True

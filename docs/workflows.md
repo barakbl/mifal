@@ -103,6 +103,29 @@ line in the summary.
   start-node `trigger_label` equals that label are the candidates. Exactly one → it claims the issue. Several → the
   repo's default workflow if it is a candidate. Otherwise the issue is left alone and flagged
   `needs_workflow` (shown in every backlog with a "needs a workflow" chip).
+- **Label edits on GitHub are requests** (issue #175). The local run state (`run.json` + the index) is the truth; a
+  person editing a mifal label on GitHub asks for something, and sync either applies it exactly like the same action in
+  the UI or puts the label back with one comment (marker `<!-- mifal:label-reverted -->`, posted once per change) and a
+  `label.request` timeline event on the run ("Label `mifal:wf:second` added on GitHub: reverted (running in default)").
+  - *Claim* `mifal:wf:<id>` changed: with no started run (idle, finished, or queued and not started) it is applied
+    like "Move to workflow…" (`Runtime.claim_issue`: claim, labels, Backlog placement). With a started run (running,
+    waiting, interrupted) it is **reverted**: "#N is running in <workflow>; to move it, cancel the run or move it from
+    the board". A claim label of an unknown or inactive workflow, or two claim labels, keeps the local claim: the label
+    is put back and the extra one removed, with the comment.
+  - *Trigger* (`mifal:ready`) removed from a queued run that has not started: the run is cancelled and the card goes
+    back to Backlog (like "Return to backlog"). A started run is not touched (the trigger is already gone, `on_start`).
+    *Added* to a finished ticket: starts a new run, on a fresh branch from the base branch (never the old
+    `mifal/issue-N`, so the review diff shows only the ticket's own changes).
+  - *Output labels* (`mifal:in-progress`, the final label, `mifal:failed`, edge labels, `mifal:risk:*`,
+    `mifal:needs-input`) are never requests: for an issue with a claim, sync puts them back to what the latest settled
+    run says (one add and one remove call at most, only when something differs; closed issues are left alone).
+  - *Node labels* (`mifal:node:<name>`): the node that owns the active run puts its label back and removes another
+    node's, so two nodes never take one ticket.
+  - mifal's own changes are never read as hand edits: an issue with a mutation in flight, or one changed after the
+    pass took its snapshot, is skipped until the next pass.
+  - Repo setting **Only mifal changes labels** (`runtime.labels_locked`, default off): a claim label added by hand on
+    an unclaimed issue the board already knows is reverted instead of adopted, and every status-label correction is
+    explained with the comment. Adding `mifal:ready` is still a request to start.
 - **Default workflow**: `RepoSettings.default_workflow` (`config.yaml` `runtime.default_workflow`); null = the first
   active workflow of type `dev` (by `created_at`), else none.
 

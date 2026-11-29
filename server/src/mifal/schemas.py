@@ -732,6 +732,8 @@ class RuntimeSettings(BaseModel):
     #: `stack_umbrellas` is read by the stacked-umbrella runs
     umbrellas: bool = False
     stack_umbrellas: bool = True
+    #: "Only mifal changes labels": every hand edit of a mifal label on GitHub is reverted (adding the trigger still starts)
+    labels_locked: bool = False
 
 
 class FindingCounts(BaseModel):
@@ -971,7 +973,7 @@ class RunEvent(BaseModel):
         "run.waiting", "run.continued", "review.answered", "setup.finished",
         "label.added", "label.removed", "comment.created", "comment.updated", "pr.opened",
         "pr.replied", "git.commit", "git.push", "limit.hit", "error", "info",
-        "stack.restacked", "stack.retargeted", "stack.paused", "stack.resumed",
+        "stack.restacked", "stack.retargeted", "stack.paused", "stack.resumed", "label.request",
     ]
     message: str
     data: dict[str, object] = Field(default_factory=dict)
@@ -1650,6 +1652,8 @@ class RepoSettings(BaseModel):
     learn_from_runs: bool | None = None  # None = inherit GlobalSettings.learn_from_runs
     #: stacked umbrella runs (docs/workflows.md, "Umbrellas"); None = the default, on
     stack_umbrellas: bool | None = None
+    #: "Only mifal changes labels" (docs/workflows.md §4); None = the default, off
+    labels_locked: bool | None = None
 
 
 class RepoSettingsView(BaseModel):
