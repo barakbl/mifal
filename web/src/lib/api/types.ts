@@ -1163,6 +1163,7 @@ export type ServerEvent =
   | { type: 'brain'; repo: string }
   /** self-update state changed (global) */
   | { type: 'update' }
+  | { type: 'features' }
 
 // =============================================================================================
 // Phase 3: multi-repo (docs/multirepo.md) — mirrors server/src/mifal/schemas.py
@@ -1194,21 +1195,8 @@ export interface GlobalSettings {
   chat: ChatSettings
   /** the board merge manager; off by default (it merges PRs on GitHub) */
   merge_manager: boolean
-  /** toggle mifal-139-skill-buttons: skill buttons, banner and question cards in the chats; off by default */
-  skill_buttons?: boolean
   /** the style of the TL;DR summary the built-in tldr skill adds to chat replies; technical by default */
   tldr_style?: TldrStyle
-  /** toggle mifal-140-telegram-skills: a Skills button and skill sessions in Telegram; off by default */
-  telegram_skills?: boolean
-  /** toggle mifal-141-skill-updates: update checks, versions, usage and budget of skills, and a skills entry on the dashboard; off by default */
-  skill_updates?: boolean
-  /** toggle mifal-153-brain-evidence: learnings need checked evidence and a bar before they become notes; off by default */
-  brain_evidence?: boolean
-  followups_grouped?: boolean
-  /** toggle mifal-157-followups-chat: a chat panel and the built-in "Top 5 worth doing" skill on the Follow-ups page; off by default */
-  followups_chat?: boolean
-  /** toggle mifal-167-umbrellas: umbrella issues get a Tracking state, ticked checklists and an automatic close with a summary; off by default */
-  umbrellas?: boolean
   /** kill switch: while on, no verify run deploys; runs wait before the deploy */
   pause_deploys?: boolean
   /** this machine's name when several mifal nodes share a repo; '' = one node, no claiming */
@@ -1865,6 +1853,20 @@ export interface ServiceToggles {
 
 export interface TogglesView {
   services: ServiceToggles[]
+}
+
+/** mifal's own toggles (docs/toggles.md, "mifal's own toggles"): /api/features. Only `off` and `on`. */
+export interface FeatureToggle extends ToggleView {
+  /** false: the code no longer declares it ("removed from code"); it can be deleted */
+  declared: boolean
+  /** on for 14 days or more */
+  cleanup: boolean
+}
+
+export interface FeaturesView {
+  toggles: FeatureToggle[]
+  /** declared toggles created since the Toggles page was last opened */
+  new: string[]
 }
 
 export interface TestersView {

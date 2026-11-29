@@ -2,6 +2,11 @@ import { parseTime } from '@/features/workflows/format'
 import type { ToggleState, ToggleView } from '@/lib/api/types'
 
 export const CLEANUP_AFTER_DAYS = 14
+/** The reserved repo id of mifal's own toggles ("mifal (this server)"): its rows route to `/api/features`. */
+export const MIFAL_REPO = '@mifal'
+export const MIFAL_NAME = 'mifal (this server)'
+/** mifal runs on one machine: on means on, so there is no `testers` state. */
+export const MIFAL_STATES: ToggleState[] = ['off', 'on']
 export const MACHINE_LABEL = 'this machine'
 export const STATES: { value: ToggleState; label: string }[] = [
   { value: 'off', label: 'Off' },

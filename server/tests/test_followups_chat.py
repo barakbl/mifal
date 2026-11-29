@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from api_helpers import R, ctx_of
+from api_helpers import ctx_of, R, set_features
 from sqlmodel import Session, select
 from test_api_integration import live  # noqa: F401  (fixture)
 from test_skill_runner import WRITE, Spy
@@ -27,7 +27,7 @@ def _home(live):
 
 def _settings(live, **kw):
     home = _home(live)
-    save_global_settings(home, load_global_settings(home).model_copy(update=kw))
+    set_features(home, **kw)
 
 
 def _on(live):

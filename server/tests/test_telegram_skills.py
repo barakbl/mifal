@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 import pytest
-from api_helpers import R, ctx_of
+from api_helpers import ctx_of, R, set_features
 from sqlmodel import Session, select
 from test_api_integration import live  # noqa: F401  (fixture)
 from test_skill_runner import WRITE, _add_skill, _home, _spy, _toggle, _usage
@@ -43,7 +43,7 @@ def chat(live, monkeypatch):
 
 def _on(live, **fields):
     home = _home(live)
-    save_global_settings(home, load_global_settings(home).model_copy(update={"skill_buttons": True, "telegram_skills": True, **fields}))
+    set_features(home, **{"skill_buttons": True, "telegram_skills": True, **fields})
 
 
 def _setup(live, **kw):

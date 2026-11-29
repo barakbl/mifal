@@ -28,6 +28,7 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import Engine
 from sqlmodel import Session, col, select
 
+from . import features
 from .db import SkillRow, SkillRuleRow, SkillUsageRow, SkillVersionRow, utcnow
 from .home import Home, home_engine, load_global_settings
 from .runtime.ports import AgentRequest, GhTreeEntry, GitHubError
@@ -131,7 +132,7 @@ class SkillFeatureOff(SkillError):
     reason = "feature_off"
 
     def __init__(self) -> None:
-        super().__init__("skill updates are turned off (the skill_updates setting)")
+        super().__init__("skill updates are turned off (the mifal-141-skill-updates toggle)")
 
 
 class SkillNoUpdate(SkillError):
@@ -1140,7 +1141,7 @@ _SUMMARY_CACHE_MAX = 20
 
 
 def require_updates_on(home: Home) -> None:
-    if not load_global_settings(home).skill_updates:  # toggle mifal-141-skill-updates
+    if not features.is_on("mifal-141-skill-updates", home):
         raise SkillFeatureOff()
 
 

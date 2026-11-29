@@ -502,7 +502,7 @@ Bulk endpoints (all declared before the `{id}` routes):
 
 ### The page
 
-The web page is "Follow-ups" (`/r/:repo/follow-ups`). The redesign is behind the feature toggle `mifal-156-followups-grouped` (global setting `followups_grouped`, Settings > Global, default Off; see `docs/toggles.md`). Off, or when the setting cannot be read, the page is the flat list of one card per item with Create ticket and Close.
+The web page is "Follow-ups" (`/r/:repo/follow-ups`). The redesign is behind the feature toggle `mifal-156-followups-grouped` (one of mifal's own toggles, on the Toggles page under "mifal (this server)", default Off; see `docs/toggles.md`). Off, or when the toggles cannot be read, the page is the flat list of one card per item with Create ticket and Close.
 
 With the toggle on:
 
@@ -516,7 +516,7 @@ With the toggle on:
 
 ### The chat and "Top 5 worth doing"
 
-Behind the feature toggle `mifal-157-followups-chat` (global setting `followups_chat`, Settings > Global, default Off; the pages above are unchanged either way). On, the page has a chat: a docked panel on the right at `md` and up, and below that an **Ask** button that opens a bottom sheet. It has the skill bar and banner like the other chats (skills need the `skill_buttons` setting; see `docs/skills.md`), and free questions work too ("what are the security ones about?"). The conversation lives in the browser only.
+Behind the feature toggle `mifal-157-followups-chat` (one of mifal's own toggles, on the Toggles page, default Off; the pages above are unchanged either way). On, the page has a chat: a docked panel on the right at `md` and up, and below that an **Ask** button that opens a bottom sheet. It has the skill bar and banner like the other chats (skills need the `mifal-139-skill-buttons` toggle; see `docs/skills.md`), and free questions work too ("what are the security ones about?"). The conversation lives in the browser only.
 
 `POST .../follow-ups/chat` takes `{messages, skill?}` (the same shape as the workflow chat) and answers `{reply, picks, already_fixed, questions}`. It is stateless: each turn the brief holds the repo's open follow-ups (`pending` only), highest rank first (the order of `sort=rank`), at most 60, with id, summary, impact/effort/category, `file:line`, reviewer, source ticket and run, and a note when the list was capped. One agent call, read-only repo tools plus the brain search, no write tools. 404 while the toggle is off; 409 `skill_refused` when the skill is not active for the `followups` chat or not approved; 502 when the agent fails. The run is recorded in `skill_usage` with chat type `followups`; a turn that hits the skill's per-turn budget is a normal reply.
 

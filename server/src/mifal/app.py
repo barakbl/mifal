@@ -24,6 +24,7 @@ from .api.prod_routes import router as prod_router
 from .api.flaky_routes import router as flaky_router
 from .api.follow_up_routes import router as follow_up_router
 from .api.log_routes import router as log_router
+from .api.feature_routes import router as feature_router
 from .api.toggle_routes import router as toggle_router
 from .api.repo_routes import router as repo_router
 from .api.runtime_routes import router as runtime_router
@@ -215,6 +216,7 @@ def create_app(
     app.include_router(follow_up_router)
     app.include_router(flaky_router)
     app.include_router(toggle_router)
+    app.include_router(feature_router)
 
     catch_all = APIRouter(prefix="/api")
 

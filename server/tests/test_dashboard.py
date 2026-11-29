@@ -7,7 +7,7 @@ import time
 from datetime import datetime, timezone
 
 import pytest
-from api_helpers import R, add_repo_dir, app_client, ctx_of
+from api_helpers import add_repo_dir, app_client, ctx_of, R, set_features
 from engine_stubs import Harness
 from sqlmodel import Session, select
 from test_api_integration import live  # noqa: F401  (fixture)
@@ -487,7 +487,7 @@ def _skills_toggle(client, on: bool = True) -> None:
     from mifal import home as home_mod
 
     h = client.app.state.hub.home
-    home_mod.save_global_settings(h, home_mod.load_global_settings(h).model_copy(update={"skill_updates": on}))
+    set_features(h, skill_updates=on)
 
 
 def _seed_skill_spend(client, two):

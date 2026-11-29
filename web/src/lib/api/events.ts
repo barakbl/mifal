@@ -80,6 +80,10 @@ export function applyServerEvent(qc: QueryClient, e: ServerEvent) {
     queue(qc, qk.workflowTypes)
     return
   }
+  if (e.type === 'features') {
+    queue(qc, qk.features())
+    return
+  }
   if (e.type === 'update') {
     queue(qc, qk.update)
     return

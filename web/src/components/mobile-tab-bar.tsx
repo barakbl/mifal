@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { Link, useLocation } from 'react-router'
-import { NavBadge, navKeyOf, tabBarItems, useLastRepo, usePendingKnowledge } from '@/components/app-nav'
+import { NavBadge, navKeyOf, TogglesDot, tabBarItems, useLastRepo, usePendingKnowledge } from '@/components/app-nav'
 import { useOptionalRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 
@@ -49,6 +49,7 @@ export function MobileTabBar() {
                 <span className="relative">
                   <Icon className={cn('size-5', active && 'text-brand')} />
                   {item.badge ? <NavBadge count={item.badge} className="absolute -top-1.5 left-3" /> : null}
+                  {item.key === 'toggles' && <TogglesDot className="absolute -top-0.5 -right-1" />}
                 </span>
                 <span title={item.label} className="max-w-full truncate">{item.label}</span>
               </Link>

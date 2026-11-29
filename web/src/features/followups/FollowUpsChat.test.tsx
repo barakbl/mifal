@@ -6,7 +6,7 @@ import { HttpError, api } from '@/lib/api/client'
 import type { FollowUp, FollowUpsChatResponse } from '@/lib/api/types'
 import { commonBoard } from './FollowUpsChat'
 import FollowUpsPage from './FollowUpsPage'
-
+import { featuresOn } from '@/test/features'
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
 vi.mock('@/lib/api/client', async (orig) => {
@@ -14,7 +14,7 @@ vi.mock('@/lib/api/client', async (orig) => {
   return {
     ...mod,
     api: {
-      listRepos: vi.fn(), getGlobalSettings: vi.fn(), listWorkflows: vi.fn(), listFollowUps: vi.fn(), closeFollowUp: vi.fn(),
+      listRepos: vi.fn(), getFeatures: vi.fn(), listWorkflows: vi.fn(), listFollowUps: vi.fn(), closeFollowUp: vi.fn(),
       closeFollowUps: vi.fn(), ticketFromFollowUp: vi.fn(), activeSkills: vi.fn(), followUpsChat: vi.fn(), createIssue: vi.fn(),
       linkFollowUps: vi.fn(),
     },
@@ -53,7 +53,7 @@ describe('Follow-ups chat', () => {
     vi.clearAllMocks()
     stubMatchMedia()
     m.listRepos.mockResolvedValue({ repos: [], last_repo: null })
-    m.getGlobalSettings.mockResolvedValue({ followups_grouped: true, followups_chat: true })
+    m.getFeatures.mockResolvedValue(featuresOn('mifal-156-followups-grouped', 'mifal-157-followups-chat'))
     m.listWorkflows.mockResolvedValue([board('default', 'Default'), board('alpha', 'Alpha')])
     m.listFollowUps.mockResolvedValue([row(1, { workflow_id: 'alpha' }), row(2, { workflow_id: 'alpha' }), row(3, { workflow_id: 'default' })])
     m.activeSkills.mockResolvedValue([TOP5])
@@ -63,7 +63,7 @@ describe('Follow-ups chat', () => {
   })
 
   it('is hidden while the toggle is off', async () => {
-    m.getGlobalSettings.mockResolvedValue({ followups_grouped: true, followups_chat: false })
+    m.getFeatures.mockResolvedValue(featuresOn('mifal-156-followups-grouped'))
     renderPage()
     await screen.findAllByTestId('follow-up-group')
     expect(screen.queryByTestId('followups-chat')).toBeNull()

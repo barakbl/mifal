@@ -166,15 +166,15 @@ describe('GlobalSettingsPage', () => {
     expect((m.saveGlobalSettings.mock.calls[0][0] as GlobalSettings).learn_from_runs).toBe(false)
   })
 
-  it('has an Umbrellas switch (off by default) and saves it on', async () => {
-    m.saveGlobalSettings.mockImplementation(async (b: GlobalSettings) => b)
+  it('no longer lists mifal\'s own toggles (they are on the Toggles page)', async () => {
     renderApp(<GlobalSettingsPage />, { path: '/settings', route: '/settings' })
-    const sw = await screen.findByRole('switch', { name: 'Umbrellas' })
-    expect(sw).not.toBeChecked()
-    await userEvent.click(sw)
-    await userEvent.click(screen.getByTestId('settings-save'))
-    await waitFor(() => expect(m.saveGlobalSettings).toHaveBeenCalled())
-    expect((m.saveGlobalSettings.mock.calls[0][0] as GlobalSettings).umbrellas).toBe(true)
+    await screen.findByRole('switch', { name: 'Merge manager' })
+    for (const name of ['Umbrellas', 'Skills in chats', 'Skills in Telegram', 'Skill updates', 'Brain evidence', 'Grouped Follow-ups', 'Follow-ups chat']) {
+      expect(screen.queryByRole('switch', { name })).toBeNull()
+    }
+    for (const id of ['row-umbrellas', 'row-skill-buttons', 'row-telegram-skills', 'row-skill-updates', 'row-brain-evidence', 'row-followups-grouped', 'row-followups-chat']) {
+      expect(screen.queryByTestId(id)).toBeNull()
+    }
   })
 
   it('has a Merge manager switch (off by default) and saves it on', async () => {

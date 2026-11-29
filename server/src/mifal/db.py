@@ -323,6 +323,31 @@ class ChatSessionRow(SQLModel, table=True):
     last_active_at: datetime = Field(default_factory=utcnow)
 
 
+class ToggleRow(SQLModel, table=True):
+    __tablename__ = "mifal_toggles"
+
+    name: str = Field(primary_key=True)
+    description: str = ""
+    state: str = "off"
+    ticket: int | None = None
+    pr: int | None = None
+    created_at: str = ""
+    changed_at: str = ""
+    changed_by: str = ""
+
+
+class ToggleHistoryRow(SQLModel, table=True):
+    __tablename__ = "mifal_toggle_history"
+
+    id: int | None = Field(default=None, primary_key=True)
+    name: str = Field(index=True)
+    at: str = ""
+    by: str = ""
+    from_state: str | None = None
+    to_state: str = "off"
+    description: str = ""
+
+
 #: tables of a repo's .mifal/mifal.db
 REPO_TABLES = [
     Check.__table__, CheckRun.__table__, IssueRow.__table__, RunRow.__table__, SettingRow.__table__,
@@ -331,7 +356,8 @@ REPO_TABLES = [
 #: tables of ~/.mifal/mifal.db (`settings` keys there: global_settings, last_repo)
 HOME_TABLES = [
     RepoRow.__table__, SettingRow.__table__, WorkflowTypeRow.__table__, SkillRow.__table__, SkillVersionRow.__table__,
-    SkillRuleRow.__table__, SkillUsageRow.__table__, ChatSessionRow.__table__,
+    SkillRuleRow.__table__, SkillUsageRow.__table__, ChatSessionRow.__table__, ToggleRow.__table__,
+    ToggleHistoryRow.__table__,
 ]
 
 

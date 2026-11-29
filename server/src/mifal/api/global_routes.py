@@ -18,6 +18,7 @@ from .. import home as home_mod
 from .. import hub as hub_mod
 from .. import templates as templates_mod
 from .. import dashboard as dashboard_mod
+from .. import features
 from .. import skills as skills_mod
 from ..runtime.ports import GitHubError
 from ..self_update import SelfUpdater
@@ -253,7 +254,7 @@ def active_skills(
     """The skills that are on for one repo and chat type (chats and Telegram call `skills.active_for`)."""
     home = get_hub(request).home
     with _skill_errors():
-        if not home_mod.load_global_settings(home).skill_buttons:  # toggle mifal-139-skill-buttons is Off: the old path
+        if not features.is_on("mifal-139-skill-buttons", home):  # the toggle is Off: the old path
             return skills_mod.grill_only(home, chat)
         return [a for a in skills_mod.active_for(home, repo, chat) if a.skill.id not in skills_mod.MODE_SKILL_IDS]
 

@@ -36,6 +36,10 @@ class _Helpers:
         """Phase 7: the pending diff or the merged notes of the brain changed."""
         self.publish({"type": "brain"})
 
+    def features(self) -> None:
+        """mifal's own toggles changed (or the Toggles page was opened)."""
+        self.publish({"type": "features"})
+
     def profile(self) -> None:
         """Phase 6: the repo profile (or its verifying/stale state) changed."""
         self.publish({"type": "profile"})

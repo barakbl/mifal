@@ -214,7 +214,7 @@ blocked by"). There is no body syntax and nothing is stored only in mifal. The C
 
 ## Umbrellas (issue #167)
 
-An umbrella is an issue that groups other issues. mifal never runs an umbrella: its sub-tickets run. The feature sits behind the global toggle `mifal-167-umbrellas` (`GlobalSettings.umbrellas`, off by default). Off, an umbrella is a plain issue.
+An umbrella is an issue that groups other issues. mifal never runs an umbrella: its sub-tickets run. The feature sits behind the global toggle `mifal-167-umbrellas` (one of mifal's own toggles, on the Toggles page under "mifal (this server)"; off by default). Off, an umbrella is a plain issue.
 
 - **Detection.** Sync marks an issue as an umbrella when it has GitHub **sub-issues**, or when its body is a mifal checklist umbrella (the `<!-- mifal:umbrella -->` marker that "Create task" writes, followed by `- [ ] #n` lines). A checklist umbrella without sub-issue links gets them once (best effort: a failure is logged and the next sync retries). Each sub-ticket stores its umbrella as `parent`. The issues table has the columns `umbrella`, `parent`, `no_stack`, `tracking`, `sub_done` and `sub_total` (added by `ensure_columns`; nothing is dropped).
 - **"Create task".** `POST /issues/batch` links each new task as a sub-issue of the umbrella it creates, in order. A failed link is only a warning (`umbrella_error`); sync links it later from the checklist.
@@ -258,7 +258,7 @@ Behind the same toggle as umbrellas. A sub-ticket does not have to wait for its 
 
 ### Stack UI (issue #169)
 
-Behind the same toggle (`umbrellas`); with it off every field below is empty. The board and the issue sheet carry what the UI shows (code: `board.py`, `build_sub_tickets`, `stack_of`):
+Behind the same toggle (`mifal-167-umbrellas`); with it off every field below is empty. The board and the issue sheet carry what the UI shows (code: `board.py`, `build_sub_tickets`, `stack_of`):
 
 - `BoardCard.sub_tickets` (umbrellas only): the sub-tickets in issue-number order, each `{number, title, url, state, stack_state, blocked_by, stack_on, run_seq, pr, stack_hold}`. `blocked_by` lists the sibling blockers (open or not): the web hangs a sub-ticket under the first one, so the tree keeps its shape as tickets merge. `stack_on` is the blocker the ticket's run is stacked on. `BoardCard.stack_enabled` says whether stacking is on for the umbrella (the repo setting and no `mifal:no-stack`; `null` for a card that is not an umbrella), `stack_hold` is the first hold among its sub-tickets, and `parent` / `no_stack` mirror the issue row.
 - `stack_state` comes from the issue row and the latest run row alone (no `run.json` read except for a held run's reason): `merged` (closed, its PR merged), `closed_not_planned` (closed otherwise), `paused` (held, failed or cancelled), `waiting_blocker` (unstarted with an open blocker), `waiting_slot` (an unstarted run that only waits for a free slot), `ready_to_merge` (the run succeeded), `in_review` (parked at a review, or running a review step), `restacking` (a conflict run resolving a restack; a clean restack is instant and shows as the `stack.restacked` event), `coding` (running any other step) and `queued` (no run yet, nothing blocks it).

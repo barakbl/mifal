@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from api_helpers import R, ctx_of
+from api_helpers import ctx_of, R, set_features
 from sqlmodel import Session, select
 from test_api_integration import live  # noqa: F401  (fixture)
 
@@ -85,7 +85,7 @@ def test_the_draft_chat_reply_gets_a_summary_only_while_on(live):  # noqa: F811
 
 def test_tldr_is_not_a_skill_button(live):  # noqa: F811
     home = _home(live)
-    save_global_settings(home, load_global_settings(home).model_copy(update={"skill_buttons": True}))
+    set_features(home, skill_buttons=True)
     _set_rule(live, "on")
     r = live.get("/api/skills/active", params={"repo": "x", "chat": "ticket"})
     assert r.status_code == 200 and "tldr" not in [a["skill"]["id"] for a in r.json()]

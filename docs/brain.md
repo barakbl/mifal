@@ -66,7 +66,7 @@ nothing to review there is no badge.
 
 ### Evidence and the bar (toggle `mifal-153-brain-evidence`)
 
-With the `brain_evidence` global setting on (Settings → "Brain: evidence for learnings"; off keeps the old behaviour),
+With the `mifal-153-brain-evidence` toggle on (Toggles page, "mifal (this server)"; off keeps the old behaviour),
 a fact needs evidence and has to clear a bar before it becomes a note. Without the toggle the retro's learnings go to
 the digest as before (the schema still asks for the fields).
 
@@ -188,7 +188,7 @@ An agent working in a repo may read, read-only, only `repos/<owner>/<name>/`, `t
   of the librarian also sets `verified` to today on every note whose cited code all still exists (a metadata-only
   commit on the merged branch); a new digest that confirms a note's fact does the same, through the librarian. The
   page's own lint (`GET /brain`) never writes, and adds "cites missing code" and `learning_stats` only while
-  `brain_evidence` is on (it reads the repo's main tree once per call and caches symbol checks per commit). The 90-day stale flag therefore means "nothing has confirmed this in 90
+  the `mifal-153-brain-evidence` toggle is on (it reads the repo's main tree once per call and caches symbol checks per commit). The 90-day stale flag therefore means "nothing has confirmed this in 90
   days", not "the librarian wrote it 90 days ago".
 
 ## 8. Generated index and search
