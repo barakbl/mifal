@@ -417,7 +417,8 @@ class ChatController:
 
     def _active_skills(self, repo_id: str) -> list:
         try:
-            return skills_mod.active_for(self.hub.home, repo_id, skill_session.CHAT_TYPE)
+            return [a for a in skills_mod.active_for(self.hub.home, repo_id, skill_session.CHAT_TYPE)
+                    if a.skill.id not in skills_mod.MODE_SKILL_IDS]
         except skills_mod.SkillError:
             return []
 

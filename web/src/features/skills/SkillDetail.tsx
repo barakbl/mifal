@@ -12,6 +12,7 @@ import { MAX_SKILL_BUDGET_USD, SKILL_DOES, SKILL_LABEL_MAX, type SkillDetail as 
 import { cn } from '@/lib/utils'
 import { EnableReviewDialogBody } from './EnableReviewDialog'
 import { useApproveSkill, useCheckSkillUpdates, useDeleteSkill, useRollbackSkill, useSkill, useSkillUpdateStatus, useSkillUpdatesOn, useUpdateSkill } from './hooks'
+import { TldrStyleControl } from './TldrStyleControl'
 import { SKILL_ICONS, SkillIcon } from './SkillIcon'
 import { RiskBadges, sourceText } from './SkillList'
 import { UpdateReview } from './UpdateReview'
@@ -168,6 +169,8 @@ function Editor({ skill, onDeleted, updatesOn, onReview, onApprove }: { skill: S
           </p>
         </div>
       </div>
+
+      {skill.id === 'tldr' && <TldrStyleControl />}
 
       <form
         className="space-y-4"

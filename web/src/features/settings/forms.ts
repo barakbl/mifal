@@ -168,6 +168,7 @@ export function fromGlobalForm(v: FormValues, base: GlobalSettings): GlobalSetti
     chat: { ...base.chat, telegram_enabled: v.telegram_enabled === 'on' },
     merge_manager: v.merge_manager === 'on',
     skill_buttons: v.skill_buttons === 'on',
+    tldr_style: base.tldr_style,
     telegram_skills: v.telegram_skills === 'on',
     skill_updates: v.skill_updates === 'on',
     brain_evidence: v.brain_evidence === 'on',

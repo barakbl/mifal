@@ -216,7 +216,7 @@ async def run_draft_chat(
     png = _decode_png(req.board)
     if png is not None:
         (run_dir / BOARD_PNG).write_bytes(png)
-    prompt = build_prompt(req, has_image=png is not None)
+    prompt = build_prompt(req, has_image=png is not None) + skill_runner.tldr_addendum(home, repo_id, "ticket")
     red.write_text(run_dir / PROMPT_MD, SYSTEM_PROMPT + "\n\n---\n\n" + prompt)
     writer = TraceWriter(run_dir, red)
     try:

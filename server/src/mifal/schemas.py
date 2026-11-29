@@ -1508,6 +1508,8 @@ class GlobalSettings(BaseModel):
     #: show only the plain Grill me button, `GET /skills/active` lists nothing else and a `skill` on a chat request is
     #: refused. On: skill buttons, the sticky banner and question cards
     skill_buttons: bool = False
+    #: the style of the TL;DR summary the built-in `tldr` skill adds to chat replies while it is On (docs/skills.md)
+    tldr_style: Literal["technical", "human"] = "technical"
     #: feature toggle `mifal-140-telegram-skills`: a Skills button and free-text skill sessions in Telegram (needs
     #: `skill_buttons` too). Off (default): the Telegram menu is unchanged
     telegram_skills: bool = False

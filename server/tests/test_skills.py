@@ -162,7 +162,7 @@ def test_reimport_is_a_noop_and_a_changed_skill_is_version_two(client, gh):
     assert [v["version"] for v in detail["versions"]] == [1, 2]
     assert detail["files"] == [{"path": "SKILL.md", "size": len((SKILL_A + "\nMore.\n").encode())}]
     assert (home_of(client).root / "skills" / "tidy-notes" / "1" / "SKILL.md").exists()  # older snapshots are kept
-    assert len(client.get("/api/skills").json()) == 3  # grill-me + top-5-follow-ups + tidy-notes
+    assert len(client.get("/api/skills").json()) == 4  # grill-me + top-5-follow-ups + tldr + tidy-notes
 
 
 def test_two_skills_with_one_name_get_distinct_ids(client, gh):

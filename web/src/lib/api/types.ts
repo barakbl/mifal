@@ -1097,6 +1097,8 @@ export type ServerEvent =
 
 export const REPO_ID_RE = /^[a-z0-9][a-z0-9-]{0,39}$/
 
+export type TldrStyle = 'technical' | 'human'
+
 export interface GlobalSettings {
   poll_interval_s: number
   /** cap on concurrently running runs across every repo */
@@ -1121,6 +1123,8 @@ export interface GlobalSettings {
   merge_manager: boolean
   /** toggle mifal-139-skill-buttons: skill buttons, banner and question cards in the chats; off by default */
   skill_buttons?: boolean
+  /** the style of the TL;DR summary the built-in tldr skill adds to chat replies; technical by default */
+  tldr_style?: TldrStyle
   /** toggle mifal-140-telegram-skills: a Skills button and skill sessions in Telegram; off by default */
   telegram_skills?: boolean
   /** toggle mifal-141-skill-updates: update checks, versions, usage and budget of skills, and a skills entry on the dashboard; off by default */
