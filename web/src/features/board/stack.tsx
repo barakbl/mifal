@@ -145,7 +145,7 @@ export function StackProgress({ subTickets }: { subTickets: SubTicket[] }) {
         aria-valuetext={`${merged} of ${total} merged`}
         className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-muted"
       >
-        <div className="h-full rounded-full bg-status-ok transition-[width]" style={{ width: `${(merged / total) * 100}%` }} />
+        <div className="h-full rounded-full bg-status-ok transition-[width] motion-reduce:transition-none" style={{ width: `${(merged / total) * 100}%` }} />
       </div>
       <span className="tabular-nums">{merged}/{total} merged</span>
     </div>
@@ -259,7 +259,7 @@ export function StackSection({
 
 /** "on #N" on a stacked run's card; it replaces "Blocked by" while the run is stacked. */
 export function StackBadge({ cardNumber, on, url, label = 'on' }: { cardNumber: number; on: number; url?: string | null; label?: string }) {
-  const cls = 'inline-flex min-h-5 items-center gap-1 rounded-full bg-brand/10 px-1.5 py-px text-[11px] font-medium text-brand ring-1 ring-brand/20 ring-inset hover:bg-brand/15 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none max-md:min-h-8'
+  const cls = 'inline-flex min-h-5 items-center gap-1 rounded-full bg-brand/10 px-1.5 py-px text-[11px] font-medium text-brand ring-1 ring-brand/20 ring-inset hover:bg-brand/15 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none max-md:min-h-11'
   const content = <><ArrowUpFromLineIcon className="size-3" aria-hidden /> {label} #{on}</>
   return (
     <div data-testid={`stack-on-${cardNumber}`} className="flex px-3 pb-3 text-[11px]">

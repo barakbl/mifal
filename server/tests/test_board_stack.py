@@ -160,3 +160,14 @@ def test_the_issue_sheet_gets_the_umbrella_fields(tmp_path):
         await h.rt.stop()
 
     asyncio.run(main())
+
+
+def test_a_closed_issue_whose_pr_was_closed_unmerged_is_not_counted_merged():
+    from mifal.board import _stack_state
+    from mifal.db import IssueRow, RunRow
+
+    issue = IssueRow(number=5, title="t", state="closed")
+    base = {"ticket": 5, "seq": 1, "status": "succeeded", "pr_number": 9}
+    assert _stack_state(issue, RunRow(**base, pr_state="closed"), False) == "closed_not_planned"
+    assert _stack_state(issue, RunRow(**base, pr_state="merged"), False) == "merged"
+    assert _stack_state(issue, RunRow(**base, pr_state=None), False) == "merged"

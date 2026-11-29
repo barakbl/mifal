@@ -82,7 +82,10 @@ def _stack_state(issue: IssueRow, run: RunRow | None, open_blocked: bool) -> str
 
     `restacking` = a conflict run resolving a restack; the plain restack is instant and shows as its timeline event."""
     if issue.state == "closed":
-        merged = run is not None and (run.pr_state == "merged" or (run.status == "succeeded" and run.pr_number is not None))
+        merged = run is not None and (
+            run.pr_state == "merged"
+            or (run.pr_state in (None, "", "open") and run.status == "succeeded" and run.pr_number is not None)
+        )
         return "merged" if merged else "closed_not_planned"
     if run is None:
         return "waiting_blocker" if open_blocked else "queued"
