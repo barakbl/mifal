@@ -97,7 +97,7 @@ Nothing writes a first suite for you by itself. The **Smoke tests** card in Sett
 
 ## Getting a suite
 
-The **Smoke tests** card sits next to the Feature toggles card. Every time it loads, it reads the repo's **default branch** (`origin/<base>`, else `<base>`), never the working copy, and shows one of three states:
+The **Smoke tests** card sits next to the Feature toggles card. Every time it loads, it reads the repo's **default branch** (`origin/<base>`, else `<base>`), never the working copy, and shows one of three states. Smoke files that are committed locally but not pushed do not show, and Run smoke now does not run them:
 
 - **No suite**: no `smoke/` files, so verify only checks `GET /`.
 - **Suite**: the number of API checks (`smoke/api.yaml`), flows (`smoke/flows/*.spec.ts`) and ticket specs (`smoke/tickets/*.spec.ts`), and the last run (a verify run or a manual one): when, passed/failed, and a link to its Smoke tab.

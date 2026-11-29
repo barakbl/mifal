@@ -34,13 +34,18 @@ function LastRun({ repo, view }: { repo: string; view: SmokeCardView }) {
     <p data-testid="smoke-last" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
       {run.ok ? <CircleCheckIcon className="size-4 shrink-0 text-status-ok" aria-hidden /> : <CircleXIcon className="size-4 shrink-0 text-status-fail" aria-hidden />}
       <span className="text-foreground">Last run ({label}) {formatRelative(run.at)}:</span>
-      <span data-testid="smoke-last-counts" className={cn('font-medium', run.ok ? 'text-status-ok' : 'text-status-fail')}>
-        {run.passed}/{run.total} passed{run.failed ? `, ${run.failed} failed` : ''}
+      <span data-testid="smoke-last-counts" className={cn('font-medium', run.total === 0 ? 'text-muted-foreground' : run.ok ? 'text-status-ok' : 'text-status-fail')}>
+        {run.total === 0 ? 'No checks ran' : null}{run.total === 0 ? null : `${run.passed}/${run.total} passed`}{run.failed ? `, ${run.failed} failed` : ''}
       </span>
       {run.source === 'verify' && run.ticket && run.seq ? (
         <Link data-testid="smoke-last-link" to={repoPath(repo, `/runs/${run.ticket}/${run.seq}`)} className="font-medium text-brand underline-offset-2 hover:underline max-md:flex max-md:min-h-11 max-md:items-center">
           Open the Smoke tab
         </Link>
+      ) : null}
+      {run.source === 'manual' ? (
+        <a data-testid="smoke-last-report" href={api.smokeRunFileUrl(repo, run.id, 'smoke.json')} target="_blank" rel="noreferrer" className="font-medium text-brand underline-offset-2 hover:underline max-md:flex max-md:min-h-11 max-md:items-center">
+          Open the report
+        </a>
       ) : null}
     </p>
   )
@@ -50,7 +55,7 @@ function RunResult({ repo, run }: { repo: string; run: SmokeRunView }) {
   if (run.state === 'running') {
     return (
       <p role="status" aria-live="polite" data-testid="smoke-progress" className="flex items-center gap-2 text-sm">
-        <LoaderCircleIcon className="size-4 shrink-0 animate-spin" aria-hidden /> Running the smoke tests against prod…
+        <LoaderCircleIcon className="size-4 shrink-0 motion-safe:animate-spin" aria-hidden /> Running the smoke tests against prod…
       </p>
     )
   }
@@ -73,14 +78,14 @@ function RunResult({ repo, run }: { repo: string; run: SmokeRunView }) {
       {rep.errors.map((e) => <p key={e} className="break-words text-xs text-status-fail">{e}</p>)}
       {rep.warnings.map((w) => <p key={w} className="break-words text-xs text-muted-foreground">{w}</p>)}
       {failed.length ? (
-        <ul className="space-y-1.5" data-testid="smoke-failed">
+        <ul className="max-h-64 space-y-1.5 overflow-auto" data-testid="smoke-failed">
           {failed.map((f) => (
             <li key={`${f.kind}-${f.name}`} className="min-w-0 text-xs">
               <span className="font-medium break-words">{f.name}</span>
               {f.error ? <span className="block break-words text-muted-foreground">{f.error}</span> : null}
               <span className="flex flex-wrap gap-x-3">
-                {f.artifacts?.screenshot ? <a href={file(f.artifacts.screenshot)} target="_blank" rel="noreferrer" className="font-medium underline-offset-2 hover:underline max-md:py-1.5">Screenshot</a> : null}
-                {f.artifacts?.trace ? <a href={file(f.artifacts.trace)} download className="font-medium underline-offset-2 hover:underline max-md:py-1.5">Trace</a> : null}
+                {f.artifacts?.screenshot ? <a href={file(f.artifacts.screenshot)} target="_blank" rel="noreferrer" className="font-medium underline-offset-2 hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center">Screenshot</a> : null}
+                {f.artifacts?.trace ? <a href={file(f.artifacts.trace)} download className="font-medium underline-offset-2 hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center">Trace</a> : null}
               </span>
             </li>
           ))}
@@ -127,7 +132,7 @@ export function SmokeCard({ repo, onWizard }: { repo: string; onWizard?: () => v
     onError: (e: Error) => toast.error('Could not start the run', { description: e.message }),
   })
 
-  const running = runState === 'running' || (activeId !== null && run.isPending) || start.isPending
+  const running = runState === 'running' || (activeId !== null && (run.isPending || (run.isError && !run.data))) || start.isPending
   const ticket = view?.setup_ticket ?? null
   const ticketLink = safeUrl(ticket?.url)
   const needsUrl = view ? !view.prod_url_set : false
@@ -182,11 +187,14 @@ export function SmokeCard({ repo, onWizard }: { repo: string; onWizard?: () => v
           ) : null}
           <LastRun repo={repo} view={view} />
           {activeId && run.data ? <RunResult repo={repo} run={run.data} /> : null}
+          {activeId && run.isError && !run.data ? (
+            <p role="alert" data-testid="smoke-run-error" className="break-words text-xs text-status-fail">Couldn’t read the run’s status: {(run.error as Error | null)?.message ?? 'unknown error'}. Reload to check again.</p>
+          ) : null}
           {ticket ? (
             <p data-testid="smoke-ticket" className="text-sm">
               Smoke tests ticket{' '}
               {ticketLink ? (
-                <a href={ticketLink} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium underline-offset-2 hover:underline max-md:min-h-11">
+                <a href={ticketLink} target="_blank" rel="noreferrer" aria-label={`Smoke tests ticket #${ticket.number} (opens in a new tab)`} className="inline-flex items-center gap-1 font-medium underline-offset-2 hover:underline max-md:min-h-11">
                   #{ticket.number}<ExternalLinkIcon className="size-3" aria-hidden />
                 </a>
               ) : <span className="font-medium">#{ticket.number}</span>}
@@ -198,13 +206,18 @@ export function SmokeCard({ repo, onWizard }: { repo: string; onWizard?: () => v
               type="button" data-testid="smoke-create" variant={view.state === 'suite' ? 'outline' : 'default'}
               className="max-md:h-11 max-md:w-full" disabled={setup.isPending || !!ticket} onClick={() => setup.mutate()}
             >
-              {setup.isPending ? <LoaderCircleIcon className="animate-spin" aria-hidden /> : null}
+              {setup.isPending ? <LoaderCircleIcon className="motion-safe:animate-spin" aria-hidden /> : null}
               {view.state === 'suite' ? 'Add more' : 'Create smoke tests'}
             </Button>
             <Button type="button" variant="outline" data-testid="smoke-run" className="max-md:h-11 max-md:w-full" disabled={!canRun} onClick={() => start.mutate()}>
-              {running ? <LoaderCircleIcon className="animate-spin" aria-hidden /> : <PlayIcon aria-hidden />} Run smoke now
+              {running ? <LoaderCircleIcon className="motion-safe:animate-spin" aria-hidden /> : <PlayIcon aria-hidden />} Run smoke now
             </Button>
           </div>
+          {!canRun && !running ? (
+            <p data-testid="smoke-run-reason" className="text-xs text-muted-foreground">
+              {!view.prod_configured ? 'Set up production first to run smoke now.' : needsUrl ? 'Add the production URL to run smoke now.' : 'Run smoke now is unavailable.'}
+            </p>
+          ) : null}
           <p className="text-xs text-muted-foreground">
             “Create smoke tests” opens one ticket in Ready that writes read-only checks and flows. “Run smoke now” runs the default branch’s suite against prod, one run at a time, and never while prod is deploying.
           </p>
