@@ -29,7 +29,7 @@ def vault_of(ctx: RepoContext) -> brain.Vault:
     return brain.Vault(brain.brain_dir(load_settings(ctx.project).brain_dir))
 
 
-def _repo_name(ctx: RepoContext) -> str | None:
+def repo_name(ctx: RepoContext) -> str | None:
     if ctx.runtime is None:
         return load_settings(ctx.project).repo
     return librarian.repo_name(ctx.runtime._exec_env())  # type: ignore[attr-defined]  # noqa: SLF001
@@ -37,7 +37,7 @@ def _repo_name(ctx: RepoContext) -> str | None:
 
 def _view(ctx: RepoContext) -> BrainView:
     vault = vault_of(ctx)
-    repo = _repo_name(ctx)
+    repo = repo_name(ctx)
     if not (vault.path / ".git").exists():
         return BrainView(brain_dir=str(vault.path), pending=BrainPending())
     pending = vault.pending(repo)
@@ -64,13 +64,13 @@ async def get_brain(request: Request) -> BrainView:
 
 @router.get("/pending")
 async def get_pending(request: Request) -> BrainPending:
-    return await asyncio.to_thread(lambda: vault_of(ctx_of(request)).pending(_repo_name(ctx_of(request))))
+    return await asyncio.to_thread(lambda: vault_of(ctx_of(request)).pending(repo_name(ctx_of(request))))
 
 
 @router.get("/notes")
 async def get_notes(request: Request) -> list[BrainNote]:
     ctx = ctx_of(request)
-    vault, repo = vault_of(ctx), _repo_name(ctx)
+    vault, repo = vault_of(ctx), repo_name(ctx)
     if not (vault.path / ".git").exists():
         return []
     return await asyncio.to_thread(brain_index.list_notes, vault, repo)
@@ -79,7 +79,7 @@ async def get_notes(request: Request) -> list[BrainNote]:
 @router.get("/search")
 async def search(request: Request, q: Annotated[str, Query(min_length=1, max_length=200)]) -> list[BrainSearchHit]:
     ctx = ctx_of(request)
-    vault, repo = vault_of(ctx), _repo_name(ctx)
+    vault, repo = vault_of(ctx), repo_name(ctx)
     if not (vault.path / ".git").exists():
         return []
     return await asyncio.to_thread(brain_index.search, vault, q, repo)
@@ -91,7 +91,7 @@ async def approve(body: BrainApproveRequest, request: Request) -> BrainView:
     ctx = ctx_of(request)
     vault = vault_of(ctx)
     try:
-        await asyncio.to_thread(vault.approve, body, _repo_name(ctx))
+        await asyncio.to_thread(vault.approve, body, repo_name(ctx))
     except brain.BrainError as exc:
         raise ApiError(409, str(exc), "nothing_pending") from exc
     _changed(ctx)
@@ -119,7 +119,7 @@ async def _lint_after_approval(ctx: RepoContext) -> None:
 @router.post("/reject")
 async def reject(body: BrainApproveRequest, request: Request) -> BrainView:
     ctx = ctx_of(request)
-    await asyncio.to_thread(vault_of(ctx).reject, body.reasons, _repo_name(ctx))
+    await asyncio.to_thread(vault_of(ctx).reject, body.reasons, repo_name(ctx))
     _changed(ctx)
     return await asyncio.to_thread(_view, ctx)
 

@@ -215,10 +215,14 @@ checkbox per note (an unticked note takes a reason), an approve bar, the note li
 
 ## 10. Migration
 
-Marker `.mifal/.migrations/brain` (`brain_migration.migrate_brain`, run when a repo's runtime starts): `mifal-*.md` memory notes become raw entries, MEMORY.md gets one pointer line (the user's notes are never edited or
-
+Marker `.mifal/.migrations/brain` (`brain_migration.migrate_brain`, run when a repo's runtime starts): `mifal-*.md` memory notes become raw entries, MEMORY.md gets one pointer line (the user's notes are never edited or deleted), `how-to-run.md` is generated for a repo with a profile.
 
 Marker `.mifal/.migrations/brain-inbox` (`brain_migration.migrate_inbox`, run at every runtime start, also for repos that
 already have the `brain` marker): each pending or approved item left in the old inbox (`.mifal/knowledge/items/`) with
 no `raw/inbox/<id>.md` yet becomes one (rejected, applied and failed items are skipped). Only when every one of them has
-its raw file and none was unreadable is the folder copied to `.mifal/backups/knowledge-items-<UTC time>/` and deleted;
+its raw file and none was unreadable is the folder copied to `.mifal/backups/knowledge-items-<UTC time>/` and deleted,
+and the marker is written last, so a failed run is retried.
+
+Rollback: copy `.mifal/backups/knowledge-items-<time>/` back to `.mifal/knowledge/items/` and delete the
+`.mifal/.migrations/brain-inbox` marker. The raw entries already written stay in `raw/inbox` (the librarian ignores
+duplicates by id).

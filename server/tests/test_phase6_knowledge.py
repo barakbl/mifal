@@ -459,12 +459,17 @@ def test_knowledge_pr_route_builds_the_pr_from_team_notes(project, web_dist, stu
         assert {"type": "knowledge", "repo": "test"} in events
         pr = rt.ports.github.list_prs("mifal/knowledge-", "open")[0]  # type: ignore[union-attr]
         assert pr.head.startswith("mifal/knowledge-")
+        # a second click while the PR is open does not open a duplicate
+        r = api.post(f"{R}/knowledge/claude-md/pr")
+        assert r.status_code == 409 and r.json()["reason"] == "pr_already_open"
+        assert len(rt.ports.github.list_prs("mifal/knowledge-", "open")) == 1  # type: ignore[union-attr]
         # the note is in CLAUDE.md on the base branch now: nothing left to propose
         (project.root / "CLAUDE.md").write_text("# Proj\n\n- **Run it**: bare\n")
         r = api.post(f"{R}/knowledge/claude-md/pr")
         assert r.status_code == 409 and r.json()["reason"] == "nothing_approved"
-        # 502 on git failure
+        # 502 on git failure (the first PR is closed, so the open-PR guard passes)
         (project.root / "CLAUDE.md").unlink()
+        rt.ports.github.close_pr(pr.number)  # type: ignore[union-attr]
         rt.ports.git = type("Broken", (), {"fetch": lambda self, br: (_ for _ in ()).throw(GitError("offline"))})()  # type: ignore[assignment]
         r = api.post(f"{R}/knowledge/claude-md/pr")
         assert r.status_code == 502 and "offline" in r.json()["detail"]

@@ -401,11 +401,15 @@ class Hub:
             if repo is None:  # no GitHub remote yet: retried at the next start
                 return
             vault = brain.Vault(brain.brain_dir(load_settings(ctx.project).brain_dir))
-            changes = await asyncio.to_thread(brain_migration.migrate_brain, ctx.project, vault, repo)
-            changes += await asyncio.to_thread(brain_migration.migrate_inbox, ctx.project, vault, repo)
         except Exception:  # a failed migration must never keep the runtime from starting
             log.exception("repo %s: brain migration failed", ctx.id)
             return
+        changes: list[str] = []
+        for step in (brain_migration.migrate_brain, brain_migration.migrate_inbox):
+            try:  # separate tries: one failing step must not lose the other's wake-up
+                changes += await asyncio.to_thread(step, ctx.project, vault, repo)
+            except Exception:
+                log.exception("repo %s: brain migration %s failed", ctx.id, step.__name__)
         for change in changes:
             log.info("repo %s: brain: %s", ctx.id, change)
         if changes:

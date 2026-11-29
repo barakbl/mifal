@@ -74,13 +74,22 @@ async def open_pr(request: Request) -> KnowledgePrResult:
     ports = ctx.runtime.ports
     if ports.git is None or ports.github is None:
         raise ApiError(409, "This repo has no GitHub remote configured", "github_not_configured")
-    vault, repo = brain_routes.vault_of(ctx), brain_routes._repo_name(ctx)  # noqa: SLF001
+    vault, repo = brain_routes.vault_of(ctx), brain_routes.repo_name(ctx)
     entries: list[claude_md.ClaudeMdEntry] = []
     if repo is not None and (vault.path / ".git").exists():
         text = await asyncio.to_thread(claude_md.read_claude_md, ctx.project.root)
         entries = await asyncio.to_thread(claude_md.team_entries, vault, repo, text)
     if not entries:
         raise ApiError(409, "No team notes that CLAUDE.md does not have yet", "nothing_approved")
+    try:
+        open_prs = await asyncio.to_thread(ports.github.list_prs, claude_md.PR_BRANCH_PREFIX, "open")
+    except GitHubError as exc:
+        raise ApiError(502, f"Could not check for an open CLAUDE.md pull request: {exc}") from exc
+    if open_prs:  # the notes stay "missing" from CLAUDE.md until it merges: do not open a duplicate
+        raise ApiError(
+            409, f"A CLAUDE.md pull request is already open: {open_prs[0].url or '#' + str(open_prs[0].number)}",
+            "pr_already_open",
+        )
     base = await asyncio.to_thread(repo_base.base_branch_of, ctx.project, ports.github)
     lock = getattr(ctx.runtime, "git_lock", None)
     try:
