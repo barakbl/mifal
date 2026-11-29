@@ -226,6 +226,17 @@ class RunIndex:
             rows = list(s.exec(q).all())
         return [summarize(r) for r in self._load_rows(rows)]
 
+    def stacked_on(self, number: int) -> list[RunRow]:
+        """The latest run row of each issue whose run is stacked on issue `number` (oldest issue first)."""
+        q = select(RunRow).where(RunRow.stack_on == number, col(RunRow.kind).not_in(("review", "verify")))
+        with Session(self.engine) as s:
+            rows = list(s.exec(q).all())
+        latest: dict[str, RunRow] = {}
+        for r in rows:
+            if r.ticket not in latest or r.seq > latest[r.ticket].seq:
+                latest[r.ticket] = r
+        return sorted(latest.values(), key=lambda r: (int(r.ticket) if r.ticket.isdigit() else 0, r.seq))
+
     def step_estimate_ms(self, node_id: str, current: RunRecord, limit: int = 5) -> int | None:
         """Median duration of the last `limit` finished, passing test-check steps of `node_id`: this run's earlier
         attempts first, then the repo's most recent runs. None without history."""

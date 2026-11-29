@@ -1,0 +1,275 @@
+import { useState, type ReactNode } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import {
+  BanIcon, CheckCheckIcon, CircleDashedIcon, CircleSlashIcon, ClockIcon, CodeIcon, GitMergeIcon, HourglassIcon,
+  MoreHorizontalIcon, PauseCircleIcon, RefreshCwIcon, RotateCcwIcon, ScanSearchIcon, ArrowUpFromLineIcon, XIcon,
+  type LucideIcon,
+} from 'lucide-react'
+import { Link, useInRouterContext } from 'react-router'
+import { toast } from 'sonner'
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
+  AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import { Button } from '@/components/ui/button'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { api, qk } from '@/lib/api/client'
+import type { StackHold, StackState, SubTicket } from '@/lib/api/types'
+import { useIsMobile } from '@/hooks/use-mobile'
+import { repoPath, useOptionalRepoId } from '@/lib/repo'
+import { cn } from '@/lib/utils'
+
+/** The state chip of a stacked sub-ticket: icon and text, never colour alone. */
+export const STACK_STATE: Record<StackState, { label: string; icon: LucideIcon; tone: string }> = {
+  queued: { label: 'Queued', icon: ClockIcon, tone: 'bg-status-idle/12 text-status-idle ring-status-idle/25' },
+  waiting_blocker: { label: 'Waiting for blocker', icon: HourglassIcon, tone: 'bg-status-warn/12 text-status-warn ring-status-warn/25' },
+  waiting_slot: { label: 'Waiting for a slot', icon: CircleDashedIcon, tone: 'bg-status-idle/12 text-status-idle ring-status-idle/25' },
+  coding: { label: 'Coding', icon: CodeIcon, tone: 'bg-status-active/12 text-status-active ring-status-active/25' },
+  in_review: { label: 'In review', icon: ScanSearchIcon, tone: 'bg-brand/10 text-brand ring-brand/25' },
+  restacking: { label: 'Restacking', icon: RefreshCwIcon, tone: 'bg-status-active/12 text-status-active ring-status-active/25' },
+  ready_to_merge: { label: 'Ready to merge', icon: CheckCheckIcon, tone: 'bg-status-ok/12 text-status-ok ring-status-ok/25' },
+  merged: { label: 'Merged', icon: GitMergeIcon, tone: 'bg-status-ok/12 text-status-ok ring-status-ok/25' },
+  paused: { label: 'Paused', icon: PauseCircleIcon, tone: 'bg-status-fail/8 text-status-fail ring-status-fail/25' },
+  closed_not_planned: { label: 'Closed, not planned', icon: CircleSlashIcon, tone: 'bg-muted text-muted-foreground ring-border' },
+}
+
+export function StackChip({ state, className }: { state: StackState; className?: string }) {
+  const m = STACK_STATE[state] ?? STACK_STATE.queued
+  const Icon = m.icon
+  return (
+    <span
+      data-testid={`stack-chip-${state}`}
+      className={cn('inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-px text-[11px] font-medium whitespace-nowrap ring-1 ring-inset', m.tone, className)}
+    >
+      <Icon className="size-3" aria-hidden /> {m.label}
+    </span>
+  )
+}
+
+export interface TreeNode { ticket: SubTicket; children: TreeNode[] }
+
+/** The stack tree: a sub-ticket hangs under the first sibling that blocks it (none = a root), in issue order. */
+export function buildStackTree(subs: SubTicket[]): TreeNode[] {
+  const known = new Set(subs.map((t) => t.number))
+  const parentOf = new Map<number, number>()
+  for (const t of subs) {
+    const p = t.blocked_by.find((n) => n !== t.number && known.has(n))
+    if (p != null) parentOf.set(t.number, p)
+  }
+  // a node whose parent chain leads back to itself (a blocker cycle) becomes a root, so nothing is unreachable
+  const closesLoop = (child: number, parent: number) => {
+    const seen = new Set<number>()
+    for (let cur: number | undefined = parent; cur != null && !seen.has(cur); cur = parentOf.get(cur)) {
+      if (cur === child) return true
+      seen.add(cur)
+    }
+    return false
+  }
+  const nodes = new Map<number, TreeNode>(subs.map((t) => [t.number, { ticket: t, children: [] }]))
+  const roots: TreeNode[] = []
+  for (const t of subs) {
+    const parent = parentOf.get(t.number)
+    const node = nodes.get(t.number)!
+    if (parent != null && !closesLoop(t.number, parent)) nodes.get(parent)!.children.push(node)
+    else roots.push(node)
+  }
+  return roots
+}
+
+function flatten(nodes: TreeNode[], depth = 0): { ticket: SubTicket; depth: number }[] {
+  return nodes.flatMap((n) => [{ ticket: n.ticket, depth }, ...flatten(n.children, depth + 1)])
+}
+
+function SubRow({ t, depth, onOpen }: { t: SubTicket; depth: number; onOpen: (n: number) => void }) {
+  return (
+    <button
+      type="button"
+      data-testid={`sub-ticket-${t.number}`}
+      data-depth={depth}
+      onClick={() => onOpen(t.number)}
+      className="flex min-h-8 w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring/50 max-md:min-h-11"
+    >
+      <span className="font-mono text-muted-foreground">#{t.number}</span>
+      <span className="min-w-0 flex-1 truncate" title={t.title}>{t.title}</span>
+      <StackChip state={t.stack_state} />
+    </button>
+  )
+}
+
+function TreeList({ nodes, onOpen }: { nodes: TreeNode[]; onOpen: (n: number) => void }) {
+  return (
+    <ul className="flex flex-col gap-0.5">
+      {nodes.map((n) => (
+        <li key={n.ticket.number}>
+          <SubRow t={n.ticket} depth={0} onOpen={onOpen} />
+          {n.children.length > 0 && (
+            <div className="ml-3 border-l border-border pl-2"><TreeList nodes={n.children} onOpen={onOpen} /></div>
+          )}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** The sub-tickets in stack order, each under the one it stacks on. Below `md` a flat list with indents. */
+export function StackTree({ subTickets, onOpen }: { subTickets: SubTicket[]; onOpen: (n: number) => void }) {
+  const mobile = useIsMobile()
+  const roots = buildStackTree(subTickets)
+  if (subTickets.length === 0) return null
+  return mobile ? (
+    <ul data-testid="stack-tree" data-layout="list" aria-label="Sub-tickets in stack order" className="flex flex-col gap-0.5">
+      {flatten(roots).map(({ ticket, depth }) => (
+        <li key={ticket.number} style={{ paddingLeft: depth * 12 }}>
+          <SubRow t={ticket} depth={depth} onOpen={onOpen} />
+        </li>
+      ))}
+    </ul>
+  ) : (
+    <div data-testid="stack-tree" data-layout="tree" aria-label="Sub-tickets in stack order"><TreeList nodes={roots} onOpen={onOpen} /></div>
+  )
+}
+
+/** "2/3 merged" with a thin bar. */
+export function StackProgress({ subTickets }: { subTickets: SubTicket[] }) {
+  const total = subTickets.length
+  const merged = subTickets.filter((t) => t.stack_state === 'merged').length
+  if (total === 0) return null
+  return (
+    <div data-testid="stack-progress" className="flex items-center gap-2 text-[11px] text-muted-foreground">
+      <div
+        role="progressbar"
+        aria-label="Sub-tickets merged"
+        aria-valuemin={0}
+        aria-valuemax={total}
+        aria-valuenow={merged}
+        aria-valuetext={`${merged} of ${total} merged`}
+        className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-muted"
+      >
+        <div className="h-full rounded-full bg-status-ok transition-[width]" style={{ width: `${(merged / total) * 100}%` }} />
+      </div>
+      <span className="tabular-nums">{merged}/{total} merged</span>
+    </div>
+  )
+}
+
+/** "2 waiting for a slot", with a link to the repo's concurrency setting. */
+export function SlotHint({ count }: { count: number }) {
+  const repo = useOptionalRepoId()
+  const inRouter = useInRouterContext()
+  if (count <= 0) return null
+  const cls = 'rounded underline underline-offset-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none'
+  const to = repo ? `${repoPath(repo, '/settings')}#row-max-concurrent` : null
+  return (
+    <p data-testid="slot-hint" className="flex flex-wrap items-center gap-x-1.5 text-[11px] text-muted-foreground">
+      <CircleDashedIcon className="size-3" aria-hidden />
+      <span>{count} waiting for a slot</span>
+      {to && (inRouter
+        ? <Link to={to} data-testid="slot-hint-link" className={cls}>Concurrency setting</Link>
+        : <a href={to} data-testid="slot-hint-link" className={cls}>Concurrency setting</a>)}
+    </p>
+  )
+}
+
+/** A stack paused on a failed blocker: the reason and the three actions. Cancel asks first. */
+export function PausedPanel({ hold, held }: { hold: StackHold; held: number }) {
+  const repo = useOptionalRepoId() ?? ''
+  const qc = useQueryClient()
+  const mobile = useIsMobile()
+  const [confirmCancel, setConfirmCancel] = useState(false)
+  const done = () => {
+    void qc.invalidateQueries({ queryKey: ['repo', repo, 'workflow'] })
+    void qc.invalidateQueries({ queryKey: qk.runsAll(repo) })
+    void qc.invalidateQueries({ queryKey: ['repo', repo, 'issue'] })
+  }
+  const fail = (title: string) => (e: unknown) => toast.error(title, { description: e instanceof Error ? e.message : undefined })
+  const retry = useMutation({
+    mutationFn: () => api.stackRetryBlocker(repo, held), onSuccess: () => { toast.success(`Retrying #${hold.blocker}`); done() }, onError: fail('Could not retry the blocker'),
+  })
+  const unstack = useMutation({
+    mutationFn: () => api.stackUnstack(repo, held), onSuccess: () => { toast.success(`#${held} rebased onto main`); done() }, onError: fail('Could not rebase onto main'),
+  })
+  const cancel = useMutation({
+    mutationFn: () => api.stackCancel(repo, held), onSuccess: () => { toast.success('Stack cancelled'); done() }, onError: fail('Could not cancel the stack'),
+  })
+  const busy = retry.isPending || unstack.isPending || cancel.isPending
+  const btn = 'max-md:h-11'
+  return (
+    <div data-testid="stack-paused" role="group" aria-label="Paused stack" className="flex flex-col gap-2 rounded-md bg-status-fail/8 p-2 text-xs ring-1 ring-status-fail/25 ring-inset">
+      <p className="flex items-start gap-1.5 text-status-fail">
+        <BanIcon className="mt-px size-3.5 shrink-0" aria-hidden />
+        <span className="min-w-0 break-words" data-testid="stack-paused-reason">Stack paused: {hold.reason}</span>
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" size="sm" variant="outline" className={btn} disabled={busy} data-testid="stack-retry-blocker" onClick={() => retry.mutate()}>
+          <RotateCcwIcon /> Retry blocker
+        </Button>
+        {mobile ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<Button type="button" size="sm" variant="outline" className={btn} disabled={busy} aria-label="More stack actions" data-testid="stack-more" />}>
+              <MoreHorizontalIcon />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem data-testid="stack-unstack" onClick={() => unstack.mutate()}><ArrowUpFromLineIcon /> Rebase onto main</DropdownMenuItem>
+              <DropdownMenuItem data-testid="stack-cancel" variant="destructive" onClick={() => setConfirmCancel(true)}><XIcon /> Cancel stack…</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : (
+          <>
+            <Button type="button" size="sm" variant="outline" disabled={busy} data-testid="stack-unstack" onClick={() => unstack.mutate()}>
+              <ArrowUpFromLineIcon /> Rebase onto main
+            </Button>
+            <Button type="button" size="sm" variant="outline" disabled={busy} data-testid="stack-cancel" className="text-destructive" onClick={() => setConfirmCancel(true)}>
+              <XIcon /> Cancel stack
+            </Button>
+          </>
+        )}
+      </div>
+      <AlertDialog open={confirmCancel} onOpenChange={setConfirmCancel}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Cancel the stack?</AlertDialogTitle>
+            <AlertDialogDescription>Every run stacked on #{hold.blocker} is cancelled. You can retry them afterwards.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep the stack</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" data-testid="stack-cancel-confirm" onClick={() => cancel.mutate()}>Cancel stack</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  )
+}
+
+/** Everything the umbrella card and its preview show about the stack: tree, progress, slot hint, paused panel. */
+export function StackSection({
+  subTickets, hold, waitingForSlot = 0, onOpen, className,
+}: { subTickets: SubTicket[]; hold?: StackHold | null; waitingForSlot?: number; onOpen: (n: number) => void; className?: string }): ReactNode {
+  if (subTickets.length === 0) return null
+  const held = subTickets.find((t) => t.stack_hold)
+  const reason = hold ?? held?.stack_hold ?? null
+  return (
+    <div data-testid="stack-section" className={cn('flex flex-col gap-2', className)}>
+      <StackProgress subTickets={subTickets} />
+      <StackTree subTickets={subTickets} onOpen={onOpen} />
+      <SlotHint count={waitingForSlot} />
+      {reason && held && <PausedPanel hold={reason} held={held.number} />}
+    </div>
+  )
+}
+
+/** "on #N" on a stacked run's card; it replaces "Blocked by" while the run is stacked. */
+export function StackBadge({ cardNumber, on, url, label = 'on' }: { cardNumber: number; on: number; url?: string | null; label?: string }) {
+  const cls = 'inline-flex min-h-5 items-center gap-1 rounded-full bg-brand/10 px-1.5 py-px text-[11px] font-medium text-brand ring-1 ring-brand/20 ring-inset hover:bg-brand/15 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none max-md:min-h-8'
+  const content = <><ArrowUpFromLineIcon className="size-3" aria-hidden /> {label} #{on}</>
+  return (
+    <div data-testid={`stack-on-${cardNumber}`} className="flex px-3 pb-3 text-[11px]">
+      {url ? (
+        <a href={url} target="_blank" rel="noreferrer noopener" title={label === 'on' ? `Stacked on #${on}: its branch is the base of this run` : `Part of umbrella #${on}`} aria-label={label === 'on' ? `Stacked on #${on}` : `Umbrella #${on}`} className={cls}>
+          {content}
+        </a>
+      ) : (
+        <span title={label === 'on' ? `Stacked on #${on}` : `Part of umbrella #${on}`} className={cls}>{content}</span>
+      )}
+    </div>
+  )
+}

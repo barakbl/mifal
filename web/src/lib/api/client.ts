@@ -188,6 +188,9 @@ export const api = {
     req<MergeRunResult>('POST', r(repo, `/workflows/${workflow}/merge`), { number: number ?? null }),
   setReviewed: (repo: string, n: number, reviewed: boolean) =>
     req<Board>('POST', r(repo, `/issues/${n}/reviewed`), { reviewed }),
+  stackRetryBlocker: (repo: string, n: number) => req<RunSummary>('POST', r(repo, `/issues/${n}/stack/retry-blocker`)),
+  stackUnstack: (repo: string, n: number) => req<RunSummary>('POST', r(repo, `/issues/${n}/stack/unstack`)),
+  stackCancel: (repo: string, n: number) => req<RunSummary[]>('POST', r(repo, `/issues/${n}/stack/cancel-stack`)),
   cancelIssue: (repo: string, n: number) => req<RunSummary>('POST', r(repo, `/issues/${n}/cancel`)),
   /** close a failed task: the optional reason goes to the log history, the task is deleted */
   closeFailed: (repo: string, n: number, reason: string) =>

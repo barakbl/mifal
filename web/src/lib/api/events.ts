@@ -36,7 +36,7 @@ let flushTimer: ReturnType<typeof setTimeout> | null = null
 function queue(qc: QueryClient, queryKey: readonly unknown[], exact = false, tag = '') {
   const id = JSON.stringify([queryKey, exact, tag])
   if (!pending.has(id)) {
-    pending.set(id, { queryKey, exact, predicate: tag === 'boards' ? isBoardQuery : undefined })
+    pending.set(id, { queryKey, exact, predicate: tag === 'boards' ? isBoardQuery : tag === 'run-details' ? isRunDetailQuery : undefined })
   }
   schedule(qc)
 }
@@ -62,6 +62,8 @@ function schedule(qc: QueryClient) {
 
 /** `qk.workflowBoard(repo, id)` = ['repo', repo, 'workflow', id, 'board'] */
 const isBoardQuery = (q: Query) => q.queryKey[4] === 'board'
+/** `qk.run(repo, ticket, seq)` only: the run detail (its stack strip shows the neighbours), not steps or events */
+const isRunDetailQuery = (q: Query) => q.queryKey[2] === 'run' && q.queryKey.length === 5
 
 /** Every workflow board of the repo, but not the workflow details / immutable versions under the same prefix (an open
  * editor would refetch on every run transition). */
@@ -97,6 +99,7 @@ export function applyServerEvent(qc: QueryClient, e: ServerEvent) {
       if (e.workflow) queue(qc, qk.workflowBoard(repo, e.workflow))
       else queueBoards(qc, repo)
       queue(qc, qk.workflows(repo)) // tab counts
+      queue(qc, ['repo', repo, 'issue']) // an open umbrella preview lists its sub-tickets and their states
       break
     case 'runtime':
       queue(qc, qk.runtime(repo))
@@ -107,6 +110,8 @@ export function applyServerEvent(qc: QueryClient, e: ServerEvent) {
       queue(qc, qk.run(repo, e.ticket, e.seq), true)
       queue(qc, qk.runEvents(repo, e.ticket, e.seq), true)
       queue(qc, qk.runsAll(repo))
+      queue(qc, ['repo', repo, 'run'], false, 'run-details') // the stack strip of the runs next to this one
+      queue(qc, ['repo', repo, 'issue']) // a sub-ticket's state changed: the umbrella preview
       queue(qc, ['dashboard']) // the dashboard's lanes, KPIs and live counts
       break
     case 'step':

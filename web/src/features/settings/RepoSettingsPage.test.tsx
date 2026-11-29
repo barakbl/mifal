@@ -242,6 +242,14 @@ describe('Learn from runs (repo)', () => {
 })
 
 describe('Stack umbrellas (repo)', () => {
+  it('has a one-line description and is the anchor of the concurrency row', async () => {
+    renderPage()
+    const row = await screen.findByTestId('row-stack-umbrellas')
+    expect(row).toHaveTextContent(/each starts on top of the one it depends on/)
+    expect(row).toHaveTextContent(/mifal:no-stack/)
+    expect(document.getElementById('row-max-concurrent')).toBe(screen.getByTestId('row-max-concurrent'))
+  })
+
   it('defaults to on, can be set to off and is saved', async () => {
     m.saveRepoSettings.mockImplementation(async (_r: string, b: RepoSettings) => view(b))
     renderPage()

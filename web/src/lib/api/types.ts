@@ -476,6 +476,33 @@ export type RunEventType =
   | 'stack.restacked' | 'stack.retargeted' | 'stack.paused' | 'stack.resumed'
 /** stacked umbrellas: why a stacked run is paused ("Blocker #N failed") */
 export interface StackHold { blocker: number; reason: string; since: string }
+/** stacked umbrellas: the state chip of one sub-ticket */
+export type StackState =
+  | 'queued' | 'waiting_blocker' | 'waiting_slot' | 'coding' | 'in_review' | 'restacking' | 'ready_to_merge' | 'merged'
+  | 'paused' | 'closed_not_planned'
+/** one sub-ticket of an umbrella; `blocked_by` are its sibling blockers (the first is its parent in the stack tree) */
+export interface SubTicket {
+  number: number
+  title: string
+  url: string
+  state: 'open' | 'closed'
+  stack_state: StackState
+  blocked_by: number[]
+  stack_on: number | null
+  run_seq: number | null
+  pr: number | null
+  stack_hold: StackHold | null
+}
+/** a run next to this one in a stack (the run page strip) */
+export interface StackRef {
+  number: number
+  title: string
+  url: string
+  state: 'open' | 'closed'
+  stack_state: StackState
+  run_seq: number | null
+}
+export interface RunStack { on: StackRef | null; above: StackRef[] }
 export interface RunEvent {
   ts: string
   type: RunEventType
@@ -655,6 +682,13 @@ export interface BoardCard {
   /** closed / all sub-tickets */
   sub_done?: number
   sub_total?: number
+  /** the umbrella this issue is a sub-ticket of, and its `mifal:no-stack` label */
+  parent?: number | null
+  no_stack?: boolean
+  /** umbrellas: the sub-tickets in issue order, whether stacking is on for it, and the first stack hold among them */
+  sub_tickets?: SubTicket[]
+  stack_enabled?: boolean | null
+  stack_hold?: StackHold | null
 }
 
 /** the card's Prod verify run (docs/prod.md) */
@@ -762,6 +796,14 @@ export interface IssueDetail {
   comments: IssueComment[]
   runs: RunSummary[]
   blocked_by?: BlockerRef[]
+  /** umbrellas (toggle on) */
+  umbrella?: boolean
+  parent?: number | null
+  no_stack?: boolean
+  stack_enabled?: boolean | null
+  sub_tickets?: SubTicket[]
+  /** a closed umbrella: the link to its summary comment */
+  summary_url?: string | null
 }
 
 export interface MergeStageStep {
@@ -839,6 +881,8 @@ export interface RunDetail {
   step_estimates?: Record<string, number>
   /** the merge stages of this run's PR, oldest first (failed and retried ones too) */
   merge_stages: MergeStageRecord[]
+  /** stacked umbrellas: the run below and the runs stacked on top */
+  stack?: RunStack | null
 }
 
 export interface DiffFileStat { path: string; additions: number; deletions: number }

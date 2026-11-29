@@ -38,8 +38,12 @@ from .schemas import (
     Risk,
     RunError,
     RunRecord,
+    RunStack,
     RuntimeStatus,
+    StackHold,
+    StackRef,
     StepRecord,
+    SubTicket,
     WorkflowGraph,
 )
 from .workflows import WorkflowInvalid, WorkflowStore
@@ -63,6 +67,67 @@ def open_blockers(blocked_by_json: str) -> list[BlockerRef]:
 def _unstarted_issue_run(row: RunRow | None) -> bool:
     """The card's latest run is a fresh issue run the scheduler may be holding back."""
     return row is not None and row.kind == "issue" and row.status == "queued" and not row.started_at
+
+
+def _blocker_numbers(blocked_by_json: str) -> list[int]:
+    """The issue numbers among an issue row's cached blockers, open or not."""
+    try:
+        return [int(b["number"]) for b in json.loads(blocked_by_json or "[]")]
+    except (ValueError, TypeError, KeyError):
+        return []
+
+
+def _stack_state(issue: IssueRow, run: RunRow | None, open_blocked: bool) -> str:
+    """The state chip of one sub-ticket from its issue row and latest run row (no run.json read).
+
+    `restacking` = a conflict run resolving a restack; the plain restack is instant and shows as its timeline event."""
+    if issue.state == "closed":
+        merged = run is not None and (run.pr_state == "merged" or (run.status == "succeeded" and run.pr_number is not None))
+        return "merged" if merged else "closed_not_planned"
+    if run is None:
+        return "waiting_blocker" if open_blocked else "queued"
+    if run.stack_held or run.status in ("failed", "cancelled"):
+        return "paused"
+    if _unstarted_issue_run(run):
+        return "waiting_blocker" if open_blocked else "waiting_slot"
+    if run.status == "succeeded":
+        return "ready_to_merge"
+    if is_review_run(run.status, run.started_at):
+        return "in_review"
+    if run.feedback_kind == "conflict":
+        return "restacking"
+    try:
+        current = json.loads(run.current_json or "[]")
+    except ValueError:
+        current = []
+    return "in_review" if any("review" in str(n) for n in current) else "coding"
+
+
+def build_sub_tickets(
+    issues: list[IssueRow], latest: dict[int, RunRow], umbrella: int, runtime: BoardRuntime | None = None
+) -> list[SubTicket]:
+    """The umbrella's sub-tickets in issue-number order, with their stack state (docs/workflows.md, "Stack UI").
+
+    `latest` maps an issue number to its latest run row. The stack hold's reason is read from run.json, for held runs only."""
+    out: list[SubTicket] = []
+    siblings = {i.number for i in issues if i.parent == umbrella}
+    for issue in sorted((i for i in issues if i.parent == umbrella), key=lambda i: i.number):
+        run = latest.get(issue.number)
+        blockers = [n for n in _blocker_numbers(issue.blocked_by_json) if n in siblings and n != issue.number]
+        hold: StackHold | None = None
+        if run is not None and run.stack_held and runtime is not None:
+            try:
+                hold = runtime.index.load(run.ticket, run.seq).stack_hold
+            except (FileNotFoundError, ValueError):
+                hold = None
+        out.append(SubTicket(
+            number=issue.number, title=issue.title, url=issue.url, state=issue.state,  # type: ignore[arg-type]
+            stack_state=_stack_state(issue, run, issue.blocked_open > 0),  # type: ignore[arg-type]
+            blocked_by=blockers, stack_on=run.stack_on if run is not None else None,
+            run_seq=run.seq if run is not None else None, pr=run.pr_number if run is not None else None,
+            stack_hold=hold,
+        ))
+    return out
 
 
 def _flag_dependency_loops(cards: list[BoardCard], issues: list[IssueRow], repo: str | None) -> None:
@@ -400,6 +465,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
     stages = stage_records(engine) if merge_on else {}
 
     umbrellas_on = load_settings(project).umbrellas  # toggle mifal-167-umbrellas
+    stack_setting = load_settings(project).stack_umbrellas
     tracking_column = flow[0].id if flow else "ready"
     cards: list[BoardCard] = []
     ready_since: dict[int, datetime | None] = {}
@@ -462,6 +528,8 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
         if not mine:
             record = None
         blockers = open_blockers(issue.blocked_by_json)
+        is_umbrella = umbrellas_on and issue.umbrella
+        subs = build_sub_tickets(issues, latest, issue.number, runtime) if is_umbrella else []
         ready_since[issue.number] = issue.ready_since
         cards.append(
             BoardCard(
@@ -491,6 +559,11 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
                 tracking=tracking,
                 sub_done=issue.sub_done if umbrellas_on else 0,
                 sub_total=issue.sub_total if umbrellas_on else 0,
+                parent=issue.parent if umbrellas_on else None,
+                no_stack=umbrellas_on and issue.no_stack,
+                sub_tickets=subs,
+                stack_enabled=(stack_setting and not issue.no_stack) if is_umbrella else None,
+                stack_hold=next((t.stack_hold for t in subs if t.stack_hold is not None), None),
             )
         )
 
@@ -522,3 +595,37 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
 
 def _pr_and_seq(row: RunRow | None) -> tuple[int | None, int | None]:
     return (row.pr_number, row.seq) if row is not None else (None, None)
+
+
+def stack_of(engine: Engine, index: Any, ticket: str, stack_on: int | None) -> RunStack | None:
+    """The run page's stack strip: the blocker below and the runs stacked on top of this ticket (None = neither)."""
+    if not ticket.isdigit():
+        return None
+    number = int(ticket)
+
+    def ref(n: int, run: RunRow | None, session: Session) -> StackRef:
+        issue = session.get(IssueRow, n)
+        if issue is None:
+            return StackRef(number=n, stack_state=_stack_state_bare(run), run_seq=run.seq if run else None)
+        return StackRef(
+            number=n, title=issue.title, url=issue.url, state=issue.state,  # type: ignore[arg-type]
+            stack_state=_stack_state(issue, run, False),  # type: ignore[arg-type]
+            run_seq=run.seq if run else None,
+        )
+
+    with Session(engine) as session:
+        below: StackRef | None = None
+        if stack_on is not None:
+            lrow = session.exec(
+                select(RunRow).where(RunRow.ticket == str(stack_on), col(RunRow.kind).not_in(("review", "verify")))
+                .order_by(col(RunRow.seq).desc()).limit(1)
+            ).first()
+            below = ref(stack_on, lrow, session)
+        above = [ref(int(r.ticket), r, session) for r in index.stacked_on(number)]
+    if below is None and not above:
+        return None
+    return RunStack(on=below, above=above)
+
+
+def _stack_state_bare(run: RunRow | None) -> str:
+    return "queued" if run is None else ("merged" if run.pr_state == "merged" else "coding")

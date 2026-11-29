@@ -26,6 +26,10 @@ export interface BoardCtxValue {
   /** the merge manager is on (global setting): the Merge button and the "Mark reviewed" actions show */
   merge?: boolean
   runAction: (action: CardAction, number: number) => void
+  /** stacked umbrellas: open an issue's preview (a sub-ticket row of an umbrella card) */
+  openIssue?: (number: number) => void
+  /** stacked umbrellas: umbrella number -> sub-ticket runs that wait only for a free slot (from the runtime status) */
+  waitingForSlot?: Record<string, number>
 }
 
 export const BoardCtx = createContext<BoardCtxValue | null>(null)

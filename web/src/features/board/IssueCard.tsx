@@ -13,6 +13,7 @@ import { CardVerifyBlock } from './prodVerify'
 import { PendingSpinner } from './PendingSpinner'
 import { MERGE_OUTCOME, MERGE_TONE, canRetryMerge, isMergeBusy } from './merge'
 import { useBoardCtx } from './context'
+import { StackBadge, StackSection } from './stack'
 import { blockerLabel, canMarkReviewed, failReason, isDraggable, isMifalLabel } from './lib'
 
 const MAX_LABELS = 3
@@ -356,7 +357,20 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
       </button>
 
       {card.verify && <CardVerifyBlock card={card} workflow={ctx.workflow} />}
-      {(card.blocked_by?.length ?? 0) > 0 && <BlockedBy card={card} repo={ctx.repo} />}
+      {card.umbrella && (card.sub_tickets?.length ?? 0) > 0 && !overlay && (
+        <StackSection
+          className="px-3 pb-3"
+          subTickets={card.sub_tickets!}
+          hold={card.stack_hold}
+          waitingForSlot={ctx.waitingForSlot?.[String(card.number)] ?? 0}
+          onOpen={(n) => ctx.openIssue?.(n)}
+        />
+      )}
+      {run?.stack_on != null ? (
+        <StackBadge cardNumber={card.number} on={run.stack_on} url={card.url.replace(/\/\d+$/, `/${run.stack_on}`)} />
+      ) : (
+        (card.blocked_by?.length ?? 0) > 0 && <BlockedBy card={card} repo={ctx.repo} />
+      )}
 
       {!overlay && <CardMenu card={card} column={column} className="absolute top-1.5 right-1.5" />}
 

@@ -455,7 +455,7 @@ export function UmbrellasRow({ values, set }: { values: FormValues; set: (k: str
   )
 }
 
-const STACK_UMBRELLAS_HELP = 'Used by stacked umbrella runs. Label an umbrella mifal:no-stack to opt it out.'
+const STACK_UMBRELLAS_HELP = 'Stack an umbrella\'s sub-tickets: each starts on top of the one it depends on, so reviews run ahead of merges. Label an umbrella mifal:no-stack to opt it out.'
 
 /** Per-repo "Stack umbrellas": Inherit (on) / On / Off. */
 export function StackUmbrellasRow({ values, set }: { values: FormValues; set: (k: string, v: string) => void }) {

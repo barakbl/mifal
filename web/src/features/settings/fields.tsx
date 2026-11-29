@@ -20,7 +20,7 @@ export function SettingRow({ label, help, error, htmlFor, descId, children, test
   testId?: string
 }) {
   return (
-    <div data-testid={testId} className="grid gap-x-8 gap-y-2 px-4 py-4 sm:px-5 md:grid-cols-[minmax(0,1fr)_minmax(0,19rem)] md:items-start">
+    <div id={testId} data-testid={testId} className="grid gap-x-8 gap-y-2 px-4 py-4 sm:px-5 md:grid-cols-[minmax(0,1fr)_minmax(0,19rem)] md:items-start">
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <label htmlFor={htmlFor} className="text-sm font-medium">{label}</label>
