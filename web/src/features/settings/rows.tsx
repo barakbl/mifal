@@ -431,6 +431,61 @@ export function FollowUpsChatRow({ values, set }: { values: FormValues; set: (k:
   )
 }
 
+const UMBRELLAS_HELP =
+  'Umbrella issues (an issue with sub-issues) never run. Ready on one queues its sub-tickets, it shows as Tracking, its checklist ticks as they close and it closes with a summary when all are closed. Off treats umbrellas as plain issues (toggle mifal-167-umbrellas).'
+
+/** Global on/off switch of umbrellas. */
+export function UmbrellasRow({ values, set }: { values: FormValues; set: (k: string, v: string) => void }) {
+  const f = useFieldIds()
+  const on = values.umbrellas === 'on'
+  return (
+    <SettingRow label="Umbrellas" htmlFor={f.id} descId={f.descId} testId="row-umbrellas" help={UMBRELLAS_HELP}>
+      <div className="flex h-10 items-center gap-2.5 md:h-9">
+        <Switch
+          id={f.id}
+          data-testid="settings-umbrellas"
+          aria-label="Umbrellas"
+          aria-describedby={describedBy(f.descId, true, false)}
+          checked={on}
+          onCheckedChange={(next) => set('umbrellas', next ? 'on' : 'off')}
+        />
+        <span className="text-sm text-muted-foreground">{on ? 'On' : 'Off'}</span>
+      </div>
+    </SettingRow>
+  )
+}
+
+const STACK_UMBRELLAS_HELP = 'Used by stacked umbrella runs. Label an umbrella mifal:no-stack to opt it out.'
+
+/** Per-repo "Stack umbrellas": Inherit (on) / On / Off. */
+export function StackUmbrellasRow({ values, set }: { values: FormValues; set: (k: string, v: string) => void }) {
+  const f = useFieldIds()
+  const value = values.stack_umbrellas ?? INHERIT
+  const items = [
+    { value: INHERIT, label: 'Default (on)' },
+    { value: 'on', label: 'On' },
+    { value: 'off', label: 'Off' },
+  ]
+  const overridden = value !== INHERIT
+  return (
+    <SettingRow label="Stack umbrellas" htmlFor={f.id} descId={f.descId} testId="row-stack-umbrellas" badge={<OverrideBadge overridden={overridden} />} help={STACK_UMBRELLAS_HELP}>
+      <div className="flex items-center gap-1.5">
+        <div className="min-w-0 flex-1">
+          <Select value={value} items={items} onValueChange={(v) => set('stack_umbrellas', v as string)}>
+            <SelectTrigger id={f.id} data-testid="settings-stack-umbrellas" aria-describedby={describedBy(f.descId, true, false)} className={cn('w-full', controlCls)}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent alignItemWithTrigger={false}>
+              {items.map((m) => <SelectItem key={m.value} value={m.value} className="min-h-11 md:min-h-0">{m.label}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
+        {overridden && <ResetButton label="stack umbrellas" onClick={() => set('stack_umbrellas', INHERIT)} />}
+      </div>
+    </SettingRow>
+  )
+}
+
 const PAUSE_DEPLOYS_HELP =
   'Kill switch for Prod verify: while on, no verify run deploys to production. Runs wait before the deploy (a deploy that is already running finishes) and every board shows a banner. Turn it off to let them go on.'
 

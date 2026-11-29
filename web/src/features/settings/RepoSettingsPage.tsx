@@ -25,7 +25,7 @@ import {
 import { FormSkeleton, LoadError, PageHeader, SaveBar, SectionCard, SectionNav, useScrollSpy } from './layout'
 import { EnvSection } from './EnvSection'
 import { ProductionSection } from './ProductionSection'
-import { EffortRow, LearnRow, ModelRow, NumRow, TextRow } from './rows'
+import { EffortRow, LearnRow, ModelRow, NumRow, StackUmbrellasRow, TextRow } from './rows'
 
 const SECTIONS = [
   { id: 'github', label: 'GitHub' },
@@ -34,6 +34,7 @@ const SECTIONS = [
   { id: 'explorer', label: 'Explorer' },
   { id: 'skills', label: 'Skills' },
   { id: 'learning', label: 'Learning' },
+  { id: 'umbrellas', label: 'Umbrellas' },
   { id: 'env', label: 'Environment' },
   { id: 'production', label: 'Production' },
   { id: 'health', label: 'Health' },
@@ -296,6 +297,10 @@ function OverridesForm({ repo, summary, view, onRemove }: { repo: string; summar
 
           <SectionCard id="learning" title="Learning" description="What mifal proposes to remember about this repo.">
             <LearnRow values={values} set={set} inheritLabel={`Inherit (${global.data ? (global.data.learn_from_runs ? 'on' : 'off') : 'global'})`} />
+          </SectionCard>
+
+          <SectionCard id="umbrellas" title="Umbrellas" description="Issues that group sub-tickets.">
+            <StackUmbrellasRow values={values} set={set} />
           </SectionCard>
 
           <EnvSection repo={repo} values={values} set={set} errors={errors} />

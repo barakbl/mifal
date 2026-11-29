@@ -1,5 +1,5 @@
 import { memo, type CSSProperties, type HTMLAttributes, type Ref } from 'react'
-import { BanIcon, CheckIcon, CircleHelpIcon, HourglassIcon, RepeatIcon, ExternalLinkIcon, FlaskConicalIcon, HandIcon, LockIcon, CircleCheckBigIcon, GitMergeIcon, GitPullRequestIcon, MessageSquareReplyIcon, RotateCcwIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
+import { BanIcon, CheckIcon, CircleHelpIcon, HourglassIcon, RepeatIcon, ExternalLinkIcon, FlaskConicalIcon, HandIcon, LockIcon, CircleCheckBigIcon, GitMergeIcon, GitPullRequestIcon, LayersIcon, MessageSquareReplyIcon, RotateCcwIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
 import { StatusDot } from '@/components/run-status'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -304,6 +304,18 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
               <StatusDot status="queued" /> Queued
             </span>
           )
+        )}
+        {card.umbrella && (
+          <span
+            data-testid={`umbrella-${card.number}`}
+            title={card.tracking
+              ? 'An umbrella never runs. Its sub-tickets are queued; it closes with a summary when all are closed.'
+              : 'An umbrella never runs. Move it to Ready to queue its sub-tickets.'}
+            className="inline-flex w-fit items-center gap-1 rounded-full bg-brand/10 px-1.5 py-px text-[11px] font-medium text-brand ring-1 ring-brand/20 ring-inset"
+          >
+            <LayersIcon className="size-3" aria-hidden />
+            {card.tracking ? `Tracking ${card.sub_done ?? 0}/${card.sub_total ?? 0}` : 'Umbrella'}
+          </span>
         )}
         {card.dependency_loop && (
           <span

@@ -69,6 +69,17 @@ class IssueRow(SQLModel, table=True):
     blocked_open: int = 0
     #: a low-priority ticket (a flaky-test fix, docs/flaky-tests.md) waits behind every other Ready task
     low_priority: bool = False
+    #: umbrellas: this issue has sub-issues (or is a mifal checklist umbrella); it never runs itself
+    umbrella: bool = False
+    #: the umbrella this issue is a sub-issue of (None = none)
+    parent: int | None = Field(default=None, index=True)
+    #: the `mifal:no-stack` label is on it (read by the stacked-umbrella runs)
+    no_stack: bool = False
+    #: an umbrella whose sub-tickets were queued by "Ready" (the board shows it in progress)
+    tracking: bool = False
+    #: umbrellas: how many sub-tickets are closed / how many there are, as of the last sync (the board's "2/5")
+    sub_done: int = 0
+    sub_total: int = 0
 
 
 class RunRow(SQLModel, table=True):

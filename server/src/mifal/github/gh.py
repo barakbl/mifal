@@ -15,6 +15,7 @@ from urllib.parse import quote
 
 from ..runtime.ports import (
     GhBlocker,
+    GhSubIssue,
     GhCheck,
     GhComment,
     GhIssue,
@@ -178,6 +179,8 @@ class GhCliGitHub:
             created_at=d.get("created_at") or "",
             updated_at=d.get("updated_at") or "",
             blocked_by_total=int((d.get("issue_dependencies_summary") or {}).get("total_blocked_by") or 0),
+            state_reason=d.get("state_reason"),
+            sub_issues_total=int((d.get("sub_issues_summary") or {}).get("total") or 0),
         )
 
     def _blocker(self, d: dict[str, Any]) -> GhBlocker:
@@ -266,6 +269,35 @@ class GhCliGitHub:
                 return  # the link exists
             raise
 
+    def list_sub_issues(self, number: int) -> list[GhSubIssue]:
+        raw = self._get(self._repo_path(f"issues/{number}/sub_issues?per_page={_PER_PAGE}"), paginate=True)
+        return [
+            GhSubIssue(
+                number=d["number"], state="closed" if d.get("state") == "closed" else "open",
+                state_reason=d.get("state_reason"), url=d.get("html_url") or "", title=d.get("title") or "",
+            )
+            for d in raw or [] if isinstance(d, dict) and "number" in d
+        ]
+
+    def add_sub_issue(self, parent: int, child: int) -> None:
+        data = self._get(self._repo_path(f"issues/{child}"))
+        issue_id = data.get("id") if isinstance(data, dict) else None
+        if not isinstance(issue_id, int):
+            raise GitHubError(f"cannot read the id of issue #{child}")
+        try:
+            self._run("POST", self._repo_path(f"issues/{parent}/sub_issues"), {"sub_issue_id": issue_id})
+        except GitHubError as exc:
+            if "422" in str(exc) and "already" in str(exc).lower():
+                return  # the link exists
+            raise
+
+    def parent_issue(self, number: int) -> int | None:
+        try:
+            data = self._get(self._repo_path(f"issues/{number}/parent"))
+        except _NotFound:
+            return None
+        return int(data["number"]) if isinstance(data, dict) and isinstance(data.get("number"), int) else None
+
     def _latest_comments(self, number: int, count: int) -> list[GhComment]:
         if count <= 0:
             return []
@@ -308,10 +340,10 @@ class GhCliGitHub:
     def update_comment(self, comment_id: int, body: str) -> None:
         self._run("PATCH", self._repo_path(f"issues/comments/{comment_id}"), {"body": body})
 
-    def close_issue(self, number: int, comment: str | None = None) -> None:
+    def close_issue(self, number: int, comment: str | None = None, reason: str = "completed") -> None:
         if comment:
             self.create_comment(number, comment)
-        self._run("PATCH", self._repo_path(f"issues/{number}"), {"state": "closed", "state_reason": "completed"})
+        self._run("PATCH", self._repo_path(f"issues/{number}"), {"state": "closed", "state_reason": reason})
 
     def update_issue(self, number: int, title: str, body: str) -> None:
         self._run("PATCH", self._repo_path(f"issues/{number}"), {"title": title, "body": body})

@@ -76,6 +76,20 @@ class GhIssue(BaseModel):
     updated_at: str = ""
     #: GitHub's `issue_dependencies_summary.total_blocked_by` (open and closed blockers alike)
     blocked_by_total: int = 0
+    #: why a closed issue was closed: "completed" | "not_planned" (None = open, or the adapter does not say)
+    state_reason: str | None = None
+    #: GitHub's `sub_issues_summary.total` (open and closed sub-issues alike)
+    sub_issues_total: int = 0
+
+
+class GhSubIssue(BaseModel):
+    """One sub-issue of an umbrella issue (GitHub sub-issues), in the umbrella's order."""
+
+    number: int
+    state: Literal["open", "closed"] = "open"
+    state_reason: str | None = None
+    url: str = ""
+    title: str = ""
 
 
 class GhBlocker(BaseModel):
@@ -171,6 +185,18 @@ class GitHub(Protocol):
         """Mark `number` as blocked by the same-repo issue `blocker` (an existing link is not an error)."""
         ...
 
+    def list_sub_issues(self, number: int) -> list[GhSubIssue]:
+        """The sub-issues of `number` in their order, open and closed."""
+        ...
+
+    def add_sub_issue(self, parent: int, child: int) -> None:
+        """Make the same-repo issue `child` a sub-issue of `parent` (an existing link is not an error)."""
+        ...
+
+    def parent_issue(self, number: int) -> int | None:
+        """The number of the issue `number` is a sub-issue of, None when it has no parent."""
+        ...
+
     def ensure_labels(self, labels: list[LabelSpec]) -> None:
         """Create missing labels (existing ones are left untouched)."""
         ...
@@ -191,8 +217,8 @@ class GitHub(Protocol):
 
     def update_comment(self, comment_id: int, body: str) -> None: ...
 
-    def close_issue(self, number: int, comment: str | None = None) -> None:
-        """Phase 5: close the issue as completed, optionally commenting first ("Close: nothing to do")."""
+    def close_issue(self, number: int, comment: str | None = None, reason: str = "completed") -> None:
+        """Phase 5: close the issue (`reason`: completed | not_planned), optionally commenting first ("Close: nothing to do")."""
         ...
 
     def update_issue(self, number: int, title: str, body: str) -> None:
@@ -276,6 +302,7 @@ class FakeGitHubState(BaseModel):
     run_logs: dict[str, str] = Field(default_factory=dict)  # str(run id) -> failed jobs' log
     reruns: list[int] = Field(default_factory=list)  # run ids passed to rerun_failed_jobs
     blocked_by: dict[int, list[int]] = Field(default_factory=dict)  # issue number -> blocker numbers (same repo)
+    sub_issues: dict[int, list[int]] = Field(default_factory=dict)  # umbrella number -> sub-issue numbers, in order
     #: skills library: commit sha -> {path: text}; `refs` maps a branch or tag to a commit sha; `modes` overrides a
     #: file's git mode (symlink = 120000). Empty = the built-in demo tree on `main`.
     trees: dict[str, dict[str, str]] = Field(default_factory=dict)

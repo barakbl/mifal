@@ -113,6 +113,7 @@ from .runindex import (
 )
 from .slots import RunSlots
 from .status_comment import StatusComment
+from . import umbrella as umbrella_mod
 from .sync import Syncer, apply_issue, pick_default_workflow
 
 log = logging.getLogger("mifal.runtime")
@@ -605,6 +606,8 @@ class Runtime:
         """Write a queued run (files + index) on the workflow's CURRENT active version, snapshotted into the run
         folder. A resume reuses the old run's snapshot and workflow. Raises `WorkflowNotFound`, `WorkflowInactive` or
         ValueError("nothing to resume")."""
+        if kind == "issue" and resume is None and ticket.isdigit() and umbrella_mod.is_umbrella_issue(self, int(ticket)):
+            raise ValueError(f"#{ticket} is an umbrella: it never runs, its sub-tickets do")
         seq = self.paths.next_seq(ticket)
         version: int | None = None
         graph: WorkflowGraph | None = None
@@ -1549,6 +1552,10 @@ class Runtime:
             on_github = claimed_workflow(detail.labels)
             if on_github and on_github != workflow_id and self.store.exists(on_github):
                 raise IssueClaimedElsewhere(on_github)
+            if umbrella_mod.is_umbrella_issue(self, number):  # an umbrella never runs: it queues its sub-tickets
+                await umbrella_mod.start(self, gh, number, workflow_id, trigger)
+                self.bus.board()
+                return workflow_id
             node = load_settings(self.project).node_name
             if node:  # several nodes share the repo: take the issue first (a manual move ignores the allowed list)
                 if not await asyncio.to_thread(claim_node_issue, gh, number, node):

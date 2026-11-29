@@ -1,0 +1,274 @@
+"""Umbrellas (docs/workflows.md, "Umbrellas"): an issue with sub-issues, or a mifal checklist umbrella.
+
+An umbrella never runs. "Ready" on it queues its open sub-tickets and shows it as Tracking; sub-ticket closes tick its
+checklist; once every sub-ticket is closed it closes with a summary comment. Behind the toggle `mifal-167-umbrellas`
+(`RuntimeSettings.umbrellas`). The Syncer calls `sync_pass`; the engine calls `start` for an umbrella moved to Ready.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+from typing import TYPE_CHECKING, Callable
+
+from sqlmodel import Session, col, select
+
+from ..db import FollowUp, IssueRow, RunRow, SettingRow
+from ..schemas import MoveIssueRequest
+from ..workflows import claim_label
+from .labels import NO_STACK
+from .ports import GhSubIssue, GitHub
+from .status_comment import UMBRELLA_MARKER, UMBRELLA_SUMMARY_MARKER
+
+if TYPE_CHECKING:
+    from .engine import Runtime
+
+log = logging.getLogger("mifal.runtime")
+
+#: a checklist line of an umbrella body: `- [ ] #12 title` / `- [x] #12`
+_CHECK_RE = re.compile(r"^(?P<lead>[ \t]*[-*][ \t]+\[)(?P<box>[ xX])(?P<tail>\][ \t]*#(?P<n>\d+)\b)", re.M)
+#: ticking retries this many times with a short pause (concurrent edits of the body race)
+TICK_ATTEMPTS = 3
+TICK_PAUSE_S = 0.5
+MAX_SUMMARY_FOLLOW_UPS = 10
+
+
+def is_checklist_umbrella(body: str) -> bool:
+    return UMBRELLA_MARKER in (body or "")
+
+
+def checklist_numbers(body: str) -> list[int]:
+    """The issue numbers of the body's checklist lines, in order."""
+    return [int(m.group("n")) for m in _CHECK_RE.finditer(body or "")]
+
+
+def tick_body(body: str, done: set[int]) -> str:
+    """The body with the boxes of the issues in `done` ticked (`- [x] #n`); other lines are untouched."""
+
+    def repl(m: re.Match[str]) -> str:
+        if int(m.group("n")) in done and m.group("box") == " ":
+            return f"{m.group('lead')}x{m.group('tail')}"
+        return m.group(0)
+
+    return _CHECK_RE.sub(repl, body or "")
+
+
+def is_umbrella_issue(rt: Runtime, number: int) -> bool:
+    """The cached row is an umbrella and the toggle is on."""
+    from ..settings import load_settings
+
+    if not load_settings(rt.project).umbrellas:
+        return False
+    with Session(rt.engine) as s:
+        row = s.get(IssueRow, number)
+        return bool(row and row.umbrella)
+
+
+# ------------------------------------------------------------------ Ready on an umbrella
+
+
+async def start(rt: Runtime, gh: GitHub, number: int, workflow_id: str, trigger: str) -> list[int]:
+    """"Ready" on an umbrella: claim it, drop the trigger label, mark it Tracking, and queue its open sub-tickets in
+    sub-issue order (skipping the running, done and other workflows' ones). Returns the queued numbers. The umbrella
+    itself never gets a run."""
+    await asyncio.to_thread(gh.add_labels, number, [claim_label(workflow_id)])
+    await asyncio.to_thread(gh.remove_labels, number, [trigger])
+    with Session(rt.engine) as s:
+        row = s.get(IssueRow, number) or IssueRow(number=number)
+        row.workflow_id = workflow_id
+        row.needs_workflow = False
+        row.tracking = True
+        row.ready_since = None
+        row.queue_pos = None
+        labels = [x for x in json.loads(row.labels_json) if x != trigger]
+        if claim_label(workflow_id) not in labels:
+            labels.append(claim_label(workflow_id))
+        row.labels_json = json.dumps(labels)
+        s.add(row)
+        s.commit()
+    subs = await asyncio.to_thread(gh.list_sub_issues, number)
+    queued: list[int] = []
+    for sub in subs:
+        if sub.state != "open" or not _queueable(rt, sub.number, workflow_id):
+            continue
+        try:
+            await rt.move_issue(sub.number, MoveIssueRequest(to="ready", workflow=workflow_id))
+            queued.append(sub.number)
+        except Exception as exc:  # noqa: BLE001 - one sub-ticket must not stop the others
+            log.warning("could not queue #%s of umbrella #%s: %s", sub.number, number, exc)
+    return queued
+
+
+def _queueable(rt: Runtime, number: int, workflow_id: str) -> bool:
+    from .sync import ACTIVE_STATUSES
+
+    with Session(rt.engine) as s:
+        row = s.get(IssueRow, number)
+    if row is not None and row.workflow_id not in (None, workflow_id):
+        return False  # claimed by another workflow
+    try:
+        latest = rt.index.latest_for_issue(number)
+    except IndexError:
+        latest = None
+    if latest is not None and (latest.status in ACTIVE_STATUSES or latest.status == "succeeded"):
+        return False
+    return True
+
+
+# ------------------------------------------------------------------ sync pass
+
+
+async def sync_pass(rt: Runtime, gh: GitHub, issues: list, may_touch: Callable[[int], bool]) -> None:
+    """Detect umbrellas and parents, tick checklists, close finished umbrellas. Never fails the sync."""
+    from ..settings import load_settings
+
+    if not load_settings(rt.project).umbrellas:
+        return
+    try:
+        children = await _detect(rt, gh, issues, may_touch)
+        for issue in issues:
+            if issue.number in children and may_touch(issue.number):
+                subs = children[issue.number]
+                await _tick(gh, issue, subs)
+                await _maybe_close(rt, gh, issue, subs)
+    except Exception:  # noqa: BLE001 - umbrellas are bookkeeping on top of the sync
+        log.warning("umbrella pass failed", exc_info=True)
+
+
+async def _detect(rt: Runtime, gh: GitHub, issues: list, may_touch: Callable[[int], bool]) -> dict[int, list[GhSubIssue]]:
+    """Store `umbrella`, `parent`, `no_stack` and the sub-ticket counts per open issue; returns each umbrella's
+    sub-issues. A checklist umbrella without sub-issue links gets them once (best effort, retried next pass)."""
+    children: dict[int, list[GhSubIssue]] = {}
+    for issue in issues:
+        if not may_touch(issue.number):
+            continue
+        marked = is_checklist_umbrella(issue.body)
+        if issue.sub_issues_total <= 0 and not marked:
+            continue
+        try:
+            subs = await asyncio.to_thread(gh.list_sub_issues, issue.number) if issue.sub_issues_total > 0 else []
+            if not subs and issue.sub_issues_total <= 0 and marked:
+                linked = False
+                for n in dict.fromkeys(checklist_numbers(issue.body)):
+                    try:
+                        await asyncio.to_thread(gh.add_sub_issue, issue.number, n)
+                        linked = True
+                    except Exception as exc:  # noqa: BLE001 - retried on the next pass
+                        log.warning("could not link #%s under umbrella #%s: %s", n, issue.number, exc)
+                if linked:
+                    subs = await asyncio.to_thread(gh.list_sub_issues, issue.number)
+        except Exception as exc:  # noqa: BLE001 - keep the last known state
+            log.warning("could not read the sub-issues of #%s: %s", issue.number, exc)
+            continue
+        children[issue.number] = subs
+    parent_of = {sub.number: u for u, subs in children.items() for sub in subs}
+    with Session(rt.engine) as s:
+        for issue in issues:
+            row = s.get(IssueRow, issue.number)
+            if row is None or not may_touch(issue.number):
+                continue
+            row.umbrella = issue.sub_issues_total > 0 or is_checklist_umbrella(issue.body)
+            row.parent = parent_of.get(issue.number)
+            row.no_stack = NO_STACK in issue.labels
+            subs = children.get(issue.number)
+            if subs is not None:
+                row.sub_total = len(subs)
+                row.sub_done = sum(1 for x in subs if x.state == "closed")
+            s.add(row)
+        s.commit()
+    return children
+
+
+async def _tick(gh: GitHub, umbrella, subs: list[GhSubIssue]) -> None:
+    done = {s.number for s in subs if s.state == "closed" and s.state_reason != "not_planned"}
+    if not done or tick_body(umbrella.body, done) == umbrella.body:
+        return
+    title, body = umbrella.title, umbrella.body
+    for attempt in range(TICK_ATTEMPTS):
+        try:
+            if attempt:  # a concurrent edit may have changed the body: tick the fresh one
+                await asyncio.sleep(TICK_PAUSE_S * attempt)
+                fresh = await asyncio.to_thread(gh.get_issue, umbrella.number)
+                title, body = fresh.title, fresh.body
+            new = tick_body(body, done)
+            if new == body:
+                return
+            await asyncio.to_thread(gh.update_issue, umbrella.number, title, new)
+            return
+        except Exception as exc:  # noqa: BLE001 - retried, then left for the next pass
+            log.info("could not tick the checklist of #%s (attempt %d): %s", umbrella.number, attempt + 1, exc)
+
+
+def _signature(subs: list[GhSubIssue]) -> str:
+    return json.dumps(sorted((s.number, s.state_reason or "completed") for s in subs))
+
+
+def _closed_key(number: int) -> str:
+    return f"umbrella_closed:{number}"
+
+
+async def _maybe_close(rt: Runtime, gh: GitHub, umbrella, subs: list[GhSubIssue]) -> None:
+    if not subs or any(s.state != "closed" for s in subs):
+        return
+    sig = _signature(subs)
+    with Session(rt.engine) as s:
+        stored = s.get(SettingRow, _closed_key(umbrella.number))
+        if stored is not None and json.loads(stored.value_json) == sig:
+            return  # closed by mifal once and reopened: it stays open until a sub-ticket changes
+    detail = await asyncio.to_thread(gh.get_issue, umbrella.number)
+    if not any(UMBRELLA_SUMMARY_MARKER in c.body for c in detail.comments):
+        body = build_summary(rt, gh, umbrella.number, subs)
+        await asyncio.to_thread(gh.create_comment, umbrella.number, body)
+    await asyncio.to_thread(gh.close_issue, umbrella.number, None, "completed")
+    with Session(rt.engine) as s:
+        s.merge(SettingRow(key=_closed_key(umbrella.number), value_json=json.dumps(sig)))
+        row = s.get(IssueRow, umbrella.number)
+        if row is not None:
+            row.tracking = False
+            s.add(row)
+        s.commit()
+
+
+def build_summary(rt: Runtime, gh: GitHub, number: int, subs: list[GhSubIssue]) -> str:
+    """The closing comment: each sub-ticket with its PR and state, the cost and tokens of their runs, the open
+    follow-ups and a link to the Follow-ups page."""
+    tickets = {str(s.number) for s in subs}
+    with Session(rt.engine) as s:
+        runs = list(s.exec(select(RunRow).where(col(RunRow.ticket).in_(tickets))).all())
+        follow_ups = list(
+            s.exec(select(FollowUp).where(col(FollowUp.run_ticket).in_(tickets), FollowUp.status == "pending")).all()
+        )
+    lines = [UMBRELLA_SUMMARY_MARKER, f"### Umbrella #{number} is done", "", "| Sub-ticket | Pull request | State |", "|---|---|---|"]
+    for sub in subs:
+        mine = sorted((r for r in runs if r.ticket == str(sub.number) and r.pr_url), key=lambda r: r.seq)
+        pr = mine[-1] if mine else None
+        title = (sub.title or "").replace("|", "\\|")
+        link = f"[#{pr.pr_number}]({pr.pr_url})" if pr is not None and pr.pr_number else (pr.pr_url if pr else "none")
+        if sub.state_reason == "not_planned":
+            state = "closed, not planned"
+        elif pr is not None and pr.pr_state == "merged":
+            state = "merged"
+        else:
+            state = "closed"
+        lines.append(f"| #{sub.number} {title} | {link} | {state} |")
+    cost = sum(r.cost_usd for r in runs)
+    t_in = sum(r.tokens_input for r in runs)
+    t_out = sum(r.tokens_output for r in runs)
+    t_cache = sum(r.tokens_cache_read + r.tokens_cache_write for r in runs)
+    lines += [
+        "",
+        f"**Cost:** ${cost:.2f} across {len(runs)} run(s). **Tokens:** {t_in:,} in, {t_out:,} out, {t_cache:,} cache.",
+        "",
+    ]
+    page = f"/r/{rt.project.root.name}/follow-ups"
+    if follow_ups:
+        lines.append(f"**Open follow-ups ({len(follow_ups)}):**")
+        lines += [f"- #{f.run_ticket}: {f.summary}" for f in follow_ups[:MAX_SUMMARY_FOLLOW_UPS]]
+        if len(follow_ups) > MAX_SUMMARY_FOLLOW_UPS:
+            lines.append(f"- … and {len(follow_ups) - MAX_SUMMARY_FOLLOW_UPS} more")
+        lines.append(f"\nSee them on the Follow-ups page of mifal (`{page}`).")
+    else:
+        lines.append(f"No open follow-ups (Follow-ups page of mifal: `{page}`).")
+    return "\n".join(lines) + "\n"

@@ -348,6 +348,42 @@ def test_add_blocked_by_treats_an_existing_link_as_done(h):
     h.client().add_blocked_by(7, 3)  # no error
 
 
+def test_sub_issue_endpoints(h):
+    h.route("GET repos/acme/widgets/issues/7/sub_issues?per_page=100", [
+        {"number": 3, "state": "closed", "state_reason": "not_planned", "html_url": "u3", "title": "a"},
+        {"number": 4, "state": "open", "html_url": "u4", "title": "b"},
+    ])
+    got = h.client().list_sub_issues(7)
+    assert [(x.number, x.state, x.state_reason) for x in got] == [(3, "closed", "not_planned"), (4, "open", None)]
+    h.route("GET repos/acme/widgets/issues/3", {"id": 9001, "number": 3})
+    h.route("POST repos/acme/widgets/issues/7/sub_issues", {})
+    h.client().add_sub_issue(7, 3)
+    post = h.log()[-1]
+    assert (post["method"], post["path"]) == ("POST", "repos/acme/widgets/issues/7/sub_issues")
+    assert json.loads(post["stdin"]) == {"sub_issue_id": 9001}
+    h.route("GET repos/acme/widgets/issues/3/parent", {"number": 7})
+    assert h.client().parent_issue(3) == 7
+
+
+def test_parent_issue_is_none_without_a_parent(h):
+    h.route("GET repos/acme/widgets/issues/3/parent", stderr="gh: Not Found (HTTP 404)\n", code=1)
+    assert h.client().parent_issue(3) is None
+
+
+def test_sub_issues_summary_and_state_reason_parsed(h):
+    h.route("GET repos/acme/widgets/issues?state=open&per_page=100", [
+        issue(1, "2026-01-01", sub_issues_summary={"total": 3, "completed": 1, "percent_completed": 33}),
+        issue(2, "2026-01-02"),
+    ])
+    assert {i.number: i.sub_issues_total for i in h.client().list_open_issues()} == {1: 3, 2: 0}
+
+
+def test_close_issue_sends_the_reason(h):
+    h.route("PATCH repos/acme/widgets/issues/5", {})
+    h.client().close_issue(5, reason="not_planned")
+    assert json.loads(h.log()[-1]["stdin"]) == {"state": "closed", "state_reason": "not_planned"}
+
+
 def test_get_and_merge_pr(h):
     h.route("GET repos/acme/widgets/pulls/9", {**pr(9, "mifal/issue-1"), "mergeable": False, "mergeable_state": "dirty"})
     h.route("PUT repos/acme/widgets/pulls/9/merge", {"merged": True})

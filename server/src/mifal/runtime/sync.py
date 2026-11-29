@@ -14,7 +14,7 @@ from sqlmodel import Session, select
 
 from ..config import Project
 from ..db import FollowUp, HandledReview, IssueRow, utcnow
-from ..schemas import AnswerReviewRequest, FeedbackRef, WorkflowMeta, WorkflowVersion
+from ..schemas import AnswerReviewRequest, FeedbackRef, MoveIssueRequest, WorkflowMeta, WorkflowVersion
 from ..settings import load_repo_settings, load_settings
 from ..util import atomic_write
 from ..workflows import WorkflowNotFound, claim_label, claimed_workflow
@@ -25,6 +25,7 @@ from .ports import GhBlocker, GhComment, GhIssue, GhIssueDetail, GhPr, GitError,
 from .redact import project_redactor
 from .runindex import is_review_run
 from .status_comment import is_mifal_comment
+from . import umbrella as umbrella_mod
 
 if TYPE_CHECKING:
     from .engine import Runtime
@@ -88,6 +89,7 @@ class Syncer:
         issues = await asyncio.to_thread(gh.list_open_issues, 200)
         claim_adds = self._upsert(issues, active)
         await self._refresh_blockers(gh, issues)
+        await umbrella_mod.sync_pass(rt, gh, issues, self._may_touch)
         await self._cancel_closed_waiting({i.number for i in issues})
         await self._refresh_closed(gh, {i.number for i in issues})
         await self._close_ticketed_follow_ups(gh, {i.number for i in issues})
@@ -370,6 +372,7 @@ class Syncer:
         with Session(self.rt.engine) as s:
             rows = {r.number: r for r in s.exec(select(IssueRow)).all()}
             claims = {n: r.workflow_id for n, r in rows.items()}
+            umbrellas = {n for n, r in rows.items() if r.umbrella} if load_settings(self.rt.project).umbrellas else set()
             ready_since = {n: r.ready_since.timestamp() if r.ready_since else float("inf") for n, r in rows.items()}
         settings = load_settings(self.rt.project)
         node = settings.node_name
@@ -380,6 +383,12 @@ class Syncer:
             if workflow_id is None or workflow_id not in active or not self._may_touch(issue.number):
                 continue
             if trigger_label(active[workflow_id][1].graph) not in issue.labels:
+                continue
+            if issue.number in umbrellas:  # an umbrella never runs: Ready queues its sub-tickets instead
+                try:
+                    await self.rt.move_issue(issue.number, MoveIssueRequest(to="ready", workflow=workflow_id))
+                except Exception as exc:  # noqa: BLE001 - the next pass retries
+                    log.warning("could not start umbrella #%s: %s", issue.number, exc)
                 continue
             latest = self.rt.index.latest_for_issue(issue.number)
             if latest is not None and latest.status in ACTIVE_STATUSES:

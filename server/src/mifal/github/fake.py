@@ -18,6 +18,7 @@ from typing import Any
 from ..runtime.ports import (
     FakeGitHubState,
     GhBlocker,
+    GhSubIssue,
     GhCheck,
     GhComment,
     GhIssue,
@@ -141,7 +142,8 @@ class FakeGitHub:
             opened = [i for i in self._state.issues if i.state == "open"]
             opened.sort(key=lambda i: (i.created_at, i.number), reverse=True)
             return [
-                GhIssue(**{**i.model_dump(exclude={"comments"}), "blocked_by_total": len(self._state.blocked_by.get(i.number, []))})
+                GhIssue(**{**i.model_dump(exclude={"comments"}), "blocked_by_total": len(self._state.blocked_by.get(i.number, [])),
+                      "sub_issues_total": len(self._state.sub_issues.get(i.number, []))})
                 for i in opened[:limit]
             ]
 
@@ -181,6 +183,44 @@ class FakeGitHub:
             current = s.blocked_by.setdefault(number, [])
             if blocker not in current:
                 current.append(blocker)
+
+    def list_sub_issues(self, number: int) -> list[GhSubIssue]:
+        with self._mutate(f"list_sub_issues {number}") as s:
+            self._issue(s, number)
+            found = {i.number: i for i in s.issues}
+            out: list[GhSubIssue] = []
+            for n in s.sub_issues.get(number, []):
+                child = found.get(n)
+                if child is None:
+                    continue
+                out.append(GhSubIssue(number=n, state=child.state, state_reason=child.state_reason,
+                                      url=self._url(s, "issues", n), title=child.title))
+            return out
+
+    def add_sub_issue(self, parent: int, child: int) -> None:
+        with self._mutate(f"add_sub_issue {parent} {child}") as s:
+            self._issue(s, parent)
+            self._issue(s, child)
+            current = s.sub_issues.setdefault(parent, [])
+            if child not in current:
+                current.append(child)
+
+    def set_sub_issues(self, parent: int, children: list[int]) -> None:
+        """Test / seed helper: replace the sub-issues of `parent`."""
+        with self._mutate(f"set_sub_issues {parent} {' '.join(map(str, children))}".rstrip()) as s:
+            self._issue(s, parent)
+            if children:
+                s.sub_issues[parent] = list(children)
+            else:
+                s.sub_issues.pop(parent, None)
+
+    def parent_issue(self, number: int) -> int | None:
+        with self._mutate(f"parent_issue {number}") as s:
+            self._issue(s, number)
+            for parent, children in s.sub_issues.items():
+                if number in children:
+                    return parent
+            return None
 
     def ensure_labels(self, labels: list[LabelSpec]) -> None:
         with self._mutate("ensure_labels " + " ".join(name for name, _, _ in labels)) as s:
@@ -313,13 +353,14 @@ class FakeGitHub:
         with self._mutate() as s:
             return self._append_comment(s, number, body, author)
 
-    def close_issue(self, number: int, comment: str | None = None) -> None:
+    def close_issue(self, number: int, comment: str | None = None, reason: str = "completed") -> None:
         """GitHub port (phase 5, logged as a call) and test helper."""
         if comment:
             self.create_comment(number, comment)
         with self._mutate(f"close_issue {number}") as s:
             issue = self._issue(s, number)
             issue.state = "closed"
+            issue.state_reason = reason
             self._touch(issue)
 
     def add_review(self, pr_number: int, state: str, author: str = "reviewer", body: str = "",

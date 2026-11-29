@@ -88,7 +88,7 @@ describe('RepoSettingsPage', () => {
     expect(repo).toBe('widgets')
     expect(body).toEqual({
       repo: null, base_branch: null, max_concurrent: null, default_model: null, default_effort: null,
-      limits: { ...none, agent_timeout_s: 2700 }, default_workflow: null, env_allow: [], learn_from_runs: null,
+      limits: { ...none, agent_timeout_s: 2700 }, default_workflow: null, env_allow: [], learn_from_runs: null, stack_umbrellas: null,
     })
   })
 
@@ -238,5 +238,19 @@ describe('Learn from runs (repo)', () => {
     await userEvent.click(screen.getByTestId('settings-save'))
     await waitFor(() => expect(m.saveRepoSettings).toHaveBeenCalled())
     expect((m.saveRepoSettings.mock.calls[0][1] as RepoSettings).learn_from_runs).toBe(false)
+  })
+})
+
+describe('Stack umbrellas (repo)', () => {
+  it('defaults to on, can be set to off and is saved', async () => {
+    m.saveRepoSettings.mockImplementation(async (_r: string, b: RepoSettings) => view(b))
+    renderPage()
+    const trigger = await screen.findByTestId('settings-stack-umbrellas')
+    expect(trigger).toHaveTextContent('Default (on)')
+    await userEvent.click(trigger)
+    await userEvent.click(await screen.findByRole('option', { name: 'Off' }))
+    await userEvent.click(screen.getByTestId('settings-save'))
+    await waitFor(() => expect(m.saveRepoSettings).toHaveBeenCalled())
+    expect((m.saveRepoSettings.mock.calls[0][1] as RepoSettings).stack_umbrellas).toBe(false)
   })
 })

@@ -68,6 +68,8 @@ def effective_settings(global_: GlobalSettings, repo: RepoSettings) -> RuntimeSe
         brain_dir=global_.brain_dir,
         node_name=global_.node_name,
         auto_take_authors=list(global_.auto_take_authors),
+        umbrellas=global_.umbrellas,
+        stack_umbrellas=repo.stack_umbrellas if repo.stack_umbrellas is not None else True,
     )
 
 
