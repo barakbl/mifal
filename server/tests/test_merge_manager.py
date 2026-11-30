@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 import time
 from types import SimpleNamespace
@@ -786,7 +787,13 @@ def test_checks_running_longer_than_the_old_limit_do_not_time_out(live, waits, f
     outcome_of(live, 93)
     time.sleep(1.2)  # 1200 s for the stage's clock: past the old 15 minute limit
     assert stage_of(live, 93)["status"] == "running"
-    assert "running 1" in stage_of(live, 93)["detail"] or "running 2" in stage_of(live, 93)["detail"]
+
+    def minutes() -> int:  # each poll now fetches, so the detail lags the clock: wait for it to pass the old limit
+        m = re.search(r"running (\d+)m", stage_of(live, 93)["detail"] or "")
+        return int(m.group(1)) if m else 0
+
+    assert eventually(lambda: minutes() >= 16, seen=lambda: stage_of(live, 93))
+    assert stage_of(live, 93)["status"] == "running"
     go_green(live, pr)
     wait_for_stages(live)
     assert state_of(live, pr) == "merged" and stage_of(live, 93)["status"] == "succeeded"
