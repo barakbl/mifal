@@ -442,6 +442,14 @@ class Git(Protocol):
         """The full patch of `base..head` (`git diff`), what a reviewer reviews."""
         ...
 
+    def log_first_parent(self, worktree: Path, old: str, new: str) -> list[tuple[str, str]]:
+        """[(sha, subject)] of `git log --first-parent old..new`, newest first."""
+        ...
+
+    def diff_patch_paths(self, worktree: Path, base: str, head: str, paths: list[str]) -> str:
+        """The patch of `base..head` limited to `paths`."""
+        ...
+
     def push(self, worktree: Path, branch: str, force_with_lease: bool = True) -> None: ...
 
 

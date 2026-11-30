@@ -5,7 +5,8 @@ The board's Merge button (and the minute tick) only start it, `merge_manager.run
 1. **Rebase** when the PR conflicts or is behind: `git rebase origin/<base>` in the task's worktree. While files are
    conflicted the Coder resolves them (a few rounds); if it cannot, the rebase is aborted and the stage fails.
 2. **Tests**, only after a rebase: the test files mapped to the files the PR changes (`runtime/targeted_tests.py`), not
-   the whole suite. A failure fails the stage and blocks the merge.
+   the whole suite. A failure fails the stage and blocks the merge. When the rebase brought new commits from the base, the
+   Coder first gets up to `MAX_TEST_FIX_ROUNDS` rounds to fix it (the merged code wins; the review mark is withdrawn).
 3. **Push** the rebased branch with `--force-with-lease`. The review mark moves to the new head when it held on the old.
 4. **Checks and merge**: waits until the PR is mergeable on GitHub (its required checks passed on the head commit),
    then `merge_manager._decide` merges. The full suite runs in GitHub, not here. When the base moves during the wait
@@ -48,6 +49,12 @@ PUSH_GRACE_S = 120.0  # after a push GitHub has not registered the checks yet: "
 _DETAIL_CAP = 700
 RERUN_GRACE_S = 60.0  # after a rerun GitHub may still show the old failure for a while: that is not a second failure
 RESOLVE_STEP = "Resolve conflict (Coder)"  # the Coder rounds of a rebase, one step for all of them
+FIX_STEP = "Fix after rebase (Coder)"  # the Coder rounds after the targeted tests failed on a rebased branch
+MAX_TEST_FIX_ROUNDS = 2  # Coder rounds over one failing test run after a rebase that brought in new base commits
+_TESTS_TAIL_CAP = 4000  # the failing output the fix brief carries
+_CRITERIA_CAP = 1500
+_SHARED_DIFF_CAP = 12000
+_PR_SUBJECT = re.compile(r"\(#(\d+)\)\s*$")
 MAX_REREBASES = 3  # times one stage goes back to Rebase because main moved while it waited; then it fails (docs/merge-stage.md)
 MOVED_TITLE = "main kept moving while the merge waited"
 _GH_BACKOFF_S = (30.0, 60.0, 120.0)  # a GitHub error inside the wait is retried after these; the 3rd failure in a row fails the stage
@@ -56,6 +63,11 @@ _GH_PERMANENT = re.compile(r"HTTP (?:403|404|405|422)\b")  # an answer that will
 _SYSTEM_PROMPT = (
     "You resolve git rebase conflicts for the mifal merge stage. You change only what the conflicts require, keep the "
     "intent of both sides and never push."
+)
+
+_FIX_SYSTEM_PROMPT = (
+    "You fix tests that fail after mifal rebased a branch onto a base that moved. The code already on the base wins "
+    "where both sides did the same thing. You never weaken the merged code or its tests and never push."
 )
 
 _CATEGORY_TITLE = {
@@ -85,8 +97,10 @@ class StageRequest:
 
 
 class StageFailed(Exception):
-    def __init__(self, category: str, message: str, title: str | None = None, github: bool = False) -> None:
+    def __init__(self, category: str, message: str, title: str | None = None, github: bool = False,
+                 output: str | None = None) -> None:
         super().__init__(message)
+        self.output = output  # a failed test run's longer output tail (the fix brief)
         self.category = category
         self.message = message
         self.github = github  # GitHub did not answer: the tick retries it once (`merge_manager._retry_reason`)
@@ -323,6 +337,8 @@ class MergeStage:
             local, remote = await self._git(git.rev_parse, "HEAD", wt), await self._git(git.rev_parse, f"origin/{branch}")
             if local != remote:
                 raise StageFailed("error", f"The local branch {branch} differs from the PR on GitHub. Resolve it by hand.")
+            old_base = await self._git(git.merge_base, "HEAD", f"origin/{base}", wt)
+            new_base = await self._git(git.rev_parse, f"origin/{base}")
             self.rebasing = True
             conflicted = await self._git(git.rebase, wt, f"origin/{base}")
         rounds = 0
@@ -344,8 +360,16 @@ class MergeStage:
                 raise
         self.rebasing = False
         self._step(rebase_step, "succeeded", f"Rebased onto {base}.")
+        fixed: list[str] | None = None  # the files the Coder changed to make the tests pass again
+        merged: list[tuple[str, int, str]] = []
         try:
-            await self._run_targeted_tests(base, suffix)
+            try:
+                await self._run_targeted_tests(base, suffix)
+            except StageFailed as failure:
+                if failure.category != "tests" or old_base == new_base:
+                    raise
+                merged = await self._merged_since(old_base, new_base)
+                fixed = await self._fix_after_rebase(failure, base, suffix, old_base, new_base, merged)
             self._step(f"Push{suffix}", "running", f"Pushing {branch}.")
             await self._git(git.push, wt, branch, True)  # the lease: a push from anyone else since the fetch wins
         except StageFailed:
@@ -361,12 +385,15 @@ class MergeStage:
         self.pushed_head = new_head
         await asyncio.to_thread(mm.record_verified_sha, self.project, self.engine, self.req.number, self.req.run_seq,
                                 new_head)  # the rebased head passed the targeted tests: verify it again
-        if mark_held and rounds == 0:  # the person reviewed these commits; replaying them only moves them onto the base
+        if mark_held and rounds == 0 and fixed is None:  # the person reviewed these commits; replaying them only moves them onto the base
             mm._write_mark(self.engine, self.req.number, {"pr": pr.number, "sha": new_head, "run": self.req.run_seq})
         elif mark_held:  # the Coder wrote part of this head: a person has not seen it
             mm._write_mark(self.engine, self.req.number, None)
-            self._step("Review", "running", "The Coder resolved conflicts, so the review mark was withdrawn.")
+            self._step("Review", "running", "The Coder resolved conflicts, so the review mark was withdrawn." if rounds
+                       else "The Coder changed code after the rebase; review it again.")
         self._step(f"Push{suffix}", "succeeded", f"Pushed {new_head[:7]}.")
+        if fixed is not None:
+            await self._comment_fix(fixed, merged)
 
     async def _abort_rebase(self) -> None:
         try:
@@ -434,6 +461,167 @@ class MergeStage:
             raise StageFailed("conflict", f"The Coder could not resolve the conflict: {result.error or result.status}.")
         self._step(resolve_step, "succeeded", f"Round {round_no} resolved {len(files)} file(s).")
 
+    # ---- fix rounds after a rebase ----------------------------------------------------------
+
+    async def _merged_since(self, old_base: str, new_base: str) -> list[tuple[str, int, str]]:
+        """[(sha, PR number, title)] of the PRs that merged on the base between the branch's old base and the new one."""
+        try:
+            commits = await asyncio.to_thread(self.git.log_first_parent, self.worktree, old_base, new_base)  # type: ignore[union-attr]
+        except GitError as exc:
+            log.warning("merge: could not list the commits on the base: %s", exc)
+            return []
+        merged: list[tuple[str, int, str]] = []
+        for sha, subject in commits:
+            m = _PR_SUBJECT.search(subject)
+            if m:
+                merged.append((sha, int(m.group(1)), _PR_SUBJECT.sub("", subject).strip()))
+        return merged
+
+    async def _criteria_of(self, number: int) -> str:
+        """The acceptance criteria of the issue behind merged PR `number`, best effort ("" when unknown)."""
+        try:
+            pr = await asyncio.to_thread(self.hub.get_pr, number)  # type: ignore[union-attr]
+            m = re.fullmatch(r"mifal/issue-(\d+)", pr.head)
+            body = pr.body
+            if m:
+                body = (await asyncio.to_thread(self.hub.get_issue, int(m.group(1)))).body or body  # type: ignore[union-attr]
+        except Exception as exc:  # noqa: BLE001 - the brief is useful without it
+            log.warning("merge: could not read the issue of PR #%s: %s", number, exc)
+            return ""
+        section = re.search(r"(?im)^#+\s*acceptance criteria.*?$(.*?)(?=^#+\s|\Z)", body, re.S)
+        return _cap((section.group(1) if section else body).strip()[:_CRITERIA_CAP * 2], _CRITERIA_CAP) if body.strip() else ""
+
+    async def _merged_context(self, merged: list[tuple[str, int, str]], old_base: str, new_base: str, base: str) -> str:
+        git, wt = self.git, self.worktree
+        lines = ["## What changed on the base", "",
+                 f"These PRs merged into `{base}` since this branch was last based on it:", ""]
+        for sha, number, title in merged:
+            lines.append(f"### #{number}: {title}")
+            criteria = await self._criteria_of(number)
+            if criteria:
+                lines += ["", "Acceptance criteria:", "", criteria]
+            try:
+                stat = await asyncio.to_thread(git.diff_stat, wt, f"{sha}^1", sha)  # type: ignore[union-attr]
+            except GitError:
+                stat = []
+            lines += ["", "Diff stat:", *[f"- `{f}` (+{a} -{d})" for f, a, d in stat[:40]], ""]
+        if not merged:
+            lines += ["(no merged PR could be identified from the commit subjects)", ""]
+        try:
+            own = set(await asyncio.to_thread(git.changed_files, wt, f"origin/{base}"))  # type: ignore[union-attr]
+            theirs = [f for f, _, _ in await asyncio.to_thread(git.diff_stat, wt, old_base, new_base)]  # type: ignore[union-attr]
+            shared = sorted(own.intersection(theirs))
+            patch = await asyncio.to_thread(git.diff_patch_paths, wt, old_base, new_base, shared) if shared else ""  # type: ignore[union-attr]
+        except GitError as exc:
+            log.warning("merge: could not diff the shared files: %s", exc)
+            shared, patch = [], ""
+        if shared:
+            lines += ["## Files both sides changed", "", ", ".join(f"`{f}`" for f in shared), "",
+                      "What the base changed in them (full diff, capped):", "", "```diff",
+                      patch if len(patch) <= _SHARED_DIFF_CAP else patch[:_SHARED_DIFF_CAP] + "\n… (cut)", "```", ""]
+        return "\n".join(lines)
+
+    async def _fix_after_rebase(self, failure: StageFailed, base: str, suffix: str, old_base: str, new_base: str,
+                                merged: list[tuple[str, int, str]]) -> list[str]:
+        """Up to MAX_TEST_FIX_ROUNDS Coder rounds, each followed by the same targeted tests. Returns the files the
+        Coder changed; raises the tests failure naming the merged PRs when the last round did not fix it."""
+        git, wt = self.git, self.worktree
+        assert git is not None
+        names = ", ".join(f"#{n}" for _, n, _ in merged) or f"the new commits on {base}"
+        step = FIX_STEP + suffix
+        before = await self._git(git.rev_parse, "HEAD", wt)
+        context = await self._merged_context(merged, old_base, new_base, base)
+        output = failure.output or failure.message
+        last = failure
+        for round_no in range(1, MAX_TEST_FIX_ROUNDS + 1):
+            self._step(step, "running", f"Round {round_no}: tests from {names} fail after the rebase.")
+            try:
+                await self._fix_round(round_no, suffix, base, output, context)
+                await self._git(git.commit_all, wt, "Fix tests after rebase (mifal merge stage)")
+            except StageFailed:
+                self._step(step, "failed", "The Coder could not fix the tests.")
+                raise
+            try:
+                await self._run_targeted_tests(base, suffix)
+            except StageFailed as again:
+                if again.category != "tests":
+                    raise
+                output = again.output or again.message
+                self._step(step, "running", f"Round {round_no} did not fix the tests.")
+                last = again
+                continue
+            self._step(step, "succeeded", f"Fixed in round {round_no}.")
+            return [f for f, _, _ in await self._git(git.diff_stat, wt, before, "HEAD")]
+        self._step(step, "failed", f"The tests still fail after {MAX_TEST_FIX_ROUNDS} rounds.")
+        raise StageFailed("tests", f"Tests from {names} fail after the rebase (after {MAX_TEST_FIX_ROUNDS} fix rounds):\n"
+                                   f"{_cap(last.output or last.message, 1200)}", output=last.output)
+
+    async def _fix_round(self, round_no: int, suffix: str, base: str, output: str, context: str) -> None:
+        from .runtime.executor import load_allowed_env, redactor_for
+
+        settings = load_settings(self.project)
+        limits = settings.limits
+        max_turns, timeout_s = step_limits(None, limits)
+        label = f"{round_no}" if not suffix else f"{suffix.strip(' ()')}-{round_no}"
+        step_dir = self.dir / f"fix-{label}"
+        step_dir.mkdir(parents=True, exist_ok=True)
+        if (rel := f"merge/fix-{label}") not in self.resolve_dirs:
+            self.resolve_dirs.append(rel)
+        allowed = load_allowed_env(self.project)
+        prompt = "\n".join([
+            f"# Fix the tests of PR #{self.req.pr} after the rebase",
+            "",
+            f"mifal rebased the branch of issue #{self.req.number} onto `origin/{base}`. The rebase worked, but the "
+            "targeted tests now fail. Other PRs merged on the base meanwhile (below).",
+            "",
+            "## Rules",
+            "",
+            "- **The merged code wins where both did the same thing.** Remove or adapt this PR's own duplicate.",
+            "- Never change or weaken the merged PRs' behaviour or tests. Keep this PR's own scope.",
+            "- You may run the targeted tests. Do not push, do not edit `.mifal/` and do not run git commands that "
+            "rewrite history; mifal commits your edits.",
+            "",
+            "## Failing test output",
+            "",
+            "```",
+            _cap(output, _TESTS_TAIL_CAP),
+            "```",
+            "",
+            context,
+        ])
+        writer = TraceWriter(step_dir, redactor_for(allowed), lambda n: None)
+        (step_dir / "prompt.md").write_text(_FIX_SYSTEM_PROMPT + "\n\n---\n\n" + prompt, encoding="utf-8")
+        req = AgentRequest(
+            step_dir=step_dir, cwd=self.worktree, role="coder", agent_file=None, node_name="Merge: fix tests after rebase",
+            system_prompt=_FIX_SYSTEM_PROMPT, prompt=prompt, model=settings.default_model,
+            tools=tools_for("coder", None), max_turns=max_turns, timeout_s=timeout_s,
+            max_budget_usd=max(limits.run_max_cost_usd - self.cost_usd, 0.01), ticket=str(self.req.number),
+            attempt=round_no, effort=settings.default_effort, disallowed_tools=denied_tools_for("coder"),
+            env=allowed,
+        )
+        try:
+            result = await self.rt.ports.agents.run(req, writer.sink)
+        finally:
+            writer.close()
+        self.cost_usd += result.cost_usd
+        self.tokens = TokenUsage(
+            input=self.tokens.input + result.tokens.input, output=self.tokens.output + result.tokens.output,
+            cache_read=self.tokens.cache_read + result.tokens.cache_read,
+            cache_write=self.tokens.cache_write + result.tokens.cache_write)
+        if result.status != "ok":
+            raise StageFailed("tests", f"The Coder could not fix the tests: {result.error or result.status}.")
+
+    async def _comment_fix(self, files: list[str], merged: list[tuple[str, int, str]]) -> None:
+        lines = [f"The merge stage rebased PR #{self.req.pr} and the tests from the PRs that merged meanwhile failed. "
+                 "The Coder changed code to fit them, so the review mark was withdrawn; review it again.", ""]
+        if merged:
+            lines += ["Adapted to:", *[f"- #{n} {title}" for _, n, title in merged], ""]
+        lines += ["Files the Coder changed:", *[f"- `{f}`" for f in files[:30]]] if files else ["The Coder changed no files."]
+        try:
+            await asyncio.to_thread(self.hub.create_comment, self.req.number, "\n".join(lines))  # type: ignore[union-attr]
+        except GitHubError as exc:
+            log.warning("merge: could not comment on #%s: %s", self.req.number, exc)
+
     # ---- targeted tests --------------------------------------------------------------------
 
     async def _run_targeted_tests(self, base: str, suffix: str = "") -> None:
@@ -471,7 +659,9 @@ class MergeStage:
                 continue
             if result.exit_code != 0:
                 tail = "\n".join(result.output.strip().splitlines()[-12:])
-                raise StageFailed("tests", f"`{_cap(cmd.command, 160)}` exited with {result.exit_code}:\n{tail}")
+                full = "\n".join(result.output.strip().splitlines()[-200:])
+                raise StageFailed("tests", f"`{_cap(cmd.command, 160)}` exited with {result.exit_code}:\n{tail}",
+                                  output=_cap(full, _TESTS_TAIL_CAP))
         note = f" Quarantined, not blocking: {', '.join(skipped)}." if skipped else ""
         self._step(f"Tests{suffix}", "succeeded", f"{len(tests)} test file(s) passed.{note}")
 

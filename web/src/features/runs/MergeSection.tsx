@@ -20,19 +20,19 @@ const clock = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString([]
 const span = (a: string | null, b: string | null) => (a ? formatDuration((b ? Date.parse(b) : Date.now()) - Date.parse(a)) : '—')
 
 /** The Coder's trace of one conflict round: loaded when asked for (a compact list of what it did). */
-function ConflictTrace({ ticket, seq, stage, round }: { ticket: string; seq: number; stage: MergeStageRecord; round: number }) {
+function ConflictTrace({ ticket, seq, stage, round, kind = 'resolve' }: { ticket: string; seq: number; stage: MergeStageRecord; round: number; kind?: 'resolve' | 'fix' }) {
   const repo = useRepoId()
   const [open, setOpen] = useState(false)
   const q = useQuery({
     enabled: open,
-    queryKey: ['merge-trace', repo, ticket, seq, stage.n, round],
-    queryFn: () => api.getMergeResolveTrace(repo, ticket, seq, stage.n, round),
+    queryKey: ['merge-trace', kind, repo, ticket, seq, stage.n, round],
+    queryFn: () => (kind === 'fix' ? api.getMergeFixTrace : api.getMergeResolveTrace)(repo, ticket, seq, stage.n, round),
     refetchInterval: stage.status === 'running' ? 3000 : false,
   })
   return (
     <div data-testid="merge-trace">
       <Button size="xs" variant="outline" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        <ScrollTextIcon /> Conflict trace {round}
+        <ScrollTextIcon /> {kind === 'fix' ? 'Fix trace' : 'Conflict trace'} {round}
       </Button>
       {open && (
         <div className="mt-2 max-h-72 overflow-auto rounded-md border bg-muted/30 p-2 font-mono text-[11px] leading-relaxed">
@@ -79,8 +79,9 @@ function Stage({ ticket, seq, stage }: { ticket: string; seq: number; stage: Mer
       {stage.resolve_dirs.length > 0 && (
         <div className="mt-2.5 flex flex-wrap gap-2">
           {stage.resolve_dirs.map((d) => {
-            const round = Number(/resolve-(\d+)$/.exec(d)?.[1])
-            return Number.isFinite(round) ? <ConflictTrace key={d} ticket={ticket} seq={seq} stage={stage} round={round} /> : null
+            const fix = /fix-(\d+)$/.test(d)
+            const round = Number(/(?:resolve|fix)-(\d+)$/.exec(d)?.[1])
+            return Number.isFinite(round) ? <ConflictTrace key={d} ticket={ticket} seq={seq} stage={stage} round={round} kind={fix ? 'fix' : 'resolve'} /> : null
           })}
         </div>
       )}

@@ -738,12 +738,30 @@ def get_merge_resolve_trace(
     limit: Annotated[int, Query(ge=1, le=MAX_TRACE_LIMIT)] = 500,
 ) -> TracePage:
     """The trace of the Coder's round `k` on the conflicts of merge stage `n` (it must be a stage of this run's PR)."""
+    return _merge_round_trace(request, ticket, seq, n, f"merge/resolve-{k}", "conflict", k, offset, limit)
+
+
+@router.get("/runs/{ticket}/{seq}/merge/{n}/fix/{k}/trace")
+def get_merge_fix_trace(
+    ticket: TicketParam,
+    seq: SeqParam,
+    n: Annotated[int, PathParam(ge=1, le=100000)],
+    k: Annotated[int, PathParam(ge=1, le=100)],
+    request: Request,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=MAX_TRACE_LIMIT)] = 500,
+) -> TracePage:
+    """The trace of the Coder's round `k` fixing the tests after the rebase of merge stage `n`."""
+    return _merge_round_trace(request, ticket, seq, n, f"merge/fix-{k}", "fix", k, offset, limit)
+
+
+def _merge_round_trace(request: Request, ticket: str, seq: int, n: int, rel: str, what: str, k: int, offset: int,
+                       limit: int) -> TracePage:
     record = _load_record(request, ticket, seq)
     paths = _paths(request)
     stage = next((s for s in _merge_stages_of(paths, record, ticket, seq) if s.n == n), None)
-    rel = f"merge/resolve-{k}"
     if stage is None or rel not in stage.resolve_dirs:
-        raise HTTPException(404, f"no conflict trace {k} in merge stage {n} of run {ticket}/{seq}")
+        raise HTTPException(404, f"no {what} trace {k} in merge stage {n} of run {ticket}/{seq}")
     path = paths.ticket_dir(ticket) / rel / TRACE_JSONL
     entries, next_offset = read_trace(path, offset, limit)
     return TracePage(entries=entries, next_offset=next_offset,

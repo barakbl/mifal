@@ -11,7 +11,7 @@ vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
   return {
     ...mod,
-    api: { getRun: vi.fn(), listRuns: vi.fn(), getRunEvents: vi.fn(), getStep: vi.fn(), getTrace: vi.fn(), getStepFile: vi.fn(), getMergeResolveTrace: vi.fn() },
+    api: { getRun: vi.fn(), listRuns: vi.fn(), getRunEvents: vi.fn(), getStep: vi.fn(), getTrace: vi.fn(), getStepFile: vi.fn(), getMergeResolveTrace: vi.fn(), getMergeFixTrace: vi.fn() },
   }
 })
 vi.mock('@/lib/api/events', () => ({ onTrace: () => () => {} }))
@@ -46,6 +46,17 @@ describe('Merge section of the run page', () => {
     await userEvent.click(within(stages[0]).getByRole('button', { name: /Conflict trace 1/ }))
     expect(await within(stages[0]).findByText(/Resolved README.md/)).toBeInTheDocument()
     expect(m.getMergeResolveTrace).toHaveBeenCalledWith('test', '42', 2, 1, 1)
+  })
+
+  it('opens the trace of a fix round after the rebase', async () => {
+    m.getRun.mockResolvedValue({ ...buildRun(), merge_stages: [makeStage({ n: 1, resolve_dirs: ['merge/fix-1'] })] })
+    m.getMergeFixTrace.mockResolvedValue({ entries: [{ seq: 1, ts: '', kind: 'text', text: 'Removed the duplicate guard', tool: null, tool_use_id: null, input: null, is_error: null, truncated: false, blob: null, bytes: null, data: null }], next_offset: 1, done: true })
+    renderWithProviders(<RunView ticket="42" seq={2} onSelectSeq={vi.fn()} />)
+    const stage = await screen.findByTestId('merge-stage')
+    await userEvent.click(within(stage).getByRole('button', { name: /Fix trace 1/ }))
+    expect(await within(stage).findByText(/Removed the duplicate guard/)).toBeInTheDocument()
+    expect(m.getMergeFixTrace).toHaveBeenCalledWith('test', '42', 2, 1, 1)
+    expect(m.getMergeResolveTrace).not.toHaveBeenCalled()
   })
 
   it('shows no Merge section when the run has no merge stage', async () => {

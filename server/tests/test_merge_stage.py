@@ -590,3 +590,139 @@ def test_a_pr_that_turns_behind_between_the_poll_and_the_decision_is_rebased_aga
     assert merge(live, 405) == {405: "merged"}
     assert any(n.startswith("Rebase (2)") for n in step_names(live, 405))
     assert state_of(live, pr) == "merged"
+
+
+# ---- fix rounds after a rebase that brought in new base commits (#204) ------------------------------------------
+
+MERGED_CRITERIA = "- A Ready move during a run is refused with a 409 code"
+
+
+def landed_pr(live, number: int, level: str = "low", issue_no: int = 900) -> tuple[int, int]:
+    """A clean PR changing the top of `shared.py`, while a PR of issue `issue_no` (an issue with acceptance criteria) merged a change
+    to the bottom of it on main: the rebase is clean, the PR is `behind`, and both sides touch `shared.py`."""
+    root = ctx_of(live).project.root
+    git(root, "checkout", "-q", "main")
+    (root / "shared.py").write_text("TOP = 1\n" + "\n" * 10 + "BOTTOM = 1\n")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "shared module")
+    git(root, "push", "-q", "origin", "main")
+    pr = clean_pr(live, number, level)
+    git(root, "checkout", "-q", f"mifal/issue-{number}")
+    (root / "shared.py").write_text("TOP = 2\n" + "\n" * 10 + "BOTTOM = 1\n")
+    git(root, "commit", "-q", "-am", "own guard")
+    git(root, "push", "-q", "origin", f"mifal/issue-{number}")
+    git(root, "checkout", "-q", "main")
+    fake(live).add_issue("Refuse a Ready move during a run", number=issue_no,
+                         body=f"## Summary\nx\n\n## Acceptance criteria\n{MERGED_CRITERIA}\n\n## Notes\nnothing more")
+    merged = fake(live).create_pr(f"mifal/issue-{issue_no}", "main", "Refuse a Ready move during a run", "").number
+    (root / "shared.py").write_text("TOP = 1\n" + "\n" * 10 + "BOTTOM = 2\n")
+    (root / "test_guard.txt").write_text("merged\n")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", f"Refuse a Ready move during a run (#{merged})")
+    git(root, "push", "-q", "origin", "main")
+    fake(live).merge_pr(merged)
+    with fake(live)._mutate() as s:
+        s.pr_checks[str(pr)] = "behind"
+    return pr, merged
+
+
+class Fixer:
+    """A Coder stand-in for the fix rounds: writes a new file per round (so there is something to commit)."""
+
+    def __init__(self) -> None:
+        self.requests: list = []
+
+    async def run(self, req, on_trace) -> AgentResult:
+        self.requests.append(req)
+        (req.cwd / f"fix{len(self.requests)}.txt").write_text("adapted\n")
+        return AgentResult(status="ok", text="fixed", cost_usd=0.02)
+
+
+def shell_exits(monkeypatch, exits: list[int]) -> list[str]:
+    """The targeted tests exit with `exits` in turn (then 0); returns the commands run."""
+    ran: list[str] = []
+
+    async def shell(command, *, cwd, env, timeout_s, cap=0):
+        ran.append(command)
+        code = exits.pop(0) if exits else 0
+        return ShellResult(code, f"FAILED tests/test_move_rules.py::test_x (run {len(ran)})" if code else "1 passed")
+
+    monkeypatch.setattr(merge_stage, "run_shell", shell)
+    return ran
+
+
+def test_a_test_failing_after_a_rebase_gets_a_fix_round_and_withdraws_the_mark(live, moving, stage_env, monkeypatch):
+    _, _, pushes = stage_env
+    ran = shell_exits(monkeypatch, [1, 0])
+    pr, merged = landed_pr(live, 410, "medium")
+    engine = ctx_of(live).engine
+    merge_manager._write_mark(engine, 410, {"pr": pr, "sha": fake(live).get_pr(pr).head_sha, "run": 1})
+    fixer = Fixer()
+    set_resolver(live, fixer)
+
+    merge(live, 410)
+
+    names = step_names(live, 410)
+    assert names[:5] == ["Rebase", "Tests", "Fix after rebase (Coder)", "Push", "Review"]
+    assert len(ran) == 2 and len(fixer.requests) == 1
+    assert pushes == [("mifal/issue-410", True)]
+    assert merge_manager.review_marks(engine).get(410) is None
+    steps = {s["name"]: s for s in stage(live, 410)["steps"]}
+    assert "Review" in steps  # the step is later reused by the wait for the person's mark
+    assert steps["Fix after rebase (Coder)"]["status"] == "succeeded"
+    comment = next(b for b in fake(live).comment_bodies(410) if "review it again" in b)
+    assert f"#{merged} Refuse a Ready move during a run" in comment and "fix1.txt" in comment
+    rec = stage_files(live, 410)[-1]
+    assert rec.resolve_dirs == ["merge/fix-1"] and stage(live, 410)["cost_usd"] > 0
+    assert (ctx_of(live).runtime.paths.merge_dir("410") / "fix-1" / "prompt.md").exists()
+
+
+def test_the_fix_brief_has_the_merged_pr_its_criteria_the_shared_diff_and_the_rule(live, moving, stage_env, monkeypatch):
+    shell_exits(monkeypatch, [1, 0])
+    _, merged = landed_pr(live, 411)
+    fixer = Fixer()
+    set_resolver(live, fixer)
+
+    merge(live, 411)
+
+    prompt = fixer.requests[0].prompt
+    assert f"#{merged}: Refuse a Ready move during a run" in prompt
+    assert MERGED_CRITERIA in prompt and "nothing more" not in prompt  # only the criteria section of the issue
+    assert "`shared.py` (+1 -1)" in prompt and "test_guard.txt" in prompt
+    assert "-BOTTOM = 1" in prompt and "+BOTTOM = 2" in prompt  # the diff of the file both sides touch
+    assert "FAILED tests/test_move_rules.py::test_x" in prompt
+    assert "merged code wins" in prompt and "Do not push" in prompt
+
+
+def test_two_failed_fix_rounds_fail_the_stage_and_name_the_merged_pr(live, moving, stage_env, monkeypatch):
+    _, _, pushes = stage_env
+    ran = shell_exits(monkeypatch, [1, 1, 1])
+    pr, merged = landed_pr(live, 412)
+    fixer = Fixer()
+    set_resolver(live, fixer)
+
+    assert merge(live, 412) == {412: "merge_failed"}
+
+    rec = stage(live, 412)
+    assert rec["category"] == "tests" and f"Tests from #{merged} fail after the rebase" in rec["detail"]
+    assert len(fixer.requests) == 2 and len(ran) == 3 and pushes == []
+    assert any(f"Tests from #{merged} fail after the rebase" in b for b in fake(live).comment_bodies(412))
+    assert [s["status"] for s in rec["steps"] if s["name"] == "Fix after rebase (Coder)"] == ["failed"]
+    wt = ctx_of(live).runtime.paths.worktree("412")
+    assert git(wt, "rev-parse", "HEAD") == git(wt, "rev-parse", "origin/mifal/issue-412")
+    assert state_of(live, pr) == "open"
+
+
+def test_a_test_failure_without_new_base_commits_gets_no_fix_round(live, stage_env):
+    ran, result, pushes = stage_env
+    result.update(exit=1, output="FAILED tests/test_feat413.py::test_it")
+    pr = clean_pr(live, 413)
+    with fake(live)._mutate() as s:
+        s.pr_checks[str(pr)] = "behind"  # GitHub says behind, but origin/main has nothing new for the branch
+    fixer = Fixer()
+    set_resolver(live, fixer)
+
+    assert merge(live, 413) == {413: "merge_failed"}
+
+    assert fixer.requests == [] and pushes == []
+    assert stage(live, 413)["category"] == "tests" and "Fix after rebase (Coder)" not in step_names(live, 413)
