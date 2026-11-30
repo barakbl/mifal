@@ -254,9 +254,12 @@ class RunGraph:
 
 
 def _fmt_tokens(n: int) -> str:
+    """Same rule as the web's `formatTokens`: 1.5k below 10k, whole k above, 1.5M from a million."""
     if n >= 1_000_000:
         return f"{n / 1_000_000:.1f}M"
-    return f"{round(n / 1000)}k" if n >= 1000 else str(n)
+    if n >= 1000:
+        return f"{n / 1000:.1f}k" if n < 10_000 else f"{round(n / 1000)}k"
+    return str(n)
 
 
 def reviewer_nodes(workflow: WorkflowGraph, project: Project | None = None) -> list[AgentNode]:
@@ -1693,6 +1696,7 @@ class RunExecutor:
         finally:
             if gate is not None:  # skipped, failed or done: the others no longer wait for this one
                 gate.leave(step.id)
+                self._gates.pop(step.id, None)
 
     async def _run_agent_body(self, step: StepRecord, node: AgentNode) -> Outcome:
         r, env = self.record, self.env

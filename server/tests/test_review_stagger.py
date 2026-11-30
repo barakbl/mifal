@@ -55,6 +55,10 @@ def test_followers_start_after_the_leaders_first_response(tmp_path):
         assert min(spy.starts[x] for x in names[1:]) - t0 >= 0.1  # not before its first response
         assert max(spy.starts[x] for x in names[1:]) - t0 < 1.8  # but well before the leader ended
         assert all(spy.starts[leader] <= spy.starts[x] for x in names[1:])
+        # the briefs are built before the gate, so a follower never sees a sibling's step in its progress
+        progress = {x: spy.prompts[x][1].split("## Progress so far", 1)[1].split("\n\n## ", 1)[0] for x in names}
+        assert len(set(progress.values())) == 1
+        assert len({spy.prompts[x][0] for x in names}) == 1  # one system prompt for the whole round
         await h.rt.stop()
 
     run(main())
@@ -157,7 +161,7 @@ def test_join_summary_shows_the_reviewers_cache_tokens(tmp_path):
         await h.run_to_idle()
         rec = h.record(n)
         join = next(s for s in rec.steps if s.node_type == "join")
-        assert "Reviewers: 6k tokens read from cache, 1k written" in join.summary
+        assert "Reviewers: 6.0k tokens read from cache, 1.2k written" in join.summary
         await h.rt.stop()
 
     run(main())

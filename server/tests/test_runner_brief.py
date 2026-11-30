@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from dataclasses import replace
 from pathlib import Path
 
@@ -221,3 +222,58 @@ def test_complete_tests_rule_only_for_the_coder_with_a_test_check_after_it(proje
     assert COMPLETE_TESTS_RULE not in system()
     assert COMPLETE_TESTS_RULE not in system(role="reviewer", test_after_coder=True)
     assert COMPLETE_TESTS_RULE not in system(role="planner", test_after_coder=True)
+
+
+def _as_reviewer(ctx: BriefContext, name: str, body: str, **kw) -> BriefContext:
+    node_kw = {"id": name.lower(), "type": "agent", "name": name, "position": {"x": 0, "y": 0}, "role": "reviewer"}
+    node_kw.update(kw.pop("node", {}))
+    node = AgentNode.model_validate(node_kw)
+    return replace(ctx, node=node, agent_body=body, **kw)
+
+
+def _realistic_diff() -> str:
+    return "".join(
+        f"diff --git a/src/m{i}.py b/src/m{i}.py\n--- a/src/m{i}.py\n+++ b/src/m{i}.py\n@@ -1,3 +1,4 @@\n"
+        + "".join(f"+value_{i}_{j} = compute({j})\n" for j in range(30))
+        for i in range(25)
+    )
+
+
+def test_reviewers_of_a_round_share_system_prompt_and_most_of_the_brief(project: Project, tmp_path: Path) -> None:
+    diff = _realistic_diff()
+    assert len(diff.encode()) > 20_000
+    prev = [Finding(severity="should_fix", summary="Unique old finding", file="a.py", line=1, reviewer="UI")]
+    base = make_ctx(project, tmp_path, role="reviewer", review_diff=diff)
+    a = build_brief(_as_reviewer(base, "Code review", "You are the **Code reviewer**."))
+    b = build_brief(_as_reviewer(
+        base, "UI review", "You are the **UI reviewer**.", previous_findings=prev, node={"paths": ["web/src/**"]},
+    ))
+    assert a.system_prompt == b.system_prompt
+    assert "You are the **Code reviewer**" not in a.system_prompt and "UI reviewer" not in b.system_prompt
+    pa, pb = a.prompt.encode(), b.prompt.encode()
+    common = len(os.path.commonprefix([pa, pb]))
+    assert common >= 0.9 * min(len(pa), len(pb)), (common, len(pa), len(pb))
+    # the shared part holds the diff; what follows it is the role
+    assert a.prompt[:common].count("value_24_29") == 1
+    # each reviewer still gets its own role text, previous findings and paths note, after the diff
+    assert b.prompt.index("value_24_29") < b.prompt.index("## Your role") < b.prompt.index("UI reviewer")
+    assert "## Your files" in b.prompt and "`web/src/**`" in b.prompt
+    assert b.prompt.index("value_24_29") < b.prompt.index("Unique old finding")
+    assert "## Your files" not in a.prompt and "Unique old finding" not in a.prompt
+    assert "You are the **Code reviewer**." in a.prompt and "You are the **Code reviewer**." not in b.prompt
+
+
+def test_reviewer_with_curl_has_the_same_system_prompt_and_a_different_tail(project: Project, tmp_path: Path) -> None:
+    diff = _realistic_diff()
+    base = make_ctx(project, tmp_path, role="reviewer", review_diff=diff)
+    plain = build_brief(_as_reviewer(base, "Code review", "You are R1."))
+    curl = build_brief(_as_reviewer(base, "Docs review", "You are R2.", node={"allow_curl": True}))
+    assert plain.system_prompt == curl.system_prompt
+    assert brief_mod.CURL_REVIEWER_RULE in curl.prompt and brief_mod.CURL_REVIEWER_RULE not in plain.prompt
+    assert brief_mod.CURL_REVIEWER_RULE not in curl.system_prompt
+    assert curl.prompt.index("value_24_29") < curl.prompt.index(brief_mod.CURL_REVIEWER_RULE)
+
+
+def test_non_reviewer_roles_keep_their_body_in_the_system_prompt(project: Project, tmp_path: Path) -> None:
+    b = build_brief(make_ctx(project, tmp_path))
+    assert b.system_prompt.startswith("You are the coder.") and "## Your role" not in b.prompt
