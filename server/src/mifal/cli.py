@@ -13,7 +13,7 @@ from typing import Annotated, Any, Optional
 
 import typer
 
-from . import __version__, self_update
+from . import __version__, self_update, service
 from .app import BIND_HOST_ENV
 from .home import HOME_ENV, Home, load_global_settings, open_home
 from .hub import Hub, RepoConflictError, RepoInvalid, RepoNotFound
@@ -87,10 +87,19 @@ def ui(
     if reload:
         os.environ[self_update.RELOAD_ENV] = "1"
 
+    owner = service.live_owner(h.root)  # one server per home (docs/service.md)
+    if owner is not None:
+        typer.echo(
+            f"This home ({h.root}) is already served by {service.describe_owner(owner)}; not starting a second server.",
+            err=True,
+        )
+        raise typer.Exit(1)
+
     url = f"http://{'localhost' if bind_host in ('0.0.0.0', '::') else bind_host}:{bind_port}"
     typer.echo(f"mifal serving {h.root} at {url}")
     if open_browser:
         threading.Timer(1.0, webbrowser.open, args=(url,)).start()
+    service.write_server_file(h.root, host=bind_host, port=bind_port, how=service.how_started())
     try:
         uvicorn.run(
             "mifal.app:app_factory",
@@ -103,7 +112,85 @@ def ui(
     except KeyboardInterrupt:
         if not self_update.restart_requested():
             raise
+    finally:
+        if not self_update.restart_requested():  # a re-exec keeps the pid and rewrites the file
+            service.clear_server_file(h.root)
     self_update.reexec_if_requested()  # a self-update asked for a restart: same interpreter, same argv
+
+
+# -- mifal service: run `mifal ui` in the background (launchd) ------------------------------------
+
+service_app = typer.Typer(help="Keep mifal running in the background (macOS launchd user agent).", no_args_is_help=True)
+app.add_typer(service_app, name="service")
+
+
+def _service(home: Path | None) -> service.Service:
+    return service.Service(home=open_home(home).root, echo=typer.echo)
+
+
+def _exit(code: int) -> None:
+    if code:
+        raise typer.Exit(code)
+
+
+def _run_service(call) -> None:
+    try:
+        _exit(call())
+    except service.ServiceError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1)
+
+
+@service_app.command("install")
+def service_install(
+    host: Annotated[Optional[str], typer.Option(help="Bind host (default: global settings, 127.0.0.1).")] = None,
+    port: Annotated[Optional[int], typer.Option(help="Bind port (default: global settings, 8765).")] = None,
+    home: HomeOpt = None,
+) -> None:
+    """Write the launchd agent and load it (safe to run again)."""
+    svc = _service(home)
+    settings = load_global_settings(open_home(home))
+    _run_service(lambda: svc.install(host or settings.host, port or settings.port))
+
+
+@service_app.command("uninstall")
+def service_uninstall(home: HomeOpt = None) -> None:
+    """Stop the agent and remove its plist. The home is not touched."""
+    _run_service(_service(home).uninstall)
+
+
+@service_app.command("start")
+def service_start(home: HomeOpt = None) -> None:
+    """Load the agent (says who owns the home when another server runs)."""
+    _run_service(_service(home).start)
+
+
+@service_app.command("stop")
+def service_stop(home: HomeOpt = None) -> None:
+    """Unload the agent. A plain kill would be restarted by launchd (KeepAlive)."""
+    _run_service(_service(home).stop)
+
+
+@service_app.command("restart")
+def service_restart(home: HomeOpt = None) -> None:
+    """Restart the server."""
+    _run_service(_service(home).restart)
+
+
+@service_app.command("status")
+def service_status(home: HomeOpt = None) -> None:
+    """Running or not, pid, uptime, URL, version and whether self-update is available."""
+    _run_service(_service(home).status)
+
+
+@service_app.command("logs")
+def service_logs(
+    lines: Annotated[int, typer.Option("-n", "--lines", help="How many lines to show.")] = 50,
+    follow: Annotated[bool, typer.Option("-f", "--follow", help="Keep following the log.")] = False,
+    home: HomeOpt = None,
+) -> None:
+    """Show the tail of <home>/logs/service.log."""
+    _run_service(lambda: _service(home).logs(lines, follow))
 
 
 # -- mifal run: the headless engine -------------------------------------------------------------

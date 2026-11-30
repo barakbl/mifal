@@ -16,6 +16,10 @@ checkout it runs from, rebuilds what changed and restarts. A plain update never 
     **Update & restart** button.
   - `auto`: does the same steps on its own as soon as it is safe.
   - It is always off with `mifal ui --reload` (as `scripts/dev.sh` runs it), because uvicorn reloads the code already.
+  - **Under `mifal service`** ([service.md](service.md)) the server runs without `--reload`, so self-update works.
+    The restart re-execs the same interpreter and arguments in the same process, so launchd keeps tracking it and
+    `boot_id` changes; interrupted runs resume as after any restart. `mifal service stop` is a normal stop and
+    does not re-exec.
 - **Preconditions.** Otherwise it does nothing and the banner shows the reason:
   the checkout is on the base branch (`main`); tracked files have no uncommitted changes; local `main` has no commits
   that `origin/main` lacks; the change is a fast-forward. Only `git merge --ff-only` is used: never a reset, stash or
