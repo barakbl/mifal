@@ -529,7 +529,7 @@ class Stacker:
         except ValueError as exc:
             if "nothing to resume" not in str(exc):
                 raise
-            return await self.rt.retry_issue(blocker, "scratch")
+            return await self.rt.retry_issue(blocker, "scratch", ask_replace=False)
 
     async def unstack(self, number: int) -> RunRecord:
         """Rebase the run onto the base branch and continue it as a normal run. The runs stacked on it now wait for

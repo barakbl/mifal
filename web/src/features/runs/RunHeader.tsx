@@ -11,6 +11,8 @@ import { ReviewPanel } from '@/features/review/ReviewPanel'
 import { RiskBadge } from '@/features/review/RiskBadge'
 import { RISK_STYLE } from '@/features/review/lib'
 import { useTypeMap } from '@/features/workflows/hooks'
+import { ReplaceDialog } from '@/features/board/ReplaceDialog'
+import { replacedPr } from '@/features/board/replaces'
 import { WorkflowTypeIcon } from '@/lib/workflow-style'
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
@@ -96,6 +98,7 @@ export function RunHeader({
   const [confirmCancel, setConfirmCancel] = useState(false)
   const [answering, setAnswering] = useState(false)
   const [confirmRerun, setConfirmRerun] = useState(false)
+  const [replacePr, setReplacePr] = useState<number | null>(null)
   const isIssue = r.kind !== 'explore' && /^\d+$/.test(r.ticket)
   const issueNo = isIssue ? Number(r.ticket) : null
 
@@ -110,9 +113,14 @@ export function RunHeader({
     onError: (e) => toast.error(e instanceof Error ? e.message : 'Could not cancel the run'),
   })
   const retry = useMutation({
-    mutationFn: (mode: 'scratch' | 'resume') => api.retryIssue(repo, issueNo!, { mode }),
+    mutationFn: ({ mode, confirm }: { mode: 'scratch' | 'resume'; confirm?: boolean }) =>
+      api.retryIssue(repo, issueNo!, confirm ? { mode, confirm_replace: true } : { mode }),
     onSuccess: (run) => { toast.success(`Run ${run.seq} queued`); refresh(); onSelectSeq(run.seq) },
-    onError: (e) => toast.error(e instanceof Error ? e.message : 'Could not retry the run'),
+    onError: (e) => {
+      const pr = replacedPr(e)
+      if (pr !== null) setReplacePr(pr) // a reset of a branch with an open PR: confirm first
+      else toast.error(e instanceof Error ? e.message : 'Could not retry the run')
+    },
   })
 
   const rerun = useMutation({
@@ -287,10 +295,10 @@ export function RunHeader({
         )}
         {terminal && isIssue && (
           <>
-            <Button size="sm" variant="outline" onClick={() => retry.mutate('scratch')} disabled={retry.isPending}>
+            <Button size="sm" variant="outline" onClick={() => retry.mutate({ mode: 'scratch' })} disabled={retry.isPending}>
               <RotateCcwIcon />Retry from scratch
             </Button>
-            <Button size="sm" variant="outline" onClick={() => retry.mutate('resume')} disabled={retry.isPending}>
+            <Button size="sm" variant="outline" onClick={() => retry.mutate({ mode: 'resume' })} disabled={retry.isPending}>
               <StepForwardIcon />Resume from failed step
             </Button>
           </>
@@ -334,6 +342,11 @@ export function RunHeader({
         />
       )}
 
+      <ReplaceDialog
+        pr={replacePr}
+        onCancel={() => setReplacePr(null)}
+        onConfirm={() => { setReplacePr(null); retry.mutate({ mode: 'scratch', confirm: true }) }}
+      />
       <AlertDialog open={confirmCancel} onOpenChange={setConfirmCancel}>
         <AlertDialogContent>
           <AlertDialogHeader>

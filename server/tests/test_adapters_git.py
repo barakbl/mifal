@@ -314,3 +314,22 @@ def test_rebase_raises_for_an_unknown_ref(repo):
     git.ensure_worktree(wt_path(project), "mifal/issue-7", "origin/main")
     with pytest.raises(GitError):
         git.rebase(wt_path(project), "origin/nope")
+
+
+def test_is_ancestor_and_save_ref_keep_a_replaced_head_on_origin(repo):
+    git, project, bare = repo
+    path = wt_path(project)
+    git.ensure_worktree(path, "mifal/issue-7", "origin/main")
+    (path / "a.txt").write_text("1\n")
+    first = git.commit_all(path, "first")
+    git.push(path, "mifal/issue-7", False)
+    (path / "b.txt").write_text("2\n")
+    second = git.commit_all(path, "second")
+    assert git.is_ancestor(first, second, path) and git.is_ancestor(first, first, path)
+    assert not git.is_ancestor(second, first, path)
+    git.save_ref(first, "refs/mifal/replaced/7-2")
+    assert git.rev_parse("refs/mifal/replaced/7-2") == first
+    assert sh(bare, "rev-parse", "refs/mifal/replaced/7-2") == first
+    git.ensure_worktree(path, "mifal/issue-7", "origin/main", reset=True)  # a reset leaves the kept ref alone
+    assert not git.is_ancestor(first, git.rev_parse("HEAD", cwd=path), path)
+    assert git.rev_parse("refs/mifal/replaced/7-2") == first

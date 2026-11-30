@@ -86,7 +86,7 @@ from .labels import (
 )
 from .nodes import claim_issue as claim_node_issue
 from .nodes import release_issue
-from .paths import EXPLORE_TICKET, REVIEW_JSON, RuntimePaths
+from .paths import EXPLORE_TICKET, REVIEW_JSON, RuntimePaths, issue_branch
 from .ports import GhIssueDetail, GitHubRateLimited, Ports
 from .verify import VerifyExecutor
 from .verify_recovery import RecoveryRefused, VerifyRecovery
@@ -158,9 +158,14 @@ class MoveRefused(ValueError):
     """A move the run state does not allow (docs/workflows.md §4): `code` is `run_active`, `not_in_ready` or
     `not_failed`. Nothing was changed."""
 
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, **extra: object) -> None:
         super().__init__(message)
         self.code = code
+        self.extra = extra  # `replaces_pr`: {"pr": N}
+
+
+#: a hand-made start (Ready move) on a card in one of these starts over; sync never resets after `succeeded`
+MANUAL_RESET_STATUSES = (*RESET_STATUSES, "succeeded")
 
 
 class IssueClaimedElsewhere(ValueError):
@@ -619,7 +624,8 @@ class Runtime:
 
     def create_run(
         self, kind: RunKind, ticket: str, issue: GhIssueDetail | None = None, *, workflow_id: str | None = None,
-        feedback: FeedbackRef | None = None, reset: bool = False, resume: RunRecord | None = None,
+        feedback: FeedbackRef | None = None, reset: bool = False, replace_ok: bool = False,
+        resume: RunRecord | None = None,
         explore_mode: Literal["full", "verify"] | None = None, verify: VerifyInfo | None = None,
         issue_ref: IssueRef | None = None, pr: PrRef | None = None,
     ) -> RunRecord:
@@ -691,7 +697,7 @@ class Runtime:
         message = f"Queued {kind} run {seq}"
         if plan is not None:
             message = f"Queued run {seq}, resuming run {resume.seq} at step {plan.failed.id}"  # type: ignore[union-attr]
-        append_event(self.paths, ticket, seq, "run.created", message, reset=reset)
+        append_event(self.paths, ticket, seq, "run.created", message, reset=reset, replace_ok=replace_ok)
         self.index.upsert(record)
         self.bus.run(ticket, seq)
         self.bus.board()
@@ -1311,7 +1317,10 @@ class Runtime:
             await self.cancel_explore()
         elif req.action == "retry" and req.number is not None and req.mode is not None:
             from_seq = (req.payload or {}).get("from_seq")
-            await self.retry_issue(req.number, req.mode, from_seq if isinstance(from_seq, int) else None)
+            await self.retry_issue(
+                req.number, req.mode, from_seq if isinstance(from_seq, int) else None,
+                confirm_replace=bool((req.payload or {}).get("confirm_replace")),
+            )
         elif req.action == "rerun_reviews" and req.number is not None:
             await self.rerun_reviews(req.number)
         elif req.action == "explore":
@@ -1403,6 +1412,7 @@ class Runtime:
 
     async def retry_issue(
         self, number: int, mode: Literal["scratch", "resume"], from_seq: int | None = None,
+        confirm_replace: bool = False, ask_replace: bool = True,
     ) -> RunSummary:
         """`from_seq` (resume only) resumes an earlier run instead of the latest, e.g. when the latest one is a mess
         a clean earlier one would not reproduce. The latest run must still be failed or cancelled."""
@@ -1427,11 +1437,13 @@ class Runtime:
                 raise LookupError(f"Issue #{number} has no run {from_seq}") from exc
             if source.status not in ("failed", "cancelled"):
                 raise ValueError(f"Run {from_seq} of #{number} is {source.status}; only failed or cancelled runs can be resumed")
+        if mode == "scratch" and ask_replace:  # (False: an automatic caller; the run start then keeps an open PR's branch)
+            await self._replace_guard(number, confirm_replace)
         if self._external is not None:
-            write_request(
-                self.paths, "retry", number=number, mode=mode,
-                payload={"from_seq": source.seq} if source is not latest else None,
-            )
+            payload: dict[str, Any] = {"from_seq": source.seq} if source is not latest else {}
+            if confirm_replace:
+                payload["confirm_replace"] = True
+            write_request(self.paths, "retry", number=number, mode=mode, payload=payload or None)
             queued = latest.model_copy(update={"seq": latest.seq + 1, "status": "queued", "error": None, "steps": []})
             return summarize(queued)
         issue = await self._fresh_issue(number)
@@ -1441,7 +1453,9 @@ class Runtime:
             workflow_id = self._owner_of(number) or latest.workflow_id or self.default_workflow()
             if workflow_id is None:
                 raise WorkflowInactive("", "No active workflow can take this issue")
-            record = self.create_run("issue", str(number), issue, workflow_id=workflow_id, reset=True)
+            record = self.create_run(
+                "issue", str(number), issue, workflow_id=workflow_id, reset=True, replace_ok=confirm_replace,
+            )
             self._set_claim(number, workflow_id, add=[claim_label(workflow_id)])
         return summarize(record)
 
@@ -1647,6 +1661,10 @@ class Runtime:
             on_github = claimed_workflow(detail.labels)
             if on_github and on_github != workflow_id and self.store.exists(on_github):
                 raise IssueClaimedElsewhere(on_github)
+            if self._external is None and self._active_run(number) is None and not umbrella_mod.is_umbrella_issue(self, number):
+                latest = self.index.latest_for_issue(number)
+                if latest is not None and latest.status in MANUAL_RESET_STATUSES:
+                    await self._replace_guard(number, req.confirm_replace)  # raises before any label changes
             if umbrella_mod.is_umbrella_issue(self, number):  # an umbrella never runs: it queues its sub-tickets
                 await umbrella_mod.start(self, gh, number, workflow_id, trigger)
                 self.bus.board()
@@ -1660,10 +1678,26 @@ class Runtime:
             self._place_in_ready(detail, trigger, req.before, workflow_id)
             if self._external is None and self._active_run(number) is None:
                 latest = self.index.latest_for_issue(number)
-                reset = latest is not None and latest.status in RESET_STATUSES
-                self.create_run("issue", str(number), detail, workflow_id=workflow_id, reset=reset)
+                reset = latest is not None and latest.status in MANUAL_RESET_STATUSES
+                self.create_run(
+                    "issue", str(number), detail, workflow_id=workflow_id, reset=reset, replace_ok=req.confirm_replace,
+                )
         self.bus.board()
         return workflow_id
+
+    async def _replace_guard(self, number: int, confirm: bool) -> None:
+        """A start that resets the branch while a PR is open on it needs the person's confirm (`replaces_pr`, 409).
+        A lookup that fails does not block here: the run start itself never resets when it cannot tell."""
+        hub = self.ports.github
+        if hub is None or confirm:
+            return
+        try:
+            pr = await asyncio.to_thread(hub.find_pr, issue_branch(number))
+        except Exception as exc:  # noqa: BLE001 - the executor's guard is the safety net
+            log.info("could not look up the PR of #%s: %s", number, exc)
+            return
+        if pr is not None and pr.state == "open":
+            raise MoveRefused("replaces_pr", f"This replaces the work on PR #{pr.number}", pr=pr.number)
 
     def _check_move(self, number: int, req: MoveIssueRequest) -> None:
         """The run state decides a move to Ready (docs/workflows.md §4), never the labels or the client. Raises

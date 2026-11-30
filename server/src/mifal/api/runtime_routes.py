@@ -322,7 +322,7 @@ def issue_error_response(exc: Exception, number: int) -> HTTPException | ApiErro
     if isinstance(exc, WorkflowInactive):
         return ApiError(409, str(exc), "workflow_inactive")
     if isinstance(exc, MoveRefused):
-        return ApiError(409, str(exc), exc.code, code=exc.code)
+        return ApiError(409, str(exc), exc.code, code=exc.code, **exc.extra)
     if isinstance(exc, LookupError):
         return HTTPException(404, str(exc) or f"issue #{number} not found")
     if isinstance(exc, ValueError):
@@ -363,11 +363,11 @@ async def retry_issue(number: IssueParam, body: RetryRequest, request: Request) 
     if body.expect is not None and body.workflow is not None:
         await refuse_stale(ctx_of(request), runtime, number, body.workflow, body.expect)
     try:
-        return await runtime.retry_issue(number, body.mode, body.from_seq)
+        return await runtime.retry_issue(number, body.mode, body.from_seq, body.confirm_replace)
     except WorkflowInactive as exc:  # its workflow was deactivated since: 409 with the reason the web understands
         raise ApiError(409, str(exc), "workflow_inactive") from exc
     except MoveRefused as exc:
-        raise ApiError(409, str(exc), exc.code, code=exc.code) from exc
+        raise ApiError(409, str(exc), exc.code, code=exc.code, **exc.extra) from exc
     except LookupError as exc:
         raise HTTPException(404, str(exc) or f"issue #{number} has no run to retry") from exc
     except ValueError as exc:

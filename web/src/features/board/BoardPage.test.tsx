@@ -5,7 +5,7 @@ import { MemoryRouter, Route, Routes } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ThemeProvider } from '@/app/theme'
 import { TooltipProvider } from '@/components/ui/tooltip'
-import { api } from '@/lib/api/client'
+import { api, HttpError } from '@/lib/api/client'
 import type { Board } from '@/lib/api/types'
 import BoardPage from './BoardPage'
 import { buildRun, buildSteps } from '@/features/runs/fixtures'
@@ -229,6 +229,30 @@ describe('BoardPage', () => {
     setup(makeBoard())
     await userEvent.click(await screen.findByTestId('retry-8'))
     await waitFor(() => expect(m.retryIssue).toHaveBeenCalledWith('test', 8, expect.objectContaining({ mode: 'scratch', expect: expect.objectContaining({ column: 'failed' }) })))
+  })
+
+  it('a retry that would replace an open PR asks first, then repeats with the confirm', async () => {
+    const replaces = new HttpError(409, 'This replaces the work on PR #3', { detail: 'This replaces the work on PR #3', reason: 'replaces_pr', code: 'replaces_pr', pr: 3 })
+    m.retryIssue.mockRejectedValueOnce(replaces).mockResolvedValue({})
+    setup(makeBoard())
+    await userEvent.click(await screen.findByTestId('retry-8'))
+    const dialog = await screen.findByTestId('replace-dialog')
+    expect(dialog).toHaveTextContent('This replaces the work on PR #3')
+    expect(m.retryIssue).toHaveBeenCalledTimes(1)
+    await userEvent.click(screen.getByTestId('replace-confirm'))
+    await waitFor(() => expect(m.retryIssue).toHaveBeenCalledTimes(2))
+    expect(m.retryIssue.mock.calls[1][2]).toEqual(expect.objectContaining({ mode: 'scratch', confirm_replace: true }))
+  })
+
+  it('cancelling the replace confirm does not retry again', async () => {
+    const replaces = new HttpError(409, 'This replaces the work on PR #3', { reason: 'replaces_pr', pr: 3 })
+    m.retryIssue.mockRejectedValue(replaces)
+    setup(makeBoard())
+    await userEvent.click(await screen.findByTestId('retry-8'))
+    await screen.findByTestId('replace-dialog')
+    await userEvent.click(screen.getByRole('button', { name: 'Keep the PR' }))
+    await waitFor(() => expect(screen.queryByTestId('replace-dialog')).not.toBeInTheDocument())
+    expect(m.retryIssue).toHaveBeenCalledTimes(1)
   })
 
   it('clicking a card with a run opens the run sheet via ?run=', async () => {

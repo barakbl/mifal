@@ -168,6 +168,13 @@ records still load and display.
 
 ## Safety notes
 
+- **Replaced heads:** when a run's push replaces the head of an open PR with a commit that does not build on it (the
+  PR's previous head is not an ancestor of the new head), the run stores `replaced` (`pr`, `old_head`, `new_head`,
+  `ref`) in `run.json`. The merge manager treats such a PR as `review` whatever the risk level, and the card says "PR #N
+  was replaced by run S: review before merging". A person's review mark still lets it merge. The merge stage gate uses
+  the same decision, so it is covered too. The old head is kept at `refs/mifal/replaced/<n>-<seq>` when the run reset
+  the branch itself (docs/phase2.md).
+
 - After a rebase the review mark moves to the new head only when no conflict had to be resolved. If the Coder edited files
   to resolve a conflict, the mark is withdrawn and a person reviews the new commit before the stage can merge.
 - The stage merges only the commit it pushed (GitHub rejects the merge if the head moved) and refuses to start while a

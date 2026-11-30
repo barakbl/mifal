@@ -989,3 +989,39 @@ def test_wait_for_checks_round_trips(live):
     assert rules(live)["wait_for_checks"] is True
     wait_rules(live, False)
     assert rules(live)["wait_for_checks"] is False
+
+
+# ---- a run that replaced the PR's head is never merged on risk alone (issue 198) -----------------------
+
+
+def write_replaced(live, number: int, pr: int, seq: int = 1) -> None:
+    from mifal.runtime.paths import RuntimePaths
+    from mifal.schemas import ReplacedPr, RunRecord
+
+    path = RuntimePaths(ctx_of(live).project).run_json(str(number), seq)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rec = RunRecord(ticket=str(number), seq=seq, kind="issue", status="succeeded", created_at="t",
+                    replaced=ReplacedPr(pr=pr, old_head="a" * 40, new_head="b" * 40))
+    path.write_text(rec.model_dump_json(), encoding="utf-8")
+
+
+def test_a_replaced_pr_head_is_not_auto_merged_at_low_risk(live):
+    pr = seed(live, 70, "low")
+    write_replaced(live, 70, pr)
+    out = outcome_of(live, 70)
+    assert out["outcome"] == "needs_review"
+    assert out["detail"] == f"PR #{pr} was replaced by run 1: review before merging"
+    assert state_of(live, pr) == "open"
+
+
+def test_a_replaced_pr_head_merges_once_a_person_reviewed_it(live):
+    pr = seed(live, 71, "low")
+    write_replaced(live, 71, pr)
+    assert merge(live, 71) == {71: "needs_review"}
+    live.post(f"{R}/issues/71/reviewed", json={"reviewed": True})
+    assert merge(live, 71) == {71: "merged"} and state_of(live, pr) == "merged"
+
+
+def test_a_run_that_did_not_replace_its_pr_still_auto_merges_at_low_risk(live):
+    pr = seed(live, 72, "low")
+    assert merge(live, 72) == {72: "merged"} and state_of(live, pr) == "merged"

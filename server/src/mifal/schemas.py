@@ -834,6 +834,16 @@ class StackHold(BaseModel):
     since: str
 
 
+class ReplacedPr(BaseModel):
+    """A run's push replaced the head of an open PR with a commit that does not build on it (docs/merge-stage.md).
+    `ref` is where the old head was kept (set when the run reset the branch itself)."""
+
+    pr: int
+    old_head: str
+    new_head: str | None = None
+    ref: str | None = None
+
+
 class RunRecord(BaseModel):
     """`.mifal/runtime/<ticket>/runs/<seq>/run.json`."""
 
@@ -896,6 +906,11 @@ class RunRecord(BaseModel):
     stack_pr: int | None = None
     #: set while the stack is paused because a blocker failed (status `waiting`, no waiting step)
     stack_hold: StackHold | None = None
+    #: the run reset its branch: earlier runs' work is not in the worktree (the brief says so)
+    discarded: bool = False
+    #: the branch this run reset held an open PR; the old head is kept at `replaced.ref`
+    #: (filled by the start of the run, completed by the delivery when the push replaced the PR head)
+    replaced: ReplacedPr | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -1394,6 +1409,8 @@ class RetryRequest(BaseModel):
     #: the board the caller saw (with `workflow`): a stale card answers `409 stale`
     workflow: WorkflowId | None = None
     expect: ExpectedCard | None = None
+    #: scratch only: the person confirmed "This replaces the work on PR #N"
+    confirm_replace: bool = False
 
 
 class ValidationIssue(BaseModel):
@@ -2313,6 +2330,8 @@ class MoveIssueRequest(BaseModel):
     before: int | None = None
     #: the card as the caller's board showed it; a different column or run seq is refused as `409 stale`. Optional.
     expect: ExpectedCard | None = None
+    #: the person confirmed "This replaces the work on PR #N" (a reset of a branch with an open PR)
+    confirm_replace: bool = False
 
 
 class WorkflowType(BaseModel):

@@ -124,8 +124,22 @@ first 2 KB with `truncated: true, blob: "blobs/<n>.txt", bytes: <full size>`.
   left alone). A reverted claim edit gets one comment starting `<!-- mifal:label-reverted -->`; status-label corrections are
   commented only when `labels_locked` is on, and are applied when the same difference shows on two syncs in a row.
   A trigger added while a run is active is removed again (event `label.reverted`). Which moves are allowed, the 409
-  codes and `expect`: docs/workflows.md "Moving cards". Every revert gets a `label.request` event on the run. `runtime.labels_locked` ("Only mifal changes labels") makes the revert strict. A run that ends up on a
-  re-run of a finished ticket starts on a fresh `mifal/issue-<n>` branch from the base branch.
+  codes and `expect`: docs/workflows.md "Moving cards". Every revert gets a `label.request` event on the run. `runtime.labels_locked` ("Only mifal changes labels") makes the revert strict. A reset never discards an
+  open PR's work (issue #198): sync resets only after a `failed` or `cancelled` run (`RESET_STATUSES`; `succeeded` is
+  not one), and the run start (`Executor._decide_reset`) refuses to reset a branch that has an open PR unless a person
+  started the run with the confirm (`run.created` carries `reset` and `replace_ok`). Sync and every other automatic path
+  continue on the branch and log "PR #N is open on <branch>: continuing on the branch instead of resetting it". A hand
+  start (a Ready move, Retry from scratch) after a confirm may reset: the old head is fetched and kept as the ref
+  `refs/mifal/replaced/<n>-<seq>` (local and pushed to origin), the PR gets a comment naming it, and only then is the
+  branch recreated. A failure to keep the ref fails the run (`git_error`); a failed PR lookup does not reset. The run
+  record gets `discarded` (the branch was reset) and `replaced` (`pr`, `old_head`, `ref`, and `new_head` once the
+  delivery pushed).
+- **Brief matches the worktree** (issue #198): the Planner and Coder briefs have a "The worktree" section: check
+  `git status`, `git log` and `git diff <base> --stat` before claiming earlier work is present, and the branch's real
+  diff against the base (`(empty: the branch is at <base>)` at the start). When the run reset the branch (`discarded`)
+  the section says "The earlier work on this issue was discarded: the branch starts from <base> again", the status
+  comments of earlier runs (`<!-- mifal:run …`) are left out of the issue comments, and a resumed-and-reset run carries
+  no "Progress so far".
 - **Status comment**: one comment per run, created at run start and edited (debounced to ≥ 5 s) as steps finish.
   First line is the marker `<!-- mifal:run <ticket>/<seq> -->`. Content: title "🏭 mifal run <seq> · <status>",
   a step checklist (every step except Start) (`- [x] Planner · 1m04s`, running step bold with "running…", failed step ✕ with reason),
@@ -181,7 +195,7 @@ wait). Pause state persists in `settings.runtime_paused`.
 `origin/<base>` after `git fetch`. After every write-capable agent step the runtime commits all changes
 (`mifal(#<n>): <node name> (step NN)`); `diff.patch` = `git show --format= <commit>`; no changes → no commit and
 no diff file. Coder agents may commit themselves; push is always the runtime's job. Retry **from scratch**
-recreates the branch from base (force-push at End); **resume** reuses the worktree and copies the finished steps
+recreates the branch from base (force-push at End; with an open PR only after the confirm, see Run start); **resume** reuses the worktree and copies the finished steps
 of the failed run that started before the failed step. Its frontier is every activation those copied steps produced
 that no copied step consumed: the failed step, its parallel siblings and any other branch that was in flight or not
 yet started (join arrivals are re-queued the same way). Retry counters are replayed from the copied traversals.

@@ -34,7 +34,7 @@ from .db import RunRow
 from .home import load_global_settings
 from .runtime.runindex import RunIndex, now_iso
 from .runtime.ports import GhCheck, GhPr, GitHub, GitHubError
-from .schemas import MergeOutcome, MergeRules, MergeRunResult, MergeStageRecord
+from .schemas import MergeOutcome, MergeRules, MergeRunResult, MergeStageRecord, ReplacedPr
 from .settings import get_setting, set_setting
 
 if TYPE_CHECKING:
@@ -494,6 +494,9 @@ def _decide(
     if pr.mergeable is None and not conflicted:
         return out("unknown", "GitHub has not worked out if the PR can merge yet; try again shortly."), False
     auto = rules.levels.get(level, "review") == "auto"  # type: ignore[call-overload]
+    replaced = _replaced_head(project, engine, number, run_seq) if project is not None else None
+    if replaced is not None:
+        auto = False  # a run replaced the PR's head: a person looks at it, whatever the risk
     trusted = may_auto_merge(rules, author)
     needs_mark = not (auto and trusted)  # an `auto` rule only covers the issues of the listed authors
     if needs_mark:
@@ -502,6 +505,8 @@ def _decide(
             if mark is not None:  # stale: new commits, a new run or a new PR since the review
                 _write_mark(engine, number, None)
                 return out("needs_review", "The PR changed after it was marked reviewed; review it again."), False
+            if replaced is not None:
+                return out("needs_review", f"PR #{replaced.pr} was replaced by run {run_seq}: review before merging"), False
             if auto:
                 who = f"@{author}" if author else "an unknown author"
                 return out("needs_review", f"Risk {level} auto-merges only issues of the listed authors; this one is "
@@ -534,6 +539,15 @@ def _decide(
     if project is not None:
         _record_pr(project, engine, number, pr.model_copy(update={"state": "merged", "merged_at": now_iso()}), bus)
     return out("merged", f"Merged with {rules.method}."), True
+
+
+def _replaced_head(project: Project, engine: Engine, number: int, run_seq: int) -> ReplacedPr | None:
+    """The run's note that its push replaced the head of an open PR (docs/merge-stage.md), if it has one."""
+    try:
+        return RunIndex(project, engine).load(str(number), run_seq).replaced
+    except (OSError, ValueError) as exc:
+        log.warning("merge: could not read whether run %s of #%s replaced its PR: %s", run_seq, number, exc)
+        return None
 
 
 def _verified_sha(project: Project, engine: Engine, number: int, run_seq: int) -> str | None:

@@ -102,6 +102,13 @@ line in the summary.
   | Failed → Ready (retry) | the latest run is failed or cancelled | `409 run_active` / `409 not_failed` |
   | → Backlog | only the "Return to backlog" action (`{to: "backlog"}`); the web has no drag to Backlog | |
 
+  A hand start that would reset a branch with an open PR (Backlog/Failed → Ready on a card whose latest run is
+  failed, cancelled or succeeded, and Retry from scratch) answers `409 replaces_pr` with `pr: N` and the message "This
+  replaces the work on PR #N" (issue #198). Nothing changed. The web shows that text in a confirm ("Replace"); on
+  confirm it repeats the call with `confirm_replace: true` (`MoveIssueRequest` and `RetryRequest`). The run then keeps
+  the old head as `refs/mifal/replaced/<n>-<seq>`, comments on the PR and resets. Sync never asks and never resets such a
+  branch (docs/phase2.md).
+
   A 409 body carries `reason` and `code` (the same value) and a message such as "#N is running. It goes back to Ready on
   its own if it fails." `not_in_ready` and `not_failed` apply when the caller says the card was in Ready / Failed (see
   `expect`). `MoveIssueRequest.expect = {column, run_seq}` is the card's column and latest run seq as the caller's board
@@ -134,8 +141,8 @@ line in the summary.
     is put back and the extra one removed, with the comment.
   - *Trigger* (`mifal:ready`) removed from a queued run that has not started: the run is cancelled and the card goes
     back to Backlog (like "Return to backlog"). A started run is not touched (the trigger is already gone, `on_start`).
-    *Added* to a finished ticket: starts a new run, on a fresh branch from the base branch (never the old
-    `mifal/issue-N`, so the review diff shows only the ticket's own changes).
+    *Added* to a finished ticket: starts a new run on the existing branch (a sync never resets after `succeeded`, and
+    never resets a branch with an open PR; only a confirmed hand start does, see `replaces_pr` above).
   - *Trigger* added while a run is running, waiting or interrupted is a refused move (`run_active`): sync removes the
     label and writes a `label.reverted` event ("Label mifal:ready added on GitHub: reverted (#N is running)") and one
     comment. A queued run keeps its label (it is a Ready card).
