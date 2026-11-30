@@ -95,6 +95,11 @@ export function applyServerEvent(qc: QueryClient, e: ServerEvent) {
     queue(qc, qk.repos) // tab/overview counts and active workflows
     return
   }
+  // the sync heartbeat: only "last synced" moved, so only the runtime status needs a refetch
+  if (e.type === 'runtime' && e.light) {
+    queue(qc, qk.runtime(repo))
+    return
+  }
   // overview counts, live runs, switcher dots (step/trace events change none of those)
   if (e.type === 'board' || e.type === 'runtime' || e.type === 'run') queue(qc, qk.repos)
   switch (e.type) {

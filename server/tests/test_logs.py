@@ -60,9 +60,9 @@ def test_access_lines_route_by_url(home, request):
     # cache, which earlier tests that start uvicorn can leave holding "INFO disabled"
     access.setLevel(logging.INFO)
     request.addfinalizer(lambda: access.setLevel(old_level))
-    access.info('%s - "%s %s HTTP/%s" %d', "127.0.0.1:1", "GET", "/api/repos/tvil/logs?level=INFO", "1.1", 200)
-    access.info('%s - "%s %s HTTP/%s" %d', "127.0.0.1:1", "GET", "/api/repos", "1.1", 200)
-    access.info('%s - "%s %s HTTP/%s" %d', "127.0.0.1:1", "GET", "/api/repos/..%2Fevil/x", "1.1", 200)
+    access.info('%s - "%s %s HTTP/%s" %d', "127.0.0.1:1", "GET", "/api/repos/tvil/logs?level=INFO", "1.1", 404)
+    access.info('%s - "%s %s HTTP/%s" %d', "127.0.0.1:1", "GET", "/api/repos", "1.1", 500)
+    access.info('%s - "%s %s HTTP/%s" %d', "127.0.0.1:1", "GET", "/api/repos/..%2Fevil/x", "1.1", 404)
     tvil = _lines(home / "logs" / "tvil.log")
     assert len(tvil) == 1 and "/api/repos/tvil/logs" in tvil[0]["message"] and tvil[0]["repo"] == "tvil"
     server = _lines(home / "logs" / "server.log")
@@ -177,3 +177,41 @@ def test_api_entry_lookup_by_id(project, web_dist):
         assert c.get(f"{R}/entries/tr:000000000000").status_code == 404
         assert c.get(f"{R}/entries/junk").status_code == 400
         assert c.get(f"{R}/logs?id=nothex").status_code == 422
+
+
+def _access(home, request, method, path, status, duration_s=None):
+    logs.setup(home)
+    access = logging.getLogger("uvicorn.access")
+    old_level = access.level
+    access.setLevel(logging.INFO)
+    request.addfinalizer(lambda: access.setLevel(old_level))
+    token = logs.request_duration_s.set(duration_s)
+    try:
+        access.info('%s - "%s %s HTTP/%s" %d', "127.0.0.1:1", method, path, "1.1", status)
+    finally:
+        logs.request_duration_s.reset(token)
+    f = home / "logs" / "server.log"
+    return _lines(f) if f.exists() else []
+
+
+@pytest.mark.parametrize("method,path,status,duration,kept", [
+    ("GET", "/api/repos", 200, 0.05, False),
+    ("GET", "/api/repos", 304, None, False),
+    ("GET", "/api/repos", 302, 0.2, False),
+    ("GET", "/api/repos", 200, 1.5, True),  # slow
+    ("GET", "/api/events", 200, 3600.0, False),  # the SSE stream is long-lived by design
+    ("GET", "/api/repos", 404, 0.01, True),
+    ("GET", "/api/repos", 500, 0.01, True),
+    ("POST", "/api/issues", 200, 0.01, True),
+    ("PUT", "/api/x", 200, 0.01, True),
+    ("PATCH", "/api/x", 200, 0.01, True),
+    ("DELETE", "/api/x", 204, 0.01, True),
+])
+def test_access_filter_rules(home, request, method, path, status, duration, kept):
+    lines = _access(home, request, method, path, status, duration)
+    assert bool(lines) is kept
+
+
+def test_kept_access_lines_carry_their_duration(home, request):
+    (entry,) = _access(home, request, "POST", "/api/x", 200, 0.0123)
+    assert entry["message"].endswith("(12 ms)")

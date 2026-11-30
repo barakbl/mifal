@@ -435,7 +435,10 @@ that are succeeded or failed, never cancelled or explore):
 - The old item routes (`GET /knowledge`, `PATCH /knowledge/{id}`, `approve`, `reject`) were removed with the inbox.
 - `POST /knowledge/claude-md/pr` is described above.
 - `RepoSummary.knowledge_pending: int` feeds the nav badge: the brain's pending notes plus the raw entries waiting for
-  the librarian (docs/brain.md §3).
+  the librarian (docs/brain.md §3). `Vault.counts(repo)` caches both numbers per vault and repo. The key is the
+  commit of `main` and of `pending` (read from `.git/refs`, no subprocess), the mtimes of the `raw/<kind>/` folders
+  and the mtime and size of `.ingested.json`, so an ingest, approve, reject or new raw entry shows at once and nothing
+  expires on a timer.
 - The bus gains `knowledge()` and `profile()` (SSE types `knowledge` and `profile`, repo-scoped).
 
 ## 10. UI

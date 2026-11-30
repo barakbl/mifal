@@ -134,6 +134,10 @@ def _runs_of(value: object) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
 
 
+#: `(vault path, repo)` -> (key, (pending, waiting)); see `Vault.counts`
+_COUNTS_CACHE: dict[tuple[str, str | None], tuple[tuple[object, ...], tuple[int, int]]] = {}
+
+
 class Vault:
     """The brain folder. Every mutating method takes the vault's lock and refuses a non-temporary folder in tests."""
 
@@ -392,6 +396,60 @@ class Vault:
             names = self.git("diff", "--name-only", "--no-renames", f"{MAIN}...{PENDING}", check=False).splitlines()
             prefix = f"repos/{repo}/" if repo else ""
             return sum(1 for n in names if n.endswith(".md") and n not in SHARED_FILES and n.startswith(prefix))
+
+    def _ref_sha(self, branch: str) -> str | None:
+        """The commit a branch points at, read from `.git` (no subprocess); None when there is no such branch."""
+        gitdir = self.path / ".git"
+        if not gitdir.is_dir():
+            out = self.git("rev-parse", "--verify", "-q", f"refs/heads/{branch}", check=False).strip()
+            return out or None
+        ref = f"refs/heads/{branch}"
+        try:
+            return (gitdir / ref).read_text(encoding="utf-8").strip() or None
+        except OSError:
+            pass
+        try:
+            for line in (gitdir / "packed-refs").read_text(encoding="utf-8").splitlines():
+                sha, _, name = line.partition(" ")
+                if name == ref:
+                    return sha
+        except OSError:
+            pass
+        return None
+
+    def _counts_key(self) -> tuple[object, ...]:
+        """What the counts depend on: both branch tips (the diff is `main...pending`), the raw entries and the
+        ingested list. Raw entries are write-once (`write_raw`), so a changed file set changes the mtime of its
+        `raw/<kind>/` folder; an in-place edit would not, and is not a thing mifal does."""
+        raw = self.path / "raw"
+        stamps: list[tuple[str, int]] = []
+        try:
+            with os.scandir(raw) as it:
+                for e in it:
+                    if e.is_dir():
+                        stamps.append((e.name, e.stat().st_mtime_ns))
+        except OSError:
+            pass
+        try:
+            st = self._ingested_path().stat()
+            ingested: tuple[int, int] | None = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            ingested = None
+        return (self._ref_sha(MAIN), self._ref_sha(PENDING), tuple(sorted(stamps)), ingested)
+
+    def counts(self, repo: str | None = None) -> tuple[int, int]:
+        """`(pending, waiting)` for the nav badge, cached per vault and repo. The key is the state of the files
+        the numbers come from, so a change shows at once and nothing expires on a timer."""
+        key = self._counts_key()
+        slot = (str(self.path), repo)
+        hit = _COUNTS_CACHE.get(slot)
+        if hit is not None and hit[0] == key:
+            return hit[1]
+        value = (self.pending_count(repo), len(self.waiting(repo)))
+        if len(_COUNTS_CACHE) > 256:
+            _COUNTS_CACHE.clear()
+        _COUNTS_CACHE[slot] = (key, value)
+        return value
 
     def pending(self, repo: str | None = None) -> BrainPending:
         """The per-note diff of the pending branch against the merged vault (only `repo`'s notes and the shared files

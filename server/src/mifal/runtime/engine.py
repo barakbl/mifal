@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import logging
 import shutil
@@ -21,7 +22,7 @@ from sqlalchemy import Engine
 from sqlmodel import Session, select
 
 from ..config import Project
-from ..db import IssueRow, utcnow
+from ..db import IssueRow, RunRow, utcnow
 from .. import profile as repo_profile
 from .. import prod_verify
 from ..graph import load_graph_file, validate_for_activation
@@ -122,6 +123,8 @@ log = logging.getLogger("mifal.runtime")
 
 #: how long syncing pauses after a rate limit with no known reset time (GitHub's secondary limits clear within a minute)
 RATE_LIMIT_BACKOFF = timedelta(seconds=60)
+#: an unchanged sync pass still tells the UI "last synced" this often, as a light `runtime` event
+LIGHT_RUNTIME_EVERY_S = 60.0
 
 MERGE_TICK_S = 60.0  # how often the merge manager checks every active board for PRs it may merge
 SCHEDULER_TICK_S = 1.0
@@ -251,6 +254,8 @@ class Runtime:
         self._issue_touched: dict[int, float] = {}
         self._syncer = Syncer(self)
         self._sync_error: str | None = None
+        self._sync_digest: str | None = None
+        self._last_runtime_at = float('-inf')
         #: GitHub's API rate limit is used up: no sync pass (manual or polled) talks to GitHub before this time
         self._sync_paused_until: datetime | None = None
         #: set by the hub: a sync pass saw an issue close (usually a merged PR) -> self-update looks for new commits
@@ -533,6 +538,7 @@ class Runtime:
                 if r.workflow_id
             ]
         gh = self.ports.github
+        released = False
         for number, wid, labels in claimed:
             if wid in active_ids or wid is None or number in self._issue_busy:
                 continue
@@ -556,7 +562,9 @@ class Runtime:
                     log.warning("could not release #%s from workflow %s: %s", number, wid, exc)
                     continue
             self._set_claim(number, None, remove=remove, ready=False if returned else None)
-        self.bus.board()
+            released = True
+        if released:  # every sync pass comes through here: say so only when a claim was dropped
+            self.bus.board()
 
     @contextlib.asynccontextmanager
     async def issue_guard(self, number: int) -> AsyncIterator[None]:
@@ -740,10 +748,35 @@ class Runtime:
             except Exception as exc:  # the loop must survive anything GitHub or git throws
                 log.warning("sync failed: %s", exc)
                 self._sync_error = str(exc) or type(exc).__name__
-        self.bus.board()
-        self.bus.runtime()
+        self._publish_sync()
         self._wake.set()
         return self.status()
+
+    def _sync_digest_now(self) -> str:
+        """A hash of everything a sync pass writes that the UI shows (not the timestamps that change every pass)."""
+        with Session(self.engine) as s:
+            issues = [i.model_dump(mode="json", exclude={"synced_at"}) for i in s.exec(select(IssueRow).order_by(IssueRow.number)).all()]
+            prs = [
+                (r.ticket, r.seq, r.status, r.pr_number, r.pr_state)
+                for r in s.exec(select(RunRow).order_by(RunRow.ticket, RunRow.seq)).all()
+            ]
+        paused = self._sync_paused_until.isoformat() if self._sync_paused_until else None
+        state = [issues, prs, self.index.counts(), self._sync_error, self._workflow_error, paused]
+        return hashlib.sha1(json.dumps(state, sort_keys=True, default=str).encode()).hexdigest()
+
+    def _publish_sync(self) -> None:
+        """Publish `board` and `runtime` only when the pass changed something; else at most a light `runtime`
+        heartbeat (for "last synced") once a minute."""
+        digest = self._sync_digest_now()
+        now = time.monotonic()
+        if digest != self._sync_digest:
+            self._sync_digest = digest
+            self._last_runtime_at = now
+            self.bus.board()
+            self.bus.runtime()
+        elif now - self._last_runtime_at >= LIGHT_RUNTIME_EVERY_S:
+            self._last_runtime_at = now
+            self.bus.runtime(light=True)
 
     async def _sync_loop(self) -> None:
         while True:

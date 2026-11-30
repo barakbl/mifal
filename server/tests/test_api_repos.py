@@ -254,3 +254,17 @@ def test_runtime_disabled_hub_answers_503(project, web_dist):
     with app_client(project, web_dist, start_runtime=False) as c:
         assert c.get(f"{R}/workflows/default/board").status_code == 503
         assert c.get("/api/repos").json()["repos"][0]["id"] == "test"
+
+
+def test_repos_listing_from_the_second_request_runs_no_brain_git(api, tmp_path, brain_dir, monkeypatch):
+    from mifal.brain import Vault
+
+    for i in range(4):
+        add_repo_dir(api, tmp_path / f"extra{i}", f"extra{i}", github=f"acme/extra{i}")
+    Vault(brain_dir).ensure()
+    assert len(api.get("/api/repos").json()["repos"]) == 5
+    calls: list[tuple] = []
+    real = Vault.git
+    monkeypatch.setattr(Vault, "git", lambda self, *a, **kw: (calls.append(a), real(self, *a, **kw))[1])
+    assert len(api.get("/api/repos").json()["repos"]) == 5
+    assert calls == []

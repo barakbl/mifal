@@ -386,7 +386,7 @@ class Hub:
         vault = brain.Vault(brain.brain_dir(load_settings(ctx.project).brain_dir))
         if not (vault.path / ".git").exists():
             return 0
-        return vault.pending_count(repo) + len(vault.waiting(repo))
+        return sum(vault.counts(repo))
 
     async def _migrate_brain(self, ctx: RepoContext) -> None:
         """Phase 7 (docs/brain.md §10): marker-guarded migration of the inbox and memory notes into the brain."""

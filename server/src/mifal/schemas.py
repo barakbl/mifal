@@ -1483,6 +1483,7 @@ class ServerEvent(BaseModel):
     step: str | None = None
     offset: int | None = None
     agent: int | None = None  # phase 5: `trace` of a research sub-agent
+    light: bool | None = None  # `runtime` heartbeat: only the sync time changed
 
 
 # =============================================================================================

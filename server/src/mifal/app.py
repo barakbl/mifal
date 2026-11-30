@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -16,6 +17,7 @@ from . import __version__
 from . import home as home_mod
 from . import hub as hub_mod
 from . import logs as logs_mod
+from .logs import request_duration_s
 from .api.deps import ApiError
 from .api.brain_routes import router as brain_router
 from .api.global_routes import router as global_router
@@ -150,6 +152,14 @@ def create_app(
             if urlsplit(origin).netloc.lower() != host.lower():
                 return JSONResponse(status_code=403, content={"detail": "cross-origin request refused"})
         return await call_next(request)
+
+    @app.middleware("http")
+    async def _timing(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+        """Tells the access log how long the request took (`logs.AccessFilter` keeps slow ones and writes)."""
+        started = time.perf_counter()
+        response = await call_next(request)
+        request_duration_s.set(time.perf_counter() - started)
+        return response
 
     @app.exception_handler(RequestValidationError)
     async def _validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
