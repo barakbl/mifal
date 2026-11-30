@@ -118,7 +118,8 @@ line in the summary.
     with an open PR it continues on `mifal/issue-N` (sync never resets a branch that has an open PR, docs/phase2.md
     "Run start and reset"). *Added* while a run is active (queued and started, running, waiting, interrupted): it is
     stale, because `on_start` already removed the real one. It queues nothing; when the run ends, sync removes it and
-    writes an event on the run.
+    writes an event on the run. This memory is in-process: after a server restart in the middle of a run, a hand-added
+    label counts as a new request.
   - **Moving a running card to Ready** (the board drag, `POST .../issues/{n}/move` `{to: ready}`) is refused with
     `409` "#N is running; it goes back to Ready on its own if it fails". No label changes and no run is created
     (a trigger label added now would outlive the run and start a second one). Only a move that reorders a queued,

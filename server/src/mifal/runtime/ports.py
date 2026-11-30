@@ -339,6 +339,10 @@ class Git(Protocol):
 
     def remote_branch_exists(self, branch: str) -> bool: ...
 
+    def remote_head(self, branch: str) -> str | None:
+        """The commit `branch` points to on the remote (None = not there); does not move `origin/<branch>`."""
+        ...
+
     def ensure_worktree(self, path: Path, branch: str, base_ref: str, reset: bool = False) -> None:
         """Create (or reuse) a worktree at `path` on `branch`.
 

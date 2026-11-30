@@ -133,7 +133,10 @@ Before a run pushes, it reads the branch on the remote. When the new head is not
 run's push replaces the PR's work, `git merge-base --is-ancestor`), the run stores the old head as `replaced_pr_head`
 in `run.json`. The merge manager then treats the PR as `needs_review` whatever the risk level, and the card says "PR #N
 was replaced by run S: review before merging". A person's review mark (tied to the PR, the run and the head commit)
-lifts it. A run that built on the old head (it is an ancestor) is not affected.
+lifts it. The hold is carried over: a later run on the same PR (a conflict or verify fix builds on the replaced head, so
+its own push replaced nothing) stays held until a review mark covers it, and a corrupt `run.json` holds the PR too. The
+remote head is read with `git ls-remote`, so `--force-with-lease` still fails a push when someone pushed in the
+meantime. A run that built on the old head (it is an ancestor) is not affected.
 
 ## Legacy: conflict runs
 

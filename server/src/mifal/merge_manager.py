@@ -545,15 +545,6 @@ def _verified_sha(project: Project, engine: Engine, number: int, run_seq: int) -
         return None
 
 
-def _replaced_head(project: Project, engine: Engine, number: int, run_seq: int) -> str | None:
-    """The PR head the run's push replaced without building on it (None = it built on the head, or none was there)."""
-    try:
-        return RunIndex(project, engine).load(str(number), run_seq).replaced_pr_head
-    except (OSError, ValueError) as exc:
-        log.warning("merge: could not read the replaced head of #%s run %s: %s", number, run_seq, exc)
-        return None
-
-
 def record_verified_sha(project: Project, engine: Engine, number: int, run_seq: int, sha: str) -> None:
     """The merge stage rebased the PR and its targeted tests passed on `sha`: that is now the verified commit."""
     try:
@@ -623,7 +614,7 @@ def run(
                 elif card_run.stack_hold is not None:  # stacked umbrellas: the stack is paused
                     outcome = MergeOutcome(number=card.number, pr=card_run.pr.number, outcome="train",
                                            detail=f"{card_run.stack_hold.reason}: the stack is paused.")
-                elif _replaced_head(project, engine, card.number, card_run.seq) and not _mark_holds(
+                elif board_mod.replaced_head(project, engine, card.number, card_run.seq, card_run.pr.number) and not _mark_holds(
                     review_marks(engine).get(card.number), hub.get_pr(card_run.pr.number), card_run.seq
                 ):  # the push replaced a head it did not build on: whatever the risk, a person looks first
                     outcome = MergeOutcome(

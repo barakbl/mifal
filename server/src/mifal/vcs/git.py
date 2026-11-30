@@ -108,6 +108,11 @@ class GitCli:
     def rev_parse(self, ref: str, cwd: Path | None = None) -> str:
         return self._out(["rev-parse", "--verify", f"{ref}^{{commit}}"], cwd=cwd).strip()
 
+    def remote_head(self, branch: str) -> str | None:
+        """The commit `branch` points to on the remote (read without moving the tracking ref, so a lease still guards)."""
+        out = self._out(["ls-remote", "--heads", "origin", f"refs/heads/{branch}"]).strip()
+        return out.split()[0] if out else None
+
     def remote_branch_exists(self, branch: str) -> bool:
         return bool(self._out(["ls-remote", "--heads", "origin", branch]).strip())
 

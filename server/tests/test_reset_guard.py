@@ -14,9 +14,10 @@ from engine_stubs import Harness, slow, wait_for
 from test_api_integration import live  # noqa: F401  (fixture)
 from test_merge_manager import board_card, fake, merge_on, seed, state_of, waits  # noqa: F401  (fixtures)
 
+from mifal.runtime.ports import GitError
 from mifal.runtime.runindex import save_record
 from mifal.schemas import MoveIssueRequest as Move
-from mifal.schemas import RunRecord
+from mifal.schemas import PrRef, RunRecord
 
 
 def run(coro):
@@ -201,6 +202,27 @@ def test_a_reset_runs_brief_does_not_claim_the_old_work(tmp_path):
     run(main())
 
 
+def test_a_failed_replaced_ref_is_logged_and_the_reset_goes_ahead(tmp_path, monkeypatch):
+    async def main():
+        h = Harness(tmp_path)
+        await h.rt.start()
+        n = await finished_ticket(h)
+
+        def boom(sha, ref):
+            raise GitError("remote said no")
+
+        monkeypatch.setattr(h.ports.git, "push_ref", boom)
+        await h.rt.move_issue(n, Move(to="ready", workflow="default"))
+        await h.rt.run_until_idle(30)
+
+        rec = h.record(n, 2)
+        assert rec.status == "succeeded" and rec.reset_discarded and rec.replaced_ref is None
+        assert any("Could not keep the old head" in e["message"] for e in h.events(n, 2))
+        await h.rt.stop()
+
+    run(main())
+
+
 def test_a_replay_of_the_incident_ends_with_the_pr_head_on_the_first_commit(tmp_path):
     async def main():
         h = Harness(tmp_path, responses=[slow("Coder", 3)])
@@ -241,3 +263,19 @@ def test_a_replaced_pr_head_is_not_merged_automatically_at_risk_low(live, waits)
     card = board_card(live, 95)
     assert card["merge_state"] == "needs_review"
     assert "was replaced by run 1: review before merging" in card["merge_detail"]
+
+
+def test_a_later_run_on_a_replaced_head_keeps_the_hold(live, waits):  # noqa: F811
+    pr = seed(live, 96, "low")
+    ctx = ctx_of(live)
+    first = RunRecord(ticket="96", seq=1, kind="issue", status="succeeded", created_at="2026-01-01T00:00:00+00:00",
+                      replaced_pr_head="a" * 40, pr=PrRef(number=pr, url="https://example.test/pull/%d" % pr))
+    save_record(ctx.runtime.paths, first)
+    # a conflict fix builds on the replaced head, so its own push replaced nothing
+    second = first.model_copy(update={"seq": 2, "replaced_pr_head": None})
+    save_record(ctx.runtime.paths, second)
+
+    asyncio.run(ctx.runtime._merge_tick())
+
+    assert state_of(live, pr) == "open"
+    assert board_card(live, 96)["merge_state"] == "needs_review"

@@ -28,6 +28,7 @@ import { DeploysPausedBanner } from './prodVerify'
 import { BoardColumnView, DragCtx, type DragState } from './BoardColumn'
 import { BoardSkeleton } from './BoardSkeleton'
 import { BoardToolbar } from './BoardToolbar'
+import { ReplaceWorkDialog } from './ReplaceWorkDialog'
 import { BoardCtx, type BoardCtxValue, type PendingConfirm } from './context'
 import { useBoard, useBoardActions } from './hooks'
 import { useRetryMerge } from './merge'
@@ -235,7 +236,10 @@ function BoardScreen({ workflow }: { workflow: string }) {
       if (!b || !card) return
       const col = b.columns.find((c) => c.id === card.column)
       switch (action) {
-        case 'send_ready': void actions.sendToReady(n); break
+        case 'send_ready':
+          if (replacesOpenPr(card.run?.pr)) setConfirm({ kind: 'ready', number: n })
+          else void actions.sendToReady(n)
+          break
         case 'move_backlog':
           if (isFlowColumn(col) || col?.kind === 'review') setConfirm({ kind: 'backlog', number: n })
           else void actions.moveToBacklog(n)
@@ -315,7 +319,10 @@ function BoardScreen({ workflow }: { workflow: string }) {
       }
       return
     }
-    if (plan.type === 'ready') void actions.sendToReady(card.number, plan.before)
+    if (plan.type === 'ready') {
+      if (replacesOpenPr(card.run?.pr)) setConfirm({ kind: 'ready', number: card.number, before: plan.before })
+      else void actions.sendToReady(card.number, plan.before)
+    }
     else if (plan.type === 'retry') {
       if (replacesOpenPr(card.run?.pr)) setConfirm({ kind: 'retry', number: card.number })
       else void actions.retry(card.number, 'scratch')
@@ -458,7 +465,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
               </DndContext>
             )}
 
-            <AlertDialog open={confirm !== null && confirm.kind !== 'rerun' && confirm.kind !== 'retry'} onOpenChange={(o) => !o && setConfirm(null)}>
+            <AlertDialog open={confirm !== null && confirm.kind !== 'rerun' && confirm.kind !== 'retry' && confirm.kind !== 'ready'} onOpenChange={(o) => !o && setConfirm(null)}>
               <AlertDialogContent data-testid="cancel-dialog">
                 <AlertDialogHeader>
                   <AlertDialogTitle>Cancel the run for #{confirm?.number}?</AlertDialogTitle>
@@ -493,26 +500,17 @@ function BoardScreen({ workflow }: { workflow: string }) {
               onConfirm={(reason) => { if (closing != null) void actions.closeFailed(closing, reason); setClosing(null) }}
             />
 
-            <AlertDialog open={confirm?.kind === 'retry'} onOpenChange={(o) => !o && setConfirm(null)}>
-              <AlertDialogContent data-testid="retry-dialog">
-                <AlertDialogHeader>
-                  <AlertDialogTitle>Retry #{confirm?.number} from scratch?</AlertDialogTitle>
-                  <AlertDialogDescription>
-                    This replaces the work on PR #{confirmCard?.run?.pr?.number}. The branch starts from the base again; the old head is kept as a ref and named in a comment on the PR.
-                  </AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogCancel>Keep the work</AlertDialogCancel>
-                  <AlertDialogAction
-                    variant="destructive"
-                    data-testid="retry-confirm"
-                    onClick={() => { if (confirm) void actions.retry(confirm.number, 'scratch'); setConfirm(null) }}
-                  >
-                    Replace the work
-                  </AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
+            <ReplaceWorkDialog
+              open={confirm?.kind === 'retry' || confirm?.kind === 'ready'}
+              title={confirm?.kind === 'ready' ? `Send #${confirm.number} to Ready again?` : `Retry #${confirm?.number} from scratch?`}
+              prNumber={confirmCard?.run?.pr?.number}
+              onCancel={() => setConfirm(null)}
+              onConfirm={() => {
+                if (!confirm) return
+                if (confirm.kind === 'ready') void actions.sendToReady(confirm.number, confirm.before)
+                else void actions.retry(confirm.number, 'scratch')
+              }}
+            />
 
             {confirm?.kind === 'rerun' && confirmCard?.run && (
               <RerunReviewsConfirm
@@ -543,7 +541,8 @@ function BoardScreen({ workflow }: { workflow: string }) {
                 onOpenChange={(o) => !o && setSheet('issue', null)}
                 canSend={previewCanSend}
                 onSend={() => {
-                  void actions.sendToReady(issueParam)
+                  if (replacesOpenPr(cardsByNumber.get(issueParam)?.run?.pr)) setConfirm({ kind: 'ready', number: issueParam })
+                  else void actions.sendToReady(issueParam)
                   setSheet('issue', null)
                 }}
                 onOpenRun={(t, s) => openRun(t, s)}

@@ -304,8 +304,7 @@ def feedback_comment(env: DeliverEnv, record: RunRecord) -> str:
 async def _remote_head(git: Any, branch: str) -> str | None:
     """Where the branch is on the remote before the push (None = not there, or it could not be read)."""
     try:
-        await _call(git.fetch, branch)
-        return await _call(git.rev_parse, f"origin/{branch}")
+        return await _call(git.remote_head, branch)  # (ls-remote: the tracking ref stays, so --force-with-lease still guards)
     except RunFailure:
         return None
 
@@ -331,6 +330,7 @@ async def deliver(env: DeliverEnv, record: RunRecord, issue_title: str) -> Deliv
     env.emit("git.push", f"Pushed {branch}", branch=branch)
     head = await _call(git.rev_parse, "HEAD", worktree)
     if old_head and old_head != head and not await _call(git.is_ancestor, old_head, head, worktree):
+        # (an old head this checkout never fetched is not an ancestor either: that fails closed)
         record.replaced_pr_head = old_head  # the merge manager will not merge this without a person's review
         env.emit("info", f"The push replaced {old_head[:7]} on {branch} (the new head does not build on it)", sha=old_head)
     env.emit("info", f"Verified commit {head[:7]}", sha=head)

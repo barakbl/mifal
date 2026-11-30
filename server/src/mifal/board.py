@@ -6,6 +6,7 @@ One query for issues, one for run rows, and `run.json` only for runs whose card 
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Protocol
@@ -52,6 +53,8 @@ from .workflows import WorkflowInvalid, WorkflowStore
 _LIVE = ("queued", "running", "interrupted")
 #: run statuses that need run.json for the card (current nodes, branches, error message)
 _NEEDS_RECORD = (*_LIVE, "waiting", "failed", "cancelled")
+
+log = logging.getLogger(__name__)
 
 
 def open_blockers(blocked_by_json: str) -> list[BlockerRef]:
@@ -398,15 +401,35 @@ def _merge_detail(stage: dict[str, Any] | None, state: str | None, train_text: s
     return str(detail) if detail else None
 
 
+def replaced_head(project: Project, engine: Engine, number: int, run_seq: int, pr_number: int) -> str | None:
+    """The PR head a push replaced without building on it (None = no push of this PR did).
+
+    A later run on top of the replaced head (a conflict or verify fix) builds on it, so the hold is carried over: the
+    runs of the same PR are read back from `run_seq`. A corrupt or unreadable latest run.json counts as replaced (fail closed)."""
+    index = RunIndex(project, engine)
+    for seq in range(run_seq, 0, -1):
+        try:
+            rec = index.load(str(number), seq)
+        except FileNotFoundError:
+            continue  # no run.json (an index row without a record): nothing recorded a replaced head
+        except (OSError, ValueError) as exc:
+            if seq == run_seq:
+                log.warning("merge: could not read run %s of #%s, holding the PR for review: %s", seq, number, exc)
+                return "unknown"
+            continue
+        if rec.pr is not None and rec.pr.number != pr_number:
+            break  # an earlier PR
+        if rec.replaced_pr_head:
+            return rec.replaced_pr_head
+    return None
+
+
 def _replaced_detail(project: Project, engine: Engine, row: RunRow | None, state: str | None) -> str | None:
     """A PR whose head the run replaced (it did not build on the old one) waits for a person at any risk level."""
     if state != "needs_review" or row is None or row.pr_number is None:
         return None
-    try:
-        if RunIndex(project, engine).load(row.ticket, row.seq).replaced_pr_head:
-            return f"PR #{row.pr_number} was replaced by run {row.seq}: review before merging"
-    except (OSError, ValueError):
-        pass
+    if replaced_head(project, engine, int(row.ticket), row.seq, row.pr_number):
+        return f"PR #{row.pr_number} was replaced by run {row.seq}: review before merging"
     return None
 
 

@@ -426,7 +426,8 @@ Card click opens a right-side sheet (`?run=<ticket>/<seq>` in the board URL; ful
 - **Header**: `#42 Title`, status badge, current step, a one-line outcome ("Opened PR #13 after 17 steps, 1 fix
   loop."; resumed/feedback/interrupted runs say so), live elapsed, cost, tokens, PR/issue links (a succeeded run's
   PR is the primary "Open PR" button), run picker (run 1 ▾), actions (Cancel / Retry from scratch / Resume from
-  failed step). Parallel groups in the flow strip wrap into two rows on phones.
+  failed step). With an open PR, Retry from scratch (here, on the card, a drag to Ready, and Send to Ready) first asks
+  "This replaces the work on PR #N"; the old head is kept as `refs/mifal/replaced/<n>-<seq>`. Parallel groups in the flow strip wrap into two rows on phones.
 - **Flow strip**: the factory's columns as chips (Start → … → Done) coloured by state (done ✓, running ●, failed ✕,
   pending), parallel groups stacked; click → scrolls to that node's latest step.
 - **Timeline**: one row per step: status icon, `NN Name`, attempt badge, duration, a bar positioned on the run's

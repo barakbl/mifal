@@ -11,6 +11,7 @@ import { ReviewPanel } from '@/features/review/ReviewPanel'
 import { RiskBadge } from '@/features/review/RiskBadge'
 import { RISK_STYLE } from '@/features/review/lib'
 import { replacesOpenPr } from '@/features/board/lib'
+import { ReplaceWorkDialog } from '@/features/board/ReplaceWorkDialog'
 import { useTypeMap } from '@/features/workflows/hooks'
 import { WorkflowTypeIcon } from '@/lib/workflow-style'
 import {
@@ -336,20 +337,13 @@ export function RunHeader({
         />
       )}
 
-      <AlertDialog open={confirmRetry} onOpenChange={setConfirmRetry}>
-        <AlertDialogContent data-testid="retry-dialog">
-          <AlertDialogHeader>
-            <AlertDialogTitle>Retry from scratch?</AlertDialogTitle>
-            <AlertDialogDescription>
-              This replaces the work on PR #{r.pr?.number}. The branch starts from the base again; the old head is kept as a ref and named in a comment on the PR.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Keep the work</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" data-testid="retry-confirm" onClick={() => retry.mutate('scratch')}>Replace the work</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ReplaceWorkDialog
+        open={confirmRetry}
+        title="Retry from scratch?"
+        prNumber={r.pr?.number}
+        onCancel={() => setConfirmRetry(false)}
+        onConfirm={() => retry.mutate('scratch')}
+      />
 
       <AlertDialog open={confirmCancel} onOpenChange={setConfirmCancel}>
         <AlertDialogContent>

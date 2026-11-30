@@ -4,8 +4,10 @@ import type { BoardActions } from './hooks'
 import type { CardAction } from './lib'
 
 export interface PendingConfirm {
-  kind: 'cancel' | 'backlog' | 'rerun' | 'retry'
+  kind: 'cancel' | 'backlog' | 'rerun' | 'retry' | 'ready'
   number: number
+  /** `ready`: the card the move goes before */
+  before?: number | null
 }
 
 export interface BoardCtxValue {
