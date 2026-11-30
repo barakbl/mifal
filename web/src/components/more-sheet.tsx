@@ -1,0 +1,70 @@
+import { useState } from 'react'
+import { Link } from 'react-router'
+import { isNavActive, moreSections, NavBadge, TogglesDot, type NavDestination } from '@/components/app-nav'
+import { MoreDot, useMoreDot } from '@/components/more-menu'
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
+import { EllipsisIcon } from 'lucide-react'
+import { cn } from '@/lib/utils'
+
+/**
+ * The phone's fifth tab: "More" opens a bottom sheet with the rest of the destinations (same order as the desktop
+ * menu). Highlighted while the current page is inside it. Choosing an item closes the sheet; closing returns focus
+ * to the tab.
+ */
+export function MoreSheet({ items, pathname, tabClass, activeClass }: { items: NavDestination[]; pathname: string; tabClass: string; activeClass: string }) {
+  const [open, setOpen] = useState(false)
+  const dot = useMoreDot(items)
+  const active = items.some((i) => isNavActive(i, pathname))
+  return (
+    <Sheet open={open} onOpenChange={setOpen}>
+      <SheetTrigger
+        data-testid="tab-more"
+        aria-haspopup="dialog"
+        aria-current={active ? 'true' : undefined}
+        className={cn(tabClass, active && activeClass)}
+      >
+        {active && <span aria-hidden className="absolute inset-x-6 top-0 h-0.5 rounded-b-full bg-brand" />}
+        <span className="relative">
+          <EllipsisIcon className={cn('size-5', active && 'text-brand')} aria-hidden />
+          {dot && <MoreDot className="absolute -top-0.5 -right-1" />}
+        </span>
+        <span className="max-w-full truncate">More</span>
+      </SheetTrigger>
+      <SheetContent side="bottom" data-testid="more-sheet" className="max-h-[85dvh] gap-0 rounded-t-2xl pb-[env(safe-area-inset-bottom)]">
+        <SheetHeader>
+          <SheetTitle>More</SheetTitle>
+          <SheetDescription className="sr-only">Other places in mifal</SheetDescription>
+        </SheetHeader>
+        <nav aria-label="More" className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-2 pb-3">
+          {moreSections(items).map((section, i) => (
+            <div key={section.group ?? 'main'} role="group" aria-label={section.label ?? undefined} className={cn(i > 0 && 'mt-1 border-t pt-1')}>
+              {section.label && <p className="px-3 pt-2 pb-1 text-xs font-medium text-muted-foreground">{section.label}</p>}
+              {section.items.map((item) => {
+                const current = isNavActive(item, pathname)
+                const Icon = item.icon
+                return (
+                  <Link
+                    key={item.id}
+                    to={item.to}
+                    onClick={() => setOpen(false)}
+                    aria-current={current ? 'page' : undefined}
+                    data-testid={`sheet-${item.id}`}
+                    className={cn(
+                      'flex min-h-11 items-center gap-3 rounded-lg px-3 text-sm font-medium outline-none transition-colors active:bg-muted focus-visible:bg-muted',
+                      current ? 'bg-muted/60 text-foreground' : 'text-foreground/80',
+                    )}
+                  >
+                    <Icon className={cn('size-5 text-muted-foreground', current && 'text-brand')} aria-hidden />
+                    <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                    {item.badge ? <NavBadge count={item.badge} /> : null}
+                    {item.id === 'toggles' && <TogglesDot />}
+                  </Link>
+                )
+              })}
+            </div>
+          ))}
+        </nav>
+      </SheetContent>
+    </Sheet>
+  )
+}

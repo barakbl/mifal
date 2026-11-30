@@ -169,7 +169,7 @@ export function RuntimePill({ className }: { className?: string }) {
           <button
             type="button"
             className={cn(
-              'inline-flex h-8 items-center gap-2 rounded-full px-3 text-xs font-medium ring-1 ring-inset outline-none transition-[background-color,box-shadow] focus-visible:ring-3 focus-visible:ring-ring/50 max-md:h-11 max-md:min-w-11 max-md:justify-center max-md:px-3',
+              'inline-flex h-8 shrink-0 items-center gap-2 whitespace-nowrap rounded-full px-3 text-xs font-medium ring-1 ring-inset outline-none transition-[background-color,box-shadow] focus-visible:ring-3 focus-visible:ring-ring/50 max-md:h-11 max-md:min-w-11 max-md:justify-center max-md:px-3',
               m.tone,
               className,
             )}
@@ -184,8 +184,9 @@ export function RuntimePill({ className }: { className?: string }) {
             {pulse && connected && <span className={cn('absolute inset-0 rounded-full opacity-60 motion-safe:animate-ping', m.dot)} />}
           </span>
         )}
-        <span className="max-sm:hidden">{m.label}</span>
-        <span className="hidden max-sm:inline max-[420px]:sr-only">{m.short}</span>
+        {/* the long label only where there is room (xl+); the short one goes first, before anything else gives way */}
+        <span className="max-xl:hidden">{m.label}</span>
+        <span className="hidden max-xl:inline max-[420px]:sr-only">{m.short}</span>
       </PopoverTrigger>
       {m.kind !== 'setup' && (
         <PopoverContent align="end" className="w-80 max-w-[calc(100vw-1.5rem)] gap-1 p-3">

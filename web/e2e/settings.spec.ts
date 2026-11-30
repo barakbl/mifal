@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { noHorizontalScroll, rp } from './helpers'
+import { moreItem, noHorizontalScroll, rp } from './helpers'
 
 test.describe('settings page', () => {
   test('shows inline errors and does not save invalid values', async ({ page }) => {
@@ -19,11 +19,11 @@ test.describe('settings page', () => {
   test('guards navigation with unsaved changes (repo settings)', async ({ page }) => {
     await page.goto(rp('/settings'))
     await page.getByTestId('settings-base-branch').fill('develop')
-    await page.getByTestId('nav-workflows').click()
+    await (await moreItem(page, 'workflows', false)).click()
     await expect(page.getByTestId('settings-leave-dialog')).toBeVisible()
     await page.getByTestId('settings-leave-stay').click()
     await expect(page).toHaveURL(/\/r\/alpha\/settings$/)
-    await page.getByTestId('nav-workflows').click()
+    await (await moreItem(page, 'workflows', false)).click()
     await page.getByTestId('settings-leave-confirm').click()
     await expect(page).toHaveURL(/\/r\/alpha\/workflows$/)
   })

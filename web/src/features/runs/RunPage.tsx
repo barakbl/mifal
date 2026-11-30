@@ -23,7 +23,7 @@ export default function RunPage() {
   const label = ticket === 'explore' ? 'Explorer' : `#${ticket}`
   return (
     <div className="min-h-dvh bg-background">
-      <SiteHeader wide />
+      <SiteHeader />
       <main className="mx-auto w-full max-w-6xl px-4 py-5 sm:px-6">
         <Breadcrumb className="mb-4">
           <BreadcrumbList>

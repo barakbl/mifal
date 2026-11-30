@@ -441,7 +441,7 @@ that are succeeded or failed, never cancelled or explore):
 ## 10. UI
 
 **W1: Knowledge page** at `/r/:repo/knowledge`, with "Knowledge" in the repo nav plus a pending-count badge
-(desktop nav, mobile tab bar "More", command palette).
+(a primary link in the desktop header and a tab on the phone, plus the command palette; the badge shows on it, or as a dot on More when the link has moved into More).
 
 - **"How this repo runs"** card (profile):
   - a status badge (Verified, Partial, Failed, Not verified, or Checking… while an explore run is active, linking to

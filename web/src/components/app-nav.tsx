@@ -1,5 +1,5 @@
-import { BookOpenIcon, ChartNoAxesGanttIcon, KanbanSquareIcon, ListTodoIcon, ScrollTextIcon, LayoutGridIcon, SettingsIcon, SparklesIcon, ToggleRightIcon, WorkflowIcon, type LucideIcon } from 'lucide-react'
-import { Link, useLocation, useSearchParams } from 'react-router'
+import { ArrowLeftIcon, BookOpenIcon, ChartNoAxesGanttIcon, KanbanSquareIcon, ListTodoIcon, ScrollTextIcon, LayoutGridIcon, SettingsIcon, SlidersHorizontalIcon, SparklesIcon, ToggleRightIcon, WorkflowIcon, type LucideIcon } from 'lucide-react'
+import { useLocation, useSearchParams } from 'react-router'
 import { useNewFeatureCount } from '@/features/toggles/useFeature'
 import { repoPath, useOptionalRepoId, useRepos } from '@/lib/repo'
 import { cn } from '@/lib/utils'
@@ -7,7 +7,10 @@ import { cn } from '@/lib/utils'
 export type NavKey = 'overview' | 'dashboard' | 'board' | 'workflows' | 'knowledge' | 'followups' | 'logs' | 'toggles' | 'skills' | 'settings'
 
 export interface NavItem {
-  key: NavKey
+  /** section this item highlights on; null = never highlighted */
+  key: NavKey | null
+  /** full name when `label` is shortened (tab bar) */
+  title?: string
   to: string
   label: string
   icon: LucideIcon
@@ -33,54 +36,157 @@ export function navKeyOf(pathname: string): NavKey | null {
   return 'board'
 }
 
-/** Feature toggles of every service with a prod: global, so the same inside and outside a repo. */
-const TOGGLES_ITEM: NavItem = { key: 'toggles', to: '/toggles', label: 'Toggles', icon: ToggleRightIcon }
+export type NavGroup = 'all-repos'
 
-/** The skills library: global, so the same inside and outside a repo. */
-const SKILLS_ITEM: NavItem = { key: 'skills', to: '/skills', label: 'Skills', icon: SparklesIcon }
+export interface NavDestination extends NavItem {
+  /** stable id: test ids (`nav-<id>`, `tab-<id>`) and palette ids (`nav.<id>`) */
+  id: string
+  /** `repo`: lives inside a repo; `global`: the same inside and outside a repo */
+  scope: 'repo' | 'global'
+  /** section heading in the More menu / sheet */
+  group?: NavGroup
+  keywords?: string[]
+}
 
-/** Nav items for the desktop header: repo pages inside a repo, overview + global settings outside. */
-export function repoNavItems(repo: string | null, pending = 0): NavItem[] {
-  if (repo) {
-    return [
-      { key: 'board', to: repoPath(repo), label: 'Board', icon: KanbanSquareIcon },
-      { key: 'dashboard', to: `/dashboard?repo=${encodeURIComponent(repo)}`, label: 'Dashboard', icon: ChartNoAxesGanttIcon },
-      { key: 'workflows', to: repoPath(repo, '/workflows'), label: 'Workflows', icon: WorkflowIcon },
-      { key: 'knowledge', to: repoPath(repo, '/knowledge'), label: 'Knowledge', icon: BookOpenIcon, badge: pending },
-      { key: 'followups', to: repoPath(repo, '/follow-ups'), label: 'Follow-ups', icon: ListTodoIcon },
-      { key: 'logs', to: repoPath(repo, '/logs'), label: 'Logs', icon: ScrollTextIcon },
-      TOGGLES_ITEM,
-      SKILLS_ITEM,
-      { key: 'settings', to: repoPath(repo, '/settings'), label: 'Settings', icon: SettingsIcon },
-    ]
+export const GROUP_LABELS: Record<NavGroup, string> = { 'all-repos': 'All repos' }
+
+type Def = Omit<NavDestination, 'to' | 'badge'>
+
+/**
+ * THE nav definition: every destination once. The header, More menu, tab bar, sheet and command palette are all
+ * derived from it by the functions below (order here is the order in More and the sheet).
+ */
+const DEFS = {
+  repos: { id: 'repos', key: 'overview', label: 'Repos', icon: LayoutGridIcon, scope: 'global', keywords: ['overview', 'home', 'list'] },
+  board: { id: 'board', key: 'board', label: 'Board', icon: KanbanSquareIcon, scope: 'repo', keywords: ['home', 'issues', 'kanban'] },
+  dashboard: { id: 'dashboard', key: 'dashboard', label: 'Dashboard', icon: ChartNoAxesGanttIcon, scope: 'repo', keywords: ['stats', 'cost', 'runs'] },
+  knowledge: { id: 'knowledge', key: 'knowledge', label: 'Knowledge', icon: BookOpenIcon, scope: 'repo', keywords: ['brain', 'notes', 'wiki'] },
+  followups: { id: 'followups', key: 'followups', label: 'Follow-ups', icon: ListTodoIcon, scope: 'repo', keywords: ['nice to have', 'findings', 'reviewers'] },
+  workflows: { id: 'workflows', key: 'workflows', label: 'Workflows', icon: WorkflowIcon, scope: 'repo', keywords: ['list', 'factories', 'editor'] },
+  logs: { id: 'logs', key: 'logs', label: 'Logs', icon: ScrollTextIcon, scope: 'repo', keywords: ['server', 'errors'] },
+  settings: { id: 'settings', key: 'settings', label: 'Repo settings', icon: SettingsIcon, scope: 'repo', keywords: ['settings', 'runtime', 'health', 'doctor', 'limits'] },
+  toggles: { id: 'toggles', key: 'toggles', label: 'Toggles', icon: ToggleRightIcon, scope: 'global', group: 'all-repos', keywords: ['feature', 'flags', 'prod'] },
+  skills: { id: 'skills', key: 'skills', label: 'Skills', icon: SparklesIcon, scope: 'global', group: 'all-repos', keywords: ['library', 'chat'] },
+  'global-settings': { id: 'global-settings', key: 'settings', label: 'Global settings', icon: SlidersHorizontalIcon, scope: 'global', group: 'all-repos', keywords: ['settings', 'defaults', 'limits', 'machine', 'health', 'repos', 'port'] },
+} satisfies Record<string, Def>
+
+type DefId = keyof typeof DEFS
+
+function dest(id: DefId, repo: string | null, badge = 0): NavDestination {
+  const d: NavDestination = { ...DEFS[id], to: '/' }
+  const r = repo
+  switch (id) {
+    case 'repos': d.to = '/'; break
+    case 'board': d.to = repoPath(r!); break
+    case 'dashboard': d.to = r ? `/dashboard?repo=${encodeURIComponent(r)}` : '/dashboard'; d.scope = r ? 'repo' : 'global'; break
+    case 'knowledge': d.to = repoPath(r!, '/knowledge'); if (badge > 0) d.badge = badge; break
+    case 'followups': d.to = repoPath(r!, '/follow-ups'); break
+    case 'workflows': d.to = repoPath(r!, '/workflows'); break
+    case 'logs': d.to = repoPath(r!, '/logs'); break
+    case 'settings': d.to = repoPath(r!, '/settings'); break
+    case 'toggles': d.to = '/toggles'; break
+    case 'skills': d.to = '/skills'; break
+    case 'global-settings': d.to = '/settings'; break
   }
-  return [
-    { key: 'overview', to: '/', label: 'Repos', icon: LayoutGridIcon },
-    { key: 'dashboard', to: '/dashboard', label: 'Dashboard', icon: ChartNoAxesGanttIcon },
-    TOGGLES_ITEM,
-    SKILLS_ITEM,
-    { key: 'settings', to: '/settings', label: 'Settings', icon: SettingsIcon },
-  ]
+  return d
+}
+
+/** The way back to the last repo, offered while outside a repo. */
+export interface LastRepo { id: string; name: string }
+function backTo(last: LastRepo): NavDestination {
+  return { id: 'back', key: null, label: `Back to ${last.name}`, icon: ArrowLeftIcon, scope: 'repo', to: repoPath(last.id) }
+}
+
+/** Items below the primary links, in More-menu order. Inside a repo: Repo settings, then "All repos". */
+const REPO_MORE: DefId[] = ['workflows', 'logs', 'settings', 'toggles', 'skills', 'global-settings']
+const GLOBAL_MORE: DefId[] = ['toggles', 'skills', 'global-settings']
+
+/**
+ * Desktop header: a few primary links, the rest in More. Outside a repo More starts with "Back to <last repo>".
+ * (The header further moves trailing primary links into More when they do not fit.)
+ */
+export function headerNav(repo: string | null, pending = 0, last: LastRepo | null = null): { primary: NavDestination[]; more: NavDestination[] } {
+  if (repo) {
+    return {
+      primary: [dest('board', repo), dest('dashboard', repo), dest('knowledge', repo, pending), dest('followups', repo)],
+      more: REPO_MORE.map((id) => dest(id, repo)),
+    }
+  }
+  return {
+    primary: [dest('repos', null), dest('dashboard', null)],
+    more: [...(last ? [backTo(last)] : []), ...GLOBAL_MORE.map((id) => dest(id, null))],
+  }
 }
 
 /**
- * Items for the mobile tab bar: Repos (overview) always; Board/Workflows/Settings target the current repo, else the
- * last-used repo; with neither, only Repos and (global) Settings remain.
+ * Phone tab bar: Repos, Board, Dashboard, Knowledge + More (the sheet) in a repo. Outside a repo the global
+ * destinations (at most five); with a last repo, the fifth tab is More with the way back and Global settings.
+ * `sheet` is null when there is no More tab.
  */
-export function tabBarItems(repo: string | null, lastRepo: string | null, pending = 0): NavItem[] {
-  const target = repo ?? lastRepo
-  const overview: NavItem = { key: 'overview', to: '/', label: 'Repos', icon: LayoutGridIcon }
-  const dashboard: NavItem = { key: 'dashboard', to: '/dashboard', label: 'Dashboard', icon: ChartNoAxesGanttIcon }
-  if (!target) return [overview, dashboard, TOGGLES_ITEM, SKILLS_ITEM, { key: 'settings', to: '/settings', label: 'Settings', icon: SettingsIcon }]
-  const [board, repoDashboard, workflows, knowledge, followups, logs, toggles, skills, settings] = repoNavItems(target, pending)
-  return [overview, board, repo ? repoDashboard : dashboard, workflows, knowledge, followups, logs, toggles, skills, repo ? settings : { ...settings, to: '/settings' }]
+export function tabBarNav(repo: string | null, last: LastRepo | null = null, pending = 0): { tabs: NavDestination[]; sheet: NavDestination[] | null } {
+  if (repo) {
+    return {
+      tabs: [dest('repos', null), dest('board', repo), dest('dashboard', repo), dest('knowledge', repo, pending)],
+      sheet: [dest('followups', repo), ...REPO_MORE.map((id) => dest(id, repo))],
+    }
+  }
+  const base = [dest('repos', null), dest('dashboard', null), dest('toggles', null), dest('skills', null)]
+  if (!last) return { tabs: [...base, { ...dest('global-settings', null), label: 'Settings', title: 'Global settings' }], sheet: null }
+  return { tabs: base, sheet: [backTo(last), dest('global-settings', null)] }
+}
+
+export interface PaletteNav { id: string; title: string; icon: LucideIcon; keywords: string[]; to: string; scope: 'repo' | 'global' }
+
+/** Every destination as a palette command (Repos is the palette's own "All repos" command). */
+export function paletteNav(repo: string | null): PaletteNav[] {
+  const ids: DefId[] = repo
+    ? ['board', 'dashboard', 'knowledge', 'followups', 'workflows', 'logs', 'settings', 'toggles', 'skills', 'global-settings']
+    : ['dashboard', 'toggles', 'skills', 'global-settings']
+  return ids.map((id) => {
+    const d = dest(id, repo)
+    return { id: `nav.${d.id}`, title: id === 'global-settings' ? d.label : `Go to ${d.label}`, icon: d.icon, keywords: d.keywords ?? [], to: d.to, scope: d.scope }
+  })
+}
+
+/** Splits More items into the ungrouped list and its headed groups, keeping order. */
+export function moreSections(items: NavDestination[]): { group: NavGroup | null; label: string | null; items: NavDestination[] }[] {
+  const plain = items.filter((i) => !i.group)
+  const out: { group: NavGroup | null; label: string | null; items: NavDestination[] }[] = []
+  if (plain.length) out.push({ group: null, label: null, items: plain })
+  for (const g of Object.keys(GROUP_LABELS) as NavGroup[]) {
+    const inGroup = items.filter((i) => i.group === g)
+    // a heading only separates the group from items before it
+    if (inGroup.length) out.push({ group: g, label: plain.length ? GROUP_LABELS[g] : null, items: inGroup })
+  }
+  return out
+}
+
+/** Whether a destination is the page at `pathname` (repo and global settings share a section key). */
+export function isNavActive(item: NavDestination, pathname: string): boolean {
+  if (!item.key || item.key !== navKeyOf(pathname)) return false
+  return item.key !== 'settings' || (item.scope === 'global') === !pathname.startsWith('/r/')
 }
 
 /** Last-used repo if it still exists, else null. */
 export function useLastRepo(): string | null {
+  return useLastRepoInfo()?.id ?? null
+}
+
+/** Last-used repo (id and name) if it still exists, else null. */
+export function useLastRepoInfo(): LastRepo | null {
   const { data } = useRepos()
-  const id = data?.last_repo ?? null
-  return id && data?.repos.some((r) => r.id === id) ? id : null
+  const r = data?.last_repo ? data.repos.find((x) => x.id === data.last_repo) : undefined
+  return r ? { id: r.id, name: r.name } : null
+}
+
+/** The repo whose nav to show: the route's repo, or the one a dashboard was opened for (`?repo=<id>`); else null. */
+export function useNavRepo(): string | null {
+  const { pathname } = useLocation()
+  const routeRepo = useOptionalRepoId()
+  const [search] = useSearchParams()
+  // the dashboard is global but opened from a repo with ?repo=<id>: keep that repo's nav
+  const dashRepos = pathname === '/dashboard' ? search.getAll('repo') : []
+  return routeRepo ?? (dashRepos.length === 1 ? dashRepos[0] : null)
 }
 
 /** Pending knowledge items of a repo (0 while unknown). */
@@ -113,40 +219,4 @@ export function NavDot({ className }: { className?: string }) {
 /** The dot of the Toggles nav item; nothing while no toggle is new. */
 export function TogglesDot({ className }: { className?: string }) {
   return useNewFeatureCount() > 0 ? <NavDot className={className} /> : null
-}
-
-/** Primary navigation in the desktop header. */
-export function AppNav({ className }: { className?: string }) {
-  const { pathname } = useLocation()
-  const routeRepo = useOptionalRepoId()
-  const [search] = useSearchParams()
-  // the dashboard is global but opened from a repo with ?repo=<id>: keep that repo's nav
-  const dashRepos = pathname === '/dashboard' ? search.getAll('repo') : []
-  const repo = routeRepo ?? (dashRepos.length === 1 ? dashRepos[0] : null)
-  const section = navKeyOf(pathname)
-  const pending = usePendingKnowledge(repo)
-  return (
-    <nav aria-label="Primary" className={cn('flex items-center gap-0.5', className)}>
-      {repoNavItems(repo, pending).map((item) => {
-        const active = item.key === section
-        return (
-          <Link
-            key={item.key}
-            to={item.to}
-            aria-current={active ? 'page' : undefined}
-            data-testid={`nav-${item.key === 'overview' ? 'repos' : item.key}`}
-            className={cn(
-              'relative inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-sm font-medium outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50',
-              active ? 'text-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground',
-            )}
-          >
-            {item.label}
-            {item.badge ? <NavBadge count={item.badge} /> : null}
-            {item.key === 'toggles' && <TogglesDot />}
-            {active && <span aria-hidden className="absolute inset-x-3 -bottom-[11px] h-0.5 rounded-full bg-brand" />}
-          </Link>
-        )
-      })}
-    </nav>
-  )
 }

@@ -2,7 +2,8 @@ import { render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeList, makeRepo, renderApp } from '@/features/repos/testUtils'
 import { api } from '@/lib/api/client'
-import { AppNav, NavBadge } from './app-nav'
+import { NavBadge } from './app-nav'
+import { AppNav } from './header-nav'
 
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()

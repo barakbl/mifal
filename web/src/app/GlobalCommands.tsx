@@ -2,12 +2,13 @@ import { useMemo, useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   ArrowRightIcon, CircleDotIcon, FolderGit2Icon, KanbanSquareIcon, LayoutGridIcon, MoonIcon, PauseIcon, PencilIcon, PlayIcon,
-  PlusIcon, PowerIcon, PowerOffIcon, RefreshCwIcon, SettingsIcon, SlidersHorizontalIcon, WorkflowIcon,
+  PlusIcon, PowerIcon, PowerOffIcon, RefreshCwIcon,
 } from 'lucide-react'
 import { matchPath, useLocation, useNavigate } from 'react-router'
 import { useTheme } from '@/app/theme'
 import { useCommandStore, useRegisterCommands, type Command } from '@/app/commands'
 import { MOD_LABEL } from '@/hooks/use-hotkey'
+import { paletteNav } from '@/components/app-nav'
 import { openRepoSwitcher } from '@/components/repo-switcher'
 import { useAddRepoDialog } from '@/features/repos/AddRepoDialog'
 import { requestDeactivate, useWorkflowActivation } from '@/features/workflows/activation'
@@ -54,10 +55,8 @@ function AppCommands() {
         id: 'repos.switcher', title: 'Switch repo…', group: 'Repos', icon: FolderGit2Icon,
         keywords: ['change', 'repository'], shortcut: [MOD_LABEL, '⇧', 'K'], run: () => openRepoSwitcher(),
       },
-      {
-        id: 'nav.global-settings', title: 'Global settings', group: 'Navigate', icon: SlidersHorizontalIcon,
-        keywords: ['defaults', 'limits', 'machine', 'health', 'repos', 'port'], run: () => navigate('/settings'),
-      },
+      // the global destinations (Dashboard outside a repo, Toggles, Skills, Global settings); a repo's own come from RepoCommands
+      ...paletteNav(repoId).filter((n) => n.scope === 'global').map((n): Command => ({ id: n.id, title: n.title, group: 'Navigate', icon: n.icon, keywords: n.keywords, run: () => navigate(n.to) })),
       {
         id: 'view.theme',
         title: 'Toggle theme',
@@ -119,9 +118,7 @@ function RepoCommands({ repo }: { repo: string }) {
   const cmds = useMemo<Command[]>(() => {
     const inEditor = pathname.startsWith(repoPath(repo, '/workflows/'))
     const list: Command[] = [
-      { id: 'nav.board', title: 'Go to Board', group: 'Navigate', icon: KanbanSquareIcon, keywords: ['home', 'issues', 'kanban'], run: () => navigate(repoPath(repo)) },
-      { id: 'nav.workflows', title: 'Go to Workflows', group: 'Navigate', icon: WorkflowIcon, keywords: ['list', 'factories'], run: () => navigate(repoPath(repo, '/workflows')) },
-      { id: 'nav.settings', title: 'Go to Settings', group: 'Navigate', icon: SettingsIcon, keywords: ['runtime', 'health', 'doctor', 'limits', 'repo settings'], run: () => navigate(repoPath(repo, '/settings')) },
+      ...paletteNav(repo).filter((n) => n.scope === 'repo').map((n): Command => ({ id: n.id, title: n.title, group: 'Navigate', icon: n.icon, keywords: n.keywords, run: () => navigate(n.to) })),
       { id: 'runtime.sync', title: 'Sync now', group: 'Runtime', icon: RefreshCwIcon, keywords: ['github', 'refresh', 'issues'], run: () => syncNow() },
       {
         id: 'runtime.pause',

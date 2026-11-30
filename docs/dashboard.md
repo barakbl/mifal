@@ -83,7 +83,7 @@ this change have no PR state until sync or the merge manager next sees the PR, a
 ## Dashboard page (`/dashboard`)
 
 The page reads only `GET /api/dashboard` (`web/src/features/dashboard/`). Its whole view state lives in the URL, so reload,
-back and shared links restore it. A "Dashboard" item sits in the toolbar and the mobile tab bar; inside a repo it links to
+back and shared links restore it. A "Dashboard" item is a primary link in the header and a tab in the mobile tab bar (see [navigation.md](navigation.md)); inside a repo it links to
 `/dashboard?repo=<id>`, which shows as a removable chip.
 
 | URL param | Meaning |
@@ -105,7 +105,7 @@ for a failure). Clicking one opens the Merge section of the run page (`#merge`).
 list after the days.
 Clicking a bar opens the run drawer (a bottom sheet below `md`) with an Open run button to
 `/r/:repo/runs/:ticket/:seq`. Outside a repo the Dashboard item opens the unfiltered view.
-On `/dashboard` with exactly one `repo` param, the toolbar shows that repo's nav items. In the mobile tab bar, outside a repo, the Dashboard tab always opens the unfiltered view.
+On `/dashboard` with exactly one `repo` param, the header shows that repo's nav items. In the mobile tab bar, outside a repo, the Dashboard tab always opens the unfiltered view.
 
 ## Panels below the timeline
 

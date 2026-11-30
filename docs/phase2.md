@@ -485,7 +485,7 @@ Computed on the server (`mifal/board.py`) from the active factory:
 filters; drag & drop (`@dnd-kit`): Backlog → Ready, reorder within Ready, Failed → Ready (= retry from scratch). No
 drag to Backlog: use the card menu's Return to backlog (confirm only when it cancels a run; see docs/workflows.md
 "Moving cards"). Every other drag action also exists in the card's menu (and keyboard). Mobile: a scrollable row of column chips with counts + one column at a time (swipe). Live via SSE.
-Header: Board · Factories · Settings nav (mobile: bottom tab bar) and a runtime pill (● Running · 2 active /
+Header: Board · Dashboard · Knowledge · Follow-ups and a More menu (mobile: bottom tab bar with a More sheet; see docs/navigation.md) and a runtime pill (● Running · 2 active /
 ❚❚ Paused / ◐ External / ⚠ Setup needed) whose popover shows the active factory, repo, last sync, Sync now,
 Pause/Resume.
 

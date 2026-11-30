@@ -220,7 +220,7 @@ test.describe('board (desktop)', () => {
     }
     await page.goto(wp())
     await expect(page.getByTestId('column-backlog')).toBeVisible()
-    await run('Go to Settings')
+    await run('Go to Repo settings')
     await expect(page).toHaveURL(/\/r\/alpha\/settings$/)
     await run('Go to Board')
     await expect(page).toHaveURL(/\/r\/alpha\/w\/default$/)
@@ -251,7 +251,8 @@ test.describe('board (mobile)', () => {
     const last = (await page.getByTestId('column-backlog').boundingBox())!
     expect(last.y + last.height).toBeLessThanOrEqual((await bar.boundingBox())!.y + 1)
     expect(await noHorizontalScroll(page)).toBe(true)
-    await page.getByTestId('tab-workflows').tap()
+    await page.getByTestId('tab-more').tap()
+    await page.getByTestId('sheet-workflows').tap()
     await expect(page).toHaveURL(/\/workflows$/)
     await expect(page.getByTestId('mobile-tab-bar')).toBeVisible()
   })
