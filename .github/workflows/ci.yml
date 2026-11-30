@@ -178,5 +178,8 @@ jobs:
         run: |
           echo "needed jobs: $RESULTS"
           case " $RESULTS " in
+            *" skipped "*) echo "some jobs were skipped by the path filter (no server/** or web/** change)" ;;
+          esac
+          case " $RESULTS " in
             *" failure "*|*" cancelled "*) echo "a job failed or was cancelled"; exit 1 ;;
           esac

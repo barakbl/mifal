@@ -295,8 +295,8 @@ class CiRecovery:
             pr = await asyncio.to_thread(
                 hub.create_pr, branch, base, f"Quarantine flaky test {test_id}",
                 f"mifal quarantines `{test_id}`: it failed both attempts of the CI job twice in a week and passed on a "
-                "rerun of the same commit. The required `test` job skips tests marked `quarantine`; the `quarantine` "
-                "job runs them without blocking. See `docs/flaky-tests.md`.")
+                "rerun of the same commit. The required `test` job skips tests marked `quarantine`; the non-blocking "
+                "quarantine step of the `server (1)` CI job runs them. See `docs/flaky-tests.md`.")
             return pr.number
         except (GitError, GitHubError, OSError, ValueError) as exc:
             log.warning("merge: could not open the quarantine PR of %s: %s", test_id, exc)
