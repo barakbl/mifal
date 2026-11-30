@@ -1115,7 +1115,7 @@ MergeMethod = Literal["merge", "squash", "rebase"]
 MergeRule = Literal["auto", "review"]
 MergeOutcomeKind = Literal[
     "merged", "needs_review", "conflict", "resolving", "checks", "pending", "blocked", "behind", "draft", "unknown", "error",
-    "sha_mismatch", "merging", "merge_failed", "train",
+    "sha_mismatch", "merging", "merge_failed", "train", "base_red",
 ]
 
 
@@ -1155,6 +1155,25 @@ class MergeRules(BaseModel):
                 seen.add(login.lower())
                 out.append(login)
         return out
+
+
+class BaseHealth(BaseModel):
+    """The checks on the head commit of the base branch (docs/merge-stage.md, "Red main")."""
+
+    sha: str
+    short_sha: str
+    branch: str = ""
+    state: Literal["green", "running", "red", "none"]
+    #: merging into the base is paused (red and not overridden)
+    paused: bool = False
+    overridden: bool = False
+    checks_failed: list[str] = Field(default_factory=list)
+    run_id: int | None = None
+    run_url: str = ""
+
+
+class BaseHealthOverride(BaseModel):
+    sha: str
 
 
 class MergeOutcome(BaseModel):
@@ -1304,6 +1323,8 @@ class Board(BaseModel):
     deploys_paused: bool = False
     #: tests quarantined for over 7 days (docs/flaky-tests.md): the board shows a warning
     quarantine_overdue: int = 0
+    #: the base branch's checks, while the merge manager is on (None until they were read)
+    base_health: "BaseHealth | None" = None
 
 
 class IssueComment(BaseModel):

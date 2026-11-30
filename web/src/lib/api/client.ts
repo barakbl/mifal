@@ -186,6 +186,8 @@ export const api = {
     req<RunSummary>('POST', r(repo, `/runs/${ticket}/${seq}/cancel`)),
   runMerge: (repo: string, workflow: string, number?: number) =>
     req<MergeRunResult>('POST', r(repo, `/workflows/${workflow}/merge`), { number: number ?? null }),
+  overrideBaseHealth: (repo: string, workflow: string, sha: string) =>
+    req<Board>('POST', r(repo, `/workflows/${workflow}/base-health/override`), { sha }),
   setReviewed: (repo: string, n: number, reviewed: boolean) =>
     req<Board>('POST', r(repo, `/issues/${n}/reviewed`), { reviewed }),
   stackRetryBlocker: (repo: string, n: number) => req<RunSummary>('POST', r(repo, `/issues/${n}/stack/retry-blocker`)),

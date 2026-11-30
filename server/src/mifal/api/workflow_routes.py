@@ -16,7 +16,7 @@ from .. import board as board_mod
 from .. import checks, graph, templates
 from .. import home as home_mod
 from ..db import IssueRow
-from .. import merge_manager, prod_verify
+from .. import base_health, merge_manager, prod_verify
 from .. import settings as settings_mod
 from ..draft_chat import DraftChatError, run_draft_chat
 from ..grill import GrillError, run_finish, run_questions, run_research
@@ -28,6 +28,7 @@ from ..runtime.engine import ActivationFailed, WorkflowInactive
 from ..runtime.ports import GitHubError
 from ..runtime.status_comment import UMBRELLA_MARKER
 from ..schemas import (
+    BaseHealthOverride,
     MAX_NEW_ISSUE_TITLE,
     WORKFLOW_ID_PATTERN,
     ActivationError,
@@ -508,6 +509,26 @@ async def run_merge_manager(ctx: RepoContext, workflow_id: str, only: int | None
 @router.post("/workflows/{workflow_id}/merge")
 async def merge_workflow(workflow_id: WorkflowParam, body: MergeRequest, request: Request) -> MergeRunResult:
     return await run_merge_manager(ctx_of(request), workflow_id, body.number)
+
+
+@router.post("/workflows/{workflow_id}/base-health/override")
+async def override_base_health(workflow_id: WorkflowParam, body: BaseHealthOverride, request: Request) -> Board:
+    """"Merge anyway": lift the red-main pause for one base commit (docs/merge-stage.md). Returns the board."""
+    ctx = ctx_of(request)
+    runtime = _runtime(request)
+    ctx.workflows.meta(workflow_id)  # 404
+    if not merge_manager.enabled(ctx.project):
+        raise ApiError(409, merge_manager.OFF_MESSAGE, "merge_off")
+    try:
+        await asyncio.to_thread(base_health.override, ctx.engine, body.sha)
+    except base_health.NotRed as exc:
+        raise ApiError(409, str(exc), "base_not_red") from exc
+    logging.getLogger("mifal.merge").info("merge: a person lifted the pause for main at %s", body.sha[:7])
+    ctx.bus.board()
+    try:
+        return await asyncio.to_thread(board_mod.build_board, ctx.project, ctx.engine, runtime, workflow_id)
+    except WorkflowInactive as exc:
+        raise _inactive(exc) from exc
 
 
 def _inactive(exc: Exception) -> ApiError:

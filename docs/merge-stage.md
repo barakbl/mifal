@@ -187,6 +187,29 @@ reads the JUnit report of the run (artifact `server-junit`) and falls back to th
 - Flakes are recorded whatever the outcome, green runs included ("Retried and passed (recorded as flaky)" on the Checks
   step).
 
+## Red main: merging pauses
+
+CI also runs on every push to `main` (`docs/ci.md`). mifal reads the checks on the head commit of the base branch (the
+repo's default branch) with the same counted checks as for a PR head (`base_health.py`; the `quarantine` job is ignored).
+The state is **green**, **running**, **red** or **none** (the repo has no CI).
+
+- **Pause.** While the latest result is red, nothing merges into that base, by any path: the minute tick, Start merging,
+  Retry merge and the stage's final merge all stop at the same gate. A task without a stage gets the outcome `base_red`
+  and no stage starts. A stage that already runs **waits** ("Paused: main is red"): the wait timer does not run, it does
+  not release a merge to the board's turn, and it never fails because of the pause.
+- **No pause** while the checks on `main` are running or when there are none. One exception, stated as an assumption:
+  while the rerun mifal started for a red commit is still running, merging stays paused (otherwise merges would slip
+  through during the rerun). A failed GitHub read never pauses.
+- **One automatic rerun** per base commit when **Fix red CI automatically** (`auto_ci_recovery`) is on: the failed jobs
+  are rerun once through the same call as a PR's rerun, and the log says so ("main is red at abc1234 …; reran the failed
+  jobs once"). Still red: paused.
+- **Resume** happens by itself when a newer base commit is green or the rerun passed.
+- **Merge anyway** on the banner lifts the pause for that base commit only, after a confirmation (`POST
+  /workflows/{id}/base-health/override`). A newer red commit pauses again.
+- **Where it shows.** The board API carries `base_health` (the web never calls GitHub). Every board that merges into the
+  base shows the banner "Merging is paused: `test` failed on main (abc1234)", a link to the run and Merge anyway, on
+  desktop and phone. Cards say "Paused: main is red". The snapshot refreshes with the minute tick and the stage's polls.
+
 ## Stacked PRs
 
 A PR stacked on another sub-ticket's PR (docs/workflows.md, "Stacked umbrellas") is merged bottom-up. The merge manager does not start a stage for it while its base PR is open: the card shows `Waiting for #n to merge first (stacked)`, or `Blocker #n failed: the stack is paused`. When the base PR merged, mifal rebases the branch `--onto origin/<base> <old blocker head>`, pushes it, retargets the PR to the base branch and clears `stack_on` (the stack tick, once a minute and after a run or stage ends). From then on it is a normal PR: the stage, `_decide` and the merge rules apply as always. When a merge stage pushes a rebased blocker branch, the PRs stacked on it are restacked by the same tick.

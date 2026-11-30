@@ -59,6 +59,20 @@ export function useRetryMerge(workflow: string) {
   )
 }
 
+/** "Merge anyway" on the red-main banner: lifts the pause for that base commit and reloads the board. */
+export function useOverrideBaseHealth(workflow: string) {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (sha: string) => api.overrideBaseHealth(repo, workflow, sha),
+    onSuccess: () => toast.success('Merging resumes for this commit of main'),
+    onError: (e: Error) => toast.error('Could not lift the pause', { description: e.message }),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: qk.workflowBoard(repo, workflow) })
+    },
+  })
+}
+
 /** A task whose merge failed: its card offers Retry merge. */
 export function canRetryMerge(card: Pick<BoardCard, 'merge_state'>): boolean {
   return card.merge_state === 'merge_failed' || card.merge_state === 'sha_mismatch'
@@ -80,6 +94,7 @@ export const MERGE_OUTCOME: Record<MergeOutcomeKind, { label: string; tone: 'ok'
   merging: { label: 'Merging', tone: 'info' },
   merge_failed: { label: 'Merge failed', tone: 'fail' },
   train: { label: 'Waiting for the train', tone: 'muted' },
+  base_red: { label: 'Paused: main is red', tone: 'warn' },
 }
 
 /** Pill classes per outcome tone: the card badge and the dialog's outcome rows share them. */

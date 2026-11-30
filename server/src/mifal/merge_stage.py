@@ -836,6 +836,11 @@ class MergeStage:
                 await asyncio.to_thread(mm._announce, hub, outcome)
                 await self._succeed(outcome)
                 return
+            if kind == "base_red":  # main is red: wait without the timer and without holding the board's turn
+                self._release_turn()
+                self._step("Merge", "running", outcome.detail)
+                await asyncio.sleep(mm._WAIT_INTERVAL_S)
+                continue
             grace = self.pushed_at is not None and time.monotonic() - self.pushed_at < PUSH_GRACE_S
             if kind in ("pending", "unknown") or (kind in ("blocked", "conflict", "behind") and grace):
                 await self._note_progress(wait, expected, outcome.detail)

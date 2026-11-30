@@ -4,11 +4,16 @@ import { CompassIcon, LoaderCircleIcon, PauseIcon, PlayIcon, TriangleAlertIcon, 
 import { toast } from 'sonner'
 import { Link } from 'react-router'
 import { Button } from '@/components/ui/button'
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import { usePauseResume } from '@/hooks/use-runtime'
 import { api, qk } from '@/lib/api/client'
-import type { RuntimeStatus, SetupNeed } from '@/lib/api/types'
+import type { BaseHealth, RuntimeStatus, SetupNeed } from '@/lib/api/types'
 import { repoPath, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
+import { useOverrideBaseHealth } from './merge'
 
 export const SETUP_COPY: Record<SetupNeed, string> = {
   no_active_workflow: 'No workflow is active yet.',
@@ -122,12 +127,64 @@ export function QuarantineBanner({ overdue }: { overdue: number }) {
   )
 }
 
+/** "Merging is paused: `test` failed on main (abc1234)": the base branch is red, so the merge manager merges nothing. The
+ * text is always visible (no hover); "Merge anyway" lifts the pause for this commit only, after a confirmation. */
+export function BaseRedBanner({ health, workflow }: { health: BaseHealth | null | undefined; workflow: string }) {
+  const [confirm, setConfirm] = useState(false)
+  const override = useOverrideBaseHealth(workflow)
+  if (!health || !health.paused) return null
+  const what = health.checks_failed.length ? health.checks_failed.map((n) => `\`${n}\``).join(', ') : 'CI'
+  const branch = health.branch || 'main'
+  return (
+    <div data-testid="base-red-banner" className="flex flex-col gap-2">
+      <Banner
+        tone="warn"
+        icon={<TriangleAlertIcon className="size-4" />}
+        action={
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            {health.run_url && (
+              <a href={health.run_url} target="_blank" rel="noopener noreferrer" className="text-sm font-medium underline underline-offset-4" data-testid="base-red-run">
+                View run on GitHub
+              </a>
+            )}
+            <Button size="sm" variant="outline" className="max-md:h-9" disabled={override.isPending} onClick={() => setConfirm(true)} data-testid="base-red-override">
+              Merge anyway
+            </Button>
+          </div>
+        }
+      >
+        <strong className="font-medium break-words">Merging is paused: {what} failed on {branch} ({health.short_sha})</strong>{' '}
+        <span className="text-muted-foreground">Waiting tasks resume when {branch} is green again.</span>
+      </Banner>
+      <AlertDialog open={confirm} onOpenChange={setConfirm}>
+        <AlertDialogContent data-testid="base-red-confirm">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Merge while {branch} is red?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {branch} ({health.short_sha}) fails CI. Pull requests will merge onto it anyway, until a newer commit of {branch} fails.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" data-testid="base-red-confirm-go" onClick={() => override.mutate(health.sha)}>
+              Merge anyway
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  )
+}
+
 /** Paused, sync error, setup, verify and quarantine banners above the board. `no_active_workflow` is handled by onboarding. */
-export function BoardBanners({ runtime, quarantineOverdue = 0 }: { runtime: RuntimeStatus; quarantineOverdue?: number }) {
+export function BoardBanners({ runtime, quarantineOverdue = 0, baseHealth, workflow = 'default' }: {
+  runtime: RuntimeStatus; quarantineOverdue?: number; baseHealth?: BaseHealth | null; workflow?: string
+}) {
   return (
     <>
       <RuntimeBanners runtime={runtime} />
       <VerifyBanner runtime={runtime} />
+      <BaseRedBanner health={baseHealth} workflow={workflow} />
       <QuarantineBanner overdue={quarantineOverdue} />
     </>
   )
