@@ -36,6 +36,7 @@ from ..runtime.engine import (
     RecoveryRefused,
     WorkflowInactive,
 )
+from ..workflows import WorkflowNotFound
 from ..runtime.paths import (
     AGENTS_DIR,
     ARTIFACT_MEDIA,
@@ -335,6 +336,8 @@ async def refuse_stale(ctx: Any, runtime: Any, number: int, workflow: str, expec
         board = await asyncio.to_thread(board_mod.build_board, ctx.project, ctx.engine, runtime, workflow)
     except WorkflowInactive as exc:
         raise ApiError(409, str(exc), "workflow_inactive") from exc
+    except WorkflowNotFound as exc:
+        raise HTTPException(404, f"workflow {workflow} not found") from exc
     card = next((c for c in board.cards if c.number == number), None)
     seq = (card.run.seq if card is not None and card.run is not None else 0)
     if card is None or card.column != expect.column or seq != (expect.run_seq or 0):
