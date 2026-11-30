@@ -234,8 +234,8 @@ export interface FeedbackRef { kind?: 'review' | 'conflict'; pr_number: number; 
 // ---- phase 5: planner / research / review (docs/research-review.md) ----
 export type RiskLevel = 'low' | 'medium' | 'high'
 export type PlannerNext = 'code' | 'research' | 'ask' | 'deep'
-/** environment: phase 6 (docs/repo-knowledge.md §6) */
-export type ReviewKind = 'questions' | 'verify' | 'approval' | 'environment'
+/** environment: phase 6 (docs/repo-knowledge.md §6); ticket_changed: the issue's acceptance criteria changed during the run (#205) */
+export type ReviewKind = 'questions' | 'verify' | 'approval' | 'environment' | 'ticket_changed'
 export const MAX_PLANNER_QUESTIONS = 10
 export interface Risk { level: RiskLevel; note: string }
 export interface PlannerOutput {
@@ -271,6 +271,8 @@ export interface StepReview {
   target?: string | null
   diagnosis_md?: string | null
   env_needed?: string[]
+  /** kind ticket_changed: what changed in the issue, as markdown; the answer is one of TICKET_CHANGED_CHOICES */
+  change_md?: string
 }
 export interface AnswerReviewRequest { answers: string[]; note: string }
 export interface CloseReviewRequest { note: string }

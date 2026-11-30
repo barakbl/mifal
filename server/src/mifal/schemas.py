@@ -524,7 +524,7 @@ class EnvCandidate(BaseModel):
 RiskLevel = Literal["low", "medium", "high"]
 #: deep: the deep-research planner hands the topic to one long investigation (an `deep` edge, see docs/research-workflow.md)
 PlannerNext = Literal["code", "research", "ask", "deep"]
-ReviewKind = Literal["questions", "verify", "approval", "environment"]  # environment: phase 6 §6
+ReviewKind = Literal["questions", "verify", "approval", "environment", "ticket_changed"]  # environment: phase 6 §6; ticket_changed: #205
 MAX_PLANNER_QUESTIONS = 10
 
 
@@ -593,6 +593,9 @@ class StepReview(BaseModel):
     target: str | None = None
     diagnosis_md: str | None = None
     env_needed: list[str] = Field(default_factory=list)
+    #: kind ticket_changed: the activations held back (the reviewers) and what changed, as markdown
+    held: list[Activation] = Field(default_factory=list)
+    change_md: str = ""
     #: link to the review comment on GitHub ("Reply on GitHub instead"); computed when served, never stored
     comment_url: str | None = None
 

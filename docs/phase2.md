@@ -190,6 +190,29 @@ yet started (join arrivals are re-queued the same way). Retry counters are repla
 $5 cost and 2 h wall clock. The per-step SDK `max_budget_usd` = remaining run budget. Limit hits produce
 `error.reason = "limit:agent_timeout" | "limit:agent_turns" | "limit:check_timeout" | "limit:run_cost" | "limit:run_duration"`.
 
+### Issue changes during a run
+
+The brief's issue section comes from the snapshot (`issue.json`) taken when the run starts. A person can edit the
+issue or comment while the run goes, so the executor checks before it starts an agent step (planner, Coder, reviewers):
+
+- **Cadence.** It reads the issue from GitHub (`get_issue`) at most once a minute per run (`ExecEnv.issue_check_s`,
+  60 s; the run's start counts as a read). Tests set `Runtime.issue_check_s = 0` and a fake `issue_clock`.
+  A failed read is logged and skipped; it never fails the run.
+- **What counts.** A different issue **body**, or a **comment** that is new or was edited and does not contain a
+  `<!-- mifal:` marker. mifal's own comments, label changes, the title and `updated_at` never count.
+- **What happens.** The in-memory snapshot and `issue.json` are refreshed, so the brief's issue section shows the new
+  text. The steps admitted in that pass also get a section **"The issue changed during this run"** with the body diff
+  and the new comments, and a line saying the new text replaces the earlier version. Later steps see only the
+  refreshed issue section.
+- **Acceptance criteria.** If the `## Acceptance criteria` section changes after the Coder started (ticking a box is
+  no change), the run does not start the reviewers. It parks in a User review **"Ticket changed"** (`kind:
+  ticket_changed`; the held reviewer activations are stored in `review.json`). The answer is one of:
+  **re-plan** (the planner runs again with the change section, then the Coder and the checks), **continue with the new
+  text** (the reviewers run and get the change section), or **ignore** (the reviewers run without it). Either way the
+  reviewers judge against the current text, and the same change does not ask twice. A reply on GitHub is mapped to a
+  choice by its first choice word (`re-plan`, `ignore`, `continue`); other text means continue.
+- **Resume.** A resumed run reloads `issue.json` as its baseline; changes made while it was down are not reported.
+
 ## 6. Agents
 
 `SdkAgentRunner` (`runtime/agent_sdk.py`) uses `claude_agent_sdk.ClaudeSDKClient` with `ClaudeAgentOptions`:

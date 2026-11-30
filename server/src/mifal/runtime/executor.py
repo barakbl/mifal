@@ -132,7 +132,9 @@ from .ports import (
     GitHubError,
     Ports,
 )
-from .redact import Redactor, allowed_values
+from .issue_watch import criteria_of, diff_issue, render_change_md
+from .redact import Redactor, allowed_values, project_redactor
+from ..util import atomic_write
 from .roles import (
     EXPLORER_SCHEMA,
     DIAGNOSIS_MIN,
@@ -291,6 +293,9 @@ class ExecEnv:
     comment_debounce_s: float = 5.0
     watch_interval_s: float = 1.0
     pause_poll_s: float = 0.1
+    #: issue #205: the issue on GitHub is read before an agent step at most this often per run (0 = every step)
+    issue_check_s: float = 60.0
+    issue_clock: Callable[[], float] = time.monotonic
     #: serialises operations that mutate the shared repository (worktree add, fetch, push): git locks `.git/config`
     git_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     #: phase 6: the runtime's `BaselineService` (None: no baselines) and `Runtime.maybe_reverify(git_fetched)`
@@ -402,6 +407,14 @@ class RunExecutor:
         self._feedback: FeedbackBrief | None = None
         self._conflict_files: list[str] | None = None
         self._issue: GhIssueDetail | None = None
+        #: issue #205: when the issue was last read (or loaded), the issue and its criteria as the Coder last saw them
+        self._issue_checked_at: float | None = None
+        self._coder_issue: GhIssueDetail | None = None
+        self._coder_criteria: str | None = None
+        #: node id -> the "issue changed" markdown for the next step of that node (after a continue or a re-plan)
+        self._node_change: dict[str, str] = {}
+        #: step id -> the "issue changed" markdown its brief carries
+        self._step_change: dict[str, str] = {}
         #: step ids that ended `skipped` (no script for the check kind)
         self._skipped: set[str] = set()
         #: failed check step id -> (target, failed step, reason, output tail) of its environment problem (handled after the step ends)
@@ -678,6 +691,9 @@ class RunExecutor:
             if r.waiting_step == step.id:
                 r.waiting_step = None
             self._finish_step(step, "succeeded")
+            if review.kind == "ticket_changed":  # the held reviewers go on, or the planner starts again
+                self._answer_ticket_changed(step, review)
+                continue
             if review.kind == "environment":  # run the target again; never traverse an edge
                 if review.target == SETUP_TARGET:
                     self._force_setup = True
@@ -709,6 +725,10 @@ class RunExecutor:
             )
         except (OSError, ValueError):
             self._issue = None
+        self._issue_checked_at = self.env.issue_clock()
+        if self._issue is not None and any(s.role == "coder" for s in self.record.steps):  # a resumed run
+            self._coder_issue = self._issue
+            self._coder_criteria = criteria_of(self._issue.body)
 
     # ---- labels ----------------------------------------------------------------------------
 
@@ -798,7 +818,7 @@ class RunExecutor:
         r, env = self.record, self.env
         while self._abort is None:
             if r.frontier and not env.is_paused():
-                self._admit_all()
+                await self._admit_all()
             if not self._tasks:
                 if not r.frontier:
                     break
@@ -830,14 +850,107 @@ class RunExecutor:
             await asyncio.gather(*self._tasks, return_exceptions=True)
         self._tasks.clear()
 
-    def _admit_all(self) -> None:
+    async def _admit_all(self) -> None:
         r = self.record
+        change = ""
+        if any(self._agent_node(a) is not None for a in r.frontier):
+            change = await self._issue_gate()
         acts, r.frontier = list(r.frontier), []
+        held = await self._held_for_criteria(acts, change)
+        if held:
+            acts = [a for a in acts if not any(a is h for h in held)]
         for act in acts:
             step = self._admit_join(act) if self._is_join(act) else self._begin_step(act)
             if step is not None:
+                node = self._agent_node(act)
+                if node is not None:
+                    carried = self._node_change.pop(node.id, "")
+                    if change or carried:
+                        self._step_change[step.id] = "\n\n".join(x for x in (carried, change) if x)
+                    if self._role_of(node) == "coder":
+                        self._coder_issue = self._issue
+                        self._coder_criteria = criteria_of(self._issue.body) if self._issue else None
                 task = asyncio.create_task(self._run_step(step))
                 self._tasks.add(task)
+        self._save()
+
+    # ---- issue changes during the run (issue #205) -----------------------------------------
+
+    def _agent_node(self, act: Activation) -> AgentNode | None:
+        node = self.graph.nodes.get(act.node_id) if self.graph is not None else None
+        return node if isinstance(node, AgentNode) else None
+
+    def _role_of(self, node: AgentNode) -> str:
+        assert self.workflow is not None
+        meta = load_agent_meta(self.env.project, node.agent) if node.agent else None
+        return resolve_role(node, self.workflow, meta)
+
+    async def _issue_gate(self) -> str:
+        """Before agent steps start: read the issue (at most once per `issue_check_s`); if a person changed the body
+        or commented, refresh the snapshot and return the markdown of what changed ("" = nothing). Never fails the run."""
+        r, env, hub = self.record, self.env, self.env.ports.github
+        if hub is None or r.issue is None or r.kind in ("explore", "review") or self._issue is None:
+            return ""
+        now = env.issue_clock()
+        if self._issue_checked_at is not None and now - self._issue_checked_at < env.issue_check_s:
+            return ""
+        self._issue_checked_at = now
+        try:
+            detail = await asyncio.to_thread(hub.get_issue, r.issue.number)
+            text = project_redactor(env.project).text(detail.model_dump_json(indent=1))
+            fresh = GhIssueDetail.model_validate_json(text)
+        except (GitHubError, ValueError) as exc:
+            log.info("could not check issue #%s for changes: %s", r.issue.number, exc)
+            return ""
+        change = diff_issue(self._issue, fresh)
+        if change is None:
+            return ""
+        self._issue = fresh
+        try:
+            atomic_write(self.paths.issue_json(r.ticket), text)
+        except OSError as exc:
+            log.warning("could not save the changed issue: %s", exc)
+        self._event("info", "The issue changed during the run: the next steps see the new text")
+        return render_change_md(change)
+
+    async def _held_for_criteria(self, acts: list[Activation], change: str) -> list[Activation]:
+        """The acceptance criteria changed after the Coder started: hold the reviewers and ask (User review)."""
+        issue = self._issue
+        if issue is None or self._coder_issue is None or self.workflow is None:
+            return []
+        now = criteria_of(issue.body)
+        if now is None or now == self._coder_criteria:
+            return []
+        held = [a for a in acts if (n := self._agent_node(a)) is not None and self._role_of(n) == "reviewer"]
+        if not held:
+            return []
+        diff = diff_issue(self._coder_issue, issue)
+        md = render_change_md(diff) if diff is not None else change
+        step = self._new_step(
+            Activation(node_id=held[0].node_id, parents=list(held[0].parents)), ("review", "Ticket changed", None, None)
+        )
+        review = StepReview(kind="ticket_changed", held=[a.model_copy() for a in held], change_md=md)
+        await self._wait_for_answer(step, review, render_review_md(review, None))
+        return held
+
+    def _answer_ticket_changed(self, step: StepRecord, review: StepReview) -> None:
+        """re-plan: the planner runs again with the change; continue: the held reviewers go on and see the change;
+        ignore: they go on without it. Either way the criteria now in the issue are the ones judged against."""
+        answer = (review.answers[0] if review.answers else "").strip().lower()
+        r = self.record
+        if answer == "replan":
+            planner = next((s for s in sorted(r.steps, key=lambda s: s.index) if s.role == "planner"), None)
+            if planner is not None:
+                self._node_change[planner.node_id] = review.change_md
+                r.frontier.append(Activation(node_id=planner.node_id, parents=[step.id]))
+                self._save()
+                return
+        if self._issue is not None:
+            self._coder_issue, self._coder_criteria = self._issue, criteria_of(self._issue.body)
+        for act in review.held:
+            if answer != "ignore" and (node := self._agent_node(act)) is not None and review.change_md:
+                self._node_change[node.id] = review.change_md
+            r.frontier.append(act)
         self._save()
 
     def _is_join(self, act: Activation) -> bool:
@@ -1453,7 +1566,7 @@ class RunExecutor:
         brief = build_brief(BriefContext(
             project=env.project, run=r, run_dir=self.run_dir, workflow=self.workflow, node=node, step=step, role=role,
             agent_body=meta.body if meta else "", issue=self._issue, worktree=self.worktree, reason=reason,
-            findings=findings, feedback=self._feedback_brief(),
+            issue_change=self._step_change.pop(step.id, ""), findings=findings, feedback=self._feedback_brief(),
             planner_options=options, research_left=research_left, max_research=max_research, plan_path=plan_path,
             review_diff=review_diff, previous_findings=self._previous_findings(step) if role == "reviewer" else [],
             failure_notes=failure_notes, **plan_ctx, **brain_ctx,

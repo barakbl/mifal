@@ -165,6 +165,7 @@ _REVIEW_HEADINGS = {
     "verify": "mifal could not find anything to change — please verify the task",
     "approval": "mifal is waiting for your review",
     "environment": "mifal hit an environment problem and needs your help",
+    "ticket_changed": "the ticket changed while it ran",
 }
 
 
