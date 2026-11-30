@@ -362,19 +362,83 @@ def test_the_quarantine_job_report_feeds_the_release_streak(live, waits, monkeyp
 # ---- CI workflow -------------------------------------------------------------------------------------------------
 
 
-def test_ci_retries_server_tests_and_runs_quarantined_ones_apart():
+def ci_workflow() -> dict:
     import yaml
 
-    wf = yaml.safe_load((Path(__file__).resolve().parents[2] / ".github" / "workflows" / "ci.yml").read_text())
-    steps = {s.get("name"): s for s in wf["jobs"]["test"]["steps"]}
-    server = steps["Server tests"]["run"]
-    assert "--reruns 1" in server and "--reruns-delay 1" in server and "-n auto" in server
-    assert '-m "not quarantine"' in server and "--junitxml" in server
+    return yaml.safe_load((Path(__file__).resolve().parents[2] / ".github" / "workflows" / "ci.yml").read_text())
+
+
+def test_ci_shards_server_tests_and_runs_quarantined_ones_in_shard_one():
+    wf = ci_workflow()
+    assert "quarantine" not in wf["jobs"]
+    server = wf["jobs"]["server"]
+    assert server["strategy"]["matrix"]["shard"] == [1, 2, 3, 4]
+    steps = {s.get("name"): s for s in server["steps"]}
+    run = steps["Server tests"]["run"]
+    assert "--reruns 1" in run and "--reruns-delay 1" in run and "-n auto" in run
+    assert '-m "not quarantine"' in run and "--shard ${{ matrix.shard }}/4" in run and "--junitxml" in run
     assert "actions/upload-artifact" in steps["Upload the JUnit report"]["uses"]
-    assert steps["Upload the JUnit report"]["with"]["name"] == merge_ci.TEST_REPORT
-    assert "--reruns" not in steps["Web tests"]["run"]  # web tests are not retried
-    quarantine = wf["jobs"]["quarantine"]
-    assert quarantine["continue-on-error"] is True
-    run = " ".join(s.get("run", "") for s in quarantine["steps"])
-    assert "-m quarantine" in run
-    assert any(s.get("with", {}).get("name") == merge_ci.QUARANTINE_REPORT for s in quarantine["steps"])
+    quarantine = steps["Quarantined server tests"]
+    assert quarantine["continue-on-error"] is True and "-m quarantine" in quarantine["run"]
+    assert quarantine["if"] == "matrix.shard == 1"
+    assert steps["Upload the quarantine report"]["with"]["name"] == merge_ci.QUARANTINE_REPORT
+    assert "--reruns" not in " ".join(s.get("run", "") for s in wf["jobs"]["web"]["steps"])  # web tests: no retries
+
+
+def test_the_aggregate_test_job_keeps_its_name_and_needs_every_job():
+    wf = ci_workflow()
+    test = wf["jobs"]["test"]
+    assert test["name"] == "test" and wf["jobs"]["lint"]["name"] == "lint"
+    assert set(test["needs"]) == {"changes", "server", "web"} and test["if"] == "always()"
+    upload = next(s for s in test["steps"] if s.get("with", {}).get("name") == merge_ci.TEST_REPORT)
+    assert "actions/upload-artifact" in upload["uses"]
+
+
+SHARD_1 = (DATA / "junit_shard_1.xml").read_text()  # test_race failed once, then passed (a flake)
+SHARD_2 = (DATA / "junit_shard_2.xml").read_text()  # test_bad failed
+
+
+def merged_report(shard_2: str = SHARD_2) -> str:
+    from xml.etree import ElementTree as ET
+
+    root = ET.Element("testsuites")
+    for xml in (SHARD_1, shard_2):
+        root.extend(ET.fromstring(xml).iter("testsuite"))
+    return ET.tostring(root, encoding="unicode")
+
+
+def sharded_checks(state: str, red_check: str | None = None) -> list[GhCheck]:
+    names = [*(f"server ({i})" for i in range(1, 5)), "web (1)", "web (2)", "changes", "lint", "test"]
+    return [GhCheck(name=n, state="failure" if n == red_check else state, url=url(950)) for n in names]
+
+
+def test_a_merged_multi_shard_report_records_the_flake_of_one_shard(live, waits):
+    pr = running(live, 95, 950, merged_report(SHARD_2.replace("<failure", "<skipped").replace("</failure>", "</skipped>")))
+    fake(live).set_checks(sha_of(live, pr), sharded_checks("pending"))
+    start(live, 95)
+    fake(live).set_checks(sha_of(live, pr), sharded_checks("success"))
+    set_state(live, pr, "clean")
+    wait_for_stages(live)
+    assert fake(live).get_pr(pr).state == "merged"
+    row = flaky.get(engine(live), TEST_RACE)
+    assert row is not None and row.count == 1  # the retried case of shard 1 is in the merged report
+    assert flaky.get(engine(live), BAD.replace("test_b", "test_b")) is None  # a skipped case is not a flake
+
+
+def test_a_red_shard_without_a_failing_test_reruns_the_failed_jobs(live, waits):
+    pr = running(live, 97, 970, merged_report(SHARD_2.replace("<failure", "<skipped").replace("</failure>", "</skipped>")))
+    fake(live).set_checks(sha_of(live, pr), sharded_checks("pending"))
+    start(live, 97)
+    fake(live).set_checks(sha_of(live, pr), sharded_checks("success", red_check="server (3)"))
+    assert eventually(lambda: fake(live)._state.reruns == [950], seen=lambda: stage_of(live, 97))
+
+
+def test_skipped_path_filtered_checks_count_as_success(live, waits):
+    pr = running(live, 96, 960, GREEN_RETRY)
+    fake(live).set_checks(sha_of(live, pr), [GhCheck(name="web (1)", state="success"), GhCheck(name="web (2)", state="success"),
+                                              GhCheck(name="server (1)", state="success"), GhCheck(name="test", state="success"),
+                                              GhCheck(name="lint", state="success")])
+    set_state(live, pr, "clean")
+    start(live, 96)
+    wait_for_stages(live)
+    assert fake(live).get_pr(pr).state == "merged"

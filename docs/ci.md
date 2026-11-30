@@ -5,8 +5,16 @@
 | Job | Runs | Locally |
 |---|---|---|
 | `lint` | web lint and typecheck | `cd web && npm run lint && npm run typecheck` |
-| `test` | server pytest (one in-job retry, `-m "not quarantine"`, JUnit artifact `server-junit`), web vitest | `cd server && env -u MIFAL_BIND_HOST uv run pytest -q -n auto`, then `cd web && npm test` |
-| `quarantine` | the tests marked `@pytest.mark.quarantine` (`continue-on-error`, not required; artifact `quarantine-junit`) | `cd server && uv run pytest -m quarantine` |
+| `changes` | which of `server/` and `web/` a pull request touches (`git diff` against the base). A change to `ci.yml` or `scripts/` counts as both; anything but a pull request runs everything | |
+| `server (1)`..`server (4)` | one fourth of the server test files each (`pytest --shard I/N`, `-n auto`, one in-job retry, `-m "not quarantine"`); artifact `server-junit-shard-I`. Shard 1 also checks that every test is in exactly one shard (`scripts/check_shards.py`) and runs the quarantined tests as a non-blocking step (artifact `quarantine-junit`). Skipped when no `server/**` file changed; then the quarantine step is skipped too and no `quarantine-junit` is uploaded | `cd server && env -u MIFAL_BIND_HOST uv run pytest -q -n auto --shard 2/4` (omit `--shard` for everything) |
+| `web (1)`, `web (2)` | vitest, half of the test files each (`--shard=I/2`). Skipped when no `web/**` file changed | `cd web && npm test` |
+| `test` | the aggregate, always runs: merges the shard reports into the one artifact `server-junit` (`scripts/merge_junit.py`; retried cases are kept) and fails when any job it needs failed or was cancelled. A job skipped by a path filter passes | |
+
+Shards split the test **files** by a stable hash of the file name (`server/tests/shard.py`), so no durations file has
+to be kept up to date. If shards get unbalanced, switch to recorded durations (pytest-split). `test` is the one
+required check for the tests; `server (N)`, `web (N)` and `changes` are not required. "Re-run failed jobs" reruns
+only the failed shards and `test`; the other shards' reports stay from the earlier attempt, so the merged report stays
+complete.
 
 Server tests retry once inside CI (`--reruns 1`); local runs and mifal's Tests step do not. mifal reads the JUnit
 report and records every retried test as a flake (`docs/flaky-tests.md`). Web tests have no retries.

@@ -586,7 +586,7 @@ def test_a_failed_check_is_named_and_wins_over_a_running_one(live):
 
 
 def test_a_red_quarantine_job_never_blocks_the_merge(live, waits):
-    """The `quarantine` job may fail (it is not required): `unstable` with only it red still merges."""
+    """The quarantine step of `server (1)` may fail (it is not required): `unstable` with only it red still merges."""
     pr = seed(live, 77, "low")
     fake(live).set_checks(sha_of(live, pr), [GhCheck(name="test", state="success"), GhCheck(name="quarantine", state="failure")])
     set_state(live, pr, "unstable")

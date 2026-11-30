@@ -26,6 +26,27 @@ from api_helpers import app_client
 from mifal import home as home_mod
 from mifal.config import Project, load_project
 from mifal.initialize import seed_repo
+from shard import parse_shard, shard_of
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption("--shard", default=None, metavar="I/N",
+                     help="run only the test files of shard I of N (stable hash of the file name; CI splits the suite)")
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    value = config.getoption("--shard")
+    if value is None:
+        return
+    try:
+        index, total = parse_shard(value)
+    except ValueError as exc:
+        raise pytest.UsageError(str(exc)) from exc
+    keep = [i for i in items if shard_of(i.nodeid.split("::")[0], total) == index]
+    dropped = [i for i in items if i not in set(keep)]
+    if dropped:
+        config.hook.pytest_deselected(items=dropped)
+    items[:] = keep
 
 
 @pytest.fixture(autouse=True)
