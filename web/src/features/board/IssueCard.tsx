@@ -144,6 +144,14 @@ function Branches({ branches }: { branches: BranchStatus[] }) {
   )
 }
 
+// Each explanation is on the card as text (a `title` alone never shows on a touch screen or by keyboard).
+const NEEDS_WORKFLOW_TITLE = 'It carries a trigger label, but no workflow could be chosen. Send it to Ready on a workflow.'
+const NEEDS_WORKFLOW_HINT = 'No workflow chosen yet. Send it to Ready on a workflow.'
+const UMBRELLA_TITLE = 'An umbrella never runs. Move it to Ready to queue its sub-tickets.'
+const UMBRELLA_TRACKING_TITLE = 'An umbrella never runs. Its sub-tickets are queued; it closes with a summary when all are closed.'
+const UMBRELLA_HINT = 'Never runs. Move it to Ready to queue its sub-tickets.'
+const UMBRELLA_TRACKING_HINT = 'Never runs. Closes with a summary when all sub-tickets are closed.'
+
 interface IssueCardViewProps {
   card: BoardCard
   column: BoardColumn | undefined
@@ -166,7 +174,15 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
   const review = run?.review ?? null
   const canDrag = ctx.dnd && isDraggable(column)
   const feedback = run?.kind === 'feedback' || card.feedback_pending
-  const open = () => ctx.openCard(card.number, run && run.kind !== 'explore' ? { ticket: run.ticket, seq: run.seq } : null)
+  const mergeFailed = card.merge_state === 'merge_failed' || card.merge_state === 'sha_mismatch'
+  const open = () => {
+    if (mergeFailed && card.merge_run_seq != null) {
+      // the run that owns the failed merge stage, at its Merge section
+      ctx.openCard(card.number, { ticket: String(card.number), seq: card.merge_run_seq }, '#merge')
+    } else {
+      ctx.openCard(card.number, run && run.kind !== 'explore' ? { ticket: run.ticket, seq: run.seq } : null)
+    }
+  }
 
   return (
     <div
@@ -203,7 +219,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
           {card.needs_workflow && (
             <span
               data-testid={`needs-workflow-${card.number}`}
-              title="It carries a trigger label, but no workflow could be chosen. Send it to Ready on a workflow."
+              title={NEEDS_WORKFLOW_TITLE}
               className="inline-flex items-center gap-1 rounded-full bg-status-warn/12 px-1.5 py-px text-[11px] font-medium text-status-warn ring-1 ring-status-warn/25 ring-inset"
             >
               <CircleHelpIcon className="size-3" aria-hidden /> needs a workflow
@@ -248,6 +264,11 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
           )}
         </span>
         <span className="line-clamp-2 text-[13px] leading-[1.35] font-medium break-words text-card-foreground max-md:pr-8">{card.title}</span>
+        {card.needs_workflow && (
+          <span data-testid={`needs-workflow-hint-${card.number}`} className="text-[11px] leading-[1.35] text-muted-foreground">
+            {NEEDS_WORKFLOW_HINT}
+          </span>
+        )}
         {(card.merge_state === 'base_red' || (card.merge_state === 'merging' && card.merge_detail?.includes('Paused: main is red'))) && (
           <span data-testid={`merge-paused-${card.number}`} className="text-[12px] leading-[1.35] break-words text-status-warn">
             Paused: main is red
@@ -258,11 +279,21 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
             {card.merge_detail}
           </span>
         )}
-        {(card.merge_state === 'merge_failed' || card.merge_state === 'sha_mismatch') && card.merge_detail && (
+        {card.merge_state === 'merging' && card.merge_detail && !card.merge_detail.includes('Paused: main is red') && (
+          <span data-testid={`merge-wait-${card.number}`} className="line-clamp-2 text-[12px] leading-[1.35] break-words text-muted-foreground">
+            {card.merge_detail}
+          </span>
+        )}
+        {mergeFailed && (card.merge_summary ?? card.merge_detail) && (
           <span
             data-testid={`merge-detail-${card.number}`}
-            className="line-clamp-3 text-[12px] leading-[1.35] break-words text-status-fail"
+            className="line-clamp-2 text-[12px] leading-[1.35] break-words text-status-fail"
           >
+            {card.merge_summary ?? card.merge_detail}
+          </span>
+        )}
+        {card.merge_state === 'pending' && card.merge_detail && (
+          <span data-testid={`merge-wait-${card.number}`} className="line-clamp-2 text-[12px] leading-[1.35] break-words text-status-warn">
             {card.merge_detail}
           </span>
         )}
@@ -314,13 +345,16 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
         {card.umbrella && (
           <span
             data-testid={`umbrella-${card.number}`}
-            title={card.tracking
-              ? 'An umbrella never runs. Its sub-tickets are queued; it closes with a summary when all are closed.'
-              : 'An umbrella never runs. Move it to Ready to queue its sub-tickets.'}
+            title={card.tracking ? UMBRELLA_TRACKING_TITLE : UMBRELLA_TITLE}
             className="inline-flex w-fit items-center gap-1 rounded-full bg-brand/10 px-1.5 py-px text-[11px] font-medium text-brand ring-1 ring-brand/20 ring-inset"
           >
             <LayersIcon className="size-3" aria-hidden />
             {card.tracking ? `Tracking ${card.sub_done ?? 0}/${card.sub_total ?? 0}` : 'Umbrella'}
+          </span>
+        )}
+        {card.umbrella && (
+          <span data-testid={`umbrella-hint-${card.number}`} className="text-[11px] leading-[1.35] text-muted-foreground">
+            {card.tracking ? UMBRELLA_TRACKING_HINT : UMBRELLA_HINT}
           </span>
         )}
         {card.dependency_loop && (

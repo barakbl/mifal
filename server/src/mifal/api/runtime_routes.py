@@ -286,7 +286,13 @@ async def get_issue(number: IssueParam, request: Request) -> IssueDetail:
         cached = _issue_from_cache(_engine(request), number)
         detail.blocked_by = cached.blocked_by if cached else []
     _fill_umbrella(detail, runtime, _engine(request), _project(request))
+    detail.merge_summary = _issue_merge_summary(_engine(request), number)
     return detail
+
+
+def _issue_merge_summary(engine: Engine, number: int) -> str | None:
+    state = merge_manager.merge_states(engine).get(number)
+    return board_mod._merge_summary(merge_manager.stage_records(engine).get(number), state)
 
 
 def _fill_umbrella(detail: IssueDetail, runtime: Any, engine: Engine, project: Project) -> None:

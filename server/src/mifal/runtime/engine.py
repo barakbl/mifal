@@ -711,6 +711,10 @@ class Runtime:
             message = f"Queued run {seq}, resuming run {resume.seq} at step {plan.failed.id}"  # type: ignore[union-attr]
         append_event(self.paths, ticket, seq, "run.created", message, reset=reset, replace_ok=replace_ok)
         self.index.upsert(record)
+        if kind in ("issue", "feedback") and ticket.isdigit():
+            from .. import merge_manager  # local: merge_manager -> board -> this module
+
+            merge_manager.clear_merge_state(self.engine, int(ticket))  # the card shows this run, not an earlier PR
         self.bus.run(ticket, seq)
         self.bus.board()
         self._wake.set()

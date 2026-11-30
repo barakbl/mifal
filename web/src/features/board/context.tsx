@@ -16,7 +16,7 @@ export interface BoardCtxValue {
   columns: Map<string, BoardColumn>
   actions: BoardActions
   /** open the run sheet / issue preview for a card */
-  openCard: (number: number, run: { ticket: string; seq: number } | null) => void
+  openCard: (number: number, run: { ticket: string; seq: number } | null, hash?: string) => void
   openRun: (ticket: string, seq: number) => void
   /** open the answer panel of a card waiting in the Review column */
   openReview: (number: number) => void

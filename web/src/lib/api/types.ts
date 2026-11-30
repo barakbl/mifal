@@ -682,6 +682,10 @@ export interface BoardCard {
   merge_state?: MergeOutcomeKind | null
   /** merge stage: what it is doing, or why it failed (shown next to the merge badge) */
   merge_detail?: string | null
+  /** a failed stage's one-line summary (at most about 140 characters): what the card shows instead of the raw detail */
+  merge_summary?: string | null
+  /** the run that owns the card's merge stage: a merge-failed card opens it at its Merge section */
+  merge_run_seq?: number | null
   /** Prod verify: the card's verify run after the merge (release, prod link, waiting for approval) */
   verify?: CardVerify | null
   /** umbrellas: the issue has sub-issues; it never runs */
@@ -831,6 +835,7 @@ export interface IssueDetail {
   sub_tickets?: SubTicket[]
   /** a closed umbrella: the link to its summary comment */
   summary_url?: string | null
+  merge_summary?: string | null
 }
 
 export interface MergeStageStep {
@@ -852,6 +857,8 @@ export interface MergeStageRecord {
   head: string
   category: string | null
   detail: string
+  /** the one-line summary of a failed stage */
+  summary?: string | null
   cost_usd: number
   tokens: TokenUsage
   started_at: string | null

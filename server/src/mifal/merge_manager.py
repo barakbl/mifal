@@ -28,6 +28,7 @@ from sqlalchemy import Engine
 from sqlmodel import Session, col, select
 
 from . import board as board_mod
+from . import merge_summary
 from . import prod_verify
 from .config import Project
 from .db import RunRow
@@ -286,6 +287,21 @@ def _remember(engine: Engine, outcomes: list[MergeOutcome]) -> None:
         set_setting(engine, STATE_KEY, states)
 
 
+def clear_merge_state(engine: Engine, number: int) -> None:
+    """A new run starts for the task: drop the card's merge state, stage record and conflict hold of the earlier PR.
+    A merged PR stays merged. The stage files (`merge/stages/<n>.json`) stay: they belong to the run that made them."""
+    with _store_lock:
+        states: dict[str, Any] = {str(k): v for k, v in merge_states(engine).items()}
+        if states.get(str(number)) == "merged":
+            return
+        if states.pop(str(number), None) is not None:
+            set_setting(engine, STATE_KEY, states)
+        records: dict[str, Any] = {str(k): v for k, v in stage_records(engine).items()}
+        if records.pop(str(number), None) is not None:
+            set_setting(engine, STAGE_KEY, records)
+    clear_conflict_hold(engine, number)
+
+
 def remember_outcomes(engine: Engine, outcomes: list[MergeOutcome]) -> None:
     """Replace the stored outcome of these tasks (the merge stage reports `merged` or `merge_failed` this way)."""
     _remember(engine, outcomes)
@@ -364,7 +380,7 @@ def interrupt_stages(engine: Engine, paths: RuntimePaths | None = None) -> list[
         steps = [({**s, "status": "failed", "finished_at": closed_at} if s.get("status") == "running" else s)
                  for s in rec.get("steps") or []]
         closed = {**rec, "status": "failed", "category": "error", "cause": "restart",
-                  "detail": detail, "steps": steps, "finished_at": closed_at}
+                  "detail": detail, "summary": merge_summary.RESTART, "steps": steps, "finished_at": closed_at}
         write_stage(engine, number, closed)
         if paths is not None and isinstance(rec.get("n"), int):
             write_stage_file(paths, str(number), rec["n"], closed)

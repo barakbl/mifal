@@ -34,7 +34,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import flaky, merge_ci
+from . import flaky, merge_ci, merge_summary
 from . import merge_manager as mm
 from . import profile as repo_profile
 from .runtime import targeted_tests
@@ -187,7 +187,8 @@ class MergeStage:
             **previous, "status": status, "pr": self.req.pr, "head": self.req.head, "detail": detail or
             previous.get("detail", ""), "category": category, "steps": self.steps, "cost_usd": round(self.cost_usd, 4),
             "finished_at": now_iso() if status != "running" else None, "n": self.n,
-            **({"ci": self.ci} if self.ci is not None else {}), "cause": None, "waiting": False, **self.extra,
+            "run_seq": self.req.run_seq, **({"ci": self.ci} if self.ci is not None else {}), "cause": None, "waiting": False,
+            "summary": None, **self.extra,
         }
         mm.write_stage(self.engine, self.req.number, record)
         mm.write_stage_file(self.rt.paths, str(self.req.number), self.n, {
@@ -956,7 +957,7 @@ class MergeStage:
         for step in self.steps:
             if step["status"] == "running":
                 step.update(status="skipped", detail=_cap(message, 300), finished_at=now_iso())
-        self.extra = {"waiting": True}
+        self.extra = {"waiting": True, "summary": merge_summary.summarize("timeout", message, detail, self.ci)}
         self._save(status="failed", detail=detail, category="timeout")
         mm.remember_outcomes(self.engine, [MergeOutcome(number=req.number, pr=req.pr, outcome="pending", detail=detail)])
         self.rt.bus.board(req.workflow_id)
@@ -1018,6 +1019,8 @@ class MergeStage:
             if step["status"] == "running":
                 step.update(status="failed", detail=_cap(failure.message, 300), finished_at=now_iso())
         self.extra = {"cause": "github"} if failure.github else {}
+        self.extra["summary"] = merge_summary.summarize(failure.category, failure.message, detail, self.ci,
+                                                        failure.output)
         self._save(status="failed", detail=detail, category=failure.category)
         mismatch = failure.category == "sha_mismatch"
         mm.remember_outcomes(self.engine, [MergeOutcome(number=req.number, pr=req.pr,
