@@ -1304,6 +1304,8 @@ export interface UpdateState {
   needs_restart: boolean
   needs_reload: boolean
   running: number
+  /** merge stages still running while the update waits */
+  merging: number
   step: string | null
   error: string | null
   /** one per server process: a change means the restarted server is up */

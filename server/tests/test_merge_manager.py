@@ -868,6 +868,41 @@ def test_a_failed_github_retry_is_not_retried_by_the_tick_again(live, waits):
     assert tick(live).outcomes[0].outcome == "merge_failed"
 
 
+def running_record(live, number: int) -> tuple[int, str]:
+    pr = seed(live, number, "low")
+    head = sha_of(live, pr)
+    fake(live).set_checks(head, [GhCheck(name="test", state="success")])
+    set_state(live, pr, "clean")
+    merge_manager.write_stage(ctx_of(live).engine, number, {
+        "status": "running", "pr": pr, "head": head, "detail": "", "category": None,
+        "started_at": "2026-01-01T00:00:00+00:00",
+        "steps": [{"name": "Checks", "status": "running", "detail": "", "started_at": "2026-01-01T00:00:00+00:00",
+                   "finished_at": None}]})
+    return pr, head
+
+
+def test_a_stage_interrupted_by_a_restart_is_retried_once_by_the_tick(live, waits):
+    pr, head = running_record(live, 190)
+    assert merge_manager.interrupt_stages(ctx_of(live).engine) == [190]
+    record = stage_of(live, 190)
+    assert record["status"] == "failed" and record["category"] == "error" and record["cause"] == "restart"
+    tick(live)
+    wait_for_stages(live)
+    assert state_of(live, pr) == "merged"
+    record = stage_of(live, 190)
+    assert record["steps"][0]["name"] == "Retry after restart" and record["auto_retried_head"] == head
+
+
+def test_a_second_interruption_on_the_same_head_waits_for_a_person(live, waits):
+    pr, head = running_record(live, 191)
+    engine = ctx_of(live).engine
+    merge_manager.write_stage(engine, 191, {**merge_manager.stage_records(engine)[191], "auto_retried_head": head})
+    assert merge_manager.interrupt_stages(engine) == [191]
+    outcome = tick(live).outcomes[0]
+    assert outcome.outcome == "merge_failed" and "interrupted by a restart" in outcome.detail
+    assert state_of(live, pr) != "merged"
+
+
 def test_a_permanent_github_error_fails_at_once(live, waits, fast_clock, monkeypatch):
     pr = seed_running(live, 98)
     outcome_of(live, 98)

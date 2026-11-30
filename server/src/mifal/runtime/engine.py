@@ -326,7 +326,9 @@ class Runtime:
                 self._lock_info = info
                 from .. import merge_manager  # local: merge_manager -> board -> this module
 
-                if merge_manager.interrupt_stages(self.engine, self.paths):  # stages that died with the last server
+                interrupted = merge_manager.interrupt_stages(self.engine, self.paths)  # stages that died with the last server
+                if interrupted:
+                    await asyncio.to_thread(self._abort_interrupted_rebases, interrupted)
                     self.bus.board()
                 await asyncio.to_thread(self.index.reindex)
                 recover_interrupted(self.paths, self.index)
@@ -812,6 +814,21 @@ class Runtime:
         """The lock of a board's merge stages. Call it on the runtime's loop (the stages do). One runtime serves one
         repo, so stages of other repos never share it."""
         return self._merge_locks.setdefault(workflow_id, asyncio.Lock())
+
+    def _abort_interrupted_rebases(self, numbers: list[int]) -> None:
+        """Best effort: a rebase the interrupted stage left in its worktree is aborted so the retry starts clean."""
+        for n in numbers:
+            worktree = self.paths.worktree(str(n))
+            if not worktree.is_dir():
+                continue
+            try:
+                self.ports.git.rebase_abort(worktree)
+            except Exception as exc:  # noqa: BLE001 - the stage aborts again itself before it rebases
+                log.warning("merge: could not abort a rebase in %s: %s", worktree, exc)
+
+    def merge_stages_running(self) -> int:
+        with self._stages_guard:
+            return len(self._stages)
 
     def merge_stage_active(self, number: int) -> bool:
         with self._stages_guard:

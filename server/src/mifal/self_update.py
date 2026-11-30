@@ -377,12 +377,15 @@ class SelfUpdater:
         self._task = asyncio.create_task(self._apply(), name="mifal-self-update-apply")
         return self._state
 
-    def _running(self) -> int:
-        total = 0
+    def _running(self) -> tuple[int, int]:
+        """(running runs, running merge stages) over every repo: both are work the restart would interrupt."""
+        runs = merges = 0
         for ctx in self.hub.contexts():
             if ctx.runtime is not None:
-                total += ctx.runtime.status().running
-        return total
+                runs += ctx.runtime.status().running
+                counter = getattr(ctx.runtime, "merge_stages_running", None)
+                merges += counter() if callable(counter) else 0
+        return runs, merges
 
     async def _pause_all(self) -> list[str]:
         """Pause every runtime; returns the ids this update paused (the ones that were not paused already)."""
@@ -427,7 +430,7 @@ class SelfUpdater:
 
         def progress(step: str) -> None:  # called from the build thread
             loop.call_soon_threadsafe(
-                lambda: self._set(avail.model_copy(update={"status": "applying", "step": step, "running": 0}))
+                lambda: self._set(avail.model_copy(update={"status": "applying", "step": step, "running": 0, "merging": 0}))
             )
 
         try:
@@ -436,13 +439,15 @@ class SelfUpdater:
             self._write_marker(paused)
             if not self._force.is_set():
                 while True:
-                    running = self._running()
-                    if running == 0 or self._force.is_set():
+                    running, merging = self._running()
+                    if (running == 0 and merging == 0) or self._force.is_set():
                         break
-                    if self._state.status != "waiting" or self._state.running != running:
-                        self._set(avail.model_copy(update={"status": "waiting", "running": running}))
+                    if (self._state.status != "waiting" or self._state.running != running
+                            or self._state.merging != merging):
+                        self._set(avail.model_copy(update={"status": "waiting", "running": running,
+                                                           "merging": merging}))
                     await asyncio.sleep(self.poll_s)
-            self._set(avail.model_copy(update={"status": "applying", "step": "updating", "running": 0}))
+            self._set(avail.model_copy(update={"status": "applying", "step": "updating", "running": 0, "merging": 0}))
             if avail.status == "up_to_date":  # restart only: nothing to pull
                 changes, old, new = Changes(), avail.current or "", avail.current or ""
             else:
@@ -462,7 +467,7 @@ class SelfUpdater:
             log.exception("self-update failed")
             await self._resume(paused)
             self._clear_marker()
-            self._set(avail.model_copy(update={"status": "failed", "error": str(exc), "step": None, "running": 0}))
+            self._set(avail.model_copy(update={"status": "failed", "error": str(exc), "step": None, "running": 0, "merging": 0}))
 
     def _pull_and_build(
         self, avail: UpdateState, progress: Callable[[str], None] | None = None

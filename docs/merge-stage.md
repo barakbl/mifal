@@ -115,7 +115,10 @@ steps use the same wording; the comment names the PR that moved main.
   board"). That comment is the notification.
 - The stage record per task is in the `settings` table (`merge_stage`: status, PR head, steps, detail, category, cost,
   and `n`). It is only the board's **latest stage** view: a retry overwrites it.
-  A stage that was running when the server stopped is marked failed on the next start (`interrupt_stages`).
+  A stage that was running when the server stopped is marked failed on the next start (`interrupt_stages`), with `category: "error"` and `cause: "restart"`.
+  The minute tick retries such a stage **once per PR head** (`auto_retried_head`); the new stage's first step is
+  "Retry after restart". A second interruption on the same head waits for a person (Retry merge on the card). Start-up
+  also aborts a rebase the stage left in its worktree (`git rebase --abort`) so the retry starts clean.
 - **Every stage is also a file**: `.mifal/runtime/<ticket>/merge/stages/<n>.json` (`n` counts from 1, one more than the
   highest file when a stage starts). It holds `n`, `status`, `pr`, `head`, `category`, `detail`, `cost_usd`, `tokens`
   (the Coder's conflict rounds), `started_at`, `finished_at`, `run_seq` (the run that made the PR), the `steps` and

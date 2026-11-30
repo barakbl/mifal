@@ -1573,6 +1573,8 @@ class UpdateState(BaseModel):
     needs_reload: bool = False
     #: waiting: runs still running
     running: int = 0
+    #: waiting: merge stages still running
+    merging: int = 0
     #: applying: the current step
     step: str | None = None
     error: str | None = None
