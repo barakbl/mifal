@@ -175,6 +175,7 @@ from .runindex import (
     save_step,
 )
 from .status_comment import StatusComment, render_review_comment
+from .stagger import StaggerGate
 from .trace import TraceWriter, last_trace_ref
 
 log = logging.getLogger("mifal.runtime")
@@ -252,6 +253,15 @@ class RunGraph:
         return agents[1] if len(agents) > 1 else agents[0]
 
 
+def _fmt_tokens(n: int) -> str:
+    """Same rule as the web's `formatTokens`: 1.5k below 10k, whole k above, 1.5M from a million."""
+    if n >= 1_000_000:
+        return f"{n / 1_000_000:.1f}M"
+    if n >= 1000:
+        return f"{n / 1000:.1f}k" if n < 10_000 else f"{round(n / 1000)}k"
+    return str(n)
+
+
 def reviewer_nodes(workflow: WorkflowGraph, project: Project | None = None) -> list[AgentNode]:
     """The agent nodes whose role is `reviewer` (the agent file's role, else an edge into a join), in graph order.
     The agent files are read live, so a changed role counts."""
@@ -298,6 +308,8 @@ class ExecEnv:
     pause_poll_s: float = 0.1
     #: issue #205: the issue on GitHub is read before an agent step at most this often per run (0 = every step)
     issue_check_s: float = 60.0
+    #: issue #214: the first reviewer of a round starts alone; the others wait for its first response, but at most this long
+    stagger_timeout_s: float = 20.0
     issue_clock: Callable[[], float] = time.monotonic
     #: serialises operations that mutate the shared repository (worktree add, fetch, push): git locks `.git/config`
     git_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -420,6 +432,8 @@ class RunExecutor:
         self._step_change: dict[str, str] = {}
         #: step ids that ended `skipped` (no script for the check kind)
         self._skipped: set[str] = set()
+        #: step id -> the staggered-start gate of its reviewer round (issue #214)
+        self._gates: dict[str, StaggerGate] = {}
         #: failed check step id -> (target, failed step, reason, output tail) of its environment problem (handled after the step ends)
         self._env_flags: dict[str, tuple[str, StepRecord, str, str]] = {}
         self._force_setup = False
@@ -904,11 +918,15 @@ class RunExecutor:
         held = await self._held_for_criteria(acts, change)
         if held:
             acts = [a for a in acts if not any(a is h for h in held)]
+        reviewer_steps: list[tuple[int, str]] = []
         for act in acts:
             step = self._admit_join(act) if self._is_join(act) else self._begin_step(act)
             if step is not None:
                 node = self._agent_node(act)
                 if node is not None:
+                    if self._role_of(node) == "reviewer" and self.graph is not None:
+                        order = [n.id for n in self.graph.workflow.nodes]
+                        reviewer_steps.append((order.index(node.id) if node.id in order else len(order), step.id))
                     carried = self._node_change.pop(node.id, "")
                     if change or carried:
                         self._step_change[step.id] = "\n\n".join(x for x in (carried, change) if x)
@@ -917,6 +935,10 @@ class RunExecutor:
                         self._coder_criteria = criteria_of(self._issue.body) if self._issue else None
                 task = asyncio.create_task(self._run_step(step))
                 self._tasks.add(task)
+        if len(reviewer_steps) >= 2:  # one reviewer in a round starts as it always did
+            gate = StaggerGate([sid for _, sid in sorted(reviewer_steps, key=lambda x: x[0])], self.env.stagger_timeout_s)
+            for _, sid in reviewer_steps:
+                self._gates[sid] = gate
         self._save()
 
     # ---- issue changes during the run (issue #205) -----------------------------------------
@@ -1493,7 +1515,17 @@ class RunExecutor:
                 disallowed_tools=disallowed if disallowed is not None else denied_tools_for(role),
                 env=self._agent_env(), read_dirs=self._read_dirs(),
             )
-            return await self.env.ports.agents.run(req, writer.sink)
+            gate = self._gates.get(step.id) if agent is None else None
+            if gate is None:
+                return await self.env.ports.agents.run(req, writer.sink)
+            await gate.enter(step.id)
+
+            def sink(entry: Any) -> None:  # the leader's first model response starts the other reviewers
+                if gate.is_leader(step.id) and entry.kind in ("text", "thinking", "tool_use"):
+                    gate.first_response()
+                writer.sink(entry)
+
+            return await self.env.ports.agents.run(req, sink)
 
         try:
             start = writer.lines
@@ -1658,6 +1690,15 @@ class RunExecutor:
         return last
 
     async def _run_agent(self, step: StepRecord, node: AgentNode) -> Outcome:
+        gate = self._gates.get(step.id)
+        try:
+            return await self._run_agent_body(step, node)
+        finally:
+            if gate is not None:  # skipped, failed or done: the others no longer wait for this one
+                gate.leave(step.id)
+                self._gates.pop(step.id, None)
+
+    async def _run_agent_body(self, step: StepRecord, node: AgentNode) -> Outcome:
         r, env = self.record, self.env
         assert self.workflow is not None
         meta = load_agent_meta(env.project, node.agent) if node.agent else None
@@ -2481,6 +2522,10 @@ class RunExecutor:
         arrived = [by_id[p] for p in step.parents if p in by_id]
         approved = sum(1 for s in arrived if s.status != "failed" and s.verdict in (None, "approve"))
         step.summary = f"{approved} of {len(arrived)} approved"
+        reviewers = [s for s in arrived if s.role == "reviewer"]
+        read, written = sum(s.tokens.cache_read for s in reviewers), sum(s.tokens.cache_write for s in reviewers)
+        if read + written > 0:
+            step.summary += f" · Reviewers: {_fmt_tokens(read)} tokens read from cache, {_fmt_tokens(written)} written"
         return "pass" if approved == len(arrived) else "fail"
 
     # ---- step: end -------------------------------------------------------------------------

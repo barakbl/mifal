@@ -294,6 +294,23 @@ full `git diff <base>..HEAD` of the worktree, capped at 28 KB, with lockfiles, b
 listed by path to read with `git diff <base> -- <path>`; finally "Your step": node name,
 attempt `n of max`, why it runs ("Run tests failed: 3 tests failing"), and the role's output instructions.
 
+**Reviewers share one prompt cache (issue #214).** Reviewers pay mostly for writing their prompt to the cache, so a
+round is laid out to let the later ones read what the first wrote. (1) *Layout.* The reviewer system prompt is the
+same for every reviewer (workdir rule, no-push rule, the reviewer rules, the structured-output rule, the memory
+rules): the agent file's body is not in it. The brief is ordered: issue, repo context, brain section, "Progress so
+far", "The change" (the diff), and only then what depends on the role: `## Your role` (the agent file's body), the
+`allow_curl` rule, the node's `paths` note ("You review the files under: ..."), "Your previous review", feedback,
+toggle, migration and "Your step". The part up to and including the diff is byte-identical for reviewers of one round
+with the same tool set (a reviewer with `allow_curl` has other tools and its own group). Other roles keep their
+layout. (2) *Staggered start.* When a batch starts two or more reviewer steps, `runtime/stagger.py` (`StaggerGate`)
+lets the first one (graph order) start alone. The others start when its first model response arrives (its first
+`text`, `thinking` or `tool_use` trace entry), after `stagger_timeout_s` (20 s), or at once when it ends or fails. The
+added wait is never longer than the timeout. A reviewer skipped by `paths` or by a kept approval (the review loop,
+above) leaves the gate before it starts anything, so a round with one reviewer that runs starts at once. (3) *Numbers.*
+Each step's cache-read and cache-write tokens (`tokens.cache_read`, `tokens.cache_write`) show in the run page's step
+detail and in the cost tooltip of the timeline, and the join's summary ends with the reviewers' total, for example
+"Reviewers: 212k tokens read from cache, 61k written".
+
 The reviewer's runtime rules also say how to review: read the change and the code it plugs into (callers, and
 what happens on an error or a partial result); treat the coder's summary and open questions as claims to check,
 never as findings; for each `fix`, check what else it changes; and approve with no findings when the change

@@ -28,6 +28,12 @@ export function formatTokens(n: number | null | undefined): string {
   return `${(n / 1_000_000).toFixed(1)}M`
 }
 
+/** "8.0k read from cache · 1.5k written", or "" when the step used no cache. */
+export function formatCacheTokens(t: { cache_read: number; cache_write: number }): string {
+  if (t.cache_read + t.cache_write <= 0) return ''
+  return `${formatTokens(t.cache_read)} read from cache · ${formatTokens(t.cache_write)} written`
+}
+
 /** ms elapsed since an ISO timestamp (until `end` if given). */
 export function elapsedMs(startIso: string | null | undefined, endIso?: string | null, now = Date.now()): number | null {
   if (!startIso) return null

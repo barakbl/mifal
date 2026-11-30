@@ -226,6 +226,7 @@ class Runtime:
         #: tunables (tests shorten them)
         self.comment_debounce_s = 5.0
         self.issue_check_s = 60.0  # issue #205: how often a run reads its issue; tests set 0
+        self.stagger_timeout_s = 20.0  # issue #214: how long reviewers wait for the first one's first response
         self.issue_clock: Callable[[], float] = time.monotonic
         self.watch_interval_s = 1.0
         self.tick_s = SCHEDULER_TICK_S
@@ -1629,7 +1630,7 @@ class Runtime:
             project=self.project, engine=self.engine, bus=self.bus, ports=self.ports, index=self.index,
             settings=load_settings(self.project), is_paused=self.is_paused,
             comment_debounce_s=self.comment_debounce_s, watch_interval_s=self.watch_interval_s,
-            issue_check_s=self.issue_check_s, issue_clock=self.issue_clock, git_lock=self._git_lock, baseline=self.baseline, reverify=self.maybe_reverify,
+            issue_check_s=self.issue_check_s, stagger_timeout_s=self.stagger_timeout_s, issue_clock=self.issue_clock, git_lock=self._git_lock, baseline=self.baseline, reverify=self.maybe_reverify,
             background=self._background, notify=self._notify_verify,
             recover=self.recovery.on_failure,
         )

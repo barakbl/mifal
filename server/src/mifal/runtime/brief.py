@@ -494,11 +494,12 @@ def _system_prompt(ctx: BriefContext) -> str:
         "The runtime handles all of that.",
         _ROLE_RULES[ctx.role],
         *([COMPLETE_TESTS_RULE] if ctx.role == "coder" and getattr(ctx, "test_after_coder", False) else []),
-        *([CURL_REVIEWER_RULE] if ctx.role == "reviewer" and getattr(ctx.node, "allow_curl", False) else []),
         *([STRUCTURED_RULE] if ctx.role in _STRUCTURED_ROLES else []),
         *memory_rules(ctx.project),
     ]
-    body = ctx.agent_body.strip()
+    # reviewers of one round share one system prompt (one prompt cache): their role text goes in the brief, after the
+    # shared part (see `build_brief`)
+    body = "" if ctx.role == "reviewer" else ctx.agent_body.strip()
     section = "## Runtime rules\n\n" + "\n".join(f"- {r}" for r in rules)
     return f"{body}\n\n{section}\n" if body else f"{section}\n"
 
@@ -874,13 +875,28 @@ def build_brief(ctx: BriefContext) -> Brief:
     change = (
         review_diff_section(ctx.review_diff, ctx.run.base_sha or "HEAD~1") if ctx.role == "reviewer" else ""
     )
-    tail = [x for x in (requested, failure_notes_section(ctx.failure_notes), previous, _feedback_section(ctx.feedback), change, _toggle_section(ctx), _cleanup_section(ctx), _migration_section(ctx), _step_section(ctx)) if x]
+    if ctx.role == "reviewer":
+        # Reviewers of a round share everything up to and including the diff (byte for byte, so the prompt cache can
+        # serve the later ones); whatever depends on the role comes after it.
+        paths = list(getattr(ctx.node, "paths", None) or [])
+        role_tail = [x for x in (
+            f"## Your role\n\n{ctx.agent_body.strip()}" if ctx.agent_body.strip() else "",
+            CURL_REVIEWER_RULE if getattr(ctx.node, "allow_curl", False) else "",
+            "## Your files\n\nYou review the files under: " + ", ".join(f"`{x}`" for x in paths) + "." if paths else "",
+            requested, failure_notes_section(ctx.failure_notes), previous, _feedback_section(ctx.feedback),
+            _toggle_section(ctx), _cleanup_section(ctx), _migration_section(ctx), _step_section(ctx),
+        ) if x]
+        shared_end = [change] if change else []
+        tail = role_tail
+    else:
+        shared_end = []
+        tail = [x for x in (requested, failure_notes_section(ctx.failure_notes), previous, _feedback_section(ctx.feedback), change, _toggle_section(ctx), _cleanup_section(ctx), _migration_section(ctx), _step_section(ctx)) if x]
     progress = _progress(ctx)
     research = [x for x in (_research_section(ctx),) if x]
 
     def assemble(entries: list[str]) -> str:
         middle = ["## Progress so far\n\n" + "\n\n".join(entries)] if entries else []
-        return "\n\n".join(head + middle + research + tail) + "\n"
+        return "\n\n".join(head + middle + research + shared_end + tail) + "\n"
 
     full = [p[0] for p in progress]
     shortened = 0
