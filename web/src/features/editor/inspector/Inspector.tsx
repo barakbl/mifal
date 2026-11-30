@@ -204,6 +204,7 @@ function NodeInspector({ node }: { node: WorkflowNode }) {
       )}
       {node.type === 'agent' && <AgentFields node={node} patch={patch} idPrefix={nid} />}
       {node.type === 'check' && <CheckFields node={node} patch={patch} />}
+      {node.type === 'join' && <JoinSettings node={node} patch={patch} idPrefix={nid} />}
       {node.type === 'join' && <JoinInputs node={node} />}
       {node.type === 'research' && <ResearchFields node={node} patch={patch} idPrefix={nid} />}
       {node.type === 'review' && <ReviewFields node={node} patch={patch} idPrefix={nid} />}
@@ -676,6 +677,26 @@ function ProdVerifyFields({ node, patch, idPrefix }: {
         <Input id={`${idPrefix}-policy`} data-testid="inspector-failure-policy" value="Move the task to Failed" disabled readOnly className={inputCls} />
       </Field>
     </>
+  )
+}
+
+function JoinSettings({ node, patch, idPrefix }: { node: Extract<WorkflowNode, { type: 'join' }>; patch: (p: { lean_review_rounds?: boolean }) => void; idPrefix: string }) {
+  const { readOnly } = useView()
+  return (
+    <div className="flex items-start gap-3 rounded-lg border bg-card p-3">
+      <div className="min-w-0 flex-1">
+        <label id={`${idPrefix}-lean-label`} className="text-sm font-medium">Keep approvals, one fix round</label>
+        <p className="mt-0.5 text-xs text-muted-foreground">In a fix round only reviewers that asked for changes run again, and a round with no blocking finding is fixed once, then delivered.</p>
+      </div>
+      <Switch
+        data-testid="inspector-lean-review-rounds"
+        aria-labelledby={`${idPrefix}-lean-label`}
+        checked={node.lean_review_rounds ?? true}
+        disabled={readOnly}
+        onCheckedChange={(v) => patch({ lean_review_rounds: v })}
+        className="mt-0.5"
+      />
+    </div>
   )
 }
 

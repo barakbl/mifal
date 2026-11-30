@@ -76,6 +76,8 @@ def _latest_per_node(record: RunRecord) -> list[StepRecord]:
 
 def _review_row(env: DeliverEnv, record: RunRecord, s: StepRecord) -> str:
     if s.status == "skipped":
+        if s.approved_round is not None:
+            return f"| {_cell(s.node_name)} | Approved in round {s.approved_round} (not re-run) | - | - |"
         return f"| {_cell(s.node_name)} | skipped · {_cell(s.summary)} | - | - |"
     verdict = f"{s.verdict} · shallow review" if s.shallow else s.verdict
     blocking, should_fix = _counts(env, record, s)
@@ -217,8 +219,8 @@ def _finding_bullets(reviewer: str, findings: list[Any]) -> list[str]:
 OPEN_ITEMS_LIMIT = 15
 
 
-def _open_findings(env: DeliverEnv, record: RunRecord) -> list[str]:
-    """Should-fix items still open when the run delivered after its review retries ran out."""
+def _open_items(env: DeliverEnv, record: RunRecord) -> list[tuple[str, Any]]:
+    """(reviewer, finding) should-fix items still open when the last review join failed and the run delivered."""
     joins = [s for s in sorted(record.steps, key=lambda s: s.index) if s.node_type == "join"]
     if not joins or joins[-1].outcome != "fail":
         return []
@@ -226,9 +228,23 @@ def _open_findings(env: DeliverEnv, record: RunRecord) -> list[str]:
     for s in _reviewer_steps(record):
         v = _verdict_of(env, record, s)
         items += [(s.node_name, f) for f in (v.findings if v else []) if f.severity == "should_fix"]
+    return items
+
+
+def open_items_count(env: DeliverEnv, record: RunRecord) -> int:
+    return len(_open_items(env, record))
+
+
+def _open_findings(env: DeliverEnv, record: RunRecord) -> list[str]:
+    """Should-fix items still open when the run delivered after its review loop ended."""
+    items = _open_items(env, record)
     if not items:
         return []
-    out = ["## Open review findings", "", "The review retries ran out with these should-fix items still open:", ""]
+    why = (
+        "The single fix round left these should-fix items open:" if record.soft_fix
+        else "The review retries ran out with these should-fix items still open:"
+    )
+    out = ["## Open review findings", "", why, ""]
     for name, f in items[:OPEN_ITEMS_LIMIT]:
         out += _finding_bullets(name, [f])
     if len(items) > OPEN_ITEMS_LIMIT:
@@ -239,6 +255,9 @@ def _open_findings(env: DeliverEnv, record: RunRecord) -> list[str]:
 def _nice_to_have(env: DeliverEnv, record: RunRecord, steps: list[StepRecord]) -> list[str]:
     out: list[str] = []
     for s in steps:
+        if s.status == "skipped" and s.approved_round is not None:  # a kept approval: its round's findings stand
+            src = [p for p in record.steps if p.node_id == s.node_id and p.index < s.index and p.status == "succeeded"]
+            s = max(src, key=lambda p: p.index) if src else s
         v = _verdict_of(env, record, s) if s.status != "skipped" else None
         out += _finding_bullets(s.node_name, [f for f in (v.findings if v else []) if f.severity == "nice_to_have"])
     return ["### Nice to have", "", *out, ""] if out else []

@@ -88,7 +88,7 @@ from .check_slots import slots_dir, worker_env
 from .checks_runner import run_shell
 from .envcheck import classify_failure
 from .bus import Bus
-from .deliver import DeliverEnv, RunFailure, deliver, post_rerun_comment
+from .deliver import DeliverEnv, RunFailure, deliver, open_items_count, post_rerun_comment
 from .. import toggles_setup
 from .toggle_plan import apply_override, toggle_mode
 from .labels import (
@@ -1154,6 +1154,10 @@ class RunExecutor:
                 return
         if not edges:
             raise RunFailure("step_error", f"No edge leaves '{step.node_name}' for outcome '{outcome}'", step.id)
+        if self._soft_fix_applies(step, outcome):
+            if r.soft_fix.get(step.node_id, 0) >= 1:  # the one fix round is used up: deliver
+                return await self._traverse_pass_after_retries(step)
+            r.soft_fix[step.node_id] = 1  # take the one fix round on the normal fail edge
         for e in edges:
             if e.max_retries is None:
                 continue
@@ -1175,6 +1179,15 @@ class RunExecutor:
             if e.label:
                 await self._apply_labels(lambda held, label=e.label: on_edge(held, label))  # type: ignore[misc]
 
+    def _soft_fix_applies(self, step: StepRecord, outcome: Outcome) -> bool:
+        """A failed join whose findings are should-fix only, on a join that keeps the review loop lean."""
+        if step.node_type != "join" or outcome != "fail" or self.record.kind == "review" or self.graph is None:
+            return False
+        node = self.graph.nodes.get(step.node_id)
+        if not isinstance(node, JoinNode) or not node.lean_review_rounds:
+            return False
+        return self._deliver_with_open_items(step, outcome)
+
     def _deliver_with_open_items(self, step: StepRecord, outcome: Outcome) -> bool:
         """A failed review join out of retries with only should-fix findings left (no blocking) and a `pass` edge."""
         if self.record.kind == "review" or step.node_type != "join" or outcome != "fail" or self.graph is None:
@@ -1187,7 +1200,7 @@ class RunExecutor:
     async def _traverse_pass_after_retries(self, step: StepRecord) -> None:
         assert self.graph is not None
         open_items = sum(1 for f in self._join_findings(step) if f.severity == "should_fix")
-        self._event("info", f"Retries used up; delivering with {open_items} should-fix items open", step=step.id)
+        self._event("info", f"Review loop ended; delivering with {open_items} should-fix items open", step=step.id)
         edges = [e for e in self.graph.out[step.node_id] if e.outcome == "pass"]
         group = f"{step.id}:pass" if len(edges) > 1 else None
         for e in edges:
@@ -1570,6 +1583,59 @@ class RunExecutor:
             log.warning("could not read the diff stat: %s", exc)
             return None
 
+    async def _head_sha(self) -> str | None:
+        git = self.env.ports.git
+        if git is None:
+            return None
+        try:
+            return str(await asyncio.to_thread(git.rev_parse, "HEAD", self.worktree))
+        except Exception as exc:  # noqa: BLE001 - without it the reviewer is simply re-run next round
+            log.warning("could not read HEAD for the review: %s", exc)
+            return None
+
+    def _join_after(self, node_id: str) -> JoinNode | None:
+        """The join node a reviewer feeds (the first one, if several)."""
+        if self.graph is None:
+            return None
+        for e in self.graph.out.get(node_id, []):
+            target = self.graph.nodes.get(e.target)
+            if isinstance(target, JoinNode):
+                return target
+        return None
+
+    async def _kept_approval(self, step: StepRecord, node: AgentNode) -> StepRecord | None:
+        """The earlier step whose approval stands in this fix round, or None when the reviewer must run.
+
+        A reviewer that approved is not run again unless the fix touched a file under its own `paths`.
+        Off for "Rerun reviews" and for a join with `lean_review_rounds` off.
+        """
+        if self.record.kind == "review":
+            return None
+        join = self._join_after(step.node_id)
+        if join is None or not join.lean_review_rounds:
+            return None
+        earlier = [s for s in self.record.steps if s.node_id == step.node_id and s.index < step.index]
+        if not earlier:
+            return None
+        last = max(earlier, key=lambda s: s.index)
+        approved = (last.status == "succeeded" and last.verdict == "approve") or (
+            last.status == "skipped" and last.approved_round is not None
+        )
+        if not approved:
+            return None
+        if node.paths:
+            git = self.env.ports.git
+            if not last.reviewed_sha or git is None:
+                return None
+            try:
+                stat = list(await asyncio.to_thread(git.diff_stat, self.worktree, last.reviewed_sha, "HEAD"))
+            except Exception as exc:  # noqa: BLE001 - cannot tell what the fix touched: run the reviewer
+                log.warning("could not read the fix's diff stat: %s", exc)
+                return None
+            if any(matches_paths(name, node.paths) for name, _, _ in stat):
+                return None
+        return last
+
     async def _run_agent(self, step: StepRecord, node: AgentNode) -> Outcome:
         r, env = self.record, self.env
         assert self.workflow is not None
@@ -1586,6 +1652,17 @@ class RunExecutor:
             self._skipped.add(step.id)
             self._event("info", f"{step.node_name}: {step.summary}", step=step.id)
             return "done"
+        if role == "reviewer":
+            kept = await self._kept_approval(step, node)
+            if kept is not None:
+                rnd = kept.approved_round or kept.attempt
+                step.summary = f"Approved in round {rnd}"
+                step.approved_round = rnd
+                step.reviewed_sha = kept.reviewed_sha
+                self._skipped.add(step.id)
+                self._event("info", f"{step.node_name}: {step.summary} (not re-run)", step=step.id)
+                return "done"
+            step.reviewed_sha = await self._head_sha()
         reason, findings = self._upstream(step)
         planner = role == "planner"
         options, research_left, max_research = self._planner_options(node) if planner else (None, 0, 10)
@@ -2380,6 +2457,8 @@ class RunExecutor:
         r.pr = result.pr or r.pr
         r.verified_sha = result.sha or r.verified_sha
         step.summary = result.summary
+        if (open_items := open_items_count(denv, r)) and r.kind != "review":
+            step.summary += f" · {open_items} should-fix item{'s' if open_items != 1 else ''} open"
         self._finished = True
 
     def _finish_research(self, step: StepRecord) -> None:

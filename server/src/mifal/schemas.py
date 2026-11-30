@@ -86,6 +86,8 @@ class JoinNode(_BaseNode):
     """Waits for every incoming branch; emits pass if all approved, fail if any requested changes."""
 
     type: Literal["join"]
+    #: review loop (#213): approvals kept across fix rounds, and one fix round when nothing is blocking
+    lean_review_rounds: bool = True
 
 
 class EndNode(_BaseNode):
@@ -782,6 +784,10 @@ class StepRecord(BaseModel):
     #: reviewer steps (issue #25): still shallow after the retry; the depth measured from the trace
     shallow: bool = False
     depth: ReviewDepth | None = None
+    #: #213: a reviewer skipped because its earlier approval was kept (the round it approved in)
+    approved_round: int | None = None
+    #: #213: HEAD when a reviewer step ran (or, for a kept approval, when its approval was given)
+    reviewed_sha: str | None = None
 
 
 class Activation(BaseModel):
@@ -872,6 +878,8 @@ class RunRecord(BaseModel):
     frontier: list[Activation] = Field(default_factory=list)  # activations not yet started
     joins: dict[str, JoinState] = Field(default_factory=dict)
     retries: dict[str, int] = Field(default_factory=dict)  # edge id -> times taken
+    #: #213: join node id -> single fix rounds taken for findings with nothing blocking
+    soft_fix: dict[str, int] = Field(default_factory=dict)
     labels: list[str] = Field(default_factory=list)  # mifal labels this run applied and still holds
     error: RunError | None = None
     pr: PrRef | None = None

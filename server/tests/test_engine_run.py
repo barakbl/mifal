@@ -343,6 +343,14 @@ def test_nice_to_have_only_passes_and_is_listed_on_the_pr(tmp_path):
 def test_should_fix_left_after_last_retry_delivers_with_open_items(tmp_path):
     async def main():
         h = Harness(tmp_path, responses=[finding_rule("Security review", "should_fix")])
+        from mifal.workflows import WorkflowStore
+
+        store = WorkflowStore(h.project)  # the lean review loop (#213) is off: the retries run out
+        graph = store.latest("default").graph.model_copy(deep=True)
+        for node in graph.nodes:
+            if node.type == "join":
+                node.lean_review_rounds = False
+        store.set_active("default", store.publish("default", graph).version)
         await h.rt.start()
         n = h.issue()
         await h.run_to_idle()
