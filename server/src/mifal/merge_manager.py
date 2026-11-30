@@ -52,7 +52,7 @@ _RETRIES = 3  # GitHub answers `mergeable: null` while it computes it
 _RETRY_DELAY_S = 1.0
 _OK_STATES = {"clean", "has_hooks"}
 _WAIT_INTERVAL_S = 30.0  # the merge stage: how often a PR waiting for its checks is looked at again
-_WAIT_MAX_S = 15 * 60.0  # ... and how long it is waited for
+_CHECKS_IDLE_S = 10 * 60.0  # ... and how long it waits with no check running and the PR still not mergeable (the ceiling is the board rule `checks_max_wait_min`)
 
 #: one merge run at a time per repo (keyed by the repo root)
 _run_locks: dict[str, threading.Lock] = {}
@@ -622,7 +622,7 @@ def run(
                 else:
                     outcome, _ = _decide(hub, engine, rules, card.number, card_run.pr.number, card_run.seq, level,
                                          card.author, project, bus, stage=True)
-                    if outcome is not None and outcome.outcome == "merging":
+                    if outcome is not None and (outcome.outcome == "merging" or _waiting_went_red(engine, card.number, outcome)):
                         outcome = _queue_stage(hub, engine, runtime, workflow_id, card.number, card_run.pr.number,
                                                card_run.seq, level, card.author,
                                                source="task" if only is not None else "dialog" if by_person else "tick")
@@ -661,6 +661,15 @@ def train_hold(runtime: Any, number: int) -> str | None:
     if others:
         return f"waiting for the train (#{others[0]} merging)"
     return None
+
+
+def _waiting_went_red(engine: Engine, number: int, outcome: MergeOutcome) -> bool:
+    """The stage is parked as Waiting for CI and the checks have since failed: a stage runs again so the normal
+    `checks` path (CI recovery, the failure comment) applies instead of leaving the card amber."""
+    if outcome.outcome != "checks":
+        return False
+    previous = stage_records(engine).get(number)
+    return previous is not None and previous.get("status") == "failed" and bool(previous.get("waiting"))
 
 
 def _queue_stage(
@@ -715,10 +724,17 @@ def _retry_reason(hub: GitHub, previous: dict[str, Any], head: str, source: str)
     category = previous.get("category")
     checks = counted(hub.list_checks(head))
     green = category in ("checks", "checks_unmapped", "timeout") and bool(checks) and all(c.state == "success" for c in checks)
+    github_error = category == "error" and previous.get("cause") == "github"  # GitHub did not answer: nothing else is wrong
+    if github_error and source == "tick":
+        if previous.get("auto_retried_head") == head:
+            return None, str(previous.get("detail") or "The last merge failed.")
+        return "Retry after GitHub error", None
     if green and source == "tick" and previous.get("auto_retried_head") == head:
         return None, str(previous.get("detail") or "The last merge failed.")  # the one automatic retry is used up
     if green:
         return "Retry after checks passed", None
+    if previous.get("waiting") and any(c.state == "failure" for c in checks):
+        return "Retry after checks finished", None  # was Waiting for CI; the checks failed: the normal `checks` path
     if source == "tick":
         return None, str(previous.get("detail") or "The last merge failed.")
     failed_at = _ts(previous.get("finished_at"))

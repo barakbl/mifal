@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import time
+from types import SimpleNamespace
 
 import pytest
 from api_helpers import R, ctx_of
 from sqlmodel import Session
 from test_api_integration import live  # noqa: F401  (fixture)
 
-from mifal import merge_manager
+from mifal import merge_manager, merge_stage
 from mifal.chat.base import IncomingMessage
 from mifal.db import IssueRow, RunRow
 from mifal.runtime.ports import GhCheck, GitHubError
@@ -130,7 +131,7 @@ def test_turning_it_off_hides_marks_and_badges_and_on_brings_them_back(live):
 def test_default_rules_and_validation(live):
     assert live.get(f"{R}/workflows/default/merge-rules").json() == {
         "method": "squash", "levels": {"low": "auto", "medium": "review", "high": "review"}, "auto_authors": [ME],
-        "wait_for_checks": False, "auto_ci_recovery": True}
+        "wait_for_checks": False, "auto_ci_recovery": True, "checks_max_wait_min": 60}
     r = live.put(f"{R}/workflows/default/merge-rules", json={"method": "rebase", "levels": {"medium": "auto"}})
     assert r.status_code == 200
     assert r.json()["levels"] == {"low": "auto", "medium": "auto", "high": "review"}
@@ -553,17 +554,17 @@ def test_a_running_check_starts_a_stage_that_names_it(live, waits):
     pr = seed_running(live, 70, [GhCheck(name="test", state="pending"), GhCheck(name="lint", state="success")])
     o = outcome_of(live, 70)
     assert o["outcome"] == "merging"
-    assert eventually(lambda: stage_of(live, 70).get("detail", "").endswith("Waiting for CI: test is still running."),
+    assert eventually(lambda: stage_of(live, 70).get("detail", "").startswith("Checks: Waiting for `test` (running"),
                       seen=lambda: stage_of(live, 70))
     assert board_card(live, 70)["merge_state"] == "merging"
-    assert board_card(live, 70)["merge_detail"].endswith("test is still running.")
+    assert board_card(live, 70)["merge_detail"].endswith("(running 0m)")
     assert state_of(live, pr) == "open"
 
 
 def test_several_running_checks_are_all_named(live, waits):
     pr = seed_running(live, 71, [GhCheck(name="a", state="pending"), GhCheck(name="b", state="pending")])
     assert outcome_of(live, 71)["outcome"] == "merging"
-    assert eventually(lambda: stage_of(live, 71).get("detail", "").endswith("Waiting for CI: a, b are still running."),
+    assert eventually(lambda: stage_of(live, 71).get("detail", "").startswith("Checks: Waiting for `a`, `b` (running"),
                       seen=lambda: stage_of(live, 71))
     assert state_of(live, pr) == "open"
 
@@ -740,13 +741,176 @@ def test_a_second_press_does_not_start_a_second_stage(live, waits, monkeypatch):
     assert rt._stages == first
 
 
-def test_the_stage_times_out(live, waits, monkeypatch):
-    monkeypatch.setattr(merge_manager, "_WAIT_MAX_S", 0.1)
-    seed_running(live, 88)
+@pytest.fixture
+def fast_clock(monkeypatch):
+    """The merge stage's clock runs 1000x: a 0.02s poll is 20s for it, so minutes of waiting take a second."""
+    monkeypatch.setattr(merge_stage, "time", SimpleNamespace(monotonic=lambda: time.monotonic() * 1000))
+    monkeypatch.setattr(merge_stage, "_GH_BACKOFF_S", (0.01, 0.01, 0.01))
+
+
+def set_max_wait(live, minutes: int) -> None:
+    assert live.put(f"{R}/workflows/default/merge-rules", json={"checks_max_wait_min": minutes}).status_code == 200
+
+
+def comments_of(live) -> int:
+    return sum(1 for c in fake(live)._state.calls if c.startswith("create_comment"))
+
+
+def tick(live):
+    ctx = ctx_of(live)
+    return merge_manager.run(ctx.project, ctx.engine, ctx.runtime, "default")
+
+
+def test_no_check_ever_starts_the_stage_fails_after_the_idle_limit(live, waits, fast_clock, monkeypatch):
+    monkeypatch.setattr(merge_manager, "_CHECKS_IDLE_S", 100.0)
+    pr = seed_running(live, 88)
     outcome_of(live, 88)
+    assert eventually(lambda: stage_of(live, 88).get("steps"), seen=lambda: stage_of(live, 88))
+    gh, real = fake(live), fake(live).get_pr
+    gh.set_checks(sha_of(live, pr), [])  # nothing is running any more, and GitHub still does not say mergeable
+    monkeypatch.setattr(gh, "get_pr", lambda n: real(n).model_copy(update={"mergeable": None}))
     wait_for_stages(live)
     assert merge_manager.merge_states(ctx_of(live).engine)[88] == "merge_failed"
-    assert stage_of(live, 88)["category"] == "timeout"
+    assert stage_of(live, 88)["category"] == "timeout" and not stage_of(live, 88)["waiting"]
+
+
+def test_checks_running_longer_than_the_old_limit_do_not_time_out(live, waits, fast_clock):
+    pr = seed_running(live, 93)
+    outcome_of(live, 93)
+    time.sleep(1.2)  # 1200 s for the stage's clock: past the old 15 minute limit
+    assert stage_of(live, 93)["status"] == "running"
+    assert "running 1" in stage_of(live, 93)["detail"] or "running 2" in stage_of(live, 93)["detail"]
+    go_green(live, pr)
+    wait_for_stages(live)
+    assert state_of(live, pr) == "merged" and stage_of(live, 93)["status"] == "succeeded"
+
+
+def test_checks_still_running_at_the_ceiling_wait_for_ci_and_the_tick_merges(live, waits, fast_clock):
+    set_max_wait(live, 5)
+    pr = seed_running(live, 94)
+    outcome_of(live, 94)
+    wait_for_stages(live)
+    stage = stage_of(live, 94)
+    assert stage["waiting"] is True and stage["category"] == "timeout" and stage["detail"].startswith("Waiting for `test`")
+    assert merge_manager.merge_states(ctx_of(live).engine)[94] == "pending"
+    assert board_card(live, 94)["merge_detail"] == stage["detail"]
+    assert comments_of(live) == 0
+    go_green(live, pr)
+    tick(live)
+    wait_for_stages(live)
+    assert state_of(live, pr) == "merged"
+    assert stage_of(live, 94)["steps"][0]["name"] == "Retry after checks passed"
+
+
+def test_one_github_timeout_in_the_wait_is_retried(live, waits, fast_clock, monkeypatch):
+    pr = seed_running(live, 95)
+    outcome_of(live, 95)
+    assert eventually(lambda: stage_of(live, 95).get("steps"), seen=lambda: stage_of(live, 95))
+    gh, real, left = fake(live), fake(live).get_pr, {"n": 1}
+
+    def flaky_get_pr(number):
+        if left["n"] > 0:
+            left["n"] -= 1
+            raise GitHubError("GitHub request timed out after 60s (GET repos/o/r/pulls/1)")
+        return real(number)
+
+    sha = sha_of(live, pr)
+    monkeypatch.setattr(gh, "get_pr", flaky_get_pr)
+    gh.set_check_state(sha, "test", "success")
+    set_state(live, pr, "clean")
+    wait_for_stages(live)
+    assert left["n"] == 0 and state_of(live, pr) == "merged"
+
+
+def test_three_github_timeouts_fail_the_stage_and_the_tick_retries_it_once(live, waits, fast_clock, monkeypatch):
+    pr = seed_running(live, 96)
+    outcome_of(live, 96)
+    assert eventually(lambda: stage_of(live, 96).get("steps"), seen=lambda: stage_of(live, 96))
+    gh, real, left = fake(live), fake(live).get_pr, {"n": 3}
+
+    def flaky_get_pr(number):
+        if left["n"] > 0:
+            left["n"] -= 1
+            raise GitHubError("GitHub request timed out after 60s (GET repos/o/r/pulls/1)")
+        return real(number)
+
+    monkeypatch.setattr(gh, "get_pr", flaky_get_pr)
+    wait_for_stages(live)
+    stage = stage_of(live, 96)
+    assert stage["category"] == "error" and stage["cause"] == "github"
+    assert "GitHub did not answer: GitHub request timed out after 60s" in stage["detail"] and "(3 attempts)" in stage["detail"]
+    go_green(live, pr)
+    tick(live)
+    wait_for_stages(live)
+    assert state_of(live, pr) == "merged" and stage_of(live, 96)["steps"][0]["name"] == "Retry after GitHub error"
+
+
+def test_a_failed_github_retry_is_not_retried_by_the_tick_again(live, waits):
+    pr = seed(live, 97, "low")
+    head = sha_of(live, pr)
+    merge_manager.write_stage(ctx_of(live).engine, 97, {
+        "status": "failed", "pr": pr, "head": head, "detail": "Merge failed: x.", "category": "error",
+        "cause": "github", "auto_retried_head": head, "steps": [], "finished_at": "2026-01-01T00:00:00+00:00"})
+    assert tick(live).outcomes[0].outcome == "merge_failed"
+
+
+def test_a_permanent_github_error_fails_at_once(live, waits, fast_clock, monkeypatch):
+    pr = seed_running(live, 98)
+    outcome_of(live, 98)
+    assert eventually(lambda: stage_of(live, 98).get("steps"), seen=lambda: stage_of(live, 98))
+    monkeypatch.setattr(fake(live), "get_pr", lambda n: (_ for _ in ()).throw(GitHubError("GitHub returned HTTP 404 for x")))
+    wait_for_stages(live)
+    stage = stage_of(live, 98)
+    assert stage["category"] == "error" and stage["detail"].count("HTTP 404") == 1 and not stage.get("cause")
+
+
+def test_the_real_adapter_messages_are_classified_as_the_stage_expects():
+    from mifal.github.gh import GhCliGitHub
+
+    for status in (403, 404, 422):
+        err = GhCliGitHub._error("GET", "repos/o/r/pulls/1", "", f"gh: Not Found (HTTP {status})")
+        assert merge_stage._GH_PERMANENT.search(str(err)), status
+    transient = GhCliGitHub._error("GET", "repos/o/r/pulls/1", "", "gh: Bad Gateway (HTTP 502)")
+    assert not merge_stage._GH_PERMANENT.search(str(transient))
+
+
+def test_a_rate_limit_in_the_wait_loop_waits_and_goes_on(live, waits, fast_clock, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from mifal.runtime.ports import GitHubRateLimited
+
+    pr = seed_running(live, 99)
+    outcome_of(live, 99)
+    assert eventually(lambda: stage_of(live, 99).get("steps"), seen=lambda: stage_of(live, 99))
+    gh, real, left = fake(live), fake(live).get_pr, {"n": 1}
+
+    def limited_get_pr(number):
+        if left["n"] > 0:
+            left["n"] -= 1
+            err = GitHubRateLimited("GitHub rate limit exceeded")
+            err.reset_at = datetime.now(timezone.utc) + timedelta(seconds=1)
+            raise err
+        return real(number)
+
+    go_green(live, pr)  # before the patch: the helpers read the PR too
+    monkeypatch.setattr(gh, "get_pr", limited_get_pr)
+    wait_for_stages(live)
+    assert left["n"] == 0 and state_of(live, pr) == "merged"
+
+
+def test_waiting_for_ci_then_red_checks_take_the_checks_path(live, waits, fast_clock):
+    set_max_wait(live, 5)
+    pr = seed_running(live, 100)
+    outcome_of(live, 100)
+    wait_for_stages(live)
+    assert stage_of(live, 100)["waiting"] is True and comments_of(live) == 0
+    fake(live).set_check_state(sha_of(live, pr), "test", "failure")
+    tick(live)
+    wait_for_stages(live)
+    stage = stage_of(live, 100)
+    assert stage["category"] == "checks" and not stage.get("waiting")
+    assert merge_manager.merge_states(ctx_of(live).engine)[100] == "merge_failed"
+    assert comments_of(live) == 1
 
 
 def fail_on_red_checks(live, number: int) -> int:
@@ -810,6 +974,14 @@ def test_a_failure_that_is_not_about_checks_is_skipped_unless_asked_per_task(liv
 
 def wait_rules(live, on: bool = True) -> None:
     assert live.put(f"{R}/workflows/default/merge-rules", json={"wait_for_checks": on}).json()["wait_for_checks"] is on
+
+
+def test_max_wait_rule_round_trips_and_is_validated(live):
+    assert rules(live)["checks_max_wait_min"] == 60
+    for bad in (4, 241):
+        assert live.put(f"{R}/workflows/default/merge-rules", json={"checks_max_wait_min": bad}).status_code == 422
+    set_max_wait(live, 90)
+    assert rules(live)["checks_max_wait_min"] == 90
 
 
 def test_wait_for_checks_round_trips(live):

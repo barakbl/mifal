@@ -3,7 +3,7 @@ import type { DashLane, DashRun, MergeStageRecord } from '@/lib/api/types'
 import { formatCost, formatDuration } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
 import { groupByDay, laneTicket, runSpan, stageSpan, stageStepFractions, stepFractions } from './lib/layout'
-import { BAR_BG, STAGE_BG, STAGE_LABEL, STAGE_STEP_BG, KindIcon, kindInfo, laneLabel, roleColor, BoardChip } from './style'
+import { BAR_BG, stageBg, stageStatusLabel, STAGE_STEP_BG, KindIcon, kindInfo, laneLabel, roleColor, BoardChip } from './style'
 
 /** Steps as a thin strip: segments in order with their share of the run's time (role colours). */
 export function MiniSteps({ run, now }: { run: DashRun; now: number }) {
@@ -71,7 +71,7 @@ export function MobileList({ lanes, now, selected, onSelect, onOpenStage }: { la
                     type="button"
                     data-testid="mobile-stage-row"
                     data-status={stage.status}
-                    aria-label={`${laneLabel(lane)} ${lane.title}, merge stage ${stage.n}, ${STAGE_LABEL[stage.status]}`}
+                    aria-label={`${laneLabel(lane)} ${lane.title}, merge stage ${stage.n}, ${stageStatusLabel(stage)}`}
                     onClick={() => onOpenStage?.(lane, stage)}
                     className="flex min-h-14 w-full flex-col gap-1.5 px-3 py-2.5 text-left outline-none active:bg-muted focus-visible:bg-muted"
                   >
@@ -80,13 +80,13 @@ export function MobileList({ lanes, now, selected, onSelect, onOpenStage }: { la
                       <span className="min-w-0 flex-1 truncate text-sm">{lane.title}</span>
                     </div>
                     <div className="flex items-center gap-2 text-xs text-muted-foreground tabular-nums">
-                      <span className="font-medium">{STAGE_LABEL[stage.status]}</span>
+                      <span className="font-medium">{stageStatusLabel(stage)}</span>
                       <span>· {formatDuration(b - a)}</span>
                       <span>· {formatCost(stage.cost_usd)}</span>
                       <BoardChip lane={lane} className="ml-auto" />
                     </div>
                     <div aria-hidden className="relative h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                      {stage.steps.length === 0 && <span className={cn('absolute inset-0 opacity-60', STAGE_BG[stage.status])} />}
+                      {stage.steps.length === 0 && <span className={cn('absolute inset-0 opacity-60', stageBg(stage))} />}
                       {stageStepFractions(stage, now).map(({ step, left, width }) => (
                         <span key={step.name} className={cn('absolute inset-y-0 min-w-[2px]', STAGE_STEP_BG[step.status])} style={{ left: `${left * 100}%`, width: `${width * 100}%` }} />
                       ))}

@@ -101,6 +101,23 @@ describe('MergeDialog', () => {
     expect((m.putMergeRules.mock.calls[0][2] as MergeRules).auto_ci_recovery).toBe(false)
   })
 
+  it('shows the longest wait for checks, saves a change and ignores a value out of range', async () => {
+    m.putMergeRules.mockImplementation(async (_r: string, _w: string, body: MergeRules) => body)
+    setup()
+    const field = await screen.findByTestId('rule-max-wait')
+    expect(field).toHaveValue(60) // the default
+    expect(screen.getByTestId('merge-stage-note')).toHaveTextContent('up to 60 minutes')
+    await userEvent.clear(field)
+    await userEvent.type(field, '3')
+    expect(field).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByTestId('merge-save')).toBeDisabled() // 3 is below 5: not applied
+    await userEvent.clear(field)
+    await userEvent.type(field, '90')
+    await userEvent.click(screen.getByTestId('merge-save'))
+    await waitFor(() => expect(m.putMergeRules).toHaveBeenCalled())
+    expect((m.putMergeRules.mock.calls[0][2] as MergeRules).checks_max_wait_min).toBe(90)
+  })
+
   it('edits who may auto-merge', async () => {
     m.putMergeRules.mockImplementation(async (_r: string, _w: string, body: MergeRules) => body)
     setup()

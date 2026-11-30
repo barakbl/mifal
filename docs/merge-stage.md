@@ -21,9 +21,18 @@ in `merge_manager.py` (`run`, `_decide`).
    blocking: <ids>".
 3. **Push** with `--force-with-lease` (only after a rebase). The Coder never pushes; its Bash guard forbids it. A review
    mark that held on the old head moves to the new head, since a rebase only moves the change onto the new base.
-4. **Checks and merge.** The stage waits (every 30 s, up to 15 minutes) until GitHub says the PR is mergeable, which is
-   when its required checks passed on the head commit, then merges through `_decide`. Failing checks fail the stage
-   (`checks`); running out of time fails it too (`timeout`). A new commit on the PR while it waits fails the stage (the stage's own pushes do not count; if main moved, it goes
+4. **Checks and merge.** The stage waits (every 30 s) until GitHub says the PR is mergeable, which is when its required
+   checks passed on the head commit, then merges through `_decide`. Failing checks fail the stage (`checks`). The
+   deadline counts only time **without progress**: while at least one check on the expected head is queued or running
+   the stage keeps waiting, and the step says what for ("Waiting for `test` (running 14m)"). It stops when
+   - nothing is running and GitHub still does not call the PR mergeable for 10 minutes (the idle limit, for example
+     required checks that never started): the stage fails with `timeout`; or
+   - the hard ceiling is reached: the board's merge rule **Longest wait for checks** (`checks_max_wait_min`, 5 to 240
+     minutes, default 60, read when the stage starts). With checks still running this is not a failure, see "Waiting for
+     CI" under Retries.
+   A GitHub API error inside the wait (timeout, 5xx, connection reset) is retried after 30 s, 60 s and 120 s and fails the
+   stage on the third in a row ("GitHub did not answer: ... (3 attempts)"); an answer that cannot change (403, 404, 405,
+   422) fails at once, and a rate limit waits for its reset time. A new commit on the PR while it waits fails the stage (the stage's own pushes do not count; if main moved, it goes
    back to step 1, see below), so what merges is what was checked. The full suite runs in GitHub, not in the stage.
 
 ### When main moves during the wait
@@ -55,7 +64,7 @@ steps use the same wording; the comment names the PR that moved main.
 
 ## Where it shows
 
-- The card's merge badge: `Merging` (spinner), then `Merged` or `Merge failed` (a failed card also shows a **Retry merge** action). The badge's tooltip is the stage's
+- The card's merge badge: `Merging` (spinner), then `Merged`, an amber `Waiting for CI` (the stage hit its ceiling with checks still running; the tooltip says which check; no comment, no Retry merge needed) or `Merge failed` (a failed card also shows a **Retry merge** action). The badge's tooltip is the stage's
   latest line (`BoardCard.merge_detail`), for example the failed test output.
 - A failed stage also comments on the issue ("mifal could not merge PR #N ... Resolve it by hand, then press Retry merge on the card (or Start merging) on the
   board"). That comment is the notification.
@@ -96,9 +105,15 @@ otherwise fail the same way, and the Coder costs money). One stage runs per task
   That is at most one automatic retry per head (`auto_retried_head` in the stage record), and the stage's first step is
   "Retry after checks passed". Dialog retries are named "Retry after checks passed" or "Retry after new checks", a card
   retry "Retry merge".
+- **Waiting for CI.** A stage that reaches the ceiling while checks still run on GitHub is a wait, not a failure: the
+  card shows an amber **Waiting for CI** (the stage record has `waiting: true`, category `timeout`), the issue gets no
+  "could not merge" comment, and the tick's retry above merges it once the checks are green. If they then fail, the
+  normal `checks` path applies (CI recovery, then the failure comment).
+- **GitHub did not answer.** A stage that failed with `error` because GitHub kept failing (`cause: "github"` in the
+  stage record) is also retried once per head by the tick, "Retry after GitHub error", with no check requirement.
 - A new commit on the PR starts fresh in every case.
 
-The old "wait for running checks" switch is gone from the UI and the stored `wait_for_checks` rule is ignored: the stage always waits for the required checks.
+The old "wait for running checks" switch is gone from the UI and the stored `wait_for_checks` rule is ignored: the stage always waits for the required checks, as long as `checks_max_wait_min` (merge rules form: Longest wait for checks) allows.
 
 ## Red CI: reruns and triage
 

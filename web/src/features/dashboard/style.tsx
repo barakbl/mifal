@@ -70,4 +70,12 @@ export const STAGE_BG: Record<MergeStageRecord['status'], string> = {
   succeeded: 'bg-stage-merge',
   failed: 'bg-status-fail',
 }
+/** The fill of a stage without steps: amber while it waits for CI, not the failure red. */
+export function stageBg(stage: Pick<MergeStageRecord, 'status' | 'waiting'>): string {
+  return stage.waiting ? 'bg-status-warn' : STAGE_BG[stage.status]
+}
 export const STAGE_LABEL: Record<MergeStageRecord['status'], string> = { running: 'Merging', succeeded: 'Merged', failed: 'Merge failed' }
+/** The label of a stage: a stage that waits for CI is not a failure. */
+export function stageStatusLabel(stage: Pick<MergeStageRecord, 'status' | 'waiting'>): string {
+  return stage.waiting ? 'Waiting for CI' : STAGE_LABEL[stage.status]
+}

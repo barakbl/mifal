@@ -373,11 +373,13 @@ class VerifyRecovery:
         gh = self.rt.ports.github
         assert gh is not None
         method = "squash"
+        max_wait_s = 60 * 60.0
         try:
-            method = mm.get_rules(self.rt.engine, record.workflow_id or "", None).method
+            rules = mm.get_rules(self.rt.engine, record.workflow_id or "", None)
+            method, max_wait_s = rules.method, rules.checks_max_wait_min * 60.0
         except Exception:  # noqa: BLE001 - the default method is fine
             log.debug("no merge rules for the revert PR", exc_info=True)
-        deadline = time.monotonic() + mm._WAIT_MAX_S
+        deadline = time.monotonic() + max_wait_s
         while True:
             pr = await asyncio.to_thread(mm._check_pr, gh, number)
             if pr.state == "merged":
