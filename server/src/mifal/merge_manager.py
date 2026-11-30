@@ -525,6 +525,10 @@ def _decide(
         return out(kind, detail), False
     if needs_mark and not _mark_holds(review_marks(engine).get(number), pr, run_seq):
         return out("needs_review", "The review mark was withdrawn."), False  # read again just before merging
+    from . import base_health  # imports this module
+
+    if (red := base_health.paused(gh, engine, rules)) is not None:  # the last gate: every path that merges comes here
+        return out("base_red", f"Paused: main is red ({red.short_sha})"), False
     verified = _verified_sha(project, engine, number, run_seq) if project is not None else None
     if verified is None:
         log.debug("merge: run %s of #%s has no verified commit; merging without the commit check", run_seq, number)
@@ -613,6 +617,9 @@ def run(
         board = board_mod.build_board(project, engine, runtime, workflow_id)
         rules = get_rules(engine, workflow_id, viewer_login(hub))
         train = _train_on(project, engine, runtime, workflow_id)
+        from . import base_health  # imports this module
+
+        red = base_health.paused(hub, engine, rules)  # one read per run; also refreshes the board's snapshot
         outcomes: list[MergeOutcome] = []
         for card in sorted(board.cards, key=lambda c: c.number):
             card_run = card.run
@@ -636,7 +643,10 @@ def run(
                 else:
                     outcome, _ = _decide(hub, engine, rules, card.number, card_run.pr.number, card_run.seq, level,
                                          card.author, project, bus, stage=True)
-                    if outcome is not None and (outcome.outcome == "merging" or _waiting_went_red(engine, card.number, outcome)):
+                    if red is not None and outcome is not None and outcome.outcome == "merging":
+                        outcome = MergeOutcome(number=card.number, pr=card_run.pr.number, outcome="base_red",
+                                               detail=f"Paused: main is red ({red.short_sha})")
+                    elif outcome is not None and (outcome.outcome == "merging" or _waiting_went_red(engine, card.number, outcome)):
                         outcome = _queue_stage(hub, engine, runtime, workflow_id, card.number, card_run.pr.number,
                                                card_run.seq, level, card.author,
                                                source="task" if only is not None else "dialog" if by_person else "tick")

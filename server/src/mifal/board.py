@@ -463,6 +463,8 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
         f"waiting for the train (#{min(open_verify, key=lambda r: (r.created_at, r.seq)).ticket} verifying)"
         if open_verify else None
     )
+    from . import base_health  # imports merge_manager, which imports this module
+
     merge_on = enabled(project)  # off: no marks or merge badges, whatever an earlier merge run left
     marks = review_marks(engine) if merge_on else {}
     merge_state = merge_states(engine) if merge_on else {}
@@ -594,6 +596,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
         prod_verify_mode=mode,
         deploys_paused=deploys_paused,
         quarantine_overdue=flaky.overdue_count(engine),
+        base_health=base_health.snapshot(engine) if merge_on else None,
     )
 
 

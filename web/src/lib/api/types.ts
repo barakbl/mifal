@@ -719,8 +719,20 @@ export interface CardVerify {
 
 export type MergeMethod = 'merge' | 'squash' | 'rebase'
 export type MergeRule = 'auto' | 'review'
+export interface BaseHealth {
+  sha: string
+  short_sha: string
+  branch: string
+  state: 'green' | 'running' | 'red' | 'none'
+  paused: boolean
+  overridden: boolean
+  checks_failed: string[]
+  run_id: number | null
+  run_url: string
+}
+
 export type MergeOutcomeKind =
-  | 'merged' | 'needs_review' | 'conflict' | 'resolving' | 'checks' | 'pending' | 'blocked' | 'behind' | 'draft' | 'unknown' | 'error' | 'merging' | 'merge_failed' | 'sha_mismatch' | 'train'
+  | 'merged' | 'needs_review' | 'conflict' | 'resolving' | 'checks' | 'pending' | 'blocked' | 'behind' | 'draft' | 'unknown' | 'error' | 'merging' | 'merge_failed' | 'sha_mismatch' | 'train' | 'base_red'
 export interface MergeRules {
   method: MergeMethod
   levels: Record<RiskLevel, MergeRule>
@@ -785,6 +797,8 @@ export interface Board {
   deploys_paused?: boolean
   /** tests quarantined for over 7 days (docs/flaky-tests.md); absent = 0 */
   quarantine_overdue?: number
+  /** The base branch's checks (null/absent until read, or with the merge manager off). */
+  base_health?: BaseHealth | null
 }
 
 export interface ProdVerifySettings {

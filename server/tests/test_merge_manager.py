@@ -628,7 +628,9 @@ def test_one_check_read_per_skipped_pr_and_none_for_clean_ones(live):
     assert merge(live) == {74: "merged", 75: "blocked"}
     # the gate reads the checks of the skipped PR once and none for the clean one; the merge stage of the clean PR reads
     # them once after the merge, for the CI report (flakes are recorded from green runs too, docs/flaky-tests.md)
-    assert sorted(calls) == sorted([sha_of(live, stuck), sha_of(live, clean)])
+    # (the base branch's own checks are read for the red-main pause, docs/merge-stage.md, and are not a PR's)
+    base = fake(live).get_ref_sha("main")
+    assert sorted(c for c in calls if c != base) == sorted([sha_of(live, stuck), sha_of(live, clean)])
     assert state_of(live, clean) == "merged"
 
 

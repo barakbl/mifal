@@ -248,6 +248,11 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
           )}
         </span>
         <span className="line-clamp-2 text-[13px] leading-[1.35] font-medium break-words text-card-foreground max-md:pr-8">{card.title}</span>
+        {(card.merge_state === 'base_red' || (card.merge_state === 'merging' && card.merge_detail?.includes('Paused: main is red'))) && (
+          <span data-testid={`merge-paused-${card.number}`} className="text-[12px] leading-[1.35] break-words text-status-warn">
+            Paused: main is red
+          </span>
+        )}
         {card.merge_state === 'train' && card.merge_detail && (
           <span data-testid={`merge-train-${card.number}`} className="line-clamp-2 text-[12px] leading-[1.35] break-words text-muted-foreground">
             {card.merge_detail}

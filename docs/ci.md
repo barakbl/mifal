@@ -1,6 +1,10 @@
 # CI and branch protection
 
-`.github/workflows/ci.yml` runs on every pull request into `main` (and manually).
+`.github/workflows/ci.yml` runs on every pull request into `main`, on every push to `main`, and manually.
+
+A run on `main` is never cancelled by a newer push (each push has its own concurrency group); runs for a pull request
+are cancelled when a newer commit arrives. **Cost: every merge now costs one more CI run**, the one on the merge
+commit. mifal reads that result to pause merging while `main` is red (`docs/merge-stage.md`, "Red main").
 
 | Job | Runs | Locally |
 |---|---|---|
