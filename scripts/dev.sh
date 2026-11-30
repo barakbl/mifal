@@ -6,19 +6,22 @@
 #   scripts/dev.sh --fake             # MIFAL_HOME=.sandbox-fake-home, two fake repos (.sandbox-fake,
 #                                     # .sandbox-fake-2): fake GitHub (10 issues each) + fake agents,
 #                                     # no network, no Claude calls
-#   scripts/dev.sh --home ~/.mifal    # an existing home as-is (registers nothing): your real repos, REAL agents
+#   scripts/dev.sh --home DIR         # an existing home as-is (registers nothing): its repos, REAL agents
+#                                     # ~/.mifal is refused (use `mifal service`, docs/service.md) unless --allow-real-home
 set -euo pipefail
 . "$(dirname "$0")/_lib.sh"
 
 need uv; need npm
 FAKE=0
 HOME_DIR=""
+ALLOW_REAL=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --fake) FAKE=1 ;;
+    --allow-real-home) ALLOW_REAL=1 ;;
     --home) [ $# -ge 2 ] || die "--home needs a directory"; HOME_DIR="$2"; shift ;;
     --home=*) HOME_DIR="${1#--home=}" ;;
-    -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
     *) die "unknown argument: $1 (try --help)" ;;
   esac
   shift
@@ -37,6 +40,14 @@ else
   SANDBOX="${MIFAL_PROJECT:-$REPO_ROOT/.sandbox}"
   mkdir -p "$SANDBOX"
   SANDBOX="$(cd "$SANDBOX" && pwd -P)"
+fi
+
+# The real home is served by `mifal service`, not by a --reload dev server (restarts kill runs, no self-update).
+# MIFAL_REAL_HOME overrides ~/.mifal (tests).
+REAL_HOME="${MIFAL_REAL_HOME:-$HOME/.mifal}"
+if [ -d "$REAL_HOME" ]; then REAL_HOME="$(cd "$REAL_HOME" && pwd -P)"; fi
+if [ "$ALLOW_REAL" = 0 ] && [ "$MIFAL_HOME" = "$REAL_HOME" ]; then
+  die "$MIFAL_HOME is your real mifal home. Run it with \`mifal service install\` (see docs/service.md), not with dev.sh --reload. To use it here anyway: --allow-real-home"
 fi
 mkdir -p "$MIFAL_HOME"
 mifal() { (cd "$REPO_ROOT/server" && uv run mifal "$@"); }

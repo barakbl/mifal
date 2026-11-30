@@ -1,0 +1,68 @@
+# Service mode
+
+`mifal service` keeps `mifal ui` running in the background on macOS, as a launchd user agent. It runs
+`python -m mifal ui --no-open --home H --host X --port P` **without `--reload`**, so a `git pull` or an editor save
+never restarts the server in the middle of a run, and [self-update](self-update.md) works.
+
+Other platforms print "not supported yet" and the plain command (`mifal ui --no-open`).
+
+## Install
+
+```sh
+scripts/install.sh         # builds the web UI and syncs the server in this clone
+mifal service install      # writes ~/Library/LaunchAgents/com.mifal.ui.plist and loads it
+mifal service status       # running, pid, uptime, URL, version, whether self-update is available
+```
+
+`install` uses the home, host and port `mifal ui` would use (`--home`, `--host`, `--port`, else `$MIFAL_HOME` or
+`~/.mifal` and the global settings). The agent has `RunAtLoad` (starts at login) and `KeepAlive` (starts again when
+it exits). It runs the Python of this clone, so a self-update restart replaces the same process and launchd keeps
+tracking it.
+
+launchd starts jobs with a minimal `PATH`. `install` looks for `uv`, `git`, `gh`, `node`, `npm` and `claude` and puts
+their folders in the agent's `PATH`. A tool that was not found is named by `install` and `status`; install it and
+run `mifal service install` again (it is safe to repeat: the same input gives the same plist).
+
+A home other than `~/.mifal` gets its own agent (`com.mifal.ui.<hash of the path>`), so one home maps to one agent.
+
+## Moving from `scripts/dev.sh` to the service
+
+1. Stop `dev.sh` (Ctrl+C). Only one server may serve a home.
+2. `scripts/install.sh` (once, or after moving the clone).
+3. `mifal service install`.
+4. `mifal service status` and open the URL.
+
+Interrupted runs resume as they do after any restart. `scripts/dev.sh` now refuses `~/.mifal` and points here; pass
+`--allow-real-home` to use it anyway.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `install` | Write the plist, load it. Idempotent. |
+| `uninstall` | Stop the agent, remove the plist. The home is not touched (the logs stay). |
+| `start` / `stop` | Load / unload the agent. |
+| `restart` | Restart the server (`launchctl kickstart -k`). |
+| `status` | Running or not, pid, uptime, URL, version (short commit), self-update availability, missing tools. |
+| `logs` | Tail `<home>/logs/service.log` (`-n 100`, `-f` to follow). |
+
+### What `KeepAlive` means for `stop`
+
+With `KeepAlive`, launchd starts the server again whenever it exits, so `kill <pid>` just restarts it.
+`mifal service stop` unloads the agent (`launchctl bootout`), which is the way to stop it; `mifal service start`
+loads it again. After a reboot or login the agent loads by itself (`RunAtLoad`) unless you uninstalled it.
+
+## One server per home
+
+`mifal ui` writes `<home>/server.json` (`pid`, `started_at`, `how`, `host`, `port`) and removes it on a clean exit.
+If a live process already owns the home, a second `mifal ui` exits, and `mifal service install|start` says who
+(pid and how it was started: `service`, `manual` or `dev --reload`) and does nothing. A file left by a crashed
+process is ignored.
+
+## Logs
+
+stdout and stderr go to `<home>/logs/service.log`: `mifal service logs -f`.
+
+## Uninstall
+
+`mifal service uninstall`. Repos, runs, settings and logs in the home stay.

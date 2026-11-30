@@ -45,6 +45,8 @@ mifal repo list                      # id, name, state, github, path
 mifal repo rename other other-app
 mifal repo remove other-app          # unregisters only; files stay
 mifal ui --open                      # every repo in one UI (host/port from global settings, default 127.0.0.1:8765)
+mifal service install                # keep it running in the background (macOS launchd); see docs/service.md
+mifal service status | logs | restart | stop | uninstall
 mifal run                            # headless engine for all repos; --repo ID (repeatable) selects some
 mifal run --repo my-project --once   # process the queue, then exit (progress lines are prefixed with the repo id;
                                      # paused repos are skipped)
@@ -72,7 +74,8 @@ scripts/dev.sh
 
 Runs the API on `127.0.0.1:8765` (auto-reload) and the Vite dev server on <http://localhost:5173> (with `/api`
 proxied) against a throwaway home, `.sandbox-home/`, with the repo `.sandbox/` registered (`MIFAL_PROJECT=<dir>`
-registers another folder instead). Ctrl+C stops both. Dev never touches `~/.mifal`.
+registers another folder instead). Ctrl+C stops both. Dev never touches `~/.mifal`: `dev.sh` refuses it
+(use `mifal service`, see [docs/service.md](docs/service.md)) unless you pass `--allow-real-home`.
 
 - **Fake mode.** `scripts/dev.sh --fake` uses `.sandbox-fake-home/` with two sample git repos (`.sandbox-fake/`
   and `.sandbox-fake-2/`), each with its own bare origin and fake GitHub (ten issues, different slugs) and
