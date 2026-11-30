@@ -336,6 +336,13 @@ process group, env `MIFAL_PROJECT`, `MIFAL_TICKET`, `MIFAL_RUN_DIR`, `MIFAL_STEP
 stderr go to the step's log files (redacted copies); the **last** JSON object on stdout must match `CheckResult`.
 The result (+ `exit_code`, `duration_ms`) is written to `result.json` and the `check_runs` table.
 
+**Baselines.** A failed check is compared with the same check on the base commit (see `repo-knowledge.md` §7).
+The cheap kinds (`lint`, `typecheck`) are prefetched in the background when a run starts. The `test` and `build`
+baselines are lazy: they run the first time such a check fails on that base, once per base commit, and runs that
+fail on the same base share it. When the workflow has a `test` check after the Coder, the Coder's runtime rules say:
+run only the tests for the code you changed, in the foreground, and wait for them; the Run tests step runs the full
+suite after the Coder.
+
 ## 8. PR feedback runs
 
 A new `CHANGES_REQUESTED` review on an open mifal PR (author ≠ `viewer_login`) queues a `feedback` run for its

@@ -191,6 +191,8 @@ SETUP_LOG = "setup.log"
 SETUP_MARKER = "setup.json"  # `.mifal/runtime/<ticket>/setup.json`: {fingerprint, command} of the last good install
 REPAIR_JSON = "repair.json"
 BASELINE_JSON = "baseline.json"
+#: issue #218: only these check kinds get their baseline prefetched; `test` and `build` run theirs on first failure
+CHEAP_BASELINE_KINDS = frozenset({"lint", "typecheck"})
 VERIFY_JSON = "verify.json"
 _TAIL_CHARS = 3000
 PROMPT_SEPARATOR = "\n\n---\n\n"
@@ -1690,7 +1692,9 @@ class RunExecutor:
             issue_change=self._step_change.pop(step.id, ""), findings=findings, feedback=self._feedback_brief(),
             planner_options=options, research_left=research_left, max_research=max_research, plan_path=plan_path,
             review_diff=review_diff, previous_findings=self._previous_findings(step) if role == "reviewer" else [],
-            failure_notes=failure_notes, branch_stat=branch_stat, **plan_ctx, **brain_ctx,
+            failure_notes=failure_notes, branch_stat=branch_stat,
+            test_after_coder=role == "coder" and self._test_check_after(node.id),
+            **plan_ctx, **brain_ctx,
         ))
         reviewer = role == "reviewer"
         schema = VERDICT_SCHEMA if reviewer else planner_schema(options, max_research) if planner and options else None
@@ -2405,7 +2409,11 @@ class RunExecutor:
     # ---- baselines, re-verify ------------------------------------------------------------------------------
 
     def _prefetch_baselines(self) -> None:
-        """Start computing the base commit's results for the checks this workflow uses; never blocks the run."""
+        """Start computing the base commit's results for the cheap checks (lint, typecheck) the workflow uses.
+
+        Never blocks the run. `test` and `build` baselines are lazy (issue #218): `BaselineService.get` computes them
+        the first time such a check fails on the base, and the per-repo lock and cache share that run.
+        """
         r, svc = self.record, self.env.baseline
         if svc is None or not r.base_sha or self.graph is None:
             return
@@ -2413,17 +2421,31 @@ class RunExecutor:
             paths: set[str] = set()
             with Session(self.env.engine) as s:
                 for n in self.graph.nodes.values():
-                    if not isinstance(n, CheckNode):
+                    if not isinstance(n, CheckNode) or n.check_kind not in CHEAP_BASELINE_KINDS:
                         continue
-                    row = repo_profile.resolve_check(self.env.project, s, n.check_kind).check if n.check_kind else (
-                        s.get(Check, n.check_id) if n.check_id is not None else None
-                    )
+                    row = repo_profile.resolve_check(self.env.project, s, n.check_kind).check
                     if row is not None:
                         paths.add(row.path)
             if paths:
                 svc.prefetch(r.base_sha, sorted(paths), env=self._allowed, timeout_s=r.limits.check_timeout_s)
         except Exception as exc:  # noqa: BLE001 - an optimisation
             log.warning("baseline prefetch skipped: %s", exc)
+
+    def _test_check_after(self, node_id: str) -> bool:
+        """True when a `test` check is reachable from the node (cycles are allowed, so keep a visited set)."""
+        if self.graph is None:
+            return False
+        seen, todo = {node_id}, [node_id]
+        while todo:
+            for e in self.graph.out.get(todo.pop(), []):
+                if e.target in seen:
+                    continue
+                seen.add(e.target)
+                n = self.graph.nodes.get(e.target)
+                if isinstance(n, CheckNode) and n.check_kind == "test":
+                    return True
+                todo.append(e.target)
+        return False
 
     async def _reverify(self) -> None:
         if self.env.reverify is None:

@@ -14,7 +14,7 @@ from engine_stubs import Harness
 from mifal import profile as repo_profile
 from mifal.runtime import agent_sdk, retro
 from mifal.runtime.agent_fake import FakeAgentRunner
-from mifal.runtime.brief import RepairBriefContext, build_repair_brief, memory_rules
+from mifal.runtime.brief import COMPLETE_TESTS_RULE, RepairBriefContext, build_repair_brief, memory_rules
 from mifal.runtime.envcheck import classify_failure
 from mifal.runtime.executor import redactor_for
 from mifal.runtime.ports import AgentRequest
@@ -351,7 +351,22 @@ def test_code_failure_with_passing_baseline_goes_back_to_the_coder(tmp_path):
         assert first.baseline and first.baseline.status == "pass" and first.baseline.base_sha == rec.base_sha
         assert len(steps(rec, "Coder")) == 2 and rec.repairs == {}
         assert base.calls and base.calls[0][1] == "run-tests.sh"
-        assert base.prefetched and "run-tests.sh" in base.prefetched[0][1]
+        assert not any("run-tests.sh" in paths for _, paths in base.prefetched)  # the test baseline is lazy (#218)
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_no_test_baseline_at_run_start_but_lint_is_prefetched(tmp_path):
+    async def main():
+        base = StubBaseline(make_result("pass"))
+        h = harness(tmp_path, {"run-tests.sh": ["pass"]}, baseline=base)
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        assert h.record(n).status == "succeeded"
+        assert base.calls == [] and not any("run-tests.sh" in paths for _, paths in base.prefetched)
+        assert any("lint.sh" in paths for _, paths in base.prefetched)  # cheap kinds are still prefetched
         await h.rt.stop()
 
     run(main())
@@ -371,6 +386,22 @@ def test_preexisting_failure_tells_the_coder(tmp_path):
         coder2 = steps(rec, "Coder")[1]
         prompt = (h.paths.step_dir(str(n), 1, coder2.id) / "prompt.md").read_text()
         assert "also fails on `main`" in prompt and rec.base_sha[:7] in prompt and "2 failed" in prompt
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_coder_prompt_has_the_complete_tests_rule_only_with_a_test_check_after_it(tmp_path):
+    async def main():
+        h = harness(tmp_path)
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        rec = h.record(n)
+        for role, expected in (("coder", True), ("planner", False), ("reviewer", False)):
+            sid = next(s.id for s in rec.steps if s.role == role)
+            prompt = (h.paths.step_dir(str(n), 1, sid) / "prompt.md").read_text()
+            assert (COMPLETE_TESTS_RULE in prompt) is expected, role
         await h.rt.stop()
 
     run(main())

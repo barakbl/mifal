@@ -253,7 +253,9 @@ The explore run has three steps, all in `executor._run_explore_step` (S1):
 
 1. `category = classify_failure(result)`.
 2. Get the baseline: `baseline.get(base_sha, check_path, script_hash)` (§7). It is awaited, bounded by
-   `check_timeout_s`. None means unavailable.
+   `check_timeout_s`. None means unavailable. Only `lint` and `typecheck` baselines are prefetched, so for a `test`
+   or `build` check this call computes the baseline: the first failure on a base runs it, and a second run that
+   fails on the same base waits on the per-repo lock and then hits the cache (issue #218).
 3. If `category == "environment"`, the step gets `failure_category = "environment"` and an environment problem
    follows.
 4. Else, if the baseline failed: when `classify_failure(baseline)` is environment, handle it as in 3. Otherwise set
@@ -327,7 +329,9 @@ The explore run has three steps, all in `executor._run_explore_step` (S1):
     3. Run the check script there, then cache the result.
   - It returns None on error.
 - **Prefetch:** `prefetch(base_sha, check_paths, *, env, timeout_s)` is a background version, called by S1 at run
-  start for the resolved checks the graph uses. It never blocks the run, and the baseline uses no run slot.
+  start for the resolved `lint` and `typecheck` checks the graph uses. `test` and `build` are lazy: they are
+  computed by `get` the first time such a check fails on that base, because the full suite is slow and is needed
+  only to classify a failure. It never blocks the run, and the baseline uses no run slot.
 - **Seeding:** `seed(base_sha, check_path, script_hash, result)` is used by explorer verify.
 - **Retention:** the last 20 base files are kept.
 - `profile.script_hash(path) -> str` is sha256 of the script.
