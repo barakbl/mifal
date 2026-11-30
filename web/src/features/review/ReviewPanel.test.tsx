@@ -189,3 +189,28 @@ describe('environment review', () => {
     expect(screen.queryByTestId('review-env-needed')).toBeNull()
   })
 })
+
+describe('ticket changed review', () => {
+  const changed = (over: Partial<StepReview> = {}) => review({
+    kind: 'ticket_changed', questions: [], change_md: 'The description changed: **it is fast**', ...over,
+  })
+
+  it('shows what changed and sends the chosen option once one is picked', async () => {
+    m.answerReview.mockResolvedValue({})
+    const { onOpenChange } = open(changed())
+    expect(await screen.findByTestId('review-change')).toHaveTextContent('it is fast')
+    const send = screen.getByTestId('review-send')
+    expect(send).toBeDisabled()
+    expect(screen.getAllByRole('radio')).toHaveLength(3)
+    await userEvent.click(screen.getByTestId('choice-replan'))
+    expect(send).toBeEnabled()
+    await userEvent.click(send)
+    await waitFor(() => expect(m.answerReview).toHaveBeenCalledWith('test', 7, { answers: ['replan'], note: '' }))
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
+  })
+
+  it('shows the chosen option once answered', async () => {
+    open(changed({ answers: ['ignore'], answered_at: '2026-11-30T10:00:00Z' }))
+    expect(await screen.findByTestId('review-ticket-changed-answer')).toHaveTextContent('Choice: Ignore')
+  })
+})

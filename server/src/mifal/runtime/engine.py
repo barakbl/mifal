@@ -100,6 +100,7 @@ from .requests import (
     take_requests,
     write_request,
 )
+from .issue_watch import ticket_changed_choice
 from .runindex import (
     RunIndex,
     append_event,
@@ -219,6 +220,8 @@ class Runtime:
         self.recovery = VerifyRecovery(self)
         #: tunables (tests shorten them)
         self.comment_debounce_s = 5.0
+        self.issue_check_s = 60.0  # issue #205: how often a run reads its issue; tests set 0
+        self.issue_clock: Callable[[], float] = time.monotonic
         self.watch_interval_s = 1.0
         self.tick_s = SCHEDULER_TICK_S
         self.merge_tick_s = MERGE_TICK_S
@@ -1594,7 +1597,7 @@ class Runtime:
             project=self.project, engine=self.engine, bus=self.bus, ports=self.ports, index=self.index,
             settings=load_settings(self.project), is_paused=self.is_paused,
             comment_debounce_s=self.comment_debounce_s, watch_interval_s=self.watch_interval_s,
-            git_lock=self._git_lock, baseline=self.baseline, reverify=self.maybe_reverify,
+            issue_check_s=self.issue_check_s, issue_clock=self.issue_clock, git_lock=self._git_lock, baseline=self.baseline, reverify=self.maybe_reverify,
             background=self._background, notify=self._notify_verify,
             recover=self.recovery.on_failure,
         )
@@ -1806,6 +1809,8 @@ class Runtime:
         async with self.issue_guard(number):
             record, step = self._waiting_run(number)  # re-read: another answer may have won while we waited
             review = step.review
+            if review.kind == "ticket_changed":  # a GitHub reply is free text: map it to one of the three choices
+                answers = [ticket_changed_choice(answers[0] if answers else "", note)]
             review.answers, review.note = answers, note
             review.answered_at, review.answer_source = now_iso(), source
             review.answered_by = author if source == "github" else None

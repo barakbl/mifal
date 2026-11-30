@@ -8,6 +8,18 @@ export const REVIEW_KIND_LABEL: Record<ReviewKind, string> = {
   verify: 'Verify task',
   approval: 'Review',
   environment: 'Environment problem',
+  ticket_changed: 'Ticket changed',
+}
+
+/** The answers of a "ticket changed" review (the server also maps a GitHub reply to one of these). */
+export const TICKET_CHANGED_CHOICES = [
+  { value: 'replan', label: 'Re-plan', hint: 'The planner starts again with the new text.' },
+  { value: 'continue', label: 'Continue with the new text', hint: 'The reviewers judge against the new text.' },
+  { value: 'ignore', label: 'Ignore', hint: 'Carry on as before.' },
+] as const
+
+export function ticketChangedLabel(value: string | undefined): string | null {
+  return TICKET_CHANGED_CHOICES.find((c) => c.value === value)?.label ?? null
 }
 
 /** Card badge text: "Questions · 3", "Verify task", "Review". */
@@ -72,6 +84,7 @@ export function clearDraft(key: string): void {
 
 export function hasContent(kind: ReviewKind, draft: ReviewDraft): boolean {
   if (kind === 'environment') return true // an empty answer means "retry"
+  if (kind === 'ticket_changed') return !!draft.answers[0]?.trim() // one of the three choices
   return draft.note.trim() !== '' || (kind === 'questions' && draft.answers.some((a) => a.trim() !== ''))
 }
 

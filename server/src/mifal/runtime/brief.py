@@ -96,6 +96,8 @@ class BriefContext:
     toggle: tuple[str, str] | None = None
     migration: bool = False
     migration_reason: str = ""
+    #: issue #205: what a person changed in the issue since the run started (body diff and new comments, markdown)
+    issue_change: str = ""
 
 
 @dataclass
@@ -518,6 +520,16 @@ def _issue_section(issue: GhIssueDetail | None) -> str:
     return "\n".join(parts)
 
 
+def _issue_changed_section(change: str) -> str:
+    if not change.strip():
+        return ""
+    return (
+        "## The issue changed during this run\n\nSomeone edited the issue or commented while the run was going. "
+        "The issue text above is already the new version. This text replaces the earlier version of the issue: "
+        "follow it where it differs from the plan or from earlier steps.\n\n" + change.strip()
+    )
+
+
 def _repo_context(project: Project) -> str:
     path = RuntimePaths(project).context_repo_md
     if not path.is_file():
@@ -809,7 +821,7 @@ def build_brief(ctx: BriefContext) -> Brief:
         role=ctx.role, hub=ctx.brain_hub, menu=ctx.brain_menu, vault=ctx.brain_vault, repo=ctx.brain_repo,
         search=ctx.brain_search,
     )
-    head = [x for x in (_issue_section(ctx.issue), _repo_context(ctx.project), brain) if x]
+    head = [x for x in (_issue_section(ctx.issue), _issue_changed_section(ctx.issue_change), _repo_context(ctx.project), brain) if x]
     change = (
         review_diff_section(ctx.review_diff, ctx.run.base_sha or "HEAD~1") if ctx.role == "reviewer" else ""
     )

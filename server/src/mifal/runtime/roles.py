@@ -358,6 +358,13 @@ def render_review_md(review: StepReview, source_output: str | None) -> str:
             names = ", ".join(f"`{n}`" for n in review.env_needed)
             parts.append(f"Environment variables that may be missing: {names}. Allow them in the repo settings.")
         parts.append("Fix the environment or the check, then retry. Reply with a note, or just retry.")
+    elif review.kind == "ticket_changed":
+        parts.append("The ticket changed while the run was going:")
+        parts.append(review.change_md.strip() or "_The text changed._")
+        parts.append(
+            "Choose: **re-plan** (the planner starts again with the new text), **continue** (the reviewers judge "
+            "against the new text), or **ignore** (carry on as before). Reply with one of these words."
+        )
     elif review.kind == "questions":
         parts.append("\n".join(f"{i}. {q.strip()}" for i, q in enumerate(review.questions, 1)))
     elif source_output and source_output.strip():
