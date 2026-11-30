@@ -38,7 +38,7 @@ A red GitHub check on a task's PR used to need a person. Four layers now deal wi
 test is one that **failed and then passed on the same commit**. A test that fails on two different commits is not a
 flake: it may be a real breakage.
 
-1. **Retry once inside the CI job.** The `test` job runs `pytest -n auto --reruns 1 --reruns-delay 1 -m "not quarantine"
+1. **Retry once inside the CI job.** Each `server (N)` shard runs `pytest -n auto --reruns 1 --reruns-delay 1 -m "not quarantine"
    --junitxml=junit.xml` and uploads `junit.xml` as the artifact `server-junit` (`.github/workflows/ci.yml`). Server tests
    only: web tests (vitest) do not retry. Local runs and mifal's Tests step do not retry either, so flakes still show up
    there. A retry is never hidden: pytest-rerunfailures writes one `<testcase>` per attempt, so a test that appears twice
@@ -75,8 +75,9 @@ commit** (a race that fails often) is quarantined: the registry state becomes `q
 (`mifal/quarantine-<test>`) that adds `@pytest.mark.quarantine` to the test. That PR is separate from the fix ticket's
 branch, because the fix ticket may be running and its worktree is not touched; the PR waits for a person to merge it.
 
-- The required `test` job runs `-m "not quarantine"`. The `quarantine` job runs `-m quarantine` with
-  `continue-on-error: true`; it is not a required check, and its report (`quarantine-junit`) feeds the registry.
+- The required `test` check (it aggregates the `server (N)` shards) runs `-m "not quarantine"`. Shard 1 also runs
+  `-m quarantine` as a step with `continue-on-error: true`; it never blocks, and its report (`quarantine-junit`) feeds
+  the registry.
 - The merge stage's targeted tests deselect quarantined tests and report them as "quarantined, not blocking".
 - **Deadline.** Every quarantined test has an open fix ticket. After **7 days** the board shows a warning banner ("N tests
   quarantined for over 7 days") and the fix ticket moves to the top of Ready (a tick of the merge loop).

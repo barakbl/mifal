@@ -398,7 +398,7 @@ def may_auto_merge(rules: MergeRules, author: str | None) -> bool:
     return author is not None and author.lower() in {a.lower() for a in rules.auto_authors}
 
 
-QUARANTINE_CHECK = "quarantine"  # the name of the non-required CI job that runs quarantined tests (ci.yml)
+QUARANTINE_CHECK = "quarantine"  # a check of an older CI layout (the quarantined tests now run as a non-blocking step of `server (1)`, ci.yml); kept so an old PR head still merges
 
 
 def counted(checks: list[GhCheck]) -> list[GhCheck]:

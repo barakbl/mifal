@@ -152,7 +152,7 @@ class CiRecovery:
         return scan
 
     async def _quarantine_results(self, run_id: int, head: str) -> None:
-        """The quarantine job's report feeds the streak of each quarantined test (20 passes: ready to leave)."""
+        """The quarantine step's report (shard 1 of the `server` job) feeds the streak of each quarantined test (20 passes: ready to leave)."""
         if not await asyncio.to_thread(flaky.quarantined_ids, self.engine):
             return
         report = await asyncio.to_thread(self.hub.run_report, run_id, QUARANTINE_REPORT)
@@ -260,7 +260,7 @@ class CiRecovery:
             await self._comment(
                 ticket, f"`{test_id}` failed both attempts of the CI job twice in a week and passed on a rerun of the "
                         f"same commit, so it is quarantined: the marker is in PR #{pr}. Once it merges the test no "
-                        "longer blocks merges and runs in the `quarantine` job. "
+                        "longer blocks merges and runs in the non-blocking quarantine step of CI. "
                         f"It stays quarantined for at most {flaky.DEADLINE.days} days; this ticket's PR removes the marker.")
 
     async def _quarantine_pr(self, test_id: str) -> int | None:
