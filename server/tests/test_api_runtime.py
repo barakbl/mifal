@@ -322,7 +322,7 @@ def test_run_detail_lists_the_merge_stages_of_its_pr_and_serves_the_conflict_tra
     write_run(project, engine, "43", 1, status="succeeded", pr=PrRef(number=9, url="u"))
     write_run(project, engine, "43", 2, status="succeeded")  # no PR: no stages
     paths = RuntimePaths(project)
-    stage = {"status": "failed", "pr": 9, "head": "abc", "detail": "x", "run_seq": 1, "resolve_dirs": ["merge/resolve-1"],
+    stage = {"status": "failed", "pr": 9, "head": "abc", "detail": "x", "run_seq": 1, "resolve_dirs": ["merge/resolve-1", "merge/fix-1"],
              "started_at": "2026-06-01T10:00:00+00:00", "finished_at": "2026-06-01T10:05:00+00:00", "cost_usd": 0.08,
              "steps": [{"name": "Rebase", "status": "failed", "detail": "no", "started_at": "2026-06-01T10:00:00+00:00",
                         "finished_at": "2026-06-01T10:05:00+00:00"}]}
@@ -341,6 +341,13 @@ def test_run_detail_lists_the_merge_stages_of_its_pr_and_serves_the_conflict_tra
     assert ok.status_code == 200 and ok.json()["entries"] == [] and ok.json()["done"] is True
     assert api.get(f"{R}/runs/43/1/merge/2/resolve/1/trace").status_code == 404  # that stage had no round 1
     assert api.get(f"{R}/runs/43/1/merge/3/resolve/1/trace").status_code == 404  # not this run's stage
+
+    fix = paths.ticket_dir("43") / "merge" / "fix-1"  # the Coder's round after the tests failed on the rebase
+    fix.mkdir(parents=True)
+    (fix / "trace.jsonl").write_text("")
+    assert api.get(f"{R}/runs/43/1/merge/1/fix/1/trace").status_code == 200
+    assert api.get(f"{R}/runs/43/1/merge/1/fix/2/trace").status_code == 404
+    assert api.get(f"{R}/runs/43/1/merge/2/fix/1/trace").status_code == 404
 
 
 def test_list_runs(api, run):

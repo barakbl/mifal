@@ -19,6 +19,23 @@ in `merge_manager.py` (`run`, `_decide`).
    the full suite runs in GitHub. A failing test **fails the stage** (category `tests`) and blocks the merge; the output
    tail is on the board. Tests in quarantine (`docs/flaky-tests.md`) are deselected and the step says "Quarantined, not
    blocking: <ids>".
+   **Fix after rebase (Coder).** When the tests fail after a rebase that **brought new commits from the base** (the
+   branch's old merge-base differs from `origin/<base>`), the stage does not fail at once: it runs at most
+   `MAX_TEST_FIX_ROUNDS` (2) Coder rounds, each followed by the same targeted tests. Typical case: a PR merged on the
+   base meanwhile built the same thing as this PR. The Coder's brief has:
+   - the failing output (the tail, capped);
+   - **what changed on the base**: for each PR merged between the old and the new base (`git log --first-parent`, with the
+     `(#N)` of each subject): its number, title, the issue's acceptance criteria (best effort, capped) and its diff stat,
+     then the full diff (capped) of the files both sides touch;
+   - the rule: **the merged code wins where both did the same thing.** Remove or adapt this PR's own duplicate, never
+     change or weaken the merged PR's behaviour or tests, keep this PR's own scope;
+   - the usual guard: no push, no `.mifal/` edits. It may run the targeted tests. mifal commits its edits.
+   Each round has its own folder `merge/fix-<k>` (prompt and trace, listed in `resolve_dirs`, cost added to the stage). If
+   the tests pass, the stage goes on to the push. The Coder changed code, so the **review mark is withdrawn** (step
+   Review: "The Coder changed code after the rebase; review it again") and the issue gets a comment listing the files it
+   changed and the PRs it adapted to. If they still fail after 2 rounds the stage fails with `tests`; the message names
+   the merged PRs ("Tests from #199 fail after the rebase (after 2 fix rounds)") and so does the issue comment. A branch
+   with nothing new on the base gets no fix round: the failure is as before.
 3. **Push** with `--force-with-lease` (only after a rebase). The Coder never pushes; its Bash guard forbids it. A review
    mark that held on the old head moves to the new head, since a rebase only moves the change onto the new base.
 4. **Checks and merge.** The stage waits (every 30 s) until GitHub says the PR is mergeable, which is when its required
@@ -74,18 +91,18 @@ steps use the same wording; the comment names the PR that moved main.
 - **Every stage is also a file**: `.mifal/runtime/<ticket>/merge/stages/<n>.json` (`n` counts from 1, one more than the
   highest file when a stage starts). It holds `n`, `status`, `pr`, `head`, `category`, `detail`, `cost_usd`, `tokens`
   (the Coder's conflict rounds), `started_at`, `finished_at`, `run_seq` (the run that made the PR), the `steps` and
-  `resolve_dirs` (`merge/resolve-<k>`, the Coder's round `k`, whose `trace.jsonl` the run page can open). A retry adds a
+  `resolve_dirs` (`merge/resolve-<k>` and `merge/fix-<k>`, the Coder's round `k`, whose `trace.jsonl` the run page can open). A retry adds a
   new file and keeps the failed one. `interrupt_stages` closes the file of a running stage as failed too, with its
   running steps. The files are written atomically (`merge_manager.write_stage_file`) and read by
   `merge_manager.list_stages`; an unreadable file is skipped with a log warning. Stages saved before this change have no
   file.
 - Every step has `name`, `status` (`running`, `succeeded`, `failed`, `skipped`), `detail`, `started_at` and `finished_at`
   (null while it runs), like a run step. The steps are Rebase, Resolve conflict (Coder, one step for all rounds, only
-  when there is a conflict), Tests, Push, Checks and Merge (plus Review and Verify when they happen). A re-rebase repeats
+  when there is a conflict), Tests, Fix after rebase (Coder, only after a test failure on a rebased branch), Push, Checks and Merge (plus Review and Verify when they happen). A re-rebase repeats
   Rebase, Resolve conflict, Tests and Push with a ` (n)` suffix, e.g. `Rebase (2): main moved, #184 merged`.
 - The **dashboard** draws each stage after its run and counts its cost (`docs/dashboard.md`). The **run page** of the run
   whose PR the stage merges has a Merge section with every stage of that PR, also failed and retried ones
-  (`RunDetail.merge_stages`; `GET /runs/{ticket}/{seq}/merge/{n}/resolve/{k}/trace` serves a conflict round's trace).
+  (`RunDetail.merge_stages`; `GET /runs/{ticket}/{seq}/merge/{n}/resolve/{k}/trace` and `.../fix/{k}/trace` serve a round's trace).
 
 ## Retries
 

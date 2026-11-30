@@ -268,6 +268,20 @@ class GitCli:
     def diff_patch(self, worktree: Path, base: str, head: str = "HEAD") -> str:
         return self._out(["diff", "--no-color", "--no-ext-diff", f"{base}..{head}"], cwd=worktree)
 
+    def log_first_parent(self, worktree: Path, old: str, new: str) -> list[tuple[str, str]]:
+        out = self._out(["log", "--first-parent", "--format=%H%x00%s", f"{old}..{new}"], cwd=worktree)
+        commits: list[tuple[str, str]] = []
+        for line in out.splitlines():
+            sha, _, subject = line.partition("\0")
+            if sha:
+                commits.append((sha, subject))
+        return commits
+
+    def diff_patch_paths(self, worktree: Path, base: str, head: str, paths: list[str]) -> str:
+        if not paths:
+            return ""
+        return self._out(["diff", "--no-color", "--no-ext-diff", f"{base}..{head}", "--", *paths], cwd=worktree)
+
     def has_diff(self, worktree: Path, base: str) -> bool:
         if self.rev_parse("HEAD", cwd=worktree) == self.rev_parse(base, cwd=worktree):
             return False
