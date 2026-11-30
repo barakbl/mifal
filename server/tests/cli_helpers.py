@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 
 from api_helpers import save_workflow
+from repo_template import copy_repo
 from typer.testing import CliRunner
 
 from mifal.cli import app
@@ -23,6 +24,9 @@ def sh(*args: str, cwd: Path) -> None:
 
 def make_git_repo(root: Path, *, origin: bool = False) -> Path:
     """A git work tree at `root` (the top level); `origin=True` also adds a bare origin next to it."""
+    bare = root.parent / f"{root.name}-origin.git" if origin else None
+    if copy_repo(root, bare):
+        return root.resolve()
     root.mkdir(parents=True, exist_ok=True)
     sh("git", "init", "-b", "main", cwd=root)
     sh("git", "config", "user.email", "t@example.com", cwd=root)

@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import quote, urlsplit
 
 import yaml
+from mifal import yamlio
 from pydantic import BaseModel, Field
 
 from . import envvars
@@ -109,7 +110,7 @@ def load_prod(project: Project) -> ProdToggles | None:
     (The file format is owned by #116: adjust only this function.)"""
     path = project.root / ".mifal" / "prod" / "prod.yaml"
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        data = yamlio.load(path.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError):
         return None
     section = data.get("toggles") if isinstance(data, dict) else None

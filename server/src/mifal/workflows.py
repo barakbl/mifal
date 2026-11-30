@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from mifal import yamlio
 from pydantic import ValidationError
 
 from .config import Project
@@ -66,7 +67,7 @@ class VersionNotFound(LookupError):
 
 
 def _dump(data: Any) -> str:
-    return yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=100)
+    return yamlio.dump(data, sort_keys=False, allow_unicode=True, width=100)
 
 
 def dump_graph(graph: WorkflowGraph) -> str:
@@ -75,7 +76,7 @@ def dump_graph(graph: WorkflowGraph) -> str:
 
 def _load_yaml(path: Path) -> Any:
     try:
-        return yaml.safe_load(path.read_text(encoding="utf-8"))
+        return yamlio.load(path.read_text(encoding="utf-8"))
     except (yaml.YAMLError, UnicodeDecodeError) as exc:
         raise WorkflowInvalid(f"invalid file {path.name}: {exc}") from exc
 

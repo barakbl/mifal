@@ -43,3 +43,21 @@ may bypass (`enforce_admins: false`). Edit the JSON in the script to change that
 Required check names must match the job names. GitHub only offers a check for
 selection after it has run once, so run the script after the first CI run.
 Branch protection may be unavailable on private repos on a free plan.
+
+## Test speed (server)
+
+The server suite is slow because of process creation and per-test set-up, not a few slow tests. These switches cut it
+without changing what a test checks:
+
+- **C YAML loader.** Product code reads and writes YAML through `mifal/yamlio.py` (`load`, `dump`), which uses
+  libyaml's `CSafeLoader` / `CSafeDumper` when PyYAML has them and the Python ones otherwise. Same types, same key
+  order and style on dump. A parse error is a `yaml.YAMLError` either way; only the mark lines in its text differ.
+- **No disk syncs in tests** (`server/tests/conftest.py`): `os.fsync` is a no-op and SQLite connections run
+  `PRAGMA synchronous=OFF`. Product code is unchanged.
+- **A template git repo per worker** (`server/tests/repo_template.py`). `engine_stubs.make_repo` and
+  `cli_helpers.make_git_repo` build the repo and its bare origin once per xdist worker, then copy the directories and
+  rewrite the two remote URLs, instead of running 7-10 `git` commands for every test. If the target already exists they
+  take the old path. Every test still gets its own copy under its own `tmp_path`, next to its own home, Claude dir and
+  vault. Nothing hands the template to a test, and `pytest_sessionfinish` fails the session if its hash changed.
+- **Brain tests** seed their notes with one commit and rebuild the index once (`_merge` in `test_brain_agents.py`),
+  instead of going through `approve`, which spends two `git` processes per note.

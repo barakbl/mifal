@@ -17,6 +17,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 import yaml
+from mifal import yamlio
 
 from .schemas import (
     BrainApproveRequest,
@@ -96,14 +97,14 @@ def split_frontmatter(text: str) -> tuple[dict, str]:
     if not m:
         return {}, text
     try:
-        data = yaml.safe_load(m.group(1))
+        data = yamlio.load(m.group(1))
     except yaml.YAMLError:
         return {}, text[m.end():]
     return (data if isinstance(data, dict) else {}), text[m.end():]
 
 
 def make_note(meta: dict, body: str) -> str:
-    return "---\n" + yaml.safe_dump(meta, sort_keys=False, allow_unicode=True).strip() + "\n---\n\n" + body.strip() + "\n"
+    return "---\n" + yamlio.dump(meta, sort_keys=False, allow_unicode=True).strip() + "\n---\n\n" + body.strip() + "\n"
 
 
 def slug(text: str, limit: int = 60) -> str:

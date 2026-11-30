@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, get_args
 
 import yaml
+from mifal import yamlio
 
 from .config import Project
 from .schemas import AgentDetail, AgentRole, AgentSummary, Effort
@@ -24,7 +25,7 @@ def parse_frontmatter(text: str) -> dict[str, Any]:
     if not m:
         return {}
     try:
-        data = yaml.safe_load(m.group(1))
+        data = yamlio.load(m.group(1))
     except yaml.YAMLError:
         return {}
     return data if isinstance(data, dict) else {}

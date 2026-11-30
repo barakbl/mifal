@@ -13,6 +13,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 import yaml
+from mifal import yamlio
 from pydantic import BaseModel, Field, ValidationError
 
 from . import envvars
@@ -90,7 +91,7 @@ class ProdSetupExists(ProdError):
 def build_prompt(req: ProdSetupChatRequest) -> str:
     parts = [
         "# Settings collected so far",
-        "```yaml\n" + yaml.safe_dump(req.settings.model_dump(mode="json"), sort_keys=False).rstrip() + "\n```",
+        "```yaml\n" + yamlio.dump(req.settings.model_dump(mode="json"), sort_keys=False).rstrip() + "\n```",
     ]
     if req.messages:
         parts.append("# Conversation")
@@ -211,7 +212,7 @@ def apply_setup(project: Project, req: ProdSetupApplyRequest) -> ProdSetupApplyR
         if not req.overwrite:
             raise ProdSetupExists(f"{CONFIG} already exists")
         try:
-            loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
+            loaded = yamlio.load(path.read_text(encoding="utf-8"))
         except (OSError, yaml.YAMLError) as exc:
             raise ProdError(f"{CONFIG} could not be read: {exc}") from exc
         if isinstance(loaded, dict):
@@ -232,7 +233,7 @@ def apply_setup(project: Project, req: ProdSetupApplyRequest) -> ProdSetupApplyR
         atomic_write(script, (SEEDS_DIR / "deploy.sh.example").read_text(encoding="utf-8"))
         script.chmod(0o755)
         written.append(f".mifal/prod/{SCRIPT}")
-    atomic_write(path, yaml.safe_dump(data, sort_keys=False, allow_unicode=True))
+    atomic_write(path, yamlio.dump(data, sort_keys=False, allow_unicode=True))
     written.append(f".mifal/prod/{CONFIG}")
     if merged != repo.env_allow:
         settings_mod.save_repo_settings(project, repo.model_copy(update={"env_allow": merged}))

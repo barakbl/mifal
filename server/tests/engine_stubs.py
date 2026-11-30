@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import repo_template
 import yaml
 
 from mifal.config import Project, load_project
@@ -31,6 +32,8 @@ def sh(*args: str, cwd: Path) -> str:
 
 def make_repo(root: Path) -> Path:
     """`root` becomes a git repo on `main` with one commit pushed to a bare `origin.git` next to it."""
+    if repo_template.copy_repo(root, root.parent / "origin.git"):
+        return root.parent / "origin.git"
     root.mkdir(parents=True, exist_ok=True)
     sh("git", "init", "-b", "main", cwd=root)
     sh("git", "config", "user.email", "t@example.com", cwd=root)

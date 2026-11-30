@@ -44,7 +44,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import yaml
+from mifal import yamlio
 
 from ..schemas import (
     DetectedCommand,
@@ -94,7 +94,7 @@ class FakeAgentRunner:
         self._defaults = dict(_DEFAULTS)
         self._rules: list[dict[str, Any]] = []
         if script_path is not None:
-            data = yaml.safe_load(script_path.read_text(encoding="utf-8")) or {}
+            data = yamlio.load(script_path.read_text(encoding="utf-8")) or {}
             if not isinstance(data, dict):
                 raise FakeScriptError(f"{script_path}: script must be a mapping")
             self._defaults.update(data.get("defaults") or {})
@@ -545,7 +545,7 @@ def _workflow_chat_default(req: AgentRequest) -> dict[str, Any]:
     if "[fake:good]" in req.prompt:
         return {"reply": "This workflow looks fine. Nothing to change.", "proposal": None}
     m = _YAML_FENCE_RE.search(req.prompt)
-    graph = yaml.safe_load(m.group(1)) if m else None
+    graph = yamlio.load(m.group(1)) if m else None
     if "[fake:bad]" in req.prompt and isinstance(graph, dict):  # a proposal with a dangling edge
         graph["edges"] = [*graph.get("edges", []), {"id": "e_bad", "source": "nope", "target": "nada", "outcome": "done"}]
     elif isinstance(graph, dict):
@@ -582,7 +582,7 @@ def _followups_chat_default(req: AgentRequest) -> dict[str, Any]:
 def _prod_setup_default(req: AgentRequest) -> dict[str, Any]:
     """The production setup wizard: a fixed list of needs. The first answer is the URL, the second ends the chat."""
     m = _YAML_FENCE_RE.search(req.prompt)
-    settings = yaml.safe_load(m.group(1)) if m else None
+    settings = yamlio.load(m.group(1)) if m else None
     settings = dict(settings) if isinstance(settings, dict) else {}
     answers = re.findall(r"^Person: (.*)$", req.prompt, re.MULTILINE)
     if answers:
