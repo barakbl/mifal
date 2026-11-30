@@ -113,6 +113,8 @@ def test_crash_left_running_is_recovered(tmp_path):
         n = h.issue()
         await h.rt.sync_now()
         await wait_for(step_running(h, n, "Coder"))
+        # the crash must hit while the agent runs: wait until its prompt is announced (the brief is built first)
+        await wait_for(lambda: (s := step_running(h, n, "Coder")()) is not None and s.files.prompt == "prompt.md")
         with patch("mifal.runtime.engine.mark_stopped", lambda *a: None):  # a crash: nothing gets marked
             await h.rt.stop()
         assert h.record(n).status == "running"
