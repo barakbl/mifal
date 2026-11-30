@@ -30,6 +30,7 @@ from ..runtime.bus import ScopedBus
 from ..runtime.engine import (
     GitHubNotConfigured,
     IssueClaimedByNode,
+    MoveRefused,
     IssueClaimedElsewhere,
     NotWaiting,
     RecoveryRefused,
@@ -319,6 +320,8 @@ def issue_error_response(exc: Exception, number: int) -> HTTPException | ApiErro
         return ApiError(409, str(exc), "claimed_by_node", node=exc.node)
     if isinstance(exc, WorkflowInactive):
         return ApiError(409, str(exc), "workflow_inactive")
+    if isinstance(exc, MoveRefused):
+        return ApiError(409, str(exc), exc.code, code=exc.code)
     if isinstance(exc, LookupError):
         return HTTPException(404, str(exc) or f"issue #{number} not found")
     if isinstance(exc, ValueError):

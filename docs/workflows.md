@@ -92,6 +92,25 @@ line in the summary.
   version** (snapshotted at queue time, as today). Inactive W → 409 `workflow_inactive`.
 - **Return to backlog** (`{to: "backlog"}`): cancels an active run, removes the trigger/failed/claim labels, clears
   the claim. The issue shows in every backlog again.
+- **Moving cards** (issue #199). The server decides every move from the issue's latest run in the run index, never from
+  labels or the client. A refused move changes no labels, creates no run and does not move the card.
+
+  | Move | Allowed when | Otherwise |
+  |---|---|---|
+  | Backlog → Ready (start) | no active run (queued, running, waiting, interrupted) | `409 run_active` |
+  | Ready → Ready (reorder, `before`) | the issue is queued in Ready on that board | `409 not_in_ready` |
+  | Failed → Ready (retry) | the latest run is failed or cancelled | `409 run_active` / `409 not_failed` |
+  | → Backlog | only the "Return to backlog" action (`{to: "backlog"}`); the web has no drag to Backlog | |
+
+  A 409 body carries `reason` and `code` (the same value) and a message such as "#N is running. It goes back to Ready on
+  its own if it fails." `not_in_ready` and `not_failed` apply when the caller says the card was in Ready / Failed (see
+  `expect`). `MoveIssueRequest.expect = {column, run_seq}` is the card's column and latest run seq as the caller's board
+  showed them (`run_seq` null = no run). When either differs from the server's board, the move answers `409 stale` with
+  the current card (`card`), and the web refetches and toasts "#N changed (now <column>). Nothing was moved." The CLI and
+  other callers may omit `expect`; they still get the state checks above. The web confirms "Return to backlog" only when
+  it cancels a run: "This cancels run S of #N (step X). Its branch and PR stay."; a card with no active run, or one
+  queued in Ready, returns without a confirm. The web sends `expect` for Backlog → Ready; Failed → Ready goes through
+  `POST …/issues/{n}/retry`, which does not take `expect`.
 - **Move to workflow…** (`POST …/issues/{n}/claim {workflow: W2}`): cancels an active run, moves the claim (labels)
   to W2; the issue lands in W2's Backlog (claimed). Not allowed to an inactive workflow.
 - Issue actions (Ready / Return / Move to workflow) and deactivation never wait for a sync pass in flight (on a real
@@ -116,6 +135,9 @@ line in the summary.
     back to Backlog (like "Return to backlog"). A started run is not touched (the trigger is already gone, `on_start`).
     *Added* to a finished ticket: starts a new run, on a fresh branch from the base branch (never the old
     `mifal/issue-N`, so the review diff shows only the ticket's own changes).
+  - *Trigger* added while a run is running, waiting or interrupted is a refused move (`run_active`): sync removes the
+    label and writes a `label.reverted` event ("Label mifal:ready added on GitHub: reverted (#N is running)") and one
+    comment. A queued run keeps its label (it is a Ready card).
   - *Output labels* (`mifal:in-progress`, the final label, `mifal:failed`, edge labels, `mifal:risk:*`,
     `mifal:needs-input`) are never requests: for an issue with a claim, sync puts them back to what the latest settled
     run says (one add and one remove call at most, only when something differs; closed issues are left alone).
@@ -301,7 +323,7 @@ node with it, set `allow_curl` on that node, and wire it like any other reviewer
 | PUT | `/workflows/{id}/active` | `SetActiveVersionRequest{version: int|null}` → `WorkflowDetail` |
 | PUT/DELETE | `/workflows/{id}/draft` | `WorkflowGraph` → `DraftSaved` / 204 |
 | GET | `/workflows/{id}/board` | `Board` (that workflow's columns from its active version; 409 `workflow_inactive`) |
-| POST | `/issues/{n}/move` | `MoveIssueRequest{to, workflow?, before?}` → `Board` (of `workflow`, or of the previous owner on backlog) |
+| POST | `/issues/{n}/move` | `MoveIssueRequest{to, workflow?, before?, expect?}` → `Board` (of `workflow`, or of the previous owner on backlog) |
 | POST | `/issues/{n}/claim` | `ClaimIssueRequest{workflow}` → 204 |
 
 Removed: `/factories…`, `/board` (repo-level), `/runtime/active-factory`. `CreateWorkflowRequest`: `id`, `name`,

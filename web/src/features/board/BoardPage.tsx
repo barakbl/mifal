@@ -38,7 +38,7 @@ import { MobileBoard } from './MobileBoard'
 import { Onboarding } from './Onboarding'
 import { WorkflowTabs } from './WorkflowTabs'
 import {
-  applyBacklogFilter, canDropOn, EMPTY_FILTER, groupCards, isFlowColumn, planDrop, type BacklogFilter, type CardAction,
+  applyBacklogFilter, canDropOn, dropRefusal, EMPTY_FILTER, groupCards, planDrop, returnToBacklogConfirm, type BacklogFilter, type CardAction,
 } from './lib'
 
 // The run view is owned elsewhere and heavy: load it when a run is opened.
@@ -237,7 +237,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
       switch (action) {
         case 'send_ready': void actions.sendToReady(n); break
         case 'move_backlog':
-          if (isFlowColumn(col) || col?.kind === 'review') setConfirm({ kind: 'backlog', number: n })
+          if (returnToBacklogConfirm(card, col)) setConfirm({ kind: 'backlog', number: n })
           else void actions.moveToBacklog(n)
           break
         case 'answer': if (card.run?.review) setReviewNumber(n); break
@@ -307,15 +307,13 @@ function BoardScreen({ workflow }: { workflow: string }) {
     if (!board || !card || !r?.column) return
     const plan = planDrop(board, card, r.column, r.overCard)
     if (!plan) {
-      if (r.column.id !== card.column && !canDropOn(board, card, r.column)) {
-        toast.info(`#${card.number} can’t be moved to ${r.column.title}`)
+      if (r.column.id !== card.column && r.column.kind !== 'backlog' && !canDropOn(board, card, r.column)) {
+        toast.info(`#${card.number} can’t be moved to ${r.column.title}`, { description: dropRefusal(board, card, r.column) ?? undefined })
       }
       return
     }
     if (plan.type === 'ready') void actions.sendToReady(card.number, plan.before)
-    else if (plan.type === 'retry') void actions.retry(card.number, 'scratch')
-    else if (plan.confirm) setConfirm({ kind: 'backlog', number: card.number })
-    else void actions.moveToBacklog(card.number)
+    else void actions.retry(card.number, 'scratch')
   }
 
   const announcements = useMemo<Announcements>(() => {
@@ -324,11 +322,19 @@ function BoardScreen({ workflow }: { workflow: string }) {
       const r = resolveOver(id)
       return r?.column ? r.column.title : null
     }
+    const refused = (activeId: string | number, id: string | number | undefined) => {
+      const b = boardRef.current
+      const r = resolveOver(id)
+      const card = b?.cards.find((c) => c.number === Number(String(activeId).slice(5)))
+      if (!b || !card || !r?.column || r.column.id === card.column) return ''
+      const why = dropRefusal(b, card, r.column)
+      return why ? ` Not allowed: ${why}.` : ''
+    }
     return {
       onDragStart: ({ active }) => `Picked up ${name(active.id)}.`,
       onDragOver: ({ active, over }) => {
         const w = where(over?.id)
-        return w ? `${name(active.id)} is over ${w}.` : `${name(active.id)} is not over a column.`
+        return w ? `${name(active.id)} is over ${w}.${refused(active.id, over?.id)}` : `${name(active.id)} is not over a column.`
       },
       onDragEnd: ({ active, over }) => {
         const w = where(over?.id)
@@ -458,7 +464,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
                   <AlertDialogTitle>Cancel the run for #{confirm?.number}?</AlertDialogTitle>
                   <AlertDialogDescription>
                     {confirm?.kind === 'backlog'
-                      ? `The active run stops and “${confirmCard?.title ?? 'this issue'}” goes back to the Backlog. The work done so far is kept in the run history.`
+                      ? ((confirmCard && returnToBacklogConfirm(confirmCard, columnsById.get(confirmCard.column))) ?? `“${confirmCard?.title ?? 'this issue'}” goes back to the Backlog.`)
                       : `The active run stops and “${confirmCard?.title ?? 'this issue'}” moves to Failed. You can retry it later.`}
                   </AlertDialogDescription>
                 </AlertDialogHeader>

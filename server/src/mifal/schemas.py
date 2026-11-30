@@ -917,6 +917,7 @@ class RunEvent(BaseModel):
         "label.added", "label.removed", "comment.created", "comment.updated", "pr.opened",
         "pr.replied", "git.commit", "git.push", "limit.hit", "error", "info",
         "stack.restacked", "stack.retargeted", "stack.paused", "stack.resumed", "label.request",
+        "label.reverted",
     ]
     message: str
     data: dict[str, object] = Field(default_factory=dict)
@@ -2286,6 +2287,13 @@ class RunChatResponse(BaseModel):
     questions: list[ChatQuestion] = Field(default_factory=list, max_length=6)
 
 
+class ExpectedCard(BaseModel):
+    """The card as the board showed it: its column id and its latest run seq (None or 0 = no run)."""
+
+    column: str
+    run_seq: int | None = None
+
+
 class MoveIssueRequest(BaseModel):
     """`POST /issues/{n}/move` body (docs/workflows.md §4)."""
 
@@ -2293,6 +2301,8 @@ class MoveIssueRequest(BaseModel):
     #: required for "ready" (the workflow that claims it); ignored for "backlog"
     workflow: WorkflowId | None = None
     before: int | None = None
+    #: the card as the caller's board showed it; a different column or run seq is refused as `409 stale`. Optional.
+    expect: ExpectedCard | None = None
 
 
 class WorkflowType(BaseModel):

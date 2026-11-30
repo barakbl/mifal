@@ -476,7 +476,7 @@ export type RunEventType =
   | 'label.added' | 'label.removed' | 'comment.created' | 'comment.updated' | 'pr.opened' | 'pr.replied'
   | 'git.commit' | 'git.push' | 'limit.hit' | 'error' | 'info'
   | 'stack.restacked' | 'stack.retargeted' | 'stack.paused' | 'stack.resumed'
-  | 'label.request'
+  | 'label.request' | 'label.reverted'
 /** stacked umbrellas: why a stacked run is paused ("Blocker #N failed") */
 export interface StackHold { blocker: number; reason: string; since: string }
 /** stacked umbrellas: the state chip of one sub-ticket */
@@ -937,7 +937,9 @@ export interface SmokeReport {
 export interface TracePage { entries: TraceEntry[]; next_offset: number; done: boolean }
 
 /** phase 4: `workflow` is required for 'ready' (the claiming workflow) */
-export interface MoveIssueRequest { to: 'backlog' | 'ready'; workflow?: string | null; before?: number | null }
+/** the card as the board showed it: the server refuses the move with 409 `stale` when it differs */
+export interface ExpectedCard { column: string; run_seq: number | null }
+export interface MoveIssueRequest { to: 'backlog' | 'ready'; workflow?: string | null; before?: number | null; expect?: ExpectedCard }
 export interface ClaimIssueRequest { workflow: string }
 
 /** "New ticket" on the board: `start` claims it for `workflow` (lands in Ready), otherwise it stays in the Backlog */

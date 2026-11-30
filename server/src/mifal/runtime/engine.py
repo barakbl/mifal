@@ -153,6 +153,15 @@ class WorkflowInactive(ValueError):
         self.workflow_id = workflow_id
 
 
+class MoveRefused(ValueError):
+    """A move the run state does not allow (docs/workflows.md §4): `code` is `run_active`, `not_in_ready` or
+    `not_failed`. Nothing was changed."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
 class IssueClaimedElsewhere(ValueError):
     """The issue belongs to another workflow (HTTP 409 `claimed`); move it to a workflow first."""
 
@@ -1624,6 +1633,8 @@ class Runtime:
                 raise IssueClaimedElsewhere(owner)
             trigger = trigger_label(version.graph)
             detail = await asyncio.to_thread(gh.get_issue, number)
+            if not umbrella_mod.is_umbrella_issue(self, number):
+                self._check_move(number, req)  # raises MoveRefused before any label or run changes
             on_github = claimed_workflow(detail.labels)
             if on_github and on_github != workflow_id and self.store.exists(on_github):
                 raise IssueClaimedElsewhere(on_github)
@@ -1644,6 +1655,23 @@ class Runtime:
                 self.create_run("issue", str(number), detail, workflow_id=workflow_id, reset=reset)
         self.bus.board()
         return workflow_id
+
+    def _check_move(self, number: int, req: MoveIssueRequest) -> None:
+        """The run state decides a move to Ready (docs/workflows.md §4), never the labels or the client. Raises
+        `MoveRefused`: `run_active` (a run is running, waiting or interrupted), `not_in_ready` (a reorder of a card
+        that is not queued), `not_failed` (a retry of a card whose latest run did not fail)."""
+        latest = self.index.latest_for_issue(number)
+        status = latest.status if latest is not None else None
+        queued = latest is not None and latest.kind == "issue" and status == "queued"
+        expect_col = req.expect.column if req.expect is not None else None
+        if status in ("queued", "running", "waiting", "interrupted") and not queued:
+            raise MoveRefused(
+                "run_active", f"#{number} is {status}. It goes back to Ready on its own if it fails.",
+            )
+        if expect_col == "ready" and not queued:
+            raise MoveRefused("not_in_ready", f"#{number} is not queued in Ready.")
+        if expect_col == "failed" and status not in ("failed", "cancelled"):
+            raise MoveRefused("not_failed", f"#{number} has no failed run to retry.")
 
     async def _return_to_backlog(self, gh: Any, number: int) -> str | None:
         owner = self._owner_of(number)

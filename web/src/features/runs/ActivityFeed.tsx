@@ -22,6 +22,7 @@ const ICON: Record<RunEventType, { icon: LucideIcon; tone: string }> = {
   'label.added': { icon: TagIcon, tone: 'text-node-join' },
   'label.removed': { icon: TagIcon, tone: 'text-muted-foreground' },
   'label.request': { icon: TagIcon, tone: 'text-status-warn' },
+  'label.reverted': { icon: TagIcon, tone: 'text-status-warn' },
   'comment.created': { icon: MessageSquareIcon, tone: 'text-node-agent' },
   'comment.updated': { icon: MessageSquareIcon, tone: 'text-node-agent' },
   'pr.opened': { icon: GitPullRequestIcon, tone: 'text-status-ok' },
