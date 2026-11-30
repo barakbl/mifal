@@ -103,6 +103,24 @@ first 2 KB with `truncated: true, blob: "blobs/<n>.txt", bytes: <full size>`.
   factory's trigger label that have no queued/running run → list open PRs with head `mifal/issue-*` and their
   reviews → enqueue `feedback` runs for new `CHANGES_REQUESTED` reviews (dedupe in `pr_reviews`) → detect merged
   or closed mifal PRs → remove their worktrees. Sync errors are kept in `RuntimeStatus.sync_error` (shown in UI).
+- **Run start and reset.** A run is queued with `reset` (start the branch over from the base) and `manual` (a person
+  started it) on its `run.created` event. Sync resets only after a `failed` or `cancelled` run (`succeeded` is not a
+  reset; a hand-added trigger on a finished ticket continues). A person's Ready move after a `succeeded` run and
+  "Retry from scratch" are `manual` resets. Before `ensure_worktree(reset=True)` the run asks GitHub for an open PR on
+  `mifal/issue-N`:
+  - **Automatic path, open PR**: never resets. The run continues on the branch (`reset: false`) and logs
+    "Not resetting #N: PR #M is open, continuing on the branch". Its base is the merge base with the base branch, so
+    the review diff is only the ticket's own changes.
+  - **Manual path, open PR**: the UI asks first ("This replaces the work on PR #N"). Then the old head is pushed as
+    `refs/mifal/replaced/<n>-<seq>`, the PR gets a comment (`<!-- mifal:replaced -->`) naming it, and the reset goes
+    on. The ref and comment are best effort: a failure is logged as a run event and does not fail the run.
+  - **The brief matches the worktree.** A run that reset (`reset_discarded` in `run.json`) drops mifal's own marker
+    comments from the issue section, and the planner, Coder and reviewer briefs carry a "Branch state" section: "Earlier
+    work on this ticket was discarded; the branch starts from `<base>` again", the branch's real changed files against
+    the base (empty at the start), and "Check the worktree (`git log`, `git diff <base>`) before you claim earlier work
+    is present."
+  - **Labels at the end.** When a run succeeds, a trigger label still on the issue (added while it ran) is removed
+    with the run's other labels (`labels.on_success`); sync removes one it sees on an issue whose started run ended.
 - **Labels** (ensured to exist with colours on first sync):
 
   | Label | Meaning | Colour |

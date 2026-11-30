@@ -353,6 +353,14 @@ class Git(Protocol):
         """The best common ancestor of `a` and `b` (`git merge-base`); GitError when there is none."""
         ...
 
+    def is_ancestor(self, a: str, b: str, cwd: Path | None = None) -> bool:
+        """True when commit `a` is `b` or one of its ancestors (`git merge-base --is-ancestor`)."""
+        ...
+
+    def push_ref(self, sha: str, ref: str) -> None:
+        """Push commit `sha` to `origin` as the full ref name `ref` (e.g. `refs/mifal/replaced/7-2`)."""
+        ...
+
     def fast_forward(self, worktree: Path, branch: str) -> None:
         """Move the worktree's checked-out branch to `origin/<branch>` with `git merge --ff-only` (never a reset).
         GitError when the branch diverged or the worktree has conflicting local changes."""

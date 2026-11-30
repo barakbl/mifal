@@ -14,7 +14,7 @@ from sqlmodel import Session, select
 
 from ..config import Project
 from ..db import FollowUp, HandledReview, IssueRow, utcnow
-from ..schemas import AnswerReviewRequest, FeedbackRef, MoveIssueRequest, WorkflowMeta, WorkflowVersion
+from ..schemas import AnswerReviewRequest, FeedbackRef, MoveIssueRequest, RunRecord, WorkflowMeta, WorkflowVersion
 from ..settings import load_repo_settings, load_settings
 from ..util import atomic_write
 from ..workflows import WorkflowNotFound, claim_label, claimed_workflow
@@ -24,7 +24,7 @@ from .nodes import claim_issue, may_auto_take, node_claim_state
 from .paths import issue_branch
 from .ports import GhBlocker, GhComment, GhIssue, GhIssueDetail, GhPr, GitError, GitHub
 from .redact import project_redactor
-from .runindex import is_review_run
+from .runindex import append_event, is_review_run
 from .status_comment import is_mifal_comment
 from . import umbrella as umbrella_mod
 
@@ -38,7 +38,7 @@ ACTIVE_STATUSES = ("queued", "running", "waiting", "interrupted")
 
 #: a new run after one of these starts on a fresh branch from the base: the old `mifal/issue-N` is stale (after a
 #: success the base moved on, and the review diff `base..HEAD` would show its later commits as deletions)
-RESET_STATUSES = ("failed", "cancelled", "succeeded")
+RESET_STATUSES = ("failed", "cancelled")
 
 _BRANCH_RE = re.compile(r"^mifal/issue-(\d+)$")
 
@@ -70,6 +70,8 @@ class Syncer:
     def __init__(self, runtime: Runtime) -> None:
         self.rt = runtime
         self._ensured: set[str] = set()
+        #: issue number -> seq of a started run that the trigger label was seen on (added while it ran: stale)
+        self._stale_trigger: dict[int, int] = {}
         #: monotonic time the current pass took its GitHub snapshot; issues changed by a mutation since are skipped
         self._started = float("-inf")
         #: open PR number -> its `updated_at` when its reviews were last handled; reviews are only fetched on a change
@@ -408,6 +410,7 @@ class Syncer:
             if workflow_id is None or workflow_id not in active or not self._may_touch(issue.number):
                 continue
             if trigger_label(active[workflow_id][1].graph) not in issue.labels:
+                self._stale_trigger.pop(issue.number, None)  # gone already (the run removed it): a new one is a request
                 continue
             if issue.number in umbrellas:  # an umbrella never runs: Ready queues its sub-tickets instead
                 try:
@@ -417,6 +420,11 @@ class Syncer:
                 continue
             latest = self.rt.index.latest_for_issue(issue.number)
             if latest is not None and latest.status in ACTIVE_STATUSES:
+                if latest.status != "queued" or latest.started_at:  # `on_start` removes the trigger: this one is stale
+                    self._stale_trigger[issue.number] = latest.seq
+                continue
+            if latest is not None and self._stale_trigger.pop(issue.number, None) == latest.seq:
+                await self._drop_stale_trigger(gh, issue, latest, trigger_label(active[workflow_id][1].graph))
                 continue
             if node:
                 owner = node_claim_state(issue.labels, node)
@@ -446,13 +454,26 @@ class Syncer:
             if await self._start_run(gh, issue.number, workflow_id, latest):
                 free -= 1
 
+    async def _drop_stale_trigger(self, gh: GitHub, issue: GhIssue, latest: RunRecord, trigger: str) -> None:
+        """A trigger label that appeared while a run was active is already handled: remove it, queue nothing."""
+        try:
+            await asyncio.to_thread(gh.remove_labels, issue.number, [trigger])
+        except Exception as exc:  # noqa: BLE001 - the next pass retries
+            log.warning("could not remove the stale %s from #%s: %s", trigger, issue.number, exc)
+            self._stale_trigger[issue.number] = latest.seq
+            return
+        append_event(
+            self.rt.paths, str(issue.number), latest.seq, "info",
+            f"Removed {trigger}: it was added while run {latest.seq} was running, so it queues nothing",
+        )
+
     async def _start_run(self, gh: GitHub, number: int, workflow_id: str, latest: object) -> bool:
         from .engine import WorkflowInactive
 
         detail = await asyncio.to_thread(gh.get_issue, number)
         reset = latest is not None and getattr(latest, "status", None) in RESET_STATUSES
         try:
-            self.rt.create_run("issue", str(number), detail, workflow_id=workflow_id, reset=reset)
+            self.rt.create_run("issue", str(number), detail, workflow_id=workflow_id, reset=reset, manual=False)
         except (WorkflowInactive, WorkflowNotFound):  # deactivated or deleted during this pass
             return False
         return True

@@ -127,6 +127,14 @@ reads the JUnit report of the run (artifact `server-junit`) and falls back to th
 
 A PR stacked on another sub-ticket's PR (docs/workflows.md, "Stacked umbrellas") is merged bottom-up. The merge manager does not start a stage for it while its base PR is open: the card shows `Waiting for #n to merge first (stacked)`, or `Blocker #n failed: the stack is paused`. When the base PR merged, mifal rebases the branch `--onto origin/<base> <old blocker head>`, pushes it, retargets the PR to the base branch and clears `stack_on` (the stack tick, once a minute and after a run or stage ends). From then on it is a normal PR: the stage, `_decide` and the merge rules apply as always. When a merge stage pushes a rebased blocker branch, the PRs stacked on it are restacked by the same tick.
 
+## Replaced PR heads
+
+Before a run pushes, it reads the branch on the remote. When the new head is not a descendant of the old one (a reset
+run's push replaces the PR's work, `git merge-base --is-ancestor`), the run stores the old head as `replaced_pr_head`
+in `run.json`. The merge manager then treats the PR as `needs_review` whatever the risk level, and the card says "PR #N
+was replaced by run S: review before merging". A person's review mark (tied to the PR, the run and the head commit)
+lifts it. A run that built on the old head (it is an ancestor) is not affected.
+
 ## Legacy: conflict runs
 
 Earlier versions resolved a conflict with a feedback run of kind `conflict` (the Coder merged the base in, then Lint,

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { card, makeBoard, run } from './fixtures'
 import {
   applyBacklogFilter, availableActions, canDropOn, EMPTY_FILTER, failReason, filterOptions, groupCards, optimisticBacklog,
-  optimisticReady, planDrop,
+  optimisticReady, planDrop, replacesOpenPr,
 } from './lib'
 
 const board = makeBoard()
@@ -142,5 +142,16 @@ describe('optimistic updates', () => {
     expect(optimisticReady(board, 999, null)).toBe(board)
     const failed = card(50, 'failed', { run: run({ status: 'failed' }) })
     expect(failed.run?.status).toBe('failed')
+  })
+})
+
+describe('replacesOpenPr', () => {
+  it('asks only when a retry from scratch would replace the work on an open PR', () => {
+    expect(replacesOpenPr({ state: 'open' })).toBe(true)
+    expect(replacesOpenPr({ state: null })).toBe(true)
+    expect(replacesOpenPr({ state: 'merged' })).toBe(false)
+    expect(replacesOpenPr({ state: 'closed' })).toBe(false)
+    expect(replacesOpenPr(null)).toBe(false)
+    expect(replacesOpenPr(undefined)).toBe(false)
   })
 })

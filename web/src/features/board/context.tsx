@@ -4,7 +4,7 @@ import type { BoardActions } from './hooks'
 import type { CardAction } from './lib'
 
 export interface PendingConfirm {
-  kind: 'cancel' | 'backlog' | 'rerun'
+  kind: 'cancel' | 'backlog' | 'rerun' | 'retry'
   number: number
 }
 

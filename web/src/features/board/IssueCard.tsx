@@ -403,7 +403,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
             </Button>
           )}
           {isFailed && (
-            <Button variant="outline" size="sm" className="max-md:h-11" data-testid={`retry-${card.number}`} onClick={() => ctx.actions.retry(card.number, 'scratch')}>
+            <Button variant="outline" size="sm" className="max-md:h-11" data-testid={`retry-${card.number}`} onClick={() => ctx.runAction('retry_scratch', card.number)}>
               <RotateCcwIcon /> Retry
             </Button>
           )}

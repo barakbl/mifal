@@ -160,6 +160,12 @@ class GitCli:
     def merge_base(self, a: str, b: str, cwd: Path | None = None) -> str:
         return self._out(["merge-base", a, b], cwd=cwd).strip()
 
+    def is_ancestor(self, a: str, b: str, cwd: Path | None = None) -> bool:
+        return self._run(["merge-base", "--is-ancestor", a, b], cwd=cwd, check=False).returncode == 0
+
+    def push_ref(self, sha: str, ref: str) -> None:
+        self._run(["push", "origin", f"{sha}:{ref}"])
+
     def fast_forward(self, worktree: Path, branch: str) -> None:
         self._run(["merge", "--ff-only", f"origin/{branch}"], cwd=worktree)
 

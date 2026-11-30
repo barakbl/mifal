@@ -91,9 +91,11 @@ def _keep(label: str) -> bool:
     return not label.startswith(RISK_PREFIX)
 
 
-def on_success(held: list[str], final: str | None) -> LabelChange:
+def on_success(held: list[str], final: str | None, trigger: str | None = None) -> LabelChange:
+    """A trigger label still on the issue was added while the run ran (`on_start` removed the real one): drop it so
+    sync does not turn it into a second run."""
     drop = [h for h in held if h != final and _keep(h) and h != NEEDS_INPUT]
-    return LabelChange(add=(final,) if final else (), remove=(*drop, NEEDS_INPUT))
+    return LabelChange(add=(final,) if final else (), remove=(*drop, NEEDS_INPUT, *((trigger,) if trigger and trigger != final else ())))
 
 
 def on_failure(held: list[str], trigger: str) -> LabelChange:

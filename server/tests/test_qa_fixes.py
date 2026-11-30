@@ -113,6 +113,7 @@ def test_crash_left_running_is_recovered(tmp_path):
         n = h.issue()
         await h.rt.sync_now()
         await wait_for(step_running(h, n, "Coder"))
+        await wait_for(lambda: step_running(h, n, "Coder")().files.prompt)  # the brief is written before the crash
         with patch("mifal.runtime.engine.mark_stopped", lambda *a: None):  # a crash: nothing gets marked
             await h.rt.stop()
         assert h.record(n).status == "running"

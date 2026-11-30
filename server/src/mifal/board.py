@@ -22,7 +22,7 @@ from .runtime.engine import (  # noqa: F401 - re-exported for the HTTP layer
     WorkflowInactive,
 )
 from .runtime.labels import trigger_label
-from .runtime.runindex import is_review_run, run_duration_ms
+from .runtime.runindex import RunIndex, is_review_run, run_duration_ms
 from .runtime.status_comment import review_comment_url
 from .settings import load_settings
 from .schemas import (
@@ -398,6 +398,18 @@ def _merge_detail(stage: dict[str, Any] | None, state: str | None, train_text: s
     return str(detail) if detail else None
 
 
+def _replaced_detail(project: Project, engine: Engine, row: RunRow | None, state: str | None) -> str | None:
+    """A PR whose head the run replaced (it did not build on the old one) waits for a person at any risk level."""
+    if state != "needs_review" or row is None or row.pr_number is None:
+        return None
+    try:
+        if RunIndex(project, engine).load(row.ticket, row.seq).replaced_pr_head:
+            return f"PR #{row.pr_number} was replaced by run {row.seq}: review before merging"
+    except (OSError, ValueError):
+        pass
+    return None
+
+
 def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflow_id: str) -> Board:
     """The board of one workflow (docs/workflows.md §4, §6).
 
@@ -556,7 +568,10 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
                 needs_workflow=issue.needs_workflow and issue.workflow_id is None,
                 merge_reviewed=mark_matches_run(marks.get(issue.number), *_pr_and_seq(row)),
                 merge_state=merge_state.get(issue.number) if mine else None,  # type: ignore[arg-type]
-                merge_detail=_merge_detail(stages.get(issue.number), merge_state.get(issue.number), train_text) if mine else None,
+                merge_detail=(
+                    _merge_detail(stages.get(issue.number), merge_state.get(issue.number), train_text)
+                    or _replaced_detail(project, engine, row, merge_state.get(issue.number))
+                ) if mine else None,
                 verify=verify_card,
                 umbrella=umbrellas_on and issue.umbrella,
                 tracking=tracking,

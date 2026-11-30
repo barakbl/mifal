@@ -10,6 +10,7 @@ import { StatusBadge, StatusDot } from '@/components/run-status'
 import { ReviewPanel } from '@/features/review/ReviewPanel'
 import { RiskBadge } from '@/features/review/RiskBadge'
 import { RISK_STYLE } from '@/features/review/lib'
+import { replacesOpenPr } from '@/features/board/lib'
 import { useTypeMap } from '@/features/workflows/hooks'
 import { WorkflowTypeIcon } from '@/lib/workflow-style'
 import {
@@ -96,6 +97,7 @@ export function RunHeader({
   const [confirmCancel, setConfirmCancel] = useState(false)
   const [answering, setAnswering] = useState(false)
   const [confirmRerun, setConfirmRerun] = useState(false)
+  const [confirmRetry, setConfirmRetry] = useState(false)
   const isIssue = r.kind !== 'explore' && /^\d+$/.test(r.ticket)
   const issueNo = isIssue ? Number(r.ticket) : null
 
@@ -287,7 +289,7 @@ export function RunHeader({
         )}
         {terminal && isIssue && (
           <>
-            <Button size="sm" variant="outline" onClick={() => retry.mutate('scratch')} disabled={retry.isPending}>
+            <Button size="sm" variant="outline" onClick={() => (replacesOpenPr(r.pr) ? setConfirmRetry(true) : retry.mutate('scratch'))} disabled={retry.isPending}>
               <RotateCcwIcon />Retry from scratch
             </Button>
             <Button size="sm" variant="outline" onClick={() => retry.mutate('resume')} disabled={retry.isPending}>
@@ -333,6 +335,21 @@ export function RunHeader({
           onConfirm={() => { setConfirmRerun(false); rerun.mutate() }}
         />
       )}
+
+      <AlertDialog open={confirmRetry} onOpenChange={setConfirmRetry}>
+        <AlertDialogContent data-testid="retry-dialog">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Retry from scratch?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This replaces the work on PR #{r.pr?.number}. The branch starts from the base again; the old head is kept as a ref and named in a comment on the PR.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep the work</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" data-testid="retry-confirm" onClick={() => retry.mutate('scratch')}>Replace the work</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog open={confirmCancel} onOpenChange={setConfirmCancel}>
         <AlertDialogContent>

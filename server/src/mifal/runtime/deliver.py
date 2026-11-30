@@ -301,6 +301,15 @@ def feedback_comment(env: DeliverEnv, record: RunRecord) -> str:
     return "\n".join(out) + "\n"
 
 
+async def _remote_head(git: Any, branch: str) -> str | None:
+    """Where the branch is on the remote before the push (None = not there, or it could not be read)."""
+    try:
+        await _call(git.fetch, branch)
+        return await _call(git.rev_parse, f"origin/{branch}")
+    except RunFailure:
+        return None
+
+
 async def deliver(env: DeliverEnv, record: RunRecord, issue_title: str) -> Delivered:
     """Raises RunFailure (`no_changes`, `git_error`, `github_error`)."""
     if env.git is None or env.github is None:
@@ -317,9 +326,13 @@ async def deliver(env: DeliverEnv, record: RunRecord, issue_title: str) -> Deliv
         env.emit("git.commit", f"Committed leftover changes {sha[:7]}", sha=sha)
     if not await _call(git.has_diff, worktree, record.base_sha):
         raise RunFailure("no_changes", f"The branch has no changes compared to {record.base_branch}")
+    old_head = await _remote_head(git, branch)
     await _call(git.push, worktree, branch, True)
     env.emit("git.push", f"Pushed {branch}", branch=branch)
     head = await _call(git.rev_parse, "HEAD", worktree)
+    if old_head and old_head != head and not await _call(git.is_ancestor, old_head, head, worktree):
+        record.replaced_pr_head = old_head  # the merge manager will not merge this without a person's review
+        env.emit("info", f"The push replaced {old_head[:7]} on {branch} (the new head does not build on it)", sha=old_head)
     env.emit("info", f"Verified commit {head[:7]}", sha=head)
 
     if record.kind == "feedback" and not (record.feedback is not None and record.feedback.kind == "verify"):

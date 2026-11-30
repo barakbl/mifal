@@ -96,6 +96,9 @@ class BriefContext:
     toggle: tuple[str, str] | None = None
     migration: bool = False
     migration_reason: str = ""
+    #: the branch's real diff against the base, as the worktree has it now ("" = not checked; docs/phase2.md "Run start")
+    branch_state: str = ""
+    branch_checked: bool = False
 
 
 @dataclass
@@ -506,11 +509,30 @@ def _tail(text: str, limit: int) -> str:
     return "… (truncated)\n" + raw[-limit:].decode("utf-8", errors="ignore")
 
 
-def _issue_section(issue: GhIssueDetail | None) -> str:
+def _branch_state_section(ctx: BriefContext) -> str:
+    """What the worktree really holds, so no step claims earlier work that is not there."""
+    base = ctx.run.base_branch or "the base branch"
+    lines = ["## Branch state", ""]
+    if ctx.run.reset_discarded:
+        lines.append(f"Earlier work on this ticket was discarded; the branch starts from `{base}` again.")
+    if ctx.branch_checked:
+        lines.append(
+            f"The branch's diff against `{base}` right now: " + (
+                ", ".join(f"`{f}`" for f in ctx.branch_state.splitlines()[:40]) if ctx.branch_state else "empty (no changes)"
+            ) + "."
+        )
+    lines.append(
+        f"Check the worktree (`git log`, `git diff {ctx.run.base_sha or base}`) before you claim earlier work is present."
+    )
+    return "\n".join(lines)
+
+
+def _issue_section(issue: GhIssueDetail | None, drop_mifal_comments: bool = False) -> str:
     if issue is None:
         return ""
     parts = [f"# Issue #{issue.number}: {issue.title}", "", _cap(issue.body, _ISSUE_BODY_CAP) or "_(no description)_"]
-    comments = issue.comments[-_MAX_COMMENTS:]
+    comments = [c for c in issue.comments if not (drop_mifal_comments and "<!-- mifal:" in c.body)]
+    comments = comments[-_MAX_COMMENTS:]
     if comments:
         parts += ["", f"## Comments ({len(comments)} latest)"]
         for c in comments:
@@ -809,11 +831,11 @@ def build_brief(ctx: BriefContext) -> Brief:
         role=ctx.role, hub=ctx.brain_hub, menu=ctx.brain_menu, vault=ctx.brain_vault, repo=ctx.brain_repo,
         search=ctx.brain_search,
     )
-    head = [x for x in (_issue_section(ctx.issue), _repo_context(ctx.project), brain) if x]
+    head = [x for x in (_issue_section(ctx.issue, ctx.run.reset_discarded), _repo_context(ctx.project), brain) if x]
     change = (
         review_diff_section(ctx.review_diff, ctx.run.base_sha or "HEAD~1") if ctx.role == "reviewer" else ""
     )
-    tail = [x for x in (requested, failure_notes_section(ctx.failure_notes), previous, _feedback_section(ctx.feedback), change, _toggle_section(ctx), _cleanup_section(ctx), _migration_section(ctx), _step_section(ctx)) if x]
+    tail = [x for x in (requested, failure_notes_section(ctx.failure_notes), previous, _feedback_section(ctx.feedback), _branch_state_section(ctx) if ctx.role in ("planner", "coder", "reviewer") else "", change, _toggle_section(ctx), _cleanup_section(ctx), _migration_section(ctx), _step_section(ctx)) if x]
     progress = _progress(ctx)
     research = [x for x in (_research_section(ctx),) if x]
 

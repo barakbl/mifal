@@ -893,6 +893,12 @@ class RunRecord(BaseModel):
     stack_pr: int | None = None
     #: set while the stack is paused because a blocker failed (status `waiting`, no waiting step)
     stack_hold: StackHold | None = None
+    #: this run reset the branch to the base, discarding earlier work (the brief says so, docs/phase2.md "Run start")
+    reset_discarded: bool = False
+    #: `refs/mifal/replaced/<n>-<seq>`: where the open PR's old head was kept when a person's reset replaced it
+    replaced_ref: str | None = None
+    #: the PR head this run's push replaced without building on it (not a descendant): never merged automatically
+    replaced_pr_head: str | None = None
 
     @model_validator(mode="before")
     @classmethod

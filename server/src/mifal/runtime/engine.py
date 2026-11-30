@@ -607,7 +607,7 @@ class Runtime:
 
     def create_run(
         self, kind: RunKind, ticket: str, issue: GhIssueDetail | None = None, *, workflow_id: str | None = None,
-        feedback: FeedbackRef | None = None, reset: bool = False, resume: RunRecord | None = None,
+        feedback: FeedbackRef | None = None, reset: bool = False, manual: bool = False, resume: RunRecord | None = None,
         explore_mode: Literal["full", "verify"] | None = None, verify: VerifyInfo | None = None,
         issue_ref: IssueRef | None = None, pr: PrRef | None = None,
     ) -> RunRecord:
@@ -679,7 +679,7 @@ class Runtime:
         message = f"Queued {kind} run {seq}"
         if plan is not None:
             message = f"Queued run {seq}, resuming run {resume.seq} at step {plan.failed.id}"  # type: ignore[union-attr]
-        append_event(self.paths, ticket, seq, "run.created", message, reset=reset)
+        append_event(self.paths, ticket, seq, "run.created", message, reset=reset, manual=manual)
         self.index.upsert(record)
         self.bus.run(ticket, seq)
         self.bus.board()
@@ -1423,7 +1423,7 @@ class Runtime:
             workflow_id = self._owner_of(number) or latest.workflow_id or self.default_workflow()
             if workflow_id is None:
                 raise WorkflowInactive("", "No active workflow can take this issue")
-            record = self.create_run("issue", str(number), issue, workflow_id=workflow_id, reset=True)
+            record = self.create_run("issue", str(number), issue, workflow_id=workflow_id, reset=True, manual=True)
             self._set_claim(number, workflow_id, add=[claim_label(workflow_id)])
         return summarize(record)
 
@@ -1623,6 +1623,9 @@ class Runtime:
             if owner is not None and owner != workflow_id:
                 raise IssueClaimedElsewhere(owner)
             trigger = trigger_label(version.graph)
+            busy = self._active_run(number)
+            if busy is not None and busy.status != "queued":  # a trigger added now would outlive the run and reset it
+                raise ValueError(f"#{number} is running; it goes back to Ready on its own if it fails")
             detail = await asyncio.to_thread(gh.get_issue, number)
             on_github = claimed_workflow(detail.labels)
             if on_github and on_github != workflow_id and self.store.exists(on_github):
@@ -1640,8 +1643,8 @@ class Runtime:
             self._place_in_ready(detail, trigger, req.before, workflow_id)
             if self._external is None and self._active_run(number) is None:
                 latest = self.index.latest_for_issue(number)
-                reset = latest is not None and latest.status in RESET_STATUSES
-                self.create_run("issue", str(number), detail, workflow_id=workflow_id, reset=reset)
+                reset = latest is not None and latest.status in (*RESET_STATUSES, "succeeded")
+                self.create_run("issue", str(number), detail, workflow_id=workflow_id, reset=reset, manual=True)
         self.bus.board()
         return workflow_id
 

@@ -524,15 +524,49 @@ class RunExecutor:
 
     # ---- run start -------------------------------------------------------------------------
 
-    def _wants_reset(self) -> bool:
+    def _wants_reset(self) -> tuple[bool, bool]:
+        """(reset, manual) from the run's `run.created` event: a person started it, or sync/another automatic path."""
         try:
             for line in self.paths.events(self.record.ticket, self.record.seq).read_text(encoding="utf-8").splitlines():
                 ev = json.loads(line)
                 if ev.get("type") == "run.created":
-                    return bool(ev.get("data", {}).get("reset"))
+                    data = ev.get("data", {})
+                    return bool(data.get("reset")), bool(data.get("manual"))
         except (OSError, ValueError):
             pass
-        return False
+        return False, False
+
+    async def _guard_reset(self, git: Any, gh: Any, branch: str) -> bool:
+        """Whether to reset the branch. An open PR's work is never discarded by an automatic path; a person's reset
+        keeps the old head as `refs/mifal/replaced/<n>-<seq>` and says so on the PR. Caller holds the git lock."""
+        r = self.record
+        reset, manual = self._wants_reset()
+        if not reset:
+            return False
+        pr = await self._gh(gh.find_pr, branch)
+        if pr is None or pr.state != "open":
+            return True
+        if not manual:
+            self._event("info", f"Not resetting #{r.ticket}: PR #{pr.number} is open, continuing on the branch",
+                        pr=pr.number)
+            return False
+        try:
+            await asyncio.to_thread(git.fetch, branch)
+            old = await self._git(git.rev_parse, f"origin/{branch}")
+            ref = f"refs/mifal/replaced/{r.ticket}-{r.seq}"
+            await self._git(git.push_ref, old, ref)
+            r.replaced_ref = ref
+            await self._gh(
+                gh.create_comment, pr.number,
+                f"<!-- mifal:replaced -->\n🏭 Run {r.seq} was started by hand and replaces the work on this PR. "
+                f"The old head `{old[:12]}` is kept as `{ref}`.",
+            )
+            self._event("info", f"PR #{pr.number} work replaced; the old head {old[:7]} is kept as {ref}",
+                        pr=pr.number, ref=ref, sha=old)
+        except (GitError, RunFailure) as exc:  # keeping the ref is best effort
+            log.warning("could not keep the old head of PR #%s: %s", pr.number, exc)
+            self._event("info", f"Could not keep the old head of PR #{pr.number}: {exc}")
+        return True
 
     async def _merge_base_in(self, git: Any, branch: str, base: str) -> None:
         """Conflict run: bring the PR branch up to date, then merge the base into it. Conflict markers stay in the
@@ -611,7 +645,11 @@ class RunExecutor:
                     else:
                         r.base_sha = r.stack_base_sha
                 r.branch = branch
-                await self._git(git.ensure_worktree, self.worktree, branch, f"origin/{base}", self._wants_reset())
+                reset = await self._guard_reset(git, gh, branch)
+                r.reset_discarded = reset
+                await self._git(git.ensure_worktree, self.worktree, branch, f"origin/{base}", reset)
+                if not reset and not stacked and r.kind == "issue":  # a kept branch may be behind the base: its diff is what it added
+                    r.base_sha = await self._git(git.merge_base, f"origin/{base}", "HEAD", self.worktree)
                 if r.kind == "feedback" and r.feedback is not None and r.feedback.kind == "conflict":
                     await self._merge_base_in(git, branch, base)
             r.worktree = self.worktree.relative_to(self.env.project.root).as_posix()
@@ -1450,7 +1488,14 @@ class RunExecutor:
         plan_ctx = self._plan_context(role)
         if planner:
             plan_ctx["toggle_unavailable"] = await self._toggle_block_reason()
+        branch_files: list[str] | None = None
+        if self.env.ports.git is not None and r.base_sha and role in ("planner", "coder", "reviewer"):
+            try:
+                branch_files = await asyncio.to_thread(self.env.ports.git.changed_files, self.worktree, r.base_sha)
+            except GitError as exc:
+                log.info("could not read the branch state: %s", exc)
         brief = build_brief(BriefContext(
+            branch_state="\n".join(branch_files or []), branch_checked=branch_files is not None,
             project=env.project, run=r, run_dir=self.run_dir, workflow=self.workflow, node=node, step=step, role=role,
             agent_body=meta.body if meta else "", issue=self._issue, worktree=self.worktree, reason=reason,
             findings=findings, feedback=self._feedback_brief(),
@@ -2423,7 +2468,7 @@ class RunExecutor:
         r.duration_ms = run_duration_ms(r)
         r.frontier = []
         if status == "succeeded":
-            await self._apply_labels(lambda held: on_success(_without_risk(held), final_label(self.workflow)))
+            await self._apply_labels(lambda held: on_success(_without_risk(held), final_label(self.workflow), trigger_label(self.workflow)))
         else:
             await self._apply_labels(lambda held: on_failure(_without_risk(held), trigger_label(self.workflow)))
         self._event("run.finished", f"Run {r.seq} {status}" + (f": {failure.message}" if failure else ""), status=status)

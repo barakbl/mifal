@@ -114,8 +114,15 @@ line in the summary.
     is put back and the extra one removed, with the comment.
   - *Trigger* (`mifal:ready`) removed from a queued run that has not started: the run is cancelled and the card goes
     back to Backlog (like "Return to backlog"). A started run is not touched (the trigger is already gone, `on_start`).
-    *Added* to a finished ticket: starts a new run, on a fresh branch from the base branch (never the old
-    `mifal/issue-N`, so the review diff shows only the ticket's own changes).
+    *Added* to a finished ticket: starts a new run. With no open PR it starts on a fresh branch from the base branch;
+    with an open PR it continues on `mifal/issue-N` (sync never resets a branch that has an open PR, docs/phase2.md
+    "Run start and reset"). *Added* while a run is active (queued and started, running, waiting, interrupted): it is
+    stale, because `on_start` already removed the real one. It queues nothing; when the run ends, sync removes it and
+    writes an event on the run.
+  - **Moving a running card to Ready** (the board drag, `POST .../issues/{n}/move` `{to: ready}`) is refused with
+    `409` "#N is running; it goes back to Ready on its own if it fails". No label changes and no run is created
+    (a trigger label added now would outlive the run and start a second one). Only a move that reorders a queued,
+    not yet started card inside Ready is allowed. The board shows the reason as a toast.
   - *Output labels* (`mifal:in-progress`, the final label, `mifal:failed`, edge labels, `mifal:risk:*`,
     `mifal:needs-input`) are never requests: for an issue with a claim, sync puts them back to what the latest settled
     run says (one add and one remove call at most, only when something differs; closed issues are left alone).

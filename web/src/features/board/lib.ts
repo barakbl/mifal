@@ -105,6 +105,9 @@ export function filterOptions(cards: BoardCard[]): { labels: string[]; assignees
 
 // ---- actions ----------------------------------------------------------------------------
 
+/** A from-scratch retry replaces the work on an open PR: ask first (the old head is kept as a ref). */
+export const replacesOpenPr = (pr?: { state?: string | null } | null): boolean => !!pr && (pr.state ?? 'open') === 'open'
+
 export type CardAction =
   | 'send_ready' | 'move_backlog' | 'move_workflow' | 'cancel_run' | 'retry_scratch' | 'resume' | 'open_github' | 'open_run'
   | 'open_pr' | 'answer' | 'rerun_reviews' | 'mark_reviewed' | 'unmark_reviewed' | 'close_failed' | 'retry_merge'
