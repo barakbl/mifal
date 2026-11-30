@@ -56,6 +56,40 @@ def _repo_of_access(record: logging.LogRecord) -> str | None:
     return m.group(1) if m else None
 
 
+#: a request slower than this keeps its access line, with its duration
+ACCESS_SLOW_S = 1.0
+_QUIET_METHODS = ("GET", "HEAD")
+#: long-lived by design (the SSE stream): never "slow"
+_LONG_LIVED_PATHS = ("/api/events",)
+
+#: how long the current request took, set by the app's timing middleware before uvicorn logs the line
+request_duration_s: contextvars.ContextVar[float | None] = contextvars.ContextVar("mifal_request_duration", default=None)
+
+
+class AccessFilter(logging.Filter):
+    """Keeps the access log useful: drops the line of a GET that ended 2xx/3xx unless it was slow (> ACCESS_SLOW_S).
+    Writes, 4xx/5xx and slow requests stay, with their duration when it is known (`record.duration_s`)."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if record.name != "uvicorn.access" or not isinstance(args, tuple) or len(args) < 5:
+            return True
+        method, path, status = str(args[1]), str(args[2]), args[4]
+        duration = getattr(record, "duration_s", None)
+        if duration is None:
+            duration = request_duration_s.get()
+        if isinstance(duration, (int, float)):
+            record.duration_s = duration
+        if not isinstance(status, int):
+            return True
+        if method in _QUIET_METHODS and status < 400:
+            slow = isinstance(duration, (int, float)) and duration > ACCESS_SLOW_S
+            if path.split("?", 1)[0] in _LONG_LIVED_PATHS:
+                slow = False
+            return slow
+        return True
+
+
 class RepoFilter(logging.Filter):
     """Stamps `record.repo`: a caller's `extra=`, else `current_repo`, else (request lines) the repo in the URL."""
 
@@ -73,6 +107,9 @@ class JsonFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
         ts = datetime.fromtimestamp(record.created, timezone.utc).isoformat(timespec="milliseconds")
         message = record.getMessage()
+        duration = getattr(record, "duration_s", None)
+        if record.name == "uvicorn.access" and isinstance(duration, (int, float)):
+            message += f" ({round(duration * 1000)} ms)"
         repo = _valid_repo(getattr(record, "repo", None))
         entry: dict[str, Any] = {
             "id": entry_id("log", repo or "", ts, record.name, record.levelname, message),
@@ -146,6 +183,7 @@ def setup(home: Path, *, max_bytes: int = MAX_BYTES, backups: int = BACKUPS) -> 
         handler = RepoRoutingHandler(logs_dir(home), max_bytes, backups)
         flt = RepoFilter()
         handler.addFilter(flt)
+        handler.addFilter(AccessFilter())
         for name in (ROOT_LOGGER, *EXTRA_LOGGERS):
             lg = logging.getLogger(name)
             lg.addHandler(handler)

@@ -11,6 +11,7 @@ import os
 import shutil
 import tempfile
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -93,6 +94,29 @@ _locks: dict[tuple[str, str], threading.RLock] = {}
 _locks_guard = threading.Lock()
 
 
+#: parsed and validated files by path -> (mtime_ns, size, model). A write changes mtime or size, so nothing goes
+#: stale and nothing expires on a timer. Callers get deep copies, so they may mutate what they get.
+_PARSED: dict[str, tuple[int, int, Any]] = {}
+_PARSED_MAX = 512
+
+
+def _cached(path: Path, build: Callable[[], Any]) -> Any:
+    """`build()` parses `path`; reuse the last result while the file's mtime and size are unchanged."""
+    try:
+        st = path.stat()
+    except OSError:
+        return build()  # let the parser raise the right error
+    key = str(path)
+    hit = _PARSED.get(key)
+    if hit is not None and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
+        return hit[2].model_copy(deep=True)
+    value = build()
+    if len(_PARSED) >= _PARSED_MAX:
+        _PARSED.clear()
+    _PARSED[key] = (st.st_mtime_ns, st.st_size, value.model_copy(deep=True))
+    return value
+
+
 def _publish_lock(project: Project, workflow_id: str) -> threading.RLock:
     """Per-workflow lock for every write that must not interleave (numbering, meta read-modify-write, delete)."""
     key = (str(project.root), workflow_id)
@@ -160,6 +184,9 @@ class WorkflowStore:
 
     def _read_meta(self, workflow_id: str) -> WorkflowMeta:
         path = self._meta_path(workflow_id)
+        return _cached(path, lambda: self._parse_meta(workflow_id, path))
+
+    def _parse_meta(self, workflow_id: str, path: Path) -> WorkflowMeta:
         try:  # no is_file() pre-check: a concurrent delete can land between the check and the read
             raw = _load_yaml(path)
         except (FileNotFoundError, NotADirectoryError):
@@ -202,6 +229,9 @@ class WorkflowStore:
 
     def _read_version(self, workflow_id: str, n: int) -> WorkflowVersion:
         path = self._versions_dir(workflow_id) / version_file_name(n)
+        return _cached(path, lambda: self._parse_version(workflow_id, n, path))
+
+    def _parse_version(self, workflow_id: str, n: int, path: Path) -> WorkflowVersion:
         try:
             raw = _load_yaml(path)
         except (FileNotFoundError, NotADirectoryError, IsADirectoryError):

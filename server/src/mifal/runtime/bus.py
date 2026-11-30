@@ -25,8 +25,9 @@ class _Helpers:
         """The workflow list, a workflow's meta/versions or its activation changed."""
         self.publish({"type": "workflows"})
 
-    def runtime(self) -> None:
-        self.publish({"type": "runtime"})
+    def runtime(self, light: bool = False) -> None:
+        """`light`: only "last synced" changed; the web updates the runtime query alone."""
+        self.publish({"type": "runtime", "light": True} if light else {"type": "runtime"})
 
     def knowledge(self) -> None:
         """Phase 6: knowledge items changed (inbox, counts)."""

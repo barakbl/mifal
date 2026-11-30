@@ -19,6 +19,26 @@ describe('applyServerEvent', () => {
     expect(keys).toContain(JSON.stringify(qk.runtime('a')))
   })
 
+  it('a light runtime event only refreshes the runtime query', async () => {
+    vi.useFakeTimers()
+    const qc = new QueryClient()
+    const spy = vi.spyOn(qc, 'invalidateQueries').mockResolvedValue()
+    applyServerEvent(qc, { type: 'runtime', repo: 'a', light: true })
+    await vi.advanceTimersByTimeAsync(200)
+    expect(spy.mock.calls.map((c) => c[0]?.queryKey)).toEqual([qk.runtime('a')])
+  })
+
+  it('a runtime event that is not light still refreshes the repos and boards', async () => {
+    vi.useFakeTimers()
+    const qc = new QueryClient()
+    const spy = vi.spyOn(qc, 'invalidateQueries').mockResolvedValue()
+    applyServerEvent(qc, { type: 'runtime', repo: 'a' })
+    await vi.advanceTimersByTimeAsync(200)
+    const keys = spy.mock.calls.map((c) => JSON.stringify(c[0]?.queryKey))
+    expect(keys).toContain(JSON.stringify(qk.runtime('a')))
+    expect(keys).toContain(JSON.stringify(qk.repos))
+  })
+
   it('a run event refreshes the record and its activity, not every step file', async () => {
     vi.useFakeTimers()
     const qc = new QueryClient()

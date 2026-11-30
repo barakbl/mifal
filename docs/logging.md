@@ -7,6 +7,11 @@ mifal writes structured, rotating logs. The webapp shows them under **Logs** in 
 - `<MIFAL_HOME>/logs/<repo-id>.log` has the records that belong to a repo (`mifal.log`, `tvil.log`, ...).
 - `<MIFAL_HOME>/logs/server.log` has everything else, including `uvicorn.error` and the `uvicorn.access` lines of
   requests that aren't for one repo.
+- Access lines are kept short: a `GET` that ended 2xx or 3xx has no line (the UI polls, and those lines were 93% of
+  the bytes). Every write (`POST`, `PUT`, `PATCH`, `DELETE`), every 4xx and 5xx and every request slower than
+  1 second (`logs.ACCESS_SLOW_S`) is kept, with its duration (`... 200 (1234 ms)`). The `/api/events` stream is
+  long-lived by design and is never "slow". The rule is `logs.AccessFilter`; the app's timing middleware sets the
+  duration.
 - Each file rotates at 5 MB and keeps 5 backups (`<name>.log.1` is the newest).
 
 Logs live in the home folder rather than in `<repo>/.mifal/`, so they survive removing or moving a repo.

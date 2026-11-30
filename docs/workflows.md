@@ -42,6 +42,8 @@ binding; this file is the contract every builder works against.
   Nothing ever rewrites a version file. Version numbers are never reused (deleting a workflow deletes the folder).
 - The editor edits the draft; the draft starts as a copy of the latest version (or empty). `has_draft` = the file
   exists.
+- Parsed meta and version files are cached by path, file mtime and size (`workflows._cached`); callers get deep
+  copies, and any write changes mtime or size, so a save or activation is read again at once.
 - `WorkflowStore(project)` API (sync, files only): `ids()`, `exists(id)`, `list() -> list[WorkflowMeta]`,
   `meta(id)`, `create(meta, graph | None) -> WorkflowMeta` (graph → v1), `update_meta(id, patch)`,
   `versions(id) -> list[WorkflowVersionInfo]`, `version(id, n) -> WorkflowVersion`, `latest(id) -> WorkflowVersion |

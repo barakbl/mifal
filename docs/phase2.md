@@ -465,6 +465,12 @@ names are whitelisted. Errors keep the phase-1 shape `{"detail": "…"}`.
 `step`), `trace` (`ticket`, `seq`, `step`, `offset` = new line count), `runtime` (status changed). The web client
 invalidates the matching TanStack queries; trace views fetch new lines from their current offset.
 
+A sync pass publishes `board` and `runtime` only when it changed something: it hashes what it wrote (issue rows, PR
+states, the queue counts, the sync and workflow errors, paused-until; not the timestamps) and compares with the last
+pass. An unchanged pass publishes nothing, except a light `runtime` event (`light: true`) when a minute has passed
+since the last `runtime` event, so "last synced" stays fresh. The web handles a light `runtime` by refetching the
+runtime status only, never the repos, boards or workflows. The first pass after a start always counts as a change.
+
 ## 11. Board
 
 Computed on the server (`mifal/board.py`) from the active factory:

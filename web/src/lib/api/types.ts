@@ -1214,7 +1214,7 @@ export interface ProdSetupApplyResult { written: string[]; env_allow: string[] }
 /** Phase 3: every repo event carries `repo`; `repos` is global (registry / repo state changed). */
 export type ServerEvent =
   | { type: 'board'; repo: string; workflow: string | null }
-  | { type: 'runtime'; repo: string }
+  | { type: 'runtime'; repo: string; light?: boolean }
   | { type: 'run'; repo: string; ticket: string; seq: number }
   | { type: 'step'; repo: string; ticket: string; seq: number; step: string }
   | { type: 'trace'; repo: string; ticket: string; seq: number; step: string; offset: number; agent?: number | null }
