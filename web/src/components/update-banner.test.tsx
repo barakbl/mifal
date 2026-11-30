@@ -54,6 +54,16 @@ describe('UpdateBanner', () => {
     await waitFor(() => expect(m.applyUpdate).toHaveBeenCalledWith(false))
   })
 
+  it('publishes its height for pages that fill the window, and clears it when it goes', async () => {
+    const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(45)
+    const view = show(base)
+    await screen.findByTestId('update-banner')
+    expect(document.documentElement.style.getPropertyValue('--banner-h')).toBe('45px')
+    view.unmount()
+    expect(document.documentElement.style.getPropertyValue('--banner-h')).toBe('')
+    height.mockRestore()
+  })
+
   it('shows why an update is blocked and the command to run by hand', async () => {
     show({ ...base, status: 'blocked', reason: 'tracked files have uncommitted changes', command: 'cd server && uv sync' })
     expect(await screen.findByTestId('update-detail')).toHaveTextContent('tracked files have uncommitted changes')

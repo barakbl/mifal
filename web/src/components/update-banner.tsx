@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDownIcon, CircleAlertIcon, DownloadIcon, LoaderCircleIcon, RefreshCwIcon } from 'lucide-react'
 import { toast } from 'sonner'
@@ -40,7 +40,24 @@ export function bannerModel(s: UpdateState): { tone: 'info' | 'warn' | 'fail'; t
   }
 }
 
+/** Publishes the banner's height as `--banner-h`, for pages that fill the window (the board). 0 when it is gone. */
+function useBannerHeight() {
+  return useCallback((el: HTMLDivElement | null) => {
+    if (!el) return
+    const root = document.documentElement
+    const set = () => root.style.setProperty('--banner-h', `${el.offsetHeight}px`)
+    set()
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(set)
+    ro?.observe(el)
+    return () => {
+      ro?.disconnect()
+      root.style.removeProperty('--banner-h')
+    }
+  }, [])
+}
+
 export function UpdateBanner() {
+  const bannerRef = useBannerHeight()
   const qc = useQueryClient()
   const [open, setOpen] = useState(false)
   // while applying, poll: the event stream dies with the server, so this is how we notice the new one is up
@@ -89,6 +106,7 @@ export function UpdateBanner() {
   const busy = apply.isPending || data.status === 'applying'
   return (
     <div
+      ref={bannerRef}
       data-testid="update-banner"
       role={model.tone === 'fail' ? 'alert' : 'status'}
       className={cn(

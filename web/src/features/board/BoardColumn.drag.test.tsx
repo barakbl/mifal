@@ -42,3 +42,13 @@ describe('drop affordance while dragging', () => {
     expect(screen.getByTestId('column-ready')).toHaveAttribute('data-drop', 'blocked')
   })
 })
+
+describe('scrolling', () => {
+  // `overscroll-contain` also blocks sideways scrolling, so a trackpad or touch swipe over a column never moved the board
+  it('a column keeps only vertical scrolling to itself', () => {
+    view('ready', 1)
+    const list = screen.getByTestId('list-ready')
+    expect(list).toHaveClass('overscroll-y-contain')
+    expect(list).not.toHaveClass('overscroll-contain')
+  })
+})

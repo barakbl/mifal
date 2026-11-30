@@ -226,7 +226,7 @@ export const BoardColumnView = memo(function BoardColumnView({
         <BacklogSearch filter={filter} onChange={onFilter} />
       )}
 
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2" data-testid={`list-${column.id}`} data-autoscroll="y">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-2 pb-2" data-testid={`list-${column.id}`} data-autoscroll="y">
         {cards.length === 0 ? (
           <ColumnEmpty kind={column.kind} filtered={filtered} onClear={onFilter ? () => onFilter({ query: '', labels: [], assignees: [] }) : undefined} />
         ) : (

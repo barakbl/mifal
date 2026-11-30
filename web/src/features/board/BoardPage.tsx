@@ -370,10 +370,11 @@ function BoardScreen({ workflow }: { workflow: string }) {
   }, [known, repo, workflow])
 
   return (
-    <div className="min-h-dvh bg-background">
+    // exactly the window minus the update banner (and the mobile tab bar), so the board's own scrollbar stays in view
+    <div className="flex h-[calc(100dvh-var(--banner-h,0px)-3.5rem-env(safe-area-inset-bottom))] flex-col bg-background md:h-[calc(100dvh-var(--banner-h,0px))]">
       <SiteHeader />
       <main
-        className="mx-auto flex h-[calc(100dvh-3.5rem-3.5rem-env(safe-area-inset-bottom))] max-w-none flex-col gap-3 px-4 pt-3 sm:px-6 md:h-[calc(100dvh-3.5rem)]"
+        className="flex min-h-0 w-full flex-1 flex-col gap-3 px-4 pt-3 sm:px-6"
       >
         {wfs.isSuccess ? (
           <WorkflowTabs workflows={activeList} current={workflow} types={types} />
