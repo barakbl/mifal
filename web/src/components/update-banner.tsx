@@ -14,6 +14,7 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
 function waitingParts(s: UpdateState): string {
   const parts: string[] = []
+  // the run count is always shown, unless only merges are waiting
   if (s.running > 0 || !s.merging) parts.push(plural(s.running, 'running run'))
   if (s.merging > 0) parts.push(plural(s.merging, 'merge'))
   return parts.join(' and ')

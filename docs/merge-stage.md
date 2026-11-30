@@ -159,6 +159,7 @@ otherwise fail the same way, and the Coder costs money). One stage runs per task
   normal `checks` path applies (CI recovery, then the failure comment).
 - **GitHub did not answer.** A stage that failed with `error` because GitHub kept failing (`cause: "github"` in the
   stage record) is also retried once per head by the tick, "Retry after GitHub error", with no check requirement.
+- **Interrupted by a restart.** A stage closed by `interrupt_stages` (`cause: "restart"`) is retried once per head by the tick, "Retry after restart", with no check requirement.
 - A new commit on the PR starts fresh in every case.
 
 The old "wait for running checks" switch is gone from the UI and the stored `wait_for_checks` rule is ignored: the stage always waits for the required checks, as long as `checks_max_wait_min` (merge rules form: Longest wait for checks) allows.
