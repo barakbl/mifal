@@ -930,5 +930,6 @@ def test_the_selection_is_limited_and_says_so(live, moving, stage_env, monkeypat
     merge(live, 415)
 
     tests_step = next(s for s in stage(live, 415)["steps"] if s["name"] == "Tests")
-    assert "Ran 3 of 4 mapped test files; CI runs the rest" in tests_step["detail"]
+    assert "passed. Ran 3 of 4 mapped test files; CI runs the rest." in tests_step["detail"]
+    assert "the rest passed" not in tests_step["detail"]
     assert "test_uses_a.py" in ran[0] and "test_uses_b.py" in ran[0] and "test_uses_c.py" not in ran[0]

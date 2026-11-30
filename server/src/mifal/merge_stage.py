@@ -730,7 +730,7 @@ class MergeStage:
         base_changed: list[str] = []
         if old_base and old_base != new_base:
             try:
-                base_changed = [name for name, _, _ in await asyncio.to_thread(git.diff_stat, wt, old_base, new_base)]
+                base_changed = await asyncio.to_thread(git.changed_between, wt, old_base, new_base)
             except GitError as exc:
                 log.warning("merge: could not list the files the base commits changed: %s", exc)
         sel = await asyncio.to_thread(targeted_tests.select_after_rebase, wt, own_changed, base_changed, conflicted)
@@ -741,8 +741,7 @@ class MergeStage:
         kept_mapped = len(tests) - len(sel.own) - len(sel.base)
         counts = (f"{len(tests)} test file(s): {len(sel.own)} from this PR's own tests, {len(sel.base)} from the base "
                   f"commits, {kept_mapped} mapped from conflicted or shared files")
-        if sel.limited:
-            counts += f". Ran {len(tests)} of {sel.total_mapped} mapped test files; CI runs the rest"
+        limit_note = f" Ran {len(tests)} of {sel.total_mapped} mapped test files; CI runs the rest." if sel.limited else ""
         profile = repo_profile.load_profile(self.project)
         command = profile.commands.get("test") if profile is not None else None
         quarantined = sorted(await asyncio.to_thread(flaky.quarantined_ids, self.engine))
@@ -759,7 +758,7 @@ class MergeStage:
         env = {**allowed, **worker_env(allowed), "MIFAL_PROJECT": str(self.project.root), "MIFAL_WORKTREE": str(wt)}
         timeout_s = load_settings(self.project).limits.check_timeout_s
         for cmd in commands:
-            self._step(f"Tests{suffix}", "running", f"{counts}: {_cap(cmd.command, 160)}")
+            self._step(f"Tests{suffix}", "running", f"{counts}: {_cap(cmd.command, 160)}.{limit_note}")
             result = await run_shell(cmd.command, cwd=wt / cmd.cwd if cmd.cwd else wt, env=env, timeout_s=timeout_s)
             if result.timed_out:
                 raise StageFailed("tests", f"The tests timed out after {timeout_s}s: {cmd.command}")
@@ -771,7 +770,7 @@ class MergeStage:
                 raise StageFailed("tests", f"`{_cap(cmd.command, 160)}` exited with {result.exit_code}:\n{tail}",
                                   output=_cap(full, _TESTS_TAIL_CAP))
         note = f" Quarantined, not blocking: {', '.join(skipped)}." if skipped else ""
-        self._step(f"Tests{suffix}", "succeeded", f"{counts} passed.{note}")
+        self._step(f"Tests{suffix}", "succeeded", f"{counts} passed.{limit_note}{note}")
 
     # ---- checks and merge ------------------------------------------------------------------
 

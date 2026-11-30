@@ -452,6 +452,10 @@ class Git(Protocol):
         """[(path, additions, deletions)] for `base..head`."""
         ...
 
+    def changed_between(self, worktree: Path, base: str, head: str) -> list[str]:
+        """Files that differ between `base` and `head` (`git diff --name-only --no-renames base..head`)."""
+        ...
+
     def has_diff(self, worktree: Path, base: str) -> bool:
         """True if HEAD differs from `base` (committed changes)."""
         ...

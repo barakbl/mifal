@@ -293,6 +293,10 @@ class GitCli:
             stats.append((name, int(added) if added.isdigit() else 0, int(deleted) if deleted.isdigit() else 0))
         return stats
 
+    def changed_between(self, worktree: Path, base: str, head: str) -> list[str]:
+        out = self._run(["diff", "--name-only", "--no-renames", "-z", f"{base}..{head}"], cwd=worktree).stdout
+        return [f for f in out.split("\0") if f]
+
     def diff_patch(self, worktree: Path, base: str, head: str = "HEAD") -> str:
         return self._out(["diff", "--no-color", "--no-ext-diff", f"{base}..{head}"], cwd=worktree)
 

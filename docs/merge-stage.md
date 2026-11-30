@@ -25,13 +25,15 @@ in `merge_manager.py` (`run`, `_decide`).
    this PR's own tests, 8 from the base commits, 1 mapped from conflicted or shared files"). If nothing is selected the
    step is skipped with "No test files changed or mapped; CI decides". The selection runs the repo profile's `test`
    command narrowed to those files (pytest, vitest, jest or `npm test`, per `cd` part of the command); if the command
-   cannot be narrowed, the step is skipped too: the full suite runs in GitHub. (CI recovery and stacked restacks still
-   use the transitive mapping `select_tests`.) A failing test **fails the stage** (category `tests`) and blocks the merge; the output
-   tail is on the board. Tests in quarantine (`docs/flaky-tests.md`) are deselected and the step says "Quarantined, not
-   blocking: <ids>".
+   cannot be narrowed, the step is skipped too: the full suite runs in GitHub. CI recovery and stacked restacks still
+   use the transitive mapping `select_tests`.
+
+   A failing test **fails the stage** (category `tests`) and blocks the merge; the output tail is on the board. Tests
+   in quarantine (`docs/flaky-tests.md`) are deselected and the step says "Quarantined, not blocking: <ids>".
+
    **Fix after rebase (Coder).** When the tests fail after a rebase that **brought new commits from the base** (the
    branch's old merge-base differs from `origin/<base>`), the stage does not fail at once: it runs at most
-   `MAX_TEST_FIX_ROUNDS` (2) Coder rounds, each followed by the same targeted tests. Typical case: a PR merged on the
+   `MAX_TEST_FIX_ROUNDS` (2) Coder rounds, each followed by the same selection. Typical case: a PR merged on the
    base meanwhile built the same thing as this PR. The Coder's brief has:
    - the failing output (the tail, capped);
    - **what changed on the base**: for each PR merged between the old and the new base (`git log --first-parent`, with the
