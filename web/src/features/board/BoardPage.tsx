@@ -371,7 +371,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
 
   return (
     <div className="min-h-dvh bg-background">
-      <SiteHeader wide />
+      <SiteHeader />
       <main
         className="mx-auto flex h-[calc(100dvh-3.5rem-3.5rem-env(safe-area-inset-bottom))] max-w-none flex-col gap-3 px-4 pt-3 sm:px-6 md:h-[calc(100dvh-3.5rem)]"
       >

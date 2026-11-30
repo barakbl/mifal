@@ -137,3 +137,14 @@ export async function dragTo(page: Page, from: ReturnType<Page['locator']>, to: 
   await page.waitForTimeout(150)
   await page.mouse.up()
 }
+
+/**
+ * Open the More menu (desktop) or the More sheet (phone) and return the locator of one destination in it
+ * (workflows, logs, settings = repo settings, toggles, skills, global-settings, followups on the phone).
+ */
+export async function moreItem(page: Page, id: string, isMobile: boolean) {
+  await page.getByTestId(isMobile ? 'tab-more' : 'nav-more').click()
+  const item = page.getByTestId(isMobile ? `sheet-${id}` : `nav-${id}`)
+  await expect(item).toBeVisible()
+  return item
+}

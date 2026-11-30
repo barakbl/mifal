@@ -51,6 +51,10 @@ describe('GlobalCommands', () => {
     setup('/r/test')
     await waitFor(() => expect(ids()).toContain('repos.switch.other'))
     expect(ids()).toEqual(expect.arrayContaining(['nav.board', 'nav.workflows', 'nav.settings', 'runtime.sync', 'workflow.new', 'repos.add', 'repos.all', 'nav.global-settings']))
+    // every destination of the header, More menu and sheet is a palette command
+    expect(ids()).toEqual(expect.arrayContaining(['nav.dashboard', 'nav.knowledge', 'nav.followups', 'nav.logs', 'nav.toggles', 'nav.skills']))
+    expect(useCommandStore.getState().commands['nav.settings'].title).toBe('Go to Repo settings')
+    expect(useCommandStore.getState().commands['nav.global-settings'].title).toBe('Global settings')
     expect(ids()).not.toContain('repos.switch.test')
     await waitFor(() => expect(ids()).toContain('nav.board.alpha'))
     expect(ids()).toEqual(expect.arrayContaining(['nav.edit.alpha', 'nav.edit.beta', 'workflow.deactivate.alpha', 'workflow.activate.beta']))
@@ -63,14 +67,14 @@ describe('GlobalCommands', () => {
     setup('/')
     await waitFor(() => expect(ids()).toContain('repos.switch.test'))
     expect(ids()).toContain('repos.switch.other')
-    expect(ids().filter((i) => /^(nav\.(board|workflows|settings|edit)|runtime\.|workflow\.|issue\.)/.test(i))).toEqual([])
+    expect(ids().filter((i) => /^(nav\.(board|workflows|settings|knowledge|followups|logs|edit)|runtime\.|workflow\.|issue\.)/.test(i))).toEqual([])
   })
 
   it('in a missing repo: no repo commands and no requests to it (they would only 409)', async () => {
     m.listRepos.mockResolvedValue({ ...REPOS, repos: [makeRepo({ state: 'missing' }), REPOS.repos[1]] })
     setup('/r/test')
     await waitFor(() => expect(ids()).toContain('repos.switch.other'))
-    expect(ids().filter((i) => /^(nav\.(board|workflows|settings|edit)|runtime\.|workflow\.)/.test(i))).toEqual([])
+    expect(ids().filter((i) => /^(nav\.(board|workflows|settings|knowledge|followups|logs|edit)|runtime\.|workflow\.)/.test(i))).toEqual([])
     expect(m.listWorkflows).not.toHaveBeenCalled()
     expect(m.getRuntime).not.toHaveBeenCalled()
   })

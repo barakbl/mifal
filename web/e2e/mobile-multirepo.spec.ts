@@ -32,7 +32,8 @@ test.describe('multi-repo (mobile)', () => {
 
   test('tab bar keeps the current repo for Board and Workflows', async ({ page }) => {
     await page.goto(rp('', 'beta'))
-    await page.getByTestId('tab-workflows').tap()
+    await page.getByTestId('tab-more').tap()
+    await page.getByTestId('sheet-workflows').tap()
     await expect(page).toHaveURL(/\/r\/beta\/workflows$/)
     await page.getByTestId('tab-board').tap()
     await expect(page).toHaveURL(/\/r\/beta\/w\/[a-z0-9-]+$/)

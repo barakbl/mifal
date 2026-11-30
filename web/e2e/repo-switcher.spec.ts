@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { rp } from './helpers'
+import { moreItem, rp } from './helpers'
 
 test.describe('repo switcher', () => {
   test.skip(({ isMobile }) => isMobile, 'desktop popover; mobile sheet is covered in mobile.spec')
@@ -66,7 +66,8 @@ test.describe('repo switcher', () => {
     await page.getByTestId('repo-switcher').click()
     await page.getByTestId('repo-option-beta').click()
     await expect(page).toHaveURL(/\/r\/beta\/workflows$/)
-    await expect(page.getByTestId('nav-workflows')).toHaveAttribute('aria-current', 'page')
+    await expect(await moreItem(page, 'workflows', false)).toHaveAttribute('aria-current', 'page')
+    await page.keyboard.press('Escape')
     await page.getByTestId('repo-switcher').click()
     await page.getByTestId('repo-option-alpha').click()
     await expect(page).toHaveURL(/\/r\/alpha\/workflows$/)

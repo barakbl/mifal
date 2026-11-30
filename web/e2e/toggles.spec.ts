@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { moreItem, rp } from './helpers'
 
 // beta's prod config points at the fake toggle service (server/tests/fake_toggle_service.py, seeded with
 // new-checkout: off and dark-mode: on for 20 days). Mutating tests run on the desktop project only: both projects
@@ -6,13 +7,15 @@ import { expect, test } from '@playwright/test'
 const mobileOnly = (name: string) => name === 'mobile'
 
 test('the Toggles nav item opens one table across services', async ({ page }, info) => {
-  await page.goto('/')
-  await page.getByTestId(mobileOnly(info.project.name) ? 'tab-toggles' : 'nav-toggles').click()
+  await page.goto(rp(''))
+  await (await moreItem(page, 'toggles', mobileOnly(info.project.name))).click()
   await expect(page).toHaveURL(/\/toggles$/)
   await expect(page.getByRole('heading', { name: 'Toggles' })).toBeVisible()
   await expect(page.getByTestId('toggle-row').filter({ hasText: 'new-checkout' })).toBeVisible()
   await expect(page.getByTestId('toggle-row').filter({ hasText: 'dark-mode' })).toBeVisible()
-  await expect(page.getByTestId(mobileOnly(info.project.name) ? 'tab-toggles' : 'nav-toggles')).toHaveAttribute('aria-current', 'page')
+  // outside a repo the phone's tab bar has Toggles as a tab; on desktop it sits in More
+  const current = mobileOnly(info.project.name) ? page.getByTestId('tab-toggles') : await moreItem(page, 'toggles', false)
+  await expect(current).toHaveAttribute('aria-current', 'page')
 })
 
 test('mobile: no horizontal scroll and a reachable switch', async ({ page }, info) => {

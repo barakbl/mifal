@@ -1,0 +1,51 @@
+# Navigation
+
+The frame of the app: the desktop header, its More menu, the phone tab bar and its More sheet, and the command
+palette. They all come from **one definition** in `web/src/components/app-nav.tsx` (`DEFS`); the functions
+`headerNav`, `tabBarNav` and `paletteNav` derive each surface, so a destination added there shows up everywhere.
+
+## Desktop header (md and up)
+
+One row that never wraps, at any width from 1024 px up, on every page (one width rule, `max-w-[100rem]`).
+
+- **Primary links** inside a repo: Board, Dashboard, Knowledge, Follow-ups. Outside a repo: Repos, Dashboard.
+- **More** menu, in this order: Workflows, Logs, Repo settings, then under an **All repos** heading Toggles, Skills and
+  Global settings. Outside a repo it holds Toggles, Skills and Global settings, and "Back to <last repo>" first when
+  there is a last repo (one click away).
+- **When the links do not fit**, the last ones move into More (they sit first in the menu), never onto a second line.
+  `useOverflowCount` (`web/src/hooks/use-overflow-count.ts`) measures a hidden copy of the row against the width the nav
+  has left (`ResizeObserver`), so it also copes with a docked chat that narrows the page.
+- The repo switcher keeps a minimum width (about 9 rem) and cuts the name with an ellipsis; the full name is its
+  tooltip and its menu. The runtime pill shows its long text (`Running · 2 active`) only from `xl` up and the short
+  one (`2 active`) below that, before anything else gives way. The search box is an icon below `xl`.
+- The More menu is a keyboard menu: Enter/Space/ArrowDown opens it, arrows move, Enter chooses, Esc closes and focus
+  returns to the trigger. The current page has `aria-current="page"`. More itself is highlighted (and has
+  `aria-current="true"`) while the current page is inside it.
+
+## Phone tab bar (below md)
+
+Five equal tabs, no scrolling, each at least 44 px tall, above the safe-area inset.
+
+- In a repo: **Repos, Board, Dashboard, Knowledge, More**. The current page's tab, or More, is highlighted.
+- **More** opens a bottom sheet with the rest in the same order as the desktop menu, plus Follow-ups first:
+  Follow-ups, Workflows, Logs, Repo settings, then All repos: Toggles, Skills, Global settings. Choosing an item closes
+  the sheet; Esc closes it and focus returns to the tab.
+- Outside a repo: Repos, Dashboard, Toggles, Skills and Settings (Global settings). With a last repo the fifth tab is
+  More, holding "Back to <last repo>" and Global settings.
+
+## Labels and badges
+
+- "Repo settings" and "Global settings" (never a bare "Settings" except the short tab label, whose tooltip is the full name).
+- Counts on a nav item (the Knowledge badge) stay visible. When the item is inside More, More shows a dot; a new
+  toggle (Toggles is always inside More) also shows the dot on More.
+
+## Command palette
+
+`paletteNav` lists every destination: Go to Board, Dashboard, Knowledge, Follow-ups, Workflows, Logs, Repo settings,
+Toggles, Skills, and Global settings (plus "All repos" from the repos commands).
+
+## Tests
+
+Unit: `app-nav.test.ts`, `more-menu.test.tsx`, `more-sheet.test.tsx`, `GlobalCommands.test.tsx`. Layout (jsdom has none):
+`web/e2e/nav-fit.spec.ts` asserts a single-line header at 1024, 1280, 1440 and 1728 px in both themes, and five
+readable tabs at 360 and 390 px.

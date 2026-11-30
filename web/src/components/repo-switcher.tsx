@@ -231,6 +231,7 @@ export function RepoSwitcher({ className }: { className?: string }) {
   )
   const triggerProps = {
     'data-testid': 'repo-switcher',
+    title: label,
     'aria-label': `Switch repo. Current: ${label}`,
     'aria-keyshortcuts': 'Control+Shift+K Meta+Shift+K',
   } as const
