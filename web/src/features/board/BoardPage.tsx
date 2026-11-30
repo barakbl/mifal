@@ -307,7 +307,9 @@ function BoardScreen({ workflow }: { workflow: string }) {
     if (!board || !card || !r?.column) return
     const plan = planDrop(board, card, r.column, r.overCard)
     if (!plan) {
-      if (r.column.id !== card.column && r.column.kind !== 'backlog' && !canDropOn(board, card, r.column)) {
+      if (r.column.kind === 'backlog' && r.column.id !== card.column) {
+        toast.info('Use Return to backlog in the card menu.')
+      } else if (r.column.id !== card.column && !canDropOn(board, card, r.column)) {
         toast.info(`#${card.number} can’t be moved to ${r.column.title}`, { description: dropRefusal(board, card, r.column) ?? undefined })
       }
       return
@@ -461,7 +463,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
             <AlertDialog open={confirm !== null && confirm.kind !== 'rerun'} onOpenChange={(o) => !o && setConfirm(null)}>
               <AlertDialogContent data-testid="cancel-dialog">
                 <AlertDialogHeader>
-                  <AlertDialogTitle>Cancel the run for #{confirm?.number}?</AlertDialogTitle>
+                  <AlertDialogTitle>{confirm?.kind === 'backlog' ? `Return #${confirm.number} to backlog?` : `Cancel the run for #${confirm?.number}?`}</AlertDialogTitle>
                   <AlertDialogDescription>
                     {confirm?.kind === 'backlog'
                       ? ((confirmCard && returnToBacklogConfirm(confirmCard, columnsById.get(confirmCard.column))) ?? `“${confirmCard?.title ?? 'this issue'}” goes back to the Backlog.`)
@@ -480,7 +482,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
                       setConfirm(null)
                     }}
                   >
-                    Cancel run
+                    {confirm?.kind === 'backlog' ? 'Return to backlog' : 'Cancel run'}
                   </AlertDialogAction>
                 </AlertDialogFooter>
               </AlertDialogContent>

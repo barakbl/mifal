@@ -111,14 +111,18 @@ export function useBoardActions(workflow: string): BoardActions {
         ),
       cancelRun: (n) =>
         optimistic(n, null, () => api.cancelIssue(repo, n), `Could not cancel the run for #${n}`, `Cancelling the run for #${n}`),
-      retry: (n, mode) =>
-        optimistic(
+      retry: (n, mode) => {
+        const card = qc.getQueryData<Board>(key)?.cards.find((c) => c.number === n)
+        // a card in Failed is retried from the board: the server refuses it when the card changed meanwhile
+        const expect = card?.column === 'failed' ? expectOf(card) : undefined
+        return optimistic(
           n,
           mode === 'scratch' ? (b) => optimisticReady(b, n, null) : null,
-          () => api.retryIssue(repo, n, { mode }),
+          () => api.retryIssue(repo, n, expect ? { mode, workflow, expect } : { mode }),
           `Could not retry #${n}`,
           mode === 'resume' ? `Resuming #${n} from the failed step` : `Retrying #${n} from scratch`,
-        ),
+        )
+      },
       closeFailed: (n, reason) =>
         optimistic(n, (b) => optimisticRemove(b, n), () => api.closeFailed(repo, n, reason), `Could not close #${n}`, `Closed #${n}`),
       rerunReviews: (n) =>

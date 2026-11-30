@@ -245,7 +245,7 @@ export const BoardColumnView = memo(function BoardColumnView({
 
       {allowed === false && isOver && (
         <div role="status" data-testid={`refusal-${column.id}`} className="pointer-events-none absolute inset-x-2 bottom-3 flex justify-center">
-          <span className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-destructive px-2.5 py-1 text-center text-xs font-medium text-white shadow">
+          <span className="inline-flex max-w-full items-center gap-1.5 rounded-xl bg-destructive px-2.5 py-1 text-center text-xs font-medium text-white shadow">
             <BanIcon className="size-3.5" /> {refusal ?? 'Can’t drop here'}
           </span>
         </div>

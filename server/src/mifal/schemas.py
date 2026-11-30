@@ -1384,6 +1384,9 @@ class RetryRequest(BaseModel):
     mode: Literal["scratch", "resume"]
     #: resume only: the earlier run of this issue to resume from (None = the latest run)
     from_seq: int | None = Field(None, ge=1)
+    #: the board the caller saw (with `workflow`): a stale card answers `409 stale`
+    workflow: str | None = None
+    expect: ExpectedCard | None = None
 
 
 class ValidationIssue(BaseModel):

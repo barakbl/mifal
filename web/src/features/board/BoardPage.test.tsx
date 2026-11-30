@@ -228,7 +228,7 @@ describe('BoardPage', () => {
     m.retryIssue.mockResolvedValue({})
     setup(makeBoard())
     await userEvent.click(await screen.findByTestId('retry-8'))
-    await waitFor(() => expect(m.retryIssue).toHaveBeenCalledWith('test', 8, { mode: 'scratch' }))
+    await waitFor(() => expect(m.retryIssue).toHaveBeenCalledWith('test', 8, expect.objectContaining({ mode: 'scratch', expect: expect.objectContaining({ column: 'failed' }) })))
   })
 
   it('clicking a card with a run opens the run sheet via ?run=', async () => {

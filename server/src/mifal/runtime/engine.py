@@ -1406,8 +1406,14 @@ class Runtime:
         latest = self.index.latest_for_issue(number)
         if latest is None:
             raise LookupError(f"Issue #{number} has no runs")
+        if latest.status in ("queued", "running", "waiting", "interrupted"):
+            raise MoveRefused(
+                "run_active", f"#{number} is {latest.status}. It goes back to Ready on its own if it fails.",
+            )
         if latest.status not in ("failed", "cancelled"):
-            raise ValueError(f"The latest run of #{number} is {latest.status}; only failed or cancelled runs can be retried")
+            raise MoveRefused(
+                "not_failed", f"The latest run of #{number} is {latest.status}; only failed or cancelled runs can be retried",
+            )
         source = latest
         if from_seq is not None and from_seq != latest.seq:
             if mode != "resume":

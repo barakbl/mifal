@@ -189,3 +189,19 @@ def test_stale_expect_is_refused_with_the_current_card(live):  # noqa: F811
     body = r.json()
     assert body["reason"] == "stale" and body["code"] == "stale"
     assert body["card"]["number"] == 4 and body["card"]["column"] != "backlog"
+
+
+def test_retry_stale_expect_and_coded_409s_over_http(live):  # noqa: F811
+    live.post(f"{R}/sync")
+    live.post(f"{R}/issues/3/move", json={"to": "ready", "workflow": "default"})
+    # the board thought #3 was in Failed, but it is not (it is queued): stale, nothing happens
+    r = live.post(
+        f"{R}/issues/3/retry",
+        json={"mode": "scratch", "workflow": "default", "expect": {"column": "failed", "run_seq": 1}},
+    )
+    assert r.status_code == 409
+    assert r.json()["code"] == "stale" and r.json()["card"]["number"] == 3
+    # without `expect`, a retry of a card with no failed run answers a coded 409
+    r2 = live.post(f"{R}/issues/3/retry", json={"mode": "scratch"})
+    assert r2.status_code == 409
+    assert r2.json()["code"] in ("run_active", "not_failed")

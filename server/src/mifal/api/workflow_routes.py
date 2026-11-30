@@ -84,7 +84,7 @@ from ..workflows import (
     WorkflowStore,
 )
 from .deps import ApiError, ctx_of, get_hub, resolve_ctx
-from .runtime_routes import _runtime, issue_error_response
+from .runtime_routes import _runtime, issue_error_response, refuse_stale
 
 WorkflowParam = Annotated[str, PathParam(pattern=WORKFLOW_ID_PATTERN)]
 VersionParam = Annotated[int, PathParam(ge=1)]
@@ -514,22 +514,6 @@ def _inactive(exc: Exception) -> ApiError:
     return ApiError(409, str(exc), "workflow_inactive")
 
 
-async def _refuse_stale(ctx: RepoContext, runtime: Any, number: int, body: MoveIssueRequest) -> None:
-    """`409 stale` (with the current card) when the card is not in the column and run the caller's board showed."""
-    assert body.expect is not None and body.workflow is not None
-    try:
-        board = await asyncio.to_thread(board_mod.build_board, ctx.project, ctx.engine, runtime, body.workflow)
-    except WorkflowInactive as exc:
-        raise _inactive(exc) from exc
-    card = next((c for c in board.cards if c.number == number), None)
-    seq = (card.run.seq if card is not None and card.run is not None else 0)
-    if card is None or card.column != body.expect.column or seq != (body.expect.run_seq or 0):
-        raise ApiError(
-            409, f"#{number} changed. Nothing was moved.", "stale", code="stale",
-            card=card.model_dump(mode="json") if card is not None else None,
-        )
-
-
 @router.post("/issues/{number}/move")
 async def move_issue(number: IssueParam, body: MoveIssueRequest, request: Request) -> Board:
     ctx = ctx_of(request)
@@ -539,7 +523,7 @@ async def move_issue(number: IssueParam, body: MoveIssueRequest, request: Reques
     if body.workflow is not None and not ctx.workflows.exists(body.workflow):
         raise HTTPException(404, f"workflow {body.workflow!r} not found")
     if body.expect is not None and body.workflow is not None and body.to == "ready":
-        await _refuse_stale(ctx, runtime, number, body)
+        await refuse_stale(ctx, runtime, number, body.workflow, body.expect)
     try:
         board_wf = await runtime.move_issue(number, body)
     except Exception as exc:  # noqa: BLE001 - mapped below, re-raised when unknown

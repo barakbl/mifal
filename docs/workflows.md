@@ -109,8 +109,9 @@ line in the summary.
   the current card (`card`), and the web refetches and toasts "#N changed (now <column>). Nothing was moved." The CLI and
   other callers may omit `expect`; they still get the state checks above. The web confirms "Return to backlog" only when
   it cancels a run: "This cancels run S of #N (step X). Its branch and PR stay."; a card with no active run, or one
-  queued in Ready, returns without a confirm. The web sends `expect` for Backlog → Ready; Failed → Ready goes through
-  `POST …/issues/{n}/retry`, which does not take `expect`.
+  queued in Ready, returns without a confirm. The web sends `expect` for Backlog → Ready, and for Failed → Ready, which goes through
+  `POST …/issues/{n}/retry` (`RetryRequest` takes the same `workflow` + `expect`, and answers `409 stale`, `run_active`
+  or `not_failed` the same way). Umbrella issues are not checked: an umbrella never runs, a move queues its sub-tickets.
 - **Move to workflow…** (`POST …/issues/{n}/claim {workflow: W2}`): cancels an active run, moves the claim (labels)
   to W2; the issue lands in W2's Backlog (claimed). Not allowed to an inactive workflow.
 - Issue actions (Ready / Return / Move to workflow) and deactivation never wait for a sync pass in flight (on a real

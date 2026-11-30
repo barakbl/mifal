@@ -1053,7 +1053,7 @@ export interface GrillFinishResponse {
   proposal_draft: DraftProposal | null
   proposal_graph: WorkflowGraph | null
 }
-export interface RetryRequest { mode: 'scratch' | 'resume'; from_seq?: number | null }
+export interface RetryRequest { mode: 'scratch' | 'resume'; from_seq?: number | null; workflow?: string | null; expect?: ExpectedCard | null }
 
 /** The run page's chat: the orchestrator answers and may propose actions, which the person confirms */
 export interface RunChatMessage { role: 'user' | 'assistant'; content: string }

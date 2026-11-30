@@ -329,6 +329,21 @@ def issue_error_response(exc: Exception, number: int) -> HTTPException | ApiErro
     return None
 
 
+async def refuse_stale(ctx: Any, runtime: Any, number: int, workflow: str, expect: Any) -> None:
+    """`409 stale` (with the current card) when the card is not in the column and run the caller's board showed."""
+    try:
+        board = await asyncio.to_thread(board_mod.build_board, ctx.project, ctx.engine, runtime, workflow)
+    except WorkflowInactive as exc:
+        raise ApiError(409, str(exc), "workflow_inactive") from exc
+    card = next((c for c in board.cards if c.number == number), None)
+    seq = (card.run.seq if card is not None and card.run is not None else 0)
+    if card is None or card.column != expect.column or seq != (expect.run_seq or 0):
+        raise ApiError(
+            409, f"#{number} changed. Nothing was moved.", "stale", code="stale",
+            card=card.model_dump(mode="json") if card is not None else None,
+        )
+
+
 @router.post("/issues/{number}/cancel")
 async def cancel_issue(number: IssueParam, request: Request) -> RunSummary:
     try:
@@ -341,10 +356,15 @@ async def cancel_issue(number: IssueParam, request: Request) -> RunSummary:
 
 @router.post("/issues/{number}/retry")
 async def retry_issue(number: IssueParam, body: RetryRequest, request: Request) -> RunSummary:
+    runtime = _runtime(request)
+    if body.expect is not None and body.workflow is not None:
+        await refuse_stale(ctx_of(request), runtime, number, body.workflow, body.expect)
     try:
-        return await _runtime(request).retry_issue(number, body.mode, body.from_seq)
+        return await runtime.retry_issue(number, body.mode, body.from_seq)
     except WorkflowInactive as exc:  # its workflow was deactivated since: 409 with the reason the web understands
         raise ApiError(409, str(exc), "workflow_inactive") from exc
+    except MoveRefused as exc:
+        raise ApiError(409, str(exc), exc.code, code=exc.code) from exc
     except LookupError as exc:
         raise HTTPException(404, str(exc) or f"issue #{number} has no run to retry") from exc
     except ValueError as exc:
