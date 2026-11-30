@@ -839,10 +839,11 @@ def review_diff_section(patch: str, base: str) -> str:
 
 
 def build_brief(ctx: BriefContext) -> Brief:
-    ordered = sorted(ctx.findings, key=lambda f: _SEVERITY_ORDER[f.severity])
+    # nice-to-have findings are saved as follow-ups (at review time), not given to the Coder
+    ordered = sorted((f for f in ctx.findings if f.severity != "nice_to_have"), key=lambda f: _SEVERITY_ORDER[f.severity])
     requested = (
-        "## Requested changes\n\nFix every blocking and should-fix finding. Fix nice-to-have items only when it "
-        "is cheap and safe. Blocking first:\n\n"
+        "## Requested changes\n\nFix every blocking and should-fix finding. Do not act on nice-to-have items: "
+        "they are saved as follow-ups. Blocking first:\n\n"
         + "\n".join(_finding_line(i, f) for i, f in enumerate(ordered, 1))
         if ordered else ""
     )

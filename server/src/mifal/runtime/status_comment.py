@@ -45,6 +45,8 @@ def _step_line(step: StepRecord) -> str:
     if step.status == "failed":
         why = step.error.message if step.error else step.summary
         return f"- [ ] ✕ {name} · {dur}" + (f" · {why}" if why else "")
+    if step.status == "skipped" and step.approved_round is not None:
+        return f"- [x] {name} · Approved in round {step.approved_round} (not re-run)"
     if step.status == "skipped":
         return f"- [x] {name} · skipped" + (f" · {step.summary}" if step.summary else "")
     return f"- [ ] {name} · {step.status}"

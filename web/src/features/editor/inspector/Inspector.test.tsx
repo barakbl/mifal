@@ -275,3 +275,27 @@ describe('inspector: Prod verify node (After merge)', () => {
     expect(node().wait_s).toBe(3600)
   })
 })
+
+describe('inspector: join review loop switch', () => {
+  it('is on by default, shows its help line and toggles lean_review_rounds', async () => {
+    const user = userEvent.setup()
+    const store = createEditorStore(phase5Graph())
+    const id = store.getState().addNode('join', { x: 0, y: 0 }, { select: true })
+    store.getState().selectNode(id)
+    renderApp(
+      <EditorStoreContext.Provider value={store}>
+        <ViewContext.Provider value={{ readOnly: false, version: null, diff: null, compare: { baseVersion: null, on: false, loading: false, toggle: () => {} } }}>
+          <ReactFlowProvider><InspectorBody /></ReactFlowProvider>
+        </ViewContext.Provider>
+      </EditorStoreContext.Provider>,
+      { path: '/r/widgets/workflows/dev', route: '/r/:repo/workflows/:id' },
+    )
+    const sw = await screen.findByRole('switch', { name: /Keep approvals, one fix round/ })
+    expect(sw).toBeChecked()
+    expect(screen.getByText(/only reviewers that asked for changes run again/)).toBeInTheDocument()
+    await user.click(sw)
+    expect(store.getState().graph.nodes.find((n) => n.id === id)).toMatchObject({ lean_review_rounds: false })
+    await user.click(screen.getByTestId('inspector-lean-review-rounds'))
+    expect(store.getState().graph.nodes.find((n) => n.id === id)).toMatchObject({ lean_review_rounds: true })
+  })
+})

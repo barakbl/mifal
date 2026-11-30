@@ -79,6 +79,8 @@ export interface CheckNode extends BaseNode {
 /** Waits for every incoming branch. pass = all approved, fail = any requested changes. */
 export interface JoinNode extends BaseNode {
   type: 'join'
+  /** issue #213: keep approvals across fix rounds and take one fix round when nothing is blocking (absent = on) */
+  lean_review_rounds?: boolean
 }
 export interface EndNode extends BaseNode {
   type: 'end'
@@ -410,6 +412,8 @@ export interface StepRecord {
   /** issue #25: reviewer steps still shallow after the retry, and what the trace showed */
   shallow?: boolean
   depth?: ReviewDepth | null
+  /** issue #213: a reviewer skipped because its earlier approval was kept (the round it approved in) */
+  approved_round?: number | null
 }
 
 export interface ReviewDepth {

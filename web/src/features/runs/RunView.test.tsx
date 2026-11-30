@@ -66,6 +66,21 @@ describe('review depth badges', () => {
   })
 })
 
+describe('kept approvals', () => {
+  it('labels a reviewer skipped because its approval was kept', async () => {
+    const run = buildRun()
+    const rev = run.record.steps.filter((s) => s.role === 'reviewer')[0]
+    rev.status = 'skipped'
+    rev.verdict = null
+    rev.summary = 'Approved in round 1'
+    rev.approved_round = 1
+    setup(run)
+    const row = (await screen.findAllByTestId('step-row')).find((r) => r.getAttribute('data-step') === rev.id)!
+    expect(row).toHaveTextContent('Approved in round 1 (not re-run)')
+    expect(within(row).getByTestId('skipped-badge')).toBeInTheDocument()
+  })
+})
+
 describe('RunView', () => {
   it('renders the header, flow strip and steps in order', async () => {
     setup()

@@ -81,8 +81,10 @@ def test_realistic_brief(project: Project, tmp_path: Path) -> None:
     assert "### 04 Review" in p and "Crash on None" in p
     assert "### 02 Coder" in p and "old coder summary" in p
     assert "### 05" not in p  # the current step is not progress
-    assert p.index("**blocking** (Review) `a.py:3`: Crash on None\n   Fix: Guard it") < p.index("**nice_to_have**")
-    assert "1. **blocking**" in p and "2. **nice_to_have**" in p
+    assert "**blocking** (Review) `a.py:3`: Crash on None\n   Fix: Guard it" in p
+    assert "1. **blocking**" in p and "nice_to_have" not in p  # nice-to-haves are follow-ups, not in the fix brief
+    assert "Do not act on nice-to-have items: they are saved as follow-ups." in p
+    assert "only when it is cheap and safe" not in p
     assert "attempt 2 of 4" in p and "Tests failed: 3 tests failing" in p
     assert "PR review feedback" not in p
     assert b.system_prompt.startswith("You are the coder.")

@@ -176,6 +176,20 @@ wait). Pause state persists in `settings.runtime_paused`.
    arrived (a check wired to the join on both `pass` and `fail` is one branch), then resets (so retry loops work). Outcome `pass` iff every arrived step has `verdict == "approve"` (agents
    without a verdict count as approve; a failed step counts as reject). On `fail`, the merged findings (blocking
    first, each tagged with its reviewer) go into the next agent's brief.
+
+   **Lean review loop (issue #213).** A join has a setting `lean_review_rounds` (default on, also for workflow files
+   saved before it existed; the join's panel in the editor has the switch). On: (1) in a fix round only the reviewers
+   whose last verdict asked for changes run again. A reviewer that approved ends `skipped` with the summary "Approved
+   in round N" (`approved_round` on the step; the run page and the status comment show "Approved in round N (not
+   re-run)") and the join counts it as approved, unless the fix's diff since that review (`reviewed_sha`) touches a
+   file under the reviewer's own `paths`. A reviewer without `paths` that approved is never re-run. "Rerun reviews"
+   (a `review` run) always runs every reviewer. (2) A failed join whose findings are should-fix only takes exactly one
+   fix round (`soft_fix[join]` in `run.json`): the Coder, the checks and the re-review; then the run delivers and the
+   PR lists the remaining should-fix items under "Open review findings" (the End step's summary ends with
+   "· N should-fix items open"). Any blocking finding, in the first review or in the re-review, keeps the retry loop
+   (`max_retries`). Off: every reviewer runs every round and should-fix items loop until the retries run out.
+   The fix brief says "Fix every blocking and should-fix finding. Do not act on nice-to-have items: they are saved as
+   follow-ups." and lists no nice-to-have findings.
 4. **Agent** outcome is always `done`. An agent error or limit fails the run (`step_error` / `limit:<name>`).
    **Check** outcome is the script's `status`; a crash, invalid JSON or timeout → outcome `fail` with the reason
    in `summary` (so the fail edge handles it).

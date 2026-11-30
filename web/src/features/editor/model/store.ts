@@ -37,6 +37,8 @@ export type NodePatch = Partial<{
   max_agents: number
   max_rounds: number
   allow_curl: boolean
+  /** join node */
+  lean_review_rounds: boolean
   /** review node */
   instructions: string | null
   /** Prod verify node */
@@ -45,7 +47,7 @@ export type NodePatch = Partial<{
 }>
 
 /** Optional contract fields that may be absent from a stored node: patching them must still apply. */
-const OPTIONAL_KEYS: Record<string, readonly string[]> = { start: ['feedback_target'], agent: ['effort', 'allow_curl', 'paths'], check: ['check_kind'] }
+const OPTIONAL_KEYS: Record<string, readonly string[]> = { start: ['feedback_target'], agent: ['effort', 'allow_curl', 'paths'], check: ['check_kind'], join: ['lean_review_rounds'] }
 const patchable = (n: { type: string }, k: string) => k in n || !!OPTIONAL_KEYS[n.type]?.includes(k)
 
 export type EdgePatch = Partial<Pick<WorkflowEdge, 'label' | 'max_retries' | 'outcome'>>

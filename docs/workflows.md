@@ -204,6 +204,15 @@ settings to deploy and smoke-test the merged commit; see `docs/prod.md` for the 
 **Pause all deploys** switch. The columns appear on a board once its mode is not Off. A new built-in node type breaks the
 fixed-list tests (the `dev` template now has 18 nodes). Existing workflows are not rewritten: add the node from the palette.
 
+## Join setting: keep approvals, one fix round (`lean_review_rounds`, issue #213)
+
+A join node has one setting, `lean_review_rounds` (default `true`, also for workflow files saved without it; the
+editor shows it as the switch "Keep approvals, one fix round" on the join's panel). On, a fix round re-runs only the
+reviewers that asked for changes (an approved reviewer ends `skipped`, "Approved in round N", and the join counts it
+as approved; it runs again when the fix touched a file under its own `paths`), and a failed join with no blocking
+finding gets one fix round and then delivers with the open should-fix items listed on the PR. A blocking finding keeps
+the retry loop. Off, the loop is as before: every reviewer runs every round. See `docs/phase2.md` (§ join).
+
 ## Run an agent node only when some paths change (`paths`, issue #25)
 
 An agent node may set `paths: ["web/**"]` (optional list of git pathspec globs; the editor's node panel calls it "Run

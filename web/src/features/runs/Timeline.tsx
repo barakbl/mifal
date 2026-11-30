@@ -85,6 +85,7 @@ function Swarm({ agents }: { agents: ResearchAgentRecord[] }) {
 
 function summaryText(step: StepRecord): string {
   if (step.status === 'interrupted') return 'Resumed after restart'
+  if (step.approved_round) return `Approved in round ${step.approved_round} (not re-run)`
   if (step.summary) return step.summary
   if (step.status === 'running') return 'Working…'
   if (step.status === 'waiting') return step.review?.answered_at ? 'Answered, resuming…' : 'Waiting for your answer'
