@@ -957,10 +957,21 @@ class MergeStage:
         for step in self.steps:
             if step["status"] == "running":
                 step.update(status="skipped", detail=_cap(message, 300), finished_at=now_iso())
-        self.extra = {"waiting": True, "summary": merge_summary.summarize("timeout", message, detail, self.ci)}
+        self.extra = {"waiting": True, "summary": self._summary("timeout", message, detail)}
         self._save(status="failed", detail=detail, category="timeout")
         mm.remember_outcomes(self.engine, [MergeOutcome(number=req.number, pr=req.pr, outcome="pending", detail=detail)])
         self.rt.bus.board(req.workflow_id)
+
+    def _summary(self, category: str, message: str, detail: str, output: str | None = None) -> str | None:
+        """The card's one-liner; a bug in the summary must never stop the failure from being recorded."""
+        try:
+            return merge_summary.summarize(category, message, detail, self.ci, output)
+        except Exception:
+            log.exception("merge summary failed for #%s", self.req.number)
+            try:
+                return merge_summary.fallback_summary(detail)
+            except Exception:
+                return None
 
     def _in_push_grace(self) -> bool:
         return self.pushed_at is not None and time.monotonic() - self.pushed_at < PUSH_GRACE_S
@@ -1019,8 +1030,7 @@ class MergeStage:
             if step["status"] == "running":
                 step.update(status="failed", detail=_cap(failure.message, 300), finished_at=now_iso())
         self.extra = {"cause": "github"} if failure.github else {}
-        self.extra["summary"] = merge_summary.summarize(failure.category, failure.message, detail, self.ci,
-                                                        failure.output)
+        self.extra["summary"] = self._summary(failure.category, failure.message, detail, failure.output)
         self._save(status="failed", detail=detail, category=failure.category)
         mismatch = failure.category == "sha_mismatch"
         mm.remember_outcomes(self.engine, [MergeOutcome(number=req.number, pr=req.pr,

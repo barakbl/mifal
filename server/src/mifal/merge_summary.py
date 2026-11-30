@@ -78,8 +78,9 @@ def summarize(category: str | None, message: str, detail: str | None = None, ci:
     `ci` the failing CI tests (`test_ids`, `job`)."""
     message = message or ""
     if category == "tests":
-        if "timed out" in message:
-            return _trim("Tests timed out after rebase: " + message.split("timed out after", 1)[1].split(":")[0].strip())
+        _, sep, rest = message.partition("timed out after")
+        if sep:
+            return _trim("Tests timed out after rebase: " + rest.split(":")[0].strip())
         found = _tests(output or "") or _tests(message)
         if found:
             return _trim(found)

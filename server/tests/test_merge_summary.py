@@ -62,3 +62,10 @@ def test_fallback_old_detail_skips_prefix_and_paths():
     detail = "Merge failed: the merge stage failed. \n/var/folders/ab/pytest-of-x/pytest-1\nGit failed: nope"
     assert ms.fallback_summary(detail) == "Git failed: nope"
     assert ms.fallback_summary("") == ""
+
+
+def test_tests_category_with_timed_out_in_output_does_not_raise():
+    msg = "The tests failed after the rebase:\nE   requests.exceptions.ReadTimeout: Read timed out\n1 failed in 3s"
+    out = ms.summarize("tests", msg, msg, output="FAILED tests/test_net.py::test_timed_out\n1 failed in 3s")
+    assert out.startswith("Tests failed after rebase")
+    assert len(out) <= 140
