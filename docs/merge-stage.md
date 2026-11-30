@@ -56,8 +56,9 @@ in `merge_manager.py` (`run`, `_decide`).
 ### When main moves during the wait
 
 The stage rebases at the start, but another PR of the board may merge while it waits for CI. Each poll that sees the PR
-**conflicting** (`dirty`) or **behind** (GitHub reports `behind` only when "require up to date" is on; with it off the
-state stays `clean`, and nothing happens) sends the stage **back to step 1** instead of failing it:
+**conflicting** (`dirty`) or **behind** (GitHub reports `behind` only when branch protection requires an up-to-date branch; otherwise the
+state stays `clean`. With the board rule `require_up_to_date` on, the default, local git detects it and the stage goes
+back to step 1; see "A head that contains the base") sends the stage **back to step 1** instead of failing it:
 
 - The stage records "main moved, #184 merged" (the latest merged PR on the base; if none is found, the new base sha),
   runs `git rebase origin/<base>` again (the Coder resolves conflicts as before), reruns the targeted tests, pushes with
@@ -67,11 +68,13 @@ state stays `clean`, and nothing happens) sends the stage **back to step 1** ins
 - The stage's own push is not "a new commit arrived": the head it expects is updated after every push.
 - **Bound:** at most `MAX_REREBASES` (3) re-rebases per stage. After that the stage fails with category `conflict`,
   "main kept moving while the merge waited" and the detail "main kept moving: re-rebased 3 times; retry the merge".
-  With "require up to date" off GitHub never reports `behind` (the state stays `clean`), so such a branch is never
-  rebased and does not count.
+  Without branch protection GitHub never reports `behind`; with the rule `require_up_to_date` off such a branch is never
+  rebased and does not count. With it on, such updates do not count against `MAX_REREBASES`.
 - **One at a time per board:** a stage takes the board's merge turn (`Runtime.merge_lock(workflow_id)`) around the call
   that merges. A stage that **updated its branch** keeps the turn until it merges or fails, also while it waits for CI,
-  and the others show "Waiting for #n to merge first". A stage that wants to rebase re-reads the PR once it has the
+  and the others show "Waiting for #n to merge first" ("Waiting for another merge of this board to finish." when the holder is
+  unknown). The holder keeps the turn through its whole CI wait (up to the longest wait for checks), so one slow CI run
+  delays every other ready PR of the board. A stage that wants to rebase re-reads the PR once it has the
   turn: if the PR is fine by then it does not rebase. So when two PRs of one board are ready, one merges and the other
   is updated once, instead of both racing. Stages of other repos have their own runtime and never wait for each other.
 - Right after a push GitHub may still show the old state for a while (`PUSH_GRACE_S`); the stage waits that out.

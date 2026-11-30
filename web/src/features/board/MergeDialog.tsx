@@ -283,9 +283,9 @@ export function MergeDialog({
                 onChange={(v) => change({ require_up_to_date: v === 'on' })}
               />
             </div>
-            <p className="text-xs text-muted-foreground">A branch that is behind is rebased and tested again before it merges, even when GitHub says it is clean.</p>
+            <p className="text-xs text-muted-foreground">On: a branch that is behind is rebased and tested again before it merges, even when GitHub says it is clean.</p>
             <div className="flex flex-wrap items-center justify-between gap-2 max-sm:flex-col max-sm:items-stretch">
-              <label htmlFor="rule-max-wait"className="text-sm">Longest wait for checks (minutes)</label>
+              <label htmlFor="rule-max-wait" className="text-sm">Longest wait for checks (minutes)</label>
               <Input
                 id="rule-max-wait"
                 data-testid="rule-max-wait"

@@ -61,7 +61,7 @@ _SHARED_DIFF_CAP = 12000
 _PR_SUBJECT = re.compile(r"\(#(\d+)\)\s*$")
 MAX_REREBASES = 3  # times one stage goes back to Rebase because main moved while it waited; then it fails (docs/merge-stage.md)
 MAX_BEHIND_UPDATES = 10  # sanity cap on updates that were needed only because the base moved (a person merging by hand)
-MOVED_TITLE ="main kept moving while the merge waited"
+MOVED_TITLE = "main kept moving while the merge waited"
 _GH_BACKOFF_S = (30.0, 60.0, 120.0)  # a GitHub error inside the wait is retried after these; the 3rd failure in a row fails the stage
 _GH_PERMANENT = re.compile(r"HTTP (?:403|404|405|422)\b")  # an answer that will not change by asking again
 
@@ -309,15 +309,27 @@ class MergeStage:
             self.viewer = await self._gh(mm.viewer_login, self.hub)
         return mm.get_rules(self.engine, self.req.workflow_id, self.viewer)
 
-    async def _behind(self, pr: GhPr) -> list[tuple[str, str]]:
+    async def _fetch_retrying(self, branch: str, retry: bool) -> None:
+        """Fetch one branch. Inside the wait (`retry`) a failed fetch is retried after the GitHub back-off delays, as a
+        GitHub error is; at the stage start it fails fast."""
+        git = self.git
+        for delay in (_GH_BACKOFF_S if retry else ()):
+            try:
+                await self._git(git.fetch, branch)
+                return
+            except StageFailed:
+                await asyncio.sleep(delay)
+        await self._git(git.fetch, branch)
+
+    async def _behind(self, pr: GhPr, retry: bool = False) -> list[tuple[str, str]]:
         """The commits of `origin/<base>` that the PR head does not contain, decided by local git after a fresh fetch
         (GitHub reports `behind` only for protected branches). Empty: the head contains the base."""
         git = self.git
         if git is None:
             return []
         base, head = f"origin/{pr.base}", f"origin/{pr.head}"
-        await self._git(git.fetch, pr.base)
-        await self._git(git.fetch, pr.head)
+        await self._fetch_retrying(pr.base, retry)
+        await self._fetch_retrying(pr.head, retry)
         if await self._git(git.is_ancestor, base, head):
             return []
         return await self._git(git.behind_commits, base, head)
@@ -769,7 +781,7 @@ class MergeStage:
                     self._expire(wait, "GitHub did not show the pushed commit in time.")
                     await asyncio.sleep(mm._WAIT_INTERVAL_S)
                     continue
-                behind = await self._behind(current) if current.state == "open" and rules.require_up_to_date else []
+                behind = await self._behind(current, retry=True) if current.state == "open" and rules.require_up_to_date else []
                 if current.state == "open" and (behind or _needs_rebase(current)):  # main moved: back to the Rebase step
                     if not behind and self._in_push_grace():  # GitHub may still show the state of the old head
                         self._step("Checks", "running", "The branch looks out of date; waiting for GitHub to settle on "
@@ -784,7 +796,7 @@ class MergeStage:
                 await self._take_turn()  # not while another stage of the board rebases or merges
                 if self._turned_off():  # the git reads and the wait for the turn take a while: look once more
                     return
-                if current.state == "open" and rules.require_up_to_date and await self._behind(current):
+                if current.state == "open" and rules.require_up_to_date and await self._behind(current, retry=True):
                     # the base moved while the stage waited for its turn: right before the merge call, check again
                     if not await self._rerebase(current):
                         await asyncio.sleep(mm._WAIT_INTERVAL_S)
