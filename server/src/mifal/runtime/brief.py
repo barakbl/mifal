@@ -100,6 +100,8 @@ class BriefContext:
     migration_reason: str = ""
     #: issue #205: what a person changed in the issue since the run started (body diff and new comments, markdown)
     issue_change: str = ""
+    #: issue #218 (coder steps): the workflow has a `test` check after the Coder, which runs the full suite
+    test_after_coder: bool = False
 
 
 @dataclass
@@ -113,6 +115,11 @@ TEST_SCOPE_RULE = (
     "The runtime runs the repository's full checks (tests, lint, typecheck, build) after your step and puts any "
     "failure output in the next brief. Run only the tests that cover what you changed (single files or test "
     "names), never the whole suite."
+)
+#: issue #218: added to the Coder's rules only when a `test` check follows the Coder in the workflow
+COMPLETE_TESTS_RULE = (
+    "Run only the tests for the code you changed, in the foreground, and wait for them to finish. Do not run the "
+    "whole suite, and do not leave tests running in the background: the Run tests step runs the full suite after you."
 )
 RANK_RULE = (
     "Rank every `nice_to_have` so the team can pick the best follow-ups first: set `impact`, `effort` and "
@@ -486,6 +493,7 @@ def _system_prompt(ctx: BriefContext) -> str:
         "Do not push, open pull requests, change issue labels, or touch the `.mifal/` directory. "
         "The runtime handles all of that.",
         _ROLE_RULES[ctx.role],
+        *([COMPLETE_TESTS_RULE] if ctx.role == "coder" and getattr(ctx, "test_after_coder", False) else []),
         *([CURL_REVIEWER_RULE] if ctx.role == "reviewer" and getattr(ctx.node, "allow_curl", False) else []),
         *([STRUCTURED_RULE] if ctx.role in _STRUCTURED_ROLES else []),
         *memory_rules(ctx.project),

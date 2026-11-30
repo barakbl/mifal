@@ -734,6 +734,19 @@ def test_baseline_computes_caches_and_checks_hash(brepo):
     assert len(checks.calls) == 3
 
 
+def test_concurrent_gets_share_one_baseline_run(brepo):
+    project, git, bad, good = brepo
+    svc, checks = service(project, git)
+    h = profile.script_hash(project.checks_dir / "bad.sh")
+
+    async def go():
+        return await asyncio.gather(*(svc.get(good, "bad.sh", h, env={}, timeout_s=30) for _ in range(3)))
+
+    results = run(go())
+    assert all(r is not None and r.status == "pass" for r in results)
+    assert len(checks.calls) == 1
+
+
 def test_baseline_installs_once_per_sha_and_survives_restart(brepo, tmp_path):
     project, git, bad, good = brepo
     log = tmp_path / "install.log"

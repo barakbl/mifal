@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 from mifal.config import Project
@@ -206,3 +207,17 @@ def test_conflict_section_lists_the_files_and_what_to_do(project: Project, tmp_p
 def test_conflict_section_for_a_clean_merge(project: Project, tmp_path: Path) -> None:
     fb = FeedbackBrief(review_body="", reviewer="m", comments=[], conflict=True, base="main")
     assert "the merge was clean" in build_brief(make_ctx(project, tmp_path, feedback=fb)).prompt
+
+
+def test_complete_tests_rule_only_for_the_coder_with_a_test_check_after_it(project: Project, tmp_path: Path) -> None:
+    from mifal.runtime.brief import COMPLETE_TESTS_RULE
+
+    ctx = make_ctx(project, tmp_path)
+
+    def system(**kw) -> str:
+        return build_brief(replace(ctx, **kw)).system_prompt
+
+    assert COMPLETE_TESTS_RULE in system(test_after_coder=True)
+    assert COMPLETE_TESTS_RULE not in system()
+    assert COMPLETE_TESTS_RULE not in system(role="reviewer", test_after_coder=True)
+    assert COMPLETE_TESTS_RULE not in system(role="planner", test_after_coder=True)
