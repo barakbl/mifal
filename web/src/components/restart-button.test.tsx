@@ -15,7 +15,7 @@ const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
 const base: UpdateState = {
   status: 'up_to_date', mode: 'notify', reason: null, blocker: null, command: null, behind: 0, commits: [],
-  current: 'aaa', target: null, needs_restart: false, needs_reload: false, running: 0, step: null, error: null, boot_id: 'b1',
+  current: 'aaa', target: null, needs_restart: false, needs_reload: false, running: 0, merging: 0, step: null, error: null, boot_id: 'b1',
 }
 
 beforeEach(() => {

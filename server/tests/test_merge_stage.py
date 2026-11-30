@@ -296,8 +296,34 @@ def test_an_interrupted_stage_is_closed_in_its_file_too(live):
     merge_manager.write_stage_file(paths, "78", 1, record)
     assert merge_manager.interrupt_stages(ctx.engine, paths) == [78]
     [rec] = merge_manager.list_stages(paths, "78")
-    assert rec.status == "failed" and rec.category == "error" and rec.finished_at
+    assert rec.status == "failed" and rec.category == "error" and rec.cause == "restart" and rec.finished_at
     assert [(s.status, bool(s.finished_at)) for s in rec.steps] == [("succeeded", True), ("failed", True)]
+
+
+def test_start_up_recovery_aborts_a_rebase_the_interrupted_stage_left(live, tmp_path):
+    rt = ctx_of(live).runtime
+    wt = RuntimePaths(ctx_of(live).project).worktree("92")
+    wt.mkdir(parents=True)
+    git(wt, "init", "-q", "-b", "main")
+    git(wt, "config", "user.email", "t@example.com")
+    git(wt, "config", "user.name", "t")
+    (wt / "f.txt").write_text("base\n")
+    git(wt, "add", "-A")
+    git(wt, "commit", "-q", "-m", "base")
+    git(wt, "checkout", "-q", "-b", "feature")
+    (wt / "f.txt").write_text("feature\n")
+    git(wt, "commit", "-q", "-am", "feature")
+    git(wt, "checkout", "-q", "main")
+    (wt / "f.txt").write_text("main\n")
+    git(wt, "commit", "-q", "-am", "main")
+    git(wt, "checkout", "-q", "feature")
+    assert subprocess.run(["git", "rebase", "main"], cwd=wt, capture_output=True).returncode != 0
+    assert (wt / ".git" / "rebase-merge").exists()
+
+    rt._abort_interrupted_rebases([92, 93])  # 93 has no worktree: skipped
+
+    assert not (wt / ".git" / "rebase-merge").exists() and not (wt / ".git" / "rebase-apply").exists()
+    assert git(wt, "status", "--porcelain") == "" and git(wt, "branch", "--show-current") == "feature"
 
 
 def test_an_unreadable_stage_file_is_skipped(live):

@@ -12,6 +12,14 @@ export const restartTiming = { pollMs: 1000, timeoutMs: 60_000 }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
+function waitingParts(s: UpdateState): string {
+  const parts: string[] = []
+  // the run count is always shown, unless only merges are waiting
+  if (s.running > 0 || !s.merging) parts.push(plural(s.running, 'running run'))
+  if (s.merging > 0) parts.push(plural(s.merging, 'merge'))
+  return parts.join(' and ')
+}
+
 /** What the banner shows for a state; `null` = nothing (up to date, unavailable, or self-update off). */
 export function bannerModel(s: UpdateState): { tone: 'info' | 'warn' | 'fail'; title: string; detail?: string } | null {
   switch (s.status) {
@@ -20,7 +28,7 @@ export function bannerModel(s: UpdateState): { tone: 'info' | 'warn' | 'fail'; t
     case 'blocked':
       return { tone: 'warn', title: `mifal update available: ${plural(s.behind, 'commit')}`, detail: `Not updating: ${s.reason ?? 'blocked'}` }
     case 'waiting':
-      return { tone: 'info', title: `update waits for ${plural(s.running, 'running run')}`, detail: 'New runs are paused until it is done.' }
+      return { tone: 'info', title: `update waits for ${waitingParts(s)}`, detail: 'New runs are paused until it is done.' }
     case 'applying':
       return { tone: 'info', title: `Updating mifal${s.step ? `: ${s.step}` : ''}…`, detail: s.step === 'restarting' ? 'This page reloads by itself when the new version is up.' : undefined }
     case 'failed':

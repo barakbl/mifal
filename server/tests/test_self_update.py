@@ -74,8 +74,9 @@ def push(upstream: Path, files: dict[str, str], message: str) -> None:
 
 
 class FakeRuntime:
-    def __init__(self, running: int = 0, paused: bool = False) -> None:
+    def __init__(self, running: int = 0, paused: bool = False, merging: int = 0) -> None:
         self.running = running
+        self.merging = merging
         self.paused = paused
 
     def is_paused(self) -> bool:
@@ -89,6 +90,9 @@ class FakeRuntime:
 
     def status(self):
         return SimpleNamespace(running=self.running)
+
+    def merge_stages_running(self) -> int:
+        return self.merging
 
 
 class FakeHub:
@@ -372,6 +376,44 @@ def test_waits_for_running_runs_then_applies(repos, tools):
         assert waiting.status == "waiting" and waiting.running == 2
         assert rt.paused and u.restarts == [] and not (await asyncio.sleep(0) or u.smokes)
         rt.running = 0
+        await settle(u)
+
+    run(go())
+    assert u.restarts == [1]
+
+
+def test_waits_for_a_running_merge_stage_then_applies(repos, tools):
+    _, up = repos
+    push(up, {"server/src/x.py": "2"}, "server")
+    rt = FakeRuntime(running=0, merging=1)
+    u = make(repos, {"r": rt})
+
+    async def go():
+        await u.check()
+        await u.apply()
+        for _ in range(50):
+            await asyncio.sleep(0.01)
+        waiting = u.state()
+        assert waiting.status == "waiting" and waiting.running == 0 and waiting.merging == 1
+        assert u.restarts == []
+        rt.merging = 0
+        await settle(u)
+
+    run(go())
+    assert u.restarts == [1]
+
+
+def test_force_applies_with_a_running_merge_stage(repos, tools):
+    _, up = repos
+    push(up, {"server/src/x.py": "2"}, "server")
+    u = make(repos, {"r": FakeRuntime(merging=1)})
+
+    async def go():
+        await u.check()
+        await u.apply()
+        await asyncio.sleep(0.05)
+        assert u.state().status == "waiting"
+        await u.apply(force=True)
         await settle(u)
 
     run(go())

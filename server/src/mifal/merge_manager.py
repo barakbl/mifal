@@ -363,8 +363,8 @@ def interrupt_stages(engine: Engine, paths: RuntimePaths | None = None) -> list[
         closed_at = now_iso()
         steps = [({**s, "status": "failed", "finished_at": closed_at} if s.get("status") == "running" else s)
                  for s in rec.get("steps") or []]
-        closed = {**rec, "status": "failed", "category": "error", "detail": detail, "steps": steps,
-                  "finished_at": closed_at}
+        closed = {**rec, "status": "failed", "category": "error", "cause": "restart",
+                  "detail": detail, "steps": steps, "finished_at": closed_at}
         write_stage(engine, number, closed)
         if paths is not None and isinstance(rec.get("n"), int):
             write_stage_file(paths, str(number), rec["n"], closed)
@@ -732,13 +732,17 @@ def _retry_reason(hub: GitHub, previous: dict[str, Any], head: str, source: str)
     """A stage failed on this PR head. (the name of the stage's first step when it is started again, None) or (None,
     why it is not). A per-task retry always runs; a green rerun of the checks (the failure was `checks` or `timeout`)
     retries from the dialog and, once per head, from the tick; the dialog also retries when a check ran after the
-    failure."""
+    failure. A stage interrupted by a restart (`cause: "restart"`) retries the same way, once per head from the tick."""
     if source == "task":
         return "Retry merge", None
     category = previous.get("category")
     checks = counted(hub.list_checks(head))
     green = category in ("checks", "checks_unmapped", "timeout") and bool(checks) and all(c.state == "success" for c in checks)
     github_error = category == "error" and previous.get("cause") == "github"  # GitHub did not answer: nothing else is wrong
+    if category == "error" and previous.get("cause") == "restart":  # the server stopped mid-stage: nothing is wrong
+        if source == "tick" and previous.get("auto_retried_head") == head:
+            return None, str(previous.get("detail") or "The last merge failed.")  # once per head
+        return "Retry after restart", None
     if github_error and source == "tick":
         if previous.get("auto_retried_head") == head:
             return None, str(previous.get("detail") or "The last merge failed.")

@@ -16,7 +16,7 @@ const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 const base: UpdateState = {
   status: 'available', mode: 'notify', reason: null, blocker: null, command: null, behind: 2,
   commits: [{ sha: 'abc1234', subject: 'Add the thing' }, { sha: 'def5678', subject: 'Fix the bug' }],
-  current: 'aaa', target: 'bbb', needs_restart: true, needs_reload: false, running: 0, step: null, error: null, boot_id: 'boot-1',
+  current: 'aaa', target: 'bbb', needs_restart: true, needs_reload: false, running: 0, merging: 0, step: null, error: null, boot_id: 'boot-1',
 }
 
 beforeEach(() => {
@@ -30,6 +30,11 @@ const show = (s: UpdateState) => {
 }
 
 describe('bannerModel', () => {
+  it('names a running merge stage next to the runs', () => {
+    expect(bannerModel({ ...base, status: 'waiting', running: 1, merging: 1 })?.title).toBe('update waits for 1 running run and 1 merge')
+    expect(bannerModel({ ...base, status: 'waiting', running: 0, merging: 2 })?.title).toBe('update waits for 2 merges')
+  })
+
   it('shows nothing when up to date, unavailable, or a done update that needs no reload', () => {
     for (const status of ['up_to_date', 'unavailable'] as const) expect(bannerModel({ ...base, status })).toBeNull()
     expect(bannerModel({ ...base, status: 'done' })).toBeNull()

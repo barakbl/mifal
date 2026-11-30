@@ -115,7 +115,10 @@ steps use the same wording; the comment names the PR that moved main.
   board"). That comment is the notification.
 - The stage record per task is in the `settings` table (`merge_stage`: status, PR head, steps, detail, category, cost,
   and `n`). It is only the board's **latest stage** view: a retry overwrites it.
-  A stage that was running when the server stopped is marked failed on the next start (`interrupt_stages`).
+  A stage that was running when the server stopped is marked failed on the next start (`interrupt_stages`), with `category: "error"` and `cause: "restart"`.
+  The minute tick retries such a stage **once per PR head** (`auto_retried_head`); the new stage's first step is
+  "Retry after restart". A second interruption on the same head waits for a person (Retry merge on the card). Start-up
+  also aborts a rebase the stage left in its worktree (`git rebase --abort`) so the retry starts clean.
 - **Every stage is also a file**: `.mifal/runtime/<ticket>/merge/stages/<n>.json` (`n` counts from 1, one more than the
   highest file when a stage starts). It holds `n`, `status`, `pr`, `head`, `category`, `detail`, `cost_usd`, `tokens`
   (the Coder's conflict rounds), `started_at`, `finished_at`, `run_seq` (the run that made the PR), the `steps` and
@@ -156,6 +159,7 @@ otherwise fail the same way, and the Coder costs money). One stage runs per task
   normal `checks` path applies (CI recovery, then the failure comment).
 - **GitHub did not answer.** A stage that failed with `error` because GitHub kept failing (`cause: "github"` in the
   stage record) is also retried once per head by the tick, "Retry after GitHub error", with no check requirement.
+- **Interrupted by a restart.** A stage closed by `interrupt_stages` (`cause: "restart"`) is retried once per head by the tick, "Retry after restart", with no check requirement.
 - A new commit on the PR starts fresh in every case.
 
 The old "wait for running checks" switch is gone from the UI and the stored `wait_for_checks` rule is ignored: the stage always waits for the required checks, as long as `checks_max_wait_min` (merge rules form: Longest wait for checks) allows.
