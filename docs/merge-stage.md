@@ -12,17 +12,28 @@ in `merge_manager.py` (`run`, `_decide`).
    worktree. While files are conflicted the Coder resolves them and stages them (at most 5 rounds over the whole
    rebase); mifal runs `rebase --continue`. The rounds are recorded as one step, Resolve conflict (Coder). If the conflict is still there after that, the rebase is aborted and the
    stage **fails** with the conflicted files (category `conflict`). A person resolves it by hand.
-2. **Targeted tests**, only after a rebase. `runtime/targeted_tests.py` maps the files the PR changes
-   (`git diff origin/<base>...HEAD`) to test files: the changed tests themselves, the tests that import a changed file
-   directly or through other modules (Python AST import graph, TypeScript relative and `@/` imports), and `test_<name>.py`
-   for a changed `<name>.py`. It runs the repo profile's `test` command narrowed to those files (pytest, vitest, jest or
-   `npm test`, per `cd` part of the command). If no test maps, or the command cannot be narrowed, the step is skipped:
-   the full suite runs in GitHub. A failing test **fails the stage** (category `tests`) and blocks the merge; the output
-   tail is on the board. Tests in quarantine (`docs/flaky-tests.md`) are deselected and the step says "Quarantined, not
-   blocking: <ids>".
+2. **Targeted tests**, only after a rebase. `runtime/targeted_tests.py` (`select_after_rebase`) picks the test files
+   from three rules, for Python and for the web side (`*.test.ts` / `*.test.tsx`):
+   1. the test files the PR itself adds or changes (`git diff origin/<base>...HEAD`, so the Coder's fix commits count);
+   2. the test files added or changed by the base commits the rebase brought in (old merge base to the new base);
+   3. for each file that conflicted during the rebase, and each source file changed by both the PR and those base
+      commits: the tests that import it **directly** (one level, no transitive closure) and the test file with the
+      matching name (`foo.py` and `test_foo.py`, `foo.ts` and `foo.test.ts`).
+
+   At most 40 files: everything from rules 1 and 2, then rule 3 in name order up to 40. When rule 3 is cut the step says
+   "Ran 40 of 63 mapped test files; CI runs the rest". The step's text gives the count per rule ("12 test file(s): 3 from
+   this PR's own tests, 8 from the base commits, 1 mapped from conflicted or shared files"). If nothing is selected the
+   step is skipped with "No test files changed or mapped; CI decides". The selection runs the repo profile's `test`
+   command narrowed to those files (pytest, vitest, jest or `npm test`, per `cd` part of the command); if the command
+   cannot be narrowed, the step is skipped too: the full suite runs in GitHub. CI recovery and stacked restacks still
+   use the transitive mapping `select_tests`.
+
+   A failing test **fails the stage** (category `tests`) and blocks the merge; the output tail is on the board. Tests
+   in quarantine (`docs/flaky-tests.md`) are deselected and the step says "Quarantined, not blocking: <ids>".
+
    **Fix after rebase (Coder).** When the tests fail after a rebase that **brought new commits from the base** (the
    branch's old merge-base differs from `origin/<base>`), the stage does not fail at once: it runs at most
-   `MAX_TEST_FIX_ROUNDS` (2) Coder rounds, each followed by the same targeted tests. Typical case: a PR merged on the
+   `MAX_TEST_FIX_ROUNDS` (2) Coder rounds, each followed by the same selection. Typical case: a PR merged on the
    base meanwhile built the same thing as this PR. The Coder's brief has:
    - the failing output (the tail, capped);
    - **what changed on the base**: for each PR merged between the old and the new base (`git log --first-parent`, with the

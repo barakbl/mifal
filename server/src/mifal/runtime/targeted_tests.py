@@ -1,7 +1,9 @@
 """Pick the tests a change can affect: files changed in a PR -> the test files that import them (transitively).
 
-Used by the merge stage after a rebase, so it runs only the tests mapped to the PR's files and leaves the full suite
-to GitHub. The mapping is by path and import graph, with no dependencies:
+`select_tests` is used by CI recovery (`merge_ci`) and stacked restacks. The merge stage's Tests step after a rebase uses
+`select_after_rebase` instead: transitive selection reaches almost the whole suite, so it picks only the PR's own tests,
+the tests the base commits brought, and the direct importers (one level) of conflicted or shared files.
+The mapping is by path and import graph, with no dependencies:
 
 - Python: an AST import graph. A module is known by every dotted suffix of its path (`src/mifal/x.py` is `x`,
   `mifal.x` and `src.mifal.x`), so `import mifal.x` and `from mifal import x` both reach it.
@@ -191,6 +193,61 @@ def select_tests(root: Path, changed: list[str]) -> list[str]:
             selected.update(by_name.get(f"test_{stem}.py", ()))
             selected.update(by_name.get(f"{stem}_test.py", ()))
     return sorted(selected)
+
+
+MAX_AFTER_REBASE = 40
+
+
+@dataclass(frozen=True)
+class Selection:
+    """The tests of the merge stage's Tests step. `own`, `base` and `mapped` are rules 1, 2 and 3 (each without the
+    files of the rules before it, before the cap is applied); `tests` is what runs (sorted)."""
+
+    own: list[str]
+    base: list[str]
+    mapped: list[str]
+    total_mapped: int
+    tests: list[str]
+    limited: bool
+
+
+def _name_matches(source: str) -> set[str]:
+    """The file names of the tests that match `source` by name."""
+    p = Path(source)
+    stem = p.stem
+    if source.endswith(".py"):
+        return {f"test_{stem}.py", f"{stem}_test.py"}
+    return {f"{stem}.{kind}{p.suffix}" for kind in ("test", "spec")}
+
+
+def select_after_rebase(root: Path, own_changed: list[str], base_changed: list[str],
+                        conflicted: list[str]) -> Selection:
+    """Rule 1: the test files the PR changed. Rule 2: the test files the base commits changed. Rule 3: for each
+    conflicted file and each file both sides changed, the tests that import it directly (one level) and the tests
+    with the matching name. At most MAX_AFTER_REBASE files: rules 1 and 2 first, then rule 3 in name order."""
+    files = _walk(root)
+    existing = set(files)
+    own = sorted({f for f in own_changed if f in existing and is_test_file(f)})
+    base = sorted({f for f in base_changed if f in existing and is_test_file(f)} - set(own))
+    sources = {f for f in (*conflicted, *(set(own_changed) & set(base_changed))) if f in existing and not is_test_file(f)}
+    mapped: set[str] = set()
+    if sources:
+        graph = _graph(root, files)
+        by_name: dict[str, list[str]] = defaultdict(list)
+        for f in files:
+            if is_test_file(f):
+                by_name[Path(f).name].append(f)
+        for f, deps in graph.items():
+            if is_test_file(f) and deps & sources:
+                mapped.add(f)
+        for src in sources:
+            for name in _name_matches(src):
+                mapped.update(by_name.get(name, ()))
+    mapped_sorted = sorted(mapped - set(own) - set(base))
+    room = max(MAX_AFTER_REBASE - len(own) - len(base), 0)
+    kept = mapped_sorted[:room]
+    return Selection(own=own, base=base, mapped=mapped_sorted, total_mapped=len(mapped_sorted) + len(own) + len(base),
+                     tests=sorted({*own, *base, *kept}), limited=len(kept) < len(mapped_sorted))
 
 
 # ---- the command -------------------------------------------------------------------------------
