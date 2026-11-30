@@ -15,7 +15,7 @@ export function FailureCategoryBadge({ category, base }: { category: StepFailure
       data-category={category}
       className={cn(
         'inline-flex h-[18px] shrink-0 items-center rounded-full px-1.5 text-[10.5px] font-medium ring-1 ring-inset',
-        env ? 'bg-status-warn/15 text-status-warn ring-status-warn/30' : 'bg-muted text-muted-foreground ring-border',
+        env ? 'bg-status-warn/15 text-status-warn-text ring-status-warn/30' : 'bg-muted text-muted-foreground ring-border',
       )}
     >
       {env ? 'Environment' : `Already failing on ${base || 'main'}`}
@@ -47,7 +47,7 @@ export function BaselineLine({ baseline, base }: { baseline: NonNullable<StepRec
   return (
     <p data-testid="baseline-line" className="text-xs text-muted-foreground">
       On {base || 'main'} (<code className="font-mono">{baseline.base_sha.slice(0, 7)}</code>):{' '}
-      <span className={cn('font-medium', baseline.status === 'fail' && 'text-status-warn', baseline.status === 'pass' && 'text-status-ok')}>{BASELINE_LABEL[baseline.status]}</span>
+      <span className={cn('font-medium', baseline.status === 'fail' && 'text-status-warn-text', baseline.status === 'pass' && 'text-status-ok-text')}>{BASELINE_LABEL[baseline.status]}</span>
       {baseline.summary && <span className="text-muted-foreground"> · {baseline.summary}</span>}
     </p>
   )

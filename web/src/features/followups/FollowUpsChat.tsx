@@ -162,7 +162,7 @@ export function FollowUpsChat({ state, className }: { state: ChatState; classNam
               className={cn(
                 'max-w-[92%] rounded-xl px-3 py-2 text-sm break-words whitespace-pre-wrap',
                 it.role === 'user' ? 'bg-primary text-primary-foreground' : 'bg-card ring-1 ring-border',
-                it.error && 'text-status-fail',
+                it.error && 'text-status-fail-text',
               )}
             >
               {it.content}

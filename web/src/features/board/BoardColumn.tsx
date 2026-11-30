@@ -29,11 +29,11 @@ export function columnLook(c: Pick<ColumnT, 'kind' | 'node_type'>): ColumnLook {
   switch (c.kind) {
     case 'backlog': return { icon: InboxIcon, text: 'text-muted-foreground', stripe: 'bg-muted-foreground/40', chip: 'bg-muted-foreground', tile: 'bg-foreground/10 text-foreground' }
     case 'ready': return { icon: ZapIcon, text: 'text-status-idle', stripe: 'bg-status-idle', chip: 'bg-status-idle', tile: 'bg-status-idle/15 text-status-idle' }
-    case 'done': return { icon: CircleCheckIcon, text: 'text-status-ok', stripe: 'bg-status-ok', chip: 'bg-status-ok', tile: 'bg-status-ok/15 text-status-ok' }
+    case 'done': return { icon: CircleCheckIcon, text: 'text-status-ok-text', stripe: 'bg-status-ok', chip: 'bg-status-ok', tile: 'bg-status-ok/15 text-status-ok-text' }
     case 'deploying': return { icon: RocketIcon, text: 'text-node-prod', stripe: 'bg-node-prod', chip: 'bg-node-prod', tile: 'bg-node-prod/15 text-node-prod' }
     case 'verifying': return { icon: ShieldCheckIcon, text: 'text-node-prod', stripe: 'bg-node-prod', chip: 'bg-node-prod', tile: 'bg-node-prod/15 text-node-prod' }
-    case 'verified': return { icon: CircleCheckIcon, text: 'text-status-ok', stripe: 'bg-status-ok', chip: 'bg-status-ok', tile: 'bg-status-ok/15 text-status-ok' }
-    case 'failed': return { icon: CircleXIcon, text: 'text-status-fail', stripe: 'bg-status-fail', chip: 'bg-status-fail', tile: 'bg-status-fail/15 text-status-fail' }
+    case 'verified': return { icon: CircleCheckIcon, text: 'text-status-ok-text', stripe: 'bg-status-ok', chip: 'bg-status-ok', tile: 'bg-status-ok/15 text-status-ok-text' }
+    case 'failed': return { icon: CircleXIcon, text: 'text-status-fail-text', stripe: 'bg-status-fail', chip: 'bg-status-fail', tile: 'bg-status-fail/15 text-status-fail-text' }
     case 'review': return { icon: NODE_META.review.icon, text: NODE_META.review.text, stripe: NODE_META.review.stripe, chip: NODE_META.review.stripe, tile: NODE_META.review.tile }
     case 'group': return { icon: MergeIcon, text: NODE_META.join.text, stripe: NODE_META.join.stripe, chip: NODE_META.join.stripe, tile: NODE_META.join.tile }
     default: {

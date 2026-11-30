@@ -109,7 +109,7 @@ export function WorkflowTabs({ workflows, current, types }: {
                   <span
                     aria-hidden
                     data-testid={`workflow-tab-count-${w.meta.id}`}
-                    className="inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-status-active/12 px-1.5 text-[11px] leading-none font-semibold text-status-active tabular-nums"
+                    className="inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-status-active/12 px-1.5 text-[11px] leading-none font-semibold text-status-active-text tabular-nums"
                   >
                     {n}
                   </span>

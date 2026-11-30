@@ -137,7 +137,7 @@ function AddRepoForm({ onClose }: { onClose: () => void }) {
       </label>
 
       {serverError && (
-        <p role="alert" data-testid="add-repo-error" className="rounded-lg border border-status-fail/30 bg-status-fail/8 p-3 text-sm text-status-fail">
+        <p role="alert" data-testid="add-repo-error" className="rounded-lg border border-status-fail/30 bg-status-fail/8 p-3 text-sm text-status-fail-text">
           {serverError}
         </p>
       )}

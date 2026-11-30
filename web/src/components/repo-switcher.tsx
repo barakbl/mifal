@@ -81,7 +81,7 @@ function RepoRow({ repo, current }: { repo: RepoSummary; current: boolean }) {
         </span>
       ) : (
         status.kind === 'running' && (
-          <span className="shrink-0 rounded-full bg-status-ok/12 px-1.5 py-0.5 text-[11px] font-medium text-status-ok tabular-nums" data-testid="repo-running-count">
+          <span className="shrink-0 rounded-full bg-status-ok/12 px-1.5 py-0.5 text-[11px] font-medium text-status-ok-text tabular-nums" data-testid="repo-running-count">
             {status.label}
           </span>
         )

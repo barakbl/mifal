@@ -17,9 +17,9 @@ const STATE_LABEL: Record<ChipState, string> = { pending: 'pending', running: 'r
 
 function StateMark({ state }: { state: ChipState }) {
   switch (state) {
-    case 'done': return <CheckIcon className="size-3.5 text-status-ok" aria-hidden />
-    case 'failed': return <XIcon className="size-3.5 text-status-fail" aria-hidden />
-    case 'warn': return <XIcon className="size-3.5 text-status-warn" aria-hidden />
+    case 'done': return <CheckIcon className="size-3.5 text-status-ok-text" aria-hidden />
+    case 'failed': return <XIcon className="size-3.5 text-status-fail-text" aria-hidden />
+    case 'warn': return <XIcon className="size-3.5 text-status-warn-text" aria-hidden />
     case 'waiting': return <HandIcon className="size-3.5 text-brand" aria-hidden />
     case 'running':
       return (

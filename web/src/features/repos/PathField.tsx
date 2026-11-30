@@ -203,7 +203,7 @@ function Line({ tone, icon: Icon, children, testId }: {
   children: React.ReactNode
   testId?: string
 }) {
-  const cls = { ok: 'text-status-ok', fail: 'text-status-fail', warn: 'text-status-warn', info: 'text-muted-foreground' }[tone]
+  const cls = { ok: 'text-status-ok-text', fail: 'text-status-fail-text', warn: 'text-status-warn-text', info: 'text-muted-foreground' }[tone]
   return (
     <li data-testid={testId} className="flex items-start gap-2 text-sm">
       <Icon aria-hidden className={cn('mt-0.5 size-4 shrink-0', cls)} />
@@ -233,7 +233,7 @@ export function InspectionCard({ path, state, selfId, onUsePath, onNavigate }: {
   if (!i) {
     if (error && !pending) {
       return (
-        <div role="alert" className="min-h-16 rounded-lg border border-status-fail/30 bg-status-fail/8 p-3 text-sm text-status-fail">
+        <div role="alert" className="min-h-16 rounded-lg border border-status-fail/30 bg-status-fail/8 p-3 text-sm text-status-fail-text">
           Couldn’t check that path: {error}
         </div>
       )

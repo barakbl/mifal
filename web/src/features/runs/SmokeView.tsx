@@ -24,7 +24,7 @@ function StatusBadge({ status }: { status: SmokeResult['status'] }) {
     <span
       className={cn(
         'inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-semibold uppercase',
-        ok ? 'bg-status-ok/12 text-status-ok' : status === 'skipped' ? 'bg-muted text-muted-foreground' : 'bg-status-fail/12 text-status-fail',
+        ok ? 'bg-status-ok/12 text-status-ok-text' : status === 'skipped' ? 'bg-muted text-muted-foreground' : 'bg-status-fail/12 text-status-fail-text',
       )}
     >
       {status}
@@ -94,13 +94,13 @@ export function SmokeView({ ticket, seq, step }: { ticket: string; seq: number; 
   return (
     <div className="space-y-3" data-testid="smoke-view">
       <p className="text-sm">
-        <span className={cn('font-semibold', report.summary.failed > 0 ? 'text-status-fail' : 'text-status-ok')}>{report.summary.passed}/{report.summary.total} passed</span>
+        <span className={cn('font-semibold', report.summary.failed > 0 ? 'text-status-fail-text' : 'text-status-ok-text')}>{report.summary.passed}/{report.summary.total} passed</span>
         <span className="text-muted-foreground"> against </span>
         <span className="font-mono text-xs break-all">{report.base_url}</span>
       </p>
       {[...report.warnings, ...report.errors.map((e) => `Error: ${e}`)].map((w, i) => (
         <p key={`${i}-${w}`} role="alert" className="flex items-start gap-2 rounded-lg border border-status-fail/35 bg-status-fail/8 px-3 py-2 text-xs">
-          <AlertTriangleIcon className="mt-0.5 size-3.5 shrink-0 text-status-fail" />
+          <AlertTriangleIcon className="mt-0.5 size-3.5 shrink-0 text-status-fail-text" />
           <span className="break-words">{w}</span>
         </p>
       ))}
@@ -108,7 +108,7 @@ export function SmokeView({ ticket, seq, step }: { ticket: string; seq: number; 
         <section key={p.name} className="overflow-hidden rounded-lg border bg-card" aria-label={PASS_LABEL[p.name]}>
           <h5 className="flex items-center gap-2 bg-muted/50 px-3 py-1.5 text-xs font-semibold">
             <span className="min-w-0 flex-1 truncate">{PASS_LABEL[p.name]}</span>
-            {p.summary.failed > 0 && <span className="font-mono font-normal text-status-fail">{p.summary.failed} failed</span>}
+            {p.summary.failed > 0 && <span className="font-mono font-normal text-status-fail-text">{p.summary.failed} failed</span>}
             <span className="font-mono font-normal text-muted-foreground">{p.summary.passed}/{p.summary.total}</span>
           </h5>
           {p.results.length === 0 ? (

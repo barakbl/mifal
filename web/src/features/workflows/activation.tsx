@@ -85,7 +85,7 @@ export function ActivationIssuesDialog() {
                   <li key={`${i.code}-${i.node_id}-${i.edge_id}-${idx}`} data-testid="activation-issue" data-severity={i.severity} className="flex items-start gap-2.5 px-3 py-2.5">
                     <Icon
                       aria-label={i.severity === 'error' ? 'Error' : 'Warning'}
-                      className={cn('mt-0.5 size-4 shrink-0', i.severity === 'error' ? 'text-destructive' : 'text-status-warn')}
+                      className={cn('mt-0.5 size-4 shrink-0', i.severity === 'error' ? 'text-destructive' : 'text-status-warn-text')}
                     />
                     <span className="min-w-0 flex-1 text-sm leading-snug">{i.message}</span>
                   </li>

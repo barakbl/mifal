@@ -8,7 +8,7 @@ import { useIsMobile } from '@/hooks/use-mobile'
 import { api, qk } from '@/lib/api/client'
 import type { DashAttention, DashLane, DashRun, MergeStageRecord } from '@/lib/api/types'
 import { useNow } from '@/lib/format-run'
-import { useRepos } from '@/lib/repo'
+import { useRepos, useOptionalRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { FilterBar, type RepoOption } from './FilterBar'
 import { ActivityPanel } from './ActivityPanel'
@@ -22,11 +22,13 @@ import { MobileList } from './MobileList'
 import { RunDrawer, runHref } from './RunDrawer'
 import { EmptyWindow, ErrorState, PanelsSkeleton, TimelineSkeleton } from './states'
 import { Timeline, TruncatedHint } from './Timeline'
+import { usePageTitle } from '@/hooks/use-page-title'
 
 /** The "now" line and the growing bars tick this often (SSE `run` events refresh the data itself). */
 const TICK_MS = 5000
 
 export default function DashboardPage() {
+  usePageTitle(['Dashboard', useOptionalRepoId()])
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
   const filters = useMemo(() => parseFilters(params), [params])

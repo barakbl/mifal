@@ -70,7 +70,7 @@ export const STEP_META: Record<StepNodeType, NodeMeta> = {
   repair: {
     label: 'Repair', icon: Wrench,
     description: 'Diagnoses a failing check or setup and fixes the command.',
-    stripe: 'bg-status-warn', tile: 'bg-status-warn/15 text-status-warn', text: 'text-status-warn',
+    stripe: 'bg-status-warn', tile: 'bg-status-warn/15 text-status-warn-text', text: 'text-status-warn-text',
     selected: 'border-status-warn ring-status-warn/25', cssVar: 'var(--status-warn)',
   },
 }

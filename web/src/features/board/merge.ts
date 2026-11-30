@@ -99,9 +99,9 @@ export const MERGE_OUTCOME: Record<MergeOutcomeKind, { label: string; tone: 'ok'
 
 /** Pill classes per outcome tone: the card badge and the dialog's outcome rows share them. */
 export const MERGE_TONE: Record<'ok' | 'warn' | 'fail' | 'muted' | 'info', string> = {
-  ok: 'bg-status-ok/12 text-status-ok ring-status-ok/25',
-  warn: 'bg-status-warn/12 text-status-warn ring-status-warn/25',
-  fail: 'bg-status-fail/8 text-status-fail ring-status-fail/25',
+  ok: 'bg-status-ok/12 text-status-ok-text ring-status-ok/25',
+  warn: 'bg-status-warn/12 text-status-warn-text ring-status-warn/25',
+  fail: 'bg-status-fail/8 text-status-fail-text ring-status-fail/25',
   muted: 'bg-muted text-muted-foreground ring-border',
   info: 'bg-brand/10 text-brand ring-brand/20',
 }

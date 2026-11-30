@@ -3,8 +3,8 @@ import type { Finding, FindingSeverity, VerdictOutput } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 
 export const SEVERITY: Record<FindingSeverity, { label: string; text: string; card: string; dot: string }> = {
-  blocking: { label: 'Blocking', text: 'text-status-fail', card: 'border-status-fail/30 bg-status-fail/5', dot: 'bg-status-fail' },
-  should_fix: { label: 'Should fix', text: 'text-status-warn', card: 'border-status-warn/35 bg-status-warn/5', dot: 'bg-status-warn' },
+  blocking: { label: 'Blocking', text: 'text-status-fail-text', card: 'border-status-fail/30 bg-status-fail/5', dot: 'bg-status-fail' },
+  should_fix: { label: 'Should fix', text: 'text-status-warn-text', card: 'border-status-warn/35 bg-status-warn/5', dot: 'bg-status-warn' },
   nice_to_have: { label: 'Nice to have', text: 'text-muted-foreground', card: 'bg-card', dot: 'bg-muted-foreground/50' },
 }
 const ORDER: FindingSeverity[] = ['blocking', 'should_fix', 'nice_to_have']
@@ -31,7 +31,7 @@ export function ShallowBadge({ className }: { className?: string }) {
     <span
       data-testid="shallow-badge"
       title="Big diff, and the reviewer opened nothing beyond the changed files and their tests, even after a retry"
-      className={cn('inline-flex h-[18px] items-center rounded-full bg-status-warn/15 px-1.5 text-[10.5px] font-medium text-status-warn ring-1 ring-inset ring-status-warn/30', className)}
+      className={cn('inline-flex h-[18px] items-center rounded-full bg-status-warn/15 px-1.5 text-[10.5px] font-medium text-status-warn-text ring-1 ring-inset ring-status-warn/30', className)}
     >
       <span className="max-sm:hidden">shallow review</span>
       <span className="sm:hidden" aria-label="shallow review">shallow</span>
@@ -46,7 +46,7 @@ export function VerdictChip({ verdict, className }: { verdict: 'approve' | 'requ
     <span
       className={cn(
         'inline-flex h-[22px] items-center gap-1 rounded-full px-2 text-xs font-medium ring-1 ring-inset',
-        ok ? 'bg-status-ok/12 text-status-ok ring-status-ok/25' : 'bg-status-warn/15 text-status-warn ring-status-warn/30',
+        ok ? 'bg-status-ok/12 text-status-ok-text ring-status-ok/25' : 'bg-status-warn/15 text-status-warn-text ring-status-warn/30',
         className,
       )}
     >

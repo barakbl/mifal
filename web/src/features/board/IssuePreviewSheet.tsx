@@ -65,7 +65,7 @@ export function IssuePreviewSheet({
           {data && <Labels showStatus labels={data.labels} className="pt-1" />}
           {data && (data.blocked_by?.length ?? 0) > 0 && (
             <p data-testid="issue-sheet-blocked-by" className="flex flex-wrap items-center gap-x-1.5 pt-1 text-xs text-muted-foreground">
-              <span className="font-medium text-status-warn">Blocked by</span>
+              <span className="font-medium text-status-warn-text">Blocked by</span>
               {data.blocked_by!.map((b) => (
                 <a key={`${b.repo}#${b.number}`} href={b.url} target="_blank" rel="noreferrer noopener" title={b.title} className="font-mono hover:text-foreground hover:underline">
                   {b.repo}#{b.number}

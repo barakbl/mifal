@@ -7,9 +7,9 @@ import { cn } from '@/lib/utils'
 import { CopyCommand } from './HealthSection'
 
 const STATUS = {
-  ok: { icon: CircleCheckIcon, cls: 'text-status-ok', label: 'OK' },
-  warn: { icon: TriangleAlertIcon, cls: 'text-status-warn', label: 'Warning' },
-  error: { icon: CircleXIcon, cls: 'text-status-fail', label: 'Error' },
+  ok: { icon: CircleCheckIcon, cls: 'text-status-ok-text', label: 'OK' },
+  warn: { icon: TriangleAlertIcon, cls: 'text-status-warn-text', label: 'Warning' },
+  error: { icon: CircleXIcon, cls: 'text-status-fail-text', label: 'Error' },
 } as const
 
 function CheckRow({ check }: { check: DoctorCheck }) {
@@ -51,9 +51,9 @@ export function DoctorPanel({ id, title, description, queryKey, queryFn }: {
             data-testid="doctor-summary"
             className={cn(
               'inline-flex h-6 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium ring-1 ring-inset',
-              problems === 0 ? 'bg-status-ok/12 text-status-ok ring-status-ok/25'
-                : worstError ? 'bg-status-fail/12 text-status-fail ring-status-fail/25'
-                  : 'bg-status-warn/12 text-status-warn ring-status-warn/25',
+              problems === 0 ? 'bg-status-ok/12 text-status-ok-text ring-status-ok/25'
+                : worstError ? 'bg-status-fail/12 text-status-fail-text ring-status-fail/25'
+                  : 'bg-status-warn/12 text-status-warn-text ring-status-warn/25',
             )}
           >
             {problems === 0 ? <CircleCheckIcon className="size-3.5" aria-hidden /> : <TriangleAlertIcon className="size-3.5" aria-hidden />}
@@ -76,7 +76,7 @@ export function DoctorPanel({ id, title, description, queryKey, queryFn }: {
           </ul>
         ) : q.isError ? (
           <div role="alert" className="flex items-start gap-3 px-4 py-4 sm:px-5">
-            <CircleXIcon className="mt-0.5 size-5 shrink-0 text-status-fail" aria-hidden />
+            <CircleXIcon className="mt-0.5 size-5 shrink-0 text-status-fail-text" aria-hidden />
             <div className="text-sm">
               <p className="font-medium">Couldn’t run the health check</p>
               <p className="mt-0.5 text-xs text-muted-foreground">{(q.error as Error).message}</p>

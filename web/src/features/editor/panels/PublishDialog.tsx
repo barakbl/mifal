@@ -121,7 +121,7 @@ export function PublishDialog() {
 
         {problems.errors > 0 && !failure && (
           <p className="flex items-start gap-2 rounded-lg bg-status-warn/12 px-3 py-2 text-xs" data-testid="publish-problems">
-            <TriangleAlert className="mt-px size-3.5 shrink-0 text-status-warn" aria-hidden />
+            <TriangleAlert className="mt-px size-3.5 shrink-0 text-status-warn-text" aria-hidden />
             <span>
               This workflow has {problems.errors} error{problems.errors === 1 ? '' : 's'}. It can be published, but it cannot be activated until they are fixed.
             </span>

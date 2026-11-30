@@ -21,12 +21,12 @@ interface StatusMeta {
 export const STATUS_META: Record<AnyStatus, StatusMeta> = {
   queued: { label: 'Queued', icon: ClockIcon, text: 'text-status-idle', badge: 'bg-status-idle/12 text-status-idle ring-status-idle/25', solid: 'bg-status-idle' },
   pending: { label: 'Pending', icon: CircleDashedIcon, text: 'text-muted-foreground', badge: 'bg-muted text-muted-foreground ring-border', solid: 'bg-muted-foreground/40' },
-  running: { label: 'Running', icon: LoaderCircleIcon, text: 'text-status-active', badge: 'bg-status-active/12 text-status-active ring-status-active/25', solid: 'bg-status-active', spin: true },
+  running: { label: 'Running', icon: LoaderCircleIcon, text: 'text-status-active-text', badge: 'bg-status-active/12 text-status-active-text ring-status-active/25', solid: 'bg-status-active', spin: true },
   waiting: { label: 'Waiting for you', icon: HandIcon, text: 'text-brand', badge: 'bg-brand/12 text-brand ring-brand/30', solid: 'bg-brand' },
-  succeeded: { label: 'Succeeded', icon: CircleCheckIcon, text: 'text-status-ok', badge: 'bg-status-ok/12 text-status-ok ring-status-ok/25', solid: 'bg-status-ok' },
-  failed: { label: 'Failed', icon: CircleXIcon, text: 'text-status-fail', badge: 'bg-status-fail/12 text-status-fail ring-status-fail/25', solid: 'bg-status-fail' },
+  succeeded: { label: 'Succeeded', icon: CircleCheckIcon, text: 'text-status-ok-text', badge: 'bg-status-ok/12 text-status-ok-text ring-status-ok/25', solid: 'bg-status-ok' },
+  failed: { label: 'Failed', icon: CircleXIcon, text: 'text-status-fail-text', badge: 'bg-status-fail/12 text-status-fail-text ring-status-fail/25', solid: 'bg-status-fail' },
   cancelled: { label: 'Cancelled', icon: CircleSlashIcon, text: 'text-muted-foreground', badge: 'bg-muted text-muted-foreground ring-border', solid: 'bg-muted-foreground/60' },
-  interrupted: { label: 'Interrupted', icon: PauseCircleIcon, text: 'text-status-warn', badge: 'bg-status-warn/12 text-status-warn ring-status-warn/25', solid: 'bg-status-warn' },
+  interrupted: { label: 'Interrupted', icon: PauseCircleIcon, text: 'text-status-warn-text', badge: 'bg-status-warn/12 text-status-warn-text ring-status-warn/25', solid: 'bg-status-warn' },
   skipped: { label: 'Skipped', icon: CircleDashedIcon, text: 'text-muted-foreground', badge: 'bg-muted text-muted-foreground ring-border', solid: 'bg-muted-foreground/30' },
 }
 

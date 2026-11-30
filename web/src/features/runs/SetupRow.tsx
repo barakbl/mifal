@@ -45,7 +45,7 @@ export function SetupRow({ setup, ticket, seq }: { setup: SetupRecord; ticket: s
         <StatusIcon status={STEP_STATUS[setup.status]} className="size-4" />
         <span className="flex size-5 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"><PackageIcon className="size-3" aria-hidden /></span>
         <span className="text-sm font-medium">Setup</span>
-        <span className={cn('text-xs', setup.status === 'fail' ? 'text-status-fail' : 'text-muted-foreground')}>{LABEL[setup.status]}</span>
+        <span className={cn('text-xs', setup.status === 'fail' ? 'text-status-fail-text' : 'text-muted-foreground')}>{LABEL[setup.status]}</span>
         <span className="ml-auto flex items-center gap-2">
           {setup.duration_ms != null && <span className="font-mono text-xs text-muted-foreground tabular-nums">{formatDuration(setup.duration_ms)}</span>}
           {hasLog && <ChevronRightIcon className={cn('size-4 text-muted-foreground transition-transform motion-reduce:transition-none', open && 'rotate-90')} aria-hidden />}

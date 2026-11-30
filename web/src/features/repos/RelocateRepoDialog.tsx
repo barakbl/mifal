@@ -59,7 +59,7 @@ function RelocateForm({ repoId, onClose }: { repoId: string; onClose: () => void
       </div>
       <InspectionCard path={path} state={state} selfId={repoId} onUsePath={setPath} onNavigate={onClose} />
       {serverError && (
-        <p role="alert" data-testid="relocate-error" className="rounded-lg border border-status-fail/30 bg-status-fail/8 p-3 text-sm text-status-fail">{serverError}</p>
+        <p role="alert" data-testid="relocate-error" className="rounded-lg border border-status-fail/30 bg-status-fail/8 p-3 text-sm text-status-fail-text">{serverError}</p>
       )}
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
         <Button type="button" variant="ghost" className="max-md:h-11" onClick={onClose}>Cancel</Button>

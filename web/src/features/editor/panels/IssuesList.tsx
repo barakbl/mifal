@@ -23,7 +23,7 @@ export function IssuesList({ issues, onPick, className }: {
             <>
               <Icon
                 aria-label={i.severity === 'error' ? 'Error' : 'Warning'}
-                className={cn('mt-0.5 size-4 shrink-0', i.severity === 'error' ? 'text-destructive' : 'text-status-warn')}
+                className={cn('mt-0.5 size-4 shrink-0', i.severity === 'error' ? 'text-destructive' : 'text-status-warn-text')}
               />
               <span className="min-w-0 flex-1 text-sm leading-snug">{i.message}</span>
               {clickable && <ChevronRightIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />}

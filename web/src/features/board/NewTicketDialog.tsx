@@ -417,7 +417,7 @@ export function NewTicketDialog({
                 <div
                   role="alert"
                   data-testid="ticket-save-report"
-                  className="mb-4 flex flex-col gap-1 rounded-md border border-status-fail/40 bg-status-fail/5 p-3 text-sm text-status-fail"
+                  className="mb-4 flex flex-col gap-1 rounded-md border border-status-fail/40 bg-status-fail/5 p-3 text-sm text-status-fail-text"
                 >
                   <p className="break-words">
                     {saveReport.created.length > 0
@@ -730,7 +730,7 @@ function TicketForm({
             id="ticket-ac-error"
             role="alert"
             data-testid="ticket-ac-error"
-            className="flex flex-col items-start gap-2 rounded-md border border-status-fail/40 bg-status-fail/5 p-3 text-sm text-status-fail"
+            className="flex flex-col items-start gap-2 rounded-md border border-status-fail/40 bg-status-fail/5 p-3 text-sm text-status-fail-text"
           >
             <p className="break-words">
               Add at least one acceptance criterion. Not sure what to write? Ask the planner in the chat for help.
@@ -864,7 +864,7 @@ function ChatPanel({
               className={cn(
                 'max-w-[92%] rounded-xl px-3 py-2 text-sm break-words whitespace-pre-wrap',
                 it.role === 'user' ? 'bg-primary text-primary-foreground' : 'bg-card ring-1 ring-border',
-                it.error && 'text-status-fail',
+                it.error && 'text-status-fail-text',
               )}
             >
               {it.content}

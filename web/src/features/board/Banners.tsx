@@ -32,7 +32,7 @@ function Banner({ tone, icon, children, action }: { tone: 'warn' | 'fail'; icon:
         tone === 'warn' ? 'bg-status-warn/10 text-foreground ring-status-warn/30' : 'bg-status-fail/8 text-foreground ring-status-fail/25',
       )}
     >
-      <span className={cn('shrink-0', tone === 'warn' ? 'text-status-warn' : 'text-status-fail')}>{icon}</span>
+      <span className={cn('shrink-0', tone === 'warn' ? 'text-status-warn-text' : 'text-status-fail-text')}>{icon}</span>
       <div className="min-w-0 flex-1 basis-56">{children}</div>
       {action}
     </div>

@@ -8,7 +8,7 @@ import { fieldLabel, type DiffMark, type GraphDiff } from '../lib/diff'
 import { formatRelative } from '../lib/hooks'
 import { usePersistence } from '../persistence'
 
-const MARK_TEXT: Record<DiffMark, string> = { added: 'text-status-ok', removed: 'text-destructive', changed: 'text-status-warn', moved: 'text-status-warn' }
+const MARK_TEXT: Record<DiffMark, string> = { added: 'text-status-ok-text', removed: 'text-destructive', changed: 'text-status-warn-text', moved: 'text-status-warn-text' }
 const MARK_DOT: Record<DiffMark, string> = { added: 'bg-status-ok', removed: 'bg-destructive', changed: 'bg-status-warn', moved: 'bg-status-warn/60' }
 
 /** Banner shown while a published version is open read-only: what it is, plus Activate / Restore / Compare / Back. */

@@ -323,7 +323,7 @@ function BarCard({ lane, run, rect, now }: { lane: DashLane; run: DashRun; rect:
 export function TruncatedHint({ shown, total }: { shown: number; total: number }) {
   return (
     <div role="status" data-testid="truncated-hint" className="flex items-start gap-2 rounded-lg border border-status-warn/30 bg-status-warn/10 px-3 py-2 text-xs text-foreground">
-      <TriangleAlertIcon aria-hidden className="mt-px size-3.5 shrink-0 text-status-warn" />
+      <TriangleAlertIcon aria-hidden className="mt-px size-3.5 shrink-0 text-status-warn-text" />
       <span>Showing the {shown} most recent tickets of {total}. Narrow the window or add a filter to see the rest.</span>
     </div>
   )

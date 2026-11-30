@@ -58,7 +58,7 @@ function ExploreProgress({ run, onOpen, onRetry, retrying }: { run: RunSummary; 
   if (run.status === 'failed' || run.status === 'cancelled' || run.status === 'interrupted') {
     return (
       <div role="alert" className="flex flex-col gap-2 rounded-lg bg-status-fail/8 p-3 text-sm ring-1 ring-status-fail/25 ring-inset" data-testid="explore-failed">
-        <p className="flex items-center gap-2 font-medium text-status-fail"><CircleAlertIcon className="size-4" /> Exploration {run.status === 'cancelled' ? 'was cancelled' : 'failed'}</p>
+        <p className="flex items-center gap-2 font-medium text-status-fail-text"><CircleAlertIcon className="size-4" /> Exploration {run.status === 'cancelled' ? 'was cancelled' : 'failed'}</p>
         {run.error && <p className="text-muted-foreground">{run.error.message}</p>}
         <div className="flex gap-2">
           <Button size="sm" variant="outline" onClick={onRetry} disabled={retrying}>Try again</Button>
@@ -70,7 +70,7 @@ function ExploreProgress({ run, onOpen, onRetry, retrying }: { run: RunSummary; 
   if (done && verifyOnly) {
     return (
       <div className="flex flex-col gap-2 rounded-lg bg-status-ok/10 p-3 text-sm ring-1 ring-status-ok/25 ring-inset" data-testid="explore-verified">
-        <p className="flex items-center gap-2 font-medium text-status-ok"><CheckCircle2Icon className="size-4" /> Verified how this repo runs</p>
+        <p className="flex items-center gap-2 font-medium text-status-ok-text"><CheckCircle2Icon className="size-4" /> Verified how this repo runs</p>
         <p className="text-muted-foreground">The last run only re-checked the install and check commands. Explore the repo to draft a workflow.</p>
         <div className="flex flex-wrap gap-2">
           <Button size="sm" data-testid="explore-again" onClick={onRetry} disabled={retrying}>
@@ -84,7 +84,7 @@ function ExploreProgress({ run, onOpen, onRetry, retrying }: { run: RunSummary; 
   if (done) {
     return (
       <div className="flex flex-col gap-2 rounded-lg bg-status-ok/10 p-3 text-sm ring-1 ring-status-ok/25 ring-inset" data-testid="explore-done">
-        <p className="flex items-center gap-2 font-medium text-status-ok"><CheckCircle2Icon className="size-4" /> Draft workflow ready</p>
+        <p className="flex items-center gap-2 font-medium text-status-ok-text"><CheckCircle2Icon className="size-4" /> Draft workflow ready</p>
         <p className="text-muted-foreground">The explorer wrote checks and agents for this repo. Nothing is active until you review and activate it.</p>
         <div className="flex gap-2">
           <Button size="sm" disabled={!workflowId} data-testid="review-draft" onClick={() => workflowId && navigate(workflowEditorPath(repo, workflowId))}>
@@ -97,7 +97,7 @@ function ExploreProgress({ run, onOpen, onRetry, retrying }: { run: RunSummary; 
   }
   return (
     <div className="flex flex-col gap-2 rounded-lg bg-status-active/8 p-3 text-sm ring-1 ring-status-active/25 ring-inset" data-testid="explore-running" role="status">
-      <p className="flex items-center gap-2 font-medium text-status-active">
+      <p className="flex items-center gap-2 font-medium text-status-active-text">
         <LoaderCircleIcon className="size-4 motion-safe:animate-spin" />
         {run.status === 'queued' ? 'Waiting to start…' : run.current.length ? `Exploring · ${run.current.join(', ')}` : 'Exploring the repository…'}
       </p>
@@ -210,7 +210,7 @@ export function Onboarding({ runtime }: { runtime: RuntimeStatus }) {
               </Button>
               {activationError && (
                 <div role="alert" className="rounded-lg bg-status-fail/8 p-3 text-sm ring-1 ring-status-fail/25 ring-inset" data-testid="activation-error">
-                  <p className="font-medium text-status-fail">{activationError.detail || 'The workflow is not valid yet.'}</p>
+                  <p className="font-medium text-status-fail-text">{activationError.detail || 'The workflow is not valid yet.'}</p>
                   <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs text-muted-foreground">
                     {activationError.issues.map((i, k) => (
                       <li key={k}><span className="font-medium text-foreground/80">{i.severity}</span> · {i.message}</li>

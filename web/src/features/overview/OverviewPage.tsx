@@ -18,6 +18,7 @@ import type { RepoSummary, RunSummary } from '@/lib/api/types'
 import { elapsedMs, formatDuration, useNow } from '@/lib/format-run'
 import { repoPath, useRepos } from '@/lib/repo'
 import { cn } from '@/lib/utils'
+import { usePageTitle } from '@/hooks/use-page-title'
 
 function EnginePill({ repo }: { repo: RepoSummary }) {
   if (!repo.runtime) {
@@ -39,7 +40,7 @@ function EnginePill({ repo }: { repo: RepoSummary }) {
 
 function Stat({ label, value, tone }: { label: string; value: number; tone?: 'active' | 'fail' | 'ok' }) {
   const on = value > 0
-  const toneCls = !on ? 'text-muted-foreground' : tone === 'fail' ? 'text-status-fail' : tone === 'active' ? 'text-status-active' : tone === 'ok' ? 'text-status-ok' : 'text-foreground'
+  const toneCls = !on ? 'text-muted-foreground' : tone === 'fail' ? 'text-status-fail-text' : tone === 'active' ? 'text-status-active-text' : tone === 'ok' ? 'text-status-ok-text' : 'text-foreground'
   return (
     <div data-testid={`stat-${label.toLowerCase().replace(' ', '-')}`} className={cn('flex min-w-0 flex-col rounded-lg px-2.5 py-1.5 ring-1 ring-inset', on ? 'bg-muted/60 ring-border' : 'ring-border/60')}>
       <span className={cn('text-base leading-tight font-semibold tabular-nums', toneCls)}>{value}</span>
@@ -216,6 +217,7 @@ function Skeletons() {
 }
 
 export default function OverviewPage() {
+  usePageTitle(['Repos'])
   const q = useRepos()
   const open = useAddRepoDialog((s) => s.open)
   const [removing, setRemoving] = useState<RepoSummary | null>(null)

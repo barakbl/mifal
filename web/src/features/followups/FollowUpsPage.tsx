@@ -4,11 +4,14 @@ import { useFeature } from '@/features/toggles/useFeature'
 import GroupedFollowUps from './GroupedFollowUps'
 import { WithFollowUpsChat } from './FollowUpsChat'
 import LegacyFollowUps from './LegacyFollowUps'
+import { usePageTitle } from '@/hooks/use-page-title'
+import { useOptionalRepoId } from '@/lib/repo'
 
 /** The Follow-ups page. The grouped page is behind mifal's toggle `mifal-156-followups-grouped` and the chat panel
  *  behind `mifal-157-followups-chat` (the Toggles page, "mifal (this server)"); off, still loading, or when the
  *  toggles cannot be read, it is the flat list. */
 export default function FollowUpsPage() {
+  usePageTitle(['Follow-ups', useOptionalRepoId()])
   const grouped = useFeature('mifal-156-followups-grouped')
   const chat = useFeature('mifal-157-followups-chat') === true
   if (grouped === null) {

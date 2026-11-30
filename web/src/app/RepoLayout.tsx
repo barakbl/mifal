@@ -29,7 +29,7 @@ function StateIcon({ children, tone = 'muted' }: { children: React.ReactNode; to
       className={cn(
         'mb-5 grid size-12 place-items-center rounded-full',
         tone === 'muted' && 'bg-muted text-muted-foreground',
-        tone === 'warn' && 'bg-status-warn/12 text-status-warn',
+        tone === 'warn' && 'bg-status-warn/12 text-status-warn-text',
         tone === 'fail' && 'bg-destructive/10 text-destructive',
       )}
     >

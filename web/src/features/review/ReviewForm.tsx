@@ -234,7 +234,7 @@ function ReviewFormBody({
         )}
         {stale && (
           <div role="alert" className="flex items-start gap-2 rounded-lg bg-status-warn/10 px-3 py-2.5 text-sm ring-1 ring-status-warn/30 ring-inset" data-testid="review-stale">
-            <CircleAlertIcon className="mt-0.5 size-4 shrink-0 text-status-warn" aria-hidden />
+            <CircleAlertIcon className="mt-0.5 size-4 shrink-0 text-status-warn-text" aria-hidden />
             <p><span className="font-medium">Already answered.</span> <span className="text-muted-foreground">Someone replied first (on GitHub or in another tab). The run is continuing.</span></p>
           </div>
         )}

@@ -26,6 +26,7 @@ import {
 import { FormSkeleton, LoadError, PageHeader, SaveBar, SectionCard, SectionNav, useScrollSpy } from './layout'
 import { EffortRow, LearnRow, MergeManagerRow, ModelRow, NumRow, PauseDeploysRow, SelfUpdateRow, TextRow } from './rows'
 import { WorkflowTypesSection } from './WorkflowTypesSection'
+import { usePageTitle } from '@/hooks/use-page-title'
 
 const SECTIONS = [
   { id: 'repos', label: 'Repos' },
@@ -219,6 +220,7 @@ function DefaultsForm({ data, children }: { data: GlobalSettings; children?: Rea
 }
 
 export default function GlobalSettingsPage() {
+  usePageTitle(['Settings'])
   const settings = useQuery({ queryKey: qk.globalSettings, queryFn: api.getGlobalSettings })
   const [renaming, setRenaming] = useState<RepoSummary | null>(null)
   const [removing, setRemoving] = useState<RepoSummary | null>(null)

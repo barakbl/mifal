@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { card, makeBoard, run } from './fixtures'
 import {
   applyBacklogFilter, availableActions, canDropOn, dropRefusal, EMPTY_FILTER, expectOf, failReason, filterOptions, groupCards,
-  optimisticBacklog, optimisticReady, planDrop, returnToBacklogConfirm,
+  optimisticBacklog, optimisticReady, pickStartColumn, planDrop, returnToBacklogConfirm,
 } from './lib'
 
 const board = makeBoard()
@@ -163,5 +163,35 @@ describe('optimistic updates', () => {
     expect(optimisticReady(board, 999, null)).toBe(board)
     const failed = card(50, 'failed', { run: run({ status: 'failed' }) })
     expect(failed.run?.status).toBe('failed')
+  })
+})
+
+describe('pickStartColumn', () => {
+  /** A board whose cards are exactly `cards`. */
+  const pick = (cards: BoardCard[]) => {
+    const b = { ...board, cards }
+    return board.columns[pickStartColumn(b, groupCards(b))].id
+  }
+  const running = (n: number, column: string) => card(n, column, { run: run({ ticket: String(n), status: 'running' }) })
+
+  it('prefers a card that needs the owner over an earlier running column', () => {
+    expect(pick([running(1, 'node:planner'), card(2, 'done'), card(3, 'node:tests', { merge_state: 'merge_failed' })])).toBe('node:tests')
+  })
+  it('counts a failed run, the Failed column, a merge needing review and an unanswered question', () => {
+    expect(pick([running(1, 'node:planner'), card(2, 'failed')])).toBe('failed')
+    expect(pick([running(1, 'node:planner'), card(2, 'done', { run: run({ status: 'failed' }) })])).toBe('done')
+    expect(pick([running(1, 'node:planner'), card(2, 'done', { merge_state: 'needs_review' })])).toBe('done')
+    const review = { step_id: '05', node_name: 'Plan review', kind: 'questions' as const, since: null, questions: 2, answered: false, comment_url: null }
+    expect(pick([running(1, 'node:planner'), card(2, 'node:coder', { run: run({ status: 'waiting', review }) })])).toBe('node:coder')
+    expect(pick([running(1, 'node:planner'), card(2, 'node:coder', { run: run({ status: 'running', review: { ...review, answered: true } }) })])).toBe('node:planner')
+  })
+  it('falls back to the first running column', () => {
+    expect(pick([card(1, 'backlog'), running(2, 'node:coder'), running(3, 'node:tests')])).toBe('node:coder')
+  })
+  it('then to the first column with any card', () => {
+    expect(pick([card(1, 'done'), card(2, 'ready')])).toBe('ready')
+  })
+  it('opens Backlog when the board is empty', () => {
+    expect(pick([])).toBe('backlog')
   })
 })

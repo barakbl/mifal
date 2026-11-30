@@ -97,7 +97,7 @@ function AuthorList({ authors, onChange }: { authors: string[]; onChange: (autho
         </ul>
       ) : (
         <p data-testid="auto-authors-empty" className="flex items-start gap-2 rounded-md bg-status-warn/8 px-2.5 py-1.5 text-xs">
-          <TriangleAlertIcon className="mt-px size-3.5 shrink-0 text-status-warn" aria-hidden />
+          <TriangleAlertIcon className="mt-px size-3.5 shrink-0 text-status-warn-text" aria-hidden />
           No one yet, so nothing auto-merges: every task waits for a review mark.
         </p>
       )}
@@ -119,7 +119,7 @@ function AuthorList({ authors, onChange }: { authors: string[]; onChange: (autho
           <PlusIcon aria-hidden /> Add
         </Button>
       </div>
-      {error && <p id="auto-author-error" role="alert" className="text-xs text-status-fail">{error}</p>}
+      {error && <p id="auto-author-error" role="alert" className="text-xs text-status-fail-text">{error}</p>}
     </div>
   )
 }
@@ -233,7 +233,7 @@ export function MergeDialog({
           </div>
         )}
         {rules.isError && (
-          <div role="alert" className="flex items-center gap-2 rounded-md bg-status-fail/8 px-3 py-2 text-sm text-status-fail">
+          <div role="alert" className="flex items-center gap-2 rounded-md bg-status-fail/8 px-3 py-2 text-sm text-status-fail-text">
             <CircleAlertIcon className="size-4 shrink-0" aria-hidden />
             <span className="flex-1">Could not load the rules, so the merge manager can't run yet.</span>
             <Button variant="outline" size="sm" className="max-md:h-11" data-testid="merge-rules-retry" onClick={() => void rules.refetch()}>
@@ -305,7 +305,7 @@ export function MergeDialog({
               />
             </div>
             {waitText !== null && !validWait(waitText) && (
-              <p id="rule-max-wait-hint" role="alert" className="text-xs text-status-fail">Enter {MIN_WAIT} to {MAX_WAIT}.</p>
+              <p id="rule-max-wait-hint" role="alert" className="text-xs text-status-fail-text">Enter {MIN_WAIT} to {MAX_WAIT}.</p>
             )}
             <p className="text-xs text-muted-foreground" data-testid="ci-recovery-note">
               On: when the required checks fail and no test failed, the failed jobs run once more; when a test the PR touches fails even after its retry, the Coder gets one try per commit. Off: the stage just fails.

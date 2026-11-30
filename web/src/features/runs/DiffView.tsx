@@ -14,8 +14,8 @@ const FILE_RENDER_CAP = 1500
 function Counts({ add, del, className }: { add: number; del: number; className?: string }) {
   return (
     <span className={cn('inline-flex shrink-0 gap-1.5 font-mono text-xs tabular-nums', className)}>
-      <span className="text-status-ok">+{add}</span>
-      <span className="text-status-fail">−{del}</span>
+      <span className="text-status-ok-text">+{add}</span>
+      <span className="text-status-fail-text">−{del}</span>
     </span>
   )
 }
@@ -78,7 +78,7 @@ const FileSection = memo(function FileSection({ file, id, defaultOpen }: { file:
                       <td className={cn('w-10 min-w-10 px-1.5 text-right text-[11px] text-muted-foreground/70 select-none', l.type === 'add' && 'bg-status-ok/15', l.type === 'del' && 'bg-status-fail/15')}>{l.oldNo ?? ''}</td>
                       <td className={cn('w-10 min-w-10 px-1.5 text-right text-[11px] text-muted-foreground/70 select-none', l.type === 'add' && 'bg-status-ok/15', l.type === 'del' && 'bg-status-fail/15')}>{l.newNo ?? ''}</td>
                       <td className="pr-4 pl-2 whitespace-pre">
-                        <span aria-hidden className={cn('mr-1.5 inline-block w-2 select-none', l.type === 'add' && 'text-status-ok', l.type === 'del' && 'text-status-fail')}>
+                        <span aria-hidden className={cn('mr-1.5 inline-block w-2 select-none', l.type === 'add' && 'text-status-ok-text', l.type === 'del' && 'text-status-fail-text')}>
                           {l.type === 'add' ? '+' : l.type === 'del' ? '−' : ' '}
                         </span>
                         {l.text}
@@ -148,6 +148,6 @@ export function DiffBody({ patch, stats }: { patch: string; stats?: DiffFileStat
 export function DiffView({ ticket, seq, step, stats }: { ticket: string; seq: number; step: string; stats: DiffFileStat[] | null }) {
   const q = useStepFile(ticket, seq, step, 'diff.patch')
   if (q.isPending) return <div className="space-y-2" aria-busy="true"><Skeleton className="h-16 w-full" /><Skeleton className="h-40 w-full" /></div>
-  if (q.isError) return <p className="text-sm text-status-fail">Could not load the diff. <button className="underline" onClick={() => void q.refetch()}>Retry</button></p>
+  if (q.isError) return <p className="text-sm text-status-fail-text">Could not load the diff. <button className="underline" onClick={() => void q.refetch()}>Retry</button></p>
   return <DiffBody patch={q.data} stats={stats} />
 }

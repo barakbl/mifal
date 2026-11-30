@@ -43,7 +43,7 @@ export function RepairView({ ticket, seq, step, diffStats }: { ticket: string; s
       )}
       {repair.applied ? (
         <p data-testid="repair-applied" className="flex items-start gap-2 rounded-lg border border-status-ok/30 bg-status-ok/5 px-3 py-2 text-sm">
-          <CircleCheckIcon className="mt-0.5 size-4 shrink-0 text-status-ok" aria-hidden />
+          <CircleCheckIcon className="mt-0.5 size-4 shrink-0 text-status-ok-text" aria-hidden />
           <span className="min-w-0 break-words"><span className="font-medium">Fix applied.</span> {repair.applied_summary}</span>
         </p>
       ) : (

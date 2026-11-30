@@ -15,7 +15,7 @@ import { isActive, useTypeMap } from '@/features/workflows/hooks'
 import { api, qk } from '@/lib/api/client'
 import type { RepoSettingsView, RepoSummary } from '@/lib/api/types'
 import { WorkflowTypeIcon } from '@/lib/workflow-style'
-import { repoPath, useRepoId, useRepos } from '@/lib/repo'
+import { repoPath, useRepoId, useRepos, useOptionalRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { DoctorPanel } from './DoctorPanel'
 import { controlCls, describedBy, SettingRow, useFieldIds } from './fields'
@@ -26,6 +26,7 @@ import { FormSkeleton, LoadError, PageHeader, SaveBar, SectionCard, SectionNav, 
 import { EnvSection } from './EnvSection'
 import { ProductionSection } from './ProductionSection'
 import { EffortRow, LabelsLockedRow, LearnRow, ModelRow, NumRow, StackUmbrellasRow, TextRow } from './rows'
+import { usePageTitle } from '@/hooks/use-page-title'
 
 const SECTIONS = [
   { id: 'github', label: 'GitHub' },
@@ -259,7 +260,7 @@ function OverridesForm({ repo, summary, view, onRemove }: { repo: string; summar
           <SectionCard id="github" title="GitHub" description={detected ? 'Which GitHub repository mifal watches, and where PRs are opened.' : 'Connect GitHub so mifal can read issues and open PRs.'}>
             {!detected && !values.repo.trim() && (
               <div data-testid="connect-github" className="flex items-start gap-2.5 bg-status-warn/8 px-4 py-3 text-sm sm:px-5">
-                <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-status-warn" aria-hidden />
+                <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-status-warn-text" aria-hidden />
                 <p>This folder has no GitHub remote. Enter the repository below (owner/name) to connect it.</p>
               </div>
             )}
@@ -337,6 +338,7 @@ function MissingRepo({ repo, onRemove }: { repo: RepoSummary; onRemove: () => vo
 }
 
 export default function RepoSettingsPage() {
+  usePageTitle(['Settings', useOptionalRepoId()])
   const repoId = useRepoId()
   const navigate = useNavigate()
   const repos = useRepos()

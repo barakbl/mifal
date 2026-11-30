@@ -160,7 +160,7 @@ export function ChatPanel({ className }: { className?: string }) {
               className={cn(
                 'max-w-[92%] rounded-xl px-3 py-2 text-sm break-words whitespace-pre-wrap',
                 it.role === 'user' ? 'bg-primary text-primary-foreground' : 'bg-card ring-1 ring-border',
-                it.error && 'text-status-fail',
+                it.error && 'text-status-fail-text',
               )}
             >
               {it.content}
@@ -239,7 +239,7 @@ function ProposalCard({ base, stale, proposal, applied, onApply, label }: { labe
       <p className="mb-1 text-xs font-medium tracking-wide text-muted-foreground uppercase">Suggested edit</p>
       <p role="status" className="break-words text-muted-foreground" data-testid="chat-proposal-summary">{summary}</p>
       {stale && !applied && (
-        <p className="mt-1 text-xs text-status-fail" data-testid="chat-proposal-stale">
+        <p className="mt-1 text-xs text-status-fail-text" data-testid="chat-proposal-stale">
           The workflow changed since this suggestion. Applying replaces your newer edits (Undo reverts it).
         </p>
       )}

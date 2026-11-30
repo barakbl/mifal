@@ -5,11 +5,25 @@ import { SiteHeader } from '@/components/site-header'
 import {
   Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator,
 } from '@/components/ui/breadcrumb'
-import { TICKET_RE } from '@/lib/api/types'
+import { STATUS_META } from '@/components/run-status'
+import { usePageTitle } from '@/hooks/use-page-title'
+import { TICKET_RE, type RunRecord } from '@/lib/api/types'
 import { repoPath, useRepoId } from '@/lib/repo'
 import NotFound from '@/app/NotFound'
 import { useRun } from './hooks'
 import { RunView } from './RunView'
+
+/** The step a run is at: the running or waiting step while it is live, else its final status. */
+export function runTitleState(rec: RunRecord | undefined): string | null {
+  if (!rec) return null
+  if (rec.status === 'running' || rec.status === 'waiting' || rec.status === 'queued') {
+    const live = [...rec.steps].reverse().find((st) => st.status === 'running' || st.status === 'waiting')
+    if (live) return live.node_name
+  }
+  return STATUS_META[rec.status].label
+}
+
+const clip = (t: string, n = 60) => (t.length > n ? `${t.slice(0, n - 1)}…` : t)
 
 export default function RunPage() {
   const { ticket = '', seq: seqParam = '' } = useParams()
@@ -19,8 +33,10 @@ export default function RunPage() {
   const valid = TICKET_RE.test(ticket) && Number.isInteger(seq) && seq > 0
   const onSelectSeq = useCallback((s: number) => navigate(repoPath(repo, `/runs/${ticket}/${s}`)), [navigate, repo, ticket])
   const run = useRun(ticket, seq, valid)
-  if (!valid) return <NotFound />
   const label = ticket === 'explore' ? 'Explorer' : `#${ticket}`
+  const issueTitle = run.data?.record.issue?.title
+  usePageTitle(valid ? [issueTitle ? `${label} ${clip(issueTitle)}` : label, runTitleState(run.data?.record)] : ['Not found'])
+  if (!valid) return <NotFound />
   return (
     <div className="min-h-dvh bg-background">
       <SiteHeader />

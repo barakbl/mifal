@@ -22,14 +22,14 @@ import { cn } from '@/lib/utils'
 /** The state chip of a stacked sub-ticket: icon and text, never colour alone. */
 export const STACK_STATE: Record<StackState, { label: string; icon: LucideIcon; tone: string }> = {
   queued: { label: 'Queued', icon: ClockIcon, tone: 'bg-status-idle/12 text-status-idle ring-status-idle/25' },
-  waiting_blocker: { label: 'Waiting for blocker', icon: HourglassIcon, tone: 'bg-status-warn/12 text-status-warn ring-status-warn/25' },
+  waiting_blocker: { label: 'Waiting for blocker', icon: HourglassIcon, tone: 'bg-status-warn/12 text-status-warn-text ring-status-warn/25' },
   waiting_slot: { label: 'Waiting for a slot', icon: CircleDashedIcon, tone: 'bg-status-idle/12 text-status-idle ring-status-idle/25' },
-  coding: { label: 'Coding', icon: CodeIcon, tone: 'bg-status-active/12 text-status-active ring-status-active/25' },
+  coding: { label: 'Coding', icon: CodeIcon, tone: 'bg-status-active/12 text-status-active-text ring-status-active/25' },
   in_review: { label: 'In review', icon: ScanSearchIcon, tone: 'bg-brand/10 text-brand ring-brand/25' },
-  restacking: { label: 'Restacking', icon: RefreshCwIcon, tone: 'bg-status-active/12 text-status-active ring-status-active/25' },
-  ready_to_merge: { label: 'Ready to merge', icon: CheckCheckIcon, tone: 'bg-status-ok/12 text-status-ok ring-status-ok/25' },
-  merged: { label: 'Merged', icon: GitMergeIcon, tone: 'bg-status-ok/12 text-status-ok ring-status-ok/25' },
-  paused: { label: 'Paused', icon: PauseCircleIcon, tone: 'bg-status-fail/8 text-status-fail ring-status-fail/25' },
+  restacking: { label: 'Restacking', icon: RefreshCwIcon, tone: 'bg-status-active/12 text-status-active-text ring-status-active/25' },
+  ready_to_merge: { label: 'Ready to merge', icon: CheckCheckIcon, tone: 'bg-status-ok/12 text-status-ok-text ring-status-ok/25' },
+  merged: { label: 'Merged', icon: GitMergeIcon, tone: 'bg-status-ok/12 text-status-ok-text ring-status-ok/25' },
+  paused: { label: 'Paused', icon: PauseCircleIcon, tone: 'bg-status-fail/8 text-status-fail-text ring-status-fail/25' },
   closed_not_planned: { label: 'Closed, not planned', icon: CircleSlashIcon, tone: 'bg-muted text-muted-foreground ring-border' },
 }
 
@@ -195,7 +195,7 @@ export function PausedPanel({ hold, held }: { hold: StackHold; held: number }) {
   const btn = 'max-md:h-11'
   return (
     <div data-testid="stack-paused" role="group" aria-label="Paused stack" className="flex flex-col gap-2 rounded-md bg-status-fail/8 p-2 text-xs ring-1 ring-status-fail/25 ring-inset">
-      <p className="flex items-start gap-1.5 text-status-fail">
+      <p className="flex items-start gap-1.5 text-status-fail-text">
         <BanIcon className="mt-px size-3.5 shrink-0" aria-hidden />
         <span className="min-w-0 break-words" data-testid="stack-paused-reason">Stack paused: {hold.reason}</span>
       </p>

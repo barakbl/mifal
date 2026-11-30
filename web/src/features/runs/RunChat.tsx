@@ -211,7 +211,7 @@ function ActionCard({ state, research, onConfirm, onDismiss }: { state: ActionSt
       <div className="mt-2 flex flex-wrap items-center gap-2">
         {status === 'done' ? (
           <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <CheckIcon className="size-3.5 text-status-ok" aria-hidden /> {state.link?.label}
+            <CheckIcon className="size-3.5 text-status-ok-text" aria-hidden /> {state.link?.label}
             {state.link?.href && <a href={state.link.href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 underline">Open <ExternalLinkIcon className="size-3" aria-hidden /></a>}
           </p>
         ) : (

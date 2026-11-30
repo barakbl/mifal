@@ -86,7 +86,7 @@ function Body({ view }: { view: TogglesSetupView }) {
     case 'cannot_connect':
       return (
         <div role="alert" data-testid="toggles-reason" className="space-y-1 text-sm break-words">
-          <p className="flex items-start gap-1.5 font-medium"><CircleXIcon className="mt-0.5 size-4 shrink-0 text-status-fail" aria-hidden /><span className="min-w-0 break-words">{view.reason || 'mifal cannot connect to the service.'}</span></p>
+          <p className="flex items-start gap-1.5 font-medium"><CircleXIcon className="mt-0.5 size-4 shrink-0 text-status-fail-text" aria-hidden /><span className="min-w-0 break-words">{view.reason || 'mifal cannot connect to the service.'}</span></p>
           {view.hint ? <p className="break-words text-xs text-muted-foreground">{view.hint}</p> : null}
           {ticket ? <p className="text-xs text-muted-foreground">Setup ticket {ticket}</p> : null}
         </div>
@@ -94,7 +94,7 @@ function Body({ view }: { view: TogglesSetupView }) {
     case 'connected':
       return (
         <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-          <CircleCheckIcon className="size-4 shrink-0 text-status-ok" aria-hidden />
+          <CircleCheckIcon className="size-4 shrink-0 text-status-ok-text" aria-hidden />
           <span data-testid="toggles-count">{view.toggle_count ?? 0} {view.toggle_count === 1 ? 'toggle' : 'toggles'}</span>
           <Link to="/toggles" className="inline-flex items-center font-medium underline-offset-2 hover:underline max-md:min-h-11" data-testid="toggles-link">Open the Toggles page</Link>
         </p>
@@ -137,8 +137,8 @@ export function TogglesSetupCard({ repo }: { repo: string }) {
               data-testid="toggles-state"
               className={cn(
                 'rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset',
-                view.state === 'connected' ? 'bg-status-ok/10 text-status-ok ring-status-ok/25'
-                  : view.state === 'cannot_connect' ? 'bg-status-fail/10 text-status-fail ring-status-fail/25'
+                view.state === 'connected' ? 'bg-status-ok/10 text-status-ok-text ring-status-ok/25'
+                  : view.state === 'cannot_connect' ? 'bg-status-fail/10 text-status-fail-text ring-status-fail/25'
                     : 'bg-muted text-muted-foreground ring-border',
               )}
             >
@@ -158,7 +158,7 @@ export function TogglesSetupCard({ repo }: { repo: string }) {
       {q.isPending ? (
         <p role="status" className="text-xs text-muted-foreground">Checking the toggle service…</p>
       ) : q.isError || !view ? (
-        <p role="alert" data-testid="toggles-error" className="break-words text-xs text-status-fail">Couldn’t load the toggle setup: {(q.error as Error | null)?.message ?? 'unknown error'}</p>
+        <p role="alert" data-testid="toggles-error" className="break-words text-xs text-status-fail-text">Couldn’t load the toggle setup: {(q.error as Error | null)?.message ?? 'unknown error'}</p>
       ) : (
         <>
           {view.state === 'cannot_connect' && !view.ticket ? (

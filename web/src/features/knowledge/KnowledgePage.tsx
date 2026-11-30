@@ -2,8 +2,11 @@ import { SiteHeader } from '@/components/site-header'
 import { LoadError, PageHeader } from '@/features/settings/layout'
 import { BrainReview } from './BrainReview'
 import { ProfileCard } from './ProfileCard'
+import { usePageTitle } from '@/hooks/use-page-title'
+import { useOptionalRepoId } from '@/lib/repo'
 
 export default function KnowledgePage() {
+  usePageTitle(['Knowledge', useOptionalRepoId()])
   return (
     <div className="min-h-dvh">
       <SiteHeader />

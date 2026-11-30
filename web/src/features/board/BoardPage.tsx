@@ -15,6 +15,7 @@ import { SiteHeader } from '@/components/site-header'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { useWorkflowActivation } from '@/features/workflows/activation'
 import { isActive, useTypeMap, useWorkflows } from '@/features/workflows/hooks'
+import { usePageTitle } from '@/hooks/use-page-title'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { HttpError } from '@/lib/api/client'
 import type { BoardCard, WorkflowSummary } from '@/lib/api/types'
@@ -176,6 +177,7 @@ export default function BoardPage() {
 
 function BoardScreen({ workflow }: { workflow: string }) {
   const repo = useRepoId()
+  usePageTitle(['Board', repo])
   const wfs = useWorkflows()
   const types = useTypeMap()
   const summary = wfs.data?.find((w) => w.meta.id === workflow)
@@ -412,7 +414,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
             {needsWorkflow ? (
               <div className="min-h-0 flex-1 overflow-y-auto"><Onboarding runtime={board.runtime} /></div>
             ) : isMobile ? (
-              <MobileBoard board={board} byColumn={byColumn} filter={filter} onFilter={setFilter} />
+              <MobileBoard repo={repo} workflow={workflow} board={board} byColumn={byColumn} filter={filter} onFilter={setFilter} />
             ) : (
               <DndContext
                 sensors={sensors}
