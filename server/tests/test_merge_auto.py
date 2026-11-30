@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import subprocess
 
 from api_helpers import R, ctx_of, write_run
 from test_api_integration import live  # noqa: F401  (fixture)
@@ -79,11 +80,14 @@ def test_the_owner_runs_the_merge_loop(live):
 # ---- conflicts are resolved by a conflict run ---------------------------------------------------
 
 
-def conflicted(live, number: int, risk: str = "low") -> int:
+def conflicted(live, number: int, risk: str = "low", *, branch: bool = True) -> int:
     """`seed`, but the finished run also has its files (the engine reads the run back from them)."""
     pr = seed(live, number, risk)
     with fake(live)._mutate() as s:
         s.conflicts.append(pr)
+    if not branch:  # nothing to rebase: the stage fails before it starts
+        subprocess.run(["git", "push", "-q", "origin", "--delete", f"mifal/issue-{number}"],
+                       cwd=ctx_of(live).project.root, check=True, capture_output=True)
     rt = ctx_of(live).runtime
     record = write_run(rt.project, rt.engine, str(number), 1, status="succeeded", workflow_id="default",
                        workflow_version=1, pr=PrRef(number=pr, url=""))
@@ -107,7 +111,7 @@ def finish(live, number: int, seq: int, status: str) -> None:
 
 
 def test_a_tick_starts_a_merge_stage_not_a_conflict_run_for_a_conflicting_pr(live):
-    pr = conflicted(live, 95)
+    pr = conflicted(live, 95, branch=False)
     tick(live)
     assert [r.kind for r in runs_of(live, 95)] == ["issue"]  # no feedback run
     assert merge_manager.conflict_holds(ctx_of(live).engine) == {}
@@ -119,7 +123,7 @@ def test_a_tick_starts_a_merge_stage_not_a_conflict_run_for_a_conflicting_pr(liv
 
 
 def test_the_manual_merge_route_starts_the_stage_too(live):
-    conflicted(live, 101)
+    conflicted(live, 101, branch=False)
     assert merge(live) == {101: "merge_failed"}
     assert len(runs_of(live, 101)) == 1
 

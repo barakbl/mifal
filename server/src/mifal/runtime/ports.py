@@ -359,6 +359,14 @@ class Git(Protocol):
         """The best common ancestor of `a` and `b` (`git merge-base`); GitError when there is none."""
         ...
 
+    def is_ancestor(self, ancestor: str, ref: str, cwd: Path | None = None) -> bool:
+        """True when `ancestor` is reachable from `ref` (`git merge-base --is-ancestor`)."""
+        ...
+
+    def behind_commits(self, base: str, head: str, cwd: Path | None = None) -> list[tuple[str, str]]:
+        """[(sha, subject)] of the commits on `base` that `head` does not contain, newest first."""
+        ...
+
     def fast_forward(self, worktree: Path, branch: str) -> None:
         """Move the worktree's checked-out branch to `origin/<branch>` with `git merge --ff-only` (never a reset).
         GitError when the branch diverged or the worktree has conflicting local changes."""

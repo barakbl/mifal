@@ -169,6 +169,20 @@ class GitCli:
     def merge_base(self, a: str, b: str, cwd: Path | None = None) -> str:
         return self._out(["merge-base", a, b], cwd=cwd).strip()
 
+    def is_ancestor(self, ancestor: str, ref: str, cwd: Path | None = None) -> bool:
+        """True when `ancestor` is reachable from `ref` (`git merge-base --is-ancestor`)."""
+        proc = self._run(["merge-base", "--is-ancestor", ancestor, ref], cwd=cwd, check=False)
+        if proc.returncode in (0, 1):
+            return proc.returncode == 0
+        raise GitError(f"`git merge-base --is-ancestor {ancestor} {ref}` failed ({proc.returncode}): "
+                       f"{proc.stderr.strip()[-300:]}")
+
+    def behind_commits(self, base: str, head: str, cwd: Path | None = None) -> list[tuple[str, str]]:
+        """[(sha, subject)] of the commits on `base` that `head` does not contain, newest first."""
+        out = self._out(["log", "--format=%H%x09%s", f"{head}..{base}"], cwd=cwd)
+        rows = [line.split("\t", 1) for line in out.splitlines() if line.strip()]
+        return [(r[0], r[1] if len(r) > 1 else "") for r in rows]
+
     def fast_forward(self, worktree: Path, branch: str) -> None:
         self._run(["merge", "--ff-only", f"origin/{branch}"], cwd=worktree)
 

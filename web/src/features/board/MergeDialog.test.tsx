@@ -101,6 +101,17 @@ describe('MergeDialog', () => {
     expect((m.putMergeRules.mock.calls[0][2] as MergeRules).auto_ci_recovery).toBe(false)
   })
 
+  it('turns "merge only a branch that contains the current base" off and saves it with the rules', async () => {
+    m.putMergeRules.mockImplementation(async (_r: string, _w: string, body: MergeRules) => body)
+    setup()
+    expect(await screen.findByTestId('rule-up-to-date-on')).toHaveAttribute('aria-pressed', 'true') // on by default
+    await userEvent.click(screen.getByTestId('rule-up-to-date-off'))
+    expect(screen.getByTestId('rule-up-to-date-off')).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(screen.getByTestId('merge-save'))
+    await waitFor(() => expect(m.putMergeRules).toHaveBeenCalled())
+    expect((m.putMergeRules.mock.calls[0][2] as MergeRules).require_up_to_date).toBe(false)
+  })
+
   it('shows the longest wait for checks, saves a change and ignores a value out of range', async () => {
     m.putMergeRules.mockImplementation(async (_r: string, _w: string, body: MergeRules) => body)
     setup()

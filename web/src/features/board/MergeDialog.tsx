@@ -274,6 +274,17 @@ export function MergeDialog({
               />
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 max-sm:flex-col max-sm:items-stretch">
+              <span className="text-sm">Merge only a branch that contains the current base</span>
+              <Segmented
+                label="Merge only a branch that contains the current base"
+                testId="rule-up-to-date"
+                value={current.require_up_to_date === false ? 'off' : 'on'}
+                options={ON_OFF}
+                onChange={(v) => change({ require_up_to_date: v === 'on' })}
+              />
+            </div>
+            <p className="text-xs text-muted-foreground">On: a branch that is behind is rebased and tested again before it merges, even when GitHub says it is clean.</p>
+            <div className="flex flex-wrap items-center justify-between gap-2 max-sm:flex-col max-sm:items-stretch">
               <label htmlFor="rule-max-wait" className="text-sm">Longest wait for checks (minutes)</label>
               <Input
                 id="rule-max-wait"
