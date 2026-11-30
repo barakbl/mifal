@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
-from api_helpers import ctx_of
+from api_helpers import R, ctx_of
 from test_api_integration import live  # noqa: F401  (fixture)
 from test_merge_verified_sha import write_verified
 from test_merge_manager import (  # noqa: F401  (fixtures)
@@ -550,12 +551,12 @@ def test_two_stages_of_one_board_take_turns_and_the_second_rebases_once(live, mo
     active = {"now": 0, "max": 0}
     original_rebase = merge_stage.MergeStage._rebase_and_verify
 
-    async def rebase(self, pr, n=1, moved_by=None):
+    async def rebase(self, pr, n=1, moved_by=None, reason=None):
         active["now"] += 1
         active["max"] = max(active["max"], active["now"])
         try:
             await asyncio.sleep(0.05)  # long enough for the other stage to want its turn
-            return await original_rebase(self, pr, n, moved_by)
+            return await original_rebase(self, pr, n, moved_by, reason)
         finally:
             active["now"] -= 1
 
@@ -590,6 +591,140 @@ def test_a_pr_that_turns_behind_between_the_poll_and_the_decision_is_rebased_aga
     assert merge(live, 405) == {405: "merged"}
     assert any(n.startswith("Rebase (2)") for n in step_names(live, 405))
     assert state_of(live, pr) == "merged"
+
+
+# ---- the head must contain the current base (#209): decided by local git, not by GitHub's `behind` ------------------
+
+def land_on_main(live, subject: str) -> None:
+    """Another PR lands on origin/main. GitHub keeps saying `clean` (an unprotected branch never says `behind`)."""
+    root = ctx_of(live).project.root
+    git(root, "checkout", "-q", "main")
+    (root / f"landed{len(list(root.glob('landed*.txt')))}.txt").write_text("landed\n")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", subject)
+    git(root, "push", "-q", "origin", "main")
+
+
+def set_rule(live, **rules) -> None:
+    assert live.put(f"{R}/workflows/default/merge-rules", json=rules).status_code == 200
+
+
+def test_the_rule_is_on_by_default_also_for_rules_saved_before_it_existed():
+    from mifal.schemas import MergeRules
+
+    assert MergeRules().require_up_to_date is True
+    assert MergeRules.model_validate({"method": "squash", "wait_for_checks": True}).require_up_to_date is True
+
+
+def test_a_clean_but_behind_pr_is_rebased_tested_pushed_and_merged(live, stage_env):
+    ran, _, pushes = stage_env
+    pr = clean_pr(live, 501)
+    land_on_main(live, "another change (#498)")
+    land_on_main(live, "and another (#499)")
+
+    assert merge(live, 501) == {501: "merged"}
+
+    assert state_of(live, pr) == "merged"
+    names = step_names(live, 501)
+    assert names[:4] == ["Rebase: 2 commits behind main (#498, #499)", "Tests", "Push", "Checks"] and names[-1] == "Merge"
+    assert "Rebase" not in names  # never "up to date" for a branch that is behind
+    assert not any("up to date" in s["detail"] for s in stage(live, 501)["steps"])
+    assert [c for c, _ in ran] == [f"{PYTEST} tests/test_feat501.py"] and pushes == [("mifal/issue-501", True)]
+    root = ctx_of(live).project.root
+    git(root, "fetch", "-q", "origin")
+    assert git(root, "merge-base", "--is-ancestor", "origin/main", "origin/mifal/issue-501") == ""
+
+
+def test_with_the_rule_off_a_behind_pr_merges_as_it_is(live, stage_env):
+    _, _, pushes = stage_env
+    set_rule(live, require_up_to_date=False)
+    pr = clean_pr(live, 502)
+    land_on_main(live, "another change (#498)")
+
+    assert merge(live, 502) == {502: "merged"}
+
+    assert state_of(live, pr) == "merged" and pushes == []
+    assert step_names(live, 502) == ["Rebase", "Checks", "Merge"]
+    assert stage(live, 502)["steps"][0]["status"] == "skipped"
+
+
+def test_a_repo_without_checks_takes_the_same_path(live, stage_env):
+    ran, _, pushes = stage_env
+    pr = clean_pr(live, 503)
+    assert fake(live).list_checks(fake(live).get_pr(pr).head_sha) == []  # no CI at all
+    land_on_main(live, "another change (#497)")
+
+    assert merge(live, 503) == {503: "merged"}
+
+    assert step_names(live, 503) == ["Rebase: 1 commit behind main (#497)", "Tests", "Push", "Checks", "Merge"]
+    assert len(ran) == 1 and len(pushes) == 1
+
+
+def test_a_base_that_moves_during_the_wait_sends_the_stage_back_to_rebase_without_counting(live, moving, monkeypatch):
+    monkeypatch.setattr(merge_stage, "MAX_REREBASES", 0)  # a behind-only update never counts against it
+    pr = clean_pr(live, 504)
+    moving["hold"] = once(lambda: land_on_main(live, "another change (#496)"))  # GitHub stays `clean`
+
+    assert merge(live, 504) == {504: "merged"}
+
+    names = step_names(live, 504)
+    assert names[:2] == ["Rebase", "Checks"] and "Rebase (2): main moved, #496 merged" in names
+    assert "Tests (2)" in names and "Push (2)" in names and names[-1] == "Merge"
+    assert state_of(live, pr) == "merged"
+
+
+def test_the_base_is_checked_again_right_before_the_merge_call(live, stage_env, monkeypatch):
+    pr = clean_pr(live, 505)
+    original, landed = merge_stage.MergeStage._take_turn, []
+
+    async def take_turn(self):
+        await original(self)
+        if not landed:  # the base moves after the stage's last poll, while it waited for its turn
+            landed.append(1)
+            land_on_main(live, "another change (#495)")
+
+    monkeypatch.setattr(merge_stage.MergeStage, "_take_turn", take_turn)
+
+    assert merge(live, 505) == {505: "merged"}
+
+    assert "Rebase (2): main moved, #495 merged" in step_names(live, 505) and state_of(live, pr) == "merged"
+
+
+def test_two_ready_prs_converge_each_updated_once_for_the_other_and_the_second_waits_for_the_first(
+        live, stage_env, monkeypatch):
+    monkeypatch.setattr(merge_stage, "MAX_REREBASES", 0)
+    prs = {506: clean_pr(live, 506), 507: clean_pr(live, 507)}
+    landed: list[int] = []
+    original = merge_manager._decide
+
+    def decide(*args, **kwargs):
+        if not kwargs.get("stage") and not landed:
+            time.sleep(0.5)  # the first stage holds the turn long enough for the other one to want it
+        out = original(*args, **kwargs)
+        if not kwargs.get("stage") and out[1] and not landed:
+            landed.append(args[3])  # the issue; its PR is args[4]
+            land_on_main(live, f"change of the first task (#{args[4]})")  # GitHub keeps saying `clean`
+        return out
+
+    monkeypatch.setattr(merge_manager, "_decide", decide)
+    details: list[str] = []
+    original_step = merge_stage.MergeStage._step
+
+    def step(self, name, status, detail=""):
+        details.append(detail)
+        return original_step(self, name, status, detail)
+
+    monkeypatch.setattr(merge_stage.MergeStage, "_step", step)
+
+    assert merge(live) == {506: "merged", 507: "merged"}
+
+    first = landed[0]
+    second = 507 if first == 506 else 506
+    assert [n for n in step_names(live, first) if n.startswith("Rebase")] == ["Rebase"]
+    assert [n for n in step_names(live, second) if n.startswith("Rebase")] == [
+        "Rebase", f"Rebase (2): main moved, #{prs[first]} merged"]  # one update for the one PR that merged before it
+    assert any(d == f"Waiting for #{prs[first]} to merge first." for d in details)
+    assert ctx_of(live).runtime.merge_holders == {} and not ctx_of(live).runtime.merge_lock("default").locked()
 
 
 # ---- fix rounds after a rebase that brought in new base commits (#204) ------------------------------------------

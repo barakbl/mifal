@@ -1112,6 +1112,10 @@ class MergeRules(BaseModel):
     #: a red CI check: rerun the failed jobs once per head when no test failed, and send a failing test the PR touches
     #: back to the Coder once per head (docs/merge-stage.md). Off: the stage just fails
     auto_ci_recovery: bool = True
+    #: merge only a PR whose head contains the current base branch (checked with local git after a fetch, at the start of
+    #: the merge stage and again right before the merge); a branch that is behind is rebased first. Off: the stage
+    #: rebases only when GitHub reports a conflict or `behind` (docs/merge-stage.md)
+    require_up_to_date: bool = True
     #: the merge stage's hard ceiling when it waits for the GitHub checks, in minutes (docs/merge-stage.md)
     checks_max_wait_min: int = Field(60, ge=5, le=240)
 

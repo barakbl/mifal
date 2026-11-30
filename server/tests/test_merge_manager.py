@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 import time
 from types import SimpleNamespace
 
@@ -29,6 +30,9 @@ def seed(live, number: int, risk: str | None, *, status: str = "succeeded", auth
     ctx = ctx_of(live)
     fake(live).add_issue(f"Task {number}", number=number, author=author or "ghost")
     pr = fake(live).create_pr(f"mifal/issue-{number}", "main", f"T{number}", "")
+    # the PR's branch exists on origin at the tip of main (the merge stage checks its ancestry with local git)
+    subprocess.run(["git", "push", "-q", "origin", f"main:refs/heads/mifal/issue-{number}"], cwd=ctx.project.root,
+                   check=True, capture_output=True)
     risk_json = f'{{"level": "{risk}", "note": ""}}' if risk else None
     with Session(ctx.engine) as s:
         s.add(IssueRow(number=number, title=f"Task {number}", labels_json="[]", workflow_id="default", author=author))
@@ -131,7 +135,8 @@ def test_turning_it_off_hides_marks_and_badges_and_on_brings_them_back(live):
 def test_default_rules_and_validation(live):
     assert live.get(f"{R}/workflows/default/merge-rules").json() == {
         "method": "squash", "levels": {"low": "auto", "medium": "review", "high": "review"}, "auto_authors": [ME],
-        "wait_for_checks": False, "auto_ci_recovery": True, "checks_max_wait_min": 60}
+        "wait_for_checks": False, "auto_ci_recovery": True, "require_up_to_date": True,
+        "checks_max_wait_min": 60}
     r = live.put(f"{R}/workflows/default/merge-rules", json={"method": "rebase", "levels": {"medium": "auto"}})
     assert r.status_code == 200
     assert r.json()["levels"] == {"low": "auto", "medium": "auto", "high": "review"}
@@ -187,7 +192,9 @@ def test_conflict_is_never_merged_even_when_reviewed(live):
     with gh._mutate() as s:
         s.conflicts.append(pr)
     live.post(f"{R}/issues/15/reviewed", json={"reviewed": True})
-    # the stage tries to rebase it; this PR has no branch to rebase, so the stage fails and nothing merges
+    # the stage tries to rebase it; this PR's branch is gone from origin, so the stage fails and nothing merges
+    subprocess.run(["git", "push", "-q", "origin", "--delete", "mifal/issue-15"], cwd=ctx_of(live).project.root,
+                   check=True, capture_output=True)
     assert merge(live) == {15: "merge_failed"}
     assert state_of(live, pr) == "open"
     assert not any(c.startswith("merge_pr") for c in gh.state.calls)

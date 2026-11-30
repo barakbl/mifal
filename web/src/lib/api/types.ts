@@ -724,6 +724,8 @@ export interface MergeRules {
   wait_for_checks?: boolean
   /** a red CI check: rerun the failed jobs once per head and send a failing test the PR touches back to the Coder (default on) */
   auto_ci_recovery?: boolean
+  /** merge only a PR whose head contains the current base, checked with local git; a branch that is behind is rebased first (default on) */
+  require_up_to_date?: boolean
   /** the merge stage's ceiling when it waits for the GitHub checks, in minutes (5-240, default 60) */
   checks_max_wait_min?: number
 }

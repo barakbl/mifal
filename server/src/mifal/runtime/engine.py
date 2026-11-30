@@ -255,6 +255,7 @@ class Runtime:
         self._stages: dict[int, asyncio.Task[None] | None] = {}
         #: one lock per board (workflow id): its merge stages rebase and merge one at a time (merge_stage.py)
         self._merge_locks: dict[str, asyncio.Lock] = {}
+        self.merge_holders: dict[str, int] = {}  # board -> the PR of the stage that holds its merge turn (for "Waiting for #n")
         #: set by the hub: Prod verify messages (`deploy_started`, ..., `approval`) go to chat
         self.on_verify_event: Callable[[str, RunRecord], None] | None = None
         self._stages_guard = threading.Lock()

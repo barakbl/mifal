@@ -7,7 +7,8 @@ in `merge_manager.py` (`run`, `_decide`).
 
 ## What the stage does
 
-1. **Rebase**, when the PR conflicts with its base or is behind it. `git rebase origin/<base>` runs in the task's
+1. **Rebase**, when the PR conflicts with its base or is behind it (with the rule `require_up_to_date`, also when its
+   head lacks a commit of the base, see "A head that contains the base"). `git rebase origin/<base>` runs in the task's
    worktree. While files are conflicted the Coder resolves them and stages them (at most 5 rounds over the whole
    rebase); mifal runs `rebase --continue`. The rounds are recorded as one step, Resolve conflict (Coder). If the conflict is still there after that, the rebase is aborted and the
    stage **fails** with the conflicted files (category `conflict`). A person resolves it by hand.
@@ -68,12 +69,36 @@ state stays `clean`, and nothing happens) sends the stage **back to step 1** ins
   "main kept moving while the merge waited" and the detail "main kept moving: re-rebased 3 times; retry the merge".
   With "require up to date" off GitHub never reports `behind` (the state stays `clean`), so such a branch is never
   rebased and does not count.
-- **One at a time per board:** a stage holds the board's merge lock (`Runtime.merge_lock(workflow_id)`) while it
-  rebases, runs the tests and pushes, and around the call that merges. It does not hold it while it waits for CI. A
-  stage that wants to rebase re-reads the PR once it has the lock: if the PR is fine by then it does not rebase. So when
-  two PRs of one board are ready, one merges and the other re-rebases once, instead of both racing to fail. Stages of
-  other repos have their own runtime and never wait for each other.
+- **One at a time per board:** a stage takes the board's merge turn (`Runtime.merge_lock(workflow_id)`) around the call
+  that merges. A stage that **updated its branch** keeps the turn until it merges or fails, also while it waits for CI,
+  and the others show "Waiting for #n to merge first". A stage that wants to rebase re-reads the PR once it has the
+  turn: if the PR is fine by then it does not rebase. So when two PRs of one board are ready, one merges and the other
+  is updated once, instead of both racing. Stages of other repos have their own runtime and never wait for each other.
 - Right after a push GitHub may still show the old state for a while (`PUSH_GRACE_S`); the stage waits that out.
+
+### A head that contains the base (`require_up_to_date`)
+
+GitHub reports `behind` only when branch protection requires an up-to-date branch, and a private repo on the free plan has
+no branch protection. So a branch one or two commits behind the base looks `clean` and would merge although CI never ran
+on the combination. The board rule **Merge only a branch that contains the current base** (`MergeRules.require_up_to_date`,
+default **on**, also for boards saved before it existed; Merge manager dialog) closes that gap with local git:
+
+- **Two checks.** After `git fetch origin <base>` (and the PR branch), a head is up to date when
+  `git merge-base --is-ancestor origin/<base> origin/<head>` succeeds. The stage asks this **at its start**, on every
+  poll while it waits for checks, and **again right before the merge call** (once it has the turn). GitHub's conflict
+  states still count too. On: a PR merges only when its head contains the base **and** the checks GitHub reports belong
+  to that head (the stage merges only the head it pushed or started on, and waits out the push grace). Off: as before.
+- **Honest steps.** "The branch is up to date with the base." is written only after the ancestry check passed. When the
+  rule makes the stage rebase, the step says why: `Rebase: 2 commits behind main (#199, #204)` (the PR numbers come from the
+  `(#n)` of the commit subjects). When the base moves during the wait: `Rebase (2): main moved, #199 merged`, then Tests,
+  Push and Checks again. The review mark behaves as for any rebase.
+- **Not counted.** An update needed only because the base moved (GitHub says `clean`) does not count against
+  `MAX_REREBASES`; a sanity cap of `MAX_BEHIND_UPDATES` (10) fails the stage with "main kept moving" if a person keeps
+  merging by hand under it.
+- **Two PRs ready together.** The stage that updated its branch keeps the board's merge turn until it merges or fails;
+  the other waits ("Waiting for #n to merge first"), then finds itself behind by exactly that PR, is updated once and
+  keeps the turn in its turn. Each stage is updated once for every PR that merged before it, with no ping-pong.
+- **Repos without CI.** The same path: rebase, the stage's local Tests step, push, merge.
 
 Two `conflict` messages: "the rebase could not resolve the merge conflict" (a real rebase ran and the files are
 listed) and "main kept moving while the merge waited" (the bound above). The issue comment, the card's merge detail and the
