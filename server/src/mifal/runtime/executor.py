@@ -1427,6 +1427,25 @@ class RunExecutor:
             "MIFAL_STEP_DIR": str(step_dir), "MIFAL_WORKTREE": str(self.worktree),
         }
 
+    async def _check_script_env(self, step_dir: Path) -> dict[str, str]:
+        """The env of a check script: the check worker share, plus the run's base and the files that differ from it
+        (`MIFAL_BASE_SHA`, `MIFAL_CHANGED_FILES`; neither when the base or the diff is unknown: run everything)."""
+        r = self.record
+        env = self._check_env(step_dir)
+        env.update(worker_env(self._allowed, check_slots=self.env.settings.max_concurrent_checks))
+        git = self.env.ports.git
+        if git is None or not r.base_sha:
+            return env
+        try:
+            files = await asyncio.to_thread(git.worktree_changes, self.worktree, r.base_sha)
+            listing = step_dir / "changed-files.txt"
+            listing.parent.mkdir(parents=True, exist_ok=True)
+            listing.write_text("".join(f"{f}\n" for f in files), encoding="utf-8")
+        except Exception as e:  # noqa: BLE001
+            log.warning("changed files of %s unavailable: %s", r.ticket, e)
+            return env
+        return {**env, "MIFAL_BASE_SHA": r.base_sha, "MIFAL_CHANGED_FILES": str(listing)}
+
     async def _call_agent(
         self, step: StepRecord, *, brief: Brief, role: AgentRole, meta: AgentMeta | None, cwd: Path,
         schema: dict[str, Any] | None, parse: Callable[[dict[str, Any] | None], Any | None],
@@ -2021,7 +2040,7 @@ class RunExecutor:
             return "fail"
         request = CheckRequest(
             script=script.resolve(), cwd=self.worktree, step_dir=step_dir, timeout_s=r.limits.check_timeout_s,
-            env=self._check_env(step_dir), slots_dir=slots_dir(env.project.home),
+            env=await self._check_script_env(step_dir), slots_dir=slots_dir(env.project.home),
             max_parallel=env.settings.max_concurrent_checks,
             on_wait=lambda: self._event("info", f"{step.node_name}: waiting for another check to finish", step=step.id),
         )

@@ -94,3 +94,20 @@ def test_worker_env_keeps_an_explicit_setting(monkeypatch):
     assert worker_env({"PYTEST_XDIST_AUTO_NUM_WORKERS": "8"}) == {}
     monkeypatch.setenv("PYTEST_XDIST_AUTO_NUM_WORKERS", "6")
     assert worker_env({}) == {}
+
+
+def test_a_check_gets_its_share_of_the_check_slots():
+    assert xdist_workers(10, check_slots=2) == 5
+    assert xdist_workers(10, check_slots=4) == 2
+    assert xdist_workers(2, check_slots=2) == 2
+    assert xdist_workers(10, check_slots=0) == 10  # no slot limit: never divide by zero
+    assert xdist_workers(10) == 3  # an agent keeps cpus // 3
+
+
+def test_worker_env_for_a_check_and_for_an_agent(monkeypatch):
+    monkeypatch.delenv("PYTEST_XDIST_AUTO_NUM_WORKERS", raising=False)
+    assert worker_env({}, check_slots=2, cpu_count=10) == {"PYTEST_XDIST_AUTO_NUM_WORKERS": "5"}
+    assert worker_env({}, cpu_count=10) == {"PYTEST_XDIST_AUTO_NUM_WORKERS": "3"}
+    assert worker_env({"PYTEST_XDIST_AUTO_NUM_WORKERS": "8"}, check_slots=2, cpu_count=10) == {}
+    monkeypatch.setenv("PYTEST_XDIST_AUTO_NUM_WORKERS", "6")
+    assert worker_env({}, check_slots=2, cpu_count=10) == {}

@@ -403,6 +403,10 @@ class Git(Protocol):
         """Files the branch changed against `base` (`git diff --name-only base...HEAD`)."""
         ...
 
+    def worktree_changes(self, worktree: Path, base: str) -> list[str]:
+        """Files that differ between `base` and the worktree: committed, staged, unstaged, deleted and new files."""
+        ...
+
     def unmerged_files(self, worktree: Path) -> list[str]:
         """Files with an unresolved merge conflict in the worktree's index ([] = none)."""
         ...

@@ -333,3 +333,26 @@ def test_is_ancestor_and_save_ref_keep_a_replaced_head_on_origin(repo):
     git.ensure_worktree(path, "mifal/issue-7", "origin/main", reset=True)  # a reset leaves the kept ref alone
     assert not git.is_ancestor(first, git.rev_parse("HEAD", cwd=path), path)
     assert git.rev_parse("refs/mifal/replaced/7-2") == first
+
+
+def test_worktree_changes_lists_committed_staged_unstaged_new_and_deleted_files(repo, tmp_path):
+    git, project, _ = repo
+    base = sh(project, "rev-parse", "HEAD")
+    (project / "keep.txt").write_text("1\n")
+    (project / "gone.txt").write_text("1\n")
+    sh(project, "add", "-A")
+    sh(project, "commit", "-qm", "more")
+    base = sh(project, "rev-parse", "HEAD")
+    assert git.worktree_changes(project, base) == []
+    (project / "committed.txt").write_text("c\n")
+    sh(project, "add", "-A")
+    sh(project, "commit", "-qm", "committed")
+    (project / "staged.txt").write_text("s\n")
+    sh(project, "add", "staged.txt")
+    (project / "README.md").write_text("edited\n")  # unstaged
+    (project / "gone.txt").unlink()
+    (project / "new dir").mkdir()
+    (project / "new dir" / "untracked.txt").write_text("u\n")
+    assert git.worktree_changes(project, base) == [
+        "README.md", "committed.txt", "gone.txt", "new dir/untracked.txt", "staged.txt",
+    ]

@@ -155,9 +155,14 @@ class BaselineService:
         step_dir.mkdir(parents=True, exist_ok=True)
         from ..settings import load_settings
 
+        slots = load_settings(self.project).max_concurrent_checks
+        # the baseline always runs everything: never hand it the changed-files variables
+        run_env = {k: v for k, v in env.items() if k not in ("MIFAL_BASE_SHA", "MIFAL_CHANGED_FILES")}
         result = await self.ports.checks.run(CheckRequest(
-            script=script, cwd=self.worktree, step_dir=step_dir, timeout_s=timeout_s, env={**env, **worker_env(env)},
-            slots_dir=slots_dir(self.project.home), max_parallel=load_settings(self.project).max_concurrent_checks))
+            script=script, cwd=self.worktree, step_dir=step_dir, timeout_s=timeout_s,
+            env={**run_env, **worker_env(run_env, check_slots=slots)},
+            slots_dir=slots_dir(self.project.home), max_parallel=slots))
+
         if result.error and result.error.startswith("timeout"):
             return None
         result = CheckRunResult.model_validate(self.redactor.obj(result.model_dump(mode="json")))

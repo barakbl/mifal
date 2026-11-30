@@ -56,15 +56,18 @@ async def check_slot(
         os.close(fd)
 
 
-def xdist_workers(cpu_count: int | None = None) -> int:
-    """Workers for one `pytest -n auto`: several checks and agents run tests at once, so each gets a share of the
-    CPUs instead of all of them (one per core each oversubscribed the machine many times over)."""
+def xdist_workers(cpu_count: int | None = None, check_slots: int | None = None) -> int:
+    """Workers for one `pytest -n auto`. A check gets its share of the machine-wide check slots (`cpus // slots`);
+    an agent (`check_slots` None) gets `cpus // 3`, because several agents can run tests at once outside the slots."""
     cpus = cpu_count if cpu_count is not None else (os.cpu_count() or 2)
-    return max(2, cpus // 3)
+    return max(2, cpus // (max(1, check_slots) if check_slots is not None else 3))
 
 
-def worker_env(base: dict[str, str]) -> dict[str, str]:
-    """`PYTEST_XDIST_AUTO_NUM_WORKERS` for agents and checks, unless the repo's env or mifal's environment sets it."""
+def worker_env(
+    base: dict[str, str], *, check_slots: int | None = None, cpu_count: int | None = None,
+) -> dict[str, str]:
+    """`PYTEST_XDIST_AUTO_NUM_WORKERS` for agents and checks, unless the repo's env or mifal's environment sets it.
+    Pass `check_slots` (the `max_concurrent_checks` setting) when the env is for a check script."""
     if _WORKER_ENV in base or _WORKER_ENV in os.environ:
         return {}
-    return {_WORKER_ENV: str(xdist_workers())}
+    return {_WORKER_ENV: str(xdist_workers(cpu_count, check_slots))}
