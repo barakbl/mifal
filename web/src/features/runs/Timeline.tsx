@@ -4,7 +4,7 @@ import { STEP_META } from '@/features/editor/lib/node-meta'
 import { StatusDot, StatusIcon, STATUS_META } from '@/components/run-status'
 import { Badge } from '@/components/ui/badge'
 import type { PrRef, ResearchAgentRecord, RunDetail, StepRecord } from '@/lib/api/types'
-import { elapsedMs, formatCost, formatDuration, useNow } from '@/lib/format-run'
+import { elapsedMs, formatCost, formatDuration, formatTokens, useNow } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
 import { CheckSourceChip, FailureCategoryBadge } from './CheckInfo'
 import { RoleChip } from './common'
@@ -189,7 +189,7 @@ const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, tick
                 {summaryText(step) || <span className="opacity-60">&nbsp;</span>}
               </span>
               <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">{formatDuration(dur)}</span>
-              {step.cost_usd > 0 && <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">{formatCost(step.cost_usd)}</span>}
+              {step.cost_usd > 0 && <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums" title={step.tokens.cache_read + step.tokens.cache_write > 0 ? `${formatTokens(step.tokens.cache_read)} read from cache · ${formatTokens(step.tokens.cache_write)} written` : undefined}>{formatCost(step.cost_usd)}</span>}
             </div>
           </div>
           <div className="hidden self-center @2xl:block"><Track row={row} axis={axis} /></div>

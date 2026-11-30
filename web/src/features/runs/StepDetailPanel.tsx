@@ -88,6 +88,7 @@ export const StepDetailPanel = memo(function StepDetailPanel({ ticket, seq, step
   if (step.effort) meta.push(`effort ${step.effort}`)
   if (step.num_turns != null) meta.push(`${step.num_turns} turns`)
   if (step.tokens.input + step.tokens.output > 0) meta.push(`${formatTokens(step.tokens.input)} in · ${formatTokens(step.tokens.output)} out`)
+  if (step.tokens.cache_read + step.tokens.cache_write > 0) meta.push(`${formatTokens(step.tokens.cache_read)} read from cache · ${formatTokens(step.tokens.cache_write)} written`)
   if (step.check_path) meta.push(step.check_path)
 
   return (
