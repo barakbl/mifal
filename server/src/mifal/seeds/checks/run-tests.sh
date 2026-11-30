@@ -2,6 +2,10 @@
 # mifal check: run the project's test suite.
 # Prints a JSON result on stdout: {"status": "pass"|"fail", "summary": "...", "details": {...}, "category"?: "environment"}
 # Environment: MIFAL_TEST_CMD overrides auto-detection of the command.
+# Also set by mifal for every check of a run (a script may use them to run less; this one still runs everything):
+#   MIFAL_BASE_SHA       the run's base commit (for a stacked run, the commit it is stacked on)
+#   MIFAL_CHANGED_FILES  path of a file listing the files that differ from that base, committed or not, one per line
+# Neither is set when the check runs as a baseline on the base commit itself: a script that reads them runs everything.
 # The runner is detected by lockfile: uv.lock -> uv run, poetry.lock -> poetry run, pnpm-lock.yaml -> pnpm,
 # yarn.lock -> yarn, otherwise npm / plain tools.
 

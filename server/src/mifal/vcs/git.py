@@ -224,6 +224,11 @@ class GitCli:
         out = self._run(["diff", "--name-only", "-z", f"{base}...HEAD"], cwd=worktree).stdout
         return [f for f in out.split("\0") if f]
 
+    def worktree_changes(self, worktree: Path, base: str) -> list[str]:
+        tracked = self._run(["diff", "--name-only", "-z", base], cwd=worktree).stdout
+        new = self._run(["ls-files", "--others", "--exclude-standard", "-z"], cwd=worktree).stdout
+        return sorted({f for f in (tracked + "\0" + new).split("\0") if f})
+
     def unmerged_files(self, worktree: Path) -> list[str]:
         out = self._run(["diff", "--name-only", "--diff-filter=U", "-z"], cwd=worktree).stdout
         return [f for f in out.split("\0") if f]

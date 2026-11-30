@@ -343,6 +343,22 @@ fail on the same base share it. When the workflow has a `test` check after the C
 run only the tests for the code you changed, in the foreground, and wait for them; the Run tests step runs the full
 suite after the Coder.
 
+Every check also gets `PYTEST_XDIST_AUTO_NUM_WORKERS = max(2, cpus // max_concurrent_checks)` (agents keep `cpus // 3`;
+a value in the repo's env or mifal's own environment wins), and the two variables below:
+
+- `MIFAL_BASE_SHA`: the run's base commit (for a stacked run, the commit it is stacked on).
+- `MIFAL_CHANGED_FILES`: path of a file (`<step dir>/changed-files.txt`) listing the files that differ between that base
+  and the worktree, committed or not, new files included, one per line.
+
+A baseline run (the check on the base commit itself) sets neither, so a script that reads them runs everything there.
+A test script can skip the web suite when no `web/` file changed:
+
+```bash
+run_web=1
+if [ -n "${MIFAL_CHANGED_FILES:-}" ] && ! grep -q '^web/' "$MIFAL_CHANGED_FILES"; then run_web=0; fi
+[ "$run_web" = 1 ] && (cd web && npm test)
+```
+
 ## 8. PR feedback runs
 
 A new `CHANGES_REQUESTED` review on an open mifal PR (author ≠ `viewer_login`) queues a `feedback` run for its
