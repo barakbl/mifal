@@ -255,6 +255,7 @@ class Service:
     workdir: Path | None = None
     platform: str = field(default_factory=lambda: sys.platform)
     echo: Callable[[str], None] = print
+    sleep: Callable[[float], None] = time.sleep
 
     @property
     def label(self) -> str:
@@ -294,7 +295,7 @@ class Service:
         data = plistlib.dumps(
             build_plist(home=self.home, host=host, port=port, found=found, python=self.python, workdir=self.workdir)
         )
-        log_path(self.home).parent.mkdir(parents=True, exist_ok=True)
+        log_path(self.home).parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.plist.parent.mkdir(parents=True, exist_ok=True)
         loaded = self.launchctl.loaded(self.label)
         unchanged = self.plist.exists() and self.plist.read_bytes() == data
@@ -302,14 +303,37 @@ class Service:
             self.echo(f"already installed and running ({self.label}); nothing to change")
         else:
             if loaded:
+                self.echo("restarting the server to apply the new settings (active runs are interrupted and resume)")
                 self.launchctl.bootout(self.label)
+                self._wait_unloaded()
             if not unchanged:
                 self.plist.write_bytes(data)
-            self.launchctl.bootstrap(self.plist)
+            try:
+                self._bootstrap_with_retry()
+            except ServiceError as exc:
+                self.echo(f"{exc}\nthe agent is now stopped; run `mifal service start` to start it")
+                return 1
             self.echo(f"installed {self.plist}")
         self.echo(f"serving {self.home} at http://{_display_host(host)}:{port}  (logs: {log_path(self.home)})")
         self._report_missing(missing)
         return 0
+
+    def _wait_unloaded(self, tries: int = 20) -> None:
+        for _ in range(tries):
+            if not self.launchctl.loaded(self.label):
+                return
+            self.sleep(0.25)
+
+    def _bootstrap_with_retry(self, tries: int = 5) -> None:
+        """launchd may still be tearing the old job down after `bootout`: retry a few times."""
+        for attempt in range(tries):
+            try:
+                self.launchctl.bootstrap(self.plist)
+                return
+            except ServiceError:
+                if attempt == tries - 1:
+                    raise
+                self.sleep(0.5)
 
     def uninstall(self) -> int:
         if not self._supported():
@@ -379,7 +403,13 @@ class Service:
         host, port = self._configured_address()
         url = f"http://{_display_host(host)}:{port}"
         if pid is None:
-            self.echo("not running" if printed is None else "loaded, but not running right now (launchd will start it)")
+            if printed is None:
+                self.echo("stopped: run `mifal service start`")
+            else:
+                self.echo("loaded, but not running right now (launchd will start it)")
+                owner = live_owner(self.home)
+                if owner is not None and owner.get("how") != "service":
+                    self.echo(f"blocked by {describe_owner(owner)}; see `mifal service logs`")
             self.echo(f"url: {url}")
             self._report_missing(missing)
             return 3
@@ -396,6 +426,8 @@ class Service:
             self.echo("self-update: unknown")
         elif update.get("status") == "unavailable":
             self.echo(f"self-update: unavailable ({update.get('reason') or 'no reason given'})")
+        elif update.get("status") == "blocked":
+            self.echo(f"self-update: blocked ({update.get('reason') or 'no reason given'})")
         else:
             self.echo(f"self-update: available ({update.get('status')})")
         self._report_missing(missing)
@@ -407,7 +439,10 @@ class Service:
             self.echo(f"no log yet: {path}")
             return 1
         if follow:
-            return subprocess.call(["tail", "-n", str(lines), "-f", str(path)])
+            try:
+                return subprocess.call(["tail", "-n", str(lines), "-f", str(path)])
+            except KeyboardInterrupt:
+                return 0
         self.echo("\n".join(path.read_text(encoding="utf-8", errors="replace").splitlines()[-lines:]))
         return 0
 

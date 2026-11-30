@@ -46,6 +46,10 @@ Interrupted runs resume as they do after any restart. `scripts/dev.sh` now refus
 | `status` | Running or not, pid, uptime, URL, version (short commit), self-update availability, missing tools. |
 | `logs` | Tail `<home>/logs/service.log` (`-n 100`, `-f` to follow). |
 
+Exit codes: `status` exits 3 when the agent is not installed or not running. `start`, `stop` and `restart` exit 1
+when it is not installed. `install` leaves a running agent alone when the plist is unchanged; when it changed, the
+server restarts to apply it (active runs are interrupted and resume).
+
 ### What `KeepAlive` means for `stop`
 
 With `KeepAlive`, launchd starts the server again whenever it exits, so `kill <pid>` just restarts it.
@@ -61,7 +65,11 @@ process is ignored.
 
 ## Logs
 
-stdout and stderr go to `<home>/logs/service.log`: `mifal service logs -f`.
+stdout and stderr go to `<home>/logs/service.log`: `mifal service logs -f`. The file is not rotated and grows
+without limit; truncate it (`: > <home>/logs/service.log`) when it gets big.
+
+If `status` says "blocked by pid N", another server (for example `dev.sh`) owns the home, so the agent's server exits
+at once and launchd keeps retrying. `mifal service logs` shows the refusal. Stop the other server.
 
 ## Uninstall
 

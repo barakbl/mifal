@@ -142,7 +142,34 @@ def test_status_not_running(env) -> None:
     svc.launchctl.agents.clear()
     out.clear()
     assert svc.status(fetch=lambda url: None) == 3
-    assert "not running" in out[0]
+    assert "stopped" in out[0] and "mifal service start" in out[0]
+
+
+def test_status_blocked_update(env) -> None:
+    svc, out = env
+    svc.install("127.0.0.1", 8765)
+    out.clear()
+    svc.status(fetch=lambda url: {"status": "blocked", "reason": "dirty tree"} if "update" in url else {"version": "1"})
+    assert any("self-update: blocked (dirty tree)" in line for line in out)
+
+
+def test_install_retries_bootstrap(env) -> None:
+    svc, out = env
+    svc.sleep = lambda s: None
+    svc.install("127.0.0.1", 8765)
+    real = svc.launchctl.bootstrap
+    fails = [2]
+
+    def flaky(plist):
+        if fails[0]:
+            fails[0] -= 1
+            raise service.ServiceError("Input/output error")
+        real(plist)
+
+    svc.launchctl.bootstrap = flaky
+    assert svc.install("127.0.0.1", 9000) == 0
+    assert any("restarting the server" in line for line in out)
+    assert svc.launchctl.loaded(svc.label)
 
 
 def test_logs_tail(env) -> None:
