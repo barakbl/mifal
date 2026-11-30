@@ -71,7 +71,7 @@ class LabelReconciler:
 
     async def run(
         self, gh: GitHub, issues: list[GhIssue], active: dict[str, tuple[WorkflowMeta, WorkflowVersion]],
-        claims: list[ClaimRequest], trigger_removed: list[int],
+        claims: list[ClaimRequest], trigger_removed: list[int], trigger_added: list[int] | None = None,
     ) -> None:
         """One pass. A failing issue is logged and retried by the next pass; it never fails the sync."""
         handled: set[int] = set()
@@ -82,6 +82,10 @@ class LabelReconciler:
             if number not in handled and self.sync._may_touch(number):
                 handled.add(number)
                 await self._guarded(number, self._trigger_removed, number)
+        for number in trigger_added or []:
+            if number not in handled and self.sync._may_touch(number):
+                handled.add(number)
+                await self._guarded(number, self._trigger_added, gh, number)
         by_number = {i.number: i for i in issues}
         locked = load_settings(self.rt.project).labels_locked
         node = load_settings(self.rt.project).node_name
@@ -164,6 +168,28 @@ class LabelReconciler:
             return False  # a started run already lost its trigger label (`labels.on_start`)
         await rt.move_issue(number, MoveIssueRequest(to="backlog"))
         self._event(number, "Label `mifal:ready` removed on GitHub: applied (queued run cancelled, back to Backlog)", run=latest)
+        return True
+
+    async def _trigger_added(self, gh: GitHub, number: int) -> bool:
+        """`mifal:ready` was added on GitHub while a run is active: the same as a refused move (`run_active`). A queued
+        run is a legitimate Ready card, so its label stays."""
+        rt = self.rt
+        latest = rt.index.latest_for_issue(number)
+        if latest is None or latest.kind not in _RUN_KINDS or latest.status not in ("running", "waiting", "interrupted"):
+            return False
+        with Session(rt.engine) as s:
+            row = s.get(IssueRow, number)
+            owner = row.workflow_id if row is not None else None
+        if owner is None:
+            return False
+        trigger = next((trigger_label(v.graph) for wid, (_, v) in rt.active_graphs().items() if wid == owner), None)
+        if trigger is None:
+            return False
+        await asyncio.to_thread(gh.remove_labels, number, [trigger])
+        self._patch_cache(number, [trigger], [])
+        message = f"#{number} is {latest.status}. It goes back to Ready on its own if it fails."
+        self._event(number, f"Label `{trigger}` added on GitHub: reverted ({message[:-len(' It goes back to Ready on its own if it fails.')]})", run=latest, type="label.reverted")
+        await self._comment(gh, number, f"{message} The `{trigger}` label was removed.", f"-{trigger}")
         return True
 
     # ---- output labels ----------------------------------------------------------------------------------
@@ -266,14 +292,16 @@ class LabelReconciler:
             s.add(row)
             s.commit()
 
-    def _event(self, number: int, message: str, *, run: RunRecord | None = None, **data: object) -> None:
+    def _event(
+        self, number: int, message: str, *, run: RunRecord | None = None, type: str = "label.request", **data: object,
+    ) -> None:
         """A timeline event on the run (the latest one, or `run`); an issue without runs only gets a log line."""
         message = message.replace("`", "")  # the timeline shows plain text, not markdown
         record = run or self.rt.index.latest_for_issue(number)
         if record is None:
             log.info("#%s: %s", number, message)
             return
-        append_event(self.rt.paths, record.ticket, record.seq, "label.request", message, **data)
+        append_event(self.rt.paths, record.ticket, record.seq, type, message, **data)
         self.rt.bus.run(record.ticket, record.seq)
 
     async def _comment(self, gh: GitHub, number: int, text: str, sig: str) -> None:

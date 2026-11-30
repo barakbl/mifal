@@ -123,7 +123,8 @@ first 2 KB with `truncated: true, blob: "blobs/<n>.txt", bytes: <full size>`.
   *output*: each sync puts them back to what the latest run says (one add + one remove call at most; closed issues are
   left alone). A reverted claim edit gets one comment starting `<!-- mifal:label-reverted -->`; status-label corrections are
   commented only when `labels_locked` is on, and are applied when the same difference shows on two syncs in a row.
-  Every revert gets a `label.request` event on the run. `runtime.labels_locked` ("Only mifal changes labels") makes the revert strict. A run that ends up on a
+  A trigger added while a run is active is removed again (event `label.reverted`). Which moves are allowed, the 409
+  codes and `expect`: docs/workflows.md "Moving cards". Every revert gets a `label.request` event on the run. `runtime.labels_locked` ("Only mifal changes labels") makes the revert strict. A run that ends up on a
   re-run of a finished ticket starts on a fresh `mifal/issue-<n>` branch from the base branch.
 - **Status comment**: one comment per run, created at run start and edited (debounced to ≥ 5 s) as steps finish.
   First line is the marker `<!-- mifal:run <ticket>/<seq> -->`. Content: title "🏭 mifal run <seq> · <status>",
@@ -341,7 +342,7 @@ lists the factory name and every file written. UI: first open with no active fac
 | `GET /api/board` | | `Board` |
 | `POST /api/sync` | | `RuntimeStatus` (after the sync finishes) |
 | `GET /api/issues/{n}` | | `IssueDetail` (live from GitHub, cached fallback) |
-| `POST /api/issues/{n}/move` | `MoveIssueRequest` | `Board` — `to: "ready"` adds the trigger label (and orders before `before`), `"backlog"` removes it and cancels any active run; `409` with a how-to-fix message when no GitHub repository is configured |
+| `POST /api/issues/{n}/move` | `MoveIssueRequest` | `Board` — `to: "ready"` adds the trigger label (and orders before `before`), `"backlog"` removes it and cancels any active run; `409` with a how-to-fix message when no GitHub repository is configured; `expect {column, run_seq}` refuses a stale board; 409 codes `run_active`, `not_in_ready`, `not_failed`, `stale` (docs/workflows.md "Moving cards") |
 | `POST /api/issues/{n}/cancel` | | `RunSummary` |
 | `POST /api/issues/{n}/retry` | `RetryRequest` | `RunSummary` of the new queued run |
 | `POST /api/issues/{n}/rerun-reviews` | | `RunSummary` of the new `review` run; `409` with the reason (see "Rerun reviews") |
@@ -390,9 +391,9 @@ Computed on the server (`mifal/board.py`) from the active factory:
   edge), `branches` (for group columns: every node with ✓/●/✕/pending + verdict), error reason, PR link.
 
 **UI** (`/`): horizontal columns (desktop) with sticky headers and counts; Backlog has search + label/assignee
-filters; drag & drop (`@dnd-kit`): Backlog ⇄ Ready, reorder within Ready, any in-flow card → Backlog (confirm:
-"Cancel the run?"), Failed → Ready (= retry from scratch). Every drag action also exists in the card's menu (and
-keyboard). Mobile: a scrollable row of column chips with counts + one column at a time (swipe). Live via SSE.
+filters; drag & drop (`@dnd-kit`): Backlog → Ready, reorder within Ready, Failed → Ready (= retry from scratch). No
+drag to Backlog: use the card menu's Return to backlog (confirm only when it cancels a run; see docs/workflows.md
+"Moving cards"). Every other drag action also exists in the card's menu (and keyboard). Mobile: a scrollable row of column chips with counts + one column at a time (swipe). Live via SSE.
 Header: Board · Factories · Settings nav (mobile: bottom tab bar) and a runtime pill (● Running · 2 active /
 ❚❚ Paused / ◐ External / ⚠ Setup needed) whose popover shows the active factory, repo, last sync, Sync now,
 Pause/Resume.

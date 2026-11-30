@@ -11,7 +11,7 @@ import type { Board, BoardCard, BoardColumn as ColumnT } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { IssueCardView } from './IssueCard'
 import { useBoardCtx } from './context'
-import { canDropOn, filterActiveCount, filterOptions, isDraggable, type BacklogFilter } from './lib'
+import { canDropOn, dropRefusal, filterActiveCount, filterOptions, isDraggable, type BacklogFilter } from './lib'
 
 // ---- drag state shared with columns (changes while dragging, so it is a separate context) ----------------------
 export interface DragState {
@@ -189,7 +189,9 @@ export const BoardColumnView = memo(function BoardColumnView({
   const Icon = look.icon
   const { setNodeRef, isOver } = useDroppable({ id: `col:${column.id}`, data: { type: 'column', id: column.id }, disabled: !ctx.dnd })
   const dragging = drag.active !== null && drag.board !== null
-  const allowed = dragging ? canDropOn(drag.board!, drag.active!, column) : null
+  // Backlog is never a target (Return to backlog is a card action): it shows no highlight and no hint while dragging
+  const allowed = dragging && column.kind !== 'backlog' ? canDropOn(drag.board!, drag.active!, column) : null
+  const refusal = allowed === false ? dropRefusal(drag.board!, drag.active!, column) : null
   const hover = isOver || drag.hint?.column === column.id
   const isBacklog = column.kind === 'backlog'
   const filtered = isBacklog && !!filter && (filter.query !== '' || filterActiveCount(filter) > 0)
@@ -242,9 +244,9 @@ export const BoardColumnView = memo(function BoardColumnView({
       </div>
 
       {allowed === false && isOver && (
-        <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-destructive px-2.5 py-1 text-xs font-medium text-white shadow">
-            <BanIcon className="size-3.5" /> Can’t drop here
+        <div role="status" data-testid={`refusal-${column.id}`} className="pointer-events-none absolute inset-x-2 bottom-3 flex justify-center">
+          <span className="inline-flex max-w-full items-center gap-1.5 rounded-xl bg-destructive px-2.5 py-1 text-center text-xs font-medium text-white shadow">
+            <BanIcon className="size-3.5" /> {refusal ?? 'Can’t drop here'}
           </span>
         </div>
       )}

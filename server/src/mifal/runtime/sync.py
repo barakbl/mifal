@@ -81,6 +81,8 @@ class Syncer:
         #: hand edits of mifal labels seen by the last `_upsert`, for the `LabelReconciler` (docs/workflows.md §4)
         self._claim_requests: list[ClaimRequest] = []
         self._trigger_removed: list[int] = []
+        #: issues whose trigger label was added on GitHub (not in the cached labels): reverted while a run is active
+        self._trigger_added: list[int] = []
         self._labels = LabelReconciler(self)
 
     def _may_touch(self, number: int) -> bool:
@@ -108,7 +110,7 @@ class Syncer:
         for number, workflow_id in claim_adds:
             if self._may_touch(number):
                 await self._label_claim(gh, number, workflow_id)
-        await self._labels.run(gh, issues, active, self._claim_requests, self._trigger_removed)
+        await self._labels.run(gh, issues, active, self._claim_requests, self._trigger_removed, self._trigger_added)
         if active:
             await self._queue_ready(gh, issues, active)
             await self._queue_feedback(gh, active)
@@ -230,7 +232,7 @@ class Syncer:
         default = pick_default_workflow(self.rt.project, [m for m, _ in active.values()])
         known = self.rt.store.ids()
         to_label: list[tuple[int, str]] = []
-        self._claim_requests, self._trigger_removed = [], []
+        self._claim_requests, self._trigger_removed, self._trigger_added = [], [], []
         locked = load_settings(self.rt.project).labels_locked
         with Session(self.rt.engine) as s:
             rows = {r.number: r for r in s.exec(select(IssueRow)).all()}
@@ -267,6 +269,8 @@ class Syncer:
                     ready = owner in active and triggers[owner] in labels
                     if owner in active and before is not None and triggers[owner] in before and triggers[owner] not in labels:
                         self._trigger_removed.append(issue.number)  # taken out of Ready on GitHub: a request to unqueue
+                    if owner in active and before is not None and triggers[owner] in labels and triggers[owner] not in before:
+                        self._trigger_added.append(issue.number)  # put in Ready on GitHub: refused while a run is active
                 else:
                     candidates = [wid for wid, trig in triggers.items() if trig in labels]
                     chosen = candidates[0] if len(candidates) == 1 else (default if default in candidates else None)

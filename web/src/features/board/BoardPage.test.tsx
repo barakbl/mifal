@@ -131,7 +131,7 @@ describe('BoardPage', () => {
     setup(b)
     await userEvent.click(await screen.findByTestId('card-menu-1'))
     await userEvent.click(await screen.findByTestId('action-send_ready'))
-    expect(m.moveIssue).toHaveBeenCalledWith('test', 1, { to: 'ready', workflow: 'default', before: null })
+    expect(m.moveIssue).toHaveBeenCalledWith('test', 1, { to: 'ready', workflow: 'default', before: null, expect: { column: 'backlog', run_seq: null } })
   })
 
   it('rolls back and toasts when the move fails', async () => {
@@ -151,6 +151,55 @@ describe('BoardPage', () => {
     expect(m.cancelIssue).not.toHaveBeenCalled()
     await userEvent.click(screen.getByTestId('cancel-confirm'))
     await waitFor(() => expect(m.cancelIssue).toHaveBeenCalledWith('test', 5))
+  })
+
+  it('Return to backlog confirms with the run and step, then returns', async () => {
+    m.moveIssue.mockResolvedValue(makeBoard())
+    setup(makeBoard())
+    await userEvent.click(await screen.findByTestId('card-menu-5'))
+    await userEvent.click(await screen.findByTestId('action-move_backlog'))
+    expect(await screen.findByTestId('cancel-dialog')).toHaveTextContent('This cancels run 1 of #5 (step Coder). Its branch and PR stay.')
+    expect(m.moveIssue).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByTestId('cancel-confirm'))
+    await waitFor(() => expect(m.moveIssue).toHaveBeenCalledWith('test', 5, { to: 'backlog' }))
+  })
+
+  it('Return to backlog of a card with no active run does not ask', async () => {
+    m.moveIssue.mockResolvedValue(makeBoard())
+    setup(makeBoard())
+    await userEvent.click(await screen.findByTestId('card-menu-4')) // Ready, no run
+    await userEvent.click(await screen.findByTestId('action-move_backlog'))
+    await waitFor(() => expect(m.moveIssue).toHaveBeenCalledWith('test', 4, { to: 'backlog' }))
+    expect(screen.queryByTestId('cancel-dialog')).not.toBeInTheDocument()
+  })
+
+  it('a stale move toasts what the card is now and refetches the board', async () => {
+    const { HttpError } = await import('@/lib/api/client')
+    const { toast } = await import('sonner')
+    const spy = vi.spyOn(toast, 'error').mockImplementation(() => 1)
+    const b = makeBoard()
+    const now = { ...b.cards.find((c) => c.number === 1)!, column: 'node:coder' }
+    m.moveIssue.mockRejectedValue(new HttpError(409, '#1 changed.', { detail: '#1 changed.', reason: 'stale', code: 'stale', card: now }))
+    setup(b)
+    await userEvent.click(await screen.findByTestId('card-menu-1'))
+    await userEvent.click(await screen.findByTestId('action-send_ready'))
+    await waitFor(() => expect(spy).toHaveBeenCalledWith('#1 changed (now Coder). Nothing was moved.'))
+    await waitFor(() => expect(m.getWorkflowBoard.mock.calls.length).toBeGreaterThan(1))
+    expect(within(screen.getByTestId('column-backlog')).getByTestId('card-1')).toBeInTheDocument()
+    spy.mockRestore()
+  })
+
+  it('a refused move shows the server message and refetches', async () => {
+    const { HttpError } = await import('@/lib/api/client')
+    const { toast } = await import('sonner')
+    const spy = vi.spyOn(toast, 'error').mockImplementation(() => 1)
+    const msg = '#1 is running. It goes back to Ready on its own if it fails.'
+    m.moveIssue.mockRejectedValue(new HttpError(409, msg, { detail: msg, reason: 'run_active', code: 'run_active' }))
+    setup(makeBoard())
+    await userEvent.click(await screen.findByTestId('card-menu-1'))
+    await userEvent.click(await screen.findByTestId('action-send_ready'))
+    await waitFor(() => expect(spy).toHaveBeenCalledWith(msg))
+    spy.mockRestore()
   })
 
   it('Rerun reviews asks first with the estimated cost, then reruns', async () => {
@@ -179,7 +228,7 @@ describe('BoardPage', () => {
     m.retryIssue.mockResolvedValue({})
     setup(makeBoard())
     await userEvent.click(await screen.findByTestId('retry-8'))
-    await waitFor(() => expect(m.retryIssue).toHaveBeenCalledWith('test', 8, { mode: 'scratch' }))
+    await waitFor(() => expect(m.retryIssue).toHaveBeenCalledWith('test', 8, expect.objectContaining({ mode: 'scratch', expect: expect.objectContaining({ column: 'failed' }) })))
   })
 
   it('clicking a card with a run opens the run sheet via ?run=', async () => {

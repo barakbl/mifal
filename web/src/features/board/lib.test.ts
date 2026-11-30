@@ -2,8 +2,8 @@ import type { BoardCard } from '@/lib/api/types'
 import { describe, expect, it } from 'vitest'
 import { card, makeBoard, run } from './fixtures'
 import {
-  applyBacklogFilter, availableActions, canDropOn, EMPTY_FILTER, failReason, filterOptions, groupCards, optimisticBacklog,
-  optimisticReady, planDrop,
+  applyBacklogFilter, availableActions, canDropOn, dropRefusal, EMPTY_FILTER, expectOf, failReason, filterOptions, groupCards,
+  optimisticBacklog, optimisticReady, planDrop, returnToBacklogConfirm,
 } from './lib'
 
 const board = makeBoard()
@@ -103,10 +103,11 @@ describe('planDrop / canDropOn', () => {
     expect(planDrop(board, byNum(4), col('ready'), byNum(4))).toBeNull()
     expect(planDrop(board, byNum(4), col('ready'), null)).toBeNull()
   })
-  it('in-flow → backlog needs confirmation; ready → backlog does not', () => {
-    expect(planDrop(board, byNum(5), col('backlog'), null)).toEqual({ type: 'backlog', confirm: true })
-    expect(planDrop(board, byNum(6), col('backlog'), null)).toEqual({ type: 'backlog', confirm: true })
-    expect(planDrop(board, byNum(4), col('backlog'), null)).toEqual({ type: 'backlog', confirm: false })
+  it('Backlog is never a drop target, from any column', () => {
+    for (const c of board.cards) {
+      expect(canDropOn(board, c, col('backlog'))).toBe(false)
+      expect(planDrop(board, c, col('backlog'), null)).toBeNull()
+    }
   })
   it('failed → ready is a retry; everything else is refused', () => {
     expect(planDrop(board, byNum(8), col('ready'), null)).toEqual({ type: 'retry' })
@@ -115,7 +116,27 @@ describe('planDrop / canDropOn', () => {
     expect(planDrop(board, byNum(5), col('node:tests'), null)).toBeNull()
     expect(canDropOn(board, byNum(1), col('done'))).toBe(false)
     expect(canDropOn(board, byNum(1), col('ready'))).toBe(true)
-    expect(canDropOn(board, byNum(5), col('backlog'))).toBe(true)
+    expect(canDropOn(board, byNum(5), col('backlog'))).toBe(false)
+  })
+  it('explains why a column refuses the card, and has no hint for Backlog', () => {
+    expect(dropRefusal(board, byNum(5), col('ready'))).toBe('Running: wait for it or cancel it')
+    expect(dropRefusal(board, byNum(5), col('done'))).toBe('Running: wait for it or cancel it')
+    expect(dropRefusal(board, byNum(5), col('backlog'))).toBeNull()
+    expect(dropRefusal(board, byNum(1), col('ready'))).toBeNull()
+    expect(dropRefusal(board, byNum(1), col('done'))).toBe('Cards move to Done on their own')
+    expect(dropRefusal(board, byNum(7), col('ready'))).toBe('Only Backlog and Failed cards go to Ready')
+  })
+  it('sends the card as the board shows it', () => {
+    expect(expectOf(byNum(1))).toEqual({ column: 'backlog', run_seq: null })
+    expect(expectOf(byNum(5))).toEqual({ column: 'node:coder', run_seq: 1 })
+    expect(expectOf(undefined)).toBeUndefined()
+  })
+  it('Return to backlog confirms only when it cancels a run', () => {
+    expect(returnToBacklogConfirm(byNum(5), col('node:coder'))).toBe('This cancels run 1 of #5 (step Coder). Its branch and PR stay.')
+    expect(returnToBacklogConfirm(byNum(3), col('ready'))).toBeNull() // queued in Ready: nothing started
+    expect(returnToBacklogConfirm(byNum(4), col('ready'))).toBeNull()
+    expect(returnToBacklogConfirm(byNum(8), col('failed'))).toBeNull()
+    expect(returnToBacklogConfirm(byNum(1), col('backlog'))).toBeNull()
   })
 })
 

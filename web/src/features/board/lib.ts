@@ -164,7 +164,6 @@ export function availableActions(card: BoardCard, column: BoardColumn | undefine
 
 export type DropPlan =
   | { type: 'ready'; before: number | null; reorder: boolean }
-  | { type: 'backlog'; confirm: boolean }
   | { type: 'retry' }
 
 /**
@@ -202,26 +201,56 @@ export function planDrop(
     }
     return { type: 'ready', before, reorder: from.kind === 'ready' }
   }
-  if (target.kind === 'backlog') {
-    if (from.kind === 'ready') return { type: 'backlog', confirm: false }
-    if (isFlowColumn(from)) return { type: 'backlog', confirm: true }
-    return null
-  }
-  return null
+  return null // Backlog is never a drop target: "Return to backlog" is a card action
 }
 
-/** Can the card be dropped onto the `target` column at all? (drives the drop affordance) */
 /** Cards of the Review column are runtime-driven: they can't be dragged out (answer them or use the menu). */
 export function isDraggable(column: Pick<BoardColumn, 'kind'> | undefined): boolean {
   return column?.kind !== 'review' && column?.kind !== 'deploying' && column?.kind !== 'verifying'
 }
 
+/** Can the card be dropped onto the `target` column at all? (drives the drop affordance). Only Ready is a target:
+ * start (from Backlog), reorder (inside Ready) and retry (from Failed). Backlog never is. */
 export function canDropOn(board: Board, card: BoardCard, target: BoardColumn): boolean {
   const from = board.columns.find((c) => c.id === card.column)
   if (!from) return false
   if (target.kind === 'ready') return from.kind === 'backlog' || from.kind === 'ready' || from.kind === 'failed'
-  if (target.kind === 'backlog') return from.kind === 'ready' || isFlowColumn(from)
   return false
+}
+
+const ACTIVE_RUN = ['queued', 'running', 'waiting', 'interrupted']
+
+/** The card has a run that is queued, running, waiting or interrupted. */
+export function hasActiveRun(card: BoardCard): boolean {
+  return !!card.run && ACTIVE_RUN.includes(card.run.status)
+}
+
+const STATUS_WORD: Record<string, string> = { queued: 'Queued', running: 'Running', waiting: 'Waiting', interrupted: 'Interrupted' }
+
+/** Why the `target` column refuses the dragged card, for the hover hint (null = it accepts it). Backlog has no hint:
+ * it is not a drop target at all. */
+export function dropRefusal(board: Board, card: BoardCard, target: BoardColumn): string | null {
+  if (target.kind === 'backlog' || canDropOn(board, card, target)) return null
+  const from = board.columns.find((c) => c.id === card.column)
+  if (target.id === card.column) return `Already in ${target.title}`
+  if (card.run && ACTIVE_RUN.includes(card.run.status) && from?.kind !== 'ready') {
+    return `${STATUS_WORD[card.run.status]}: wait for it or cancel it`
+  }
+  if (target.kind === 'ready') return 'Only Backlog and Failed cards go to Ready'
+  return `Cards move to ${target.title} on their own`
+}
+
+/** The card as the board shows it, sent as `expect` so the server can refuse a stale board. */
+export function expectOf(card: BoardCard | undefined): { column: string; run_seq: number | null } | undefined {
+  return card ? { column: card.column, run_seq: card.run?.seq ?? null } : undefined
+}
+
+/** The confirm text of "Return to backlog": null when nothing running is cancelled (no run, a queued Ready card, a
+ * finished or failed run). */
+export function returnToBacklogConfirm(card: BoardCard, column: Pick<BoardColumn, 'kind'> | undefined): string | null {
+  if (!card.run || !hasActiveRun(card) || column?.kind === 'ready') return null
+  const step = card.run.current[0]
+  return `This cancels run ${card.run.seq} of #${card.number}${step ? ` (step ${step})` : ''}. Its branch and PR stay.`
 }
 
 // ---- optimistic updates --------------------------------------------------------------------

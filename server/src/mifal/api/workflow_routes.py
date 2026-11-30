@@ -84,7 +84,7 @@ from ..workflows import (
     WorkflowStore,
 )
 from .deps import ApiError, ctx_of, get_hub, resolve_ctx
-from .runtime_routes import _runtime, issue_error_response
+from .runtime_routes import _runtime, issue_error_response, refuse_stale
 
 WorkflowParam = Annotated[str, PathParam(pattern=WORKFLOW_ID_PATTERN)]
 VersionParam = Annotated[int, PathParam(ge=1)]
@@ -522,6 +522,8 @@ async def move_issue(number: IssueParam, body: MoveIssueRequest, request: Reques
         raise HTTPException(422, "moving to ready needs a workflow")
     if body.workflow is not None and not ctx.workflows.exists(body.workflow):
         raise HTTPException(404, f"workflow {body.workflow!r} not found")
+    if body.expect is not None and body.workflow is not None and body.to == "ready":
+        await refuse_stale(ctx, runtime, number, body.workflow, body.expect)
     try:
         board_wf = await runtime.move_issue(number, body)
     except Exception as exc:  # noqa: BLE001 - mapped below, re-raised when unknown

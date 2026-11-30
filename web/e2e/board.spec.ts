@@ -103,7 +103,7 @@ test.describe('board (desktop)', () => {
     expect(moves[0]).toEqual({ to: 'ready', workflow: 'default', before: 2 })
   })
 
-  test('moving an in-flow card to Backlog asks to cancel the run first', async ({ page }) => {
+  test('Return to backlog of an in-flow card asks first, and dragging to Backlog does nothing', async ({ page }) => {
     let nodeCol = ''
     await mockBoard(page, (b) => {
       nodeCol = b.columns.find((c) => c.kind === 'node')!.id
@@ -134,10 +134,32 @@ test.describe('board (desktop)', () => {
     await expect.poll(() => calls.length).toBe(1)
     await expect(page.getByTestId('cancel-dialog')).toBeHidden()
 
-    // dragging it to Backlog asks too
+    // there is no drag to Backlog: nothing is asked and nothing is sent
+    await page.route('**/api/repos/alpha/issues/2/move', async (route) => {
+      calls.push('move')
+      await route.abort()
+    })
     await dragTo(page, c, page.getByTestId('column-backlog'))
-    await expect(page.getByTestId('cancel-dialog')).toContainText('Cancel the run for #2?')
-    await page.getByRole('button', { name: 'Keep running' }).click()
+    await page.waitForTimeout(300)
+    await expect(page.getByTestId('cancel-dialog')).toBeHidden()
+    expect(calls).not.toContain('move')
+    await expect(c).toHaveAttribute('data-column', /node:/)
+  })
+
+  test('a drag from a stale board is refused by the server and the card does not move', async ({ page }) => {
+    // the board shows #3 in Backlog, but the server knows better: the move carries the column the page believed
+    await page.route('**/api/repos/alpha/issues/3/move', async (route) => {
+      const body = route.request().postDataJSON()
+      await route.continue({ postData: JSON.stringify({ ...body, expect: { column: 'node:gone', run_seq: 7 } }) })
+    })
+    await page.goto(wp())
+    const c = card(page, 3)
+    await expect(c).toHaveAttribute('data-column', 'backlog')
+    await dragTo(page, c, page.getByTestId('column-ready'))
+    await expect(page.getByText(/Nothing was moved/)).toBeVisible()
+    await expect(c).toHaveAttribute('data-column', 'backlog')
+    const board = await (await page.request.get(`${api()}/workflows/default/board`)).json()
+    expect(board.cards.find((x: { number: number }) => x.number === 3).column).toBe('backlog')
   })
 
   test('runtime pill popover: Pause then Resume', async ({ page }) => {

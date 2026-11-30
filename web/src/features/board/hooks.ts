@@ -2,11 +2,11 @@ import { useCallback, useMemo } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router'
 import { toast } from 'sonner'
-import { claimOwner, conflictReason } from '@/features/workflows/hooks'
+import { claimOwner, conflictReason, errorBody } from '@/features/workflows/hooks'
 import { api, qk } from '@/lib/api/client'
-import type { Board, RunSummary } from '@/lib/api/types'
+import type { Board, BoardCard, RunSummary } from '@/lib/api/types'
 import { useRepoId, workflowBoardPath } from '@/lib/repo'
-import { optimisticBacklog, optimisticReady, optimisticRemove } from './lib'
+import { expectOf, optimisticBacklog, optimisticReady, optimisticRemove } from './lib'
 
 /** The board of one workflow, live via SSE `board` events with a 30 s poll as a fallback. */
 export function useBoard(workflow: string, enabled = true) {
@@ -69,6 +69,15 @@ export function useBoardActions(workflow: string): BoardActions {
             description: owner ? `It is claimed by “${owner}”. Move it to this workflow first.` : 'Move it to this workflow first.',
             action: owner ? { label: 'Open board', onClick: () => navigate(workflowBoardPath(repo, owner)) } : undefined,
           })
+        } else if (reason === 'stale') {
+          // the board was behind: show what the card is now and refetch
+          const card = errorBody(e).card as BoardCard | null | undefined
+          const col = card ? prev?.columns.find((c) => c.id === card.column)?.title : undefined
+          toast.error(`#${n} changed${col ? ` (now ${col})` : ''}. Nothing was moved.`)
+          void qc.invalidateQueries({ queryKey: key })
+        } else if (reason === 'run_active' || reason === 'not_in_ready' || reason === 'not_failed') {
+          toast.error(e instanceof Error ? e.message : failTitle)
+          void qc.invalidateQueries({ queryKey: key })
         } else if (reason === 'workflow_inactive') {
           toast.error('This workflow is inactive', { description: 'Activate a version on the Workflows page first.' })
         } else {
@@ -86,8 +95,10 @@ export function useBoardActions(workflow: string): BoardActions {
 
   return useMemo<BoardActions>(
     () => ({
-      sendToReady: (n, before = null) =>
-        optimistic(n, (b) => optimisticReady(b, n, before), () => api.moveIssue(repo, n, { to: 'ready', workflow, before }), `Could not send #${n} to Ready`),
+      sendToReady: (n, before = null) => {
+        const expect = expectOf(qc.getQueryData<Board>(key)?.cards.find((c) => c.number === n))
+        return optimistic(n, (b) => optimisticReady(b, n, before), () => api.moveIssue(repo, n, { to: 'ready', workflow, before, expect }), `Could not send #${n} to Ready`)
+      },
       moveToBacklog: (n) =>
         optimistic(n, (b) => optimisticBacklog(b, n), () => api.moveIssue(repo, n, { to: 'backlog' }), `Could not return #${n} to the backlog`),
       claimTo: (n, to, name) =>
@@ -100,14 +111,18 @@ export function useBoardActions(workflow: string): BoardActions {
         ),
       cancelRun: (n) =>
         optimistic(n, null, () => api.cancelIssue(repo, n), `Could not cancel the run for #${n}`, `Cancelling the run for #${n}`),
-      retry: (n, mode) =>
-        optimistic(
+      retry: (n, mode) => {
+        const card = qc.getQueryData<Board>(key)?.cards.find((c) => c.number === n)
+        // a card in Failed is retried from the board: the server refuses it when the card changed meanwhile
+        const expect = card?.column === 'failed' ? expectOf(card) : undefined
+        return optimistic(
           n,
           mode === 'scratch' ? (b) => optimisticReady(b, n, null) : null,
-          () => api.retryIssue(repo, n, { mode }),
+          () => api.retryIssue(repo, n, expect ? { mode, workflow, expect } : { mode }),
           `Could not retry #${n}`,
           mode === 'resume' ? `Resuming #${n} from the failed step` : `Retrying #${n} from scratch`,
-        ),
+        )
+      },
       closeFailed: (n, reason) =>
         optimistic(n, (b) => optimisticRemove(b, n), () => api.closeFailed(repo, n, reason), `Could not close #${n}`, `Closed #${n}`),
       rerunReviews: (n) =>
@@ -123,6 +138,6 @@ export function useBoardActions(workflow: string): BoardActions {
             : `#${n} is no longer marked as reviewed`,
         ),
     }),
-    [optimistic, repo, workflow],
+    [optimistic, qc, key, repo, workflow],
   )
 }
