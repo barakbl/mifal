@@ -775,8 +775,9 @@ def test_no_check_ever_starts_the_stage_fails_after_the_idle_limit(live, waits, 
     outcome_of(live, 88)
     assert eventually(lambda: stage_of(live, 88).get("steps"), seen=lambda: stage_of(live, 88))
     gh, real = fake(live), fake(live).get_pr
-    gh.set_checks(sha_of(live, pr), [])  # nothing is running any more, and GitHub still does not say mergeable
+    # GitHub does not say mergeable yet: patch this first, or the stage can read the empty checks with a computed state
     monkeypatch.setattr(gh, "get_pr", lambda n: real(n).model_copy(update={"mergeable": None}))
+    gh.set_checks(sha_of(live, pr), [])  # nothing is running any more
     wait_for_stages(live)
     assert merge_manager.merge_states(ctx_of(live).engine)[88] == "merge_failed"
     assert stage_of(live, 88)["category"] == "timeout" and not stage_of(live, 88)["waiting"]
