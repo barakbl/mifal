@@ -108,6 +108,15 @@ class GitCli:
     def rev_parse(self, ref: str, cwd: Path | None = None) -> str:
         return self._out(["rev-parse", "--verify", f"{ref}^{{commit}}"], cwd=cwd).strip()
 
+    def is_ancestor(self, old: str, new: str, cwd: Path | None = None) -> bool:
+        """True when `old` is `new` or one of its ancestors (the push built on `old`)."""
+        return self._run(["merge-base", "--is-ancestor", old, new], cwd=cwd, check=False).returncode == 0
+
+    def save_ref(self, sha: str, ref: str) -> None:
+        """Keep `sha` at `ref` locally and on origin (refs/mifal/replaced/...). The ref is new: no force needed."""
+        self._run(["update-ref", ref, sha])
+        self._run(["push", "origin", f"{sha}:{ref}"])
+
     def remote_branch_exists(self, branch: str) -> bool:
         return bool(self._out(["ls-remote", "--heads", "origin", branch]).strip())
 

@@ -53,6 +53,7 @@ from ..schemas import (
     ReviewDepth,
     ReviewNode,
     RunError,
+    ReplacedPr,
     RunRecord,
     RuntimeSettings,
     SetupRecord,
@@ -537,15 +538,50 @@ class RunExecutor:
 
     # ---- run start -------------------------------------------------------------------------
 
-    def _wants_reset(self) -> bool:
+    def _reset_request(self) -> tuple[bool, bool]:
+        """(reset, replace_ok) from the `run.created` event: a reset was asked for, and a person confirmed that it
+        may replace the work on an open PR."""
         try:
             for line in self.paths.events(self.record.ticket, self.record.seq).read_text(encoding="utf-8").splitlines():
                 ev = json.loads(line)
                 if ev.get("type") == "run.created":
-                    return bool(ev.get("data", {}).get("reset"))
+                    data = ev.get("data", {})
+                    return bool(data.get("reset")), bool(data.get("replace_ok"))
         except (OSError, ValueError):
             pass
-        return False
+        return False, False
+
+    async def _decide_reset(self, git: Any, hub: Any, branch: str) -> bool:
+        """Whether this run resets its branch. Only a person's confirmed start may reset a branch that has an open
+        PR (the old head is kept at `refs/mifal/replaced/<n>-<seq>` and the PR gets a comment first); sync and every
+        other path continue on the branch. A PR lookup that fails also continues: never reset without knowing."""
+        reset, replace_ok = self._reset_request()
+        r = self.record
+        if not reset or r.kind != "issue" or r.issue is None:
+            return reset
+        try:
+            pr = await self._gh(hub.find_pr, branch)
+        except RunFailure as exc:
+            self._event("warning", f"Could not look up the PR of {branch} ({exc}): continuing on the branch instead of resetting it")
+            return False
+        if pr is None or pr.state != "open":
+            return True
+        if not replace_ok:
+            self._event(
+                "info", f"PR #{pr.number} is open on {branch}: continuing on the branch instead of resetting it",
+            )
+            return False
+        ref = f"refs/mifal/replaced/{r.issue.number}-{r.seq}"
+        await self._git(git.fetch, branch)
+        old = await self._git(git.rev_parse, f"origin/{branch}")
+        await self._git(git.save_ref, old, ref)  # never reset without the ref
+        await self._gh(
+            hub.create_comment, pr.number,
+            f"mifal run {r.seq} replaces the work on this PR. The previous head `{old[:7]}` is kept at `{ref}`.",
+        )
+        r.replaced = ReplacedPr(pr=pr.number, old_head=old, ref=ref)
+        self._event("info", f"Replacing the work on PR #{pr.number}: its head {old[:7]} is kept at {ref}")
+        return True
 
     async def _merge_base_in(self, git: Any, branch: str, base: str) -> None:
         """Conflict run: bring the PR branch up to date, then merge the base into it. Conflict markers stay in the
@@ -624,7 +660,14 @@ class RunExecutor:
                     else:
                         r.base_sha = r.stack_base_sha
                 r.branch = branch
-                await self._git(git.ensure_worktree, self.worktree, branch, f"origin/{base}", self._wants_reset())
+                reset = await self._decide_reset(git, gh, branch)
+                r.discarded = reset
+                await self._git(git.ensure_worktree, self.worktree, branch, f"origin/{base}", reset)
+                if not reset and not stacked and r.kind == "issue":
+                    try:  # continuing on an existing branch: its diff starts where it left the base, not at today's base
+                        r.base_sha = await self._git(git.merge_base, f"origin/{base}", "HEAD", self.worktree)
+                    except RunFailure as exc:
+                        log.info("could not find the merge base of %s: %s", branch, exc)
                 if r.kind == "feedback" and r.feedback is not None and r.feedback.kind == "conflict":
                     await self._merge_base_in(git, branch, base)
             r.worktree = self.worktree.relative_to(self.env.project.root).as_posix()
@@ -1550,6 +1593,7 @@ class RunExecutor:
         review_diff = await self._review_diff() if role == "reviewer" else ""
         if stat is None and (role == "reviewer" or (role == "coder" and reason)):
             stat = await self._diff_stat()
+        branch_stat = stat if stat is not None else (await self._diff_stat() if role in ("planner", "coder") else None)
         brain_ctx: dict[str, Any] = self._brain_context(self._relevance_text([n for n, _, _ in stat or []]))
         curl = role == "reviewer" and node.allow_curl  # read-only web access, honoured only for reviewers
         tools = tools_for(role, meta, allow_curl=curl, brain=bool(brain_ctx["brain_vault"]))
@@ -1569,7 +1613,7 @@ class RunExecutor:
             issue_change=self._step_change.pop(step.id, ""), findings=findings, feedback=self._feedback_brief(),
             planner_options=options, research_left=research_left, max_research=max_research, plan_path=plan_path,
             review_diff=review_diff, previous_findings=self._previous_findings(step) if role == "reviewer" else [],
-            failure_notes=failure_notes, **plan_ctx, **brain_ctx,
+            failure_notes=failure_notes, branch_stat=branch_stat, **plan_ctx, **brain_ctx,
         ))
         reviewer = role == "reviewer"
         schema = VERDICT_SCHEMA if reviewer else planner_schema(options, max_research) if planner and options else None

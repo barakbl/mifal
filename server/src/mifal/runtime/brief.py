@@ -86,6 +86,8 @@ class BriefContext:
     failure_notes: list[tuple[str, str]] = field(default_factory=list)
     #: reviewers: the full `git diff <base>..HEAD` of the change ("" = not available; the step says how to read it)
     review_diff: str = ""
+    #: planner and coder steps: [(path, added, deleted)] of the branch against the base as it is now (None = unknown)
+    branch_stat: list[tuple[str, int, int]] | None = None
     #: reviewers, second and later rounds: this reviewer's findings from its previous round
     previous_findings: list[Finding] = field(default_factory=list)
     #: issue #120 (planner steps): the ticket form's "Behind a toggle" value (auto, yes, no)
@@ -508,11 +510,14 @@ def _tail(text: str, limit: int) -> str:
     return "… (truncated)\n" + raw[-limit:].decode("utf-8", errors="ignore")
 
 
-def _issue_section(issue: GhIssueDetail | None) -> str:
+def _issue_section(issue: GhIssueDetail | None, discarded: bool = False) -> str:
     if issue is None:
         return ""
     parts = [f"# Issue #{issue.number}: {issue.title}", "", _cap(issue.body, _ISSUE_BODY_CAP) or "_(no description)_"]
-    comments = issue.comments[-_MAX_COMMENTS:]
+    all_comments = issue.comments
+    if discarded:  # the status comments of earlier runs ("run 1 succeeded, PR #3") describe work the branch no longer has
+        all_comments = [c for c in all_comments if not c.body.lstrip().startswith("<!-- mifal:run")]
+    comments = all_comments[-_MAX_COMMENTS:]
     if comments:
         parts += ["", f"## Comments ({len(comments)} latest)"]
         for c in comments:
@@ -620,7 +625,39 @@ def _review_text(step: StepRecord) -> str:
     return f"Reviewed by the person. Note: {note or '(none)'}\n\n{_cap(render_review_md(r, None), _OUTPUT_CAP)}".strip()
 
 
+def _worktree_section(ctx: BriefContext) -> str:
+    """Planner and Coder briefs: what the worktree really holds, so earlier runs' work is not taken for granted."""
+    if ctx.role not in ("planner", "coder"):
+        return ""
+    base = ctx.run.base_branch or "the base branch"
+    lines = [
+        "## The worktree",
+        "",
+        "Check the worktree (`git status`, `git log --oneline "
+        f"{ctx.run.base_sha or 'BASE'}..HEAD`, `git diff {ctx.run.base_sha or 'BASE'} --stat`) before you claim that "
+        "earlier work is present. Comments, notes and earlier runs below may describe work or PRs that this branch "
+        "does not contain.",
+    ]
+    if ctx.run.discarded:
+        lines += [
+            "",
+            f"The earlier work on this issue was discarded: the branch starts from `{base}` again. Do not assume "
+            "anything from an earlier run (or its PR) is in the worktree.",
+        ]
+    if ctx.branch_stat is not None:
+        lines += ["", f"The branch's real diff against `{base}` right now:"]
+        if not ctx.branch_stat:
+            lines.append(f"(empty: the branch is at `{base}`)")
+        else:
+            lines += [f"- `{name}` (+{added} -{deleted})" for name, added, deleted in ctx.branch_stat[:60]]
+            if len(ctx.branch_stat) > 60:
+                lines.append(f"- …and {len(ctx.branch_stat) - 60} more file(s)")
+    return "\n".join(lines)
+
+
 def _progress(ctx: BriefContext) -> list[tuple[str, str]]:
+    if ctx.run.discarded and ctx.run.resume_of is not None:
+        return []  # a reset run does not carry the steps of the run whose work was thrown away
     latest: dict[str, StepRecord] = {}
     for s in sorted(ctx.run.steps, key=lambda s: s.index):
         finished = s.status == "succeeded" or (s.status == "failed" and s.outcome is not None and s.error is None)
@@ -821,7 +858,10 @@ def build_brief(ctx: BriefContext) -> Brief:
         role=ctx.role, hub=ctx.brain_hub, menu=ctx.brain_menu, vault=ctx.brain_vault, repo=ctx.brain_repo,
         search=ctx.brain_search,
     )
-    head = [x for x in (_issue_section(ctx.issue), _issue_changed_section(ctx.issue_change), _repo_context(ctx.project), brain) if x]
+    head = [x for x in (
+        _issue_section(ctx.issue, ctx.run.discarded), _issue_changed_section(ctx.issue_change), _worktree_section(ctx),
+        _repo_context(ctx.project), brain,
+    ) if x]
     change = (
         review_diff_section(ctx.review_diff, ctx.run.base_sha or "HEAD~1") if ctx.role == "reviewer" else ""
     )

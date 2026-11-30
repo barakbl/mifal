@@ -30,6 +30,7 @@ import { BoardSkeleton } from './BoardSkeleton'
 import { BoardToolbar } from './BoardToolbar'
 import { BoardCtx, type BoardCtxValue, type PendingConfirm } from './context'
 import { useBoard, useBoardActions } from './hooks'
+import { ReplaceDialog } from './ReplaceDialog'
 import { useRetryMerge } from './merge'
 import { CloseTaskDialog } from './CloseTaskDialog'
 import { IssueCardView } from './IssueCard'
@@ -183,7 +184,9 @@ function BoardScreen({ workflow }: { workflow: string }) {
   // the board says the workflow is inactive/unknown (409/404) before the list does
   const gone = isError && error instanceof HttpError && (error.status === 409 || error.status === 404)
   const unavailable = inactive || gone
-  const actions = useBoardActions(workflow)
+  const [replace, setReplace] = useState<{ pr: number; proceed: () => void } | null>(null)
+  const askReplace = useCallback((pr: number, proceed: () => void) => setReplace({ pr, proceed }), [])
+  const actions = useBoardActions(workflow, askReplace)
   const isMobile = useIsMobile()
   const navigate = useNavigate()
   const location = useLocation()
@@ -487,6 +490,12 @@ function BoardScreen({ workflow }: { workflow: string }) {
                 </AlertDialogFooter>
               </AlertDialogContent>
             </AlertDialog>
+
+            <ReplaceDialog
+              pr={replace?.pr ?? null}
+              onCancel={() => setReplace(null)}
+              onConfirm={() => { replace?.proceed(); setReplace(null) }}
+            />
 
             <CloseTaskDialog
               number={closing}

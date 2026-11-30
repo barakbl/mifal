@@ -7,6 +7,7 @@ import { api, qk } from '@/lib/api/client'
 import type { Board, BoardCard, RunSummary } from '@/lib/api/types'
 import { useRepoId, workflowBoardPath } from '@/lib/repo'
 import { expectOf, optimisticBacklog, optimisticReady, optimisticRemove } from './lib'
+import { replacedPr } from './replaces'
 
 /** The board of one workflow, live via SSE `board` events with a 30 s poll as a fallback. */
 export function useBoard(workflow: string, enabled = true) {
@@ -36,7 +37,7 @@ export interface BoardActions {
 }
 
 /** Board mutations with optimistic cache updates, rollback and a toast on failure. */
-export function useBoardActions(workflow: string): BoardActions {
+export function useBoardActions(workflow: string, askReplace?: (pr: number, proceed: () => void) => void): BoardActions {
   const qc = useQueryClient()
   const repo = useRepoId()
   const navigate = useNavigate()
@@ -46,15 +47,16 @@ export function useBoardActions(workflow: string): BoardActions {
     async (
       n: number,
       patch: ((b: Board) => Board) | null,
-      call: () => Promise<Board | RunSummary | void>,
+      call: (confirmReplace: boolean) => Promise<Board | RunSummary | void>,
       failTitle: string,
       okMessage?: string | { title: string; description: string },
-    ) => {
+      confirmReplace = false,
+    ): Promise<void> => {
       await qc.cancelQueries({ queryKey: key })
       const prev = qc.getQueryData<Board>(key)
       if (prev && patch) qc.setQueryData<Board>(key, patch(prev))
       try {
-        const res = await call()
+        const res = await call(confirmReplace)
         // the answer is the board of `workflow`, or (return to backlog) of the previous owner: only ours is cached here
         if (res && 'columns' in res && (!res.workflow || res.workflow === workflow)) qc.setQueryData<Board>(key, res)
         if (typeof okMessage === 'string') toast.success(okMessage)
@@ -62,7 +64,11 @@ export function useBoardActions(workflow: string): BoardActions {
       } catch (e) {
         if (prev) qc.setQueryData<Board>(key, prev)
         const reason = conflictReason(e)
-        if (reason === 'claimed') {
+        const replaces = replacedPr(e)
+        if (replaces !== null && askReplace) {
+          // a reset of a branch with an open PR: ask first, then repeat the same call with the confirm
+          askReplace(replaces, () => void optimistic(n, patch, call, failTitle, okMessage, true))
+        } else if (reason === 'claimed') {
           // owned by another workflow: say which, and link to its board
           const owner = claimOwner(e)
           toast.error(`#${n} belongs to another workflow`, {
@@ -90,14 +96,14 @@ export function useBoardActions(workflow: string): BoardActions {
         void qc.invalidateQueries({ queryKey: qk.issue(repo, n) })
       }
     },
-    [qc, repo, key, navigate, workflow],
+    [qc, repo, key, navigate, workflow, askReplace],
   )
 
   return useMemo<BoardActions>(
     () => ({
       sendToReady: (n, before = null) => {
         const expect = expectOf(qc.getQueryData<Board>(key)?.cards.find((c) => c.number === n))
-        return optimistic(n, (b) => optimisticReady(b, n, before), () => api.moveIssue(repo, n, { to: 'ready', workflow, before, expect }), `Could not send #${n} to Ready`)
+        return optimistic(n, (b) => optimisticReady(b, n, before), (confirm) => api.moveIssue(repo, n, { to: 'ready', workflow, before, expect, ...(confirm ? { confirm_replace: true } : {}) }), `Could not send #${n} to Ready`)
       },
       moveToBacklog: (n) =>
         optimistic(n, (b) => optimisticBacklog(b, n), () => api.moveIssue(repo, n, { to: 'backlog' }), `Could not return #${n} to the backlog`),
@@ -118,7 +124,7 @@ export function useBoardActions(workflow: string): BoardActions {
         return optimistic(
           n,
           mode === 'scratch' ? (b) => optimisticReady(b, n, null) : null,
-          () => api.retryIssue(repo, n, expect ? { mode, workflow, expect } : { mode }),
+          (confirm) => api.retryIssue(repo, n, { mode, ...(expect ? { workflow, expect } : {}), ...(confirm ? { confirm_replace: true } : {}) }),
           `Could not retry #${n}`,
           mode === 'resume' ? `Resuming #${n} from the failed step` : `Retrying #${n} from scratch`,
         )

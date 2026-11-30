@@ -1,3 +1,4 @@
+import { replacedPr } from '@/features/board/replaces'
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { BotIcon, CheckIcon, ExternalLinkIcon, LoaderCircleIcon, MessageSquareIcon, RotateCcwIcon, SendIcon, TicketIcon, XIcon } from 'lucide-react'
@@ -15,7 +16,7 @@ import { cn } from '@/lib/utils'
 import { useRunChat } from './hooks'
 
 type ActionStatus = 'idle' | 'busy' | 'done' | 'dismissed'
-interface ActionState { action: RunChatAction; status: ActionStatus; error?: string; link?: { label: string; href: string } }
+interface ActionState { action: RunChatAction; status: ActionStatus; error?: string; link?: { label: string; href: string }; replacePr?: number }
 interface Item { role: 'user' | 'assistant'; content: string; actions?: ActionState[]; error?: boolean; questions?: ChatQuestion[] }
 
 const SUGGESTIONS = ['What failed and what needs fixing?', 'Retry this run', 'Open a research ticket about this failure']
@@ -92,18 +93,20 @@ function ChatPanel({ ticket, seq, onSelectSeq, research, onClose }: RunChatProps
     setItems((cur) => cur.map((it, i) => (i !== idx ? it : { ...it, actions: it.actions?.map((a, j) => (j === ai ? { ...a, ...next } : a)) })))
 
   const confirm = useMutation({
-    mutationFn: async (action: RunChatAction) => {
+    mutationFn: async ({ action, confirmReplace }: { action: RunChatAction; confirmReplace: boolean }) => {
       if (action.type === 'retry') {
-        const run = await api.retryIssue(repo, issueNo, { mode: action.mode, ...(action.from_seq ? { from_seq: action.from_seq } : {}) })
+        const run = await api.retryIssue(repo, issueNo, {
+          mode: action.mode, ...(action.from_seq ? { from_seq: action.from_seq } : {}), ...(confirmReplace ? { confirm_replace: true } : {}),
+        })
         return { link: { label: `Run ${run.seq} queued`, href: '' }, seq: run.seq }
       }
       const created = await api.createIssue(repo, { title: action.title, body: action.body, start: false })
       return { link: { label: `Opened #${created.number}`, href: created.url }, seq: null }
     },
   })
-  const run = (idx: number, ai: number, action: RunChatAction) => {
+  const run = (idx: number, ai: number, action: RunChatAction, confirmReplace = false) => {
     patch(idx, ai, { status: 'busy', error: undefined })
-    confirm.mutate(action, {
+    confirm.mutate({ action, confirmReplace }, {
       onSuccess: (res) => {
         patch(idx, ai, { status: 'done', link: res.link })
         void qc.invalidateQueries({ queryKey: qk.runs(repo, ticket) })
@@ -111,7 +114,12 @@ function ChatPanel({ ticket, seq, onSelectSeq, research, onClose }: RunChatProps
         void qc.invalidateQueries({ queryKey: ['repo', repo, 'workflow'] })
         if (res.seq != null) { toast.success(`Run ${res.seq} queued`); onSelectSeq(res.seq) } else toast.success(res.link.label)
       },
-      onError: (e) => patch(idx, ai, { status: 'idle', error: e instanceof Error ? e.message : 'Could not do that' }),
+      onError: (e) => {
+        const pr = replacedPr(e)
+        // a reset of a branch with an open PR: say so, and the next press of the button is the confirm
+        if (pr !== null) patch(idx, ai, { status: 'idle', replacePr: pr, error: `This replaces the work on PR #${pr}. Press the button again to replace it.` })
+        else patch(idx, ai, { status: 'idle', error: e instanceof Error ? e.message : 'Could not do that' })
+      },
     })
   }
 
@@ -147,7 +155,7 @@ function ChatPanel({ ticket, seq, onSelectSeq, research, onClose }: RunChatProps
             {it.questions && it.questions.length > 0 && idx === lastAnswerIndex(items) && (
               <QuestionCards questions={it.questions} disabled={chat.isPending} onSend={(t) => send(t)} />
             )}
-            {it.actions?.map((a, ai) => <ActionCard key={ai} state={a} research={research} onConfirm={() => run(idx, ai, a.action)} onDismiss={() => patch(idx, ai, { status: 'dismissed' })} />)}
+            {it.actions?.map((a, ai) => <ActionCard key={ai} state={a} research={research} onConfirm={() => run(idx, ai, a.action, a.replacePr != null)} onDismiss={() => patch(idx, ai, { status: 'dismissed' })} />)}
           </div>
         ))}
         {chat.isPending && (

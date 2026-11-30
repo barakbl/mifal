@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, TypeVar
 
-from ..schemas import PlannerOutput, PrRef, RunRecord, StepRecord, VerdictOutput, pr_url_from_issue
+from ..schemas import PlannerOutput, PrRef, ReplacedPr, RunRecord, StepRecord, VerdictOutput, pr_url_from_issue
 from .paths import OUTPUT_MD, VERDICT_JSON, RuntimePaths, issue_branch
 from .ports import Git, GitError, GitHub, GitHubError
 from .roles import PLAN_MIN, is_stub
@@ -317,6 +317,12 @@ async def deliver(env: DeliverEnv, record: RunRecord, issue_title: str) -> Deliv
         env.emit("git.commit", f"Committed leftover changes {sha[:7]}", sha=sha)
     if not await _call(git.has_diff, worktree, record.base_sha):
         raise RunFailure("no_changes", f"The branch has no changes compared to {record.base_branch}")
+    previous: str | None = None  # the remote head this push may replace (None: the branch is new)
+    try:
+        await _call(git.fetch, branch)
+        previous = await _call(git.rev_parse, f"origin/{branch}")
+    except RunFailure:
+        previous = None
     await _call(git.push, worktree, branch, True)
     env.emit("git.push", f"Pushed {branch}", branch=branch)
     head = await _call(git.rev_parse, "HEAD", worktree)
@@ -335,6 +341,14 @@ async def deliver(env: DeliverEnv, record: RunRecord, issue_title: str) -> Deliv
     existing = await _call(gh.find_pr, branch)
     if existing is not None and existing.state == "open":
         env.emit("info", f"Reusing open PR #{existing.number}")
+        if previous is not None and previous != head and not await _call(git.is_ancestor, previous, head, worktree):
+            # the push replaced the PR's head with a commit that does not build on it: never merged on risk alone
+            kept = record.replaced.ref if record.replaced is not None and record.replaced.old_head == previous else None
+            record.replaced = ReplacedPr(pr=existing.number, old_head=previous, new_head=head, ref=kept)
+            env.emit(
+                "warning", f"PR #{existing.number} was replaced by run {record.seq}: its head {previous[:7]} is not in "
+                f"the new head {head[:7]}", pr=existing.number,
+            )
         return Delivered(PrRef(number=existing.number, url=existing.url), f"updated PR #{existing.number}", head)
     # stacked umbrellas: `base_branch` is the blocker's branch, so the PR opens on top of the blocker's PR
     created = await _call(gh.create_pr, branch, record.base_branch, f"{issue_title} (#{n})",

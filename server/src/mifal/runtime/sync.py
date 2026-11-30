@@ -38,7 +38,7 @@ ACTIVE_STATUSES = ("queued", "running", "waiting", "interrupted")
 
 #: a new run after one of these starts on a fresh branch from the base: the old `mifal/issue-N` is stale (after a
 #: success the base moved on, and the review diff `base..HEAD` would show its later commits as deletions)
-RESET_STATUSES = ("failed", "cancelled", "succeeded")
+RESET_STATUSES = ("failed", "cancelled")
 
 _BRANCH_RE = re.compile(r"^mifal/issue-(\d+)$")
 
@@ -455,6 +455,8 @@ class Syncer:
 
         detail = await asyncio.to_thread(gh.get_issue, number)
         reset = latest is not None and getattr(latest, "status", None) in RESET_STATUSES
+        if latest is not None and getattr(latest, "status", None) == "succeeded":
+            log.info("#%s: its last run succeeded; the new run continues on the branch (sync never resets it)", number)
         try:
             self.rt.create_run("issue", str(number), detail, workflow_id=workflow_id, reset=reset)
         except (WorkflowInactive, WorkflowNotFound):  # deactivated or deleted during this pass
