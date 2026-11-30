@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from mifal.runtime.targeted_tests import ShellCommand, build_commands, is_test_file, select_tests
+from mifal.runtime.targeted_tests import (
+    ShellCommand, build_commands, is_test_file, select_after_rebase, select_tests,
+)
 
 
 def write(root: Path, files: dict[str, str]) -> None:
@@ -95,3 +97,81 @@ def test_quarantined_tests_are_deselected_and_listed():
 
     assert quarantined_in(["tests/test_a.py::test_racy", "tests/test_zzz.py::t"], ["server/tests/test_a.py"]) == [
         "tests/test_a.py::test_racy"]
+
+
+def hub_repo(tmp_path: Path) -> Path:
+    files = {"src/hub.py": "H = 1\n"}
+    for n in "abcde":
+        files[f"src/{n}.py"] = "import hub\n"
+        files[f"tests/test_{n}.py"] = f"import {n}\nimport hub\n"
+    write(tmp_path, files)
+    return tmp_path
+
+
+def test_after_a_rebase_a_conflicted_leaf_selects_only_its_tests_not_the_suite(tmp_path):
+    root = hub_repo(tmp_path)
+    sel = select_after_rebase(root, ["src/a.py"], [], ["src/a.py"])
+    assert sel.tests == ["tests/test_a.py"] and sel.mapped == ["tests/test_a.py"] and not sel.limited
+    assert len(select_tests(root, ["src/hub.py"])) == 5  # the transitive selection is unchanged
+
+
+def test_after_a_rebase_tests_from_the_pr_and_the_base_are_selected(tmp_path):
+    root = hub_repo(tmp_path)
+    sel = select_after_rebase(root, ["tests/test_a.py", "src/b.py", "README.md"], ["tests/test_c.py", "tests/gone.py"], [])
+    assert sel.own == ["tests/test_a.py"] and sel.base == ["tests/test_c.py"] and sel.mapped == []
+    assert sel.tests == ["tests/test_a.py", "tests/test_c.py"]
+
+
+def test_after_a_rebase_a_file_both_sides_changed_maps_like_a_conflicted_one(tmp_path):
+    root = hub_repo(tmp_path)
+    sel = select_after_rebase(root, ["src/d.py"], ["src/d.py"], [])
+    assert sel.tests == ["tests/test_d.py"]
+
+
+def test_a_conflicted_file_maps_one_level_only(tmp_path):
+    write(tmp_path, {
+        "src/x.py": "X = 1\n", "src/y.py": "import x\n",
+        "tests/test_x.py": "def test_a(): pass\n", "tests/test_uses_x.py": "import x\n",
+        "tests/test_via_y.py": "import y\n",
+    })
+    sel = select_after_rebase(tmp_path, [], [], ["src/x.py"])
+    assert sel.tests == ["tests/test_uses_x.py", "tests/test_x.py"]
+
+
+def test_after_a_rebase_the_web_side_maps_by_name_and_direct_import(tmp_path):
+    write(tmp_path, {
+        "web/src/lib/foo.ts": "export const f = 1\n",
+        "web/src/lib/foo.test.ts": "test('a', () => {})\n",
+        "web/src/ui/bar.test.tsx": "import { f } from '@/lib/foo'\n",
+        "web/src/ui/baz.test.tsx": "import { f } from '../lib/foo'\n",
+        "web/src/ui/other.test.tsx": "import x from './nothing'\n",
+    })
+    sel = select_after_rebase(tmp_path, [], [], ["web/src/lib/foo.ts"])
+    assert sel.tests == ["web/src/lib/foo.test.ts", "web/src/ui/bar.test.tsx", "web/src/ui/baz.test.tsx"]
+
+
+def test_the_limit_keeps_rules_one_and_two_and_fills_rule_three_in_name_order(tmp_path):
+    files = {"src/s.py": "S = 1\n"}
+    for i in range(33):
+        files[f"tests/test_m{i:02}.py"] = "import s\n"
+    for i in range(30):
+        files[f"tests/test_r{i:02}.py"] = "pass\n"
+    write(tmp_path, files)
+    changed = [f"tests/test_r{i:02}.py" for i in range(30)]
+    sel = select_after_rebase(tmp_path, changed[:15], changed[15:], ["src/s.py"])
+    assert len(sel.own) == 15 and len(sel.base) == 15 and len(sel.mapped) == 33
+    assert sel.total_mapped == 63 and sel.limited and len(sel.tests) == 40
+    assert "tests/test_m09.py" in sel.tests and "tests/test_m10.py" not in sel.tests
+
+
+def test_the_limit_never_cuts_rules_one_and_two(tmp_path):
+    names = [f"tests/test_r{i:02}.py" for i in range(45)]
+    write(tmp_path, {**{n: "pass\n" for n in names}, "src/s.py": "S = 1\n", "tests/test_s.py": "pass\n"})
+    sel = select_after_rebase(tmp_path, names, [], ["src/s.py"])
+    assert sel.tests == names and sel.limited and sel.total_mapped == 46
+
+
+def test_nothing_changed_or_mapped_selects_nothing(tmp_path):
+    root = hub_repo(tmp_path)
+    sel = select_after_rebase(root, ["README.md"], [], ["README.md"])
+    assert sel.tests == [] and not sel.limited and sel.total_mapped == 0

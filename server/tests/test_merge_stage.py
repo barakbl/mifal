@@ -204,7 +204,7 @@ def test_a_pr_with_no_mapped_tests_skips_them(live, stage_env):
 
     assert ran == [] and len(pushes) == 1
     tests_step = next(s for s in stage(live, 304)["steps"] if s["name"] == "Tests")
-    assert tests_step["status"] == "skipped" and "full suite runs in GitHub" in tests_step["detail"]
+    assert tests_step["status"] == "skipped" and tests_step["detail"] == "No test files changed or mapped; CI decides"
 
 
 def test_a_marked_task_merges_through_the_stage(live, stage_env):
@@ -887,3 +887,48 @@ def test_a_test_failure_without_new_base_commits_gets_no_fix_round(live, stage_e
 
     assert fixer.requests == [] and pushes == []
     assert stage(live, 413)["category"] == "tests" and "Fix after rebase (Coder)" not in step_names(live, 413)
+
+
+def commit_on_main(live, rel: str, text: str, message: str) -> None:
+    root = ctx_of(live).project.root
+    git(root, "checkout", "-q", "main")
+    (root / rel).parent.mkdir(parents=True, exist_ok=True)
+    (root / rel).write_text(text)
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", message)
+    git(root, "push", "-q", "origin", "main")
+
+
+def test_a_test_that_arrived_with_the_base_commits_is_run_and_its_failure_starts_a_fix_round(
+        live, moving, stage_env, monkeypatch):
+    """The #198 shape: the PR and a merged ticket changed the same function; the merged ticket's test fails on the PR."""
+    ran = shell_exits(monkeypatch, [1, 0])
+    pr, merged = landed_pr(live, 414)
+    commit_on_main(live, "tests/test_shared_guard.py",
+                   "import shared\n\n\ndef test_bottom():\n    assert shared.BOTTOM\n", f"the merged tests (#{merged})")
+    fixer = Fixer()
+    set_resolver(live, fixer)
+
+    merge(live, 414)
+
+    assert len(ran) == 2 and "tests/test_shared_guard.py" in ran[0] and "tests/test_feat414.py" in ran[0]
+    assert len(fixer.requests) == 1
+    tests_step = next(s for s in stage(live, 414)["steps"] if s["name"] == "Tests")
+    assert "1 from this PR's own tests, 1 from the base commits" in tests_step["detail"]
+    assert "Fix after rebase (Coder)" in step_names(live, 414)
+
+
+def test_the_selection_is_limited_and_says_so(live, moving, stage_env, monkeypatch):
+    from mifal.runtime import targeted_tests
+
+    for name in "abc":
+        commit_on_main(live, f"tests/test_uses_{name}.py", "import shared\n\n\ndef test_it():\n    pass\n", "a test")
+    ran = shell_exits(monkeypatch, [])
+    monkeypatch.setattr(targeted_tests, "MAX_AFTER_REBASE", 3)
+    landed_pr(live, 415)
+
+    merge(live, 415)
+
+    tests_step = next(s for s in stage(live, 415)["steps"] if s["name"] == "Tests")
+    assert "Ran 3 of 4 mapped test files; CI runs the rest" in tests_step["detail"]
+    assert "test_uses_a.py" in ran[0] and "test_uses_b.py" in ran[0] and "test_uses_c.py" not in ran[0]

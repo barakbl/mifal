@@ -4,8 +4,8 @@ The board's Merge button (and the minute tick) only start it, `merge_manager.run
 
 1. **Rebase** when the PR conflicts or is behind: `git rebase origin/<base>` in the task's worktree. While files are
    conflicted the Coder resolves them (a few rounds); if it cannot, the rebase is aborted and the stage fails.
-2. **Tests**, only after a rebase: the test files mapped to the files the PR changes (`runtime/targeted_tests.py`), not
-   the whole suite. A failure fails the stage and blocks the merge. When the rebase brought new commits from the base, the
+2. **Tests**, only after a rebase: the PR's own test files, the ones the base commits brought, and the direct importers of
+   conflicted or shared files (`targeted_tests.select_after_rebase`, at most 40), not the whole suite. A failure fails the stage and blocks the merge. When the rebase brought new commits from the base, the
    Coder first gets up to `MAX_TEST_FIX_ROUNDS` rounds to fix it (the merged code wins; the review mark is withdrawn).
 3. **Push** the rebased branch with `--force-with-lease`. The review mark moves to the new head when it held on the old.
 4. **Checks and merge**: waits until the PR is mergeable on GitHub (its required checks passed on the head commit),
@@ -167,6 +167,7 @@ class MergeStage:
         self.holds_turn = False
         self.viewer: str | None = None
         self.moved_by: str | None = None  # who moved main the last time ("#184" or a short sha)
+        self._rebase_inputs: tuple[str, str, list[str]] | None = None  # old base, new base, files that conflicted
         self.rebasing = False  # a rebase is in progress in the worktree (to abort it when cancelled)
         self.ci: dict[str, Any] | None = None  # the failing tests of the CI run: ids, job, run URL, log excerpt, triage
         self.rerun_at: float | None = None  # when the failed jobs were last rerun (monotonic)
@@ -430,8 +431,10 @@ class MergeStage:
             old_base = await self._git(git.merge_base, "HEAD", f"origin/{base}", wt)
             new_base = await self._git(git.rev_parse, f"origin/{base}")
             self.rebasing = True
+            self._rebase_inputs = None
             conflicted = await self._git(git.rebase, wt, f"origin/{base}")
         rounds = 0
+        all_conflicted: set[str] = set(conflicted)
         while conflicted:
             rounds += 1
             if rounds > MAX_RESOLVE_ROUNDS:
@@ -443,12 +446,15 @@ class MergeStage:
                 left = await self._git(git.unresolved_conflicts, wt)
                 if left:
                     conflicted = left
+                    all_conflicted.update(left)
                     continue
                 conflicted = await self._git(git.rebase_continue, wt)
+                all_conflicted.update(conflicted)
             except StageFailed:
                 await self._abort_rebase()
                 raise
         self.rebasing = False
+        self._rebase_inputs = (old_base, new_base, sorted(all_conflicted))
         self._step(rebase_step, "succeeded", f"Rebased onto {base}.")
         fixed: list[str] | None = None  # the files the Coder changed to make the tests pass again
         merged: list[tuple[str, int, str]] = []
@@ -719,12 +725,24 @@ class MergeStage:
         assert git is not None
         wt = self.worktree
         self._step(f"Tests{suffix}", "running", "Choosing the tests for the changed files.")
-        changed = await self._git(git.changed_files, wt, f"origin/{base}")
-        tests = await asyncio.to_thread(targeted_tests.select_tests, wt, changed)
+        own_changed = await self._git(git.changed_files, wt, f"origin/{base}")
+        old_base, new_base, conflicted = self._rebase_inputs or ("", "", [])
+        base_changed: list[str] = []
+        if old_base and old_base != new_base:
+            try:
+                base_changed = [name for name, _, _ in await asyncio.to_thread(git.diff_stat, wt, old_base, new_base)]
+            except GitError as exc:
+                log.warning("merge: could not list the files the base commits changed: %s", exc)
+        sel = await asyncio.to_thread(targeted_tests.select_after_rebase, wt, own_changed, base_changed, conflicted)
+        tests = sel.tests
         if not tests:
-            self._step(f"Tests{suffix}", "skipped", f"No tests map to the {len(changed)} changed file(s); the full suite runs "
-                                           "in GitHub.")
+            self._step(f"Tests{suffix}", "skipped", "No test files changed or mapped; CI decides")
             return
+        kept_mapped = len(tests) - len(sel.own) - len(sel.base)
+        counts = (f"{len(tests)} test file(s): {len(sel.own)} from this PR's own tests, {len(sel.base)} from the base "
+                  f"commits, {kept_mapped} mapped from conflicted or shared files")
+        if sel.limited:
+            counts += f". Ran {len(tests)} of {sel.total_mapped} mapped test files; CI runs the rest"
         profile = repo_profile.load_profile(self.project)
         command = profile.commands.get("test") if profile is not None else None
         quarantined = sorted(await asyncio.to_thread(flaky.quarantined_ids, self.engine))
@@ -741,7 +759,7 @@ class MergeStage:
         env = {**allowed, **worker_env(allowed), "MIFAL_PROJECT": str(self.project.root), "MIFAL_WORKTREE": str(wt)}
         timeout_s = load_settings(self.project).limits.check_timeout_s
         for cmd in commands:
-            self._step(f"Tests{suffix}", "running", f"{len(tests)} test file(s): {_cap(cmd.command, 160)}")
+            self._step(f"Tests{suffix}", "running", f"{counts}: {_cap(cmd.command, 160)}")
             result = await run_shell(cmd.command, cwd=wt / cmd.cwd if cmd.cwd else wt, env=env, timeout_s=timeout_s)
             if result.timed_out:
                 raise StageFailed("tests", f"The tests timed out after {timeout_s}s: {cmd.command}")
@@ -753,7 +771,7 @@ class MergeStage:
                 raise StageFailed("tests", f"`{_cap(cmd.command, 160)}` exited with {result.exit_code}:\n{tail}",
                                   output=_cap(full, _TESTS_TAIL_CAP))
         note = f" Quarantined, not blocking: {', '.join(skipped)}." if skipped else ""
-        self._step(f"Tests{suffix}", "succeeded", f"{len(tests)} test file(s) passed.{note}")
+        self._step(f"Tests{suffix}", "succeeded", f"{counts} passed.{note}")
 
     # ---- checks and merge ------------------------------------------------------------------
 
