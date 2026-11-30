@@ -7,7 +7,7 @@ from importlib import resources
 from importlib.resources.abc import Traversable
 from typing import Any
 
-import yaml
+from mifal import yamlio
 
 from .agents import InvalidAgentFile, safe_agent_path
 from .config import Project
@@ -37,7 +37,7 @@ def _template_files(type_id: str) -> list[Traversable]:
 
 
 def _parse(f: Traversable) -> dict[str, Any]:
-    return yaml.safe_load(f.read_text(encoding="utf-8")) or {}
+    return yamlio.load(f.read_text(encoding="utf-8")) or {}
 
 
 def _entries(type_id: str) -> list[tuple[str, dict[str, Any]]]:

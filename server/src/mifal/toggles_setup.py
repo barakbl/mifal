@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 import yaml
+from mifal import yamlio
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, col, select
 
@@ -157,7 +158,7 @@ def write_prod_toggles(project: Project, dry: bool = False) -> None:
     if not path.is_file():
         raise SetupError("production is not set up for this repo: set it up first", 409)
     try:
-        loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
+        loaded = yamlio.load(path.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
         raise SetupError(f"{CONFIG} could not be read: {exc}", 422) from exc
     data: dict[str, Any] = loaded if isinstance(loaded, dict) else {}
@@ -177,7 +178,7 @@ def write_prod_toggles(project: Project, dry: bool = False) -> None:
     if dry or new == section:
         return
     data["toggles"] = new
-    atomic_write(path, yaml.safe_dump(data, sort_keys=False, allow_unicode=True))
+    atomic_write(path, yamlio.dump(data, sort_keys=False, allow_unicode=True))
 
 
 # -- the connection check ---------------------------------------------------------------------

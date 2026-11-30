@@ -11,6 +11,7 @@ from collections.abc import Collection, Iterable
 from pathlib import Path
 
 import yaml
+from mifal import yamlio
 from pydantic import ValidationError
 from sqlalchemy import Engine
 from sqlmodel import Session
@@ -231,7 +232,7 @@ def validate_for_activation(project: Project, engine: Engine, graph: WorkflowGra
 def load_graph_file(path: Path) -> WorkflowGraph:
     """A graph from a yaml file: a run snapshot (`workflow.yaml`, or a phase-3 `factory.yaml`). `WorkflowInvalid`."""
     try:
-        return WorkflowGraph.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+        return WorkflowGraph.model_validate(yamlio.load(path.read_text(encoding="utf-8")))
     except (yaml.YAMLError, ValidationError) as exc:
         raise WorkflowInvalid(f"invalid workflow file {path.name}: {exc}") from exc
 

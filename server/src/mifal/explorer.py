@@ -22,7 +22,7 @@ from importlib import resources
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-import yaml
+from mifal import yamlio
 from sqlalchemy import Engine
 from sqlmodel import Session
 
@@ -446,7 +446,7 @@ def _tailored_agent(project: Project, base_file: str, slug: str, repo: str, note
     body = re.sub(r"\n## Repository notes\n.*\Z", "", body, flags=re.DOTALL).rstrip()
     if notes and notes.strip():
         body += f"\n\n## Repository notes\n\n{notes.strip()}"
-    front = yaml.safe_dump(fm, sort_keys=False, allow_unicode=True, width=1000).rstrip()
+    front = yamlio.dump(fm, sort_keys=False, allow_unicode=True, width=1000).rstrip()
     stem = base_file.removesuffix(".md")
     return f"{stem}-{slug}.md", f"---\n{front}\n---\n\n{body.lstrip()}\n"
 

@@ -10,6 +10,7 @@ from pathlib import Path
 from collections.abc import Collection
 
 import yaml
+from mifal import yamlio
 from pydantic import BaseModel, Field, ValidationError
 
 from .models import SmokeCheck
@@ -45,7 +46,7 @@ def load_prod(repo_root: Path) -> ProdConfig:
     for p in (repo_root / ".mifal" / "prod" / "prod.yaml", repo_root / ".mifal" / "prod.yaml", repo_root / "prod.yaml"):
         if p.is_file():
             try:
-                raw = yaml.safe_load(p.read_text()) or {}
+                raw = yamlio.load(p.read_text()) or {}
                 # `.mifal/prod/prod.yaml` (docs/prod.md) writes null for what it does not set: take the defaults
                 cfg = ProdConfig.model_validate({k: v for k, v in raw.items() if v is not None} if isinstance(raw, dict) else raw)
             except (yaml.YAMLError, ValidationError) as e:
@@ -88,7 +89,7 @@ def _load_suite(repo_root: Path, ticket: str | None = None) -> SmokeSuite:
     api = smoke / "api.yaml"
     if api.is_file():
         try:
-            raw = yaml.safe_load(api.read_text()) or []
+            raw = yamlio.load(api.read_text()) or []
             if isinstance(raw, dict):
                 raw = raw.get("checks", [])
             suite.checks = [SmokeCheck.model_validate(c) for c in raw]

@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from mifal import yamlio
 from pydantic import ValidationError
 from sqlalchemy import Engine
 from sqlmodel import Session, col, select
@@ -165,7 +166,7 @@ def _migrate_config(project: Project, home: Home | Path) -> list[str]:
     if not path.is_file():
         return []
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        data = yamlio.load(path.read_text(encoding="utf-8")) or {}
     except yaml.YAMLError:
         return []
     if not isinstance(data, dict):
@@ -214,7 +215,7 @@ def _migrate_config(project: Project, home: Home | Path) -> list[str]:
                 )
 
     if changed:
-        atomic_write(path, yaml.safe_dump(data, sort_keys=False, allow_unicode=True) if data else CONFIG_HEADER)
+        atomic_write(path, yamlio.dump(data, sort_keys=False, allow_unicode=True) if data else CONFIG_HEADER)
     return notes
 
 
@@ -255,7 +256,7 @@ def unique_workflow_id(base: str, taken: set[str]) -> str:
 
 def _read_graph(path: Path) -> tuple[WorkflowGraph, dict[str, Any]] | None:
     try:
-        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+        raw = yamlio.load(path.read_text(encoding="utf-8"))
         if not isinstance(raw, dict):
             return None
         return WorkflowGraph.model_validate(raw), raw

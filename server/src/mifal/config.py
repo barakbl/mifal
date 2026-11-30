@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import yaml
+from mifal import yamlio
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
@@ -61,7 +61,7 @@ def load_project(path: str | os.PathLike[str] | None = None, home: Path | None =
     cfg = default_config()
     cfg_path = root / ".mifal" / "config.yaml"
     if cfg_path.is_file():
-        loaded = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+        loaded = yamlio.load(cfg_path.read_text(encoding="utf-8")) or {}
         if isinstance(loaded, dict):
             cfg = {**cfg, **loaded}
     return Project(root=root, config=cfg, home=home)

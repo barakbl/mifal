@@ -18,7 +18,7 @@ from mifal.runtime.agent_sdk import bash_denial, path_denial
 from mifal.runtime.brief import RepairBriefContext, brain_section, build_brief, build_repair_brief
 from mifal.runtime.roles import brain_search_prefix, brain_search_tool, can_search, tools_for
 from mifal.runtime.retro import brain_use, run_digest
-from mifal.schemas import BrainApproveRequest, RunRecord
+from mifal.schemas import RunRecord
 
 from test_runner_brief import make_ctx, step
 
@@ -36,13 +36,14 @@ def _note(repo: str, title: str, kind: str = "gotcha") -> str:
 
 
 def _merge(vault: Vault, files: dict[str, str]) -> None:
-    vault.ensure_pending()
+    """Put the notes on main in one commit (what an approved pending branch ends as, without the per-note git
+    processes `approve` spends on a 200-note branch; `approve` itself is covered in test_brain.py)."""
     for rel, text in files.items():
-        p = vault.worktree / rel
+        p = vault.path / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(text, encoding="utf-8")
-    vault.commit_pending("x")
-    vault.approve(BrainApproveRequest(accepted=[r[:-3] for r in files]))
+    vault._commit_all("seed notes")
+    brain_index.rebuild(vault)
 
 
 def _seed(vault: Vault, n_gotchas: int = 2) -> None:

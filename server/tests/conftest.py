@@ -21,7 +21,10 @@ if not os.environ.get("MIFAL_BRAIN_DIR"):
     os.environ["MIFAL_BRAIN_DIR"] = tempfile.mkdtemp(prefix="mifal-test-brain-")
 
 import pytest
+import repo_template
 from api_helpers import app_client
+from sqlalchemy import event
+from sqlalchemy.engine import Engine
 
 from mifal import home as home_mod
 from mifal.config import Project, load_project
@@ -32,6 +35,25 @@ from shard import parse_shard, shard_of
 def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption("--shard", default=None, metavar="I/N",
                      help="run only the test files of shard I of N (stable hash of the file name; CI splits the suite)")
+
+
+@event.listens_for(Engine, "connect")
+def _sqlite_no_sync(dbapi_connection, _record) -> None:
+    """Test-only: SQLite engines made in tests skip the disk syncs (a test DB never has to survive a power cut)."""
+    import sqlite3
+
+    if isinstance(dbapi_connection, sqlite3.Connection):
+        dbapi_connection.execute("PRAGMA synchronous=OFF")
+
+
+def pytest_sessionstart(session: pytest.Session) -> None:
+    """Test-only: `os.fsync` is a no-op for the whole session (atomic writes keep their temp-file + rename)."""
+    os.fsync = lambda fd: None  # type: ignore[assignment]
+
+
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    """No test may have written into the git repo templates (tests/repo_template.py)."""
+    repo_template.assert_untouched()
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:

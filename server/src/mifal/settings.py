@@ -9,7 +9,7 @@ import json
 import os
 from typing import Any
 
-import yaml
+from mifal import yamlio
 from sqlalchemy import Engine
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlmodel import Session
@@ -93,7 +93,7 @@ def save_repo_settings(project: Project, settings: RepoSettings) -> RepoSettings
     path = project.config_path
     data: dict[str, Any] = {}
     if path.is_file():
-        loaded = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        loaded = yamlio.load(path.read_text(encoding="utf-8")) or {}
         if isinstance(loaded, dict):
             data = loaded
     overrides = settings.model_dump(mode="json", exclude_none=True)
@@ -105,7 +105,7 @@ def save_repo_settings(project: Project, settings: RepoSettings) -> RepoSettings
         data["runtime"] = overrides
     else:
         data.pop("runtime", None)
-    atomic_write(path, yaml.safe_dump(data, sort_keys=False, allow_unicode=True))
+    atomic_write(path, yamlio.dump(data, sort_keys=False, allow_unicode=True))
     return repo_settings_view(project)
 
 

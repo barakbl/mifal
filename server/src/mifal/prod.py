@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from mifal import yamlio
 from pydantic import ValidationError
 
 from . import envvars
@@ -75,7 +76,7 @@ def load_config(project: Project) -> ProdConfig:
     """Parse prod.yaml; raises ProdError with a readable reason."""
     path = prod_dir(project) / CONFIG
     try:
-        raw = yaml.safe_load(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        raw = yamlio.load(path.read_text(encoding="utf-8")) if path.is_file() else {}
     except (OSError, yaml.YAMLError) as exc:
         raise ProdError(f"{CONFIG} could not be read: {exc}") from exc
     if raw is None:
