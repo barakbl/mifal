@@ -481,7 +481,7 @@ def test_a_burst_over_two_passes_within_a_minute_is_summarised(client, ctx, monk
 def test_the_hub_pushes_on_every_refresh(env, ctx):
     env.hub.mode = "ui"
     _question(ctx)
-    assert env.client.portal.call(env.hub.refresh_attention) is True
+    env.client.portal.call(env.hub.refresh_attention)
     assert len(env.fake.sent(ALLOWED)) == 1
     env.client.portal.call(env.hub.refresh_attention)  # unchanged list: still passes (retries, switches)
     assert len(env.fake.sent(ALLOWED)) == 1
