@@ -1,7 +1,9 @@
 // Pure derivations for the run view: error reasons, timeline rows, outcome chips, Gantt geometry, flow chips.
 import type {
   ResearchAgentRecord, ResearchItem, BoardColumn, WorkflowEdge, WorkflowGraph, WorkflowNode, StepNodeType, RunDetail, RunError, RunRecord, StepRecord, StepStatus,
+  BoardCard, MergeStageRecord, Board,
 } from '@/lib/api/types'
+import { MERGE_OUTCOME } from '@/features/board/merge'
 
 // ---------------------------------------------------------------- error reasons
 
@@ -215,8 +217,8 @@ export function defaultExpanded(r: RunRecord): string[] {
 
 // ---------------------------------------------------------------- flow strip
 
-export type ChipState = 'pending' | 'running' | 'waiting' | 'done' | 'failed' | 'warn'
-export interface FlowNode { nodeId: string; name: string; type: StepNodeType; state: ChipState; stepId: string | null }
+export type ChipState = 'pending' | 'running' | 'waiting' | 'done' | 'failed' | 'warn' | 'skipped'
+export interface FlowNode { nodeId: string; name: string; type: StepNodeType; state: ChipState; stepId: string | null; role?: string | null }
 export interface FlowColumn { id: string; title: string; group: boolean; nodes: FlowNode[] }
 
 function nodeState(latest: StepRecord | undefined): ChipState {
@@ -257,6 +259,7 @@ export function buildFlow(columns: BoardColumn[], steps: StepRecord[], factory: 
             type: n?.type ?? l?.node_type ?? c.node_type ?? 'agent',
             state: nodeState(l),
             stepId: l?.id ?? null,
+            role: l?.role ?? null,
           }
         })
         .filter((n) => n.stepId !== null || !DETOURS.has(n.type)),
@@ -275,8 +278,22 @@ export function estimateRerunCost(r: RunRecord): number | null {
   return [...latest.values()].reduce((sum, s) => sum + s.cost_usd, 0)
 }
 
-/** One sentence a newcomer can read first: what this run did, or where it stands. */
-export function outcomeLine(r: RunRecord): string | null {
+/** The group node of parallel steps: "5 reviewers · 2 asked for changes", the worst state, and the step to jump to. */
+export function groupSummary(column: FlowColumn): { label: string; state: ChipState; target: string | null } {
+  const nodes = column.nodes
+  const reviewers = nodes.some((n) => n.role === 'reviewer') || /review/i.test(column.title)
+  const asked = nodes.filter((n) => n.state === 'warn').length
+  const label = `${nodes.length} ${reviewers ? (nodes.length === 1 ? 'reviewer' : 'reviewers') : nodes.length === 1 ? 'step' : 'steps'}`
+    + (asked ? ` · ${asked} asked for changes` : '')
+  const states = nodes.map((n) => n.state)
+  const state = (['failed', 'waiting', 'running', 'warn', 'pending'] as ChipState[]).find((x) => states.includes(x)) ?? 'done'
+  const target = [...nodes].reverse().find((n) => n.stepId)?.stepId ?? null
+  return { label, state, target }
+}
+
+/** One sentence a newcomer can read first: what this run did, or where it stands.
+ * `withStory`: the run story already tells how the run went and ended, so only the lead-in lines are kept. */
+export function outcomeLine(r: RunRecord, withStory = false): string | null {
   const parts: string[] = []
   if (r.resume_of) parts.push(`Resumed run ${r.resume_of.seq}${r.resume_of.from_step ? ` from step ${r.resume_of.from_step}` : ''}; earlier steps were reused.`)
   if (r.kind === 'review') parts.push('Reran only the reviews on the PR branch as it was; nothing was changed or pushed.')
@@ -284,7 +301,9 @@ export function outcomeLine(r: RunRecord): string | null {
   const loops = Object.values(r.retries).reduce((n, x) => n + x, 0)
   const loopText = loops ? `, ${loops} fix loop${loops === 1 ? '' : 's'}` : ''
   const steps = r.steps.filter((s) => s.node_type === 'agent' || s.node_type === 'check' || s.node_type === 'research').length
-  if (r.status === 'succeeded') {
+  if (withStory && r.kind !== 'explore') {
+    // the story covers how the run went and how it ended
+  } else if (r.status === 'succeeded') {
     const end = [...r.steps].reverse().find((s) => s.node_type === 'end')
     const what = end?.summary ? end.summary.charAt(0).toUpperCase() + end.summary.slice(1) : 'Finished'
     parts.push(r.kind === 'explore' ? 'Explored the repository and created an inactive workflow.' : `${what} after ${steps} step${steps === 1 ? '' : 's'}${loopText}.`)
@@ -296,6 +315,88 @@ export function outcomeLine(r: RunRecord): string | null {
     parts.push(`${loops} fix loop${loops === 1 ? '' : 's'} so far.`)
   }
   return parts.length ? parts.join(' ') : null
+}
+
+// ---------------------------------------------------------------- merge as a stage of the run
+
+export type MergeTone = 'ok' | 'warn' | 'fail' | 'info' | 'muted'
+export interface MergeHeaderState {
+  /** the status text: "Succeeded · merging", "Merged", … */
+  label: string
+  tone: MergeTone
+  kind: 'merged' | 'merging' | 'review' | 'failed' | 'other'
+  /** the one-line summary of a failed merge */
+  summary: string | null
+  /** the task's card, when the board has it (Retry merge needs its number and `merge_state`) */
+  card: BoardCard | null
+}
+
+type BoardLike = Pick<Board, 'merge_enabled' | 'prod_verify' | 'cards'> | null | undefined
+
+/** The merge state of a succeeded run with a PR. null = merging is off for the board, the run has no PR, or the run is not
+ * finished: the header looks as it did before the merge was part of the run. */
+export function mergeHeaderState(r: RunRecord, stages: MergeStageRecord[] | undefined, board: BoardLike): MergeHeaderState | null {
+  if (!board?.merge_enabled || !r.pr || r.status !== 'succeeded' || r.kind !== 'issue') return null
+  const number = Number(r.ticket)
+  const found = board.cards.find((c) => c.number === number)
+  // the card shows the task's latest run; another run of the task reads its own stages
+  const card = found && (!found.run || found.run.seq === r.seq) ? found : null
+  const last = stages?.length ? stages.reduce((a, b) => (b.n > a.n ? b : a)) : null
+  const merged: MergeHeaderState = { label: 'Merged', tone: 'ok', kind: 'merged', summary: null, card }
+  if (r.pr.state === 'merged' || card?.merge_state === 'merged') return merged
+  const failedSummary = (stage: MergeStageRecord | null) => card?.merge_summary || stage?.summary || null
+  if (card?.merge_state) {
+    const st = card.merge_state
+    if (st === 'merging') return { label: 'Succeeded · merging', tone: 'info', kind: 'merging', summary: null, card }
+    if (st === 'needs_review') return { label: 'Succeeded · needs your review', tone: 'warn', kind: 'review', summary: null, card }
+    if (st === 'merge_failed' || st === 'sha_mismatch') return { label: 'Succeeded · merge failed', tone: 'fail', kind: 'failed', summary: failedSummary(last), card }
+    const m = MERGE_OUTCOME[st]
+    return { label: `Succeeded · ${m.label.charAt(0).toLowerCase()}${m.label.slice(1)}`, tone: m.tone, kind: 'other', summary: null, card }
+  }
+  if (last) {
+    if (last.status === 'running') return { label: 'Succeeded · merging', tone: 'info', kind: 'merging', summary: null, card }
+    if (last.status === 'succeeded') return merged
+    if (last.waiting) return { label: 'Succeeded · waiting for CI', tone: 'warn', kind: 'other', summary: null, card }
+    return { label: 'Succeeded · merge failed', tone: 'fail', kind: 'failed', summary: failedSummary(last), card }
+  }
+  return null
+}
+
+export interface StageNode { id: 'merge' | 'verify'; name: string; state: ChipState; stateLabel: string }
+
+/** The Merge and Prod verify stages after Done: Merge when the board merges, Prod verify when the workflow has one. */
+export function buildMergeStages(r: RunRecord, merge: MergeHeaderState | null, board: BoardLike): StageNode[] {
+  if (!board?.merge_enabled || r.kind !== 'issue' || r.status === 'failed' || r.status === 'cancelled') return []
+  const out: StageNode[] = []
+  const finished = r.status === 'succeeded'
+  let state: ChipState = 'pending'
+  let label = 'waiting'
+  if (finished && !r.pr) { state = 'skipped'; label = 'not needed' }
+  else if (merge) {
+    switch (merge.kind) {
+      case 'merged': state = 'done'; label = 'done'; break
+      case 'merging': state = 'running'; label = 'running'; break
+      case 'failed': state = 'failed'; label = 'failed'; break
+      case 'review': state = 'waiting'; label = 'needs your review'; break
+      default: state = 'warn'; label = merge.label.replace('Succeeded · ', '')
+    }
+  }
+  out.push({ id: 'merge', name: 'Merge', state, stateLabel: label })
+  if (board.prod_verify) {
+    const number = Number(r.ticket)
+    const v = board.cards.find((c) => c.number === number)?.verify ?? null
+    let vs: ChipState = 'pending'
+    let vl = 'waiting'
+    if (state === 'skipped') { vs = 'skipped'; vl = 'not needed' }
+    else if (v) {
+      if (v.status === 'running' || v.status === 'queued') { vs = 'running'; vl = 'running' }
+      else if (v.status === 'waiting') { vs = 'waiting'; vl = 'waiting for your approval' }
+      else if (v.status === 'succeeded') { vs = 'done'; vl = 'done' }
+      else { vs = 'failed'; vl = 'failed' }
+    }
+    out.push({ id: 'verify', name: 'Prod verify', state: vs, stateLabel: vl })
+  }
+  return out
 }
 
 // ---------------------------------------------------------------- research

@@ -79,7 +79,7 @@ from .runs import (
     ERROR_REASONS, ExpectedCard, ExploreResult, FeedbackRef, FindingCounts, IssueRef, JoinState,
     PrRef, RepairRecord, ResearchAgentRecord, RetroRecord, RetryRequest, ReviewDepth, RunDetail,
     RunError, RunEvent, RunRecord, RunRef, RunSummary, RuntimeStatus, ServerEvent, SetupRecord,
-    StepDetail, StepFiles, StepRecord, StepReview, VerifyInfo, _ISSUE_URL, pr_url_from_issue,
+    StepDetail, StepFiles, StepRecord, StepReview, StorySentence, VerifyInfo, _ISSUE_URL, pr_url_from_issue,
 )
 from .settings import (
     ChatServiceStatus, ChatSettings, ChatStatus, DEFAULT_AUTO_TAKE_AUTHORS,
@@ -177,7 +177,7 @@ __all__ = [
     "SkillRuleState", "SkillScope", "SkillSource", "SkillSourceKind", "SkillUpdatePreview",
     "SkillUpdateStatus", "SkillUsageBucket", "SkillUsageItem", "SkillUsageReport",
     "SkillVersionView", "SkillView", "SmokeCardView", "SmokeLastRun", "SmokeRunView",
-    "SmokeRunning", "SplitTask", "StackHold", "StackRef", "StackState", "StartNode", "StepDetail",
+    "SmokeRunning", "SplitTask", "StackHold", "StackRef", "StackState", "StartNode", "StepDetail", "StorySentence",
     "StepFailureCategory", "StepFiles", "StepNodeType", "StepRecord", "StepReview", "StepStatus",
     "SubTicket", "TICKET_PATTERN", "TYPE_ID_PATTERN", "ToggleDecision", "ToggleMode",
     "TogglesSetupReveal", "TogglesSetupRevealRequest", "TogglesSetupStateName",

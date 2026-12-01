@@ -31,7 +31,15 @@ import { RerunReviewsDialog } from './RerunReviewsDialog'
 import { SendBackDialog } from './SendBackDialog'
 import { sendBackBlock } from '@/features/board/lib'
 import { RunVerify } from './RunVerify'
-import { describeError, estimateRerunCost, outcomeLine } from './lib/model'
+import { canRetryMerge, useRetryMerge } from '@/features/board/merge'
+import { useRunBoard } from './hooks'
+import { RunStory } from './RunStory'
+import { describeError, estimateRerunCost, mergeHeaderState, outcomeLine, type MergeTone } from './lib/model'
+
+/** The merge tone as the run status whose badge colours it. */
+const MERGE_BADGE: Record<MergeTone, 'succeeded' | 'failed' | 'interrupted' | 'running' | 'pending'> = {
+  ok: 'succeeded', fail: 'failed', warn: 'interrupted', info: 'running', muted: 'pending',
+}
 
 const KIND_LABEL = { issue: null, feedback: 'PR feedback', explore: 'Explore', review: 'Review rerun', verify: 'Prod verify' } as const
 
@@ -138,7 +146,10 @@ export function RunHeader({
   const wfList = useQuery({ queryKey: qk.workflows(repo), queryFn: () => api.listWorkflows(repo), enabled: !!wf, staleTime: 10_000 })
   const typeMap = useTypeMap()
   const wfMeta = wfList.data?.find((w) => w.meta.id === wf)?.meta
-  const board = useQuery({ queryKey: qk.workflowBoard(repo, wf ?? ''), queryFn: () => api.getWorkflowBoard(repo, wf!), enabled: (r.status === 'queued' || canSendBack) && !!wf })
+  const board = useRunBoard(r)
+  const merge = mergeHeaderState(r, detail.merge_stages, board.data)
+  const retryMerge = useRetryMerge(wf ?? '')
+  const canRetry = !!merge?.card && canRetryMerge(merge.card)
   let position: number | null = null
   if (r.status === 'queued' && board.data && issueNo != null) {
     const mine = board.data.cards.find((c) => c.number === issueNo)
@@ -160,7 +171,8 @@ export function RunHeader({
   const kind = KIND_LABEL[r.kind]
   const err = r.error ? describeError(r.error) : null
   const terminal = r.status === 'failed' || r.status === 'cancelled'
-  const outcome = outcomeLine(r)
+  const story = detail.story ?? []
+  const outcome = outcomeLine(r, story.length > 0)
   const waitingStep = r.status === 'waiting' ? (r.waiting_step ?? r.steps.find((s) => s.status === 'waiting')?.id ?? null) : null
 
   return (
@@ -175,7 +187,9 @@ export function RunHeader({
           {title}
         </h1>
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2">
-          <StatusBadge status={r.status} />
+          {merge
+            ? <span data-testid="run-merge-status" data-merge={merge.kind}><StatusBadge status={MERGE_BADGE[merge.tone]} label={merge.label} /></span>
+            : <StatusBadge status={r.status} />}
           {kind && <Badge variant="outline" className="h-6">{kind}</Badge>}
           {wf && (
             <span data-testid="run-workflow" className="inline-flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground">
@@ -215,7 +229,11 @@ export function RunHeader({
 
       <RunVerify record={r} />
 
-      {outcome && <p data-testid="run-outcome" className="text-sm text-muted-foreground">{outcome}</p>}
+      {merge?.kind === 'failed' && merge.summary && (
+        <p data-testid="run-merge-summary" className="text-sm font-medium break-words text-status-fail-text">{merge.summary}</p>
+      )}
+
+      <RunStory story={story} lead={outcome} onGotoStep={onGotoStep} />
 
       <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
         <Stat icon={TimerIcon} label="Elapsed">{formatDuration(elapsed)}</Stat>
@@ -306,6 +324,11 @@ export function RunHeader({
             onClick={() => setSendingBack(true)}
           >
             <SendIcon />Send back to Coder
+          </Button>
+        )}
+        {canRetry && merge?.card && (
+          <Button size="sm" variant="outline" data-testid="run-retry-merge" className="max-md:h-11" onClick={() => void retryMerge(merge.card!.number)}>
+            <RotateCcwIcon />Retry merge
           </Button>
         )}
         {terminal && isIssue && (

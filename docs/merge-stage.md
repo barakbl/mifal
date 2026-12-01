@@ -184,6 +184,20 @@ steps use the same wording; the comment names the PR that moved main.
   whose PR the stage merges has a Merge section with every stage of that PR, also failed and retried ones
   (`RunDetail.merge_stages`; `GET /runs/{ticket}/{seq}/merge/{n}/resolve/{k}/trace` and `.../fix/{k}/trace` serve a round's trace).
 
+## On the run page
+
+The merge is a stage of the run (`web/src/features/runs`), not only a section at the bottom:
+
+- **Header status.** A succeeded run with a PR reads "Succeeded · merging", "Succeeded · needs your review",
+  "Succeeded · merge failed" (or another waiting state in plain words, such as "waiting for CI") or "Merged". It
+  follows the board card (`merge_state`) and refreshes on every `board` event, with no reload. A failed merge shows the
+  one-line summary of #221 under the status and **Retry merge** next to "Send back to Coder", without scrolling. With
+  merging off, with no PR, or on an old record with no merge data, the header shows the run status alone.
+- **Flow strip.** After Done: **Merge** (waiting, running, done, failed, needs your review, not needed) and, when the
+  workflow has a Prod verify node, **Prod verify** (from the card's verify run). A click scrolls to the Merge section.
+- **Run story.** The last sentence tells the merge state ("Opened PR #201, but the merge failed: <summary>.") and links
+  to the Merge section.
+
 ## After a failed merge
 
 When a stage fails and a plain retry would fail the same way (for example the tests failed after a rebase), do not reset

@@ -9,6 +9,7 @@ from collections.abc import Callable
 
 from ..schemas import RunRecord, StepRecord
 from .ports import GitHub
+from .run_story import build_story, story_markdown
 
 log = logging.getLogger("mifal.runtime")
 
@@ -68,6 +69,9 @@ def _step_line(step: StepRecord, base_branch: str | None = None) -> str:
 
 def render(record: RunRecord) -> str:
     lines = [marker(record.ticket, record.seq), f"### 🏭 mifal run {record.seq} · {record.status}", ""]
+    story = story_markdown(build_story(record))  # the same story as the run page, from the record alone
+    if story:
+        lines += [story, ""]
     lines += [_step_line(s, record.base_branch) for s in sorted(record.steps, key=lambda s: s.index) if s.node_type != "start"]
     if record.risk:
         note = f": {record.risk.note.strip()}" if record.risk.note.strip() else ""

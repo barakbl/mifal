@@ -359,6 +359,10 @@ def test_run_detail_lists_the_merge_stages_of_its_pr_and_serves_the_conflict_tra
     assert [(s["n"], s["status"], s["cost_usd"]) for s in body["merge_stages"]] == [(1, "failed", 0.08), (2, "succeeded", 0.08)]
     assert body["merge_stages"][0]["steps"][0]["finished_at"] == "2026-06-01T10:05:00+00:00"
     assert api.get(f"{R}/runs/43/2").json()["merge_stages"] == []
+    # the run story ends with the merge state of the latest stage and links to the merge section
+    ending = body["story"][-1]
+    assert ending["text"] == "Opened PR #9, and it is merged." and ending["anchor"] == "merge"
+    assert api.get(f"{R}/runs/43/2").json()["story"] == [{"text": "Finished without a pull request.", "step_id": None, "anchor": None}]
 
     trace = paths.ticket_dir("43") / "merge" / "resolve-1"
     trace.mkdir(parents=True)

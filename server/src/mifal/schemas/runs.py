@@ -471,6 +471,16 @@ class RuntimeStatus(BaseModel):
     waiting_for_slot: dict[int, int] = Field(default_factory=dict)
 
 
+class StorySentence(BaseModel):
+    """One sentence of the run story, built by code (runtime/run_story.py); links to a step or to the merge section."""
+
+    text: str
+    #: the step the sentence is about (always a step of the record)
+    step_id: str | None = None
+    #: a page section instead of a step: "merge"
+    anchor: Literal["merge"] | None = None
+
+
 class RunDetail(BaseModel):
     record: RunRecord
     workflow: WorkflowGraph | None  # snapshot (None for explore runs)
@@ -480,6 +490,8 @@ class RunDetail(BaseModel):
     step_estimates: dict[str, int] = Field(default_factory=dict)
     #: the merge stages of this run's PR, oldest first (failed and retried ones too)
     merge_stages: list[MergeStageRecord] = Field(default_factory=list)
+    #: the run story: three or four sentences built from the record, each linking to a step (empty for an old record)
+    story: list[StorySentence] = Field(default_factory=list)
     #: stacked umbrellas: the run below and the runs stacked on top (None / empty when it is not part of a stack)
     stack: RunStack | None = None
 

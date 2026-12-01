@@ -55,6 +55,7 @@ from ..runtime.paths import (
     RuntimePaths,
 )
 from ..runtime.ports import GitHub, GitHubError, Ports
+from ..runtime.run_story import DiffTotals, build_story
 from ..runtime.status_comment import UMBRELLA_SUMMARY_MARKER, review_comment_url
 from ..runtime.trace import read_trace
 from ..schemas import (
@@ -85,6 +86,7 @@ from ..schemas import (
     RunSummary,
     RuntimeStatus,
     StepDetail,
+    StorySentence,
     StepReview,
     TracePage,
     VerdictOutput,
@@ -556,6 +558,25 @@ def _merge_stages_of(paths: RuntimePaths, record: RunRecord, ticket: str, seq: i
             if (st.run_seq == seq if st.run_seq is not None else st.pr == record.pr.number)]
 
 
+def _story_of(paths: RuntimePaths, record: RunRecord, ticket: str, seq: int, stages: list[MergeStageRecord]) -> list[StorySentence]:
+    """The run story: the planner's toggle and the Coder steps' diff stat come from the step folders."""
+    toggle: str | None = None
+    planner = next((s for s in sorted(record.steps, key=lambda s: s.index) if s.role == "planner" and s.files.planner), None)
+    if planner is not None:
+        out = _read_model(paths.step_dir(ticket, seq, planner.id) / (planner.files.planner or PLANNER_JSON), PlannerOutput)
+        toggle = out.toggle.name if out and out.toggle else None
+    touched: dict[str, tuple[int, int]] = {}
+    for s in record.steps:
+        if s.role != "coder" or not s.files.diff:
+            continue
+        patch = _read_text(paths.step_dir(ticket, seq, s.id) / s.files.diff)
+        for f in parse_diff_stats(patch) if patch else []:
+            a, d = touched.get(f.path, (0, 0))
+            touched[f.path] = (a + f.additions, d + f.deletions)
+    diff = DiffTotals(len(touched), sum(a for a, _ in touched.values()), sum(d for _, d in touched.values())) if touched else None
+    return build_story(record, toggle=toggle, diff=diff, merge_stages=stages)
+
+
 @router.get("/runs/{ticket}/{seq}")
 def get_run(ticket: TicketParam, seq: SeqParam, request: Request) -> RunDetail:
     record = _load_record(request, ticket, seq)
@@ -574,13 +595,15 @@ def get_run(ticket: TicketParam, seq: SeqParam, request: Request) -> RunDetail:
             est = _runtime(request).index.step_estimate_ms(st.node_id, record)
             if est is not None:
                 estimates[st.node_id] = est
+    stages = _merge_stages_of(paths, record, ticket, seq)
     return RunDetail(
         record=record,
         workflow=workflow,
         columns=board_mod.flow_columns(workflow) if workflow else [],
         run_dir=run_dir.as_posix(),
         step_estimates=estimates,
-        merge_stages=_merge_stages_of(paths, record, ticket, seq),
+        merge_stages=stages,
+        story=_story_of(paths, record, ticket, seq, stages),
         stack=board_mod.stack_of(_engine(request), _runtime(request).index, ticket, record.stack_on),
     )
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { buildFailedRun, buildRun, at } from '../fixtures'
 import {
   availableTabs, axisTicks, buildFlow, buildTimeline, defaultExpanded, defaultTab, describeError, outcomeChip, reasonTitle,
-  estimateRerunCost, outcomeLine, stepHash, stepIdFromHash,
+  estimateRerunCost, outcomeLine, stepHash, stepIdFromHash, mergeHeaderState, groupSummary,
 } from './model'
 
 const run = buildRun()
@@ -177,5 +177,34 @@ describe('estimateRerunCost', () => {
 describe('outcomeLine of a review rerun', () => {
   it('says only the reviews ran', () => {
     expect(outcomeLine(buildRun({ kind: 'review', status: 'running' }).record)).toMatch(/Reran only the reviews/)
+  })
+})
+
+describe('merge as a stage of the run', () => {
+  const ok = buildRun({ status: 'succeeded', pr: { number: 9, url: 'u' } } as never).record
+  const on = { merge_enabled: true, prod_verify: false, cards: [] } as never
+
+  it('mergeHeaderState is null with merging off, no PR or an unfinished run', () => {
+    expect(mergeHeaderState(ok, [], { ...(on as object), merge_enabled: false } as never)).toBeNull()
+    expect(mergeHeaderState({ ...ok, pr: null }, [], on)).toBeNull()
+    expect(mergeHeaderState({ ...ok, status: 'running' }, [], on)).toBeNull()
+    expect(mergeHeaderState(ok, undefined, on)).toBeNull() // an old record: nothing known about the merge
+  })
+
+  it('mergeHeaderState follows the card, and a card of another run is ignored', () => {
+    const card = (seq: number) => ({ cards: [{ number: 42, merge_state: 'merge_failed', merge_summary: 'S', run: { seq } }], merge_enabled: true }) as never
+    expect(mergeHeaderState(ok, [], card(ok.seq))).toMatchObject({ label: 'Succeeded · merge failed', summary: 'S', kind: 'failed' })
+    expect(mergeHeaderState(ok, [], card(ok.seq + 1))).toBeNull()
+  })
+
+  it('groupSummary counts reviewers that asked for changes', () => {
+    const node = (id: string, state: 'done' | 'warn') => ({ nodeId: id, name: id, type: 'agent' as const, state, stepId: id, role: 'reviewer' })
+    const col = { id: 'g', title: 'Reviews', group: true, nodes: [node('a', 'done'), node('b', 'warn'), node('c', 'warn')] }
+    expect(groupSummary(col)).toMatchObject({ label: '3 reviewers · 2 asked for changes', state: 'warn', target: 'c' })
+  })
+
+  it('outcomeLine keeps only the lead-in lines when a story is shown', () => {
+    expect(outcomeLine(ok, true)).toBeNull()
+    expect(outcomeLine({ ...ok, resume_of: { ticket: '42', seq: 1, from_step: null } }, true)).toMatch(/^Resumed run 1/)
   })
 })
