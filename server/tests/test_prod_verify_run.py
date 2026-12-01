@@ -352,6 +352,9 @@ def test_the_hub_sends_verify_events_to_every_allowed_chat(live, prod, monkeypat
         async def send_buttons(self, chat_id: str, reply) -> None:
             sent.append((chat_id, reply))
 
+        async def send_notification(self, chat_id: str, reply) -> str | None:
+            return None  # attention pushes (#241) are not what this test is about
+
     monkeypatch.setenv("MIFAL_TELEGRAM_ALLOWED_IDS", "111,222")
     hub = live.app.state.hub
 

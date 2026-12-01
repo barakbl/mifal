@@ -395,3 +395,41 @@ async def _plain_reply():
     sent = [p for m, p in t.calls if m == "sendMessage"]
     assert len(sent) >= 3 and all(len(p["text"]) <= MAX_MESSAGE for p in sent)
     assert "reply_markup" in sent[-1] and all("reply_markup" not in p for p in sent[:-1])
+
+
+def test_a_link_button_has_a_url_and_a_notification_returns_its_message_id():
+    asyncio.run(_notification_roundtrip())
+
+
+async def _notification_roundtrip():
+    class Ids(Fake):
+        def __call__(self, method, params, timeout):
+            super().__call__(method, params, timeout)
+            return {"message_id": 41} if method == "sendMessage" else {}
+
+    t = Ids([])
+    svc = TelegramService("tok", transport=t)
+    reply = Reply("Title\nbody", ((Button("Mark", "i:a:v"), Button("Open PR", url="https://github.com/o/r/pull/3")),))
+    assert await svc.send_notification("7", reply) == "41"
+    params = next(p for m, p in t.calls if m == "sendMessage")
+    assert params["reply_markup"]["inline_keyboard"] == [[
+        {"text": "Mark", "callback_data": "i:a:v"}, {"text": "Open PR", "url": "https://github.com/o/r/pull/3"}]]
+    await svc.edit_notification("7", "41", "Title\n\nHandled")
+    edit = next(p for m, p in t.calls if m == "editMessageText")
+    assert edit["message_id"] == 41 and edit["reply_markup"] == {"inline_keyboard": []} and "Handled" in edit["text"]
+
+
+@pytest.mark.parametrize("error", ["HTTP 400: Bad Request: message is not modified", "HTTP 400: message to edit not found"])
+def test_editing_a_notification_swallows_not_modified_and_gone(error):
+    def transport(method, params, timeout):
+        raise TelegramError(f"{method}: {error}")
+
+    asyncio.run(TelegramService("tok", transport=transport).edit_notification("7", "41", "x"))
+
+
+def test_editing_a_notification_reports_other_errors():
+    def transport(method, params, timeout):
+        raise TelegramError("editMessageText: HTTP 500")
+
+    with pytest.raises(TelegramError):
+        asyncio.run(TelegramService("tok", transport=transport).edit_notification("7", "41", "x"))

@@ -36,6 +36,15 @@ export const SPECS: Record<NumKey, NumSpec> = {
 
 export const LIMIT_KEYS = ['agent_timeout_s', 'agent_max_turns', 'check_timeout_s', 'run_max_cost_usd', 'run_max_duration_s'] as const satisfies readonly (keyof RuntimeLimits)[]
 
+/** The Chat switches: what to push to Telegram (key of `ChatSettings`, label). All on by default. */
+export const CHAT_NOTIFY = [
+  ['notify_question', 'Questions'],
+  ['notify_environment', 'Environment problems'],
+  ['notify_run_failed', 'Failed runs'],
+  ['notify_merge_failed', 'Failed merges'],
+  ['notify_needs_review', 'PRs that need review'],
+] as const
+
 export type FormValues = Record<string, string>
 export type FormErrors = Record<string, string | undefined>
 
@@ -122,6 +131,7 @@ export function toGlobalForm(g: GlobalSettings): FormValues {
     learn_from_runs: g.learn_from_runs === false ? 'off' : 'on',
     self_update: g.self_update ?? 'notify',
     telegram_enabled: g.chat?.telegram_enabled ? 'on' : 'off',
+    ...Object.fromEntries(CHAT_NOTIFY.map(([k]) => [k, g.chat?.[k] === false ? 'off' : 'on'])),
     merge_manager: g.merge_manager ? 'on' : 'off',
     pause_deploys: g.pause_deploys ? 'on' : 'off',
     node_name: g.node_name ?? '',
@@ -159,7 +169,10 @@ export function fromGlobalForm(v: FormValues, base: GlobalSettings): GlobalSetti
     port: Number(v.port),
     self_update: (['off', 'notify', 'auto'] as const).find((m) => m === v.self_update) ?? base.self_update,
     self_update_interval_s: base.self_update_interval_s,
-    chat: { ...base.chat, telegram_enabled: v.telegram_enabled === 'on' },
+    chat: {
+      ...base.chat, telegram_enabled: v.telegram_enabled === 'on',
+      ...Object.fromEntries(CHAT_NOTIFY.map(([k]) => [k, v[k] !== 'off'])),
+    },
     merge_manager: v.merge_manager === 'on',
     tldr_style: base.tldr_style,
     pause_deploys: v.pause_deploys === 'on',

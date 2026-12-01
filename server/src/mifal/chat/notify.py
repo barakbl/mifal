@@ -1,0 +1,395 @@
+"""Telegram pushes for the attention list (#241, docs/chat.md "Notifications").
+
+`Hub.refresh_attention` hands every rebuilt list to `Notifier.on_attention`: that is the one definition of "an item
+appeared / left" (docs/attention.md). What was sent is kept in the home database (`settings` key `chat_attention`),
+so a restart sends nothing twice. The buttons call the same runtime methods as the app's buttons."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from collections import deque
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any
+
+from fastapi import HTTPException
+
+from ..home import home_engine
+from ..runtime.engine import NotWaiting, WorkflowInactive
+from ..runtime.ports import GitHubError
+from ..schemas import AnswerReviewRequest, AttentionItem, AttentionList
+from ..settings import get_setting, set_setting
+from .base import Button, ChatService, IncomingMessage, Reply
+
+if TYPE_CHECKING:
+    from ..hub import Hub
+    from .core import ChatController
+
+log = logging.getLogger("mifal.chat")
+
+STORE_KEY = "chat_attention"
+#: attention kind -> the ChatSettings switch
+SWITCHES = {
+    "question": "notify_question", "environment": "notify_environment", "run_failed": "notify_run_failed",
+    "merge_failed": "notify_merge_failed", "needs_review": "notify_needs_review",
+}
+BURST_MAX = 5  # more new items than this within BURST_WINDOW_S become one summary message
+BURST_WINDOW_S = 60.0
+ABSENT_PASSES = 2  # an item must be missing from this many lists in a row before its message is edited
+MAX_TRIES = 3  # sends of an item that failed for a chat
+KEEP_RESOLVED_S = 14 * 86400
+KEEP_MAX = 500
+SUMMARY_LINES = 15
+MAX_ANSWER = 8000  # AnswerReviewRequest.note
+HANDLED = "Nothing to do: this was already handled"
+RESOLVED_NOTE = "Handled: this no longer waits for you."
+_EMOJI = {"question": "❓", "environment": "🛠", "run_failed": "❌", "merge_failed": "⚠️", "needs_review": "👀"}
+_LABEL = {"question": "Question", "environment": "Environment problem", "run_failed": "Run failed",
+          "merge_failed": "Merge failed", "needs_review": "Needs review"}
+
+
+def _cut(text: str, limit: int) -> str:
+    text = text.strip()
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+# ---- the store -----------------------------------------------------------------------------------
+
+
+def _load(hub: Hub) -> dict[str, Any]:
+    raw = get_setting(home_engine(hub.home), STORE_KEY)
+    data = raw if isinstance(raw, dict) else {}
+    items = data.get("items")
+    return {"items": items if isinstance(items, dict) else {}, "seen_init": bool(data.get("seen_init"))}
+
+
+def _save(hub: Hub, data: dict[str, Any]) -> None:
+    resolved = sorted((k for k, v in data["items"].items() if v.get("state") == "resolved"),
+                      key=lambda k: data["items"][k].get("at", 0))
+    now = time.time()
+    drop = {k for k in resolved if now - data["items"][k].get("at", 0) > KEEP_RESOLVED_S}
+    drop |= set(resolved[: max(0, len(data["items"]) - KEEP_MAX)])
+    for k in drop:
+        del data["items"][k]
+    set_setting(home_engine(hub.home), STORE_KEY, data)
+
+
+def _entry(item: AttentionItem, head: str = "") -> dict[str, Any]:
+    return {"repo": item.repo, "issue": item.issue_number, "kind": item.kind, "head": head, "msgs": [], "failed": [],
+            "tries": 0, "state": "open", "missing": 0, "at": time.time()}
+
+
+# ---- the messages --------------------------------------------------------------------------------
+
+
+def _head(item: AttentionItem) -> str:
+    return f"{_EMOJI[item.kind]} {_LABEL[item.kind]} · #{item.issue_number} {_cut(item.title, 80)}".strip()
+
+
+def _buttons(item: AttentionItem, pr_url: str | None) -> tuple[tuple[Button, ...], ...]:
+    def b(label: str, act: str) -> Button:
+        return Button(label, f"i:{item.id}:{act}")
+
+    if item.kind == "question":
+        return ((b("✍️ Answer", "a"),),)
+    if item.kind == "environment":
+        return ((b("🔁 Retry", "r"), b("✍️ Answer", "a")),)
+    if item.kind == "run_failed":
+        return ((b("🔁 Retry", "r"),),)
+    if item.kind == "merge_failed":
+        return ((b("🔗 Retry merge", "m"),),)
+    row = [b("👀 Mark reviewed", "v")]
+    if pr_url:
+        row.append(Button("🔎 Open PR", url=pr_url))
+    return (tuple(row),)
+
+
+def build_message(hub: Hub, item: AttentionItem) -> Reply:
+    """The message of one item. Blocking (reads run.json): call it off the event loop."""
+    record = None
+    pr_url: str | None = None
+    try:
+        ctx = hub.get(item.repo)
+        if ctx.runtime is not None and item.issue_number is not None and item.run_seq is not None:
+            record = ctx.runtime.index.load(str(item.issue_number), item.run_seq)
+    except Exception:  # noqa: BLE001 - the list's own summary is enough
+        log.info("chat: could not read the run of an attention item")
+    lines = [_head(item), item.repo_name]
+    body = item.summary
+    step = None
+    if record is not None:
+        step = next((s for s in record.steps if s.id == record.waiting_step), None)
+    review = step.review if step is not None else None
+    if item.kind == "question" and review is not None:
+        if review.questions:
+            body = "\n".join(f"{i}. {q}" for i, q in enumerate(review.questions, 1))
+        else:
+            body = review.instructions or review.change_md or body
+    elif item.kind == "environment" and review is not None and review.diagnosis_md:
+        body = review.diagnosis_md
+    elif item.kind == "run_failed" and record is not None:
+        failed = next((s for s in reversed(record.steps) if s.status == "failed"), None)
+        reason = record.error.message if record.error is not None else ""
+        body = (f"Failed at: {failed.node_name}\n" if failed is not None else "") + (reason or item.summary)
+    elif item.kind == "needs_review":
+        risk = record.risk.level if record is not None and record.risk is not None else "unknown"
+        pr = record.pr if record is not None else None
+        pr_url = pr.url if pr is not None else None
+        title = record.issue.title if record is not None and record.issue is not None else item.title
+        body = f"PR: {title}\nRisk: {risk}" + (f"\nPR #{pr.number}" if pr is not None else "")
+    lines += ["", _cut(body, 3000)]
+    return Reply(_cut("\n".join(lines), 3500), _buttons(item, pr_url))
+
+
+def summary_reply(items: list[AttentionItem]) -> Reply:
+    lines = [f"📬 {len(items)} items need you", ""]
+    for i in items[:SUMMARY_LINES]:
+        lines.append(f"#{i.issue_number} {_cut(i.title, 60)} - {_LABEL[i.kind].lower()}")
+    if len(items) > SUMMARY_LINES:
+        lines.append(f"... and {len(items) - SUMMARY_LINES} more")
+    return Reply("\n".join(lines))
+
+
+# ---- pushing -------------------------------------------------------------------------------------
+
+
+class Notifier:
+    def __init__(self, hub: Hub, clock: Callable[[], float] = time.monotonic) -> None:
+        self.hub = hub
+        self._clock = clock
+        self._lock = asyncio.Lock()
+        self._recent: deque[float] = deque()  # when new items were detected (the burst window)
+
+    async def on_attention(
+        self, lst: AttentionList, services: dict[str, ChatService], allowed: Callable[[str], frozenset[str]],
+        switches: dict[str, bool],
+    ) -> None:
+        """One pass over a freshly built list. Never raises for a chat that fails."""
+        if not services:
+            return
+        async with self._lock:
+            data = _load(self.hub)
+            current = {i.id: i for i in lst.items if i.kind in SWITCHES}
+            if not data["seen_init"]:  # first start with this feature: what waits now is not news
+                for item in current.values():
+                    data["items"][item.id] = {**_entry(item), "state": "open"}
+                data["seen_init"] = True
+                _save(self.hub, data)
+                return
+            targets = [(n, c) for n in services for c in sorted(allowed(n))]
+            await self._resolve(data, current, services)
+            if targets:
+                await self._retry_failed(data, current, services, targets)
+                new = [i for i in current.values() if i.id not in data["items"] and switches.get(i.kind)]
+                await self._send_new(data, new, services, targets)
+            _save(self.hub, data)
+
+    async def _resolve(self, data: dict[str, Any], current: dict[str, AttentionItem],
+                       services: dict[str, ChatService]) -> None:
+        for item_id, e in data["items"].items():
+            if e.get("state") != "open":
+                continue
+            if item_id in current:
+                e["missing"] = 0
+                continue
+            e["missing"] = e.get("missing", 0) + 1
+            if e["missing"] < ABSENT_PASSES:
+                continue
+            e["state"], e["at"] = "resolved", time.time()
+            for name, chat_id, mid in e.get("msgs", []):
+                svc = services.get(name)
+                if svc is None or not mid:
+                    continue
+                try:
+                    await svc.edit_notification(chat_id, mid, f"{e.get('head', '')}\n\n{RESOLVED_NOTE}".strip())
+                except Exception as exc:  # noqa: BLE001 - the message keeps its buttons; a press says "handled"
+                    log.warning("chat %s: could not edit a message: %s", name, type(exc).__name__)
+
+    async def _deliver(self, e: dict[str, Any], reply: Reply, services: dict[str, ChatService],
+                       chats: list[tuple[str, str]]) -> None:
+        failed: list[list[str]] = []
+        for name, chat_id in chats:
+            svc = services.get(name)
+            if svc is None:
+                continue
+            try:
+                mid = await svc.send_notification(chat_id, reply)
+            except Exception as exc:  # noqa: BLE001 - one unreachable chat must not stop the others
+                log.warning("chat %s: could not notify %s: %s", name, chat_id, type(exc).__name__)
+                failed.append([name, chat_id])
+                continue
+            e["msgs"].append([name, chat_id, mid or ""])
+        e["failed"] = failed
+        e["tries"] = e.get("tries", 0) + (1 if failed else 0)
+
+    async def _send_new(self, data: dict[str, Any], new: list[AttentionItem], services: dict[str, ChatService],
+                        targets: list[tuple[str, str]]) -> None:
+        if not new:
+            return
+        now = self._clock()
+        while self._recent and now - self._recent[0] >= BURST_WINDOW_S:
+            self._recent.popleft()
+        burst = len(self._recent) + len(new) > BURST_MAX
+        self._recent.extend([now] * len(new))
+        if burst:
+            e: dict[str, Any] = {"msgs": [], "failed": []}
+            await self._deliver(e, summary_reply(new), services, targets)
+            for item in new:
+                data["items"][item.id] = _entry(item)  # sent as part of the summary: no message of its own
+            return
+        for item in new:
+            reply = await self.hub._io(build_message, self.hub, item)  # noqa: SLF001
+            e = _entry(item, reply.text.split("\n", 1)[0])
+            await self._deliver(e, reply, services, targets)
+            data["items"][item.id] = e
+
+    async def _retry_failed(self, data: dict[str, Any], current: dict[str, AttentionItem],
+                            services: dict[str, ChatService], targets: list[tuple[str, str]]) -> None:
+        for item_id, e in data["items"].items():
+            item = current.get(item_id)
+            if item is None or e.get("state") != "open" or not e.get("failed") or e.get("tries", 0) >= MAX_TRIES:
+                continue
+            chats = [(n, c) for n, c in map(tuple, e["failed"]) if (n, c) in targets]
+            if not chats:
+                continue
+            reply = await self.hub._io(build_message, self.hub, item)  # noqa: SLF001
+            await self._deliver(e, reply, services, chats)
+
+
+# ---- the buttons ---------------------------------------------------------------------------------
+
+
+def _pending_key(msg: IncomingMessage) -> str:
+    return f"chat_answer:{msg.service}:{msg.user_id}"
+
+
+def get_pending(hub: Hub, msg: IncomingMessage) -> dict[str, Any] | None:
+    raw = get_setting(home_engine(hub.home), _pending_key(msg))
+    return raw if isinstance(raw, dict) and raw.get("id") else None
+
+
+def clear_pending(hub: Hub, msg: IncomingMessage) -> None:
+    engine = home_engine(hub.home)
+    if get_setting(engine, _pending_key(msg)):
+        set_setting(engine, _pending_key(msg), None)
+
+
+def _find(hub: Hub, item_id: str) -> tuple[dict[str, Any], AttentionItem] | None:
+    """The stored entry and the item, only while the item still waits."""
+    entry = _load(hub)["items"].get(item_id)
+    if entry is None or entry.get("state") != "open":
+        return None
+    item = next((i for i in hub.attention(entry["repo"]).items if i.id == item_id), None)
+    return (entry, item) if item is not None else None
+
+
+def _titled(item: AttentionItem, text: str) -> Reply:
+    return Reply(f"#{item.issue_number} {_cut(item.title, 80)}\n\n{text}")
+
+
+async def handle_callback(ctl: ChatController, msg: IncomingMessage, kind: str, args: list[str]) -> Reply:
+    """`i:<id>:<act>` (a button of a notification), `iy:<id>` (send the confirmed answer), `in:<id>` (cancel)."""
+    hub = ctl.hub
+    item_id = args[0] if args else ""
+    found = await hub._io(_find, hub, item_id)  # noqa: SLF001
+    if found is None:
+        if kind != "i":
+            clear_pending(hub, msg)
+        return Reply(HANDLED)
+    _, item = found
+    if kind == "in":
+        clear_pending(hub, msg)
+        return _titled(item, "Cancelled: nothing was sent. This still waits for you.")
+    if kind == "iy":
+        return await _send_answer(ctl, msg, item)
+    act = args[1] if len(args) > 1 else ""
+    if act == "a" and item.kind in ("question", "environment"):
+        engine = home_engine(hub.home)
+        set_setting(engine, _pending_key(msg), {"id": item.id, "text": None})
+        return _titled(item, "Send your answer as your next message. Send /menu to cancel.")
+    ctx = hub.get(item.repo)
+    number = item.issue_number
+    if number is None:
+        return Reply(HANDLED)
+    try:
+        if act == "r" and item.kind == "run_failed":
+            return _titled(item, await ctl._retry_in(ctx, number, "resume"))  # noqa: SLF001
+        if act == "r" and item.kind == "environment":
+            return _titled(item, await _answer(ctx, number, AnswerReviewRequest()))
+        if act == "m" and item.kind == "merge_failed":
+            return _titled(item, await ctl._merge_in(ctx, number, item.workflow))  # noqa: SLF001
+        if act == "v" and item.kind == "needs_review":
+            return _titled(item, await ctl._reviewed_in(ctx, number))  # noqa: SLF001
+    except (HTTPException, WorkflowInactive) as exc:
+        return _titled(item, f"Not done: {getattr(exc, 'detail', None) or exc}")
+    return Reply(HANDLED)
+
+
+async def _answer(ctx: Any, number: int, req: AnswerReviewRequest) -> str:
+    """The app's answer call, with its refusals in words."""
+    if ctx.runtime is None:
+        return f"{ctx.id}: the runtime is disabled."
+    try:
+        await ctx.runtime.answer_review(number, req)
+    except NotWaiting:
+        return HANDLED
+    except ValueError as exc:
+        return f"Not done: {exc}"
+    except GitHubError as exc:
+        return f"Not done: GitHub: {exc}"
+    except LookupError as exc:
+        return f"Not done: {exc or f'#{number} was not found'}"
+    return "Sent. The run continues."
+
+
+async def take_text(ctl: ChatController, msg: IncomingMessage, pending: dict[str, Any], text: str) -> Reply:
+    """The message after "Answer": show what will be sent and ask first."""
+    hub = ctl.hub
+    found = await hub._io(_find, hub, pending["id"])  # noqa: SLF001
+    if found is None:
+        clear_pending(hub, msg)
+        return Reply(HANDLED)
+    _, item = found
+    if len(text) > MAX_ANSWER:  # the pending state stays: send a shorter one
+        return _titled(item, f"That is too long ({len(text)} characters, at most {MAX_ANSWER}). Send a shorter answer.")
+    set_setting(home_engine(hub.home), _pending_key(msg), {"id": item.id, "text": text})
+    questions = await _question_count(hub, hub.get(item.repo), item)
+    what = "the answer to the question" if item.kind == "question" and questions <= 1 else "a note for the run"
+    return Reply(
+        f"Send this as {what} on #{item.issue_number} {_cut(item.title, 80)}?\n\n{text}",
+        ((Button("✅ Send", f"iy:{item.id}"), Button("Cancel", f"in:{item.id}")),), plain=False,
+    )
+
+
+async def _question_count(hub: Hub, ctx: Any, item: AttentionItem) -> int:
+    """How many questions the waiting step asks (0 for an environment problem)."""
+    number = item.issue_number
+    if item.kind != "question" or ctx.runtime is None or item.run_seq is None or number is None:
+        return 0
+    try:
+        record = await hub._io(ctx.runtime.index.load, str(number), item.run_seq)  # noqa: SLF001
+        step = next((s for s in record.steps if s.id == record.waiting_step), None)
+        return len(step.review.questions) if step is not None and step.review is not None else 0
+    except Exception:  # noqa: BLE001 - without the run, treat it as a single question
+        return 1
+
+
+async def _send_answer(ctl: ChatController, msg: IncomingMessage, item: AttentionItem) -> Reply:
+    hub = ctl.hub
+    pending = get_pending(hub, msg)
+    if pending is None or pending.get("id") != item.id or not isinstance(pending.get("text"), str):
+        return _titled(item, "There is no answer to send. Tap Answer, then send your answer.")
+    clear_pending(hub, msg)
+    text: str = pending["text"]
+    ctx = hub.get(item.repo)
+    number = item.issue_number
+    if number is None:
+        return Reply(HANDLED)
+    questions = await _question_count(hub, ctx, item)
+    # one question: its answer; several (or an environment problem): the note
+    req = AnswerReviewRequest(answers=[text]) if item.kind == "question" and questions <= 1 else AnswerReviewRequest(note=text)
+    try:
+        return _titled(item, await _answer(ctx, number, req))
+    except HTTPException as exc:
+        return _titled(item, f"Not done: {exc.detail}")

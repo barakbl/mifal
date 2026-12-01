@@ -44,6 +44,12 @@ export interface GlobalSettings {
 
 export interface ChatSettings {
   telegram_enabled: boolean
+  /** push a message to every allowed chat when an attention item of this kind appears (docs/chat.md) */
+  notify_question: boolean
+  notify_environment: boolean
+  notify_run_failed: boolean
+  notify_merge_failed: boolean
+  notify_needs_review: boolean
 }
 
 export type ChatServiceState = 'disabled' | 'running' | 'missing_token' | 'error'
