@@ -1,0 +1,37 @@
+"""Schemas: review."""
+
+from __future__ import annotations
+
+from pydantic import BaseModel, Field, field_validator
+
+from .agents import MAX_PLANNER_QUESTIONS
+
+
+SEND_BACK_NOTE_MAX = 5000
+
+
+class SendBackRequest(BaseModel):
+    note: str
+
+    @field_validator("note")
+    @classmethod
+    def _note_length(cls, v: str) -> str:
+        v = v.strip()
+        if not 1 <= len(v) <= SEND_BACK_NOTE_MAX:
+            raise ValueError(f"The note must be 1 to {SEND_BACK_NOTE_MAX} characters")
+        return v
+
+
+class AnswerReviewRequest(BaseModel):
+    answers: list[str] = Field(default_factory=list, max_length=MAX_PLANNER_QUESTIONS)
+    note: str = Field("", max_length=8000)
+
+
+class CloseReviewRequest(BaseModel):
+    note: str = Field("", max_length=8000)
+
+
+class CloseFailedRequest(BaseModel):
+    """Close a failed task: the optional reason goes to the repo's log history only."""
+
+    reason: str = Field("", max_length=2000)

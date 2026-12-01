@@ -1,0 +1,189 @@
+"""Pydantic models mirroring web/src/lib/api/types.ts (the shared contract).
+
+One module per feature; import every name from `mifal.schemas`, not the submodule.
+"""
+
+from .agents import (
+    AgentDetail, AgentSummary, CLAUDE_MD_SECTIONS, EnvVarNote, ExplorerOutput, Finding,
+    KnowledgeDestination, LearningDraft, LearningTrigger, MAX_PLANNER_QUESTIONS, MemoryType,
+    Overlap, OverlapKind, PlannerNext, PlannerOutput, RepairFix, RepairOutput, ResearchFinding,
+    ResearchItem, ResearchSource, RetroLearning, RetroOutput, Risk, ToggleDecision, VerdictOutput,
+)
+from .board import (
+    BatchItem, BlockerRef, Board, BoardCard, BranchStatus, CardReview, CardRun, CardVerify,
+    CreateIssueRequest, CreateIssuesRequest, CreatedIssue, CreatedIssues, IssueComment, IssueDetail,
+    MoveIssueRequest, NewTask, ToggleMode, UpdateIssueRequest, WorkflowCounts, WorkflowDetail,
+    WorkflowSummary,
+)
+from .brain import (
+    BrainApproveRequest, BrainChange, BrainNote, BrainNoteType, BrainPending, BrainPendingNote,
+    BrainRawEntry, BrainRawKind, BrainSearchHit, BrainView, LearningStats,
+)
+from .chat import (
+    BoardElement, BoardOp, BoardPayload, ChatQuestion, ChatQuestionOption, ChatSkillRef,
+    DraftChatMessage, DraftChatRequest, DraftChatResponse, DraftProposal, FollowUpDraft,
+    FollowUpFixed, FollowUpPick, FollowUpsChatRequest, FollowUpsChatResponse, GRILL_QUESTIONS,
+    GrillAnswer, GrillContext, GrillFinishRequest, GrillFinishResponse, GrillLevel, GrillOption,
+    GrillQuestion, GrillQuestionsRequest, GrillQuestionsResponse, GrillResearchRequest,
+    GrillResearchResponse, OpenTicketAction, RetryAction, RunChatAction, RunChatMessage,
+    RunChatRequest, RunChatResponse, SplitTask, WorkflowChatRequest, WorkflowChatResponse,
+)
+from .checks import (
+    CheckDetail, CheckResult, CheckRunResult, CheckSource, CheckSummary, CommandStatus,
+    DetectedCommand, FailureCategory, StepFailureCategory,
+)
+from .common import (
+    AgentRole, BRANCH_PATTERN, BoardColumn, DraftSaved, ENV_NAME_PATTERN, Effort,
+    FOLLOW_UP_CATEGORY_MAX, FindingSeverity, FollowUpEffort, FollowUpImpact, GITHUB_SLUG_PATTERN,
+    GitHubLogin, Health, MAX_BATCH_TASKS, MAX_NEW_ISSUE_BODY, MAX_NEW_ISSUE_TITLE, MODEL_PATTERN,
+    NODE_NAME_PATTERN, NodeType, ProdVerifyMode, ProfileStatus, REPO_ID_PATTERN, REPO_ID_RE,
+    RESEARCH_DEFAULT_MODEL, RepoId, ReviewKind, RiskLevel, RunKind, RunStatus, RuntimeState,
+    STEP_ID_PATTERN, StepStatus, TICKET_PATTERN, TYPE_ID_PATTERN, TokenUsage, TypeId,
+    ValidationIssue, Verdict, WORKFLOW_ID_PATTERN, WORKFLOW_ID_RE, WorkflowId,
+)
+from .dashboard import (
+    DashAttention, DashBreakdownRow, DashBreakdowns, DashDay, DashFailureReason, DashKpiWindow,
+    DashKpis, DashLane, DashLive, DashPr, DashRun, DashStep, DashWorkflow, DashboardResponse,
+)
+from .followups import (
+    CreateFollowUpTicketRequest, FixedFollowUp, FlakyOccurrence, FlakyTestView, FollowUpIds,
+    FollowUpStatus, FollowUpView, FollowUpsTicketRequest, LinkFollowUpsRequest,
+)
+from .merge import (
+    BaseHealth, BaseHealthOverride, MergeMethod, MergeOutcome, MergeOutcomeKind, MergeRequest,
+    MergeRule, MergeRules, MergeRunResult, MergeStageCi, MergeStageRecord, MergeStageStep,
+    ReviewedRequest,
+)
+from .prod import (
+    PROD_RELEASE_PATTERN, PROD_SHA_PATTERN, ProdActionResult, ProdConfig, ProdDryRunRequest,
+    ProdRelease, ProdRestoreRequest, ProdResult, ProdSetupApplyRequest, ProdSetupApplyResult,
+    ProdSetupChatRequest, ProdSetupChatResponse, ProdSetupItem, ProdSetupSettings, ProdStatus,
+    ProdVerifyModeBody, ProdVerifySettings, SmokeCardView, SmokeLastRun, SmokeRunView, SmokeRunning,
+    TogglesSetupReveal, TogglesSetupRevealRequest, TogglesSetupStateName, TogglesSetupTicket,
+    TogglesSetupView,
+)
+from .repos import (
+    AddRepoRequest, AddRepoResult, EnvCandidate, ExploreRequest, KnowledgePrResult, LastRepoRequest,
+    PathCompletion, PathEntry, PathInspection, RepoConflict, RepoCounts, RepoList, RepoProfile,
+    RepoProfileView, RepoState, RepoSummary, UpdateRepoRequest, VerifiedCommand,
+)
+from .review import (
+    AnswerReviewRequest, CloseFailedRequest, CloseReviewRequest, SEND_BACK_NOTE_MAX,
+    SendBackRequest,
+)
+from .runs import (
+    Activation, ActivationError, BaselineRef, DiffFileStat, DoctorCheck, DoctorReport,
+    ERROR_REASONS, ExpectedCard, ExploreResult, FeedbackRef, FindingCounts, IssueRef, JoinState,
+    PrRef, RepairRecord, ResearchAgentRecord, RetroRecord, RetryRequest, ReviewDepth, RunDetail,
+    RunError, RunEvent, RunRecord, RunRef, RunSummary, RuntimeStatus, ServerEvent, SetupRecord,
+    StepDetail, StepFiles, StepRecord, StepReview, VerifyInfo, _ISSUE_URL, pr_url_from_issue,
+)
+from .settings import (
+    ChatServiceStatus, ChatSettings, ChatStatus, DEFAULT_AUTO_TAKE_AUTHORS,
+    DEFAULT_REPO_MAX_CONCURRENT, GlobalSettings, PHASE2_DEFAULTS, RepoSettings, RepoSettingsView,
+    RuntimeLimits, RuntimeLimitsOverride, RuntimeSettings, UpdateCommit, UpdateState,
+)
+from .skills import (
+    ActiveSkill, ApplySkillUpdateRequest, ApproveSkillRequest, CheckSkillUpdatesRequest,
+    MAX_SKILL_BUDGET_USD, PutSkillRulesRequest, RollbackSkillRequest, SKILL_CHAT_TYPES, SKILL_DOES,
+    SKILL_EXTRA_TOOLS, SKILL_ICON_PATTERN, SKILL_ID_PATTERN, SKILL_LABEL_MAX, SkillCandidate,
+    SkillChatType, SkillDetail, SkillDoes, SkillExtraTool, SkillFile, SkillFileDiff, SkillHubResult,
+    SkillHubSearchResponse, SkillImportFailure, SkillImportPreview, SkillImportRequest,
+    SkillImportResult, SkillRule, SkillRuleEntry, SkillRuleState, SkillScope, SkillSource,
+    SkillSourceKind, SkillUpdatePreview, SkillUpdateStatus, SkillUsageBucket, SkillUsageItem,
+    SkillUsageReport, SkillVersionView, SkillView, UpdateSkillRequest,
+)
+from .stack import (
+    ReplacedPr, RunStack, StackHold, StackRef, StackState, SubTicket,
+)
+from .trace import (
+    TraceEntry, TraceKind, TracePage, TraceResultData,
+)
+from .workflow import (
+    AgentNode, BUILTIN_TYPES, CHECK_KINDS, CLAIM_LABEL_PREFIX, CheckKind, CheckNode,
+    ClaimIssueRequest, CreateWorkflowContent, CreateWorkflowCopy, CreateWorkflowEmpty,
+    CreateWorkflowImport, CreateWorkflowRequest, CreateWorkflowTemplate, CreateWorkflowTypeRequest,
+    EndNode, JoinNode, NODE_OUTCOMES, Outcome, Position, ProdVerifyNode, PublishRequest,
+    ROLE_OUTCOMES, ResearchNode, ReviewNode, SETUP_TARGET, SetActiveVersionRequest, StartNode,
+    StepNodeType, TypeUsage, UpdateWorkflowRequest, UpdateWorkflowTypeRequest, WORKFLOW_COLORS,
+    WORKFLOW_ICONS, WorkflowColor, WorkflowEdge, WorkflowGraph, WorkflowIcon, WorkflowMeta,
+    WorkflowNode, WorkflowTemplateInfo, WorkflowType, WorkflowVersion, WorkflowVersionInfo,
+    _BaseNode, _CreateWorkflowBase, _legacy_workflow_slug, _map_factory_name,
+)
+
+__all__ = [
+    "Activation", "ActivationError", "ActiveSkill", "AddRepoRequest", "AddRepoResult",
+    "AgentDetail", "AgentNode", "AgentRole", "AgentSummary", "AnswerReviewRequest",
+    "ApplySkillUpdateRequest", "ApproveSkillRequest", "BRANCH_PATTERN", "BUILTIN_TYPES",
+    "BaseHealth", "BaseHealthOverride", "BaselineRef", "BatchItem", "BlockerRef", "Board",
+    "BoardCard", "BoardColumn", "BoardElement", "BoardOp", "BoardPayload", "BrainApproveRequest",
+    "BrainChange", "BrainNote", "BrainNoteType", "BrainPending", "BrainPendingNote",
+    "BrainRawEntry", "BrainRawKind", "BrainSearchHit", "BrainView", "BranchStatus", "CHECK_KINDS",
+    "CLAIM_LABEL_PREFIX", "CLAUDE_MD_SECTIONS", "CardReview", "CardRun", "CardVerify",
+    "ChatQuestion", "ChatQuestionOption", "ChatServiceStatus", "ChatSettings", "ChatSkillRef",
+    "ChatStatus", "CheckDetail", "CheckKind", "CheckNode", "CheckResult", "CheckRunResult",
+    "CheckSkillUpdatesRequest", "CheckSource", "CheckSummary", "ClaimIssueRequest",
+    "CloseFailedRequest", "CloseReviewRequest", "CommandStatus", "CreateFollowUpTicketRequest",
+    "CreateIssueRequest", "CreateIssuesRequest", "CreateWorkflowContent", "CreateWorkflowCopy",
+    "CreateWorkflowEmpty", "CreateWorkflowImport", "CreateWorkflowRequest",
+    "CreateWorkflowTemplate", "CreateWorkflowTypeRequest", "CreatedIssue", "CreatedIssues",
+    "DEFAULT_AUTO_TAKE_AUTHORS", "DEFAULT_REPO_MAX_CONCURRENT", "DashAttention", "DashBreakdownRow",
+    "DashBreakdowns", "DashDay", "DashFailureReason", "DashKpiWindow", "DashKpis", "DashLane",
+    "DashLive", "DashPr", "DashRun", "DashStep", "DashWorkflow", "DashboardResponse",
+    "DetectedCommand", "DiffFileStat", "DoctorCheck", "DoctorReport", "DraftChatMessage",
+    "DraftChatRequest", "DraftChatResponse", "DraftProposal", "DraftSaved", "ENV_NAME_PATTERN",
+    "ERROR_REASONS", "Effort", "EndNode", "EnvCandidate", "EnvVarNote", "ExpectedCard",
+    "ExploreRequest", "ExploreResult", "ExplorerOutput", "FOLLOW_UP_CATEGORY_MAX",
+    "FailureCategory", "FeedbackRef", "Finding", "FindingCounts", "FindingSeverity",
+    "FixedFollowUp", "FlakyOccurrence", "FlakyTestView", "FollowUpDraft", "FollowUpEffort",
+    "FollowUpFixed", "FollowUpIds", "FollowUpImpact", "FollowUpPick", "FollowUpStatus",
+    "FollowUpView", "FollowUpsChatRequest", "FollowUpsChatResponse", "FollowUpsTicketRequest",
+    "GITHUB_SLUG_PATTERN", "GRILL_QUESTIONS", "GitHubLogin", "GlobalSettings", "GrillAnswer",
+    "GrillContext", "GrillFinishRequest", "GrillFinishResponse", "GrillLevel", "GrillOption",
+    "GrillQuestion", "GrillQuestionsRequest", "GrillQuestionsResponse", "GrillResearchRequest",
+    "GrillResearchResponse", "Health", "IssueComment", "IssueDetail", "IssueRef", "JoinNode",
+    "JoinState", "KnowledgeDestination", "KnowledgePrResult", "LastRepoRequest", "LearningDraft",
+    "LearningStats", "LearningTrigger", "LinkFollowUpsRequest", "MAX_BATCH_TASKS",
+    "MAX_NEW_ISSUE_BODY", "MAX_NEW_ISSUE_TITLE", "MAX_PLANNER_QUESTIONS", "MAX_SKILL_BUDGET_USD",
+    "MODEL_PATTERN", "MemoryType", "MergeMethod", "MergeOutcome", "MergeOutcomeKind",
+    "MergeRequest", "MergeRule", "MergeRules", "MergeRunResult", "MergeStageCi", "MergeStageRecord",
+    "MergeStageStep", "MoveIssueRequest", "NODE_NAME_PATTERN", "NODE_OUTCOMES", "NewTask",
+    "NodeType", "OpenTicketAction", "Outcome", "Overlap", "OverlapKind", "PHASE2_DEFAULTS",
+    "PROD_RELEASE_PATTERN", "PROD_SHA_PATTERN", "PathCompletion", "PathEntry", "PathInspection",
+    "PlannerNext", "PlannerOutput", "Position", "PrRef", "ProdActionResult", "ProdConfig",
+    "ProdDryRunRequest", "ProdRelease", "ProdRestoreRequest", "ProdResult", "ProdSetupApplyRequest",
+    "ProdSetupApplyResult", "ProdSetupChatRequest", "ProdSetupChatResponse", "ProdSetupItem",
+    "ProdSetupSettings", "ProdStatus", "ProdVerifyMode", "ProdVerifyModeBody", "ProdVerifyNode",
+    "ProdVerifySettings", "ProfileStatus", "PublishRequest", "PutSkillRulesRequest",
+    "REPO_ID_PATTERN", "REPO_ID_RE", "RESEARCH_DEFAULT_MODEL", "ROLE_OUTCOMES", "RepairFix",
+    "RepairOutput", "RepairRecord", "ReplacedPr", "RepoConflict", "RepoCounts", "RepoId",
+    "RepoList", "RepoProfile", "RepoProfileView", "RepoSettings", "RepoSettingsView", "RepoState",
+    "RepoSummary", "ResearchAgentRecord", "ResearchFinding", "ResearchItem", "ResearchNode",
+    "ResearchSource", "RetroLearning", "RetroOutput", "RetroRecord", "RetryAction", "RetryRequest",
+    "ReviewDepth", "ReviewKind", "ReviewNode", "ReviewedRequest", "Risk", "RiskLevel",
+    "RollbackSkillRequest", "RunChatAction", "RunChatMessage", "RunChatRequest", "RunChatResponse",
+    "RunDetail", "RunError", "RunEvent", "RunKind", "RunRecord", "RunRef", "RunStack", "RunStatus",
+    "RunSummary", "RuntimeLimits", "RuntimeLimitsOverride", "RuntimeSettings", "RuntimeState",
+    "RuntimeStatus", "SEND_BACK_NOTE_MAX", "SETUP_TARGET", "SKILL_CHAT_TYPES", "SKILL_DOES",
+    "SKILL_EXTRA_TOOLS", "SKILL_ICON_PATTERN", "SKILL_ID_PATTERN", "SKILL_LABEL_MAX",
+    "STEP_ID_PATTERN", "SendBackRequest", "ServerEvent", "SetActiveVersionRequest", "SetupRecord",
+    "SkillCandidate", "SkillChatType", "SkillDetail", "SkillDoes", "SkillExtraTool", "SkillFile",
+    "SkillFileDiff", "SkillHubResult", "SkillHubSearchResponse", "SkillImportFailure",
+    "SkillImportPreview", "SkillImportRequest", "SkillImportResult", "SkillRule", "SkillRuleEntry",
+    "SkillRuleState", "SkillScope", "SkillSource", "SkillSourceKind", "SkillUpdatePreview",
+    "SkillUpdateStatus", "SkillUsageBucket", "SkillUsageItem", "SkillUsageReport",
+    "SkillVersionView", "SkillView", "SmokeCardView", "SmokeLastRun", "SmokeRunView",
+    "SmokeRunning", "SplitTask", "StackHold", "StackRef", "StackState", "StartNode", "StepDetail",
+    "StepFailureCategory", "StepFiles", "StepNodeType", "StepRecord", "StepReview", "StepStatus",
+    "SubTicket", "TICKET_PATTERN", "TYPE_ID_PATTERN", "ToggleDecision", "ToggleMode",
+    "TogglesSetupReveal", "TogglesSetupRevealRequest", "TogglesSetupStateName",
+    "TogglesSetupTicket", "TogglesSetupView", "TokenUsage", "TraceEntry", "TraceKind", "TracePage",
+    "TraceResultData", "TypeId", "TypeUsage", "UpdateCommit", "UpdateIssueRequest",
+    "UpdateRepoRequest", "UpdateSkillRequest", "UpdateState", "UpdateWorkflowRequest",
+    "UpdateWorkflowTypeRequest", "ValidationIssue", "Verdict", "VerdictOutput", "VerifiedCommand",
+    "VerifyInfo", "WORKFLOW_COLORS", "WORKFLOW_ICONS", "WORKFLOW_ID_PATTERN", "WORKFLOW_ID_RE",
+    "WorkflowChatRequest", "WorkflowChatResponse", "WorkflowColor", "WorkflowCounts",
+    "WorkflowDetail", "WorkflowEdge", "WorkflowGraph", "WorkflowIcon", "WorkflowId", "WorkflowMeta",
+    "WorkflowNode", "WorkflowSummary", "WorkflowTemplateInfo", "WorkflowType", "WorkflowVersion",
+    "WorkflowVersionInfo", "pr_url_from_issue",
+]
