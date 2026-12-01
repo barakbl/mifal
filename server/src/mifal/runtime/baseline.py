@@ -106,6 +106,7 @@ class BaselineService:
 
     async def get(
         self, base_sha: str, check_path: str, script_hash: str, *, env: dict[str, str], timeout_s: int,
+        use_slot: bool = True,
     ) -> CheckRunResult | None:
         """Cached result, or compute it (detached worktree at base_sha, install once per sha, run the script).
         None when unavailable (no git, worktree/install failure, timeout)."""
@@ -119,7 +120,7 @@ class BaselineService:
                 hit = self.cached(base_sha, check_path, script_hash)  # a prefetch may have finished meanwhile
                 if hit is not None:
                     return hit
-                return await self._compute(base_sha, check_path, script_hash, env, timeout_s)
+                return await self._compute(base_sha, check_path, script_hash, env, timeout_s, use_slot)
         except asyncio.CancelledError:
             self._ready_sha = None
             raise
@@ -130,6 +131,7 @@ class BaselineService:
 
     async def _compute(
         self, base_sha: str, check_path: str, script_hash: str, env: dict[str, str], timeout_s: int,
+        use_slot: bool = True,
     ) -> CheckRunResult | None:
         from .. import profile as profile_mod
         from ..explorer import run_install
@@ -161,7 +163,7 @@ class BaselineService:
         result = await self.ports.checks.run(CheckRequest(
             script=script, cwd=self.worktree, step_dir=step_dir, timeout_s=timeout_s,
             env={**run_env, **worker_env(run_env, check_slots=slots)},
-            slots_dir=slots_dir(self.project.home), max_parallel=slots))
+            slots_dir=slots_dir(self.project.home), max_parallel=slots, use_slot=use_slot))
 
         if result.error and result.error.startswith("timeout"):
             return None
@@ -172,7 +174,9 @@ class BaselineService:
         ))
         return result
 
-    def prefetch(self, base_sha: str, check_paths: list[str], *, env: dict[str, str], timeout_s: int) -> None:
+    def prefetch(
+        self, base_sha: str, check_paths: list[str], *, env: dict[str, str], timeout_s: int, use_slot: bool = True,
+    ) -> None:
         """Compute missing entries in a background task (never raises, never blocks)."""
         try:
             loop = asyncio.get_running_loop()
@@ -186,7 +190,7 @@ class BaselineService:
                 try:
                     h = _script_hash(self.project, path)
                     if h and self.cached(base_sha, path, h) is None:
-                        await self.get(base_sha, path, h, env=env, timeout_s=timeout_s)
+                        await self.get(base_sha, path, h, env=env, timeout_s=timeout_s, use_slot=use_slot)
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:  # noqa: BLE001

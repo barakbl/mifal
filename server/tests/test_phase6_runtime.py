@@ -85,11 +85,11 @@ class StubBaseline:
     def __init__(self, result: CheckRunResult | None = None) -> None:
         self.result, self.calls, self.prefetched = result, [], []
 
-    async def get(self, base_sha, check_path, script_hash, *, env, timeout_s):
+    async def get(self, base_sha, check_path, script_hash, *, env, timeout_s, use_slot=True):
         self.calls.append((base_sha, check_path, script_hash))
         return self.result
 
-    def prefetch(self, base_sha, check_paths, *, env, timeout_s):
+    def prefetch(self, base_sha, check_paths, *, env, timeout_s, use_slot=True):
         self.prefetched.append((base_sha, list(check_paths)))
 
     def seed(self, base_sha, check_path, script_hash, result):
@@ -313,6 +313,8 @@ def test_check_steps_record_kind_source_and_skip_without_script(tmp_path):
         assert tc.status == "skipped" and tc.outcome == "pass" and tc.check_kind == "typecheck"
         assert tc.summary == "No typecheck command for this repo"
         assert [s.node_name for s in rec.steps[6:10]]  # the run walked on through the pass edge to the reviewers
+        slot_use = {c.script.name: c.use_slot for c in h.checks.calls}
+        assert slot_use["run-tests.sh"] is True and slot_use["lint.sh"] is False  # lint never waits behind a test suite
         env_seen = h.checks.calls[0].env
         assert env_seen["MIFAL_TICKET"] == str(n) and env_seen["MIFAL_WORKTREE"]
         await h.rt.stop()

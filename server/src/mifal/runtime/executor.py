@@ -84,7 +84,7 @@ from .brief import (
     build_research_brief,
     runtime_rules_text,
 )
-from .check_slots import slots_dir, worker_env
+from .check_slots import UNSLOTTED_KINDS, slots_dir, worker_env
 from .checks_runner import run_shell
 from .envcheck import classify_failure
 from .bus import Bus
@@ -2139,7 +2139,7 @@ class RunExecutor:
         request = CheckRequest(
             script=script.resolve(), cwd=self.worktree, step_dir=step_dir, timeout_s=r.limits.check_timeout_s,
             env=await self._check_script_env(step_dir), slots_dir=slots_dir(env.project.home),
-            max_parallel=env.settings.max_concurrent_checks,
+            max_parallel=env.settings.max_concurrent_checks, use_slot=kind not in UNSLOTTED_KINDS,
             on_wait=lambda: self._event("info", f"{step.node_name}: waiting for another check to finish", step=step.id),
         )
         started = datetime.now(timezone.utc)
@@ -2193,7 +2193,10 @@ class RunExecutor:
         try:
             digest = await asyncio.to_thread(repo_profile.script_hash, script)
             base = await asyncio.wait_for(
-                svc.get(r.base_sha, check_path, digest, env=self._allowed, timeout_s=r.limits.check_timeout_s),
+                svc.get(
+                    r.base_sha, check_path, digest, env=self._allowed, timeout_s=r.limits.check_timeout_s,
+                    use_slot=step.check_kind not in UNSLOTTED_KINDS,
+                ),
                 timeout=r.limits.check_timeout_s,
             )
         except Exception as exc:  # noqa: BLE001 - unavailable: the heuristics decide alone
@@ -2545,7 +2548,9 @@ class RunExecutor:
                     if row is not None:
                         paths.add(row.path)
             if paths:
-                svc.prefetch(r.base_sha, sorted(paths), env=self._allowed, timeout_s=r.limits.check_timeout_s)
+                svc.prefetch(
+                    r.base_sha, sorted(paths), env=self._allowed, timeout_s=r.limits.check_timeout_s, use_slot=False,
+                )
         except Exception as exc:  # noqa: BLE001 - an optimisation
             log.warning("baseline prefetch skipped: %s", exc)
 

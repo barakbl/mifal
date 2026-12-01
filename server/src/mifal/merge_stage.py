@@ -818,23 +818,34 @@ class MergeStage:
             self._step(f"Tests{suffix}", "skipped", f"Not run: {why}. The full suite runs in GitHub.")
             return
         from .runtime.executor import load_allowed_env
-        from .runtime.check_slots import worker_env
+        from .runtime.check_slots import check_slot, slots_dir, worker_env
 
         allowed = load_allowed_env(self.project)
-        env = {**allowed, **worker_env(allowed), "MIFAL_PROJECT": str(self.project.root), "MIFAL_WORKTREE": str(wt)}
-        timeout_s = load_settings(self.project).limits.check_timeout_s
-        for cmd in commands:
-            self._step(f"Tests{suffix}", "running", f"{counts}: {_cap(cmd.command, 160)}.{limit_note}")
-            result = await run_shell(cmd.command, cwd=wt / cmd.cwd if cmd.cwd else wt, env=env, timeout_s=timeout_s)
-            if result.timed_out:
-                raise StageFailed("tests", f"The tests timed out after {timeout_s}s: {cmd.command}")
-            if result.exit_code == 5 and skipped:  # pytest: every test of the files is quarantined
-                continue
-            if result.exit_code != 0:
-                tail = "\n".join(result.output.strip().splitlines()[-12:])
-                full = "\n".join(result.output.strip().splitlines()[-200:])
-                raise StageFailed("tests", f"`{_cap(cmd.command, 160)}` exited with {result.exit_code}:\n{tail}",
-                                  output=_cap(full, _TESTS_TAIL_CAP))
+        settings = load_settings(self.project)
+        slots = settings.max_concurrent_checks
+        # the check share of the machine (#217): these tests hold a check slot, like a test check
+        env = {**allowed, **worker_env(allowed, check_slots=slots),
+               "MIFAL_PROJECT": str(self.project.root), "MIFAL_WORKTREE": str(wt)}
+        timeout_s = settings.limits.check_timeout_s
+        running = f"{counts}: {{}}.{limit_note}"
+
+        def waiting() -> None:
+            self._step(f"Tests{suffix}", "running", "Waiting for another check to finish.")
+
+        # no git lock is held here, so waiting for a slot blocks nothing; the timeout starts once the slot is held
+        async with check_slot(slots_dir(self.project.home), slots, waiting):
+            for cmd in commands:
+                self._step(f"Tests{suffix}", "running", running.format(_cap(cmd.command, 160)))
+                result = await run_shell(cmd.command, cwd=wt / cmd.cwd if cmd.cwd else wt, env=env, timeout_s=timeout_s)
+                if result.timed_out:
+                    raise StageFailed("tests", f"The tests timed out after {timeout_s}s: {cmd.command}")
+                if result.exit_code == 5 and skipped:  # pytest: every test of the files is quarantined
+                    continue
+                if result.exit_code != 0:
+                    tail = "\n".join(result.output.strip().splitlines()[-12:])
+                    full = "\n".join(result.output.strip().splitlines()[-200:])
+                    raise StageFailed("tests", f"`{_cap(cmd.command, 160)}` exited with {result.exit_code}:\n{tail}",
+                                      output=_cap(full, _TESTS_TAIL_CAP))
         note = f" Quarantined, not blocking: {', '.join(skipped)}." if skipped else ""
         self._step(f"Tests{suffix}", "succeeded", f"{counts} passed.{limit_note}{note}")
 

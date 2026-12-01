@@ -575,3 +575,101 @@ def test_a_stack_action_on_a_run_that_is_not_paused_is_refused(tmp_path):
         await h.rt.stop()
 
     asyncio.run(main())
+
+
+# -- check slots (#272) -------------------------------------------------------------------------
+
+
+def _hold_all_slots(h: Harness):
+    from mifal.runtime import check_slots
+    from mifal.settings import load_settings
+
+    directory, limit = check_slots.slots_dir(h.rt.project.home), load_settings(h.rt.project).max_concurrent_checks
+    directory.mkdir(parents=True, exist_ok=True)
+    held = [check_slots._try_slot(directory, limit) for _ in range(limit)]
+    assert None not in held
+    return directory, limit, held
+
+
+def _release(held: list[int]) -> None:
+    import os
+
+    for fd in held:
+        os.close(fd)
+
+
+def _with_test_command(h: Harness) -> None:
+    from mifal.profile import save_profile
+    from mifal.schemas import RepoProfile, VerifiedCommand
+
+    save_profile(h.rt.project, RepoProfile(status="verified", commands={"test": VerifiedCommand(kind="test", command="true", status="pass")}))
+
+
+def test_a_restack_waits_for_a_check_slot_without_the_git_lock_and_a_cancel_frees_it(tmp_path, monkeypatch):
+    from mifal.runtime import check_slots
+
+    async def main():
+        monkeypatch.setattr(check_slots, "POLL_S", 0.02)
+        h = await stacked_pair(tmp_path)
+        a, b = 2, 3
+        _with_test_command(h)
+        old = h.record(b).stack_base_sha
+        new_head = Clone(h).push_commit(f"mifal/issue-{a}", "extra-a.txt", "a fix\n")
+        directory, limit, held = _hold_all_slots(h)
+        try:
+            task = asyncio.ensure_future(h.rt.stack.restack(h.record(b)))
+            await wait_for(lambda: any("Waiting for another check" in e["message"] for e in stack_events(h, b, "info")))
+            assert not h.rt.git_lock.locked() and not task.done()  # waiting holds no git lock
+            assert h.record(b).stack_base_sha == old
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        finally:
+            _release(held)
+        free = check_slots._try_slot(directory, limit)  # the cancelled restack took nothing
+        assert free is not None
+        _release([free])
+        assert await h.rt.stack.restack(h.record(b))  # and it restacks once a slot is free
+        assert h.record(b).stack_base_sha == new_head
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_a_retarget_waits_for_a_check_slot_without_the_git_lock(tmp_path, monkeypatch):
+    from mifal.runtime import check_slots
+
+    async def main():
+        monkeypatch.setattr(check_slots, "POLL_S", 0.02)
+        h = await stacked_pair(tmp_path)
+        a, b = 2, 3
+        _with_test_command(h)
+        Clone(h).squash_merge(h, f"mifal/issue-{a}", pr_of(h, a).number)
+        _, _, held = _hold_all_slots(h)
+        try:
+            task = asyncio.ensure_future(h.rt.stack.retarget(h.record(b)))
+            await wait_for(lambda: any("Waiting for another check" in e["message"] for e in stack_events(h, b, "info")))
+            assert not h.rt.git_lock.locked() and not task.done()
+            assert h.record(b).stack_on == a
+        finally:
+            _release(held)
+        assert await task
+        assert h.record(b).stack_on is None
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_a_restack_without_a_test_command_takes_no_slot(tmp_path):
+    async def main():
+        h = await stacked_pair(tmp_path)
+        a, b = 2, 3
+        new_head = Clone(h).push_commit(f"mifal/issue-{a}", "extra-a.txt", "a fix\n")
+        _, _, held = _hold_all_slots(h)
+        try:
+            assert await asyncio.wait_for(h.rt.stack.restack(h.record(b)), 30)
+        finally:
+            _release(held)
+        assert h.record(b).stack_base_sha == new_head
+        await h.rt.stop()
+
+    asyncio.run(main())
