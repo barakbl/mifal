@@ -1,0 +1,350 @@
+"""The attention list (#238, docs/attention.md): everything that waits for the owner, across all repos.
+
+`build(hub)` reads only local state (the run index, the merge manager's settings, the release log, the profile, the
+runtime status, the brain's counts): no GitHub call. `run.json` is read only for the runs it lists as a question.
+
+`classify_open_pr` is the one rule that splits "In review" into needs review, merging and merge failed. The hub's
+counts and this list both use it, so `needs_review + merging + merge_failed == in_review` holds by construction.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+from typing import TYPE_CHECKING, Any, Literal
+
+from sqlalchemy import Engine
+from sqlmodel import Session, col, select
+
+from . import merge_manager as mm
+from .board import _merge_summary, _stale_merge
+from .db import IssueRow, RunRow
+from .runtime.runindex import RunIndex, is_review_run, is_withdrawn_feedback
+from .schemas import AttentionCounts, AttentionItem, AttentionList, MergeRules
+from .settings import get_setting
+
+if TYPE_CHECKING:
+    from .hub import Hub, RepoContext
+
+log = logging.getLogger("mifal.attention")
+
+OpenPr = Literal["needs_review", "merging", "merge_failed"]
+
+_MERGING_STATES = ("merging", "pending", "resolving")
+_FAILED_STATES = ("merge_failed", "sha_mismatch")
+
+
+def repo_link(repo: str, sub: str = "") -> str:
+    """The app's route for a repo page (web `repoPath`)."""
+    from urllib.parse import quote
+
+    return f"/r/{quote(repo, safe='')}{sub}"
+
+
+class MergeView:
+    """What the merge manager knows about a repo's PRs, read once per repo (settings rows only)."""
+
+    def __init__(self, ctx: RepoContext) -> None:
+        self.engine: Engine = ctx.engine
+        self.on = mm.enabled(ctx.project)  # off: no marks or merge badges, whatever an earlier merge run left
+        self.marks = mm.review_marks(ctx.engine) if self.on else {}
+        self.states = mm.merge_states(ctx.engine) if self.on else {}
+        self.stages = mm.stage_records(ctx.engine) if self.on else {}
+        self._rules: dict[str | None, tuple[MergeRules, bool]] = {}
+
+    def rules(self, workflow_id: str | None) -> tuple[MergeRules, bool]:
+        """The board's rules, and whether its `auto_authors` list was ever saved. An unsaved list defaults to the
+        GitHub account mifal runs as, which only GitHub can say: it is read as "the issue's author is that account"."""
+        if workflow_id not in self._rules:
+            rules = mm.get_rules(self.engine, workflow_id or "")
+            raw = get_setting(self.engine, mm.rules_key(workflow_id or ""))
+            saved = isinstance(raw, dict) and "auto_authors" in raw
+            self._rules[workflow_id] = (rules, saved)
+        return self._rules[workflow_id]
+
+    def stage(self, number: int, run_seq: int) -> tuple[str | None, dict[str, Any] | None]:
+        """(merge state, stage record) of the task, dropped when a newer run than the stage's exists."""
+        state, stage = self.states.get(number), self.stages.get(number)
+        if _stale_merge(stage, state, _Seq(run_seq)):
+            return None, None
+        return state, stage
+
+    def classify(
+        self, number: int, run_seq: int, pr: int | None, risk_json: str | None, author: str | None,
+        workflow_id: str | None,
+    ) -> OpenPr:
+        """Which bucket a succeeded run with an open PR is in."""
+        if not self.on:
+            return "needs_review"  # merging is off: nothing merges without the owner
+        state, stage = self.stage(number, run_seq)
+        if state in _FAILED_STATES:
+            return "merge_failed"
+        if state in _MERGING_STATES or (stage is not None and stage.get("status") == "running"):
+            return "merging"
+        if mm.mark_matches_run(self.marks.get(number), pr, run_seq):
+            return "merging"  # marked: the merge manager merges it
+        rules, saved = self.rules(workflow_id)
+        if rules.levels.get(_risk_level(risk_json), "review") == "auto":  # type: ignore[call-overload]
+            trusted = mm.may_auto_merge(rules, author) if saved or rules.auto_authors else True
+            if trusted:
+                return "merging"
+        return "needs_review"
+
+
+class _Seq:
+    """`board._stale_merge` takes a row with a `seq`."""
+
+    def __init__(self, seq: int) -> None:
+        self.seq = seq
+
+
+def _risk_level(risk_json: str | None) -> str:
+    if not risk_json:
+        return "high"  # unknown risk: a person decides
+    try:
+        data = json.loads(risk_json)
+    except ValueError:
+        return "high"
+    level = data.get("level") if isinstance(data, dict) else None
+    return level if isinstance(level, str) else "high"
+
+
+def classify_open_pr(view: MergeView, number: int, run_seq: int, pr: int | None, risk_json: str | None,
+                     author: str | None, workflow_id: str | None) -> OpenPr:
+    return view.classify(number, run_seq, pr, risk_json, author, workflow_id)
+
+
+# ---- the list ------------------------------------------------------------------------------------
+
+
+def _id(*parts: object) -> str:
+    return hashlib.sha256("\x1f".join(str(p) for p in parts).encode("utf-8", errors="replace")).hexdigest()[:12]
+
+
+def _sort_key(item: AttentionItem) -> tuple[int, str, str]:
+    return (0 if item.since else 1, item.since or "", item.id)
+
+
+def _latest_runs(ctx: RepoContext) -> tuple[dict[int, tuple[RunRow, str | None]], dict[int, IssueRow]]:
+    """issue number -> (its latest run, the status the board shows for it), and the open issues by number.
+
+    Same rule as the hub's counts: only runs of the issue's own workflow (or from before workflows), a finished
+    verify run is not a task state, and a withdrawn feedback run was never the ticket's latest."""
+    with Session(ctx.engine) as s:
+        issues = {i.number: i for i in s.exec(select(IssueRow).where(IssueRow.state == "open")).all()}
+        rows = s.exec(
+            select(RunRow).where(col(RunRow.issue_number).is_not(None), RunRow.kind != "verify")
+        ).all()
+    latest: dict[int, tuple[RunRow, str | None]] = {}
+    for r in rows:
+        number = r.issue_number
+        issue = issues.get(number) if number is not None else None
+        if number is None or issue is None:
+            continue
+        if is_withdrawn_feedback(r.kind, r.status, r.started_at):
+            continue
+        if issue.workflow_id is not None and r.workflow_id not in (None, issue.workflow_id):
+            continue  # a run from before the issue was moved to this workflow
+        if number not in latest or r.seq > latest[number][0].seq:
+            latest[number] = (r, "waiting" if is_review_run(r.status, r.started_at) else r.status)
+    return latest, issues
+
+
+def _ticket_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
+    latest, issues = _latest_runs(ctx)
+    view = MergeView(ctx)
+    index = RunIndex(ctx.project, ctx.engine)
+    out: list[AttentionItem] = []
+    for number, (run, status) in latest.items():
+        issue = issues[number]
+        wf = issue.workflow_id or run.workflow_id
+        base: dict[str, Any] = dict(
+            repo=ctx.id, repo_name=name, workflow=wf, issue_number=number, title=issue.title, run_seq=run.seq,
+        )
+        run_link = repo_link(ctx.id, f"/runs/{run.ticket}/{run.seq}")
+        board_link = repo_link(ctx.id, f"/w/{wf}" if wf else "")
+        if status == "waiting":
+            if run.status != "waiting":
+                continue  # a continuing run after an answer: nothing waits for the owner now
+            out.append(_question(index, run, base, run_link))
+        elif status in ("failed", "interrupted"):
+            what = "failed" if status == "failed" else "was interrupted and not resumed"
+            reason = (run.error_reason or "").strip()
+            out.append(AttentionItem(
+                id=_id("run_failed", ctx.id, number, run.seq), kind="run_failed", since=run.finished_at or run.started_at,
+                summary=f"Run {run.seq} {what}" + (f": {reason}" if reason else ""),
+                action="retry_run", link=run_link, **base,
+            ))
+        elif status == "succeeded" and run.pr_number is not None:
+            bucket = view.classify(number, run.seq, run.pr_number, run.risk_json, issue.author, issue.workflow_id)
+            _, stage = view.stage(number, run.seq)
+            if bucket == "merge_failed":
+                state = view.states.get(number)
+                n = stage.get("n") if stage else None
+                since = (stage or {}).get("finished_at") or run.finished_at
+                out.append(AttentionItem(
+                    id=_id("merge_failed", ctx.id, number, n if n is not None else run.seq), kind="merge_failed",
+                    since=since, summary=_merge_summary(stage, state) or f"The merge of PR #{run.pr_number} failed",
+                    action="retry_merge", link=board_link, **base,
+                ))
+            elif bucket == "needs_review":
+                head = (stage or {}).get("head") or ""
+                why = (f"PR #{run.pr_number} waits for you to mark it reviewed" if view.on
+                       else f"PR #{run.pr_number} waits for you: merging is off")
+                out.append(AttentionItem(
+                    id=_id("needs_review", ctx.id, number, run.pr_number, run.seq, head), kind="needs_review",
+                    since=run.finished_at, summary=why, action="mark_reviewed", link=board_link, **base,
+                ))
+    return out
+
+
+def _question(index: RunIndex, run: RunRow, base: dict[str, Any], link: str) -> AttentionItem:
+    """A run that waits in a User review step: a question, or an environment problem."""
+    step_id: str | None = None
+    since: str | None = run.started_at
+    kind: Literal["question", "environment"] = "question"
+    summary = f"Run {run.seq} waits for your answer"
+    try:
+        record = index.load(run.ticket, run.seq)
+    except (FileNotFoundError, ValueError):
+        record = None
+    if record is not None:
+        step_id = record.waiting_step
+        since = record.waiting_since or since
+        step = next((s for s in record.steps if s.id == step_id), None)
+        if step is not None:
+            review_kind = step.review.kind if step.review is not None else None
+            if step.node_name == "Environment problem" or review_kind == "environment":
+                kind = "environment"
+                summary = f"Run {run.seq} cannot run: environment problem"
+            else:
+                summary = f"Run {run.seq} waits at {step.node_name}" + (
+                    f" ({review_kind})" if review_kind else ""
+                )
+    return AttentionItem(
+        id=_id(kind, base["repo"], base["issue_number"], run.seq, step_id), kind=kind, since=since, summary=summary,
+        action="answer" if kind == "question" else "fix_environment", link=link, **base,
+    )
+
+
+def _prod_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
+    from .prod import ProdService
+
+    out: list[AttentionItem] = []
+    link = repo_link(ctx.id, "/settings")
+    base: dict[str, Any] = dict(repo=ctx.id, repo_name=name)
+    # the release log is a JSON file under `runtime/`; the deploy script is never run for this
+    release = next((r for r in ProdService(ctx.project).history() if r.action != "dry_run"), None)
+    if release is not None and release.result == "failed":
+        out.append(AttentionItem(
+            id=_id("prod", ctx.id, release.at), kind="prod", since=release.at, action="fix_deploy", link=link,
+            summary=f"Production {release.action} failed" + (f": {release.summary}" if release.summary else ""),
+            **base,
+        ))
+    with Session(ctx.engine) as s:
+        verify = s.exec(
+            select(RunRow).where(RunRow.kind == "verify").order_by(col(RunRow.created_at).desc(), col(RunRow.id).desc())
+        ).first()
+        title = ""
+        if verify is not None and verify.status == "failed" and verify.issue_number is not None:
+            issue = s.get(IssueRow, verify.issue_number)
+            title = issue.title if issue is not None else ""
+    if verify is not None and verify.status == "failed":
+        reason = (verify.error_reason or "").strip()
+        out.append(AttentionItem(
+            id=_id("prod", ctx.id, "verify", verify.ticket, verify.seq), kind="prod",
+            since=verify.finished_at or verify.started_at, action="fix_deploy",
+            link=repo_link(ctx.id, f"/runs/{verify.ticket}/{verify.seq}"), issue_number=verify.issue_number,
+            title=title, run_seq=verify.seq, workflow=verify.workflow_id,
+            summary="Production verify failed" + (f": {reason}" if reason else ""), **base,
+        ))
+    return out
+
+
+def _setup_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
+    from . import profile as profile_mod
+
+    out: list[AttentionItem] = []
+    link = repo_link(ctx.id, "/settings")
+
+    def add(reason: str, summary: str) -> None:
+        out.append(AttentionItem(
+            id=_id("setup", ctx.id, reason), kind="setup", repo=ctx.id, repo_name=name, summary=summary,
+            action="fix_setup", link=link,
+        ))
+
+    status = ctx.runtime.status() if ctx.runtime is not None else None
+    if status is not None:
+        if status.needs_setup:
+            add("needs_setup", "Setup needed: " + ", ".join(status.needs_setup))
+        if status.sync_error:
+            add("sync_error", f"Sync stopped on an error: {status.sync_error}")
+    profile = profile_mod.load_profile(ctx.project)
+    if profile is None or profile.verified_at is None:
+        add("profile", "mifal hasn't verified how to run this repo yet")
+    return out
+
+
+def build_repo(hub: Hub, ctx: RepoContext, name: str, github: str | None) -> list[AttentionItem]:
+    """One open repo's items. A broken source is logged and skipped: it must not hide the others."""
+    out: list[AttentionItem] = []
+    for label, fn in (("tickets", lambda: _ticket_items(ctx, name)), ("prod", lambda: _prod_items(ctx, name)),
+                      ("setup", lambda: _setup_items(ctx, name))):
+        try:
+            out.extend(fn())
+        except Exception:
+            log.exception("attention: could not read %s of repo %s", label, ctx.id, extra={"repo": ctx.id})
+    try:
+        pending = hub._brain_pending(ctx, github)  # noqa: SLF001
+    except Exception:
+        log.exception("attention: could not read the brain of repo %s", ctx.id, extra={"repo": ctx.id})
+        pending = 0
+    if pending > 0:
+        out.append(AttentionItem(
+            id=_id("brain", ctx.id), kind="brain", repo=ctx.id, repo_name=name, action="approve_brain",
+            summary=f"{pending} brain change{'s' if pending != 1 else ''} waiting for approval",
+            link=repo_link(ctx.id, "/knowledge"),
+        ))
+    return out
+
+
+def build(hub: Hub, repo: str | None = None) -> AttentionList:
+    """The list for all repos (or one), oldest first."""
+    from .settings import load_repo_settings
+
+    items: list[AttentionItem] = []
+    for row in hub._rows():  # noqa: SLF001
+        if repo is not None and row.id != repo:
+            continue
+        state, detail = hub._state_of(row)  # noqa: SLF001
+        ctx = hub._contexts.get(row.id)  # noqa: SLF001
+        if state != "ok" or ctx is None:
+            if state != "ok":
+                items.append(AttentionItem(
+                    id=_id("setup", row.id, "folder"), kind="setup", repo=row.id, repo_name=row.name,
+                    summary=detail or "The repo is not available", action="fix_setup", link=repo_link(row.id, "/settings"),
+                ))
+            continue
+        try:
+            github = load_repo_settings(ctx.project).repo or row.github
+        except Exception:
+            github = row.github
+        items.extend(build_repo(hub, ctx, row.name, github))
+    items.sort(key=_sort_key)
+    return AttentionList(items=items, counts=count(items))
+
+
+def count(items: list[AttentionItem]) -> AttentionCounts:
+    by_kind: dict[str, int] = {}
+    by_repo: dict[str, int] = {}
+    for i in items:
+        by_kind[i.kind] = by_kind.get(i.kind, 0) + 1
+        by_repo[i.repo] = by_repo.get(i.repo, 0) + 1
+    return AttentionCounts(total=len(items), by_kind=by_kind, by_repo=by_repo)
+
+
+def signature(lst: AttentionList) -> str:
+    """Changes when an item appears, goes away or is reworded; not on a pass that changed nothing."""
+    data = json.dumps(sorted((i.id, i.summary) for i in lst.items))
+    return hashlib.sha256(data.encode()).hexdigest()

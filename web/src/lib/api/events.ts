@@ -84,6 +84,7 @@ export function applyServerEvent(qc: QueryClient, e: ServerEvent) {
     queue(qc, qk.features())
     return
   }
+  if (e.type === 'attention') return // the inbox and the tab title (#239, #240) refetch `GET /api/attention` here
   if (e.type === 'update') {
     queue(qc, qk.update)
     return

@@ -79,7 +79,11 @@ class RepoCounts(BaseModel):
     ready: int = 0  # queued (Ready column)
     running: int = 0
     failed: int = 0
-    in_review: int = 0  # done with an open PR
+    in_review: int = 0  # done with an open PR: always needs_review + merging + merge_failed
+    #: #238: the split of `in_review`
+    needs_review: int = 0  # will not merge without the owner (no review mark, or merging is off)
+    merging: int = 0  # on its way: merging, or it will merge by itself
+    merge_failed: int = 0  # the PR's merge stage failed
     done: int = 0
     review: int = 0  # phase 5: waiting in User review
 
@@ -103,6 +107,8 @@ class RepoSummary(BaseModel):
     workflows: list[WorkflowCounts] = Field(default_factory=list)
     #: phase 6: pending knowledge items (nav badge)
     knowledge_pending: int = 0
+    #: #238: items of this repo in the attention list (`GET /api/attention`)
+    attention: int = 0
 
 
 class RepoList(BaseModel):

@@ -69,3 +69,5 @@ export type ServerEvent =
   /** self-update state changed (global) */
   | { type: 'update' }
   | { type: 'features' }
+  /** the attention list changed (global): refetch `GET /api/attention` */
+  | { type: 'attention' }
