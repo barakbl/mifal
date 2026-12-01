@@ -307,7 +307,7 @@ def test_settings_validation(api):
 def test_doctor_endpoint(api, monkeypatch):
     monkeypatch.setenv("MIFAL_FAKE", "1")
     body = api.get(f"{R}/doctor").json()
-    assert {c["id"] for c in body["checks"]} == {"git", "repo", "gh", "gh_auth", "sdk", "claude_auth", "workflow"}
+    assert {c["id"] for c in body["checks"]} == {"git", "repo", "gh", "gh_auth", "sdk", "claude_auth", "workflow", "disk"}
     machine = api.get("/api/doctor").json()
     assert {c["id"] for c in machine["checks"]} == {"git", "gh", "gh_auth", "sdk", "claude_auth"}
 
