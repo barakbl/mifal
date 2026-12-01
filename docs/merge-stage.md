@@ -135,6 +135,14 @@ steps use the same wording; the comment names the PR that moved main.
   The minute tick retries such a stage **once per PR head** (`auto_retried_head`); the new stage's first step is
   "Retry after restart". A second interruption on the same head waits for a person (Retry merge on the card). Start-up
   also aborts a rebase the stage left in its worktree (`git rebase --abort`) so the retry starts clean.
+  A rebase that had **finished** (stopped during Tests, a Fix round or before the Push) leaves unpushed commits on the
+  local branch. The stage records them in `.mifal/runtime/<ticket>/merge/own-rebase.json` (`branch`, `from` = the PR
+  head the rebase started from, `shas` = the rebased head and the head after each "Fix after rebase" commit; cleared
+  after the push). When the local branch differs from the PR, the retry drops it, with `git reset --hard origin/<branch>`, only if `from` is
+  still the PR head and the local head is one of `shas`. The dropped sha is named in the Rebase step ("Dropped an
+  unpushed rebase of this stage (248e559)") and kept under `refs/mifal/replaced/<ticket>-<sha7>`. Anything else (a
+  commit the stage did not make, one on top of a recorded head, a PR head that moved) still fails with "The local
+  branch … differs from the PR on GitHub. Resolve it by hand." and nothing is reset.
 - **Every stage is also a file**: `.mifal/runtime/<ticket>/merge/stages/<n>.json` (`n` counts from 1, one more than the
   highest file when a stage starts). It holds `n`, `status`, `pr`, `head`, `category`, `detail`, `cost_usd`, `tokens`
   (the Coder's conflict rounds), `started_at`, `finished_at`, `run_seq` (the run that made the PR), the `steps` and
