@@ -184,7 +184,10 @@ otherwise fail the same way, and the Coder costs money). One stage runs per task
 
 - **Retry merge** (on every card whose merge state is `merge_failed` or `sha_mismatch`, next to the failure text, and in
   the card's overflow menu on mobile) calls the merge API with that task's number only. It always starts a new stage and
-  shows the outcome in a toast; the card shows Merging while it runs.
+  shows the outcome in a toast; the card shows Merging while it runs. On a card whose CI is red on the same head, with
+  automatic CI recovery on and the one rerun of that head still unused, it starts a stage that reruns the failed jobs
+  (the outcome is `merging`). When the rerun is used up, or recovery is off, the outcome stays `checks` ("CI failed:
+  test."), with a note that the failed jobs were already rerun on this commit.
 - **Start merging** (the dialog, all tasks) retries a task whose stage failed on the same head when either holds:
   - the failure was `checks` or `timeout` and GitHub's checks on that head are now all green (a rerun passed);
   - a check run on that head finished after the stage failed.
@@ -215,6 +218,13 @@ reads the JUnit report of the run (artifact `server-junit`) and falls back to th
   failed jobs once per head through the GitHub API (`POST /repos/{o}/{r}/actions/runs/{id}/rerun-failed-jobs`). The step
   reads "Rerunning failed jobs (1 of 1)" and the stage keeps waiting. A second failure on the same head fails the stage
   as before.
+  - **The rerun waits for the whole run.** GitHub refuses to rerun failed jobs while other jobs of the same workflow
+    run still run (HTTP 403 "This workflow is already running"). So when a job fails and another required job is still
+    queued or running, the stage waits first. The step reads "Waiting for the other CI jobs before a rerun" and names the
+    running jobs; the wait counts as progress for the idle timeout (the `checks_max_wait_min` ceiling still applies) and
+    does not use up the rerun. Once the run has completed, the failed jobs are rerun. If GitHub still answers 403
+    "already running", that is a wait too, not a failure; any other 403 fails the stage as before. A job that fails
+    again after the rerun follows the normal path (a failing test goes back to the Coder, otherwise the stage fails).
 - **A test failed even after its in-job retry** (no whole-job rerun, it would only repeat the failure). The test ids, the
   job, the run URL and a log excerpt (at most 2 KB) are saved on the stage record (`ci`):
   - a failing test that **maps to the PR's changed files** (`runtime/targeted_tests.py`: the changed tests, tests that

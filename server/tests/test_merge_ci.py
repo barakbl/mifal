@@ -168,6 +168,97 @@ def test_a_second_infrastructure_failure_on_the_same_head_fails_the_stage(live, 
     assert rec["ci"]["triage"].startswith("failed")
 
 
+SKIPPED = DOUBLE_FAIL.replace("<failure", "<skipped").replace("</failure>", "</skipped>")
+
+
+def lint_and_test(live, number: int, run: int, report: str = SKIPPED) -> int:
+    """A PR whose `lint` and `test` jobs of workflow run `run` both run."""
+    pr = running(live, number, run, report)
+    fake(live).set_checks(sha_of(live, pr), [GhCheck(name="lint", state="pending", url=url(run)),
+                                              GhCheck(name="test", state="pending", url=url(run))])
+    return pr
+
+
+def step_texts(live, number: int) -> str:
+    return " | ".join(f"{s['name']}: {s.get('detail', '')}" for s in stage_of(live, number)["steps"])
+
+
+def test_a_failed_job_waits_for_the_other_jobs_before_the_rerun(live, waits):
+    pr = lint_and_test(live, 100, 1000)
+    start(live, 100)
+    red(live, pr, "lint")  # `test` still runs: GitHub would answer 403
+    assert eventually(lambda: "Waiting for the other CI jobs before a rerun" in step_texts(live, 100),
+                      seen=lambda: stage_of(live, 100))
+    assert fake(live)._state.reruns == [] and stage_of(live, 100)["status"] == "running"
+    fake(live).set_check_state(sha_of(live, pr), "test", "success")  # the run completed
+    assert eventually(lambda: fake(live)._state.reruns == [1000], seen=lambda: stage_of(live, 100))
+    fake(live).set_check_state(sha_of(live, pr), "lint", "success")
+    set_state(live, pr, "clean")
+    wait_for_stages(live)
+    assert fake(live).get_pr(pr).state == "merged"
+    assert fake(live)._state.reruns == [1000]
+
+
+def test_an_already_running_403_on_the_rerun_is_a_wait(live, waits):
+    pr = running(live, 101, 1010)
+    fake(live)._state.rerun_error = ("GitHub returned HTTP 403 for POST repos/acme/widgets/actions/runs/1010/"
+                                     "rerun-failed-jobs: This workflow is already running")
+    start(live, 101)
+    red(live, pr)
+    assert eventually(lambda: fake(live)._state.reruns == [1010], seen=lambda: stage_of(live, 101))
+    assert stage_of(live, 101)["status"] == "running"
+    green(live, pr)
+    wait_for_stages(live)
+    assert fake(live).get_pr(pr).state == "merged"
+    assert fake(live)._state.reruns == [1010]
+
+
+def test_another_403_on_the_rerun_still_fails_the_stage(live, waits):
+    pr = running(live, 102, 1020)
+    fake(live)._state.rerun_error = "GitHub returned HTTP 403 for POST repos/acme/widgets/actions/runs/1020/rerun-failed-jobs: Resource not accessible"
+    start(live, 102)
+    red(live, pr)
+    wait_for_stages(live)
+    rec = stage_of(live, 102)
+    assert rec["status"] == "failed" and rec["category"] == "checks"
+    assert "rerunning the failed jobs failed" in rec["detail"] and fake(live)._state.reruns == []
+
+
+def test_a_test_failing_again_after_the_rerun_goes_back_to_the_coder(live, waits, monkeypatch):
+    pr = running(live, 103, 1030, SKIPPED)
+    start(live, 103)
+    red(live, pr)
+    assert eventually(lambda: fake(live)._state.reruns == [1030], seen=lambda: stage_of(live, 103))
+    fake(live).set_run_report(1030, merge_ci.TEST_REPORT, DOUBLE_FAIL)  # the rerun failed on a test
+    wait_for_stages(live)
+    rec = stage_of(live, 103)
+    assert rec["status"] == "failed" and rec["category"] in ("checks_feedback", "checks_unmapped", "checks")
+    assert fake(live)._state.reruns == [1030]
+
+
+def test_retry_merge_on_red_ci_offers_the_rerun_while_one_is_left(live, waits):
+    pr = running(live, 104, 1040, SKIPPED)
+    start(live, 104)
+    red(live, pr)
+    assert eventually(lambda: fake(live)._state.reruns == [1040], seen=lambda: stage_of(live, 104))
+    wait_for_stages(live)  # the rerun is used up and the head is still red: the stage failed
+    assert stage_of(live, 104)["category"] == "checks"
+    out = outcome_of(live, 104)  # Retry merge: nothing left to rerun
+    assert out["outcome"] == "checks" and "already rerun" in out["detail"]
+    assert fake(live)._state.reruns == [1040]
+
+
+def test_retry_merge_on_red_ci_starts_a_stage_that_reruns(live, waits):
+    pr = running(live, 105, 1050, SKIPPED)
+    fake(live).set_check_state(sha_of(live, pr), "test", "failure")  # red before any stage ran
+    out = outcome_of(live, 105)
+    assert out["outcome"] == "merging", out
+    assert eventually(lambda: fake(live)._state.reruns == [1050], seen=lambda: stage_of(live, 105))
+    green(live, pr)
+    wait_for_stages(live)
+    assert fake(live).get_pr(pr).state == "merged"
+
+
 def test_the_off_switch_stops_the_rerun(live, waits):
     live.put(f"{R}/workflows/default/merge-rules", json={"auto_ci_recovery": False})
     pr = running(live, 92, 920)

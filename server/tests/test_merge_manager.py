@@ -578,6 +578,7 @@ def test_several_running_checks_are_all_named(live, waits):
 
 
 def test_a_failed_check_is_named_and_wins_over_a_running_one(live):
+    live.put(f"{R}/workflows/default/merge-rules", json={"auto_ci_recovery": False})  # with recovery on, Retry merge reruns
     pr = seed(live, 72, "low")
     fake(live).set_checks(sha_of(live, pr), [GhCheck(name="test", state="failure"), GhCheck(name="e2e", state="pending")])
     set_state(live, pr, "unstable")
@@ -587,6 +588,7 @@ def test_a_failed_check_is_named_and_wins_over_a_running_one(live):
 
 def test_a_red_quarantine_job_never_blocks_the_merge(live, waits):
     """The quarantine step of `server (1)` may fail (it is not required): `unstable` with only it red still merges."""
+    live.put(f"{R}/workflows/default/merge-rules", json={"auto_ci_recovery": False})  # with recovery on, Retry merge reruns
     pr = seed(live, 77, "low")
     fake(live).set_checks(sha_of(live, pr), [GhCheck(name="test", state="success"), GhCheck(name="quarantine", state="failure")])
     set_state(live, pr, "unstable")

@@ -878,7 +878,16 @@ class MergeStage:
                     await asyncio.sleep(mm._WAIT_INTERVAL_S)
                     continue
                 try:
-                    if await recovery.on_failed(current, expected, outcome.detail, rules.auto_ci_recovery):
+                    verdict = await recovery.on_failed(current, expected, outcome.detail, rules.auto_ci_recovery)
+                    if verdict == "wait":  # the run has not completed: GitHub would refuse the rerun
+                        await self._note_progress(wait, expected, "")
+                        self._step("Checks", "running", "Waiting for the other CI jobs before a rerun"
+                                   + (f": {', '.join(wait.pending)}." if wait.pending else "."))
+                        wait.idle_deadline = time.monotonic() + mm._CHECKS_IDLE_S  # the wait is progress
+                        self._expire(wait, "Still waiting for the other CI jobs; merge again when CI finishes.")
+                        await asyncio.sleep(mm._WAIT_INTERVAL_S)
+                        continue
+                    if verdict == "rerun":
                         self.rerun_at = time.monotonic()
                         await asyncio.sleep(mm._WAIT_INTERVAL_S)
                         continue

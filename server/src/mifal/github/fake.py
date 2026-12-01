@@ -429,7 +429,11 @@ class FakeGitHub:
 
     def rerun_failed_jobs(self, run_id: int) -> None:
         with self._mutate(f"rerun_failed_jobs {run_id}") as s:
-            s.reruns.append(run_id)
+            error, s.rerun_error = s.rerun_error, None  # raised once, then cleared
+            if error is None:
+                s.reruns.append(run_id)
+        if error is not None:
+            raise GitHubError(error)
 
     def set_run_report(self, run_id: int, artifact: str, text: str) -> None:
         """Test helper: seed an artifact (a JUnit report) of a workflow run."""
