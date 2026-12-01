@@ -263,6 +263,18 @@ def _nice_to_have(env: DeliverEnv, record: RunRecord, steps: list[StepRecord]) -
     return ["### Nice to have", "", *out, ""] if out else []
 
 
+def _overlaps_section(record: RunRecord, plan: str) -> list[str]:
+    """`## Overlaps` (issue #206): "May conflict with #N in `file`" for each touches_same_code overlap the plan does not
+    already state."""
+    lines = []
+    for o in record.overlaps:
+        if o.kind != "touches_same_code" or f"May conflict with #{o.ticket}" in plan:
+            continue
+        files = ", ".join(f"`{f}`" for f in o.files[:5])
+        lines.append(f"- May conflict with #{o.ticket}" + (f" in {files}" if files else "") + (f": {o.note.strip()}" if o.note.strip() else ""))
+    return ["## Overlaps", "", *lines, ""] if lines else []
+
+
 def pr_body(env: DeliverEnv, record: RunRecord, stacked_on_pr: int | None = None) -> str:
     n = record.issue.number if record.issue else record.ticket
     out = [f"Closes #{n}", ""]
@@ -272,6 +284,7 @@ def pr_body(env: DeliverEnv, record: RunRecord, stacked_on_pr: int | None = None
     plan = _plan(env, record)
     if plan:
         out += ["## Plan", "", plan, ""]
+    out += _overlaps_section(record, plan)
     out += _rollback_section(env, record)
     latest = _latest_per_node(record)
     checks = [s for s in latest if s.node_type == "check"]

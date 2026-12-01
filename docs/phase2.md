@@ -254,6 +254,29 @@ issue or comment while the run goes, so the executor checks before it starts an 
   choice by its first choice word (`re-plan`, `ignore`, `continue`); other text means continue.
 - **Resume.** A resumed run reloads `issue.json` as its baseline; changes made while it was down are not reported.
 
+### Tickets in flight and overlaps
+
+Two tickets that change the same code collide at the merge stage, after both are reviewed and green. So the planner
+sees the other tickets that are open (issue #206; code: `runtime/in_flight.py`):
+
+- **In flight section.** The planner brief gets `## In flight`: the repo's open mifal PRs (`list_prs`, files from
+  `list_pr_files`, i.e. `pulls/{n}/files`) and its active or parked runs (files from the run's `diff_stat` so far). At
+  most 10, newest (highest ticket number) first; this ticket and its own PR are left out. Each has `#N title`, its
+  files and two lines of its plan (the PR body's `## Plan`, or the run's latest `output.md`). A failed GitHub or git call
+  gives a shorter list and a log line; it never fails the run.
+- **`PlannerOutput.overlaps`.** `[{ticket, files, kind: "same_change" | "touches_same_code", note}]`. Tickets that were
+  not in the brief are dropped. The runtime appends an `## Overlaps` section to the plan, one line per overlap the plan
+  does not already name, and stores the list on `run.json` (`overlaps`, used by the board badge).
+- **`touches_same_code`** only adds the note: it is in the plan, and the PR body gets `## Overlaps` with "May conflict
+  with #199 in `engine.py`".
+- **`same_change`** (the other ticket does what this one would) parks the run before the Coder in a User review
+  **"Overlap"** (`kind: overlap`; `review.overlaps` and the held activations are stored in `review.json`). The answer
+  is one of: **drop** (the planner runs again with a note to leave that part to the other ticket and narrow the
+  plan), **wait** (`Blocked by #199` is added on GitHub and the run ends as cancelled "Waiting for #199"; the ticket
+  keeps its trigger label, so it returns to Ready and the scheduler holds it while #199 is open), or **go** (the Coder
+  runs). Each ticket is asked once: after an answer, the same overlap does not pause the run again. A GitHub reply is
+  mapped to a choice by its first choice word; other text means go.
+
 ## 6. Agents
 
 `SdkAgentRunner` (`runtime/agent_sdk.py`) uses `claude_agent_sdk.ClaudeSDKClient` with `ClaudeAgentOptions`:

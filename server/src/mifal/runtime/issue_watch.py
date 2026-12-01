@@ -89,6 +89,20 @@ def render_change_md(change: IssueChange) -> str:
     return "\n".join(parts).strip()
 
 
+def overlap_choice(answer: str, note: str = "") -> str:
+    """Map a reply to the "overlap" review to `drop`, `wait` or `go`: the first choice word in the answer (or the
+    note) decides; anything else means `go` (the person was asked and did not hold the run back)."""
+    text = (answer.strip() or note.strip()).lower()
+    for word in re.findall(r"[a-z]+", text):
+        if word in ("drop", "dropped", "narrow"):
+            return "drop"
+        if word in ("wait", "waiting", "park", "block"):
+            return "wait"
+        if word in ("go", "ahead", "continue", "proceed"):
+            return "go"
+    return "go"
+
+
 def ticket_changed_choice(answer: str, note: str = "") -> str:
     """Map a reply to the "ticket changed" review to `replan`, `continue` or `ignore`: the first choice word in the
     answer (or the note) decides; anything else means `continue`, the safe choice: the reviewers see the new text."""

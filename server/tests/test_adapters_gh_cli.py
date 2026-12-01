@@ -205,6 +205,11 @@ def test_list_prs_filters_prefix_and_state(h):
     assert [p.number for p in c.list_prs(limit=1)] == [5]
 
 
+def test_list_pr_files_returns_the_filenames(h):
+    h.route("GET repos/acme/widgets/pulls/8/files?per_page=100", [{"filename": "a.py"}, {"filename": "web/b.ts"}])
+    assert h.client().list_pr_files(8) == ["a.py", "web/b.ts"]
+
+
 def test_reviews_and_review_comments(h):
     h.route("GET repos/acme/widgets/pulls/8/reviews?per_page=100", [
         {"id": 1, "user": {"login": "r"}, "state": "CHANGES_REQUESTED", "body": "no", "submitted_at": "t"}])

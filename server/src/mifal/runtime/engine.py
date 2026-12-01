@@ -101,7 +101,7 @@ from .requests import (
     take_requests,
     write_request,
 )
-from .issue_watch import ticket_changed_choice
+from .issue_watch import overlap_choice, ticket_changed_choice
 from .runindex import (
     RunIndex,
     append_event,
@@ -2004,6 +2004,8 @@ class Runtime:
             review = step.review
             if review.kind == "ticket_changed":  # a GitHub reply is free text: map it to one of the three choices
                 answers = [ticket_changed_choice(answers[0] if answers else "", note)]
+            elif review.kind == "overlap":  # drop / wait / go, the same way
+                answers = [overlap_choice(answers[0] if answers else "", note)]
             review.answers, review.note = answers, note
             review.answered_at, review.answer_source = now_iso(), source
             review.answered_by = author if source == "github" else None

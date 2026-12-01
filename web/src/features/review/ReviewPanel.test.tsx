@@ -214,3 +214,28 @@ describe('ticket changed review', () => {
     expect(await screen.findByTestId('review-ticket-changed-answer')).toHaveTextContent('Choice: Ignore')
   })
 })
+
+describe('overlap review', () => {
+  const overlap = (over: Partial<StepReview> = {}) => review({
+    kind: 'overlap', questions: [], overlaps: [{ ticket: 199, files: ['engine.py'], kind: 'same_change', note: 'the Ready-move guard' }], ...over,
+  })
+
+  it('offers Drop it, Wait and Go ahead and sends the chosen one', async () => {
+    m.answerReview.mockResolvedValue({})
+    const { onOpenChange } = open(overlap())
+    expect(await screen.findByTestId('review-overlaps')).toHaveTextContent('#199 already does the Ready-move guard')
+    const send = screen.getByTestId('review-send')
+    expect(send).toBeDisabled()
+    expect(screen.getAllByRole('radio').map((r) => r.getAttribute('value'))).toEqual(['drop', 'wait', 'go'])
+    await userEvent.click(screen.getByTestId('choice-wait'))
+    expect(send).toBeEnabled()
+    await userEvent.click(send)
+    await waitFor(() => expect(m.answerReview).toHaveBeenCalledWith('test', 7, { answers: ['wait'], note: '' }))
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
+  })
+
+  it('shows the chosen option once answered', async () => {
+    open(overlap({ answers: ['drop'], answered_at: '2026-11-30T10:00:00Z' }))
+    expect(await screen.findByTestId('review-overlap-answer')).toHaveTextContent('Choice: Drop it')
+  })
+})

@@ -262,6 +262,12 @@ blocked by"). There is no body syntax and nothing is stored only in mifal. The C
   only). `BoardCard.blocked_waiting` is true for a Ready card whose run is held back. `BoardCard.dependency_loop` flags
   both cards when two open issues of the repo block each other (longer cycles are not detected); the scheduler simply
   never starts either one.
+- **Overlaps (issue #206).** The planner compares the ticket with the other open tickets (open mifal PRs and active
+  runs, its brief's `## In flight` section). A `same_change` overlap (the other ticket already does this) pauses the run
+  before the Coder in the **Overlap** review: *Drop it* (the planner narrows the plan), *Wait* (adds "Blocked by #N",
+  see above, and puts the ticket back in Ready) or *Go ahead*. A `touches_same_code` overlap only adds a note to the plan
+  and the PR body ("May conflict with #N in `file`"). While both tickets are open, `BoardCard.overlaps` lists the
+  numbers and the card shows an **overlaps #N** badge (on both cards).
 - **Fake GitHub.** `FakeGitHubState.blocked_by` (`{issue: [blocker numbers]}`, same repo only) and
   `FakeGitHub.set_blockers(n, [..])`; `scripts/dev.sh --fake` seeds issue #7 blocked by #1.
 

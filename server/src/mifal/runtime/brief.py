@@ -23,6 +23,7 @@ from ..schemas import (
     VerdictOutput,
     WorkflowGraph,
 )
+from .in_flight import InFlight, render as render_in_flight
 from .paths import OUTPUT_MD, RESULT_JSON, VERDICT_JSON, RuntimePaths
 from .ports import GhIssueDetail, GhReviewComment
 from .roles import STRUCTURED_RULE, brain_search_prefix, render_review_md, render_verdict_md
@@ -105,6 +106,8 @@ class BriefContext:
     issue_change: str = ""
     #: issue #218 (coder steps): the workflow has a `test` check after the Coder, which runs the full suite
     test_after_coder: bool = False
+    #: issue #206 (planner steps): the other mifal tickets in flight (open PRs and active runs), newest first
+    in_flight: list[InFlight] = field(default_factory=list)
 
 
 @dataclass
@@ -311,8 +314,24 @@ def _planner_contract(ctx: BriefContext) -> str:
         )
     if len(options) > 1:
         lines += ["", "Still write your plan so far to `plan.md` when you choose research or ask."]
-    lines += ["", _toggle_planning(ctx)]
+    lines += ["", _toggle_planning(ctx), "", _overlap_planning(ctx)]
     return "\n".join(lines)
+
+
+def _overlap_planning(ctx: BriefContext) -> str:
+    """Planner rules for the `overlaps` field of the structured result (issue #206)."""
+    if not ctx.in_flight:
+        return "No other mifal ticket is in flight: leave `overlaps` empty."
+    return "\n".join([
+        "Compare this ticket with the **In flight** tickets above and set `overlaps` (empty when there is none):",
+        "",
+        "- `{ticket, files, kind, note}` per overlapping ticket; `files` are the shared paths, `note` is one line.",
+        "- `same_change`: that ticket already does what this one would (the same behaviour, guard or file). The run "
+        "pauses before the Coder so the person can drop it from this ticket, wait for that ticket, or go ahead.",
+        "- `touches_same_code`: it changes the same files or symbols, but not the same behaviour. The plan and the PR "
+        "only carry a note.",
+        "- State each overlap in one line of your plan.",
+    ])
 
 
 def _toggle_planning(ctx: BriefContext) -> str:
@@ -906,7 +925,7 @@ def build_brief(ctx: BriefContext) -> Brief:
         tail = role_tail
     else:
         shared_end = []
-        tail = [x for x in (requested, failure_notes_section(ctx.failure_notes), previous, _feedback_section(ctx.feedback), change, _toggle_section(ctx), _cleanup_section(ctx), _migration_section(ctx), _step_section(ctx)) if x]
+        tail = [x for x in (requested, failure_notes_section(ctx.failure_notes), previous, _feedback_section(ctx.feedback), change, render_in_flight(ctx.in_flight), _toggle_section(ctx), _cleanup_section(ctx), _migration_section(ctx), _step_section(ctx)) if x]
     progress = _progress(ctx)
     research = [x for x in (_research_section(ctx),) if x]
 
