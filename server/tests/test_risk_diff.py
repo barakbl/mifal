@@ -156,6 +156,31 @@ def test_facts_from_a_real_git_diff(tmp_path):
     assert risk_diff.score(list(files.values()), RULES).level == "medium"
 
 
+def test_a_file_renamed_into_the_workflows_folder_is_scored_by_its_new_path(tmp_path):
+    import subprocess
+
+    def git(*a):
+        subprocess.run(["git", *a], cwd=tmp_path, check=True, capture_output=True,
+                       env={"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+                            "GIT_COMMITTER_EMAIL": "t@t", "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin", "HOME": str(tmp_path)})
+
+    git("init", "-q", "-b", "main")
+    (tmp_path / "ci.yml").write_text("on: push\njobs: {}\n# padding line one\n# padding line two\n")
+    (tmp_path / "näme.txt").write_text("x\n")
+    git("add", "."), git("commit", "-qm", "base")
+    base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=tmp_path, capture_output=True, text=True).stdout.strip()
+    (tmp_path / ".github" / "workflows").mkdir(parents=True)
+    git("mv", "ci.yml", ".github/workflows/ci.yml")
+    git("mv", "näme.txt", "ünï.txt")
+    git("commit", "-qm", "move")
+    files = {x.path: x for x in risk_diff.facts_from_git(GitCli(tmp_path), tmp_path, base, "HEAD")}
+    assert ".github/workflows/ci.yml" in files and "ci.yml" in files
+    assert "ünï.txt" in files  # not C-quoted
+    res = risk_diff.score(list(files.values()), RULES)
+    assert res.level == "high"
+    assert any(".github/workflows/ci.yml" in r.text for r in res.reasons)
+
+
 # -- the merge rules in both modes ---------------------------------------------------------------------------------
 
 

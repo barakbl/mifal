@@ -21,5 +21,11 @@ describe('RiskBadge', () => {
     const badge = screen.getByTestId('risk-badge')
     expect(badge).toHaveAttribute('data-risk', 'high')
     expect(badge).toHaveAttribute('aria-label', expect.stringContaining('The Planner said medium.'))
+    expect(badge).toHaveAttribute('aria-label', expect.stringContaining('Observe: the merge rules still use the Planner’s level.'))
+  })
+
+  it('does not add the observe note in enforce mode', () => {
+    wrap(<RiskBadge risk={{ level: 'medium', note: '' }} effective={{ level: 'high', planner_level: 'medium', diff_level: 'high', mode: 'enforce', reason: 'High: x.' }} />)
+    expect(screen.getByTestId('risk-badge').getAttribute('aria-label')).not.toContain('Observe')
   })
 })

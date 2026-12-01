@@ -476,6 +476,10 @@ class Git(Protocol):
         """[(path, additions, deletions)] for `base..head`."""
         ...
 
+    def diff_numstat_exact(self, worktree: Path, base: str, head: str = "HEAD") -> list[tuple[str, int, int]]:
+        """`diff_stat` without rename detection and with exact (NUL-separated) paths, for the diff risk."""
+        ...
+
     def changed_between(self, worktree: Path, base: str, head: str) -> list[str]:
         """Files that differ between `base` and `head` (`git diff --name-only --no-renames base..head`)."""
         ...

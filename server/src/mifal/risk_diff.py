@@ -138,7 +138,8 @@ def facts_from_git(git: Any, worktree: Any, base: str, head: str = "HEAD") -> li
     """The changed files of `base..head`; None when the git port cannot say."""
     if git is None or not hasattr(git, "diff_stat"):
         return None
-    stat = git.diff_stat(worktree, base, head)
+    # exact paths (no rename detection, no quoting): a file moved into a protected path must match its rule
+    stat = (git.diff_numstat_exact if hasattr(git, "diff_numstat_exact") else git.diff_stat)(worktree, base, head)
     gone = set(git.deleted_between(worktree, base, head)) if hasattr(git, "deleted_between") else set()
     return [DiffFile(path=p, added=a, deleted=d, removed=p in gone) for p, a, d in stat]
 

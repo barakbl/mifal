@@ -9,7 +9,8 @@ const ICON: Record<RiskLevel, typeof ShieldIcon> = { low: ShieldCheckIcon, mediu
 /** Compact planner risk badge (low green / medium amber / high red); the tooltip carries the planner's note. */
 export function RiskBadge({ risk: planner, effective, className, testId }: { risk: Risk; effective?: EffectiveRisk | null; className?: string; testId?: string }) {
   // the effective level (the stricter of the Planner's and the diff's) with its reason replaces the Planner's note
-  const risk: Risk = effective ? { level: effective.level, note: effective.reason } : planner
+  const observe = effective?.mode === 'observe' ? ' Observe: the merge rules still use the Planner’s level.' : ''
+  const risk: Risk = effective ? { level: effective.level, note: `${effective.reason}${observe}` } : planner
   const Icon = ICON[risk.level]
   const badge = (
     <span

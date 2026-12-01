@@ -199,6 +199,15 @@ export function MergeSection({ repo }: { repo: string }) {
     onError: (e: Error) => toast.error('Could not save the rules', { description: e.message }),
   })
 
+  // reload or closing the tab with unsaved rules: ask first
+  const unsaved = draft !== null && JSON.stringify(draft) !== JSON.stringify(saved.data)
+  useEffect(() => {
+    if (!unsaved) return
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault() }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [unsaved])
+
   if (saved.isPending) return <SectionCard id="merge" title="Merge" description="Risk from the diff."><div className="p-4"><Skeleton className="h-24 w-full" /></div></SectionCard>
   if (saved.isError || !rules) {
     return <SectionCard id="merge" title="Merge" description="Risk from the diff."><p role="alert" className="px-4 py-4 text-sm text-destructive sm:px-5">Could not load the rules: {(saved.error as Error | null)?.message}</p></SectionCard>
@@ -206,7 +215,7 @@ export function MergeSection({ repo }: { repo: string }) {
 
   const errors = validateRules(rules)
   const invalid = hasErrors(errors)
-  const dirty = draft !== null && JSON.stringify(draft) !== JSON.stringify(saved.data)
+  const dirty = unsaved
   const edit = (patch: Partial<RiskRules>) => setDraft({ ...rules, ...patch })
   const setRule = (i: number, r: RiskPathRule) => edit({ paths: rules.paths.map((p, j) => (j === i ? r : p)) })
   const move = (i: number, d: -1 | 1) => {
@@ -267,7 +276,7 @@ export function MergeSection({ repo }: { repo: string }) {
           {save.isPending && <LoaderCircleIcon className="animate-spin" />} Save rules
         </Button>
         {dirty && <Button type="button" variant="ghost" className="max-md:h-11" data-testid="risk-discard" onClick={() => setDraft(null)}>Discard</Button>}
-        {dirty && <span className="text-xs text-muted-foreground">Unsaved. The list below already uses these rules.</span>}
+        {dirty && <span className="text-xs text-muted-foreground">Unsaved. This section saves on its own, apart from the page’s Save bar. The list below already uses these rules.</span>}
       </div>
 
       <Preview repo={repo} rules={rules} valid={!invalid} />
