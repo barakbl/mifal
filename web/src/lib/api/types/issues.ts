@@ -30,6 +30,15 @@ export interface IssueDetail {
   merge_summary?: string | null
 }
 
+/** One sentence of the run story (built by the server from the run record). */
+export interface StorySentence {
+  text: string
+  /** the step the sentence is about; it always exists in the record */
+  step_id: string | null
+  /** a page section instead of a step */
+  anchor: 'merge' | null
+}
+
 export interface RunDetail {
   record: RunRecord
   /** phase 4: the run's workflow snapshot (null for explore runs) */
@@ -40,6 +49,8 @@ export interface RunDetail {
   step_estimates?: Record<string, number>
   /** the merge stages of this run's PR, oldest first (failed and retried ones too) */
   merge_stages: MergeStageRecord[]
+  /** the run story: three or four sentences, each linking to a step; absent or empty for an old record */
+  story?: StorySentence[]
   /** stacked umbrellas: the run below and the runs stacked on top */
   stack?: RunStack | null
 }

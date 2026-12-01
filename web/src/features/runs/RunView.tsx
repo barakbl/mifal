@@ -6,12 +6,13 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { HttpError } from '@/lib/api/client'
+import type { RunRecord } from '@/lib/api/types'
 import { ActivityFeed } from './ActivityFeed'
-import { scrollToStep } from './common'
+import { scrollToMerge, scrollToStep } from './common'
 import { FlowStrip } from './FlowStrip'
-import { useRun, useRunList } from './hooks'
+import { useRun, useRunBoard, useRunList } from './hooks'
 import { MergeSection } from './MergeSection'
-import { buildFlow, defaultExpanded, stepHash, stepIdFromHash } from './lib/model'
+import { buildFlow, buildMergeStages, defaultExpanded, mergeHeaderState, stepHash, stepIdFromHash } from './lib/model'
 import { RunChat } from './RunChat'
 import { ResearchDocument } from './ResearchDocument'
 import { RunHeader } from './RunHeader'
@@ -114,6 +115,17 @@ function RunViewInner({ ticket, seq, onSelectSeq }: RunViewProps) {
   }, [hasMerge, loc.hash])
 
   const flow = useMemo(() => (detail ? buildFlow(detail.columns, detail.record.steps, detail.workflow) : []), [detail])
+  const board = useRunBoard(detail?.record ?? { workflow_id: null, kind: 'explore' } as RunRecord)
+  const stages = useMemo(() => {
+    if (!detail) return []
+    const merge = mergeHeaderState(detail.record, detail.merge_stages, board.data)
+    return buildMergeStages(detail.record, merge, board.data)
+  }, [detail, board.data])
+  const gotoStage = useCallback((id: 'merge' | 'verify') => {
+    if (id === 'merge') { scrollToMerge(); return }
+    const seq = board.data?.cards.find((c) => c.number === Number(detail?.record.ticket))?.verify?.seq
+    if (seq != null) onSelectSeq(seq)
+  }, [board.data, detail, onSelectSeq])
 
   if (run.isPending) return <RunSkeleton />
   if (run.isError && !detail) {
@@ -141,7 +153,7 @@ function RunViewInner({ ticket, seq, onSelectSeq }: RunViewProps) {
       <StackStrip stack={detail.stack} ticket={ticket} />
       {isResearch && <ResearchDocument ticket={ticket} seq={seq} />}
       {r.kind !== 'explore' && <RunChat ticket={ticket} seq={seq} onSelectSeq={onSelectSeq} research={isResearch} />}
-      <FlowStrip columns={flow} status={r.status} onSelect={goto} />
+      <FlowStrip columns={flow} status={r.status} onSelect={goto} stages={stages} onStage={gotoStage} />
       <Tabs value={tab} onValueChange={(v) => setTab(v as 'timeline' | 'activity')}>
         <TabsList variant="line" className="h-8 border-b w-full justify-start rounded-none pb-0.5" aria-label="Run sections">
           <TabsTrigger value="timeline" className="flex-none px-3">Timeline<span className="font-mono text-[10px] text-muted-foreground">{r.steps.length}</span></TabsTrigger>
@@ -158,7 +170,13 @@ function RunViewInner({ ticket, seq, onSelectSeq }: RunViewProps) {
           <ActivityFeed ticket={ticket} seq={seq} />
         </TabsContent>
       </Tabs>
-      {detail.merge_stages && detail.merge_stages.length > 0 && <MergeSection ticket={ticket} seq={seq} stages={detail.merge_stages} />}
+      {detail.merge_stages && detail.merge_stages.length > 0 ? (
+        <MergeSection ticket={ticket} seq={seq} stages={detail.merge_stages} />
+      ) : stages.some((s) => s.id === 'merge') && (
+        <section id="merge" data-testid="merge-shell" className="scroll-mt-4 rounded-lg border border-dashed px-4 py-3 text-sm text-muted-foreground">
+          Waiting for the merge manager. Merge steps appear here once it starts.
+        </section>
+      )}
     </div>
   )
 }

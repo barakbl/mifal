@@ -550,12 +550,24 @@ Card labels hide the status labels the column already shows (`mifal:ready`, `mif
 Card click opens a right-side sheet (`?run=<ticket>/<seq>` in the board URL; full-screen on mobile) with an
 "Open full page" link to `/runs/<ticket>/<seq>`. Same component in both:
 
-- **Header**: `#42 Title`, status badge, current step, a one-line outcome ("Opened PR #13 after 17 steps, 1 fix
-  loop."; resumed/feedback/interrupted runs say so), live elapsed, cost, tokens, PR/issue links (a succeeded run's
+- **Header**: `#42 Title`, status badge (with the merge state once the board merges: "Succeeded · merging",
+  "Succeeded · needs your review", "Succeeded · merge failed", "Merged"; see `docs/merge-stage.md`), current step, the
+  **run story** (below; resumed/feedback/review-rerun runs keep a lead-in line), live elapsed, cost, tokens, PR/issue links (a succeeded run's
   PR is the primary "Open PR" button), run picker (run 1 ▾), actions (Cancel / Retry from scratch / Resume from
-  failed step). Parallel groups in the flow strip wrap into two rows on phones.
-- **Flow strip**: the factory's columns as chips (Start → … → Done) coloured by state (done ✓, running ●, failed ✕,
-  pending), parallel groups stacked; click → scrolls to that node's latest step.
+  failed step, Retry merge on a failed merge).
+- **Run story**: three or four sentences built by code from the run record (`runtime/run_story.py`, served as
+  `RunDetail.story`, no agent): what was planned (risk, the toggle), what changed (files, lines, commit), the review
+  (rounds, which reviewers asked for changes and for how many findings, what stayed open) and how it ended (PR and merge
+  state, or the failing or waiting step and the reason). Each sentence links to its step, the merge sentence to the Merge
+  section. An old record with no risk, diff or merge data gives fewer sentences. The first paragraph of the status
+  comment on the issue is the same story (without the diff line count and the merge state, which the comment's
+  record does not carry).
+- **Flow strip**: the factory's columns as chips (Start → … → Done, then Merge and Prod verify) coloured by state (done ✓,
+  running ●, failed ✕, pending). A parallel group is one node ("5 reviewers · 2 asked for changes", the worst state of
+  its steps) that opens to the list of its steps, so the strip stays about one row high. Click → scrolls to that node's
+  latest step. **Merge** appears after Done when the board merges (states: waiting, running, done, failed, needs your
+  review, not needed for a run with no PR) and **Prod verify** when the workflow has one; a click on Merge scrolls to
+  the Merge section, on Prod verify opens the verify run. Boards with merging off, and old records, show neither.
 - **Timeline**: one row per step: status icon, `NN Name`, attempt badge, duration, a bar positioned on the run's
   time axis (parallel steps overlap visibly), cost, one-line summary (e.g. "fail → Coder (1/3)", "approve · 2 should-fix").
   A running test check also shows a progress bar (elapsed time vs the median of earlier passes, capped at 95%,

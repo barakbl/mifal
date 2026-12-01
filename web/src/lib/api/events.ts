@@ -112,6 +112,7 @@ export function applyServerEvent(qc: QueryClient, e: ServerEvent) {
       if (e.workflow) queue(qc, qk.workflowBoard(repo, e.workflow))
       else queueBoards(qc, repo)
       queue(qc, qk.workflows(repo)) // tab counts
+      queue(qc, ['repo', repo, 'run'], false, 'run-details') // a merge stage moved: the run page's merge stage and story
       queue(qc, ['repo', repo, 'issue']) // an open umbrella preview lists its sub-tickets and their states
       break
     case 'runtime':

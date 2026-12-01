@@ -93,7 +93,8 @@ describe('RunView', () => {
       '01-start', '02-planner', '03-coder', '04-run-tests', '05-coder', '06-run-tests', '07-lint', '08-security-review',
       '09-architecture-review', '10-test-review', '11-style-review', '12-all-reviews', '13-coder',
     ])
-    expect(screen.getAllByTestId('flow-chip')).toHaveLength(8)
+    expect(screen.getAllByTestId('flow-chip')).toHaveLength(4) // the four reviewers are one group node
+    expect(screen.getByTestId('flow-group-node')).toHaveTextContent('4 reviewers')
     expect(screen.getByTestId('run-picker')).toHaveTextContent('Run 2 of 3')
   })
 
