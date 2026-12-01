@@ -83,7 +83,7 @@ def _root(home: Any) -> Path:
 
     if home is None:
         return home_dir()
-    return home.root if hasattr(home, "root") else Path(home)
+    return Path(home) if isinstance(home, (str, Path)) else home.root  # a Path has a `root` of its own ("/")
 
 
 # ---- cache ---------------------------------------------------------------------------------------------
