@@ -8,7 +8,8 @@ palette. They all come from **one definition** in `web/src/components/app-nav.ts
 
 One row that never wraps, at any width from 1024 px up, on every page (one width rule, `max-w-[100rem]`).
 
-- **Primary links** inside a repo: Board, Dashboard, Knowledge, Follow-ups. Outside a repo: Repos, Dashboard.
+- **Primary links** inside a repo: Inbox, Board, Dashboard, Knowledge, Follow-ups. Outside a repo: Inbox, Repos, Dashboard.
+  Inbox is always first and carries the attention count as a badge (no badge at 0, "99+" above 99).
 - **More** menu, in this order: Workflows, Logs, Repo settings, then under an **All repos** heading Toggles, Skills and
   Global settings. Outside a repo it holds Toggles, Skills and Global settings, and "Back to <last repo>" first when
   there is a last repo (one click away).
@@ -26,22 +27,24 @@ One row that never wraps, at any width from 1024 px up, on every page (one width
 
 Five equal tabs, no scrolling, each at least 44 px tall, above the safe-area inset.
 
-- In a repo: **Repos, Board, Dashboard, Knowledge, More**. The current page's tab, or More, is highlighted.
-- **More** opens a bottom sheet with the rest in the same order as the desktop menu, plus Follow-ups first:
-  Follow-ups, Workflows, Logs, Repo settings, then All repos: Toggles, Skills, Global settings. Choosing an item closes
+- In a repo: **Inbox, Repos, Board, Dashboard, More**. The Inbox tab carries the same count as the header. The current page's tab, or More, is highlighted.
+- **More** opens a bottom sheet with the rest in the same order as the desktop menu, plus Knowledge and Follow-ups first:
+  Knowledge (with its pending badge), Follow-ups, Workflows, Logs, Repo settings, then All repos: Toggles, Skills, Global settings. Choosing an item closes
   the sheet; Esc closes it and focus returns to the tab.
-- Outside a repo: Repos, Dashboard, Toggles, Skills and Settings (Global settings). With a last repo the fifth tab is
-  More, holding "Back to <last repo>" and Global settings.
+- Outside a repo: Inbox, Repos, Dashboard, Toggles and More, holding "Back to <last repo>" (when there is a last repo),
+  Skills and Global settings.
 
 ## Labels and badges
 
 - "Repo settings" and "Global settings" (never a bare "Settings" except the short tab label, whose tooltip is the full name).
+- The Inbox badge is `GET /api/attention`'s `counts.total` (`useAttentionCount`), the same query the Inbox page reads, so the
+  header, the tab bar and the page always show the same number; the `attention` event refetches it.
 - Counts on a nav item (the Knowledge badge) stay visible. When the item is inside More, More shows a dot; a new
   toggle (Toggles is always inside More) also shows the dot on More.
 
 ## Command palette
 
-`paletteNav` lists every destination: Go to Board, Dashboard, Knowledge, Follow-ups, Workflows, Logs, Repo settings,
+`paletteNav` lists every destination: Go to Inbox, Board, Dashboard, Knowledge, Follow-ups, Workflows, Logs, Repo settings,
 Toggles, Skills, and Global settings (plus "All repos" from the repos commands).
 
 ## Tests

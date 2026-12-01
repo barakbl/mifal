@@ -1,0 +1,68 @@
+import type { AttentionItem, AttentionKind } from '@/lib/api/types'
+
+/** Every kind, in the order the inbox shows them: what blocks a run first, brain, production and setup last. */
+export const KINDS: AttentionKind[] = ['question', 'environment', 'merge_failed', 'run_failed', 'needs_review', 'brain', 'prod', 'setup']
+
+export const KIND_LABEL: Record<AttentionKind, string> = {
+  question: 'Question',
+  environment: 'Environment problem',
+  merge_failed: 'Merge failed',
+  run_failed: 'Run failed',
+  needs_review: 'Needs review',
+  brain: 'Knowledge',
+  prod: 'Production',
+  setup: 'Setup',
+}
+
+/** Questions and environment problems are one group (both block a run), so they interleave by wait. */
+const GROUP: Record<AttentionKind, number> = { question: 0, environment: 0, merge_failed: 1, run_failed: 2, needs_review: 3, brain: 4, prod: 5, setup: 6 }
+
+function since(i: AttentionItem): number {
+  const t = i.since ? Date.parse(i.since) : NaN
+  return Number.isNaN(t) ? Infinity : t
+}
+
+/** Blocking things first; inside a group the longest wait first (no `since` last), then by id. Does not mutate. */
+export function sortAttention(items: AttentionItem[]): AttentionItem[] {
+  return [...items].sort((a, b) => {
+    const g = GROUP[a.kind] - GROUP[b.kind]
+    if (g) return g
+    const sa = since(a)
+    const sb = since(b)
+    if (sa !== sb) return sa < sb ? -1 : 1
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+  })
+}
+
+/** "waiting 3 h"; null when the item has no start time. */
+export function waitingLabel(sinceIso: string | null, now: number): string | null {
+  const t = sinceIso ? Date.parse(sinceIso) : NaN
+  if (Number.isNaN(t)) return null
+  const min = Math.max(0, Math.floor((now - t) / 60000))
+  if (min < 1) return 'waiting less than a minute'
+  if (min < 60) return `waiting ${min} min`
+  const h = Math.floor(min / 60)
+  if (h < 48) return `waiting ${h} h`
+  return `waiting ${Math.floor(h / 24)} d`
+}
+
+export interface InboxFilters { repos: string[]; kinds: AttentionKind[] }
+
+/** Filters live in the URL as `?repo=<id>&repo=…&kind=…`; unknown kinds are ignored. */
+export function parseFilters(p: URLSearchParams): InboxFilters {
+  return {
+    repos: [...new Set(p.getAll('repo').filter(Boolean))],
+    kinds: [...new Set(p.getAll('kind').filter((k): k is AttentionKind => (KINDS as string[]).includes(k)))],
+  }
+}
+
+export function serializeFilters(f: InboxFilters): URLSearchParams {
+  const p = new URLSearchParams()
+  for (const r of f.repos) p.append('repo', r)
+  for (const k of f.kinds) p.append('kind', k)
+  return p
+}
+
+export function applyFilters(items: AttentionItem[], f: InboxFilters): AttentionItem[] {
+  return items.filter((i) => (!f.repos.length || f.repos.includes(i.repo)) && (!f.kinds.length || f.kinds.includes(i.kind)))
+}

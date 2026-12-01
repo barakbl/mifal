@@ -6,6 +6,7 @@ const ids = (items: { id: string }[]) => items.map((i) => i.id)
 describe('navKeyOf', () => {
   it('maps repo pages to their section; runs count as Board, the editor as Workflows', () => {
     expect(navKeyOf('/')).toBe('overview')
+    expect(navKeyOf('/inbox')).toBe('inbox')
     expect(navKeyOf('/dashboard')).toBe('dashboard')
     expect(navKeyOf('/toggles')).toBe('toggles')
     expect(navKeyOf('/skills')).toBe('skills')
@@ -24,9 +25,9 @@ describe('navKeyOf', () => {
 })
 
 describe('headerNav', () => {
-  it('in a repo: four primary links, the rest in More with Toggles, Skills and Global settings under "All repos"', () => {
+  it('in a repo: Inbox first and four more primary links, the rest in More with Toggles, Skills and Global settings under "All repos"', () => {
     const { primary, more } = headerNav('web')
-    expect(primary.map((i) => i.to)).toEqual(['/r/web', '/dashboard?repo=web', '/r/web/knowledge', '/r/web/follow-ups'])
+    expect(primary.map((i) => i.to)).toEqual(['/inbox', '/r/web', '/dashboard?repo=web', '/r/web/knowledge', '/r/web/follow-ups'])
     expect(more.map((i) => [i.label, i.to])).toEqual([
       ['Workflows', '/r/web/workflows'], ['Logs', '/r/web/logs'], ['Repo settings', '/r/web/settings'],
       ['Toggles', '/toggles'], ['Skills', '/skills'], ['Global settings', '/settings'],
@@ -37,9 +38,9 @@ describe('headerNav', () => {
     ])
   })
 
-  it('outside a repo: Repos and Dashboard, global items in More (no heading), the way back first', () => {
+  it('outside a repo: Inbox, Repos and Dashboard, global items in More (no heading), the way back first', () => {
     const { primary, more } = headerNav(null)
-    expect(primary.map((i) => i.to)).toEqual(['/', '/dashboard'])
+    expect(primary.map((i) => i.to)).toEqual(['/inbox', '/', '/dashboard'])
     expect(more.map((i) => i.to)).toEqual(['/toggles', '/skills', '/settings'])
     expect(moreSections(more).map((s) => s.label)).toEqual([null])
     const back = headerNav(null, 0, { id: 'api', name: 'API' }).more
@@ -51,27 +52,36 @@ describe('headerNav', () => {
     const { primary, more } = headerNav('web', 3)
     expect([...primary, ...more].filter((i) => i.badge).map((i) => [i.id, i.badge])).toEqual([['knowledge', 3]])
   })
+
+  it('carries the inbox count on Inbox, in and out of a repo, and no badge at 0', () => {
+    for (const repo of ['web', null]) {
+      expect(headerNav(repo, 0, null, 4).primary[0]).toMatchObject({ id: 'inbox', to: '/inbox', badge: 4 })
+      expect(headerNav(repo, 0, null, 0).primary[0].badge).toBeUndefined()
+    }
+  })
 })
 
 describe('tabBarNav', () => {
-  it('in a repo: five tabs (Repos, Board, Dashboard, Knowledge, More) and a sheet with the rest plus Follow-ups', () => {
-    const { tabs, sheet } = tabBarNav('web', { id: 'api', name: 'API' }, 2)
-    expect(tabs.map((i) => i.to)).toEqual(['/', '/r/web', '/dashboard?repo=web', '/r/web/knowledge'])
-    expect(tabs.find((i) => i.id === 'knowledge')?.badge).toBe(2)
+  it('in a repo: five tabs (Inbox, Repos, Board, Dashboard, More) and a sheet with Knowledge, Follow-ups and the rest', () => {
+    const { tabs, sheet } = tabBarNav('web', { id: 'api', name: 'API' }, 2, 7)
+    expect(tabs.map((i) => i.to)).toEqual(['/inbox', '/', '/r/web', '/dashboard?repo=web'])
+    expect(tabs[0].badge).toBe(7)
     expect(tabs.length + 1).toBe(5)
-    expect(ids(sheet!)).toEqual(['followups', 'workflows', 'logs', 'settings', 'toggles', 'skills', 'global-settings'])
-    // same order as the desktop More menu, plus Follow-ups
-    expect(ids(sheet!).slice(1)).toEqual(ids(headerNav('web').more))
+    expect(ids(sheet!)).toEqual(['knowledge', 'followups', 'workflows', 'logs', 'settings', 'toggles', 'skills', 'global-settings'])
+    expect(sheet!.find((i) => i.id === 'knowledge')?.badge).toBe(2)
+    // same order as the desktop More menu, plus Knowledge and Follow-ups
+    expect(ids(sheet!).slice(2)).toEqual(ids(headerNav('web').more))
   })
 
-  it('outside a repo: the global destinations, at most five', () => {
-    const none = tabBarNav(null, null)
-    expect(none.sheet).toBeNull()
-    expect(none.tabs.map((i) => i.to)).toEqual(['/', '/dashboard', '/toggles', '/skills', '/settings'])
-    expect(none.tabs[4]).toMatchObject({ label: 'Settings', title: 'Global settings' })
+  it('outside a repo: Inbox, Repos, Dashboard, Toggles and a More sheet (the way back, Skills, Global settings)', () => {
+    const none = tabBarNav(null, null, 0, 3)
+    expect(none.tabs.map((i) => i.to)).toEqual(['/inbox', '/', '/dashboard', '/toggles'])
+    expect(none.tabs[0].badge).toBe(3)
+    expect(ids(none.sheet!)).toEqual(['skills', 'global-settings'])
     const withLast = tabBarNav(null, { id: 'api', name: 'API' })
     expect(withLast.tabs.length + 1).toBe(5)
-    expect(ids(withLast.sheet!)).toEqual(['back', 'global-settings'])
+    expect(ids(withLast.sheet!)).toEqual(['back', 'skills', 'global-settings'])
+    expect(withLast.tabs[0].badge).toBeUndefined()
   })
 })
 
@@ -79,7 +89,7 @@ describe('paletteNav', () => {
   it('lists every destination in a repo', () => {
     const inRepo = paletteNav('web')
     expect(inRepo.map((c) => c.id).sort()).toEqual(
-      ['nav.board', 'nav.dashboard', 'nav.followups', 'nav.global-settings', 'nav.knowledge', 'nav.logs', 'nav.settings', 'nav.skills', 'nav.toggles', 'nav.workflows'],
+      ['nav.board', 'nav.dashboard', 'nav.followups', 'nav.global-settings', 'nav.inbox', 'nav.knowledge', 'nav.logs', 'nav.settings', 'nav.skills', 'nav.toggles', 'nav.workflows'],
     )
     // every destination of the header menu and the sheet is a palette command
     const dests = [...headerNav('web').primary, ...headerNav('web').more, ...tabBarNav('web').sheet!]
@@ -89,7 +99,7 @@ describe('paletteNav', () => {
   })
 
   it('outside a repo: the global destinations', () => {
-    expect(paletteNav(null).map((c) => c.id)).toEqual(['nav.dashboard', 'nav.toggles', 'nav.skills', 'nav.global-settings'])
+    expect(paletteNav(null).map((c) => c.id)).toEqual(['nav.inbox', 'nav.dashboard', 'nav.toggles', 'nav.skills', 'nav.global-settings'])
   })
 })
 
@@ -101,6 +111,7 @@ describe('isNavActive', () => {
     expect(isNavActive(globalSettings, '/settings')).toBe(true)
     expect(isNavActive(repoSettings, '/settings')).toBe(false)
     expect(isNavActive(headerNav(null, 0, { id: 'api', name: 'API' }).more[0], '/')).toBe(false)
-    expect(isNavActive(headerNav('web').primary[0], '/r/web/runs/3/1')).toBe(true)
+    expect(isNavActive(headerNav('web').primary[1], '/r/web/runs/3/1')).toBe(true)
+    expect(isNavActive(headerNav('web').primary[0], '/inbox')).toBe(true)
   })
 })

@@ -19,6 +19,15 @@ describe('applyServerEvent', () => {
     expect(keys).toContain(JSON.stringify(qk.runtime('a')))
   })
 
+  it('an attention event refreshes the attention list', async () => {
+    vi.useFakeTimers()
+    const qc = new QueryClient()
+    const spy = vi.spyOn(qc, 'invalidateQueries').mockResolvedValue()
+    applyServerEvent(qc, { type: 'attention' })
+    await vi.advanceTimersByTimeAsync(200)
+    expect(spy.mock.calls.map((c) => c[0]?.queryKey)).toEqual([qk.attention])
+  })
+
   it('a light runtime event only refreshes the runtime query', async () => {
     vi.useFakeTimers()
     const qc = new QueryClient()

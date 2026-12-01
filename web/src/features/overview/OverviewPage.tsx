@@ -8,6 +8,7 @@ import { SiteHeader } from '@/components/site-header'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { InboxSection } from '@/features/inbox/InboxSection'
 import { useAddRepoDialog } from '@/features/repos/AddRepoDialog'
 import { WorkflowCountChips } from '@/features/workflows/WorkflowCountChips'
 import { GithubMark } from '@/features/repos/GithubMark'
@@ -254,6 +255,7 @@ export default function OverviewPage() {
           <Hero />
         ) : (
           <div className="grid grid-cols-1 gap-6">
+            <InboxSection />
             <Summary
               running={q.data.running_total}
               cap={q.data.max_concurrent_total}

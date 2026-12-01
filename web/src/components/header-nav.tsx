@@ -1,6 +1,6 @@
 import { useRef } from 'react'
 import { Link, useLocation } from 'react-router'
-import { headerNav, isNavActive, NavBadge, useLastRepoInfo, useNavRepo, usePendingKnowledge } from '@/components/app-nav'
+import { headerNav, isNavActive, NavBadge, useLastRepoInfo, useInboxCount, useNavRepo, usePendingKnowledge } from '@/components/app-nav'
 import { MoreMenu } from '@/components/more-menu'
 import { useOverflowCount } from '@/hooks/use-overflow-count'
 import { cn } from '@/lib/utils'
@@ -16,7 +16,8 @@ export function AppNav({ className }: { className?: string }) {
   const repo = useNavRepo()
   const pending = usePendingKnowledge(repo)
   const last = useLastRepoInfo()
-  const { primary, more } = headerNav(repo, pending, last)
+  const inbox = useInboxCount()
+  const { primary, more } = headerNav(repo, pending, last, inbox)
   const boxRef = useRef<HTMLElement>(null)
   const measureRef = useRef<HTMLDivElement>(null)
   const fit = useOverflowCount(boxRef, measureRef, primary.map((i) => `${i.id}:${i.label}:${i.badge ?? 0}`).join())

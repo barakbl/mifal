@@ -1,5 +1,5 @@
 import { Link, useLocation } from 'react-router'
-import { isNavActive, NavBadge, tabBarNav, TogglesDot, useLastRepoInfo, useNavRepo, usePendingKnowledge } from '@/components/app-nav'
+import { isNavActive, NavBadge, tabBarNav, TogglesDot, useLastRepoInfo, useInboxCount, useNavRepo, usePendingKnowledge } from '@/components/app-nav'
 import { MoreSheet } from '@/components/more-sheet'
 import { cn } from '@/lib/utils'
 
@@ -12,16 +12,17 @@ const TAB_CLASS = 'relative flex min-h-11 min-w-0 flex-1 flex-col items-center j
 const TAB_ACTIVE = 'text-foreground'
 
 /**
- * Fixed bottom tab bar (below md): five equal tabs, never scrolling. In a repo: Repos, Board, Dashboard, Knowledge and
- * More (a sheet with the rest). Safe-area aware; pages reserve room via `TAB_BAR_PAD`.
+ * Fixed bottom tab bar (below md): five equal tabs, never scrolling. In a repo: Inbox, Repos, Board, Dashboard and
+ * More (a sheet with Knowledge and the rest). Safe-area aware; pages reserve room via `TAB_BAR_PAD`.
  */
 export function MobileTabBar() {
   const { pathname } = useLocation()
   const repo = useNavRepo()
   const last = useLastRepoInfo()
   const pending = usePendingKnowledge(repo)
+  const inbox = useInboxCount()
   if (hasOwnMobileChrome(pathname)) return null
-  const { tabs, sheet } = tabBarNav(repo, last, pending)
+  const { tabs, sheet } = tabBarNav(repo, last, pending, inbox)
   return (
     <nav
       aria-label="Primary"

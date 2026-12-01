@@ -52,7 +52,7 @@ test.describe('dashboard', () => {
 test.describe('dashboard panels', () => {
   test.skip(({ isMobile }) => isMobile, 'desktop layout')
 
-  test('clicking a day zooms the timeline and clicking an attention item opens the drawer', async ({ page, request }) => {
+  test('clicking a day zooms the timeline and the Needs you line links to the Inbox', async ({ page, request }) => {
     await start(request, 'alpha', 15)
     await start(request, 'eta', 4)
     await page.goto('/dashboard')
@@ -65,13 +65,9 @@ test.describe('dashboard panels', () => {
     await expect(page).toHaveURL(/win=custom&from=.+&to=/)
     await expect(page.locator('[data-testid="lane"][data-lane="alpha:15"]')).toBeVisible({ timeout: 30_000 })
 
-    // an item that needs you opens the run drawer
-    const item = page.getByTestId('attention-item').first()
-    await expect(item).toBeVisible({ timeout: 30_000 })
-    await item.click()
-    await expect(page.getByTestId('run-drawer')).toBeVisible()
-    await expect(page).toHaveURL(/run=/)
-    await page.keyboard.press('Escape')
+    // the old "Needs you" list is replaced by one line that links to the Inbox
+    await expect(page.getByTestId('dashboard-inbox-line')).toBeVisible()
+    await expect(page.getByTestId('attention-item')).toHaveCount(0)
 
     // screenshots for the review, light and dark
     for (const scheme of ['light', 'dark'] as const) {

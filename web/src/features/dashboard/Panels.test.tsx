@@ -1,10 +1,19 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { makeAttention, makeItem } from '@/features/inbox/fixtures'
+import { renderApp } from '@/features/repos/testUtils'
+import { api } from '@/lib/api/client'
 import { ActivityPanel, dayDescription } from './ActivityPanel'
 import { FailuresPanel } from './FailuresPanel'
 import { makeDashboard } from './fixtures'
 import { SpendPanel, splitBoardKey } from './SpendPanel'
+
+vi.mock('@/lib/api/client', async (orig) => {
+  const mod = await orig<typeof import('@/lib/api/client')>()
+  return { ...mod, api: { getAttention: vi.fn() } }
+})
+const getAttention = api.getAttention as unknown as ReturnType<typeof vi.fn>
 
 const d = makeDashboard()
 
@@ -58,11 +67,12 @@ describe('ActivityPanel', () => {
 })
 
 describe('FailuresPanel', () => {
-  const props = { reasons: d.breakdowns.failure_reasons, attention: d.breakdowns.attention, activeReason: '', now: Date.now(), onReason: vi.fn(), onOpenRun: vi.fn() }
+  beforeEach(() => getAttention.mockResolvedValue(makeAttention([makeItem({ id: 'a' }), makeItem({ id: 'b' })])))
+  const props = { reasons: d.breakdowns.failure_reasons, activeReason: '', onReason: vi.fn() }
 
   it('ranks reasons with counts and shares, and filters on click', async () => {
     const onReason = vi.fn()
-    render(<FailuresPanel {...props} onReason={onReason} />)
+    renderApp(<FailuresPanel {...props} onReason={onReason} />)
     const rows = screen.getAllByTestId('reason-row')
     expect(rows[0]).toHaveTextContent('retries_exhausted')
     expect(rows[0]).toHaveTextContent('3 · 75%')
@@ -73,29 +83,23 @@ describe('FailuresPanel', () => {
 
   it('the active reason is pressed and a second click clears it', async () => {
     const onReason = vi.fn()
-    render(<FailuresPanel {...props} activeReason="step_error" onReason={onReason} />)
+    renderApp(<FailuresPanel {...props} activeReason="step_error" onReason={onReason} />)
     const row = screen.getAllByTestId('reason-row').find((r) => r.getAttribute('data-reason') === 'step_error')!
     expect(row).toHaveAttribute('aria-pressed', 'true')
     await userEvent.click(row)
     expect(onReason).toHaveBeenCalledWith('')
   })
 
-  it('lists runs that need you with ticket, repo chip and age, and opens one on click', async () => {
-    const onOpenRun = vi.fn()
-    render(<FailuresPanel {...props} onOpenRun={onOpenRun} />)
-    const item = screen.getByTestId('attention-item')
-    expect(item).toHaveTextContent('#12 Paginate the table')
-    expect(item).toHaveTextContent('Widgets')
-    expect(item).toHaveTextContent('Failed')
-    expect(item).toHaveTextContent('2h ago')
-    await userEvent.click(item)
-    expect(onOpenRun).toHaveBeenCalledWith(d.breakdowns.attention[0])
+  it('has no "Needs you" list any more: one line links to the Inbox', async () => {
+    renderApp(<FailuresPanel {...props} />, { path: '/dashboard', route: '/dashboard' })
+    expect(screen.queryByTestId('attention-item')).toBeNull()
+    await waitFor(() => expect(screen.getByTestId('dashboard-inbox-line')).toHaveTextContent('2 things need you.'))
+    expect(screen.getByRole('link', { name: 'Open the Inbox' })).toHaveAttribute('href', '/inbox')
   })
 
   it('has empty states', () => {
-    render(<FailuresPanel {...props} reasons={[]} attention={[]} />)
+    renderApp(<FailuresPanel {...props} reasons={[]} />)
     expect(screen.getByTestId('reasons-empty')).toBeInTheDocument()
-    expect(screen.getByTestId('attention-empty')).toBeInTheDocument()
   })
 })
 

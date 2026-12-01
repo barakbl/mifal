@@ -59,3 +59,34 @@ The hub sends `{"type": "attention"}` (no `repo`) when the list changed: an item
 It rebuilds shortly after a `board`, `run`, `runtime`, `repos`, `workflows`, `knowledge`, `brain` or `profile` event, and
 once a minute, and compares with the last list it announced: a sync pass that changed nothing sends nothing. Clients
 refetch `GET /api/attention` on it.
+
+## The inbox page
+
+`/inbox` (`web/src/features/inbox/`) lists `GET /api/attention` for all repos and refetches on the `attention` event. It
+works inside and outside a repo. "Inbox" is the first item of the header and a tab of the phone tab bar, with the
+count (`counts.total`) as a badge; there is no badge at 0 (see [navigation.md](navigation.md)).
+
+**Order** (client side, `sortAttention`): questions and environment problems first (one group), then failed merges,
+failed runs, PRs that need a review, and last brain, production and setup items. Inside a group the longest wait is
+first; an item without `since` goes last.
+
+**A row** shows the repo, `#number title`, the summary, the kind and how long it waited ("waiting 3 h"). Its one action:
+
+| `action` | button |
+|---|---|
+| `mark_reviewed` | **Mark reviewed**, in place (`POST /issues/<n>/reviewed`) |
+| `retry_merge` | **Retry merge**, in place (the merge manager for that ticket on its board) |
+| `retry_run` | **Retry run**, in place (resumes the run, like "Retry from failed step") |
+| `answer`, `fix_environment` | link to the run (**Answer**, **Fix environment**) |
+| `approve_brain` | link to Knowledge (**Review changes**) |
+| `fix_setup`, `fix_deploy` | link to Settings (**Open settings**); **Open run** when `fix_deploy` links to the verify run |
+
+After an in-place action the row shows its result ("Marked as reviewed") and leaves with the next refetch. When the
+server refuses, the message shows on the row (`role="alert"`) and in a toast, and the row keeps its button.
+
+**Filters** by repo and by kind (`?repo=<id>&repo=…&kind=<kind>`) live in the URL, so they survive a reload. Empty state:
+"Nothing needs you." (or "Nothing matches these filters." with a Clear button).
+
+**Elsewhere.** The home page's top section shows the first five rows with a "See all (N)" link. The dashboard's "Needs
+you" panel is one line with the count and a link to the Inbox. On phones rows use the full width and the action is a
+button at least 40 px high.

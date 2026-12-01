@@ -1,0 +1,79 @@
+import { useCallback, useRef, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { toast } from 'sonner'
+import { api, qk } from '@/lib/api/client'
+import type { AttentionItem } from '@/lib/api/types'
+
+/** Actions that run in place (the others are links). */
+export const ONE_CLICK = ['mark_reviewed', 'retry_merge', 'retry_run'] as const
+
+export function isOneClick(item: AttentionItem): boolean {
+  return (ONE_CLICK as readonly string[]).includes(item.action)
+}
+
+export type RowState = { status: 'pending' } | { status: 'done'; message: string } | { status: 'error'; message: string }
+
+async function perform(item: AttentionItem): Promise<string> {
+  const n = item.issue_number
+  if (n == null) throw new Error('This item has no ticket.')
+  switch (item.action) {
+    case 'mark_reviewed':
+      await api.setReviewed(item.repo, n, true)
+      return 'Marked as reviewed'
+    case 'retry_merge': {
+      if (!item.workflow) throw new Error('This item has no board to run the merge on.')
+      const res = await api.runMerge(item.repo, item.workflow, n)
+      const o = res.outcomes.find((x) => x.number === n)
+      if (!o) throw new Error('It has no finished run with an open PR.')
+      if (o.outcome === 'merging') return 'Merging again'
+      if (o.outcome === 'merged') return 'Merged'
+      throw new Error(o.detail || `The merge did not start (${o.outcome}).`)
+    }
+    case 'retry_run':
+      await api.retryIssue(item.repo, n, { mode: 'resume' })
+      return 'Run restarted'
+    default:
+      throw new Error('This action is a link.')
+  }
+}
+
+/**
+ * Runs a row's one-click action and keeps its result per item id. A success leaves the row visible for a moment (or
+ * until the refetch drops it); an error stays on the row.
+ */
+export function useAttentionAction() {
+  const qc = useQueryClient()
+  const [states, setStates] = useState<Record<string, RowState>>({})
+  const inFlight = useRef(new Set<string>())
+  const set = (id: string, s: RowState | null) =>
+    setStates((cur) => {
+      const next = { ...cur }
+      if (s) next[id] = s
+      else delete next[id]
+      return next
+    })
+
+  const run = useCallback(
+    async (item: AttentionItem) => {
+      if (inFlight.current.has(item.id)) return // a double click must not send two requests
+      inFlight.current.add(item.id)
+      set(item.id, { status: 'pending' })
+      try {
+        const message = await perform(item)
+        set(item.id, { status: 'done', message })
+        // the refetch normally drops the row; if the item is still listed, show its action again
+        window.setTimeout(() => setStates((cur) => (cur[item.id]?.status === 'done' ? Object.fromEntries(Object.entries(cur).filter(([k]) => k !== item.id)) : cur)), 4000)
+        void qc.invalidateQueries({ queryKey: qk.attention })
+        void qc.invalidateQueries({ queryKey: qk.repos })
+      } catch (e) {
+        const message = e instanceof Error && e.message ? e.message : 'The server refused.'
+        set(item.id, { status: 'error', message })
+        toast.error(`#${item.issue_number ?? ''}: ${message}`.replace('#: ', ''))
+      } finally {
+        inFlight.current.delete(item.id)
+      }
+    },
+    [qc],
+  )
+  return { states, run }
+}

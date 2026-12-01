@@ -68,7 +68,7 @@ describe('MoreMenu', () => {
     await new Promise((r) => setTimeout(r, 30))
     expect(screen.queryByTestId('more-dot')).toBeNull()
     unmount()
-    const withBadge = [headerNav('widgets', 4).primary[2], ...headerNav('widgets').more]
+    const withBadge = [headerNav('widgets', 4).primary[3], ...headerNav('widgets').more]
     mount('/r/widgets', withBadge)
     expect(await screen.findByTestId('more-dot')).toBeInTheDocument()
     await userEvent.click(screen.getByTestId('nav-more'))

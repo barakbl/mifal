@@ -119,7 +119,12 @@ mobile, and each has a loading skeleton and an empty state.
 - **Activity by day:** stacked bars per local day (succeeded, failed, cancelled, still running), with a Runs / Cost
   toggle. Hover or focus a bar for the exact numbers; clicking a day zooms the timeline to it (`win=custom` with that
   day's `from` and `to`).
-- **Failures & attention:** failure reasons ranked by count with a share bar (click one to filter by `reason`), next to
-  the runs that need you (waiting, failed, interrupted). Clicking one opens its run drawer.
+- **Failures:** failure reasons ranked by count with a share bar (click one to filter by `reason`), under one line with
+  the number of things that need you and a link to the Inbox.
 - **Where time & money go:** cost or duration by step role and by repo / board, as bars with the value and the share.
   Clicking a repo or board adds it as a filter.
+
+## Needs you
+
+The dashboard has no "Needs you" list any more. The Failures panel starts with one line: the count of the attention list
+and a link to the Inbox (see [attention.md](attention.md)).
