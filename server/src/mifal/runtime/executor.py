@@ -2647,6 +2647,8 @@ class RunExecutor:
         try:
             et = self._env_target(target, failed)
             cause = out.cause if out is not None else "unknown"
+            # the DB and the GitHub issue are persistent and maybe public: never hold raw secrets
+            error_text = self.redactor.text(error_text)
             sig = env_problems.signature(et, cause, env_problems.first_error_line(error_text))
             now = datetime.now(timezone.utc)
             hub = self.env.ports.github
@@ -2657,12 +2659,13 @@ class RunExecutor:
                         await asyncio.to_thread(env_problems.ticket_closed, engine, sig, now - timedelta(microseconds=1))
                 except GitHubError as exc:
                     log.warning("could not read the environment-problem ticket #%s: %s", known, exc)
-            did = (repair.repair.applied_summary if repair.repair is not None else "") or (
-                "no fix applied" if out is not None else "the repair agent failed")
+            did = self.redactor.text((repair.repair.applied_summary if repair.repair is not None else "") or (
+                "no fix applied" if out is not None else "the repair agent failed"))
+            diagnosis = self.redactor.text(out.diagnosis_md) if out is not None else ""
             rec = await asyncio.to_thread(
                 lambda: env_problems.record(
                     engine, target=et, cause=cause, error_text=error_text, ticket=r.ticket, run_seq=r.seq,
-                    step_id=repair.id, repair=did, diagnosis=out.diagnosis_md if out is not None else "", now=now))
+                    step_id=repair.id, repair=did, diagnosis=diagnosis, now=now))
             seen, number = rec.seen, rec.seen.ticket
             if hub is None:
                 return seen
