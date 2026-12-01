@@ -53,6 +53,32 @@ export function BaselineLine({ baseline, base }: { baseline: NonNullable<StepRec
   )
 }
 
+/** The tests the run breaks (yours to fix) and the ones the base already fails, with the base commit. */
+export function TestSplit({ step, base }: { step: StepRecord; base: string | null }) {
+  const news = step.new_failed_tests ?? []
+  const old = step.base_failed_tests ?? []
+  if (!news.length && !old.length) return null
+  const sha = step.baseline?.base_sha.slice(0, 7)
+  return (
+    <div data-testid="test-split" className="space-y-1.5 text-xs">
+      {news.length > 0 && (
+        <div data-testid="new-failures">
+          <p className="font-medium text-status-warn-text">New failures ({news.length})</p>
+          <ul className="list-disc pl-4 font-mono text-[11px] text-muted-foreground">{news.map((t) => <li key={t}>{t}</li>)}</ul>
+        </div>
+      )}
+      {old.length > 0 && (
+        <div data-testid="base-failures">
+          <p className="font-medium text-muted-foreground">
+            Already failing on {base || 'main'}{sha ? <> (<code className="font-mono">{sha}</code>)</> : null} ({old.length})
+          </p>
+          <ul className="list-disc pl-4 font-mono text-[11px] text-muted-foreground">{old.map((t) => <li key={t}>{t}</li>)}</ul>
+        </div>
+      )}
+    </div>
+  )
+}
+
 /** Block shown at the top of a check step's detail panel. */
 export function CheckStepInfo({ step, base }: { step: StepRecord; base: string | null }) {
   const source = checkSourceText(step)
@@ -71,6 +97,7 @@ export function CheckStepInfo({ step, base }: { step: StepRecord; base: string |
         </p>
       )}
       {step.baseline && <BaselineLine baseline={step.baseline} base={base} />}
+      <TestSplit step={step} base={base} />
     </div>
   )
 }

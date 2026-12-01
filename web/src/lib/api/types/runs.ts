@@ -75,6 +75,9 @@ export interface StepRecord {
   check_source?: CheckSource | null
   failure_category?: StepFailureCategory | null
   baseline?: BaselineRef | null
+  /** test check compared with the base test by test (#242): new failures / ones the base already has */
+  new_failed_tests?: string[]
+  base_failed_tests?: string[]
   repair?: RepairRecord | null
   role: AgentRole | null
   model: string | null

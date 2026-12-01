@@ -96,6 +96,7 @@ class BaselineRef(BaseModel):
     status: Literal["pass", "fail", "unavailable"]
     summary: str = ""
     category: FailureCategory | None = None
+    failed_tests: list[str] | None = None  # the base's failing test ids, when known
 
 
 class RepairRecord(BaseModel):
@@ -230,6 +231,9 @@ class StepRecord(BaseModel):
     check_source: CheckSource | None = None
     failure_category: StepFailureCategory | None = None
     baseline: BaselineRef | None = None
+    #: the test-by-test split of a failed test check (docs/repo-knowledge.md §6): tests the run breaks / tests the base already fails
+    new_failed_tests: list[str] = Field(default_factory=list)
+    base_failed_tests: list[str] = Field(default_factory=list)
     repair: RepairRecord | None = None
     role: AgentRole | None = None
     model: str | None = None

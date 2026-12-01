@@ -49,6 +49,15 @@ flake: it may be a real breakage.
 3. **Quarantine** a test that still flakes after its retry.
 4. **Rerun the whole job**, only as the fallback for failures that are not test failures (`docs/merge-stage.md`).
 
+### The base comparison in a run's Tests step
+
+This is separate from the layers above. When a run's Tests step fails, mifal runs the same check on the base commit.
+With the toggle `mifal-242-base-compare-tests` on and failing test ids on both sides (a JUnit file, else the log), the
+step compares test by test: it fails only for tests that pass on the base, and passes (`preexisting`) when all of its
+failures also fail there (`docs/repo-knowledge.md` §6). A base run that was cut short (timeout, crash) gives no base ids.
+A test that already fails on the base can hide a new failure in the same test: that is accepted. A flaky test is not
+recognised by this comparison; it counts as a base failure only if it happened to fail on the base run.
+
 ### The registry
 
 The `flaky_tests` table of the repo DB (`flaky.py`): test id, first and last seen, count, state, the quarantine time, the

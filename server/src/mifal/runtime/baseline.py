@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field, ValidationError
 from ..config import Project
 from ..schemas import CheckRunResult
 from ..util import atomic_write, utc_now_iso
+from .base_compare import JUNIT_ENV, JUNIT_FILE, failed_ids
 from .check_slots import slots_dir, worker_env
 from .paths import RuntimePaths
 from .ports import CheckRequest, Ports
@@ -160,6 +161,8 @@ class BaselineService:
         slots = load_settings(self.project).max_concurrent_checks
         # the baseline always runs everything: never hand it the changed-files variables
         run_env = {k: v for k, v in env.items() if k not in ("MIFAL_BASE_SHA", "MIFAL_CHANGED_FILES")}
+        (step_dir / JUNIT_FILE).unlink(missing_ok=True)  # a report of an earlier run of this script
+        run_env[JUNIT_ENV] = str(step_dir / JUNIT_FILE)
         result = await self.ports.checks.run(CheckRequest(
             script=script, cwd=self.worktree, step_dir=step_dir, timeout_s=timeout_s,
             env={**run_env, **worker_env(run_env, check_slots=slots)},
@@ -167,6 +170,8 @@ class BaselineService:
 
         if result.error and result.error.startswith("timeout"):
             return None
+        if result.failed_tests is None:
+            result.failed_tests = failed_ids(result, step_dir)
         result = CheckRunResult.model_validate(self.redactor.obj(result.model_dump(mode="json")))
         self._store(base_sha, check_path, BaselineEntry(
             script_hash=script_hash, install_fingerprint=self._install_fingerprint(), result=result,
