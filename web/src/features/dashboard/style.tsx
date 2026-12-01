@@ -10,6 +10,7 @@ export function kindInfo(run: Pick<DashRun, 'kind' | 'feedback_kind'>): KindInfo
   if (run.kind === 'verify') return { label: 'Prod verify', icon: RocketIcon }
   if (run.kind === 'review') return { label: 'Review', icon: SearchCheckIcon }
   if (run.kind === 'feedback' && run.feedback_kind === 'verify') return { label: 'Verify fix', icon: RocketIcon }
+  if (run.kind === 'feedback' && run.feedback_kind === 'sendback') return { label: 'Sent back', icon: GitPullRequestIcon }
   if (run.kind === 'feedback') return run.feedback_kind === 'conflict' ? { label: 'Conflict', icon: GitMergeIcon } : { label: 'PR feedback', icon: GitPullRequestIcon }
   return { label: 'Issue', icon: CircleDotIcon }
 }

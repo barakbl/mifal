@@ -1628,6 +1628,13 @@ class Runtime:
         )
         async with self.issue_guard(number):
             issue = await self._fresh_issue(number)
+            # Re-check with no await before create_run: the awaits above let a second submit get this far.
+            current = self.index.latest_for_issue(number)
+            if (current is None or current.status in ACTIVE_STATUSES or self.index.active_review(number) is not None
+                    or current.seq != latest.seq):
+                raise MoveRefused("run_active", f"#{number} has a run in progress; wait for it to finish")
+            if self.merge_stage_active(number):
+                raise MoveRefused("merge_running", f"The merge stage of #{number} is running; wait for it to finish")
             record = self.create_run("feedback", str(number), issue, workflow_id=workflow_id, feedback=feedback)
             with Session(self.engine) as s:
                 row = s.get(IssueRow, number)

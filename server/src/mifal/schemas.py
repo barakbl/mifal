@@ -2567,7 +2567,7 @@ class DashPr(BaseModel):
 class DashRun(BaseModel):
     seq: int
     kind: RunKind
-    feedback_kind: Literal["review", "conflict", "verify", "checks"] | None = None
+    feedback_kind: Literal["review", "conflict", "verify", "checks", "sendback"] | None = None
     status: RunStatus
     created_at: str
     started_at: str | None = None
