@@ -137,7 +137,7 @@ def test_default_rules_and_validation(live):
     assert live.get(f"{R}/workflows/default/merge-rules").json() == {
         "method": "squash", "levels": {"low": "auto", "medium": "review", "high": "review"}, "auto_authors": [ME],
         "wait_for_checks": False, "auto_ci_recovery": True, "require_up_to_date": True,
-        "checks_max_wait_min": 60}
+        "checks_max_wait_min": 60, "required_checks": ["test"]}
     r = live.put(f"{R}/workflows/default/merge-rules", json={"method": "rebase", "levels": {"medium": "auto"}})
     assert r.status_code == 200
     assert r.json()["levels"] == {"low": "auto", "medium": "auto", "high": "review"}
@@ -628,11 +628,12 @@ def test_one_check_read_per_skipped_pr_and_none_for_clean_ones(live):
     calls = list_check_calls(fake(live))
     set_state(live, stuck, "unstable")
     assert merge(live) == {74: "merged", 75: "blocked"}
-    # the gate reads the checks of the skipped PR once and none for the clean one; the merge stage of the clean PR reads
+    # the gate reads the checks of the skipped PR once and none for the clean one before the merge; the merge stage of the clean PR reads
     # them once after the merge, for the CI report (flakes are recorded from green runs too, docs/flaky-tests.md)
     # (the base branch's own checks are read for the red-main pause, docs/merge-stage.md, and are not a PR's)
     base = fake(live).get_ref_sha("main")
-    assert sorted(c for c in calls if c != base) == sorted([sha_of(live, stuck), sha_of(live, clean)])
+    # (and the CI gate reads the head of the PR it is about to merge, once)
+    assert sorted(c for c in calls if c != base) == sorted([sha_of(live, stuck), sha_of(live, clean), sha_of(live, clean)])
     assert state_of(live, clean) == "merged"
 
 

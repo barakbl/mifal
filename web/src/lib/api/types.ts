@@ -757,6 +757,8 @@ export interface MergeRules {
   require_up_to_date?: boolean
   /** the merge stage's ceiling when it waits for the GitHub checks, in minutes (5-240, default 60) */
   checks_max_wait_min?: number
+  /** checks that must be present and green on the head before a merge (default: test) */
+  required_checks?: string[]
 }
 export interface MergeOutcome {
   number: number
