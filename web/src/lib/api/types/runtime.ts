@@ -1,0 +1,70 @@
+import type { RuntimeState } from './runs'
+import type { Effort } from './workflow'
+
+export interface RuntimeLimits {
+  agent_timeout_s: number
+  agent_max_turns: number
+  check_timeout_s: number
+  run_max_cost_usd: number
+  run_max_duration_s: number
+}
+export interface RuntimeSettings {
+  repo: string | null
+  base_branch: string | null
+  poll_interval_s: number
+  max_concurrent: number
+  default_model: string
+  default_effort: Effort | null
+  limits: RuntimeLimits
+  /** phase 6 */
+  env_allow?: string[]
+  learn_from_runs?: boolean
+  /** umbrellas: stack the sub-tickets of an umbrella (default on) */
+  stack_umbrellas?: boolean
+  /** "Only mifal changes labels": hand edits of mifal labels on GitHub are reverted */
+  labels_locked?: boolean
+  /** days the worktree of a finished run is kept before the cleanup removes it */
+  worktree_keep_days?: number
+}
+
+export type SetupNeed =
+  | 'no_active_workflow' | 'no_repo' | 'gh_missing' | 'gh_auth' | 'git_missing'
+export interface RuntimeStatus {
+  state: RuntimeState
+  external_owner: string | null
+  /** phase 4 */
+  active_workflows: string[]
+  repo: string | null
+  running: number
+  queued: number
+  max_concurrent: number
+  last_sync_at: string | null
+  sync_error: string | null
+  /** MIFAL_POLL_INTERVAL_S when set: the engine polls at this interval instead of the saved poll_interval_s */
+  poll_interval_override_s: number | null
+  needs_setup: SetupNeed[]
+  /** phase 6: the repo has a profile (`.mifal/context/profile.json`); null/absent = unknown */
+  has_profile?: boolean | null
+  /** stacked umbrellas: umbrella number → queued sub-ticket runs that wait only for a free slot */
+  waiting_for_slot?: Record<string, number>
+}
+
+
+/** Phase 3: every repo event carries `repo`; `repos` is global (registry / repo state changed). */
+export type ServerEvent =
+  | { type: 'board'; repo: string; workflow: string | null }
+  | { type: 'runtime'; repo: string; light?: boolean }
+  | { type: 'run'; repo: string; ticket: string; seq: number }
+  | { type: 'step'; repo: string; ticket: string; seq: number; step: string }
+  | { type: 'trace'; repo: string; ticket: string; seq: number; step: string; offset: number; agent?: number | null }
+  | { type: 'repos' }
+  | { type: 'workflows'; repo: string }
+  | { type: 'types' }
+  /** phase 6 */
+  | { type: 'knowledge'; repo: string }
+  | { type: 'profile'; repo: string }
+  /** phase 7 */
+  | { type: 'brain'; repo: string }
+  /** self-update state changed (global) */
+  | { type: 'update' }
+  | { type: 'features' }

@@ -1,0 +1,210 @@
+import type { RunSummary } from './board'
+import type { RuntimeLimits, RuntimeSettings, RuntimeStatus } from './runtime'
+import type { Effort, WorkflowCounts } from './workflow'
+
+// =============================================================================================
+// Phase 3: multi-repo (docs/multirepo.md) — mirrors server/src/mifal/schemas.py
+// =============================================================================================
+
+export const REPO_ID_RE = /^[a-z0-9][a-z0-9-]{0,39}$/
+
+export type TldrStyle = 'technical' | 'human'
+
+export interface GlobalSettings {
+  poll_interval_s: number
+  /** cap on concurrently running runs across every repo */
+  max_concurrent_total: number
+  /** check scripts (test suites, builds) running at once across every repo on this machine */
+  max_concurrent_checks: number
+  default_model: string
+  /** phase 5 */
+  default_effort: Effort | null
+  limits: RuntimeLimits
+  /** phase 6: the post-run retro proposes learnings */
+  learn_from_runs: boolean
+  /** read by `mifal ui` at start (restart needed) */
+  host: string
+  port: number
+  /** self-update of mifal's own checkout (docs/self-update.md) */
+  self_update: SelfUpdateMode
+  self_update_interval_s: number
+  /** chat integrations (docs/chat.md); the bot token and allow-list live in the env, not here */
+  chat: ChatSettings
+  /** the board merge manager; off by default (it merges PRs on GitHub) */
+  merge_manager: boolean
+  /** the style of the TL;DR summary the built-in tldr skill adds to chat replies; technical by default */
+  tldr_style?: TldrStyle
+  /** kill switch: while on, no verify run deploys; runs wait before the deploy */
+  pause_deploys?: boolean
+  /** this machine's name when several mifal nodes share a repo; '' = one node, no claiming */
+  node_name: string
+  /** issue authors (GitHub login or email) whose Ready tasks a node takes by itself */
+  auto_take_authors: string[]
+}
+
+export interface ChatSettings {
+  telegram_enabled: boolean
+}
+
+export type ChatServiceState = 'disabled' | 'running' | 'missing_token' | 'error'
+
+export interface ChatServiceStatus {
+  name: string
+  enabled: boolean
+  state: ChatServiceState
+  token_configured: boolean
+  allowed_count: number
+  error: string | null
+  /** "@username", once `POST /api/chat/reload` has tested the connection */
+  bot_username?: string | null
+  /** ISO time of the last successful call */
+  last_ok_at?: string | null
+  /** seconds Telegram asked us to wait (rate limit) */
+  retry_after_s?: number | null
+}
+
+/** `GET /api/chat/status`: never carries the token or the allowed ids */
+export interface ChatStatus {
+  services: ChatServiceStatus[]
+  env_file: string
+  token_env: string
+  allowed_env: string
+}
+
+export type SelfUpdateMode = 'off' | 'notify' | 'auto'
+
+export interface UpdateCommit {
+  sha: string
+  subject: string
+}
+
+/** `GET /api/update` */
+export interface UpdateState {
+  status: 'unavailable' | 'up_to_date' | 'available' | 'blocked' | 'waiting' | 'applying' | 'failed' | 'done'
+  mode: SelfUpdateMode
+  reason: string | null
+  /** blocked: not_on_base | dirty | local_commits | manual_deps */
+  blocker: string | null
+  /** blocked (manual_deps): the command to run by hand */
+  command: string | null
+  behind: number
+  commits: UpdateCommit[]
+  current: string | null
+  target: string | null
+  needs_restart: boolean
+  needs_reload: boolean
+  running: number
+  /** merge stages still running while the update waits */
+  merging: number
+  step: string | null
+  error: string | null
+  /** one per server process: a change means the restarted server is up */
+  boot_id: string | null
+}
+
+/** null = inherit the global value */
+export interface RuntimeLimitsOverride {
+  agent_timeout_s: number | null
+  agent_max_turns: number | null
+  check_timeout_s: number | null
+  run_max_cost_usd: number | null
+  run_max_duration_s: number | null
+}
+
+/** `runtime:` in <repo>/.mifal/config.yaml; every null inherits */
+export interface RepoSettings {
+  repo: string | null
+  base_branch: string | null
+  /** null = 3 */
+  max_concurrent: number | null
+  default_model: string | null
+  /** phase 5: null = inherit */
+  default_effort: Effort | null
+  limits: RuntimeLimitsOverride
+  /** phase 4: null = first active `dev` workflow */
+  default_workflow: string | null
+  /** phase 6: env var names passed to agents and checks (values never leave the server) */
+  env_allow: string[]
+  /** phase 6: null = inherit */
+  learn_from_runs: boolean | null
+  /** umbrellas: null = inherit (on) */
+  stack_umbrellas?: boolean | null
+  /** null = inherit (off) */
+  labels_locked?: boolean | null
+  /** null = inherit (3 days) */
+  worktree_keep_days?: number | null
+}
+
+export interface RepoSettingsView {
+  overrides: RepoSettings
+  /** global ⊕ overrides: what the engine uses */
+  effective: RuntimeSettings
+}
+
+export type RepoState = 'ok' | 'missing' | 'not_git'
+
+export interface RepoCounts {
+  backlog: number
+  ready: number
+  running: number
+  failed: number
+  /** done with an open PR */
+  in_review: number
+  done: number
+  /** phase 5: waiting in User review */
+  review: number
+}
+
+export interface RepoSummary {
+  id: string
+  name: string
+  path: string
+  github: string | null
+  position: number
+  added_at: string
+  state: RepoState
+  state_detail: string | null
+  /** null when not ok or the runtime is disabled */
+  runtime: RuntimeStatus | null
+  counts: RepoCounts
+  /** queued/running runs, newest first, ≤5 */
+  live: RunSummary[]
+  /** phase 4: per active workflow */
+  workflows: WorkflowCounts[]
+  /** brain notes + raw entries waiting for review (nav badge) */
+  knowledge_pending?: number
+}
+
+export interface RepoList {
+  repos: RepoSummary[]
+  last_repo: string | null
+  running_total: number
+  max_concurrent_total: number
+}
+
+export interface RepoConflict { kind: 'path' | 'github'; repo_id: string }
+
+export interface PathInspection {
+  input: string
+  path: string
+  exists: boolean
+  is_dir: boolean
+  is_git: boolean
+  git_root: string | null
+  github: string | null
+  suggested_id: string | null
+  suggested_name: string | null
+  has_mifal: boolean
+  /** phase-2 per-repo install found: it will be migrated */
+  legacy_install: boolean
+  conflict: RepoConflict | null
+  /** why it can't be added as-is (null = addable) */
+  error: string | null
+}
+
+export interface PathEntry { name: string; path: string; display: string; is_git: boolean }
+export interface PathCompletion { prefix: string; entries: PathEntry[] }
+
+export interface AddRepoRequest { path: string; id?: string | null; name?: string | null; explore: boolean }
+export interface AddRepoResult { repo: RepoSummary; explore_run: RunSummary | null; notes: string[] }
+export interface UpdateRepoRequest { id?: string; name?: string; path?: string; position?: number }

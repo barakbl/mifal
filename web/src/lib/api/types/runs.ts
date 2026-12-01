@@ -1,0 +1,254 @@
+import type { BaselineRef, CheckKind, CheckSource, RepairRecord, RetroRecord, SetupRecord, StepFailureCategory, StepNodeType } from './knowledge'
+import type { VerifyInfo } from './prod'
+import type { ExploreResult, ResearchAgentRecord, Risk, StepReview } from './review'
+import type { RuntimeLimits } from './runtime'
+import type { Effort, Outcome } from './workflow'
+
+// =====================================================================================
+// Phase 2: runtime. Mirrors the "phase 2" section of server/src/mifal/schemas.py.
+// Timestamps are ISO 8601 UTC strings.
+// =====================================================================================
+
+/** phase 5: `waiting` = parked at a User review node (answer → queued again) */
+export type RunStatus = 'queued' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted'
+export type StepStatus =
+  | 'pending' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted' | 'skipped'
+/** 'review' = a rerun of only the reviews on the PR branch (docs/phase2.md) */
+export type RunKind = 'issue' | 'feedback' | 'explore' | 'review' | 'verify'
+export type Verdict = 'approve' | 'request_changes'
+export type FindingSeverity = 'blocking' | 'should_fix' | 'nice_to_have'
+export type AgentRole = 'planner' | 'coder' | 'reviewer' | 'explorer' | 'researcher' | 'repairer' | 'retro' | 'librarian' | 'orchestrator'
+export type RuntimeState = 'running' | 'paused' | 'external' | 'stopped'
+
+export const TICKET_RE = /^(explore|[0-9]{1,9})$/
+
+export interface TokenUsage {
+  input: number
+  output: number
+  cache_read: number
+  cache_write: number
+}
+
+/** reason: retries_exhausted | step_error | cancelled | no_changes | git_error | github_error | interrupted |
+ * invalid_workflow | invalid_output | limit:agent_timeout | limit:agent_turns | limit:check_timeout |
+ * limit:run_cost | limit:run_duration (open set) */
+export interface RunError {
+  reason: string
+  message: string
+  step: string | null
+}
+
+export interface IssueRef { number: number; title: string; url: string }
+export interface PrRef { number: number; url: string; state?: 'open' | 'closed' | 'merged' | null; merged_at?: string | null }
+export interface RunRef { ticket: string; seq: number; from_step: string | null }
+export interface FeedbackRef { kind?: 'review' | 'conflict' | 'verify' | 'checks' | 'sendback'; pr_number: number; review_id: number; reviewer: string; submitted_at: string }
+
+export interface StepFiles {
+  prompt: string | null
+  trace: string | null
+  output: string | null
+  verdict: string | null
+  diff: string | null
+  result: string | null
+  stdout: string | null
+  stderr: string | null
+  /** phase 5 */
+  planner?: string | null
+  research?: string | null
+  review?: string | null
+  /** smoke.json of a smoke step */
+  smoke?: string | null
+}
+
+export interface StepRecord {
+  schema_version: 1
+  id: string // "04-coder"
+  index: number
+  node_id: string
+  node_type: StepNodeType
+  node_name: string
+  agent: string | null
+  check_id: number | null
+  check_path: string | null
+  /** phase 6 */
+  check_kind?: CheckKind | null
+  check_source?: CheckSource | null
+  failure_category?: StepFailureCategory | null
+  baseline?: BaselineRef | null
+  repair?: RepairRecord | null
+  role: AgentRole | null
+  model: string | null
+  effort?: Effort | null
+  status: StepStatus
+  outcome: Outcome | null
+  attempt: number
+  max_attempts: number | null
+  via_edge: string | null
+  parents: string[]
+  group: string | null
+  started_at: string | null
+  finished_at: string | null
+  duration_ms: number | null
+  cost_usd: number
+  tokens: TokenUsage
+  num_turns: number | null
+  summary: string
+  verdict: Verdict | null
+  findings: FindingCounts | null // reviewer steps
+  commit: string | null
+  check_run_id: number | null
+  error: RunError | null
+  files: StepFiles
+  /** phase 5 */
+  risk?: Risk | null
+  agents?: ResearchAgentRecord[]
+  review?: StepReview | null
+  /** issue #25: reviewer steps still shallow after the retry, and what the trace showed */
+  shallow?: boolean
+  depth?: ReviewDepth | null
+  /** issue #213: a reviewer skipped because its earlier approval was kept (the round it approved in) */
+  approved_round?: number | null
+}
+
+export interface ReviewDepth {
+  tool_calls: number
+  files_outside: string[]
+  files_in_diff: string[]
+  changed_lines: number
+  shallow: boolean
+}
+
+export interface Activation { node_id: string; via_edge: string | null; parents: string[]; group: string | null }
+export interface JoinState { arrived: string[] }
+
+export interface RunRecord {
+  schema_version: 1
+  ticket: string
+  seq: number
+  kind: RunKind
+  status: RunStatus
+  /** phase 4: null for explore runs */
+  workflow_id: string | null
+  workflow_version: number | null
+  issue: IssueRef | null
+  branch: string | null
+  base_branch: string | null
+  base_sha: string | null
+  worktree: string | null
+  created_at: string
+  started_at: string | null
+  finished_at: string | null
+  duration_ms: number | null
+  /** how Claude billed the run; null/absent = unknown (shown like credits). `cost_usd` is then the API-equivalent price */
+  billing?: 'api' | 'subscription' | null
+  cost_usd: number
+  tokens: TokenUsage
+  steps: StepRecord[]
+  active: string[]
+  /** phase 5: latest planner risk; the User review step the run is parked at */
+  risk?: Risk | null
+  waiting_step?: string | null
+  /** phase 5: finished waits at User reviews and the start of the current wait; duration_ms excludes both */
+  waited_ms?: number
+  waiting_since?: string | null
+  frontier: Activation[]
+  joins: Record<string, JoinState>
+  retries: Record<string, number>
+  labels: string[]
+  error: RunError | null
+  pr: PrRef | null
+  status_comment_id: number | null
+  resume_of: RunRef | null
+  feedback: FeedbackRef | null
+  explore: ExploreResult | null
+  limits: RuntimeLimits
+  /** phase 6 */
+  explore_mode?: 'full' | 'verify' | null
+  setup?: SetupRecord | null
+  repairs?: Record<string, number>
+  retro?: RetroRecord | null
+  /** `verify` runs only (docs/prod.md) */
+  verify?: VerifyInfo | null
+}
+
+export type RunEventType =
+  | 'run.created' | 'run.started' | 'run.resumed' | 'run.finished' | 'step.started' | 'step.finished'
+  | 'label.added' | 'label.removed' | 'comment.created' | 'comment.updated' | 'pr.opened' | 'pr.replied'
+  | 'git.commit' | 'git.push' | 'limit.hit' | 'error' | 'info'
+  | 'stack.restacked' | 'stack.retargeted' | 'stack.paused' | 'stack.resumed'
+  | 'label.request' | 'label.reverted'
+/** stacked umbrellas: why a stacked run is paused ("Blocker #N failed") */
+export interface StackHold { blocker: number; reason: string; since: string }
+/** stacked umbrellas: the state chip of one sub-ticket */
+export type StackState =
+  | 'queued' | 'waiting_blocker' | 'waiting_slot' | 'coding' | 'in_review' | 'restacking' | 'ready_to_merge' | 'merged'
+  | 'paused' | 'closed_not_planned'
+/** one sub-ticket of an umbrella; `blocked_by` are its sibling blockers (the first is its parent in the stack tree) */
+export interface SubTicket {
+  number: number
+  title: string
+  url: string
+  state: 'open' | 'closed'
+  stack_state: StackState
+  blocked_by: number[]
+  stack_on: number | null
+  run_seq: number | null
+  pr: number | null
+  stack_hold: StackHold | null
+}
+/** a run next to this one in a stack (the run page strip) */
+export interface StackRef {
+  number: number
+  title: string
+  url: string
+  state: 'open' | 'closed'
+  stack_state: StackState
+  run_seq: number | null
+}
+export interface RunStack { on: StackRef | null; above: StackRef[] }
+export interface RunEvent {
+  ts: string
+  type: RunEventType
+  message: string
+  data: Record<string, unknown>
+  /** unique entry id (absent in files written before ids existed) */
+  id?: string | null
+  /** related entries as `kind:id` references */
+  refs?: string[]
+}
+
+/** Per-severity finding counts of a reviewer step. */
+export interface FindingCounts { blocking: number; should_fix: number; nice_to_have: number }
+
+/** `data` of a `result` trace entry: every runner writes exactly these keys. */
+export interface TraceResultData {
+  subtype: string
+  is_error: boolean
+  cost_usd: number
+  usage: TokenUsage
+  num_turns: number | null
+  duration_ms: number | null
+  stop_reason: string | null
+  terminal_reason: string | null
+  session_id: string | null
+}
+
+export type TraceKind = 'prompt' | 'text' | 'thinking' | 'tool_use' | 'tool_result' | 'system' | 'result' | 'error' | 'limit'
+export interface TraceEntry {
+  seq: number
+  ts: string
+  kind: TraceKind
+  text: string | null
+  tool: string | null
+  tool_use_id: string | null
+  input: Record<string, unknown> | null
+  is_error: boolean | null
+  truncated: boolean
+  blob: string | null
+  bytes: number | null
+  data: Record<string, unknown> | null
+  /** unique entry id (absent in files written before ids existed) */
+  id?: string | null
+  /** related entries as `kind:id` references (a tool_result points at its tool_use) */
+  refs?: string[] | null
+}

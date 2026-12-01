@@ -1,0 +1,192 @@
+import type { CheckResult } from './agents'
+import type { BaseHealth, MergeOutcomeKind } from './merge'
+import type { ProdVerifyMode, VerifyInfo } from './prod'
+import type { ReviewKind, Risk } from './review'
+import type { IssueRef, PrRef, RunError, RunKind, RunStatus, StackHold, StepStatus, SubTicket, Verdict } from './runs'
+import type { RuntimeStatus } from './runtime'
+import type { NodeType } from './workflow'
+
+export interface CheckRunResult extends CheckResult {
+  exit_code: number | null
+  duration_ms: number
+  error: string | null
+}
+
+export interface RunSummary {
+  ticket: string
+  seq: number
+  kind: RunKind
+  status: RunStatus
+  workflow_id: string | null
+  workflow_version: number | null
+  issue: IssueRef | null
+  created_at: string
+  started_at: string | null
+  finished_at: string | null
+  duration_ms: number | null
+  cost_usd: number
+  error: RunError | null
+  pr: PrRef | null
+  current: string[]
+  /** phase 5 */
+  risk?: Risk | null
+  waiting_step?: string | null
+  waited_ms?: number
+  /** `verify` runs: the commit, release and prod link */
+  verify?: VerifyInfo | null
+  /** stacked umbrellas: the sub-ticket this run is stacked on, and the hold while its blocker failed */
+  stack_on?: number | null
+  stack_hold?: StackHold | null
+}
+
+/** phase 5: 'review' = every User review node of the workflow in one column */
+export type BoardColumnKind = 'backlog' | 'ready' | 'node' | 'group' | 'review' | 'done' | 'deploying' | 'verifying' | 'verified' | 'failed'
+export interface BoardColumn {
+  id: string // "backlog" | "ready" | "node:<id>" | "group:<join id>" | "review" | "done" | "failed"
+  kind: BoardColumnKind
+  title: string
+  node_ids: string[]
+  node_type: NodeType | null
+  count: number
+}
+
+export interface BranchStatus { node_id: string; name: string; status: StepStatus; verdict: Verdict | null }
+
+/** phase 5: the User review a card waits at (answered = waiting for the run to continue: "Resuming…") */
+export interface CardReview {
+  step_id: string
+  node_name: string
+  kind: ReviewKind
+  since: string | null
+  questions: number
+  answered: boolean
+  comment_url: string | null
+}
+
+export interface CardRun {
+  ticket: string
+  seq: number
+  kind: RunKind
+  status: RunStatus
+  current: string[]
+  started_at: string | null
+  duration_ms: number | null
+  cost_usd: number
+  attempt_label: string | null
+  branches: BranchStatus[]
+  error: RunError | null
+  pr: PrRef | null
+  /** phase 5 */
+  risk?: Risk | null
+  review?: CardReview | null
+  /** excluded from live elapsed time (started_at → now − waited_ms) */
+  waited_ms?: number
+  /** research step running: [agents finished, total] */
+  research?: [number, number] | null
+  /** stacked umbrellas: the sub-ticket this run is stacked on, and the hold while its blocker failed */
+  stack_on?: number | null
+  stack_hold?: StackHold | null
+}
+
+/** An open issue blocking another one (GitHub "blocked by"; may live in another repo). */
+export interface BlockerRef {
+  repo: string
+  number: number
+  state: 'open' | 'closed'
+  url: string
+  title: string
+}
+
+export interface BoardCard {
+  number: number
+  title: string
+  url: string
+  state: 'open' | 'closed'
+  labels: string[]
+  author: string | null
+  assignees: string[]
+  created_at: string
+  updated_at: string
+  column: string
+  queue_pos: number | null
+  /** a flaky-test fix: waits behind every other Ready task */
+  low_priority?: boolean
+  run: CardRun | null
+  feedback_pending: boolean
+  /** phase 4: claiming workflow (null = unclaimed) */
+  workflow_id: string | null
+  /** bare trigger label, no workflow could be chosen */
+  needs_workflow: boolean
+  /** open blockers (GitHub "blocked by") */
+  blocked_by?: BlockerRef[]
+  /** its queued run is held back by them */
+  blocked_waiting?: boolean
+  /** A blocked by B and B by A, both open */
+  dependency_loop?: boolean
+  /** open tickets in flight that overlap this one (#206): the "overlaps #N" badge */
+  overlaps?: number[]
+  /** merge manager: a person marked the task reviewed */
+  merge_reviewed?: boolean
+  /** merge manager: outcome of its last check of this card's PR */
+  merge_state?: MergeOutcomeKind | null
+  /** merge stage: what it is doing, or why it failed (shown next to the merge badge) */
+  merge_detail?: string | null
+  /** a failed stage's one-line summary (at most about 140 characters): what the card shows instead of the raw detail */
+  merge_summary?: string | null
+  /** the run that owns the card's merge stage: a merge-failed card opens it at its Merge section */
+  merge_run_seq?: number | null
+  /** Prod verify: the card's verify run after the merge (release, prod link, waiting for approval) */
+  verify?: CardVerify | null
+  /** umbrellas: the issue has sub-issues; it never runs */
+  umbrella?: boolean
+  /** its sub-tickets were queued by Ready: it shows as in progress */
+  tracking?: boolean
+  /** closed / all sub-tickets */
+  sub_done?: number
+  sub_total?: number
+  /** the umbrella this issue is a sub-ticket of, and its `mifal:no-stack` label */
+  parent?: number | null
+  no_stack?: boolean
+  /** umbrellas: the sub-tickets in issue order, whether stacking is on for it, and the first stack hold among them */
+  sub_tickets?: SubTicket[]
+  stack_enabled?: boolean | null
+  stack_hold?: StackHold | null
+}
+
+/** the card's Prod verify run (docs/prod.md) */
+export interface CardVerify {
+  seq: number
+  status: RunStatus
+  phase: 'deploy' | 'smoke' | 'outcome'
+  awaiting_approval: boolean
+  release: string
+  url: string
+  sha: string
+  error: RunError | null
+  toggle: string | null
+  recovery: string | null
+  rolled_back_to: string | null
+  revert_pr: number | null
+  fix_seq: number | null
+}
+
+export interface Board {
+  repo: string | null
+  /** phase 4: the workflow this board belongs to and its active version */
+  workflow: string | null
+  workflow_version: number | null
+  columns: BoardColumn[]
+  cards: BoardCard[]
+  runtime: RuntimeStatus
+  synced_at: string | null
+  /** the merge manager is on (global setting); absent = off */
+  merge_enabled?: boolean
+  /** the workflow has a Prod verify node, the board's autonomy setting and the global Pause all deploys switch */
+  prod_verify?: boolean
+  prod_verify_mode?: ProdVerifyMode
+  deploys_paused?: boolean
+  /** tests quarantined for over 7 days (docs/flaky-tests.md); absent = 0 */
+  quarantine_overdue?: number
+  /** The base branch's checks (null/absent until read, or with the merge manager off). */
+  base_health?: BaseHealth | null
+}

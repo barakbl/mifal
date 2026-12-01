@@ -1,0 +1,83 @@
+import type { BlockerRef, BoardColumn, CheckRunResult, RunSummary } from './board'
+import type { MergeStageRecord } from './merge'
+import type { PlannerOutput, ResearchItem, StepReview, VerdictOutput } from './review'
+import type { RunRecord, RunStack, StepRecord, SubTicket, TraceEntry } from './runs'
+import type { WorkflowGraph } from './workflow'
+
+export interface IssueComment { author: string | null; body: string; created_at: string }
+export interface IssueDetail {
+  number: number
+  title: string
+  body: string
+  url: string
+  state: 'open' | 'closed'
+  labels: string[]
+  author: string | null
+  assignees: string[]
+  created_at: string
+  updated_at: string
+  comments: IssueComment[]
+  runs: RunSummary[]
+  blocked_by?: BlockerRef[]
+  /** umbrellas (toggle on) */
+  umbrella?: boolean
+  parent?: number | null
+  no_stack?: boolean
+  stack_enabled?: boolean | null
+  sub_tickets?: SubTicket[]
+  /** a closed umbrella: the link to its summary comment */
+  summary_url?: string | null
+  merge_summary?: string | null
+}
+
+export interface RunDetail {
+  record: RunRecord
+  /** phase 4: the run's workflow snapshot (null for explore runs) */
+  workflow: WorkflowGraph | null
+  columns: BoardColumn[]
+  run_dir: string
+  /** node id -> typical duration (ms) of a running test check; drives its progress bar */
+  step_estimates?: Record<string, number>
+  /** the merge stages of this run's PR, oldest first (failed and retried ones too) */
+  merge_stages: MergeStageRecord[]
+  /** stacked umbrellas: the run below and the runs stacked on top */
+  stack?: RunStack | null
+}
+
+export interface DiffFileStat { path: string; additions: number; deletions: number }
+
+export interface StepDetail {
+  step: StepRecord
+  output: string | null
+  verdict: VerdictOutput | null
+  result: CheckRunResult | null
+  diff_files: DiffFileStat[] | null
+  trace_lines: number
+  /** phase 5 */
+  planner?: PlannerOutput | null
+  research?: ResearchItem[] | null
+  /** User review steps; `output` is what the person is asked to read */
+  review?: StepReview | null
+}
+
+export interface TracePage { entries: TraceEntry[]; next_offset: number; done: boolean }
+
+/** phase 4: `workflow` is required for 'ready' (the claiming workflow) */
+/** the card as the board showed it: the server refuses the move with 409 `stale` when it differs */
+export interface ExpectedCard { column: string; run_seq: number | null }
+export interface MoveIssueRequest { to: 'backlog' | 'ready'; workflow?: string | null; before?: number | null; expect?: ExpectedCard; confirm_replace?: boolean }
+export interface ClaimIssueRequest { workflow: string }
+
+/** "New ticket" on the board: `start` claims it for `workflow` (lands in Ready), otherwise it stays in the Backlog */
+export type ToggleMode = 'auto' | 'yes' | 'no'
+export interface CreateIssueRequest {
+  title: string
+  body: string
+  start: boolean
+  workflow?: string | null
+  /** "Behind a toggle": auto = the planner decides, yes / no override it */
+  toggle?: ToggleMode
+}
+export interface UpdateIssueRequest { title: string; body: string }
+export interface CreatedIssue { number: number; url: string; started: boolean; workflow: string | null }
+export interface RetryRequest { mode: 'scratch' | 'resume'; from_seq?: number | null; workflow?: string | null; expect?: ExpectedCard | null; confirm_replace?: boolean }

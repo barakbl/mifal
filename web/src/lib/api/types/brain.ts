@@ -1,0 +1,59 @@
+/** Phase 7: the brain (docs/brain.md) — mirrors schemas.py */
+export type BrainChange = 'added' | 'modified' | 'deleted'
+export interface BrainNote {
+  id: string
+  path: string
+  title: string
+  type: string
+  repos: string[]
+  sources: string[]
+  verified: string | null
+  updated: string | null
+  team: boolean
+  summary: string
+  backlinks: number
+  orphan: boolean
+  stale: boolean
+  obsidian_url: string | null
+  /** how many agent steps were shown, inlined, opened and cited the note; last_used = last open, cite or inline */
+  shown: number
+  inlined: number
+  opened: number
+  cited: number
+  last_used: string | null
+}
+export interface BrainPendingNote {
+  id: string
+  path: string
+  change: BrainChange
+  title: string
+  type: string
+  team: boolean
+  diff: string
+  body_md: string
+  why: string
+  solves: string
+  /** failure | repair | answer | observation ("" for notes written before the evidence rule) */
+  trigger?: string
+  evidence?: string[]
+  runs?: number
+}
+export interface BrainPending {
+  branch: string | null
+  base: string | null
+  notes: BrainPendingNote[]
+  created_at: string | null
+  updating: boolean
+  error: string | null
+}
+export interface BrainApproveRequest { accepted: string[]; reasons: Record<string, string> }
+export interface BrainView {
+  brain_dir: string
+  pending: BrainPending
+  notes: BrainNote[]
+  raw_waiting: number
+  lint: string[]
+  /** the last 30 days of learnings; null while the toggle mifal-153-brain-evidence is off */
+  learning_stats?: LearningStats | null
+}
+export interface LearningStats { proposed: number; dropped: number; candidates: number; expired: number; notes: number }
