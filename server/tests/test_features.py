@@ -55,6 +55,25 @@ def test_set_state_history_and_cache(home):
     assert row.state == "on" and row.changed_by == "ui" and row.description == "Edited"
 
 
+def test_a_path_home_sees_a_change_made_through_home(home, tmp_path):
+    """`project.home` is a Path: its cache entry must be the one `set_feature(Home)` refreshes."""
+    name = NAMES[0]
+    assert features.is_on(name, home.root) is False  # cached as off
+    features.set_feature(home, name, "on")
+    assert features.is_on(name, home.root) is True
+    assert features.is_on(name, str(home.root)) is True
+    features.set_feature(home, name, "off")
+    assert features.is_on(name, home.root) is False
+
+
+def test_two_homes_do_not_share_a_cache_entry(home, tmp_path):
+    name = NAMES[0]
+    other = Home(tmp_path / "other")
+    features.set_feature(home, name, "on")
+    assert features.is_on(name, home.root) is True
+    assert features.is_on(name, other.root) is False
+
+
 def test_testers_state_is_refused_and_unknown_is_not_found(home):
     with pytest.raises(ValueError):
         features.set_feature(home, NAMES[0], "testers")
