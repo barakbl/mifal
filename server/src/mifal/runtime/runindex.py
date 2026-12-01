@@ -6,7 +6,7 @@ import json
 import logging
 from datetime import datetime, timezone
 
-from sqlalchemy import Engine, func
+from sqlalchemy import Engine, func, or_
 from sqlmodel import Session, col, delete, select
 
 from ..config import Project
@@ -65,6 +65,11 @@ def is_review_run(status: str, started_at: object) -> bool:
     A queued run with `started_at` set only exists after `Runtime.answer_review` (a new or resumed run is queued
     with no start; a run the engine stopped is `interrupted`), so this needs no run.json."""
     return status == "waiting" or (status == "queued" and bool(started_at))
+
+
+def is_withdrawn_feedback(kind: str, status: str, started_at: object) -> bool:
+    """A feedback run cancelled before it started: it never changed the ticket, so it is not its latest run."""
+    return kind == "feedback" and status == "cancelled" and not started_at
 
 
 def _iso_dt(ts: str | None) -> datetime | None:
@@ -268,8 +273,13 @@ class RunIndex:
     def latest_for_issue(self, number: int) -> RunRecord | None:
         """The issue's latest run that carries its state. A `review` run (rerun reviews) never does: it leaves the
         issue's status, board column and retry eligibility as they were. A `verify` run (Prod verify, after the merge)
-        does not either: it has its own card state (`BoardCard.verify`)."""
+        does not either: it has its own card state (`BoardCard.verify`). Nor does a feedback run cancelled before it
+        started (`is_withdrawn_feedback`): the issue is as it was before that run."""
         q = select(RunRow).where(RunRow.ticket == str(number), col(RunRow.kind).not_in(("review", "verify")))
+        q = q.where(or_(
+            RunRow.kind != "feedback", RunRow.status != "cancelled",
+            col(RunRow.started_at).is_not(None) & (RunRow.started_at != ""),
+        ))
         q = q.order_by(col(RunRow.seq).desc()).limit(1)
         with Session(self.engine) as s:
             row = s.exec(q).first()

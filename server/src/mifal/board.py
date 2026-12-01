@@ -23,7 +23,7 @@ from .runtime.engine import (  # noqa: F401 - re-exported for the HTTP layer
     WorkflowInactive,
 )
 from .runtime.labels import trigger_label
-from .runtime.runindex import is_review_run, run_duration_ms
+from .runtime.runindex import is_review_run, is_withdrawn_feedback, run_duration_ms
 from .runtime.status_comment import review_comment_url
 from .settings import load_settings
 from .schemas import (
@@ -492,6 +492,8 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
             continue
         if r.kind == "review":
             continue  # a rerun of the reviews changes nothing about the card
+        if is_withdrawn_feedback(r.kind, r.status, r.started_at):
+            continue  # a feedback run cancelled before it started: the card is as it was
         if r.workflow_id not in (None, workflow_id):
             continue  # a run of another workflow (the issue was moved here since): not this board's history
         if n not in latest or r.seq > latest[n].seq:
