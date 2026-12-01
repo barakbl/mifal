@@ -263,6 +263,29 @@ The explore run has three steps, all in `executor._run_explore_step` (S1):
    `<base>` (`<sha7>`) before your change: …tail…".
 5. Else set `failure_category = "code"` (or keep None when there is no baseline) and traverse `fail`.
 
+**Test by test (issue #242, toggle `mifal-242-base-compare-tests`, off by default).** For a check of kind `test`, the
+step records the ids of the failing tests (`CheckRunResult.failed_tests`): from a JUnit file the check wrote to
+`$MIFAL_JUNIT_FILE` (in the step folder; `run-tests.sh` and the generated test scripts ask pytest for one through
+`PYTEST_ADDOPTS`), else from the failing tests named in the output (`runtime/junit.py`). The baseline result stores its
+ids the same way. Then, in step 4, with the toggle on and ids on both sides:
+
+- `new = failed in the run − failed on the base`. When `new` is empty the step **passes**: `failure_category =
+  "preexisting"`, the summary is "N tests fail; all of them also fail on `main` (`abc1234`)", and the run goes on along
+  `pass`. There is no Coder round, Repair step or question.
+- Otherwise the step fails as before. `StepRecord.new_failed_tests` and `base_failed_tests` hold the split, and the
+  Coder's brief lists "New failures (yours to fix)" and "Already failing on `main` (`abc1234`), not yours".
+- The tests that fail on the base are listed on the run page, in the status comment and in the PR text ("Already
+  failing on the base").
+
+The ids are used only when they are certain. Ids are missing, or the toggle is off: the behaviour above applies
+unchanged. The output tail of `run-tests.sh` keeps only the last 4000 characters, so a full tail gives no ids (a JUnit
+file is always complete). A base run that timed out is not stored, and one that crashed, or failed for an
+environment reason, gives no base ids, so a test is never counted as a base failure because the base run was cut short.
+Lint, typecheck and build checks are not compared.
+
+**Accepted hole:** a test that already fails on the base can hide a new failure in the same test, because the
+comparison is by test id.
+
 **No progress:** a coder step whose upstream reason is a failed check, and which finishes with no new commit
 (`step.commit is None`), is an environment problem for that check. The reason is "The Coder changed nothing after
 <check> failed".

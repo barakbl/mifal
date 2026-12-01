@@ -623,9 +623,11 @@ def _progress_entry(ctx: BriefContext, step: StepRecord) -> tuple[str, str]:
 def _preexisting_note(ctx: BriefContext, step: StepRecord, step_dir: Path) -> str:
     """For a check that also fails on the base commit: tell the coder so it does not chase that failure (§6)."""
     base = step.baseline
-    if step.failure_category != "preexisting" or base is None:
+    if base is None or (step.failure_category != "preexisting" and not step.new_failed_tests):
         return ""
     where = ctx.run.base_branch or "the base branch"
+    if step.outcome == "pass" and step.base_failed_tests:  # passed: every failing test also fails on the base
+        return "The step passed: " + _split_text(step, where, base.base_sha[:7])
     note = f"This check also fails on `{where}` (`{base.base_sha[:7]}`) before your change: {base.summary}".rstrip()
     try:
         r = CheckRunResult.model_validate_json((step_dir / "baseline.json").read_text(encoding="utf-8"))
@@ -634,7 +636,29 @@ def _preexisting_note(ctx: BriefContext, step: StepRecord, step_dir: Path) -> st
             note += f"\n\n```json\n{_tail(details, _CHECK_CAP // 2)}\n```"
     except (OSError, ValueError):
         pass
+    if step.new_failed_tests or step.base_failed_tests:
+        note += "\n\n" + _split_text(step, where, base.base_sha[:7])
+        return note + "\n\nFix only the new failures; do not try to fix the ones that were already there."
     return note + "\n\nFix only what your change breaks; do not try to fix the failure that was already there."
+
+
+_ID_CAP = 30
+
+
+def _id_lines(ids: list[str]) -> str:
+    lines = [f"- `{t}`" for t in ids[:_ID_CAP]]
+    if len(ids) > _ID_CAP:
+        lines.append(f"- +{len(ids) - _ID_CAP} more")
+    return "\n".join(lines)
+
+
+def _split_text(step: StepRecord, where: str, sha: str) -> str:
+    parts = []
+    if step.new_failed_tests:
+        parts.append(f"**New failures (yours to fix)**\n\n{_id_lines(step.new_failed_tests)}")
+    if step.base_failed_tests:
+        parts.append(f"**Already failing on `{where}` (`{sha}`), not yours**\n\n{_id_lines(step.base_failed_tests)}")
+    return "\n\n".join(parts)
 
 
 def _review_text(step: StepRecord) -> str:

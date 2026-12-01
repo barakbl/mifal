@@ -6,6 +6,7 @@
 #   MIFAL_BASE_SHA       the run's base commit (for a stacked run, the commit it is stacked on)
 #   MIFAL_CHANGED_FILES  path of a file listing the files that differ from that base, committed or not, one per line
 # Neither is set when the check runs as a baseline on the base commit itself: a script that reads them runs everything.
+# MIFAL_JUNIT_FILE: where to write a JUnit report; pytest commands get --junitxml (via PYTEST_ADDOPTS)
 # The runner is detected by lockfile: uv.lock -> uv run, poetry.lock -> poetry run, pnpm-lock.yaml -> pnpm,
 # yarn.lock -> yarn, otherwise npm / plain tools.
 
@@ -46,6 +47,11 @@ elif [ -f Makefile ] && grep -q "^test:" Makefile; then
 else
   emit "pass" "No test command detected; nothing to run" "" ""
   exit 0
+fi
+
+# mifal asks for a JUnit report (MIFAL_JUNIT_FILE) so it can tell which tests fail; pytest writes one through its env.
+if [ -n "${MIFAL_JUNIT_FILE:-}" ] && printf '%s' "$cmd" | grep -q pytest; then
+  export PYTEST_ADDOPTS="${PYTEST_ADDOPTS:-} --junitxml=\"$MIFAL_JUNIT_FILE\""
 fi
 
 output="$(bash -c "$cmd" 2>&1)"

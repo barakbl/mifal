@@ -406,6 +406,11 @@ PY
 default_cmd={default_cmd}
 cmd="${{{env}:-$default_cmd}}"
 
+# mifal asks for a JUnit report (MIFAL_JUNIT_FILE) so it can tell which tests fail; pytest writes one through its env.
+if [ -n "${{MIFAL_JUNIT_FILE:-}}" ] && printf '%s' "$cmd" | grep -q pytest; then
+  export PYTEST_ADDOPTS="${{PYTEST_ADDOPTS:-}} --junitxml=\"$MIFAL_JUNIT_FILE\""
+fi
+
 output="$(bash -c "$cmd" 2>&1)"
 code=$?
 

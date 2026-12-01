@@ -48,3 +48,5 @@ class CheckRunResult(CheckResult):
     exit_code: int | None = None
     duration_ms: int = 0
     error: str | None = None  # crash / invalid JSON / timeout explanation
+    #: ids of the failing tests of a `test` check (JUnit file, else the output); None = unknown
+    failed_tests: list[str] | None = None

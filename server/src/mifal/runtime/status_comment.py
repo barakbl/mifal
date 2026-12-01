@@ -32,7 +32,20 @@ def fmt_duration(ms: int | None) -> str:
     return f"{sec}s"
 
 
-def _step_line(step: StepRecord) -> str:
+_BASE_IDS_SHOWN = 5
+
+
+def _base_note(step: StepRecord, base_branch: str | None) -> str:
+    """` · N already failing on main (abc1234): a, b, +M more` for a check that has tests the base already fails."""
+    ids = step.base_failed_tests
+    if step.node_type != "check" or not ids or step.baseline is None:
+        return ""
+    shown = ", ".join(f"`{t}`" for t in ids[:_BASE_IDS_SHOWN])
+    more = f", +{len(ids) - _BASE_IDS_SHOWN} more" if len(ids) > _BASE_IDS_SHOWN else ""
+    return f" · {len(ids)} already failing on {base_branch or 'the base'} (`{step.baseline.base_sha[:7]}`): {shown}{more}"
+
+
+def _step_line(step: StepRecord, base_branch: str | None = None) -> str:
     name = step.node_name + (f" (try {step.attempt})" if step.attempt > 1 else "")
     dur = fmt_duration(step.duration_ms)
     swarm = f" ({len(step.agents)} agents)" if step.node_type == "research" and step.agents else ""
@@ -41,10 +54,11 @@ def _step_line(step: StepRecord) -> str:
     if step.status == "running":
         return f"- [ ] **{name}**{swarm} · running…"
     if step.status == "succeeded":
-        return f"- [x] {name}{swarm} · {dur}" + (f" · {step.summary}" if step.summary and step.node_type == "check" else "")
+        return (f"- [x] {name}{swarm} · {dur}" + (f" · {step.summary}" if step.summary and step.node_type == "check" else "")
+                + _base_note(step, base_branch))
     if step.status == "failed":
         why = step.error.message if step.error else step.summary
-        return f"- [ ] ✕ {name} · {dur}" + (f" · {why}" if why else "")
+        return f"- [ ] ✕ {name} · {dur}" + (f" · {why}" if why else "") + _base_note(step, base_branch)
     if step.status == "skipped" and step.approved_round is not None:
         return f"- [x] {name} · Approved in round {step.approved_round} (not re-run)"
     if step.status == "skipped":
@@ -54,7 +68,7 @@ def _step_line(step: StepRecord) -> str:
 
 def render(record: RunRecord) -> str:
     lines = [marker(record.ticket, record.seq), f"### 🏭 mifal run {record.seq} · {record.status}", ""]
-    lines += [_step_line(s) for s in sorted(record.steps, key=lambda s: s.index) if s.node_type != "start"]
+    lines += [_step_line(s, record.base_branch) for s in sorted(record.steps, key=lambda s: s.index) if s.node_type != "start"]
     if record.risk:
         note = f": {record.risk.note.strip()}" if record.risk.note.strip() else ""
         lines += ["", f"**Risk:** {record.risk.level.capitalize()}{note}"]

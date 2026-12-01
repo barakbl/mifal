@@ -87,10 +87,11 @@ from .brief import (
 )
 from .check_slots import UNSLOTTED_KINDS, slots_dir, worker_env
 from .checks_runner import run_shell
+from .base_compare import JUNIT_ENV, JUNIT_FILE, compare, failed_ids, usable_base_ids
 from .envcheck import classify_failure
 from .bus import Bus
 from .deliver import DeliverEnv, RunFailure, deliver, open_items_count, post_rerun_comment
-from .. import toggles_setup
+from .. import features, toggles_setup
 from .toggle_plan import apply_override, toggle_mode
 from .labels import (
     RISK_PREFIX,
@@ -423,6 +424,9 @@ def _verdict_summary(v: VerdictOutput) -> str:
 # --------------------------------------------------------------------------------------------
 # Executor
 # --------------------------------------------------------------------------------------------
+
+
+FEATURE_BASE_COMPARE = "mifal-242-base-compare-tests"
 
 
 class RunExecutor:
@@ -1562,6 +1566,7 @@ class RunExecutor:
         r = self.record
         env = self._check_env(step_dir)
         env.update(worker_env(self._allowed, check_slots=self.env.settings.max_concurrent_checks))
+        env[JUNIT_ENV] = str(step_dir / JUNIT_FILE)  # a test check may write its JUnit report here
         git = self.env.ports.git
         if git is None or not r.base_sha:
             return env
@@ -2230,6 +2235,8 @@ class RunExecutor:
         )
         started = datetime.now(timezone.utc)
         result = await env.ports.checks.run(request)
+        if kind == "test" and result.status == "fail" and result.failed_tests is None:
+            result.failed_tests = failed_ids(result, step_dir)
         self.redactor.write_text(step_dir / RESULT_JSON, result.model_dump_json(indent=1))
         step.files.result = RESULT_JSON
         for name, attr in ((STDOUT_LOG, "stdout"), (STDERR_LOG, "stderr")):
@@ -2248,11 +2255,13 @@ class RunExecutor:
             self._event("limit.hit", f"{step.node_name} timed out", limit="check_timeout")
             step.error = RunError(reason="limit:check_timeout", message=result.error, step=step.id)
         elif result.status == "fail":
-            await self._analyse_failure(step, result, row.path, script)
+            if await self._analyse_failure(step, result, row.path, script):
+                return "pass"
         return result.status
 
-    async def _analyse_failure(self, step: StepRecord, result: CheckRunResult, check_path: str, script: Path) -> None:
-        """Environment, already failing on the base commit, or code (docs/repo-knowledge.md §6)."""
+    async def _analyse_failure(self, step: StepRecord, result: CheckRunResult, check_path: str, script: Path) -> bool:
+        """Environment, already failing on the base commit, or code (docs/repo-knowledge.md §6). True when a test check
+        fails only on tests that also fail on the base: the step passes (toggle `mifal-242-base-compare-tests`)."""
         category = classify_failure(result)
         ref, base = await self._baseline(step, check_path, script)
         base_env = base is not None and base.status == "fail" and classify_failure(base) == "environment"
@@ -2261,10 +2270,34 @@ class RunExecutor:
             why = "" if category == "environment" else f" (it fails the same way on {self._base_label()})"
             reason = f"{step.node_name} failed because of the environment, not the code{why}: {step.summary}"
             self._env_flags[step.id] = (step.node_id, step, reason, self._check_tail(step))
-        elif base is not None and base.status == "fail":
+            return False
+        split = self._split_failures(step, result, base)
+        if split is not None and not split:
+            n = len(step.base_failed_tests)
+            step.failure_category = "preexisting"
+            step.summary = f"{n} test{'s' if n != 1 else ''} fail; all of them also fail on {self._base_label()}"
+            self._event("info", f"{step.node_name}: {step.summary}", step=step.id)
+            return True
+        if base is not None and base.status == "fail":
             step.failure_category = "preexisting"
         elif category == "code" or (ref is not None and ref.status == "pass"):
             step.failure_category = "code"
+        return False
+
+    def _split_failures(self, step: StepRecord, result: CheckRunResult, base: CheckRunResult | None) -> list[str] | None:
+        """Test check, toggle on, ids on both sides: record the failures the run adds and the ones the base has, return
+        the new ones. None when the comparison does not apply (today's behaviour)."""
+        if step.check_kind != "test" or not features.is_on(FEATURE_BASE_COMPARE, self.env.project.home):
+            return None
+        run_ids = result.failed_tests
+        base_ids = usable_base_ids(base, classify_failure(base) if base is not None else None)
+        if not run_ids or not base_ids:
+            return None
+        new, old = compare(run_ids, base_ids)
+        step.new_failed_tests, step.base_failed_tests = new, old
+        if step.baseline is not None:
+            step.baseline.failed_tests = base_ids
+        return new
 
     def _base_label(self) -> str:
         r = self.record
