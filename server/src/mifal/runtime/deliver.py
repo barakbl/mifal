@@ -275,6 +275,26 @@ def _overlaps_section(record: RunRecord, plan: str) -> list[str]:
     return ["## Overlaps", "", *lines, ""] if lines else []
 
 
+_BASE_IDS_CAP = 30
+
+
+def _base_failures_section(record: RunRecord, checks: list[StepRecord]) -> list[str]:
+    """`## Already failing on the base`: the tests that fail on the base commit too (not caused by this change)."""
+    out: list[str] = []
+    for s in checks:
+        if not s.base_failed_tests or s.baseline is None:
+            continue
+        where = record.base_branch or "the base branch"
+        if not out:
+            out += ["## Already failing on the base", ""]
+        out += [f"{_cell(s.node_name)}: `{where}` (`{s.baseline.base_sha[:7]}`) fails these tests too:", ""]
+        out += [f"- `{t}`" for t in s.base_failed_tests[:_BASE_IDS_CAP]]
+        if len(s.base_failed_tests) > _BASE_IDS_CAP:
+            out.append(f"- +{len(s.base_failed_tests) - _BASE_IDS_CAP} more")
+        out.append("")
+    return out
+
+
 def pr_body(env: DeliverEnv, record: RunRecord, stacked_on_pr: int | None = None) -> str:
     n = record.issue.number if record.issue else record.ticket
     out = [f"Closes #{n}", ""]
@@ -292,6 +312,7 @@ def pr_body(env: DeliverEnv, record: RunRecord, stacked_on_pr: int | None = None
         out += ["## Checks", "", "| Check | Result | Summary |", "|---|---|---|"]
         out += [f"| {_cell(s.node_name)} | {s.outcome or s.status} | {_cell(s.summary)} |" for s in checks]
         out.append("")
+    out += _base_failures_section(record, checks)
     reviews = [s for s in latest if s.verdict is not None or s.status == "skipped"]
     if reviews:
         out += ["## Reviews", "", "| Reviewer | Verdict | Blocking | Should fix |", "|---|---|---|---|"]

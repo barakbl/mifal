@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 from engine_stubs import Harness
 
+from mifal import features
 from mifal import profile as repo_profile
 from mifal.runtime import agent_sdk, retro
 from mifal.runtime.agent_fake import FakeAgentRunner
@@ -78,7 +79,8 @@ class Checks:
         name = req.script.name
         seen = sum(1 for c in self.calls if c.script.name == name)
         seq = self.plan.get(name) or self.plan.get("*") or ["pass"]
-        return make_result(seq[min(seen, len(seq)) - 1])
+        item = seq[min(seen, len(seq)) - 1]
+        return item if isinstance(item, CheckRunResult) else make_result(item)
 
 
 class StubBaseline:
@@ -388,6 +390,136 @@ def test_preexisting_failure_tells_the_coder(tmp_path):
         coder2 = steps(rec, "Coder")[1]
         prompt = (h.paths.step_dir(str(n), 1, coder2.id) / "prompt.md").read_text()
         assert "also fails on `main`" in prompt and rec.base_sha[:7] in prompt and "2 failed" in prompt
+        await h.rt.stop()
+
+    run(main())
+
+
+# --------------------------------------------------------------------------------------------
+# test-by-test comparison with the base (#242)
+# --------------------------------------------------------------------------------------------
+
+
+def failing(*ids: str | None, **kw: Any) -> CheckRunResult:
+    """A failed test check that names its failing tests (None = it does not)."""
+    listed = [i for i in ids if i]
+    return CheckRunResult(
+        status="fail", summary="Tests failed (exit code 1)", exit_code=1, duration_ms=1,
+        details={"command": "pytest -q", "output_tail": "\n".join(f"FAILED {i}" for i in listed)},
+        failed_tests=kw.pop("failed_tests", listed), **kw,
+    )
+
+
+def compare_on() -> None:
+    from mifal.home import Home, home_dir
+
+    features.set_feature(Home(home_dir()), "mifal-242-base-compare-tests", "on", by="test")
+
+
+async def drive(tmp_path, run_result, base_result, *, later="pass", toggle=True):
+    if toggle:
+        compare_on()
+    base = StubBaseline(base_result)
+    h = harness(tmp_path, {"run-tests.sh": [run_result, later]}, baseline=base)
+    await h.rt.start()
+    n = h.issue()
+    await h.run_to_idle()
+    return h, n, h.record(n)
+
+
+def test_all_failures_on_the_base_pass_the_step(tmp_path):
+    async def main():
+        h, n, rec = await drive(tmp_path, failing("t.py::a", "t.py::b"), failing("t.py::a", "t.py::b", "t.py::c"))
+        assert rec.status == "succeeded", rec.error
+        only = steps(rec, "Run tests")
+        assert len(only) == 1, "no second round"
+        s = only[0]
+        assert s.outcome == "pass" and s.failure_category == "preexisting"
+        assert s.summary == f"2 tests fail; all of them also fail on `main` (`{rec.base_sha[:7]}`)"
+        assert s.base_failed_tests == ["t.py::a", "t.py::b"] and s.new_failed_tests == []
+        assert len(steps(rec, "Coder")) == 1 and rec.repairs == {}
+        assert not any(x.node_type == "repair" for x in rec.steps)
+        assert not any(x.node_type == "review" and x.status == "waiting" for x in rec.steps)
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_one_new_failure_fails_and_the_brief_separates_the_two(tmp_path):
+    async def main():
+        h, n, rec = await drive(tmp_path, failing("t.py::a", "t.py::new"), failing("t.py::a"))
+        assert rec.status == "succeeded", rec.error
+        first = steps(rec, "Run tests")[0]
+        assert first.outcome == "fail"
+        assert first.new_failed_tests == ["t.py::new"] and first.base_failed_tests == ["t.py::a"]
+        coder2 = steps(rec, "Coder")[1]
+        prompt = (h.paths.step_dir(str(n), 1, coder2.id) / "prompt.md").read_text()
+        assert "New failures (yours to fix)" in prompt and "`t.py::new`" in prompt
+        assert f"Already failing on `main` (`{rec.base_sha[:7]}`), not yours" in prompt and "`t.py::a`" in prompt
+        await h.rt.stop()
+
+    run(main())
+
+
+@pytest.mark.parametrize("base", ["pass", "other"])
+def test_no_run_failure_on_the_base_fails_as_today(tmp_path, base):
+    async def main():
+        base_result = make_result("pass") if base == "pass" else failing("t.py::other")
+        h, n, rec = await drive(tmp_path, failing("t.py::a"), base_result)
+        first = steps(rec, "Run tests")[0]
+        assert first.outcome == "fail" and first.base_failed_tests == []
+        assert len(steps(rec, "Coder")) == 2
+        await h.rt.stop()
+
+    run(main())
+
+
+@pytest.mark.parametrize("which", ["run", "base"])
+def test_missing_ids_behave_as_today(tmp_path, which):
+    async def main():
+        run_r = failing("t.py::a", failed_tests=None) if which == "run" else failing("t.py::a")
+        run_r.details["output_tail"] = "no names here"
+        base_r = failing("t.py::a", failed_tests=None)
+        base_r.details["output_tail"] = "no names here"
+        if which == "run":
+            base_r = failing("t.py::a")
+        h, n, rec = await drive(tmp_path, run_r, base_r)
+        first = steps(rec, "Run tests")[0]
+        assert first.outcome == "fail" and first.failure_category == "preexisting"
+        assert first.base_failed_tests == [] and len(steps(rec, "Coder")) == 2
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_base_run_that_crashed_gives_no_base_ids(tmp_path):
+    async def main():
+        crashed = failing("t.py::a", error="crashed: killed by signal 9")
+        h, n, rec = await drive(tmp_path, failing("t.py::a"), crashed)
+        first = steps(rec, "Run tests")[0]
+        assert first.outcome == "fail" and first.base_failed_tests == []
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_base_run_that_timed_out_is_not_a_base_failure(tmp_path):
+    async def main():
+        h, n, rec = await drive(tmp_path, failing("t.py::a"), None)  # BaselineService returns None on a timeout
+        first = steps(rec, "Run tests")[0]
+        assert first.outcome == "fail" and first.baseline.status == "unavailable" and first.base_failed_tests == []
+        assert len(steps(rec, "Coder")) == 2
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_toggle_off_keeps_todays_behaviour_even_with_ids(tmp_path):
+    async def main():
+        h, n, rec = await drive(tmp_path, failing("t.py::a"), failing("t.py::a"), toggle=False)
+        first = steps(rec, "Run tests")[0]
+        assert first.outcome == "fail" and first.failure_category == "preexisting"
+        assert first.base_failed_tests == [] and len(steps(rec, "Coder")) == 2
         await h.rt.stop()
 
     run(main())

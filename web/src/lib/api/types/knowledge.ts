@@ -83,6 +83,8 @@ export interface BaselineRef {
   status: 'pass' | 'fail' | 'unavailable'
   summary: string
   category: FailureCategory | null
+  /** the base's failing test ids, when known (#242) */
+  failed_tests?: string[] | null
 }
 export type RepairFix = 'check_command' | 'install_command' | 'env_vars' | 'code' | 'none'
 export interface RepairOutput {

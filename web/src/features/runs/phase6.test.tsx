@@ -80,6 +80,20 @@ describe('check steps', () => {
     expect(within(await row('03-run-tests')).getByTestId('failure-category')).toHaveTextContent('Already failing on develop')
   })
 
+  it('lists the new failures and the ones already failing on the base', async () => {
+    const d = buildPhase6Run({ base_branch: 'develop' })
+    d.record.steps[2] = {
+      ...d.record.steps[2], failure_category: 'preexisting',
+      new_failed_tests: ['tests/test_a.py::test_new'], base_failed_tests: ['tests/test_b.py::test_old'],
+    }
+    setup(d)
+    const r = await row('03-run-tests')
+    await userEvent.click(within(r).getByTestId('step-toggle'))
+    expect(await within(r).findByTestId('new-failures')).toHaveTextContent('tests/test_a.py::test_new')
+    expect(within(r).getByTestId('base-failures')).toHaveTextContent('Already failing on develop')
+    expect(within(r).getByTestId('base-failures')).toHaveTextContent('tests/test_b.py::test_old')
+  })
+
   it('styles a skipped check and shows its summary', async () => {
     setup()
     const r = await row('06-lint')
