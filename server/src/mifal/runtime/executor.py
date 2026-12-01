@@ -361,6 +361,17 @@ def _tail_text(text: str, limit: int = _TAIL_CHARS) -> str:
     return text if len(text) <= limit else "…" + text[-limit:]
 
 
+def _final_text(result: AgentResult, parsed: Any) -> str:
+    """The text saved as the step's output.md: the rendered verdict or plan for a structured step, else the agent's text."""
+    if isinstance(parsed, VerdictOutput):
+        return render_verdict_md(parsed)
+    for field in ("plan_md", "answer_md", "summary_md"):
+        value = getattr(parsed, field, None)
+        if isinstance(value, str) and value:
+            return value
+    return result.text
+
+
 def _read_text(path: Path, limit: int = 200_000) -> str:
     try:
         with path.open("r", encoding="utf-8", errors="replace") as fh:
@@ -1590,7 +1601,7 @@ class RunExecutor:
                 step.files.trace = None
         self._account(step, result, agent)
         if brain_shown is not None:
-            self._record_brain(step, step_dir, brain_shown, result.text, agent)
+            self._record_brain(step, step_dir, brain_shown, _final_text(result, parsed), agent)
         if result.status == "cancelled":
             if self._abort is not None:
                 raise asyncio.CancelledError
@@ -1608,7 +1619,7 @@ class RunExecutor:
     def _record_brain(
         self, step: StepRecord, step_dir: Path, shown: BrainShown, text: str, agent: ResearchAgentRecord | None,
     ) -> None:
-        """Write the step's `brain.json` and add it to the note counters (docs/brain.md §10). Never fails a step."""
+        """Write the step's `brain.json` and add it to the note counters (docs/brain.md §11). Never fails a step."""
         try:
             data = brain_usage.build(Path(shown.vault), step_dir / TRACE_JSONL, text, shown.shown, shown.inlined)
             self.redactor.write_text(step_dir / BRAIN_JSON, json.dumps(data, indent=1))

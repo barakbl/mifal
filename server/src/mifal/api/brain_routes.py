@@ -36,12 +36,17 @@ def repo_name(ctx: RepoContext) -> str | None:
     return librarian.repo_name(ctx.runtime._exec_env())  # type: ignore[attr-defined]  # noqa: SLF001
 
 
+_REBUILT: set[str] = set()  # repos whose counters were rebuilt from the step folders in this process
+
+
 def _with_use(ctx: RepoContext, notes: list[BrainNote]) -> list[BrainNote]:
-    """The usage counters of each note (docs/brain.md §10). The first look at a repo with step folders but no counters
+    """The usage counters of each note (docs/brain.md §11). The first look at a repo with step folders but no counters
     rebuilds them from the files."""
     try:
         use = brain_usage.counters(ctx.engine)
-        if not use:
+        key = str(ctx.project.root)
+        if not use and key not in _REBUILT:
+            _REBUILT.add(key)  # once per process, even when the files hold no use: an idle list costs nothing
             brain_usage.rebuild(ctx.engine, RuntimePaths(ctx.project).root, vault_of(ctx).path)
             use = brain_usage.counters(ctx.engine)
     except Exception as exc:  # noqa: BLE001 - the list works without counters

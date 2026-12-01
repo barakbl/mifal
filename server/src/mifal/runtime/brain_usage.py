@@ -1,4 +1,4 @@
-"""Which brain notes a step was shown, opened and cited (docs/brain.md §10).
+"""Which brain notes a step was shown, opened and cited (docs/brain.md §11).
 
 Pure detection on a step's `trace.jsonl`, the per-step `brain.json`, and the per-note counters of the repo database
 (`brain_note_use`). The counters are derived data: `rebuild` recomputes them from the step folders alone.
@@ -10,6 +10,7 @@ import json
 import logging
 import re
 import shlex
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -193,11 +194,17 @@ def _add(rows: dict[str, BrainNoteUse], data: dict[str, Any], ts: datetime) -> N
                 row.last_used = ts
 
 
+_LOCK = threading.Lock()  # `apply` and `rebuild` must not interleave: a rebuild would drop a step counted meanwhile
+
+
 def apply(engine: Engine, data: dict[str, Any], ts: datetime | None = None) -> None:
     """Add one finished step's `brain.json` to the counters (+1 per note and list)."""
     ts = ts or utcnow()
-    with Session(engine) as s:
-        rows = {r.note_id: r for r in s.exec(select(BrainNoteUse)).all()}
+    ids = {n for f in ("shown", "inlined", "opened", "cited") for n in data.get(f) or [] if isinstance(n, str)}
+    if not ids:
+        return
+    with _LOCK, Session(engine) as s:
+        rows = {r.note_id: r for r in s.exec(select(BrainNoteUse).where(BrainNoteUse.note_id.in_(ids))).all()}  # type: ignore[attr-defined]
         _add(rows, data, ts)
         for r in rows.values():
             s.add(r)
@@ -241,7 +248,7 @@ def rebuild(engine: Engine, runtime_root: Path, vault: Path | None) -> int:
             ts = utcnow()
         _add(rows, data, ts)
         steps += 1
-    with Session(engine) as s:
+    with _LOCK, Session(engine) as s:
         s.exec(delete(BrainNoteUse))  # type: ignore[call-overload]
         for r in rows.values():
             s.add(r)

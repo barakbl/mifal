@@ -233,3 +233,13 @@ def test_a_failing_recorder_does_not_raise(vault: Vault, tmp_path: Path) -> None
     stub = SimpleNamespace(redactor=Redactor(), env=SimpleNamespace(engine=None))
     step = SimpleNamespace(id="s", files=SimpleNamespace(brain=None))
     RunExecutor._record_brain(stub, step, tmp_path, BrainShown(vault=str(vault.path)), "", None)  # type: ignore[arg-type]
+
+
+def test_cited_text_is_the_rendered_verdict_for_a_reviewer() -> None:
+    from mifal.runtime.executor import _final_text
+    from mifal.schemas import VerdictOutput
+
+    verdict = VerdictOutput(verdict="approve", summary="Fine, see [[topics/pytest]].")
+    result = SimpleNamespace(text="")
+    assert "[[topics/pytest]]" in _final_text(result, verdict)  # type: ignore[arg-type]
+    assert _final_text(SimpleNamespace(text="plain"), None) == "plain"  # type: ignore[arg-type]

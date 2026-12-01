@@ -726,7 +726,7 @@ class StepFiles(BaseModel):
     research: str | None = None  # phase 5: research.json
     review: str | None = None  # phase 5: review.json
     smoke: str | None = None  # smoke.json (docs/smoke.md)
-    brain: str | None = None  # brain.json (docs/brain.md §10)
+    brain: str | None = None  # brain.json (docs/brain.md §11)
 
 
 class ResearchAgentRecord(BaseModel):
@@ -2475,7 +2475,7 @@ class BrainNote(BaseModel):
     orphan: bool = False
     stale: bool = False
     obsidian_url: str | None = None
-    # usage by agent steps (docs/brain.md §10); zeros when never used
+    # usage by agent steps (docs/brain.md §11); zeros when never used
     shown: int = 0
     inlined: int = 0
     opened: int = 0

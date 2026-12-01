@@ -349,7 +349,7 @@ class ToggleHistoryRow(SQLModel, table=True):
 
 
 class BrainNoteUse(SQLModel, table=True):
-    """How often agent steps were shown, opened and cited a brain note (docs/brain.md §10); rebuildable from the
+    """How often agent steps were shown, opened and cited a brain note (docs/brain.md §11); rebuildable from the
     step folders (`brain.json`)."""
 
     __tablename__ = "brain_note_use"
