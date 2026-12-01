@@ -545,7 +545,7 @@ class EnvCandidate(BaseModel):
 RiskLevel = Literal["low", "medium", "high"]
 #: deep: the deep-research planner hands the topic to one long investigation (an `deep` edge, see docs/research-workflow.md)
 PlannerNext = Literal["code", "research", "ask", "deep"]
-ReviewKind = Literal["questions", "verify", "approval", "environment", "ticket_changed"]  # environment: phase 6 §6; ticket_changed: #205
+ReviewKind = Literal["questions", "verify", "approval", "environment", "ticket_changed", "overlap"]  # environment: phase 6 §6; ticket_changed: #205; overlap: #206
 MAX_PLANNER_QUESTIONS = 10
 
 
@@ -561,6 +561,19 @@ class ToggleDecision(BaseModel):
     reason: str = Field("", max_length=300)
 
 
+OverlapKind = Literal["same_change", "touches_same_code"]
+
+
+class Overlap(BaseModel):
+    """A ticket in flight that overlaps this one (issue #206). same_change: it does what this ticket would;
+    touches_same_code: it changes the same files or symbols."""
+
+    ticket: int
+    files: list[str] = Field(default_factory=list)
+    kind: OverlapKind
+    note: str = Field("", max_length=300)
+
+
 class PlannerOutput(BaseModel):
     """Structured output of every planner step (`planner.json`; `plan_md` also goes to output.md)."""
 
@@ -572,6 +585,7 @@ class PlannerOutput(BaseModel):
     toggle: ToggleDecision | None = None  # set: the new behaviour ships behind this feature toggle
     migration: bool = False  # the change has a schema or data migration (needs a downgrade and a rollback plan)
     migration_reason: str = Field("", max_length=300)  # one line: which migration
+    overlaps: list[Overlap] = Field(default_factory=list)  # tickets in flight that overlap this one (issue #206)
 
 
 class ResearchSource(BaseModel):
@@ -617,6 +631,8 @@ class StepReview(BaseModel):
     #: kind ticket_changed: the activations held back (the reviewers) and what changed, as markdown
     held: list[Activation] = Field(default_factory=list)
     change_md: str = ""
+    #: kind overlap (issue #206): the same_change overlaps asked about; `held` is what the planner's edge would start
+    overlaps: list[Overlap] = Field(default_factory=list)
     #: link to the review comment on GitHub ("Reply on GitHub instead"); computed when served, never stored
     comment_url: str | None = None
 
@@ -938,6 +954,9 @@ class RunRecord(BaseModel):
     stack_hold: StackHold | None = None
     #: the run reset its branch: earlier runs' work is not in the worktree (the brief says so)
     discarded: bool = False
+    #: issue #206: the planner's overlaps (the board badge), and the tickets whose same_change review is answered
+    overlaps: list[Overlap] = Field(default_factory=list)
+    overlap_answered: list[int] = Field(default_factory=list)
     #: the branch this run reset held an open PR; the old head is kept at `replaced.ref`
     #: (filled by the start of the run, completed by the delivery when the push replaced the PR head)
     replaced: ReplacedPr | None = None
@@ -1280,6 +1299,8 @@ class BoardCard(BaseModel):
     #: dependencies: the open issues blocking this one, and whether its queued run is being held back by them
     blocked_by: list[BlockerRef] = Field(default_factory=list)
     blocked_waiting: bool = False
+    #: issue #206: open tickets in flight that overlap this one (the "overlaps #N" badge)
+    overlaps: list[int] = Field(default_factory=list)
     #: A is blocked by B and B by A (both open): neither can ever start
     dependency_loop: bool = False
     #: merge manager: the task has a PR; `merge_reviewed` = a person marked it reviewed

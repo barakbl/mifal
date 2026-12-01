@@ -384,6 +384,10 @@ class GhCliGitHub:
             prs = [p for p in prs if p.state == state]
         return prs[:limit]
 
+    def list_pr_files(self, number: int) -> list[str]:
+        raw = self._get(self._repo_path(f"pulls/{number}/files?per_page={_PER_PAGE}"), paginate=True)
+        return [d["filename"] for d in raw if isinstance(d, dict) and d.get("filename")]
+
     def list_checks(self, sha: str) -> list[GhCheck]:
         if not sha:
             return []

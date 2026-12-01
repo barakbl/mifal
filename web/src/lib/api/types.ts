@@ -237,7 +237,7 @@ export interface FeedbackRef { kind?: 'review' | 'conflict' | 'verify' | 'checks
 export type RiskLevel = 'low' | 'medium' | 'high'
 export type PlannerNext = 'code' | 'research' | 'ask' | 'deep'
 /** environment: phase 6 (docs/repo-knowledge.md §6); ticket_changed: the issue's acceptance criteria changed during the run (#205) */
-export type ReviewKind = 'questions' | 'verify' | 'approval' | 'environment' | 'ticket_changed'
+export type ReviewKind = 'questions' | 'verify' | 'approval' | 'environment' | 'ticket_changed' | 'overlap'
 export const MAX_PLANNER_QUESTIONS = 10
 export interface Risk { level: RiskLevel; note: string }
 export interface PlannerOutput {
@@ -253,6 +253,7 @@ export interface PlannerOutput {
 export interface ResearchSource { title: string; url: string }
 export interface ResearchFinding { answer_md: string; sources: ResearchSource[]; confidence: 'low' | 'medium' | 'high' }
 export interface ResearchItem { index: number; question: string; finding: ResearchFinding | null }
+export interface Overlap { ticket: number; files: string[]; kind: 'same_change' | 'touches_same_code'; note: string }
 export interface StepReview {
   kind: ReviewKind
   questions: string[]
@@ -275,6 +276,8 @@ export interface StepReview {
   env_needed?: string[]
   /** kind ticket_changed: what changed in the issue, as markdown; the answer is one of TICKET_CHANGED_CHOICES */
   change_md?: string
+  /** kind overlap (#206): the tickets in flight that already do part of this one; the answer is one of OVERLAP_CHOICES */
+  overlaps?: Overlap[]
 }
 export interface AnswerReviewRequest { answers: string[]; note: string }
 export interface CloseReviewRequest { note: string }
@@ -678,6 +681,8 @@ export interface BoardCard {
   blocked_waiting?: boolean
   /** A blocked by B and B by A, both open */
   dependency_loop?: boolean
+  /** open tickets in flight that overlap this one (#206): the "overlaps #N" badge */
+  overlaps?: number[]
   /** merge manager: a person marked the task reviewed */
   merge_reviewed?: boolean
   /** merge manager: outcome of its last check of this card's PR */

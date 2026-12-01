@@ -9,6 +9,7 @@ export const REVIEW_KIND_LABEL: Record<ReviewKind, string> = {
   approval: 'Review',
   environment: 'Environment problem',
   ticket_changed: 'Ticket changed',
+  overlap: 'Overlap',
 }
 
 /** The answers of a "ticket changed" review (the server also maps a GitHub reply to one of these). */
@@ -17,6 +18,17 @@ export const TICKET_CHANGED_CHOICES = [
   { value: 'continue', label: 'Continue with the new text', hint: 'The reviewers judge against the new text.' },
   { value: 'ignore', label: 'Ignore', hint: 'Carry on as before.' },
 ] as const
+
+/** The answers of an "overlap" review (the server also maps a GitHub reply to one of these). */
+export const OVERLAP_CHOICES = [
+  { value: 'drop', label: 'Drop it', hint: 'The planner narrows the plan: that part is left to the other ticket.' },
+  { value: 'wait', label: 'Wait', hint: 'Mark this ticket as blocked by the other one and put it back in Ready.' },
+  { value: 'go', label: 'Go ahead', hint: 'Build it anyway.' },
+] as const
+
+export function overlapLabel(value: string | undefined): string | null {
+  return OVERLAP_CHOICES.find((c) => c.value === value)?.label ?? null
+}
 
 export function ticketChangedLabel(value: string | undefined): string | null {
   return TICKET_CHANGED_CHOICES.find((c) => c.value === value)?.label ?? null
@@ -84,7 +96,7 @@ export function clearDraft(key: string): void {
 
 export function hasContent(kind: ReviewKind, draft: ReviewDraft): boolean {
   if (kind === 'environment') return true // an empty answer means "retry"
-  if (kind === 'ticket_changed') return !!draft.answers[0]?.trim() // one of the three choices
+  if (kind === 'ticket_changed' || kind === 'overlap') return !!draft.answers[0]?.trim() // one of the three choices
   return draft.note.trim() !== '' || (kind === 'questions' && draft.answers.some((a) => a.trim() !== ''))
 }
 

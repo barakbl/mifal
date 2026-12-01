@@ -233,6 +233,10 @@ class GitHub(Protocol):
 
     def list_prs(self, head_prefix: str = "mifal/issue-", state: str = "all", limit: int = 100) -> list[GhPr]: ...
 
+    def list_pr_files(self, number: int) -> list[str]:
+        """The paths a pull request changes (issue #206: what the planner sees of tickets in flight)."""
+        ...
+
     def update_pr_base(self, number: int, base: str) -> None:
         """Retarget the PR to the branch `base` (a stacked PR after its base PR merged)."""
         ...
@@ -298,6 +302,7 @@ class FakeGitHubState(BaseModel):
     prs: list[GhPr] = Field(default_factory=list)
     reviews: dict[str, list[GhReview]] = Field(default_factory=dict)  # str(pr number) -> reviews
     review_comments: dict[str, list[GhReviewComment]] = Field(default_factory=dict)  # str(review id)
+    pr_files: dict[str, list[str]] = Field(default_factory=dict)  # str(PR number) -> the files it changes
     pr_comments: dict[str, list[GhComment]] = Field(default_factory=dict)  # str(pr number) -> conversation comments
     conflicts: list[int] = Field(default_factory=list)  # PR numbers with merge conflicts
     pr_checks: dict[str, str] = Field(default_factory=dict)  # str(pr number) -> mergeable_state (default clean)

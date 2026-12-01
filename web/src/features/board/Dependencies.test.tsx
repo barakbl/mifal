@@ -117,3 +117,14 @@ describe('Dependencies on the board', () => {
     expect(screen.queryByTestId('dependency-loop-3')).not.toBeInTheDocument()
   })
 })
+
+describe('Overlap badge on the board', () => {
+  it('shows "overlaps #N" on the cards that overlap another open ticket', async () => {
+    const b = makeBoard()
+    const cards = b.cards.map((c) => (c.number === 1 ? { ...c, overlaps: [2, 5] } : c.number === 2 ? { ...c, overlaps: [1] } : c))
+    setup({ ...b, cards })
+    expect(await screen.findByTestId('overlap-1')).toHaveTextContent('overlaps #2, #5')
+    expect(screen.getByTestId('overlap-2')).toHaveTextContent('overlaps #1')
+    expect(screen.queryByTestId('overlap-3')).not.toBeInTheDocument()
+  })
+})

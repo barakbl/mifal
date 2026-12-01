@@ -221,3 +221,11 @@ def test_sub_issues_are_ordered_deduped_and_have_a_parent():
     assert {i.number: i.sub_issues_total for i in fake.list_open_issues()}[u] == 2
     fake.close_issue(a, reason="not_planned")
     assert [(x.number, x.state, x.state_reason) for x in fake.list_sub_issues(u)] == [(b, "open", None), (a, "closed", "not_planned")]
+
+
+def test_list_pr_files_returns_what_the_test_set():
+    fake = FakeGitHub()
+    pr = fake.create_pr("mifal/issue-1", "main", "t", "b")
+    assert fake.list_pr_files(pr.number) == []
+    fake.set_pr_files(pr.number, ["a.py", "b.py"])
+    assert fake.list_pr_files(pr.number) == ["a.py", "b.py"]

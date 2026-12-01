@@ -14,7 +14,9 @@ from mifal.board import build_board as _build_board
 from mifal.config import Project
 from mifal.db import IssueRow, create_tables, make_engine
 from mifal.runtime.bus import EventBus
-from mifal.schemas import PrRef, RunError
+from mifal.runtime.paths import RuntimePaths
+from mifal.runtime.runindex import save_record
+from mifal.schemas import Overlap, PrRef, RunError
 from mifal.workflows import WorkflowNotFound, WorkflowStore
 
 
@@ -324,3 +326,24 @@ def test_dependency_loop_flags_both_cards(project, engine, runtime):
     _block(engine, 71, [_ref(70, "closed")])
     cards = cards_by_number(build_board(project, engine, runtime, "default"))
     assert not cards[70].dependency_loop and not cards[71].dependency_loop
+
+
+def test_overlap_badge_shows_on_both_cards_while_both_are_open(project, engine, runtime):
+    factory = save_workflow(project, engine, activate=True)
+    add_issue(engine, 80, labels=["mifal:ready"])
+    add_issue(engine, 81, labels=["mifal:ready"])
+    rec = write_run(project, engine, "80", 1, status="running", workflow=factory, workflow_id="default",
+                    workflow_version=1, active=["n_code"], started_at=iso_ago(5))
+    rec.overlaps = [Overlap(ticket=81, files=["engine.py"], kind="touches_same_code")]
+    save_record(RuntimePaths(project), rec)
+    write_run(project, engine, "81", 1, status="running", workflow=factory, workflow_id="default",
+              workflow_version=1, active=["n_code"], started_at=iso_ago(5))
+    cards = cards_by_number(build_board(project, engine, runtime, "default"))
+    assert cards[80].overlaps == [81] and cards[81].overlaps == [80]
+    with Session(engine) as s:  # the other ticket closes: no badge any more
+        row = s.get(IssueRow, 81)
+        row.state = "closed"
+        s.add(row)
+        s.commit()
+    cards = cards_by_number(build_board(project, engine, runtime, "default"))
+    assert cards[80].overlaps == []

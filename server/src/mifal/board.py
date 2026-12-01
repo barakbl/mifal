@@ -522,6 +522,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
     tracking_column = flow[0].id if flow else "ready"
     cards: list[BoardCard] = []
     ready_since: dict[int, datetime | None] = {}
+    overlap_of: dict[int, set[int]] = {}  # issue #206: the tickets each live run's plan overlaps
     for issue in issues:
         labels: list[str] = json.loads(issue.labels_json)
         mine = issue.workflow_id == workflow_id
@@ -585,6 +586,8 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
 
         if not mine:
             record = None
+        if record is not None and record.overlaps and row is not None and row.status in _LIVE + ("waiting",):
+            overlap_of[issue.number] = {o.ticket for o in record.overlaps if o.ticket != issue.number}
         blockers = open_blockers(issue.blocked_by_json)
         is_umbrella = umbrellas_on and issue.umbrella
         subs = build_sub_tickets(issues, latest, issue.number, runtime) if is_umbrella else []
@@ -628,6 +631,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
         )
 
     _flag_dependency_loops(cards, issues, status.repo)
+    _flag_overlaps(cards, overlap_of)
     ready = sorted((c for c in cards if c.column == "ready"), key=lambda c: _ready_key(c, ready_since))
     others = sorted((c for c in cards if c.column != "ready"), key=lambda c: c.updated_at, reverse=True)
     cards = [*ready, *others]
@@ -652,6 +656,19 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
         quarantine_overdue=flaky.overdue_count(engine),
         base_health=base_health.snapshot(engine) if merge_on else None,
     )
+
+
+def _flag_overlaps(cards: list[BoardCard], overlap_of: dict[int, set[int]]) -> None:
+    """The "overlaps #N" badge (issue #206): both tickets must be open cards; the badge shows on both of them."""
+    open_cards = {c.number for c in cards if c.state == "open"}
+    found: dict[int, set[int]] = {}
+    for a, others in overlap_of.items():
+        for b in others:
+            if a in open_cards and b in open_cards:
+                found.setdefault(a, set()).add(b)
+                found.setdefault(b, set()).add(a)
+    for c in cards:
+        c.overlaps = sorted(found.get(c.number, ()))
 
 
 def _pr_and_seq(row: RunRow | None) -> tuple[int | None, int | None]:

@@ -366,6 +366,15 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
             <RepeatIcon className="size-3" aria-hidden /> dependency loop
           </span>
         )}
+        {(card.overlaps?.length ?? 0) > 0 && (
+          <span
+            data-testid={`overlap-${card.number}`}
+            title="Another open ticket changes the same code. See the plan for details."
+            className="inline-flex w-fit items-center gap-1 rounded-full bg-status-warn/8 px-1.5 py-px text-[11px] font-medium text-status-warn-text ring-1 ring-status-warn/25 ring-inset"
+          >
+            overlaps {card.overlaps?.map((n) => `#${n}`).join(', ')}
+          </span>
+        )}
         {column?.kind === 'group' && run && <Branches branches={run.branches} />}
 
         {isFailed && run && !card.verify && (

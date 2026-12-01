@@ -39,6 +39,7 @@ export function card(number: number, column: string, extra: Partial<BoardCard> =
     blocked_by: [],
     blocked_waiting: false,
     dependency_loop: false,
+    overlaps: [],
     ...extra,
   }
 }

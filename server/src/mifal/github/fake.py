@@ -313,6 +313,10 @@ class FakeGitHub:
             prs.sort(key=lambda p: p.number, reverse=True)
             return [p.model_copy() for p in prs[:limit]]
 
+    def list_pr_files(self, number: int) -> list[str]:
+        with self._locked():
+            return list(self._state.pr_files.get(str(number), []))
+
     def list_reviews(self, pr_number: int) -> list[GhReview]:
         with self._locked():
             return [r.model_copy() for r in self._state.reviews.get(str(pr_number), [])]
@@ -389,6 +393,10 @@ class FakeGitHub:
                     GhReviewComment(id=comment_id, review_id=review_id, author=author, path=c.get("path", ""),
                                     line=c.get("line"), body=c.get("body", "")))
             return review.model_copy()
+
+    def set_pr_files(self, number: int, files: list[str]) -> None:
+        with self._mutate() as s:
+            s.pr_files[str(number)] = list(files)
 
     def _set_pr_state(self, number: int, state: str) -> None:
         with self._mutate() as s:

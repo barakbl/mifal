@@ -43,6 +43,7 @@ from ..schemas import (
     JoinNode,
     JoinState,
     Outcome,
+    Overlap,
     PlannerOutput,
     RepairOutput,
     RepairRecord,
@@ -134,7 +135,8 @@ from .ports import (
     GitHubError,
     Ports,
 )
-from .issue_watch import criteria_of, diff_issue, render_change_md
+from . import in_flight
+from .issue_watch import criteria_of, diff_issue, overlap_choice, render_change_md
 from .redact import Redactor, allowed_values, project_redactor
 from ..util import atomic_write
 from .roles import (
@@ -449,6 +451,10 @@ class RunExecutor:
         self._coder_criteria: str | None = None
         #: node id -> the "issue changed" markdown for the next step of that node (after a continue or a re-plan)
         self._node_change: dict[str, str] = {}
+        #: issue #206: the tickets the planner brief listed as in flight (its overlaps must name one of them), and the
+        #: ticket the run ends waiting for ("wait" answer of an overlap review)
+        self._in_flight: set[int] = set()
+        self._blocked_wait: int | None = None
         #: step id -> the "issue changed" markdown its brief carries
         self._step_change: dict[str, str] = {}
         #: step ids that ended `skipped` (no script for the check kind)
@@ -774,6 +780,9 @@ class RunExecutor:
             if review.kind == "ticket_changed":  # the held reviewers go on, or the planner starts again
                 self._answer_ticket_changed(step, review)
                 continue
+            if review.kind == "overlap":  # the held Coder goes on, the planner narrows the plan, or the run waits
+                self._answer_overlap(step, review)
+                continue
             if review.kind == "environment":  # run the target again; never traverse an edge
                 if review.target == SETUP_TARGET:
                     self._force_setup = True
@@ -937,6 +946,7 @@ class RunExecutor:
             change = await self._issue_gate()
         acts, r.frontier = list(r.frontier), []
         held = await self._held_for_criteria(acts, change)
+        held += await self._held_for_overlap([a for a in acts if not any(a is h for h in held)])
         if held:
             acts = [a for a in acts if not any(a is h for h in held)]
         reviewer_steps: list[tuple[int, str]] = []
@@ -1020,6 +1030,65 @@ class RunExecutor:
         review = StepReview(kind="ticket_changed", held=[a.model_copy() for a in held], change_md=md)
         await self._wait_for_answer(step, review, render_review_md(review, None))
         return held
+
+    async def _held_for_overlap(self, acts: list[Activation]) -> list[Activation]:
+        """The planner found a ticket in flight that already does what this one would (`same_change`): hold the
+        activations its `code` edge started and ask (User review) before the Coder runs. Each planner step asks once."""
+        r = self.record
+        by_id = {s.id: s for s in r.steps}
+        groups: dict[str, list[Activation]] = {}
+        for act in acts:
+            parent = by_id.get(act.parents[0]) if len(act.parents) == 1 else None
+            if parent is None or parent.role != "planner" or parent.outcome != "done" or self._agent_node(act) is None:
+                continue
+            groups.setdefault(parent.id, []).append(act)
+        held: list[Activation] = []
+        for parent_id, group in groups.items():
+            plan = self._planner_output(by_id[parent_id])
+            asked = [o for o in (plan.overlaps if plan else []) if o.kind == "same_change" and o.ticket not in r.overlap_answered]
+            if not asked:
+                continue
+            step = self._new_step(
+                Activation(node_id=group[0].node_id, parents=list(group[0].parents)), ("review", "Overlap", None, None)
+            )
+            review = StepReview(
+                kind="overlap", overlaps=asked, source_step=parent_id, held=[a.model_copy() for a in group],
+            )
+            await self._wait_for_answer(step, review, render_review_md(review, None))
+            held += group
+        return held
+
+    def _answer_overlap(self, step: StepRecord, review: StepReview) -> None:
+        """drop: the planner starts again and narrows the plan; wait: add `Blocked by` and end the run so the ticket
+        goes back to Ready (the scheduler holds it while the blocker is open); go: the held activations go on."""
+        r = self.record
+        answer = overlap_choice(review.answers[0] if review.answers else "", review.note)
+        tickets = [o.ticket for o in review.overlaps]
+        if answer == "wait":
+            hub = self.env.ports.github
+            if hub is not None and r.issue is not None:
+                for n in tickets:
+                    try:
+                        hub.add_blocked_by(r.issue.number, n)
+                    except GitHubError as exc:
+                        self._event("error", f"Could not mark #{r.issue.number} as blocked by #{n}: {exc}")
+            self._blocked_wait = tickets[0] if tickets else None
+            self._event("info", "Waiting for " + ", ".join(f"#{n}" for n in tickets) + ": the ticket goes back to Ready")
+            raise RunFailure("cancelled", "Waiting for " + ", ".join(f"#{n}" for n in tickets))
+        r.overlap_answered = sorted({*r.overlap_answered, *tickets})
+        if answer == "drop":
+            planner = next((s for s in r.steps if s.id == review.source_step), None)
+            if planner is not None:
+                what = "; ".join(f"#{o.ticket} ({o.note.strip() or 'the same change'})" for o in review.overlaps)
+                self._node_change[planner.node_id] = (
+                    f"The person chose to **drop** what {what} already does from this ticket. Narrow the plan to "
+                    "what is left, and do not do that part again."
+                )
+                r.frontier.append(Activation(node_id=planner.node_id, parents=[step.id]))
+                self._save()
+                return
+        r.frontier.extend(review.held)  # go (or a planner step that is gone)
+        self._save()
 
     def _answer_ticket_changed(self, step: StepRecord, review: StepReview) -> None:
         """re-plan: the planner runs again with the change; continue: the held reviewers go on and see the change;
@@ -1801,6 +1870,9 @@ class RunExecutor:
         plan_ctx = self._plan_context(role)
         if planner:
             plan_ctx["toggle_unavailable"] = await self._toggle_block_reason()
+            flying = await in_flight.collect(self.env, r)
+            self._in_flight = {i.ticket for i in flying}
+            plan_ctx["in_flight"] = flying
         brief = build_brief(BriefContext(
             project=env.project, run=r, run_dir=self.run_dir, workflow=self.workflow, node=node, step=step, role=role,
             agent_body=meta.body if meta else "", issue=self._issue, worktree=self.worktree, reason=reason,
@@ -1888,6 +1960,9 @@ class RunExecutor:
         if blocked and plan.toggle is not None:  # no toggle until the service is connected (issue #180)
             plan = apply_override(plan, "no", explorer.repo_name(self.env.project), self.record.ticket, "")
             self._event("info", f"{step.node_name}: no feature toggle, {blocked}")
+        overlaps = self._valid_overlaps(plan)
+        plan = plan.model_copy(update={"overlaps": overlaps, "plan_md": _with_overlaps(plan.plan_md, overlaps)})
+        self.record.overlaps = overlaps
         self.redactor.write_text(step_dir / OUTPUT_MD, plan.plan_md)
         self.redactor.write_text(step_dir / PLANNER_JSON, plan.model_dump_json(indent=1))
         step.files.planner = PLANNER_JSON
@@ -1896,6 +1971,17 @@ class RunExecutor:
         self.record.risk = plan.risk
         await self._apply_labels(lambda held: on_risk(held, plan.risk.level))
         return _PLANNER_OUTCOMES[plan.next]
+
+    def _valid_overlaps(self, plan: PlannerOutput) -> list[Overlap]:
+        """The planner's overlaps that name a ticket it was shown as in flight (never this ticket), one per ticket."""
+        own = self.record.issue.number if self.record.issue is not None else None
+        out: dict[int, Overlap] = {}
+        for o in plan.overlaps:
+            if o.ticket == own or o.ticket not in self._in_flight:
+                continue
+            if o.ticket not in out or o.kind == "same_change":
+                out[o.ticket] = o
+        return list(out.values())[: in_flight.IN_FLIGHT_CAP]
 
     # ---- step: research --------------------------------------------------------------------
 
@@ -2809,6 +2895,12 @@ class RunExecutor:
         r.frontier = []
         if status == "succeeded":
             await self._apply_labels(lambda held: on_success(_without_risk(held), final_label(self.workflow)))
+        elif self._blocked_wait is not None:  # waiting for a blocker: keep the trigger so the ticket is queued again
+            trigger = trigger_label(self.workflow)
+            def _requeue(held: list[str]) -> LabelChange:
+                change = on_failure(_without_risk(held), trigger)
+                return LabelChange(add=(trigger,), remove=tuple(x for x in change.remove if x != trigger))
+            await self._apply_labels(_requeue)
         else:
             await self._apply_labels(lambda held: on_failure(_without_risk(held), trigger_label(self.workflow)))
         self._event("run.finished", f"Run {r.seq} {status}" + (f": {failure.message}" if failure else ""), status=status)
@@ -2838,6 +2930,25 @@ class RunExecutor:
         self._save()
         if self.comment is not None:
             await self.comment.flush()
+
+
+def overlap_line(o: Overlap) -> str:
+    """One line of the plan (and the PR body) for an overlap."""
+    files = ", ".join(f"`{f}`" for f in o.files[:5])
+    if o.kind == "same_change":
+        text = f"#{o.ticket} already does this" + (f": {o.note.strip()}" if o.note.strip() else "")
+    else:
+        text = f"May conflict with #{o.ticket}" + (f" in {files}" if files else "")
+        text += f": {o.note.strip()}" if o.note.strip() else ""
+    return f"- {text}"
+
+
+def _with_overlaps(plan_md: str, overlaps: list[Overlap]) -> str:
+    """The plan with an `## Overlaps` section (one line per overlap), unless it already names each of them."""
+    missing = [o for o in overlaps if f"#{o.ticket}" not in plan_md]
+    if not missing:
+        return plan_md
+    return plan_md.rstrip() + "\n\n## Overlaps\n\n" + "\n".join(overlap_line(o) for o in missing) + "\n"
 
 
 def fallback_plan(plan_path: Path, text: str) -> tuple[PlannerOutput | None, str]:

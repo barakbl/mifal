@@ -365,6 +365,15 @@ def render_review_md(review: StepReview, source_output: str | None) -> str:
             "Choose: **re-plan** (the planner starts again with the new text), **continue** (the reviewers judge "
             "against the new text), or **ignore** (carry on as before). Reply with one of these words."
         )
+    elif review.kind == "overlap":
+        for o in review.overlaps:
+            files = ", ".join(f"`{f}`" for f in o.files[:5])
+            what = o.note.strip() or "the same change"
+            parts.append(f"#{o.ticket} already does {what}" + (f" (in {files})" if files else "") + ".")
+        parts.append(
+            "Choose: **drop** it from this ticket (the planner narrows the plan), **wait** for it (this ticket is "
+            "marked as blocked by it and goes back to Ready), or **go** ahead anyway. Reply with one of these words."
+        )
     elif review.kind == "questions":
         parts.append("\n".join(f"{i}. {q.strip()}" for i, q in enumerate(review.questions, 1)))
     elif source_output and source_output.strip():

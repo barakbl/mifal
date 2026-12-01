@@ -9,7 +9,7 @@ import { useStepDetail } from '@/features/runs/hooks'
 import type { StepReview } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { useReviewActions, type ReviewResult } from './hooks'
-import { answeredLine, clearDraft, draftKey, hasContent, loadDraft, REVIEW_KIND_LABEL, saveDraft, TICKET_CHANGED_CHOICES, ticketChangedLabel, type ReviewDraft } from './lib'
+import { answeredLine, clearDraft, draftKey, hasContent, loadDraft, REVIEW_KIND_LABEL, saveDraft, OVERLAP_CHOICES, overlapLabel, TICKET_CHANGED_CHOICES, ticketChangedLabel, type ReviewDraft } from './lib'
 import { repoPath, useRepoId } from '@/lib/repo'
 
 export interface ReviewFormProps {
@@ -66,6 +66,48 @@ function EnvironmentDiagnosis({ review, linkSettings = false }: { review: StepRe
   )
 }
 
+/** "Another ticket already does this": what it does, then Drop it / Wait / Go ahead (same radio cards as above). */
+function Overlap({ review, choice, onChoose, disabled }: { review: StepReview; choice: string; onChoose: (v: string) => void; disabled?: boolean }) {
+  return (
+    <div className="space-y-4" data-testid="review-overlap">
+      <section aria-label="Overlaps" className="space-y-1.5">
+        <h3 className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">Already in flight</h3>
+        <ul className="space-y-1.5 rounded-lg border bg-card px-3 py-2.5 text-sm" data-testid="review-overlaps">
+          {(review.overlaps ?? []).map((o) => (
+            <li key={o.ticket}>
+              <span className="font-medium">#{o.ticket}</span> already does {o.note.trim() || 'the same change'}
+              {o.files.length > 0 && <span className="text-muted-foreground"> ({o.files.map((f) => <code key={f} className="mx-0.5 font-mono text-xs">{f}</code>)})</span>}
+            </li>
+          ))}
+        </ul>
+      </section>
+      <fieldset className="space-y-2" disabled={disabled}>
+        <legend className="mb-1.5 text-sm font-medium">What should happen?</legend>
+        {OVERLAP_CHOICES.map((c) => (
+          <label
+            key={c.value}
+            className={cn(
+              'flex min-h-11 cursor-pointer items-start gap-2.5 rounded-lg border bg-background px-3 py-2.5 text-sm has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/50 has-disabled:cursor-not-allowed has-disabled:opacity-60',
+              choice === c.value && 'border-brand/50 bg-brand/6',
+            )}
+          >
+            <input
+              type="radio"
+              name="overlap-choice"
+              value={c.value}
+              checked={choice === c.value}
+              onChange={() => onChoose(c.value)}
+              className="mt-0.5 size-4 shrink-0 accent-[var(--color-brand,currentColor)]"
+              data-testid={`choice-${c.value}`}
+            />
+            <span className="min-w-0"><span className="block font-medium">{c.label}</span><span className="block text-xs text-muted-foreground">{c.hint}</span></span>
+          </label>
+        ))}
+      </fieldset>
+    </div>
+  )
+}
+
 /** "The ticket changed while it ran": what changed, then one of three choices (radio group, 44px targets on mobile). */
 function TicketChanged({ review, choice, onChoose, disabled }: { review: StepReview; choice: string; onChoose: (v: string) => void; disabled?: boolean }) {
   return (
@@ -116,6 +158,9 @@ export function ReviewAnswers({ review, output }: { review: StepReview; output?:
           <p className="text-sm">Choice: <span className="font-medium">{ticketChangedLabel(review.answers[0]) ?? 'none'}</span></p>
         </div>
       )}
+      {review.kind === 'overlap' && (
+        <p className="text-sm" data-testid="review-overlap-answer">Choice: <span className="font-medium">{overlapLabel(review.answers[0]) ?? 'none'}</span></p>
+      )}
       {review.kind === 'questions' ? (
         <ol className="space-y-3">
           {review.questions.map((q, i) => (
@@ -130,7 +175,7 @@ export function ReviewAnswers({ review, output }: { review: StepReview; output?:
             </li>
           ))}
         </ol>
-      ) : review.kind === 'environment' || review.kind === 'ticket_changed' ? null : (
+      ) : review.kind === 'environment' || review.kind === 'ticket_changed' || review.kind === 'overlap' ? null : (
         output?.trim() && <div className="max-h-80 overflow-y-auto rounded-lg border bg-card px-3 py-2.5"><MarkdownPreview source={output} /></div>
       )}
       {review.note.trim() && (
@@ -178,7 +223,7 @@ function ReviewFormBody({
   const repo = useRepoId()
   const key = draftKey(repo, ticket, seq, stepId)
   const questions = review.kind === 'questions' ? review.questions : []
-  const [draft, setDraft] = useState<ReviewDraft>(() => loadDraft(key, review.kind === 'ticket_changed' ? 1 : questions.length)) // ticket_changed: answers[0] is the choice
+  const [draft, setDraft] = useState<ReviewDraft>(() => loadDraft(key, review.kind === 'ticket_changed' || review.kind === 'overlap' ? 1 : questions.length)) // ticket_changed: answers[0] is the choice
   const [confirm, setConfirm] = useState<null | 'close' | 'backlog'>(null)
   const [closeNote, setCloseNote] = useState('')
   const [stale, setStale] = useState(false)
@@ -206,7 +251,7 @@ function ReviewFormBody({
   const send = async () => {
     if (!canSend) return
     settle(await answer.mutateAsync({
-      answers: review.kind === 'questions' || review.kind === 'ticket_changed' ? draft.answers.map((a) => a.trim()) : [],
+      answers: review.kind === 'questions' || review.kind === 'ticket_changed' || review.kind === 'overlap' ? draft.answers.map((a) => a.trim()) : [],
       note: draft.note.trim(),
     }))
   }
@@ -261,6 +306,8 @@ function ReviewFormBody({
           </ol>
         ) : review.kind === 'ticket_changed' ? (
           <TicketChanged review={review} choice={draft.answers[0] ?? ''} onChoose={(v) => update({ ...draft, answers: [v] })} disabled={stale} />
+        ) : review.kind === 'overlap' ? (
+          <Overlap review={review} choice={draft.answers[0] ?? ''} onChoose={(v) => update({ ...draft, answers: [v] })} disabled={stale} />
         ) : review.kind === 'environment' ? null : (
           <div className="space-y-4">
             {output?.trim() ? (
@@ -275,14 +322,14 @@ function ReviewFormBody({
             )}
           </div>
         )}
-        {review.kind === 'environment' || review.kind === 'ticket_changed' ? (
+        {review.kind === 'environment' || review.kind === 'ticket_changed' || review.kind === 'overlap' ? (
           <div className="space-y-1.5">
             <label htmlFor={`${formId}-note`} className="text-sm font-medium">Note <span className="font-normal text-muted-foreground">(optional)</span></label>
             <Textarea
               id={`${formId}-note`}
               value={draft.note}
               onChange={(e) => update({ ...draft, note: e.target.value })}
-              placeholder={review.kind === 'ticket_changed' ? 'Anything the next step should know. It is kept with the run' : 'What did you change? It is kept with the run'}
+              placeholder={review.kind === 'ticket_changed' || review.kind === 'overlap' ? 'Anything the next step should know. It is kept with the run' : 'What did you change? It is kept with the run'}
               disabled={stale}
               data-testid="review-note"
               className="max-h-48 min-h-16 bg-background md:text-sm"
