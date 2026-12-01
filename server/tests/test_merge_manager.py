@@ -810,7 +810,7 @@ def test_checks_still_running_at_the_ceiling_wait_for_ci_and_the_tick_merges(liv
     stage = stage_of(live, 94)
     assert stage["waiting"] is True and stage["category"] == "timeout" and stage["detail"].startswith("Waiting for `test`")
     assert merge_manager.merge_states(ctx_of(live).engine)[94] == "pending"
-    assert board_card(live, 94)["merge_detail"] == "Waiting for CI: test · 0m"
+    assert re.fullmatch(r"Waiting for CI: test · \d+m", board_card(live, 94)["merge_detail"])  # `fast_clock`: minutes pass
     assert comments_of(live) == 0
     go_green(live, pr)
     tick(live)
