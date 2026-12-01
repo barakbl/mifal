@@ -1451,7 +1451,9 @@ class Runtime:
             raise LookupError("No explore run is queued or running")
         return await self._cancel_record(record, None)
 
-    async def _cancel_record(self, record: RunRecord, number: int | None, *, relabel: bool = True) -> RunSummary:
+    async def _cancel_record(
+        self, record: RunRecord, number: int | None, *, relabel: bool = True, reason: str = "Cancelled"
+    ) -> RunSummary:
         key = (record.ticket, record.seq)
         if self._external is not None:
             self.paths.cancel_flag(record.ticket, record.seq).parent.mkdir(parents=True, exist_ok=True)
@@ -1471,7 +1473,7 @@ class Runtime:
                     await self._relabel_failed(parked)
                 record.labels = parked.labels
         else:
-            self._end_unstarted(record, "cancelled", "Cancelled", status="cancelled")
+            self._end_unstarted(record, "cancelled", reason, status="cancelled")
             if relabel:
                 await self._relabel_failed(record)
         self._wake.set()
