@@ -237,6 +237,10 @@ class GitHub(Protocol):
         """The paths a pull request changes (issue #206: what the planner sees of tickets in flight)."""
         ...
 
+    def list_pr_file_stats(self, number: int) -> list[tuple[str, int, int, bool]]:
+        """(path, additions, deletions, removed) of every file a pull request changes (the risk from the diff)."""
+        ...
+
     def update_pr_base(self, number: int, base: str) -> None:
         """Retarget the PR to the branch `base` (a stacked PR after its base PR merged)."""
         ...
@@ -303,6 +307,8 @@ class FakeGitHubState(BaseModel):
     reviews: dict[str, list[GhReview]] = Field(default_factory=dict)  # str(pr number) -> reviews
     review_comments: dict[str, list[GhReviewComment]] = Field(default_factory=dict)  # str(review id)
     pr_files: dict[str, list[str]] = Field(default_factory=dict)  # str(PR number) -> the files it changes
+    #: str(PR number) -> [path, additions, deletions, removed] per file (`list_pr_file_stats`; falls back to `pr_files`)
+    pr_file_stats: dict[str, list[list[Any]]] = Field(default_factory=dict)
     pr_comments: dict[str, list[GhComment]] = Field(default_factory=dict)  # str(pr number) -> conversation comments
     conflicts: list[int] = Field(default_factory=list)  # PR numbers with merge conflicts
     pr_checks: dict[str, str] = Field(default_factory=dict)  # str(pr number) -> mergeable_state (default clean)
@@ -472,6 +478,10 @@ class Git(Protocol):
 
     def changed_between(self, worktree: Path, base: str, head: str) -> list[str]:
         """Files that differ between `base` and `head` (`git diff --name-only --no-renames base..head`)."""
+        ...
+
+    def deleted_between(self, worktree: Path, base: str, head: str) -> list[str]:
+        """Files that `base..head` deletes (`git diff --diff-filter=D`)."""
         ...
 
     def has_diff(self, worktree: Path, base: str) -> bool:

@@ -116,3 +116,17 @@ export interface FlakyTest {
   quarantine_passes: number
   occurrences: FlakyOccurrence[]
 }
+
+export type RiskMode = 'off' | 'observe' | 'enforce'
+export interface RiskPathRule { glob: string; level: RiskLevel }
+/** a repo's rules for the risk from the diff (Repo Settings → Merge) */
+export interface RiskRules { mode: RiskMode; paths: RiskPathRule[]; medium_lines: number; high_lines: number }
+export interface RiskReason { kind: 'rule' | 'size' | 'flag'; level: RiskLevel; text: string }
+export interface RiskPreviewItem {
+  number: number; pr: number | null; title: string; merged_at: string | null
+  planner_level: RiskLevel | null; diff_level: RiskLevel | null; reasons: RiskReason[]
+  effective_level: RiskLevel; would_wait: boolean
+  /** stored = the run kept the diff facts; github = read now; missing = no facts yet */
+  source: 'stored' | 'github' | 'missing'
+}
+export interface RiskPreview { items: RiskPreviewItem[]; total: number; would_wait: number; missing: number; days: number }

@@ -1,13 +1,15 @@
 import { ShieldAlertIcon, ShieldCheckIcon, ShieldIcon } from 'lucide-react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import type { Risk, RiskLevel } from '@/lib/api/types'
+import type { EffectiveRisk, Risk, RiskLevel } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { RISK_LABEL, RISK_STYLE } from './lib'
 
 const ICON: Record<RiskLevel, typeof ShieldIcon> = { low: ShieldCheckIcon, medium: ShieldIcon, high: ShieldAlertIcon }
 
 /** Compact planner risk badge (low green / medium amber / high red); the tooltip carries the planner's note. */
-export function RiskBadge({ risk, className, testId }: { risk: Risk; className?: string; testId?: string }) {
+export function RiskBadge({ risk: planner, effective, className, testId }: { risk: Risk; effective?: EffectiveRisk | null; className?: string; testId?: string }) {
+  // the effective level (the stricter of the Planner's and the diff's) with its reason replaces the Planner's note
+  const risk: Risk = effective ? { level: effective.level, note: effective.reason } : planner
   const Icon = ICON[risk.level]
   const badge = (
     <span

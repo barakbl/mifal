@@ -317,6 +317,53 @@ A PR stacked on another sub-ticket's PR (docs/workflows.md, "Stacked umbrellas")
 
 The merge stage resolves conflicts itself. A `conflict` feedback run exists only for a restack (docs/workflows.md, "Stacked umbrellas").
 
+## Risk from the diff
+
+The risk level that decides whether a PR merges with no person looking is set by the Planner before any code exists,
+from the issue text. A crafted issue can talk its way to `low`. So mifal scores the risk again from the diff, with rules
+per repo (`risk_diff.py`), and the **effective level is the stricter of the Planner's and the diff's** (low < medium <
+high; a run with no Planner level counts as high, as before).
+
+**When it is scored.** When a run delivers (against its base), and again after a merge stage pushes a commit in which
+the Coder wrote part of the head (a conflict resolution or a fix round). A rebase with no Coder change does not change
+the PR's content, so it is not scored again. The run stores the result (`risk_diff` in `run.json`, with the per-file
+facts) next to the Planner's level. The `mifal:risk:*` label, the card, the run page and the PR text show the effective
+level and why: "High: touches `.github/workflows/ci.yml` (rule). The Planner said medium."
+
+**What it looks at.** The level is the strictest of everything that matches:
+
+- the repo's path rules, an ordered list of `glob → level` (`**` matches any folders). Starting values:
+  `.github/workflows/**` → high; dependency manifests and lockfiles (`package.json`, `package-lock.json`,
+  `pnpm-lock.yaml`, `yarn.lock`, `pyproject.toml`, `uv.lock`, `requirements*.txt`, `Cargo.toml`, `Cargo.lock`, `go.mod`,
+  `go.sum`, `Gemfile`, `Gemfile.lock`) → medium;
+- the changed lines (added plus deleted; generated files and lockfiles such as `*.lock`, `dist/**`, `*.min.*` and
+  `*.snap` are not counted): more than 800 → medium, more than 2,000 → high (both editable);
+- flags that are always on: a migration (the Planner's `migration` flag, or a path under `migrations/`,
+  `alembic/versions/` or `db/migrate/`) → high; a deleted test file → medium.
+
+**The mode** (per repo, the `risk_rules` setting; the default is `observe`):
+
+| Mode | Diff risk | Merge rules use |
+|---|---|---|
+| `off` | not computed | the Planner's level |
+| `observe` | computed, stored and shown | the Planner's level: no merge decision changes |
+| `enforce` | computed, stored and shown | the effective level: a PR that maps to `review` waits for a review mark |
+
+The merge manager, the merge stage (after a re-score) and the attention list all use the same level. The label follows
+the effective level in `observe` and `enforce`. Which levels merge automatically stays the board's merge rules
+(`levels`).
+
+**Repo Settings → Merge** holds the mode, the rules (add, reorder, remove), the two size thresholds and the view "What
+these rules would have done": the PRs merged in the last 30 days with the Planner's level, the diff level and its
+reason, and whether each would have waited for a review mark, with a total ("7 of 31 merges would have waited"). It
+scores again on every edit, before the edit is saved (`POST /api/repos/{repo}/risk-rules/preview`), from the facts the
+runs stored, with no GitHub call. For PRs merged before the diff was stored it offers "Read from GitHub": the file lists
+of at most 100 PRs, kept on the run so the next view makes no call. Use observe to tune the thresholds, then switch to
+enforce.
+
+API: `GET/PUT /api/repos/{repo}/risk-rules` (422 on an empty glob, a leading `/`, a backslash, more than 100 rules or a
+medium threshold above the high one).
+
 ## Safety notes
 
 - **Replaced heads:** when a run's push replaces the head of an open PR with a commit that does not build on it (the

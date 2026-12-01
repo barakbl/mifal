@@ -11,7 +11,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, TypeVar
 
-from ..schemas import PlannerOutput, PrRef, ReplacedPr, RunRecord, StepRecord, VerdictOutput, pr_url_from_issue
+from ..risk_diff import facts_from_git, risk_section, score
+from ..schemas import PlannerOutput, RiskRules, PrRef, ReplacedPr, RunRecord, StepRecord, VerdictOutput, pr_url_from_issue
 from .paths import OUTPUT_MD, VERDICT_JSON, RuntimePaths, issue_branch
 from .ports import Git, GitError, GitHub, GitHubError
 from .roles import PLAN_MIN, is_stub
@@ -39,6 +40,7 @@ class DeliverEnv:
     git: Git | None
     github: GitHub | None
     emit: Callable[..., None]  # (type, message, **data)
+    risk_rules: RiskRules | None = None  # the repo's rules for the risk from the diff; None or mode off: not scored
 
 
 @dataclass
@@ -301,6 +303,7 @@ def pr_body(env: DeliverEnv, record: RunRecord, stacked_on_pr: int | None = None
     if stacked_on_pr is not None:
         out += [f"Stacked on #{stacked_on_pr}", ""]
     out += _open_findings(env, record)
+    out += risk_section(record.risk_diff, record.risk)
     plan = _plan(env, record)
     if plan:
         out += ["## Plan", "", plan, ""]
@@ -356,6 +359,22 @@ def feedback_comment(env: DeliverEnv, record: RunRecord) -> str:
     return "\n".join(out) + "\n"
 
 
+async def _score_diff(env: DeliverEnv, record: RunRecord, worktree: Path, head: str) -> None:
+    """Risk from the diff of what the run delivers, kept on the record (never fails the run)."""
+    rules = env.risk_rules
+    if rules is None or rules.mode == "off" or record.base_sha is None:
+        return
+    try:
+        files = await asyncio.to_thread(facts_from_git, env.git, worktree, record.base_sha, "HEAD")
+    except GitError as exc:
+        env.emit("warning", f"Could not score the diff risk: {exc}")
+        return
+    if files is None:
+        return
+    record.risk_diff = score(files, rules, record.migration, head)
+    env.emit("info", f"Diff risk {record.risk_diff.level} ({rules.mode})", level=record.risk_diff.level)
+
+
 async def deliver(env: DeliverEnv, record: RunRecord, issue_title: str) -> Delivered:
     """Raises RunFailure (`no_changes`, `git_error`, `github_error`)."""
     if env.git is None or env.github is None:
@@ -393,6 +412,7 @@ async def deliver(env: DeliverEnv, record: RunRecord, issue_title: str) -> Deliv
         pr = record.pr or PrRef(number=pr_number, url=pr_url_from_issue(record.issue.url, pr_number))
         return Delivered(pr=pr, summary=f"pushed · replied on PR #{pr_number}", sha=head)
 
+    await _score_diff(env, record, worktree, head)
     existing = await _call(gh.find_pr, branch)
     if existing is not None and existing.state == "open":
         env.emit("info", f"Reusing open PR #{existing.number}")

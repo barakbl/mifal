@@ -336,6 +336,10 @@ class GitCli:
         out = self._run(["diff", "--name-only", "--no-renames", "-z", f"{base}..{head}"], cwd=worktree).stdout
         return [f for f in out.split("\0") if f]
 
+    def deleted_between(self, worktree: Path, base: str, head: str) -> list[str]:
+        out = self._run(["diff", "--name-only", "--no-renames", "--diff-filter=D", "-z", f"{base}..{head}"], cwd=worktree).stdout
+        return [f for f in out.split("\0") if f]
+
     def diff_patch(self, worktree: Path, base: str, head: str = "HEAD") -> str:
         return self._out(["diff", "--no-color", "--no-ext-diff", f"{base}..{head}"], cwd=worktree)
 

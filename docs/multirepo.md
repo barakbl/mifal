@@ -51,6 +51,9 @@ Tables (separate metadata set from the per-repo DB — `db.HOME_TABLES` / `db.RE
 - `RuntimeSettings` keeps its exact phase-2 shape and becomes the **effective** merge:
   `settings.load_settings(project)` = global ⊕ repo overrides (+ `MIFAL_POLL_INTERVAL_S`). Engine code that calls
   `load_settings` is unchanged.
+- Repo Settings → Merge (risk from the diff; the `risk_rules` setting, one per repo): `mode` (`off`, `observe` by default,
+  `enforce`), an ordered `paths` list of `{glob, level}`, `medium_lines` (800) and `high_lines` (2000). `GET/PUT
+  /api/repos/{repo}/risk-rules`, `POST /api/repos/{repo}/risk-rules/preview`. See docs/merge-stage.md.
 - `settings.load_repo_settings(project) -> RepoSettings`, `save_repo_settings(project, RepoSettings)`.
 - API: `GET/PUT /api/settings` → `GlobalSettings`; `GET /api/repos/{repo}/settings` → `RepoSettingsView`
   `{overrides, effective}`; `PUT` takes `RepoSettings`, returns `RepoSettingsView`.

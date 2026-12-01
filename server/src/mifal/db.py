@@ -111,6 +111,8 @@ class RunRow(SQLModel, table=True):
     current_json: str = "[]"  # node ids running now
     #: phase 5: the run's latest planner risk (Risk JSON) so finished cards show it without reading run.json
     risk_json: str | None = None
+    #: risk from the diff (DiffRisk JSON, with the per-file facts so a rule edit re-scores without git or GitHub)
+    risk_diff_json: str | None = None
     #: dashboard columns (backfilled from run.json by `RunIndex.reindex`)
     tokens_input: int = 0
     tokens_output: int = 0

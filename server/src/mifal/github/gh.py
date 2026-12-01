@@ -388,6 +388,13 @@ class GhCliGitHub:
         raw = self._get(self._repo_path(f"pulls/{number}/files?per_page={_PER_PAGE}"), paginate=True)
         return [d["filename"] for d in raw if isinstance(d, dict) and d.get("filename")]
 
+    def list_pr_file_stats(self, number: int) -> list[tuple[str, int, int, bool]]:
+        raw = self._get(self._repo_path(f"pulls/{number}/files?per_page={_PER_PAGE}"), paginate=True)
+        return [
+            (d["filename"], int(d.get("additions") or 0), int(d.get("deletions") or 0), d.get("status") == "removed")
+            for d in raw if isinstance(d, dict) and d.get("filename")
+        ]
+
     def list_checks(self, sha: str) -> list[GhCheck]:
         if not sha:
             return []

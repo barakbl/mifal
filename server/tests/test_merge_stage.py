@@ -1276,3 +1276,33 @@ def test_the_tests_step_waits_for_a_check_slot_and_runs_once_it_is_free(live, st
     free = check_slots._try_slot(directory, limit)  # the stage gave its slot back
     assert free is not None
     os.close(free)
+
+
+def diff_risk_of(live, number: int):
+    path = RuntimePaths(ctx_of(live).project).run_json(str(number), 1)
+    return RunRecord.model_validate_json(path.read_text(encoding="utf-8")).risk_diff
+
+
+def test_a_push_with_coder_changes_scores_the_diff_of_the_new_head_again(live, moving, stage_env, monkeypatch):
+    shell_exits(monkeypatch, [1, 0])
+    pr, _ = landed_pr(live, 411, "medium")
+    write_verified(live, 411, fake(live).get_pr(pr).head_sha)
+    assert diff_risk_of(live, 411) is None
+    merge_manager._write_mark(ctx_of(live).engine, 411, {"pr": pr, "sha": fake(live).get_pr(pr).head_sha, "run": 1})
+    set_resolver(live, Fixer())
+
+    merge(live, 411)
+
+    scored = diff_risk_of(live, 411)
+    assert scored is not None and scored.head_sha == fake(live).get_pr(pr).head_sha
+    assert {"shared.py", "fix1.txt"} <= {f.path for f in scored.files}
+
+
+def test_a_rebase_without_coder_changes_keeps_the_diff_risk_as_it_was(live, stage_env):
+    pr = clean_pr(live, 504)
+    write_verified(live, 504, fake(live).get_pr(pr).head_sha)
+    land_on_main(live, "another change (#498)")
+
+    assert merge(live, 504) == {504: "merged"}
+
+    assert diff_risk_of(live, 504) is None

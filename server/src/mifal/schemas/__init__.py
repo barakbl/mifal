@@ -57,6 +57,10 @@ from .merge import (
     MergeRule, MergeRules, MergeRunResult, MergeStageCi, MergeStageRecord, MergeStageStep,
     ReviewedRequest,
 )
+from .risk import (
+    DiffFile, DiffReason, DiffRisk, EffectiveRisk, MAX_RISK_RULES, RiskMode, RiskPathRule, RiskPreview,
+    RiskPreviewItem, RiskPreviewRequest, RiskRules, default_risk_paths,
+)
 from .prod import (
     PROD_RELEASE_PATTERN, PROD_SHA_PATTERN, ProdActionResult, ProdConfig, ProdDryRunRequest,
     ProdRelease, ProdRestoreRequest, ProdResult, ProdSetupApplyRequest, ProdSetupApplyResult,
@@ -115,6 +119,8 @@ from .workflow import (
 )
 
 __all__ = [
+    "DiffFile", "DiffReason", "DiffRisk", "EffectiveRisk", "MAX_RISK_RULES", "RiskMode", "RiskPathRule",
+    "RiskPreview", "RiskPreviewItem", "RiskPreviewRequest", "RiskRules", "default_risk_paths",
     "Activation", "ActivationError", "ActiveSkill", "AddRepoRequest", "AddRepoResult",
     "AgentDetail", "AgentNode", "AgentRole", "AgentSummary", "AnswerReviewRequest",
     "AttentionAction", "AttentionCounts", "AttentionItem", "AttentionKind", "AttentionList",

@@ -22,6 +22,7 @@ from .runtime.engine import (  # noqa: F401 - re-exported for the HTTP layer
     IssueClaimedElsewhere,
     WorkflowInactive,
 )
+from .risk_diff import effective_risk, row_diff_risk
 from .runtime.labels import trigger_label
 from .runtime.runindex import is_review_run, is_withdrawn_feedback, run_duration_ms
 from .runtime.status_comment import review_comment_url
@@ -319,7 +320,7 @@ def _card_run(
         return CardRun(
             ticket=row.ticket, seq=row.seq, kind=row.kind, status=row.status,  # type: ignore[arg-type]
             started_at=row.started_at, duration_ms=row.duration_ms, cost_usd=row.cost_usd, error=error, pr=pr,
-            risk=_row_risk(row), stack_on=row.stack_on,
+            risk=_row_risk(row), risk_effective=effective_risk(_row_risk(row), row_diff_risk(row)), stack_on=row.stack_on,
         )
     current_steps = [s for nid in record.active if (s := _latest_step(record, nid)) is not None]
     attempt = next((f"try {s.attempt}/{s.max_attempts}" for s in current_steps if s.max_attempts), None)
@@ -338,6 +339,7 @@ def _card_run(
         error=record.error,
         pr=record.pr,
         risk=record.risk,
+        risk_effective=effective_risk(record.risk, record.risk_diff),
         review=_card_review(record) if is_review_card(record, record.status) else None,
         research=_research_progress(record),
         stack_on=record.stack_on,

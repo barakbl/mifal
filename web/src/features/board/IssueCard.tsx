@@ -256,7 +256,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
               {card.merge_state === 'needs_review' && card.merge_reviewed ? 'Reviewed' : MERGE_OUTCOME[card.merge_state].label}
             </span>
           )}
-          {run?.risk && <RiskBadge risk={run.risk} testId={`risk-${card.number}`} />}
+          {run?.risk && <RiskBadge risk={run.risk} effective={run.risk_effective} testId={`risk-${card.number}`} />}
           {run?.attempt_label && (
             <span className="rounded-full bg-status-warn/12 px-1.5 py-px text-[11px] font-medium text-status-warn-text ring-1 ring-status-warn/25 ring-inset">
               {run.attempt_label}
