@@ -28,3 +28,24 @@ def test_the_brain_view_has_learning_stats_only_with_the_toggle_on(live: TestCli
     assert on.status_code == 200
     stats = on.json()["learning_stats"]
     assert set(stats) == {"proposed", "dropped", "candidates", "expired", "notes"}
+
+
+def test_the_note_list_carries_the_usage_counters(live: TestClient) -> None:  # noqa: F811
+    from api_helpers import ctx_of
+    from mifal import brain, brain_index
+    from mifal.runtime import brain_usage
+
+    vault = brain.Vault(brain.brain_dir(None)).ensure()
+    for name in ("used", "unused"):
+        (vault.path / "topics").mkdir(exist_ok=True)
+        (vault.path / "topics" / f"{name}.md").write_text(
+            brain.make_note({"type": "topic", "repos": ["acme/widgets"], "sources": []}, f"# {name}\n\nA {name} note.")
+        )
+    vault._commit_all("seed notes")
+    brain_index.rebuild(vault)
+    brain_usage.apply(ctx_of(live).engine, {"shown": ["topics/used", "topics/unused"], "opened": ["topics/used"], "cited": []})
+    notes = {n["id"]: n for n in live.get(f"{R}/brain/notes").json()}
+    assert (notes["topics/used"]["shown"], notes["topics/used"]["opened"]) == (1, 1)
+    assert notes["topics/used"]["last_used"] is not None
+    assert (notes["topics/unused"]["shown"], notes["topics/unused"]["opened"], notes["topics/unused"]["last_used"]) == (1, 0, None)
+    assert {n["id"]: n["opened"] for n in live.get(f"{R}/brain").json()["notes"]}["topics/used"] == 1

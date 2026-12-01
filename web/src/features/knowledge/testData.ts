@@ -12,6 +12,7 @@ export function bnote(over: Partial<BrainNote> = {}): BrainNote {
   return {
     id: 'repos/acme/widgets/gotchas/uv', path: 'repos/acme/widgets/gotchas/uv.md', title: 'Run tests with uv', type: 'gotcha', repos: ['acme/widgets'],
     sources: [], verified: '2026-11-01', updated: '2026-11-01', team: false, summary: 'Use uv run pytest.', backlinks: 1, orphan: false, stale: false,
+    shown: 0, inlined: 0, opened: 0, cited: 0, last_used: null,
     obsidian_url: 'obsidian://open?path=%2Fvault%2Frepos%2Facme%2Fwidgets%2Fgotchas%2Fuv.md', ...over,
   }
 }

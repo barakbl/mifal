@@ -348,10 +348,24 @@ class ToggleHistoryRow(SQLModel, table=True):
     description: str = ""
 
 
+class BrainNoteUse(SQLModel, table=True):
+    """How often agent steps were shown, opened and cited a brain note (docs/brain.md §11); rebuildable from the
+    step folders (`brain.json`)."""
+
+    __tablename__ = "brain_note_use"
+
+    note_id: str = Field(primary_key=True)  # vault-relative path without `.md`
+    shown: int = 0
+    inlined: int = 0
+    opened: int = 0
+    cited: int = 0
+    last_used: datetime | None = None  # the last step that opened, cited or inlined the note
+
+
 #: tables of a repo's .mifal/mifal.db
 REPO_TABLES = [
     Check.__table__, CheckRun.__table__, IssueRow.__table__, RunRow.__table__, SettingRow.__table__,
-    HandledReview.__table__, FollowUp.__table__, FlakyTest.__table__,
+    HandledReview.__table__, FollowUp.__table__, FlakyTest.__table__, BrainNoteUse.__table__,
 ]
 #: tables of ~/.mifal/mifal.db (`settings` keys there: global_settings, last_repo)
 HOME_TABLES = [

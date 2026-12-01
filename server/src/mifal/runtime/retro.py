@@ -18,7 +18,7 @@ from .. import brain, brain_index, claude_md
 from ..schemas import RetroLearning, RetroOutput, RetroRecord, RunRecord
 from ..settings import load_settings
 from ..util import utc_now_iso
-from . import learning_gate, librarian, roles
+from . import brain_usage, learning_gate, librarian, roles
 from .brief import Brief
 from .paths import OUTPUT_MD, PROMPT_MD, TRACE_JSONL, RuntimePaths
 from .ports import AgentRequest, AgentResult
@@ -203,40 +203,23 @@ def _retro_schema() -> dict[str, Any]:
     return ready if isinstance(ready, dict) else roles._schema_of(RetroOutput)  # noqa: SLF001
 
 
-_SEARCH_MARK = "brain search"
-
-
 def brain_use(trace: Path, vault: Path | None) -> tuple[int, int, list[str]]:
-    """(vault reads, brain searches, notes read) of one step trace: tool calls whose input mentions the vault path
-    or `mifal brain search`. A missing or unreadable trace counts as no use."""
+    """(vault reads, brain searches, notes read) of one step trace. A search is a Bash command that runs
+    `mifal brain search`; words of it inside an Edit or a grep are not one (`brain_usage.is_search`). Vault reads are
+    the tool calls whose input mentions the vault path. A missing or unreadable trace counts as no use."""
     forms = {str(vault), str(vault.resolve())} if vault is not None else set()
-    reads = searches = 0
+    entries = brain_usage.trace_entries(trace)
+    reads = 0
     notes: list[str] = []
-    try:
-        lines = trace.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        return 0, 0, []
-    for line in lines:
-        try:
-            e = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(e, dict) or e.get("kind") != "tool_use" or not isinstance(e.get("input"), dict):
+    for e in entries:
+        if brain_usage.is_search(e):
             continue
         text = json.dumps(e["input"], ensure_ascii=False)
-        if _SEARCH_MARK in text and "mifal" in text:
-            searches += 1
-        elif any(f in text for f in forms):
+        if any(f in text for f in forms):
             reads += 1
-            for key in ("file_path", "path"):
-                value = e["input"].get(key)
-                if isinstance(value, str):
-                    for f in forms:
-                        if value.startswith(f):
-                            note = value[len(f):].lstrip("/")
-                            if note and note not in notes:
-                                notes.append(note)
-    return reads, searches, notes
+    if vault is not None:
+        notes = [f"{n}.md" for n in brain_usage.opened_notes(entries, vault)]
+    return reads, brain_usage.count_searches(entries), notes
 
 
 def _brain_use_lines(record: RunRecord, run_dir: Path, vault: Path | None) -> list[str]:

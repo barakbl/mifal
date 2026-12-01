@@ -1720,6 +1720,12 @@ export interface BrainNote {
   orphan: boolean
   stale: boolean
   obsidian_url: string | null
+  /** how many agent steps were shown, inlined, opened and cited the note; last_used = last open, cite or inline */
+  shown: number
+  inlined: number
+  opened: number
+  cited: number
+  last_used: string | null
 }
 export interface BrainPendingNote {
   id: string

@@ -563,6 +563,27 @@ def brain_search(
         typer.echo(f"{hit.path}: {hit.title}\n    {hit.snippet}")
 
 
+@brain_app.command("rebuild-usage")
+def brain_rebuild_usage(
+    repo_dir: Annotated[Optional[Path], typer.Option("--repo-dir", help="The repo checkout (default: the current folder).")] = None,
+    home: HomeOpt = None,
+) -> None:
+    """Recompute the note usage counters (shown, opened, cited) from the step folders' brain.json and traces."""
+    from . import brain
+    from .config import Project
+    from .db import create_tables, make_engine
+    from .runtime import brain_usage
+    from .runtime.paths import RuntimePaths
+    from .settings import load_settings
+
+    project = Project(root=(repo_dir or Path.cwd()).resolve())
+    engine = make_engine(project.mifal_dir / "mifal.db")
+    create_tables(engine)
+    vault = brain.Vault(brain.brain_dir(load_settings(project).brain_dir))
+    steps = brain_usage.rebuild(engine, RuntimePaths(project).root, vault.path)
+    typer.echo(f"Counted {steps} step(s).")
+
+
 @brain_app.command("path")
 def brain_path(home: HomeOpt = None) -> None:
     """Print the brain folder ($MIFAL_BRAIN_DIR, else the brain_dir setting, else <mifal home>/brain)."""

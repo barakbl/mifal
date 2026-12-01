@@ -69,7 +69,7 @@ from ..schemas import (
     WorkflowGraph,
 )
 from .. import brain, brain_index
-from . import librarian, retro
+from . import brain_usage, librarian, retro
 from .depth import matches_paths, trace_depth
 from .depth import retry_note as retry_note_fn
 from .agent_sdk import claude_temp_dirs
@@ -106,6 +106,7 @@ from .labels import (
     trigger_label,
 )
 from .paths import (
+    BRAIN_JSON,
     DIFF_PATCH,
     EXPLORE_TICKET,
     OUTPUT_MD,
@@ -295,6 +296,15 @@ def initial_frontier(workflow: WorkflowGraph | None, kind: str, project: Project
 
 
 @dataclass
+class BrainShown:
+    """The brain section of one prompt: the vault, the notes listed or linked, the notes inlined after a failure."""
+
+    vault: str
+    shown: list[str] = field(default_factory=list)
+    inlined: list[str] = field(default_factory=list)
+
+
+@dataclass
 class ExecEnv:
     project: Project
     engine: Engine
@@ -349,6 +359,17 @@ def redactor_for(allowed: Mapping[str, str]) -> Redactor:
 def _tail_text(text: str, limit: int = _TAIL_CHARS) -> str:
     text = text.strip()
     return text if len(text) <= limit else "…" + text[-limit:]
+
+
+def _final_text(result: AgentResult, parsed: Any) -> str:
+    """The text saved as the step's output.md: the rendered verdict or plan for a structured step, else the agent's text."""
+    if isinstance(parsed, VerdictOutput):
+        return render_verdict_md(parsed)
+    for field in ("plan_md", "answer_md", "summary_md"):
+        value = getattr(parsed, field, None)
+        if isinstance(value, str) and value:
+            return value
+    return result.text
 
 
 def _read_text(path: Path, limit: int = 200_000) -> str:
@@ -1411,6 +1432,18 @@ class RunExecutor:
             return empty
         return {"brain_hub": hub, "brain_menu": menu, "brain_vault": str(vault.path), "brain_repo": repo}
 
+    def _brain_shown(self, ctx: Mapping[str, Any], failure_notes: list[tuple[str, str]] | None = None) -> BrainShown | None:
+        """What a prompt's brain section showed: the menu notes and the hub, and the notes inlined after a failure.
+        None when the prompt had no brain section."""
+        vault = str(ctx.get("brain_vault") or "")
+        if not vault:
+            return None
+        shown = brain_usage.menu_ids(str(ctx.get("brain_menu") or ""))
+        repo = str(ctx.get("brain_repo") or "")
+        if ctx.get("brain_hub") and repo:
+            shown.append(f"repos/{repo}/_hub")
+        return BrainShown(vault=vault, shown=shown, inlined=[nid for nid, _ in failure_notes or []])
+
     def _failure_notes(self, command: str, tail: str) -> list[tuple[str, str]]:
         """The notes that match a failed command and its output tail (up to 3, capped); [] on no match or no brain."""
         repo, vault = self._brain_repo(), self._brain_vault()
@@ -1478,7 +1511,7 @@ class RunExecutor:
         schema: dict[str, Any] | None, parse: Callable[[dict[str, Any] | None], Any | None],
         agent: ResearchAgentRecord | None = None, tools: list[str] | None = None,
         disallowed: list[str] | None = None, retry_note: str = REPAIR_NOTE, invalid_message: str | None = None,
-        depth: Callable[[int], ReviewDepth] | None = None,
+        depth: Callable[[int], ReviewDepth] | None = None, brain_shown: BrainShown | None = None,
     ) -> tuple[AgentResult, Any | None]:
         """Run the agent (with one repair retry when a structured result is required but invalid).
 
@@ -1488,7 +1521,9 @@ class RunExecutor:
         the extra brief text, and stays flagged (`step.shallow`) when the retry is still shallow.
 
         `agent` targets a research sub-agent of `step`: its own folder, trace and accounting (also summed into the
-        step and the run)."""
+        step and the run).
+
+        `brain_shown` (the brain section of the prompt, if it had one) makes the step write `brain.json`."""
         r = self.record
         step_dir = self.paths.step_dir(r.ticket, r.seq, step.id)
         max_turns, timeout_s = step_limits(meta, r.limits)
@@ -1565,6 +1600,8 @@ class RunExecutor:
             if not writer.lines and agent is None:
                 step.files.trace = None
         self._account(step, result, agent)
+        if brain_shown is not None:
+            self._record_brain(step, step_dir, brain_shown, _final_text(result, parsed), agent)
         if result.status == "cancelled":
             if self._abort is not None:
                 raise asyncio.CancelledError
@@ -1578,6 +1615,19 @@ class RunExecutor:
         if schema and parsed is None and invalid_message:
             raise RunFailure("invalid_output", invalid_message, step.id)
         return result, parsed
+
+    def _record_brain(
+        self, step: StepRecord, step_dir: Path, shown: BrainShown, text: str, agent: ResearchAgentRecord | None,
+    ) -> None:
+        """Write the step's `brain.json` and add it to the note counters (docs/brain.md §11). Never fails a step."""
+        try:
+            data = brain_usage.build(Path(shown.vault), step_dir / TRACE_JSONL, text, shown.shown, shown.inlined)
+            self.redactor.write_text(step_dir / BRAIN_JSON, json.dumps(data, indent=1))
+            if agent is None:
+                step.files.brain = BRAIN_JSON
+            brain_usage.apply(self.env.engine, data)
+        except Exception as exc:  # noqa: BLE001 - usage records are a courtesy
+            log.warning("could not record the brain use of step %s: %s", step.id, exc)
 
     def _account(self, step: StepRecord, result: AgentResult, agent: ResearchAgentRecord | None = None) -> None:
         r = self.record
@@ -1781,7 +1831,8 @@ class RunExecutor:
             parse = _parse_planner
         result, parsed = await self._call_agent(
             step, brief=brief, role=role, meta=meta, cwd=self.worktree, schema=schema, parse=parse,
-            tools=tools, disallowed=denied_tools_for(role, allow_curl=curl), **extra,
+            tools=tools, disallowed=denied_tools_for(role, allow_curl=curl),
+            brain_shown=self._brain_shown(brain_ctx, failure_notes), **extra,
         )
         step_dir = self.paths.step_dir(r.ticket, r.seq, step.id)
         outcome: Outcome = "done"
@@ -1947,6 +1998,7 @@ class RunExecutor:
                 step, brief=brief, role="researcher", meta=meta, cwd=self.worktree, schema=RESEARCH_SCHEMA,
                 parse=_parse_research, agent=agent, tools=research_tools(node.allow_curl, brain=has_brain),
                 disallowed=denied_tools_for("researcher", allow_curl=node.allow_curl),
+                brain_shown=self._brain_shown(brain_ctx),
             )
             step_dir = self.paths.step_dir(r.ticket, r.seq, step.id) / agent.dir
             if finding is None:
@@ -2287,10 +2339,11 @@ class RunExecutor:
         out: RepairOutput | None = None
         error: RunFailure | None = None
         try:
+            brief_ctx = self._repair_context(target, reason, failed, tail)
             result, out = await self._call_agent(
-                step, brief=build_repair_brief(self._repair_context(target, reason, failed, tail)), role="repairer",
+                step, brief=build_repair_brief(brief_ctx), role="repairer",
                 meta=None, cwd=self.worktree, schema=REPAIR_SCHEMA, parse=_parse_repair, tools=list(REPAIRER_TOOLS),
-                invalid_message=REPAIR_INVALID,
+                invalid_message=REPAIR_INVALID, brain_shown=self._brain_shown(vars(brief_ctx), brief_ctx.failure_notes),
             )
         except RunFailure as f:
             if f.reason == "limit:run_cost":

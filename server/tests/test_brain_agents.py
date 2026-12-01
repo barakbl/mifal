@@ -323,3 +323,17 @@ def test_failure_notes_need_two_shared_words(vault: Vault) -> None:
     _seed(vault)
     # only one common word ("pytest") overlaps with any note: no match
     assert brain_index.failure_notes(vault, A, "uv run pytest", "pytest zzqx") == []
+
+
+def test_brain_use_ignores_text_that_only_mentions_a_search(tmp_path: Path) -> None:
+    """The 18 phantom searches of runs 19, 98 and 157: edits and greps of the words `mifal brain search`."""
+    vault = tmp_path / "vault"
+    t = tmp_path / "trace.jsonl"
+    _trace(t, [
+        {"kind": "tool_use", "tool": "Edit", "input": {"file_path": "/r/brief.py", "new_string": "mifal brain search"}},
+        {"kind": "tool_use", "tool": "Bash", "input": {"command": 'grep -rn "mifal brain search" server/'}},
+        {"kind": "tool_use", "tool": "Grep", "input": {"pattern": "brain search", "path": "/r/mifal"}},
+    ])
+    assert brain_use(t, vault) == (0, 0, [])
+    _trace(t, [{"kind": "tool_use", "tool": "Bash", "input": {"command": "mifal brain search uv --repo a/b"}}])
+    assert brain_use(t, vault)[1] == 1
