@@ -8,7 +8,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { HttpError } from '@/lib/api/client'
 import type { RunRecord } from '@/lib/api/types'
 import { ActivityFeed } from './ActivityFeed'
-import { scrollToStep } from './common'
+import { scrollToMerge, scrollToStep } from './common'
 import { FlowStrip } from './FlowStrip'
 import { useRun, useRunBoard, useRunList } from './hooks'
 import { MergeSection } from './MergeSection'
@@ -122,7 +122,7 @@ function RunViewInner({ ticket, seq, onSelectSeq }: RunViewProps) {
     return buildMergeStages(detail.record, merge, board.data)
   }, [detail, board.data])
   const gotoStage = useCallback((id: 'merge' | 'verify') => {
-    if (id === 'merge') { document.getElementById('merge')?.scrollIntoView({ block: 'start', behavior: 'smooth' }); return }
+    if (id === 'merge') { scrollToMerge(); return }
     const seq = board.data?.cards.find((c) => c.number === Number(detail?.record.ticket))?.verify?.seq
     if (seq != null) onSelectSeq(seq)
   }, [board.data, detail, onSelectSeq])
@@ -170,7 +170,13 @@ function RunViewInner({ ticket, seq, onSelectSeq }: RunViewProps) {
           <ActivityFeed ticket={ticket} seq={seq} />
         </TabsContent>
       </Tabs>
-      {detail.merge_stages && detail.merge_stages.length > 0 && <MergeSection ticket={ticket} seq={seq} stages={detail.merge_stages} />}
+      {detail.merge_stages && detail.merge_stages.length > 0 ? (
+        <MergeSection ticket={ticket} seq={seq} stages={detail.merge_stages} />
+      ) : stages.some((s) => s.id === 'merge') && (
+        <section id="merge" data-testid="merge-shell" className="scroll-mt-4 rounded-lg border border-dashed px-4 py-3 text-sm text-muted-foreground">
+          Waiting for the merge manager. Merge steps appear here once it starts.
+        </section>
+      )}
     </div>
   )
 }

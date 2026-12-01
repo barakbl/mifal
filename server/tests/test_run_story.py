@@ -98,6 +98,10 @@ def test_merge_states() -> None:
     assert "waiting for CI" in build_story(rec, merge_stages=[_stage("failed", waiting=True)])[-1].text
     merged = rec.model_copy(update={"pr": PrRef(number=201, url="u", state="merged")})
     assert build_story(merged)[-1].text == "Opened PR #201, and it is merged."
+    # no stage records: no Merge section on the page, so the sentence links to the end step
+    no_stages = build_story(merged)[-1]
+    assert no_stages.anchor is None
+    assert no_stages.step_id in {s.id for s in merged.steps}
     # the latest stage decides
     both = [_stage("failed", summary="x"), _stage("succeeded", n=2)]
     assert "is merged" in build_story(rec, merge_stages=both)[-1].text

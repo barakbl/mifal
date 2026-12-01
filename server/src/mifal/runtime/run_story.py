@@ -138,7 +138,7 @@ def _ending(record: RunRecord, stages: Sequence[MergeStageRecord] | None) -> Sto
     state = merge_state(record, stages)
     anchor = None
     if state is not None:
-        anchor = "merge"
+        anchor = "merge" if stages else None  # the Merge section exists only with stage records
         kind, detail = state
         text += {
             "merged": ", and it is merged.",

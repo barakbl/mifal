@@ -96,6 +96,10 @@ export function prefersReducedMotion() {
   return typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 }
 
+export function scrollToMerge() {
+  document.getElementById('merge')?.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' })
+}
+
 export function scrollToStep(stepId: string) {
   const el = document.getElementById(`step-${stepId}`)
   el?.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' })
