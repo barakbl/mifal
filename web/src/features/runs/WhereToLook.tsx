@@ -48,7 +48,7 @@ export function WhereToLook({ block, onGotoStep }: { block: WhereToLookBlock | n
         onClick={() => open(path)}
         data-testid="wtl-file"
         title={`Show ${path} in the diff`}
-        className={cn('max-w-full rounded px-1 py-0.5 text-left font-mono text-xs break-all underline-offset-2 outline-none hover:bg-muted hover:underline focus-visible:ring-2 focus-visible:ring-ring/50 max-md:py-1.5')}
+        className={cn('max-w-full rounded px-1 py-0.5 text-left font-mono text-xs break-all underline-offset-2 outline-none hover:bg-muted hover:underline focus-visible:ring-2 focus-visible:ring-ring/50 max-md:flex max-md:min-h-11 max-md:w-full max-md:items-center')}
       >
         {label ?? path}
       </button>

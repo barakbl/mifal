@@ -38,12 +38,13 @@ const STATUS_LABEL: Record<DiffFile['status'], string | null> = { modified: null
 
 const FileSection = memo(function FileSection({ file, id, defaultOpen, focused = false }: { file: DiffFile; id: string; defaultOpen: boolean; focused?: boolean }) {
   const [chosen, setChosen] = useState<boolean | null>(null) // null: not toggled by hand yet
-  const open = focused || (chosen ?? defaultOpen)
+  const open = chosen ?? defaultOpen
   const setOpen = (f: (o: boolean) => boolean) => setChosen(f(open))
   const ref = useRef<HTMLElement>(null)
-  // a "Where to look" link: open this file and bring it into view
+  // a "Where to look" link: open this file (and keep it open once the link is spent) and bring it into view
   useEffect(() => {
     if (!focused) return
+    setChosen(true)
     ref.current?.scrollIntoView?.({ block: 'start' })
   }, [focused])
   const [all, setAll] = useState(false)
