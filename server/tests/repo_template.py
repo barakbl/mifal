@@ -14,11 +14,13 @@ import tempfile
 from pathlib import Path
 
 _template: dict[str, Path] = {}
-_hash_at_build: dict[str, str] = {}
+_files_at_build: dict[str, dict[str, str]] = {}
+#: no background maintenance after a commit or fetch: it writes lock and pack files into the template on its own time
+_QUIET = ("-c", "maintenance.auto=false", "-c", "gc.auto=0")
 
 
 def _git(*args: str, cwd: Path) -> None:
-    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True)
+    subprocess.run(["git", *_QUIET, *args], cwd=cwd, check=True, capture_output=True, text=True)
 
 
 def _build(origin: bool) -> Path:
@@ -41,19 +43,17 @@ def _build(origin: bool) -> Path:
         _git("fetch", "origin", cwd=proj)
         _git("branch", "--set-upstream-to=origin/main", "main", cwd=proj)
     _template[key] = base
-    _hash_at_build[key] = _hash(base)
+    _files_at_build[key] = _files(base)
     return base
 
 
-def _hash(base: Path) -> str:
-    h = hashlib.sha256()
+def _files(base: Path) -> dict[str, str]:
+    """Every path under `base` with a hash of its content (empty for a folder)."""
+    out: dict[str, str] = {}
     for p in sorted(base.rglob("*")):
-        h.update(str(p.relative_to(base)).encode())
-        if p.is_symlink():
-            h.update(str(p.readlink()).encode())
-        elif p.is_file():
-            h.update(p.read_bytes())
-    return h.hexdigest()
+        content = str(p.readlink()).encode() if p.is_symlink() else p.read_bytes() if p.is_file() else b""
+        out[str(p.relative_to(base))] = hashlib.sha256(content).hexdigest()
+    return out
 
 
 def copy_repo(root: Path, bare: Path | None) -> bool:
@@ -76,6 +76,9 @@ def copy_repo(root: Path, bare: Path | None) -> bool:
 
 
 def assert_untouched() -> None:
-    """No test wrote into a template: raises AssertionError naming the template that changed."""
+    """No test wrote into a template: raises AssertionError naming the template and the files that changed."""
     for key, base in _template.items():
-        assert _hash(base) == _hash_at_build[key], f"the {key} test repo template was modified"
+        before, now = _files_at_build[key], _files(base)
+        changes = [f"{'added' if f not in before else 'removed' if f not in now else 'changed'} {f}"
+                   for f in sorted(before.keys() | now.keys()) if before.get(f) != now.get(f)]
+        assert not changes, f"the {key} test repo template was modified: {', '.join(changes[:20])}"
