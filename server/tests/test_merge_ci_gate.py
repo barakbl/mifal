@@ -1,0 +1,122 @@
+"""A merge needs finished checks on the exact head (#298, docs/merge-stage.md): "clean" with no check yet is a wait."""
+
+from __future__ import annotations
+
+from api_helpers import ctx_of
+from test_api_integration import live  # noqa: F401  (fixture)
+from test_merge_manager import (  # noqa: F401  (merge_on, waits: fixtures)
+    eventually,
+    fake,
+    merge,
+    merge_on,
+    merge_started,
+    seed,
+    sha_of,
+    stage_of,
+    state_of,
+    wait_for_stages,
+    waits,
+)
+
+from mifal import merge_manager
+from mifal.runtime.ports import GhCheck
+from mifal.schemas import MergeRules
+
+
+def seed_ci(live, number: int):
+    """A clean PR in a repo that has CI: main's head has a passing `test` check. Returns (pr, head sha)."""
+    pr = seed(live, number, "low")
+    fake(live).set_checks(fake(live).get_ref_sha("main"), [GhCheck(name="test", state="success")])
+    return pr, sha_of(live, pr)
+
+
+def last_detail(live, number: int) -> str:
+    steps = stage_of(live, number).get("steps") or [{}]
+    return steps[-1].get("detail", "")
+
+
+def test_a_clean_pr_with_no_checks_yet_waits_for_ci_and_merges_after_they_pass(live, waits):
+    pr, sha = seed_ci(live, 300)
+    merge_started(live, 300)
+    assert eventually(lambda: "Waiting for CI to start" in last_detail(live, 300), seen=lambda: stage_of(live, 300))
+    assert state_of(live, pr) == "open"
+    fake(live).set_checks(sha, [GhCheck(name="test", state="success")])
+    assert eventually(lambda: state_of(live, pr) == "merged", seen=lambda: stage_of(live, 300))
+    wait_for_stages(live)
+    checks_step = next(s for s in stage_of(live, 300)["steps"] if s["name"] == "Checks")
+    assert checks_step["detail"] == f"Checks passed: test on {sha[:7]}."
+
+
+def test_a_clean_pr_waits_for_the_required_check_when_only_another_one_has_finished(live, waits):
+    pr, sha = seed_ci(live, 301)
+    fake(live).set_checks(sha, [GhCheck(name="lint", state="success")])
+    merge_started(live, 301)
+    assert eventually(lambda: "required checks" in last_detail(live, 301), seen=lambda: stage_of(live, 301))
+    assert state_of(live, pr) == "open"
+    fake(live).set_checks(sha, [GhCheck(name="lint", state="success"), GhCheck(name="test", state="success")])
+    assert eventually(lambda: state_of(live, pr) == "merged", seen=lambda: stage_of(live, 301))
+
+
+def test_a_clean_pr_with_a_running_check_waits(live, waits):
+    pr, sha = seed_ci(live, 302)
+    fake(live).set_checks(sha, [GhCheck(name="test", state="pending")])
+    merge_started(live, 302)
+    assert eventually(lambda: "test" in last_detail(live, 302) and "Waiting" in last_detail(live, 302),
+                      seen=lambda: stage_of(live, 302))
+    assert state_of(live, pr) == "open"
+    fake(live).set_check_state(sha, "test", "success")
+    assert eventually(lambda: state_of(live, pr) == "merged", seen=lambda: stage_of(live, 302))
+
+
+def test_a_head_without_checks_is_not_started_when_an_earlier_head_had_them(live):
+    host = fake(live)
+    pr = seed(live, 303, "low")  # main has no checks: the earlier head is the only evidence of CI
+    old, new = "a" * 40, sha_of(live, pr)
+    host.set_checks(old, [GhCheck(name="test", state="failure")])  # the cancelled run of the old head
+    engine = ctx_of(live).engine
+    kind, detail, _ = merge_manager._ci_gate(host, engine, MergeRules(), new, [old])
+    assert kind == "pending" and "Waiting for CI to start" in detail
+    host.set_checks(new, [GhCheck(name="test", state="success")])
+    assert merge_manager._ci_gate(host, engine, MergeRules(), new, [old]) == ("merged", "", f"test on {new[:7]}")
+
+
+def test_a_check_that_fails_is_a_checks_outcome(live):
+    host = fake(live)
+    _, sha = seed_ci(live, 304)
+    host.set_checks(sha, [GhCheck(name="test", state="failure")])
+    kind, detail, _ = merge_manager._ci_gate(host, ctx_of(live).engine, MergeRules(), sha)
+    assert kind == "checks" and "CI failed: test" in detail
+
+
+def test_a_repo_that_never_had_a_check_merges_without_waiting(live):
+    pr = seed(live, 305, "low")
+    assert merge_manager._ci_gate(fake(live), ctx_of(live).engine, MergeRules(), sha_of(live, pr), []) is None
+    assert merge(live, 305) == {305: "merged"}
+    wait_for_stages(live)
+    detail = next(s["detail"] for s in stage_of(live, 305)["steps"] if s["name"] == "Checks")
+    assert "passed" not in detail.lower() and "No CI" in detail
+
+
+def test_a_required_check_the_base_never_ran_is_not_demanded(live):
+    host = fake(live)
+    pr = seed(live, 306, "low")
+    host.set_checks(host.get_ref_sha("main"), [GhCheck(name="build", state="success")])
+    sha = sha_of(live, pr)
+    host.set_checks(sha, [GhCheck(name="build", state="success")])
+    assert merge_manager._ci_gate(host, ctx_of(live).engine, MergeRules(), sha)[0] == "merged"
+
+
+def test_the_stage_ends_at_the_idle_limit_when_no_check_ever_starts(live, waits, monkeypatch):
+    monkeypatch.setattr(merge_manager, "_CHECKS_IDLE_S", 0.3)
+    pr, _ = seed_ci(live, 307)
+    merge_started(live, 307)
+    wait_for_stages(live)
+    assert state_of(live, pr) == "open"
+    assert "No CI check started on" in stage_of(live, 307)["detail"]
+
+
+def test_required_checks_default_and_round_trip(live):
+    assert MergeRules().required_checks == ["test"]
+    assert MergeRules(required_checks=[" test ", "test", "lint", ""]).required_checks == ["test", "lint"]
+    merge_manager.set_rules(ctx_of(live).engine, "default", MergeRules(required_checks=["lint"]))
+    assert merge_manager.get_rules(ctx_of(live).engine, "default").required_checks == ["lint"]

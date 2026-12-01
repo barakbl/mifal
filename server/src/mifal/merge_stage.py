@@ -900,7 +900,8 @@ class MergeStage:
                     continue
                 outcome, merged = await asyncio.to_thread(
                     mm._decide, hub, self.engine, rules, req.number, req.pr, req.run_seq, req.level, req.author,
-                    self.project, self.rt.bus, expected_head=expected)
+                    self.project, self.rt.bus, expected_head=expected,
+                    known_heads=[h for h in self.own_heads if h != expected])
                 if not self.updated:  # a stage that updated its branch keeps the turn until it merges or fails
                     self._release_turn()
             except GitHubError as exc:
@@ -926,7 +927,7 @@ class MergeStage:
             if merged or kind == "merged":
                 flaked = await self._scan_green(recovery, expected)
                 note = f" Retried and passed (recorded as flaky): {', '.join(flaked[:3])}." if flaked else ""
-                self._step("Checks", "succeeded", f"The checks passed.{note}")
+                self._step("Checks", "succeeded", f"{self._accepted_text(outcome)}{note}")
                 self._step("Merge", "succeeded", outcome.detail)
                 mm._write_mark(self.engine, req.number, None)
                 mm.clear_conflict_hold(self.engine, req.number)
@@ -941,7 +942,9 @@ class MergeStage:
             grace = self.pushed_at is not None and time.monotonic() - self.pushed_at < PUSH_GRACE_S
             if kind in ("pending", "unknown") or (kind in ("blocked", "conflict", "behind") and grace):
                 await self._note_progress(wait, expected, outcome.detail)
-                self._expire(wait, "Still waiting for the GitHub checks; merge again when CI finishes.")
+                no_ci = outcome.detail.startswith("Waiting for CI to start")
+                self._expire(wait, f"No CI check started on {expected[:7]} within {int(mm._CHECKS_IDLE_S // 60)} minutes."
+                             if no_ci else "Still waiting for the GitHub checks; merge again when CI finishes.")
                 await asyncio.sleep(mm._WAIT_INTERVAL_S)
                 continue
             if kind == "checks":
@@ -971,6 +974,15 @@ class MergeStage:
                         "sha_mismatch": "sha_mismatch"}.get(kind, "blocked")
             self._step("Checks", "failed", outcome.detail)
             raise StageFailed(category, outcome.detail)
+
+    @staticmethod
+    def _accepted_text(outcome: MergeOutcome) -> str:
+        """The Checks step of a merge: names the checks and the commit accepted; never claims a pass nobody saw."""
+        if outcome.checks:
+            return f"Checks passed: {outcome.checks}."
+        if outcome.detail.startswith("Merged"):
+            return "No CI checks on this repo; merged without waiting for any."
+        return "The PR was already merged."
 
     def _turned_off(self) -> bool:
         """The merge manager was turned off while the stage waited: stop quietly, nothing is merged."""

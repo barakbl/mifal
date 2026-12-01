@@ -22,6 +22,7 @@ import os
 import threading
 import time
 from datetime import datetime, timezone
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import Engine
@@ -460,6 +461,53 @@ def _blocker(gh: GitHub, pr: GhPr, read: list[GhCheck] | None = None) -> tuple[s
     return "blocked", f"Not merged: the PR is {state or 'not ready'} (branch rules or checks)."
 
 
+CI_SEEN_KEY = "merge_ci_seen"  # sticky: the repo has had a check at least once (a head with none is then "not started")
+
+
+def _ci_seen(engine: Engine) -> bool:
+    return bool(get_setting(engine, CI_SEEN_KEY, False))
+
+
+def _ci_gate(
+    gh: GitHub, engine: Engine, rules: MergeRules, head: str, known_heads: Iterable[str] = (),
+) -> tuple[str, str, str] | None:
+    """A merge needs finished checks on the exact head when the repo has CI (docs/merge-stage.md). Returns None when
+    there is no CI to wait for, else (kind, detail, accepted check names): `pending` and `checks` stop the merge, and
+    `merged` (never merges by itself) means every counted check on the head passed."""
+    short = head[:7]
+    checks = counted(gh.list_checks(head))
+    base_names: set[str] = set()
+    try:
+        base_names = {c.name for c in counted(gh.list_checks(gh.get_ref_sha(gh.default_branch())))}
+    except GitHubError as exc:  # the base is a hint about CI, not a reason to stop: the head's own checks decide
+        log.warning("merge: could not read the checks of the base branch: %s", exc)
+    seen = bool(checks) or bool(base_names) or _ci_seen(engine)
+    if not seen:
+        for earlier in known_heads:
+            if earlier != head and counted(gh.list_checks(earlier)):
+                seen = True
+                break
+    if not seen:
+        return None
+    if not _ci_seen(engine):
+        with _store_lock:
+            set_setting(engine, CI_SEEN_KEY, True)
+    if not checks:
+        return "pending", f"Waiting for CI to start on {short}.", ""
+    failed = [c for c in checks if c.state == "failure"]
+    if failed:
+        return "checks", f"CI failed: {_names(failed)}.", ""
+    running = [c for c in checks if c.state == "pending"]
+    if running:
+        verb = "is" if len(running) == 1 else "are"
+        return "pending", f"Waiting for CI: {_names(running)} {verb} still running.", ""
+    have = {c.name for c in checks}
+    missing = [n for n in rules.required_checks if n in base_names and n not in have]
+    if missing:
+        return "pending", f"Waiting for required checks on {short}: {', '.join(missing)} (not started).", ""
+    return "merged", "", f"{_names(checks)} on {short}"
+
+
 def _record_pr(project: Project, engine: Engine, number: int, pr: GhPr, bus: Any = None) -> None:
     """Save what GitHub says about the PR (state, merge time) on every run of the issue that has it."""
     try:
@@ -475,7 +523,7 @@ def _record_pr(project: Project, engine: Engine, number: int, pr: GhPr, bus: Any
 def _decide(
     gh: GitHub, engine: Engine, rules: MergeRules, number: int, pr_number: int, run_seq: int, level: str,
     author: str | None = None, project: Project | None = None, bus: Any = None, stage: bool = False,
-    expected_head: str | None = None,
+    expected_head: str | None = None, known_heads: Iterable[str] = (),
 ) -> tuple[MergeOutcome | None, bool]:
     """(outcome, merged by this call). A None outcome = the PR is closed without merging (nothing to do).
 
@@ -541,6 +589,11 @@ def _decide(
         return out(kind, detail), False
     if needs_mark and not _mark_holds(review_marks(engine).get(number), pr, run_seq):
         return out("needs_review", "The review mark was withdrawn."), False  # read again just before merging
+    accepted = ""
+    if (gate := _ci_gate(gh, engine, rules, pr.head_sha, known_heads)) is not None:
+        if gate[0] != "merged":
+            return out(gate[0], gate[1]), False
+        accepted = gate[2]
     from . import base_health  # imports this module
 
     if (red := base_health.paused(gh, engine, rules)) is not None:  # the last gate: every path that merges comes here
@@ -558,7 +611,9 @@ def _decide(
         return out("error", str(exc)[:300]), False
     if project is not None:
         _record_pr(project, engine, number, pr.model_copy(update={"state": "merged", "merged_at": now_iso()}), bus)
-    return out("merged", f"Merged with {rules.method}."), True
+    done = out("merged", f"Merged with {rules.method}.")
+    done.checks = accepted
+    return done, True
 
 
 def _replaced_head(project: Project, engine: Engine, number: int, run_seq: int) -> ReplacedPr | None:

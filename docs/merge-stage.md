@@ -56,8 +56,25 @@ in `merge_manager.py` (`run`, `_decide`).
    with nothing new on the base gets no fix round: the failure is as before.
 3. **Push** with `--force-with-lease` (only after a rebase). The Coder never pushes; its Bash guard forbids it. A review
    mark that held on the old head moves to the new head, since a rebase only moves the change onto the new base.
-4. **Checks and merge.** The stage waits (every 30 s) until GitHub says the PR is mergeable, which is when its required
-   checks passed on the head commit, then merges through `_decide`. Failing checks fail the stage (`checks`). The
+4. **Checks and merge.** The stage waits (every 30 s) until GitHub says the PR is mergeable, then merges through
+   `_decide`. GitHub calls a PR `clean` when no check is registered on its head yet (this repo has no branch
+   protection), so `_decide` also demands **finished checks on the exact head** whenever the repo has CI:
+   - The repo has CI when a check exists on the base branch's head, on an earlier head of this PR (the stage's own
+     pushes), or was seen once before (remembered per repo). A repo that never had a check merges as before and the
+     `Checks` step says "No CI checks on this repo; merged without waiting for any."
+   - With CI, a head with no check yet is a wait: "Waiting for CI to start on `abc1234`." This covers the moments after
+     the stage's push, while the old head's run is cancelled and the new one has not registered. The idle limit (10
+     minutes) ends the wait when no check ever starts: "No CI check started on `abc1234` within 10 minutes."
+   - Every counted check on the head must have succeeded and at least one must be present. A running check is a wait;
+     a failed one follows the normal `checks` path (rerun, then back to the Coder). GitHub reports a skipped check as
+     a success, so a head where every check was skipped counts as passed.
+   - The board rule `required_checks` (default `test`) names checks that must be present and green, so one quick job
+     such as `lint` finishing first is not enough: "Waiting for required checks on `abc1234`: test (not started)." A
+     name is demanded only when the base branch's head has a check of that name, so a repo whose job is named otherwise
+     is not blocked forever.
+   - The `Checks` step names what it accepted: "Checks passed: test, lint on `abc1234`."
+
+   Failing checks fail the stage (`checks`). The
    deadline counts only time **without progress**: while at least one check on the expected head is queued or running
    the stage keeps waiting, and the step says what for ("Waiting for `test` (running 14m)"). It stops when
    - nothing is running and GitHub still does not call the PR mergeable for 10 minutes (the idle limit, for example

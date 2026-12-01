@@ -1185,6 +1185,19 @@ class MergeRules(BaseModel):
     require_up_to_date: bool = True
     #: the merge stage's hard ceiling when it waits for the GitHub checks, in minutes (docs/merge-stage.md)
     checks_max_wait_min: int = Field(60, ge=5, le=240)
+    #: checks that must be present and green on the head before a merge (docs/merge-stage.md). Enforced only for names
+    #: the base branch's head also has, so a repo whose CI job is named otherwise is not blocked
+    required_checks: list[str] = Field(default_factory=lambda: ["test"], max_length=20)
+
+    @field_validator("required_checks")
+    @classmethod
+    def _clean_required(cls, v: list[str]) -> list[str]:
+        out: list[str] = []
+        for name in v:
+            name = name.strip()
+            if name and name not in out:
+                out.append(name)
+        return out
 
     @field_validator("auto_authors")
     @classmethod
@@ -1222,6 +1235,7 @@ class MergeOutcome(BaseModel):
     pr: int
     outcome: MergeOutcomeKind
     detail: str = ""
+    checks: str = ""  # a merged outcome: the checks accepted on the head ("test, lint on abc1234"); empty = a repo without CI
 
 
 class MergeRunResult(BaseModel):
