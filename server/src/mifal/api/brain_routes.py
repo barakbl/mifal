@@ -10,7 +10,8 @@ from fastapi import APIRouter, Depends, Query, Request
 
 from .. import brain, brain_index
 from ..hub import RepoContext
-from ..runtime import learning_gate, librarian
+from ..runtime import brain_usage, learning_gate, librarian
+from ..runtime.paths import RuntimePaths
 from ..schemas import (
     BrainApproveRequest,
     BrainNote,
@@ -35,6 +36,29 @@ def repo_name(ctx: RepoContext) -> str | None:
     return librarian.repo_name(ctx.runtime._exec_env())  # type: ignore[attr-defined]  # noqa: SLF001
 
 
+def _with_use(ctx: RepoContext, notes: list[BrainNote]) -> list[BrainNote]:
+    """The usage counters of each note (docs/brain.md §10). The first look at a repo with step folders but no counters
+    rebuilds them from the files."""
+    try:
+        use = brain_usage.counters(ctx.engine)
+        if not use:
+            brain_usage.rebuild(ctx.engine, RuntimePaths(ctx.project).root, vault_of(ctx).path)
+            use = brain_usage.counters(ctx.engine)
+    except Exception as exc:  # noqa: BLE001 - the list works without counters
+        log.warning("could not read the brain counters: %s", exc)
+        return notes
+    out = []
+    for n in notes:
+        u = use.get(n.id)
+        if u is not None:
+            n = n.model_copy(update={
+                "shown": u.shown, "inlined": u.inlined, "opened": u.opened, "cited": u.cited,
+                "last_used": u.last_used.isoformat() if u.last_used else None,
+            })
+        out.append(n)
+    return out
+
+
 def _view(ctx: RepoContext) -> BrainView:
     vault = vault_of(ctx)
     repo = repo_name(ctx)
@@ -42,7 +66,7 @@ def _view(ctx: RepoContext) -> BrainView:
         return BrainView(brain_dir=str(vault.path), pending=BrainPending())
     pending = vault.pending(repo)
     pending.updating = bool(repo and librarian.repo_lock(repo).locked())
-    notes = brain_index.list_notes(vault, repo) if repo else []
+    notes = _with_use(ctx, brain_index.list_notes(vault, repo)) if repo else []
     gating = learning_gate.enabled(ctx.project.home)  # toggle mifal-153-brain-evidence
     return BrainView(
         brain_dir=str(vault.path), pending=pending, notes=notes,
@@ -73,7 +97,7 @@ async def get_notes(request: Request) -> list[BrainNote]:
     vault, repo = vault_of(ctx), repo_name(ctx)
     if not (vault.path / ".git").exists():
         return []
-    return await asyncio.to_thread(brain_index.list_notes, vault, repo)
+    return await asyncio.to_thread(lambda: _with_use(ctx, brain_index.list_notes(vault, repo)))
 
 
 @router.get("/search")

@@ -251,6 +251,27 @@ def plan(
     return entries, problems, None
 
 
+def nothing_qualified(entries: list[BrainRawEntry]) -> bool:
+    """True when every waiting entry is a run digest without a "## Proposed learnings" section (the gate let nothing
+    through): the librarian has nothing to write. Any other entry kind (feedback, a session, an inbox note) goes to the
+    agent."""
+    return bool(entries) and all(e.kind == "run" and "## Proposed learnings" not in e.body_md for e in entries)
+
+
+def _skip_nothing_qualified(vault: Vault, repo: str, entries: list[BrainRawEntry]) -> None:
+    """No agent run: write the log.md line on the pending branch and mark the entries ingested."""
+    wt = vault.ensure_pending()
+    log_md = wt / "log.md"
+    try:
+        text = log_md.read_text(encoding="utf-8")
+    except OSError:
+        text = "# Log\n\nWhat changed, when, why (newest last).\n"
+    line = f"- {utc_now_iso()[:10]} ingest {repo}: {len(entries)} raw entries, nothing qualified (no agent run)"
+    log_md.write_text(text.rstrip("\n") + "\n" + line + "\n", encoding="utf-8")
+    vault.commit_pending(f"Librarian: {repo} ({len(entries)} raw entries, nothing qualified)")
+    vault.mark_ingested([e.id for e in entries])
+
+
 async def _run_locked(env: ExecEnv, vault: Vault, repo: str, mode: str) -> LibrarianResult:
     gating = learning_gate.enabled(env.project.home)  # toggle mifal-153-brain-evidence
     entries, problems, skip = await asyncio.to_thread(plan, vault, repo, mode, env.project.root if gating else None)
@@ -259,6 +280,9 @@ async def _run_locked(env: ExecEnv, vault: Vault, repo: str, mode: str) -> Libra
         skip = None  # expired candidates still go to log.md
     if skip is not None:
         return LibrarianResult("skipped", skip)
+    if gating and mode == "ingest" and not problems and not expired and nothing_qualified(entries):
+        await asyncio.to_thread(_skip_nothing_qualified, vault, repo, entries)
+        return LibrarianResult("skipped", "nothing qualified")
     wt = await asyncio.to_thread(vault.ensure_pending)
     run_dir = env.project.root / ".mifal" / "runtime" / "librarian" / utc_now_iso().replace(":", "")
     run_dir.mkdir(parents=True, exist_ok=True)

@@ -1,5 +1,5 @@
 // Pure helpers for the profile card (docs/repo-knowledge.md §9, §10).
-import type { CommandStatus, ProfileStatus, RepoProfile, RepoProfileView, VerifiedCommand } from '@/lib/api/types'
+import type { BrainNote, CommandStatus, ProfileStatus, RepoProfile, RepoProfileView, VerifiedCommand } from '@/lib/api/types'
 import { CHECK_KINDS } from '@/lib/api/types'
 import { repoPath } from '@/lib/repo'
 
@@ -35,3 +35,25 @@ export const STATUS_LABEL: Record<CommandStatus, string> = {
 
 /** Base-sha short form. */
 export const sha7 = (sha: string | null | undefined) => (sha ? sha.slice(0, 7) : null)
+
+export type NoteSortKey = 'title' | 'shown' | 'opened' | 'last_used'
+export type NoteSortDir = 'asc' | 'desc'
+
+export const NOTE_SORT_LABEL: Record<NoteSortKey, string> = { title: 'Title', shown: 'Shown', opened: 'Opened', last_used: 'Last used' }
+
+/** The note list's filter: the text (title, summary, type) and, optionally, only notes no agent has ever opened. */
+export function filterNotes(notes: BrainNote[], text: string, neverOpened: boolean): BrainNote[] {
+  const f = text.trim().toLowerCase()
+  return notes.filter((n) => (!f || `${n.title} ${n.summary} ${n.type}`.toLowerCase().includes(f)) && (!neverOpened || n.opened === 0))
+}
+
+/** A sorted copy. Notes never used sort as the oldest; ties keep the title order. */
+export function sortNotes(notes: BrainNote[], key: NoteSortKey, dir: NoteSortDir): BrainNote[] {
+  const sign = dir === 'asc' ? 1 : -1
+  const value = (n: BrainNote): number => (key === 'shown' ? n.shown : key === 'opened' ? n.opened : n.last_used ? Date.parse(n.last_used) || 0 : 0)
+  return [...notes].sort((a, b) => {
+    const byTitle = a.title.localeCompare(b.title)
+    if (key === 'title') return sign * byTitle
+    return sign * (value(a) - value(b)) || byTitle
+  })
+}

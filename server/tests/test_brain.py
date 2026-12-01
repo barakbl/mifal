@@ -510,3 +510,38 @@ def test_lint_flags_notes_outside_the_layout_and_ignores_links_in_the_log(vault:
     assert "old-name" not in problems
     _e, found, _s = librarian.plan(vault, REPO, "lint")  # the librarian of any repo is asked to move it
     assert any("outside the vault layout" in p for p in found)
+
+
+def test_librarian_starts_no_agent_when_the_digest_qualified_nothing(
+    vault: Vault, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mifal.runtime import learning_gate
+
+    monkeypatch.setattr(learning_gate, "enabled", lambda home: True)
+
+    class Boom(FakeAgentRunner):
+        async def run(self, req, on_trace):  # type: ignore[no-untyped-def]
+            raise AssertionError("no agent must run")
+
+    vault.write_raw("run", "run 1", "## Steps\n- Coder ok\n\n## Candidates waiting\n- x - waiting", repo=REPO, stem="r1")
+    env = make_env(tmp_path, Boom())
+    res = asyncio.run(librarian.run_librarian(env, REPO))  # type: ignore[arg-type]
+    assert res.status == "skipped" and res.detail == "nothing qualified"
+    assert vault.waiting(REPO) == []  # marked ingested
+    log_md = (vault.worktree / "log.md").read_text()
+    assert f"ingest {REPO}: 1 raw entries, nothing qualified" in log_md
+    assert asyncio.run(librarian.run_librarian(env, REPO)).status == "skipped"  # type: ignore[arg-type]
+
+
+def test_librarian_still_runs_for_a_qualified_learning_or_other_kinds(
+    vault: Vault, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mifal.runtime import learning_gate
+
+    monkeypatch.setattr(learning_gate, "enabled", lambda home: True)
+    vault.write_raw("run", "run 1", "## Proposed learnings\n### A fact (gotcha)\nTrigger: failure.", repo=REPO, stem="r1")
+    res = asyncio.run(librarian.run_librarian(make_env(tmp_path), REPO))  # type: ignore[arg-type]
+    assert res.status == "updated"
+    assert not librarian.nothing_qualified([])
+    vault.write_raw("feedback", "no", "not that", repo=REPO, stem="f1")
+    assert not librarian.nothing_qualified(vault.waiting(REPO))

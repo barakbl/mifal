@@ -244,6 +244,51 @@ describe('Knowledge page: the notes', () => {
     expect(screen.getByText(/No note matches/)).toBeInTheDocument()
   })
 
+  describe('use by agents', () => {
+    const used = [
+      bnote({ id: 'a', title: 'Alpha', shown: 5, opened: 0, last_used: null }),
+      bnote({ id: 'b', title: 'Bravo', shown: 2, opened: 4, last_used: new Date(Date.now() - 3 * 3600_000).toISOString() }),
+      bnote({ id: 'c', title: 'Charlie', shown: 9, opened: 1, last_used: new Date(Date.now() - 2 * 86400_000).toISOString() }),
+    ]
+    const order = () => within(screen.getByRole('list', { name: 'Notes' })).getAllByRole('listitem').map((li) => li.getAttribute('data-testid'))
+
+    it('shows Shown, Opened and Last used for each note', async () => {
+      renderPage(view([], { notes: used }))
+      const b = await screen.findByTestId('note-b')
+      expect(within(b).getByTestId('use-shown')).toHaveTextContent('2')
+      expect(within(b).getByTestId('use-opened')).toHaveTextContent('4')
+      expect(within(b).getByTestId('use-last')).toHaveTextContent('3h ago')
+      expect(within(screen.getByTestId('note-a')).getByTestId('use-last')).toHaveTextContent('never')
+      // one block per row: on the phone it wraps under the title, from `sm` it is a column group
+      expect(within(b).getByTestId('note-use').className).toMatch(/basis-full/)
+    })
+
+    it('sorts by Shown, Opened and Last used, and flips the direction', async () => {
+      const user = userEvent.setup()
+      renderPage(view([], { notes: used }))
+      await screen.findByTestId('note-a')
+      expect(order()).toEqual(['note-a', 'note-b', 'note-c'])
+      await user.selectOptions(screen.getByTestId('note-sort'), 'shown')
+      expect(order()).toEqual(['note-c', 'note-a', 'note-b'])
+      await user.selectOptions(screen.getByTestId('note-sort'), 'opened')
+      expect(order()).toEqual(['note-b', 'note-c', 'note-a'])
+      await user.selectOptions(screen.getByTestId('note-sort'), 'last_used')
+      expect(order()).toEqual(['note-b', 'note-c', 'note-a'])
+      await user.click(screen.getByTestId('note-sort-dir'))
+      expect(order()).toEqual(['note-a', 'note-c', 'note-b'])
+    })
+
+    it('filters to the notes never opened', async () => {
+      const user = userEvent.setup()
+      renderPage(view([], { notes: used }))
+      await user.click(await screen.findByTestId('never-opened'))
+      expect(order()).toEqual(['note-a'])
+      expect(screen.getByTestId('never-opened')).toHaveAttribute('aria-pressed', 'true')
+      await user.type(screen.getByRole('searchbox', { name: 'Filter notes' }), 'zzz')
+      expect(screen.getByText(/No note matches/)).toBeInTheDocument()
+    })
+  })
+
   it('promotes team notes to CLAUDE.md through one pull request', async () => {
     const user = userEvent.setup()
     m.openClaudeMdPr.mockResolvedValue({ pr: { number: 7, url: 'u' }, items: ['Ship rules'] })

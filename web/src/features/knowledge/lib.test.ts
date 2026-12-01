@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { commandRows, explorePath, profileBadge, sha7 } from './lib'
-import { profile, profileView } from './testData'
+import type { BrainNote } from '@/lib/api/types'
+import { commandRows, explorePath, filterNotes, profileBadge, sha7, sortNotes } from './lib'
+import { bnote, profile, profileView } from './testData'
 
 describe('helpers', () => {
   it('explorePath uses the explore run', () => {
@@ -22,5 +23,32 @@ describe('helpers', () => {
   it('sha7', () => {
     expect(sha7('abcdef1234')).toBe('abcdef1')
     expect(sha7(null)).toBeNull()
+  })
+})
+
+describe('note list sort and filter', () => {
+  const n = (title: string, over: Partial<BrainNote>) => bnote({ id: title, title, ...over })
+  const a = n('A', { shown: 1, opened: 0, last_used: null })
+  const b = n('B', { shown: 3, opened: 2, last_used: '2026-11-30T10:00:00Z' })
+  const c = n('C', { shown: 3, opened: 1, last_used: '2026-12-01T10:00:00Z' })
+  const titles = (l: BrainNote[]) => l.map((x) => x.title).join('')
+
+  it('sorts by a number, with the title as the tie-break, and never-used notes oldest', () => {
+    expect(titles(sortNotes([c, a, b], 'shown', 'desc'))).toBe('BCA')
+    expect(titles(sortNotes([c, a, b], 'opened', 'asc'))).toBe('ACB')
+    expect(titles(sortNotes([b, a, c], 'last_used', 'desc'))).toBe('CBA')
+    expect(titles(sortNotes([c, a, b], 'title', 'desc'))).toBe('CBA')
+  })
+
+  it('does not change the input', () => {
+    const list = [c, a, b]
+    sortNotes(list, 'opened', 'desc')
+    expect(titles(list)).toBe('CAB')
+  })
+
+  it('filters by text and to never opened', () => {
+    expect(titles(filterNotes([a, b, c], '', true))).toBe('A')
+    expect(titles(filterNotes([a, b, c], 'b', false))).toBe('B')
+    expect(titles(filterNotes([a, b, c], '', false))).toBe('ABC')
   })
 })

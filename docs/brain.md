@@ -108,6 +108,8 @@ for lint, the problems. Tools: Read, Edit, Write, Glob, Grep; cwd is the vault w
 by the path guard); `raw/` is readable via `read_dirs`. `_hub.md` is capped at 1,500 words: one retry, then truncation.
 Everything it changed is redacted again before the commit. It may write only to `repos/<owner>/<name>/{gotchas,conventions,decisions}/`, `topics/`, the repo `_hub.md`, `index.md` and `log.md`; other files are sent back once, then removed before the commit (`brain.stray_notes` / `remove_strays`).
 
+When a digest has no learning that passed the gate, no agent starts (§11).
+
 ## 5. Sharing with Claude Code: the `mifal-brain` plugin
 
 `plugins/mifal-brain/`: a `brain` skill (navigate; `mifal brain search` before grep), a SessionStart hook (repo from the
@@ -210,8 +212,8 @@ note in the linking note's own `repos/<owner>/<name>/` folder, and is reported a
 
 `GET /api/repos/{repo}/brain` (view: pending diff, notes, waiting raw count, lint, `learning_stats`), `/pending`, `/notes`, `/search?q=`,
 `POST /approve`, `/reject`, `/update`. SSE event `brain`. The Knowledge page shows the pending diff with a
-checkbox per note (an unticked note takes a reason), an approve bar, the note list with stale/orphan markers and
-`obsidian://open?path=…` links; browsing happens in Obsidian.
+checkbox per note (an unticked note takes a reason), an approve bar, the note list with stale/orphan markers,
+Shown / Opened / Last used per note (§11) and `obsidian://open?path=…` links; browsing happens in Obsidian.
 
 ## 10. Migration
 
@@ -226,3 +228,39 @@ and the marker is written last, so a failed run is retried.
 Rollback: copy `.mifal/backups/knowledge-items-<time>/` back to `.mifal/knowledge/items/` and delete the
 `.mifal/.migrations/brain-inbox` marker. The raw entries already written stay in `raw/inbox` (the librarian ignores
 duplicates by id).
+
+## 11. Usage records: which notes agents use
+
+Every agent step that had a brain section in its prompt (the planner, coder, reviewers, research sub-agents and
+repairers) writes `brain.json` in its step folder when it ends, also when it failed. Fields:
+
+| Field | Meaning |
+|---|---|
+| `shown` | notes listed in the prompt's note menu, plus the repo's hub (`repos/<repo>/_hub`) |
+| `inlined` | notes put into the prompt after a failed check (the failure notes) |
+| `opened` | vault notes the agent read: a `Read`, or a Bash `cat`/`head`/`tail`/`sed`/… of a file in the vault, from `trace.jsonl`. `raw/`, `.index.db` and `.git` do not count |
+| `cited` | notes named in the step's final output as `[[id]]` or by their vault path; only notes that exist |
+| `searches` | real search commands |
+
+A note id is its path in the vault without `.md`. **A real search** is a Bash command line that runs
+`mifal brain search …` or `python -m mifal brain search …` (also behind `cd … &&`, a pipe or `uv run`). A tool input
+that only contains those words (an Edit, a grep, an `echo`) is not a search. The run digest's "Brain use" lines use the
+same rule.
+
+**Counters.** The repo's database (table `brain_note_use`) holds, per note, how many steps had it
+shown, inlined, opened and cited, and `last_used`. They are updated when a step ends (+1 per step and note). `last_used`
+is the last step that opened, cited or inlined the note; being shown does not count. The counters are derived data:
+`mifal brain rebuild-usage [--repo-dir <repo>]` recomputes them from the step folders alone (also done once, when the
+Knowledge page loads a repo that has no counters yet). A step folder with a trace but no `brain.json` (older runs)
+counts what the trace and `output.md` show (opened, cited), not shown or inlined. Rebuilding is also the way to fix
+drift, for example after deleting run folders.
+
+**Reading the Knowledge list.** Each note shows *Shown* (steps whose prompt listed it), *Opened* (steps that read the
+file) and *Last used*. Sort by Title, Shown, Opened or Last used (the arrow flips the direction); "Never opened"
+keeps the notes no agent has read. A note shown often and never opened is a candidate for rewording or removal. On the
+phone the three numbers sit under the title.
+
+**The librarian skips quiet digests.** With learning evidence on (toggle `mifal-153-brain-evidence`), when every waiting
+raw entry is a run digest without a "Proposed learnings" section, nothing passed the gate: no agent starts. The code
+appends `ingest <repo>: N raw entries, nothing qualified` to `log.md` on the pending branch and marks the entries
+ingested. Feedback and other entries, lint runs and runs with expired candidates still start the agent.

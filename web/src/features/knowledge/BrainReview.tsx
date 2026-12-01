@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangleIcon, CheckIcon, ExternalLinkIcon, LoaderCircleIcon, BotIcon, SparklesIcon, UnlinkIcon, ClockIcon, GitPullRequestIcon } from 'lucide-react'
+import { AlertTriangleIcon, ArrowDownIcon, ArrowUpIcon, CheckIcon, ExternalLinkIcon, LoaderCircleIcon, BotIcon, SparklesIcon, UnlinkIcon, ClockIcon, GitPullRequestIcon } from 'lucide-react'
 import { ABOVE_TAB_BAR } from '@/components/mobile-tab-bar'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import type { BrainNote, BrainPendingNote, BrainView, LearningStats } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
+import { formatRelative } from '@/lib/format-run'
 import { useBrain, useBrainActions } from './hooks'
+import { NOTE_SORT_LABEL, filterNotes, sortNotes, type NoteSortDir, type NoteSortKey } from './lib'
 
 const CHANGE_LABEL = { added: 'New', modified: 'Changed', deleted: 'Removed' } as const
 
@@ -254,6 +256,14 @@ function NoteRow({ note }: { note: BrainNote }) {
         </p>
         {note.summary && <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{note.summary}</p>}
       </div>
+      <dl
+        data-testid="note-use" aria-label="Use by agents"
+        className="order-last flex basis-full gap-x-4 text-xs tabular-nums text-muted-foreground sm:order-none sm:basis-auto sm:grid sm:grid-cols-[3.5rem_3.5rem_5rem] sm:gap-x-2 sm:text-right"
+      >
+        <div className="flex gap-1 sm:block"><dt className="sm:text-[11px]">Shown</dt><dd data-testid="use-shown" className="font-medium text-foreground">{note.shown}</dd></div>
+        <div className="flex gap-1 sm:block"><dt className="sm:text-[11px]">Opened</dt><dd data-testid="use-opened" className="font-medium text-foreground">{note.opened}</dd></div>
+        <div className="flex gap-1 sm:block"><dt className="sm:text-[11px]">Last used</dt><dd data-testid="use-last" className="font-medium text-foreground">{note.last_used ? formatRelative(note.last_used) : 'never'}</dd></div>
+      </dl>
       {note.obsidian_url && (
         <a href={note.obsidian_url} data-testid="open-obsidian" className="inline-flex items-center gap-1 text-xs font-medium underline underline-offset-2 max-md:min-h-11 max-md:items-center">
           Open in Obsidian <ExternalLinkIcon className="size-3" aria-hidden />
@@ -266,8 +276,10 @@ function NoteRow({ note }: { note: BrainNote }) {
 function Notes({ view }: { view: BrainView }) {
   const { promote } = useBrainActions()
   const [filter, setFilter] = useState('')
-  const f = filter.trim().toLowerCase()
-  const notes = useMemo(() => view.notes.filter((n) => !f || `${n.title} ${n.summary} ${n.type}`.toLowerCase().includes(f)), [view.notes, f])
+  const [sortKey, setSortKey] = useState<NoteSortKey>('title')
+  const [sortDir, setSortDir] = useState<NoteSortDir>('asc')
+  const [neverOpened, setNeverOpened] = useState(false)
+  const notes = useMemo(() => sortNotes(filterNotes(view.notes, filter, neverOpened), sortKey, sortDir), [view.notes, filter, neverOpened, sortKey, sortDir])
   const team = view.notes.filter((n) => n.team).length
   return (
     <section aria-labelledby="notes-title" data-testid="brain-notes">
@@ -282,6 +294,31 @@ function Notes({ view }: { view: BrainView }) {
           type="search" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter notes" aria-label="Filter notes"
           className="h-9 w-full rounded-lg border bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-56 max-md:h-11"
         />
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto" data-testid="note-controls">
+          <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            Sort by
+            <select
+              value={sortKey} aria-label="Sort notes by" data-testid="note-sort"
+              onChange={(e) => { const k = e.target.value as NoteSortKey; setSortKey(k); setSortDir(k === 'title' ? 'asc' : 'desc') }}
+              className="h-9 rounded-lg border bg-background px-2 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-11"
+            >
+              {(Object.keys(NOTE_SORT_LABEL) as NoteSortKey[]).map((k) => <option key={k} value={k}>{NOTE_SORT_LABEL[k]}</option>)}
+            </select>
+          </label>
+          <Button
+            type="button" size="sm" variant="outline" className="max-md:h-11" data-testid="note-sort-dir"
+            aria-label={sortDir === 'asc' ? 'Ascending, switch to descending' : 'Descending, switch to ascending'}
+            onClick={() => setSortDir(sortDir === 'asc' ? 'desc' : 'asc')}
+          >
+            {sortDir === 'asc' ? <ArrowUpIcon /> : <ArrowDownIcon />}
+          </Button>
+          <Button
+            type="button" size="sm" variant={neverOpened ? 'default' : 'outline'} className="max-md:h-11" aria-pressed={neverOpened}
+            onClick={() => setNeverOpened(!neverOpened)} data-testid="never-opened"
+          >
+            Never opened
+          </Button>
+        </div>
       </div>
       {view.notes.length === 0 ? (
         <div data-testid="empty-notes" className="flex flex-col items-center rounded-xl border border-dashed bg-card/50 px-6 py-12 text-center">
@@ -290,7 +327,7 @@ function Notes({ view }: { view: BrainView }) {
           <p className="mt-1 max-w-sm text-sm text-balance text-muted-foreground">After a run, the librarian turns what happened into linked notes. You approve them here before agents can read them.</p>
         </div>
       ) : notes.length === 0 ? (
-        <p className="rounded-xl border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">No note matches “{filter}”.</p>
+        <p className="rounded-xl border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">{neverOpened && !filter.trim() ? 'Every note has been opened by an agent.' : `No note matches “${filter}”.`}</p>
       ) : (
         <ul className="divide-y rounded-xl border bg-card shadow-[var(--shadow-card)]" aria-label="Notes">
           {notes.map((n) => <NoteRow key={n.id} note={n} />)}
