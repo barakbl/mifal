@@ -90,3 +90,32 @@ server refuses, the message shows on the row (`role="alert"`) and in a toast, an
 **Elsewhere.** The home page's top section shows the first five rows with a "See all (N)" link. The dashboard's "Needs
 you" panel is one line with the count and a link to the Inbox. On phones rows use the full width and the action is a
 button at least 40 px high.
+
+**Home cards.** A repo's card shows the counts Ready, Running and Failed, and a second row with the three review states of
+`RepoCounts`: **Needs review**, **Merging** and **Merge failed**. "Merging" is not something that needs the owner, so it is
+not in the chip **Needs you: N** (the repo's items of this list) which names the kinds behind it ("1 merge failed · 2 need
+review"). **Brain: N waiting** (`knowledge_pending`) links to Knowledge. Chips show only above 0.
+
+## Outside the page
+
+Code: `web/src/features/attention/`. All of it reads the one `GET /api/attention` query and works in any tab of the app.
+
+- **Tab title.** The count is a prefix of every page title: "(3) #198 Run tests · mifal". No prefix at 0. It follows the
+  `attention` event without a reload.
+- **Favicon.** A red dot on the logo while the count is above 0.
+- **Browser notifications.** A switch in Global Settings, **off by default**, stored in this browser (`localStorage`;
+  permission is per browser too). Turning it on asks the browser for permission. If it is refused the switch stays off and
+  the page says what to do (the lock icon in the address bar, Notifications: Allow). If the browser has no `Notification`
+  (an address that is neither localhost nor https), the switch is disabled and says so.
+  - A new item of the kinds `question`, `environment`, `merge_failed`, `run_failed` and `needs_review` raises one
+    notification: the title is the repo and ticket ("Widgets #12"), the body is the item's `summary`. `brain`, `prod` and
+    `setup` items raise none.
+  - **One per item `id`**, also with several tabs open and after a reload: the first tab to see an id takes it (a Web Lock
+    around a `localStorage` record of the ids, kept 7 days). Turning the switch on does not announce what already waited.
+  - **Not while you are looking at it.** Each visible, focused tab records its route; an item is skipped when such a tab
+    shows its `link` or the Inbox.
+  - A click focuses the tab and opens the item's `link`.
+
+**Limits.** There is no service worker and no push: **a mifal tab must be open** (any page, any repo) for a notification to
+be raised, and the browser may throttle a tab it put to sleep. Without a tab, Telegram (#241) is the way to hear about it.
+No sounds and no quiet hours.

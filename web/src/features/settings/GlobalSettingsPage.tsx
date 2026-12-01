@@ -25,6 +25,7 @@ import {
 } from './forms'
 import { FormSkeleton, LoadError, PageHeader, SaveBar, SectionCard, SectionNav, useScrollSpy } from './layout'
 import { EffortRow, LearnRow, MergeManagerRow, ModelRow, NumRow, PauseDeploysRow, SelfUpdateRow, TextRow } from './rows'
+import { NotificationsSection } from './NotificationsSection'
 import { WorkflowTypesSection } from './WorkflowTypesSection'
 import { usePageTitle } from '@/hooks/use-page-title'
 
@@ -32,6 +33,7 @@ const SECTIONS = [
   { id: 'repos', label: 'Repos' },
   { id: 'types', label: 'Workflow types' },
   { id: 'defaults', label: 'Defaults' },
+  { id: 'notifications', label: 'Notifications' },
   { id: 'chat', label: 'Chat' },
   { id: 'health', label: 'Machine health' },
 ] as const
@@ -210,6 +212,7 @@ function DefaultsForm({ data, children }: { data: GlobalSettings; children?: Rea
             <TextRow name="host" label="Host" testId="settings-host" values={values} set={set} errors={errors} help="Address mifal ui listens on. Applies after a restart." />
             <TextRow name="port" label="Port" testId="settings-port" values={values} set={set} errors={errors} help="Port mifal ui listens on. Applies after a restart." />
           </SectionCard>
+          <NotificationsSection />
           <ChatSection values={values} set={set} />
           <DoctorPanel id="health" title="Machine health" description="What mifal needs on this machine, whatever the repo." queryKey={qk.machineDoctor} queryFn={api.getMachineDoctor} />
         </div>
