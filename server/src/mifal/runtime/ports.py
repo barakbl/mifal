@@ -305,6 +305,7 @@ class FakeGitHubState(BaseModel):
     run_reports: dict[str, str] = Field(default_factory=dict)  # "<run id>/<artifact>" -> report text
     run_logs: dict[str, str] = Field(default_factory=dict)  # str(run id) -> failed jobs' log
     reruns: list[int] = Field(default_factory=list)  # run ids passed to rerun_failed_jobs
+    rerun_error: str | None = None  # the next rerun_failed_jobs raises GitHubError(this), once
     blocked_by: dict[int, list[int]] = Field(default_factory=dict)  # issue number -> blocker numbers (same repo)
     sub_issues: dict[int, list[int]] = Field(default_factory=dict)  # umbrella number -> sub-issue numbers, in order
     #: skills library: commit sha -> {path: text}; `refs` maps a branch or tag to a commit sha; `modes` overrides a

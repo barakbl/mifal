@@ -75,6 +75,17 @@ def _state(engine: Any, number: int, head: str) -> dict[str, Any]:
     return st
 
 
+def rerun_available(engine: Any, number: int, head: str) -> bool:
+    """The failed jobs of `head` were not rerun yet (a rerun is left)."""
+    return _state(engine, number, head)["rerun"] < RERUN_LIMIT
+
+
+def _already_running(exc: GitHubError) -> bool:
+    """GitHub's 403 "This workflow is already running" on a rerun: the run has not completed yet."""
+    text = str(exc).lower()
+    return "403" in text and "already running" in text
+
+
 def _save_state(engine: Any, number: int, st: dict[str, Any]) -> None:
     with mm._store_lock:
         raw = mm.get_setting(engine, STATE_KEY, {})
@@ -304,8 +315,9 @@ class CiRecovery:
 
     # ---- the failed checks ----------------------------------------------------------------
 
-    async def on_failed(self, pr: GhPr, head: str, detail: str, auto: bool) -> bool:
-        """The required checks failed on `head`. True: failed jobs were rerun, keep waiting. Raises `CiFailure`."""
+    async def on_failed(self, pr: GhPr, head: str, detail: str, auto: bool) -> str:
+        """The required checks failed on `head`. "rerun": failed jobs were rerun, keep waiting. "wait": other jobs of the
+        run still run (or GitHub says the run is already running), nothing is rerun yet. Raises `CiFailure`."""
         scan = await self.scan(head)
         st = _state(self.engine, self.number, head)
         self.s.ci = {"test_ids": scan.failed, "job": scan.job, "run_url": scan.run_url, "excerpt": scan.excerpt,
@@ -314,16 +326,25 @@ class CiRecovery:
             if not auto or scan.run_id is None or st["rerun"] >= RERUN_LIMIT:
                 self.s.ci["triage"] = "failed, no test failures" + ("" if auto else " (automatic reruns are off)")
                 raise CiFailure("checks", detail)
+            others = mm.counted(await asyncio.to_thread(self.hub.list_checks, head))
+            if any(c.state == "pending" for c in others):  # GitHub refuses a rerun while the run still runs
+                self.s.ci["triage"] = "waiting for the other CI jobs before a rerun"
+                return "wait"
             st["rerun"] += 1
             _save_state(self.engine, self.number, st)
             try:
                 await asyncio.to_thread(self.hub.rerun_failed_jobs, scan.run_id)
             except GitHubError as exc:
+                if _already_running(exc):  # not a failure, and not a used rerun
+                    st["rerun"] -= 1
+                    _save_state(self.engine, self.number, st)
+                    self.s.ci["triage"] = "waiting for the other CI jobs before a rerun"
+                    return "wait"
                 raise CiFailure("checks", f"{detail} (rerunning the failed jobs failed: {exc})") from exc
             self.s.ci["triage"] = f"reran the failed jobs ({st['rerun']} of {RERUN_LIMIT})"
             self.s._step(f"Rerunning failed jobs ({st['rerun']} of {RERUN_LIMIT})", "running",
                          f"No test failed ({scan.job or 'a required check'}); the failed jobs run again.")
-            return True
+            return "rerun"
         ids = ", ".join(scan.failed[:10])
         selected = await self._selected(pr)
         mapped = [t for t in scan.failed if is_mapped(t, selected)]

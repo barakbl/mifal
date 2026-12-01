@@ -659,6 +659,8 @@ def run(
                 else:
                     outcome, _ = _decide(hub, engine, rules, card.number, card_run.pr.number, card_run.seq, level,
                                          card.author, project, bus, stage=True)
+                    if only is not None and outcome is not None and outcome.outcome == "checks":
+                        outcome = _retry_red_ci(hub, engine, rules, card.number, card_run.pr.number, outcome)
                     if red is not None and outcome is not None and outcome.outcome == "merging":
                         outcome = MergeOutcome(number=card.number, pr=card_run.pr.number, outcome="base_red",
                                                detail=f"Paused: main is red ({red.short_sha})")
@@ -701,6 +703,23 @@ def train_hold(runtime: Any, number: int) -> str | None:
     if others:
         return f"waiting for the train (#{others[0]} merging)"
     return None
+
+
+def _retry_red_ci(
+    hub: GitHub, engine: Engine, rules: MergeRules, number: int, pr_number: int, outcome: MergeOutcome,
+) -> MergeOutcome:
+    """Retry merge on a card whose CI is red: offer what CI recovery does (rerun the failed jobs) when a rerun is left,
+    by turning the outcome into `merging` (the caller queues the stage); otherwise keep the `checks` outcome and say
+    why nothing was offered."""
+    from . import merge_ci
+
+    if not rules.auto_ci_recovery:
+        return outcome
+    head = hub.get_pr(pr_number).head_sha
+    if not merge_ci.rerun_available(engine, number, head):
+        return outcome.model_copy(update={"detail": f"{outcome.detail} The failed jobs were already rerun on this commit."})
+    return MergeOutcome(number=number, pr=pr_number, outcome="merging",
+                        detail="CI failed: the failed jobs are rerun, then it merges when they pass.")
 
 
 def _waiting_went_red(engine: Engine, number: int, outcome: MergeOutcome) -> bool:
