@@ -1473,11 +1473,21 @@ class Runtime:
                     await self._relabel_failed(parked)
                 record.labels = parked.labels
         else:
+            never_started = not record.started_at
             self._end_unstarted(record, "cancelled", reason, status="cancelled")
-            if relabel:
+            # a run that never started leaves a closed ticket, and a queued feedback run's ticket, as they were
+            leave = never_started and (record.kind == "feedback" or self._issue_closed(number))
+            if relabel and not leave:
                 await self._relabel_failed(record)
         self._wake.set()
         return summarize(self.index.load(record.ticket, record.seq))
+
+    def _issue_closed(self, number: int | None) -> bool:
+        if number is None:
+            return False
+        with Session(self.engine) as s:
+            row = s.get(IssueRow, number)
+        return row is not None and row.state == "closed"
 
     async def retry_issue(
         self, number: int, mode: Literal["scratch", "resume"], from_seq: int | None = None,
