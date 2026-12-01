@@ -284,6 +284,12 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
             {card.merge_detail}
           </span>
         )}
+        {card.test_time_note && (
+          <span data-testid={`test-time-${card.number}`} className="text-[12px] leading-[1.35] break-words text-status-warn-text"
+            title="This PR adds more test time than the repo's budget. A warning only: the merge is not blocked.">
+            {card.test_time_note}
+          </span>
+        )}
         {mergeFailed && (card.merge_summary ?? card.merge_detail) && (
           <span
             data-testid={`merge-detail-${card.number}`}

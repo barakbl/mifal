@@ -66,6 +66,11 @@ fix ticket, and the last 10 occurrences (PR, head, CI run URL, date, how it was 
 **Flaky tests** panel on the repo's Logs page lists it: test, state, count, last seen, days in quarantine, fix ticket.
 The panel also shows **Seen in** for each test: CI, Local check or Repair. The panel is hidden while the registry is empty.
 
+The **Test time** panel sits right below it on the Logs page (`ci.md`, "Test time (server)"): how long the server tests
+take in CI on the base branch (the total over time, the slowest files, the files that grew most in 7 days, and the Run
+tests check's duration next to its timeout). Unlike the flaky panel it is always shown, with an empty state until CI has
+reported test times.
+
 - A new flaky test gets a raw brain note for the librarian, so agents learn that a red run of that test may not be the
   PR's fault.
 - A test that flakes again after its fix merged starts over (state `active`, count 0).

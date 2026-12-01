@@ -21,4 +21,19 @@ describe('MergeSection failure text', () => {
     expect(pre.className).toContain('max-h-60')
     expect(screen.getByTestId('merge-summary')).toHaveTextContent('Tests failed after rebase: 5 failed')
   })
+
+  it('shows "Adds 34 s of tests" with the new slow tests, and nothing without a warning', () => {
+    const base = {
+      n: 1, status: 'succeeded', pr: 5, head: 'abcdef012', category: null, cost_usd: 0, started_at: null, finished_at: null,
+      run_seq: 1, steps: [], resolve_dirs: [], tokens: { input: 0, output: 0, cache_read: 0, cache_write: 0 }, detail: '',
+    }
+    const stage = { ...base, test_time: { added_s: 34, budget_s: 20, slow: ['tests/test_a.py::test_heavy'] } } as unknown as MergeStageRecord
+    const { rerender } = render(<QueryClientProvider client={new QueryClient()}><MergeSection ticket="7" seq={1} stages={[stage]} /></QueryClientProvider>)
+    const line = screen.getByTestId('merge-test-time')
+    expect(line).toHaveTextContent('Adds 34 s of tests')
+    expect(line).toHaveTextContent('tests/test_a.py::test_heavy')
+    expect(line).toHaveTextContent('the merge is not blocked')
+    rerender(<QueryClientProvider client={new QueryClient()}><MergeSection ticket="7" seq={1} stages={[base as unknown as MergeStageRecord]} /></QueryClientProvider>)
+    expect(screen.queryByTestId('merge-test-time')).toBeNull()
+  })
 })

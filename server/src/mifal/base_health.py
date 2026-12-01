@@ -45,6 +45,11 @@ def _save(engine: Engine, data: dict[str, Any]) -> None:
 
 def read(hub: GitHub) -> BaseHealth:
     """The checks of the base branch's head. Raises GitHubError. `paused` is not decided here."""
+    return _read(hub)[0]
+
+
+def _read(hub: GitHub) -> tuple[BaseHealth, int | None]:
+    """`read`, and the workflow run of the head's checks whatever their state (the test times come from it)."""
     from . import merge_ci
 
     branch = hub.default_branch()
@@ -59,15 +64,17 @@ def read(hub: GitHub) -> BaseHealth:
         state = "green"
     else:
         state = "none"
-    run_id, url = merge_ci.run_id_of(checks) if state == "red" else (None, "")
+    any_run_id, any_url = merge_ci.run_id_of(checks)
+    run_id, url = (any_run_id, any_url) if state == "red" else (None, "")
     m = _RUN_URL.match(url)
-    return BaseHealth(sha=sha, short_sha=sha[:7], branch=branch, state=state, checks_failed=[c.name for c in failed],
-                      run_id=run_id, run_url=m.group(1) if m else url)
+    health = BaseHealth(sha=sha, short_sha=sha[:7], branch=branch, state=state, checks_failed=[c.name for c in failed],
+                        run_id=run_id, run_url=m.group(1) if m else url)
+    return health, any_run_id
 
 
 def evaluate(hub: GitHub, engine: Engine, rules: MergeRules) -> BaseHealth:
     """Read the base, save the snapshot, rerun once, and decide `paused`. Raises GitHubError."""
-    health = read(hub)
+    health, any_run_id = _read(hub)
     rerun_now = False
     with mm._store_lock:
         data = _load(engine)
@@ -86,6 +93,8 @@ def evaluate(hub: GitHub, engine: Engine, rules: MergeRules) -> BaseHealth:
             commits[health.sha] = mine
         data["snapshot"] = health.model_dump()
         _save(engine, data)
+    if health.state in ("green", "red") and any_run_id is not None:
+        record_test_times(hub, engine, health.sha, any_run_id)
     if rerun_now and health.run_id is not None:
         try:
             hub.rerun_failed_jobs(health.run_id)
@@ -95,6 +104,25 @@ def evaluate(hub: GitHub, engine: Engine, rules: MergeRules) -> BaseHealth:
             log.info("merge: main is red at %s (%s); reran the failed jobs once", health.short_sha,
                      ", ".join(health.checks_failed))
     return health
+
+
+def record_test_times(hub: GitHub, engine: Engine, sha: str, run_id: int) -> None:
+    """Store the test times of the finished CI run of the base head, once per commit (docs/ci.md, "Test time").
+    Never raises: a missing report, a bad one or a GitHub error is logged and merging goes on."""
+    from . import merge_ci, test_time
+    from .runtime import junit
+
+    try:
+        if test_time.recorded(engine, sha):
+            return
+        report = hub.run_report(run_id, merge_ci.TEST_REPORT)
+        if report is None:
+            return
+        test_time.record(engine, sha, junit.parse_times(report))
+    except (GitHubError, ValueError) as exc:
+        log.warning("merge: could not record the test times of %s: %s", sha[:7], exc)
+    except Exception:  # noqa: BLE001 - test times never pause or fail the merge manager
+        log.exception("merge: could not record the test times of %s", sha[:7])
 
 
 def paused(hub: GitHub, engine: Engine, rules: MergeRules) -> BaseHealth | None:

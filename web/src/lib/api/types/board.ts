@@ -132,6 +132,8 @@ export interface BoardCard {
   merge_state?: MergeOutcomeKind | null
   /** merge stage: what it is doing, or why it failed (shown next to the merge badge) */
   merge_detail?: string | null
+  /** "Adds 34 s of tests": the PR adds more test time than the repo's budget (a warning; the merge is not blocked) */
+  test_time_note?: string | null
   /** a failed stage's one-line summary (at most about 140 characters): what the card shows instead of the raw detail */
   merge_summary?: string | null
   /** the run that owns the card's merge stage: a merge-failed card opens it at its Merge section */

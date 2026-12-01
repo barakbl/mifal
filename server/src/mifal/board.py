@@ -404,6 +404,14 @@ def _merge_detail(stage: dict[str, Any] | None, state: str | None, train_text: s
     return wait_text(str(detail)) if state in ("merging", "pending") else str(detail)
 
 
+def _test_time_note(stage: dict[str, Any] | None) -> str | None:
+    """"Adds 34 s of tests" when the merge stage compared the PR's test times and found it over the budget."""
+    tt = stage.get("test_time") if stage else None
+    if not isinstance(tt, dict) or not isinstance(tt.get("added_s"), (int, float)):
+        return None
+    return f"Adds {max(0, round(tt['added_s']))} s of tests"
+
+
 _WAIT_CI = re.compile(r"^Waiting for (.+?) \(running (\d+)m\)")
 
 
@@ -617,6 +625,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
                 merge_reviewed=mark_matches_run(marks.get(issue.number), *_pr_and_seq(row)),
                 merge_state=card_state,  # type: ignore[arg-type]
                 merge_detail=_merge_detail(card_stage, card_state, train_text),
+                test_time_note=_test_time_note(card_stage),
                 merge_summary=_merge_summary(card_stage, card_state),
                 merge_run_seq=_merge_run_seq(card_stage, card_state),
                 verify=verify_card,
