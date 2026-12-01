@@ -9,6 +9,9 @@ from .agents import (
     Overlap, OverlapKind, PlannerNext, PlannerOutput, RepairFix, RepairOutput, ResearchFinding,
     ResearchItem, ResearchSource, RetroLearning, RetroOutput, Risk, ToggleDecision, VerdictOutput,
 )
+from .attention import (
+    AttentionAction, AttentionCounts, AttentionItem, AttentionKind, AttentionList,
+)
 from .board import (
     BatchItem, BlockerRef, Board, BoardCard, BranchStatus, CardReview, CardRun, CardVerify,
     CreateIssueRequest, CreateIssuesRequest, CreatedIssue, CreatedIssues, IssueComment, IssueDetail,
@@ -114,6 +117,7 @@ from .workflow import (
 __all__ = [
     "Activation", "ActivationError", "ActiveSkill", "AddRepoRequest", "AddRepoResult",
     "AgentDetail", "AgentNode", "AgentRole", "AgentSummary", "AnswerReviewRequest",
+    "AttentionAction", "AttentionCounts", "AttentionItem", "AttentionKind", "AttentionList",
     "ApplySkillUpdateRequest", "ApproveSkillRequest", "BRANCH_PATTERN", "BUILTIN_TYPES",
     "BaseHealth", "BaseHealthOverride", "BaselineRef", "BatchItem", "BlockerRef", "Board",
     "BoardCard", "BoardColumn", "BoardElement", "BoardOp", "BoardPayload", "BrainApproveRequest",

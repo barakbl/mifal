@@ -13,6 +13,7 @@ UI and engine for every local repo you register. Specs: [`docs/phase1.md`](docs/
 [`docs/self-update.md`](docs/self-update.md) (self-update: pull merged `main`, rebuild, restart when idle),
 [`docs/service.md`](docs/service.md) (run mifal in the background as a macOS launchd service, without --reload),
 [`docs/dashboard.md`](docs/dashboard.md) (the cross-repo dashboard: API and page),
+[`docs/attention.md`](docs/attention.md) (the attention list: everything that waits for the owner, one API),
 [`docs/navigation.md`](docs/navigation.md) (the header, the More menu, the phone tab bar and the palette: one nav definition),
 [`docs/chat.md`](docs/chat.md) (drive mifal from a Telegram chat; add other chat services),
 [`docs/research-workflow.md`](docs/research-workflow.md) (deep research: a planner, Einstein or Opus agents, a research document, no PR),

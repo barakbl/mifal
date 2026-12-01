@@ -1,0 +1,44 @@
+"""Schemas: the attention list (#238, docs/attention.md)."""
+
+from __future__ import annotations
+
+from typing import Literal
+from pydantic import BaseModel, Field
+
+AttentionKind = Literal[
+    "question", "environment", "merge_failed", "run_failed", "needs_review", "brain", "prod", "setup"
+]
+AttentionAction = Literal[
+    "answer", "fix_environment", "retry_merge", "retry_run", "mark_reviewed", "approve_brain", "fix_deploy", "fix_setup"
+]
+
+
+class AttentionItem(BaseModel):
+    """One thing that waits for the owner. The shape is shared by the inbox, the tab title and Telegram: keep it stable."""
+
+    #: stable while the cause lasts; a new cause (a new question, a new head) is a new id
+    id: str
+    kind: AttentionKind
+    repo: str
+    repo_name: str
+    workflow: str | None = None
+    issue_number: int | None = None
+    title: str = ""
+    run_seq: int | None = None
+    #: when it started to need the owner (None when unknown)
+    since: str | None = None
+    summary: str
+    action: AttentionAction
+    #: the route in the app
+    link: str
+
+
+class AttentionCounts(BaseModel):
+    total: int = 0
+    by_kind: dict[str, int] = Field(default_factory=dict)
+    by_repo: dict[str, int] = Field(default_factory=dict)
+
+
+class AttentionList(BaseModel):
+    items: list[AttentionItem] = Field(default_factory=list)
+    counts: AttentionCounts = Field(default_factory=AttentionCounts)

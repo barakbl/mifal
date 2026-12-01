@@ -203,6 +203,9 @@ class WorkflowCounts(BaseModel):
     running: int = 0
     failed: int = 0
     in_review: int = 0
+    needs_review: int = 0
+    merging: int = 0
+    merge_failed: int = 0
     done: int = 0
     review: int = 0  # phase 5: waiting in User review
 

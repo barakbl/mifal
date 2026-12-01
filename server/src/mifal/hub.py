@@ -18,12 +18,13 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, TypeVar
+from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 import yaml
 from sqlalchemy import Engine, delete, update
 from sqlmodel import Session, col, select
 
+from . import attention as attention_mod
 from . import toggles as toggles_mod
 from . import toggles_setup
 from .config import Project, load_project
@@ -43,6 +44,7 @@ from .schemas import (
     REPO_ID_RE,
     AddRepoRequest,
     AddRepoResult,
+    AttentionList,
     PathCompletion,
     PathEntry,
     PathInspection,
@@ -70,6 +72,10 @@ T = TypeVar("T")
 #: event loops whose default executor the hub already enlarged (once per loop)
 _sized_loops: weakref.WeakSet[asyncio.AbstractEventLoop] = weakref.WeakSet()
 HEALTH_INTERVAL_S = 30.0
+#: the events that can change the attention list; it is rebuilt a moment after the last of a burst, and on a slow tick
+ATTENTION_EVENTS = frozenset({"board", "run", "runtime", "repos", "workflows", "knowledge", "brain", "profile"})
+ATTENTION_POLL_S = 0.3  # how often the flag set by the events is looked at: a burst is one rebuild
+ATTENTION_TICK_S = 60.0
 #: phase 6: how often an owning runtime fetches its base branch and checks whether the setup files changed
 REVERIFY_INTERVAL_S = 15 * 60.0
 REVERIFY_FIRST_S = 30.0
@@ -271,6 +277,10 @@ class Hub:
         self._health_task: asyncio.Task[None] | None = None
         self._profile_task: asyncio.Task[None] | None = None
         self._toggles_task: asyncio.Task[None] | None = None
+        self._attention_task: asyncio.Task[None] | None = None
+        self._attention_dirty = False  # set by `_on_bus_event` from any thread
+        self._attention_silent = False
+        self._attention_sig: str | None = None  # signature of the last list the `attention` event announced
         self._started = False  # start() ran (and stop() did not): the hub opens every healthy repo
         self._open_errors: dict[str, str] = {}  # repo id -> why opening it failed (retried by the health loop)
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -516,11 +526,60 @@ class Hub:
             self._profile_task = asyncio.create_task(self._profile_loop(), name="mifal-hub-profile")
         if self._toggles_task is None:
             self._toggles_task = asyncio.create_task(self._toggles_loop(), name="mifal-hub-toggles")
+        if self._attention_task is None:
+            self._attention_task = asyncio.create_task(self._attention_loop(), name="mifal-hub-attention")
         self.bus.repos()
         await self.updater.finish_restart()
         self.updater.start()
         if self.mode == "ui":
             await self.chat.reload()
+
+    def attention(self, repo: str | None = None) -> AttentionList:
+        """What waits for the owner (docs/attention.md). Local state only: no GitHub call."""
+        return attention_mod.build(self, repo)
+
+    async def refresh_attention(self, silent: bool = False) -> bool:
+        """Rebuild the list and publish `attention` when it differs from the last one announced."""
+        try:
+            lst = await self._io(attention_mod.build, self)
+        except Exception:
+            log.exception("could not build the attention list")
+            return False
+        sig = attention_mod.signature(lst)
+        if sig == self._attention_sig:
+            return False
+        first = silent or self._attention_sig is None
+        self._attention_sig = sig
+        if not first:
+            self.bus.attention()
+        return not first
+
+    def _on_bus_event(self, event: dict[str, Any]) -> None:
+        """Runs on whichever thread publishes: only marks the list as possibly changed (it wakes no loop)."""
+        kind = event.get("type")
+        if kind in ATTENTION_EVENTS and not event.get("light"):
+            self._attention_dirty = True
+            if kind == "repos":
+                self._attention_silent = True  # clients refetch on `repos` anyway: a new baseline
+
+    async def _attention_loop(self) -> None:
+        """Rebuild after the events that can change the list (a burst is one rebuild); a slow tick catches changes
+        that publish none (the brain, the release log)."""
+        self.bus.listen(self._on_bus_event)
+        try:
+            await self.refresh_attention(silent=True)  # the baseline: the first change after start is announced
+            idle = 0.0
+            while True:
+                await asyncio.sleep(ATTENTION_POLL_S)
+                idle += ATTENTION_POLL_S
+                if not self._attention_dirty and idle < ATTENTION_TICK_S:
+                    continue
+                silent = self._attention_silent
+                self._attention_dirty = self._attention_silent = False
+                idle = 0.0
+                await self.refresh_attention(silent)
+        finally:
+            self.bus.unlisten(self._on_bus_event)
 
     async def _health_loop(self) -> None:
         while True:
@@ -535,11 +594,11 @@ class Hub:
         self._started = False
         await self.updater.stop()
         await self.chat.stop()
-        for task in (self._health_task, self._profile_task, self._toggles_task, self._kick):
+        for task in (self._health_task, self._profile_task, self._toggles_task, self._attention_task, self._kick):
             if task is not None:
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
-        self._health_task = self._profile_task = self._toggles_task = self._kick = None
+        self._health_task = self._profile_task = self._toggles_task = self._attention_task = self._kick = None
         async with self._lock:
             self._started = False
             for repo_id in list(self._contexts):
@@ -656,29 +715,31 @@ class Hub:
             active.append((meta, trigger_label(version.graph if version else None)))
         with Session(ctx.engine) as s:
             issues = list(
-                s.exec(select(IssueRow.number, IssueRow.state, IssueRow.labels_json, IssueRow.workflow_id)).all()
+                s.exec(
+                    select(IssueRow.number, IssueRow.state, IssueRow.labels_json, IssueRow.workflow_id, IssueRow.author)
+                ).all()
             )
             run_rows = s.exec(
                 select(
                     RunRow.issue_number, RunRow.seq, RunRow.status, RunRow.pr_number, RunRow.workflow_id,
-                    RunRow.started_at,
+                    RunRow.started_at, RunRow.risk_json,
                 ).where(
                     col(RunRow.issue_number).is_not(None), RunRow.kind != "verify"  # after the merge: not a task state
                 )
             ).all()
         # latest run per (issue, workflow); like the board, a claimed issue only counts runs of its own workflow
         # (or pre-workflow runs, workflow None): a run from before it was moved here is not this board's history
-        latest_by: dict[tuple[int, str | None], tuple[int, str, int | None]] = {}
-        for number, seq, status, pr, wid, started_at in run_rows:
+        latest_by: dict[tuple[int, str | None], tuple[int, str, int | None, str | None]] = {}
+        for number, seq, status, pr, wid, started_at, risk_json in run_rows:
             if number is None:
                 continue
             key = (number, wid)
             if is_review_run(status, started_at):  # the board's Review column rule (waiting or continuing)
                 status = "waiting"
             if key not in latest_by or seq > latest_by[key][0]:
-                latest_by[key] = (seq, status, pr)
+                latest_by[key] = (seq, status, pr, risk_json)
 
-        def latest_of(number: int, claim: str) -> tuple[int, str, int | None] | None:
+        def latest_of(number: int, claim: str) -> tuple[int, str, int | None, str | None] | None:
             runs = [r for r in (latest_by.get((number, claim)), latest_by.get((number, None))) if r is not None]
             return max(runs, key=lambda r: r[0]) if runs else None
         per = {
@@ -689,7 +750,8 @@ class Hub:
         filters = {m.id: set(m.filter_labels) for m, _ in active}
         unclaimed_backlog = 0
         claimed_backlog = dict.fromkeys(per, 0)
-        for number, state, labels_json, claim in issues:
+        merge_view = attention_mod.MergeView(ctx)  # read once per repo, not per issue
+        for number, state, labels_json, claim, author in issues:
             try:
                 labels = json.loads(labels_json)
             except ValueError:
@@ -717,6 +779,8 @@ class Hub:
             elif run is not None:
                 if status == "succeeded":
                     if run[2] is not None and state == "open":
+                        bucket = attention_mod.classify_open_pr(merge_view, number, run[0], run[2], run[3], author, claim)
+                        setattr(c, bucket, getattr(c, bucket) + 1)
                         c.in_review += 1
                     else:
                         c.done += 1
@@ -731,6 +795,9 @@ class Hub:
             total.running += c.running
             total.failed += c.failed
             total.in_review += c.in_review
+            total.needs_review += c.needs_review
+            total.merging += c.merging
+            total.merge_failed += c.merge_failed
             total.review += c.review
             total.done += c.done
         return total, list(per.values())
@@ -742,7 +809,7 @@ class Hub:
         records.sort(key=lambda r: (r.created_at, r.seq), reverse=True)
         return [summarize(r) for r in records[:5]]
 
-    def _summary(self, row: RepoRow) -> RepoSummary:
+    def _summary(self, row: RepoRow, attention_by_repo: dict[str, int] | None = None) -> RepoSummary:
         state, detail = self._state_of(row)
         out = RepoSummary(
             id=row.id, name=row.name, path=row.path, github=row.github, position=row.position,
@@ -756,6 +823,9 @@ class Hub:
             out.counts, out.workflows = self._counts(ctx)
             out.live = self._live(ctx)
             out.knowledge_pending = self._brain_pending(ctx, out.github)
+            if attention_by_repo is None:
+                attention_by_repo = attention_mod.build(self, row.id).counts.by_repo
+            out.attention = attention_by_repo.get(row.id, 0)
         except Exception:
             log.exception("could not summarize repo %s", row.id, extra={"repo": row.id})
         if ctx.runtime is not None:
@@ -773,8 +843,13 @@ class Hub:
     def summaries(self) -> RepoList:
         rows = self._rows()
         last = get_last_repo(self.home)
+        try:  # one pass for every repo: the list stays cheap
+            by_repo = attention_mod.build(self).counts.by_repo
+        except Exception:
+            log.exception("could not build the attention list")
+            by_repo = {}
         return RepoList(
-            repos=[self._summary(r) for r in rows],
+            repos=[self._summary(r, by_repo) for r in rows],
             last_repo=last if last in {r.id for r in rows} else None,
             running_total=self.slots.running(),
             max_concurrent_total=self.slots.total(),

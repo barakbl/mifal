@@ -150,8 +150,11 @@ export interface RepoCounts {
   ready: number
   running: number
   failed: number
-  /** done with an open PR */
+  /** done with an open PR: always needs_review + merging + merge_failed */
   in_review: number
+  needs_review?: number
+  merging?: number
+  merge_failed?: number
   done: number
   /** phase 5: waiting in User review */
   review: number
@@ -175,6 +178,8 @@ export interface RepoSummary {
   workflows: WorkflowCounts[]
   /** brain notes + raw entries waiting for review (nav badge) */
   knowledge_pending?: number
+  /** items of this repo in the attention list */
+  attention?: number
 }
 
 export interface RepoList {

@@ -66,8 +66,10 @@ A bad time, an unknown `tz` or an empty window gives `422`.
   filter applies to them; a `workflow` filter drops them, since a skill turn belongs to no workflow. They never count in
   `finished`, `succeeded`, `failed` or `success_pct`, and they are not lanes.
 - **by_role** sums the steps of the runs in the returned lanes (so it follows `limit`); **by_repo** and **by_board** sum the
-  runs counted in the window. **failure_reasons** ranks `error_reason` of failed runs by count. **attention** lists
-  waiting, failed and interrupted runs, newest first (at most 20).
+  runs counted in the window. **failure_reasons** ranks `error_reason` of failed runs by count. **attention** is the task items
+  of the attention list ([attention.md](attention.md)) for the selected repos, newest first (at most 20): questions,
+  environment problems, the latest failed or interrupted run of a ticket, failed merges and PRs that wait for a review
+  mark. A failure that a later run replaced is not listed. The time window does not filter it: it is what waits now.
 
 ## Live updates
 

@@ -403,6 +403,39 @@ def _titles(ctx: RepoContext, numbers: set[int]) -> dict[int, tuple[str, str]]:
     return {n: (t, u) for n, t, u in rows}
 
 
+#: attention kinds that are about a task and show in "Needs you" (docs/attention.md)
+_NEEDS_YOU_KINDS = ("question", "environment", "run_failed", "merge_failed", "needs_review")
+
+
+def _attention_rows(hub: Hub, contexts: list[RepoContext]) -> list[DashAttention]:
+    """"Needs you": the attention list's task items of these repos, newest first. A failure that a later run replaced
+    is not in the list, and the list is "now": the time window does not filter it."""
+    items = [i for c in contexts for i in hub.attention(c.id).items if i.kind in _NEEDS_YOU_KINDS]
+    items.sort(key=lambda i: (i.since or "", i.id), reverse=True)
+    items = items[:ATTENTION_LIMIT]
+    by_ctx = {c.id: c for c in contexts}
+    status_of: dict[tuple[str, int], str] = {}
+    for repo_id in {i.repo for i in items if i.kind == "run_failed"}:
+        with Session(by_ctx[repo_id].engine) as s:
+            for number, seq, status in s.exec(select(RunRow.issue_number, RunRow.seq, RunRow.status).where(
+                col(RunRow.issue_number).in_({i.issue_number for i in items if i.repo == repo_id and i.issue_number}),
+            )).all():
+                status_of[(repo_id, number, seq)] = status  # type: ignore[index]
+    out: list[DashAttention] = []
+    for i in items:
+        failed = i.kind in ("run_failed", "merge_failed")
+        status = status_of.get((i.repo, i.issue_number, i.run_seq), "failed") if i.kind == "run_failed" else (
+            "failed" if failed else "waiting"
+        )
+        out.append(DashAttention(
+            repo=i.repo, repo_name=i.repo_name, ticket=str(i.issue_number), seq=i.run_seq or 0,
+            issue_number=i.issue_number, title=i.title, status=status,  # type: ignore[arg-type]
+            reason=None if i.kind == "question" else i.summary,
+            at=i.since or iso(datetime.now(timezone.utc)), kind=i.kind, link=i.link,
+        ))
+    return out
+
+
 def build_dashboard(hub: Hub, q: DashQuery) -> DashboardResponse:
     window = q.to - q.from_
     prev_from = q.from_ - window
@@ -584,32 +617,13 @@ def build_dashboard(hub: Hub, q: DashQuery) -> DashboardResponse:
                 row.count += 1
             row.cost_usd = round(row.cost_usd + u.cost_usd, 6)
 
-    attention: list[tuple[datetime, _Row]] = []
-    for r in rows:
-        run = r.run
-        if run.status == "waiting":
-            attention.append((r.start or q.from_, r))
-        elif run.status in ("failed", "interrupted") and r.activity is not None and q.from_ <= r.activity <= q.to:
-            attention.append((r.activity, r))
-    attention.sort(key=lambda t: t[0], reverse=True)
-    attention = attention[:ATTENTION_LIMIT]
-    att_titles = {
-        c.id: _titles(c, {r.run.issue_number for _, r in attention if r.repo.id == c.id and r.run.issue_number})
-        for c in contexts
-    }
+    attention = _attention_rows(hub, contexts)
     breakdowns = DashBreakdowns(
         by_role=sorted(by_role.values(), key=lambda b: -b.cost_usd),
         by_repo=sorted(by_repo.values(), key=lambda b: -b.cost_usd),
         by_board=sorted(by_board.values(), key=lambda b: -b.cost_usd),
         failure_reasons=[DashFailureReason(reason=k, count=v) for k, v in sorted(reasons.items(), key=lambda kv: (-kv[1], kv[0]))],
-        attention=[
-            DashAttention(
-                repo=r.repo.id, repo_name=r.repo.name, ticket=r.run.ticket, seq=r.run.seq,
-                issue_number=r.run.issue_number, title=att_titles[r.repo.id].get(r.run.issue_number or -1, ("", ""))[0],
-                status=r.run.status, reason=r.run.error_reason, at=iso(at),
-            )
-            for at, r in attention
-        ],
+        attention=attention,
     )
     return DashboardResponse(
         from_=iso(q.from_), to=iso(q.to), tz=q.tz_name, lanes=lanes, total_lanes=total_lanes,

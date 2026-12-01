@@ -182,6 +182,9 @@ export interface WorkflowCounts {
   running: number
   failed: number
   in_review: number
+  needs_review?: number
+  merging?: number
+  merge_failed?: number
   done: number
   /** phase 5: waiting in User review */
   review: number
