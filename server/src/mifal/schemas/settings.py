@@ -47,6 +47,8 @@ class RuntimeSettings(BaseModel):
     local_tests: Literal["everything", "near_change"] = "everything"
     #: days a finished run's worktree is kept before the cleanup removes it (docs/phase2.md §4)
     worktree_keep_days: int = Field(3, ge=0, le=365)
+    #: repo-relative globs of files a change should draw attention to ("Where to look"); empty by default
+    shared_files: list[str] = Field(default_factory=list)
 
 
 #: phase-2 RuntimeSettings defaults; a migrated `runtime:` key equal to one of these is dropped (inherits)
@@ -197,6 +199,8 @@ class RepoSettings(BaseModel):
     local_tests: Literal["everything", "near_change"] | None = None
     #: days to keep the worktree of a finished run; None = the default, 3
     worktree_keep_days: int | None = Field(None, ge=0, le=365)
+    #: files shared across the repo (globs); a change to one is listed under "Where to look"
+    shared_files: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(default_factory=list, max_length=100)
 
 
 class RepoSettingsView(BaseModel):

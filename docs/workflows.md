@@ -268,6 +268,29 @@ blocked by"). There is no body syntax and nothing is stored only in mifal. The C
   see above, and puts the ticket back in Ready) or *Go ahead*. A `touches_same_code` overlap only adds a note to the plan
   and the PR body ("May conflict with #N in `file`"). While both tickets are open, `BoardCard.overlaps` lists the
   numbers and the card shows an **overlaps #N** badge (on both cards).
+- **Where to look (issue #249).** The first thing a person needs in an agent's PR is where to look.
+  - **Planner output.** `PlannerOutput.files` (optional, a list of paths or globs): what the plan expects to change.
+    A directory covers what is under it, `**` crosses folders, a glob without a slash (`*.md`) matches the file name
+    anywhere. `null` means the plan named no files. The runtime's part of the Planner brief asks for it, so repos whose
+    agent files were seeded earlier get the request too.
+  - **Coder output.** The Coder's final answer may end with a fenced block `mifal-handoff` holding JSON
+    `{"deviations": [...], "unsure": [...]}`: what it did differently from the plan (and why), and what it could not
+    check or is not confident about. Both lists are optional. No block, bad JSON, a wrong shape or an empty block
+    is not an error: the step succeeds, nothing is stored (`StepRecord.handoff` stays null) and the text stays in
+    `output.md`. Lists are capped (12 entries of 400 characters). The brief's step contract asks for the block.
+  - **Computed by the runtime** (no agent), from `git diff --name-status` of the whole run against the base, after
+    every Coder step and again before delivery, into `RunRecord.where_to_look`: `outside_plan` (changed files that
+    `files` does not cover; `null` when the plan named no files), `shared` (CI workflows, dependency manifests,
+    lockfiles, and the globs of the repo setting `runtime.shared_files`, empty by default; set it in `config.yaml`),
+    `tests_removed` (deleted or renamed test files), `rounds` (each Coder round's deviations and open points with the
+    round number), `file_steps` (the latest Coder step whose diff shows each listed file). Records from before the
+    field load with `where_to_look` null and show no block.
+  - **Shown** at the top of the run page, above the timeline (each file opens the Diff tab of the Coder step with that
+    file expanded), at the top of the PR text between `<!-- mifal:where-to-look -->` markers, and in the reviewers'
+    brief after the shared part (never inside it, so the cache-shared prefix is the same for every reviewer). A run
+    inside its plan with nothing else shows one line: "The change stays inside the plan." When the plan named no files
+    it says so instead. A later round rebuilds the block for the whole run; when the PR is open, only the text between
+    the markers is replaced (`GhPort.update_pr_body`), so edits to the rest of the PR survive.
 - **Fake GitHub.** `FakeGitHubState.blocked_by` (`{issue: [blocker numbers]}`, same repo only) and
   `FakeGitHub.set_blockers(n, [..])`; `scripts/dev.sh --fake` seeds issue #7 blocked by #1.
 

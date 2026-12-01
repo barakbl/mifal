@@ -192,6 +192,8 @@ class PlannerOutput(BaseModel):
     migration: bool = False  # the change has a schema or data migration (needs a downgrade and a rollback plan)
     migration_reason: str = Field("", max_length=300)  # one line: which migration
     overlaps: list[Overlap] = Field(default_factory=list)  # tickets in flight that overlap this one (issue #206)
+    #: issue #249: the paths or globs the plan expects to change; None = the plan named no files
+    files: list[str] | None = None
 
 
 class ResearchSource(BaseModel):

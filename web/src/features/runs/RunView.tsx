@@ -17,6 +17,7 @@ import { RunChat } from './RunChat'
 import { ResearchDocument } from './ResearchDocument'
 import { RunHeader } from './RunHeader'
 import { StackStrip } from './StackStrip'
+import { WhereToLook } from './WhereToLook'
 import { Timeline } from './Timeline'
 
 export function RunSkeleton() {
@@ -151,6 +152,7 @@ function RunViewInner({ ticket, seq, onSelectSeq }: RunViewProps) {
     <div className="@container space-y-5" data-testid="run-view" data-run-status={r.status}>
       <RunHeader detail={detail} runs={runs.data ?? []} onSelectSeq={onSelectSeq} onGotoStep={goto} />
       <StackStrip stack={detail.stack} ticket={ticket} />
+      <WhereToLook block={r.where_to_look} onGotoStep={goto} />
       {isResearch && <ResearchDocument ticket={ticket} seq={seq} />}
       {r.kind !== 'explore' && <RunChat ticket={ticket} seq={seq} onSelectSeq={onSelectSeq} research={isResearch} />}
       <FlowStrip columns={flow} status={r.status} onSelect={goto} stages={stages} onStage={gotoStage} />

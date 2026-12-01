@@ -135,6 +135,8 @@ export interface RepoSettings {
   local_tests?: 'everything' | 'near_change' | null
   /** null = inherit (3 days) */
   worktree_keep_days?: number | null
+  /** issue #249: globs of shared files a change should draw attention to */
+  shared_files?: string[]
 }
 
 export interface RepoSettingsView {

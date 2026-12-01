@@ -142,7 +142,7 @@ def test_plan_cap_and_overall_truncation(project: Project, tmp_path: Path) -> No
     p2 = build_brief(ctx).prompt
     assert len(p2.encode()) <= brief_mod.MAX_PROMPT_BYTES + 200
     assert "details omitted" in p2  # oldest progress shortened first
-    assert p2.rstrip().endswith("then summarise what you did.")
+    assert "then summarise what you did." in p2 and p2.rstrip().endswith("Either list may be empty.")  # the step contract survives
 
 
 # ---- reviewers get the change itself (run 183: four reviews stopped at `git diff --stat`) --------------------

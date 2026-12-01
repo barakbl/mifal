@@ -17,6 +17,7 @@ from .paths import OUTPUT_MD, VERDICT_JSON, RuntimePaths, issue_branch
 from .ports import Git, GitError, GitHub, GitHubError
 from .roles import PLAN_MIN, is_stub
 from .status_comment import fmt_duration
+from .where_to_look import render_markdown, replace_block
 
 T = TypeVar("T")
 
@@ -302,6 +303,8 @@ def pr_body(env: DeliverEnv, record: RunRecord, stacked_on_pr: int | None = None
     out = [f"Closes #{n}", ""]
     if stacked_on_pr is not None:
         out += [f"Stacked on #{stacked_on_pr}", ""]
+    if record.where_to_look is not None:
+        out.append(render_markdown(record.where_to_look))
     out += _open_findings(env, record)
     out += risk_section(record.risk_diff, record.risk)
     plan = _plan(env, record)
@@ -416,6 +419,14 @@ async def deliver(env: DeliverEnv, record: RunRecord, issue_title: str) -> Deliv
     existing = await _call(gh.find_pr, branch)
     if existing is not None and existing.state == "open":
         env.emit("info", f"Reusing open PR #{existing.number}")
+        if record.where_to_look is not None:
+            # a later round may change the lists: only the marked block is replaced, the person's edits stay
+            body = replace_block(existing.body, render_markdown(record.where_to_look))
+            if body != existing.body:
+                try:
+                    await _call(gh.update_pr_body, existing.number, body)
+                except RunFailure as exc:
+                    env.emit("warning", f"Could not refresh the Where to look block of PR #{existing.number}: {exc}")
         if previous is not None and previous != head and not await _call(git.is_ancestor, previous, head, worktree):
             # the push replaced the PR's head with a commit that does not build on it: never merged on risk alone
             kept = record.replaced.ref if record.replaced is not None and record.replaced.old_head == previous else None

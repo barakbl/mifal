@@ -271,6 +271,48 @@ class StepRecord(BaseModel):
     approved_round: int | None = None
     #: #213: HEAD when a reviewer step ran (or, for a kept approval, when its approval was given)
     reviewed_sha: str | None = None
+    #: #249: a Coder step's handover; None = it gave none (or a broken block)
+    handoff: Handoff | None = None
+
+
+class Handoff(BaseModel):
+    """The Coder's optional handover (issue #249): what it did differently from the plan and what it is unsure about."""
+
+    deviations: list[str] = Field(default_factory=list)
+    unsure: list[str] = Field(default_factory=list)
+
+
+class TestChange(BaseModel):
+    """A deleted (`D`) or renamed (`R`) test file."""
+
+    __test__ = False  # not a pytest class
+
+    path: str
+    status: Literal["D", "R"]
+    old_path: str | None = None
+
+
+class RoundNotes(BaseModel):
+    """The Coder's handover of one round."""
+
+    round: int
+    step: str  # step id
+    deviations: list[str] = Field(default_factory=list)
+    unsure: list[str] = Field(default_factory=list)
+
+
+class WhereToLook(BaseModel):
+    """`RunRecord.where_to_look` (issue #249): where a reviewer should look first, for the whole run."""
+
+    #: files changed that the plan's `files` does not cover; None = the plan named no files
+    outside_plan: list[str] | None = None
+    shared: list[str] = Field(default_factory=list)
+    tests_removed: list[TestChange] = Field(default_factory=list)
+    rounds: list[RoundNotes] = Field(default_factory=list)
+    #: the Coder step whose Diff tab the file links open when a file has no entry in `file_steps`
+    diff_step: str | None = None
+    #: file -> the latest Coder step whose diff touches it (that step's Diff tab shows the file)
+    file_steps: dict[str, str] = Field(default_factory=dict)
 
 
 class Activation(BaseModel):
@@ -390,6 +432,8 @@ class RunRecord(BaseModel):
     #: the branch this run reset held an open PR; the old head is kept at `replaced.ref`
     #: (filled by the start of the run, completed by the delivery when the push replaced the PR head)
     replaced: ReplacedPr | None = None
+    #: #249: where to look first in this run's change; None in records from before (no block is shown)
+    where_to_look: WhereToLook | None = None
 
     @model_validator(mode="before")
     @classmethod

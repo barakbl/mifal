@@ -60,6 +60,22 @@ export interface StepFiles {
   smoke?: string | null
 }
 
+/** issue #249: the Coder's handover, and where a reviewer should look first */
+export interface Handoff { deviations: string[]; unsure: string[] }
+export interface TestChange { path: string; status: 'D' | 'R'; old_path: string | null }
+export interface RoundNotes { round: number; step: string; deviations: string[]; unsure: string[] }
+export interface WhereToLook {
+  /** files changed that the plan's `files` does not cover; null = the plan named no files */
+  outside_plan: string[] | null
+  shared: string[]
+  tests_removed: TestChange[]
+  rounds: RoundNotes[]
+  /** the Coder step whose Diff tab the file links open */
+  diff_step: string | null
+  /** file -> the latest Coder step whose Diff tab shows it */
+  file_steps?: Record<string, string>
+}
+
 export interface StepRecord {
   schema_version: 1
   id: string // "04-coder"
@@ -99,6 +115,8 @@ export interface StepRecord {
   verdict: Verdict | null
   findings: FindingCounts | null // reviewer steps
   commit: string | null
+  /** issue #249: a Coder step's handover (absent or null = it gave none) */
+  handoff?: Handoff | null
   check_run_id: number | null
   error: RunError | null
   files: StepFiles
@@ -173,6 +191,8 @@ export interface RunRecord {
   retro?: RetroRecord | null
   /** `verify` runs only (docs/prod.md) */
   verify?: VerifyInfo | null
+  /** issue #249: absent or null in old records (no block is shown) */
+  where_to_look?: WhereToLook | null
 }
 
 export type RunEventType =

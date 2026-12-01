@@ -1,0 +1,211 @@
+"""Issue #249 "Where to look": the Coder's handover, and the lists the runtime computes from the run's diff.
+
+Everything here is pure: no agent, no git, no files. The executor feeds it the diff (`git diff --name-status`), the
+plan's `files` and the Coder steps; the PR text and the reviewers' brief render the result.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Iterable
+from pathlib import PurePosixPath
+
+from ..schemas.runs import Handoff, RoundNotes, StepRecord, TestChange, WhereToLook
+from .brief import _LOCKFILES
+
+#: the Coder's optional handover: a fenced block `mifal-handoff` holding {"deviations": [...], "unsure": [...]}
+_BLOCK_RE = re.compile(r"```mifal-handoff[ \t]*\r?\n(.*?)```", re.DOTALL)
+MAX_ITEMS = 12
+MAX_ITEM_CHARS = 400
+MAX_LISTED_FILES = 200
+
+MARK_START = "<!-- mifal:where-to-look -->"
+MARK_END = "<!-- /mifal:where-to-look -->"
+INSIDE_PLAN = "The change stays inside the plan."
+NO_PLAN_FILES = "The plan named no files, so changes cannot be checked against it."
+
+
+def _items(value: object) -> list[str] | None:
+    if value is None:
+        return []
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        return None
+    out = [" ".join(v.split())[:MAX_ITEM_CHARS] for v in value if v.strip()]
+    return out[:MAX_ITEMS]
+
+
+def parse_handoff(text: str) -> Handoff | None:
+    """The Coder's handover from its final answer, or None. Never raises: no block, bad JSON, a wrong shape or an
+    empty block all give None, and the text stays as it is (the block is then shown as plain text)."""
+    blocks = _BLOCK_RE.findall(text or "")
+    if not blocks:
+        return None
+    try:
+        data = json.loads(blocks[-1])
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    deviations, unsure = _items(data.get("deviations")), _items(data.get("unsure"))
+    if deviations is None or unsure is None or not (deviations or unsure):
+        return None
+    return Handoff(deviations=deviations, unsure=unsure)
+
+
+# ---- globs ---------------------------------------------------------------------------------
+
+
+def _glob_regex(pattern: str) -> re.Pattern[str]:
+    out, i = "", 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            out += "(?:.*/)?"
+            i += 3
+        elif pattern.startswith("**", i):
+            out += ".*"
+            i += 2
+        else:
+            c = pattern[i]
+            out += "[^/]*" if c == "*" else "[^/]" if c == "?" else re.escape(c)
+            i += 1
+    return re.compile(out)
+
+
+def _clean(pattern: str) -> str:
+    p = pattern.strip().strip("`").replace("\\", "/")
+    while p.startswith("./"):
+        p = p[2:]
+    return p.lstrip("/")
+
+
+def covers(patterns: Iterable[str], path: str) -> bool:
+    """Whether one of the paths or globs names `path`. A directory (with or without a trailing slash) covers what is
+    under it; a glob without a slash (`*.py`) matches the file name anywhere."""
+    ancestors = [str(p) for p in PurePosixPath(path).parents if str(p) != "."]
+    for raw in patterns:
+        pat = _clean(raw)
+        if not pat:
+            continue
+        if pat.endswith("/"):
+            if path.startswith(pat):
+                return True
+            continue
+        rx = _glob_regex(pat)
+        if rx.fullmatch(path) or any(rx.fullmatch(a) for a in ancestors):
+            return True
+        if "/" not in pat and ("*" in pat or "?" in pat) and rx.fullmatch(PurePosixPath(path).name):
+            return True
+    return False
+
+
+# ---- shared files and tests ------------------------------------------------------------------
+
+_CI_PREFIXES = (".github/workflows/", ".circleci/", ".buildkite/", ".gitlab/ci/")
+_CI_NAMES = frozenset({".gitlab-ci.yml", "Jenkinsfile", "azure-pipelines.yml", "bitbucket-pipelines.yml", ".travis.yml"})
+_MANIFESTS = frozenset({
+    "pyproject.toml", "setup.py", "setup.cfg", "Pipfile", "package.json", "Cargo.toml", "go.mod", "Gemfile",
+    "composer.json", "pom.xml", "build.gradle", "build.gradle.kts", "Package.swift", "mix.exs",
+})
+_REQUIREMENTS_RE = re.compile(r"^requirements[^/]*\.(?:txt|in)$")
+_TEST_DIRS = frozenset({"tests", "test", "__tests__", "e2e", "spec", "specs"})
+_TEST_NAME_RE = re.compile(r"^(?:test_.+|.+_test\.[A-Za-z]+|.+\.(?:test|spec)\.[A-Za-z]+)$")
+
+
+def is_shared(path: str, shared_globs: Iterable[str] = ()) -> bool:
+    name = PurePosixPath(path).name
+    return (
+        path.startswith(_CI_PREFIXES) or name in _CI_NAMES or name in _MANIFESTS or name in _LOCKFILES
+        or _REQUIREMENTS_RE.match(name) is not None or covers(shared_globs, path)
+    )
+
+
+def is_test_file(path: str) -> bool:
+    p = PurePosixPath(path)
+    return _TEST_NAME_RE.match(p.name) is not None or any(part in _TEST_DIRS for part in p.parts[:-1])
+
+
+# ---- the block -----------------------------------------------------------------------------
+
+
+_DIFF_HEADER_RE = re.compile(r"^diff --git a/.+ b/(.+)$", re.MULTILINE)
+
+
+def patch_files(patch: str) -> list[str]:
+    """The (new) paths a unified diff touches."""
+    return _DIFF_HEADER_RE.findall(patch or "")
+
+
+def build_where_to_look(
+    plan_files: list[str] | None, name_status: list[tuple[str, str, str | None]], shared_globs: Iterable[str],
+    rounds: list[RoundNotes], diff_step: str | None, file_steps: dict[str, str] | None = None,
+) -> WhereToLook:
+    """The block for the whole run: `name_status` is the run's diff against the base ((status, path, old path))."""
+    paths = [p for _, p, _ in name_status]
+    outside = None if plan_files is None else [p for p in paths if not covers(plan_files, p)][:MAX_LISTED_FILES]
+    shared = [p for p in paths if is_shared(p, shared_globs)][:MAX_LISTED_FILES]
+    removed = [
+        TestChange(path=p, status="D" if st == "D" else "R", old_path=old)
+        for st, p, old in name_status
+        if st in ("D", "R") and is_test_file(old or p)
+    ][:MAX_LISTED_FILES]
+    listed = set(outside or []) | set(shared) | {t.path for t in removed}
+    steps = {p: s for p, s in (file_steps or {}).items() if p in listed}
+    return WhereToLook(
+        outside_plan=outside, shared=shared, tests_removed=removed, rounds=rounds, diff_step=diff_step, file_steps=steps,
+    )
+
+
+def round_notes(steps: list[StepRecord]) -> list[RoundNotes]:
+    """The handover of every Coder step that gave one, with the step's round (its place among the Coder steps)."""
+    ordered = sorted((s for s in steps if s.role == "coder" and s.node_type == "agent"), key=lambda s: s.index)
+    return [
+        RoundNotes(round=n, step=s.id, deviations=s.handoff.deviations, unsure=s.handoff.unsure)
+        for n, s in enumerate(ordered, 1)
+        if s.handoff is not None
+    ]
+
+
+def _code(path: str) -> str:
+    return f"`{path.replace('`', '')}`"
+
+
+def render_markdown(w: WhereToLook, *, markers: bool = True) -> str:
+    """The block as Markdown (the top of the PR text, and the reviewers' brief)."""
+    out = ["## Where to look", ""]
+    quiet = not (w.outside_plan or w.shared or w.tests_removed or w.rounds)
+    if quiet and w.outside_plan is not None:
+        out += [INSIDE_PLAN, ""]
+    else:
+        if w.outside_plan is None:
+            out += [NO_PLAN_FILES, ""]
+        elif w.outside_plan:
+            out += ["**Changed files the plan did not name**", ""] + [f"- {_code(p)}" for p in w.outside_plan] + [""]
+        if w.shared:
+            out += ["**Shared files changed** (CI, dependencies, lockfiles, files the repo marks as shared)", ""]
+            out += [f"- {_code(p)}" for p in w.shared] + [""]
+        if w.tests_removed:
+            out += ["**Test files deleted or renamed**", ""]
+            out += [
+                f"- {_code(t.path)} (deleted)" if t.status == "D" else f"- {_code(t.old_path or '?')} → {_code(t.path)}"
+                for t in w.tests_removed
+            ] + [""]
+        many = len(w.rounds) > 1
+        for kind, title in (("deviations", "Where the Coder deviated from the plan"), ("unsure", "What the Coder is unsure about")):
+            if any(getattr(r, kind) for r in w.rounds):
+                out += [f"**{title}**", ""]
+                for r in w.rounds:
+                    out += [f"- {f'Round {r.round}: ' if many else ''}{item}" for item in getattr(r, kind)]
+                out.append("")
+    if markers:
+        return "\n".join([MARK_START, *out, MARK_END, ""])
+    return "\n".join(out)
+
+
+def replace_block(body: str, block: str) -> str:
+    """`body` with its marked block replaced by `block`; a body without the block gets it after its first line."""
+    start, end = body.find(MARK_START), body.find(MARK_END)
+    if start != -1 and end > start:
+        return body[:start] + block.rstrip("\n") + body[end + len(MARK_END):]
+    first, _, rest = body.partition("\n")
+    return first + "\n\n" + block + "\n" + rest.lstrip("\n")
