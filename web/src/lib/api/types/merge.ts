@@ -95,8 +95,12 @@ export interface FlakyOccurrence {
   head: string
   run_url: string
   date: string
+  /** CI: retry | rerun | quarantine-job. Local: check (a test check on this machine) | repair (a Repair step's flake verdict). */
   source: string
   both_attempts_failed: boolean
+  /** Local sources: the run (`<ticket>/<seq>`) and the step. */
+  run?: string
+  step?: string
 }
 /** One row of the flaky-test registry (docs/flaky-tests.md). */
 export interface FlakyTest {

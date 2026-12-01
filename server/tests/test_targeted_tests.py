@@ -175,3 +175,18 @@ def test_nothing_changed_or_mapped_selects_nothing(tmp_path):
     root = hub_repo(tmp_path)
     sel = select_after_rebase(root, ["README.md"], [], ["README.md"])
     assert sel.tests == [] and not sel.limited and sel.total_mapped == 0
+
+
+def test_node_commands_rerun_exact_pytest_ids_and_fall_back_to_the_whole_check():
+    from mifal.runtime.targeted_tests import build_node_commands, join_commands
+
+    cmds = build_node_commands("uv run pytest -q", ["tests/a.py::t1", "tests/b.py::C::t2"])
+    assert [c.command for c in cmds] == ["uv run pytest -q tests/a.py::t1 tests/b.py::C::t2"]
+    assert join_commands(cmds) == cmds[0].command
+    two = "(cd server && uv run pytest -q) && (cd web && npm test)"
+    assert join_commands(build_node_commands(two, ["server/tests/a.py::t1"])) == "(cd server && uv run pytest -q tests/a.py::t1)"
+    assert join_commands(build_node_commands("cd server && pytest", ["tests/a.py::t1"])) == "(cd server && pytest tests/a.py::t1)"
+    assert build_node_commands("npm test", ["tests/a.py::t1"]) == []  # not a pytest command
+    assert build_node_commands("uv run pytest", ["web/a.test.ts > case"]) == []  # a non-pytest id
+    assert build_node_commands("uv run pytest", ["--bad::x"]) == []
+    assert build_node_commands("(cd server && pytest) && (cd lib && pytest)", ["other/a.py::t"]) == []

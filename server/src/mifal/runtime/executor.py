@@ -220,6 +220,9 @@ REPAIR_NOTE = (
 # --------------------------------------------------------------------------------------------
 
 
+RERUN_SUFFIX = " (rerun after flake)"  # the name suffix of the one automatic rerun of a check
+
+
 class RunGraph:
     """Adjacency view of one run's workflow graph snapshot."""
 
@@ -471,6 +474,10 @@ class RunExecutor:
         self._gates: dict[str, StaggerGate] = {}
         #: failed check step id -> (target, failed step, reason, output tail) of its environment problem (handled after the step ends)
         self._env_flags: dict[str, tuple[str, StepRecord, str, str]] = {}
+        #: check step ids that failed only on known flaky tests (#243): rerun once, no traversal and no Repair step
+        self._flaky_reruns: set[str] = set()
+        #: check node id -> the known flaky test ids its rerun is narrowed to
+        self._rerun_ids: dict[str, list[str]] = {}
         self._force_setup = False
         #: stacked umbrellas: set when the blocker failed; the run then ends `waiting` instead of cancelled
         self._stack_pause: StackHold | None = None
@@ -1145,7 +1152,7 @@ class RunExecutor:
     def _begin_step(self, act: Activation) -> StepRecord:
         desc = self._describe(act.node_id)
         if act.rerun == "flake":
-            desc = (desc[0], f"{desc[1]} (rerun after flake)", *desc[2:])
+            desc = (desc[0], f"{desc[1]}{RERUN_SUFFIX}", *desc[2:])
         return self._new_step(act, desc)
 
     def _new_step(self, act: Activation, desc: tuple[Any, str, str | None, int | None]) -> StepRecord:
@@ -1204,6 +1211,9 @@ class RunExecutor:
             status: StepStatus = "skipped" if step.id in self._skipped else "failed" if outcome == "fail" else "succeeded"
             self._finish_step(step, status)
             self._check_cost(step)
+            if step.id in self._flaky_reruns:  # queued its rerun in `_analyse_failure`: the fail edge is not followed
+                self._flaky_reruns.discard(step.id)
+                return
             problem = self._env_flags.pop(step.id, None) or self._no_progress(step)
             if problem is not None:  # an environment problem replaces the normal traversal (§6)
                 target, failed, reason, tail = problem
@@ -1590,7 +1600,78 @@ class RunExecutor:
             self._local_plans[step.id] = plan
             if plan.env_cmd is not None:
                 env["MIFAL_TEST_CMD"] = plan.env_cmd
+        if step is not None and step.check_kind == "test" and step.node_id in self._rerun_ids:
+            # Only the rerun step itself is narrowed; the entry is spent once it runs, so later activations of this check
+            # (after the Coder, or a reviewer sending the issue back) run the whole suite.
+            if step.node_name.endswith(RERUN_SUFFIX):
+                try:
+                    cmd = await self._rerun_command(step.node_id)
+                finally:
+                    self._rerun_ids.pop(step.node_id, None)
+                if cmd is not None:
+                    env["MIFAL_TEST_CMD"] = cmd
+            else:
+                self._rerun_ids.pop(step.node_id, None)
         return env
+
+    async def _rerun_command(self, node_id: str) -> str | None:
+        """`MIFAL_TEST_CMD` that reruns only the known flaky tests of `node_id`; None runs the whole check (the repo sets
+        its own command, or its test command is not a pytest one)."""
+        from .. import flaky
+
+        profile = self._profile()
+        command = profile.commands.get("test") if profile is not None else None
+        if command is None or "MIFAL_TEST_CMD" in self._allowed:
+            return None
+        quarantined = sorted(await asyncio.to_thread(flaky.quarantined_ids, self.env.engine))
+        cmds = targeted_tests.build_node_commands(command.command, self._rerun_ids[node_id], quarantined)
+        return targeted_tests.join_commands(cmds) if cmds else None
+
+    async def _record_local_flakes(self, step: StepRecord, ids: list[str], source: str) -> None:
+        """Record `ids` in the flaky-test registry as seen in a local check or repair (#243). Never raises: the registry
+        is a side record, and a failure to write it must not fail the run."""
+        from .. import flaky
+
+        ids = [flaky.clean_id(i) for i in dict.fromkeys(ids) if i.strip()]
+        if not ids:
+            return
+        r = self.record
+        # The registry dedups per (head, source): without a commit, key on the base sha or the run so flakes still count.
+        head = await self._head_sha() or r.base_sha or f"{r.ticket}/{r.seq}"
+        try:
+            for tid in ids:
+                await asyncio.to_thread(
+                    flaky.record_flake, self.env.engine, tid, pr=r.pr.number if r.pr else None, head=head, run_url="",
+                    source=source, run=f"{r.ticket}/{r.seq}", step=step.id,
+                )
+        except Exception:  # noqa: BLE001
+            log.exception("could not record the flaky tests of %s", step.id)
+
+    def _failing_ids_of(self, step: StepRecord) -> list[str]:
+        """The failing test ids a check step's result.json recorded (empty when unknown)."""
+        try:
+            res = CheckRunResult.model_validate_json(
+                (self.paths.step_dir(self.record.ticket, self.record.seq, step.id) / RESULT_JSON).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        return list(res.failed_tests or [])
+
+    async def _record_check_flakes(self, step: StepRecord, step_dir: Path, result: CheckRunResult) -> None:
+        """Flakes of a local test check: tests the JUnit file shows failing and then passing in this run (a retry), and,
+        when this step is the one rerun of a check that failed, the tests of the first failure (they passed now)."""
+        ids: list[str] = []
+        try:
+            report = step_dir / JUNIT_FILE
+            if report.is_file():
+                ids += [t.nodeid for t in junit.parse_junit(report.read_bytes()) if t.flaky]
+        except (OSError, ValueError) as exc:
+            log.info("no retry flakes in %s: %s", step_dir, exc)
+        first_id = self.record.flake_reruns.get(step.node_id)
+        if result.status == "pass" and first_id and first_id != step.id and step.node_name.endswith(RERUN_SUFFIX):
+            first = next((x for x in self.record.steps if x.id == first_id), None)
+            if first is not None:
+                ids += first.flaky_known or self._failing_ids_of(first)
+        await self._record_local_flakes(step, ids, "check")
 
     def _narrows_tests(self) -> bool:
         """The repo wants the tests near the change, and its env has no `MIFAL_TEST_CMD` of its own (that one wins)."""
@@ -2347,6 +2428,8 @@ class RunExecutor:
             s.add(run_row)
             s.commit()
             step.check_run_id = run_row.id
+        if kind == "test":
+            await self._record_check_flakes(step, step_dir, result)
         step.summary = result.summary or result.error or result.status
         if plan is not None and plan.note:
             step.summary = f"{step.summary} · {plan.note}"
@@ -2377,11 +2460,37 @@ class RunExecutor:
             step.summary = f"{n} test{'s' if n != 1 else ''} fail; all of them also fail on {self._base_label()}"
             self._event("info", f"{step.node_name}: {step.summary}", step=step.id)
             return True
+        if await self._rerun_known_flaky(step, result, split):
+            return False
         if base is not None and base.status == "fail":
             step.failure_category = "preexisting"
         elif category == "code" or (ref is not None and ref.status == "pass"):
             step.failure_category = "code"
         return False
+
+    async def _rerun_known_flaky(self, step: StepRecord, result: CheckRunResult, split: list[str] | None) -> bool:
+        """A test check that fails only on tests that are known flaky (seen in the last 7 days) is run once more, with no
+        Repair step and no question (#243). One rerun per check per run. True when the rerun is queued."""
+        from .. import flaky
+
+        r = self.record
+        if step.check_kind != "test" or step.node_id in r.flake_reruns:
+            return False
+        ids = split if split is not None else result.failed_tests
+        if not ids:
+            return False
+        known = await asyncio.to_thread(flaky.known_flaky, self.env.engine, list(ids))
+        if len(known) != len(set(ids)):
+            return False
+        step.flaky_known = sorted(known)
+        r.flake_reruns[step.node_id] = step.id
+        self._rerun_ids[step.node_id] = list(step.flaky_known)
+        r.frontier.append(Activation(node_id=step.node_id, parents=[step.id], rerun="flake"))
+        n = len(step.flaky_known)
+        self._event("info", f"Rerunning {n} known flaky test{'s' if n != 1 else ''}", step=step.id)
+        self._flaky_reruns.add(step.id)
+        self._save()
+        return True
 
     def _split_failures(self, step: StepRecord, result: CheckRunResult, base: CheckRunResult | None) -> list[str] | None:
         """Test check, toggle on, ids on both sides: record the failures the run adds and the ones the base has, return
@@ -2487,6 +2596,7 @@ class RunExecutor:
                     and target not in r.flake_reruns):
                 # a flake: nothing to fix, run the same check once more instead of asking a person
                 r.flake_reruns[target] = failed.id
+                await self._record_local_flakes(repair, self._failing_ids_of(failed), "repair")
                 r.frontier.append(Activation(node_id=target, parents=[repair.id], rerun="flake"))
                 self._event("info", f"Rerunning {failed.node_name} once: the repair classed the failure as a flake",
                             step=repair.id)
@@ -2500,6 +2610,9 @@ class RunExecutor:
             diagnosis = (f"{diagnosis.strip()}\n\n" if diagnosis else "") + (
                 f"### First failure ({first.id})\n\n```\n{_tail_text(self._check_tail(first))}\n```\n\n"
                 f"### Failure of the rerun ({failed.id})\n\n```\n{_tail_text(tail)}\n```")
+        if first is not None and first.flaky_known:
+            names = "\n".join(f"- `{t}`" for t in first.flaky_known)
+            diagnosis = (f"{diagnosis.strip()}\n\n" if diagnosis else "") + f"### Known flaky tests\n\n{names}"
         await self._environment_review(target, failed, diagnosis or "\n\n".join(parts), env_needed)
         return False
 

@@ -126,3 +126,198 @@ def test_a_merged_fix_ticket_pr_marks_the_test_fixed(tmp_path):
         await h.rt.stop()
 
     run(main())
+
+
+# ---- local flakes (#243) ----------------------------------------------------------------------------------------
+
+
+def _local_harness(tmp_path, plan, **kw):
+    from test_phase6_runtime import harness
+
+    return harness(tmp_path, plan, **kw)
+
+
+def _seed_flaky(h, *ids, source="rerun"):
+    for tid in ids:
+        flaky.record_flake(h.engine, tid, pr=1, head="abc", run_url="", source=source)
+
+
+def test_a_check_that_fails_only_on_known_flaky_tests_is_rerun_without_a_repair_step(tmp_path):
+    from test_phase6_runtime import failing, steps
+
+    async def main():
+        h = _local_harness(tmp_path, {"run-tests.sh": [failing("t.py::a", "t.py::b"), "pass"]})
+        _seed_flaky(h, "t.py::a", "t.py::b")
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert rec.status == "succeeded", rec.error
+        first, rerun = steps(rec, "Run tests")[0], steps(rec, "Run tests (rerun after flake)")
+        assert first.outcome == "fail" and first.flaky_known == ["t.py::a", "t.py::b"]
+        assert len(rerun) == 1 and rerun[0].outcome == "pass" and rerun[0].parents == [first.id]
+        assert rec.flake_reruns == {first.node_id: first.id} and rec.repairs == {}
+        assert not any(x.node_type in ("repair", "review") for x in rec.steps)
+        assert len(steps(rec, "Coder")) == 1
+        assert any("Rerunning 2 known flaky tests" in e.get("message", "") for e in h.events(n))
+        for tid in ("t.py::a", "t.py::b"):
+            occ = [o for o in flaky.occurrences(flaky.get(h.engine, tid)) if o["source"] == "check"]
+            assert len(occ) == 1 and occ[0]["run"] == f"{n}/1" and occ[0]["step"] == rerun[0].id and occ[0]["head"]
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_one_unknown_failing_test_takes_the_normal_path(tmp_path):
+    from test_phase6_runtime import failing, steps
+
+    async def main():
+        h = _local_harness(tmp_path, {"run-tests.sh": [failing("t.py::a", "t.py::new"), "pass"]})
+        _seed_flaky(h, "t.py::a")
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert rec.flake_reruns == {} and steps(rec, "Run tests (rerun after flake)") == []
+        assert len(steps(rec, "Coder")) == 2  # the fail edge went to the Coder
+        assert not any("known flaky" in e.get("message", "") for e in h.events(n))
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_known_flaky_test_that_failed_long_ago_does_not_count(tmp_path):
+    from test_phase6_runtime import failing, steps
+
+    async def main():
+        h = _local_harness(tmp_path, {"run-tests.sh": [failing("t.py::a"), "pass"]})
+        flaky.record_flake(h.engine, "t.py::a", pr=1, head="abc", run_url="", source="retry",
+                           now=datetime.now(timezone.utc) - timedelta(days=8))
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        assert steps(h.record(n), "Run tests (rerun after flake)") == []
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_rerun_that_fails_again_is_not_rerun_a_second_time(tmp_path):
+    from test_phase6_runtime import failing, steps
+
+    async def main():
+        h = _local_harness(tmp_path, {"run-tests.sh": [failing("t.py::a"), failing("t.py::a"), "pass"]})
+        _seed_flaky(h, "t.py::a")
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert len(steps(rec, "Run tests (rerun after flake)")) == 1  # one rerun per check per run
+        assert steps(rec, "Run tests (rerun after flake)")[0].outcome == "fail"
+        assert len(steps(rec, "Coder")) == 2  # today's path after the failed rerun
+        assert [o["source"] for o in flaky.occurrences(flaky.get(h.engine, "t.py::a"))] == ["rerun"]
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_the_narrowed_rerun_command_does_not_leak_into_later_runs_of_the_check(tmp_path):
+    from test_phase6_runtime import failing, steps
+
+    async def main():
+        h = _local_harness(tmp_path, {"run-tests.sh": [failing("t.py::a"), failing("t.py::a"), "pass"]})
+        _seed_flaky(h, "t.py::a")
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert len(steps(rec, "Run tests (rerun after flake)")) == 1 and len(steps(rec, "Coder")) == 2
+        calls = [c for c in h.checks.calls if c.script.name == "run-tests.sh"]
+        assert len(calls) >= 3
+        assert all("MIFAL_TEST_CMD" not in c.env for c in calls[2:])  # the check after the Coder runs the whole suite
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_the_question_after_a_failed_known_flaky_rerun_names_the_tests(tmp_path):
+    from test_phase6_runtime import failing, make_result, steps
+
+    async def main():
+        h = _local_harness(tmp_path, {"run-tests.sh": [failing("t.py::a"), "env", "env"]})
+        _seed_flaky(h, "t.py::a")
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        rec = h.record(n)
+        review = steps(rec, "Environment problem")
+        assert review and "Known flaky tests" in review[0].review.diagnosis_md
+        assert "`t.py::a`" in review[0].review.diagnosis_md
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_repair_flake_verdict_records_the_failing_tests(tmp_path):
+    from test_phase6_runtime import make_result, steps
+    from test_repair_flake_rerun import FLAKE
+
+    async def main():
+        env = make_result("env")
+        env.failed_tests = ["t.py::slow"]
+        h = _local_harness(tmp_path, {"run-tests.sh": [env, "pass"]}, responses=[FLAKE])
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert rec.status == "succeeded", rec.error
+        occ = flaky.occurrences(flaky.get(h.engine, "t.py::slow"))
+        assert sorted(o["source"] for o in occ) == ["check", "repair"]
+        repair = steps(rec, "Repair Run tests")[0]
+        assert next(o for o in occ if o["source"] == "repair")["step"] == repair.id
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_retry_in_the_junit_file_records_a_check_flake(tmp_path):
+    from test_phase6_runtime import make_result, steps
+
+    xml = ('<testsuite><testcase classname="tests.test_x" name="test_a"><failure message="x"/></testcase>'
+           '<testcase classname="tests.test_x" name="test_a"/><testcase classname="tests.test_x" name="test_b"/></testsuite>')
+
+    async def main():
+        h = _local_harness(tmp_path, {"run-tests.sh": ["pass"]})
+        original = h.checks.run
+
+        async def run_and_report(req):
+            (req.step_dir / "junit.xml").write_text(xml)
+            return await original(req)
+
+        h.checks.run = run_and_report  # type: ignore[method-assign]
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        assert h.record(n).status == "succeeded"
+        assert [r.test_id for r in flaky.list_all(h.engine)] == ["tests/test_x.py::test_a"]
+        occ = flaky.occurrences(flaky.get(h.engine, "tests/test_x.py::test_a"))
+        assert occ[0]["source"] == "check" and occ[0]["run"] == f"{n}/1"
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_quarantined_test_is_not_a_known_flaky_test(tmp_path):
+    from test_phase6_runtime import failing, steps
+
+    async def main():
+        h = _local_harness(tmp_path, {"run-tests.sh": [failing("t.py::a"), "pass"]})
+        _seed_flaky(h, "t.py::a")
+        flaky.quarantine(h.engine, "t.py::a")
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        assert steps(h.record(n), "Run tests (rerun after flake)") == []
+        await h.rt.stop()
+
+    run(main())

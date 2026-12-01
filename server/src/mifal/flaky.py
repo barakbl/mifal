@@ -65,10 +65,11 @@ class Recorded:
 
 def record_flake(
     engine: Engine, test_id: str, *, pr: int | None, head: str, run_url: str, source: str,
-    both_attempts_failed: bool = False, now: datetime | None = None,
+    both_attempts_failed: bool = False, now: datetime | None = None, run: str = "", step: str = "",
 ) -> Recorded:
-    """Record that `test_id` failed and then passed on `head`. Idempotent per (head, source). `source`: `retry` (the
-    in-job retry), `rerun` (a whole-job rerun of the same head) or `quarantine-job`."""
+    """Record that `test_id` failed and then passed on `head` (the commit). Idempotent per (head, source). `source`: `retry`
+    (the in-job retry), `rerun` (a whole-job rerun of the same head) or `quarantine-job` from CI; `check` (a local test
+    check) or `repair` (a Repair step's flake verdict), with the `run` (`<ticket>/<seq>`) and `step` they came from."""
     now = now or _now()
     with Session(engine, expire_on_commit=False) as s:
         row = s.get(FlakyTest, test_id)
@@ -82,13 +83,30 @@ def record_flake(
         if any(o.get("head") == head and o.get("source") == source for o in occ):
             return Recorded(row, added=False, new=False)
         occ.append({"pr": pr, "head": head, "run_url": run_url, "date": now.isoformat(), "source": source,
-                    "both_attempts_failed": both_attempts_failed})
+                    "both_attempts_failed": both_attempts_failed, "run": run, "step": step})
         row.occurrences_json = json.dumps(occ[-MAX_OCCURRENCES:])
         row.count += 1
         row.last_seen = now
         s.add(row)
         s.commit()
         return Recorded(row, added=True, new=new)
+
+
+def known_flaky(engine: Engine, test_ids: list[str], now: datetime | None = None) -> dict[str, FlakyTest]:
+    """The `test_ids` that are known flaky: an `active` row with an occurrence in the last 7 days. A quarantined test is
+    deselected from the run and a fixed one is not flaky any more, so neither counts."""
+    now = now or _now()
+    out: dict[str, FlakyTest] = {}
+    with Session(engine, expire_on_commit=False) as s:
+        for tid in test_ids:
+            row = s.get(FlakyTest, clean_id(tid))
+            if row is not None and row.state == "active" and _recent(row, now) >= 1:
+                out[tid] = row
+    return out
+
+
+SOURCE_TEXT = {"retry": "a CI retry", "rerun": "a CI rerun", "quarantine-job": "the CI quarantine job",
+               "check": "a local check", "repair": "a repair step"}
 
 
 def get(engine: Engine, test_id: str) -> FlakyTest | None:
@@ -246,7 +264,9 @@ def fix_ticket_body(row: FlakyTest, excerpts: dict[str, str] | None = None) -> s
         pr = f"PR #{o['pr']}" if o.get("pr") else "no PR"
         head = str(o.get("head") or "")[:7]
         link = f" · [CI run]({o['run_url']})" if o.get("run_url") else ""
-        lines.append(f"- {str(o.get('date'))[:10]} · {pr} · `{head}` · seen as {o.get('source')}{link}")
+        source = SOURCE_TEXT.get(str(o.get("source")), o.get("source"))
+        where = f" · run {o['run']}" + (f" step {o['step']}" if o.get("step") else "") if o.get("run") else ""
+        lines.append(f"- {str(o.get('date'))[:10]} · {pr} · `{head}` · seen in {source}{where}{link}")
     ex = (excerpts or {}).get(row.test_id)
     if ex:
         lines += ["", "## Log excerpt", "", "```", ex.replace("```", "'''"), "```"]

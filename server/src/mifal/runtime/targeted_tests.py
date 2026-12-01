@@ -368,3 +368,35 @@ def build_commands(base_command: str, tests: list[str], quarantined: list[str] |
             cmd = f"{cmd} {quoted}"
         out.append(ShellCommand(cwd=cwd, command=cmd))
     return out
+
+
+def build_node_commands(base_command: str, ids: list[str], quarantined: list[str] | None = None) -> list[ShellCommand]:
+    """The repo's test command narrowed to exact pytest node ids (`path::name`), for a rerun of known flaky tests. Every
+    id must land in a pytest part of the command (with one such part, all of them do); [] otherwise: the caller runs
+    the whole check. A quarantined test among the ids is deselected."""
+    if not ids or any("::" not in i or i.startswith("-") for i in ids):
+        return []
+    segs = [(cwd, cmd) for cwd, cmd in _segments(base_command) if _runner(cmd) == "pytest"]
+    if not segs:
+        return []
+    placed: list[list[str]] = [[] for _ in segs]
+    for i in ids:
+        home = 0 if len(segs) == 1 else next(
+            (n for n, (cwd, _) in enumerate(segs) if cwd and i.startswith(f"{cwd}/")), None)
+        if home is None:
+            return []
+        cwd = segs[home][0]
+        placed[home].append(i[len(cwd) + 1:] if cwd and i.startswith(f"{cwd}/") else i)
+    out: list[ShellCommand] = []
+    for (cwd, cmd), mine in zip(segs, placed):
+        if not mine:
+            continue
+        skip = [q for q in (quarantined or []) if q in mine]
+        out.append(ShellCommand(cwd=cwd, command=f"{cmd} " + " ".join(shlex.quote(t) for t in mine)
+                                + "".join(f" --deselect {shlex.quote(q)}" for q in skip)))
+    return out
+
+
+def join_commands(cmds: list[ShellCommand]) -> str:
+    """One shell line for `MIFAL_TEST_CMD`: the commands joined by `&&`, each in its directory."""
+    return " && ".join(f"(cd {shlex.quote(c.cwd)} && {c.command})" if c.cwd else c.command for c in cmds)

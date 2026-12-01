@@ -73,7 +73,9 @@ class FlakyOccurrence(BaseModel):
     head: str = ""
     run_url: str = ""
     date: str = ""
-    source: str = ""  # retry | rerun | quarantine-job
+    source: str = ""  # retry | rerun | quarantine-job (CI) | check (a local check) | repair (a Repair step's flake verdict)
+    run: str = ""  # local sources: "<ticket>/<seq>"
+    step: str = ""
     both_attempts_failed: bool = False
 
 

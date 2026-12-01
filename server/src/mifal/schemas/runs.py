@@ -234,6 +234,8 @@ class StepRecord(BaseModel):
     #: the test-by-test split of a failed test check (docs/repo-knowledge.md §6): tests the run breaks / tests the base already fails
     new_failed_tests: list[str] = Field(default_factory=list)
     base_failed_tests: list[str] = Field(default_factory=list)
+    #: the failing tests of this check that are known flaky (#243): it is rerun once with no Repair step
+    flaky_known: list[str] = Field(default_factory=list)
     repair: RepairRecord | None = None
     role: AgentRole | None = None
     model: str | None = None

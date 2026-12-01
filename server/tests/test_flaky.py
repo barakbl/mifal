@@ -138,3 +138,51 @@ def test_ticket_body_lists_occurrences_and_docs(engine):
     assert "`abcdef1`" in body and "PR #7" in body and "docs/flaky-tests.md" in body and "boom" in body
     assert isinstance(row, FlakyTest)
 
+
+
+# ---- local sources (#243) ---------------------------------------------------------------------------------------
+
+
+def local(engine, source, head="l1", at=T0, test=TID):
+    return flaky.record_flake(engine, test, pr=None, head=head, run_url="", source=source, now=at,
+                              run="12/3", step="05-run-tests")
+
+
+@pytest.mark.parametrize("source", ["check", "repair"])
+def test_a_local_source_stores_the_run_step_and_commit(engine, source):
+    local(engine, source)
+    (o,) = flaky.occurrences(flaky.get(engine, TID))
+    assert (o["source"], o["run"], o["step"], o["head"]) == (source, "12/3", "05-run-tests", "l1")
+
+
+def test_a_check_and_a_repair_on_one_commit_are_two_occurrences_but_a_repeat_is_not(engine):
+    assert local(engine, "check").added and local(engine, "repair").added
+    assert not local(engine, "check").added
+    assert flaky.get(engine, TID).count == 2
+
+
+def test_local_flakes_count_towards_the_fix_ticket_but_not_the_quarantine(engine):
+    local(engine, "check", head="l1", at=T0)
+    local(engine, "repair", head="l2", at=T0 + timedelta(days=1))
+    row = flaky.get(engine, TID)
+    assert flaky.fix_ticket_due(row, T0 + timedelta(days=2))
+    assert not flaky.quarantine_due(row, T0 + timedelta(days=2))
+
+
+def test_known_flaky_needs_an_active_test_seen_in_the_last_week(engine):
+    rec(engine, test="a", at=T0)
+    rec(engine, test="b", at=T0 - timedelta(days=3))
+    rec(engine, test="q", at=T0)
+    flaky.quarantine(engine, "q")
+    rec(engine, test="f", at=T0)
+    flaky.set_fix_ticket(engine, "f", 9)
+    flaky.mark_fixed(engine, 9)
+    now = T0 + timedelta(days=5)
+    assert set(flaky.known_flaky(engine, ["a", "b", "q", "f", "unknown"], now)) == {"a"}
+    assert set(flaky.known_flaky(engine, ["a"], T0 + timedelta(days=8))) == set()
+
+
+def test_the_fix_ticket_body_says_where_a_local_flake_came_from(engine):
+    local(engine, "check")
+    body = flaky.fix_ticket_body(flaky.get(engine, TID))
+    assert "seen in a local check · run 12/3 step 05-run-tests" in body
