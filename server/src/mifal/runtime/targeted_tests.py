@@ -220,6 +220,25 @@ def _name_matches(source: str) -> set[str]:
     return {f"{stem}.{kind}{p.suffix}" for kind in ("test", "spec")}
 
 
+def _map_sources(root: Path, files: list[str], sources: set[str]) -> set[str]:
+    """The tests that import one of `sources` directly (one level) and the tests with the matching name."""
+    mapped: set[str] = set()
+    if not sources:
+        return mapped
+    graph = _graph(root, files)
+    by_name: dict[str, list[str]] = defaultdict(list)
+    for f in files:
+        if is_test_file(f):
+            by_name[Path(f).name].append(f)
+    for f, deps in graph.items():
+        if is_test_file(f) and deps & sources:
+            mapped.add(f)
+    for src in sources:
+        for name in _name_matches(src):
+            mapped.update(by_name.get(name, ()))
+    return mapped
+
+
 def select_after_rebase(root: Path, own_changed: list[str], base_changed: list[str],
                         conflicted: list[str]) -> Selection:
     """Rule 1: the test files the PR changed. Rule 2: the test files the base commits changed. Rule 3: for each
@@ -230,20 +249,27 @@ def select_after_rebase(root: Path, own_changed: list[str], base_changed: list[s
     own = sorted({f for f in own_changed if f in existing and is_test_file(f)})
     base = sorted({f for f in base_changed if f in existing and is_test_file(f)} - set(own))
     sources = {f for f in (*conflicted, *(set(own_changed) & set(base_changed))) if f in existing and not is_test_file(f)}
-    mapped: set[str] = set()
-    if sources:
-        graph = _graph(root, files)
-        by_name: dict[str, list[str]] = defaultdict(list)
-        for f in files:
-            if is_test_file(f):
-                by_name[Path(f).name].append(f)
-        for f, deps in graph.items():
-            if is_test_file(f) and deps & sources:
-                mapped.add(f)
-        for src in sources:
-            for name in _name_matches(src):
-                mapped.update(by_name.get(name, ()))
+    mapped = _map_sources(root, files, sources)
     mapped_sorted = sorted(mapped - set(own) - set(base))
+    room = max(MAX_AFTER_REBASE - len(own) - len(base), 0)
+    kept = mapped_sorted[:room]
+    return Selection(own=own, base=base, mapped=mapped_sorted, total_mapped=len(mapped_sorted) + len(own) + len(base),
+                     tests=sorted({*own, *base, *kept}), limited=len(kept) < len(mapped_sorted))
+
+
+def select_near_change(root: Path, changed: list[str], previous_failed: list[str]) -> Selection:
+    """The tests of a local test check (`runtime/local_tests.py`). `own`: the test files `changed` adds or edits.
+    `base`: the test files that failed in the previous attempt and still exist. `mapped`: for each changed source file
+    the tests that import it directly (one level) and the tests with the matching name. At most MAX_AFTER_REBASE
+    files: `own` and `base` always run, `mapped` fills the rest in name order."""
+    files = _walk(root)
+    existing = set(files)
+    own = sorted({f for f in changed if f in existing and is_test_file(f)})
+    # a runner prints the path relative to where it ran (`tests/test_x.py` for `server/tests/test_x.py`)
+    failed = {p.removeprefix("./") for p in previous_failed if p}
+    base = sorted({f for f in files if is_test_file(f) and any(f == p or f.endswith("/" + p) for p in failed)} - set(own))
+    sources = {f for f in changed if f in existing and not is_test_file(f)}
+    mapped_sorted = sorted(_map_sources(root, files, sources) - set(own) - set(base))
     room = max(MAX_AFTER_REBASE - len(own) - len(base), 0)
     kept = mapped_sorted[:room]
     return Selection(own=own, base=base, mapped=mapped_sorted, total_mapped=len(mapped_sorted) + len(own) + len(base),

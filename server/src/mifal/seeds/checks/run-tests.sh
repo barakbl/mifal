@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # mifal check: run the project's test suite.
 # Prints a JSON result on stdout: {"status": "pass"|"fail", "summary": "...", "details": {...}, "category"?: "environment"}
-# Environment: MIFAL_TEST_CMD overrides auto-detection of the command.
+# Environment: MIFAL_TEST_CMD overrides auto-detection of the command. With the repo setting "Local tests: near the change"
+# mifal sets it to the repo test command narrowed to the tests near the change (CI runs the full suite).
 # Also set by mifal for every check of a run (a script may use them to run less; this one still runs everything):
 #   MIFAL_BASE_SHA       the run's base commit (for a stacked run, the commit it is stacked on)
 #   MIFAL_CHANGED_FILES  path of a file listing the files that differ from that base, committed or not, one per line

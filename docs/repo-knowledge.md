@@ -195,6 +195,36 @@ The explore run has three steps, all in `executor._run_explore_step` (S1):
      drafts are untouched.
   - It returns a human list of what changed, which is logged as an event.
 
+### Local tests: near the change or everything (#302)
+
+The repo setting `local_tests` ("Local tests" on the repo settings page) is `everything` (the default: a test check runs
+the whole suite, as before) or `near_change`. GitHub CI runs the full suite before a merge, so with `near_change` the
+**Run tests** step runs only what the change can affect, and says so in its summary (also on the run page and in the PR's
+`## Checks` table): "Ran 23 test files near the change; CI runs the full suite".
+
+- **Selection** (`targeted_tests.select_near_change`), from `MIFAL_CHANGED_FILES` (committed or not), at most 40 files:
+  the test files the change adds or edits, and the test files that failed in the previous attempt of this check in the run
+  (always kept), then for each changed source file the tests that import it directly (one level) and the tests with the
+  matching name (fills the rest, in name order).
+- **The command, not the script:** the executor sets `MIFAL_TEST_CMD` from `targeted_tests.build_commands(<profile test
+  command>, tests, quarantined)`. A part of the command with no selected tests does not run (no `web/` change: no `npm
+  test`; a `web/`-only change: no pytest). An explicit `MIFAL_TEST_CMD` in the repo env wins. Nothing in `.mifal/checks/`
+  changes.
+- **Everything runs instead** (the step says "Ran everything: <reason>") when: a file changed that affects every test
+  (`conftest.py`, a non-test file under `tests/`, `test/` or `__tests__/`, a lockfile, `pyproject.toml`, `package.json`,
+  `setup.cfg`, `pytest.ini`, `tox.ini`, vite/vitest/jest/tsconfig config, anything under `.github/`); the repo has no
+  workflow that runs on `pull_request`, the merge manager is off, or the board's merge rules neither require checks nor
+  wait for them; the test command cannot be narrowed (unknown runner in any part, no profile command); the selection is
+  empty but source files changed; or the changed files are unknown.
+- **Docs only:** a change that only touches docs (`*.md`, `*.mdx`, `*.rst`, `*.txt`, `docs/`) or `web/e2e` runs no
+  tests; the step is skipped with "Only docs changed: no tests run; CI runs the full suite".
+- **Baseline:** when a narrowed check fails, the comparison with the base commit runs the same narrowed command (its cache
+  entry is keyed by the command, so it is never mixed with a full-suite entry). Tests that are new in the change do not
+  exist on the base commit, so they are left out of the baseline command; when none of the selected tests exists there,
+  the baseline is "unavailable" and the failure keeps the `code` category.
+- **A failure only CI finds** (a test outside the selection depends on the change) goes back to the Coder through CI
+  recovery (docs/merge-stage.md), as before.
+
 ## 4. Worktree setup (S1)
 
 - After `ensure_worktree` at run start and at continue, the executor calls `_ensure_setup()`.
