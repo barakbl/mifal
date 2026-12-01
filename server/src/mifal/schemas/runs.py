@@ -1,0 +1,549 @@
+"""Schemas: runs."""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Literal
+from pydantic import BaseModel, Field, model_validator
+
+from .agents import Overlap, PlannerOutput, RepairOutput, ResearchItem, Risk, VerdictOutput
+from .checks import CheckRunResult, CheckSource, FailureCategory, StepFailureCategory
+from .common import AgentRole, BoardColumn, Effort, ProdVerifyMode, ProfileStatus, ReviewKind, RunKind, RunStatus, RuntimeState, StepStatus, TokenUsage, ValidationIssue, Verdict, WorkflowId
+from .merge import MergeStageRecord
+from .settings import RuntimeLimits
+from .stack import ReplacedPr, RunStack, StackHold
+from .workflow import CheckKind, Outcome, StepNodeType, WorkflowGraph, _map_factory_name
+
+
+#: error.reason values (open set; these are the ones the runtime emits)
+ERROR_REASONS = (
+    "retries_exhausted", "step_error", "cancelled", "no_changes", "git_error", "github_error",
+    "interrupted", "invalid_workflow", "invalid_output", "verify_failed",
+    "limit:agent_timeout", "limit:agent_turns", "limit:check_timeout", "limit:run_cost",
+    "limit:run_duration",
+)
+
+
+class RunError(BaseModel):
+    reason: str
+    message: str
+    step: str | None = None  # step id, e.g. "04-coder"
+
+
+class IssueRef(BaseModel):
+    number: int
+    title: str
+    url: str
+
+
+class PrRef(BaseModel):
+    number: int
+    url: str
+    #: the PR's last known GitHub state (None = never looked up) and, once merged, when
+    state: Literal["open", "closed", "merged"] | None = None
+    merged_at: str | None = None
+
+
+_ISSUE_URL = re.compile(r"^(https://[^/]+/[^/]+/[^/]+)/issues/\d+$")
+
+
+def pr_url_from_issue(issue_url: str | None, number: int) -> str:
+    """The URL of PR `number` in the repo of a GitHub issue URL; "" when `issue_url` is not one."""
+    m = _ISSUE_URL.match(issue_url or "")
+    return f"{m.group(1)}/pull/{number}" if m else ""
+
+
+class RunRef(BaseModel):
+    ticket: str
+    seq: int
+    from_step: str | None = None  # resume: the failed step id that was re-run
+
+
+class FeedbackRef(BaseModel):
+    #: `review`: a changes-requested review; `conflict`: the merge manager found the PR in conflict with its base;
+    #: `verify`: Prod verify failed on the merged change (docs/prod.md), `verify_seq` is the failed verify run
+    #: `checks`: a CI test the PR touches failed even after its in-job retry (docs/merge-stage.md), `ci_text` has the ids
+    #: and the log excerpt
+    #: `sendback`: the owner sent a finished run back to the Coder with a note (docs/workflows.md); `note` is the
+    #: owner's text and `failure_text` the failed merge stage's text, when there was one
+    kind: Literal["review", "conflict", "verify", "checks", "sendback"] = "review"
+    pr_number: int
+    review_id: int
+    reviewer: str
+    submitted_at: str
+    verify_seq: int | None = None
+    ci_text: str | None = None
+    note: str | None = None
+    failure_text: str | None = None
+
+
+class SetupRecord(BaseModel):
+    """`RunRecord.setup`: the install command run in the run's worktree (docs/repo-knowledge.md §4)."""
+
+    status: Literal["running", "pass", "fail", "skipped"]
+    command: str
+    exit_code: int | None = None
+    started_at: str | None = None
+    duration_ms: int | None = None
+    log: str | None = "setup.log"  # relative to the run folder
+    summary: str = ""
+
+
+class BaselineRef(BaseModel):
+    """`StepRecord.baseline`: the same check on the base commit (cached per commit, §7)."""
+
+    base_sha: str
+    status: Literal["pass", "fail", "unavailable"]
+    summary: str = ""
+    category: FailureCategory | None = None
+
+
+class RepairRecord(BaseModel):
+    """`StepRecord.repair` of a repair step: what the runtime did with the RepairOutput."""
+
+    target: str  # check node id or SETUP_TARGET
+    output: RepairOutput | None = None
+    applied: bool = False
+    applied_summary: str = ""  # "Rewrote eifo-test.sh: uv run pytest …"
+    check_path: str | None = None  # the script written (check_command)
+
+
+class RetroRecord(BaseModel):
+    """`RunRecord.retro`: the post-run learnings pass (§9)."""
+
+    status: Literal["running", "succeeded", "failed", "skipped"]
+    cost_usd: float = 0.0
+    items: list[str] = Field(default_factory=list)  # raw brain entry ids created
+    error: str | None = None
+    finished_at: str | None = None
+
+
+class StepReview(BaseModel):
+    """`StepRecord.review` and `review.json` of a User review step."""
+
+    kind: ReviewKind
+    questions: list[str] = Field(default_factory=list)  # kind questions
+    source_step: str | None = None  # the step whose output is reviewed (planner / coder / other parent)
+    instructions: str | None = None
+    comment_id: int | None = None  # the GitHub issue comment that asks
+    comment_at: str | None = None
+    answers: list[str] = Field(default_factory=list)  # one per question ("" = skipped)
+    note: str = ""
+    answered_at: str | None = None
+    answered_by: str | None = None  # GitHub login, or None for an answer in mifal
+    answer_source: Literal["ui", "github"] | None = None
+    closed: bool = False  # "Close: nothing to do"
+    #: phase 6 (kind environment): the check node id / SETUP_TARGET to re-run on answer, the diagnosis, env names
+    target: str | None = None
+    diagnosis_md: str | None = None
+    env_needed: list[str] = Field(default_factory=list)
+    #: kind ticket_changed: the activations held back (the reviewers) and what changed, as markdown
+    held: list[Activation] = Field(default_factory=list)
+    change_md: str = ""
+    #: kind overlap (issue #206): the same_change overlaps asked about; `held` is what the planner's edge would start
+    overlaps: list[Overlap] = Field(default_factory=list)
+    #: link to the review comment on GitHub ("Reply on GitHub instead"); computed when served, never stored
+    comment_url: str | None = None
+
+
+class ExploreResult(BaseModel):
+    workflow_id: str | None = None  # the inactive workflow the explorer created (None: verify mode)
+    files: list[str]  # paths relative to the project root
+    #: phase 6
+    profile_status: ProfileStatus | None = None
+    knowledge_items: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _legacy(cls, data: Any) -> Any:
+        return _map_factory_name(data, with_version=False)
+
+
+class FindingCounts(BaseModel):
+    """Per-severity finding counts of a reviewer step (for timeline badges without reading verdict.json)."""
+
+    blocking: int = 0
+    should_fix: int = 0
+    nice_to_have: int = 0
+
+
+class StepFiles(BaseModel):
+    """File names present in the step folder (None = not produced)."""
+
+    prompt: str | None = None
+    trace: str | None = None
+    output: str | None = None
+    verdict: str | None = None
+    diff: str | None = None
+    result: str | None = None
+    stdout: str | None = None
+    stderr: str | None = None
+    planner: str | None = None  # phase 5: planner.json
+    research: str | None = None  # phase 5: research.json
+    review: str | None = None  # phase 5: review.json
+    smoke: str | None = None  # smoke.json (docs/smoke.md)
+    brain: str | None = None  # brain.json (docs/brain.md §11)
+
+
+class ResearchAgentRecord(BaseModel):
+    """One sub-agent of a research step (files under `<step>/agents/<NN>/`)."""
+
+    index: int  # 1-based
+    question: str
+    status: StepStatus = "pending"
+    model: str | None = None
+    effort: Effort | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
+    duration_ms: int | None = None
+    cost_usd: float = 0.0
+    tokens: TokenUsage = Field(default_factory=TokenUsage)
+    num_turns: int | None = None
+    summary: str = ""
+    error: str | None = None
+    dir: str  # "agents/01", relative to the step folder
+    sources: int = 0
+
+
+class ReviewDepth(BaseModel):
+    """What a reviewer step did, measured from its trace (runtime/depth.py)."""
+
+    tool_calls: int = 0
+    files_outside: list[str] = Field(default_factory=list)  # read beyond the diff's files and their tests
+    files_in_diff: list[str] = Field(default_factory=list)  # diff files it opened
+    changed_lines: int = 0
+    shallow: bool = False
+
+
+class StepRecord(BaseModel):
+    schema_version: Literal[1] = 1
+    id: str  # "04-coder"
+    index: int  # 1-based start order
+    node_id: str
+    node_type: StepNodeType
+    node_name: str
+    agent: str | None = None
+    check_id: int | None = None
+    check_path: str | None = None
+    #: phase 6 (docs/repo-knowledge.md §3, §6, §7)
+    check_kind: CheckKind | None = None
+    check_source: CheckSource | None = None
+    failure_category: StepFailureCategory | None = None
+    baseline: BaselineRef | None = None
+    repair: RepairRecord | None = None
+    role: AgentRole | None = None
+    model: str | None = None
+    effort: Effort | None = None  # phase 5
+    status: StepStatus = "pending"
+    outcome: Outcome | None = None
+    attempt: int = 1
+    max_attempts: int | None = None  # 1 + max_retries of the loop edge that brought us here
+    via_edge: str | None = None
+    parents: list[str] = Field(default_factory=list)  # step ids
+    group: str | None = None  # parallel group id shared by siblings of one fan-out
+    started_at: str | None = None
+    finished_at: str | None = None
+    duration_ms: int | None = None
+    cost_usd: float = 0.0
+    tokens: TokenUsage = Field(default_factory=TokenUsage)
+    num_turns: int | None = None
+    summary: str = ""  # one line for the timeline
+    verdict: Verdict | None = None
+    findings: FindingCounts | None = None  # reviewer steps
+    commit: str | None = None  # sha committed after this step (write-capable agents)
+    check_run_id: int | None = None
+    error: RunError | None = None
+    files: StepFiles = Field(default_factory=StepFiles)
+    risk: Risk | None = None  # phase 5: planner steps
+    agents: list[ResearchAgentRecord] = Field(default_factory=list)  # phase 5: research steps
+    review: StepReview | None = None  # phase 5: User review steps
+    #: reviewer steps (issue #25): still shallow after the retry; the depth measured from the trace
+    shallow: bool = False
+    depth: ReviewDepth | None = None
+    #: #213: a reviewer skipped because its earlier approval was kept (the round it approved in)
+    approved_round: int | None = None
+    #: #213: HEAD when a reviewer step ran (or, for a kept approval, when its approval was given)
+    reviewed_sha: str | None = None
+
+
+class Activation(BaseModel):
+    node_id: str
+    via_edge: str | None = None
+    parents: list[str] = Field(default_factory=list)
+    group: str | None = None
+    rerun: Literal["flake"] | None = None  # set when this activation reruns a check after a flake verdict
+
+
+class JoinState(BaseModel):
+    arrived: list[str] = Field(default_factory=list)  # step ids
+
+
+class VerifyInfo(BaseModel):
+    """`RunRecord.verify`: what a `verify` run deploys and how (docs/prod.md)."""
+
+    sha: str  # the merge commit that is deployed
+    pr: int | None = None
+    mode: ProdVerifyMode = "auto"
+    suites: list[Literal["api", "flows", "ticket"]] = Field(default_factory=list)
+    wait_s: int = 0
+    on_failure: str | None = None
+    #: ask mode: parked until a person approves the deploy
+    awaiting_approval: bool = False
+    approved_at: str | None = None
+    #: the release `deploy.sh` reported, and the prod URL
+    release: str = ""
+    url: str = ""
+    #: deploy | smoke | outcome: the step the run is at (the board column)
+    phase: Literal["deploy", "smoke", "outcome"] = "deploy"
+    toggle: str | None = None  # the feature toggle of the ticket, when the plan had one (both smoke passes run)
+    #: failure policy (docs/prod.md): which smoke pass failed (`base` = toggle Off, `feature` = toggle on Testers)
+    failed_pass: Literal["base", "feature"] | None = None
+    #: what was done to make prod safe: toggled_off | rolled_back, or what went wrong: rollback_failed | revert_failed |
+    #: no_target (nothing verified to go back to) | needs_you (the second failure)
+    recovery: str | None = None
+    rolled_back_to: str | None = None  # the release prod was rolled back to
+    revert_pr: int | None = None  # the revert PR that keeps main matching prod
+    fix_seq: int | None = None  # the automatic fix run (feedback, kind `verify`)
+    #: a person asked for this run's outcome to be acted on (Roll back now, Toggle off): no automatic fix follows
+    manual: bool = False
+
+
+class RunRecord(BaseModel):
+    """`.mifal/runtime/<ticket>/runs/<seq>/run.json`."""
+
+    schema_version: Literal[1] = 1
+    ticket: str
+    seq: int
+    kind: RunKind
+    status: RunStatus = "queued"
+    #: phase 4: the workflow and version this run executes (None for explore runs)
+    workflow_id: str | None = None
+    workflow_version: int | None = None
+    issue: IssueRef | None = None
+    branch: str | None = None
+    base_branch: str | None = None
+    base_sha: str | None = None
+    worktree: str | None = None  # relative to the project root
+    created_at: str
+    started_at: str | None = None
+    finished_at: str | None = None
+    duration_ms: int | None = None
+    cost_usd: float = 0.0
+    billing: Literal["api", "subscription"] | None = None  # how Claude billed the run; cost_usd is the API-equivalent price
+    tokens: TokenUsage = Field(default_factory=TokenUsage)
+    steps: list[StepRecord] = Field(default_factory=list)
+    active: list[str] = Field(default_factory=list)  # node ids running now
+    frontier: list[Activation] = Field(default_factory=list)  # activations not yet started
+    joins: dict[str, JoinState] = Field(default_factory=dict)
+    retries: dict[str, int] = Field(default_factory=dict)  # edge id -> times taken
+    #: #213: join node id -> single fix rounds taken for findings with nothing blocking
+    soft_fix: dict[str, int] = Field(default_factory=dict)
+    labels: list[str] = Field(default_factory=list)  # mifal labels this run applied and still holds
+    error: RunError | None = None
+    pr: PrRef | None = None
+    #: the commit the run delivered (and its checks and reviews ran on); the merge manager merges only this head
+    verified_sha: str | None = None
+    status_comment_id: int | None = None
+    resume_of: RunRef | None = None
+    feedback: FeedbackRef | None = None
+    explore: ExploreResult | None = None
+    limits: RuntimeLimits = Field(default_factory=RuntimeLimits)
+    #: phase 5: the latest planner risk of the run; the User review step the run is parked at (status waiting)
+    risk: Risk | None = None
+    waiting_step: str | None = None
+    #: phase 5: time spent parked at User reviews (finished waits) and the start of the current wait;
+    #: `duration_ms` excludes both (working time only)
+    waited_ms: int = 0
+    waiting_since: str | None = None
+    #: phase 6 (docs/repo-knowledge.md §2, §4, §6, §9)
+    explore_mode: Literal["full", "verify"] | None = None
+    setup: SetupRecord | None = None
+    repairs: dict[str, int] = Field(default_factory=dict)  # target (check node id | SETUP_TARGET) -> repairs run
+    #: check node id -> the failed step that got its one automatic rerun after a flake verdict (at most one per check)
+    flake_reruns: dict[str, str] = Field(default_factory=dict)
+    retro: RetroRecord | None = None
+    #: `verify` runs only
+    verify: VerifyInfo | None = None
+    #: stacked umbrellas (docs/workflows.md): the sub-ticket (its blocker) this run is stacked on, and the blocker head
+    #: the branch was started from (or last restacked onto); both are cleared when the PR is retargeted to the base
+    stack_on: int | None = None
+    stack_base_sha: str | None = None
+    #: the blocker's PR number ("Stacked on #n" in the PR body and the planner brief)
+    stack_pr: int | None = None
+    #: set while the stack is paused because a blocker failed (status `waiting`, no waiting step)
+    stack_hold: StackHold | None = None
+    #: the run reset its branch: earlier runs' work is not in the worktree (the brief says so)
+    discarded: bool = False
+    #: issue #206: the planner's overlaps (the board badge), and the tickets whose same_change review is answered
+    overlaps: list[Overlap] = Field(default_factory=list)
+    overlap_answered: list[int] = Field(default_factory=list)
+    #: the branch this run reset held an open PR; the old head is kept at `replaced.ref`
+    #: (filled by the start of the run, completed by the delivery when the push replaced the PR head)
+    replaced: ReplacedPr | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _legacy(cls, data: Any) -> Any:
+        return _map_factory_name(data, with_version=True)
+
+    @model_validator(mode="after")
+    def _pr_url(self) -> RunRecord:
+        # feedback runs used to store their PR without a URL, and the board's PR link then went nowhere
+        if self.pr is not None and not self.pr.url and self.issue is not None:
+            self.pr.url = pr_url_from_issue(self.issue.url, self.pr.number)
+        return self
+
+
+class RunEvent(BaseModel):
+    """One line of events.jsonl."""
+
+    ts: str
+    type: Literal[
+        "run.created", "run.started", "run.resumed", "run.finished", "step.started", "step.finished",
+        "run.waiting", "run.continued", "review.answered", "setup.finished",
+        "label.added", "label.removed", "comment.created", "comment.updated", "pr.opened",
+        "pr.replied", "git.commit", "git.push", "limit.hit", "error", "info",
+        "stack.restacked", "stack.retargeted", "stack.paused", "stack.resumed", "label.request",
+        "label.reverted",
+    ]
+    message: str
+    data: dict[str, object] = Field(default_factory=dict)
+    #: unique entry ID (docs/logging.md); None in files written before IDs existed
+    id: str | None = None
+    #: related entries as `kind:id` references
+    refs: list[str] = Field(default_factory=list)
+
+
+class RunSummary(BaseModel):
+    ticket: str
+    seq: int
+    kind: RunKind
+    status: RunStatus
+    issue: IssueRef | None
+    created_at: str
+    started_at: str | None
+    finished_at: str | None
+    duration_ms: int | None
+    cost_usd: float
+    error: RunError | None
+    pr: PrRef | None
+    current: list[str] = Field(default_factory=list)  # node names running now
+    workflow_id: str | None = None
+    workflow_version: int | None = None
+    risk: Risk | None = None  # phase 5
+    waiting_step: str | None = None  # phase 5
+    waited_ms: int = 0  # phase 5: finished waits at User reviews (excluded from duration_ms)
+    verify: VerifyInfo | None = None  # `verify` runs: the release and prod link
+    stack_on: int | None = None  # stacked umbrellas: the sub-ticket this run is stacked on
+    stack_hold: StackHold | None = None  # the stack is paused ("Blocker #N failed")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _legacy(cls, data: Any) -> Any:
+        return _map_factory_name(data, with_version=True)
+
+
+class RuntimeStatus(BaseModel):
+    state: RuntimeState
+    external_owner: str | None = None  # "mifal run · pid 123 · host"
+    #: phase 4: ids of active workflows
+    active_workflows: list[str] = Field(default_factory=list)
+    repo: str | None
+    running: int = 0
+    queued: int = 0
+    max_concurrent: int = 3
+    last_sync_at: str | None = None
+    sync_error: str | None = None
+    #: `MIFAL_POLL_INTERVAL_S` when set: the engine polls at this interval instead of `poll_interval_s`
+    poll_interval_override_s: int | None = None
+    #: blockers shown as "Setup needed": "no_active_workflow" | "no_repo" | "gh_missing" | "gh_auth" | "git_missing"
+    needs_setup: list[str] = Field(default_factory=list)
+    #: phase 6: `.mifal/context/profile.json` exists (the board's "Verify" banner renders with the board, no extra
+    #: request and no layout shift); None = unknown
+    has_profile: bool | None = None
+    #: stacked umbrellas: umbrella number -> queued sub-ticket runs that wait only for a slot
+    waiting_for_slot: dict[int, int] = Field(default_factory=dict)
+
+
+class RunDetail(BaseModel):
+    record: RunRecord
+    workflow: WorkflowGraph | None  # snapshot (None for explore runs)
+    columns: list[BoardColumn]  # flow strip layout (node/group columns only)
+    run_dir: str  # relative to the project root, for "copy path"
+    #: node id -> typical duration (ms) of a running test check, from earlier runs (drives the progress bar)
+    step_estimates: dict[str, int] = Field(default_factory=dict)
+    #: the merge stages of this run's PR, oldest first (failed and retried ones too)
+    merge_stages: list[MergeStageRecord] = Field(default_factory=list)
+    #: stacked umbrellas: the run below and the runs stacked on top (None / empty when it is not part of a stack)
+    stack: RunStack | None = None
+
+
+class DiffFileStat(BaseModel):
+    path: str
+    additions: int
+    deletions: int
+
+
+class StepDetail(BaseModel):
+    step: StepRecord
+    output: str | None = None  # output.md
+    verdict: VerdictOutput | None = None
+    result: CheckRunResult | None = None
+    diff_files: list[DiffFileStat] | None = None
+    trace_lines: int = 0
+    planner: PlannerOutput | None = None  # phase 5: planner.json
+    research: list[ResearchItem] | None = None  # phase 5: research.json
+    review: StepReview | None = None  # phase 5: review.json (output = what the person is asked to read)
+
+
+class RetryRequest(BaseModel):
+    mode: Literal["scratch", "resume"]
+    #: resume only: the earlier run of this issue to resume from (None = the latest run)
+    from_seq: int | None = Field(None, ge=1)
+    #: the board the caller saw (with `workflow`): a stale card answers `409 stale`
+    workflow: WorkflowId | None = None
+    expect: ExpectedCard | None = None
+    #: scratch only: the person confirmed "This replaces the work on PR #N"
+    confirm_replace: bool = False
+
+
+class ActivationError(BaseModel):
+    detail: str
+    issues: list[ValidationIssue]
+
+
+class DoctorCheck(BaseModel):
+    id: str  # "git" | "repo" | "gh" | "gh_auth" | "sdk" | "claude_auth" | "workflow" | "disk"
+    label: str
+    status: Literal["ok", "warn", "error"]
+    detail: str
+    fix: str | None = None  # a command or short instruction
+
+
+class DoctorReport(BaseModel):
+    checks: list[DoctorCheck]
+    ok: bool
+
+
+class ServerEvent(BaseModel):
+    type: Literal["board", "run", "step", "trace", "runtime", "repos", "workflows", "types", "knowledge", "profile", "brain", "update", "features"]
+    #: phase 4: `board` events: the workflow whose board changed (None = every board of the repo)
+    workflow: str | None = None
+    #: phase 3: the repo id the event belongs to (None only for the global `repos` event)
+    repo: str | None = None
+    ticket: str | None = None
+    seq: int | None = None
+    step: str | None = None
+    offset: int | None = None
+    agent: int | None = None  # phase 5: `trace` of a research sub-agent
+    light: bool | None = None  # `runtime` heartbeat: only the sync time changed
+
+
+class ExpectedCard(BaseModel):
+    """The card as the board showed it: its column id and its latest run seq (None or 0 = no run)."""
+
+    column: str
+    run_seq: int | None = None
+
+
+RunDetail.model_rebuild()

@@ -1,0 +1,225 @@
+"""Schemas: prod."""
+
+from __future__ import annotations
+
+from typing import Annotated, Any, Literal
+from pydantic import BaseModel, ConfigDict, Field
+
+from .chat import DraftChatMessage
+from .common import ENV_NAME_PATTERN, ProdVerifyMode
+from .runs import PrRef
+
+
+PROD_SHA_PATTERN = r"^[0-9a-f]{7,40}$"
+
+
+PROD_RELEASE_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+
+
+class ProdConfig(BaseModel):
+    """`.mifal/prod/prod.yaml`."""
+
+    model_config = ConfigDict(extra="ignore")
+    url: str = ""
+    toggles_base: str = ""
+    admin_token_env: str | None = Field(default=None, pattern=ENV_NAME_PATTERN)
+    smoke_token_env: str | None = Field(default=None, pattern=ENV_NAME_PATTERN)
+    deploy_timeout_s: int = Field(default=600, ge=1, le=7200)
+    logs: str | None = None  # optional command that prints recent production logs
+
+
+class ProdResult(BaseModel):
+    """The one JSON object `deploy.sh` prints on stdout."""
+
+    model_config = ConfigDict(extra="ignore")
+    status: Literal["ok", "failed"]
+    release: str = ""
+    url: str = ""
+    db_revision: str = ""
+    summary: str = ""
+    logs_hint: str | None = None
+
+
+class ProdRelease(BaseModel):
+    """One entry of the per-repo release log (`.mifal/runtime/prod/releases.json`)."""
+
+    at: str
+    action: Literal["deploy", "rollback", "restore", "dry_run", "toggle"]
+    release: str
+    sha: str | None = None
+    db_revision: str = ""
+    result: Literal["ok", "failed"]
+    summary: str = ""
+    ticket: str | None = None
+    run: int | None = None
+
+
+TogglesSetupStateName = Literal["not_set_up", "ticket_open", "waiting_deploy", "cannot_connect", "connected"]
+
+
+class TogglesSetupTicket(BaseModel):
+    """The setup ticket of the Feature toggles card (issue #180)."""
+
+    number: int
+    url: str = ""
+    state: Literal["open", "closed"] = "open"
+    run_status: str | None = None
+    run_current: list[str] = Field(default_factory=list)
+    pr: PrRef | None = None
+
+
+class TogglesSetupView(BaseModel):
+    """`GET /prod/toggles-setup`: worked out from what mifal can see each time. Never carries a token value."""
+
+    state: TogglesSetupStateName
+    stack: Literal["fastapi-sqlalchemy", "other"] = "other"
+    ticket: TogglesSetupTicket | None = None
+    reason: str = ""
+    hint: str = ""
+    toggle_count: int | None = None
+    admin_env: str = ""
+    smoke_env: str = ""
+    #: the variables to set in prod's environment, and what each one is
+    prod_env_names: list[str] = Field(default_factory=list)
+    checked_at: str | None = None
+
+
+class SmokeLastRun(BaseModel):
+    """The newest smoke result of the Smoke tests card: a verify run's smoke step, or a manual run."""
+
+    id: str  # "181/3" for a verify run (ticket/seq), the timestamp id of a manual run
+    source: Literal["verify", "manual"]
+    at: str
+    ok: bool
+    passed: int = 0
+    failed: int = 0
+    total: int = 0
+    ticket: str | None = None
+    seq: int | None = None
+    step: str | None = None
+
+
+class SmokeRunning(BaseModel):
+    id: str
+    started_at: str
+
+
+class SmokeCardView(BaseModel):
+    """`GET /prod/smoke`: read from the default branch every time (issue #181, docs/smoke.md "Getting a suite")."""
+
+    state: Literal["none", "suite", "invalid"]
+    ref: str = ""
+    checks: int = 0
+    flows: int = 0
+    tickets: int = 0
+    error: str = ""
+    prod_url_set: bool = False
+    prod_configured: bool = False
+    setup_ticket: TogglesSetupTicket | None = None
+    running: SmokeRunning | None = None
+    last_run: SmokeLastRun | None = None
+
+
+class SmokeRunView(BaseModel):
+    """`GET /prod/smoke/runs/{id}` (a manual run) and the answer of `POST /prod/smoke/run`."""
+
+    id: str
+    state: Literal["running", "done", "error", "interrupted"]
+    started_at: str
+    finished_at: str | None = None
+    error: str = ""
+    report: dict[str, Any] | None = None  # the SmokeReport (smoke.json)
+
+
+class TogglesSetupRevealRequest(BaseModel):
+    which: Literal["admin", "smoke"]
+
+
+class TogglesSetupReveal(BaseModel):
+    """The one copy action: a token value, no-store."""
+
+    name: str
+    value: str
+
+
+class ProdStatus(BaseModel):
+    prod: Literal["none", "configured"]
+    #: why `prod` is "none" / what is wrong with the setup
+    problems: list[str] = Field(default_factory=list)
+    url: str | None = None
+    setup_steps: list[str] = Field(default_factory=list)
+    current: ProdResult | None = None
+    history: list[ProdRelease] = Field(default_factory=list)
+
+
+class ProdSetupItem(BaseModel):
+    """One production setting the wizard found a need for, with how to set it up."""
+
+    key: str = Field(max_length=64)
+    label: str = Field(max_length=200)
+    why: str = Field("", max_length=1000)
+    how_to: str = Field("", max_length=4000)
+    status: Literal["needed", "answered", "skipped"] = "needed"
+
+
+class ProdSetupSettings(BaseModel):
+    """The proposed production settings: the `prod.yaml` fields plus env var NAMES (never values)."""
+
+    model_config = ConfigDict(extra="ignore")
+    url: str = Field("", max_length=500)
+    toggles_base: str = Field("", max_length=500)
+    admin_token_env: str | None = Field(default=None, pattern=ENV_NAME_PATTERN)
+    smoke_token_env: str | None = Field(default=None, pattern=ENV_NAME_PATTERN)
+    deploy_timeout_s: int = Field(default=600, ge=1, le=7200)
+    logs: str | None = Field(default=None, max_length=1000)
+    env_names: list[Annotated[str, Field(pattern=ENV_NAME_PATTERN)]] = Field(default_factory=list, max_length=50)
+    write_deploy_script: bool = True  # copy deploy.sh.example when there is no deploy.sh
+
+
+class ProdSetupChatRequest(BaseModel):
+    messages: list[DraftChatMessage] = Field(default_factory=list, max_length=30)
+    settings: ProdSetupSettings = Field(default_factory=ProdSetupSettings)
+
+
+class ProdSetupChatResponse(BaseModel):
+    reply: str
+    items: list[ProdSetupItem] = Field(default_factory=list)
+    settings: ProdSetupSettings = Field(default_factory=ProdSetupSettings)
+    ready: bool = False  # the agent has what it needs: show the summary
+
+
+class ProdSetupApplyRequest(BaseModel):
+    settings: ProdSetupSettings
+    overwrite: bool = False  # replace the values of an existing prod.yaml
+
+
+class ProdSetupApplyResult(BaseModel):
+    written: list[str] = Field(default_factory=list)
+    env_allow: list[str] = Field(default_factory=list)
+
+
+class ProdDryRunRequest(BaseModel):
+    sha: str = Field(..., pattern=PROD_SHA_PATTERN)
+
+
+class ProdRestoreRequest(BaseModel):
+    release: str = Field(..., pattern=PROD_RELEASE_PATTERN)
+    confirm: str  # must equal `release`
+
+
+class ProdActionResult(BaseModel):
+    result: ProdResult
+    entry: ProdRelease
+
+
+class ProdVerifyModeBody(BaseModel):
+    """`PUT /workflows/{id}/prod-verify`: the board's Prod verify autonomy."""
+
+    mode: ProdVerifyMode
+
+
+class ProdVerifySettings(BaseModel):
+    mode: ProdVerifyMode = "off"
+    #: the workflow has a Prod verify node, and the repo has `.mifal/prod/`
+    available: bool = False
+    paused: bool = False

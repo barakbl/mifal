@@ -1,0 +1,113 @@
+"""Schemas: brain."""
+
+from __future__ import annotations
+
+from typing import Literal
+from pydantic import BaseModel, Field
+
+
+BrainNoteType = Literal["hub", "how-to-run", "gotcha", "convention", "decision", "topic", "note"]
+
+
+BrainRawKind = Literal["run", "session", "feedback", "inbox", "memory"]
+
+
+BrainChange = Literal["added", "modified", "deleted"]
+
+
+class BrainNote(BaseModel):
+    """One merged note of the vault, derived from its file (`.index.db`)."""
+
+    id: str  # vault-relative path without `.md`: "repos/acme/app/gotchas/uv-sync"
+    path: str  # vault-relative file path
+    title: str
+    type: str = "note"
+    repos: list[str] = Field(default_factory=list)
+    sources: list[str] = Field(default_factory=list)
+    verified: str | None = None
+    updated: str | None = None
+    team: bool = False
+    summary: str = ""
+    backlinks: int = 0
+    orphan: bool = False
+    stale: bool = False
+    obsidian_url: str | None = None
+    # usage by agent steps (docs/brain.md §11); zeros when never used
+    shown: int = 0
+    inlined: int = 0
+    opened: int = 0
+    cited: int = 0
+    last_used: str | None = None
+
+
+class BrainRawEntry(BaseModel):
+    """A raw source: written once, never edited."""
+
+    id: str  # "runs/2026-11-22-acme-app-12" (kind folder + file stem)
+    kind: BrainRawKind
+    repo: str | None = None  # "owner/name"
+    created_at: str
+    title: str = ""
+    body_md: str = ""
+
+
+class BrainPendingNote(BaseModel):
+    """One note (file) of the pending diff; the unit of approval."""
+
+    id: str  # vault-relative path without `.md`
+    path: str
+    change: BrainChange
+    title: str
+    type: str = "note"
+    team: bool = False
+    diff: str = ""  # unified diff against the merged vault
+    body_md: str = ""  # the new content ("" when deleted)
+    why: str = ""  # plain-language: why the note was added ("" when the librarian gave none)
+    solves: str = ""  # plain-language: what problem it solves ("" when none)
+    trigger: str = ""  # what produced the fact: failure | repair | answer | observation ("" for older notes)
+    evidence: list[str] = Field(default_factory=list)  # `path:line`, `command` → result, tr:/ev:/step ids
+    runs: int = 0  # how many runs reported the fact
+
+
+class BrainPending(BaseModel):
+    branch: str | None = None
+    base: str | None = None
+    notes: list[BrainPendingNote] = Field(default_factory=list)
+    created_at: str | None = None
+    updating: bool = False
+    error: str | None = None
+
+
+class BrainApproveRequest(BaseModel):
+    accepted: list[str] = Field(default_factory=list, max_length=500)  # BrainPendingNote.id
+    #: rejected note id → why (saved to raw/feedback/)
+    reasons: dict[str, str] = Field(default_factory=dict)
+
+
+class BrainSearchHit(BaseModel):
+    id: str
+    path: str
+    title: str
+    type: str = "note"
+    snippet: str = ""
+    score: float = 0.0
+
+
+class LearningStats(BaseModel):
+    """The last 30 days of learnings (docs/brain.md §3): the counter on the Knowledge page."""
+
+    proposed: int = 0
+    dropped: int = 0  # evidence not found
+    candidates: int = 0  # waiting for a second run
+    expired: int = 0
+    notes: int = 0  # qualified and handed to the librarian
+
+
+class BrainView(BaseModel):
+    brain_dir: str
+    pending: BrainPending
+    notes: list[BrainNote] = Field(default_factory=list)
+    raw_waiting: int = 0
+    lint: list[str] = Field(default_factory=list)
+    #: toggle `mifal-153-brain-evidence`: None while it is off
+    learning_stats: LearningStats | None = None

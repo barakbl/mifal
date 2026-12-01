@@ -1,0 +1,201 @@
+"""Schemas: settings."""
+
+from __future__ import annotations
+
+from typing import Annotated, Literal
+from pydantic import BaseModel, Field
+
+from .common import BRANCH_PATTERN, ENV_NAME_PATTERN, Effort, GITHUB_SLUG_PATTERN, MODEL_PATTERN, NODE_NAME_PATTERN
+
+
+class RuntimeLimits(BaseModel):
+    agent_timeout_s: int = Field(1200, ge=30, le=86400)
+    agent_max_turns: int = Field(60, ge=1, le=1000)
+    check_timeout_s: int = Field(600, ge=5, le=86400)
+    run_max_cost_usd: float = Field(5.0, gt=0, le=1000)
+    run_max_duration_s: int = Field(7200, ge=60, le=7 * 86400)
+
+
+class RuntimeSettings(BaseModel):
+    """`runtime:` section of .mifal/config.yaml (phase 3+: the effective settings, global ⊕ repo)."""
+
+    repo: str | None = Field(None, pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")  # None = from origin
+    #: None = repo default branch. A git ref name; never starts with "-" (it reaches `git fetch` as an argument)
+    base_branch: str | None = Field(None, pattern=r"^[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}$")
+    poll_interval_s: int = Field(30, ge=5, le=3600)
+    max_concurrent: int = Field(3, ge=1, le=10)
+    #: test and build checks, baselines, merge stage and restack tests running at once across every repo on this machine (runtime/check_slots.py)
+    max_concurrent_checks: int = Field(2, ge=1, le=20)
+    default_model: str = Field("claude-sonnet-5-5", pattern=r"^[A-Za-z0-9][A-Za-z0-9._:\[\]/-]{0,99}$")
+    default_effort: Effort | None = None  # phase 5
+    limits: RuntimeLimits = Field(default_factory=RuntimeLimits)
+    #: phase 6 (docs/repo-knowledge.md §8, §9)
+    env_allow: list[str] = Field(default_factory=list)
+    learn_from_runs: bool = True
+    #: phase 7 (docs/brain.md): the brain vault ("" = <mifal home>/brain; $MIFAL_BRAIN_DIR overrides)
+    brain_dir: str = ""
+    #: multiple nodes (GlobalSettings.node_name / auto_take_authors)
+    node_name: str = ""
+    auto_take_authors: list[str] = Field(default_factory=list)
+    #: umbrellas (docs/workflows.md, "Umbrellas"): `umbrellas` is the global toggle `mifal-167-umbrellas`;
+    #: `stack_umbrellas` is read by the stacked-umbrella runs
+    umbrellas: bool = False
+    stack_umbrellas: bool = True
+    #: "Only mifal changes labels": every hand edit of a mifal label on GitHub is reverted (adding the trigger still starts)
+    labels_locked: bool = False
+    #: days a finished run's worktree is kept before the cleanup removes it (docs/phase2.md §4)
+    worktree_keep_days: int = Field(3, ge=0, le=365)
+
+
+#: phase-2 RuntimeSettings defaults; a migrated `runtime:` key equal to one of these is dropped (inherits)
+PHASE2_DEFAULTS: dict[str, object] = {
+    "poll_interval_s": 30,
+    "max_concurrent": 3,
+    "default_model": "claude-sonnet-5-5",
+    "limits": RuntimeLimits().model_dump(),
+}
+
+
+DEFAULT_REPO_MAX_CONCURRENT = 1
+
+
+class ChatSettings(BaseModel):
+    """Chat integrations (docs/chat.md). Secrets (the bot token) and the allow-list live in the env, not here."""
+
+    telegram_enabled: bool = False
+
+
+class ChatServiceStatus(BaseModel):
+    name: str
+    enabled: bool
+    #: disabled | running | missing_token | error
+    state: Literal["disabled", "running", "missing_token", "error"]
+    token_configured: bool = False
+    allowed_count: int = 0
+    error: str | None = None
+    #: "@username" of the bot, once a check has seen it (run when the service starts, and by `POST /api/chat/reload`)
+    bot_username: str | None = None
+    #: ISO time of the last successful call; with `error` set it says how long the service has been failing
+    last_ok_at: str | None = None
+    #: seconds the service is rate-limited for (Telegram's retry_after), when it is
+    retry_after_s: int | None = None
+
+
+class ChatStatus(BaseModel):
+    """`GET /api/chat/status`: never carries the token or the allowed ids."""
+
+    services: list[ChatServiceStatus] = Field(default_factory=list)
+    #: env var names and the dotenv file the integration reads (for the settings page hint)
+    env_file: str = ""
+    token_env: str = ""
+    allowed_env: str = ""
+
+
+DEFAULT_AUTO_TAKE_AUTHORS = ["barak.bloch@gmail.com", "barakbl"]
+
+
+class GlobalSettings(BaseModel):
+    """Global defaults (`settings.global_settings` in ~/.mifal/mifal.db)."""
+
+    poll_interval_s: int = Field(30, ge=5, le=3600)
+    #: cap on concurrently running runs across every repo
+    max_concurrent_total: int = Field(2, ge=1, le=50)
+    #: check scripts (test suites, builds) running at once across every repo: each one can load every core
+    max_concurrent_checks: int = Field(2, ge=1, le=20)
+    default_model: str = Field("claude-sonnet-5-5", pattern=MODEL_PATTERN)
+    default_effort: Effort | None = None  # phase 5
+    limits: RuntimeLimits = Field(default_factory=RuntimeLimits)
+    learn_from_runs: bool = True  # phase 6: the post-run retro proposes learnings
+    brain_dir: str = Field("", max_length=1000)  # phase 7: "" = <mifal home>/brain
+    #: read by `mifal ui` at start (changing them needs a restart)
+    host: str = Field("127.0.0.1", min_length=1, max_length=255)
+    port: int = Field(8765, ge=1, le=65535)
+    #: self-update of mifal's own checkout (docs/self-update.md): off | notify (banner) | auto (when idle)
+    self_update: Literal["off", "notify", "auto"] = "notify"
+    self_update_interval_s: int = Field(120, ge=30, le=86400)
+    chat: ChatSettings = Field(default_factory=ChatSettings)
+    #: the board merge manager (merge_manager.py): off by default, since it merges PRs on GitHub. Off hides it on the
+    #: board and the API and chat commands refuse it
+    merge_manager: bool = False
+    #: kill switch: while on, no verify run deploys (docs/prod.md); runs wait before the deploy
+    pause_deploys: bool = False
+    #: the style of the TL;DR summary the built-in `tldr` skill adds to chat replies while it is On (docs/skills.md)
+    tldr_style: Literal["technical", "human"] = "technical"
+    #: this machine's name when several mifal nodes share a repo (docs/workflows.md §Multiple nodes); "" = one node,
+    #: no claiming
+    node_name: str = Field("", pattern=NODE_NAME_PATTERN)
+    #: issue authors whose Ready tasks a node takes by itself (GitHub login or email, case-insensitive); other
+    #: authors' tasks are only taken when moved by hand. Only used when `node_name` is set
+    auto_take_authors: list[str] = Field(default_factory=lambda: list(DEFAULT_AUTO_TAKE_AUTHORS), max_length=50)
+
+
+class UpdateCommit(BaseModel):
+    sha: str
+    subject: str
+
+
+class UpdateState(BaseModel):
+    """`GET /api/update`: where the self-update of mifal's own checkout stands."""
+
+    status: Literal["unavailable", "up_to_date", "available", "blocked", "waiting", "applying", "failed", "done"]
+    mode: Literal["off", "notify", "auto"] = "notify"
+    #: unavailable / blocked: why
+    reason: str | None = None
+    #: blocked: not_on_base | dirty | local_commits | manual_deps
+    blocker: str | None = None
+    #: blocked (manual_deps): the command to run by hand
+    command: str | None = None
+    behind: int = 0
+    commits: list[UpdateCommit] = Field(default_factory=list)
+    current: str | None = None
+    target: str | None = None
+    #: the pending change touches server/ (a restart is needed) / only web/ (reload the page afterwards)
+    needs_restart: bool = False
+    needs_reload: bool = False
+    #: waiting: runs still running
+    running: int = 0
+    #: waiting: merge stages still running
+    merging: int = 0
+    #: applying: the current step
+    step: str | None = None
+    error: str | None = None
+    #: one per server process: a client that sees it change knows the restarted server is up
+    boot_id: str | None = None
+
+
+class RuntimeLimitsOverride(BaseModel):
+    """Per-repo limit overrides; None = inherit the global value."""
+
+    agent_timeout_s: int | None = Field(None, ge=30, le=86400)
+    agent_max_turns: int | None = Field(None, ge=1, le=1000)
+    check_timeout_s: int | None = Field(None, ge=5, le=86400)
+    run_max_cost_usd: float | None = Field(None, gt=0, le=1000)
+    run_max_duration_s: int | None = Field(None, ge=60, le=7 * 86400)
+
+
+class RepoSettings(BaseModel):
+    """`runtime:` section of <repo>/.mifal/config.yaml. Every None inherits (global, or the built-in default)."""
+
+    repo: str | None = Field(None, pattern=GITHUB_SLUG_PATTERN)  # None = from origin
+    base_branch: str | None = Field(None, pattern=BRANCH_PATTERN)  # None = repo default branch
+    max_concurrent: int | None = Field(None, ge=1, le=10)  # None = DEFAULT_REPO_MAX_CONCURRENT
+    default_model: str | None = Field(None, pattern=MODEL_PATTERN)
+    default_effort: Effort | None = None  # phase 5; None = inherit
+    limits: RuntimeLimitsOverride = Field(default_factory=RuntimeLimitsOverride)
+    #: phase 4: takes bare-trigger-label issues when several workflows share the label; None = first active `dev`
+    default_workflow: str | None = Field(None, pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")
+    #: phase 6: env var names (from the main checkout's .env / mifal's environment) passed to agents and checks
+    env_allow: list[Annotated[str, Field(pattern=ENV_NAME_PATTERN)]] = Field(default_factory=list, max_length=50)
+    learn_from_runs: bool | None = None  # None = inherit GlobalSettings.learn_from_runs
+    #: stacked umbrella runs (docs/workflows.md, "Umbrellas"); None = the default, on
+    stack_umbrellas: bool | None = None
+    #: "Only mifal changes labels" (docs/workflows.md §4); None = the default, off
+    labels_locked: bool | None = None
+    #: days to keep the worktree of a finished run; None = the default, 3
+    worktree_keep_days: int | None = Field(None, ge=0, le=365)
+
+
+class RepoSettingsView(BaseModel):
+    overrides: RepoSettings
+    #: global ⊕ overrides, exactly what the engine uses (without the MIFAL_POLL_INTERVAL_S test override)
+    effective: RuntimeSettings

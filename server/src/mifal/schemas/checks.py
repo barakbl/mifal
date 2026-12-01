@@ -1,0 +1,50 @@
+"""Schemas: checks."""
+
+from __future__ import annotations
+
+from typing import Literal
+from pydantic import BaseModel, Field
+
+
+class CheckSummary(BaseModel):
+    id: int
+    path: str
+    name: str
+    missing: bool
+    created_at: str
+
+
+class CheckDetail(CheckSummary):
+    content: str | None = None
+
+
+FailureCategory = Literal["code", "environment"]
+
+
+class CheckResult(BaseModel):
+    status: Literal["pass", "fail"]
+    summary: str
+    details: dict[str, object] = Field(default_factory=dict)
+    #: phase 6: a script may say why it failed (generated scripts: "environment" on exit code 127)
+    category: FailureCategory | None = None
+
+
+class DetectedCommand(BaseModel):
+    command: str
+    confidence: Literal["high", "medium", "low"]
+    note: str = ""  # phase 6: e.g. "needs EIFO_CONFIG_FILE=config/does-not-exist.toml; ~6 min"
+
+
+CommandStatus = Literal["pass", "fail", "error", "skipped", "unverified"]
+
+
+CheckSource = Literal["profile", "generic", "pinned"]
+
+
+StepFailureCategory = Literal["code", "environment", "preexisting"]
+
+
+class CheckRunResult(CheckResult):
+    exit_code: int | None = None
+    duration_ms: int = 0
+    error: str | None = None  # crash / invalid JSON / timeout explanation

@@ -118,6 +118,11 @@ Per repo, mifal keeps its state under `<repo>/.mifal/` (`config.yaml`, `mifal.db
 global settings, workflow types and the skills library live in `~/.mifal/mifal.db` (skill snapshots in
 `~/.mifal/skills/`, see [docs/skills.md](docs/skills.md)).
 
+The server's pydantic models live in the package `server/src/mifal/schemas/`, one module per feature (`workflow`, `runs`,
+`board`, `repos`, `settings`, `chat`, `skills`, ...; `common` holds the shared base types). A new model goes into the
+module of its feature and is added to `schemas/__init__.py` and its `__all__`, which only re-export. Import from
+`mifal.schemas`, not from a submodule.
+
 ### Upgrading to workflows
 
 The first time the hub opens or adds a repo that still has phase-3 `.mifal/factories/`, it migrates it once:

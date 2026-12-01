@@ -10,12 +10,12 @@ Decisions were settled in a grilling session (2026-11-18); this document is the 
 
 | Side | File | What |
 |---|---|---|
-| server | `server/src/mifal/schemas.py` (section "phase 2") | API + file models (pydantic) |
+| server | `server/src/mifal/schemas/` (package) | API + file models (pydantic) |
 | server | `server/src/mifal/db.py` | SQLite tables (index/cache only; files are the truth) |
 | server | `server/src/mifal/runtime/ports.py` | Adapter protocols + data classes (GitHub, Git, AgentRunner, CheckRunner) |
 | server | `server/src/mifal/runtime/paths.py` | Every runtime file path |
 | server | `server/src/mifal/runtime/bus.py` | In-process event bus feeding SSE |
-| web | `web/src/lib/api/types.ts` (section "phase 2") | Mirrors schemas.py |
+| web | `web/src/lib/api/types.ts` (section "phase 2") | Mirrors the `schemas/` package |
 | web | `web/src/lib/api/client.ts` | Typed fetch functions + query keys |
 
 ---

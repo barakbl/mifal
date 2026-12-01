@@ -93,7 +93,7 @@ The template is also served for `source: template` creations.
 ## 4. HTTP API (prefix `/api`, JSON, errors `{detail}`)
 
 Factory names match `^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$` (422 otherwise). TS types: `web/src/lib/api/types.ts`;
-Python: `server/src/mifal/schemas.py` — **must match**.
+Python: `server/src/mifal/schemas/` — **must match**.
 
 | Method & path | Body | Returns |
 |---|---|---|
