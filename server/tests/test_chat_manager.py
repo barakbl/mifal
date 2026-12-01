@@ -72,7 +72,10 @@ def test_parse_allowed_ids():
 
 
 def test_old_settings_json_without_chat_loads():
-    assert GlobalSettings.model_validate({"poll_interval_s": 30}).chat.telegram_enabled is False
+    chat = GlobalSettings.model_validate({"poll_interval_s": 30}).chat
+    assert chat.telegram_enabled is False
+    assert chat.notify_question and chat.notify_environment and chat.notify_run_failed
+    assert chat.notify_merge_failed and chat.notify_needs_review  # the pushes are on by default
 
 
 def test_disabled_does_nothing(client, dummy, monkeypatch):

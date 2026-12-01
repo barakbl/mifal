@@ -76,11 +76,48 @@ See [skills.md](skills.md#telegram).
 | `/start`, `/menu` | the main menu of buttons |
 | `/help` | usage |
 
+## Notifications
+
+The bot speaks first when something waits for you. Every time the hub rebuilds the [attention list](attention.md)
+(`Hub.refresh_attention`, the one definition of "an item appeared / left"), `chat/notify.py` compares it with what it
+already sent. A new item of one of five kinds is pushed to every allowed chat, with buttons that call the same runtime
+code as the app's buttons:
+
+| Kind | The message | Buttons |
+|---|---|---|
+| question | the questions (cut to fit) | **Answer** |
+| environment | the diagnosis | **Retry** (an empty answer, as in the app), **Answer** |
+| run_failed | the step that failed and the reason | **Retry** (resume) |
+| merge_failed | the one-line summary | **Retry merge** |
+| needs_review | the PR's title, its risk level and number | **Mark reviewed**, **Open PR** (a GitHub link) |
+
+- **Once per item.** One message per item `id` and chat. The ids sent are stored in the home database (`settings` key
+  `chat_attention`), so a restart sends nothing twice; an item that appeared while the server was down is sent at the
+  next start. The first start with this feature records what already waits and sends nothing. A failed send is retried
+  on the next pass (3 tries), for that chat only.
+- **Answering.** **Answer** makes your next message the answer. With one question it is that question's answer; with
+  several (and for an environment problem) it is saved as the note. The bot shows what will be sent and asks you to
+  confirm (**Send** / **Cancel**). Any other button or command, or Exit, cancels. Answers are at most 8000 characters.
+  It is the app's `answer_review` call, so the run resumes and the run page shows the answer.
+- **Handled elsewhere.** When an item has left the list for two passes in a row (a briefly unreadable source is not
+  "handled"), its message is edited to "Handled: this no longer waits for you." and loses its buttons. Pressing an old
+  button answers "Nothing to do: this was already handled". A refusal (merge manager off, run not waiting...) is
+  reported in plain words.
+- **Switches.** Global Settings → Chat has one switch per kind (`chat.notify_question`, `notify_environment`,
+  `notify_run_failed`, `notify_merge_failed`, `notify_needs_review`), all on by default; they matter when a chat
+  service runs. An item of a kind that is off is not remembered, so it is pushed when you turn the kind on if it still
+  waits.
+- **Limits.** At most one message per item. When more than 5 new items are found within a minute they are sent as one
+  summary message (no buttons) instead.
+- **Who.** Only chats in the allow-list get a message, and only they can press a button. Prod verify messages are
+  separate and unchanged. Callbacks: `i:<item>:<a|r|m|v>` (Answer, Retry, Retry merge, Mark reviewed), `iy:<item>`
+  (send the confirmed answer), `in:<item>` (cancel).
+
 ## The `ChatService` contract
 
 All in `server/src/mifal/chat/`:
 
-- `base.py`: `ChatService` (abstract), `IncomingMessage(service, chat_id, user_id, text, callback=None, message_id=None)`, `Button(label, data)`, `Reply(text, buttons, plain=False)` (`plain`: free text, no bold title line), `register_service`.
+- `base.py`: `ChatService` (abstract), `IncomingMessage(service, chat_id, user_id, text, callback=None, message_id=None)`, `Button(label, data, url=None)` (`url`: a link button), `Reply(text, buttons, plain=False)` (`plain`: free text, no bold title line), `register_service`.
 - `core.py`: `ChatController`, service-agnostic: authorisation, commands, repo selection, calls into the hub.
 - `manager.py`: `ChatManager` reads the settings, builds and starts enabled services, and reloads on settings save.
 - `telegram.py`: the Telegram implementation (long polling with stdlib `urllib`, no extra dependency).
@@ -92,6 +129,8 @@ class ChatService(ABC):
     async def stop(self) -> None               # end it; safe to call twice
     async def send(self, chat_id: str, text: str) -> None
     async def send_reply(self, incoming, reply) -> None  # default: send(reply.text); Telegram renders an inline keyboard and edits the tapped message
+    async def send_notification(self, chat_id, reply) -> str | None  # default: send_buttons, no id; Telegram returns the message id
+    async def edit_notification(self, chat_id, message_id, text) -> None  # default: nothing; Telegram replaces the text and drops the buttons
     async def send_typing(self, chat_id: str) -> None  # default: nothing; Telegram sends the `typing` chat action
     # optional, with defaults: last_error, last_ok_at, identity, retry_after_s(), async check()
 ```

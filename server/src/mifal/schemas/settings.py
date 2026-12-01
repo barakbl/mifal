@@ -67,6 +67,12 @@ class ChatSettings(BaseModel):
     """Chat integrations (docs/chat.md). Secrets (the bot token) and the allow-list live in the env, not here."""
 
     telegram_enabled: bool = False
+    #: push a message to every allowed chat when an attention item of this kind appears (docs/chat.md, "Notifications")
+    notify_question: bool = True
+    notify_environment: bool = True
+    notify_run_failed: bool = True
+    notify_merge_failed: bool = True
+    notify_needs_review: bool = True
 
 
 class ChatServiceStatus(BaseModel):

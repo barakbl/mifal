@@ -111,6 +111,24 @@ def make_transport(token: str) -> Transport:
     return call
 
 
+def _keyboard(reply: Reply) -> dict[str, Any]:
+    return {"inline_keyboard": [
+        [{"text": b.label, "url": b.url} if b.url else {"text": b.label, "callback_data": b.data} for b in row]
+        for row in reply.buttons
+    ]}
+
+
+def _body(reply: Reply) -> tuple[list[str], dict[str, Any]]:
+    """(the chunks, the params of the last one) of a message with buttons, without the chat id."""
+    chunks = split_message(reply.text, MAX_MESSAGE * 3 // 4)  # headroom: HTML escaping grows the text
+    body = _html(chunks[-1]) if len(chunks) == 1 and not reply.plain else html.escape(chunks[-1])  # a title only on a single chunk
+    params: dict[str, Any] = {"text": body, "parse_mode": "HTML", "reply_markup": _keyboard(reply)}
+    if len(body) > MAX_MESSAGE:  # escaping pushed it over the limit: send it raw
+        params["text"] = chunks[-1][:MAX_MESSAGE]
+        del params["parse_mode"]
+    return chunks, params
+
+
 class TelegramService(ChatService):
     name = "telegram"
 
@@ -155,21 +173,35 @@ class TelegramService(ChatService):
     async def send_buttons(self, chat_id: str, reply: Reply) -> None:
         await self.send_reply(IncomingMessage(self.name, chat_id, "", ""), reply)
 
+    async def send_notification(self, chat_id: str, reply: Reply) -> str | None:
+        """A message nobody asked for, with its buttons; returns its message id so it can be edited later."""
+        chunks, body = _body(reply)
+        for chunk in chunks[:-1]:
+            await self.send(chat_id, chunk)
+        result = await asyncio.to_thread(self._transport, "sendMessage", {"chat_id": chat_id, **body}, 15.0)
+        mid = result.get("message_id") if isinstance(result, dict) else None
+        return str(mid) if isinstance(mid, int) else None
+
+    async def edit_notification(self, chat_id: str, message_id: str, text: str) -> None:
+        """New text, no buttons. A message that is already like that or gone is not an error."""
+        if not message_id.isdigit():
+            return
+        params = {"chat_id": chat_id, "message_id": int(message_id), "parse_mode": "HTML",
+                  "text": _html(split_message(text, MAX_MESSAGE * 3 // 4)[0]),
+                  "reply_markup": {"inline_keyboard": []}}
+        try:
+            await asyncio.to_thread(self._transport, "editMessageText", params, 15.0)
+        except TelegramError as exc:
+            if "not modified" in str(exc) or "not found" in str(exc):
+                return
+            raise
+
     async def send_reply(self, incoming: IncomingMessage, reply: Reply) -> None:
         """Text with an inline keyboard. A tapped button's message is edited in place (falls back to a new one)."""
-        chunks = split_message(reply.text, MAX_MESSAGE * 3 // 4)  # headroom: HTML escaping grows the text
+        chunks, body = _body(reply)
         for chunk in chunks[:-1]:
             await self.send(incoming.chat_id, chunk)
-        body = _html(chunks[-1]) if len(chunks) == 1 and not reply.plain else html.escape(chunks[-1])  # a title only on a single chunk
-        params: dict[str, Any] = {
-            "chat_id": incoming.chat_id, "text": body, "parse_mode": "HTML",
-            "reply_markup": {"inline_keyboard": [
-                [{"text": b.label, "callback_data": b.data} for b in row] for row in reply.buttons
-            ]},
-        }
-        if len(body) > MAX_MESSAGE:  # escaping pushed it over the limit: send it raw
-            params["text"] = chunks[-1][:MAX_MESSAGE]
-            del params["parse_mode"]
+        params: dict[str, Any] = {"chat_id": incoming.chat_id, **body}
         if incoming.callback is not None and incoming.message_id is not None and len(chunks) == 1:
             try:
                 await asyncio.to_thread(

@@ -545,6 +545,8 @@ class Hub:
         except Exception:
             log.exception("could not build the attention list")
             return False
+        if self.mode == "ui":  # every pass, not only a changed one: failed sends are retried and switches re-read
+            await self.chat.on_attention(lst)
         sig = attention_mod.signature(lst)
         if sig == self._attention_sig:
             return False

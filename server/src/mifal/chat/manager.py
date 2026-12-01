@@ -11,11 +11,12 @@ from typing import TYPE_CHECKING
 
 from ..envvars import parse_dotenv
 from ..home import load_global_settings
-from ..schemas import ChatServiceStatus, ChatStatus, RunRecord
+from ..schemas import AttentionList, ChatServiceStatus, ChatStatus, RunRecord
 from . import telegram as telegram_mod
 from .base import ChatService, register_service, registered_services
 from .base import Reply
 from .core import ChatController, verify_reply
+from .notify import SWITCHES, Notifier
 
 if TYPE_CHECKING:
     from ..hub import Hub
@@ -69,6 +70,7 @@ class ChatManager:
         self._errors: dict[str, str] = {}
         #: the connection test run once after a service starts (it learns the bot's @username)
         self._checks: dict[str, asyncio.Task[None]] = {}
+        self.notifier = Notifier(hub)
         self._lock = asyncio.Lock()
         self._loop: asyncio.AbstractEventLoop | None = None
 
@@ -160,6 +162,17 @@ class ChatManager:
             log.exception("could not build the verify message")
             return
         loop.call_soon_threadsafe(lambda: loop.create_task(self._broadcast(reply)))
+
+    async def on_attention(self, lst: AttentionList) -> None:
+        """A rebuilt attention list: push what is new, edit what was handled (chat/notify.py). Never raises."""
+        if not self._running:
+            return
+        try:
+            chat = load_global_settings(self.hub.home).chat
+            switches = {kind: bool(getattr(chat, name, True)) for kind, name in SWITCHES.items()}
+            await self.notifier.on_attention(lst, dict(self._running), self._allowed, switches)
+        except Exception:  # noqa: BLE001 - a failed push must not stop the attention loop
+            log.exception("chat: could not push the attention list")
 
     async def _broadcast(self, reply: Reply) -> None:
         for name, service in list(self._running.items()):

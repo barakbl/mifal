@@ -1,0 +1,494 @@
+"""Telegram pushes for the attention list (#241): one message per item with buttons, once, edited when handled,
+switches, burst, and the buttons doing what the app's buttons do. A fake transport; nothing touches ~/.mifal."""
+
+from __future__ import annotations
+
+import pytest
+from api_helpers import step
+from test_attention import ago, ctx, issue, merge_on, review_step, run  # noqa: F401  (ctx is a fixture)
+
+from mifal import merge_manager as mm
+from mifal.chat.base import IncomingMessage, Reply
+from mifal.chat.manager import ChatManager
+from mifal.chat.notify import BURST_MAX, HANDLED, MAX_ANSWER, STORE_KEY
+from mifal.chat.telegram import TelegramError, TelegramService
+from mifal.home import home_engine
+from mifal.schemas import StepReview
+from mifal.settings import get_setting
+
+ALLOWED = "111"
+OTHER = "222"
+
+
+class Fake:
+    """A Telegram transport that records every call and gives out message ids."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict]] = []
+        self.next_id = 100
+        self.fail_send_for: set[str] = set()
+        self.edit_error: str | None = None
+
+    def __call__(self, method, params, timeout):
+        self.calls.append((method, dict(params)))
+        if method == "sendMessage":
+            if str(params["chat_id"]) in self.fail_send_for:
+                raise TelegramError("sendMessage: HTTP 500")
+            self.next_id += 1
+            return {"message_id": self.next_id}
+        if method == "editMessageText" and self.edit_error:
+            raise TelegramError(f"editMessageText: {self.edit_error}")
+        return {}
+
+    def sent(self, chat: str | None = None) -> list[dict]:
+        return [p for m, p in self.calls if m == "sendMessage" and (chat is None or str(p["chat_id"]) == chat)]
+
+    def edits(self) -> list[dict]:
+        return [p for m, p in self.calls if m == "editMessageText"]
+
+
+class Env:
+    def __init__(self, client, fake: Fake, hub, svc: TelegramService) -> None:
+        self.client, self.fake, self.hub, self.svc = client, fake, hub, svc
+
+    def push(self) -> None:
+        self.client.portal.call(self.hub.chat.on_attention, self.hub.attention())
+
+    def tap(self, data: str, user: str = ALLOWED):
+        msg = IncomingMessage("telegram", user, user, "", callback=data, message_id=7)
+        return self.client.portal.call(self.hub.chat.controller.handle, msg)
+
+    def say(self, text: str, user: str = ALLOWED):
+        return self.client.portal.call(self.hub.chat.controller.handle, IncomingMessage("telegram", user, user, text))
+
+    def buttons(self, params: dict) -> list[dict]:
+        return [b for row in params["reply_markup"]["inline_keyboard"] for b in row]
+
+    def data_of(self, params: dict, label: str) -> str:
+        return next(b["callback_data"] for b in self.buttons(params) if label in b["text"])
+
+    def store(self) -> dict:
+        return get_setting(home_engine(self.hub.home), STORE_KEY)
+
+    def settings(self, **chat) -> None:
+        body = self.client.get("/api/settings").json()
+        body["chat"] = {"telegram_enabled": False, **chat}  # off: the save must not start a real bot
+        assert self.client.put("/api/settings", json=body).status_code == 200
+        self.hub.chat._running["telegram"] = self.svc  # the save restarted the manager's services
+
+
+@pytest.fixture
+def env(client, ctx, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("MIFAL_TELEGRAM_ALLOWED_IDS", f"{ALLOWED}, {OTHER}")
+    hub = client.app.state.hub
+    fake = Fake()
+    svc = TelegramService("token", transport=fake)
+    hub.chat._running["telegram"] = svc
+    e = Env(client, fake, hub, svc)
+    e.push()  # the baseline: what waits now is not news
+    assert fake.sent() == []
+    return e
+
+
+def _question(ctx, number=5, seq=1, questions=("Which db?",), title="Add search"):  # noqa: F811
+    issue(ctx, number, title=title)
+    st = step(1, "n1", "Review plan", "review", status="waiting",
+              review=StepReview(kind="questions", questions=list(questions)))
+    run(ctx, number, seq, "waiting", steps=[st], waiting_step=st.id, waiting_since=ago(3))
+
+
+# ---- each kind, with its buttons, once, to every allowed chat -------------------------------------
+
+
+def test_question_is_pushed_once_to_every_allowed_chat(env, ctx):
+    _question(ctx, questions=("Which db?", "Which port?"))
+    env.push()
+    env.push()  # a second pass: nothing new
+    assert sorted(p["chat_id"] for p in env.fake.sent()) == [ALLOWED, OTHER]
+    msg = env.fake.sent(ALLOWED)[0]
+    assert "#5 Add search" in msg["text"] and "1. Which db?" in msg["text"] and "2. Which port?" in msg["text"]
+    assert [b["text"] for b in env.buttons(msg)] == ["✍️ Answer"]
+    assert env.data_of(msg, "Answer").startswith("i:") and len(env.data_of(msg, "Answer").encode()) <= 64
+
+
+def test_environment_has_retry_and_answer(env, ctx):
+    issue(ctx, 6)
+    st = step(1, "n1", "Environment problem", "review", status="waiting",
+              review=StepReview(kind="environment", diagnosis_md="No node installed", target="x"))
+    run(ctx, 6, 1, "waiting", steps=[st], waiting_step=st.id, waiting_since=ago(2))
+    env.push()
+    msg = env.fake.sent(ALLOWED)[0]
+    assert "No node installed" in msg["text"]
+    assert [b["text"] for b in env.buttons(msg)] == ["🔁 Retry", "✍️ Answer"]
+
+
+def test_failed_run_names_the_step_and_reason(env, ctx):
+    issue(ctx, 7, title="Broken")
+    bad = step(1, "n1", "Coder", "agent", status="failed")
+    run(ctx, 7, 1, "failed", finished=ago(1), error="step_error", steps=[bad])
+    env.push()
+    msg = env.fake.sent(ALLOWED)[0]
+    assert "Failed at: Coder" in msg["text"] and "#7 Broken" in msg["text"]
+    assert [b["text"] for b in env.buttons(msg)] == ["🔁 Retry"]
+
+
+def test_merge_failed_has_retry_merge(env, ctx, monkeypatch):
+    merge_on(monkeypatch)
+    issue(ctx, 14)
+    run(ctx, 14, 1, "succeeded", finished=ago(30), pr=42)
+    mm.remember_outcomes(ctx.engine, [mm.MergeOutcome(number=14, pr=42, outcome="merge_failed", detail="boom")])
+    mm.write_stage(ctx.engine, 14, {"status": "failed", "pr": 42, "head": "h1", "n": 2, "run_seq": 1,
+                                    "detail": "boom", "summary": "Tests failed on the merge",
+                                    "finished_at": ago(10)})
+    env.push()
+    msg = env.fake.sent(ALLOWED)[0]
+    assert "Tests failed on the merge" in msg["text"]
+    assert [b["text"] for b in env.buttons(msg)] == ["🔗 Retry merge"]
+
+
+def test_needs_review_shows_risk_and_links_to_the_pr(env, ctx):
+    issue(ctx, 12, title="Dark mode")
+    run(ctx, 12, 1, "succeeded", finished=ago(15), pr=40, risk="high")
+    env.push()
+    msg = env.fake.sent(ALLOWED)[0]
+    assert "Risk: high" in msg["text"] and "PR #40" in msg["text"]
+    buttons = env.buttons(msg)
+    assert [b["text"] for b in buttons] == ["👀 Mark reviewed", "🔎 Open PR"]
+    assert buttons[1]["url"] == "u" and "callback_data" not in buttons[1]
+
+
+# ---- once, also after a restart ------------------------------------------------------------------
+
+
+def test_no_message_twice_after_a_restart(env, ctx, client):
+    _question(ctx)
+    env.push()
+    assert len(env.fake.sent(ALLOWED)) == 1
+    hub = env.hub
+    hub.chat = ChatManager(hub)  # a restarted server: a new manager on the same home database
+    hub.chat._running["telegram"] = env.svc
+    env.push()
+    assert len(env.fake.sent(ALLOWED)) == 1
+
+
+def test_an_item_that_appeared_while_the_server_was_down_is_sent(env, ctx):
+    env.hub.chat = ChatManager(env.hub)  # down: nothing ran while the item appeared
+    _question(ctx)
+    env.hub.chat._running["telegram"] = env.svc
+    env.push()
+    assert len(env.fake.sent(ALLOWED)) == 1
+
+
+def test_first_start_is_a_baseline_not_a_flood(client, ctx, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("MIFAL_TELEGRAM_ALLOWED_IDS", ALLOWED)
+    _question(ctx)
+    hub = client.app.state.hub
+    fake = Fake()
+    hub.chat._running["telegram"] = TelegramService("t", transport=fake)
+    client.portal.call(hub.chat.on_attention, hub.attention())
+    assert fake.sent() == []
+
+
+def test_a_failed_send_is_retried_for_that_chat_only(env, ctx):
+    env.fake.fail_send_for = {OTHER}
+    _question(ctx)
+    env.push()
+    assert len(env.fake.sent(ALLOWED)) == 1
+    env.fake.fail_send_for = set()
+    env.push()
+    assert len(env.fake.sent(ALLOWED)) == 1 and len(env.fake.sent(OTHER)) == 2  # one failed attempt, one delivery
+    env.push()
+    assert len(env.fake.sent(OTHER)) == 2
+
+
+def test_a_chat_that_is_not_allowed_gets_nothing_and_triggers_nothing(env, ctx):
+    _question(ctx)
+    env.push()
+    assert env.fake.sent("999") == []
+    data = env.data_of(env.fake.sent(ALLOWED)[0], "Answer")
+    reply = env.tap(data, user="999")
+    assert "Not authorized" in reply
+    assert env.say("hello", user="999").startswith("Not authorized")
+
+
+# ---- switches ------------------------------------------------------------------------------------
+
+
+def test_a_switch_that_is_off_sends_nothing_until_it_is_turned_on(env, ctx):
+    env.settings(notify_question=False)
+    _question(ctx)
+    env.push()
+    assert env.fake.sent() == []
+    env.settings(notify_question=True)
+    env.push()
+    assert len(env.fake.sent(ALLOWED)) == 1
+
+
+def test_every_kind_has_its_own_switch(env, ctx):
+    env.settings(notify_run_failed=False)
+    issue(ctx, 7)
+    run(ctx, 7, 1, "failed", finished=ago(1), error="step_error")
+    _question(ctx, number=8)
+    env.push()
+    assert len(env.fake.sent(ALLOWED)) == 1 and "#8" in env.fake.sent(ALLOWED)[0]["text"]
+
+
+# ---- resolved elsewhere --------------------------------------------------------------------------
+
+
+def test_a_handled_item_is_edited_after_two_passes_and_loses_its_buttons(env, ctx):
+    _question(ctx)
+    env.push()
+    data = env.data_of(env.fake.sent(ALLOWED)[0], "Answer")
+    run(ctx, 5, 1, "running")  # answered in the app
+    env.push()
+    assert env.fake.edits() == []  # one pass: a source may be briefly unreadable
+    env.push()
+    edits = env.fake.edits()
+    assert sorted(e["chat_id"] for e in edits) == [ALLOWED, OTHER]
+    assert "Handled: this no longer waits for you." in edits[0]["text"] and "#5 Add search" in edits[0]["text"]
+    assert edits[0]["reply_markup"] == {"inline_keyboard": []} and edits[0]["message_id"] == 101
+    env.push()
+    assert len(env.fake.edits()) == 2  # once
+    reply = env.tap(data)
+    assert isinstance(reply, Reply) and reply.text == HANDLED
+
+
+def test_an_item_that_comes_back_within_one_pass_is_not_edited(env, ctx):
+    _question(ctx)
+    env.push()
+    st = ctx.runtime.index.load("5", 1).steps[0]
+    run(ctx, 5, 1, "running")  # one unreadable pass
+    env.push()
+    run(ctx, 5, 1, "waiting", steps=[st], waiting_step=st.id, waiting_since=ago(3))  # the same item again
+    env.push()
+    env.push()
+    run(ctx, 5, 1, "running")
+    env.push()
+    assert env.fake.edits() == [] and len(env.fake.sent(ALLOWED)) == 1
+
+
+def test_an_edit_the_service_refuses_does_not_break_the_pass(env, ctx):
+    _question(ctx)
+    env.push()
+    env.fake.edit_error = "HTTP 400: message is not modified"
+    run(ctx, 5, 1, "running")
+    env.push()
+    env.push()
+    assert env.store()["items"]
+
+
+# ---- the buttons ---------------------------------------------------------------------------------
+
+
+def test_retry_a_failed_run_resumes_it(env, ctx, monkeypatch):
+    issue(ctx, 7, title="Broken")
+    run(ctx, 7, 1, "failed", finished=ago(1), error="step_error")
+    env.push()
+    calls = []
+
+    async def fake_retry(number, mode, *a, **kw):
+        calls.append((number, mode))
+        return type("R", (), {"seq": 2, "status": "queued"})()
+
+    monkeypatch.setattr(ctx.runtime, "retry_issue", fake_retry)
+    reply = env.tap(env.data_of(env.fake.sent(ALLOWED)[0], "Retry"))
+    assert calls == [(7, "resume")] and "Retrying #7 (resume)" in reply.text
+
+
+def test_retry_refusal_is_in_plain_words(env, ctx):
+    issue(ctx, 7)
+    run(ctx, 7, 1, "failed", finished=ago(1), error="step_error")
+    env.push()
+    data = env.data_of(env.fake.sent(ALLOWED)[0], "Retry")
+    run(ctx, 7, 2, "running")  # someone retried meanwhile, so the item is gone: handled
+    assert env.tap(data).text == HANDLED
+
+
+def test_environment_retry_sends_an_empty_answer(env, ctx):
+    issue(ctx, 6)
+    st = step(1, "n1", "Environment problem", "review", status="waiting",
+              review=StepReview(kind="environment", diagnosis_md="No node", target="x"))
+    run(ctx, 6, 1, "waiting", steps=[st], waiting_step=st.id, waiting_since=ago(2))
+    env.push()
+    reply = env.tap(env.data_of(env.fake.sent(ALLOWED)[0], "Retry"))
+    assert "Sent" in reply.text
+    rec = ctx.runtime.index.load("6", 1)
+    assert rec.status == "queued" and rec.steps[0].review.answers == [] and rec.steps[0].review.answered_at
+
+
+def test_retry_merge_runs_the_merge_manager_on_the_items_board(env, ctx, monkeypatch):
+    merge_on(monkeypatch)
+    issue(ctx, 14)
+    run(ctx, 14, 1, "succeeded", finished=ago(30), pr=42)
+    mm.remember_outcomes(ctx.engine, [mm.MergeOutcome(number=14, pr=42, outcome="merge_failed")])
+    mm.write_stage(ctx.engine, 14, {"status": "failed", "pr": 42, "head": "h", "n": 1, "run_seq": 1,
+                                    "summary": "Tests failed", "finished_at": ago(5)})
+    env.push()
+    seen = []
+
+    async def fake_merge(c, workflow, only=None):
+        seen.append((workflow, only))
+        return type("M", (), {"outcomes": [mm.MergeOutcome(number=14, pr=42, outcome="merging", detail="started")]})()
+
+    monkeypatch.setattr("mifal.api.workflow_routes.run_merge_manager", fake_merge)
+    reply = env.tap(env.data_of(env.fake.sent(ALLOWED)[0], "Retry merge"))
+    assert seen == [("default", 14)] and "#14 PR #42: merging - started" in reply.text
+
+
+def test_mark_reviewed_is_the_reviewed_command(env, ctx, monkeypatch):
+    merge_on(monkeypatch)
+    issue(ctx, 12)
+    run(ctx, 12, 1, "succeeded", finished=ago(15), pr=40)
+    env.push()
+    marked = []
+    monkeypatch.setattr(mm, "mark_reviewed", lambda engine, gh, n, wf, on: marked.append((n, wf, on)))
+    reply = env.tap(env.data_of(env.fake.sent(ALLOWED)[0], "Mark reviewed"))
+    assert marked == [(12, "default", True)] and "#12 is marked as reviewed" in reply.text
+
+
+def test_mark_reviewed_refusal_when_merging_is_off(env, ctx, monkeypatch):
+    issue(ctx, 12)
+    run(ctx, 12, 1, "succeeded", finished=ago(15), pr=40)
+    env.push()
+    reply = env.tap(env.data_of(env.fake.sent(ALLOWED)[0], "Mark reviewed"))
+    assert mm.OFF_MESSAGE in reply.text
+
+
+# ---- answering ----------------------------------------------------------------------------------
+
+
+def test_answer_one_question_asks_first_then_resumes_the_run(env, ctx):
+    _question(ctx)
+    env.push()
+    data = env.data_of(env.fake.sent(ALLOWED)[0], "Answer")
+    assert "Send your answer" in env.tap(data).text
+    confirm = env.say("Use Postgres")
+    assert "Use Postgres" in confirm.text and [b.label for r in confirm.buttons for b in r] == ["✅ Send", "Cancel"]
+    assert ctx.runtime.index.load("5", 1).status == "waiting"  # nothing is sent before the confirmation
+    reply = env.tap(confirm.buttons[0][0].data)
+    assert "Sent" in reply.text
+    rec = ctx.runtime.index.load("5", 1)
+    review = rec.steps[0].review
+    assert rec.status == "queued" and review.answers == ["Use Postgres"] and review.note == ""
+    assert review.answer_source == "ui"
+    assert env.tap(confirm.buttons[0][0].data).text == HANDLED  # pressed twice
+
+
+def test_answer_to_several_questions_is_the_note(env, ctx):
+    _question(ctx, questions=("a?", "b?"))
+    env.push()
+    env.tap(env.data_of(env.fake.sent(ALLOWED)[0], "Answer"))
+    confirm = env.say("Both: yes")
+    env.tap(confirm.buttons[0][0].data)
+    review = ctx.runtime.index.load("5", 1).steps[0].review
+    assert review.note == "Both: yes" and not any(review.answers)
+
+
+def test_cancel_and_other_buttons_send_nothing(env, ctx):
+    _question(ctx)
+    env.push()
+    data = env.data_of(env.fake.sent(ALLOWED)[0], "Answer")
+    env.tap(data)
+    confirm = env.say("draft")
+    assert "Cancelled" in env.tap(confirm.buttons[0][1].data).text
+    assert ctx.runtime.index.load("5", 1).status == "waiting"
+    env.tap(data)
+    env.tap("m")  # Exit
+    reply = env.say("just chatting")
+    assert isinstance(reply, Reply) and "didn't understand" in reply.text  # no longer an answer
+    assert ctx.runtime.index.load("5", 1).status == "waiting"
+
+
+def test_a_command_ends_answering(env, ctx):
+    _question(ctx)
+    env.push()
+    env.tap(env.data_of(env.fake.sent(ALLOWED)[0], "Answer"))
+    env.say("/help")
+    assert "didn't understand" in env.say("hello").text
+
+
+def test_an_answer_that_is_too_long_is_refused_and_still_pending(env, ctx):
+    _question(ctx)
+    env.push()
+    env.tap(env.data_of(env.fake.sent(ALLOWED)[0], "Answer"))
+    assert "too long" in env.say("x" * (MAX_ANSWER + 1)).text
+    assert "Send this as the answer" in env.say("short").text
+
+
+def test_answering_an_item_already_answered_elsewhere(env, ctx):
+    _question(ctx)
+    env.push()
+    env.tap(env.data_of(env.fake.sent(ALLOWED)[0], "Answer"))
+    run(ctx, 5, 1, "running")
+    assert env.say("late answer").text == HANDLED
+
+
+# ---- burst ---------------------------------------------------------------------------------------
+
+
+def _failed(ctx, n):  # noqa: F811
+    issue(ctx, n, title=f"Task {n}")
+    run(ctx, n, 1, "failed", finished=ago(1), error="step_error")
+
+
+def test_five_items_are_five_messages(env, ctx):
+    for n in range(20, 20 + BURST_MAX):
+        _failed(ctx, n)
+    env.push()
+    assert len(env.fake.sent(ALLOWED)) == BURST_MAX
+
+
+def test_more_than_five_items_are_one_summary(env, ctx):
+    for n in range(20, 20 + BURST_MAX + 1):
+        _failed(ctx, n)
+    env.push()
+    [summary] = env.fake.sent(ALLOWED)
+    assert "6 items need you" in summary["text"] and "#20 Task 20" in summary["text"]
+    assert env.buttons(summary) == []
+    env.push()
+    assert len(env.fake.sent(ALLOWED)) == 1  # the summarised items are not sent again
+
+
+def test_a_burst_over_two_passes_within_a_minute_is_summarised(client, ctx, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("MIFAL_TELEGRAM_ALLOWED_IDS", ALLOWED)
+    hub = client.app.state.hub
+    fake = Fake()
+    hub.chat._running["telegram"] = TelegramService("t", transport=fake)
+    now = [1000.0]
+    hub.chat.notifier._clock = lambda: now[0]
+    push = lambda: client.portal.call(hub.chat.on_attention, hub.attention())  # noqa: E731
+    push()
+    for n in (20, 21, 22):
+        _failed(ctx, n)
+    push()
+    assert len(fake.sent()) == 3
+    for n in (23, 24, 25):
+        _failed(ctx, n)
+    now[0] += 30
+    push()
+    assert len(fake.sent()) == 4 and "3 items need you" in fake.sent()[-1]["text"]
+    for n in (26, 27):
+        _failed(ctx, n)
+    now[0] += 120  # the window has passed
+    push()
+    assert len(fake.sent()) == 6
+
+
+# ---- wiring --------------------------------------------------------------------------------------
+
+
+def test_the_hub_pushes_on_every_refresh(env, ctx):
+    env.hub.mode = "ui"
+    _question(ctx)
+    assert env.client.portal.call(env.hub.refresh_attention) is True
+    assert len(env.fake.sent(ALLOWED)) == 1
+    env.client.portal.call(env.hub.refresh_attention)  # unchanged list: still passes (retries, switches)
+    assert len(env.fake.sent(ALLOWED)) == 1
+
+
+def test_nothing_is_sent_when_no_service_runs(client, ctx):  # noqa: F811
+    hub = client.app.state.hub
+    _question(ctx)
+    client.portal.call(hub.chat.on_attention, hub.attention())
+    assert get_setting(home_engine(hub.home), STORE_KEY) is None

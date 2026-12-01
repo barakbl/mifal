@@ -22,7 +22,8 @@ class IncomingMessage:
 @dataclass(frozen=True)
 class Button:
     label: str
-    data: str  # callback data, at most 64 bytes (Telegram's limit)
+    data: str = ""  # callback data, at most 64 bytes (Telegram's limit)
+    url: str | None = None  # a link button: opens the URL instead of sending `data`
 
 
 @dataclass(frozen=True)
@@ -76,6 +77,16 @@ class ChatService(ABC):
     async def send_buttons(self, chat_id: str, reply: Reply) -> None:
         """A message nobody asked for (a notification), with its buttons. Services without buttons send the text."""
         await self.send(chat_id, reply.text)
+
+    async def send_notification(self, chat_id: str, reply: Reply) -> str | None:
+        """Like `send_buttons`, but returns the id of the sent message (None when the service has none), so it can be
+        edited later with `edit_notification`."""
+        await self.send_buttons(chat_id, reply)
+        return None
+
+    async def edit_notification(self, chat_id: str, message_id: str, text: str) -> None:
+        """Replace a notification's text and drop its buttons. Services that cannot edit do nothing."""
+        return None
 
     async def send_reply(self, incoming: IncomingMessage, reply: Reply) -> None:
         """Send a reply with buttons (for a tapped button, `incoming.message_id` is the message to replace).

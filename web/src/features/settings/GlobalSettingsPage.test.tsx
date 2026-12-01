@@ -23,7 +23,7 @@ vi.mock('@/lib/api/client', async (orig) => {
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
 const global: GlobalSettings = {
-  poll_interval_s: 30, max_concurrent_total: 5, max_concurrent_checks: 2, default_model: 'claude-sonnet-5-5', default_effort: null, host: '127.0.0.1', port: 8765, learn_from_runs: true, self_update: 'notify', self_update_interval_s: 120, chat: { telegram_enabled: false }, merge_manager: false, node_name: '', auto_take_authors: ['barak.bloch@gmail.com'],
+  poll_interval_s: 30, max_concurrent_total: 5, max_concurrent_checks: 2, default_model: 'claude-sonnet-5-5', default_effort: null, host: '127.0.0.1', port: 8765, learn_from_runs: true, self_update: 'notify', self_update_interval_s: 120, chat: { telegram_enabled: false, notify_question: true, notify_environment: true, notify_run_failed: true, notify_merge_failed: true, notify_needs_review: true }, merge_manager: false, node_name: '', auto_take_authors: ['barak.bloch@gmail.com'],
   limits: { agent_timeout_s: 1200, agent_max_turns: 60, check_timeout_s: 600, run_max_cost_usd: 5, run_max_duration_s: 7200 },
 }
 const doctor: DoctorReport = { ok: true, checks: [{ id: 'git', label: 'Git', status: 'ok', detail: 'git 2.45', fix: null }] }
@@ -237,7 +237,25 @@ describe('GlobalSettingsPage', () => {
     await userEvent.click(sw)
     await userEvent.click(screen.getByTestId('settings-save'))
     await waitFor(() => expect(m.saveGlobalSettings).toHaveBeenCalled())
-    expect((m.saveGlobalSettings.mock.calls[0][0] as GlobalSettings).chat).toEqual({ telegram_enabled: true })
+    expect((m.saveGlobalSettings.mock.calls[0][0] as GlobalSettings).chat).toEqual({ telegram_enabled: true, notify_question: true, notify_environment: true, notify_run_failed: true, notify_merge_failed: true, notify_needs_review: true })
+  })
+
+  it('has one switch per pushed kind, all on, and saves the one turned off', async () => {
+    m.getChatStatus.mockResolvedValue({
+      services: [{ name: 'telegram', enabled: true, state: 'running', token_configured: true, allowed_count: 1, error: null }],
+      env_file: '~/.mifal/.env', token_env: 'MIFAL_TELEGRAM_BOT_TOKEN', allowed_env: 'MIFAL_TELEGRAM_ALLOWED_IDS',
+    })
+    m.saveGlobalSettings.mockImplementation(async (b: GlobalSettings) => b)
+    renderApp(<GlobalSettingsPage />, { path: '/settings', route: '/settings' })
+    for (const name of ['questions', 'environment problems', 'failed runs', 'failed merges', 'prs that need review']) {
+      expect(await screen.findByRole('switch', { name: `Message me: ${name}` })).toBeChecked()
+    }
+    await userEvent.click(screen.getByRole('switch', { name: 'Message me: failed runs' }))
+    await userEvent.click(screen.getByTestId('settings-save'))
+    await waitFor(() => expect(m.saveGlobalSettings).toHaveBeenCalled())
+    const chat = (m.saveGlobalSettings.mock.calls[0][0] as GlobalSettings).chat
+    expect(chat.notify_run_failed).toBe(false)
+    expect(chat.notify_question && chat.notify_environment && chat.notify_merge_failed && chat.notify_needs_review).toBe(true)
   })
 
   it('shows a missing token and an empty allow-list in the Chat section', async () => {

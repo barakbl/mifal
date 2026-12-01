@@ -1,7 +1,7 @@
 # The attention list
 
 One list, on the server, of everything that waits for the owner, across all repos. The inbox page, the nav count, the tab
-title, browser notifications and Telegram read it; the dashboard's "Needs you" is built from it. Code:
+title, browser notifications and Telegram read it (Telegram pushes new items: [chat.md](chat.md#notifications)); the dashboard's "Needs you" is built from it. Code:
 `server/src/mifal/attention.py`.
 
 ## API

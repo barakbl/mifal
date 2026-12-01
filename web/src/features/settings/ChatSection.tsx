@@ -6,7 +6,7 @@ import { Switch } from '@/components/ui/switch'
 import { api, qk } from '@/lib/api/client'
 import type { ChatServiceState, ChatServiceStatus } from '@/lib/api/types'
 import { describedBy, SettingRow, useFieldIds } from './fields'
-import type { FormValues } from './forms'
+import { CHAT_NOTIFY, type FormValues } from './forms'
 import { SectionCard } from './layout'
 
 const STATE_LABEL: Record<ChatServiceState, string> = {
@@ -61,6 +61,32 @@ function hints(s: ChatServiceStatus | undefined, tokenEnv: string, allowedEnv: s
   )
 }
 
+/** One "message me when…" switch: effective only while a chat service runs. */
+function NotifyRow({ name, label, on, set }: { name: string; label: string; on: boolean; set: (k: string, v: string) => void }) {
+  const f = useFieldIds()
+  return (
+    <SettingRow
+      label={`Message me: ${label.toLowerCase()}`}
+      htmlFor={f.id}
+      descId={f.descId}
+      testId={`row-${name.replace(/_/g, '-')}`}
+      help={`Push ${label.toLowerCase()} to every allowed Telegram chat, with buttons to act on them.`}
+    >
+      <div className="flex min-h-10 items-center gap-2.5 py-0.5 md:min-h-9">
+        <Switch
+          id={f.id}
+          data-testid={`settings-${name.replace(/_/g, '-')}`}
+          aria-label={`Message me: ${label.toLowerCase()}`}
+          aria-describedby={describedBy(f.descId, true, false)}
+          checked={on}
+          onCheckedChange={(v) => set(name, v ? 'on' : 'off')}
+        />
+        <span className="text-sm text-muted-foreground">{on ? 'On' : 'Off'}</span>
+      </div>
+    </SettingRow>
+  )
+}
+
 /** Global "Chat" section: Telegram on/off. Secrets and the allow-list stay in the env (docs/chat.md). */
 export function ChatSection({ values, set }: { values: FormValues; set: (k: string, v: string) => void }) {
   const f = useFieldIds()
@@ -108,6 +134,9 @@ export function ChatSection({ values, set }: { values: FormValues; set: (k: stri
           </Button>
         </div>
       </SettingRow>
+      {CHAT_NOTIFY.map(([key, label]) => (
+        <NotifyRow key={key} name={key} label={label} on={values[key] !== 'off'} set={set} />
+      ))}
     </SectionCard>
   )
 }

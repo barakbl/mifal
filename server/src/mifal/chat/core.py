@@ -22,7 +22,7 @@ from ..runtime.engine import WorkflowInactive
 from ..runtime.ports import GitHubError
 from ..schemas import BoardCard, CreateIssueRequest, RunRecord, RunSummary
 from ..settings import get_setting, set_setting
-from . import skill_session
+from . import notify, skill_session
 from .base import Button, IncomingMessage, Reply
 
 if TYPE_CHECKING:
@@ -163,6 +163,12 @@ class ChatController:
             pending = self._take_pending_new(msg)
             if pending and not cmd and arg:  # the next plain message after "New task" is the title
                 return await self._new(msg, arg)
+            answering = notify.get_pending(self.hub, msg)
+            if answering is not None:
+                if cmd:  # any command ends "Answer"
+                    notify.clear_pending(self.hub, msg)
+                elif arg:  # the next plain message after "Answer" is the answer, after a confirmation
+                    return await notify.take_text(self, msg, answering, arg)
             if not cmd and arg:  # free text only means something inside a skill session (otherwise: the menu)
                 session = skill_session.get(self.hub.home, msg.service, msg.user_id)
                 if session is not None:
@@ -282,6 +288,8 @@ class ChatController:
         try:
             if data != "n":
                 self._take_pending_new(msg)
+            if not data.startswith("iy:"):  # a button other than "Send" ends "Answer"
+                notify.clear_pending(self.hub, msg)
             return await self._screen(msg, data)
         except (RepoNotFound, RepoUnavailable) as exc:
             return self._exit(str(exc) or "That repo is not available.")
@@ -325,6 +333,8 @@ class ChatController:
                               "description. Tap Exit to cancel.")
         if kind == "h":
             return self._exit(HELP)
+        if kind in ("i", "iy", "in"):
+            return await notify.handle_callback(self, msg, kind, args)
         if kind in ("z", "zq", "ze", "zt", "zy", "zn"):
             return await self._skill_screen(msg, kind, args)
         return await self._menu(msg)  # "m", or a stale/unknown button
@@ -725,11 +735,14 @@ class ChatController:
             if parts[1].lower() not in ("scratch", "resume"):
                 return "Usage: /retry <n> [scratch]"
             mode = parts[1].lower()
-        ctx = self._ctx(msg)
+        return await self._retry_in(self._ctx(msg), number, mode)
+
+    @staticmethod
+    async def _retry_in(ctx: RepoContext, number: int, mode: str) -> str:
         if ctx.runtime is None:
             return f"{ctx.id}: the runtime is disabled."
         try:
-            run = await ctx.runtime.retry_issue(number, mode)
+            run = await ctx.runtime.retry_issue(number, mode)  # type: ignore[arg-type]
         except LookupError as exc:
             return str(exc) or f"#{number} has no run to retry."
         except ValueError as exc:  # includes WorkflowInactive
@@ -739,16 +752,20 @@ class ChatController:
     # ---- merge manager -------------------------------------------------------------------------
 
     async def _merge(self, msg: IncomingMessage, arg: str) -> str:
+        only = _number(arg) if arg.strip() else None
+        return await self._merge_in(self._ctx(msg), only)
+
+    @staticmethod
+    async def _merge_in(ctx: RepoContext, only: int | None, workflow: str | None = None) -> str:
+        """The merge manager on every active board (or just `workflow`), reported in words."""
         from ..api.deps import ApiError  # api imports hub: import late
         from ..api.workflow_routes import run_merge_manager
 
-        only = _number(arg) if arg.strip() else None
-        ctx = self._ctx(msg)
         if not merge_manager.enabled(ctx.project):
             return merge_manager.OFF_MESSAGE
         if ctx.runtime is None:
             return f"{ctx.id}: the runtime is disabled."
-        active = ctx.runtime.active_workflows()
+        active = [wf for wf in ctx.runtime.active_workflows() if workflow is None or wf.id == workflow]
         if not active:
             return f"{ctx.id}: no workflow is active."
         out: list[str] = []
@@ -765,14 +782,18 @@ class ChatController:
             lines = [f"#{o.number} PR #{o.pr}: {o.outcome} - {o.detail}" for o in result.outcomes]
             out += [f"{name}:", *(lines or ["no PRs to merge"])]
         if not out:
-            return f"#{only} has no finished PR to merge on an active board."
+            return (f"#{only} has no finished PR to merge on an active board." if only is not None
+                    else "No PRs to merge.")
         return "\n".join(out)
 
     async def _reviewed(self, msg: IncomingMessage, arg: str, hint: bool = True) -> str:
         if not arg.strip():
             return "Usage: /reviewed <n>"
         number = _number(arg)
-        ctx = self._ctx(msg)
+        return await self._reviewed_in(self._ctx(msg), number, hint)
+
+    @staticmethod
+    async def _reviewed_in(ctx: RepoContext, number: int, hint: bool = False) -> str:
         if not merge_manager.enabled(ctx.project):
             return merge_manager.OFF_MESSAGE
         with Session(ctx.engine) as session:
