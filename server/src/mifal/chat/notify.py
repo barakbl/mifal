@@ -300,14 +300,14 @@ async def handle_callback(ctl: ChatController, msg: IncomingMessage, kind: str, 
     _, item = found
     if kind == "in":
         clear_pending(hub, msg)
-        return _titled(item, "Cancelled: nothing was sent. The question still waits for you.")
+        return _titled(item, "Cancelled: nothing was sent. This still waits for you.")
     if kind == "iy":
         return await _send_answer(ctl, msg, item)
     act = args[1] if len(args) > 1 else ""
     if act == "a" and item.kind in ("question", "environment"):
         engine = home_engine(hub.home)
         set_setting(engine, _pending_key(msg), {"id": item.id, "text": None})
-        return _titled(item, "Send your answer as your next message. Tap Exit to cancel.")
+        return _titled(item, "Send your answer as your next message. Send /menu to cancel.")
     ctx = hub.get(item.repo)
     number = item.issue_number
     if number is None:
@@ -354,10 +354,25 @@ async def take_text(ctl: ChatController, msg: IncomingMessage, pending: dict[str
     if len(text) > MAX_ANSWER:  # the pending state stays: send a shorter one
         return _titled(item, f"That is too long ({len(text)} characters, at most {MAX_ANSWER}). Send a shorter answer.")
     set_setting(home_engine(hub.home), _pending_key(msg), {"id": item.id, "text": text})
+    questions = await _question_count(hub, hub.get(item.repo), item)
+    what = "the answer to the question" if item.kind == "question" and questions <= 1 else "a note for the run"
     return Reply(
-        f"Send this as the answer to #{item.issue_number} {_cut(item.title, 80)}?\n\n{text}",
+        f"Send this as {what} on #{item.issue_number} {_cut(item.title, 80)}?\n\n{text}",
         ((Button("✅ Send", f"iy:{item.id}"), Button("Cancel", f"in:{item.id}")),), plain=False,
     )
+
+
+async def _question_count(hub: Hub, ctx: Any, item: AttentionItem) -> int:
+    """How many questions the waiting step asks (0 for an environment problem)."""
+    number = item.issue_number
+    if item.kind != "question" or ctx.runtime is None or item.run_seq is None or number is None:
+        return 0
+    try:
+        record = await hub._io(ctx.runtime.index.load, str(number), item.run_seq)  # noqa: SLF001
+        step = next((s for s in record.steps if s.id == record.waiting_step), None)
+        return len(step.review.questions) if step is not None and step.review is not None else 0
+    except Exception:  # noqa: BLE001 - without the run, treat it as a single question
+        return 1
 
 
 async def _send_answer(ctl: ChatController, msg: IncomingMessage, item: AttentionItem) -> Reply:
@@ -371,14 +386,7 @@ async def _send_answer(ctl: ChatController, msg: IncomingMessage, item: Attentio
     number = item.issue_number
     if number is None:
         return Reply(HANDLED)
-    questions = 0
-    if item.kind == "question" and ctx.runtime is not None and item.run_seq is not None:
-        try:
-            record = await hub._io(ctx.runtime.index.load, str(number), item.run_seq)  # noqa: SLF001
-            step = next((s for s in record.steps if s.id == record.waiting_step), None)
-            questions = len(step.review.questions) if step is not None and step.review is not None else 0
-        except Exception:  # noqa: BLE001 - without the run, treat it as a single question
-            questions = 1
+    questions = await _question_count(hub, ctx, item)
     # one question: its answer; several (or an environment problem): the note
     req = AnswerReviewRequest(answers=[text]) if item.kind == "question" and questions <= 1 else AnswerReviewRequest(note=text)
     try:
