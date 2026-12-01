@@ -58,7 +58,7 @@ from .merge import (
     ReviewedRequest,
 )
 from .risk import (
-    DiffFile, DiffReason, DiffRisk, EffectiveRisk, MAX_RISK_RULES, RiskMode, RiskPathRule, RiskPreview,
+    DiffFile, DiffReason, DiffRisk, EffectiveRisk, MAX_GLOB_LENGTH, MAX_RISK_RULES, RiskMode, RiskPathRule, RiskPreview,
     RiskPreviewItem, RiskPreviewRequest, RiskRules, default_risk_paths,
 )
 from .prod import (
@@ -119,7 +119,7 @@ from .workflow import (
 )
 
 __all__ = [
-    "DiffFile", "DiffReason", "DiffRisk", "EffectiveRisk", "MAX_RISK_RULES", "RiskMode", "RiskPathRule",
+    "DiffFile", "DiffReason", "DiffRisk", "EffectiveRisk", "MAX_GLOB_LENGTH", "MAX_RISK_RULES", "RiskMode", "RiskPathRule",
     "RiskPreview", "RiskPreviewItem", "RiskPreviewRequest", "RiskRules", "default_risk_paths",
     "Activation", "ActivationError", "ActiveSkill", "AddRepoRequest", "AddRepoResult",
     "AgentDetail", "AgentNode", "AgentRole", "AgentSummary", "AnswerReviewRequest",
