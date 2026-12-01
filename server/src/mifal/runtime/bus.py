@@ -37,6 +37,10 @@ class _Helpers:
         """Phase 7: the pending diff or the merged notes of the brain changed."""
         self.publish({"type": "brain"})
 
+    def attention(self) -> None:
+        """#238: the list of what waits for the owner changed (global, sent by the hub's watcher)."""
+        self.publish({"type": "attention"})
+
     def features(self) -> None:
         """mifal's own toggles changed (or the Toggles page was opened)."""
         self.publish({"type": "features"})

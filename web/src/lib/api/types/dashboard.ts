@@ -1,3 +1,4 @@
+import type { AttentionKind } from './attention'
 import type { StepNodeType } from './knowledge'
 import type { MergeStageRecord } from './merge'
 import type { RunKind, RunStatus, StepStatus, TokenUsage } from './runs'
@@ -90,6 +91,9 @@ export interface DashAttention {
   status: RunStatus
   reason: string | null
   at: string
+  /** the attention item this row is built from (docs/attention.md) */
+  kind?: AttentionKind | null
+  link?: string | null
 }
 export interface DashBreakdowns {
   by_role: DashBreakdownRow[]

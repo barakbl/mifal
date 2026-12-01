@@ -3,6 +3,7 @@
 // Only re-exports: a new API type goes into the file of its feature in ./types/.
 
 export * from './types/agents'
+export * from './types/attention'
 export * from './types/board'
 export * from './types/brain'
 export * from './types/chat'

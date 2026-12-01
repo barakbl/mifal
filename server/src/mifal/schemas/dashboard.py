@@ -137,6 +137,9 @@ class DashAttention(BaseModel):
     status: RunStatus
     reason: str | None = None
     at: str
+    #: #238: the attention item this row is built from
+    kind: str | None = None
+    link: str | None = None
 
 
 class DashBreakdowns(BaseModel):
