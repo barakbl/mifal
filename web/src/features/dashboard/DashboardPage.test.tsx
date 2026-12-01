@@ -9,7 +9,7 @@ import { makeDashboard, makeLane, makeRun } from './fixtures'
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { getDashboard: vi.fn(), listRepos: vi.fn() } }
+  return { ...mod, api: { getDashboard: vi.fn(), listRepos: vi.fn(), getAttention: vi.fn() } }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -22,6 +22,7 @@ beforeEach(() => {
   vi.resetAllMocks()
   stubMatchMedia()
   m.listRepos.mockResolvedValue(repos)
+  m.getAttention.mockResolvedValue({ items: [], counts: { total: 3, by_kind: {}, by_repo: {} } })
 })
 
 const open = (qs = '') => renderApp(<DashboardPage />, { path: `/dashboard${qs}`, route: '/dashboard' })
@@ -157,12 +158,13 @@ describe('DashboardPage', () => {
     await waitFor(() => expect(router.state.location.search).toBe(''))
   })
 
-  it('clicking an attention item opens the drawer for that run', async () => {
+  it('shows one line with the inbox count instead of the old Needs you panel', async () => {
     m.getDashboard.mockResolvedValue(makeDashboard())
-    const { router } = open()
-    await userEvent.click(await screen.findByTestId('attention-item'))
-    expect(router.state.location.search).toBe('?run=widgets%3A12%3A1')
-    expect(await screen.findByTestId('run-drawer')).toBeInTheDocument()
+    open()
+    const line = await screen.findByTestId('dashboard-inbox-line')
+    await waitFor(() => expect(line).toHaveTextContent('3 things need you.'))
+    expect(screen.getByRole('link', { name: 'Open the Inbox' })).toHaveAttribute('href', '/inbox')
+    expect(screen.queryByTestId('attention-item')).toBeNull()
   })
 
   it('clicking a repo or a board in the spend panel adds it as a filter', async () => {

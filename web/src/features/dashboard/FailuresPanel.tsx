@@ -1,30 +1,34 @@
-import { CircleAlertIcon, CircleSlashIcon, HourglassIcon, type LucideIcon } from 'lucide-react'
-import type { DashAttention, DashFailureReason, RunStatus } from '@/lib/api/types'
-import { formatRelative } from '@/lib/format-run'
+import { Link } from 'react-router'
+import { useAttention } from '@/features/inbox/useAttention'
+import type { DashFailureReason } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { formatPct, reasonShares } from './lib/series'
 import { PanelEmpty, PanelShell } from './PanelShell'
 
-const ATTENTION: Partial<Record<RunStatus, { label: string; icon: LucideIcon; cls: string }>> = {
-  waiting: { label: 'Waiting for your review', icon: HourglassIcon, cls: 'text-brand' },
-  failed: { label: 'Failed', icon: CircleAlertIcon, cls: 'text-status-fail-text' },
-  interrupted: { label: 'Interrupted', icon: CircleSlashIcon, cls: 'text-status-warn-text' },
-}
-
 interface Props {
   reasons: DashFailureReason[]
-  attention: DashAttention[]
   activeReason: string
-  now: number
   onReason: (reason: string) => void
-  onOpenRun: (a: DashAttention) => void
 }
 
-export function FailuresPanel({ reasons, attention, activeReason, now, onReason, onOpenRun }: Props) {
+/** One line instead of the old "Needs you" list: the count and the way to the Inbox. */
+function InboxLine() {
+  const { data } = useAttention()
+  const n = data?.counts.total ?? null // null while unknown: no "Nothing needs you" before the list arrives
+  return (
+    <p data-testid="dashboard-inbox-line" className="mb-4 text-sm text-muted-foreground">
+      {n === null ? null : n === 0 ? 'Nothing needs you. ' : <><span className="font-medium text-foreground tabular-nums">{n}</span> {n === 1 ? 'thing needs' : 'things need'} you. </>}
+      <Link to="/inbox" className="rounded-sm font-medium text-foreground underline underline-offset-2 outline-none focus-visible:ring-3 focus-visible:ring-ring/50">Open the Inbox</Link>
+    </p>
+  )
+}
+
+export function FailuresPanel({ reasons, activeReason, onReason }: Props) {
   const shares = reasonShares(reasons)
   return (
-    <PanelShell testid="failures-panel" title="Failures & attention" hint="Why runs fail, and the runs that need you." className="md:col-span-2 xl:col-span-2">
-      <div className="grid min-w-0 gap-5 lg:grid-cols-2">
+    <PanelShell testid="failures-panel" title="Failures" hint="Why runs fail." className="md:col-span-2 xl:col-span-2">
+      <InboxLine />
+      <div className="grid min-w-0 gap-5">
         <div className="min-w-0">
           <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">Failure reasons</h3>
           {activeReason && (
@@ -57,43 +61,6 @@ export function FailuresPanel({ reasons, attention, activeReason, now, onReason,
                   </button>
                 </li>
               ))}
-            </ul>
-          )}
-        </div>
-        <div className="min-w-0">
-          <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">Needs you</h3>
-          {attention.length === 0 ? (
-            <PanelEmpty testid="attention-empty">Nothing needs your attention.</PanelEmpty>
-          ) : (
-            <ul className="flex flex-col gap-1">
-              {attention.map((a) => {
-                const meta = ATTENTION[a.status] ?? { label: a.status, icon: CircleAlertIcon, cls: 'text-muted-foreground' }
-                const Icon = meta.icon
-                const name = `${a.issue_number ? `#${a.issue_number}` : a.ticket} ${a.title}`.trim()
-                return (
-                  <li key={`${a.repo}:${a.ticket}:${a.seq}`}>
-                    <button
-                      type="button"
-                      data-testid="attention-item"
-                      data-run={`${a.repo}:${a.ticket}:${a.seq}`}
-                      aria-label={`${name}, ${a.repo_name}, ${meta.label}, ${formatRelative(a.at, now)}. Open run`}
-                      onClick={() => onOpenRun(a)}
-                      className="flex w-full min-w-0 items-start gap-2 rounded-lg px-2 py-1.5 text-left outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11"
-                    >
-                      <Icon aria-hidden className={cn('mt-0.5 size-4 shrink-0', meta.cls)} />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm">{name}</span>
-                        <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-                          <span className="inline-flex h-[18px] max-w-full items-center rounded-full bg-muted px-1.5 text-[10.5px] font-medium text-foreground/80"><span className="truncate">{a.repo_name}</span></span>
-                          <span className="text-foreground">{meta.label}</span>
-                          {a.reason && <span className="font-mono">{a.reason}</span>}
-                        </span>
-                      </span>
-                      <span className="shrink-0 pt-0.5 text-xs tabular-nums text-muted-foreground">{formatRelative(a.at, now)}</span>
-                    </button>
-                  </li>
-                )
-              })}
             </ul>
           )}
         </div>

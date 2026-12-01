@@ -31,6 +31,7 @@ const RepoSettingsPage = lazy(() => import('@/features/settings/RepoSettingsPage
 const FollowUpsPage = lazy(() => import('@/features/followups/FollowUpsPage'))
 const LogsPage = lazy(() => import('@/features/logs/LogsPage'))
 const KnowledgePage = lazy(() => import('@/features/knowledge/KnowledgePage'))
+const InboxPage = lazy(() => import('@/features/inbox/InboxPage'))
 const DashboardPage = lazy(() => import('@/features/dashboard/DashboardPage'))
 const TogglesPage = lazy(() => import('@/features/toggles/TogglesPage'))
 const SkillsPage = lazy(() => import('@/features/skills/SkillsPage'))
@@ -88,6 +89,7 @@ const router = createBrowserRouter([
     element: <RootLayout />,
     children: [
       { path: '/', element: <Suspense fallback={<PageFallback label="Loading repos" />}><OverviewPage /></Suspense> },
+      { path: '/inbox', element: <Suspense fallback={<PageFallback label="Loading inbox" />}><InboxPage /></Suspense> },
       { path: '/dashboard', element: <Suspense fallback={<PageFallback label="Loading dashboard" />}><DashboardPage /></Suspense> },
       { path: '/toggles', element: <Suspense fallback={<PageFallback label="Loading toggles" />}><TogglesPage /></Suspense> },
       { path: '/skills', element: <Suspense fallback={<PageFallback label="Loading skills" />}><SkillsPage /></Suspense> },

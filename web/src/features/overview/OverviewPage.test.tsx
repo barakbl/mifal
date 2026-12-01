@@ -1,8 +1,9 @@
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAddRepoDialog } from '@/features/repos/AddRepoDialog'
 import { useRelocateRepoDialog } from '@/features/repos/RelocateRepoDialog'
+import { makeAttention, makeItem } from '@/features/inbox/fixtures'
 import { makeList, makeRepo, renderApp, stubMatchMedia } from '@/features/repos/testUtils'
 import { api } from '@/lib/api/client'
 import type { RunSummary } from '@/lib/api/types'
@@ -11,7 +12,7 @@ import OverviewPage from './OverviewPage'
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { listRepos: vi.fn(), removeRepo: vi.fn(), pauseRuntime: vi.fn(), cancelIssue: vi.fn() } }
+  return { ...mod, api: { getAttention: vi.fn(), listRepos: vi.fn(), removeRepo: vi.fn(), pauseRuntime: vi.fn(), cancelIssue: vi.fn() } }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -25,8 +26,31 @@ const live: RunSummary = {
 beforeEach(() => {
   vi.resetAllMocks()
   stubMatchMedia()
+  m.getAttention.mockResolvedValue(makeAttention([]))
   useAddRepoDialog.setState({ isOpen: false })
   useRelocateRepoDialog.setState({ repoId: null })
+})
+
+describe('OverviewPage inbox section', () => {
+  it('shows the first five rows and a See all link with the total', async () => {
+    m.listRepos.mockResolvedValue(makeList([makeRepo()]))
+    const items = Array.from({ length: 7 }, (_, i) => makeItem({ id: `i${i}`, title: `Task ${i}`, since: `2026-12-01T0${i}:00:00Z` }))
+    m.getAttention.mockResolvedValue(makeAttention(items))
+    renderApp(<OverviewPage />)
+    const section = await screen.findByTestId('inbox-section')
+    expect(within(section).getAllByTestId('inbox-row')).toHaveLength(5)
+    expect(within(section).getAllByTestId('inbox-title')[0]).toHaveTextContent('Task 0')
+    expect(within(section).getByTestId('inbox-see-all')).toHaveTextContent('See all (7)')
+    expect(within(section).getByTestId('inbox-see-all')).toHaveAttribute('href', '/inbox')
+  })
+
+  it('shows nothing when nothing needs you', async () => {
+    m.listRepos.mockResolvedValue(makeList([makeRepo()]))
+    renderApp(<OverviewPage />)
+    await screen.findByTestId('repo-grid')
+    await waitFor(() => expect(m.getAttention).toHaveBeenCalled())
+    expect(screen.queryByTestId('inbox-section')).toBeNull()
+  })
 })
 
 describe('OverviewPage', () => {

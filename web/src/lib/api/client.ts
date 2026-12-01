@@ -1,6 +1,6 @@
 // SHARED CONTRACT — thin typed fetch client. Query keys: see `qk` below. Phase 3: repo-scoped calls take `repo` first.
 import type {
-  AddRepoRequest, AddRepoResult, AgentDetail, AgentSummary, Board, CheckDetail, CheckSummary,
+  AddRepoRequest, AddRepoResult, AgentDetail, AttentionList, AgentSummary, Board, CheckDetail, CheckSummary,
   ChatStatus, DoctorReport, GlobalSettings, ProdActionResult, ProdSetupApplyRequest, ProdSetupApplyResult, ProdSetupChatRequest, ProdSetupChatResponse, ProdStatus, SmokeCardView, SmokeRunView, TogglesSetupReveal, TogglesSetupView, UpdateState, IssueDetail, MoveIssueRequest, PathCompletion,
   PathInspection, RepoList, RepoSettings, RepoSettingsView, RepoSummary, RetryRequest, RunDetail, RunEvent, RunSummary,
   MergeRules, MergeRunResult, ProdVerifyMode, ProdVerifySettings, RuntimeStatus, StepDetail, TracePage, UpdateRepoRequest,
@@ -55,6 +55,7 @@ const r = (repo: string, path: string) => `/api/repos/${enc(repo)}${path}`
 export const api = {
   // ---- global (phase 3)
   listRepos: () => req<RepoList>('GET', '/api/repos'),
+  getAttention: (repo?: string) => req<AttentionList>('GET', `/api/attention${repo ? `?repo=${encodeURIComponent(repo)}` : ''}`),
   /** Every repo's runs in one payload (docs/dashboard.md); `repo` and `workflow` repeat. */
   getDashboard: (p: DashboardParams = {}) => {
     const qs = new URLSearchParams()
@@ -327,6 +328,7 @@ export const EVENTS_URL = '/api/events'
 export const qk = {
   // global
   repos: ['repos'] as const,
+  attention: ['attention'] as const,
   dashboard: (p: DashboardParams = {}) => ['dashboard', p] as const,
   globalSettings: ['global-settings'] as const,
   machineDoctor: ['machine-doctor'] as const,

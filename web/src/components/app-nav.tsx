@@ -1,10 +1,11 @@
-import { ArrowLeftIcon, BookOpenIcon, ChartNoAxesGanttIcon, KanbanSquareIcon, ListTodoIcon, ScrollTextIcon, LayoutGridIcon, SettingsIcon, SlidersHorizontalIcon, SparklesIcon, ToggleRightIcon, WorkflowIcon, type LucideIcon } from 'lucide-react'
+import { ArrowLeftIcon, BookOpenIcon, ChartNoAxesGanttIcon, InboxIcon, KanbanSquareIcon, ListTodoIcon, ScrollTextIcon, LayoutGridIcon, SettingsIcon, SlidersHorizontalIcon, SparklesIcon, ToggleRightIcon, WorkflowIcon, type LucideIcon } from 'lucide-react'
 import { useLocation, useSearchParams } from 'react-router'
+import { useAttentionCount } from '@/features/inbox/useAttention'
 import { useNewFeatureCount } from '@/features/toggles/useFeature'
 import { repoPath, useOptionalRepoId, useRepos } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 
-export type NavKey = 'overview' | 'dashboard' | 'board' | 'workflows' | 'knowledge' | 'followups' | 'logs' | 'toggles' | 'skills' | 'settings'
+export type NavKey = 'inbox' | 'overview' | 'dashboard' | 'board' | 'workflows' | 'knowledge' | 'followups' | 'logs' | 'toggles' | 'skills' | 'settings'
 
 export interface NavItem {
   /** section this item highlights on; null = never highlighted */
@@ -21,6 +22,7 @@ export interface NavItem {
 /** Which nav section a pathname belongs to (run pages count as Board, the editor as Workflows); null = none. */
 export function navKeyOf(pathname: string): NavKey | null {
   if (pathname === '/') return 'overview'
+  if (pathname === '/inbox') return 'inbox'
   if (pathname === '/dashboard') return 'dashboard'
   if (pathname === '/toggles') return 'toggles'
   if (pathname === '/skills') return 'skills'
@@ -57,6 +59,7 @@ type Def = Omit<NavDestination, 'to' | 'badge'>
  * derived from it by the functions below (order here is the order in More and the sheet).
  */
 const DEFS = {
+  inbox: { id: 'inbox', key: 'inbox', label: 'Inbox', icon: InboxIcon, scope: 'global', keywords: ['needs me', 'attention', 'waiting', 'questions', 'review'] },
   repos: { id: 'repos', key: 'overview', label: 'Repos', icon: LayoutGridIcon, scope: 'global', keywords: ['overview', 'home', 'list'] },
   board: { id: 'board', key: 'board', label: 'Board', icon: KanbanSquareIcon, scope: 'repo', keywords: ['home', 'issues', 'kanban'] },
   dashboard: { id: 'dashboard', key: 'dashboard', label: 'Dashboard', icon: ChartNoAxesGanttIcon, scope: 'repo', keywords: ['stats', 'cost', 'runs'] },
@@ -76,6 +79,7 @@ function dest(id: DefId, repo: string | null, badge = 0): NavDestination {
   const d: NavDestination = { ...DEFS[id], to: '/' }
   const r = repo
   switch (id) {
+    case 'inbox': d.to = '/inbox'; if (badge > 0) d.badge = badge; break
     case 'repos': d.to = '/'; break
     case 'board': d.to = repoPath(r!); break
     case 'dashboard': d.to = r ? `/dashboard?repo=${encodeURIComponent(r)}` : '/dashboard'; d.scope = r ? 'repo' : 'global'; break
@@ -105,34 +109,35 @@ const GLOBAL_MORE: DefId[] = ['toggles', 'skills', 'global-settings']
  * Desktop header: a few primary links, the rest in More. Outside a repo More starts with "Back to <last repo>".
  * (The header further moves trailing primary links into More when they do not fit.)
  */
-export function headerNav(repo: string | null, pending = 0, last: LastRepo | null = null): { primary: NavDestination[]; more: NavDestination[] } {
+export function headerNav(repo: string | null, pending = 0, last: LastRepo | null = null, inbox = 0): { primary: NavDestination[]; more: NavDestination[] } {
   if (repo) {
     return {
-      primary: [dest('board', repo), dest('dashboard', repo), dest('knowledge', repo, pending), dest('followups', repo)],
+      primary: [dest('inbox', null, inbox), dest('board', repo), dest('dashboard', repo), dest('knowledge', repo, pending), dest('followups', repo)],
       more: REPO_MORE.map((id) => dest(id, repo)),
     }
   }
   return {
-    primary: [dest('repos', null), dest('dashboard', null)],
+    primary: [dest('inbox', null, inbox), dest('repos', null), dest('dashboard', null)],
     more: [...(last ? [backTo(last)] : []), ...GLOBAL_MORE.map((id) => dest(id, null))],
   }
 }
 
 /**
- * Phone tab bar: Repos, Board, Dashboard, Knowledge + More (the sheet) in a repo. Outside a repo the global
- * destinations (at most five); with a last repo, the fifth tab is More with the way back and Global settings.
- * `sheet` is null when there is no More tab.
+ * Phone tab bar: Inbox, Repos, Board, Dashboard + More (the sheet, with Knowledge) in a repo. Outside a repo: Inbox,
+ * Repos, Dashboard, Toggles + More (the way back to the last repo, Skills and Global settings). Five tabs, with the
+ * inbox count on the first. `sheet` is null when there is no More tab.
  */
-export function tabBarNav(repo: string | null, last: LastRepo | null = null, pending = 0): { tabs: NavDestination[]; sheet: NavDestination[] | null } {
+export function tabBarNav(repo: string | null, last: LastRepo | null = null, pending = 0, inbox = 0): { tabs: NavDestination[]; sheet: NavDestination[] | null } {
   if (repo) {
     return {
-      tabs: [dest('repos', null), dest('board', repo), dest('dashboard', repo), dest('knowledge', repo, pending)],
-      sheet: [dest('followups', repo), ...REPO_MORE.map((id) => dest(id, repo))],
+      tabs: [dest('inbox', null, inbox), dest('repos', null), dest('board', repo), dest('dashboard', repo)],
+      sheet: [dest('knowledge', repo, pending), dest('followups', repo), ...REPO_MORE.map((id) => dest(id, repo))],
     }
   }
-  const base = [dest('repos', null), dest('dashboard', null), dest('toggles', null), dest('skills', null)]
-  if (!last) return { tabs: [...base, { ...dest('global-settings', null), label: 'Settings', title: 'Global settings' }], sheet: null }
-  return { tabs: base, sheet: [backTo(last), dest('global-settings', null)] }
+  return {
+    tabs: [dest('inbox', null, inbox), dest('repos', null), dest('dashboard', null), dest('toggles', null)],
+    sheet: [...(last ? [backTo(last)] : []), dest('skills', null), dest('global-settings', null)],
+  }
 }
 
 export interface PaletteNav { id: string; title: string; icon: LucideIcon; keywords: string[]; to: string; scope: 'repo' | 'global' }
@@ -140,8 +145,8 @@ export interface PaletteNav { id: string; title: string; icon: LucideIcon; keywo
 /** Every destination as a palette command (Repos is the palette's own "All repos" command). */
 export function paletteNav(repo: string | null): PaletteNav[] {
   const ids: DefId[] = repo
-    ? ['board', 'dashboard', 'knowledge', 'followups', 'workflows', 'logs', 'settings', 'toggles', 'skills', 'global-settings']
-    : ['dashboard', 'toggles', 'skills', 'global-settings']
+    ? ['inbox', 'board', 'dashboard', 'knowledge', 'followups', 'workflows', 'logs', 'settings', 'toggles', 'skills', 'global-settings']
+    : ['inbox', 'dashboard', 'toggles', 'skills', 'global-settings']
   return ids.map((id) => {
     const d = dest(id, repo)
     return { id: `nav.${d.id}`, title: id === 'global-settings' ? d.label : `Go to ${d.label}`, icon: d.icon, keywords: d.keywords ?? [], to: d.to, scope: d.scope }
@@ -194,6 +199,9 @@ export function usePendingKnowledge(repo: string | null): number {
   const { data } = useRepos()
   return (repo && data?.repos.find((r) => r.id === repo)?.knowledge_pending) || 0
 }
+
+/** The inbox count for the nav; the same query feeds the page, so every place shows the same number. */
+export const useInboxCount = useAttentionCount
 
 /** Small count pill for a nav item. */
 export function NavBadge({ count, className }: { count: number; className?: string }) {

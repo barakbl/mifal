@@ -6,7 +6,7 @@ import { SiteHeader } from '@/components/site-header'
 import { TAB_BAR_PAD } from '@/components/mobile-tab-bar'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { api, qk } from '@/lib/api/client'
-import type { DashAttention, DashLane, DashRun, MergeStageRecord } from '@/lib/api/types'
+import type { DashLane, DashRun, MergeStageRecord } from '@/lib/api/types'
 import { useNow } from '@/lib/format-run'
 import { useRepos, useOptionalRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
@@ -84,7 +84,6 @@ export default function DashboardPage() {
     },
     [update],
   )
-  const openAttention = useCallback((a: DashAttention) => update({ run: selectionKey(a.repo, a.ticket, a.seq) }), [update])
   const addRepo = useCallback((id: string) => update({ repos: filters.repos.includes(id) ? filters.repos : [...filters.repos, id] }), [update, filters.repos])
   const addBoard = useCallback(
     (repo: string, workflow: string | null) =>
@@ -166,11 +165,8 @@ export default function DashboardPage() {
                 <ActivityPanel series={data.series} onZoomDay={zoomDay} customWindow={filters.win === 'custom'} onResetWindow={() => update({ win: emptyFilters().win, from: null, to: null })} />
                 <FailuresPanel
                   reasons={data.breakdowns.failure_reasons}
-                  attention={data.breakdowns.attention}
                   activeReason={filters.reason}
-                  now={now}
                   onReason={(reason) => update({ reason })}
-                  onOpenRun={openAttention}
                 />
                 <SpendPanel
                   byRole={data.breakdowns.by_role}
