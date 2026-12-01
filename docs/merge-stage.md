@@ -76,7 +76,12 @@ back to step 1; see "A head that contains the base") sends the stage **back to s
   the lease and waits for the checks again. A Coder edit withdraws the review mark, as in the first rebase.
 - Each re-rebase is its own timeline step: `Rebase (2): main moved, #184 merged`, `Resolve conflict (Coder) (2)`,
   `Tests (2)`, `Push (2)`. The card's merge detail shows the latest one, so the extra time has an explanation.
-- The stage's own push is not "a new commit arrived": the head it expects is updated after every push.
+- The stage's own push is not "a new commit arrived": the head it expects is updated after every push. It also
+  remembers every head it started with or pushed. Within `PUSH_GRACE_S` of the last push, GitHub showing any of them
+  (for example the first push after a second one) is a lagging answer, and the stage keeps waiting. A head the stage
+  never had fails at once, also inside the grace; once the grace has passed an old own head fails too. The failure
+  message and the log name both heads: "A new commit arrived on the PR while the merge waited (saw 7747a94, expected
+  15809bd)".
 - **Bound:** at most `MAX_REREBASES` (3) re-rebases per stage. After that the stage fails with category `conflict`,
   "main kept moving while the merge waited" and the detail "main kept moving: re-rebased 3 times; retry the merge".
   Without branch protection GitHub never reports `behind`; with the rule `require_up_to_date` off such a branch is never
