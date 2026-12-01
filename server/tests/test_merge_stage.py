@@ -985,3 +985,114 @@ def test_a_newer_run_hides_the_merge_state_of_the_earlier_pr(live):
     card = board_card(live, 82)
     assert card["merge_state"] is None and card["merge_detail"] is None and card["merge_summary"] is None
     assert card["merge_run_seq"] is None
+
+
+# ---- GitHub lags behind the stage's own pushes (docs/merge-stage.md, "Right after a push") ------------------------
+
+def lagging_host(live, monkeypatch, *, pushes: int, show=None, polls: int = 2) -> list[str]:
+    """After the stage's `pushes`-th push GitHub's `get_pr` shows `show(heads)` (default: the previous head) for `polls`
+    answers. Returns `heads`: every distinct head the host really had, the one the stage started with first."""
+    host = fake(live)
+    real = host.get_pr
+    heads: list[str] = []
+    left = {"n": 0}
+
+    def get_pr(number: int):
+        pr = real(number)
+        if not heads or heads[-1] != pr.head_sha:
+            heads.append(pr.head_sha)
+            if len(heads) == pushes + 1:
+                left["n"] = polls
+        if left["n"] > 0 and len(heads) == pushes + 1 and pr.state == "open":
+            left["n"] -= 1
+            return pr.model_copy(update={"head_sha": (show or (lambda h: h[-2]))(heads)})
+        return pr
+
+    monkeypatch.setattr(host, "get_pr", get_pr)
+    monkeypatch.setattr(merge_manager, "_WAIT_INTERVAL_S", 0.01)
+    monkeypatch.setattr(merge_stage, "PUSH_GRACE_S", 60.0)  # after `moving`, which sets it to 0
+    return heads
+
+
+def moves_main(live, pr: int, times: int, other: int) -> "callable":
+    n = {"n": 0}
+
+    def hold(number: int) -> bool:
+        if n["n"] >= times:
+            return False
+        n["n"] += 1
+        move_main(live, pr, "flag", merged=other if n["n"] == 1 else None)
+        return True
+
+    return hold
+
+
+@pytest.mark.parametrize("pushes", [2, 3])
+def test_a_stage_that_pushed_several_times_waits_out_a_lagging_earlier_own_head(live, moving, monkeypatch, pushes):
+    pr = clean_pr(live, 410 + pushes)
+    number = 410 + pushes
+    other = seed(live, 480 + pushes, "low")
+    heads = lagging_host(live, monkeypatch, pushes=pushes)
+    moving["hold"] = moves_main(live, pr, pushes, other)
+
+    assert merge(live, number) == {number: "merged"}
+
+    assert len(heads) == pushes + 1  # the head it started with and one per push
+    names = step_names(live, number)
+    assert names[-1] == "Merge" and f"Push ({pushes})" in names
+    assert not any("new commit arrived" in s["detail"] for s in stage(live, number)["steps"])
+    assert state_of(live, pr) == "merged"
+
+
+def test_a_push_after_a_coder_round_waits_out_a_lagging_earlier_own_head(live, moving, monkeypatch):
+    pr = clean_pr(live, 415)
+    other = seed(live, 485, "low")
+    set_resolver(live, Resolver("# demo\nfrom main\nfrom the branch\n"))
+    heads = lagging_host(live, monkeypatch, pushes=2)
+    state = {"n": 0}
+
+    def hold(number: int) -> bool:
+        state["n"] += 1
+        if state["n"] == 1:
+            move_main(live, pr, "flag", merged=other)
+        elif state["n"] == 2:
+            move_main(live, pr, "dirty")  # a real conflict: the second re-rebase goes to the Coder
+        else:
+            return False
+        return True
+
+    moving["hold"] = hold
+
+    assert merge(live, 415) == {415: "merged"}
+
+    names = step_names(live, 415)
+    assert "Resolve conflict (Coder) (3)" in names and len(heads) == 3
+    assert not any("new commit arrived" in s["detail"] for s in stage(live, 415)["steps"])
+
+
+def test_a_foreign_head_fails_at_once_even_inside_the_grace(live, moving, monkeypatch):
+    pr = clean_pr(live, 416)
+    other = seed(live, 486, "low")
+    foreign = "f" * 40
+    heads = lagging_host(live, monkeypatch, pushes=1, show=lambda h: foreign, polls=100)
+    moving["hold"] = moves_main(live, pr, 1, other)
+
+    assert merge(live, 416) == {416: "merge_failed"}
+
+    detail = stage(live, 416)["detail"]
+    assert "A new commit arrived on the PR while the merge waited" in detail
+    assert f"saw {foreign[:7]}" in detail and f"expected {heads[1][:7]}" in detail
+    assert state_of(live, pr) == "open"
+
+
+def test_an_old_own_head_fails_once_the_grace_has_passed(live, moving, monkeypatch):
+    pr = clean_pr(live, 417)
+    other = seed(live, 487, "low")
+    heads = lagging_host(live, monkeypatch, pushes=1, polls=100)
+    monkeypatch.setattr(merge_stage, "PUSH_GRACE_S", 0.0)
+    moving["hold"] = moves_main(live, pr, 1, other)
+
+    assert merge(live, 417) == {417: "merge_failed"}
+
+    detail = stage(live, 417)["detail"]
+    assert f"saw {heads[0][:7]}" in detail and f"expected {heads[1][:7]}" in detail

@@ -159,6 +159,8 @@ class MergeStage:
         self.resolve_dirs: list[str] = []
         self.pushed_at: float | None = None
         self.pushed_head: str | None = None  # the commit this stage pushed: the only head it may merge afterwards
+        # every head this stage started with or pushed: a lagging GitHub may still show any of them for PUSH_GRACE_S
+        self.own_heads: set[str] = {req.head}
         self.rebases = 0  # re-rebases after the first one: main moved while the stage waited
         self.attempts = 1  # the number of the last Rebase step (the first is always shown, skipped or not)
         self.behind_updates = 0  # updates that were needed only because the head lacked the base (not in `rebases`)
@@ -480,6 +482,7 @@ class MergeStage:
         new_head = await self._git(git.rev_parse, "HEAD", wt)
         self.pushed_at = time.monotonic()
         self.pushed_head = new_head
+        self.own_heads.add(new_head)
         await asyncio.to_thread(mm.record_verified_sha, self.project, self.engine, self.req.number, self.req.run_seq,
                                 new_head)  # the rebased head passed the targeted tests: verify it again
         if mark_held and rounds == 0 and fixed is None:  # the person reviewed these commits; replaying them only moves them onto the base
@@ -790,11 +793,14 @@ class MergeStage:
             try:
                 current = await asyncio.to_thread(hub.get_pr, req.pr)
                 if current.state == "open" and current.head_sha != expected:
-                    stale = (self.pushed_head is not None and current.head_sha == req.head
+                    stale = (self.pushed_head is not None and current.head_sha in self.own_heads
                              and time.monotonic() - (self.pushed_at or 0) < PUSH_GRACE_S)
                     if not stale:
-                        raise StageFailed("error", "A new commit arrived on the PR while the merge waited; review it "
-                                                   "and merge again.")
+                        log.warning("merge: #%s: PR head is %s, expected %s", req.number, current.head_sha[:7],
+                                    expected[:7])
+                        raise StageFailed("error", "A new commit arrived on the PR while the merge waited (saw "
+                                                   f"{current.head_sha[:7]}, expected {expected[:7]}); review it and "
+                                                   "merge again.")
                     self._step("Checks", "running", "Waiting for GitHub to show the pushed commit.")
                     self._expire(wait, "GitHub did not show the pushed commit in time.")
                     await asyncio.sleep(mm._WAIT_INTERVAL_S)
