@@ -682,7 +682,7 @@ class RuntimeSettings(BaseModel):
     base_branch: str | None = Field(None, pattern=r"^[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}$")
     poll_interval_s: int = Field(30, ge=5, le=3600)
     max_concurrent: int = Field(3, ge=1, le=10)
-    #: check scripts running at once across every repo on this machine (runtime/check_slots.py)
+    #: test and build checks, baselines, merge stage and restack tests running at once across every repo on this machine (runtime/check_slots.py)
     max_concurrent_checks: int = Field(2, ge=1, le=20)
     default_model: str = Field("claude-sonnet-5-5", pattern=r"^[A-Za-z0-9][A-Za-z0-9._:\[\]/-]{0,99}$")
     default_effort: Effort | None = None  # phase 5

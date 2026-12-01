@@ -81,3 +81,13 @@ def test_a_baseline_run_gets_the_check_workers_and_no_changed_files(brepo, monke
     from mifal.settings import load_settings
 
     assert req.env["PYTEST_XDIST_AUTO_NUM_WORKERS"] == str(max(2, 12 // load_settings(project).max_concurrent_checks))
+
+
+def test_a_cheap_baseline_skips_the_slot_and_a_test_baseline_keeps_it(brepo):  # noqa: F811
+    project, git, bad, good = brepo
+    checks = EnvChecks()
+    svc, _ = service(project, git, checks)
+    h = profile.script_hash(project.checks_dir / "bad.sh")
+    asyncio.run(svc.get(good, "bad.sh", h, env={}, timeout_s=30, use_slot=False))
+    asyncio.run(svc.get(bad, "bad.sh", h, env={}, timeout_s=30))
+    assert [c.use_slot for c in checks.calls] == [False, True]

@@ -9,7 +9,9 @@ import sys
 import textwrap
 
 from mifal.runtime import check_slots
-from mifal.runtime.check_slots import check_slot, worker_env, xdist_workers
+from mifal.runtime.check_slots import UNSLOTTED_KINDS, check_slot, worker_env, xdist_workers
+from mifal.runtime.checks_runner import ScriptCheckRunner
+from mifal.runtime.ports import CheckRequest
 
 
 def test_slots_cap_concurrent_holders(tmp_path, monkeypatch):
@@ -88,12 +90,30 @@ def test_xdist_workers_share_the_cpus():
     assert xdist_workers(32) == 10
 
 
+PYTEST_VAR, VITEST_VAR = "PYTEST_XDIST_AUTO_NUM_WORKERS", "VITEST_MAX_WORKERS"
+
+
+def _clear(monkeypatch) -> None:
+    monkeypatch.delenv(PYTEST_VAR, raising=False)
+    monkeypatch.delenv(VITEST_VAR, raising=False)
+
+
 def test_worker_env_keeps_an_explicit_setting(monkeypatch):
-    monkeypatch.delenv("PYTEST_XDIST_AUTO_NUM_WORKERS", raising=False)
-    assert worker_env({}) == {"PYTEST_XDIST_AUTO_NUM_WORKERS": str(xdist_workers(os.cpu_count()))}
-    assert worker_env({"PYTEST_XDIST_AUTO_NUM_WORKERS": "8"}) == {}
-    monkeypatch.setenv("PYTEST_XDIST_AUTO_NUM_WORKERS", "6")
+    _clear(monkeypatch)
+    n = str(xdist_workers(os.cpu_count()))
+    assert worker_env({}) == {PYTEST_VAR: n, VITEST_VAR: n}
+    assert worker_env({PYTEST_VAR: "8", VITEST_VAR: "4"}) == {}
+    monkeypatch.setenv(PYTEST_VAR, "6")
+    monkeypatch.setenv(VITEST_VAR, "3")
     assert worker_env({}) == {}
+
+
+def test_an_explicit_value_for_one_runner_does_not_hide_the_other(monkeypatch):
+    _clear(monkeypatch)
+    assert worker_env({PYTEST_VAR: "8"}, check_slots=2, cpu_count=10) == {VITEST_VAR: "5"}
+    assert worker_env({VITEST_VAR: "1"}, check_slots=2, cpu_count=10) == {PYTEST_VAR: "5"}
+    monkeypatch.setenv(VITEST_VAR, "7")
+    assert worker_env({}, check_slots=2, cpu_count=10) == {PYTEST_VAR: "5"}
 
 
 def test_a_check_gets_its_share_of_the_check_slots():
@@ -105,9 +125,42 @@ def test_a_check_gets_its_share_of_the_check_slots():
 
 
 def test_worker_env_for_a_check_and_for_an_agent(monkeypatch):
-    monkeypatch.delenv("PYTEST_XDIST_AUTO_NUM_WORKERS", raising=False)
-    assert worker_env({}, check_slots=2, cpu_count=10) == {"PYTEST_XDIST_AUTO_NUM_WORKERS": "5"}
-    assert worker_env({}, cpu_count=10) == {"PYTEST_XDIST_AUTO_NUM_WORKERS": "3"}
-    assert worker_env({"PYTEST_XDIST_AUTO_NUM_WORKERS": "8"}, check_slots=2, cpu_count=10) == {}
-    monkeypatch.setenv("PYTEST_XDIST_AUTO_NUM_WORKERS", "6")
-    assert worker_env({}, check_slots=2, cpu_count=10) == {}
+    _clear(monkeypatch)
+    assert worker_env({}, check_slots=2, cpu_count=10) == {PYTEST_VAR: "5", VITEST_VAR: "5"}
+    assert worker_env({}, cpu_count=10) == {PYTEST_VAR: "3", VITEST_VAR: "3"}
+    assert worker_env({PYTEST_VAR: "8"}, check_slots=2, cpu_count=10) == {VITEST_VAR: "5"}
+
+
+def test_lint_and_typecheck_skip_the_slots_and_test_and_build_keep_them():
+    assert UNSLOTTED_KINDS == {"lint", "typecheck"}
+
+
+def test_a_cheap_check_runs_while_every_slot_is_held(tmp_path, monkeypatch):
+    """`use_slot=False` (lint, typecheck) starts at once; a default request waits for the held slot."""
+    monkeypatch.setattr(check_slots, "POLL_S", 0.01)
+    slots = tmp_path / "locks"
+    script = tmp_path / "ok.sh"
+    script.write_text('#!/bin/sh\necho \'{"status":"pass","summary":"ok"}\'\n')
+    script.chmod(0o755)
+    runner = ScriptCheckRunner()
+
+    def request(name: str, use_slot: bool, waited: list[str]) -> CheckRequest:
+        d = tmp_path / name
+        d.mkdir()
+        return CheckRequest(
+            script=script, cwd=tmp_path, step_dir=d, timeout_s=10, slots_dir=slots, max_parallel=1,
+            on_wait=lambda: waited.append(name), use_slot=use_slot)
+
+    async def main() -> None:
+        waited: list[str] = []
+        async with check_slot(slots, 1):
+            async with asyncio.timeout(5):
+                cheap = await runner.run(request("cheap", False, waited))
+            assert cheap.status == "pass" and waited == []
+            blocked = asyncio.create_task(runner.run(request("test", True, waited)))
+            await asyncio.sleep(0.2)
+            assert not blocked.done() and waited == ["test"]
+        async with asyncio.timeout(5):
+            assert (await blocked).status == "pass"
+
+    asyncio.run(main())

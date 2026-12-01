@@ -29,6 +29,7 @@ from sqlmodel import Session, select
 from ..db import IssueRow
 from ..schemas import BlockerRef, FeedbackRef, RunRecord, StackHold
 from ..settings import load_settings
+from .check_slots import check_slot, slots_dir, worker_env
 from .paths import issue_branch
 from .ports import GitError, GitHubError
 from .runindex import append_event, end_wait, now_iso, save_record
@@ -245,12 +246,20 @@ class Stacker:
             return None
         return local
 
+    def _slot(self, rec: RunRecord) -> Any:
+        """A check slot for the tests after a rebase (#272), taken before the git lock so that waiting for it blocks no
+        git work. Restack and retarget wait for it even when no test ends up running: that is the simple, cheap case."""
+        rt = self.rt
+        return check_slot(
+            slots_dir(rt.project.home), load_settings(rt.project).max_concurrent_checks,
+            lambda: self._event(rec, "info", "Waiting for another check to finish before the tests after the rebase"),
+        )
+
     async def _targeted_failure(self, rec: RunRecord, base_ref: str) -> str | None:
         """Run the tests mapped to the changed files, like the merge stage after a rebase. None = passed or none."""
         from .. import flaky
         from .. import profile as repo_profile
         from . import targeted_tests
-        from .check_slots import worker_env
         from .checks_runner import run_shell
         from .executor import load_allowed_env
 
@@ -267,7 +276,8 @@ class Stacker:
         commands = targeted_tests.build_commands(command.command, tests, quarantined)
         skipped = targeted_tests.quarantined_in(quarantined, tests)
         allowed = load_allowed_env(rt.project)
-        env = {**allowed, **worker_env(allowed), "MIFAL_PROJECT": str(rt.project.root), "MIFAL_WORKTREE": str(wt)}
+        env = {**allowed, **worker_env(allowed, check_slots=load_settings(rt.project).max_concurrent_checks),
+               "MIFAL_PROJECT": str(rt.project.root), "MIFAL_WORKTREE": str(wt)}
         timeout_s = load_settings(rt.project).limits.check_timeout_s
         for cmd in commands:
             result = await run_shell(cmd.command, cwd=wt / cmd.cwd if cmd.cwd else wt, env=env, timeout_s=timeout_s)
@@ -305,7 +315,12 @@ class Stacker:
         head = ""
         conflicts: list[str] = []
         try:
-            async with rt.git_lock:
+            async with rt.git_lock:  # nothing to do for most polls: do not take a check slot for those
+                await asyncio.to_thread(git.fetch, blocker_branch)
+                head = await asyncio.to_thread(git.rev_parse, f"origin/{blocker_branch}")
+                if head == old or (rec.ticket, head) in self._failed:
+                    return False
+            async with self._slot(rec), rt.git_lock:
                 await asyncio.to_thread(git.fetch, blocker_branch)
                 head = await asyncio.to_thread(git.rev_parse, f"origin/{blocker_branch}")
                 if head == old or (rec.ticket, head) in self._failed:
@@ -383,7 +398,7 @@ class Stacker:
         base = load_settings(rt.project).base_branch or (await asyncio.to_thread(gh.repo)).default_branch
         wt = rt.paths.worktree(rec.ticket)
         try:
-            async with rt.git_lock:
+            async with self._slot(rec), rt.git_lock:
                 await asyncio.to_thread(git.fetch, base)
                 remote = await asyncio.to_thread(git.remote_branch_exists, rec.branch)
                 local = await self._prepare_worktree(rec, f"origin/{base}", remote=remote)

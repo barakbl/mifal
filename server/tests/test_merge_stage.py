@@ -1241,3 +1241,38 @@ def test_a_pr_head_that_moved_after_the_rebase_makes_the_record_stale_and_still_
 
     assert "differs from the PR on GitHub. Resolve it by hand." in stage(live, number)["detail"]
     assert git(wt, "rev-parse", "HEAD") == old
+
+
+def test_the_tests_step_waits_for_a_check_slot_and_runs_once_it_is_free(live, stage_env, monkeypatch):
+    import os
+
+    from mifal.runtime import check_slots
+    from mifal.settings import load_settings
+
+    monkeypatch.setattr(check_slots, "POLL_S", 0.02)
+    ran, _, _ = stage_env
+    project = ctx_of(live).project
+    directory, limit = check_slots.slots_dir(project.home), load_settings(project).max_concurrent_checks
+    directory.mkdir(parents=True, exist_ok=True)
+    held = [check_slots._try_slot(directory, limit) for _ in range(limit)]  # every slot is busy
+    assert None not in held
+    conflicting_pr(live, 311)
+    set_resolver(live, Resolver("# demo\nresolved\n"))
+    try:
+        assert merge_started(live, 311) == {311: "merging"}
+        deadline = time.monotonic() + 15
+        while True:
+            steps = [s for s in stage(live, 311)["steps"] if s["name"] == "Tests"]
+            if steps and "Waiting for another check" in steps[0]["detail"]:
+                break
+            assert time.monotonic() < deadline, "the Tests step never showed that it waits"
+            time.sleep(0.05)
+        assert ran == []
+    finally:
+        for fd in held:
+            os.close(fd)
+    wait_for_stages(live)
+    assert ran and merge_manager.merge_states(ctx_of(live).engine)[311] == "merged"
+    free = check_slots._try_slot(directory, limit)  # the stage gave its slot back
+    assert free is not None
+    os.close(free)

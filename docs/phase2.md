@@ -373,8 +373,15 @@ fail on the same base share it. When the workflow has a `test` check after the C
 run only the tests for the code you changed, in the foreground, and wait for them; the Run tests step runs the full
 suite after the Coder.
 
-Every check also gets `PYTEST_XDIST_AUTO_NUM_WORKERS = max(2, cpus // max_concurrent_checks)` (agents keep `cpus // 3`;
-a value in the repo's env or mifal's own environment wins), and the two variables below:
+Check slots: at most `max_concurrent_checks` heavy test runs go at once on the machine, across repos and mifal processes.
+They cover `test` and `build` checks (and pinned scripts without a kind), baseline runs of those, the merge stage's
+Tests step and the tests after a restack or retarget. `lint` and `typecheck` checks (and their baselines) skip the slots,
+so they never wait behind a test suite. A step that waits says "waiting for another check to finish"; its timeout starts
+once it holds the slot, and a cancelled or stopped step frees the slot.
+
+Every check, merge stage test and restack test also gets `PYTEST_XDIST_AUTO_NUM_WORKERS` and `VITEST_MAX_WORKERS`, both
+`max(2, cpus // max_concurrent_checks)` (agents keep `cpus // 3`; a value in the repo's env or mifal's own environment
+wins, per variable), and the two variables below:
 
 - `MIFAL_BASE_SHA`: the run's base commit (for a stacked run, the commit it is stacked on).
 - `MIFAL_CHANGED_FILES`: path of a file (`<step dir>/changed-files.txt`) listing the files that differ between that base

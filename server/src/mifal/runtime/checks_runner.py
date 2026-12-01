@@ -33,7 +33,7 @@ class ScriptCheckRunner:
         self._redactor = redactor or Redactor()
 
     async def run(self, req: CheckRequest) -> CheckRunResult:
-        async with check_slot(req.slots_dir, req.max_parallel, req.on_wait):
+        async with check_slot(req.slots_dir if req.use_slot else None, req.max_parallel, req.on_wait):
             return await self._run(req)
 
     async def _run(self, req: CheckRequest) -> CheckRunResult:

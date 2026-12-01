@@ -564,6 +564,8 @@ class CheckRequest:
     slots_dir: Path | None = None
     max_parallel: int = 0
     on_wait: Callable[[], None] | None = None
+    #: False for cheap checks (lint, typecheck): they run without taking a slot
+    use_slot: bool = True
 
 
 @runtime_checkable
