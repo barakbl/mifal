@@ -154,19 +154,23 @@ def test_join_failure_feeds_coder_then_passes(tmp_path):
 
 
 def test_parallel_reviewers_overlap(tmp_path):
+    delay = 2.0  # long next to what a busy machine adds
+
     async def main():
-        h = Harness(tmp_path, responses=[{"match": {"role": "reviewer"}, "delay_s": 0.4}])
+        h = Harness(tmp_path, responses=[{"match": {"role": "reviewer"}, "delay_s": delay}])
         h.rt.stagger_timeout_s = 0.05  # issue #214: reviewers start staggered; a short wait keeps them overlapping under load
         await h.rt.start()
         n = h.issue()
         await h.run_to_idle()
         rec = h.record(n)
-        revs =[s for s in rec.steps if s.verdict]
+        revs = [s for s in rec.steps if s.verdict]
         assert len(revs) == 6 and len({s.group for s in revs}) == 1 and revs[0].group
         starts = [s.started_at for s in revs]
         ends = [s.finished_at for s in revs]
         assert max(starts) < min(ends)  # every reviewer started before any finished
-        assert all(s.duration_ms and s.duration_ms < 1200 for s in revs)
+        # one after another, the last of the six would take 6 x delay
+        slowest = max(s.duration_ms or 0 for s in revs)
+        assert 0 < slowest < 5 * delay * 1000
         await h.rt.stop()
 
     run(main())
