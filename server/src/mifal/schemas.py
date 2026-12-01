@@ -1285,6 +1285,10 @@ class BoardCard(BaseModel):
     merge_state: MergeOutcomeKind | None = None
     #: why the merge stage failed or what it is doing (the stage record's detail); None when there is no stage record
     merge_detail: str | None = None
+    #: a failed stage's one-line summary (<= 140 chars, docs/merge-stage.md); None when the stage has not failed
+    merge_summary: str | None = None
+    #: the run that owns the card's merge stage (a failed card opens it at its Merge section)
+    merge_run_seq: int | None = None
     #: the card's Prod verify run (after the merge), None when it has none
     verify: CardVerify | None = None
     #: umbrellas: the issue has sub-issues; `tracking` = its sub-tickets were queued by Ready; `sub_done` / `sub_total`
@@ -1374,6 +1378,7 @@ class IssueDetail(BaseModel):
     stack_enabled: bool | None = None
     sub_tickets: list[SubTicket] = Field(default_factory=list)
     summary_url: str | None = None
+    merge_summary: str | None = None  # the one-line summary of a failed merge stage (see BoardCard)
 
 
 class MergeStageStep(BaseModel):
@@ -1415,6 +1420,7 @@ class MergeStageRecord(BaseModel):
     ci: MergeStageCi | None = None
     waiting: bool = False  # timed out with the checks still running: the card shows Waiting for CI, not Merge failed
     cause: str | None = None  # "github": GitHub did not answer (the tick retries it once)
+    summary: str | None = None  # the one-line summary of a failed stage (merge_summary.py)
 
 
 class RunDetail(BaseModel):

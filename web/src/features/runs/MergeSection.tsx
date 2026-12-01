@@ -61,7 +61,10 @@ function Stage({ ticket, seq, stage }: { ticket: string; seq: number; stage: Mer
         <span className="text-xs text-muted-foreground tabular-nums">{clock(stage.started_at)} · {span(stage.started_at, stage.finished_at)}</span>
         <span className="ml-auto text-xs tabular-nums" title={`${formatTokens(t.input + t.output + t.cache_read + t.cache_write)} tokens`}>{formatCost(stage.cost_usd)}</span>
       </div>
-      {stage.status === 'failed' && stage.detail && <p className="mt-1.5 text-xs text-status-fail break-words">{stage.detail}</p>}
+      {stage.status === 'failed' && stage.summary && <p data-testid="merge-summary" className="mt-1.5 text-xs font-medium text-status-fail break-words">{stage.summary}</p>}
+      {stage.status === 'failed' && stage.detail && (
+        <pre data-testid="merge-detail" className="mt-1.5 max-h-60 overflow-auto rounded-md bg-status-fail/8 p-2 font-mono text-xs whitespace-pre-wrap break-words text-status-fail">{stage.detail}</pre>
+      )}
       <ol className="mt-2 space-y-1">
         {stage.steps.map((s) => {
           const Icon = STEP_ICON[s.status]

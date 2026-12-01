@@ -114,7 +114,7 @@ export type CardAction =
 export function canMarkReviewed(card: BoardCard): boolean {
   return !!card.run?.pr && card.run.status === 'succeeded' && card.run.kind !== 'explore' && card.state !== 'closed'
     && !card.merge_reviewed && card.merge_state !== 'merged' && card.merge_state !== 'conflict'
-    && card.merge_state !== 'resolving'
+    && card.merge_state !== 'resolving' && card.merge_state !== 'merging'
 }
 
 /**
@@ -171,7 +171,8 @@ export function availableActions(card: BoardCard, column: BoardColumn | undefine
   }
   // a finished task with an open PR: a person can mark it reviewed for the merge manager (when it is on)
   if (opts.merge && card.run?.pr && card.run.status === 'succeeded' && card.run.kind !== 'explore' && card.state !== 'closed' && card.merge_state !== 'merged') {
-    out.push(card.merge_reviewed ? 'unmark_reviewed' : 'mark_reviewed')
+    if (card.merge_reviewed) out.push('unmark_reviewed')
+    else if (card.merge_state !== 'merging') out.push('mark_reviewed') // already merging: nothing left to review
   }
   // a failed merge stage: start it again for this task (the card's Retry merge)
   if (opts.merge && card.run?.pr && (card.merge_state === 'merge_failed' || card.merge_state === 'sha_mismatch')) out.push('retry_merge')

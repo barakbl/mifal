@@ -34,7 +34,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import flaky, merge_ci
+from . import flaky, merge_ci, merge_summary
 from . import merge_manager as mm
 from . import profile as repo_profile
 from .runtime import targeted_tests
@@ -187,7 +187,8 @@ class MergeStage:
             **previous, "status": status, "pr": self.req.pr, "head": self.req.head, "detail": detail or
             previous.get("detail", ""), "category": category, "steps": self.steps, "cost_usd": round(self.cost_usd, 4),
             "finished_at": now_iso() if status != "running" else None, "n": self.n,
-            **({"ci": self.ci} if self.ci is not None else {}), "cause": None, "waiting": False, **self.extra,
+            "run_seq": self.req.run_seq, **({"ci": self.ci} if self.ci is not None else {}), "cause": None, "waiting": False,
+            "summary": None, **self.extra,
         }
         mm.write_stage(self.engine, self.req.number, record)
         mm.write_stage_file(self.rt.paths, str(self.req.number), self.n, {
@@ -956,10 +957,21 @@ class MergeStage:
         for step in self.steps:
             if step["status"] == "running":
                 step.update(status="skipped", detail=_cap(message, 300), finished_at=now_iso())
-        self.extra = {"waiting": True}
+        self.extra = {"waiting": True, "summary": self._summary("timeout", message, detail)}
         self._save(status="failed", detail=detail, category="timeout")
         mm.remember_outcomes(self.engine, [MergeOutcome(number=req.number, pr=req.pr, outcome="pending", detail=detail)])
         self.rt.bus.board(req.workflow_id)
+
+    def _summary(self, category: str, message: str, detail: str, output: str | None = None) -> str | None:
+        """The card's one-liner; a bug in the summary must never stop the failure from being recorded."""
+        try:
+            return merge_summary.summarize(category, message, detail, self.ci, output)
+        except Exception:
+            log.exception("merge summary failed for #%s", self.req.number)
+            try:
+                return merge_summary.fallback_summary(detail)
+            except Exception:
+                return None
 
     def _in_push_grace(self) -> bool:
         return self.pushed_at is not None and time.monotonic() - self.pushed_at < PUSH_GRACE_S
@@ -1018,6 +1030,7 @@ class MergeStage:
             if step["status"] == "running":
                 step.update(status="failed", detail=_cap(failure.message, 300), finished_at=now_iso())
         self.extra = {"cause": "github"} if failure.github else {}
+        self.extra["summary"] = self._summary(failure.category, failure.message, detail, failure.output)
         self._save(status="failed", detail=detail, category=failure.category)
         mismatch = failure.category == "sha_mismatch"
         mm.remember_outcomes(self.engine, [MergeOutcome(number=req.number, pr=req.pr,

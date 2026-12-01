@@ -20,7 +20,7 @@ from mifal.profile import save_profile
 from mifal.runtime.checks_runner import ShellResult
 from mifal.runtime.paths import RuntimePaths
 from mifal.runtime.ports import AgentResult
-from mifal.schemas import RepoProfile, RunRecord, VerifiedCommand
+from mifal.schemas import MergeOutcome, RepoProfile, RunRecord, VerifiedCommand
 
 PYTEST = "python -m pytest -q"
 
@@ -156,6 +156,8 @@ def test_an_unresolved_conflict_fails_the_stage_and_aborts_the_rebase(live, stag
     assert rec["status"] == "failed" and rec["category"] == "conflict" and "README.md" in rec["detail"]
     card = board_card(live, 302)
     assert card["merge_state"] == "merge_failed" and "README.md" in card["merge_detail"]
+    assert rec["summary"].startswith("Conflict in") and card["merge_summary"] == rec["summary"]
+    assert card["merge_run_seq"] == rec["run_seq"]
     assert any("could not merge" in b and "Resolve it by hand" in b for b in fake(live).comment_bodies(302))
     wt = ctx_of(live).runtime.paths.worktree("302")
     assert not (Path(git(wt, "rev-parse", "--git-path", "rebase-merge"))).exists()  # no rebase left in progress
@@ -247,6 +249,25 @@ def test_stages_left_running_by_a_stopped_server_are_marked_failed(live):
     assert merge_manager.interrupt_stages(engine) == [77]
     assert merge_manager.stage_records(engine)[77]["status"] == "failed"
     assert merge_manager.merge_states(engine)[77] == "merge_failed"
+    assert merge_manager.stage_records(engine)[77]["summary"] == "Interrupted by a restart"
+
+
+def test_clear_merge_state_drops_the_card_state_but_not_the_stage_files(live):
+    engine, paths = ctx_of(live).engine, RuntimePaths(ctx_of(live).project)
+    record = {"status": "failed", "pr": 5, "head": "x", "detail": "d", "steps": [], "n": 1, "run_seq": 1}
+    merge_manager.write_stage(engine, 78, record)
+    merge_manager.write_stage_file(paths, "78", 1, record)
+    merge_manager.remember_outcomes(engine, [MergeOutcome(number=78, pr=5, outcome="merge_failed", detail="d")])
+    merge_manager.clear_merge_state(engine, 78)
+    assert 78 not in merge_manager.merge_states(engine) and 78 not in merge_manager.stage_records(engine)
+    assert [s.n for s in merge_manager.list_stages(paths, "78")] == [1]  # the old run's page keeps it
+
+
+def test_clear_merge_state_keeps_a_merged_pr(live):
+    engine = ctx_of(live).engine
+    merge_manager.remember_outcomes(engine, [MergeOutcome(number=79, pr=5, outcome="merged", detail="")])
+    merge_manager.clear_merge_state(engine, 79)
+    assert merge_manager.merge_states(engine)[79] == "merged"
 
 
 def stage_files(live, number: int) -> list[merge_stage.mm.MergeStageRecord]:
@@ -933,3 +954,34 @@ def test_the_selection_is_limited_and_says_so(live, moving, stage_env, monkeypat
     assert "passed. Ran 3 of 4 mapped test files; CI runs the rest." in tests_step["detail"]
     assert "the rest passed" not in tests_step["detail"]
     assert "test_uses_a.py" in ran[0] and "test_uses_b.py" in ran[0] and "test_uses_c.py" not in ran[0]
+
+
+def _failed_record(**extra) -> dict:
+    return {"status": "failed", "pr": 5, "head": "x", "detail": "Merge failed: the merge stage failed. Git failed: nope",
+            "category": "error", "steps": [], "n": 1, "run_seq": 1, **extra}
+
+
+def test_an_old_stage_without_a_summary_falls_back_to_its_first_line(live):
+    seed(live, 81, "low")
+    engine = ctx_of(live).engine
+    merge_manager.write_stage(engine, 81, _failed_record())
+    merge_manager.remember_outcomes(engine, [MergeOutcome(number=81, pr=5, outcome="merge_failed", detail="d")])
+    card = board_card(live, 81)
+    assert card["merge_summary"] == "Git failed: nope" and card["merge_run_seq"] == 1
+
+
+def test_a_newer_run_hides_the_merge_state_of_the_earlier_pr(live):
+    from sqlmodel import Session
+    from mifal.db import RunRow
+
+    seed(live, 82, "low")
+    engine = ctx_of(live).engine
+    merge_manager.write_stage(engine, 82, _failed_record(summary="Conflict in 3 files"))
+    merge_manager.remember_outcomes(engine, [MergeOutcome(number=82, pr=5, outcome="merge_failed", detail="d")])
+    assert board_card(live, 82)["merge_summary"] == "Conflict in 3 files"
+    with Session(engine) as s:
+        s.add(RunRow(ticket="82", seq=2, kind="issue", status="running", issue_number=82, workflow_id="default"))
+        s.commit()
+    card = board_card(live, 82)
+    assert card["merge_state"] is None and card["merge_detail"] is None and card["merge_summary"] is None
+    assert card["merge_run_seq"] is None

@@ -155,6 +155,23 @@ branch and PR; its Coder gets your note and the failed stage's text (its detail 
 commits, and the checks and reviewers run again. The review mark is withdrawn when it pushes, so mark the PR reviewed
 again, then merge. See `docs/workflows.md` (feedback runs).
 
+### The one-line summary, and when the card's state is cleared
+
+When a stage ends `failed`, the server stores a `summary` beside the raw `detail` (in the stage record and in
+`merge/stages/<n>.json`). `merge_summary.summarize` builds it: what failed and the key fact, at most 140 characters
+("Tests failed after rebase: 5 failed in tests/test_move_rules.py", "Checks failed: test (2 failed tests)", "Conflict in
+3 files", "Interrupted by a restart"). For test output it uses the runner's own summary line and the failing file names,
+never a path in a temp folder. A stage saved before summaries existed falls back to the first meaningful line of its detail.
+
+- The board card carries `merge_summary` and `merge_run_seq` (the run that owns the stage); `GET /issues/{n}` carries
+  `merge_summary`. The card shows the summary (two lines at most). A merge-failed card opens the owning run at `#merge`.
+  The run page shows the raw detail in a wrapping `<pre>` with a maximum height.
+- A merging card shows what it waits for, in text ("Waiting for CI: test · 6m", "Rebasing", "Waiting for #204 to merge
+  first"). "Mark reviewed" is not offered while the task is merging.
+- **Cleared when a new run starts.** `Engine.create_run` (issue and feedback runs) clears the task's merge state, stage
+  record and conflict hold, unless the PR was merged. The board also ignores a stage whose `run_seq` is older than the
+  card's latest run. The stage files stay: the earlier stage is still on the page of the run it belongs to.
+
 ## Retries
 
 A failed stage on a PR head is started again only when something changed, or when a person asks for it (it would

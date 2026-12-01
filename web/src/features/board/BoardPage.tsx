@@ -210,13 +210,13 @@ function BoardScreen({ workflow }: { workflow: string }) {
   const runParam = parseRun(params.get('run'))
   const issueParam = /^\d{1,9}$/.test(params.get('issue') ?? '') ? Number(params.get('issue')) : null
   const setSheet = useCallback(
-    (key: 'run' | 'issue', value: string | null) => {
+    (key: 'run' | 'issue', value: string | null, hash = '') => {
       const next = new URLSearchParams(location.search)
       next.delete('run')
       next.delete('issue')
       if (value) {
         next.set(key, value)
-        navigate({ search: next.toString().replace(/%2F/gi, '/') }, { state: { sheet: true } }) // pushed: Back closes it
+        navigate({ search: next.toString().replace(/%2F/gi, '/'), hash }, { state: { sheet: true } }) // pushed: Back closes it
       } else if ((location.state as { sheet?: boolean } | null)?.sheet) {
         navigate(-1)
       } else {
@@ -225,9 +225,9 @@ function BoardScreen({ workflow }: { workflow: string }) {
     },
     [location.search, location.state, navigate],
   )
-  const openRun = useCallback((ticket: string, seq: number) => setSheet('run', `${ticket}/${seq}`), [setSheet])
+  const openRun = useCallback((ticket: string, seq: number, hash?: string) => setSheet('run', `${ticket}/${seq}`, hash), [setSheet])
   const openCard = useCallback(
-    (n: number, run: { ticket: string; seq: number } | null) => (run ? openRun(run.ticket, run.seq) : setSheet('issue', String(n))),
+    (n: number, run: { ticket: string; seq: number } | null, hash?: string) => (run ? openRun(run.ticket, run.seq, hash) : setSheet('issue', String(n))),
     [openRun, setSheet],
   )
 

@@ -6,6 +6,7 @@ One query for issues, one for run rows, and `run.json` only for runs whose card 
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Protocol
@@ -13,7 +14,7 @@ from typing import Any, Protocol
 from sqlalchemy import Engine
 from sqlmodel import Session, col, select
 
-from . import flaky
+from . import flaky, merge_summary
 from .config import Project
 from .db import IssueRow, RunRow
 from .graph import flow_order, parallel_groups
@@ -396,7 +397,51 @@ def _merge_detail(stage: dict[str, Any] | None, state: str | None, train_text: s
     if stage is None or (state not in ("merging", "merge_failed") and not waiting):
         return None
     detail = stage.get("detail")
-    return str(detail) if detail else None
+    if not detail:
+        return None
+    return wait_text(str(detail)) if state in ("merging", "pending") else str(detail)
+
+
+_WAIT_CI = re.compile(r"^Waiting for (.+?) \(running (\d+)m\)")
+
+
+def wait_text(detail: str) -> str:
+    """What a merging card waits for, in plain words: "Waiting for `test` (running 6m)" -> "Waiting for CI: test · 6m"."""
+    detail = detail.removeprefix("Checks:").strip()
+    if m := _WAIT_CI.match(detail):
+        return f"Waiting for CI: {m.group(1).replace('`', '')} · {m.group(2)}m"
+    if detail.startswith("Waiting for the required GitHub checks"):
+        return "Waiting for CI"
+    return detail
+
+
+_STALE_STATES = ("merging", "merge_failed", "sha_mismatch", "pending")
+
+
+def _stage_run_seq(stage: dict[str, Any] | None) -> int | None:
+    seq = stage.get("run_seq") if stage else None
+    return seq if isinstance(seq, int) else None
+
+
+def _stale_merge(stage: dict[str, Any] | None, state: str | None, row: Any) -> bool:
+    """The card's latest run is newer than the run whose PR the stage merged: that state belongs to an earlier run."""
+    seq = _stage_run_seq(stage)
+    return row is not None and state in _STALE_STATES and seq is not None and row.seq > seq
+
+
+def _merge_summary(stage: dict[str, Any] | None, state: str | None) -> str | None:
+    """The one-line summary of a failed stage. A stage saved before summaries existed falls back to the first
+    meaningful line of its detail."""
+    if stage is None or state not in ("merge_failed", "sha_mismatch"):
+        return None
+    summary = stage.get("summary")
+    if isinstance(summary, str) and summary:
+        return summary
+    return merge_summary.fallback_summary(str(stage.get("detail") or "")) or None
+
+
+def _merge_run_seq(stage: dict[str, Any] | None, state: str | None) -> int | None:
+    return _stage_run_seq(stage) if state in ("merge_failed", "sha_mismatch") else None
 
 
 def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflow_id: str) -> Board:
@@ -515,6 +560,11 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
             else:
                 continue
 
+        card_state = merge_state.get(issue.number) if mine else None
+        card_stage = stages.get(issue.number) if mine else None
+        if _stale_merge(card_stage, card_state, row):  # a newer run exists: the PR of the old run is not this card's
+            card_state, card_stage = None, None
+
         tracking = umbrellas_on and mine and issue.umbrella and issue.tracking and issue.state == "open"
         if tracking:
             column_id = tracking_column  # Tracking: the umbrella is in progress while its sub-tickets run
@@ -558,8 +608,10 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
                 workflow_id=issue.workflow_id,
                 needs_workflow=issue.needs_workflow and issue.workflow_id is None,
                 merge_reviewed=mark_matches_run(marks.get(issue.number), *_pr_and_seq(row)),
-                merge_state=merge_state.get(issue.number) if mine else None,  # type: ignore[arg-type]
-                merge_detail=_merge_detail(stages.get(issue.number), merge_state.get(issue.number), train_text) if mine else None,
+                merge_state=card_state,  # type: ignore[arg-type]
+                merge_detail=_merge_detail(card_stage, card_state, train_text),
+                merge_summary=_merge_summary(card_stage, card_state),
+                merge_run_seq=_merge_run_seq(card_stage, card_state),
                 verify=verify_card,
                 umbrella=umbrellas_on and issue.umbrella,
                 tracking=tracking,
