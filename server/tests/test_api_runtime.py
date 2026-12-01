@@ -328,6 +328,19 @@ def run(api, project, engine):
     return steps
 
 
+def test_an_old_conflict_feedback_run_loads_and_shows_on_the_run_page(api, project, engine):
+    """The merge manager no longer starts `conflict` runs, but restacks do and older records of the kind stay."""
+    from mifal.runtime.runindex import save_record
+    from mifal.schemas import FeedbackRef, PrRef
+
+    record = write_run(project, engine, "44", 2, status="succeeded", kind="feedback", pr=PrRef(number=9, url="u"))
+    record.feedback = FeedbackRef(kind="conflict", pr_number=9, review_id=0, reviewer="mifal merge manager",
+                                  submitted_at="2026-06-01T10:00:00+00:00")
+    save_record(RuntimePaths(project), record)
+    body = api.get(f"{R}/runs/44/2").json()
+    assert body["record"]["kind"] == "feedback" and body["record"]["feedback"]["kind"] == "conflict"
+
+
 def test_run_detail_lists_the_merge_stages_of_its_pr_and_serves_the_conflict_trace(api, project, engine):
     from mifal import merge_manager
     from mifal.schemas import PrRef

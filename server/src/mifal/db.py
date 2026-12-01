@@ -412,6 +412,17 @@ def create_tables(engine: Engine) -> None:
     """Per-repo tables (the repo's .mifal/mifal.db), upgrading older files in place."""
     SQLModel.metadata.create_all(engine, tables=REPO_TABLES)
     ensure_columns(engine, REPO_TABLES)
+    _drop_legacy_settings(engine)
+
+
+# Settings keys of the removed merge-manager conflict runs. Nothing reads them; start-up deletes them.
+_LEGACY_SETTING_KEYS = ("merge_conflict", "merge_conflict_tries")
+
+
+def _drop_legacy_settings(engine: Engine) -> None:
+    table = SettingRow.__table__  # type: ignore[attr-defined]
+    with engine.begin() as conn:
+        conn.execute(table.delete().where(table.c.key.in_(_LEGACY_SETTING_KEYS)))
 
 
 def create_home_tables(engine: Engine) -> None:

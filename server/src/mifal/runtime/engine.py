@@ -833,8 +833,6 @@ class Runtime:
         try:
             await self.stack.tick()  # restack, retarget after a base PR merged, pause on a failed blocker
             if not merge_manager.enabled(self.project) or self.ports.github is None:
-                if merge_manager.clear_conflict_hold(self.engine):  # nothing would release the hold any more
-                    self._wake.set()
                 return
             changed = False
             for meta in self.active_workflows():
@@ -914,46 +912,10 @@ class Runtime:
 
         task.add_done_callback(done)
 
-    async def start_conflict_run(self, number: int, pr_number: int, workflow_id: str | None = None) -> bool:
-        """Queue a feedback run of kind `conflict` for the task's PR: the Coder resolves the merge of the base branch,
-        then Lint, Typecheck, Tests and the reviews run again and the result is pushed to the same PR. Holds back
-        fresh queued tasks until the PR is merged (`merge_manager.active_conflict_holds`). Refused (False) when the
-        task's latest run is not finished, the PR head was already tried, or another conflict is being resolved."""
-        from .. import merge_manager
-
-        github = self.ports.github
-        if github is None:
-            return False
-        latest = self.index.latest_for_issue(number)
-        if latest is None or latest.status != "succeeded":
-            return False
-        if merge_manager.active_conflict_holds(self.engine, self.index):
-            return False  # one conflict at a time (a hold of this task means its run has not ended in a merge yet)
-        workflow_id = latest.workflow_id or workflow_id
-        if workflow_id is None:
-            return False
-        head_sha = (await asyncio.to_thread(github.get_pr, pr_number)).head_sha
-        if merge_manager.tried_sha(self.engine, number) == head_sha:
-            return False  # one automatic attempt per PR head: a failed one is for a person to take over
-        detail = await asyncio.to_thread(github.get_issue, number)
-        feedback = FeedbackRef(
-            kind="conflict", pr_number=pr_number, review_id=0, reviewer="mifal merge manager",
-            submitted_at=now_iso(),
-        )
-        async with self.issue_guard(number):
-            try:
-                record = self.create_run("feedback", str(number), detail, workflow_id=workflow_id, feedback=feedback)
-            except (WorkflowInactive, WorkflowNotFound) as exc:
-                log.info("no conflict run for #%s: %s", number, exc)
-                return False
-        merge_manager.remember_try(self.engine, number, head_sha)
-        merge_manager.set_conflict_hold(self.engine, number, pr_number, record.seq)
-        return True
-
     async def start_checks_feedback_run(self, number: int, pr_number: int, ci_text: str) -> bool:
         """Queue a feedback run of kind `checks`: the Coder gets the failing CI tests (ids and log excerpt) and pushes the
         fix to the same PR. The caller limits it to one per PR head. Refused (False) when the task's latest run is not
-        finished or no workflow can run it. Unlike a conflict run it holds nothing back."""
+        finished or no workflow can run it. It holds nothing back."""
         github = self.ports.github
         if github is None:
             return False
@@ -1023,9 +985,6 @@ class Runtime:
         room = settings.max_concurrent - len(self._run_tasks)
         with Session(self.engine) as s:
             rows = {r.number: r for r in s.exec(select(IssueRow)).all()}
-        from .. import merge_manager
-
-        held = merge_manager.active_conflict_holds(self.engine, self.index)
         active = self.index.active()
         deploys_paused = any(r.kind == "verify" for r in active) and prod_verify.deploys_paused(self.project)
         verify_busy = any(r.kind == "verify" and (r.ticket, r.seq) in self._run_tasks for r in active)
@@ -1045,7 +1004,6 @@ class Runtime:
         candidates = [
             r for r in active
             if (r.ticket, r.seq) not in self._run_tasks and not gated(r)
-            and not (held and self._fresh_issue_run(r))
             and not (r.kind != "verify" and r.ticket.isdigit() and self.merge_stage_active(int(r.ticket)))  # the stage owns the worktree
             and not (r.kind == "verify" and deploys_paused and not any(s.status == "succeeded" and s.node_id == "deploy" for s in r.steps))
         ]

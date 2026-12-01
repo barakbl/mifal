@@ -930,7 +930,6 @@ class MergeStage:
                 self._step("Checks", "succeeded", f"{self._accepted_text(outcome)}{note}")
                 self._step("Merge", "succeeded", outcome.detail)
                 mm._write_mark(self.engine, req.number, None)
-                mm.clear_conflict_hold(self.engine, req.number)
                 await asyncio.to_thread(mm._announce, hub, outcome)
                 await self._succeed(outcome)
                 return

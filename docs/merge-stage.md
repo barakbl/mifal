@@ -207,7 +207,7 @@ never a path in a temp folder. A stage saved before summaries existed falls back
 - A merging card shows what it waits for, in text ("Waiting for CI: test · 6m", "Rebasing", "Waiting for #204 to merge
   first"). "Mark reviewed" is not offered while the task is merging.
 - **Cleared when a new run starts.** `Engine.create_run` (issue and feedback runs) clears the task's merge state, stage
-  record and conflict hold, unless the PR was merged. The board also ignores a stage whose `run_seq` is older than the
+  record, unless the PR was merged. The board also ignores a stage whose `run_seq` is older than the
   card's latest run. The stage files stay: the earlier stage is still on the page of the run it belongs to.
 
 ## Retries
@@ -299,12 +299,9 @@ The state is **green**, **running**, **red** or **none** (the repo has no CI).
 
 A PR stacked on another sub-ticket's PR (docs/workflows.md, "Stacked umbrellas") is merged bottom-up. The merge manager does not start a stage for it while its base PR is open: the card shows `Waiting for #n to merge first (stacked)`, or `Blocker #n failed: the stack is paused`. When the base PR merged, mifal rebases the branch `--onto origin/<base> <old blocker head>`, pushes it, retargets the PR to the base branch and clears `stack_on` (the stack tick, once a minute and after a run or stage ends). From then on it is a normal PR: the stage, `_decide` and the merge rules apply as always. When a merge stage pushes a rebased blocker branch, the PRs stacked on it are restacked by the same tick.
 
-## Legacy: conflict runs
+## Conflicts
 
-Earlier versions resolved a conflict with a feedback run of kind `conflict` (the Coder merged the base in, then Lint,
-Typecheck, Tests and the reviews ran again), and held fresh queued tasks while it was open. Nothing starts those runs
-any more; `FeedbackRef.kind = "conflict"`, its brief and the hold code (`merge_conflict` setting) remain so older run
-records still load and display.
+The merge stage resolves conflicts itself. A `conflict` feedback run exists only for a restack (docs/workflows.md, "Stacked umbrellas").
 
 ## Safety notes
 
