@@ -13,6 +13,7 @@ import hashlib
 import inspect
 import json
 import logging
+import shlex
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable, Mapping
@@ -71,7 +72,7 @@ from ..schemas import (
     WorkflowGraph,
 )
 from .. import brain, brain_index
-from . import brain_usage, junit, librarian, local_tests, retro
+from . import brain_usage, junit, librarian, local_tests, retro, targeted_tests
 from .depth import matches_paths, trace_depth
 from .depth import retry_note as retry_note_fn
 from .agent_sdk import claude_temp_dirs
@@ -465,6 +466,7 @@ class RunExecutor:
         #: step ids that ended `skipped` (no script for the check kind)
         self._skipped: set[str] = set()
         self._local_plans: dict[str, local_tests.LocalPlan] = {}  # step id -> what a test check runs (#302)
+        self._local_inputs: dict[str, tuple[str, list[str]]] = {}  # step id -> (test command, quarantined ids)
         #: step id -> the staggered-start gate of its reviewer round (issue #214)
         self._gates: dict[str, StaggerGate] = {}
         #: failed check step id -> (target, failed step, reason, output tail) of its environment problem (handled after the step ends)
@@ -1602,10 +1604,28 @@ class RunExecutor:
         ci_ok, why = await asyncio.to_thread(self._ci_covers_tests)
         quarantined = sorted(await asyncio.to_thread(flaky.quarantined_ids, self.env.engine))
         failed = await asyncio.to_thread(self._previous_failed_tests, step)
+        self._local_inputs[step.id] = (command.command if command else "", quarantined)
         return await asyncio.to_thread(
             local_tests.plan_local_tests, self.worktree, files, failed, command.command if command else None,
             quarantined, ci_ok, why,
         )
+
+    async def _baseline_command(self, step: StepRecord, plan: local_tests.LocalPlan) -> str | None:
+        """The narrowed command for the base commit: the selected tests that exist there (a test the change adds
+        cannot run on the base). None when none of them does (no baseline: the failure stays `code`)."""
+        base_command, quarantined = self._local_inputs.get(step.id, ("", []))
+        git = self.env.ports.git
+        if git is None or not base_command:
+            return plan.env_cmd
+        base_sha = self.record.base_sha or ""
+        found = {name for name, _ in await asyncio.to_thread(git.ls_tree, base_sha, list(plan.tests))}
+        tests = [t for t in plan.tests if t in found]
+        if len(tests) == len(plan.tests):
+            return plan.env_cmd
+        cmds = targeted_tests.build_commands(base_command, tests, quarantined) if tests else []
+        if not cmds:
+            return None
+        return " && ".join(f"(cd {shlex.quote(c.cwd)} && {c.command})" if c.cwd else c.command for c in cmds)
 
     def _ci_covers_tests(self) -> tuple[bool, str]:
         """Whether GitHub runs the full suite on a pull request and the board's merge waits for it (#302). One place,
@@ -2392,9 +2412,13 @@ class RunExecutor:
             digest = await asyncio.to_thread(repo_profile.script_hash, script)
             plan = self._local_plans.get(step.id)
             base_env: Mapping[str, str] = self._allowed
-            if plan is not None and plan.env_cmd:  # the same narrowed command, cached apart from the full suite
-                base_env = {**self._allowed, "MIFAL_TEST_CMD": plan.env_cmd}
-                digest = f"{digest}:{hashlib.sha1(plan.env_cmd.encode()).hexdigest()[:8]}"
+            if plan is not None and plan.env_cmd:  # the narrowed command, cached apart from the full suite
+                cmd = await self._baseline_command(step, plan)
+                if cmd is None:  # no selected test exists on the base commit: nothing to compare with
+                    step.baseline = BaselineRef(base_sha=r.base_sha, status="unavailable")
+                    return step.baseline, None
+                base_env = {**self._allowed, "MIFAL_TEST_CMD": cmd}
+                digest = f"{digest}:{hashlib.sha1(cmd.encode()).hexdigest()[:8]}"
             base = await asyncio.wait_for(
                 svc.get(
                     r.base_sha, check_path, digest, env=dict(base_env), timeout_s=r.limits.check_timeout_s,

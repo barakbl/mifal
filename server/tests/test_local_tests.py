@@ -311,3 +311,39 @@ def test_the_tests_that_failed_last_time_run_again_and_the_baseline_gets_the_sam
         assert ":" in base.calls[0][2]  # the cache key carries the command
 
     asyncio.run(main())
+
+
+class AlwaysFail(Checks):
+    async def run(self, req):
+        self.calls.append(req)
+        return make_result("fail") if req.script.name == "run-tests.sh" else make_result("pass")
+
+
+def test_the_baseline_leaves_out_tests_that_do_not_exist_on_the_base_commit(tmp_path):
+    async def main() -> None:
+        base = CapturingBaseline()
+        h = make(tmp_path, [coder(("server/src/app/mod.py", "X = 2\n"), ("server/tests/test_new.py", "from app import mod\n"))],
+                 baseline=base)
+        h.checks = AlwaysFail()
+        h.ports.checks = h.checks  # type: ignore[assignment]
+        await run(h)
+        cmd = check_calls(h)[0].env["MIFAL_TEST_CMD"]
+        assert "test_new.py" in cmd and "test_mod.py" in cmd
+        assert base.envs[0]["MIFAL_TEST_CMD"] == f"(cd server && {PYTEST} tests/test_mod.py)"
+
+    asyncio.run(main())
+
+
+def test_no_baseline_when_every_selected_test_is_new(tmp_path):
+    async def main() -> None:
+        base = CapturingBaseline()
+        h = make(tmp_path, [coder(("server/tests/test_new.py", "def test_n(): assert 0\n"))], baseline=base)
+        h.checks = AlwaysFail()
+        h.ports.checks = h.checks  # type: ignore[assignment]
+        rec = await run(h)
+        assert base.envs == []
+        step = steps(rec, "Run tests")[0]
+        assert step.baseline is not None and step.baseline.status == "unavailable"
+        assert step.failure_category != "preexisting"
+
+    asyncio.run(main())

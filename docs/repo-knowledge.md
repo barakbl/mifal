@@ -220,7 +220,8 @@ the whole suite, as before) or `near_change`. GitHub CI runs the full suite befo
   tests; the step is skipped with "Only docs changed: no tests run; CI runs the full suite".
 - **Baseline:** when a narrowed check fails, the comparison with the base commit runs the same narrowed command (its cache
   entry is keyed by the command, so it is never mixed with a full-suite entry). Tests that are new in the change do not
-  exist on the base commit, so a narrowed baseline can fail there for that reason.
+  exist on the base commit, so they are left out of the baseline command; when none of the selected tests exists there,
+  the baseline is "unavailable" and the failure keeps the `code` category.
 - **A failure only CI finds** (a test outside the selection depends on the change) goes back to the Coder through CI
   recovery (docs/merge-stage.md), as before.
 
