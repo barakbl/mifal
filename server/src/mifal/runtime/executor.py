@@ -18,14 +18,14 @@ import time
 from collections import deque
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 from sqlalchemy import Engine
 from sqlmodel import Session, select
 
-from .. import claude_memory, envvars, explorer
+from .. import claude_memory, env_problems, envvars, explorer
 from .. import profile as repo_profile
 from ..agents import AgentMeta, load_agent_meta
 from ..config import Project
@@ -2585,8 +2585,13 @@ class RunExecutor:
         r = self.record
         diagnosis: str | None = None
         env_needed: list[str] = []
+        seen = env_problems.Seen(0)
         if r.repairs.get(target, 0) == 0:
-            repair, out, fixed = await self._run_repair(target, reason, failed, tail)
+            error_text = tail if tail.strip() else reason
+            seen = await self._env_seen(target, failed, error_text)
+            repair, out, fixed = await self._run_repair(target, reason, failed, tail, seen=seen.text())
+            if out is None or out.verdict != "flake":  # a flake belongs to the flaky registry (#243), not here
+                seen = await self._note_env_problem(target, failed, error_text, repair, out) or seen
             if fixed:
                 if target != SETUP_TARGET:
                     r.frontier.append(Activation(node_id=target, parents=[repair.id]))
@@ -2613,8 +2618,80 @@ class RunExecutor:
         if first is not None and first.flaky_known:
             names = "\n".join(f"- `{t}`" for t in first.flaky_known)
             diagnosis = (f"{diagnosis.strip()}\n\n" if diagnosis else "") + f"### Known flaky tests\n\n{names}"
-        await self._environment_review(target, failed, diagnosis or "\n\n".join(parts), env_needed)
+        text = diagnosis or "\n\n".join(parts)
+        if seen.text():
+            text = f"**{seen.text()}**\n\n{text}"
+        await self._environment_review(target, failed, text, env_needed)
         return False
+
+    def _env_target(self, target: str, failed: StepRecord | None) -> str:
+        return env_problems.target_of(
+            failed.check_kind if failed else None, failed.node_name if failed else None, is_setup=target == SETUP_TARGET)
+
+    async def _env_seen(self, target: str, failed: StepRecord | None, error_text: str) -> env_problems.Seen:
+        """What was seen of this problem before the repair (its cause is not known yet). Never raises."""
+        try:
+            return await asyncio.to_thread(
+                env_problems.lookup, self.env.engine, self._env_target(target, failed),
+                env_problems.first_error_line(error_text))
+        except Exception as exc:  # noqa: BLE001 - counting must never fail the run
+            log.warning("could not look up the environment problem: %s", exc)
+            return env_problems.Seen(0)
+
+    async def _note_env_problem(
+        self, target: str, failed: StepRecord | None, error_text: str, repair: StepRecord, out: RepairOutput | None,
+    ) -> env_problems.Seen | None:
+        """Count this occurrence; the third in 14 days opens one Backlog ticket for the cause, later ones comment on it
+        (once a day). Never raises: the run must not fail because of the ticket."""
+        r, engine = self.record, self.env.engine
+        try:
+            et = self._env_target(target, failed)
+            cause = out.cause if out is not None else "unknown"
+            # the DB and the GitHub issue are persistent and maybe public: never hold raw secrets
+            error_text = self.redactor.text(error_text)
+            sig = env_problems.signature(et, cause, env_problems.first_error_line(error_text))
+            now = datetime.now(timezone.utc)
+            hub = self.env.ports.github
+            known = await asyncio.to_thread(env_problems.ticket_number, engine, sig)
+            if known and hub is not None:
+                try:
+                    if (await asyncio.to_thread(hub.get_issue, known)).state == "closed":
+                        await asyncio.to_thread(env_problems.ticket_closed, engine, sig, now - timedelta(microseconds=1))
+                except GitHubError as exc:
+                    log.warning("could not read the environment-problem ticket #%s: %s", known, exc)
+            did = self.redactor.text((repair.repair.applied_summary if repair.repair is not None else "") or (
+                "no fix applied" if out is not None else "the repair agent failed"))
+            diagnosis = self.redactor.text(out.diagnosis_md) if out is not None else ""
+            rec = await asyncio.to_thread(
+                lambda: env_problems.record(
+                    engine, target=et, cause=cause, error_text=error_text, ticket=r.ticket, run_seq=r.seq,
+                    step_id=repair.id, repair=did, diagnosis=diagnosis, now=now))
+            seen, number = rec.seen, rec.seen.ticket
+            if hub is None:
+                return seen
+            if rec.open_ticket:
+                occs = await asyncio.to_thread(env_problems.occurrences, engine, rec.signature, now)
+                marker = env_problems.MARKER.format(rec.signature)
+                existing = next((i for i in await asyncio.to_thread(hub.list_open_issues) if marker in i.body), None)
+                if existing is not None:  # a crash lost the row of a ticket that exists
+                    number = existing.number
+                else:
+                    await asyncio.to_thread(hub.ensure_labels, [("bug", "d73a4a", "Something is not working")])
+                    issue = await asyncio.to_thread(
+                        hub.create_issue, env_problems.ticket_title(et, occs[-1].line),
+                        env_problems.ticket_body(rec.signature, occs), env_problems.LABELS)
+                    number = issue.number
+                    self._event("info", f"Opened #{number}: {issue.title}", step=repair.id)
+                await asyncio.to_thread(env_problems.set_ticket, engine, rec.signature, number, now)
+                return env_problems.Seen(rec.seen.count, number)
+            if rec.comment and number:
+                occs = await asyncio.to_thread(env_problems.occurrences, engine, rec.signature, now)
+                await asyncio.to_thread(hub.create_comment, number, env_problems.comment_body(occs[-1], rec.seen.count))
+                await asyncio.to_thread(env_problems.mark_comment, engine, rec.signature, now)
+            return seen
+        except Exception as exc:  # noqa: BLE001 - the run must not fail because of the ticket
+            log.warning("could not note the environment problem of %s: %s", target, exc)
+            return None
 
     async def _environment_review(self, target: str, failed: StepRecord | None, diagnosis: str, env_needed: list[str]) -> None:
         step = self._new_step(
@@ -2626,13 +2703,15 @@ class RunExecutor:
         )
         await self._wait_for_answer(step, review, render_review_md(review, None))
 
-    def _repair_context(self, target: str, reason: str, failed: StepRecord | None, tail: str) -> RepairBriefContext:
+    def _repair_context(
+        self, target: str, reason: str, failed: StepRecord | None, tail: str, seen: str = "",
+    ) -> RepairBriefContext:
         r, env = self.record, self.env
         prof = self._profile()
         ctx = RepairBriefContext(
             project=env.project, run=r, target=target, name="Worktree setup" if target == SETUP_TARGET else (
                 failed.node_name if failed else target), reason=reason, output_tail=tail, profile=prof,
-            allowed_env=sorted(self._allowed), worktree=self.worktree, issue=self._issue,
+            allowed_env=sorted(self._allowed), worktree=self.worktree, issue=self._issue, seen=seen,
             **self._brain_context(self._relevance_text()),
         )
         if target == SETUP_TARGET:
@@ -2669,7 +2748,7 @@ class RunExecutor:
         return ctx
 
     async def _run_repair(
-        self, target: str, reason: str, failed: StepRecord | None, tail: str,
+        self, target: str, reason: str, failed: StepRecord | None, tail: str, seen: str = "",
     ) -> tuple[StepRecord, RepairOutput | None, bool]:
         """The synthetic Repair step. Returns (step, its output, whether a fix was applied and the target can run)."""
         r, env = self.record, self.env
@@ -2682,7 +2761,7 @@ class RunExecutor:
         out: RepairOutput | None = None
         error: RunFailure | None = None
         try:
-            brief_ctx = self._repair_context(target, reason, failed, tail)
+            brief_ctx = self._repair_context(target, reason, failed, tail, seen)
             result, out = await self._call_agent(
                 step, brief=build_repair_brief(brief_ctx), role="repairer",
                 meta=None, cwd=self.worktree, schema=REPAIR_SCHEMA, parse=_parse_repair, tools=list(REPAIRER_TOOLS),
