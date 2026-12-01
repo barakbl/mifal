@@ -90,6 +90,18 @@ def reset_telegram_rate_limit() -> None:
     telegram._BLOCKED_UNTIL.clear()
 
 
+#: what mifal sets for the check it runs; the suite itself runs inside such a check, and the checks that tests start must
+#: not see the outer one's values (an outer `MIFAL_TEST_CMD` would replace the command of every fake run)
+CHECK_ENV = ("MIFAL_TEST_CMD", "MIFAL_LINT_CMD", "MIFAL_TYPECHECK_CMD", "MIFAL_BUILD_CMD", "MIFAL_JUNIT_FILE",
+             "MIFAL_CHANGED_FILES", "MIFAL_BASE_SHA", "PYTEST_ADDOPTS")
+
+
+@pytest.fixture(autouse=True)
+def no_outer_check_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in CHECK_ENV:
+        monkeypatch.delenv(name, raising=False)
+
+
 @pytest.fixture(autouse=True)
 def mifal_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Every test gets its own MIFAL_HOME; the real ~/.mifal is never touched."""
