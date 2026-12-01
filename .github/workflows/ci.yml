@@ -10,6 +10,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # The event whose run also records per-test coverage and builds the `test-map` artifact (docs/ci.md, "Test map").
+  # `push` = a run on main. If coverage makes the run more than 30% slower, set it to `schedule` and add the cron below.
+  TEST_MAP_EVENT: push
+
 # Where the jobs run: the repo variable CI_RUNS_ON, a JSON runner label or list. It is set to
 # ["self-hosted","mifal-mac"] (runners on the owner's Mac, docs/ci.md); unset, the jobs run on GitHub's ubuntu-latest.
 concurrency:
@@ -102,9 +107,13 @@ jobs:
       - name: Server tests
         # Test files are split by a stable hash of the file name (`--shard I/N`, server/tests/shard.py).
         # One retry inside the job (docs/flaky-tests.md). A test that failed and then passed is a flake: mifal reads
-        # the merged JUnit report, records it and never hides it.
-        run: env -u MIFAL_BIND_HOST uv run pytest -q -n auto --reruns 1 --reruns-delay 1 -m "not quarantine" --shard ${{ matrix.shard }}/4 --junitxml=junit.xml
+        # the merged JUnit report, records it and never hides it. On the TEST_MAP_EVENT run the same command also records
+        # per-test coverage (`--cov-context=test`) for the test map: one run, not two (docs/ci.md, "Test map").
+        run: env -u MIFAL_BIND_HOST uv run pytest -q -n auto --reruns 1 --reruns-delay 1 -m "not quarantine" --shard ${{ matrix.shard }}/4 --junitxml=junit.xml ${{ github.event_name == env.TEST_MAP_EVENT && '--cov --cov-context=test --cov-report=' || '' }}
         working-directory: server
+        env:
+          COVERAGE_FILE: .coverage.shard-${{ matrix.shard }}
+          COVERAGE_CORE: ctrace
       - name: Upload the JUnit report
         if: always()
         uses: actions/upload-artifact@v4
@@ -113,6 +122,16 @@ jobs:
           path: server/junit.xml
           if-no-files-found: ignore
           overwrite: true  # a rerun of failed jobs uploads the same names again
+      - name: Upload the coverage data
+        # upload-artifact v4 skips dotfiles unless asked
+        if: always() && github.event_name == env.TEST_MAP_EVENT
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-shard-${{ matrix.shard }}
+          path: server/.coverage.shard-${{ matrix.shard }}*
+          include-hidden-files: true
+          if-no-files-found: ignore
+          overwrite: true
       - name: Quarantined server tests
         # Not blocking: the results only feed mifal's flaky-test registry. Exit code 5 = no test is quarantined.
         if: matrix.shard == 1
@@ -179,6 +198,35 @@ jobs:
           path: out/junit.xml
           if-no-files-found: ignore
           overwrite: true  # a rerun of failed jobs uploads the same names again
+      - name: Download the coverage data
+        # The test map is a bonus: no step below may fail the required check.
+        if: github.event_name == env.TEST_MAP_EVENT && needs.server.result == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-shard-*
+          path: coverage
+      - name: Build the test map
+        if: github.event_name == env.TEST_MAP_EVENT && needs.server.result == 'success'
+        continue-on-error: true
+        run: |
+          files=$(find coverage -type f -name '.coverage.shard-*' | sort)
+          if [ -n "$files" ]; then
+            python3 -m venv .tm-venv
+            .tm-venv/bin/pip install --quiet "coverage==$(grep -A1 '^name = "coverage"$' server/uv.lock | sed -n 's/^version = "\(.*\)"$/\1/p')"
+            mkdir -p out
+            .tm-venv/bin/python scripts/test_map.py --data $files --tests-dir server/tests --root-prefix server/ \
+              --commit "$GITHUB_SHA" --out out/test-map.json
+          fi
+      - name: Upload the test map
+        if: github.event_name == env.TEST_MAP_EVENT && needs.server.result == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-map
+          path: out/test-map.json
+          if-no-files-found: ignore
+          overwrite: true
       - name: Gate
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}

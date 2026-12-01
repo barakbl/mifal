@@ -24,6 +24,8 @@ dev = [
     "pytest-xdist>=3.8.0",
     "pytest-rerunfailures>=14",
     "alembic>=1.20.1",
+    "coverage>=7.18.0",
+    "pytest-cov>=7.1.0",
 ]
 
 [build-system]
@@ -38,3 +40,10 @@ testpaths = ["tests"]
 markers = [
     "quarantine: a flaky test that still fails after its in-job retry; CI runs it apart (docs/flaky-tests.md)",
 ]
+
+[tool.coverage.run]
+# Only used when coverage is asked for (the test map, docs/ci.md); plain pytest runs do not measure anything.
+source = ["src/mifal"]
+core = "ctrace"  # the default `sysmon` core of Python 3.14 records a line for too few of the tests that run it
+relative_files = true
+parallel = true

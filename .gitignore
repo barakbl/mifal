@@ -14,3 +14,7 @@ playwright-report/
 .mifal/
 web/.dist-next/
 web/.dist-old/
+
+# coverage data (the test map, docs/ci.md)
+.coverage*
+.cov-*
