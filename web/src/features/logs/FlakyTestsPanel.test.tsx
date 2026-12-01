@@ -46,6 +46,23 @@ describe('FlakyTestsPanel', () => {
     expect(screen.getAllByTestId('flaky-card')).toHaveLength(2) // the narrow-screen list carries the same rows
   })
 
+  it('shows where the occurrences came from: CI, a local check or a repair', async () => {
+    const occ = (source: string) => ({ pr: null, head: 'abc', run_url: '', date: '2026-11-26T10:00:00Z', source, both_attempts_failed: false })
+    m.listFlakyTests.mockResolvedValue([
+      row({ test_id: 'tests/test_c.py::a', occurrences: [occ('check'), occ('retry')] }),
+      row({ test_id: 'tests/test_c.py::b', occurrences: [occ('repair')] }),
+      row({ test_id: 'tests/test_c.py::c', occurrences: [occ('quarantine-job')] }),
+    ])
+    renderPanel()
+    const rows = await screen.findAllByTestId('flaky-row')
+    expect(rows[0]).toHaveTextContent('Local check, CI')
+    expect(rows[1]).toHaveTextContent('Repair')
+    expect(rows[2]).toHaveTextContent('CI')
+    const cards = screen.getAllByTestId('flaky-card')
+    expect(cards[0]).toHaveTextContent('seen in Local check, CI')
+    expect(cards[1]).toHaveTextContent('seen in Repair')
+  })
+
   it('renders nothing while the registry is empty', async () => {
     m.listFlakyTests.mockResolvedValue([])
     renderPanel()

@@ -62,13 +62,31 @@ recognised by this comparison; it counts as a base failure only if it happened t
 
 The `flaky_tests` table of the repo DB (`flaky.py`): test id, first and last seen, count, state, the quarantine time, the
 fix ticket, and the last 10 occurrences (PR, head, CI run URL, date, how it was seen: `retry`, `rerun` or
-`quarantine-job`). States: `active`, `quarantined`, `fixed`. `GET /api/repos/<repo>/flaky-tests` serves it, and the
+`quarantine-job` in CI; `check` or `repair` on the laptop, with the run `<ticket>/<seq>` and the step). States: `active`, `quarantined`, `fixed`. `GET /api/repos/<repo>/flaky-tests` serves it, and the
 **Flaky tests** panel on the repo's Logs page lists it: test, state, count, last seen, days in quarantine, fix ticket.
-The panel is hidden while the registry is empty.
+The panel also shows **Seen in** for each test: CI, Local check or Repair. The panel is hidden while the registry is empty.
 
 - A new flaky test gets a raw brain note for the librarian, so agents learn that a red run of that test may not be the
   PR's fault.
 - A test that flakes again after its fix merged starts over (state `active`, count 0).
+
+### Local flakes and the known-flaky rerun
+
+Runs on the laptop feed the registry too (`runtime/executor.py`), one occurrence per source and commit:
+
+- source `check`: a test that failed and then passed inside one test check (a retry in the step's JUnit file), and the
+  tests that failed in a check whose automatic rerun then passed;
+- source `repair`: the tests that failed in a check when a Repair step answered `verdict: flake`.
+
+When a Tests step fails and **every** new failing test (after the base comparison) is a known flaky test, that is an
+`active` test seen in the last 7 days, mifal runs the check once more with no Repair agent and no question. The timeline
+says "Rerunning 2 known flaky tests". With a pytest test command only those tests run (exact node ids); otherwise the
+whole check runs. A quarantined test is still deselected, as before. If the rerun passes, the step passes and the flakes
+are recorded. If it fails, or one failing test is unknown, the usual path follows (Repair, Coder, or the question), and
+the question names the known flaky tests. One rerun per check per run, the same limit as the Repair flake verdict.
+
+Local occurrences count towards the fix ticket (2 within 7 days), which opens at the next CI flake of that test. They
+never count towards the quarantine, which keeps needing two CI runs that failed both attempts.
 
 ### Fix tickets
 

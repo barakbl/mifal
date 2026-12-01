@@ -26,6 +26,15 @@ function quarantine(t: FlakyTest): string {
   return t.days_quarantined === 1 ? '1 day' : `${t.days_quarantined} days`
 }
 
+const SOURCE_LABEL: Record<string, string> = { check: 'Local check', repair: 'Repair' }
+
+/** Where the occurrences came from, newest first, each place once: CI (a retry, a rerun or the quarantine job), a local
+ * check, or a Repair step. */
+function seenIn(t: FlakyTest): string {
+  const labels = t.occurrences.map((o) => SOURCE_LABEL[o.source] ?? 'CI')
+  return [...new Set(labels)].join(', ') || '—'
+}
+
 function State({ t }: { t: FlakyTest }) {
   return (
     <span className="inline-flex flex-wrap items-center gap-1.5">
@@ -76,6 +85,7 @@ export function FlakyTestsPanel() {
               <th scope="col" className="px-4 py-2 font-medium">Test</th>
               <th scope="col" className="px-3 py-2 font-medium">State</th>
               <th scope="col" className="px-3 py-2 text-right font-medium">Count</th>
+              <th scope="col" className="px-3 py-2 font-medium">Seen in</th>
               <th scope="col" className="px-3 py-2 font-medium">Last seen</th>
               <th scope="col" className="px-3 py-2 font-medium">In quarantine</th>
               <th scope="col" className="px-4 py-2 font-medium">Fix ticket</th>
@@ -87,6 +97,7 @@ export function FlakyTestsPanel() {
                 <td className="max-w-[28rem] px-4 py-2 font-mono text-xs break-all">{t.test_id}</td>
                 <td className="px-3 py-2"><State t={t} /></td>
                 <td className="px-3 py-2 text-right tabular-nums">{t.count}</td>
+                <td className="px-3 py-2 whitespace-nowrap" data-testid="flaky-source">{seenIn(t)}</td>
                 <td className="px-3 py-2 whitespace-nowrap">{day(t.last_seen)}</td>
                 <td className="px-3 py-2 whitespace-nowrap">{quarantine(t)}</td>
                 <td className="px-4 py-2"><Ticket t={t} repo={repo} /></td>
@@ -101,7 +112,7 @@ export function FlakyTestsPanel() {
             <span className="font-mono text-xs break-all">{t.test_id}</span>
             <State t={t} />
             <span className="text-xs text-muted-foreground">
-              {t.count}× · last seen {day(t.last_seen)} · in quarantine {quarantine(t)} · fix ticket <Ticket t={t} repo={repo} />
+              {t.count}× · seen in {seenIn(t)} · last seen {day(t.last_seen)} · in quarantine {quarantine(t)} · fix ticket <Ticket t={t} repo={repo} />
             </span>
           </li>
         ))}
