@@ -369,6 +369,28 @@ comparison is by test id.
     the target is `__setup__`.
   - "Close: nothing to do" and Return to backlog work as before.
 
+### Repeated environment problems (#244)
+
+The same environment problem three times in 14 days opens one ticket for the cause (`server/src/mifal/env_problems.py`).
+
+- **Signature:** the target (the failed check's kind, or `setup`), the Repair step's `cause`, and the first error
+  line with paths, temp folders, hashes and numbers removed. Two failures that differ only in those get the same
+  signature.
+- **Occurrences** go to the repo DB table `env_occurrences` (signature, a sample of the text, the issue, run and
+  step, the time, what the repair did, the diagnosis), after every Repair step except one with `verdict: flake`.
+  Flaky tests are not counted here: the flaky registry has its own fix ticket (docs/flaky-tests.md).
+- **Third occurrence within 14 days** (older ones do not count): one GitHub issue "Fix the cause: <problem>" through
+  the GitHub adapter. It has the label `bug`, no workflow label (it stays in Backlog and no run starts), and a
+  `<!-- mifal:env-problem:<signature> -->` marker. The body lists the occurrences (run, date, cause, what the repair
+  did) and the diagnoses. For `setup` it says that a person decides on a profile fix. The ticket number is kept in
+  `env_problem_tickets`; the open issues are also searched for the marker, so a lost row does not give a second ticket.
+- **Later occurrences** add one comment a day at most, never a second ticket.
+- **A closed ticket** starts a new count: occurrences up to then stop counting, and three new ones open a new ticket.
+- **The question and the Repair brief** say "Seen N times in 14 days · ticket #M" once a ticket exists. The brief
+  count is by target and first line, because the cause is only known after the repair.
+- A failure to count or to open the ticket is logged and never fails the run. A repair that is applied automatically
+  from an earlier one is not part of this.
+
 ## 7. Baseline, cached per base commit (S2; S1 calls it)
 
 `runtime/baseline.py`: `BaselineService(project, ports, paths, redactor)`, one per Runtime (`Runtime.baseline`).

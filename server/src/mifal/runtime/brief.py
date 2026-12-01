@@ -1086,6 +1086,8 @@ class RepairBriefContext:
     brain_search: bool = False
     #: (note id, body) of the notes matching a failed check, for the Coder's fix pass and the repairer
     failure_notes: list[tuple[str, str]] = field(default_factory=list)
+    #: "Seen 3 times in 14 days · ticket #N" once the same problem has a fix ticket (#244)
+    seen: str = ""
 
 
 _REPAIR_RULES = (
@@ -1128,6 +1130,8 @@ def build_repair_brief(ctx: RepairBriefContext) -> Brief:
         what.append(f"- Script: `{ctx.script_path}`")
     if ctx.command:
         what.append(f"- Command: `{ctx.command}`")
+    if ctx.seen:
+        what.append(f"- {ctx.seen}")
     parts += ["", "## What failed", "", *what]
     if ctx.script_text.strip():
         parts += ["", "### Script", "", "```bash", _cap(ctx.script_text, _CHECK_CAP), "```"]
