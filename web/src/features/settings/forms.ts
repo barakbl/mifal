@@ -182,6 +182,7 @@ export function toRepoForm(o: RepoSettings): FormValues {
     learn_from_runs: learnToForm(o.learn_from_runs),
     stack_umbrellas: learnToForm(o.stack_umbrellas),
     labels_locked: learnToForm(o.labels_locked),
+    local_tests: o.local_tests ?? INHERIT,
     env_allow: envToForm(o.env_allow),
   }
   for (const k of LIMIT_KEYS) v[k] = o.limits[k] == null ? '' : toDisplay(SPECS[k], o.limits[k])
@@ -218,6 +219,7 @@ export function fromRepoForm(v: FormValues, base: RepoSettings): RepoSettings {
     learn_from_runs: learnFromForm(v.learn_from_runs),
     stack_umbrellas: learnFromForm(v.stack_umbrellas),
     labels_locked: learnFromForm(v.labels_locked),
+    local_tests: v.local_tests === 'everything' || v.local_tests === 'near_change' ? v.local_tests : null,
     worktree_keep_days: numValue(SPECS.worktree_keep_days, v.worktree_keep_days, base.worktree_keep_days),
   }
 }

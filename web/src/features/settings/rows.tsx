@@ -318,6 +318,38 @@ export function StackUmbrellasRow({ values, set }: { values: FormValues; set: (k
   )
 }
 
+const LOCAL_TESTS_HELP =
+  'What a test check runs in the worktree. “Near the change” runs the test files the change touches or imports; GitHub CI runs the full suite before a merge. Changes to shared test config, lockfiles or CI run everything.'
+
+/** Per-repo "Local tests": Inherit (everything) / Everything / Near the change. */
+export function LocalTestsRow({ values, set }: { values: FormValues; set: (k: string, v: string) => void }) {
+  const f = useFieldIds()
+  const value = values.local_tests ?? INHERIT
+  const items = [
+    { value: INHERIT, label: 'Default (everything)' },
+    { value: 'everything', label: 'Everything' },
+    { value: 'near_change', label: 'Near the change' },
+  ]
+  const overridden = value !== INHERIT
+  return (
+    <SettingRow label="Local tests" htmlFor={f.id} descId={f.descId} testId="row-local-tests" badge={<OverrideBadge overridden={overridden} />} help={LOCAL_TESTS_HELP}>
+      <div className="flex items-center gap-1.5">
+        <div className="min-w-0 flex-1">
+          <Select value={value} items={items} onValueChange={(v) => set('local_tests', v as string)}>
+            <SelectTrigger id={f.id} data-testid="settings-local-tests" aria-describedby={describedBy(f.descId, true, false)} className={cn('w-full', controlCls)}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent alignItemWithTrigger={false}>
+              {items.map((m) => <SelectItem key={m.value} value={m.value} className="min-h-11 md:min-h-0">{m.label}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
+        {overridden && <ResetButton label="local tests" onClick={() => set('local_tests', INHERIT)} />}
+      </div>
+    </SettingRow>
+  )
+}
+
 const LABELS_LOCKED_HELP =
   'Every hand edit of a mifal label on GitHub is put back, with a comment saying why. Adding mifal:ready still starts a run.'
 
