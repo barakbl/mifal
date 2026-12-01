@@ -1601,9 +1601,17 @@ class RunExecutor:
             if plan.env_cmd is not None:
                 env["MIFAL_TEST_CMD"] = plan.env_cmd
         if step is not None and step.check_kind == "test" and step.node_id in self._rerun_ids:
-            cmd = await self._rerun_command(step.node_id)
-            if cmd is not None:
-                env["MIFAL_TEST_CMD"] = cmd
+            # Only the rerun step itself is narrowed; the entry is spent once it runs, so later activations of this check
+            # (after the Coder, or a reviewer sending the issue back) run the whole suite.
+            if step.node_name.endswith(RERUN_SUFFIX):
+                try:
+                    cmd = await self._rerun_command(step.node_id)
+                finally:
+                    self._rerun_ids.pop(step.node_id, None)
+                if cmd is not None:
+                    env["MIFAL_TEST_CMD"] = cmd
+            else:
+                self._rerun_ids.pop(step.node_id, None)
         return env
 
     async def _rerun_command(self, node_id: str) -> str | None:
@@ -1628,7 +1636,8 @@ class RunExecutor:
         if not ids:
             return
         r = self.record
-        head = await self._head_sha() or ""
+        # The registry dedups per (head, source): without a commit, key on the base sha or the run so flakes still count.
+        head = await self._head_sha() or r.base_sha or f"{r.ticket}/{r.seq}"
         try:
             for tid in ids:
                 await asyncio.to_thread(

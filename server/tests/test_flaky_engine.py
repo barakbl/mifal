@@ -221,6 +221,25 @@ def test_a_rerun_that_fails_again_is_not_rerun_a_second_time(tmp_path):
     run(main())
 
 
+def test_the_narrowed_rerun_command_does_not_leak_into_later_runs_of_the_check(tmp_path):
+    from test_phase6_runtime import failing, steps
+
+    async def main():
+        h = _local_harness(tmp_path, {"run-tests.sh": [failing("t.py::a"), failing("t.py::a"), "pass"]})
+        _seed_flaky(h, "t.py::a")
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert len(steps(rec, "Run tests (rerun after flake)")) == 1 and len(steps(rec, "Coder")) == 2
+        calls = [c for c in h.checks.calls if c.script.name == "run-tests.sh"]
+        assert len(calls) >= 3
+        assert all("MIFAL_TEST_CMD" not in c.env for c in calls[2:])  # the check after the Coder runs the whole suite
+        await h.rt.stop()
+
+    run(main())
+
+
 def test_the_question_after_a_failed_known_flaky_rerun_names_the_tests(tmp_path):
     from test_phase6_runtime import failing, make_result, steps
 
