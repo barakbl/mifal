@@ -114,7 +114,7 @@ export function WorkflowCard({ workflow: w, type, activating, onActivate, onDeac
 
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
         {active ? (
-          <span data-testid="active-badge" className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-status-ok/12 px-2 text-xs font-medium text-status-ok ring-1 ring-status-ok/25 ring-inset">
+          <span data-testid="active-badge" className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-status-ok/12 px-2 text-xs font-medium text-status-ok-text ring-1 ring-status-ok/25 ring-inset">
             <CircleCheckIcon className="size-3" aria-hidden /> Active v{active_version}
           </span>
         ) : (
@@ -129,7 +129,7 @@ export function WorkflowCard({ workflow: w, type, activating, onActivate, onDeac
                 <span
                   data-testid="issues-badge"
                   tabIndex={0}
-                  className="relative z-10 inline-flex h-5 items-center gap-1 rounded-full bg-status-warn/12 px-2 text-xs font-medium text-status-warn ring-1 ring-status-warn/25 outline-none ring-inset focus-visible:ring-2"
+                  className="relative z-10 inline-flex h-5 items-center gap-1 rounded-full bg-status-warn/12 px-2 text-xs font-medium text-status-warn-text ring-1 ring-status-warn/25 outline-none ring-inset focus-visible:ring-2"
                 />
               }
             >

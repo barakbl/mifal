@@ -28,16 +28,16 @@ export interface PillModel {
 /** Pure mapping from runtime status to the pill's look (unit-tested). */
 export function pillModel(s: RuntimeStatus): PillModel {
   const needsSetup = s.needs_setup.length > 0
-  if (needsSetup) return { kind: 'setup', label: 'Setup needed', short: 'Setup', tone: 'text-status-fail bg-status-fail/10 ring-status-fail/25', dot: 'bg-status-fail' }
-  if (s.state === 'external') return { kind: 'external', label: 'Runtime in another process', short: 'External', tone: 'text-status-active bg-status-active/10 ring-status-active/25', dot: 'bg-status-active' }
-  if (s.state === 'paused') return { kind: 'paused', label: 'Paused', short: 'Paused', tone: 'text-status-warn bg-status-warn/12 ring-status-warn/30', dot: 'bg-status-warn' }
+  if (needsSetup) return { kind: 'setup', label: 'Setup needed', short: 'Setup', tone: 'text-status-fail-text bg-status-fail/10 ring-status-fail/25', dot: 'bg-status-fail' }
+  if (s.state === 'external') return { kind: 'external', label: 'Runtime in another process', short: 'External', tone: 'text-status-active-text bg-status-active/10 ring-status-active/25', dot: 'bg-status-active' }
+  if (s.state === 'paused') return { kind: 'paused', label: 'Paused', short: 'Paused', tone: 'text-status-warn-text bg-status-warn/12 ring-status-warn/30', dot: 'bg-status-warn' }
   if (s.state === 'stopped') return { kind: 'stopped', label: 'Stopped', short: 'Stopped', tone: 'text-muted-foreground bg-muted ring-border', dot: 'bg-muted-foreground/50' }
   const active = s.running
   return {
     kind: active > 0 ? 'running' : 'idle',
     label: active > 0 ? `Running · ${active} active` : 'Running',
     short: active > 0 ? `${active} active` : 'Running',
-    tone: 'text-status-ok bg-status-ok/10 ring-status-ok/25',
+    tone: 'text-status-ok-text bg-status-ok/10 ring-status-ok/25',
     dot: 'bg-status-ok',
   }
 }
@@ -102,7 +102,7 @@ function PillBody({ status, onNavigate }: { status: RuntimeStatus; onNavigate: (
       <Row icon={RefreshCwIcon} label="Last sync">
         <span data-testid="runtime-last-sync">{status.last_sync_at ? formatRelative(status.last_sync_at, now) : 'Never'}</span>
         {status.sync_error && (
-          <p role="alert" className="mt-1 rounded-md bg-status-fail/10 px-2 py-1 text-xs text-status-fail">{status.sync_error}</p>
+          <p role="alert" className="mt-1 rounded-md bg-status-fail/10 px-2 py-1 text-xs text-status-fail-text">{status.sync_error}</p>
         )}
       </Row>
       {external && (

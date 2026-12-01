@@ -11,6 +11,7 @@ import { cn } from '@/lib/utils'
 import { FlakyTestsPanel } from './FlakyTestsPanel'
 import { useLogs } from './hooks'
 import { ID_RE, REF_CLS, RefLink } from './RefLink'
+import { usePageTitle } from '@/hooks/use-page-title'
 
 const LEVELS: LogLevel[] = ['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL']
 
@@ -69,6 +70,7 @@ function Skeletons() {
 }
 
 export default function LogsPage() {
+  usePageTitle(['Logs'])
   const [level, setLevel] = useState<LogLevel | ''>('')
   const [q, setQ] = useState('')
   const [auto, setAuto] = useState(false)

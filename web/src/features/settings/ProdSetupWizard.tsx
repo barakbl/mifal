@@ -16,9 +16,9 @@ const EMPTY: ProdSetupSettings = {
 type Stage = 'chat' | 'summary' | 'done'
 
 function ItemIcon({ status }: { status: ProdSetupItem['status'] }) {
-  if (status === 'answered') return <CircleCheckIcon className="mt-0.5 size-4 shrink-0 text-status-ok" role="img" aria-label="answered" />
+  if (status === 'answered') return <CircleCheckIcon className="mt-0.5 size-4 shrink-0 text-status-ok-text" role="img" aria-label="answered" />
   if (status === 'skipped') return <SkipForwardIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" role="img" aria-label="skipped" />
-  return <CircleDashedIcon className="mt-0.5 size-4 shrink-0 text-status-warn" role="img" aria-label="needed" />
+  return <CircleDashedIcon className="mt-0.5 size-4 shrink-0 text-status-warn-text" role="img" aria-label="needed" />
 }
 
 function Checklist({ items }: { items: ProdSetupItem[] }) {
@@ -170,7 +170,7 @@ export function ProdSetupWizard({ repo, open, onOpenChange }: { repo: string; op
                 ) : null}
                 {chat.isError ? (
                   <div role="alert" data-testid="prod-wizard-error" className="flex items-start gap-2 text-xs">
-                    <CircleXIcon className="mt-0.5 size-4 shrink-0 text-status-fail" aria-hidden />
+                    <CircleXIcon className="mt-0.5 size-4 shrink-0 text-status-fail-text" aria-hidden />
                     <div className="min-w-0">
                       <p className="font-medium">The wizard could not answer</p>
                       <p className="break-words text-muted-foreground">{(chat.error as Error).message}</p>
@@ -212,7 +212,7 @@ export function ProdSetupWizard({ repo, open, onOpenChange }: { repo: string; op
             <Summary settings={settings} />
             {apply.isError ? (
               <div role="alert" data-testid="prod-wizard-apply-error" className="flex items-start gap-2 text-xs">
-                <CircleXIcon className="mt-0.5 size-4 shrink-0 text-status-fail" aria-hidden />
+                <CircleXIcon className="mt-0.5 size-4 shrink-0 text-status-fail-text" aria-hidden />
                 <p className="min-w-0 break-words">
                   {exists ? 'prod.yaml already exists. Overwrite its values? Other keys in it are kept.' : (apply.error as Error).message}
                 </p>
@@ -223,7 +223,7 @@ export function ProdSetupWizard({ repo, open, onOpenChange }: { repo: string; op
 
         {stage === 'done' ? (
           <div data-testid="prod-wizard-done" className="min-h-0 flex-1 space-y-2 overflow-y-auto text-sm">
-            <p className="flex items-center gap-2 font-medium"><CircleCheckIcon className="size-4 text-status-ok" aria-hidden />Production settings saved</p>
+            <p className="flex items-center gap-2 font-medium"><CircleCheckIcon className="size-4 text-status-ok-text" aria-hidden />Production settings saved</p>
             <ul className="list-disc pl-5 text-xs text-muted-foreground">
               {(apply.data?.written ?? []).map((w) => <li key={w} className="font-mono">{w}</li>)}
               <li>env_allow: {(apply.data?.env_allow ?? []).join(', ') || 'unchanged'}</li>
@@ -237,7 +237,7 @@ export function ProdSetupWizard({ repo, open, onOpenChange }: { repo: string; op
             <p data-testid="prod-wizard-review-hint" className="text-xs text-muted-foreground sm:mr-auto sm:self-center">Answer the open items (at least the URL) to review the settings.</p>
           ) : null}
           {stage === 'summary' && !settings.url ? (
-            <p data-testid="prod-wizard-apply-hint" className="text-xs text-status-warn sm:mr-auto sm:self-center">The URL is required. Go back and give it in the chat.</p>
+            <p data-testid="prod-wizard-apply-hint" className="text-xs text-status-warn-text sm:mr-auto sm:self-center">The URL is required. Go back and give it in the chat.</p>
           ) : null}
           {stage === 'chat' ? (
             <>

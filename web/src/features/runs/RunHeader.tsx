@@ -186,7 +186,7 @@ export function RunHeader({
           )}
           {live && running.length > 0 && (
             <span data-testid="current-steps" className="inline-flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground">
-              <PlayIcon className="size-3.5 shrink-0 text-status-active" aria-hidden />
+              <PlayIcon className="size-3.5 shrink-0 text-status-active-text" aria-hidden />
               <span className="truncate">{running.map((s) => s.node_name).join(', ')}</span>
             </span>
           )}
@@ -322,12 +322,12 @@ export function RunHeader({
 
       {err && (r.status === 'failed' || r.status === 'cancelled') && (
         <div role="alert" data-testid="error-banner" className="flex gap-3 rounded-lg border border-status-fail/35 bg-status-fail/8 px-3 py-2.5">
-          <CircleAlertIcon className="mt-0.5 size-4 shrink-0 text-status-fail" aria-hidden />
+          <CircleAlertIcon className="mt-0.5 size-4 shrink-0 text-status-fail-text" aria-hidden />
           <div className="min-w-0 flex-1 space-y-0.5 text-sm">
-            <p className="font-semibold text-status-fail">{err.title}</p>
+            <p className="font-semibold text-status-fail-text">{err.title}</p>
             {err.message && <p className="break-words text-foreground/90">{err.message}</p>}
             {err.step && (
-              <button type="button" onClick={() => onGotoStep(err.step!)} className="text-xs font-medium text-status-fail underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring/50">
+              <button type="button" onClick={() => onGotoStep(err.step!)} className="text-xs font-medium text-status-fail-text underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring/50">
                 Failing step: {err.step}
               </button>
             )}

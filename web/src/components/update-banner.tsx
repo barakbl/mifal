@@ -118,7 +118,7 @@ export function UpdateBanner() {
     >
       <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-3 gap-y-2">
         <span className="shrink-0">
-          {model.tone === 'fail' || stalled ? <CircleAlertIcon className="size-4 text-status-fail" /> : busy ? <LoaderCircleIcon className="size-4 animate-spin motion-reduce:animate-none" /> : <DownloadIcon className="size-4 text-brand" />}
+          {model.tone === 'fail' || stalled ? <CircleAlertIcon className="size-4 text-status-fail-text" /> : busy ? <LoaderCircleIcon className="size-4 animate-spin motion-reduce:animate-none" /> : <DownloadIcon className="size-4 text-brand" />}
         </span>
         <div className="min-w-0 flex-1 basis-56">
           <p className="font-medium" data-testid="update-title">{model.title}</p>

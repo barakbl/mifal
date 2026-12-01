@@ -51,8 +51,8 @@ function Chip({ chip }: { chip: OutcomeChip }) {
       data-testid="outcome-chip"
       className={cn(
         'inline-flex h-[22px] max-w-full items-center truncate rounded-full px-2 text-xs font-medium ring-1 ring-inset',
-        chip.tone === 'pass' && 'bg-status-ok/12 text-status-ok ring-status-ok/25',
-        chip.tone === 'fail' && 'bg-status-fail/12 text-status-fail ring-status-fail/25',
+        chip.tone === 'pass' && 'bg-status-ok/12 text-status-ok-text ring-status-ok/25',
+        chip.tone === 'fail' && 'bg-status-fail/12 text-status-fail-text ring-status-fail/25',
         chip.tone === 'done' && 'bg-muted text-muted-foreground ring-border',
       )}
     >
@@ -139,7 +139,7 @@ const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, tick
           {step.node_type === 'end' && !pr && step.summary && <span className="min-w-0 truncate text-xs text-muted-foreground">{step.summary}</span>}
           <span className="ml-auto flex items-center gap-2">
             {row.chip && <Chip chip={row.chip} />}
-            {step.status === 'running' && <span className="text-xs text-status-active">running</span>}
+            {step.status === 'running' && <span className="text-xs text-status-active-text">running</span>}
           </span>
         </div>
         {expandable && step.error && <p role="alert" className="mt-1 rounded-md border border-status-fail/30 bg-status-fail/8 px-3 py-1.5 text-xs">{step.error.message}</p>}
@@ -185,7 +185,7 @@ const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, tick
             </div>
             {step.node_type === 'research' && (step.agents?.length ?? 0) > 0 && <Swarm agents={step.agents!} />}
             <div className="flex items-baseline gap-3 pl-6">
-              <span className={cn('min-w-0 flex-1 truncate text-xs', step.status === 'interrupted' ? 'text-status-warn' : 'text-muted-foreground')} title={summaryText(step)}>
+              <span className={cn('min-w-0 flex-1 truncate text-xs', step.status === 'interrupted' ? 'text-status-warn-text' : 'text-muted-foreground')} title={summaryText(step)}>
                 {summaryText(step) || <span className="opacity-60">&nbsp;</span>}
               </span>
               <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">{formatDuration(dur)}</span>

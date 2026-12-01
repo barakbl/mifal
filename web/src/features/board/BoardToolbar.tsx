@@ -20,7 +20,7 @@ function LiveIndicator() {
       data-testid="live-indicator"
       data-connected={connected}
       role="status"
-      className={cn('inline-flex items-center gap-1.5 text-xs', connected ? 'text-muted-foreground' : 'text-status-warn')}
+      className={cn('inline-flex items-center gap-1.5 text-xs', connected ? 'text-muted-foreground' : 'text-status-warn-text')}
     >
       <span aria-hidden className={cn('size-1.5 rounded-full', connected ? 'bg-status-ok' : 'bg-status-warn motion-safe:animate-pulse')} />
       <span className="max-sm:sr-only">{connected ? 'Live' : 'Reconnecting…'}</span>

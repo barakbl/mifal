@@ -109,6 +109,10 @@
     /* Prod verify, the After merge section (amber-orange, apart from check yellow) */
     --node-prod: oklch(0.6 0.17 45);
     /* run/step status (phase 2) */
+    --status-ok-text: oklch(0.45 0.13 150);
+    --status-warn-text: oklch(0.47 0.11 70);
+    --status-fail-text: oklch(0.5 0.19 27);
+    --status-active-text: oklch(0.47 0.16 250);
     --status-ok: oklch(0.58 0.15 150);
     --status-active: oklch(0.58 0.17 250);
     --status-fail: oklch(0.58 0.2 27);
@@ -171,6 +175,10 @@
     --node-research: oklch(0.75 0.15 325);
     --node-review: oklch(0.76 0.11 235);
     --node-prod: oklch(0.76 0.14 50);
+    --status-ok-text: oklch(0.76 0.15 150);
+    --status-warn-text: oklch(0.82 0.14 80);
+    --status-fail-text: oklch(0.72 0.17 25);
+    --status-active-text: oklch(0.74 0.14 250);
     --status-ok: oklch(0.76 0.15 150);
     --status-active: oklch(0.74 0.14 250);
     --status-fail: oklch(0.72 0.17 25);
@@ -200,6 +208,10 @@
   --color-status-active: var(--status-active);
   --color-status-fail: var(--status-fail);
   --color-status-warn: var(--status-warn);
+  --color-status-ok-text: var(--status-ok-text);
+  --color-status-warn-text: var(--status-warn-text);
+  --color-status-fail-text: var(--status-fail-text);
+  --color-status-active-text: var(--status-active-text);
   --color-status-idle: var(--status-idle);
   --font-mono: 'JetBrains Mono Variable', ui-monospace, SFMono-Regular, Menlo, monospace;
 }

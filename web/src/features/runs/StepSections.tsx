@@ -70,9 +70,9 @@ export function PlannerView({ planner }: { planner: PlannerOutput }) {
 const safeUrl = (u: string) => /^https?:\/\//i.test(u)
 
 const CONFIDENCE: Record<ResearchFinding['confidence'], string> = {
-  low: 'bg-status-warn/15 text-status-warn ring-status-warn/30',
+  low: 'bg-status-warn/15 text-status-warn-text ring-status-warn/30',
   medium: 'bg-muted text-muted-foreground ring-border',
-  high: 'bg-status-ok/12 text-status-ok ring-status-ok/25',
+  high: 'bg-status-ok/12 text-status-ok-text ring-status-ok/25',
 }
 
 function Sources({ sources }: { sources: ResearchFinding['sources'] }) {
@@ -220,7 +220,7 @@ export function ResearchView({ ticket, seq, step, items, loading }: { ticket: st
             }}
             className="inline-flex h-7 items-center gap-1.5 rounded-full border bg-card px-2 text-xs outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring/50 max-md:h-9"
           >
-            {a.status === 'succeeded' ? <CheckIcon className="size-3 text-status-ok" aria-hidden /> : a.status === 'failed' ? <XIcon className="size-3 text-status-fail" aria-hidden /> : <StatusDot status={a.status} />}
+            {a.status === 'succeeded' ? <CheckIcon className="size-3 text-status-ok-text" aria-hidden /> : a.status === 'failed' ? <XIcon className="size-3 text-status-fail-text" aria-hidden /> : <StatusDot status={a.status} />}
             <span className="font-mono tabular-nums">{a.index}</span>
             {a.cost_usd > 0 && <span className="font-mono text-muted-foreground tabular-nums">{formatCost(a.cost_usd)}</span>}
           </button>

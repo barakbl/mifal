@@ -64,7 +64,7 @@ function RenameForm({ repo, onClose }: { repo: RepoSummary; onClose: () => void 
           {idError ?? 'Changing the id changes the repo’s URL.'}
         </p>
       </div>
-      {serverError && <p role="alert" className="rounded-lg border border-status-fail/30 bg-status-fail/8 p-3 text-sm text-status-fail">{serverError}</p>}
+      {serverError && <p role="alert" className="rounded-lg border border-status-fail/30 bg-status-fail/8 p-3 text-sm text-status-fail-text">{serverError}</p>}
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
         <Button type="button" variant="ghost" className="max-md:h-11" onClick={onClose}>Cancel</Button>
         <Button type="submit" data-testid="rename-submit" disabled={!changed || !valid || save.isPending} className="max-md:h-11">

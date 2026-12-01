@@ -44,9 +44,9 @@ export function formatWaiting(since: string | null | undefined, now = Date.now()
 export const RISK_LABEL: Record<RiskLevel, string> = { low: 'Low risk', medium: 'Medium risk', high: 'High risk' }
 
 export const RISK_STYLE: Record<RiskLevel, { badge: string; dot: string; text: string }> = {
-  low: { badge: 'bg-status-ok/12 text-status-ok ring-status-ok/25', dot: 'bg-status-ok', text: 'text-status-ok' },
-  medium: { badge: 'bg-status-warn/15 text-status-warn ring-status-warn/30', dot: 'bg-status-warn', text: 'text-status-warn' },
-  high: { badge: 'bg-status-fail/12 text-status-fail ring-status-fail/25', dot: 'bg-status-fail', text: 'text-status-fail' },
+  low: { badge: 'bg-status-ok/12 text-status-ok-text ring-status-ok/25', dot: 'bg-status-ok', text: 'text-status-ok-text' },
+  medium: { badge: 'bg-status-warn/15 text-status-warn-text ring-status-warn/30', dot: 'bg-status-warn', text: 'text-status-warn-text' },
+  high: { badge: 'bg-status-fail/12 text-status-fail-text ring-status-fail/25', dot: 'bg-status-fail', text: 'text-status-fail-text' },
 }
 
 // ---- drafts (unsent answers survive a reload; per repo + step) ------------------------------------------------

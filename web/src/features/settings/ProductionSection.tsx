@@ -32,7 +32,7 @@ function ResultBadge({ result }: { result: 'ok' | 'failed' }) {
       data-testid="prod-result"
       className={cn(
         'inline-flex h-5 items-center gap-1 rounded-full px-2 text-[11px] font-medium ring-1 ring-inset',
-        result === 'ok' ? 'bg-status-ok/10 text-status-ok ring-status-ok/25' : 'bg-status-fail/10 text-status-fail ring-status-fail/25',
+        result === 'ok' ? 'bg-status-ok/10 text-status-ok-text ring-status-ok/25' : 'bg-status-fail/10 text-status-fail-text ring-status-fail/25',
       )}
     >
       {result === 'ok' ? <CircleCheckIcon className="size-3" aria-hidden /> : <CircleXIcon className="size-3" aria-hidden />}
@@ -48,7 +48,7 @@ function Missing({ status, onWizard }: { status: ProdStatus; onWizard: () => voi
   return (
     <div data-testid="prod-missing" className="space-y-3 px-4 py-4 sm:px-5">
       <div className="flex items-start gap-2.5">
-        <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-status-warn" aria-hidden />
+        <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-status-warn-text" aria-hidden />
         <div className="min-w-0 text-sm">
           <p className="font-medium">Production is not set up for this repo.</p>
           <ul className="mt-1 list-disc pl-4 text-xs text-muted-foreground">
@@ -226,7 +226,7 @@ function Live({ status }: { status: ProdStatus }) {
           {cur && <ResultBadge result={cur.status} />}
         </div>
         {cur?.status === 'ok' && cur.db_revision && <p className="mt-1 text-xs text-muted-foreground">DB revision <span className="font-mono">{cur.db_revision}</span></p>}
-        {cur?.summary && <p className={cn('mt-1 text-xs break-words', cur.status === 'failed' ? 'text-status-fail' : 'text-muted-foreground')}>{cur.summary}</p>}
+        {cur?.summary && <p className={cn('mt-1 text-xs break-words', cur.status === 'failed' ? 'text-status-fail-text' : 'text-muted-foreground')}>{cur.summary}</p>}
         {cur?.status === 'failed' && cur.logs_hint && <pre className="mt-2 max-h-40 overflow-auto font-mono text-xs break-words whitespace-pre-wrap text-muted-foreground">{cur.logs_hint}</pre>}
       </div>
     </div>
@@ -291,7 +291,7 @@ export function ProductionSection({ repo }: { repo: string }) {
         </div>
       ) : q.isError ? (
         <div role="alert" data-testid="prod-error" className="flex items-start gap-3 px-4 py-4 sm:px-5">
-          <CircleXIcon className="mt-0.5 size-5 shrink-0 text-status-fail" aria-hidden />
+          <CircleXIcon className="mt-0.5 size-5 shrink-0 text-status-fail-text" aria-hidden />
           <div className="min-w-0 text-sm">
             <p className="font-medium">Couldn’t load production</p>
             <p className="mt-0.5 break-words text-xs text-muted-foreground">{(q.error as Error).message}</p>

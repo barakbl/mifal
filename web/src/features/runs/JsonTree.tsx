@@ -9,7 +9,7 @@ const LONG = 140
 
 function Scalar({ value }: { value: string | number | boolean | null }) {
   if (value === null) return <span className="text-muted-foreground italic">null</span>
-  if (typeof value === 'number') return <span className="text-status-active">{value}</span>
+  if (typeof value === 'number') return <span className="text-status-active-text">{value}</span>
   if (typeof value === 'boolean') return <span className="text-node-check">{String(value)}</span>
   if (value.length > LONG || value.includes('\n')) {
     return (
@@ -18,7 +18,7 @@ function Scalar({ value }: { value: string | number | boolean | null }) {
       </pre>
     )
   }
-  return <span className="font-mono break-all text-status-ok">“{value}”</span>
+  return <span className="font-mono break-all text-status-ok-text">“{value}”</span>
 }
 
 function Node({ name, value, depth, open0 }: { name: string | null; value: Json; depth: number; open0: number }) {

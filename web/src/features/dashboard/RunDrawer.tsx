@@ -34,7 +34,7 @@ function PrBadge({ pr }: { pr: DashPr }) {
         data-testid="drawer-pr-state"
         className={cn(
           'rounded-full px-2 py-0.5 text-[11px] font-medium no-underline ring-1 ring-inset',
-          merged ? 'bg-brand/12 text-brand ring-brand/30' : closed ? 'bg-status-fail/12 text-status-fail ring-status-fail/25' : 'bg-status-ok/12 text-status-ok ring-status-ok/25',
+          merged ? 'bg-brand/12 text-brand ring-brand/30' : closed ? 'bg-status-fail/12 text-status-fail-text ring-status-fail/25' : 'bg-status-ok/12 text-status-ok-text ring-status-ok/25',
         )}
       >
         {merged ? 'Merged' : closed ? 'Closed' : pr.state === 'open' ? 'Open' : 'Unknown'}
@@ -71,7 +71,7 @@ export function RunDetails({ lane, run, now, onSelectRun }: { lane: DashLane; ru
 
       {run.error_reason && (
         <div role="alert" data-testid="drawer-error" className="rounded-lg border border-status-fail/30 bg-status-fail/8 p-3 text-sm">
-          <div className="font-medium text-status-fail">{reasonTitle(run.error_reason)}</div>
+          <div className="font-medium text-status-fail-text">{reasonTitle(run.error_reason)}</div>
           <div className="mt-0.5 break-words text-xs text-muted-foreground">{run.error_reason}</div>
         </div>
       )}

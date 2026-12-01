@@ -34,7 +34,7 @@ function BlockedBy({ card, repo }: { card: BoardCard; repo: string | null | unde
   const blockers = card.blocked_by ?? []
   return (
     <div data-testid={`blocked-by-${card.number}`} className="flex flex-wrap items-center gap-x-1.5 gap-y-1 px-3 pb-3 text-[11px] text-muted-foreground">
-      <span className="inline-flex items-center gap-1 font-medium text-status-warn">
+      <span className="inline-flex items-center gap-1 font-medium text-status-warn-text">
         <BanIcon className="size-3" aria-hidden /> Blocked by
       </span>
       {blockers.map((b, i) => (
@@ -111,11 +111,11 @@ export function Labels({ labels: all, className, showStatus = false }: { labels:
 const BRANCH_STYLE = (b: BranchStatus): { glyph: React.ReactNode; tone: string; text: string } => {
   if (b.status === 'succeeded') {
     return b.verdict === 'request_changes'
-      ? { glyph: <TriangleAlertIcon className="size-3" />, tone: 'text-status-warn', text: 'requested changes' }
-      : { glyph: <CheckIcon className="size-3" />, tone: 'text-status-ok', text: 'approved' }
+      ? { glyph: <TriangleAlertIcon className="size-3" />, tone: 'text-status-warn-text', text: 'requested changes' }
+      : { glyph: <CheckIcon className="size-3" />, tone: 'text-status-ok-text', text: 'approved' }
   }
-  if (b.status === 'running') return { glyph: <StatusDot status="running" />, tone: 'text-status-active', text: 'running' }
-  if (b.status === 'failed') return { glyph: <XIcon className="size-3" />, tone: 'text-status-fail', text: 'failed' }
+  if (b.status === 'running') return { glyph: <StatusDot status="running" />, tone: 'text-status-active-text', text: 'running' }
+  if (b.status === 'failed') return { glyph: <XIcon className="size-3" />, tone: 'text-status-fail-text', text: 'failed' }
   if (b.status === 'cancelled' || b.status === 'interrupted') return { glyph: <XIcon className="size-3" />, tone: 'text-muted-foreground', text: b.status }
   return { glyph: <span aria-hidden className="size-1 rounded-full bg-current" />, tone: 'text-muted-foreground', text: 'waiting' }
 }
@@ -212,7 +212,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
         <span className="flex min-h-5 flex-wrap items-center gap-x-1.5 gap-y-1 pr-7 text-xs text-muted-foreground max-md:pr-10">
           <span className="font-mono font-medium">#{card.number}</span>
           {feedback && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-status-warn/12 px-1.5 py-px text-[11px] font-medium text-status-warn ring-1 ring-status-warn/25 ring-inset">
+            <span className="inline-flex items-center gap-1 rounded-full bg-status-warn/12 px-1.5 py-px text-[11px] font-medium text-status-warn-text ring-1 ring-status-warn/25 ring-inset">
               <MessageSquareReplyIcon className="size-3" aria-hidden /> PR feedback
             </span>
           )}
@@ -220,7 +220,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
             <span
               data-testid={`needs-workflow-${card.number}`}
               title={NEEDS_WORKFLOW_TITLE}
-              className="inline-flex items-center gap-1 rounded-full bg-status-warn/12 px-1.5 py-px text-[11px] font-medium text-status-warn ring-1 ring-status-warn/25 ring-inset"
+              className="inline-flex items-center gap-1 rounded-full bg-status-warn/12 px-1.5 py-px text-[11px] font-medium text-status-warn-text ring-1 ring-status-warn/25 ring-inset"
             >
               <CircleHelpIcon className="size-3" aria-hidden /> needs a workflow
             </span>
@@ -258,7 +258,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
           )}
           {run?.risk && <RiskBadge risk={run.risk} testId={`risk-${card.number}`} />}
           {run?.attempt_label && (
-            <span className="rounded-full bg-status-warn/12 px-1.5 py-px text-[11px] font-medium text-status-warn ring-1 ring-status-warn/25 ring-inset">
+            <span className="rounded-full bg-status-warn/12 px-1.5 py-px text-[11px] font-medium text-status-warn-text ring-1 ring-status-warn/25 ring-inset">
               {run.attempt_label}
             </span>
           )}
@@ -270,7 +270,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
           </span>
         )}
         {(card.merge_state === 'base_red' || (card.merge_state === 'merging' && card.merge_detail?.includes('Paused: main is red'))) && (
-          <span data-testid={`merge-paused-${card.number}`} className="text-[12px] leading-[1.35] break-words text-status-warn">
+          <span data-testid={`merge-paused-${card.number}`} className="text-[12px] leading-[1.35] break-words text-status-warn-text">
             Paused: main is red
           </span>
         )}
@@ -287,7 +287,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
         {mergeFailed && (card.merge_summary ?? card.merge_detail) && (
           <span
             data-testid={`merge-detail-${card.number}`}
-            className="line-clamp-2 text-[12px] leading-[1.35] break-words text-status-fail"
+            className="line-clamp-2 text-[12px] leading-[1.35] break-words text-status-fail-text"
           >
             {card.merge_summary ?? card.merge_detail}
           </span>
@@ -334,7 +334,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
         {run && run.status === 'queued' && !review?.answered && (
           card.blocked_waiting ? (
             <span data-testid={`waiting-blockers-${card.number}`} className="flex items-center gap-2 text-xs text-muted-foreground">
-              <HourglassIcon className="size-3.5 text-status-warn" aria-hidden /> Waiting on blockers
+              <HourglassIcon className="size-3.5 text-status-warn-text" aria-hidden /> Waiting on blockers
             </span>
           ) : (
             <span className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -361,7 +361,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
           <span
             data-testid={`dependency-loop-${card.number}`}
             title="These issues block each other, so neither will start. Remove one 'blocked by' on GitHub."
-            className="inline-flex w-fit items-center gap-1 rounded-full bg-status-fail/8 px-1.5 py-px text-[11px] font-medium text-status-fail ring-1 ring-status-fail/25 ring-inset"
+            className="inline-flex w-fit items-center gap-1 rounded-full bg-status-fail/8 px-1.5 py-px text-[11px] font-medium text-status-fail-text ring-1 ring-status-fail/25 ring-inset"
           >
             <RepeatIcon className="size-3" aria-hidden /> dependency loop
           </span>
@@ -369,7 +369,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
         {column?.kind === 'group' && run && <Branches branches={run.branches} />}
 
         {isFailed && run && !card.verify && (
-          <span className="flex items-start gap-1.5 rounded-md bg-status-fail/8 px-2 py-1.5 text-xs text-status-fail" title={run.error?.message}>
+          <span className="flex items-start gap-1.5 rounded-md bg-status-fail/8 px-2 py-1.5 text-xs text-status-fail-text" title={run.error?.message}>
             <TriangleAlertIcon className="mt-px size-3.5 shrink-0" aria-hidden />
             <span className="min-w-0 break-words">{failReason(run.error?.reason ?? (run.status === 'cancelled' ? 'cancelled' : null))}</span>
           </span>
@@ -378,7 +378,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
           <span className="flex items-center gap-2 text-xs text-muted-foreground">
             {column?.title === 'Done' && (
               <>
-                <span className="text-status-ok">Done</span>
+                <span className="text-status-ok-text">Done</span>
                 <span aria-hidden>·</span>
               </>
             )}

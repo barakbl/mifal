@@ -39,7 +39,7 @@ export function CopyButton({
         }
       }}
     >
-      <Icon className={done ? 'text-status-ok' : undefined} />
+      <Icon className={done ? 'text-status-ok-text' : undefined} />
       {children}
     </Button>
   )
@@ -60,7 +60,7 @@ const ROLE_STYLE: Record<AgentRole, string> = {
   reviewer: 'bg-node-join/12 text-node-join',
   explorer: 'bg-node-start/12 text-node-start',
   researcher: 'bg-node-research/12 text-node-research',
-  repairer: 'bg-status-warn/15 text-status-warn',
+  repairer: 'bg-status-warn/15 text-status-warn-text',
   retro: 'bg-muted text-muted-foreground',
   librarian: 'bg-muted text-muted-foreground',
   orchestrator: 'bg-muted text-muted-foreground',

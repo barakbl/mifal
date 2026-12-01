@@ -95,13 +95,13 @@ export const StepDetailPanel = memo(function StepDetailPanel({ ticket, seq, step
   return (
     <div className="space-y-3" data-testid="step-detail">
       {step.status === 'interrupted' && (
-        <p className="flex items-center gap-1.5 rounded-lg border border-status-warn/30 bg-status-warn/8 px-3 py-2 text-xs text-status-warn">
+        <p className="flex items-center gap-1.5 rounded-lg border border-status-warn/30 bg-status-warn/8 px-3 py-2 text-xs text-status-warn-text">
           <RotateCcwIcon className="size-3.5" aria-hidden /> Resumed after restart
         </p>
       )}
       {step.error && (
         <div role="alert" className="rounded-lg border border-status-fail/35 bg-status-fail/8 px-3 py-2 text-xs">
-          <p className="font-semibold text-status-fail">{reasonTitle(step.error.reason)}</p>
+          <p className="font-semibold text-status-fail-text">{reasonTitle(step.error.reason)}</p>
           <p className="mt-0.5 break-words">{step.error.message}</p>
         </div>
       )}
@@ -126,7 +126,7 @@ export const StepDetailPanel = memo(function StepDetailPanel({ ticket, seq, step
                 <TabsTrigger key={t} value={t} className="flex-none px-2.5 data-active:after:opacity-100" data-testid={`tab-${t}`}>
                   {TAB_LABEL[t]}
                   {t === 'diff' && d?.diff_files && (
-                    <span className="font-mono text-[10px]"><span className="text-status-ok">+{d.diff_files.reduce((n, f) => n + f.additions, 0)}</span> <span className="text-status-fail">−{d.diff_files.reduce((n, f) => n + f.deletions, 0)}</span></span>
+                    <span className="font-mono text-[10px]"><span className="text-status-ok-text">+{d.diff_files.reduce((n, f) => n + f.additions, 0)}</span> <span className="text-status-fail-text">−{d.diff_files.reduce((n, f) => n + f.deletions, 0)}</span></span>
                   )}
                 </TabsTrigger>
               ))}

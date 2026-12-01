@@ -4,8 +4,10 @@ import { SiteHeader } from '@/components/site-header'
 import { buttonVariants } from '@/components/ui/button'
 import { repoPath, useOptionalRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
+import { usePageTitle } from '@/hooks/use-page-title'
 
 export default function NotFound() {
+  usePageTitle(['Not found'])
   const repo = useOptionalRepoId()
   return (
     <div className="min-h-dvh">

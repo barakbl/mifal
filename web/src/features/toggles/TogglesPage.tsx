@@ -20,6 +20,7 @@ import { age, cleanupDue, MIFAL_GITHUB, MIFAL_NAME, MIFAL_REPO, MIFAL_STATES, ST
 import { StateSwitch } from './StateSwitch'
 import { TestersPanel } from './TestersPanel'
 import { useFeatures } from './useFeature'
+import { usePageTitle } from '@/hooks/use-page-title'
 
 interface Row { service: ServiceToggles; toggle: ToggleView | FeatureToggle }
 
@@ -289,6 +290,7 @@ function OrphanSpecs({ service, a }: { service: ServiceToggles; a: Actions }) {
 }
 
 export default function TogglesPage() {
+  usePageTitle(['Feature toggles'])
   const query = useToggles()
   const set = useSetToggle()
   const cleanup = useCleanupTicket()

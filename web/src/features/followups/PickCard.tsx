@@ -62,12 +62,12 @@ export function PickCard({ pick, index, board, pendingIds }: { pick: FollowUpPic
         <p className="mt-1.5 font-mono text-xs break-all text-muted-foreground" data-testid="pick-files">{pick.files.join(', ')}</p>
       )}
       {gone.length > 0 && (
-        <p className="mt-2 text-xs text-status-fail" data-testid="pick-gone">
+        <p className="mt-2 text-xs text-status-fail-text" data-testid="pick-gone">
           {gone.length === 1 ? `#${gone[0]} is` : `${gone.map((i) => `#${i}`).join(' ')} are`} no longer open, so this pick is out of date.{number ? ` Ticket #${number} was already created.` : ''}
         </p>
       )}
       {error && (
-        <p role="alert" className="mt-2 text-xs break-words text-status-fail" data-testid="pick-error">
+        <p role="alert" className="mt-2 text-xs break-words text-status-fail-text" data-testid="pick-error">
           {number ? `Created #${number}, but linking the follow-ups failed: ${error}` : `Could not create the ticket: ${error}`}
         </p>
       )}
@@ -139,7 +139,7 @@ export function FixedList({ fixed, pendingIds }: { fixed: FollowUpFixed[]; pendi
           </li>
         ))}
       </ul>
-      {error && <p role="alert" className="mt-2 text-xs break-words text-status-fail" data-testid="fixed-error">Could not close them: {error}</p>}
+      {error && <p role="alert" className="mt-2 text-xs break-words text-status-fail-text" data-testid="fixed-error">Could not close them: {error}</p>}
       {done || open.length === 0 ? (
         <p role="status" className="mt-2 inline-flex items-center gap-1.5 text-sm font-medium" data-testid="fixed-done"><CheckIcon className="size-4" aria-hidden /> Closed</p>
       ) : (

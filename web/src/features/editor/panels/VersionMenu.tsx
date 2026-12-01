@@ -19,7 +19,7 @@ export function ActiveBadge({ className }: { className?: string }) {
   return (
     <span
       data-testid="version-active-badge"
-      className={cn('inline-flex h-4 shrink-0 items-center rounded-full bg-status-ok/12 px-1.5 text-[10px] font-medium text-status-ok ring-1 ring-inset ring-status-ok/25', className)}
+      className={cn('inline-flex h-4 shrink-0 items-center rounded-full bg-status-ok/12 px-1.5 text-[10px] font-medium text-status-ok-text ring-1 ring-inset ring-status-ok/25', className)}
     >
       Active
     </span>
@@ -54,7 +54,7 @@ export function VersionMenu({ className }: { className?: string }) {
           className,
         )}
       >
-        {label.kind === 'draft' ? <PencilLine className="size-3.5 text-status-warn" aria-hidden /> : <History className="size-3.5 text-muted-foreground" aria-hidden />}
+        {label.kind === 'draft' ? <PencilLine className="size-3.5 text-status-warn-text" aria-hidden /> : <History className="size-3.5 text-muted-foreground" aria-hidden />}
         <span className="truncate">{label.text}</span>
         <ChevronDown className="size-3 shrink-0 text-muted-foreground" aria-hidden />
       </PopoverTrigger>
@@ -70,7 +70,7 @@ export function VersionMenu({ className }: { className?: string }) {
                 onClick={pick(p.backToDraft)}
                 className={cn(ROW, editing && 'bg-muted')}
               >
-                <PencilLine className="mt-0.5 size-4 shrink-0 text-status-warn" aria-hidden />
+                <PencilLine className="mt-0.5 size-4 shrink-0 text-status-warn-text" aria-hidden />
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-2 text-sm font-medium">
                     Draft

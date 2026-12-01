@@ -16,7 +16,7 @@ function Pill({ children, tone }: { children: React.ReactNode; tone: 'ok' | 'inf
     <span
       className={cn(
         'inline-flex h-5 items-center rounded-full px-2 text-[11px] font-medium ring-1 ring-inset',
-        tone === 'ok' && 'bg-status-ok/10 text-status-ok ring-status-ok/25',
+        tone === 'ok' && 'bg-status-ok/10 text-status-ok-text ring-status-ok/25',
         tone === 'info' && 'bg-muted text-muted-foreground ring-border',
         tone === 'brand' && 'bg-brand/10 text-brand ring-brand/25',
       )}
@@ -88,7 +88,7 @@ export function EnvSection({ repo, values, set, errors }: {
       description="Variables from this repo’s .env or your environment that mifal passes to agents, checks and setup. The default is none."
     >
       <div data-testid="env-warning" className="flex items-start gap-2.5 bg-status-warn/8 px-4 py-3 text-sm sm:px-5">
-        <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-status-warn" aria-hidden />
+        <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-status-warn-text" aria-hidden />
         <p className="text-muted-foreground">
           <strong className="font-medium text-foreground">Values are passed to agents</strong> and redacted from logs and the UI. Only allow what a run needs: an agent can read any variable it receives.
         </p>

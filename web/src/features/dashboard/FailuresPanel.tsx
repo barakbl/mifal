@@ -7,8 +7,8 @@ import { PanelEmpty, PanelShell } from './PanelShell'
 
 const ATTENTION: Partial<Record<RunStatus, { label: string; icon: LucideIcon; cls: string }>> = {
   waiting: { label: 'Waiting for your review', icon: HourglassIcon, cls: 'text-brand' },
-  failed: { label: 'Failed', icon: CircleAlertIcon, cls: 'text-status-fail' },
-  interrupted: { label: 'Interrupted', icon: CircleSlashIcon, cls: 'text-status-warn' },
+  failed: { label: 'Failed', icon: CircleAlertIcon, cls: 'text-status-fail-text' },
+  interrupted: { label: 'Interrupted', icon: CircleSlashIcon, cls: 'text-status-warn-text' },
 }
 
 interface Props {

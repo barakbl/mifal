@@ -16,17 +16,17 @@ import { useExploreActions, useProfile } from './hooks'
 import { commandRows, explorePath, profileBadge, sha7, STATUS_LABEL, type CommandRow, type ProfileBadge } from './lib'
 
 const STATUS_ICON: Record<CommandStatus, { icon: LucideIcon; cls: string }> = {
-  pass: { icon: CircleCheckIcon, cls: 'text-status-ok' },
-  fail: { icon: CircleXIcon, cls: 'text-status-fail' },
-  error: { icon: TriangleAlertIcon, cls: 'text-status-fail' },
+  pass: { icon: CircleCheckIcon, cls: 'text-status-ok-text' },
+  fail: { icon: CircleXIcon, cls: 'text-status-fail-text' },
+  error: { icon: TriangleAlertIcon, cls: 'text-status-fail-text' },
   skipped: { icon: CircleMinusIcon, cls: 'text-muted-foreground' },
   unverified: { icon: CircleDashedIcon, cls: 'text-muted-foreground' },
 }
 
 const BADGE_TONE: Record<ProfileBadge['kind'], string> = {
-  verified: 'bg-status-ok/10 text-status-ok ring-status-ok/25',
+  verified: 'bg-status-ok/10 text-status-ok-text ring-status-ok/25',
   partial: 'bg-status-warn/12 text-foreground ring-status-warn/35',
-  failed: 'bg-status-fail/10 text-status-fail ring-status-fail/25',
+  failed: 'bg-status-fail/10 text-status-fail-text ring-status-fail/25',
   unverified: 'bg-muted text-muted-foreground ring-border',
   none: 'bg-muted text-muted-foreground ring-border',
   checking: 'bg-brand/10 text-brand ring-brand/25',
@@ -74,7 +74,7 @@ function CommandLine({ row }: { row: CommandRow }) {
           </div>
           <div className="flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground tabular-nums">
             {c.duration_ms != null && <span>{formatDuration(c.duration_ms)}</span>}
-            {c.confidence === 'low' && <span className="text-status-warn">Low confidence</span>}
+            {c.confidence === 'low' && <span className="text-status-warn-text">Low confidence</span>}
             {c.check_path && <span className="truncate font-mono" title={c.check_path}>{c.check_path}</span>}
           </div>
         </div>
@@ -119,7 +119,7 @@ function EnvRow({ profile }: { profile: RepoProfile }) {
                 )}
               >
                 {e.name}
-                <span className={cn('font-sans text-[11px]', allowed ? 'text-status-ok' : 'text-muted-foreground')}>
+                <span className={cn('font-sans text-[11px]', allowed ? 'text-status-ok-text' : 'text-muted-foreground')}>
                   {allowed == null ? '' : allowed ? 'Allowed' : 'Not allowed'}
                 </span>
               </Link>
@@ -189,7 +189,7 @@ export function ProfileCard() {
         </div>
       ) : q.isError ? (
         <div role="alert" data-testid="profile-error" className="flex flex-wrap items-center gap-3 p-4 sm:p-5">
-          <TriangleAlertIcon className="size-4 shrink-0 text-status-fail" aria-hidden />
+          <TriangleAlertIcon className="size-4 shrink-0 text-status-fail-text" aria-hidden />
           <p className="min-w-0 flex-1 text-sm"><span className="font-medium">Couldn’t load how this repo runs.</span> <span className="text-muted-foreground">{(q.error as Error).message}</span></p>
           <Button type="button" variant="outline" size="sm" className="max-md:h-10" onClick={() => void q.refetch()} disabled={q.isFetching}>Retry</Button>
         </div>
@@ -223,7 +223,7 @@ function ProfileBody({ view }: { view: RepoProfileView }) {
       <Header view={view} />
       {view.stale && (
         <div data-testid="profile-stale" role="status" className="flex items-start gap-2.5 bg-status-warn/8 px-4 py-2.5 text-sm sm:px-5">
-          <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-status-warn" aria-hidden />
+          <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-status-warn-text" aria-hidden />
           <p>
             <strong className="font-medium">Stale:</strong>{' '}
             <span className="text-muted-foreground">setup files changed on {p.base_branch ?? 'the base branch'}. Re-verify to refresh.</span>

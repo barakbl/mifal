@@ -185,7 +185,7 @@ export function GrillFlow({
 
       {error && (
         <div role="alert" className="mb-2 space-y-2" data-testid="grill-error">
-          <p className="break-words text-status-fail">Could not get an answer: {error}</p>
+          <p className="break-words text-status-fail-text">Could not get an answer: {error}</p>
           <Button type="button" variant="outline" size="sm" onClick={() => void (phase === 'finishing' || result ? finish() : start())} data-testid="grill-retry" className="max-md:min-h-11">
             <RotateCcwIcon /> Retry
           </Button>
@@ -273,7 +273,7 @@ export function GrillFlow({
               >
                 {researching === q.id ? <LoaderCircleIcon className="animate-spin motion-reduce:animate-none" /> : <MicroscopeIcon />}
                 {researching === q.id ? 'Researching (up to a few minutes)…' : pick.research ? 'Research again' : 'Deep research'}
-                <span data-testid="grill-costly" className="ml-1 rounded-full bg-status-fail/10 px-1.5 text-[11px] font-medium text-status-fail">Costly</span>
+                <span data-testid="grill-costly" className="ml-1 rounded-full bg-status-fail/10 px-1.5 text-[11px] font-medium text-status-fail-text">Costly</span>
               </Button>
               {researching === q.id && (
                 <Button type="button" variant="ghost" size="sm" onClick={cancelResearch} data-testid="grill-research-cancel" className="max-md:min-h-11">
@@ -282,7 +282,7 @@ export function GrillFlow({
               )}
               <span id="grill-costly-hint" className="text-xs text-muted-foreground">{COSTLY_HINT}</span>
             </div>
-            {researchError && <p role="alert" className="text-xs break-words text-status-fail" data-testid="grill-research-error">Deep research failed: {researchError}</p>}
+            {researchError && <p role="alert" className="text-xs break-words text-status-fail-text" data-testid="grill-research-error">Deep research failed: {researchError}</p>}
             {pick.research && (
               <div className="space-y-2 text-xs" data-testid="grill-research-result">
                 <p className="font-medium text-foreground">Suggested answer</p>
@@ -350,7 +350,7 @@ export function GrillFlow({
               <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Proposed change</p>
               {preview(result)}
               {stale && (
-                <p className="text-xs text-status-fail" data-testid="grill-stale">
+                <p className="text-xs text-status-fail-text" data-testid="grill-stale">
                   This changed since you started. Applying replaces your newer edits.
                 </p>
               )}

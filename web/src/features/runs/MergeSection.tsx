@@ -12,7 +12,7 @@ const STEP_ICON: Record<MergeStageStep['status'], LucideIcon> = {
   running: LoaderCircleIcon, succeeded: CircleCheckIcon, failed: CircleAlertIcon, skipped: MinusCircleIcon,
 }
 const STEP_TONE: Record<MergeStageStep['status'], string> = {
-  running: 'text-status-active', succeeded: 'text-status-ok', failed: 'text-status-fail', skipped: 'text-muted-foreground',
+  running: 'text-status-active-text', succeeded: 'text-status-ok-text', failed: 'text-status-fail-text', skipped: 'text-muted-foreground',
 }
 const STAGE_TITLE: Record<MergeStageRecord['status'], string> = { running: 'Merging', succeeded: 'Merged', failed: 'Merge failed' }
 
@@ -37,10 +37,10 @@ function ConflictTrace({ ticket, seq, stage, round, kind = 'resolve' }: { ticket
       {open && (
         <div className="mt-2 max-h-72 overflow-auto rounded-md border bg-muted/30 p-2 font-mono text-[11px] leading-relaxed">
           {q.isPending ? <span className="text-muted-foreground">Loading…</span>
-            : q.isError ? <span className="text-status-fail">Could not load the trace.</span>
+            : q.isError ? <span className="text-status-fail-text">Could not load the trace.</span>
             : q.data.entries.length === 0 ? <span className="text-muted-foreground">The trace is empty.</span>
             : q.data.entries.map((e) => (
-              <div key={e.seq} className={cn('whitespace-pre-wrap break-words', e.is_error && 'text-status-fail')}>
+              <div key={e.seq} className={cn('whitespace-pre-wrap break-words', e.is_error && 'text-status-fail-text')}>
                 <span className="text-muted-foreground">{e.kind}{e.tool ? ` ${e.tool}` : ''}</span> <span title={e.text ?? ''}>{(e.text ?? '').slice(0, 400)}{(e.text ?? '').length > 400 ? '…' : ''}</span>
               </div>
             ))}
@@ -51,7 +51,7 @@ function ConflictTrace({ ticket, seq, stage, round, kind = 'resolve' }: { ticket
 }
 
 function Stage({ ticket, seq, stage }: { ticket: string; seq: number; stage: MergeStageRecord }) {
-  const tone = stage.status === 'failed' ? 'text-status-fail' : stage.status === 'succeeded' ? 'text-status-ok' : 'text-status-active'
+  const tone = stage.status === 'failed' ? 'text-status-fail-text' : stage.status === 'succeeded' ? 'text-status-ok-text' : 'text-status-active-text'
   const t = stage.tokens
   return (
     <li data-testid="merge-stage" data-status={stage.status} className="rounded-lg border bg-card p-3">
@@ -61,9 +61,9 @@ function Stage({ ticket, seq, stage }: { ticket: string; seq: number; stage: Mer
         <span className="text-xs text-muted-foreground tabular-nums">{clock(stage.started_at)} · {span(stage.started_at, stage.finished_at)}</span>
         <span className="ml-auto text-xs tabular-nums" title={`${formatTokens(t.input + t.output + t.cache_read + t.cache_write)} tokens`}>{formatCost(stage.cost_usd)}</span>
       </div>
-      {stage.status === 'failed' && stage.summary && <p data-testid="merge-summary" className="mt-1.5 text-xs font-medium text-status-fail break-words">{stage.summary}</p>}
+      {stage.status === 'failed' && stage.summary && <p data-testid="merge-summary" className="mt-1.5 text-xs font-medium text-status-fail-text break-words">{stage.summary}</p>}
       {stage.status === 'failed' && stage.detail && (
-        <pre data-testid="merge-detail" className="mt-1.5 max-h-60 overflow-auto rounded-md bg-status-fail/8 p-2 font-mono text-xs whitespace-pre-wrap break-words text-status-fail">{stage.detail}</pre>
+        <pre data-testid="merge-detail" className="mt-1.5 max-h-60 overflow-auto rounded-md bg-status-fail/8 p-2 font-mono text-xs whitespace-pre-wrap break-words text-status-fail-text">{stage.detail}</pre>
       )}
       <ol className="mt-2 space-y-1">
         {stage.steps.map((s) => {

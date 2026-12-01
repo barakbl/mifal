@@ -14,7 +14,7 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api, qk } from '@/lib/api/client'
 import type { WorkflowSummary } from '@/lib/api/types'
-import { useRepoId } from '@/lib/repo'
+import { useRepoId, useOptionalRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { WorkflowTypeIcon } from '@/lib/workflow-style'
 import { requestDeactivate, useWorkflowActivation } from './activation'
@@ -22,6 +22,7 @@ import { conflictReason, isActive, useTypeMap, useWorkflows } from './hooks'
 import { useImportWorkflowDialog } from './ImportWorkflowDialog'
 import { openNewWorkflow } from './NewWorkflowDialog'
 import { WorkflowCard } from './WorkflowCard'
+import { usePageTitle } from '@/hooks/use-page-title'
 
 const SEARCH_THRESHOLD = 6
 
@@ -66,6 +67,7 @@ function EmptyState() {
 }
 
 export default function WorkflowsPage() {
+  usePageTitle(['Workflows', useOptionalRepoId()])
   const qc = useQueryClient()
   const repo = useRepoId()
   const types = useTypeMap()

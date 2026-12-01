@@ -8,7 +8,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { api, HttpError, qk } from '@/lib/api/client'
 import type { WorkflowDetail } from '@/lib/api/types'
-import { repoPath, useRepoId } from '@/lib/repo'
+import { repoPath, useRepoId, useOptionalRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { useEditorCommands } from './commands'
 import { Canvas } from './canvas/Canvas'
@@ -28,8 +28,10 @@ import { ShortcutsDialog } from './panels/ShortcutsDialog'
 import { TopBar } from './panels/TopBar'
 import { ValidationPanel } from './panels/ValidationPanel'
 import { PersistenceProvider, latestGraph, usePersistence } from './persistence'
+import { usePageTitle } from '@/hooks/use-page-title'
 
 export default function EditorPage() {
+  usePageTitle(['Workflow editor', useOptionalRepoId()])
   const { id } = useParams<{ id: string }>()
   if (!id) return <NotFoundState id="" />
   return <EditorLoader key={id} id={id} />

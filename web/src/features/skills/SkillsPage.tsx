@@ -13,8 +13,10 @@ import { SkillDetail } from './SkillDetail'
 import { SkillList } from './SkillList'
 import { UsagePanel } from './UsagePanel'
 import { WhereActiveTab } from './WhereActiveTab'
+import { usePageTitle } from '@/hooks/use-page-title'
 
 export default function SkillsPage() {
+  usePageTitle(['Skills'])
   const query = useSkills()
   const [params] = useSearchParams()
   const repoParam = params.get('repo')

@@ -197,7 +197,7 @@ export function ProdVerifyControl({ workflow, mode }: { workflow: string; mode: 
         <span
           data-testid="prod-verify-unavailable"
           title="The repo has no .mifal/prod/ yet, so merges are not verified. Set it up in the repo's Production settings."
-          className="inline-flex items-center gap-1 text-xs text-status-warn"
+          className="inline-flex items-center gap-1 text-xs text-status-warn-text"
         >
           <TriangleAlertIcon className="size-3.5" aria-hidden />
           No .mifal/prod/ yet
@@ -215,7 +215,7 @@ export function DeploysPausedBanner() {
       data-testid="deploys-paused-banner"
       className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-status-warn/10 px-3 py-2 text-sm ring-1 ring-status-warn/30 ring-inset"
     >
-      <PauseIcon className="size-4 shrink-0 text-status-warn" aria-hidden />
+      <PauseIcon className="size-4 shrink-0 text-status-warn-text" aria-hidden />
       <span className="min-w-0 flex-1 basis-56">All deploys are paused. Verify runs wait before the deploy until the switch is turned off.</span>
       <Link to="/settings" className="text-sm font-medium text-brand underline-offset-2 hover:underline max-md:py-2">Open Settings</Link>
     </div>
@@ -254,7 +254,7 @@ export function CardVerifyBlock({ card, workflow }: { card: BoardCard; workflow:
           View run {v.seq}
         </Link>
       </span>
-      {failed && v.error && <span className="line-clamp-3 break-words text-status-fail" data-testid={`verify-error-${card.number}`}>{v.error.message}</span>}
+      {failed && v.error && <span className="line-clamp-3 break-words text-status-fail-text" data-testid={`verify-error-${card.number}`}>{v.error.message}</span>}
       {recoveryText(v) && <span className="break-words text-foreground/80" data-testid={`verify-recovery-${card.number}`}>{recoveryText(v)}</span>}
       <VerifyActionButtons
         ticket={String(card.number)} seq={v.seq} status={v.status} toggle={v.toggle} recovery={v.recovery}

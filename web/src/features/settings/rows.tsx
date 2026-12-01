@@ -362,7 +362,7 @@ export function PauseDeploysRow({ values, set }: { values: FormValues; set: (k: 
           checked={on}
           onCheckedChange={(next) => set('pause_deploys', next ? 'on' : 'off')}
         />
-        <span className={cn('text-sm', on ? 'font-medium text-status-warn' : 'text-muted-foreground')}>{on ? 'Paused' : 'Deploys allowed'}</span>
+        <span className={cn('text-sm', on ? 'font-medium text-status-warn-text' : 'text-muted-foreground')}>{on ? 'Paused' : 'Deploys allowed'}</span>
       </div>
     </SettingRow>
   )

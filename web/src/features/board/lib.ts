@@ -317,3 +317,29 @@ export function optimisticRemove(board: Board, number: number): Board {
 export function blockerLabel(b: BlockerRef, repo: string | null | undefined): string {
   return repo && b.repo.toLowerCase() === repo.toLowerCase() ? `#${b.number}` : `${b.repo}#${b.number}`
 }
+
+/** A card that waits for the owner: an unanswered question, a failed run, a failed or reviewable merge. */
+export function needsOwner(card: BoardCard, column: BoardColumn | undefined): boolean {
+  if (column?.kind === 'failed' || column?.kind === 'review') return true
+  if (card.run?.review && !card.run.review.answered) return true
+  if (card.run?.status === 'failed') return true
+  return card.merge_state === 'merge_failed' || card.merge_state === 'sha_mismatch' || card.merge_state === 'needs_review'
+}
+
+/**
+ * The column the phone board opens on: the first with a card that needs the owner, else the first with a running card,
+ * else the first with any card, else Backlog.
+ */
+export function pickStartColumn(board: Pick<Board, 'columns'>, byColumn: Map<string, BoardCard[]>): number {
+  const cols = board.columns
+  const first = (pred: (cards: BoardCard[], col: BoardColumn) => boolean) =>
+    cols.findIndex((c) => pred(byColumn.get(c.id) ?? [], c))
+  const picks = [
+    first((cards, c) => cards.some((k) => needsOwner(k, c))),
+    first((cards) => cards.some((k) => k.run?.status === 'running')),
+    first((cards) => cards.length > 0),
+  ]
+  const hit = picks.find((i) => i >= 0)
+  if (hit !== undefined) return hit
+  return Math.max(0, cols.findIndex((c) => c.kind === 'backlog'))
+}
