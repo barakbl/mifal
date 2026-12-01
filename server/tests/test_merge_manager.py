@@ -735,10 +735,14 @@ def test_turning_the_manager_off_stops_the_stage(live, waits):
     pr = seed_running(live, 86)
     outcome_of(live, 86)
     assert eventually(lambda: stage_of(live, 86).get("steps"), seen=lambda: stage_of(live, 86))
+    # Turn it off while the PR is still pending and let the stage end first. Making the PR mergeable at the same
+    # time races a stage that is past its last "turned off" check, and it could merge the now-clean PR.
     set_merge(live, False)
+    wait_for_stages(live)
+    stage = stage_of(live, 86)
+    assert stage.get("status") == "failed" and "turned off" in str(stage), stage
     fake(live).set_check_state(sha_of(live, pr), "test", "success")
     set_state(live, pr, "clean")
-    wait_for_stages(live)
     assert state_of(live, pr) == "open"
 
 
