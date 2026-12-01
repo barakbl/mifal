@@ -1,0 +1,98 @@
+import type { ProfileStatus } from './knowledge'
+import type { FindingSeverity, StepStatus, TokenUsage, Verdict } from './runs'
+import type { Effort } from './workflow'
+
+// ---- phase 5: planner / research / review (docs/research-review.md) ----
+export type RiskLevel = 'low' | 'medium' | 'high'
+export type PlannerNext = 'code' | 'research' | 'ask' | 'deep'
+/** environment: phase 6 (docs/repo-knowledge.md §6); ticket_changed: the issue's acceptance criteria changed during the run (#205) */
+export type ReviewKind = 'questions' | 'verify' | 'approval' | 'environment' | 'ticket_changed' | 'overlap'
+export const MAX_PLANNER_QUESTIONS = 10
+export interface Risk { level: RiskLevel; note: string }
+export interface PlannerOutput {
+  plan_md: string
+  risk: Risk
+  next: PlannerNext
+  research_questions: string[]
+  questions: string[]
+  toggle?: { name: string; reason: string } | null
+  migration?: boolean
+  migration_reason?: string
+}
+export interface ResearchSource { title: string; url: string }
+export interface ResearchFinding { answer_md: string; sources: ResearchSource[]; confidence: 'low' | 'medium' | 'high' }
+export interface ResearchItem { index: number; question: string; finding: ResearchFinding | null }
+export interface Overlap { ticket: number; files: string[]; kind: 'same_change' | 'touches_same_code'; note: string }
+export interface StepReview {
+  kind: ReviewKind
+  questions: string[]
+  source_step: string | null
+  instructions: string | null
+  comment_id: number | null
+  comment_at: string | null
+  answers: string[]
+  note: string
+  answered_at: string | null
+  /** GitHub login; null = answered in mifal */
+  answered_by: string | null
+  answer_source: 'ui' | 'github' | null
+  closed: boolean
+  /** link to the review comment on GitHub ("Reply on GitHub instead"); derived by the server when served */
+  comment_url: string | null
+  /** phase 6 (kind environment): check node id or SETUP_TARGET re-run on answer; diagnosis; env names to allow */
+  target?: string | null
+  diagnosis_md?: string | null
+  env_needed?: string[]
+  /** kind ticket_changed: what changed in the issue, as markdown; the answer is one of TICKET_CHANGED_CHOICES */
+  change_md?: string
+  /** kind overlap (#206): the tickets in flight that already do part of this one; the answer is one of OVERLAP_CHOICES */
+  overlaps?: Overlap[]
+}
+export interface AnswerReviewRequest { answers: string[]; note: string }
+export interface CloseReviewRequest { note: string }
+export interface ResearchAgentRecord {
+  index: number
+  question: string
+  status: StepStatus
+  model: string | null
+  effort: Effort | null
+  started_at: string | null
+  finished_at: string | null
+  duration_ms: number | null
+  cost_usd: number
+  tokens: TokenUsage
+  num_turns: number | null
+  summary: string
+  error: string | null
+  dir: string // "agents/01"
+  sources: number
+}
+
+export interface Finding {
+  severity: FindingSeverity
+  summary: string
+  file: string | null
+  line: number | null
+  fix: string | null
+  reviewer: string | null
+  /** what backs the claim: `path:line`, `cmd → result` or a `tr:<id>` reference */
+  evidence?: string[]
+}
+export interface VerdictOutput {
+  verdict: Verdict
+  summary: string
+  findings: Finding[]
+  /** issue #25: repo paths read beyond the diff; absent in verdicts recorded before */
+  files_read?: string[]
+  /** issue #25: the coder's claims the reviewer verified, with how; absent in older verdicts */
+  claims_checked?: string[]
+}
+
+export interface ExploreResult {
+  /** null in verify mode */
+  workflow_id: string | null
+  files: string[]
+  /** phase 6 */
+  profile_status?: ProfileStatus | null
+  knowledge_items?: string[]
+}

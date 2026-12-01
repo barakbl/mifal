@@ -1,0 +1,114 @@
+import type { RiskLevel } from './review'
+import type { TokenUsage } from './runs'
+
+export type MergeMethod = 'merge' | 'squash' | 'rebase'
+export type MergeRule = 'auto' | 'review'
+export interface BaseHealth {
+  sha: string
+  short_sha: string
+  branch: string
+  state: 'green' | 'running' | 'red' | 'none'
+  paused: boolean
+  overridden: boolean
+  checks_failed: string[]
+  run_id: number | null
+  run_url: string
+}
+
+export type MergeOutcomeKind =
+  | 'merged' | 'needs_review' | 'conflict' | 'resolving' | 'checks' | 'pending' | 'blocked' | 'behind' | 'draft' | 'unknown' | 'error' | 'merging' | 'merge_failed' | 'sha_mismatch' | 'train' | 'base_red'
+export interface MergeRules {
+  method: MergeMethod
+  levels: Record<RiskLevel, MergeRule>
+  /** GitHub logins whose issues may auto-merge; everyone else's need a review mark. Empty = nothing auto-merges */
+  auto_authors: string[]
+  /** no longer read: the merge stage always waits for the required GitHub checks */
+  wait_for_checks?: boolean
+  /** a red CI check: rerun the failed jobs once per head and send a failing test the PR touches back to the Coder (default on) */
+  auto_ci_recovery?: boolean
+  /** merge only a PR whose head contains the current base, checked with local git; a branch that is behind is rebased first (default on) */
+  require_up_to_date?: boolean
+  /** the merge stage's ceiling when it waits for the GitHub checks, in minutes (5-240, default 60) */
+  checks_max_wait_min?: number
+  /** checks that must be present and green on the head before a merge (default: test) */
+  required_checks?: string[]
+}
+export interface MergeOutcome {
+  number: number
+  pr: number
+  outcome: MergeOutcomeKind
+  detail: string
+}
+export interface MergeRunResult {
+  workflow: string
+  outcomes: MergeOutcome[]
+}
+
+export interface MergeStageStep {
+  name: string
+  status: 'running' | 'succeeded' | 'failed' | 'skipped'
+  detail: string
+  started_at: string | null
+  /** null while the step runs */
+  finished_at: string | null
+}
+
+/** One merge stage of a task (`merge/stages/<n>.json`, docs/merge-stage.md). */
+export interface MergeStageRecord {
+  n: number
+  status: 'running' | 'succeeded' | 'failed'
+  /** timed out with the checks still running: shown as Waiting for CI, not Merge failed */
+  waiting?: boolean
+  pr: number
+  head: string
+  category: string | null
+  detail: string
+  /** the one-line summary of a failed stage */
+  summary?: string | null
+  cost_usd: number
+  tokens: TokenUsage
+  started_at: string | null
+  finished_at: string | null
+  /** the run whose PR the stage merges */
+  run_seq: number | null
+  steps: MergeStageStep[]
+  /** `merge/resolve-<k>`: the Coder's conflict rounds, relative to the ticket directory */
+  resolve_dirs: string[]
+  /** what the CI run showed when the checks failed */
+  ci?: MergeStageCi | null
+}
+
+export interface MergeStageCi {
+  /** tests that failed even after the in-job retry */
+  test_ids: string[]
+  job: string
+  run_url: string
+  /** at most 2 KB */
+  excerpt: string
+  /** "reran the failed jobs (1 of 1)", "sent back to the Coder", "failed on tests this PR does not touch" */
+  triage: string
+}
+
+export type FlakyState = 'active' | 'quarantined' | 'fixed'
+export interface FlakyOccurrence {
+  pr: number | null
+  head: string
+  run_url: string
+  date: string
+  source: string
+  both_attempts_failed: boolean
+}
+/** One row of the flaky-test registry (docs/flaky-tests.md). */
+export interface FlakyTest {
+  test_id: string
+  state: FlakyState
+  count: number
+  first_seen: string
+  last_seen: string
+  quarantined_at: string | null
+  days_quarantined: number | null
+  overdue: boolean
+  fix_ticket: number | null
+  quarantine_passes: number
+  occurrences: FlakyOccurrence[]
+}

@@ -1,0 +1,120 @@
+import type { PrRef, RunRef } from './runs'
+import type { NodeType } from './workflow'
+
+// Phase 6: repo knowledge, verified checks, environment repair (docs/repo-knowledge.md)
+// =============================================================================================
+
+export type CheckKind = 'test' | 'lint' | 'typecheck' | 'build'
+export const CHECK_KINDS: CheckKind[] = ['test', 'lint', 'typecheck', 'build']
+export type StepNodeType = NodeType | 'repair'
+/** synthetic target of setup (install) problems */
+export const SETUP_TARGET = '__setup__'
+export type FailureCategory = 'code' | 'environment'
+export type StepFailureCategory = 'code' | 'environment' | 'preexisting'
+export type CheckSource = 'profile' | 'generic' | 'pinned'
+export type CommandStatus = 'pass' | 'fail' | 'error' | 'skipped' | 'unverified'
+export type ProfileStatus = 'verified' | 'partial' | 'failed' | 'unverified'
+export type KnowledgeDestination = 'claude_md' | 'memory'
+export type MemoryType = 'project' | 'reference' | 'feedback'
+export const CLAUDE_MD_SECTIONS = ['Commands', 'Testing', 'Setup', 'Layout', 'Conventions', 'Gotchas', 'Notes'] as const
+
+export interface LearningDraft {
+  title: string
+  body_md: string
+  destination: KnowledgeDestination
+  section: string | null
+  memory_type: MemoryType
+  description: string
+}
+export interface EnvVarNote {
+  name: string
+  purpose: string
+  required_for: ('install' | CheckKind | 'agents')[]
+  secret: boolean
+}
+export interface VerifiedCommand {
+  kind: 'install' | CheckKind
+  command: string
+  status: CommandStatus
+  exit_code: number | null
+  duration_ms: number | null
+  output_tail: string
+  /** .mifal/checks/<path>; null for install */
+  check_path: string | null
+  confidence: 'high' | 'medium' | 'low'
+  note: string
+}
+export interface RepoProfile {
+  schema_version: 1
+  status: ProfileStatus
+  /** null = bootstrapped from existing scripts, never verified */
+  verified_at: string | null
+  base_branch: string | null
+  base_sha: string | null
+  setup_files: string[]
+  setup_fingerprint: string
+  install: VerifiedCommand | null
+  commands: Partial<Record<CheckKind, VerifiedCommand>>
+  env: EnvVarNote[]
+  explore_run: RunRef | null
+}
+export interface RepoProfileView {
+  profile: RepoProfile | null
+  /** setup files changed on the base branch since the profile was verified */
+  stale: boolean
+  checked_at: string | null
+  /** an explore run is queued or running */
+  verifying: boolean
+  explore_run: RunRef | null
+}
+export interface ExploreRequest { mode: 'full' | 'verify' }
+export interface SetupRecord {
+  status: 'running' | 'pass' | 'fail' | 'skipped'
+  command: string
+  exit_code: number | null
+  started_at: string | null
+  duration_ms: number | null
+  /** relative to the run folder ("setup.log"); served via GET …/runs/{t}/{s}/setup.log */
+  log: string | null
+  summary: string
+}
+export interface BaselineRef {
+  base_sha: string
+  status: 'pass' | 'fail' | 'unavailable'
+  summary: string
+  category: FailureCategory | null
+}
+export type RepairFix = 'check_command' | 'install_command' | 'env_vars' | 'code' | 'none'
+export interface RepairOutput {
+  diagnosis_md: string
+  cause: 'environment' | 'check_script' | 'setup' | 'code' | 'unknown'
+  fix: RepairFix
+  command: string | null
+  env_needed: string[]
+  verified: boolean
+  learnings: LearningDraft[]
+}
+export interface RepairRecord {
+  target: string
+  output: RepairOutput | null
+  applied: boolean
+  applied_summary: string
+  check_path: string | null
+}
+export interface RetroRecord {
+  status: 'running' | 'succeeded' | 'failed' | 'skipped'
+  cost_usd: number
+  items: string[]
+  error: string | null
+  finished_at: string | null
+}
+export interface KnowledgePrResult { pr: PrRef; items: string[] }
+export interface EnvCandidate {
+  name: string
+  in_dotenv: boolean
+  in_environ: boolean
+  allowed: boolean
+  suggested: boolean
+  purpose: string
+  secret: boolean
+}
