@@ -8,7 +8,7 @@ from typing import Any
 
 from engine_stubs import Harness, wait_for
 
-from mifal.schemas import AnswerReviewRequest, CloseReviewRequest
+from mifal.schemas import AnswerReviewRequest, CloseReviewRequest, FeedbackRef
 
 
 
@@ -327,6 +327,93 @@ def test_issue_closed_on_github_cancels_waiting_run(tmp_path):
         assert h.record(n).status == "cancelled"
         assert "mifal:needs-input" not in h.gh.labels_of(n)
         await h.rt.stop()
+
+    run(main())
+
+
+def _queued(h, n, kind="feedback", fb_kind="review", pr=1):
+    """A queued run nothing picks up: the runtime is marked started (so sync passes run) but has no scheduler loop."""
+    h.rt._started = True
+    feedback = FeedbackRef(kind=fb_kind, pr_number=pr, review_id=1, reviewer="r", submitted_at="t") if kind == "feedback" else None
+    return h.rt.create_run(kind, str(n), h.gh.get_issue(n), workflow_id="default", feedback=feedback)
+
+
+def _cancelled_message(h, n, seq):
+    return next(e["message"] for e in h.events(n, seq) if e["type"] == "run.finished")
+
+
+def test_queued_feedback_run_is_dropped_when_pr_merges_and_issue_closes(tmp_path):
+    async def main():
+        h = Harness(tmp_path)
+        n = h.issue("Merged", labels=("mifal:done",))
+        pr = h.gh.create_pr(f"mifal/issue-{n}", "main", "t", "b")
+        rec = _queued(h, n, pr=pr.number)
+        h.gh.merge_pr(pr.number)
+        h.gh.close_issue(n)
+        before = h.gh.labels_of(n)
+        await h.rt.sync_now()
+        after = h.record(n, rec.seq)
+        assert after.status == "cancelled" and after.error.reason == "cancelled"
+        assert "closed on GitHub" in _cancelled_message(h, n, rec.seq)
+        assert h.gh.labels_of(n) == before  # the labels of the closed ticket are unchanged
+
+    run(main())
+
+
+def test_queued_run_is_dropped_when_issue_closes_without_merge(tmp_path):
+    async def main():
+        h = Harness(tmp_path)
+        n = h.issue("Closed", labels=("mifal:done",))
+        rec = _queued(h, n, kind="issue")
+        h.gh.close_issue(n)
+        before = h.gh.labels_of(n)
+        await h.rt.sync_now()
+        assert h.record(n, rec.seq).status == "cancelled"
+        assert h.gh.labels_of(n) == before
+
+    run(main())
+
+
+def test_queued_feedback_run_is_dropped_when_pr_merged_and_issue_still_open(tmp_path):
+    async def main():
+        h = Harness(tmp_path)
+        n = h.issue("Merged, issue open", labels=("mifal:done",))
+        pr = h.gh.create_pr(f"mifal/issue-{n}", "main", "t", "b")
+        rec = _queued(h, n, pr=pr.number)
+        await h.rt.sync_now()
+        assert h.record(n, rec.seq).status == "queued"  # PR still open
+        h.gh.merge_pr(pr.number)
+        await h.rt.sync_now()
+        after = h.record(n, rec.seq)
+        assert after.status == "cancelled"
+        assert f"PR #{pr.number} was merged" in _cancelled_message(h, n, rec.seq)
+
+    run(main())
+
+
+def test_queued_verify_runs_and_running_runs_are_not_dropped(tmp_path):
+    async def main():
+        h = Harness(tmp_path)
+        n = h.issue("Closed", labels=("mifal:done",))
+        pr = h.gh.create_pr(f"mifal/issue-{n}", "main", "t", "b")
+        fix = _queued(h, n, fb_kind="verify", pr=pr.number)  # a verify fix run exists because the PR merged
+        h.gh.merge_pr(pr.number)
+        h.gh.close_issue(n)
+        await h.rt.sync_now()
+        assert h.record(n, fix.seq).status == "queued"
+        from mifal.schemas import VerifyInfo
+        verify = h.rt.create_run("verify", str(n), h.gh.get_issue(n), workflow_id="default", verify=VerifyInfo(sha="abc"))
+        await h.rt.sync_now()
+        assert h.record(n, verify.seq).status == "queued"
+        # a running run is not touched
+        fix.status = "running"
+        fix.started_at = "2026-12-01T00:00:00Z"
+        from mifal.runtime.runindex import save_record
+
+        save_record(h.paths, fix)
+        h.rt.index.upsert(fix)
+        await h.rt.sync_now()
+        assert h.record(n, fix.seq).status == "running"
 
     run(main())
 

@@ -30,6 +30,7 @@ from . import umbrella as umbrella_mod
 from .housekeeping import idle_worktrees
 
 if TYPE_CHECKING:
+    from ..schemas import RunRecord
     from .engine import Runtime
 
 log = logging.getLogger("mifal.runtime")
@@ -105,6 +106,7 @@ class Syncer:
         await self._refresh_blockers(gh, issues)
         await umbrella_mod.sync_pass(rt, gh, issues, self._may_touch)
         await self._cancel_closed_waiting({i.number for i in issues})
+        await self._cancel_closed_queued(gh, {i.number for i in issues})
         await self._refresh_closed(gh, {i.number for i in issues})
         await self._close_ticketed_follow_ups(gh, {i.number for i in issues})
         self._refresh_snapshots(issues)
@@ -178,6 +180,45 @@ class Syncer:
                 await self.rt._cancel_record(latest, number, relabel=False)
                 # re-read: the cancel may have ended the run through its executor; `latest` is stale then
                 await self.rt._clear_labels_after_cancel(self.rt.index.load(latest.ticket, latest.seq))
+
+    async def _cancel_closed_queued(self, gh: GitHub, open_numbers: set[int]) -> None:
+        """A queued run that has not started, of a ticket whose issue closed on GitHub or whose PR merged or closed:
+        dropped, so it never changes code for a finished ticket. Labels stay as they are. `explore` and `verify` runs
+        and the verify fix runs (they exist because the PR merged) are left alone."""
+
+        def unstarted(r: RunRecord) -> bool:
+            return r.status == "queued" and not r.started_at and r.kind not in ("explore", "verify")
+
+        for record in [r for r in self.rt.index.active() if unstarted(r)]:
+            if record.issue is None:
+                continue
+            number = record.issue.number
+            fb = record.feedback
+            if fb is not None and fb.kind == "verify":
+                continue
+            if not self._may_touch(number):
+                continue
+            reason = ""
+            if number not in open_numbers:
+                reason = f"Cancelled: issue #{number} was closed on GitHub before the run started"
+            elif fb is not None:
+                try:
+                    pr = await asyncio.to_thread(gh.get_pr, fb.pr_number)
+                except Exception as exc:  # noqa: BLE001 - the next pass retries; the pass must not fail
+                    log.info("could not read PR #%s for the queued run %s/%s: %s", fb.pr_number, record.ticket, record.seq, exc)
+                    continue
+                if pr.state != "open":
+                    reason = f"Cancelled: PR #{fb.pr_number} was {pr.state} before the run started"
+            if not reason:
+                continue
+            async with self.rt.issue_guard(number):
+                key = (record.ticket, record.seq)
+                if key in self.rt._run_tasks:
+                    continue
+                fresh = self.rt.index.load(*key)
+                if not unstarted(fresh):
+                    continue
+                await self.rt._cancel_record(fresh, number, relabel=False, reason=reason)
 
     async def _collect_answers(self, gh: GitHub) -> None:
         """Replies on the review comment of a waiting run answer it: comments after the question that are not
