@@ -221,5 +221,6 @@ export function fromRepoForm(v: FormValues, base: RepoSettings): RepoSettings {
     labels_locked: learnFromForm(v.labels_locked),
     local_tests: v.local_tests === 'everything' || v.local_tests === 'near_change' ? v.local_tests : null,
     worktree_keep_days: numValue(SPECS.worktree_keep_days, v.worktree_keep_days, base.worktree_keep_days),
+    ...(base.shared_files?.length ? { shared_files: base.shared_files } : {}), // set in config.yaml; the form keeps it
   }
 }

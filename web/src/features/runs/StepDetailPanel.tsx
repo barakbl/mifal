@@ -12,6 +12,7 @@ import { CheckStepInfo } from './CheckInfo'
 import { CodeBlock, CopyButton, SectionLabel } from './common'
 import { DiffView } from './DiffView'
 import { useStepDetail, useStepFile } from './hooks'
+import { onDiffFocus, pendingDiffFocus } from './lib/diffFocus'
 import { availableTabs, defaultTab, reasonTitle, stepIdFromHash, type StepTab } from './lib/model'
 import { RepairView } from './RepairView'
 import { SmokeView } from './SmokeView'
@@ -67,7 +68,9 @@ export const StepDetailPanel = memo(function StepDetailPanel({ ticket, seq, step
   const loc = useLocation()
   // `?tr=` (a trace ref link) targets the step named in the `#step-…` hash
   const wantsTrace = (hash = loc.hash, search = loc.search) => new URLSearchParams(search).has('tr') && stepIdFromHash(hash) === step.id && tabs.includes('trace')
-  const [tab, setTab] = useState<StepTab | null>(() => (wantsTrace() ? 'trace' : defaultTab(step, tabs)))
+  const [tab, setTab] = useState<StepTab | null>(() => (wantsTrace() ? 'trace' : pendingDiffFocus(step.id) && tabs.includes('diff') ? 'diff' : defaultTab(step, tabs)))
+  // a "Where to look" file link clicked while this panel is already open
+  useEffect(() => onDiffFocus((f) => { if (f.step === step.id) setTab('diff') }), [step.id])
   const running = step.status === 'running'
 
   // a ref link clicked while this panel is already open

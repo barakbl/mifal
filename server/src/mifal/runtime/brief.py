@@ -102,6 +102,8 @@ class BriefContext:
     toggle: tuple[str, str] | None = None
     migration: bool = False
     migration_reason: str = ""
+    #: issue #249 (reviewers): the "Where to look" block of the run so far, as Markdown
+    where_to_look: str = ""
     #: issue #205: what a person changed in the issue since the run started (body diff and new comments, markdown)
     issue_change: str = ""
     #: issue #218 (coder steps): the workflow has a `test` check after the Coder, which runs the full suite
@@ -314,8 +316,28 @@ def _planner_contract(ctx: BriefContext) -> str:
         )
     if len(options) > 1:
         lines += ["", "Still write your plan so far to `plan.md` when you choose research or ask."]
-    lines += ["", _toggle_planning(ctx), "", _overlap_planning(ctx)]
+    lines += ["", _toggle_planning(ctx), "", _overlap_planning(ctx), "", _files_planning()]
     return "\n".join(lines)
+
+
+def _files_planning() -> str:
+    """Planner rule for the `files` field of the structured result (issue #249)."""
+    return (
+        "Set `files` to the paths or globs the plan expects to change (for example `server/src/mifal/runtime/` or "
+        "`web/src/**/*.tsx`; a directory covers what is under it). Include new files and the tests. The reviewer is "
+        "pointed at every changed file this list does not cover."
+    )
+
+
+HANDOFF_REQUEST = (
+    "## Hand over\n\n"
+    "End your final answer with a block that tells the reviewer where to look. It is optional; leave it out when "
+    "there is nothing to say:\n\n"
+    "```mifal-handoff\n"
+    '{"deviations": ["what you did differently from the plan, and why"], "unsure": ["what you could not check or are not sure about"]}\n'
+    "```\n\n"
+    "Keep each entry to one short sentence. Either list may be empty."
+)
 
 
 def _overlap_planning(ctx: BriefContext) -> str:
@@ -842,6 +864,8 @@ def _step_section(ctx: BriefContext) -> str:
         )
     else:
         contract = _STEP_CONTRACT[ctx.role].format(base=ctx.run.base_sha or "HEAD~1")
+        if ctx.role == "coder":
+            contract += "\n\n" + HANDOFF_REQUEST
     return "\n".join(lines) + f"\n\n{contract}"
 
 
@@ -943,7 +967,8 @@ def build_brief(ctx: BriefContext) -> Brief:
             CURL_REVIEWER_RULE if getattr(ctx.node, "allow_curl", False) else "",
             "## Your files\n\nYou review the files under: " + ", ".join(f"`{x}`" for x in paths) + "." if paths else "",
             requested, failure_notes_section(ctx.failure_notes), previous, _feedback_section(ctx.feedback),
-            _toggle_section(ctx), _cleanup_section(ctx), _migration_section(ctx), _step_section(ctx),
+            _toggle_section(ctx), _cleanup_section(ctx), _migration_section(ctx), ctx.where_to_look.strip(),
+            _step_section(ctx),
         ) if x]
         shared_end = [change] if change else []
         tail = role_tail

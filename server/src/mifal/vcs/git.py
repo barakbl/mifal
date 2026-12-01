@@ -263,6 +263,23 @@ class GitCli:
         out = self._run(["diff", "--name-only", "-z", f"{base}...HEAD"], cwd=worktree).stdout
         return [f for f in out.split("\0") if f]
 
+    def changed_name_status(self, worktree: Path, base: str) -> list[tuple[str, str, str | None]]:
+        out = self._run(["diff", "--name-status", "-z", "-M", f"{base}...HEAD"], cwd=worktree).stdout
+        parts = out.split("\0")
+        res: list[tuple[str, str, str | None]] = []
+        i = 0
+        while i < len(parts) and parts[i]:
+            code = parts[i][0]
+            if code in "RC" and i + 2 < len(parts):
+                res.append((code, parts[i + 2], parts[i + 1]))
+                i += 3
+            elif i + 1 < len(parts):
+                res.append((code, parts[i + 1], None))
+                i += 2
+            else:
+                break
+        return res
+
     def worktree_changes(self, worktree: Path, base: str) -> list[str]:
         tracked = self._run(["diff", "--name-only", "-z", base], cwd=worktree).stdout
         new = self._run(["ls-files", "--others", "--exclude-standard", "-z"], cwd=worktree).stdout

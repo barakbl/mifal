@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronRightIcon, FileDiffIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -6,6 +6,7 @@ import type { DiffFileStat } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { useStepFile } from './hooks'
 import { parseUnifiedDiff, type DiffFile } from './lib/diff'
+import { clearDiffFocus, onDiffFocus, pendingDiffFocus, type DiffFocus } from './lib/diffFocus'
 
 const FILE_COLLAPSE_LINES = 300
 const TOTAL_COLLAPSE_LINES = 600
@@ -35,13 +36,22 @@ function visibleHunks(file: DiffFile, cap: number) {
 
 const STATUS_LABEL: Record<DiffFile['status'], string | null> = { modified: null, added: 'new', deleted: 'deleted', renamed: 'renamed' }
 
-const FileSection = memo(function FileSection({ file, id, defaultOpen }: { file: DiffFile; id: string; defaultOpen: boolean }) {
-  const [open, setOpen] = useState(defaultOpen)
+const FileSection = memo(function FileSection({ file, id, defaultOpen, focused = false }: { file: DiffFile; id: string; defaultOpen: boolean; focused?: boolean }) {
+  const [chosen, setChosen] = useState<boolean | null>(null) // null: not toggled by hand yet
+  const open = chosen ?? defaultOpen
+  const setOpen = (f: (o: boolean) => boolean) => setChosen(f(open))
+  const ref = useRef<HTMLElement>(null)
+  // a "Where to look" link: open this file (and keep it open once the link is spent) and bring it into view
+  useEffect(() => {
+    if (!focused) return
+    setChosen(true)
+    ref.current?.scrollIntoView?.({ block: 'start' })
+  }, [focused])
   const [all, setAll] = useState(false)
   const total = file.hunks.reduce((n, h) => n + h.lines.length + 1, 0)
   const label = STATUS_LABEL[file.status]
   return (
-    <section id={id} data-testid="diff-file" className="scroll-mt-16 overflow-hidden rounded-lg border bg-card">
+    <section ref={ref} id={id} data-testid="diff-file" data-focused={focused || undefined} className="scroll-mt-16 overflow-hidden rounded-lg border bg-card">
       <h5>
         <button
           type="button"
@@ -100,7 +110,7 @@ const FileSection = memo(function FileSection({ file, id, defaultOpen }: { file:
   )
 })
 
-export function DiffBody({ patch, stats }: { patch: string; stats?: DiffFileStat[] | null }) {
+export function DiffBody({ patch, stats, focusPath }: { patch: string; stats?: DiffFileStat[] | null; focusPath?: string | null }) {
   const files = useMemo(() => parseUnifiedDiff(patch), [patch])
   const lineTotal = useMemo(() => files.reduce((n, f) => n + f.hunks.reduce((m, h) => m + h.lines.length, 0), 0), [files])
   const collapseAll = lineTotal > TOTAL_COLLAPSE_LINES
@@ -138,6 +148,7 @@ export function DiffBody({ patch, stats }: { patch: string; stats?: DiffFileStat
           key={`${f.path}-${i}`}
           file={f}
           id={`diff-file-${i}`}
+          focused={focusPath != null && (f.path === focusPath || f.oldPath === focusPath)}
           defaultOpen={!collapseAll && f.hunks.reduce((n, h) => n + h.lines.length, 0) <= FILE_COLLAPSE_LINES}
         />
       ))}
@@ -147,7 +158,15 @@ export function DiffBody({ patch, stats }: { patch: string; stats?: DiffFileStat
 
 export function DiffView({ ticket, seq, step, stats }: { ticket: string; seq: number; step: string; stats: DiffFileStat[] | null }) {
   const q = useStepFile(ticket, seq, step, 'diff.patch')
+  const [focus, setFocus] = useState<DiffFocus | null>(() => pendingDiffFocus(step))
+  useEffect(() => onDiffFocus((f) => { if (f.step === step) setFocus(f) }), [step])
+  // the link is spent once the file is in view: a later visit to the tab does not jump again
+  useEffect(() => {
+    if (!focus || !q.data) return
+    const t = window.setTimeout(() => { clearDiffFocus(focus); setFocus(null) }, 400)
+    return () => window.clearTimeout(t)
+  }, [focus, q.data])
   if (q.isPending) return <div className="space-y-2" aria-busy="true"><Skeleton className="h-16 w-full" /><Skeleton className="h-40 w-full" /></div>
   if (q.isError) return <p className="text-sm text-status-fail-text">Could not load the diff. <button className="underline" onClick={() => void q.refetch()}>Retry</button></p>
-  return <DiffBody patch={q.data} stats={stats} />
+  return <DiffBody patch={q.data} stats={stats} focusPath={focus?.path} />
 }

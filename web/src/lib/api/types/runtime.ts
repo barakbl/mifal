@@ -26,6 +26,7 @@ export interface RuntimeSettings {
   local_tests?: 'everything' | 'near_change'
   /** days the worktree of a finished run is kept before the cleanup removes it */
   worktree_keep_days?: number
+  shared_files?: string[]
 }
 
 export type SetupNeed =

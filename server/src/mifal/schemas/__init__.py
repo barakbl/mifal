@@ -83,7 +83,8 @@ from .runs import (
     ERROR_REASONS, ExpectedCard, ExploreResult, FeedbackRef, FindingCounts, IssueRef, JoinState,
     PrRef, RepairRecord, ResearchAgentRecord, RetroRecord, RetryRequest, ReviewDepth, RunDetail,
     RunError, RunEvent, RunRecord, RunRef, RunSummary, RuntimeStatus, ServerEvent, SetupRecord,
-    StepDetail, StepFiles, StepRecord, StepReview, StorySentence, VerifyInfo, _ISSUE_URL, pr_url_from_issue,
+    StepDetail, StepFiles, StepRecord, StepReview, StorySentence, VerifyInfo, Handoff, RoundNotes, TestChange, WhereToLook,
+    _ISSUE_URL, pr_url_from_issue,
 )
 from .settings import (
     ChatServiceStatus, ChatSettings, ChatStatus, DEFAULT_AUTO_TAKE_AUTHORS,
@@ -172,6 +173,7 @@ __all__ = [
     "ResearchSource", "RetroLearning", "RetroOutput", "RetroRecord", "RetryAction", "RetryRequest",
     "ReviewDepth", "ReviewKind", "ReviewNode", "ReviewedRequest", "Risk", "RiskLevel",
     "RollbackSkillRequest", "RunChatAction", "RunChatMessage", "RunChatRequest", "RunChatResponse",
+    "Handoff", "RoundNotes", "TestChange", "WhereToLook",
     "RunDetail", "RunError", "RunEvent", "RunKind", "RunRecord", "RunRef", "RunStack", "RunStatus",
     "RunSummary", "RuntimeLimits", "RuntimeLimitsOverride", "RuntimeSettings", "RuntimeState",
     "RuntimeStatus", "SEND_BACK_NOTE_MAX", "SETUP_TARGET", "SKILL_CHAT_TYPES", "SKILL_DOES",

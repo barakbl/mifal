@@ -74,6 +74,7 @@ def effective_settings(global_: GlobalSettings, repo: RepoSettings, *, umbrellas
         labels_locked=bool(repo.labels_locked),
         local_tests=repo.local_tests or "everything",
         worktree_keep_days=repo.worktree_keep_days if repo.worktree_keep_days is not None else 3,
+        shared_files=list(dict.fromkeys(repo.shared_files)),
     )
 
 
@@ -103,6 +104,8 @@ def save_repo_settings(project: Project, settings: RepoSettings) -> RepoSettings
         overrides.pop("limits", None)
     if not overrides.get("env_allow"):  # phase 6: [] is the default, not an override
         overrides.pop("env_allow", None)
+    if not overrides.get("shared_files"):
+        overrides.pop("shared_files", None)
     if overrides:
         data["runtime"] = overrides
     else:

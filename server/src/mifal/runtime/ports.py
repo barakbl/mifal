@@ -245,6 +245,10 @@ class GitHub(Protocol):
         """Retarget the PR to the branch `base` (a stacked PR after its base PR merged)."""
         ...
 
+    def update_pr_body(self, number: int, body: str) -> None:
+        """Replace the PR's body (a later round refreshes the "Where to look" block)."""
+        ...
+
     def get_pr(self, number: int) -> GhPr:
         """One PR with `mergeable` / `mergeable_state` filled in (the list endpoints leave them empty)."""
         ...
@@ -425,6 +429,10 @@ class Git(Protocol):
 
     def changed_files(self, worktree: Path, base: str) -> list[str]:
         """Files the branch changed against `base` (`git diff --name-only base...HEAD`)."""
+        ...
+
+    def changed_name_status(self, worktree: Path, base: str) -> list[tuple[str, str, str | None]]:
+        """The branch's changes against `base` as (status letter, path, old path for a rename) (`git diff --name-status -M`)."""
         ...
 
     def worktree_changes(self, worktree: Path, base: str) -> list[str]:

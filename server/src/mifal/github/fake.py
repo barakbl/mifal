@@ -307,6 +307,15 @@ class FakeGitHub:
                     return
             raise GitHubError(f"GitHub returned HTTP 404 for pull request #{number}: Not Found")
 
+    def update_pr_body(self, number: int, body: str) -> None:
+        with self._mutate(f"update_pr_body {number}") as s:
+            for p in s.prs:
+                if p.number == number:
+                    p.body = body
+                    p.updated_at = self._pr_stamp()
+                    return
+            raise GitHubError(f"GitHub returned HTTP 404 for pull request #{number}: Not Found")
+
     def list_prs(self, head_prefix: str = "mifal/issue-", state: str = "all", limit: int = 100) -> list[GhPr]:
         with self._locked():
             prs = [p for p in self._state.prs if p.head.startswith(head_prefix) and state in ("all", p.state)]

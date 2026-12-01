@@ -92,6 +92,7 @@ from .checks_runner import run_shell
 from .base_compare import JUNIT_ENV, JUNIT_FILE, compare, failed_ids, usable_base_ids
 from .envcheck import classify_failure
 from .bus import Bus
+from .where_to_look import build_where_to_look, parse_handoff, patch_files, render_markdown, round_notes
 from .deliver import DeliverEnv, RunFailure, deliver, open_items_count, post_rerun_comment
 from .. import features, toggles_setup
 from .toggle_plan import apply_override, toggle_mode
@@ -1936,6 +1937,29 @@ class RunExecutor:
             log.warning("could not read the diff stat: %s", exc)
             return None
 
+    async def _refresh_where_to_look(self) -> None:
+        """Rebuild the "Where to look" block of the whole run (issue #249). Never fails the step."""
+        git, base, r = self.env.ports.git, self.record.base_sha, self.record
+        if git is None or not base:
+            return
+        try:
+            name_status = await asyncio.to_thread(git.changed_name_status, self.worktree, base)
+            planners = [s for s in r.steps if s.role == "planner" and s.node_type == "agent" and s.status == "succeeded"]
+            plan = self._planner_output(max(planners, key=lambda s: s.index)) if planners else None
+            coders = [s for s in r.steps if s.role == "coder" and s.node_type == "agent"]
+            latest = max((s for s in coders if s.commit), key=lambda s: s.index, default=None)
+            file_steps: dict[str, str] = {}
+            for s in sorted((s for s in coders if s.commit and s.files.diff), key=lambda s: s.index):  # the latest wins
+                patch = await asyncio.to_thread(_read_text, self.paths.step_dir(r.ticket, r.seq, s.id) / s.files.diff, 4_000_000)
+                file_steps.update({p: s.id for p in patch_files(patch)})
+            r.where_to_look = build_where_to_look(
+                plan.files if plan is not None else None, name_status, self.env.settings.shared_files,
+                round_notes(coders), latest.id if latest is not None else None, file_steps,
+            )
+        except Exception as exc:  # noqa: BLE001 - a missing block rather than a failed run
+            log.warning("could not build the where-to-look block: %s", exc)
+            self._event("info", f"Where to look: could not be built ({exc})")
+
     async def _head_sha(self) -> str | None:
         git = self.env.ports.git
         if git is None:
@@ -2057,6 +2081,7 @@ class RunExecutor:
             review_diff=review_diff, previous_findings=self._previous_findings(step) if role == "reviewer" else [],
             failure_notes=failure_notes, branch_stat=branch_stat,
             test_after_coder=role == "coder" and self._test_check_after(node.id),
+            where_to_look=render_markdown(r.where_to_look, markers=False) if role == "reviewer" and r.where_to_look else "",
             **plan_ctx, **brain_ctx,
         ))
         reviewer = role == "reviewer"
@@ -2099,11 +2124,15 @@ class RunExecutor:
         else:
             self.redactor.write_text(step_dir / OUTPUT_MD, result.text)
             step.summary = first_line_summary(result.text)
+            if role == "coder":
+                step.handoff = parse_handoff(result.text)  # never raises: a broken block stays plain text
         step.files.output = OUTPUT_MD
         if is_write_role(role):
             if role == "coder":
                 await self._require_conflicts_resolved(step)
             await self._commit_step(step, step_dir)
+            if role == "coder":
+                await self._refresh_where_to_look()
             git, base = env.ports.git, r.base_sha
             if (
                 git is not None and base and self.graph is not None
@@ -3024,6 +3053,8 @@ class RunExecutor:
 
         denv = DeliverEnv(paths=self.paths, git=self.env.ports.git, github=self.env.ports.github, emit=self._event,
                           risk_rules=await asyncio.to_thread(merge_manager.get_risk_rules, self.env.engine))
+        if r.kind != "feedback":
+            await self._refresh_where_to_look()
         async with self.env.git_lock:
             result = await deliver(denv, r, r.issue.title)
         if r.risk_diff is not None and denv.risk_rules is not None and denv.risk_rules.mode != "off":

@@ -366,6 +366,9 @@ class GhCliGitHub:
     def update_pr_base(self, number: int, base: str) -> None:
         self._run("PATCH", self._repo_path(f"pulls/{number}"), {"base": base})
 
+    def update_pr_body(self, number: int, body: str) -> None:
+        self._run("PATCH", self._repo_path(f"pulls/{number}"), {"body": body})
+
     def merge_pr(self, number: int, method: str = "squash", sha: str | None = None) -> None:
         body: dict[str, Any] = {"merge_method": method}
         if sha:

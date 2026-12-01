@@ -229,3 +229,12 @@ def test_list_pr_files_returns_what_the_test_set():
     assert fake.list_pr_files(pr.number) == []
     fake.set_pr_files(pr.number, ["a.py", "b.py"])
     assert fake.list_pr_files(pr.number) == ["a.py", "b.py"]
+
+
+def test_update_pr_body_replaces_the_body_and_refuses_an_unknown_pr():
+    fake = FakeGitHub()
+    pr = fake.create_pr("mifal/issue-3", "main", "T", "old")
+    fake.update_pr_body(pr.number, "new")
+    assert fake.get_pr(pr.number).body == "new"
+    with pytest.raises(GitHubError, match="404"):
+        fake.update_pr_body(999, "x")
