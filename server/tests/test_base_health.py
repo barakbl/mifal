@@ -81,6 +81,7 @@ def test_red_base_merges_nothing_on_every_path(live):
 def test_running_green_and_none_do_not_pause(live, state):
     pr = seed(live, 602, "low")
     set_base(live, state)
+    fake(live).set_checks(sha_of(live, pr), [GhCheck(name="test", state="success", url=URL)])  # the PR's own CI is done
     assert merge(live, 602) == {602: "merged"}
     assert state_of(live, pr) == "merged"
 
@@ -153,6 +154,7 @@ def test_a_newer_green_commit_resumes_and_a_newer_red_one_pauses_again(live):
 def test_merge_anyway_lifts_the_pause_for_that_commit_only(live):
     pr = seed(live, 605, "low")
     sha = set_base(live, "failure")
+    fake(live).set_checks(sha_of(live, pr), [GhCheck(name="test", state="success", url=URL)])
     assert merge_started(live, 605) == {605: "base_red"}
     r = live.post(f"{R}/workflows/default/base-health/override", json={"sha": "0" * 40})
     assert r.status_code == 409 and "base_not_red" in r.text
