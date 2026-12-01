@@ -75,6 +75,7 @@ from ..schemas import (
     RepoSettingsView,
     ResearchItem,
     RetryRequest,
+    SendBackRequest,
     RunChatRequest,
     RunChatResponse,
     MergeStageRecord,
@@ -134,6 +135,7 @@ class RuntimeLike(Protocol):
 
     async def retry_issue(self, number: int, mode: str, from_seq: int | None = None) -> RunSummary: ...
     async def rerun_reviews(self, number: int) -> RunSummary: ...
+    async def send_back(self, number: int, note: str) -> RunSummary: ...
     async def stack_retry_blocker(self, number: int) -> RunSummary: ...
     async def stack_unstack(self, number: int) -> RunSummary: ...
     async def stack_cancel(self, number: int) -> list[RunSummary]: ...
@@ -401,6 +403,21 @@ async def stack_unstack(number: IssueParam, request: Request) -> RunSummary:
 async def stack_cancel(number: IssueParam, request: Request) -> list[RunSummary]:
     """A paused stacked run: cancel every run stacked on its failed blocker."""
     return await _stack_action(number, _runtime(request).stack_cancel)  # type: ignore[no-any-return]
+
+
+@router.post("/issues/{number}/send-back")
+async def send_back(number: IssueParam, body: SendBackRequest, request: Request) -> RunSummary:
+    """Send a finished run with an open PR back to the Coder: a `feedback` run on the same branch and PR."""
+    try:
+        return await _runtime(request).send_back(number, body.note)
+    except WorkflowInactive as exc:
+        raise ApiError(409, str(exc), "workflow_inactive") from exc
+    except MoveRefused as exc:
+        raise ApiError(409, str(exc), exc.code, code=exc.code) from exc
+    except LookupError as exc:
+        raise HTTPException(404, str(exc) or f"issue #{number} has no run") from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @router.post("/issues/{number}/rerun-reviews")

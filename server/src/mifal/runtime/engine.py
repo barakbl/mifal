@@ -117,7 +117,7 @@ from .slots import RunSlots
 from .stack import Stacker, stackable_blocker
 from .status_comment import StatusComment
 from . import umbrella as umbrella_mod
-from .sync import RESET_STATUSES, Syncer, apply_issue, pick_default_workflow
+from .sync import ACTIVE_STATUSES, RESET_STATUSES, Syncer, apply_issue, pick_default_workflow
 
 log = logging.getLogger("mifal.runtime")
 
@@ -1375,6 +1375,8 @@ class Runtime:
             )
         elif req.action == "rerun_reviews" and req.number is not None:
             await self.rerun_reviews(req.number)
+        elif req.action == "send_back" and req.number is not None and req.payload is not None:
+            await self.send_back(req.number, str(req.payload.get("note", "")))
         elif req.action == "explore":
             mode = (req.payload or {}).get("mode")
             await self.start_explore("verify" if mode == "verify" else "full")
@@ -1564,6 +1566,86 @@ class Runtime:
         save_record(self.paths, record)
         self.index.upsert(record)
         self.bus.run(record.ticket, record.seq)
+        return summarize(record)
+
+    def _merge_failure_text(self, number: int) -> str | None:
+        """The text of the ticket's failed merge stage (its detail and its failed steps), None when the last merge did
+        not fail."""
+        from .. import merge_manager  # local: merge_manager -> board -> this module
+
+        if merge_manager.merge_states(self.engine).get(number) not in ("merge_failed", "sha_mismatch"):
+            return None
+        rec = merge_manager.stage_records(self.engine).get(number)
+        if not rec:
+            return None
+        lines = [str(rec["detail"])] if rec.get("detail") else []
+        for st in rec.get("steps") or []:
+            if isinstance(st, dict) and st.get("status") == "failed":
+                lines.append(f"- {st.get('name', 'step')}: {st.get('detail') or 'failed'}")
+        text = "\n".join(lines)
+        return text[:4096] if text else None
+
+    async def send_back(self, number: int, note: str) -> RunSummary:
+        """Send a finished run back to the Coder: a `feedback` run on the same branch and PR (nothing is reset or closed)
+        that carries the owner's `note` (and the failed merge stage's text). Raises LookupError (no runs), MoveRefused
+        (`no_finished_run`, `run_active`, `merge_running`, `pr_not_open`) or WorkflowInactive."""
+        latest = self.index.latest_for_issue(number)
+        if latest is None:
+            raise LookupError(f"Issue #{number} has no runs")
+        if latest.status in ACTIVE_STATUSES or self.index.active_review(number) is not None:
+            raise MoveRefused("run_active", f"#{number} has a run in progress; wait for it to finish")
+        if self.merge_stage_active(number):
+            raise MoveRefused("merge_running", f"The merge stage of #{number} is running; wait for it to finish")
+        if latest.status != "succeeded" or latest.kind in ("explore", "verify") or latest.pr is None:
+            raise MoveRefused(
+                "no_finished_run", f"#{number} has no finished run with a pull request to send back",
+            )
+        hub = self.ports.github
+        if hub is None:
+            raise MoveRefused("no_finished_run", "There is no GitHub repo to send the pull request back on")
+        branch = latest.branch or issue_branch(number)
+        try:
+            pr = await asyncio.to_thread(hub.find_pr, branch)
+        except Exception as exc:  # noqa: BLE001
+            raise MoveRefused("pr_not_open", f"Could not check the pull request of #{number}: {exc}") from exc
+        if pr is None or pr.state != "open":
+            raise MoveRefused("pr_not_open", f"The pull request of #{number} is not open (merged or closed)")
+        workflow_id = latest.workflow_id
+        if not workflow_id:
+            raise MoveRefused("no_finished_run", f"The latest run of #{number} has no workflow")
+        self.load_active(workflow_id)  # WorkflowNotFound / WorkflowInactive
+        if self._external is not None:
+            write_request(self.paths, "send_back", number=number, payload={"note": note})
+            queued = latest.model_copy(update={
+                "seq": self.paths.next_seq(str(number)), "kind": "feedback", "status": "queued", "error": None, "steps": [],
+            })
+            return summarize(queued)
+        failure_text = self._merge_failure_text(number)
+        viewer = await asyncio.to_thread(hub.repo)
+        feedback = FeedbackRef(
+            kind="sendback", pr_number=pr.number, review_id=0, reviewer=viewer.viewer_login or "owner",
+            submitted_at=now_iso(), note=note, failure_text=failure_text,
+        )
+        async with self.issue_guard(number):
+            issue = await self._fresh_issue(number)
+            # Re-check with no await before create_run: the awaits above let a second submit get this far.
+            current = self.index.latest_for_issue(number)
+            if (current is None or current.status in ACTIVE_STATUSES or self.index.active_review(number) is not None
+                    or current.seq != latest.seq):
+                raise MoveRefused("run_active", f"#{number} has a run in progress; wait for it to finish")
+            if self.merge_stage_active(number):
+                raise MoveRefused("merge_running", f"The merge stage of #{number} is running; wait for it to finish")
+            record = self.create_run("feedback", str(number), issue, workflow_id=workflow_id, feedback=feedback)
+            with Session(self.engine) as s:
+                row = s.get(IssueRow, number)
+                claimed = row is None or row.workflow_id == workflow_id
+            if not claimed:
+                self._set_claim(number, workflow_id)
+        body = "<!-- mifal:send-back -->\nSent back to the Coder: " + note.replace("<!--", "<! --")
+        try:
+            await asyncio.to_thread(hub.create_comment, pr.number, body)
+        except Exception as exc:  # noqa: BLE001 - the run exists; the PR just misses the explanation
+            log.warning("could not post the send-back note on PR #%s: %s", pr.number, exc)
         return summarize(record)
 
     async def _fresh_issue(self, number: int) -> GhIssueDetail:

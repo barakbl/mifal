@@ -1297,6 +1297,11 @@ class RunExecutor:
                 conflict_files=list(self._conflict_files or []),
                 base=self.record.base_branch or "the base branch",
             )
+        if fb.kind == "sendback":
+            return FeedbackBrief(
+                review_body=fb.note or "", reviewer=fb.reviewer, comments=[], base=self.record.base_branch or "",
+                note=fb.note or "", failure_text=fb.failure_text,
+            )
         if fb.kind == "checks":
             return FeedbackBrief(review_body="", reviewer=fb.reviewer, comments=[], base=self.record.base_branch or "",
                                  checks_text=fb.ci_text or "_(the failing tests are missing: see the CI run)_")

@@ -63,6 +63,18 @@ describe('Retry merge on the card', () => {
     expect(screen.queryByTestId('retry-merge-7')).not.toBeInTheDocument()
   })
 
+  it('has Send back to Coder next to it, which asks for that task and is disabled with a reason while a run is active', async () => {
+    const runAction = renderCard(card(7, 'done', { run: finished(), merge_state: 'merge_failed', merge_detail: 'Merge failed.' }))
+    await userEvent.click(screen.getByTestId('send-back-7'))
+    expect(runAction).toHaveBeenCalledWith('send_back', 7)
+  })
+
+  it('disables Send back to Coder with the reason when the PR is closed', () => {
+    renderCard(card(7, 'done', { run: finished(), merge_state: 'merge_failed', state: 'closed' }))
+    expect(screen.getByTestId('send-back-7')).toBeDisabled()
+    expect(screen.getByTestId('send-back-reason-7')).toHaveTextContent('merged or closed')
+  })
+
   it('is also an action of the overflow menu, only for a failed merge', () => {
     const col = column('done', 'Done', 'done')
     expect(availableActions(card(7, 'done', { run: finished(), merge_state: 'merge_failed' }), col, { merge: true })).toContain('retry_merge')

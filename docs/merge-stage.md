@@ -146,6 +146,15 @@ steps use the same wording; the comment names the PR that moved main.
   whose PR the stage merges has a Merge section with every stage of that PR, also failed and retried ones
   (`RunDetail.merge_stages`; `GET /runs/{ticket}/{seq}/merge/{n}/resolve/{k}/trace` and `.../fix/{k}/trace` serve a round's trace).
 
+## After a failed merge
+
+When a stage fails and a plain retry would fail the same way (for example the tests failed after a rebase), do not reset
+and redo the run. Use **Send back to Coder** (on the card next to Retry merge, in the card's menu, or on the run page):
+write what should change (the dialog starts the note with the failure summary). mifal starts a `feedback` run on the same
+branch and PR; its Coder gets your note and the failed stage's text (its detail and failed steps), fixes it with new
+commits, and the checks and reviewers run again. The review mark is withdrawn when it pushes, so mark the PR reviewed
+again, then merge. See `docs/workflows.md` (feedback runs).
+
 ## Retries
 
 A failed stage on a PR head is started again only when something changed, or when a person asks for it (it would

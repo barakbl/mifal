@@ -291,6 +291,13 @@ def test_filters(client, two):
     assert lane3["runs"][0]["feedback_kind"] == "review" and lane3["runs"][0]["kind"] == "feedback"
 
 
+def test_a_sent_back_run_is_on_the_dashboard(client, two):
+    a, _ = two
+    mk(a, "5", 1, "succeeded", t(9), t(9, 13), feedback="sendback", kind="feedback", title="Fifth")
+    lane = next(l for l in dash(client)["lanes"] if l["key"] == "test:5")
+    assert lane["runs"][0]["feedback_kind"] == "sendback" and lane["runs"][0]["kind"] == "feedback"
+
+
 def test_reason_filter_keeps_only_failed_runs_with_that_reason(client, two):
     a, _ = two
     mk(a, "1", 1, "failed", t(9), t(9, 13), error="step_error")

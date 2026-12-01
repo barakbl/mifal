@@ -267,13 +267,32 @@ class FeedbackRef(BaseModel):
     #: `verify`: Prod verify failed on the merged change (docs/prod.md), `verify_seq` is the failed verify run
     #: `checks`: a CI test the PR touches failed even after its in-job retry (docs/merge-stage.md), `ci_text` has the ids
     #: and the log excerpt
-    kind: Literal["review", "conflict", "verify", "checks"] = "review"
+    #: `sendback`: the owner sent a finished run back to the Coder with a note (docs/workflows.md); `note` is the
+    #: owner's text and `failure_text` the failed merge stage's text, when there was one
+    kind: Literal["review", "conflict", "verify", "checks", "sendback"] = "review"
     pr_number: int
     review_id: int
     reviewer: str
     submitted_at: str
     verify_seq: int | None = None
     ci_text: str | None = None
+    note: str | None = None
+    failure_text: str | None = None
+
+
+SEND_BACK_NOTE_MAX = 5000
+
+
+class SendBackRequest(BaseModel):
+    note: str
+
+    @field_validator("note")
+    @classmethod
+    def _note_length(cls, v: str) -> str:
+        v = v.strip()
+        if not 1 <= len(v) <= SEND_BACK_NOTE_MAX:
+            raise ValueError(f"The note must be 1 to {SEND_BACK_NOTE_MAX} characters")
+        return v
 
 
 FollowUpImpact = Literal["high", "medium", "low"]
@@ -2548,7 +2567,7 @@ class DashPr(BaseModel):
 class DashRun(BaseModel):
     seq: int
     kind: RunKind
-    feedback_kind: Literal["review", "conflict", "verify", "checks"] | None = None
+    feedback_kind: Literal["review", "conflict", "verify", "checks", "sendback"] | None = None
     status: RunStatus
     created_at: str
     started_at: str | None = None

@@ -1,5 +1,5 @@
 // Pure board logic: grouping, filtering, drag rules, optimistic updates. No React.
-import type { BlockerRef, Board, BoardCard, BoardColumn } from '@/lib/api/types'
+import type { BlockerRef, Board, BoardCard, BoardColumn, CardRun } from '@/lib/api/types'
 
 export const BACKLOG = 'backlog'
 export const READY = 'ready'
@@ -107,7 +107,7 @@ export function filterOptions(cards: BoardCard[]): { labels: string[]; assignees
 
 export type CardAction =
   | 'send_ready' | 'move_backlog' | 'move_workflow' | 'cancel_run' | 'retry_scratch' | 'resume' | 'open_github' | 'open_run'
-  | 'open_pr' | 'answer' | 'rerun_reviews' | 'mark_reviewed' | 'unmark_reviewed' | 'close_failed' | 'retry_merge'
+  | 'open_pr' | 'answer' | 'rerun_reviews' | 'mark_reviewed' | 'unmark_reviewed' | 'close_failed' | 'retry_merge' | 'send_back'
 
 /** The quick "Mark reviewed" button: a finished, open PR nobody marked yet. Not for a merged PR, and not for a
  * conflicting one (it must be fixed before a review means anything). The board does not know the risk rule. */
@@ -115,6 +115,25 @@ export function canMarkReviewed(card: BoardCard): boolean {
   return !!card.run?.pr && card.run.status === 'succeeded' && card.run.kind !== 'explore' && card.state !== 'closed'
     && !card.merge_reviewed && card.merge_state !== 'merged' && card.merge_state !== 'conflict'
     && card.merge_state !== 'resolving'
+}
+
+/**
+ * Why "Send back to Coder" is not possible for this task (a short reason), or null when it is. The server stays
+ * authoritative: it answers 409 with its own reason for anything this cannot see.
+ */
+export function sendBackBlock(
+  card: Pick<BoardCard, 'state' | 'merge_state'> & { run: Pick<CardRun, 'status' | 'kind' | 'pr'> | null },
+): string | null {
+  const run = card.run
+  if (run && ['queued', 'running', 'waiting', 'interrupted'].includes(run.status)) return 'A run is in progress'
+  if (card.merge_state === 'merging') return 'A merge is running'
+  if (!run || !run.pr || run.status !== 'succeeded' || run.kind === 'explore' || run.kind === 'verify') {
+    return 'No finished run with an open PR'
+  }
+  if (card.state === 'closed' || card.merge_state === 'merged' || run.pr.state === 'merged' || run.pr.state === 'closed') {
+    return 'The PR is merged or closed'
+  }
+  return null
 }
 
 /** Actions that make sense for a card in its current state (menu + keyboard). */
@@ -145,6 +164,10 @@ export function availableActions(card: BoardCard, column: BoardColumn | undefine
   // an open PR can have its reviews redone without a new plan or code (not while a run is going, nor for failed work)
   if (card.run?.pr && (card.run.status === 'succeeded' || card.run.status === 'waiting') && card.run.kind !== 'explore' && card.state !== 'closed' && kind !== 'failed' && kind !== 'backlog') {
     out.push('rerun_reviews')
+  }
+  // a task with a PR can be sent back to the Coder with a note (disabled with the reason when it cannot)
+  if (card.run?.pr && card.run.kind !== 'explore' && kind !== 'failed' && kind !== 'backlog' && card.state !== 'closed') {
+    out.push('send_back')
   }
   // a finished task with an open PR: a person can mark it reviewed for the merge manager (when it is on)
   if (opts.merge && card.run?.pr && card.run.status === 'succeeded' && card.run.kind !== 'explore' && card.state !== 'closed' && card.merge_state !== 'merged') {

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   BookOpenIcon, ChevronDownIcon, CircleAlertIcon, ClockIcon, CoinsIcon, ExternalLinkIcon, FolderIcon, GitBranchIcon, GitPullRequestIcon,
-  HourglassIcon, InfoIcon, MessageSquareReplyIcon, PlayIcon, RotateCcwIcon, ScanSearchIcon, SquareIcon, StepForwardIcon, TimerIcon,
+  HourglassIcon, InfoIcon, MessageSquareReplyIcon, PlayIcon, RotateCcwIcon, ScanSearchIcon, SendIcon, SquareIcon, StepForwardIcon, TimerIcon,
 } from 'lucide-react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
@@ -28,6 +28,8 @@ import { repoPath, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { copyText, CopyButton, Tip } from './common'
 import { RerunReviewsDialog } from './RerunReviewsDialog'
+import { SendBackDialog } from './SendBackDialog'
+import { sendBackBlock } from '@/features/board/lib'
 import { RunVerify } from './RunVerify'
 import { describeError, estimateRerunCost, outcomeLine } from './lib/model'
 
@@ -98,6 +100,7 @@ export function RunHeader({
   const [confirmCancel, setConfirmCancel] = useState(false)
   const [answering, setAnswering] = useState(false)
   const [confirmRerun, setConfirmRerun] = useState(false)
+  const [sendingBack, setSendingBack] = useState(false)
   const [replacePr, setReplacePr] = useState<number | null>(null)
   const isIssue = r.kind !== 'explore' && /^\d+$/.test(r.ticket)
   const issueNo = isIssue ? Number(r.ticket) : null
@@ -130,11 +133,12 @@ export function RunHeader({
   })
   const canRerun = isIssue && !!r.pr && (r.status === 'succeeded' || r.status === 'waiting')
 
+  const canSendBack = isIssue && !!r.pr && r.status === 'succeeded'
   const wf = r.workflow_id
   const wfList = useQuery({ queryKey: qk.workflows(repo), queryFn: () => api.listWorkflows(repo), enabled: !!wf, staleTime: 10_000 })
   const typeMap = useTypeMap()
   const wfMeta = wfList.data?.find((w) => w.meta.id === wf)?.meta
-  const board = useQuery({ queryKey: qk.workflowBoard(repo, wf ?? ''), queryFn: () => api.getWorkflowBoard(repo, wf!), enabled: r.status === 'queued' && !!wf })
+  const board = useQuery({ queryKey: qk.workflowBoard(repo, wf ?? ''), queryFn: () => api.getWorkflowBoard(repo, wf!), enabled: (r.status === 'queued' || canSendBack) && !!wf })
   let position: number | null = null
   if (r.status === 'queued' && board.data && issueNo != null) {
     const mine = board.data.cards.find((c) => c.number === issueNo)
@@ -144,6 +148,8 @@ export function RunHeader({
     }
   }
 
+  const sendBackCard = canSendBack && issueNo != null ? board.data?.cards?.find((c) => c.number === issueNo) : undefined
+  const sendBackReason = !canSendBack ? null : sendBackCard ? sendBackBlock(sendBackCard) : sendBackBlock({ state: 'open', merge_state: null, run: r })
   const title = r.kind === 'explore' ? 'Explore repository' : (r.issue?.title ?? `Ticket ${r.ticket}`)
   const running = r.steps.filter((s) => s.status === 'running')
   const elapsed = live || r.status === 'waiting' ? runWorkMs(r, now) : (r.duration_ms ?? runWorkMs(r))
@@ -293,6 +299,15 @@ export function RunHeader({
             <ScanSearchIcon />Rerun reviews
           </Button>
         )}
+        {canSendBack && (
+          <Button
+            size="sm" variant="outline" data-testid="run-send-back" className="max-md:h-11" disabled={!!sendBackReason}
+            title={sendBackReason ?? undefined} aria-describedby={sendBackReason ? 'run-send-back-reason' : undefined}
+            onClick={() => setSendingBack(true)}
+          >
+            <SendIcon />Send back to Coder
+          </Button>
+        )}
         {terminal && isIssue && (
           <>
             <Button size="sm" variant="outline" onClick={() => retry.mutate({ mode: 'scratch' })} disabled={retry.isPending}>
@@ -331,6 +346,18 @@ export function RunHeader({
           title={r.issue?.title}
         />
       )}
+
+      {sendBackReason && (
+        <p id="run-send-back-reason" data-testid="run-send-back-reason" className="text-xs text-muted-foreground">
+          Send back to Coder is not available: {sendBackReason}.
+        </p>
+      )}
+      <SendBackDialog
+        number={sendingBack && issueNo != null ? issueNo : null}
+        pr={r.pr?.number ?? null}
+        onClose={() => setSendingBack(false)}
+        onSent={(run) => { refresh(); onSelectSeq(run.seq) }}
+      />
 
       {canRerun && (
         <RerunReviewsDialog

@@ -1,5 +1,5 @@
 import {
-  ArrowRightIcon, ArrowRightLeftIcon, ExternalLinkIcon, GitPullRequestIcon, InboxIcon, MessageSquareReplyIcon, MoreHorizontalIcon, PlayIcon, RotateCcwIcon,
+  ArrowRightIcon, ArrowRightLeftIcon, ExternalLinkIcon, GitPullRequestIcon, InboxIcon, MessageSquareReplyIcon, MoreHorizontalIcon, PlayIcon, RotateCcwIcon, SendIcon,
   CircleCheckBigIcon, GitMergeIcon, ScanSearchIcon, SquareArrowOutUpRightIcon, StepForwardIcon, Trash2Icon, XIcon, type LucideIcon,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -12,7 +12,7 @@ import { WorkflowTypeIcon } from '@/lib/workflow-style'
 import type { BoardCard, BoardColumn } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { useBoardCtx } from './context'
-import { availableActions, type CardAction } from './lib'
+import { availableActions, sendBackBlock, type CardAction } from './lib'
 
 export const ACTION_META: Record<CardAction, { label: string; icon: LucideIcon; destructive?: boolean }> = {
   answer: { label: 'Answer…', icon: MessageSquareReplyIcon },
@@ -24,6 +24,7 @@ export const ACTION_META: Record<CardAction, { label: string; icon: LucideIcon; 
   retry_scratch: { label: 'Retry from scratch', icon: RotateCcwIcon },
   resume: { label: 'Resume from failed step', icon: StepForwardIcon },
   retry_merge: { label: 'Retry merge', icon: GitMergeIcon },
+  send_back: { label: 'Send back to Coder…', icon: SendIcon },
   mark_reviewed: { label: 'Mark as reviewed', icon: CircleCheckBigIcon },
   unmark_reviewed: { label: 'Remove reviewed mark', icon: XIcon },
   close_failed: { label: 'Close task…', icon: Trash2Icon, destructive: true },
@@ -91,6 +92,15 @@ export function CardMenu({ card, column, className }: { card: BoardCard; column:
         {primary.map((a) => {
           if (a === 'move_workflow') return <MoveToWorkflow key={a} number={card.number} />
           const m = ACTION_META[a]
+          const blocked = a === 'send_back' ? sendBackBlock(card) : null
+          if (blocked) {
+            return (
+              <DropdownMenuItem key={a} disabled title={blocked} data-testid={`action-${a}`}>
+                <m.icon /> {m.label}
+                <span className="ml-auto text-xs text-muted-foreground" data-testid="action-send_back-reason">{blocked}</span>
+              </DropdownMenuItem>
+            )
+          }
           return (
             <DropdownMenuItem key={a} variant={m.destructive ? 'destructive' : 'default'} data-testid={`action-${a}`} onClick={() => runAction(a, card.number)}>
               <m.icon /> {m.label}
