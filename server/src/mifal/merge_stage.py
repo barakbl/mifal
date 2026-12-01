@@ -26,7 +26,9 @@ and once by the minute tick after the checks turned green (`merge_manager._retry
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import os
 import re
 import time
 from datetime import datetime, timezone
@@ -170,6 +172,7 @@ class MergeStage:
         self.viewer: str | None = None
         self.moved_by: str | None = None  # who moved main the last time ("#184" or a short sha)
         self._rebase_inputs: tuple[str, str, list[str]] | None = None  # old base, new base, files that conflicted
+        self._own_from = self._own_branch = ""  # what the current rebase started from (see _record_own)
         self.rebasing = False  # a rebase is in progress in the worktree (to abort it when cancelled)
         self.ci: dict[str, Any] | None = None  # the failing tests of the CI run: ids, job, run URL, log excerpt, triage
         self.rerun_at: float | None = None  # when the failed jobs were last rerun (monotonic)
@@ -429,8 +432,18 @@ class MergeStage:
             except StageFailed:
                 log.info("merge: could not fast-forward %s", branch)
             local, remote = await self._git(git.rev_parse, "HEAD", wt), await self._git(git.rev_parse, f"origin/{branch}")
+            dropped = ""
             if local != remote:
-                raise StageFailed("error", f"The local branch {branch} differs from the PR on GitHub. Resolve it by hand.")
+                if not self._is_own_rebase(branch, remote, local):
+                    raise StageFailed("error", f"The local branch {branch} differs from the PR on GitHub. Resolve it by hand.")
+                # An earlier stage rebased this branch and was stopped before the push: its commits are only local.
+                await self._keep_replaced(local)
+                await self._git(git.reset_hard, wt, remote)
+                dropped = f"Dropped an unpushed rebase of this stage ({local[:7]}); starting again from origin/{branch}. "
+                self._step(rebase_step, "running", dropped)
+                local = remote
+            self._clear_own()
+            self._own_from, self._own_branch = remote, branch
             old_base = await self._git(git.merge_base, "HEAD", f"origin/{base}", wt)
             new_base = await self._git(git.rev_parse, f"origin/{base}")
             self.rebasing = True
@@ -457,8 +470,10 @@ class MergeStage:
                 await self._abort_rebase()
                 raise
         self.rebasing = False
+        rebased = await self._git(git.rev_parse, "HEAD", wt)
+        self._record_own(rebased)
         self._rebase_inputs = (old_base, new_base, sorted(all_conflicted))
-        self._step(rebase_step, "succeeded", f"Rebased onto {base}.")
+        self._step(rebase_step, "succeeded", f"{dropped}Rebased onto {base} as {rebased[:7]}.")
         fixed: list[str] | None = None  # the files the Coder changed to make the tests pass again
         merged: list[tuple[str, int, str]] = []
         try:
@@ -480,6 +495,7 @@ class MergeStage:
                 log.warning("merge: could not reset %s to %s: %s", branch, local, exc)
             raise
         new_head = await self._git(git.rev_parse, "HEAD", wt)
+        self._clear_own()  # the commits are on GitHub now
         self.pushed_at = time.monotonic()
         self.pushed_head = new_head
         self.own_heads.add(new_head)
@@ -494,6 +510,51 @@ class MergeStage:
         self._step(f"Push{suffix}", "succeeded", f"Pushed {new_head[:7]}.")
         if fixed is not None:
             await self._comment_fix(fixed, merged)
+
+    # The proof that unpushed local commits are this stage's own rebase: `merge/own-rebase.json` holds the PR head the
+    # rebase started from and every head the stage made on top of it (the rebase, then each Fix commit).
+    @property
+    def _own_path(self) -> Path:
+        return self.dir / "own-rebase.json"
+
+    def _load_own(self) -> dict[str, Any] | None:
+        try:
+            data = json.loads(self._own_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return data if isinstance(data, dict) else None
+
+    def _is_own_rebase(self, branch: str, remote: str, local: str) -> bool:
+        rec = self._load_own()
+        return bool(rec and rec.get("branch") == branch and rec.get("from") == remote
+                    and isinstance(rec.get("shas"), list) and local in rec["shas"])
+
+    def _record_own(self, sha: str) -> None:
+        rec = {"branch": self._own_branch, "from": self._own_from,
+               "shas": [*((self._load_own() or {}).get("shas") or []), sha]}
+        tmp = self._own_path.with_name(".own-rebase.json.tmp")
+        try:
+            self.dir.mkdir(parents=True, exist_ok=True)
+            tmp.write_text(json.dumps(rec, indent=2), encoding="utf-8")
+            os.replace(tmp, self._own_path)
+        except OSError as exc:
+            log.warning("merge: could not write %s: %s", self._own_path, exc)
+
+    def _clear_own(self) -> None:
+        try:
+            self._own_path.unlink(missing_ok=True)
+        except OSError as exc:
+            log.warning("merge: could not remove %s: %s", self._own_path, exc)
+
+    async def _keep_replaced(self, sha: str) -> None:
+        """Keep the dropped commit reachable under refs/mifal/replaced/ (best effort)."""
+        keep = getattr(self.git, "keep_ref", None)
+        if keep is None:
+            return
+        try:
+            await asyncio.to_thread(keep, f"refs/mifal/replaced/{self.req.number}-{sha[:7]}", sha)
+        except GitError as exc:
+            log.warning("merge: could not keep %s: %s", sha, exc)
 
     async def _abort_rebase(self) -> None:
         try:
@@ -638,6 +699,7 @@ class MergeStage:
             try:
                 await self._fix_round(round_no, suffix, base, output, context)
                 await self._git(git.commit_all, wt, "Fix tests after rebase (mifal merge stage)")
+                self._record_own(await self._git(git.rev_parse, "HEAD", wt))
             except StageFailed:
                 self._step(step, "failed", "The Coder could not fix the tests.")
                 raise

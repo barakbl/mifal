@@ -117,6 +117,10 @@ class GitCli:
         self._run(["update-ref", ref, sha])
         self._run(["push", "origin", f"{sha}:{ref}"])
 
+    def keep_ref(self, ref: str, sha: str) -> None:
+        """Keep `sha` reachable at the local `ref` (no push)."""
+        self._run(["update-ref", ref, sha])
+
     def remote_branch_exists(self, branch: str) -> bool:
         return bool(self._out(["ls-remote", "--heads", "origin", branch]).strip())
 

@@ -1096,3 +1096,148 @@ def test_an_old_own_head_fails_once_the_grace_has_passed(live, moving, monkeypat
 
     detail = stage(live, 417)["detail"]
     assert f"saw {heads[0][:7]}" in detail and f"expected {heads[1][:7]}" in detail
+
+
+# ---- a restart after the rebase, before the push (#268) ---------------------------------------------------------
+
+
+def restart_in_tests(live, monkeypatch, actions: list) -> list[str]:
+    """The targeted tests act in turn: an int is an exit code, "stop" is the server stopping mid-run (the task is
+    cancelled before the push). Afterwards they exit 0. Returns the commands run."""
+    ran: list[str] = []
+
+    async def shell(command, *, cwd, env, timeout_s, cap=0):
+        ran.append(command)
+        action = actions.pop(0) if actions else 0
+        if action == "stop":
+            raise asyncio.CancelledError
+        return ShellResult(action, "FAILED tests/test_move_rules.py::test_x" if action else "1 passed")
+
+    monkeypatch.setattr(merge_stage, "run_shell", shell)
+    return ran
+
+
+def restart(live) -> None:
+    """The server comes back: the stage that was running is marked failed ("Retry after restart")."""
+    ctx = ctx_of(live)
+    merge_manager.interrupt_stages(ctx.engine, ctx.runtime.paths)
+
+
+def run_until_stopped(live, number: int) -> str:
+    """Press Merge, let the stage stop mid-tests, restart; returns the unpushed rebased head left in the worktree."""
+    merge_started(live, number)
+    wait_for_stages(live)
+    restart(live)
+    wt = ctx_of(live).runtime.paths.worktree(str(number))
+    assert git(wt, "rev-parse", "HEAD") != git(wt, "rev-parse", f"origin/mifal/issue-{number}")
+    return git(wt, "rev-parse", "HEAD")
+
+
+def assert_dropped_and_kept(live, number: int, old: str) -> None:
+    wt = ctx_of(live).runtime.paths.worktree(str(number))
+    details = " ".join(s["detail"] for s in stage(live, number)["steps"])
+    assert f"Dropped an unpushed rebase of this stage ({old[:7]})" in details
+    assert git(wt, "rev-parse", f"refs/mifal/replaced/{number}-{old[:7]}") == old
+    assert not (ctx_of(live).runtime.paths.merge_dir(str(number)) / "own-rebase.json").exists()  # pushed: cleared
+
+
+def test_a_restart_during_the_tests_after_a_clean_rebase_is_retried_without_a_person(live, moving, stage_env, monkeypatch):
+    _, _, pushes = stage_env
+    restart_in_tests(live, monkeypatch, ["stop"])
+    pr, _ = landed_pr(live, 420)
+    set_resolver(live, Fixer())
+
+    old = run_until_stopped(live, 420)
+    assert pushes == []
+    assert merge(live, 420) == {420: "merged"}
+
+    assert len(pushes) == 1 and state_of(live, pr) == "merged"
+    assert_dropped_and_kept(live, 420, old)
+
+
+def test_a_restart_during_the_tests_after_a_coder_conflict_round_is_retried(live, stage_env, monkeypatch):
+    _, _, pushes = stage_env
+    restart_in_tests(live, monkeypatch, ["stop"])
+    pr = conflicting_pr(live, 421)
+    set_resolver(live, Resolver("# demo\nfrom main\nfrom the branch\n"))
+
+    old = run_until_stopped(live, 421)
+    assert merge(live, 421) == {421: "merged"}
+
+    assert len(pushes) == 1 and state_of(live, pr) == "merged"
+    assert_dropped_and_kept(live, 421, old)
+
+
+def test_a_restart_after_a_fix_commit_is_retried_and_the_fix_head_is_the_one_dropped(live, moving, stage_env, monkeypatch):
+    _, _, pushes = stage_env
+    restart_in_tests(live, monkeypatch, [1, "stop"])  # the tests fail, the Coder fixes, the server stops in the re-run
+    pr, _ = landed_pr(live, 422)
+    set_resolver(live, Fixer())
+
+    old = run_until_stopped(live, 422)
+    wt = ctx_of(live).runtime.paths.worktree("422")
+    assert git(wt, "log", "-1", "--format=%s", old) == "Fix tests after rebase (mifal merge stage)"
+    assert merge(live, 422) == {422: "merged"}
+
+    assert len(pushes) == 1 and state_of(live, pr) == "merged"
+    assert_dropped_and_kept(live, 422, old)
+
+
+@pytest.fixture
+def stopped(live, stage_env, monkeypatch):
+    """A conflicting PR whose first stage rebased and stopped in the tests; yields (number, worktree, rebased head)."""
+    restart_in_tests(live, monkeypatch, ["stop"])
+    conflicting_pr(live, 424)
+    set_resolver(live, Resolver("# demo\nfrom main\nfrom the branch\n"))
+    old = run_until_stopped(live, 424)
+    return 424, ctx_of(live).runtime.paths.worktree("424"), old
+
+
+def commit_by_hand(wt: Path) -> str:
+    (wt / "mine.txt").write_text("hand work\n")
+    git(wt, "add", "mine.txt")
+    git(wt, "commit", "-q", "-m", "by hand")
+    return git(wt, "rev-parse", "HEAD")
+
+
+def test_a_local_commit_the_stage_did_not_make_still_fails_and_is_kept(live, stage_env):
+    pr = conflicting_pr(live, 423)
+    ctx = ctx_of(live)
+    git(ctx.project.root, "fetch", "-q", "origin")
+    wt = ctx.runtime.paths.worktree("423")
+    ctx.runtime.ports.git.ensure_worktree(wt, "mifal/issue-423", "origin/main", False)
+    mine = commit_by_hand(wt)  # no stage rebased anything: there is no record
+
+    assert merge(live, 423) == {423: "merge_failed"}
+
+    assert "differs from the PR on GitHub. Resolve it by hand." in stage(live, 423)["detail"]
+    assert git(wt, "rev-parse", "HEAD") == mine and state_of(live, pr) == "open"
+
+
+def test_a_foreign_commit_on_top_of_the_recorded_rebase_still_fails_and_is_kept(live, stopped):
+    number, wt, old = stopped
+    mine = commit_by_hand(wt)
+
+    assert merge(live, number) == {number: "merge_failed"}
+
+    assert "differs from the PR on GitHub. Resolve it by hand." in stage(live, number)["detail"]
+    assert git(wt, "rev-parse", "HEAD") == mine
+    git(wt, "merge-base", "--is-ancestor", old, mine)  # the stage's own commit is still under it
+
+
+def test_a_pr_head_that_moved_after_the_rebase_makes_the_record_stale_and_still_fails(live, stopped):
+    number, wt, old = stopped
+    root = ctx_of(live).project.root
+    branch = f"mifal/issue-{number}"
+    git(root, "fetch", "-q", "origin")
+    git(root, "checkout", "-q", "--detach", f"origin/{branch}")  # the branch itself is held by the stage's worktree
+    (root / "other.txt").write_text("a person updated it\n")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "by a person")
+    git(root, "push", "-q", "origin", f"HEAD:refs/heads/{branch}")
+    git(root, "checkout", "-q", "main")
+
+    assert merge(live, number) == {number: "merge_failed"}
+
+    assert "differs from the PR on GitHub. Resolve it by hand." in stage(live, number)["detail"]
+    assert git(wt, "rev-parse", "HEAD") == old

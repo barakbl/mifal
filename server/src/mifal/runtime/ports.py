@@ -344,6 +344,10 @@ class Git(Protocol):
         """Keep `sha` at `ref` locally and on origin (a new ref, so no force)."""
         ...
 
+    def keep_ref(self, ref: str, sha: str) -> None:
+        """Keep `sha` reachable at the local `ref` (a new ref; nothing is pushed)."""
+        ...
+
     def remote_branch_exists(self, branch: str) -> bool: ...
 
     def ensure_worktree(self, path: Path, branch: str, base_ref: str, reset: bool = False) -> None:
