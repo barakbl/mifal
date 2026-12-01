@@ -1,7 +1,7 @@
 import type { CheckResult } from './agents'
 import type { BaseHealth, MergeOutcomeKind } from './merge'
 import type { ProdVerifyMode, VerifyInfo } from './prod'
-import type { ReviewKind, Risk } from './review'
+import type { EffectiveRisk, ReviewKind, Risk } from './review'
 import type { IssueRef, PrRef, RunError, RunKind, RunStatus, StackHold, StepStatus, SubTicket, Verdict } from './runs'
 import type { RuntimeStatus } from './runtime'
 import type { NodeType } from './workflow'
@@ -78,6 +78,7 @@ export interface CardRun {
   pr: PrRef | null
   /** phase 5 */
   risk?: Risk | null
+  risk_effective?: EffectiveRisk | null
   review?: CardReview | null
   /** excluded from live elapsed time (started_at → now − waited_ms) */
   waited_ms?: number

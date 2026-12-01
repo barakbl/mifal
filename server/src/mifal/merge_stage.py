@@ -36,7 +36,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import flaky, merge_ci, merge_summary
+from . import flaky, merge_ci, merge_summary, risk_diff
 from . import merge_manager as mm
 from . import profile as repo_profile
 from .runtime import targeted_tests
@@ -45,7 +45,7 @@ from .runtime.ports import AgentRequest, GhPr, GitError, GitHubError, GitHubRate
 from .runtime.roles import denied_tools_for, step_limits, tools_for
 from .runtime.runindex import now_iso
 from .runtime.trace import TraceWriter
-from .schemas import MergeOutcome, TokenUsage
+from .schemas import MergeOutcome, Risk, TokenUsage
 from .settings import load_settings
 
 log = logging.getLogger("mifal.merge")
@@ -169,6 +169,7 @@ class MergeStage:
         self.behind_only = False  # the rebase in progress is only for "behind" (GitHub says the PR is clean)
         self.updated = False  # this stage updated its branch: it keeps the board's merge turn until it merges or fails
         self.holds_turn = False
+        self.rescored = False  # the diff risk was scored again after a push with Coder changes
         self.viewer: str | None = None
         self.moved_by: str | None = None  # who moved main the last time ("#184" or a short sha)
         self._rebase_inputs: tuple[str, str, list[str]] | None = None  # old base, new base, files that conflicted
@@ -501,6 +502,8 @@ class MergeStage:
         self.own_heads.add(new_head)
         await asyncio.to_thread(mm.record_verified_sha, self.project, self.engine, self.req.number, self.req.run_seq,
                                 new_head)  # the rebased head passed the targeted tests: verify it again
+        if fixed is not None or rounds > 0:  # the Coder wrote part of this head: score the diff of the new head again
+            await self._rescore_diff(base, new_head)
         if mark_held and rounds == 0 and fixed is None:  # the person reviewed these commits; replaying them only moves them onto the base
             mm._write_mark(self.engine, self.req.number, {"pr": pr.number, "sha": new_head, "run": self.req.run_seq})
         elif mark_held:  # the Coder wrote part of this head: a person has not seen it
@@ -510,6 +513,23 @@ class MergeStage:
         self._step(f"Push{suffix}", "succeeded", f"Pushed {new_head[:7]}.")
         if fixed is not None:
             await self._comment_fix(fixed, merged)
+
+    async def _rescore_diff(self, base: str, new_head: str) -> None:
+        """The risk from the diff of `origin/<base>..new_head` (docs/merge-stage.md). Never fails the stage."""
+        git = self.git
+        try:
+            files = await asyncio.to_thread(risk_diff.facts_from_git, git, self.worktree, f"origin/{base}", new_head)
+            if files is None:
+                return
+            scored = await asyncio.to_thread(
+                mm.rescore_diff, self.project, self.engine, self.req.number, self.req.run_seq, files, new_head,
+                self.rt.ports.github)
+        except (GitError, OSError, ValueError) as exc:
+            log.warning("merge: could not score the diff risk of #%s: %s", self.req.number, exc)
+            return
+        if scored is not None:
+            self.rescored = True
+            log.info("merge: #%s diff risk %s after the push", self.req.number, scored.level)
 
     # The proof that unpushed local commits are this stage's own rebase: `merge/own-rebase.json` holds the PR head the
     # rebase started from and every head the stage made on top of it (the rebase, then each Fix commit).
@@ -899,7 +919,9 @@ class MergeStage:
                         await asyncio.sleep(mm._WAIT_INTERVAL_S)
                     continue
                 outcome, merged = await asyncio.to_thread(
-                    mm._decide, hub, self.engine, rules, req.number, req.pr, req.run_seq, req.level, req.author,
+                    mm._decide, hub, self.engine, rules, req.number, req.pr, req.run_seq,
+                    mm.current_level(self.project, self.engine, req.number, req.run_seq, Risk(level=req.level, note="")) if self.rescored else req.level,
+                    req.author,
                     self.project, self.rt.bus, expected_head=expected,
                     known_heads=[h for h in self.own_heads if h != expected])
                 if not self.updated:  # a stage that updated its branch keeps the turn until it merges or fails

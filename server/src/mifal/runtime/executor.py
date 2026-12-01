@@ -2145,6 +2145,7 @@ class RunExecutor:
         step.summary = first_line_summary(plan.plan_md)
         step.risk = plan.risk
         self.record.risk = plan.risk
+        self.record.migration = plan.migration
         await self._apply_labels(lambda held: on_risk(held, plan.risk.level))
         return _PLANNER_OUTCOMES[plan.next]
 
@@ -3019,9 +3020,15 @@ class RunExecutor:
         if isinstance(node, EndNode) and not node.deliver:
             self._finish_research(step)
             return
-        denv = DeliverEnv(paths=self.paths, git=self.env.ports.git, github=self.env.ports.github, emit=self._event)
+        from .. import merge_manager  # late: the merge manager imports the runtime
+
+        denv = DeliverEnv(paths=self.paths, git=self.env.ports.git, github=self.env.ports.github, emit=self._event,
+                          risk_rules=await asyncio.to_thread(merge_manager.get_risk_rules, self.env.engine))
         async with self.env.git_lock:
             result = await deliver(denv, r, r.issue.title)
+        if r.risk_diff is not None and denv.risk_rules is not None and denv.risk_rules.mode != "off":
+            from ..risk_diff import effective
+            await self._apply_labels(lambda held: on_risk(held, effective(r.risk, r.risk_diff).level))
         r.pr = result.pr or r.pr
         r.verified_sha = result.sha or r.verified_sha
         step.summary = result.summary

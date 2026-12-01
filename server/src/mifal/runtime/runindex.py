@@ -12,7 +12,8 @@ from sqlmodel import Session, col, delete, select
 from ..config import Project
 from ..db import RunRow, utcnow
 from ..ids import entry_id
-from ..schemas import RunEvent, RunRecord, RunSummary
+from ..risk_diff import effective_risk
+from ..schemas import DiffRisk, RunEvent, RunRecord, RunSummary
 from ..util import atomic_write, iso
 from .paths import STEP_JSON, RuntimePaths
 from .redact import project_redactor
@@ -110,7 +111,8 @@ def summarize(record: RunRecord) -> RunSummary:
         issue=record.issue, created_at=record.created_at,
         started_at=record.started_at, finished_at=record.finished_at, duration_ms=record.duration_ms,
         cost_usd=record.cost_usd, error=record.error, pr=record.pr, current=[s.node_name for s in running],
-        risk=record.risk, waiting_step=record.waiting_step, waited_ms=record.waited_ms, verify=record.verify,
+        risk=record.risk, risk_diff=record.risk_diff, risk_effective=effective_risk(record.risk, record.risk_diff),
+        waiting_step=record.waiting_step, waited_ms=record.waited_ms, verify=record.verify,
         stack_on=record.stack_on, stack_hold=record.stack_hold,
     )
 
@@ -125,6 +127,7 @@ def _row(record: RunRecord) -> RunRow:
         pr_number=record.pr.number if record.pr else None, pr_url=record.pr.url if record.pr else None,
         branch=record.branch, current_json=json.dumps(record.active),
         risk_json=record.risk.model_dump_json() if record.risk else None,
+        risk_diff_json=record.risk_diff.model_dump_json() if record.risk_diff else None,
         tokens_input=record.tokens.input, tokens_output=record.tokens.output,
         tokens_cache_read=record.tokens.cache_read, tokens_cache_write=record.tokens.cache_write,
         billing=record.billing, workflow_version=record.workflow_version,
@@ -201,6 +204,16 @@ class RunIndex:
         record.verified_sha = sha
         save_record(self.paths, record)
         self.upsert(record)
+
+    def set_diff_risk(self, ticket: str, seq: int, diff_risk: DiffRisk, labels: list[str] | None = None) -> RunRecord:
+        """Store a new risk from the diff on the run (after the merge stage pushed a commit with Coder changes)."""
+        record = self.load(ticket, seq)
+        record.risk_diff = diff_risk
+        if labels is not None:
+            record.labels = labels
+        save_record(self.paths, record)
+        self.upsert(record)
+        return record
 
     def remove_ticket(self, ticket: str) -> None:
         """Forget every run of the ticket (the files are the caller's to delete)."""

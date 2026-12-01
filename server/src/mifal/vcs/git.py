@@ -332,8 +332,25 @@ class GitCli:
             stats.append((name, int(added) if added.isdigit() else 0, int(deleted) if deleted.isdigit() else 0))
         return stats
 
+    def diff_numstat_exact(self, worktree: Path, base: str, head: str = "HEAD") -> list[tuple[str, int, int]]:
+        """Like `diff_stat`, but without rename detection and with NUL-separated, unquoted paths, so a path rule
+        sees the real new path of every file (a move into `.github/workflows/` is an add there)."""
+        out = self._run(["diff", "--numstat", "--no-renames", "-z", f"{base}..{head}"], cwd=worktree).stdout
+        stats: list[tuple[str, int, int]] = []
+        for rec in out.split("\0"):
+            parts = rec.split("\t", 2)
+            if len(parts) != 3 or not parts[2]:
+                continue
+            added, deleted, name = parts
+            stats.append((name, int(added) if added.isdigit() else 0, int(deleted) if deleted.isdigit() else 0))
+        return stats
+
     def changed_between(self, worktree: Path, base: str, head: str) -> list[str]:
         out = self._run(["diff", "--name-only", "--no-renames", "-z", f"{base}..{head}"], cwd=worktree).stdout
+        return [f for f in out.split("\0") if f]
+
+    def deleted_between(self, worktree: Path, base: str, head: str) -> list[str]:
+        out = self._run(["diff", "--name-only", "--no-renames", "--diff-filter=D", "-z", f"{base}..{head}"], cwd=worktree).stdout
         return [f for f in out.split("\0") if f]
 
     def diff_patch(self, worktree: Path, base: str, head: str = "HEAD") -> str:

@@ -722,7 +722,7 @@ class Hub:
             run_rows = s.exec(
                 select(
                     RunRow.issue_number, RunRow.seq, RunRow.status, RunRow.pr_number, RunRow.workflow_id,
-                    RunRow.started_at, RunRow.risk_json,
+                    RunRow.started_at, RunRow.risk_json, RunRow.risk_diff_json,
                 ).where(
                     col(RunRow.issue_number).is_not(None), RunRow.kind != "verify"  # after the merge: not a task state
                 )
@@ -730,14 +730,14 @@ class Hub:
         # latest run per (issue, workflow); like the board, a claimed issue only counts runs of its own workflow
         # (or pre-workflow runs, workflow None): a run from before it was moved here is not this board's history
         latest_by: dict[tuple[int, str | None], tuple[int, str, int | None, str | None]] = {}
-        for number, seq, status, pr, wid, started_at, risk_json in run_rows:
+        for number, seq, status, pr, wid, started_at, risk_json, risk_diff_json in run_rows:
             if number is None:
                 continue
             key = (number, wid)
             if is_review_run(status, started_at):  # the board's Review column rule (waiting or continuing)
                 status = "waiting"
             if key not in latest_by or seq > latest_by[key][0]:
-                latest_by[key] = (seq, status, pr, risk_json)
+                latest_by[key] = (seq, status, pr, risk_json, risk_diff_json)
 
         def latest_of(number: int, claim: str) -> tuple[int, str, int | None, str | None] | None:
             runs = [r for r in (latest_by.get((number, claim)), latest_by.get((number, None))) if r is not None]
@@ -779,7 +779,7 @@ class Hub:
             elif run is not None:
                 if status == "succeeded":
                     if run[2] is not None and state == "open":
-                        bucket = attention_mod.classify_open_pr(merge_view, number, run[0], run[2], run[3], author, claim)
+                        bucket = attention_mod.classify_open_pr(merge_view, number, run[0], run[2], run[3], author, claim, run[4])
                         setattr(c, bucket, getattr(c, bucket) + 1)
                         c.in_review += 1
                     else:

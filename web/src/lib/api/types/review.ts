@@ -9,6 +9,11 @@ export type PlannerNext = 'code' | 'research' | 'ask' | 'deep'
 export type ReviewKind = 'questions' | 'verify' | 'approval' | 'environment' | 'ticket_changed' | 'overlap'
 export const MAX_PLANNER_QUESTIONS = 10
 export interface Risk { level: RiskLevel; note: string }
+/** the stricter of the Planner's level and the level from the diff, with the reason ("High: touches … The Planner said medium.") */
+export interface EffectiveRisk {
+  level: RiskLevel; planner_level: RiskLevel | null; diff_level: RiskLevel | null; reason: string
+  mode: 'off' | 'observe' | 'enforce'
+}
 export interface PlannerOutput {
   plan_md: string
   risk: Risk

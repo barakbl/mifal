@@ -1,6 +1,6 @@
 import type { BaselineRef, CheckKind, CheckSource, RepairRecord, RetroRecord, SetupRecord, StepFailureCategory, StepNodeType } from './knowledge'
 import type { VerifyInfo } from './prod'
-import type { ExploreResult, ResearchAgentRecord, Risk, StepReview } from './review'
+import type { EffectiveRisk, ExploreResult, ResearchAgentRecord, Risk, StepReview } from './review'
 import type { RuntimeLimits } from './runtime'
 import type { Effort, Outcome } from './workflow'
 
@@ -150,6 +150,7 @@ export interface RunRecord {
   active: string[]
   /** phase 5: latest planner risk; the User review step the run is parked at */
   risk?: Risk | null
+  risk_effective?: EffectiveRisk | null
   waiting_step?: string | null
   /** phase 5: finished waits at User reviews and the start of the current wait; duration_ms excludes both */
   waited_ms?: number

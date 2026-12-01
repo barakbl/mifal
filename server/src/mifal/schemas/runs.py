@@ -10,6 +10,7 @@ from .agents import Overlap, PlannerOutput, RepairOutput, ResearchItem, Risk, Ve
 from .checks import CheckRunResult, CheckSource, FailureCategory, StepFailureCategory
 from .common import AgentRole, BoardColumn, Effort, ProdVerifyMode, ProfileStatus, ReviewKind, RunKind, RunStatus, RuntimeState, StepStatus, TokenUsage, ValidationIssue, Verdict, WorkflowId
 from .merge import MergeStageRecord
+from .risk import DiffRisk, EffectiveRisk
 from .settings import RuntimeLimits
 from .stack import ReplacedPr, RunStack, StackHold
 from .workflow import CheckKind, Outcome, StepNodeType, WorkflowGraph, _map_factory_name
@@ -349,6 +350,9 @@ class RunRecord(BaseModel):
     pr: PrRef | None = None
     #: the commit the run delivered (and its checks and reviews ran on); the merge manager merges only this head
     verified_sha: str | None = None
+    #: risk from the diff (docs/merge-stage.md): scored on delivery and again after a merge-stage push with Coder changes
+    risk_diff: DiffRisk | None = None
+    migration: bool = False  # the Planner's migration flag, kept for the diff risk
     status_comment_id: int | None = None
     resume_of: RunRef | None = None
     feedback: FeedbackRef | None = None
@@ -437,6 +441,8 @@ class RunSummary(BaseModel):
     workflow_id: str | None = None
     workflow_version: int | None = None
     risk: Risk | None = None  # phase 5
+    risk_diff: DiffRisk | None = None  # risk from the diff
+    risk_effective: EffectiveRisk | None = None  # the stricter of the Planner's and the diff's, with the reason
     waiting_step: str | None = None  # phase 5
     waited_ms: int = 0  # phase 5: finished waits at User reviews (excluded from duration_ms)
     verify: VerifyInfo | None = None  # `verify` runs: the release and prod link

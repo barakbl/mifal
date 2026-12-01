@@ -16,7 +16,7 @@ from .. import board as board_mod
 from .. import checks, graph, templates
 from .. import home as home_mod
 from ..db import IssueRow
-from .. import base_health, merge_manager, prod_verify
+from .. import base_health, merge_manager, prod_verify, risk_preview
 from .. import settings as settings_mod
 from ..draft_chat import DraftChatError, run_draft_chat
 from ..grill import GrillError, run_finish, run_questions, run_research
@@ -28,6 +28,9 @@ from ..runtime.engine import ActivationFailed, WorkflowInactive
 from ..runtime.ports import GitHubError
 from ..runtime.status_comment import UMBRELLA_MARKER
 from ..schemas import (
+    RiskPreview,
+    RiskPreviewRequest,
+    RiskRules,
     BaseHealthOverride,
     MAX_NEW_ISSUE_TITLE,
     WORKFLOW_ID_PATTERN,
@@ -425,6 +428,24 @@ def put_merge_rules(workflow_id: WorkflowParam, body: MergeRules, request: Reque
     merge_manager.set_rules(ctx.engine, workflow_id, body)
     gh = ctx.runtime.ports.github if ctx.runtime is not None else None
     return merge_manager.get_rules(ctx.engine, workflow_id, merge_manager.viewer_login(gh))
+
+
+@router.get("/risk-rules")
+def get_risk_rules(request: Request) -> RiskRules:
+    return merge_manager.get_risk_rules(ctx_of(request).engine)
+
+
+@router.put("/risk-rules")
+def put_risk_rules(body: RiskRules, request: Request) -> RiskRules:
+    return merge_manager.set_risk_rules(ctx_of(request).engine, body)
+
+
+@router.post("/risk-rules/preview")
+async def preview_risk_rules(body: RiskPreviewRequest, request: Request) -> RiskPreview:
+    """What the rules (saved or not) would have done to the merged PRs of the last 30 days."""
+    ctx = ctx_of(request)
+    adapter = ctx.runtime.ports.github if ctx.runtime is not None else None
+    return await asyncio.to_thread(risk_preview.build, ctx.project, ctx.engine, adapter, body.rules, body.refresh)
 
 
 def _prod_verify_settings(ctx: RepoContext, workflow_id: str) -> ProdVerifySettings:

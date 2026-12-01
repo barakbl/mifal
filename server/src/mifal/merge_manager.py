@@ -8,7 +8,9 @@ more to merge. Rules, review marks, the last outcome per task and the stage reco
 table (no migration).
 
 Trust boundary: the risk level comes from the planner agent, which reads the issue text, so a crafted issue can talk
-its way to `low`. A board that must never merge without a person sets every level to `review`.
+its way to `low`. The repo's risk rules score the diff too (`risk_diff.py`); in `enforce` mode the merge rules use the
+stricter of the two (`level_for`), in `observe` mode the diff risk is only shown. A board that must never merge without
+a person sets every level to `review`.
 
 A review mark is tied to the PR, the commit it was given on (`head_sha`) and the run that made the PR. New commits on
 the PR, a new run or a new PR make the mark stale: the manager then treats the task as unreviewed and drops the mark.
@@ -34,9 +36,11 @@ from . import prod_verify
 from .config import Project
 from .db import RunRow
 from .home import load_global_settings
+from . import risk_diff
+from .runtime import labels as risk_labels
 from .runtime.runindex import RunIndex, now_iso
 from .runtime.ports import GhCheck, GhPr, GitHub, GitHubError
-from .schemas import MergeOutcome, MergeRules, MergeRunResult, MergeStageRecord, ReplacedPr
+from .schemas import DiffFile, DiffRisk, MergeOutcome, MergeRules, MergeRunResult, MergeStageRecord, ReplacedPr, Risk, RiskRules
 from .settings import get_setting, set_setting
 
 if TYPE_CHECKING:
@@ -98,6 +102,85 @@ def run_lock(project: Project) -> threading.Lock:
 
 def rules_key(workflow_id: str) -> str:
     return f"merge_rules:{workflow_id}"
+
+
+RISK_RULES_KEY = "risk_rules"  # the repo's rules for the risk from the diff (`RiskRules`), one per repo
+
+
+def get_risk_rules(engine: Engine) -> RiskRules:
+    """The saved rules, or the defaults (mode observe) when none were saved or the saved ones are invalid."""
+    raw = get_setting(engine, RISK_RULES_KEY)
+    if isinstance(raw, dict):
+        try:
+            return RiskRules.model_validate(raw)
+        except ValueError:
+            log.warning("merge: invalid stored risk rules, using defaults")
+    return RiskRules()
+
+
+def set_risk_rules(engine: Engine, rules: RiskRules) -> RiskRules:
+    set_setting(engine, RISK_RULES_KEY, rules.model_dump(mode="json"))
+    return rules
+
+
+def level_for(engine: Engine, risk: Any, diff_risk: DiffRisk | None) -> str:
+    """The level the merge rules use for a run: the Planner's, or the stricter of both when the repo enforces."""
+    return risk_diff.merge_level(risk, diff_risk, get_risk_rules(engine).mode)
+
+
+def current_level(project: Project, engine: Engine, number: int, run_seq: int, risk: Any = None) -> str:
+    """The level of the run now (a merge stage re-scores the diff after a push). The run's stored Planner risk wins;
+    `risk` is the fallback when the row has none."""
+    with Session(engine) as s:
+        row = s.exec(select(RunRow).where(RunRow.ticket == str(number), RunRow.seq == run_seq)).first()
+    if row is None:
+        return level_for(engine, risk, None)
+    if row.risk_json:
+        try:
+            risk = Risk.model_validate_json(row.risk_json)
+        except ValueError:
+            pass
+    return level_for(engine, risk, risk_diff.row_diff_risk(row))
+
+
+def record_diff_risk(
+    project: Project, engine: Engine, number: int, run_seq: int, diff_risk: DiffRisk, hub: GitHub | None = None,
+) -> None:
+    """The merge stage pushed a commit with Coder changes: keep the new diff risk and move the `mifal:risk:*` label."""
+    index = RunIndex(project, engine)
+    try:
+        record = index.load(str(number), run_seq)
+        labels: list[str] | None = None
+        if hub is not None and diff_risk.mode != "off":
+            change = risk_labels.on_risk(record.labels, risk_diff.effective(record.risk, diff_risk).level)
+            try:
+                if change.remove:
+                    hub.remove_labels(number, list(change.remove))
+                if change.add:
+                    hub.add_labels(number, list(change.add))
+                labels = risk_labels.apply(record.labels, change)
+            except GitHubError as exc:
+                log.warning("merge: could not update the risk label of #%s: %s", number, exc)
+        index.set_diff_risk(str(number), run_seq, diff_risk, labels)
+    except (OSError, ValueError) as exc:
+        log.warning("merge: could not record the diff risk of #%s run %s: %s", number, run_seq, exc)
+
+
+def rescore_diff(
+    project: Project, engine: Engine, number: int, run_seq: int, files: list[DiffFile], head_sha: str,
+    hub: GitHub | None = None,
+) -> DiffRisk | None:
+    """Score the diff of the head the merge stage pushed with the repo's rules. None when the rules are off."""
+    rules = get_risk_rules(engine)
+    if rules.mode == "off":
+        return None
+    try:
+        migration = RunIndex(project, engine).load(str(number), run_seq).migration
+    except (OSError, ValueError):
+        migration = False
+    diff_risk = risk_diff.score(files, rules, migration, head_sha)
+    record_diff_risk(project, engine, number, run_seq, diff_risk, hub)
+    return diff_risk
 
 
 def viewer_login(gh: GitHub | None) -> str | None:
@@ -622,7 +705,7 @@ def run(
                 continue
             if only is not None and card.number != only:
                 continue
-            level = card_run.risk.level if card_run.risk else "high"  # no risk level: the safest rule
+            level = current_level(project, engine, card.number, card_run.seq, card_run.risk)  # no level: high
             try:
                 if runtime.merge_stage_active(card.number):
                     outcome: MergeOutcome | None = MergeOutcome(

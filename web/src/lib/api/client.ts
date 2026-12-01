@@ -3,7 +3,7 @@ import type {
   AddRepoRequest, AddRepoResult, AgentDetail, AttentionList, AgentSummary, Board, CheckDetail, CheckSummary,
   ChatStatus, DoctorReport, GlobalSettings, ProdActionResult, ProdSetupApplyRequest, ProdSetupApplyResult, ProdSetupChatRequest, ProdSetupChatResponse, ProdStatus, SmokeCardView, SmokeRunView, TogglesSetupReveal, TogglesSetupView, UpdateState, IssueDetail, MoveIssueRequest, PathCompletion,
   PathInspection, RepoList, RepoSettings, RepoSettingsView, RepoSummary, RetryRequest, RunDetail, RunEvent, RunSummary,
-  MergeRules, MergeRunResult, ProdVerifyMode, ProdVerifySettings, RuntimeStatus, StepDetail, TracePage, UpdateRepoRequest,
+  MergeRules, MergeRunResult, RiskPreview, RiskRules, ProdVerifyMode, ProdVerifySettings, RuntimeStatus, StepDetail, TracePage, UpdateRepoRequest,
   ClaimIssueRequest, CreateWorkflowRequest, CreateWorkflowTypeRequest, PublishRequest, SetActiveVersionRequest,
   UpdateWorkflowRequest, UpdateWorkflowTypeRequest, WorkflowDetail, WorkflowGraph, WorkflowSummary, WorkflowType,
   CreatedIssue, CreatedIssues, CreateIssueRequest, CreateIssuesRequest, FlakyTest, FollowUp, FollowUpFilters, CreateFollowUpTicketRequest, FixedFollowUp, FollowUpsTicketRequest, LinkFollowUpsRequest, DraftChatRequest, DraftChatResponse, RunChatRequest, RunChatResponse,
@@ -172,6 +172,10 @@ export const api = {
   runChat: (repo: string, ticket: string, seq: number, body: RunChatRequest) =>
     req<RunChatResponse>('POST', r(repo, `/runs/${ticket}/${seq}/chat`), body),
   moveIssue: (repo: string, n: number, body: MoveIssueRequest) => req<Board>('POST', r(repo, `/issues/${n}/move`), body),
+  getRiskRules: (repo: string) => req<RiskRules>('GET', r(repo, '/risk-rules')),
+  putRiskRules: (repo: string, body: RiskRules) => req<RiskRules>('PUT', r(repo, '/risk-rules'), body),
+  previewRiskRules: (repo: string, rules: RiskRules, refresh = false) =>
+    req<RiskPreview>('POST', r(repo, '/risk-rules/preview'), { rules, refresh }),
   getMergeRules: (repo: string, workflow: string) => req<MergeRules>('GET', r(repo, `/workflows/${workflow}/merge-rules`)),
   putMergeRules: (repo: string, workflow: string, body: MergeRules) =>
     req<MergeRules>('PUT', r(repo, `/workflows/${workflow}/merge-rules`), body),
@@ -364,6 +368,7 @@ export const qk = {
   settings: (repo: string) => ['repo', repo, 'settings'] as const,
   doctor: (repo: string) => ['repo', repo, 'doctor'] as const,
   prod: (repo: string) => ['repo', repo, 'prod'] as const,
+  riskRules: (repo: string) => ['repo', repo, 'risk-rules'] as const,
   togglesSetup: (repo: string) => ['repo', repo, 'prod', 'toggles-setup'] as const,
   smokeCard: (repo: string) => ['repo', repo, 'prod', 'smoke'] as const,
   smokeRun: (repo: string, id: string) => ['repo', repo, 'prod', 'smoke', 'run', id] as const,

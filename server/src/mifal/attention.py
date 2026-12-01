@@ -18,6 +18,7 @@ from sqlalchemy import Engine
 from sqlmodel import Session, col, select
 
 from . import merge_manager as mm
+from . import risk_diff
 from .board import _merge_summary, _stale_merge
 from .db import IssueRow, RunRow
 from .runtime.runindex import RunIndex, is_review_run, is_withdrawn_feedback
@@ -52,6 +53,7 @@ class MergeView:
         self.states = mm.merge_states(ctx.engine) if self.on else {}
         self.stages = mm.stage_records(ctx.engine) if self.on else {}
         self._rules: dict[str | None, tuple[MergeRules, bool]] = {}
+        self.risk_mode = mm.get_risk_rules(ctx.engine).mode  # enforce: the merge rules use the stricter level
 
     def rules(self, workflow_id: str | None) -> tuple[MergeRules, bool]:
         """The board's rules, and whether its `auto_authors` list was ever saved. An unsaved list defaults to the
@@ -72,7 +74,7 @@ class MergeView:
 
     def classify(
         self, number: int, run_seq: int, pr: int | None, risk_json: str | None, author: str | None,
-        workflow_id: str | None,
+        workflow_id: str | None, risk_diff_json: str | None = None,
     ) -> OpenPr:
         """Which bucket a succeeded run with an open PR is in."""
         if not self.on:
@@ -85,7 +87,10 @@ class MergeView:
         if mm.mark_matches_run(self.marks.get(number), pr, run_seq):
             return "merging"  # marked: the merge manager merges it
         rules, saved = self.rules(workflow_id)
-        if rules.levels.get(_risk_level(risk_json), "review") == "auto":  # type: ignore[call-overload]
+        level = _risk_level(risk_json)
+        if self.risk_mode == "enforce":
+            level = risk_diff.merge_level(_Level(level if risk_json else None), risk_diff.diff_risk_from_json(risk_diff_json), "enforce")
+        if rules.levels.get(level, "review") == "auto":  # type: ignore[call-overload]
             trusted = mm.may_auto_merge(rules, author) if saved or rules.auto_authors else True
             if trusted:
                 return "merging"
@@ -110,9 +115,16 @@ def _risk_level(risk_json: str | None) -> str:
     return level if isinstance(level, str) else "high"
 
 
+class _Level:
+    """The Planner's level, in the shape `risk_diff.merge_level` reads."""
+
+    def __init__(self, level: str | None) -> None:
+        self.level = level
+
+
 def classify_open_pr(view: MergeView, number: int, run_seq: int, pr: int | None, risk_json: str | None,
-                     author: str | None, workflow_id: str | None) -> OpenPr:
-    return view.classify(number, run_seq, pr, risk_json, author, workflow_id)
+                     author: str | None, workflow_id: str | None, risk_diff_json: str | None = None) -> OpenPr:
+    return view.classify(number, run_seq, pr, risk_json, author, workflow_id, risk_diff_json)
 
 
 # ---- the list ------------------------------------------------------------------------------------
@@ -177,7 +189,8 @@ def _ticket_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
                 action="retry_run", link=run_link, **base,
             ))
         elif status == "succeeded" and run.pr_number is not None:
-            bucket = view.classify(number, run.seq, run.pr_number, run.risk_json, issue.author, issue.workflow_id)
+            bucket = view.classify(number, run.seq, run.pr_number, run.risk_json, issue.author, issue.workflow_id,
+                                   run.risk_diff_json)
             _, stage = view.stage(number, run.seq)
             if bucket == "merge_failed":
                 state = view.states.get(number)

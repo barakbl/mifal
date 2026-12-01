@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from .agents import Risk
 from .common import BoardColumn, MAX_BATCH_TASKS, MAX_NEW_ISSUE_BODY, MAX_NEW_ISSUE_TITLE, ProdVerifyMode, ReviewKind, RunKind, RunStatus, StepStatus, ValidationIssue, Verdict, WorkflowId
 from .merge import BaseHealth, MergeOutcomeKind
+from .risk import EffectiveRisk
 from .runs import ExpectedCard, PrRef, RunError, RunSummary, RuntimeStatus
 from .stack import StackHold, SubTicket
 from .workflow import WorkflowGraph, WorkflowMeta, WorkflowVersionInfo
@@ -46,6 +47,7 @@ class CardRun(BaseModel):
     error: RunError | None = None
     pr: PrRef | None = None
     risk: Risk | None = None  # phase 5
+    risk_effective: EffectiveRisk | None = None  # the stricter of the Planner's and the diff's, with the reason
     review: CardReview | None = None  # phase 5
     waited_ms: int = 0  # phase 5: excluded from live elapsed time (started_at → now − waited_ms)
     #: phase 5: research step running: "Research 4/6" (agents finished / total)

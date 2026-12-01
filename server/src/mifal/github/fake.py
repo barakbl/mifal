@@ -317,6 +317,13 @@ class FakeGitHub:
         with self._locked():
             return list(self._state.pr_files.get(str(number), []))
 
+    def list_pr_file_stats(self, number: int) -> list[tuple[str, int, int, bool]]:
+        with self._mutate(f"list_pr_file_stats {number}") as s:
+            stats = s.pr_file_stats.get(str(number))
+            if stats is not None:
+                return [(str(p), int(a), int(d), bool(r)) for p, a, d, r in stats]
+            return [(p, 0, 0, False) for p in s.pr_files.get(str(number), [])]
+
     def list_reviews(self, pr_number: int) -> list[GhReview]:
         with self._locked():
             return [r.model_copy() for r in self._state.reviews.get(str(pr_number), [])]
@@ -393,6 +400,10 @@ class FakeGitHub:
                     GhReviewComment(id=comment_id, review_id=review_id, author=author, path=c.get("path", ""),
                                     line=c.get("line"), body=c.get("body", "")))
             return review.model_copy()
+
+    def set_pr_file_stats(self, number: int, stats: list[tuple[str, int, int, bool]]) -> None:
+        with self._mutate() as s:
+            s.pr_file_stats[str(number)] = [list(x) for x in stats]
 
     def set_pr_files(self, number: int, files: list[str]) -> None:
         with self._mutate() as s:

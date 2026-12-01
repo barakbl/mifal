@@ -222,8 +222,15 @@ export function RunHeader({
       {r.risk && (
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1" data-testid="run-risk">
           <span className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">Risk</span>
-          <RiskBadge risk={r.risk} testId="run-risk-badge" className="h-6 px-2 text-xs" />
-          {r.risk.note && <span className={cn('min-w-0 text-sm break-words', RISK_STYLE[r.risk.level].text)}>{r.risk.note}</span>}
+          <RiskBadge risk={r.risk} effective={r.risk_effective} testId="run-risk-badge" className="h-6 px-2 text-xs" />
+          {r.risk_effective ? (
+            <>
+              <span data-testid="run-risk-reason" className={cn('min-w-0 text-sm break-words', RISK_STYLE[r.risk_effective.level].text)}>{r.risk_effective.reason}</span>
+              {r.risk_effective.mode === 'observe' && (
+                <span data-testid="run-risk-observe" className="min-w-0 text-xs text-muted-foreground">Observe: the merge rules still use the Planner’s level.</span>
+              )}
+            </>
+          ) : r.risk.note && <span className={cn('min-w-0 text-sm break-words', RISK_STYLE[r.risk.level].text)}>{r.risk.note}</span>}
         </div>
       )}
 
