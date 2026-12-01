@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
-from typing import Any
+from typing import Any, Callable
 
 
 class _Helpers:
@@ -67,6 +67,7 @@ class EventBus(_Helpers):
 
     def __init__(self) -> None:
         self._subs: set[asyncio.Queue[dict[str, Any]]] = set()
+        self._listeners: list[Callable[[dict[str, Any]], None]] = []  # in-process, called on the publishing thread
         self._lock = threading.Lock()
         self._loop: asyncio.AbstractEventLoop | None = None
 
@@ -83,9 +84,23 @@ class EventBus(_Helpers):
         with self._lock:
             self._subs.discard(q)
 
+    def listen(self, fn: Callable[[dict[str, Any]], None]) -> None:
+        """Call `fn(event)` on the publishing thread for every event. It must be cheap and must not block (the hub's
+        attention watcher only sets a flag); it wakes no loop, unlike a subscriber queue."""
+        with self._lock:
+            self._listeners.append(fn)
+
+    def unlisten(self, fn: Callable[[dict[str, Any]], None]) -> None:
+        with self._lock:
+            if fn in self._listeners:
+                self._listeners.remove(fn)
+
     def publish(self, event: dict[str, Any]) -> None:
         with self._lock:
             subs = list(self._subs)
+            listeners = list(self._listeners)
+        for fn in listeners:
+            fn(event)
         if not subs:
             return
 

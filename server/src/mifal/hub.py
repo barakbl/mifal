@@ -18,7 +18,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, TypeVar
+from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 import yaml
 from sqlalchemy import Engine, delete, update
@@ -74,7 +74,7 @@ _sized_loops: weakref.WeakSet[asyncio.AbstractEventLoop] = weakref.WeakSet()
 HEALTH_INTERVAL_S = 30.0
 #: the events that can change the attention list; it is rebuilt a moment after the last of a burst, and on a slow tick
 ATTENTION_EVENTS = frozenset({"board", "run", "runtime", "repos", "workflows", "knowledge", "brain", "profile"})
-ATTENTION_DEBOUNCE_S = 0.3
+ATTENTION_POLL_S = 0.3  # how often the flag set by the events is looked at: a burst is one rebuild
 ATTENTION_TICK_S = 60.0
 #: phase 6: how often an owning runtime fetches its base branch and checks whether the setup files changed
 REVERIFY_INTERVAL_S = 15 * 60.0
@@ -278,6 +278,8 @@ class Hub:
         self._profile_task: asyncio.Task[None] | None = None
         self._toggles_task: asyncio.Task[None] | None = None
         self._attention_task: asyncio.Task[None] | None = None
+        self._attention_dirty = False  # set by `_on_bus_event` from any thread
+        self._attention_silent = False
         self._attention_sig: str | None = None  # signature of the last list the `attention` event announced
         self._started = False  # start() ran (and stop() did not): the hub opens every healthy repo
         self._open_errors: dict[str, str] = {}  # repo id -> why opening it failed (retried by the health loop)
@@ -525,7 +527,6 @@ class Hub:
         if self._toggles_task is None:
             self._toggles_task = asyncio.create_task(self._toggles_loop(), name="mifal-hub-toggles")
         if self._attention_task is None:
-            await self.refresh_attention()  # the baseline: the first change after start is announced
             self._attention_task = asyncio.create_task(self._attention_loop(), name="mifal-hub-attention")
         self.bus.repos()
         await self.updater.finish_restart()
@@ -537,7 +538,7 @@ class Hub:
         """What waits for the owner (docs/attention.md). Local state only: no GitHub call."""
         return attention_mod.build(self, repo)
 
-    async def refresh_attention(self) -> bool:
+    async def refresh_attention(self, silent: bool = False) -> bool:
         """Rebuild the list and publish `attention` when it differs from the last one announced."""
         try:
             lst = await self._io(attention_mod.build, self)
@@ -547,31 +548,38 @@ class Hub:
         sig = attention_mod.signature(lst)
         if sig == self._attention_sig:
             return False
-        first = self._attention_sig is None
+        first = silent or self._attention_sig is None
         self._attention_sig = sig
         if not first:
             self.bus.attention()
         return not first
 
+    def _on_bus_event(self, event: dict[str, Any]) -> None:
+        """Runs on whichever thread publishes: only marks the list as possibly changed (it wakes no loop)."""
+        kind = event.get("type")
+        if kind in ATTENTION_EVENTS and not event.get("light"):
+            self._attention_dirty = True
+            if kind == "repos":
+                self._attention_silent = True  # clients refetch on `repos` anyway: a new baseline
+
     async def _attention_loop(self) -> None:
-        """Recompute on the events that can change the list (debounced); a slow tick catches changes that publish
-        none (the brain, the release log)."""
-        queue = self.bus.subscribe()
+        """Rebuild after the events that can change the list (a burst is one rebuild); a slow tick catches changes
+        that publish none (the brain, the release log)."""
+        self.bus.listen(self._on_bus_event)
         try:
+            await self.refresh_attention(silent=True)  # the baseline: the first change after start is announced
+            idle = 0.0
             while True:
-                try:
-                    event = await asyncio.wait_for(queue.get(), timeout=ATTENTION_TICK_S)
-                except asyncio.TimeoutError:
-                    event = None
-                if event is not None:
-                    if event.get("type") not in ATTENTION_EVENTS or event.get("light"):
-                        continue
-                    await asyncio.sleep(ATTENTION_DEBOUNCE_S)  # a burst of events is one rebuild
-                    while not queue.empty():
-                        queue.get_nowait()
-                await self.refresh_attention()
+                await asyncio.sleep(ATTENTION_POLL_S)
+                idle += ATTENTION_POLL_S
+                if not self._attention_dirty and idle < ATTENTION_TICK_S:
+                    continue
+                silent = self._attention_silent
+                self._attention_dirty = self._attention_silent = False
+                idle = 0.0
+                await self.refresh_attention(silent)
         finally:
-            self.bus.unsubscribe(queue)
+            self.bus.unlisten(self._on_bus_event)
 
     async def _health_loop(self) -> None:
         while True:
