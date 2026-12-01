@@ -1,5 +1,5 @@
 import { memo, type CSSProperties, type HTMLAttributes, type Ref } from 'react'
-import { BanIcon, CheckIcon, CircleHelpIcon, HourglassIcon, RepeatIcon, ExternalLinkIcon, FlaskConicalIcon, HandIcon, LockIcon, CircleCheckBigIcon, GitMergeIcon, GitPullRequestIcon, LayersIcon, MessageSquareReplyIcon, RotateCcwIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
+import { BanIcon, CheckIcon, CircleHelpIcon, HourglassIcon, RepeatIcon, ExternalLinkIcon, FlaskConicalIcon, HandIcon, LockIcon, CircleCheckBigIcon, GitMergeIcon, GitPullRequestIcon, LayersIcon, MessageSquareReplyIcon, RotateCcwIcon, SendIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
 import { StatusDot } from '@/components/run-status'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -14,7 +14,7 @@ import { PendingSpinner } from './PendingSpinner'
 import { MERGE_OUTCOME, MERGE_TONE, canRetryMerge, isMergeBusy } from './merge'
 import { useBoardCtx } from './context'
 import { StackBadge, StackSection } from './stack'
-import { blockerLabel, canMarkReviewed, failReason, isDraggable, isMifalLabel } from './lib'
+import { blockerLabel, canMarkReviewed, failReason, isDraggable, isMifalLabel, sendBackBlock } from './lib'
 
 const MAX_LABELS = 3
 
@@ -406,6 +406,20 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
             <Button variant="outline" size="sm" className="max-md:h-11" data-testid={`retry-merge-${card.number}`} aria-label={`Retry merge of #${card.number}`} onClick={() => ctx.runAction('retry_merge', card.number)}>
               <GitMergeIcon /> Retry merge
             </Button>
+          )}
+          {ctx.merge && canRetryMerge(card) && (
+            <>
+              <Button
+                variant="outline" size="sm" className="max-md:h-11" data-testid={`send-back-${card.number}`}
+                aria-label={`Send #${card.number} back to the Coder`} disabled={!!sendBackBlock(card)} title={sendBackBlock(card) ?? undefined}
+                onClick={() => ctx.runAction('send_back', card.number)}
+              >
+                <SendIcon /> Send back to Coder
+              </Button>
+              {sendBackBlock(card) && (
+                <p className="w-full text-xs text-muted-foreground" data-testid={`send-back-reason-${card.number}`}>{sendBackBlock(card)}</p>
+              )}
+            </>
           )}
           {isFailed && (
             <Button variant="outline" size="sm" className="max-md:h-11" data-testid={`retry-${card.number}`} onClick={() => ctx.actions.retry(card.number, 'scratch')}>

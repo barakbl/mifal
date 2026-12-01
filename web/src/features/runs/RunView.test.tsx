@@ -13,7 +13,7 @@ vi.mock('@/lib/api/client', async (orig) => {
     ...mod,
     api: {
       getRun: vi.fn(), listRuns: vi.fn(), getRunEvents: vi.fn(), getStep: vi.fn(), getTrace: vi.fn(), getStepFile: vi.fn(),
-      cancelIssue: vi.fn(), retryIssue: vi.fn(), rerunReviews: vi.fn(), getWorkflowBoard: vi.fn(), listWorkflows: vi.fn(), listWorkflowTypes: vi.fn(),
+      cancelIssue: vi.fn(), retryIssue: vi.fn(), rerunReviews: vi.fn(), sendBack: vi.fn(), getWorkflowBoard: vi.fn(), listWorkflows: vi.fn(), listWorkflowTypes: vi.fn(),
     },
   }
 })
@@ -255,6 +255,39 @@ describe('states', () => {
     m.listWorkflowTypes.mockResolvedValue([{ id: 'dev', name: 'Development', icon: 'code', color: 'blue', builtin: true, has_template: true }])
     renderWithProviders(<RunView ticket="42" seq={2} onSelectSeq={() => {}} />)
     await waitFor(() => expect(screen.getByTestId('run-workflow')).toHaveTextContent(/Development\s*· v1/))
+  })
+})
+
+describe('send back to Coder', () => {
+  const PR = { number: 9, url: 'https://github.com/acme/app/pull/9' }
+
+  it('opens a dialog with the PR and sends the note', async () => {
+    const { onSelectSeq } = setup(buildRun({ status: 'succeeded', pr: PR }, buildSteps().slice(0, 11)))
+    const btn = await screen.findByTestId('run-send-back')
+    expect(btn).toBeEnabled()
+    await userEvent.click(btn)
+    expect(await screen.findByTestId('send-back-explain')).toHaveTextContent('same branch and PR #9')
+    m.sendBack.mockResolvedValue({ ...summary(3), kind: 'feedback', status: 'queued' })
+    await userEvent.type(screen.getByTestId('send-back-note'), 'change X')
+    await userEvent.click(screen.getByTestId('send-back-confirm'))
+    await waitFor(() => expect(m.sendBack).toHaveBeenCalledWith('test', 42, 'change X'))
+    await waitFor(() => expect(onSelectSeq).toHaveBeenCalledWith(3))
+  })
+
+  it('is disabled with the reason when the PR is merged', async () => {
+    setup(buildRun({ status: 'succeeded', pr: { ...PR, state: 'merged' } }, buildSteps().slice(0, 11)))
+    expect(await screen.findByTestId('run-send-back')).toBeDisabled()
+    expect(screen.getByTestId('run-send-back-reason')).toHaveTextContent('merged or closed')
+  })
+
+  it.each([
+    ['no PR', buildRun({ status: 'succeeded', pr: null }, buildSteps().slice(0, 11))],
+    ['a failed run', buildRun({ status: 'failed', pr: PR }, buildSteps().slice(0, 11))],
+    ['an explore run', buildRun({ status: 'succeeded', kind: 'explore', pr: PR }, buildSteps().slice(0, 11))],
+  ])('is absent for %s', async (_name, detail) => {
+    setup(detail)
+    await screen.findByTestId('run-header')
+    expect(screen.queryByTestId('run-send-back')).not.toBeInTheDocument()
   })
 })
 

@@ -24,6 +24,7 @@ from sqlmodel import Session
 
 from mifal.config import Project
 from mifal.db import IssueRow
+from mifal.runtime.engine import MoveRefused
 from mifal.runtime.paths import RuntimePaths
 from mifal.schemas import ActivationError, WorkflowGraph
 from mifal.workflows import WorkflowStore
@@ -199,6 +200,18 @@ def test_rerun_reviews_route(api, rt):
     assert r.status_code == 409 and "no pull request" in r.text
     rt.errors["rerun_reviews"] = LookupError("Issue #5 has no runs")
     assert api.post(f"{R}/issues/5/rerun-reviews").status_code == 404
+
+
+def test_send_back_route(api, rt):
+    assert api.post(f"{R}/issues/5/send-back", json={"note": " change X "}).json()["status"] == "queued"
+    assert rt.calls[-1] == ("send_back", (5, "change X"))
+    for bad in ("", "   ", "x" * 5001):
+        assert api.post(f"{R}/issues/5/send-back", json={"note": bad}).status_code == 422
+    rt.errors["send_back"] = MoveRefused("run_active", "#5 has a run in progress")
+    r = api.post(f"{R}/issues/5/send-back", json={"note": "x"})
+    assert r.status_code == 409 and r.json()["code"] == "run_active" and "in progress" in r.text
+    rt.errors["send_back"] = LookupError("Issue #5 has no runs")
+    assert api.post(f"{R}/issues/5/send-back", json={"note": "x"}).status_code == 404
 
 
 def test_explore(api, rt):

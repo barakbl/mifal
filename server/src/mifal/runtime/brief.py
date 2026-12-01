@@ -51,6 +51,9 @@ class FeedbackBrief:
     verify_text: str | None = None
     #: a CI test failed after its retry (docs/merge-stage.md): the failing test ids and the log excerpt
     checks_text: str | None = None
+    #: the owner sent the finished run back (docs/workflows.md): their note, and the failed merge stage's text if any
+    note: str | None = None
+    failure_text: str | None = None
 
 
 @dataclass
@@ -751,6 +754,19 @@ def _feedback_section(fb: FeedbackBrief | None) -> str:
         ]
         parts += [f"- `{f}`" for f in fb.conflict_files] or ["_(no file is unmerged: the merge was clean; check the "
                                                               "result and leave the code as it is)_"]
+        return "\n".join(parts)
+    if fb.note is not None:
+        parts = [
+            "## Sent back by the owner",
+            "",
+            "The owner reviewed the finished work and sent it back with the note below. Apply it on top of the work "
+            "already on this branch, as new commits: do not reset, rebase or start over, and keep what is right.",
+            "",
+            _cap(fb.note, _OUTPUT_CAP),
+        ]
+        if fb.failure_text:
+            parts += ["", "### The merge failed", "", "The merge stage failed after the rebase. This is what it reported:", "",
+                      _cap(fb.failure_text, _OUTPUT_CAP)]
         return "\n".join(parts)
     parts = ["## PR review feedback", "", f"Review by **{fb.reviewer}**:", "", _cap(fb.review_body, _OUTPUT_CAP) or "_(no summary)_"]
     if fb.comments:

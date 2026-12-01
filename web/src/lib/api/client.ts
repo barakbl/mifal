@@ -197,6 +197,8 @@ export const api = {
   /** close a failed task: the optional reason goes to the log history, the task is deleted */
   closeFailed: (repo: string, n: number, reason: string) =>
     req<void>('POST', r(repo, `/issues/${n}/close-failed`), { reason }),
+  /** "Send back to Coder": a feedback run on the same branch and PR, carrying the owner's note (409 with a reason) */
+  sendBack: (repo: string, n: number, note: string) => req<RunSummary>('POST', r(repo, `/issues/${n}/send-back`), { note }),
   rerunReviews: (repo: string, n: number) => req<RunSummary>('POST', r(repo, `/issues/${n}/rerun-reviews`)),
   retryIssue: (repo: string, n: number, body: RetryRequest) =>
     req<RunSummary>('POST', r(repo, `/issues/${n}/retry`), body),

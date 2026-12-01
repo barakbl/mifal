@@ -31,7 +31,8 @@ import { BoardToolbar } from './BoardToolbar'
 import { BoardCtx, type BoardCtxValue, type PendingConfirm } from './context'
 import { useBoard, useBoardActions } from './hooks'
 import { ReplaceDialog } from './ReplaceDialog'
-import { useRetryMerge } from './merge'
+import { canRetryMerge, useRetryMerge } from './merge'
+import { SendBackDialog } from '@/features/runs/SendBackDialog'
 import { CloseTaskDialog } from './CloseTaskDialog'
 import { IssueCardView } from './IssueCard'
 import { IssuePreviewSheet } from './IssuePreviewSheet'
@@ -39,7 +40,7 @@ import { MobileBoard } from './MobileBoard'
 import { Onboarding } from './Onboarding'
 import { WorkflowTabs } from './WorkflowTabs'
 import {
-  applyBacklogFilter, canDropOn, dropRefusal, EMPTY_FILTER, groupCards, planDrop, returnToBacklogConfirm, type BacklogFilter, type CardAction,
+  applyBacklogFilter, canDropOn, dropRefusal, EMPTY_FILTER, groupCards, planDrop, returnToBacklogConfirm, sendBackBlock, type BacklogFilter, type CardAction,
 } from './lib'
 
 // The run view is owned elsewhere and heavy: load it when a run is opened.
@@ -194,6 +195,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
   const [filter, setFilter] = useState<BacklogFilter>(EMPTY_FILTER)
   const [confirm, setConfirm] = useState<PendingConfirm | null>(null)
   const [closing, setClosing] = useState<number | null>(null)
+  const [sendingBack, setSendingBack] = useState<number | null>(null)
   const [reviewNumber, setReviewNumber] = useState<number | null>(null)
   const [activeNumber, setActiveNumber] = useState<number | null>(null)
   const [hint, setHint] = useState<DragState['hint']>(null)
@@ -247,6 +249,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
         case 'cancel_run': setConfirm({ kind: 'cancel', number: n }); break
         case 'rerun_reviews': setConfirm({ kind: 'rerun', number: n }); break
         case 'retry_merge': void retryMerge(n); break
+        case 'send_back': if (!sendBackBlock(card)) setSendingBack(n); break
         case 'mark_reviewed': void actions.setReviewed(n, true); break
         case 'unmark_reviewed': void actions.setReviewed(n, false); break
         case 'retry_scratch': void actions.retry(n, 'scratch'); break
@@ -496,6 +499,13 @@ function BoardScreen({ workflow }: { workflow: string }) {
               pr={replace?.pr ?? null}
               onCancel={() => setReplace(null)}
               onConfirm={() => { replace?.proceed(); setReplace(null) }}
+            />
+
+            <SendBackDialog
+              number={sendingBack}
+              pr={sendingBack != null ? (cardsByNumber.get(sendingBack)?.run?.pr?.number ?? null) : null}
+              failure={sendingBack != null && canRetryMerge(cardsByNumber.get(sendingBack) ?? {}) ? cardsByNumber.get(sendingBack)?.merge_detail : null}
+              onClose={() => setSendingBack(null)}
             />
 
             <CloseTaskDialog

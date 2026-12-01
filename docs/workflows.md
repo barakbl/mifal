@@ -193,6 +193,18 @@ example `barakbl-laptop`); empty means a single node and nothing below applies.
 - PR feedback ("changes requested") re-runs in the claiming workflow (else the workflow of the issue's last run) on its
   **current active version**, starting at that version's `feedback_target`, and (re)claims the open issue for it; if
   the workflow is inactive the review is skipped with an issue-comment note.
+- **Send back to Coder** (`POST /issues/{n}/send-back` with `{note}`, 1 to 5,000 characters) lets the owner steer a
+  finished run without a review from another login. It starts a `feedback` run (`feedback.kind = "sendback"`) on the
+  same branch and PR: the Start node's `feedback_target` (the Coder), then the checks and the reviewers, then delivery
+  to the same PR. Nothing is reset and the PR is not closed (`_decide_reset` resets only `issue` runs), so the earlier
+  commits stay. The note reaches the Coder and the reviewers through the feedback brief ("Sent back by the owner"). After
+  a failed merge the brief also carries the failed stage's text. mifal posts the note once on the PR
+  (`<!-- mifal:send-back -->` "Sent back to the Coder: …"); the run's own reply is the usual feedback comment. The
+  review mark is withdrawn when the new run pushes, as for any new head. It answers 409 with a `code` when the ticket's
+  latest run is not a finished one with a PR (`no_finished_run`), a run is active (`run_active`), its merge stage is
+  running (`merge_running`), the PR is merged or closed (`pr_not_open`), or the workflow is inactive
+  (`workflow_inactive`). The UI offers it on the run page header, in the card menu and next to "Retry merge", and shows
+  the reason when it is disabled.
 - Concurrency: the repo cap (`max_concurrent`) and the global cap are shared by all workflows of a repo. Scheduler
   order across workflows: queue position (one repo-wide Ready order), then ready_since.
 

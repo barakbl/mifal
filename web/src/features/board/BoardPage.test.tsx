@@ -20,7 +20,7 @@ vi.mock('@/lib/api/client', async (orig) => {
   return {
     ...mod,
     api: {
-      getWorkflowBoard: vi.fn(), getRuntime: vi.fn(), moveIssue: vi.fn(), cancelIssue: vi.fn(), retryIssue: vi.fn(), rerunReviews: vi.fn(), sync: vi.fn(),
+      getWorkflowBoard: vi.fn(), getRuntime: vi.fn(), moveIssue: vi.fn(), cancelIssue: vi.fn(), retryIssue: vi.fn(), rerunReviews: vi.fn(), sendBack: vi.fn(), sync: vi.fn(),
       getIssue: vi.fn(), listWorkflows: vi.fn(), listWorkflowTypes: vi.fn(), claimIssue: vi.fn(), setActiveVersion: vi.fn(),
       createWorkflow: vi.fn(), getWorkflow: vi.fn(), listRuns: vi.fn(), explore: vi.fn(), getRun: vi.fn(),
       pauseRuntime: vi.fn(), resumeRuntime: vi.fn(), listRepos: vi.fn(),
@@ -215,6 +215,28 @@ describe('BoardPage', () => {
     expect(m.rerunReviews).not.toHaveBeenCalled()
     await userEvent.click(screen.getByTestId('rerun-confirm'))
     await waitFor(() => expect(m.rerunReviews).toHaveBeenCalledWith('test', 30))
+  })
+
+  it('Send back to Coder in the card menu opens the dialog with the PR and sends the note', async () => {
+    const board = makeBoard()
+    board.cards.push(card(30, 'done', { title: 'Open PR', state: 'open', run: run({ ticket: '30', status: 'succeeded', current: [], pr: { number: 3, url: 'https://github.com/acme/widgets/pull/3' } }) }))
+    m.sendBack.mockResolvedValue({ seq: 2 })
+    setup(board)
+    await userEvent.click(await screen.findByTestId('card-menu-30'))
+    await userEvent.click(await screen.findByTestId('action-send_back'))
+    expect(await screen.findByTestId('send-back-explain')).toHaveTextContent('PR #3')
+    await userEvent.type(screen.getByTestId('send-back-note'), 'change X')
+    await userEvent.click(screen.getByTestId('send-back-confirm'))
+    await waitFor(() => expect(m.sendBack).toHaveBeenCalledWith('test', 30, 'change X'))
+  })
+
+  it('the Send back to Coder menu item is disabled with the reason while a run is active', async () => {
+    const board = makeBoard()
+    board.cards.push(card(31, 'node:coder', { run: run({ ticket: '31', status: 'running', pr: { number: 4, url: 'https://github.com/acme/widgets/pull/4' } }) }))
+    setup(board)
+    await userEvent.click(await screen.findByTestId('card-menu-31'))
+    expect(await screen.findByTestId('action-send_back')).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.getByTestId('action-send_back-reason')).toHaveTextContent('run is in progress')
   })
 
   it('has no Rerun reviews for a closed issue or a run without a PR', async () => {

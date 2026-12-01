@@ -92,7 +92,7 @@ def release_lock(paths: RuntimePaths, mine: LockInfo) -> None:
 
 
 RequestAction = Literal["cancel", "retry", "explore", "answer", "close_review", "rerun_reviews", "close_failed", "approve_deploy",
-                       "rollback_now", "toggle_off", "retry_verify"]
+                       "rollback_now", "toggle_off", "retry_verify", "send_back"]
 
 
 class ControlRequest(BaseModel):

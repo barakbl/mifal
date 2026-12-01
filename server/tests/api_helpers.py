@@ -164,6 +164,11 @@ class StubRuntime:
         self._maybe_raise("rerun_reviews")
         return self._summary(str(number))
 
+    async def send_back(self, number: int, note: str) -> RunSummary:
+        self.calls.append(("send_back", (number, note)))
+        self._maybe_raise("send_back")
+        return self._summary(str(number))
+
     async def stack_retry_blocker(self, number: int) -> RunSummary:
         self.calls.append(("stack_retry_blocker", number))
         self._maybe_raise("stack_retry_blocker")
