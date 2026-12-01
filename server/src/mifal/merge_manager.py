@@ -47,8 +47,6 @@ log = logging.getLogger("mifal.merge")
 REVIEWED_KEY = "merge_reviewed"  # {str(issue): {"pr": int, "sha": str, "run": int}}
 STATE_KEY = "merge_state"  # {str(issue): outcome}
 STAGE_KEY = "merge_stage"  # {str(issue): stage record}: the latest merge stage of a task, see `merge_stage.py`
-CONFLICT_KEY = "merge_conflict"  # {str(issue): {"pr": int, "run": int}}: tasks whose conflict run holds the queue
-CONFLICT_TRIES_KEY = "merge_conflict_tries"  # {str(issue): head sha}: the PR head a conflict run was started for
 MISMATCH_NOTICE_KEY = "merge_sha_notified"  # {str(issue): head sha}: the PR head a mismatch notice was posted for
 _RETRIES = 3  # GitHub answers `mergeable: null` while it computes it
 _RETRY_DELAY_S = 1.0
@@ -200,74 +198,6 @@ def mark_reviewed(engine: Engine, gh: GitHub | None, number: int, workflow_id: s
     _write_mark(engine, number, {"pr": pr.number, "sha": pr.head_sha, "run": run_row.seq})
 
 
-# ---- conflict holds ------------------------------------------------------------------------------
-# While a task's PR is being conflict-resolved and re-verified, fresh queued tasks do not start (so they open no PRs
-# that could conflict with it in turn). The hold ends when the PR is merged or closed (the merge manager clears it),
-# when the conflict run fails or is cancelled (a person takes over), or when the merge manager is turned off.
-
-
-def conflict_holds(engine: Engine) -> dict[int, dict[str, int]]:
-    raw = get_setting(engine, CONFLICT_KEY, {})
-    if not isinstance(raw, dict):
-        return {}
-    return {int(k): {"pr": v["pr"], "run": v["run"]} for k, v in raw.items()
-            if str(k).isdigit() and isinstance(v, dict) and isinstance(v.get("pr"), int)
-            and isinstance(v.get("run"), int)}
-
-
-def set_conflict_hold(engine: Engine, number: int, pr: int, run_seq: int) -> None:
-    with _store_lock:
-        holds: dict[str, Any] = {str(k): v for k, v in conflict_holds(engine).items()}
-        holds[str(number)] = {"pr": pr, "run": run_seq}
-        set_setting(engine, CONFLICT_KEY, holds)
-
-
-def clear_conflict_hold(engine: Engine, number: int | None = None) -> bool:
-    """Drop the hold of one task (all when `number` is None). True when something was dropped."""
-    with _store_lock:
-        holds: dict[str, Any] = {str(k): v for k, v in conflict_holds(engine).items()}
-        if number is None:
-            dropped = bool(holds)
-            holds = {}
-        else:
-            dropped = holds.pop(str(number), None) is not None
-        if dropped:
-            set_setting(engine, CONFLICT_KEY, holds)
-        return dropped
-
-
-def tried_sha(engine: Engine, number: int) -> str | None:
-    raw = get_setting(engine, CONFLICT_TRIES_KEY, {})
-    value = raw.get(str(number)) if isinstance(raw, dict) else None
-    return value if isinstance(value, str) else None
-
-
-def remember_try(engine: Engine, number: int, sha: str) -> None:
-    with _store_lock:
-        raw = get_setting(engine, CONFLICT_TRIES_KEY, {})
-        tries: dict[str, Any] = dict(raw) if isinstance(raw, dict) else {}
-        tries[str(number)] = sha
-        set_setting(engine, CONFLICT_TRIES_KEY, tries)
-
-
-def active_conflict_holds(engine: Engine, index: Any) -> list[int]:
-    """The tasks whose hold still blocks the queue. A hold whose latest run failed or was cancelled (or is gone) is
-    cleared here: the conflict could not be resolved, so people take over and the queue must not stay stuck."""
-    active: list[int] = []
-    for number in conflict_holds(engine):
-        latest = index.latest_for_issue(number)
-        if latest is None or latest.status in ("failed", "cancelled"):
-            clear_conflict_hold(engine, number)
-            with _store_lock:  # the card must stop saying "resolving": a person has to step in
-                states: dict[str, Any] = {str(k): v for k, v in merge_states(engine).items()}
-                if states.get(str(number)) == "resolving":
-                    states[str(number)] = "conflict"
-                    set_setting(engine, STATE_KEY, states)
-        else:
-            active.append(number)
-    return active
-
-
 # ---- last outcome per task -----------------------------------------------------------------------
 
 
@@ -289,7 +219,7 @@ def _remember(engine: Engine, outcomes: list[MergeOutcome]) -> None:
 
 
 def clear_merge_state(engine: Engine, number: int) -> None:
-    """A new run starts for the task: drop the card's merge state, stage record and conflict hold of the earlier PR.
+    """A new run starts for the task: drop the card's merge state and stage record of the earlier PR.
     A merged PR stays merged. The stage files (`merge/stages/<n>.json`) stay: they belong to the run that made them."""
     with _store_lock:
         states: dict[str, Any] = {str(k): v for k, v in merge_states(engine).items()}
@@ -300,7 +230,6 @@ def clear_merge_state(engine: Engine, number: int) -> None:
         records: dict[str, Any] = {str(k): v for k, v in stage_records(engine).items()}
         if records.pop(str(number), None) is not None:
             set_setting(engine, STAGE_KEY, records)
-    clear_conflict_hold(engine, number)
 
 
 def remember_outcomes(engine: Engine, outcomes: list[MergeOutcome]) -> None:
@@ -549,11 +478,6 @@ def _decide(
         return out("pending", "The PR head moved while the merge was checked; looking again."), False
     conflicted = pr.mergeable is False or pr.mergeable_state == "dirty"
     if conflicted and not stage:
-        if number in conflict_holds(engine):
-            return out("resolving", "Resolving merge conflict automatically"), False
-        if tried_sha(engine, number) == pr.head_sha:
-            return out("conflict", "The PR has merge conflicts. Automatic resolution failed; resolve it by hand "
-                                   "or retry the run."), False
         return out("conflict", "The PR has merge conflicts."), False
     if pr.mergeable is None and not conflicted:
         return out("unknown", "GitHub has not worked out if the PR can merge yet; try again shortly."), False
@@ -726,8 +650,6 @@ def run(
             except GitHubError as exc:
                 outcome = MergeOutcome(number=card.number, pr=card_run.pr.number, outcome="error",
                                        detail=str(exc)[:300])
-            if outcome is None or outcome.outcome == "merged":
-                clear_conflict_hold(engine, card.number)  # merged or closed: the queue may go on
             if outcome is None:
                 continue
             outcomes.append(outcome)
