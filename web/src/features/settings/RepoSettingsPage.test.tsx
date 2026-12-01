@@ -89,7 +89,7 @@ describe('RepoSettingsPage', () => {
     expect(body).toEqual({
       repo: null, base_branch: null, max_concurrent: null, default_model: null, default_effort: null,
       limits: { ...none, agent_timeout_s: 2700 }, default_workflow: null, env_allow: [], learn_from_runs: null, stack_umbrellas: null,
-      labels_locked: null,
+      labels_locked: null, worktree_keep_days: null,
     })
   })
 
@@ -272,5 +272,17 @@ describe('Stack umbrellas (repo)', () => {
     await userEvent.click(screen.getByTestId('settings-save'))
     await waitFor(() => expect(m.saveRepoSettings).toHaveBeenCalled())
     expect((m.saveRepoSettings.mock.calls[0][1] as RepoSettings).labels_locked).toBe(true)
+  })
+
+  it('has a "Keep idle worktrees" days field that shows the default and is saved', async () => {
+    m.saveRepoSettings.mockImplementation(async (_r: string, b: RepoSettings) => view(b))
+    renderPage()
+    const field = await screen.findByLabelText('Keep idle worktrees')
+    expect(field).toHaveValue('')
+    expect(field).toHaveAttribute('placeholder', '3')
+    await userEvent.type(field, '7')
+    await userEvent.click(screen.getByTestId('settings-save'))
+    await waitFor(() => expect(m.saveRepoSettings).toHaveBeenCalled())
+    expect((m.saveRepoSettings.mock.calls[0][1] as RepoSettings).worktree_keep_days).toBe(7)
   })
 })

@@ -355,6 +355,14 @@ class Git(Protocol):
 
     def remove_worktree(self, path: Path, delete_branch: str | None = None) -> None: ...
 
+    def worktree_dirty(self, path: Path) -> bool:
+        """Uncommitted changes (untracked files count, ignored ones do not) or a merge/rebase in progress."""
+        ...
+
+    def prune_stale_tracking_refs(self, prefix: str = "mifal/issue-") -> list[str]:
+        """Delete `origin/<prefix>*` tracking refs whose branch is gone on the remote; returns the branches."""
+        ...
+
     def merge_base(self, a: str, b: str, cwd: Path | None = None) -> str:
         """The best common ancestor of `a` and `b` (`git merge-base`); GitError when there is none."""
         ...

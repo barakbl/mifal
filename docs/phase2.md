@@ -102,7 +102,8 @@ first 2 KB with `truncated: true, blob: "blobs/<n>.txt", bytes: <full size>`.
   200) → upsert `issues` table (+ `issue.json` for tickets that have runs) → enqueue issues carrying the active
   factory's trigger label that have no queued/running run → list open PRs with head `mifal/issue-*` and their
   reviews → enqueue `feedback` runs for new `CHANGES_REQUESTED` reviews (dedupe in `pr_reviews`) → detect merged
-  or closed mifal PRs → remove their worktrees. Sync errors are kept in `RuntimeStatus.sync_error` (shown in UI).
+  or closed mifal PRs → remove their worktrees → remove idle worktrees → prune stale tracking refs
+  (see "Worktree cleanup" below; this runs every 10 minutes and after an issue closes). Sync errors are kept in `RuntimeStatus.sync_error` (shown in UI).
 - **Labels** (ensured to exist with colours on first sync):
 
   | Label | Meaning | Colour |
@@ -204,6 +205,18 @@ wait). Pause state persists in `settings.runtime_paused`.
    continues when the runtime starts again. `interrupted` runs count as active (nothing new is queued for the issue).
 7. Cancel (API or `cancel` file): interrupt agents (SDK `interrupt()`), kill check process groups, mark running
    steps `cancelled`, run `cancelled` with error reason `cancelled`, labels → failed.
+
+**Worktree cleanup** (issue #226, `runtime/housekeeping.py`): besides the worktrees of merged or closed PRs, the cleanup
+pass removes a ticket's worktree when all of these hold: its latest run ended (succeeded, failed or cancelled) more than
+`worktree_keep_days` ago (repo setting `runtime.worktree_keep_days`, default 3, 0 to 365, Settings row "Keep idle
+worktrees"); no run of the ticket is queued, running, waiting or interrupted; no open PR uses the branch; no merge stage
+is running for it; and the worktree has no uncommitted changes (untracked files count; ignored ones such as `.venv` and
+`node_modules` do not; a merge or rebase in progress counts). The **local branch is kept**, so a retry or resume makes
+the worktree again from it (`ensure_worktree`). A worktree with uncommitted changes is left alone and logged once per
+process. The same pass deletes `origin/mifal/issue-*` tracking refs whose branch is gone on the remote (it lists the
+remote with `git ls-remote`; if that fails nothing is pruned), and `ensure_worktree` never starts a new branch from a
+tracking ref whose branch is gone on the remote (it falls back to the base). The health check's **Disk** row shows the
+size of `.mifal/runtime` and how many worktrees the cleanup would remove now (from the stored PR state, no network).
 
 **Worktree + commits**: issue runs use `.mifal/runtime/<n>/worktree` on branch `mifal/issue-<n>` created from
 `origin/<base>` after `git fetch`. After every write-capable agent step the runtime commits all changes
@@ -449,7 +462,7 @@ lists the factory name and every file written. UI: first open with no active fac
 | `POST /api/runtime/pause` · `/resume` | | `RuntimeStatus` |
 | `PUT /api/runtime/active-factory` | `ActiveFactoryRequest` | `RuntimeStatus`; `422` with `ActivationError` if invalid |
 | `GET /api/settings` · `PUT /api/settings` | `RuntimeSettings` | `RuntimeSettings` (persisted in `config.yaml` under `runtime:`; GET returns the saved values, never the `MIFAL_POLL_INTERVAL_S` override, which `RuntimeStatus.poll_interval_override_s` reports instead). `base_branch` and `default_model` are validated (no leading `-`) |
-| `GET /api/doctor` | | `DoctorReport` (git, repo/remote, gh installed, gh auth, Claude Agent SDK importable, Claude auth, active factory valid) |
+| `GET /api/doctor` | | `DoctorReport` (git, repo/remote, gh installed, gh auth, Claude Agent SDK importable, Claude auth, active factory valid, disk: size of `.mifal/runtime` and idle worktrees) |
 | `POST /api/explore` | | `RunSummary` |
 | `GET /api/events` | | `text/event-stream` of `ServerEvent` (`event: message`, `data: <json>`); heartbeat comment every 15 s |
 

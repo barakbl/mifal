@@ -208,6 +208,63 @@ def _check_workflows(project: Project, engine: Engine, active: list[str]) -> Doc
     return _check("workflow", label, "ok", f"{names} {'is' if len(active) == 1 else 'are'} valid.")
 
 
+def _dir_size(path: Path) -> int:
+    """Bytes of the regular files under `path` (symlinks are not followed)."""
+    total = 0
+    stack = [path]
+    while stack:
+        try:
+            with os.scandir(stack.pop()) as it:
+                for e in it:
+                    try:
+                        if e.is_symlink():
+                            continue
+                        if e.is_dir(follow_symlinks=False):
+                            stack.append(Path(e.path))
+                        elif e.is_file(follow_symlinks=False):
+                            total += e.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return total
+
+
+def _human_size(n: int) -> str:
+    if n < 1000:
+        return f"{n} B"
+    size = float(n)
+    for unit in ("KB", "MB", "GB"):
+        size /= 1000
+        if size < 1000 or unit == "GB":
+            return f"{size:.1f} {unit}"
+    return f"{size:.1f} GB"
+
+
+_DISK_WARN_BYTES = 10 * 1000**3
+
+
+def _check_disk(project: Project, runtime: DoctorRuntime | None) -> DoctorCheck:
+    size = _dir_size(project.root / ".mifal" / "runtime")
+    count = None
+    counter = getattr(runtime, "idle_worktree_count", None)
+    if callable(counter):
+        try:
+            count = counter()
+        except Exception as exc:  # a broken count must not fail the whole health check
+            return _check("disk", "Disk", "warn",
+                          f"`.mifal/runtime` is {_human_size(size)}; counting idle worktrees failed: {exc}")
+    detail = f"`.mifal/runtime` is {_human_size(size)}"
+    if count is None:
+        detail += "."
+    else:
+        detail += f"; the cleanup would remove {count} worktree{'' if count == 1 else 's'}."
+    if size >= _DISK_WARN_BYTES:
+        return _check("disk", "Disk", "warn", detail,
+                      "Worktrees of finished runs are removed after `worktree_keep_days` (Repo settings).")
+    return _check("disk", "Disk", "ok", detail)
+
+
 def run_machine() -> DoctorReport:
     """Machine-level checks only (git, gh, gh auth, Claude SDK, Claude login): `GET /api/doctor`."""
     sdk, cli = _check_sdk()
@@ -230,6 +287,7 @@ def run(project: Project, runtime: DoctorRuntime | None, engine: Engine | None =
             sdk,
             _check_claude_auth(cli),
             _check_workflows(project, db, [m.id for m in WorkflowStore(project).list() if m.active_version is not None]),
+            _check_disk(project, runtime),
         ]
     finally:
         if own_engine:

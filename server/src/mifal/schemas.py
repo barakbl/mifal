@@ -701,6 +701,8 @@ class RuntimeSettings(BaseModel):
     stack_umbrellas: bool = True
     #: "Only mifal changes labels": every hand edit of a mifal label on GitHub is reverted (adding the trigger still starts)
     labels_locked: bool = False
+    #: days a finished run's worktree is kept before the cleanup removes it (docs/phase2.md §4)
+    worktree_keep_days: int = Field(3, ge=0, le=365)
 
 
 class FindingCounts(BaseModel):
@@ -1486,7 +1488,7 @@ class ActivationError(BaseModel):
 
 
 class DoctorCheck(BaseModel):
-    id: str  # "git" | "repo" | "gh" | "gh_auth" | "sdk" | "claude_auth" | "workflow"
+    id: str  # "git" | "repo" | "gh" | "gh_auth" | "sdk" | "claude_auth" | "workflow" | "disk"
     label: str
     status: Literal["ok", "warn", "error"]
     detail: str
@@ -1666,6 +1668,8 @@ class RepoSettings(BaseModel):
     stack_umbrellas: bool | None = None
     #: "Only mifal changes labels" (docs/workflows.md §4); None = the default, off
     labels_locked: bool | None = None
+    #: days to keep the worktree of a finished run; None = the default, 3
+    worktree_keep_days: int | None = Field(None, ge=0, le=365)
 
 
 class RepoSettingsView(BaseModel):
