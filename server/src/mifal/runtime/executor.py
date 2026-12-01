@@ -9,6 +9,7 @@ persisted (`run.json`, `step.json`, index row, SSE events).
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import inspect
 import json
 import logging
@@ -70,7 +71,7 @@ from ..schemas import (
     WorkflowGraph,
 )
 from .. import brain, brain_index
-from . import brain_usage, librarian, retro
+from . import brain_usage, junit, librarian, local_tests, retro
 from .depth import matches_paths, trace_depth
 from .depth import retry_note as retry_note_fn
 from .agent_sdk import claude_temp_dirs
@@ -463,6 +464,7 @@ class RunExecutor:
         self._step_change: dict[str, str] = {}
         #: step ids that ended `skipped` (no script for the check kind)
         self._skipped: set[str] = set()
+        self._local_plans: dict[str, local_tests.LocalPlan] = {}  # step id -> what a test check runs (#302)
         #: step id -> the staggered-start gate of its reviewer round (issue #214)
         self._gates: dict[str, StaggerGate] = {}
         #: failed check step id -> (target, failed step, reason, output tail) of its environment problem (handled after the step ends)
@@ -1560,25 +1562,93 @@ class RunExecutor:
             "MIFAL_STEP_DIR": str(step_dir), "MIFAL_WORKTREE": str(self.worktree),
         }
 
-    async def _check_script_env(self, step_dir: Path) -> dict[str, str]:
+    async def _check_script_env(self, step_dir: Path, step: StepRecord | None = None) -> dict[str, str]:
         """The env of a check script: the check worker share, plus the run's base and the files that differ from it
-        (`MIFAL_BASE_SHA`, `MIFAL_CHANGED_FILES`; neither when the base or the diff is unknown: run everything)."""
+        (`MIFAL_BASE_SHA`, `MIFAL_CHANGED_FILES`; neither when the base or the diff is unknown: run everything).
+        For a test check under the repo setting `local_tests: near_change`, also `MIFAL_TEST_CMD`: the repo's test
+        command narrowed to the tests near the change (`runtime/local_tests.py`)."""
         r = self.record
         env = self._check_env(step_dir)
         env.update(worker_env(self._allowed, check_slots=self.env.settings.max_concurrent_checks))
         env[JUNIT_ENV] = str(step_dir / JUNIT_FILE)  # a test check may write its JUnit report here
         git = self.env.ports.git
-        if git is None or not r.base_sha:
-            return env
+        files: list[str] | None = None
+        if git is not None and r.base_sha:
+            try:
+                files = list(await asyncio.to_thread(git.worktree_changes, self.worktree, r.base_sha))
+                listing = step_dir / "changed-files.txt"
+                listing.parent.mkdir(parents=True, exist_ok=True)
+                listing.write_text("".join(f"{f}\n" for f in files), encoding="utf-8")
+                env = {**env, "MIFAL_BASE_SHA": r.base_sha, "MIFAL_CHANGED_FILES": str(listing)}
+            except Exception as e:  # noqa: BLE001
+                log.warning("changed files of %s unavailable: %s", r.ticket, e)
+                files = None
+        if step is not None and step.check_kind == "test" and self._narrows_tests():
+            plan = await self._plan_local_tests(step, files)
+            self._local_plans[step.id] = plan
+            if plan.env_cmd is not None:
+                env["MIFAL_TEST_CMD"] = plan.env_cmd
+        return env
+
+    def _narrows_tests(self) -> bool:
+        """The repo wants the tests near the change, and its env has no `MIFAL_TEST_CMD` of its own (that one wins)."""
+        return self.env.settings.local_tests == "near_change" and "MIFAL_TEST_CMD" not in self._allowed
+
+    async def _plan_local_tests(self, step: StepRecord, files: list[str] | None) -> local_tests.LocalPlan:
+        from .. import flaky
+
+        profile = self._profile()
+        command = profile.commands.get("test") if profile is not None else None
+        ci_ok, why = await asyncio.to_thread(self._ci_covers_tests)
+        quarantined = sorted(await asyncio.to_thread(flaky.quarantined_ids, self.env.engine))
+        failed = await asyncio.to_thread(self._previous_failed_tests, step)
+        return await asyncio.to_thread(
+            local_tests.plan_local_tests, self.worktree, files, failed, command.command if command else None,
+            quarantined, ci_ok, why,
+        )
+
+    def _ci_covers_tests(self) -> tuple[bool, str]:
+        """Whether GitHub runs the full suite on a pull request and the board's merge waits for it (#302). One place,
+        so the rule is easy to change: a workflow file that runs on `pull_request`, the merge manager on, and the
+        board's merge rules wait for checks (the merge stage waits for the required checks on the exact commit)."""
+        from .. import merge_manager
+
+        wf_dir = self.worktree / ".github" / "workflows"
+        has_ci = False
+        for f in sorted((*wf_dir.glob("*.yml"), *wf_dir.glob("*.yaml"))) if wf_dir.is_dir() else []:
+            try:
+                if "pull_request" in f.read_text(encoding="utf-8", errors="replace"):
+                    has_ci = True
+                    break
+            except OSError:
+                continue
+        if not has_ci:
+            return False, "the repo has no CI check on pull requests"
+        if not merge_manager.enabled(self.env.project):
+            return False, "the merge manager is off, so nothing waits for CI before a merge"
+        rules = merge_manager.get_rules(self.env.engine, self.record.workflow_id or "")
+        if not (rules.required_checks or rules.wait_for_checks):
+            return False, "the board's merge does not wait for checks"
+        return True, ""
+
+    def _previous_failed_tests(self, step: StepRecord) -> list[str]:
+        """The test files that failed in the latest earlier failed attempt of this check in this run."""
+        r = self.record
+        earlier = [s for s in r.steps if s.node_id == step.node_id and s.id != step.id and s.index < step.index
+                   and s.outcome == "fail"]
+        if not earlier:
+            return []
+        prev = max(earlier, key=lambda s: s.index)
+        d = self.paths.step_dir(r.ticket, r.seq, prev.id)
+        parts: list[str] = []
         try:
-            files = await asyncio.to_thread(git.worktree_changes, self.worktree, r.base_sha)
-            listing = step_dir / "changed-files.txt"
-            listing.parent.mkdir(parents=True, exist_ok=True)
-            listing.write_text("".join(f"{f}\n" for f in files), encoding="utf-8")
-        except Exception as e:  # noqa: BLE001
-            log.warning("changed files of %s unavailable: %s", r.ticket, e)
-            return env
-        return {**env, "MIFAL_BASE_SHA": r.base_sha, "MIFAL_CHANGED_FILES": str(listing)}
+            res = CheckRunResult.model_validate_json((d / RESULT_JSON).read_text(encoding="utf-8"))
+            parts += [str(v) for v in res.details.values() if isinstance(v, str)]
+        except (OSError, ValueError):
+            pass
+        parts += [_read_text(d / STDOUT_LOG), _read_text(d / STDERR_LOG)]
+        ids = junit.parse_log("\n".join(parts))
+        return sorted({junit.file_of(i) for i in ids})
 
     async def _call_agent(
         self, step: StepRecord, *, brief: Brief, role: AgentRole, meta: AgentMeta | None, cwd: Path,
@@ -2227,9 +2297,16 @@ class RunExecutor:
             step.summary = "check script missing"
             self._event("error", f"Check script for '{step.node_name}' is missing")
             return "fail"
+        check_env = await self._check_script_env(step_dir, step)
+        plan = self._local_plans.get(step.id)
+        if plan is not None and plan.mode == "none":
+            step.summary = plan.note
+            self._skipped.add(step.id)
+            self._event("info", f"{step.node_name}: {step.summary}", step=step.id)
+            return "pass"
         request = CheckRequest(
             script=script.resolve(), cwd=self.worktree, step_dir=step_dir, timeout_s=r.limits.check_timeout_s,
-            env=await self._check_script_env(step_dir), slots_dir=slots_dir(env.project.home),
+            env=check_env, slots_dir=slots_dir(env.project.home),
             max_parallel=env.settings.max_concurrent_checks, use_slot=kind not in UNSLOTTED_KINDS,
             on_wait=lambda: self._event("info", f"{step.node_name}: waiting for another check to finish", step=step.id),
         )
@@ -2251,6 +2328,8 @@ class RunExecutor:
             s.commit()
             step.check_run_id = run_row.id
         step.summary = result.summary or result.error or result.status
+        if plan is not None and plan.note:
+            step.summary = f"{step.summary} · {plan.note}"
         if result.error and result.error.startswith("timeout"):
             self._event("limit.hit", f"{step.node_name} timed out", limit="check_timeout")
             step.error = RunError(reason="limit:check_timeout", message=result.error, step=step.id)
@@ -2311,9 +2390,14 @@ class RunExecutor:
         base: CheckRunResult | None = None
         try:
             digest = await asyncio.to_thread(repo_profile.script_hash, script)
+            plan = self._local_plans.get(step.id)
+            base_env: Mapping[str, str] = self._allowed
+            if plan is not None and plan.env_cmd:  # the same narrowed command, cached apart from the full suite
+                base_env = {**self._allowed, "MIFAL_TEST_CMD": plan.env_cmd}
+                digest = f"{digest}:{hashlib.sha1(plan.env_cmd.encode()).hexdigest()[:8]}"
             base = await asyncio.wait_for(
                 svc.get(
-                    r.base_sha, check_path, digest, env=self._allowed, timeout_s=r.limits.check_timeout_s,
+                    r.base_sha, check_path, digest, env=dict(base_env), timeout_s=r.limits.check_timeout_s,
                     use_slot=step.check_kind not in UNSLOTTED_KINDS,
                 ),
                 timeout=r.limits.check_timeout_s,

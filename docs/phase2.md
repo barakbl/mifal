@@ -410,7 +410,11 @@ wins, per variable), and the two variables below:
 - `MIFAL_CHANGED_FILES`: path of a file (`<step dir>/changed-files.txt`) listing the files that differ between that base
   and the worktree, committed or not, new files included, one per line.
 
-A baseline run (the check on the base commit itself) sets neither, so a script that reads them runs everything there.
+- `MIFAL_TEST_CMD`: for a `test` check under the repo setting "Local tests: near the change" the executor sets it to the
+  repo's test command narrowed to the tests near the change (docs/repo-knowledge.md §3, "Local tests"). An explicit
+  `MIFAL_TEST_CMD` in the repo's env wins. The shipped `run-tests.sh` honours it and otherwise runs everything.
+
+A baseline run (the check on the base commit itself) sets neither changed-files variable, so a script that reads them runs everything there.
 A test script can skip the web suite when no `web/` file changed:
 
 ```bash

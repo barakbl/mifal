@@ -85,7 +85,9 @@ in `merge_manager.py` (`run`, `_decide`).
    A GitHub API error inside the wait (timeout, 5xx, connection reset) is retried after 30 s, 60 s and 120 s and fails the
    stage on the third in a row ("GitHub did not answer: ... (3 attempts)"); an answer that cannot change (403, 404, 405,
    422) fails at once, and a rate limit waits for its reset time. A new commit on the PR while it waits fails the stage (the stage's own pushes do not count; if main moved, it goes
-   back to step 1, see below), so what merges is what was checked. The full suite runs in GitHub, not in the stage.
+   back to step 1, see below), so what merges is what was checked. The full suite runs in GitHub CI, not in the stage. Locally, the Run tests step runs everything by default; with the repo
+   setting "Local tests: near the change" it runs only the tests near the change too (docs/repo-knowledge.md §3), so CI is
+   the one place that runs the full suite before a merge.
 
 ### When main moves during the wait
 
