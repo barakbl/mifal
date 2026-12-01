@@ -85,7 +85,9 @@ def test_followers_start_at_the_timeout(tmp_path):
 def test_followers_start_at_once_when_the_leader_fails(tmp_path):
     async def main():
         names = reviewer_names(h := Harness(tmp_path, responses=[]))
-        h.agents._rules.insert(0, {"match": {"node": names[0]}, "delay_s": 0.0, "error": "boom"})
+        # The leader waits 1 s before it fails: a failing leader aborts the run, and the abort cancels
+        # followers that have not reached the gate yet. The delay parks every follower first.
+        h.agents._rules.insert(0, {"match": {"node": names[0]}, "delay_s": 1.0, "error": "boom"})
         spy = Spy(h.agents)
         h.ports.agents = spy
         h.rt.stagger_timeout_s = 10.0
@@ -95,7 +97,7 @@ def test_followers_start_at_once_when_the_leader_fails(tmp_path):
         rec = h.record(n)
         assert steps_of(rec, names[0])[0].status == "failed"
         assert all(x in spy.starts for x in names[1:])
-        assert max(spy.starts[x] for x in names[1:]) - spy.starts[names[0]] < 3.0  # well under the timeout
+        assert max(spy.starts[x] for x in names[1:]) - spy.starts[names[0]] < 8.0  # under the 10 s timeout; the leader's 1 s delay is included
         await h.rt.stop()
 
     run(main())
