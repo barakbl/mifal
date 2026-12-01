@@ -5,6 +5,7 @@ doubt (no ids, ids cut off with the output, a run that crashed or timed out) mea
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from ..schemas import CheckRunResult
@@ -40,7 +41,32 @@ def failed_ids(result: CheckRunResult, step_dir: Path) -> list[str] | None:
     if not isinstance(tail, str) or len(tail) >= OUTPUT_TAIL_CAP:
         return None
     ids = junit.parse_log(tail)
-    return ids or None
+    if not ids or not _log_accounts_for_all(tail, ids):
+        return None
+    return ids
+
+
+_COUNT = re.compile(r"(\d+)\s+(failed|errors?)\b")
+_VITEST_TESTS = re.compile(r"^\s*Tests\s+(.*)$", re.M)
+_VITEST_FILES = re.compile(r"^\s*Test Files\s+(.*)$", re.M)
+
+
+def _log_accounts_for_all(tail: str, ids: list[str]) -> bool:
+    """True when the runner's own summary counts exactly the failures `ids` names. Suite-level failures (a test file
+    that cannot load) are not named by the log parser, so without this check they would hide behind base failures."""
+    text = junit._ANSI.sub("", tail)
+    vt = _VITEST_TESTS.search(text)
+    if vt:
+        failed = sum(int(m.group(1)) for m in _COUNT.finditer(vt.group(1)))
+        files = _VITEST_FILES.search(text)
+        file_failed = sum(int(m.group(1)) for m in _COUNT.finditer(files.group(1))) if files else 0
+        named_files = {i.split(" > ")[0] for i in ids}
+        return failed == len(ids) and file_failed <= len(named_files)
+    # pytest: "=== 2 failed, 1 error, 5 passed in 1.2s ==="
+    lines = [ln for ln in text.splitlines() if not ln.startswith(("FAILED", "ERROR")) and _COUNT.search(ln)]
+    if not lines:
+        return False
+    return sum(int(m.group(1)) for m in _COUNT.finditer(lines[-1])) == len(ids)
 
 
 def compare(run_ids: list[str], base_ids: list[str]) -> tuple[list[str], list[str]]:

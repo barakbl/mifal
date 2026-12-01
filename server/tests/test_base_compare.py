@@ -84,3 +84,19 @@ def test_pr_text_lists_the_base_failures(tmp_path):
     body = pr_body(env, record())  # type: ignore[arg-type]
     assert "## Already failing on the base" in body
     assert "`main` (`abc1234`) fails these tests too" in body and "- `a.py::t1`" in body and "- `a.py::t2`" in body
+
+
+def test_log_ids_must_match_the_summary_count(tmp_path):
+    assert failed_ids(fail("FAILED a.py::t1\n2 failed, 3 passed"), tmp_path) is None
+    assert failed_ids(fail("FAILED a.py::t1\n1 failed, 1 error, 3 passed"), tmp_path) is None
+    assert failed_ids(fail("FAILED a.py::t1\nno summary"), tmp_path) is None
+
+
+def test_vitest_suite_failure_makes_log_ids_unknown(tmp_path):
+    tail = (
+        " FAIL  a.test.ts > t1\n FAIL  b.test.ts [ suite failed ]\n"
+        " Test Files  2 failed | 3 passed (5)\n      Tests  1 failed | 9 passed (10)\n"
+    )
+    assert failed_ids(fail(tail), tmp_path) is None
+    ok = " FAIL  a.test.ts > t1\n Test Files  1 failed | 3 passed (4)\n      Tests  1 failed | 9 passed (10)\n"
+    assert failed_ids(fail(ok), tmp_path) == ["a.test.ts > t1"]
