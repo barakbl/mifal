@@ -41,7 +41,7 @@ def test_fake_env_reports_fakes_ok(project, engine, clean_env, monkeypatch):
     save_workflow(project, engine, activate=True)
     report = doctor.run(project, rt, engine)
     checks = by_id(report)
-    assert [c.id for c in report.checks] == ["git", "repo", "gh", "gh_auth", "sdk", "claude_auth", "workflow"]
+    assert [c.id for c in report.checks] == ["git", "repo", "gh", "gh_auth", "sdk", "claude_auth", "workflow", "disk"]
     for cid in ("repo", "gh", "gh_auth", "sdk", "claude_auth"):
         assert checks[cid].status == "ok" and "ok (fake)" in checks[cid].detail
     assert checks["git"].status == "ok" and checks["workflow"].status == "ok"
@@ -142,4 +142,4 @@ def test_workflow_check_states(project, engine):
 def test_run_without_engine_argument_opens_its_own(project, clean_env, monkeypatch):
     monkeypatch.setenv("MIFAL_FAKE", "1")
     report = doctor.run(project, None)
-    assert len(report.checks) == 7
+    assert len(report.checks) == 8

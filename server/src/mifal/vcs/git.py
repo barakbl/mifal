@@ -120,6 +120,41 @@ class GitCli:
     def remote_branch_exists(self, branch: str) -> bool:
         return bool(self._out(["ls-remote", "--heads", "origin", branch]).strip())
 
+    def _remote_branch_alive(self, branch: str) -> bool:
+        """The branch is on the remote. An unreachable remote counts as gone: a tracking ref that cannot be
+        confirmed must not become the base of new work."""
+        try:
+            return self.remote_branch_exists(branch)
+        except GitError:
+            return False
+
+    def prune_stale_tracking_refs(self, prefix: str = "mifal/issue-") -> list[str]:
+        """Delete `origin/<prefix>*` tracking refs whose branch no longer exists on the remote; returns the branch
+        names removed. Raises GitError (and prunes nothing) when the remote cannot be listed."""
+        head = "refs/remotes/origin/"
+        out = self._out(["for-each-ref", "--format=%(refname)", f"{head}{prefix}*"])
+        local = {line[len(head):] for line in out.splitlines() if line.startswith(head)}
+        if not local:
+            return []
+        live_out = self._out(["ls-remote", "--heads", "origin", f"{prefix}*"])
+        live = {parts[1][len("refs/heads/"):] for parts in (ln.split() for ln in live_out.splitlines())
+                if len(parts) == 2 and parts[1].startswith("refs/heads/")}
+        gone = sorted(b for b in local if b not in live)
+        for b in gone:
+            self._run(["update-ref", "-d", f"{head}{b}"])
+        return gone
+
+    def worktree_dirty(self, path: Path) -> bool:
+        """Uncommitted changes (tracked edits, staged or untracked files; ignored files do not count) or a merge or
+        rebase in progress. An unreadable worktree counts as dirty: it is never removed."""
+        proc = self._run(["status", "--porcelain"], cwd=path, check=False)
+        if proc.returncode != 0 or proc.stdout.strip():
+            return True
+        for ref in ("MERGE_HEAD", "REBASE_HEAD", "CHERRY_PICK_HEAD"):
+            if self._run(["rev-parse", "-q", "--verify", ref], cwd=path, check=False).returncode == 0:
+                return True
+        return False
+
     def _local_branch_exists(self, branch: str) -> bool:
         return self._run(["show-ref", "--verify", "--quiet", f"refs/heads/{branch}"], check=False).returncode == 0
 
@@ -161,7 +196,7 @@ class GitCli:
         path.parent.mkdir(parents=True, exist_ok=True)
         if self._local_branch_exists(branch):
             self._run(["worktree", "add", str(path), branch])
-        elif not reset and self._remote_tracking_exists(branch):
+        elif not reset and self._remote_tracking_exists(branch) and self._remote_branch_alive(branch):
             self._run(["worktree", "add", "-b", branch, str(path), f"origin/{branch}"])
         else:
             self._run(["worktree", "add", "-b", branch, str(path), base_ref])

@@ -4,7 +4,7 @@ import { EFFORTS, type Effort, type GlobalSettings, type RepoSettings, type Runt
 import { CUSTOM_MODEL, MODEL_PRESETS, REPO_RE } from './model'
 
 export type NumKey =
-  | 'poll_interval_s' | 'max_concurrent_total' | 'max_concurrent_checks' | 'max_concurrent'
+  | 'poll_interval_s' | 'max_concurrent_total' | 'max_concurrent_checks' | 'max_concurrent' | 'worktree_keep_days'
   | 'agent_timeout_s' | 'agent_max_turns' | 'check_timeout_s' | 'run_max_cost_usd' | 'run_max_duration_s'
 
 export interface NumSpec {
@@ -26,6 +26,7 @@ export const SPECS: Record<NumKey, NumSpec> = {
   max_concurrent_total: { key: 'max_concurrent_total', label: 'Max concurrent runs (all repos)', unit: 'runs', factor: 1, min: 1, max: 50, int: true, testId: 'max-total', help: 'Runs in progress at once across every repo. Repos share this cap fairly.' },
   max_concurrent_checks: { key: 'max_concurrent_checks', label: 'Max concurrent checks (all repos)', unit: 'checks', factor: 1, min: 1, max: 20, int: true, testId: 'max-checks', help: 'Check scripts such as test suites and builds that run at once on this machine. Others wait for a free slot.' },
   max_concurrent: { key: 'max_concurrent', label: 'Max concurrent runs', unit: 'runs', factor: 1, min: 1, max: 10, int: true, testId: 'max-concurrent', help: 'Runs at once in this repo, within the global cap.' },
+  worktree_keep_days: { key: 'worktree_keep_days', label: 'Keep idle worktrees', unit: 'days', factor: 1, min: 0, max: 365, int: true, testId: 'worktree-keep-days', help: 'How long the worktree of a finished run is kept before the cleanup removes it. The branch is kept, so a retry makes the worktree again.' },
   agent_timeout_s: { key: 'agent_timeout_s', label: 'Agent step timeout', unit: 'minutes', factor: 60, min: 30, max: 86400, int: true, testId: 'agent-timeout', help: 'The longest a single agent step may take before it is stopped.' },
   agent_max_turns: { key: 'agent_max_turns', label: 'Agent max turns', unit: 'turns', factor: 1, min: 1, max: 1000, int: true, testId: 'agent-turns', help: 'Conversation turns an agent may take in one step.' },
   check_timeout_s: { key: 'check_timeout_s', label: 'Check timeout', unit: 'minutes', factor: 60, min: 5, max: 86400, int: true, testId: 'check-timeout', help: 'The longest a check script may run. A timeout counts as a failed check.' },
@@ -174,6 +175,7 @@ export function toRepoForm(o: RepoSettings): FormValues {
     repo: o.repo ?? '',
     base_branch: o.base_branch ?? '',
     max_concurrent: o.max_concurrent == null ? '' : String(o.max_concurrent),
+    worktree_keep_days: o.worktree_keep_days == null ? '' : String(o.worktree_keep_days),
     default_workflow: o.default_workflow ?? INHERIT,
     ...modelToForm(o.default_model),
     effort_choice: effortToForm(o.default_effort),
@@ -193,7 +195,7 @@ export function validateRepo(v: FormValues): FormErrors {
   const b = v.base_branch.trim()
   if (/\s/.test(b)) e.base_branch = 'A branch name cannot contain spaces.'
   else if (b && !BRANCH_RE.test(b)) e.base_branch = 'Use letters, digits, “.”, “_”, “-” and “/”; it cannot start with “-” or “.”.'
-  for (const k of ['max_concurrent', ...LIMIT_KEYS] as const) e[k] = numError(SPECS[k], v[k], true)
+  for (const k of ['max_concurrent', 'worktree_keep_days', ...LIMIT_KEYS] as const) e[k] = numError(SPECS[k], v[k], true)
   e.custom_model = modelError(v)
   const names = envFromForm(v.env_allow)
   if (names.length > MAX_ENV_ALLOW) e.env_allow = `At most ${MAX_ENV_ALLOW} variables.`
@@ -216,5 +218,6 @@ export function fromRepoForm(v: FormValues, base: RepoSettings): RepoSettings {
     learn_from_runs: learnFromForm(v.learn_from_runs),
     stack_umbrellas: learnFromForm(v.stack_umbrellas),
     labels_locked: learnFromForm(v.labels_locked),
+    worktree_keep_days: numValue(SPECS.worktree_keep_days, v.worktree_keep_days, base.worktree_keep_days),
   }
 }

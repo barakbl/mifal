@@ -456,6 +456,15 @@ class Runtime:
         self.bus.runtime()
         return self.status()
 
+    def idle_worktree_count(self) -> int | None:
+        """How many worktrees the cleanup would remove now (stored PR state, no network); None without git."""
+        from .housekeeping import idle_worktrees, stored_open_heads
+
+        if self.ports.git is None:
+            return None
+        keep = load_settings(self.project).worktree_keep_days
+        return len(idle_worktrees(self, datetime.now(timezone.utc), stored_open_heads(self), keep))
+
     # ---- active workflows -----------------------------------------------------------------
 
     def active_workflows(self) -> list[WorkflowMeta]:

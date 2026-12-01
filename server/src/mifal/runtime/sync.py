@@ -27,6 +27,7 @@ from .redact import project_redactor
 from .runindex import is_review_run
 from .status_comment import is_mifal_comment
 from . import umbrella as umbrella_mod
+from .housekeeping import idle_worktrees
 
 if TYPE_CHECKING:
     from .engine import Runtime
@@ -78,6 +79,8 @@ class Syncer:
         self._last_cleanup = float("-inf")
         #: an issue closed: the next pass cleans up worktrees without waiting for the interval
         self._cleanup_due = False
+        #: tickets whose dirty worktree was already logged (once per process)
+        self._dirty_warned: set[int] = set()
         #: hand edits of mifal labels seen by the last `_upsert`, for the `LabelReconciler` (docs/workflows.md §4)
         self._claim_requests: list[ClaimRequest] = []
         self._trigger_removed: list[int] = []
@@ -580,6 +583,28 @@ class Syncer:
                 log.info("removed worktree of #%s (PR #%s %s)", number, pr.number, pr.state)
             except GitError as exc:
                 log.warning("could not remove worktree of #%s: %s", number, exc)
+        await self._remove_idle(git, open_heads)
+        try:
+            pruned = await asyncio.to_thread(git.prune_stale_tracking_refs)
+        except GitError as exc:
+            log.warning("could not prune stale tracking refs: %s", exc)
+        else:
+            if pruned:
+                log.info("pruned %d stale tracking refs", len(pruned))
+
+    async def _remove_idle(self, git, open_heads: set[str]) -> None:
+        """Remove worktrees of finished runs nobody uses (docs/phase2.md §4). The local branch stays, so a retry
+        makes the worktree again."""
+        keep = load_settings(self.rt.project).worktree_keep_days
+        found = await asyncio.to_thread(
+            idle_worktrees, self.rt, datetime.now(timezone.utc), open_heads, keep, self._dirty_warned
+        )
+        for c in found:
+            try:
+                await asyncio.to_thread(git.remove_worktree, c.path)
+                log.info("removed idle worktree of #%s", c.number)
+            except GitError as exc:
+                log.warning("could not remove worktree of #%s: %s", c.number, exc)
 
 
 def _after(comment: GhComment, comment_id: int, since: datetime | None) -> bool:

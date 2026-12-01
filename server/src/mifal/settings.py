@@ -72,6 +72,7 @@ def effective_settings(global_: GlobalSettings, repo: RepoSettings, *, umbrellas
         umbrellas=umbrellas,
         stack_umbrellas=repo.stack_umbrellas if repo.stack_umbrellas is not None else True,
         labels_locked=bool(repo.labels_locked),
+        worktree_keep_days=repo.worktree_keep_days if repo.worktree_keep_days is not None else 3,
     )
 
 

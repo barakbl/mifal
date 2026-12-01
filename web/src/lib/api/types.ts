@@ -347,6 +347,8 @@ export interface RuntimeSettings {
   stack_umbrellas?: boolean
   /** "Only mifal changes labels": hand edits of mifal labels on GitHub are reverted */
   labels_locked?: boolean
+  /** days the worktree of a finished run is kept before the cleanup removes it */
+  worktree_keep_days?: number
 }
 
 export interface StepFiles {
@@ -1366,6 +1368,8 @@ export interface RepoSettings {
   stack_umbrellas?: boolean | null
   /** null = inherit (off) */
   labels_locked?: boolean | null
+  /** null = inherit (3 days) */
+  worktree_keep_days?: number | null
 }
 
 export interface RepoSettingsView {
