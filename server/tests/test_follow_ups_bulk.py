@@ -10,6 +10,7 @@ from sqlmodel import Session, select
 from mifal.config import load_project
 from mifal.db import FollowUp, IssueRow
 from mifal.runtime.ports import GitHubError
+from mifal.runtime.sync import Syncer
 
 
 @pytest.fixture
@@ -17,6 +18,11 @@ def client(tmp_path, web_dist, monkeypatch):
     monkeypatch.setenv("MIFAL_FAKE", "1")
     monkeypatch.setenv("MIFAL_RUNTIME", "1")
     monkeypatch.setenv("MIFAL_POLL_INTERVAL_S", "5")
+
+    async def keep_rows(*_a):  # the seeded issues are not in the fake GitHub: a sync pass would delete their rows
+        return None
+
+    monkeypatch.setattr(Syncer, "_refresh_closed", keep_rows)
     root = make_git_repo(tmp_path / "repo", origin=True)
     with app_client(load_project(root), web_dist) as c:
         yield c
@@ -45,6 +51,7 @@ def test_view_carries_the_ticket_title_and_the_pr_and_file_links(client):
         s.add(IssueRow(number=7, title="Add the widget", url="https://github.com/acme/widgets/issues/7"))
         s.commit()
     i = seed(client, pr_number=pr.number, file="src/a.py", line=3)
+    client.post(f"{R}/sync")  # a pass between seeding and reading, as happens on a slow machine
     assert client.get(f"{R}/follow-ups").json()[0]["file_url"] is None  # no host lookup unless asked
     no_pr = seed(client, "no pr", run_ticket="99")
     by_id = {v["id"]: v for v in client.get(f"{R}/follow-ups?links=1").json()}
@@ -60,6 +67,7 @@ def test_file_link_is_null_when_the_host_cannot_find_the_pr(client):
         s.add(IssueRow(number=7, title="T", url="https://github.com/acme/widgets/issues/7"))
         s.commit()
     i = seed(client, pr_number=4040, file="a.py", line=1)
+    client.post(f"{R}/sync")  # a pass between seeding and reading, as happens on a slow machine
     v = client.get(f"{R}/follow-ups?links=1").json()[0]
     assert v["id"] == i and v["file_url"] is None and v["pr_url"].endswith("/pull/4040")
 
