@@ -8,7 +8,9 @@ import { SiteHeader } from '@/components/site-header'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { describeKinds } from '@/features/attention/kinds'
 import { InboxSection } from '@/features/inbox/InboxSection'
+import { useAttention } from '@/features/inbox/useAttention'
 import { useAddRepoDialog } from '@/features/repos/AddRepoDialog'
 import { WorkflowCountChips } from '@/features/workflows/WorkflowCountChips'
 import { GithubMark } from '@/features/repos/GithubMark'
@@ -74,6 +76,8 @@ function LiveRun({ repo, run, now }: { repo: RepoSummary; run: RunSummary; now: 
 function RepoCard({ repo, now, onRemove }: { repo: RepoSummary; now: number; onRemove: (r: RepoSummary) => void }) {
   const missing = repo.state !== 'ok'
   const relocate = useRelocateRepoDialog((s) => s.open)
+  const attention = useAttention().data?.items.filter((i) => i.repo === repo.id) ?? []
+  const brain = repo.knowledge_pending ?? 0
   return (
     <article
       data-testid="repo-card"
@@ -128,17 +132,31 @@ function RepoCard({ repo, now, onRemove }: { repo: RepoSummary; now: number; onR
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-4 gap-2" role="group" aria-label="Issue counts">
+          <div className="grid grid-cols-3 gap-2" role="group" aria-label="Issue counts">
             <Stat label="Ready" value={repo.counts.ready} />
             <Stat label="Running" value={repo.counts.running} tone="active" />
             <Stat label="Failed" value={repo.counts.failed} tone="fail" />
-            <Stat label="In review" value={repo.counts.in_review} tone="ok" />
           </div>
-          {repo.counts.review > 0 && (
-            <p data-testid="repo-review" className="inline-flex w-fit items-center gap-1.5 rounded-full bg-brand/10 px-2.5 py-1 text-xs font-medium text-brand ring-1 ring-brand/25 ring-inset">
-              <span aria-hidden className="size-1.5 rounded-full bg-brand" />
-              {repo.counts.review} waiting for you
-            </p>
+          <div className="grid grid-cols-3 gap-2" role="group" aria-label="Pull requests">
+            <Stat label="Needs review" value={repo.counts.needs_review ?? 0} tone="ok" />
+            <Stat label="Merging" value={repo.counts.merging ?? 0} tone="active" />
+            <Stat label="Merge failed" value={repo.counts.merge_failed ?? 0} tone="fail" />
+          </div>
+          {(attention.length > 0 || brain > 0) && (
+            <div className="flex flex-wrap items-center gap-2">
+              {attention.length > 0 && (
+                <p data-testid="repo-needs-you" className="inline-flex w-fit flex-wrap items-center gap-x-1.5 rounded-full bg-brand/10 px-2.5 py-1 text-xs font-medium text-brand ring-1 ring-brand/25 ring-inset">
+                  <span aria-hidden className="size-1.5 rounded-full bg-brand" />
+                  <span>Needs you: {attention.length}</span>
+                  <span data-testid="repo-needs-you-kinds" className="font-normal opacity-80">{describeKinds(attention)}</span>
+                </p>
+              )}
+              {brain > 0 && (
+                <Link to={repoPath(repo.id, '/knowledge')} data-testid="repo-brain" className="relative z-10 inline-flex w-fit items-center rounded-full bg-muted px-2.5 py-1 text-xs font-medium outline-none ring-1 ring-border ring-inset hover:bg-muted/70 focus-visible:ring-3 focus-visible:ring-ring/50 max-md:py-2">
+                  Brain: {brain} waiting
+                </Link>
+              )}
+            </div>
           )}
           <WorkflowCountChips repo={repo.id} workflows={repo.workflows} link names />
           {repo.live.length > 0 && (

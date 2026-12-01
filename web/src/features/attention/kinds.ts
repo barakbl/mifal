@@ -1,0 +1,24 @@
+import { KINDS } from '@/features/inbox/lib'
+import type { AttentionItem, AttentionKind } from '@/lib/api/types'
+
+/** The kinds that raise a browser notification (brain, production and setup items are slow and stay in the inbox). */
+export const NOTIFY_KINDS: AttentionKind[] = ['question', 'environment', 'merge_failed', 'run_failed', 'needs_review']
+
+/** [singular, plural] as used in a sentence: "1 merge failed · 2 need review". */
+const PHRASE: Record<AttentionKind, [string, string]> = {
+  question: ['question', 'questions'],
+  environment: ['environment problem', 'environment problems'],
+  merge_failed: ['merge failed', 'merges failed'],
+  run_failed: ['run failed', 'runs failed'],
+  needs_review: ['needs review', 'need review'],
+  brain: ['brain change', 'brain changes'],
+  prod: ['deploy problem', 'deploy problems'],
+  setup: ['setup', 'setup'],
+}
+
+/** "1 merge failed · 2 need review": the kinds behind a count, in the inbox order. */
+export function describeKinds(items: Pick<AttentionItem, 'kind'>[]): string {
+  const n: Partial<Record<AttentionKind, number>> = {}
+  for (const i of items) n[i.kind] = (n[i.kind] ?? 0) + 1
+  return KINDS.filter((k) => n[k]).map((k) => `${n[k]} ${PHRASE[k][n[k] === 1 ? 0 : 1]}`).join(' · ')
+}
