@@ -3,6 +3,8 @@ switches, burst, and the buttons doing what the app's buttons do. A fake transpo
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 from api_helpers import step
 from test_attention import ago, ctx, issue, merge_on, review_step, run  # noqa: F401  (ctx is a fixture)
@@ -77,10 +79,18 @@ class Env:
         self.hub.chat._running["telegram"] = self.svc  # the save restarted the manager's services
 
 
+async def _cancel(task) -> None:
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+
+
 @pytest.fixture
 def env(client, ctx, monkeypatch):  # noqa: F811
     monkeypatch.setenv("MIFAL_TELEGRAM_ALLOWED_IDS", f"{ALLOWED}, {OTHER}")
     hub = client.app.state.hub
+    task = hub._attention_task  # the hub's own loop would add passes of its own: only the test's pushes count
+    if task is not None:
+        client.portal.call(_cancel, task)
     fake = Fake()
     svc = TelegramService("token", transport=fake)
     hub.chat._running["telegram"] = svc
