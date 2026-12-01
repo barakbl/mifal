@@ -249,7 +249,12 @@ class Stacker:
     def _slot(self, rec: RunRecord) -> Any:
         """A check slot for the tests after a rebase (#272), taken before the git lock so that waiting for it blocks no
         git work. Restack and retarget wait for it even when no test ends up running: that is the simple, cheap case."""
+        from .. import profile as repo_profile
+
         rt = self.rt
+        profile = repo_profile.load_profile(rt.project)
+        if profile is None or profile.commands.get("test") is None:
+            return check_slot(None, 1)  # no test command: no test can run, so take no slot
         return check_slot(
             slots_dir(rt.project.home), load_settings(rt.project).max_concurrent_checks,
             lambda: self._event(rec, "info", "Waiting for another check to finish before the tests after the rebase"),
@@ -323,8 +328,8 @@ class Stacker:
             async with self._slot(rec), rt.git_lock:
                 await asyncio.to_thread(git.fetch, blocker_branch)
                 head = await asyncio.to_thread(git.rev_parse, f"origin/{blocker_branch}")
-                if head == old or (rec.ticket, head) in self._failed:
-                    return False
+                if head == old or (rec.ticket, head) in self._failed or not self._idle(rec):
+                    return False  # (the slot wait can take minutes: a run may have started meanwhile)
                 local = await self._prepare_worktree(rec, f"origin/{blocker_branch}", remote=True)
                 if local is None:
                     self._failed.add((rec.ticket, head))
@@ -399,6 +404,8 @@ class Stacker:
         wt = rt.paths.worktree(rec.ticket)
         try:
             async with self._slot(rec), rt.git_lock:
+                if not self._idle(rec):  # the slot wait can take minutes: a run may have started meanwhile
+                    return False
                 await asyncio.to_thread(git.fetch, base)
                 remote = await asyncio.to_thread(git.remote_branch_exists, rec.branch)
                 local = await self._prepare_worktree(rec, f"origin/{base}", remote=remote)
