@@ -142,12 +142,31 @@ class DashAttention(BaseModel):
     link: str | None = None
 
 
+class DashReviewer(BaseModel):
+    """One row of the Reviewers table: a reviewer (its node name) over the runs of the filters."""
+
+    node_name: str
+    sessions: int = 0  # succeeded review steps
+    cost_usd: float = 0.0
+    blocking: int = 0
+    should_fix: int = 0
+    nice_to_have: int = 0
+    accepted: int = 0  # `fixed` findings plus follow-ups that became a ticket
+    raised: int = 0
+    resolution_rate: float | None = None  # accepted / raised; None with nothing raised
+    cost_per_accepted: float | None = None  # None when nothing was accepted
+    rounds: int = 0  # review rounds (sessions that produced a verdict)
+    rounds_changes: int = 0  # ... in which the reviewer asked for changes
+    changes_share: float | None = None
+
+
 class DashBreakdowns(BaseModel):
     by_role: list[DashBreakdownRow] = Field(default_factory=list)  # step data of the runs in the returned lanes
     by_repo: list[DashBreakdownRow] = Field(default_factory=list)
     by_board: list[DashBreakdownRow] = Field(default_factory=list)
     failure_reasons: list[DashFailureReason] = Field(default_factory=list)
     attention: list[DashAttention] = Field(default_factory=list)
+    reviewers: list[DashReviewer] = Field(default_factory=list)  # the runs of the filters, not only the returned lanes
 
 
 class DashboardResponse(BaseModel):

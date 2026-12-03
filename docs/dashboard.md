@@ -33,7 +33,7 @@ A bad time, an unknown `tz` or an empty window gives `422`.
   `truncated` is true and `total_lanes` says how many matched when `limit` cut the list.
 - **kpis**: `current` (the window) and `previous` (the window of the same length right before it), plus `live`.
 - **series**: one row per local day (in `tz`) from `from` to `to`, zeros filled: runs by outcome and cost.
-- **breakdowns**: `by_role`, `by_repo`, `by_board`, `failure_reasons` and `attention`.
+- **breakdowns**: `by_role`, `by_repo`, `by_board`, `failure_reasons`, `attention` and `reviewers` (the Reviewers table below).
 
 ## Definitions
 
@@ -123,6 +123,22 @@ mobile, and each has a loading skeleton and an empty state.
   the number of things that need you and a link to the Inbox.
 - **Where time & money go:** cost or duration by step role and by repo / board, as bars with the value and the share.
   Clicking a repo or board adds it as a filter.
+
+## Reviewers
+
+A fourth panel, **Reviewers**, follows the same repo, workflow and time filters. It reads `breakdowns.reviewers`: one row
+per reviewer (its node name) over the runs in the window, not only the returned lanes (explore runs are left out).
+Sessions, cost and review rounds come from the reviewer steps in `run.json`; findings and their outcomes from the
+repo's `findings` table (docs/phase2.md "Findings and their outcomes").
+
+- **Sessions**: succeeded review steps. **Cost**: all the reviewer's steps, failed ones included.
+- **Findings**: raised by severity (blocking / should fix / nice to have). A nice-to-have a review loop repeats is one finding.
+- **Accepted**: `fixed` findings plus follow-ups that became a ticket (`ticket`). **Resolution**: accepted / raised.
+- **Cost / accepted**: the reviewer's cost divided by its accepted findings. With none accepted the API sends `null` and
+  the page shows "none accepted". Resolution and "asks for changes" are `null` (shown as "–") with nothing raised, or no rounds.
+- **Asks for changes**: the share of its review rounds (sessions with a verdict) whose verdict was `request_changes`.
+
+On a phone the table scrolls sideways and the reviewer name column stays fixed. Rows are ordered by cost.
 
 ## Needs you
 

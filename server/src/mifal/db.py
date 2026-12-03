@@ -215,6 +215,33 @@ class FollowUp(SQLModel, table=True):
     triage_sha: str | None = None  # the base head triage last judged the row at (or it was reopened at)
 
 
+class FindingRow(SQLModel, table=True):
+    """One reviewer finding of a run and what happened to it (docs/phase2.md "Findings and their outcomes").
+    Rebuilt from the run folder by `runtime/finding_outcomes.py`; `outcome` is None while the run may still act on it."""
+
+    __tablename__ = "findings"
+    __table_args__ = (UniqueConstraint("run_ticket", "run_seq", "step_id", "ordinal", name="uq_findings_step_ordinal"),)
+
+    id: int | None = Field(default=None, primary_key=True)
+    run_ticket: str = Field(index=True)
+    run_seq: int
+    round: int = 1  # the reviewer node's 1-based review round in the run
+    step_id: str = ""
+    node_id: str = ""
+    reviewer: str = ""  # node name
+    ordinal: int = 0  # position in the step's verdict
+    severity: str = ""  # blocking | should_fix | nice_to_have
+    summary: str = ""
+    file: str | None = None
+    line: int | None = None
+    #: fixed | raised_again | open_at_delivery | not_reached | follow_up | ticket | closed
+    outcome: str | None = None
+    outcome_at: datetime | None = None
+    follow_up_id: int | None = Field(default=None, index=True)
+    workflow_id: str | None = None
+    created_at: datetime = Field(default_factory=utcnow)
+
+
 class FlakyTest(SQLModel, table=True):
     """A test seen to fail and then pass on the same commit (docs/flaky-tests.md)."""
 
@@ -430,7 +457,7 @@ class EnvProblemTicket(SQLModel, table=True):
 
 REPO_TABLES = [
     Check.__table__, CheckRun.__table__, IssueRow.__table__, RunRow.__table__, SettingRow.__table__,
-    HandledReview.__table__, FollowUp.__table__, FlakyTest.__table__, BrainNoteUse.__table__,
+    HandledReview.__table__, FollowUp.__table__, FindingRow.__table__, FlakyTest.__table__, BrainNoteUse.__table__,
     EnvOccurrence.__table__, EnvProblemTicket.__table__, TestFileTime.__table__, TestCaseTime.__table__,
 ]
 #: tables of ~/.mifal/mifal.db (`settings` keys there: global_settings, last_repo)

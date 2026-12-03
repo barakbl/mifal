@@ -19,6 +19,7 @@ from ..schemas import AnswerReviewRequest, FeedbackRef, MoveIssueRequest, Workfl
 from ..settings import load_repo_settings, load_settings
 from ..util import atomic_write
 from ..workflows import WorkflowNotFound, claim_label, claimed_workflow
+from .finding_outcomes import sync_follow_up_outcomes
 from .label_requests import ClaimRequest, LabelReconciler, claim_ids
 from .labels import required_labels, trigger_label
 from .nodes import claim_issue, may_auto_take, node_claim_state
@@ -489,11 +490,15 @@ class Syncer:
             if not closed:
                 return
             with Session(self.rt.engine) as s:
+                changed: list[int] = []
                 for row in s.exec(select(FollowUp).where(FollowUp.status == "ticket")).all():
                     if row.ticket_number in closed:
                         row.status = "closed"
                         s.add(row)
+                        if row.id is not None:
+                            changed.append(row.id)
                 s.commit()
+            sync_follow_up_outcomes(self.rt.engine, changed)
         except Exception:  # noqa: BLE001 - bookkeeping; the pass must not fail on it
             log.warning("could not close the follow-ups of closed tickets", exc_info=True)
 

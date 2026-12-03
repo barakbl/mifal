@@ -1,0 +1,222 @@
+"""What happened to every reviewer finding (docs/phase2.md "Findings and their outcomes").
+
+`compute` is a pure function of a run folder: `run.json`, the `verdict.json` of every reviewer step and the
+`diff.patch` of every coder step. `record_run` upserts its rows into the repo's `findings` table. The engine calls it
+after each reviewer verdict and when the run finishes; the one-time backfill (`findings_backfill`) calls the same
+function for the run folders that exist, so live and backfilled rows agree and running it again changes nothing.
+
+Outcomes, per reviewer node and round (a round is a succeeded step of that node; the next round is the node's next one):
+- `nice_to_have`: the state of its follow-up: `follow_up` (pending), `ticket` or `closed`.
+- blocking / should-fix with a next round: the same reviewer raised it again (same file, same normalised summary) ->
+  `raised_again`; else a coder step between the two rounds changed its file -> `fixed` (a finding with no file counts
+  as fixed when a fix round ran).
+- otherwise, once the run ended: `open_at_delivery` (delivered) or `not_reached` (ended before a fix round).
+  A run that is still active leaves the outcome empty."""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from collections import defaultdict
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Iterable
+
+from sqlalchemy import Engine
+from sqlmodel import Session, col, select
+
+from ..db import FindingRow, FollowUp, utcnow
+from ..schemas import RunRecord, StepRecord
+from .paths import DIFF_PATCH, VERDICT_JSON, RuntimePaths
+
+log = logging.getLogger("mifal.finding_outcomes")
+
+FOLLOW_UP_MAX = 2000  # the same cap `RunExecutor._save_follow_ups` puts on a follow-up summary
+SUMMARY_KEY_MAX = 120
+_ENDED_NOT_DELIVERED = ("failed", "cancelled", "interrupted")
+_FOLLOW_UP_OUTCOME = {"pending": "follow_up", "ticket": "ticket", "closed": "closed"}
+_DIFF_FILE = re.compile(r"^diff --git a/(?:.+?) b/(.+)$", re.MULTILINE)
+
+#: what counts as "accepted" in the Reviewers table
+ACCEPTED_OUTCOMES = ("fixed", "ticket")
+
+
+def follow_up_state(status: str, ticket_number: int | None) -> str:
+    """A follow-up that became a ticket stays `ticket` when that ticket closes; only one closed without a ticket is `closed`."""
+    return "ticket" if status == "closed" and ticket_number is not None else status
+
+
+def normalise(summary: str) -> str:
+    """Lowercase, punctuation to spaces, whitespace collapsed, the first ~120 characters."""
+    return " ".join(re.sub(r"[^\w]+", " ", (summary or "").lower()).split())[:SUMMARY_KEY_MAX]
+
+
+def _norm_file(file: str | None) -> str:
+    f = (file or "").strip().replace("\\", "/")
+    while f.startswith("./"):
+        f = f[2:]
+    return f.lstrip("/")
+
+
+def changed_files(diff_patch: str) -> set[str]:
+    """The paths a `git show` patch changed (the `b/` side of each `diff --git` header)."""
+    return {_norm_file(m.group(1)) for m in _DIFF_FILE.finditer(diff_patch or "")}
+
+
+def _touches(changed: set[str], file: str) -> bool:
+    return any(c == file or c.endswith("/" + file) or file.endswith("/" + c) for c in changed)
+
+
+def _read_text(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+
+
+def _read_findings(path: Path) -> list[dict[str, Any]] | None:
+    """The findings of a verdict file; None when the file is missing or unreadable (old runs)."""
+    raw = _read_text(path)
+    if raw is None:
+        return None
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return None
+    items = data.get("findings") if isinstance(data, dict) else None
+    return [f for f in items if isinstance(f, dict)] if isinstance(items, list) else []
+
+
+def _end_outcome(status: str) -> str | None:
+    if status == "succeeded":
+        return "open_at_delivery"
+    if status in _ENDED_NOT_DELIVERED:
+        return "not_reached"
+    return None  # queued / running / waiting: the run may still act on it
+
+
+def compute(
+    record: RunRecord, paths: RuntimePaths, follow_ups: dict[tuple[str, str], tuple[int, str]] | None = None,
+) -> list[dict[str, Any]]:
+    """The finding rows of one run (dicts of `FindingRow` columns, `outcome` included). Missing verdict or diff files
+    are skipped without an error. `follow_ups` maps (reviewer, summary) to (follow-up id, status)."""
+    follow_ups = follow_ups or {}
+    steps = sorted(record.steps, key=lambda s: s.index)
+    coder_changes: list[tuple[int, set[str]]] = []
+    for s in steps:
+        if s.role == "coder" and s.status == "succeeded":
+            patch = _read_text(paths.step_dir(record.ticket, record.seq, s.id) / DIFF_PATCH)
+            coder_changes.append((s.index, changed_files(patch) if patch else set()))
+
+    rounds: dict[str, list[tuple[StepRecord, list[dict[str, Any]]]]] = defaultdict(list)
+    for s in steps:
+        if s.role != "reviewer" or s.status != "succeeded":
+            continue
+        findings = _read_findings(paths.step_dir(record.ticket, record.seq, s.id) / VERDICT_JSON)
+        if findings is not None:
+            rounds[s.node_id].append((s, findings))
+
+    end = _end_outcome(record.status)
+    rows: list[dict[str, Any]] = []
+    for node_rounds in rounds.values():
+        seen_nice: set[tuple[str, str]] = set()
+        for n, (step, findings) in enumerate(node_rounds):
+            nxt = node_rounds[n + 1] if n + 1 < len(node_rounds) else None
+            raised_next = (
+                {(_norm_file(f.get("file")), normalise(str(f.get("summary") or ""))) for f in nxt[1]} if nxt else set()
+            )
+            fix_files = [c for idx, c in coder_changes if nxt and step.index < idx < nxt[0].index]
+            for ordinal, f in enumerate(findings):
+                severity = str(f.get("severity") or "")
+                summary = str(f.get("summary") or "").strip()
+                file = _norm_file(f.get("file"))
+                key = (file, normalise(summary))
+                follow_up_id: int | None = None
+                if severity == "nice_to_have":
+                    if key in seen_nice:  # a loop reports the same suggestion each round: one row, the first
+                        continue
+                    seen_nice.add(key)
+                    hit = follow_ups.get((step.node_name, summary[:FOLLOW_UP_MAX]))
+                    follow_up_id = hit[0] if hit else None
+                    outcome = _FOLLOW_UP_OUTCOME.get(hit[1], "follow_up") if hit else "follow_up"
+                elif nxt is not None and key in raised_next:
+                    outcome = "raised_again"
+                elif nxt is not None and fix_files and (not file or any(_touches(c, file) for c in fix_files)):
+                    outcome = "fixed"
+                else:
+                    outcome = end  # type: ignore[assignment]
+                line = f.get("line")
+                rows.append({
+                    "run_ticket": record.ticket, "run_seq": record.seq, "round": n + 1, "step_id": step.id,
+                    "node_id": step.node_id, "reviewer": step.node_name, "ordinal": ordinal, "severity": severity,
+                    "summary": summary, "file": str(f.get("file") or "") or None,
+                    "line": line if isinstance(line, int) else None, "outcome": outcome,
+                    "follow_up_id": follow_up_id, "workflow_id": record.workflow_id,
+                })
+    return rows
+
+
+def _follow_up_map(session: Session, record: RunRecord) -> dict[tuple[str, str], tuple[int, str]]:
+    stmt = select(FollowUp).where(FollowUp.run_ticket == record.ticket, FollowUp.run_seq == record.seq)
+    return {(r.reviewer, r.summary): (r.id, follow_up_state(r.status, r.ticket_number))
+            for r in session.exec(stmt).all() if r.id is not None}
+
+
+def record_run(engine: Engine, paths: RuntimePaths, record: RunRecord) -> int:
+    """Upsert the run's finding rows (and drop rows of steps that no longer exist). Returns the number of rows.
+    `outcome_at` moves only when the outcome changes. Safe to repeat."""
+    now: datetime = utcnow()
+    with Session(engine) as s:
+        wanted = compute(record, paths, _follow_up_map(s, record))
+        existing = {
+            (r.step_id, r.ordinal): r
+            for r in s.exec(select(FindingRow).where(
+                FindingRow.run_ticket == record.ticket, FindingRow.run_seq == record.seq)).all()
+        }
+        keep: set[tuple[str, int]] = set()
+        for w in wanted:
+            k = (w["step_id"], w["ordinal"])
+            keep.add(k)
+            row = existing.get(k)
+            if row is None:
+                s.add(FindingRow(**w, outcome_at=now if w["outcome"] else None))
+                continue
+            changed_outcome = row.outcome != w["outcome"]
+            for col_name, value in w.items():
+                setattr(row, col_name, value)
+            if changed_outcome:
+                row.outcome_at = now if w["outcome"] else None
+            s.add(row)
+        for k, row in existing.items():
+            if k not in keep:
+                s.delete(row)
+        s.commit()
+    return len(wanted)
+
+
+def sync_follow_up_outcomes(engine: Engine, follow_up_ids: Iterable[int] | None = None) -> None:
+    """Copy follow-up states onto their findings. Never raises: a follow-up change must not fail on bookkeeping."""
+    try:
+        now = utcnow()
+        with Session(engine) as s:
+            stmt = select(FindingRow).where(col(FindingRow.follow_up_id).is_not(None))
+            if follow_up_ids is not None:
+                ids = list(follow_up_ids)
+                if not ids:
+                    return
+                stmt = stmt.where(col(FindingRow.follow_up_id).in_(ids))
+            rows = list(s.exec(stmt).all())
+            states = {
+                fid: follow_up_state(st, tn) for fid, st, tn in s.exec(
+                    select(FollowUp.id, FollowUp.status, FollowUp.ticket_number).where(
+                    col(FollowUp.id).in_({r.follow_up_id for r in rows}))).all()
+            } if rows else {}
+            for r in rows:
+                outcome = _FOLLOW_UP_OUTCOME.get(states.get(r.follow_up_id, ""), None)
+                if outcome and outcome != r.outcome:
+                    r.outcome, r.outcome_at = outcome, now
+                    s.add(r)
+            s.commit()
+    except Exception:  # noqa: BLE001
+        log.warning("could not sync finding outcomes with follow-ups", exc_info=True)

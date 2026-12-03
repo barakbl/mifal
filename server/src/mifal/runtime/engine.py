@@ -361,6 +361,7 @@ class Runtime:
                     asyncio.create_task(self._merge_loop()),
                     asyncio.create_task(self._follow_up_backfill()),  # one-time; cancelled with the loops
                     asyncio.create_task(self._follow_up_duplicates()),  # one-time duplicate merge
+                    asyncio.create_task(self._findings_backfill()),  # one-time, no agent calls
                 ]
                 log.info("runtime started (%s) for %s", self.mode, self.project.root)
             else:
@@ -391,6 +392,17 @@ class Runtime:
             raise
         except Exception:  # noqa: BLE001 - a background job; the next start retries
             log.exception("follow-up duplicate merge failed")
+
+    async def _findings_backfill(self) -> None:
+        """Fill the findings table from the run folders (once per repo, see findings_backfill)."""
+        from .findings_backfill import run_backfill
+
+        try:
+            await run_backfill(self)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - a background job; the next start retries
+            log.exception("findings backfill failed")
 
     async def stop(self) -> None:
         """Stop the loops. Running runs keep status `running` and are resumed by the next owner."""

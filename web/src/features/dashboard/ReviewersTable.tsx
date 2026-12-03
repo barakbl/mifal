@@ -1,0 +1,69 @@
+import type { DashReviewer } from '@/lib/api/types'
+import { formatCost } from '@/lib/format-run'
+import { cn } from '@/lib/utils'
+import { PanelEmpty, PanelShell } from './PanelShell'
+
+interface Props {
+  reviewers: DashReviewer[]
+}
+
+const pct = (v: number | null) => (v == null ? '–' : `${Math.round(v * 100)}%`)
+
+const head = 'px-3 py-2 text-right text-xs font-medium whitespace-nowrap text-muted-foreground'
+const cell = 'px-3 py-2.5 text-right tabular-nums whitespace-nowrap'
+/** The first column stays put while the rest scrolls sideways on a phone. */
+const sticky = 'sticky left-0 z-10 bg-card'
+
+/** "Reviewers": what each reviewer costs and how many of its findings were acted on, for the dashboard's filters. */
+export function ReviewersTable({ reviewers }: Props) {
+  return (
+    <PanelShell
+      testid="reviewers-panel"
+      title="Reviewers"
+      hint="What each reviewer costs and how much of what it raised was acted on (fixed, or turned into a ticket)."
+    >
+      {reviewers.length === 0 ? (
+        <PanelEmpty testid="reviewers-empty">No review sessions in this window.</PanelEmpty>
+      ) : (
+        <div data-testid="reviewers-scroll" className="-mx-3 overflow-x-auto sm:-mx-4">
+          <table data-testid="reviewers-table" className="w-full min-w-[44rem] border-collapse text-sm">
+            <thead>
+              <tr className="border-b">
+                <th scope="col" className={cn(head, sticky, 'text-left')}>Reviewer</th>
+                <th scope="col" className={head}>Sessions</th>
+                <th scope="col" className={head}>Cost</th>
+                <th scope="col" className={head} title="Blocking / should fix / nice to have">Findings</th>
+                <th scope="col" className={head} title="Fixed, plus follow-ups that became a ticket">Accepted</th>
+                <th scope="col" className={head} title="Accepted of raised">Resolution</th>
+                <th scope="col" className={head} title="Cost of the reviewer divided by its accepted findings">Cost / accepted</th>
+                <th scope="col" className={head} title="Share of review rounds in which it asked for changes">Asks for changes</th>
+              </tr>
+            </thead>
+            <tbody>
+              {reviewers.map((r) => (
+                <tr key={r.node_name} data-testid="reviewer-row" className="border-b last:border-0">
+                  <th scope="row" className={cn(cell, sticky, 'text-left font-medium')}>{r.node_name}</th>
+                  <td className={cell} data-testid="reviewer-sessions">{r.sessions}</td>
+                  <td className={cell} data-testid="reviewer-cost">{formatCost(r.cost_usd)}</td>
+                  <td className={cell} data-testid="reviewer-findings">
+                    <span className="text-status-fail-text">{r.blocking}</span>
+                    <span className="text-muted-foreground"> / </span>
+                    <span className="text-status-warn-text">{r.should_fix}</span>
+                    <span className="text-muted-foreground"> / </span>
+                    <span className="text-muted-foreground">{r.nice_to_have}</span>
+                  </td>
+                  <td className={cell} data-testid="reviewer-accepted">{r.accepted} of {r.raised}</td>
+                  <td className={cell} data-testid="reviewer-resolution">{pct(r.resolution_rate)}</td>
+                  <td className={cell} data-testid="reviewer-cost-per">
+                    {r.cost_per_accepted == null ? <span className="text-muted-foreground">none accepted</span> : formatCost(r.cost_per_accepted)}
+                  </td>
+                  <td className={cell} data-testid="reviewer-changes">{pct(r.changes_share)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </PanelShell>
+  )
+}

@@ -22,8 +22,9 @@ from .. import graph
 from .. import merge_manager
 from .. import settings as settings_mod
 from .. import entries as entries_mod
+from ..util import iso
 from ..config import Project
-from ..db import IssueRow, RunRow
+from ..db import FindingRow, IssueRow, RunRow
 from ..run_chat import RunChatError, run_run_chat
 from ..skill_runner import SkillRefused
 from ..runtime.bus import ScopedBus
@@ -747,11 +748,34 @@ def get_step(ticket: TicketParam, seq: SeqParam, step_id: StepParam, request: Re
         review=review,
         step=step,
         output=_read_text(step_dir / OUTPUT_MD),
-        verdict=_read_model(step_dir / VERDICT_JSON, VerdictOutput),
+        verdict=_with_outcomes(request, record, step_id, _read_model(step_dir / VERDICT_JSON, VerdictOutput)),
         result=_read_model(step_dir / RESULT_JSON, CheckRunResult),
         diff_files=parse_diff_stats(patch) if patch is not None else None,
         trace_lines=_count_lines(step_dir / TRACE_JSONL),
     )
+
+
+def _with_outcomes(
+    request: Request, record: RunRecord, step_id: str, verdict: VerdictOutput | None,
+) -> VerdictOutput | None:
+    """Put each finding's outcome (the `findings` table) next to it; a missing table or row leaves it empty."""
+    if verdict is None or not verdict.findings:
+        return verdict
+    try:
+        with Session(_engine(request)) as s:
+            rows = s.exec(select(FindingRow).where(
+                FindingRow.run_ticket == record.ticket, FindingRow.run_seq == record.seq,
+                FindingRow.step_id == step_id)).all()
+    except Exception:  # noqa: BLE001 - outcomes are extra; the verdict itself still shows
+        return verdict
+    by_ordinal = {r.ordinal: r for r in rows}
+    findings = []
+    for i, f in enumerate(verdict.findings):
+        row = by_ordinal.get(i)
+        if row is not None and row.outcome:
+            f = f.model_copy(update={"outcome": row.outcome, "outcome_at": iso(row.outcome_at) if row.outcome_at else None})
+        findings.append(f)
+    return verdict.model_copy(update={"findings": findings})
 
 
 @router.get("/runs/{ticket}/{seq}/steps/{step_id}/trace")

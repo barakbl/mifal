@@ -43,6 +43,10 @@ export function makeDashboard(over: Partial<DashboardResponse> = {}): DashboardR
       by_repo: [{ key: 'widgets', label: 'Widgets', count: 8, cost_usd: 8, duration_ms: 4_200_000 }],
       by_board: [{ key: 'widgets:default', label: 'Widgets / Development', count: 8, cost_usd: 8, duration_ms: 4_200_000 }],
       failure_reasons: [{ reason: 'retries_exhausted', count: 3 }, { reason: 'step_error', count: 1 }],
+      reviewers: [
+        { node_name: 'Code review', sessions: 10, cost_usd: 4, blocking: 3, should_fix: 2, nice_to_have: 5, accepted: 4, raised: 10, resolution_rate: 0.4, cost_per_accepted: 1, rounds: 10, rounds_changes: 3, changes_share: 0.3 },
+        { node_name: 'Docs review', sessions: 8, cost_usd: 0.8, blocking: 0, should_fix: 0, nice_to_have: 1, accepted: 0, raised: 1, resolution_rate: 0, cost_per_accepted: null, rounds: 8, rounds_changes: 0, changes_share: 0 },
+      ],
       attention: [
         { repo: 'widgets', repo_name: 'Widgets', ticket: '12', seq: 1, issue_number: 12, title: 'Paginate the table', status: 'failed', reason: 'retries_exhausted', at: iso(Date.now() - 2 * 3_600_000) },
       ],

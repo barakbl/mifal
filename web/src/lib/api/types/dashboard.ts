@@ -95,12 +95,30 @@ export interface DashAttention {
   kind?: AttentionKind | null
   link?: string | null
 }
+export interface DashReviewer {
+  node_name: string
+  sessions: number
+  cost_usd: number
+  blocking: number
+  should_fix: number
+  nice_to_have: number
+  /** `fixed` findings plus follow-ups that became a ticket */
+  accepted: number
+  raised: number
+  resolution_rate: number | null
+  /** null when nothing was accepted */
+  cost_per_accepted: number | null
+  rounds: number
+  rounds_changes: number
+  changes_share: number | null
+}
 export interface DashBreakdowns {
   by_role: DashBreakdownRow[]
   by_repo: DashBreakdownRow[]
   by_board: DashBreakdownRow[]
   failure_reasons: DashFailureReason[]
   attention: DashAttention[]
+  reviewers: DashReviewer[]
 }
 export interface DashboardResponse {
   from: string
