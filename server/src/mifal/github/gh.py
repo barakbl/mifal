@@ -341,6 +341,13 @@ class GhCliGitHub:
                                completed_at=(d.get("updated_at") or "") if state != "pending" else ""))  # type: ignore[arg-type]
         return out
 
+    def post_status(self, sha: str, state: str, description: str, target_url: str | None = None,
+                    context: str = "test") -> None:
+        body: dict[str, Any] = {"state": state, "context": context, "description": description[:140]}
+        if target_url:
+            body["target_url"] = target_url
+        self._run("POST", self._repo_path(f"statuses/{sha}"), body)
+
     def _run_raw(self, path: str) -> bytes:
         """GET `path` and return the body as it is (an artifact zip, a job log)."""
         return self._transport.raw(path)

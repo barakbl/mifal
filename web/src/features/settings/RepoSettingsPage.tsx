@@ -26,7 +26,7 @@ import { FormSkeleton, LoadError, PageHeader, SaveBar, SectionCard, SectionNav, 
 import { EnvSection } from './EnvSection'
 import { MergeSection } from './MergeSection'
 import { ProductionSection } from './ProductionSection'
-import { EffortRow, LabelsLockedRow, LearnRow, LocalTestsRow, ModelRow, NumRow, StackUmbrellasRow, TextRow } from './rows'
+import { EffortRow, LabelsLockedRow, LearnRow, LocalCiRow, LocalTestsRow, ModelRow, NumRow, StackUmbrellasRow, TextRow } from './rows'
 import { usePageTitle } from '@/hooks/use-page-title'
 
 const SECTIONS = [
@@ -311,6 +311,7 @@ function OverridesForm({ repo, summary, view, onRemove }: { repo: string; summar
 
           <SectionCard id="labels" title="Labels" description="How mifal treats label edits made on GitHub.">
             <LabelsLockedRow values={values} set={set} />
+            <LocalCiRow values={values} set={set} />
           </SectionCard>
 
           <SectionCard id="tests" title="Tests" description="What the Run tests step runs on this machine.">

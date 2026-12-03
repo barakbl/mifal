@@ -1,0 +1,298 @@
+"""Local CI (#333): the full suite on the exact commit in a detached worktree, posted as the `test` commit status.
+Real git, the fake GitHub and a stub shell."""
+
+from __future__ import annotations
+
+import asyncio
+import re
+import subprocess
+from pathlib import Path
+
+import pytest
+from api_helpers import ctx_of
+from sqlmodel import Session
+from test_api_integration import live  # noqa: F401  (fixture)
+from test_merge_manager import fake, merge, merge_on, state_of  # noqa: F401  (fixtures)
+from test_merge_stage import PYTEST, Resolver, conflicting_pr, set_resolver, stage_env  # noqa: F401  (fixture)
+
+from mifal import base_health, local_ci
+from mifal.db import FlakyTest
+from mifal.local_ci import Job
+from mifal.profile import save_profile
+from mifal.runtime.checks_runner import ShellResult
+from mifal.schemas import RepoProfile, RepoSettings, VerifiedCommand
+from mifal.settings import save_repo_settings
+
+REPORT = """<testsuite>
+<testcase classname="tests.test_a" name="test_one" time="0.1"/>
+<testcase classname="tests.test_a" name="test_two" time="0.2"/>
+<testcase classname="tests.test_a" name="test_flaky" time="0.1"/>
+<testcase classname="tests.test_a" name="test_flaky" time="0.1"/>
+</testsuite>"""
+FAILING = """<testsuite>
+<testcase classname="tests.test_a" name="test_one" time="0.1"/>
+<testcase classname="tests.test_a" name="test_bad" time="0.1"><failure message="boom">boom</failure></testcase>
+</testsuite>"""
+FLAKY_ID = "tests/test_a.py::test_flaky"
+
+
+def sh(cwd: Path, *args: str) -> str:
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def turn_on(live, on: bool = True) -> None:
+    ctx = ctx_of(live)
+    save_repo_settings(ctx.project, RepoSettings(local_ci=on))
+
+
+def two_shas(live) -> tuple[str, str]:
+    root = ctx_of(live).project.root
+    first = sh(root, "rev-parse", "HEAD")
+    sh(root, "commit", "-q", "--allow-empty", "-m", "second")
+    return first, sh(root, "rev-parse", "HEAD")
+
+
+def pin_main(live, sha: str) -> None:
+    with fake(live)._mutate() as s:
+        s.trees[sha] = dict(fake(live).DEMO_TREE)
+        s.refs["main"] = sha
+
+
+class Shell:
+    """A stand-in for `run_shell`: the suite writes a JUnit report where PYTEST_ADDOPTS says."""
+
+    def __init__(self, monkeypatch, report: str = REPORT, exit_code: int = 0) -> None:
+        self.report, self.exit_code = report, exit_code
+        self.ran: list[tuple[str, Path, dict[str, str]]] = []
+        self.running = self.peak = 0
+        self.gate: asyncio.Event | None = None  # the first suite run waits for it
+        monkeypatch.setattr(local_ci, "run_shell", self)
+
+    async def __call__(self, command, *, cwd, env, timeout_s, cap=0):
+        self.ran.append((command, cwd, dict(env)))
+        if command != PYTEST:
+            return ShellResult(0, "")
+        self.running += 1
+        self.peak = max(self.peak, self.running)
+        try:
+            if self.gate is not None:
+                gate, self.gate = self.gate, None
+                await gate.wait()
+            m = re.search(r"--junitxml=(\S+)", env["PYTEST_ADDOPTS"])
+            Path(m.group(1)).write_text(self.report)
+            return ShellResult(self.exit_code, "FAILED tests/test_a.py::test_bad - boom" if self.exit_code else "ok")
+        finally:
+            self.running -= 1
+
+
+def profile(live, install: str | None = None) -> None:
+    save_profile(ctx_of(live).project, RepoProfile(
+        status="verified", install=VerifiedCommand(kind="install", command=install, status="pass") if install else None,
+        commands={"test": VerifiedCommand(kind="test", command=PYTEST, status="pass")}))
+
+
+async def idle(ci) -> None:
+    while ci._queue or ci._current is not None:
+        await asyncio.sleep(0.01)
+
+
+def statuses(live, sha: str | None = None) -> list[tuple[str, str]]:
+    return [(s["sha"][:7], s["state"]) for s in fake(live).state.statuses if sha is None or s["sha"] == sha]
+
+
+def test_pending_then_success_on_the_right_sha_in_a_clean_worktree(live, monkeypatch):
+    turn_on(live)
+    profile(live, install="uv sync --frozen")
+    shell = Shell(monkeypatch)
+    sha, _ = two_shas(live)
+    ci = ctx_of(live).runtime.local_ci
+
+    async def go():
+        assert await ci.enqueue(sha, "pr", "main", pr=7)
+        await idle(ci)
+
+    asyncio.run(go())
+
+    posted = fake(live).state.statuses
+    assert [(s["sha"], s["state"], s["context"]) for s in posted] == [(sha, "pending", "test"), (sha, "success", "test")]
+    assert re.fullmatch(r"3 passed, 1 flaky, \d+s", posted[-1]["description"])
+    assert [c for c, _, _ in shell.ran] == ["uv sync --frozen", PYTEST]  # the install first, then the suite
+    wt = shell.ran[0][1]
+    assert wt != ctx_of(live).runtime.paths.worktree("7") and "ci" in wt.parts
+    assert not wt.exists()  # removed afterwards
+    opts = shell.ran[1][2]["PYTEST_ADDOPTS"]
+    assert '--reruns 1' in opts and 'not quarantine' in opts
+    assert [c.state for c in fake(live).list_checks(sha) if c.name == "test"] == ["success"]
+    assert ci._pending() == {}
+
+
+def test_a_failing_suite_posts_failure_and_the_flaky_registry_is_fed(live, monkeypatch):
+    turn_on(live)
+    profile(live)
+    Shell(monkeypatch, report=REPORT.replace("</testsuite>", "") + FAILING.split("\n", 1)[1], exit_code=1)
+    sha, _ = two_shas(live)
+    ci = ctx_of(live).runtime.local_ci
+
+    async def go():
+        await ci.enqueue(sha, "pr", "main", pr=7)
+        await idle(ci)
+
+    asyncio.run(go())
+
+    assert statuses(live) == [(sha[:7], "pending"), (sha[:7], "failure")]
+    assert "1 failed" in fake(live).state.statuses[-1]["description"]
+    with Session(ctx_of(live).engine) as s:
+        row = s.get(FlakyTest, FLAKY_ID)
+    assert row is not None and "ci-local" in row.occurrences_json
+
+
+def test_main_is_tested_after_a_merge_and_a_red_status_reads_as_red_main(live, monkeypatch):
+    turn_on(live)
+    profile(live)
+    Shell(monkeypatch, report=FAILING, exit_code=1)
+    sha, _ = two_shas(live)
+    pin_main(live, sha)
+    ci = ctx_of(live).runtime.local_ci
+
+    async def go():
+        await ci.enqueue_main(sha)
+        await idle(ci)
+
+    asyncio.run(go())
+
+    assert statuses(live, sha) == [(sha[:7], "pending"), (sha[:7], "failure")]
+    health = base_health.read(fake(live))
+    assert health.state == "red" and health.checks_failed == ["test"]
+
+
+def test_a_pending_status_left_by_a_crash_is_resolved_on_startup(live, monkeypatch):
+    turn_on(live)
+    profile(live)
+    Shell(monkeypatch)
+    old, head = two_shas(live)
+    pr = fake(live).create_pr("feature", "main", "T", "")
+    fake(live).set_head_sha(pr.number, head)
+    ci = ctx_of(live).runtime.local_ci
+    ci._mark(Job(sha=head, kind="pr", branch="feature", pr=pr.number))
+    ci._mark(Job(sha=old, kind="pr", branch="feature", pr=pr.number))
+
+    async def go():
+        await ci.resume()
+        await idle(ci)
+
+    asyncio.run(go())
+
+    assert statuses(live, old) == [(old[:7], "error")]  # no longer a head: closed, not pending forever
+    assert statuses(live, head)[-1] == (head[:7], "success")  # still the head: run again
+    assert ci._pending() == {}
+
+
+def test_a_newer_pr_head_cancels_the_older_run(live, monkeypatch):
+    turn_on(live)
+    profile(live)
+    shell = Shell(monkeypatch)
+    shell.gate = asyncio.Event()  # the first run never ends on its own
+    old, new = two_shas(live)
+    ci = ctx_of(live).runtime.local_ci
+
+    async def go():
+        await ci.enqueue(old, "pr", "main", pr=7)
+        while not shell.ran or shell.ran[-1][0] != PYTEST:
+            await asyncio.sleep(0.01)
+        await ci.enqueue(new, "pr", "main", pr=7)
+        await idle(ci)
+
+    asyncio.run(go())
+
+    assert statuses(live, old) == [(old[:7], "pending"), (old[:7], "error")]
+    assert "Superseded" in [s for s in fake(live).state.statuses if s["sha"] == old][-1]["description"]
+    assert statuses(live, new) == [(new[:7], "pending"), (new[:7], "success")]
+    assert shell.peak == 1
+
+
+def test_sync_queues_a_persons_heads_one_at_a_time_and_skips_mifal_and_tested_heads(live, monkeypatch):
+    turn_on(live)
+    profile(live)
+    shell = Shell(monkeypatch)
+    first, second = two_shas(live)
+    root = ctx_of(live).project.root
+    sh(root, "commit", "-q", "--allow-empty", "-m", "third")
+    third = sh(root, "rev-parse", "HEAD")
+    sh(root, "commit", "-q", "--allow-empty", "-m", "fourth")
+    fourth = sh(root, "rev-parse", "HEAD")
+    pin_main(live, fourth)
+    g = fake(live)
+    a, b, mine, done = (g.create_pr(h, "main", h, "") for h in ("alice", "bob", "mifal/issue-9", "carol"))
+    for pr, sha in ((a, first), (b, second), (mine, third), (done, third)):
+        g.set_head_sha(pr.number, sha)
+    g.post_status(fourth, "success", "ok")  # main already has its status
+    g.post_status(third, "success", "ok")  # so has this head; and a `mifal/*` head is the merge stage's
+    ci = ctx_of(live).runtime.local_ci
+
+    async def go():
+        await ci.sync(g)
+        await idle(ci)
+
+    asyncio.run(go())
+
+    tested = {s["sha"] for s in g.state.statuses if s["state"] == "pending"}
+    assert tested == {first, second}
+    assert shell.peak == 1
+    assert [s for s in g.state.statuses if s["sha"] == third and s["state"] != "success"] == []
+
+
+def test_the_merge_stage_runs_the_full_suite_and_accepts_the_test_status(live, stage_env, monkeypatch):
+    ran, _, pushes = stage_env
+    turn_on(live)
+    shell = Shell(monkeypatch)
+    pr = conflicting_pr(live, 311)
+    set_resolver(live, Resolver("# demo\nfrom main\nfrom the branch\n"))
+
+    assert merge(live, 311) == {311: "merged"}
+
+    assert state_of(live, pr) == "merged"
+    assert ran == []  # no targeted tests: the full suite replaced them
+    assert [c for c, _, _ in shell.ran].count(PYTEST) >= 1
+    pushed = [s for s in fake(live).state.statuses if s["state"] == "success"]
+    assert pushed and pushed[0]["sha"] == fake(live).get_pr(pr).head_sha  # posted on the head it merged
+    assert pushes == [("mifal/issue-311", True)]
+
+
+def test_a_failing_full_suite_blocks_the_push_and_posts_no_success(live, stage_env, monkeypatch):
+    ran, _, pushes = stage_env
+    turn_on(live)
+    Shell(monkeypatch, report=FAILING, exit_code=1)
+    pr = conflicting_pr(live, 312)
+    set_resolver(live, Resolver("# demo\nresolved\n"))
+
+    assert merge(live, 312) == {312: "merge_failed"}
+
+    assert state_of(live, pr) == "open" and pushes == []
+    assert not [s for s in fake(live).state.statuses if s["state"] == "success"]
+
+
+def test_with_the_setting_off_nothing_changes(live, stage_env, monkeypatch):
+    ran, _, _ = stage_env
+    shell = Shell(monkeypatch)
+    pr = conflicting_pr(live, 313)
+    set_resolver(live, Resolver("# demo\nfrom main\nfrom the branch\n"))
+
+    assert merge(live, 313) == {313: "merged"}
+
+    assert [c for c, _ in ran] == [f"{PYTEST} tests/test_feature.py tests/test_other.py"]  # the targeted tests, as before
+    assert shell.ran == [] and fake(live).state.statuses == []
+
+    async def go():
+        await ctx_of(live).runtime.local_ci.sync(fake(live))
+
+    asyncio.run(go())
+    assert fake(live).state.statuses == []
+
+
+@pytest.mark.parametrize("state,expected", [("pending", "pending"), ("success", "success"), ("failure", "failure"),
+                                            ("error", "failure")])
+def test_the_fake_status_reads_back_as_a_check(live, state, expected):
+    sha, _ = two_shas(live)
+    fake(live).post_status(sha, state, "d", "http://x")
+    [check] = fake(live).list_checks(sha)
+    assert (check.name, check.state, check.url) == ("test", expected, "http://x")

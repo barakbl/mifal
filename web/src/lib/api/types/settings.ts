@@ -137,6 +137,8 @@ export interface RepoSettings {
   stack_umbrellas?: boolean | null
   /** null = inherit (off) */
   labels_locked?: boolean | null
+  /** "Local CI": null = inherit (off) */
+  local_ci?: boolean | null
   /** "Local tests": null = inherit (everything) */
   local_tests?: 'everything' | 'near_change' | null
   /** null = inherit (3 days) */

@@ -442,6 +442,22 @@ class FakeGitHub:
         with self._locked():
             return [c.model_copy() for c in self._state.checks.get(sha, [])]
 
+    def post_status(self, sha: str, state: str, description: str, target_url: str | None = None,
+                    context: str = "test") -> None:
+        with self._mutate(f"post_status {sha[:12]} {context} {state}") as s:
+            s.statuses.append({"sha": sha, "state": state, "description": description, "target_url": target_url,
+                               "context": context})
+            check = GhCheck(name=context, state="pending" if state == "pending" else "success" if state == "success" else "failure",
+                            url=target_url or "",
+                            completed_at="" if state == "pending" else datetime.now(timezone.utc).isoformat())
+            rows = s.checks.setdefault(sha, [])
+            for i, c in enumerate(rows):
+                if c.name == context:
+                    rows[i] = check
+                    break
+            else:
+                rows.append(check)
+
     def set_checks(self, sha: str, checks: list[GhCheck]) -> None:
         """Test helper: seed the commit's checks."""
         with self._mutate() as s:

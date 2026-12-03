@@ -262,6 +262,11 @@ class GitHub(Protocol):
         """The commit's check runs and commit statuses, merged into one list (one call for the caller)."""
         ...
 
+    def post_status(self, sha: str, state: str, description: str, target_url: str | None = None,
+                    context: str = "test") -> None:
+        """Post a commit status (`pending` | `success` | `failure` | `error`) named `context` on `sha` (local CI)."""
+        ...
+
     def run_report(self, run_id: int, artifact: str) -> str | None:
         """The text of the first file in the workflow run's artifact `artifact` (the JUnit report), None when the run
         has no such artifact (docs/flaky-tests.md)."""
@@ -330,6 +335,8 @@ class FakeGitHubState(BaseModel):
     modes: dict[str, dict[str, str]] = Field(default_factory=dict)
     next_id: int = 1000  # comment / review / PR id allocator
     calls: list[str] = Field(default_factory=list)  # audit log, e.g. "add_labels 7 mifal:in-progress"
+    #: every commit status posted by `post_status`, in order: {sha, state, description, target_url, context}
+    statuses: list[dict[str, Any]] = Field(default_factory=list)
 
 
 # --------------------------------------------------------------------------------------------
@@ -374,6 +381,11 @@ class Git(Protocol):
         ...
 
     def remove_worktree(self, path: Path, delete_branch: str | None = None) -> None: ...
+
+    def add_detached_worktree(self, path: Path, sha: str, fetch: str | None = None) -> None:
+        """A clean worktree at `path` with `sha` checked out detached (local CI). `fetch` (a branch or ref on origin) is
+        fetched first when `sha` is not in the local repository."""
+        ...
 
     def worktree_dirty(self, path: Path) -> bool:
         """Uncommitted changes (untracked files count, ignored ones do not) or a merge/rebase in progress."""

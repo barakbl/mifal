@@ -48,6 +48,44 @@ which cost nothing.
   https://github.com/barakbl/mifal --token <registration token> --name mac-mifal-3 --labels mifal-mac`, copy `.env`
   from `mifal-1`, then `./svc.sh install && ./svc.sh start`.
 
+## Local CI: mifal is the CI (#333)
+
+Running the workflow on two runners on the owner's Mac overloaded it (18 test workers on 10 cores, and mifal's own
+checks failed on timeouts). With the repo setting **`local_ci`** ("Local CI" on the repo settings page, default off)
+mifal runs the full suite itself, **one run at a time**, and posts the result to GitHub as the commit status `test`. No
+Actions minutes and no runners are needed. Repos with real CI keep it: the setting is per repo.
+
+- **What runs.** The exact commit, in a clean worktree made with `git worktree add --detach <sha>` under
+  `.mifal/runtime/ci/<sha>/` (never the Coder's worktree, so untracked files and stale installs cannot hide a failure).
+  First the repo profile's `install` command, then its `test` command, inside a check slot (`max_concurrent_checks`)
+  with the same worker caps as any check. The timeout is the larger of `check_timeout_s` and 30 minutes.
+- **The retry rule is CI's.** mifal sets `PYTEST_ADDOPTS="--reruns 1 --reruns-delay 1 -m 'not quarantine' --junitxml=…"`,
+  so any profile command that runs pytest gets it. The quarantined tests then run once apart, non-blocking
+  (`docs/flaky-tests.md`).
+- **The status.** `POST /repos/{o}/{r}/statuses/{sha}`, context `test`: `pending` when the run starts (or is queued),
+  then `success` or `failure` with a line like "1,834 passed, 2 flaky, 6m12s". A run that cannot start, or that a newer
+  head replaced, ends `error`. `target_url` is not set. The merge stage's check wait, `required_checks` (default `test`),
+  red `main` and branch protection read it like any other check.
+- **Where it runs.**
+  - *The merge stage's Tests step* runs the full suite on the commit it is about to push (after its rebase), replacing
+    the targeted tests. Once the commit is on GitHub the result is posted. When no rebase was needed it runs on the PR
+    head and posts `pending` first; a finished `test` status already on the head is reused.
+  - *`main` after a merge:* the merge commit is queued the same way, so red `main` has a status to read.
+  - *Commits mifal did not make:* a sync pass finds a head on an open PR (not a `mifal/*` branch) or on `main` with no
+    `test` status and queues a run. The queue is one at a time; a newer head of the same PR cancels the older run and
+    posts `error` ("Superseded by a newer commit") on the old commit.
+- **A crash leaves no `pending` forever.** Each `pending` commit is remembered; on startup mifal runs it again when it
+  is still a PR head or the head of `main`, and closes it with `error` otherwise.
+- **Flaky tests and test times.** The JUnit report of the run is kept at `.mifal/runtime/ci/<sha>/junit.xml`. Its
+  flakes go to the flaky-test registry (source `ci-local`) and quarantine streaks to the quarantine counter, as the CI's
+  `server-junit` artifact does. A run on `main` also records the test durations (#256). The test map (#254) needs
+  per-test coverage (`--cov`), which a local run does not collect, so it is not fed from local runs.
+- **Turning the workflow off** (needed while `local_ci` is on, or both run): remove its `on:` triggers, or unset the
+  `CI_RUNS_ON` variable (`gh variable delete CI_RUNS_ON`) and run `gh workflow disable CI`. Then remove the runners in
+  `~/actions-runner/mifal-N` (`./svc.sh uninstall`, `config.sh remove`).
+- **Switching back to GitHub Actions.** Turn `local_ci` off, then `gh workflow enable CI` (and set `CI_RUNS_ON` again for
+  self-hosted runners). Nothing else changes: with the setting off mifal posts no status and queues no run.
+
 ## Protecting main
 
 Branch protection is GitHub repo state, so it is applied by a script:

@@ -360,6 +360,17 @@ class GitCli:
         if delete_branch and self._local_branch_exists(delete_branch):
             self._run(["branch", "-D", delete_branch])
 
+    def add_detached_worktree(self, path: Path, sha: str, fetch: str | None = None) -> None:
+        path = path.absolute()
+        self._ensure_excluded()
+        if self._run(["cat-file", "-e", f"{sha}^{{commit}}"], check=False).returncode != 0 and fetch:
+            self._run(["fetch", "origin", fetch])
+        self._run(["worktree", "prune"])
+        if path.exists():
+            self.remove_worktree(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self._run(["worktree", "add", "--detach", str(path), sha])
+
     def commit_all(self, worktree: Path, message: str) -> str | None:
         self._run(["add", "-A"], cwd=worktree)
         # a merge the Coder resolved in favour of its own side stages nothing, but it must still be concluded: the

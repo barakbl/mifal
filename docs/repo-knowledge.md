@@ -197,6 +197,9 @@ The explore run has three steps, all in `executor._run_explore_step` (S1):
 
 ### Local tests: near the change or everything (#302)
 
+(The repo setting `local_ci`, "Local CI", is separate: mifal runs the full suite itself and posts the `test` status, so
+the merge stage's Tests step runs everything. See `docs/ci.md`.)
+
 The repo setting `local_tests` ("Local tests" on the repo settings page) is `everything` (the default: a test check runs
 the whole suite, as before) or `near_change`. GitHub CI runs the full suite before a merge, so with `near_change` the
 **Run tests** step runs only what the change can affect, and says so in its summary (also on the run page and in the PR's

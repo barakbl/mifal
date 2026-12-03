@@ -43,6 +43,8 @@ class RuntimeSettings(BaseModel):
     stack_umbrellas: bool = True
     #: "Only mifal changes labels": every hand edit of a mifal label on GitHub is reverted (adding the trigger still starts)
     labels_locked: bool = False
+    #: "Local CI" (docs/ci.md): mifal runs the full suite itself and posts the `test` commit status
+    local_ci: bool = False
     #: what a local test check runs (docs/repo-knowledge.md, "Local tests"): everything, or the tests near the change
     local_tests: Literal["everything", "near_change"] = "everything"
     #: days a finished run's worktree is kept before the cleanup removes it (docs/phase2.md §4)
@@ -201,6 +203,8 @@ class RepoSettings(BaseModel):
     stack_umbrellas: bool | None = None
     #: "Only mifal changes labels" (docs/workflows.md §4); None = the default, off
     labels_locked: bool | None = None
+    #: "Local CI" (docs/ci.md); None = the default, off
+    local_ci: bool | None = None
     #: "Local tests" (docs/repo-knowledge.md); None = the default, everything
     local_tests: Literal["everything", "near_change"] | None = None
     #: days to keep the worktree of a finished run; None = the default, 3

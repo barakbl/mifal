@@ -376,6 +376,32 @@ export function LabelsLockedRow({ values, set }: { values: FormValues; set: (k: 
   )
 }
 
+const LOCAL_CI_HELP =
+  'mifal runs the full test suite itself on the commit it merges and posts the result to GitHub as the "test" status, so no Actions runners are needed. Turn the repo\'s GitHub workflow off while this is on (docs/ci.md, "Local CI").'
+
+/** Per-repo "Local CI" switch (default off). */
+export function LocalCiRow({ values, set }: { values: FormValues; set: (k: string, v: string) => void }) {
+  const f = useFieldIds()
+  const on = values.local_ci === 'on'
+  const overridden = (values.local_ci ?? INHERIT) !== INHERIT
+  return (
+    <SettingRow label="Local CI" htmlFor={f.id} descId={f.descId} testId="row-local-ci" badge={<OverrideBadge overridden={overridden} />} help={LOCAL_CI_HELP}>
+      <div className="flex h-10 items-center gap-2.5 md:h-9">
+        <Switch
+          id={f.id}
+          data-testid="settings-local-ci"
+          aria-label="Local CI"
+          aria-describedby={describedBy(f.descId, true, false)}
+          checked={on}
+          onCheckedChange={(next) => set('local_ci', next ? 'on' : 'off')}
+        />
+        <span className="text-sm text-muted-foreground">{on ? 'On' : 'Off'}</span>
+        {overridden && <ResetButton label="local CI" onClick={() => set('local_ci', INHERIT)} />}
+      </div>
+    </SettingRow>
+  )
+}
+
 const PAUSE_DEPLOYS_HELP =
   'Kill switch for Prod verify: while on, no verify run deploys to production. Runs wait before the deploy (a deploy that is already running finishes) and every board shows a banner. Turn it off to let them go on.'
 

@@ -48,7 +48,8 @@ covers the PR and the merge. The stage lives in `server/src/mifal/merge_stage.py
    worktree. While files are conflicted the Coder resolves them and stages them (at most 5 rounds over the whole
    rebase); mifal runs `rebase --continue`. The rounds are recorded as one step, Resolve conflict (Coder). If the conflict is still there after that, the rebase is aborted and the
    stage **fails** with the conflicted files (category `conflict`). A person resolves it by hand.
-2. **Targeted tests**, only after a rebase. `runtime/targeted_tests.py` (`select_after_rebase`) picks the test files
+2. **Targeted tests**, only after a rebase. With the repo setting `local_ci` on (see "Local CI" below) this step runs the
+   full suite instead. `runtime/targeted_tests.py` (`select_after_rebase`) picks the test files
    from three rules, for Python and for the web side (`*.test.ts` / `*.test.tsx`):
    1. the test files the PR itself adds or changes (`git diff origin/<base>...HEAD`, so the Coder's fix commits count);
    2. the test files added or changed by the base commits the rebase brought in (old merge base to the new base);
@@ -322,6 +323,21 @@ reads the JUnit report of the run (artifact `server-junit`) and falls back to th
   turns both off (the stage then fails as before). The card's merge tooltip shows the rerun and the triage.
 - Flakes are recorded whatever the outcome, green runs included ("Retried and passed (recorded as flaky)" on the Checks
   step).
+
+## Local CI (#333)
+
+With the repo setting `local_ci` on, mifal is the CI (`docs/ci.md`, "Local CI"). In the stage:
+
+- The **Tests** step runs the repo's full test command on the commit the stage will push, in a clean detached worktree,
+  in a check slot (`max_concurrent_checks`), and shows "Full suite: 1,834 passed, 2 flaky, 6m12s". A failure raises the
+  same `tests` failure as the targeted tests (with the Coder's fix rounds after a rebase).
+- Once the rebased commit is pushed, its result is posted as the commit status `test` (GitHub only accepts a status on
+  a commit it has, so a failing run after a rebase leaves no `failure` status). With no rebase the run is on the PR head,
+  with `pending` posted first.
+- The **Checks** step then finds the `test` status like any check, and `required_checks` (default `test`) is satisfied by it.
+- After the merge the merge commit on the base branch is tested the same way and gets its status, which red `main` reads.
+
+To switch back to GitHub Actions, turn the setting off and enable the workflow again (`docs/ci.md`).
 
 ## Red main: merging pauses
 

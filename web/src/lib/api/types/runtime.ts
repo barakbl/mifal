@@ -23,6 +23,8 @@ export interface RuntimeSettings {
   stack_umbrellas?: boolean
   /** "Only mifal changes labels": hand edits of mifal labels on GitHub are reverted */
   labels_locked?: boolean
+  /** Local CI: mifal runs the full suite and posts the `test` status */
+  local_ci?: boolean
   local_tests?: 'everything' | 'near_change'
   /** days the worktree of a finished run is kept before the cleanup removes it */
   worktree_keep_days?: number

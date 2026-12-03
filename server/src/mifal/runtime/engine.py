@@ -235,6 +235,9 @@ class Runtime:
         self._background: set[asyncio.Task[Any]] = set()
         #: Prod verify failure policy (docs/prod.md): toggle off or roll back, revert PR, one fix run
         self.recovery = VerifyRecovery(self)
+        from ..local_ci import LocalCi  # local: local_ci -> merge_manager -> board -> this module
+
+        self.local_ci = LocalCi(self)  # docs/ci.md, "Local CI"
         #: tunables (tests shorten them)
         self.comment_debounce_s = 5.0
         self.issue_check_s = 60.0  # issue #205: how often a run reads its issue; tests set 0
@@ -351,6 +354,10 @@ class Runtime:
                 await asyncio.to_thread(self.index.reindex)
                 recover_interrupted(self.paths, self.index)
                 self.recovery.reset_stale_markers()  # a manual recovery action the last server died in
+                try:
+                    await self.local_ci.resume()  # a `pending` test status the last server left
+                except Exception:  # noqa: BLE001 - never blocks the start
+                    log.exception("local CI: could not resume the pending statuses")
                 self._loops = [
                     asyncio.create_task(self._sync_loop()),
                     asyncio.create_task(self._scheduler_loop()),
@@ -415,6 +422,7 @@ class Runtime:
             t.cancel()
         await asyncio.gather(*background, return_exceptions=True)
         self._background.clear()
+        self.local_ci.reset()
         self.slots.forget(self.repo_key)
         if self._lock_info is not None:
             release_lock(self.paths, self._lock_info)

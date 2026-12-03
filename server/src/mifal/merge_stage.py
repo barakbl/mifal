@@ -42,6 +42,7 @@ from typing import Any
 
 from . import flaky, merge_ci, merge_summary, risk_diff
 from . import merge_manager as mm
+from .local_ci import LocalCiError, LocalResult
 from . import profile as repo_profile
 from .runtime import targeted_tests
 from .runtime.checks_runner import run_shell
@@ -188,6 +189,7 @@ class MergeStage:
         self.pushed_head: str | None = None  # the commit this stage pushed: the only head it may merge afterwards
         # every head this stage started with or pushed: a lagging GitHub may still show any of them for PUSH_GRACE_S
         self.own_heads: set[str] = {req.head}
+        self.local_results: dict[str, LocalResult] = {}  # local CI runs by the commit they tested (docs/ci.md)
         self.rebases = 0  # re-rebases after the first one: main moved while the stage waited
         self.attempts = 1  # the number of the last Rebase step (the first is always shown, skipped or not)
         self.behind_updates = 0  # updates that were needed only because the head lacked the base (not in `rebases`)
@@ -290,6 +292,8 @@ class MergeStage:
                 self._step("Rebase", "skipped", "The branch is up to date with the base.")
         else:  # with the rule on this is said only after the ancestry check passed
             self._step("Rebase", "skipped", "The branch is up to date with the base.")
+        if self.pushed_head is None and load_settings(self.project).local_ci:  # nothing was pushed: the head is on GitHub
+            await self._local_ci_on_head(pr)
         await self._wait_and_merge()
 
     def _close_unmerged(self) -> None:
@@ -506,6 +510,7 @@ class MergeStage:
         self.pushed_at = time.monotonic()
         self.pushed_head = new_head
         self.own_heads.add(new_head)
+        await self._publish_local(new_head)  # the commit is on GitHub now: the `test` status can be posted
         await asyncio.to_thread(mm.record_verified_sha, self.project, self.engine, self.req.number, self.req.run_seq,
                                 new_head)  # the rebased head passed the targeted tests: verify it again
         if fixed is not None or rounds > 0:  # the Coder wrote part of this head: score the diff of the new head again
@@ -812,10 +817,61 @@ class MergeStage:
 
     # ---- targeted tests --------------------------------------------------------------------
 
+    async def _run_local_ci(self, suffix: str) -> None:
+        """Local CI is on: the full suite on the commit about to be pushed, in a clean worktree, replaces the targeted
+        tests. The result is published as the `test` status once the commit is on GitHub (`_publish_local`)."""
+        git = self.git
+        assert git is not None
+        step = f"Tests{suffix}"
+        sha = await self._git(git.rev_parse, "HEAD", self.worktree)
+        self._step(step, "running", f"Running the full test suite on {sha[:7]} (local CI).")
+
+        def waiting() -> None:
+            self._step(step, "running", "Waiting for another check to finish.")
+
+        try:
+            result = await self.rt.local_ci.run(sha, pr=self.req.pr, on_wait=waiting)
+        except LocalCiError as exc:
+            raise StageFailed("error", f"Local CI could not run the tests: {exc}") from exc
+        self.local_results[sha] = result
+        if not result.ok:
+            tail = "\n".join(result.output.splitlines()[-12:])
+            raise StageFailed("tests", f"The full suite failed ({result.description}):\n{tail}",
+                              output=_cap(result.output, _TESTS_TAIL_CAP))
+        self._step(step, "succeeded", f"Full suite: {result.description}")
+
+    async def _publish_local(self, sha: str) -> None:
+        result = self.local_results.get(sha)
+        if result is not None:
+            await self.rt.local_ci.publish(sha, result)
+
+    async def _local_ci_on_head(self, pr: GhPr) -> None:
+        """No rebase and no push: the PR head is on GitHub already. Run the full suite on it with `pending` and the result
+        posted as the `test` status, unless a finished status is there."""
+        from .local_ci import Job
+
+        step = "Tests"
+        self._step(step, "running", f"Running the full test suite on {pr.head_sha[:7]} (local CI).")
+        try:
+            result = await self.rt.local_ci.ensure_published(Job(sha=pr.head_sha, kind="pr", branch=pr.head, pr=pr.number))
+        except LocalCiError as exc:
+            raise StageFailed("error", f"Local CI could not run the tests: {exc}") from exc
+        if result is None:
+            self._step(step, "succeeded", "A finished `test` status is already on this commit.")
+        elif not result.ok:
+            tail = "\n".join(result.output.splitlines()[-12:])
+            raise StageFailed("tests", f"The full suite failed ({result.description}):\n{tail}",
+                              output=_cap(result.output, _TESTS_TAIL_CAP))
+        else:
+            self._step(step, "succeeded", f"Full suite: {result.description}")
+
     async def _run_targeted_tests(self, base: str, suffix: str = "", rerun: bool = True) -> None:
         git = self.git
         assert git is not None
         wt = self.worktree
+        if load_settings(self.project).local_ci:
+            await self._run_local_ci(suffix)
+            return
         self._step(f"Tests{suffix}", "running", "Choosing the tests for the changed files.")
         own_changed = await self._git(git.changed_files, wt, f"origin/{base}")
         old_base, new_base, conflicted = self._rebase_inputs or ("", "", [])
@@ -1154,6 +1210,11 @@ class MergeStage:
 
     async def _succeed(self, outcome: MergeOutcome, merged_here: bool = False) -> None:
         await asyncio.to_thread(flaky.mark_fixed, self.engine, self.req.number)  # a flaky-test fix: those tests are fixed
+        if merged_here and load_settings(self.project).local_ci:  # the merge commit on the base gets its own `test` status
+            try:
+                await self.rt.local_ci.enqueue_main(await self._merge_sha())
+            except Exception:  # noqa: BLE001 - the merge has happened; sync queues it later
+                log.exception("merge: could not queue local CI for the merge commit of #%s", self.req.number)
         verify = await self._start_verify()  # first: its step save must not overwrite the final "succeeded" record
         for step in self.steps:  # a step left open (the Review note) ends with the stage
             if step["status"] == "running":

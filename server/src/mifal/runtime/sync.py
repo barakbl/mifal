@@ -118,6 +118,7 @@ class Syncer:
         if active:
             await self._queue_ready(gh, issues, active)
             await self._queue_feedback(gh, active)
+        await rt.local_ci.sync(gh)  # commits mifal did not make get a `test` status (off: nothing)
         if self._cleanup_due or time.monotonic() - self._last_cleanup >= CLEANUP_INTERVAL_S:
             await self._cleanup(gh)  # raising keeps it due: the next pass retries
             self._last_cleanup = time.monotonic()
