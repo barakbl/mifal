@@ -22,6 +22,8 @@ class BrainNote(BaseModel):
     path: str  # vault-relative file path
     title: str
     type: str = "note"
+    #: decision | convention | architecture | environment | flaky-test | test-howto ("" until classified)
+    kind: str = ""
     repos: list[str] = Field(default_factory=list)
     sources: list[str] = Field(default_factory=list)
     verified: str | None = None
@@ -59,12 +61,13 @@ class BrainPendingNote(BaseModel):
     change: BrainChange
     title: str
     type: str = "note"
+    kind: str = ""  # see BrainNote.kind
     team: bool = False
     diff: str = ""  # unified diff against the merged vault
     body_md: str = ""  # the new content ("" when deleted)
     why: str = ""  # plain-language: why the note was added ("" when the librarian gave none)
     solves: str = ""  # plain-language: what problem it solves ("" when none)
-    trigger: str = ""  # what produced the fact: failure | repair | answer | observation ("" for older notes)
+    trigger: str = ""  # what produced the fact: exactly one of failure | repair | answer | observation ("" for older notes)
     evidence: list[str] = Field(default_factory=list)  # `path:line`, `command` → result, tr:/ev:/step ids
     runs: int = 0  # how many runs reported the fact
 

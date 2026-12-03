@@ -486,6 +486,7 @@ class Vault:
                 title = _title_of(text, rel)
                 notes.append(BrainPendingNote(
                     id=rel[:-3], path=rel, change=change, title=title, type=str(meta.get("type") or "note"),  # type: ignore[arg-type]
+                    kind=_explain(meta.get("kind"))[:20],
                     team=bool(meta.get("team")), why=_explain(meta.get("why")), solves=_explain(meta.get("solves")),
                     trigger=_explain(meta.get("trigger"))[:20], evidence=_evidence_list(meta.get("evidence")),
                     runs=_runs_of(meta.get("runs")),
@@ -602,6 +603,39 @@ def stray_notes(vault: "Vault", wt: Path, repo: str) -> list[str]:
         path for status, path in _changed_files(vault, wt)
         if status != "D" and not path.startswith("raw/") and not allowed_librarian_path(path, repo)
     )
+
+
+NOTE_TRIGGERS = ("failure", "repair", "answer", "observation")
+NOTE_KINDS = ("decision", "convention", "architecture", "environment", "flaky-test", "test-howto")
+
+
+def invalid_frontmatter(vault: "Vault", wt: Path, repo: str) -> list[str]:
+    """One problem line per note the librarian added or changed whose `trigger` is not one of the four values or
+    whose `kind` is not one of the six (free text in either is refused)."""
+    problems: list[str] = []
+    for status, path in _changed_files(vault, wt):
+        if status == "D" or not path.endswith(".md") or path.startswith("raw/") or not allowed_librarian_path(path, repo):
+            continue
+        try:
+            meta, _ = split_frontmatter((wt / path).read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            continue
+        trigger, kind = meta.get("trigger"), meta.get("kind")
+        if trigger is not None and str(trigger).strip() not in NOTE_TRIGGERS:
+            problems.append(f"{path}: `trigger` must be exactly one of {', '.join(NOTE_TRIGGERS)} (got {str(trigger)[:60]!r})")
+        if kind is not None and str(kind).strip() not in NOTE_KINDS:
+            problems.append(f"{path}: `kind` must be exactly one of {', '.join(NOTE_KINDS)} (got {str(kind)[:60]!r})")
+    return problems
+
+
+def revert_files(vault: "Vault", wt: Path, paths: list[str]) -> None:
+    """Undo the librarian's changes to `paths` (delete the new ones, restore the changed ones)."""
+    changed = {path: status for status, path in _changed_files(vault, wt)}
+    for path in paths:
+        if changed.get(path) == "??":
+            (wt / path).unlink(missing_ok=True)
+        elif path in changed:
+            vault.git("checkout", "HEAD", "--", path, cwd=wt, check=False)
 
 
 def remove_strays(vault: "Vault", wt: Path, repo: str) -> list[str]:

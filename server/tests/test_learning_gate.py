@@ -26,6 +26,7 @@ from mifal.runtime.runindex import RunIndex
 from mifal.schemas import IssueRef, RetroLearning, RetroOutput, RunRecord
 
 REPO = "o/n"
+CMD = "`uv run pytest -q` → 3 failed"  # the command of the failed check step `01-tests` of `run_of`
 
 
 def aio(fn):
@@ -38,7 +39,7 @@ def aio(fn):
 
 def learning(title: str = "Use uv run", **kw) -> dict:
     return {"title": title, "body_md": "Run `uv run pytest`.", "destination": "memory",
-            "trigger": "failure", "evidence": ["01-tests"], **kw}
+            "trigger": "failure", "kind": "test-howto", "evidence": [CMD, "01-tests"], **kw}
 
 
 def run_of(seq: int = 1, ticket: str = "9") -> RunRecord:
@@ -53,6 +54,9 @@ def evidence_of(tmp_path: Path, rec: RunRecord | None = None, **kw) -> learning_
     rec = rec or run_of()
     run_dir = tmp_path / f"run-{rec.ticket}-{rec.seq}"
     run_dir.mkdir(exist_ok=True)
+    check_dir = run_dir / "steps" / "01-tests"
+    check_dir.mkdir(parents=True, exist_ok=True)
+    (check_dir / "command.txt").write_text("uv run pytest -q")
     return learning_gate.RunEvidence(
         record=rec, run_dir=run_dir, events_file=run_dir / "events.jsonl", worktree=kw.get("worktree"), project_root=None,
     )
@@ -82,6 +86,22 @@ def test_retro_schema_requires_trigger_and_evidence() -> None:
             RetroOutput.model_validate({"learnings": [bad]})
     props = retro._retro_schema()
     assert "evidence" in json.dumps(props) and "trigger" in json.dumps(props)
+
+
+def test_a_learning_needs_a_known_kind() -> None:
+    for kind in ("decision", "convention", "architecture", "environment", "flaky-test", "test-howto"):
+        RetroLearning.model_validate(learning(kind=kind))
+    for bad in ({"kind": "trivia"}, {"kind": ""}, {"kind": None}):
+        with pytest.raises(ValidationError):
+            RetroLearning.model_validate(learning(**bad))
+    no_kind = learning()
+    del no_kind["kind"]
+    with pytest.raises(ValidationError):
+        RetroLearning.model_validate(no_kind)
+    # the retro drops (and counts) a learning without a kind
+    valid, invalid = retro.split_learnings({"learnings": [no_kind, learning("kept")]})
+    assert [d.title for d in valid] == ["kept"] and invalid == ["Use uv run"]
+    assert '"kind"' in json.dumps(retro._retro_schema())
 
 
 def test_parse_retro_drops_a_learning_without_evidence_and_keeps_the_rest() -> None:
@@ -155,12 +175,71 @@ def test_fake_evidence_is_dropped_and_counted(tmp_path: Path, vault: brain.Vault
 
 
 def test_one_good_item_is_enough_and_only_good_items_are_kept(tmp_path: Path, vault: brain.Vault) -> None:
-    out = learning_gate.gate(vault, REPO, [lr(evidence=["nowhere.py:1", "01-tests"])], evidence_of(tmp_path))
-    assert [q.evidence for q in out.qualified] == [["01-tests"]]
+    out = learning_gate.gate(vault, REPO, [lr(evidence=["nowhere.py:1", CMD])], evidence_of(tmp_path))
+    assert [q.evidence for q in out.qualified] == [[CMD]]
+    assert [q.kind for q in out.qualified] == ["test-howto"]
 
 
-@pytest.mark.parametrize("trigger", ["failure", "repair", "answer"])
-def test_failure_repair_and_answer_qualify_at_once(tmp_path: Path, vault: brain.Vault, trigger: str) -> None:
+def test_a_step_id_or_a_trace_reference_alone_does_not_qualify(tmp_path: Path, vault: brain.Vault) -> None:
+    ev = evidence_of(tmp_path)
+    ev.events_file.write_text(json.dumps({"ts": "t", "type": "info", "message": "m", "id": "ev-1"}) + "\n")
+    d = ev.run_dir / "steps" / "01-tests"
+    (d / "trace.jsonl").write_text(json.dumps({"kind": "tool_use", "id": "tr-1", "input": {"command": "ls"}}) + "\n")
+    for only in (["01-tests"], ["tr:tr-1"], ["ev:ev-1"], ["01-tests", "tr:tr-1", "ev:ev-1"], ["`uv run pytest -q`"],
+                 ["`uv run pytest -q` →"]):
+        out = learning_gate.gate(vault, REPO, [lr(evidence=only)], ev)
+        assert out.dropped == ["Use uv run"] and not out.qualified, only
+    # a command with its result, or a step id next to it, qualifies
+    out = learning_gate.gate(vault, REPO, [lr(evidence=["01-tests", CMD])], ev)
+    assert [q.evidence for q in out.qualified] == [["01-tests", CMD]]
+
+
+def test_a_path_line_alone_qualifies(tmp_path: Path, vault: brain.Vault) -> None:
+    repo, sha = make_git(tmp_path)
+    rec = run_of()
+    rec.steps[0].commit = sha
+    ev = evidence_of(tmp_path, rec, worktree=repo)
+    out = learning_gate.gate(vault, REPO, [lr(trigger="observation", evidence=["app.py:2"])], ev)
+    assert out.waiting == ["Use uv run"]
+    out = learning_gate.gate(vault, REPO, [lr("Symbol", trigger="answer", evidence=["app.py: Thing"])], ev)
+    assert [q.learning.title for q in out.qualified] == ["Symbol"]
+
+
+def test_a_failure_needs_a_failed_check_or_a_repair_step_it_points_at(tmp_path: Path, vault: brain.Vault) -> None:
+    repo, sha = make_git(tmp_path)
+
+    def evid(*steps) -> learning_gate.RunEvidence:
+        rec = run_of()
+        rec.steps = list(steps)
+        rec.steps[0].commit = sha
+        return evidence_of(tmp_path, rec, worktree=repo)
+
+    ok = step(1, "n1", "Tests", "check", status="failed")
+    passed = step(1, "n1", "Tests", "check", status="succeeded")
+    # no failed check, no Repair step: handled as an observation (a candidate), whatever the evidence says
+    out = learning_gate.gate(vault, REPO, [lr(evidence=["app.py:2", "01-tests"])], evid(passed))
+    assert not out.qualified and out.waiting == ["Use uv run"]
+    (cand,) = learning_gate.open_candidates(vault, REPO)
+    assert cand["trigger"] == "observation" and cand["kind"] == "test-howto"
+    # a failed check, but the evidence does not point at it: still an observation
+    out = learning_gate.gate(vault, REPO, [lr("Elsewhere", evidence=["app.py:2"])], evid(ok))
+    assert not out.qualified and out.waiting == ["Elsewhere"]
+    # a failed check and a step id of it next to a path:line qualifies as a failure
+    out = learning_gate.gate(vault, REPO, [lr("Pointed", evidence=["app.py:2", "01-tests"])], evid(ok))
+    assert [(q.learning.title, q.trigger) for q in out.qualified] == [("Pointed", "failure")]
+    # ... and so does the command of the failed check
+    out = learning_gate.gate(vault, REPO, [lr("By command", evidence=[CMD])], evid(ok))
+    assert [q.trigger for q in out.qualified] == ["failure"]
+    # a Repair step counts for `repair`
+    repair = step(2, "n2", "Repair", "repair", status="succeeded")
+    out = learning_gate.gate(vault, REPO, [lr("Fixed", trigger="repair", evidence=["app.py:2", "02-repair"])], evid(passed, repair))
+    assert [(q.learning.title, q.trigger) for q in out.qualified] == [("Fixed", "repair")]
+    out = learning_gate.gate(vault, REPO, [lr("Not fixed", trigger="repair", evidence=["app.py:2", "01-tests"])], evid(passed, repair))
+    assert not out.qualified and out.waiting == ["Not fixed"]
+
+
+@pytest.mark.parametrize("trigger", ["failure", "answer"])
+def test_failure_and_answer_qualify_at_once(tmp_path: Path, vault: brain.Vault, trigger: str) -> None:
     out = learning_gate.gate(vault, REPO, [lr(trigger=trigger)], evidence_of(tmp_path))
     assert [(q.trigger, q.runs) for q in out.qualified] == [(trigger, 1)]
     assert learning_gate.stats(vault, REPO).notes == 1 and not learning_gate.open_candidates(vault)
@@ -170,7 +249,7 @@ def test_observation_waits_and_qualifies_on_a_second_run(tmp_path: Path, vault: 
     first = learning_gate.gate(vault, REPO, [lr(trigger="observation")], evidence_of(tmp_path, run_of(1)))
     assert first.waiting == ["Use uv run"] and not first.qualified
     (cand,) = learning_gate.open_candidates(vault, REPO)
-    assert cand["runs"] == ["9/1"] and cand["evidence"] == ["01-tests"] and cand["first_seen"] == cand["last_seen"]
+    assert cand["runs"] == ["9/1"] and cand["evidence"] == [CMD, "01-tests"] and cand["first_seen"] == cand["last_seen"]
     assert (tmp_path / "vault" / "raw" / ".candidates.json").is_file()
     # the same run again is not a second run
     again = learning_gate.gate(
@@ -233,7 +312,11 @@ def _executor(project, tmp_path: Path, structured: dict, monkeypatch: pytest.Mon
         project=project, engine=engine, bus=EventBus(), ports=ports, index=RunIndex(project, engine),
         settings=settings, is_paused=lambda: False,
     )
-    return RunExecutor(env, run_of(), None)
+    ex = RunExecutor(env, run_of(), None)
+    check_dir = ex.paths.run_dir("9", 1) / "steps" / "01-tests"
+    check_dir.mkdir(parents=True, exist_ok=True)
+    (check_dir / "command.txt").write_text("uv run pytest -q")
+    return ex
 
 
 def _digest(ex: RunExecutor) -> str:
@@ -254,7 +337,7 @@ async def test_retro_sends_a_failure_learning_and_drops_a_fake_one(project, tmp_
     assert ex.record.retro is not None and ex.record.retro.status == "succeeded"
     digest = _digest(ex)
     proposed = digest.split("## Proposed learnings")[1].split("\n## ")[0]
-    assert "### Real fact" in proposed and "Trigger: failure" in proposed and "Evidence: 01-tests" in proposed
+    assert "### Real fact" in proposed and "Trigger: failure" in proposed and f"Evidence: {CMD}; 01-tests" in proposed and "Kind: test-howto" in proposed
     assert "Made up" not in proposed and "Seen once" not in proposed
     assert "Made up - dropped: evidence not found" in digest and "No evidence at all - dropped: evidence not found" in digest
     assert "Seen once - waiting for a second run" in digest
@@ -310,7 +393,7 @@ async def test_the_fake_agent_returns_valid_learnings(project, tmp_path) -> None
     res = await runner.run(req("Issue: Fix it [fake:learn] [fake:learn-observation] [fake:learn-bad]\n- [01-tests] T"), lambda e: None)
     out = RetroOutput.model_validate(res.structured)
     assert [d.trigger for d in out.learnings] == ["failure", "observation", "failure"]
-    assert out.learnings[0].evidence == ["01-tests"] and out.learnings[2].evidence == ["nowhere/missing.py:99"]
+    assert out.learnings[0].evidence == ["01-tests"] and out.learnings[0].kind and out.learnings[2].evidence == ["nowhere/missing.py:99"]
 
 
 # ---- lint: the notes' evidence ---------------------------------------------------------------------------
@@ -412,3 +495,28 @@ def test_pending_notes_carry_trigger_evidence_and_runs(tmp_path: Path, vault: br
     assert (n.trigger, n.runs, n.evidence) == ("observation", 2, ["app.py:2", "`uv run pytest` → ok"])
     o = notes[plain]
     assert (o.trigger, o.runs, o.evidence) == ("", 0, [])
+
+
+# ---- the retro's list of known titles ---------------------------------------------------------------------
+
+
+def test_the_retro_brief_lists_every_title_up_to_the_limit(tmp_path: Path) -> None:
+    titles = [f"Note number {i}" for i in range(100)]
+    prompt = retro.build_retro_brief(run_of(), tmp_path / "x", titles).prompt
+    assert all(f"- {t}\n" in prompt + "\n" for t in titles)  # all 100, not the first 80
+    assert "shown" not in prompt.split("## Already known titles")[1].split("\n")[0]
+
+
+def test_over_the_limit_the_nearest_titles_are_kept_not_the_first(tmp_path: Path) -> None:
+    titles = [f"Filler fact {i}" for i in range(retro.MAX_KNOWN_TITLES + 50)]
+    titles[-1] = "Login redirect loop"  # the last of the list, but about this run
+    titles[-2] = "Tests broke during login"
+    prompt = retro.build_retro_brief(run_of(), tmp_path / "x", titles).prompt  # the issue is "Fix login"
+    head = prompt.split("## Already known titles")[1]
+    assert f"({retro.MAX_KNOWN_TITLES} of {len(titles)} shown" in head.split("\n")[0]
+    assert "- Login redirect loop" in head and "- Tests broke during login" in head
+    assert head.count("\n- ") == retro.MAX_KNOWN_TITLES
+    assert "- Filler fact 0\n" in head  # ties keep the original order
+    kept = retro.rank_titles(titles, "Fix login")
+    assert len(kept) == retro.MAX_KNOWN_TITLES and kept == [t for t in titles if t in kept]
+    assert retro.rank_titles(titles[:5], "x") == titles[:5]

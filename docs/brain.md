@@ -91,6 +91,36 @@ the digest as before (the schema still asks for the fields).
   evidence and number of runs. The digest also lists "Dropped learnings", "Candidates waiting" and "Candidates
   expired", which are not sources for notes. The librarian writes a note only for a listed learning and puts its
   evidence in the note body under an `Evidence:` line and in the frontmatter (`evidence`, `trigger`, `runs`).
+- **Every learning and every note has a `kind`** (`RetroLearning.kind`, the `kind` frontmatter key, a column of
+  `.index.db`; a missing or unknown kind fails the schema and the learning is dropped). The retro asks for the first
+  three first:
+  - `decision`: a choice and its reason ("events go through the bus so the UI refreshes").
+  - `convention`: a rule the code follows ("every schema is exported from `schemas/__init__.py`").
+  - `architecture`: how parts fit together ("the runner calls the executor, which writes the run record").
+  - `environment`: how the machine, a tool or the sandbox must be set up ("run pytest with `MIFAL_BIND_HOST` unset").
+  - `flaky-test`: a test that fails at random ("`test_parallel_reviewers_overlap` fails under load").
+  - `test-howto`: how to set up one test, fixture or fake.
+- **The evidence rule.** The existing check of each item stays (above). On top of it, at least one item that checks
+  out must *support* the claim: a `path:line` (or `path: symbol`) or a `` `command` → result `` with a non-empty
+  result. A step id, `tr:<id>` or `ev:<id>` says that something happened in the run, not what is true, so alone it
+  no longer qualifies ("dropped: evidence not found").
+- **What counts as a failure.** `failure` (and `repair`) qualify at once only when a check step of the run failed or
+  a Repair step ran, and an evidence item points at that step (its step id, a trace id from it, or its command). An
+  error the Coder hit in its own work is an `observation`: the gate turns a `failure` learning without that into one
+  and it waits for a second run.
+- **Known titles.** The retro's brief lists every note title of the repo (and the CLAUDE.md headings). Above
+  `MAX_KNOWN_TITLES` (150) the list is ranked by the words it shares with the run (issue title, step names and
+  summaries, changed files), ties in the original order, and the heading says "N of M shown". It is never cut at
+  the end of the list.
+- **The librarian's frontmatter is checked.** `trigger` is exactly one of `failure`, `repair`, `answer`,
+  `observation`, and `kind` one of the six values. A note with anything else is sent back once with the problem in
+  the prompt; if the second try is still wrong the run fails ("librarian output refused") and those notes are
+  removed, so free text never reaches the approval diff.
+- **The kind pass.** Existing notes get a `kind` in one librarian run per repo (`mode "kinds"`): its brief lists the
+  notes without one and it only adds the key. It runs from "Run librarian" and after an approval while some note of
+  `repos/<repo>/{gotchas,conventions,decisions}/` has no kind (toggle on), and its result goes through the normal
+  approval diff. Lint reports "has no kind" for those notes. The Knowledge page shows each note's kind as a badge
+  and filters the list by it.
 - **The counter.** `raw/.learning-events.jsonl` records every proposed, dropped, candidate, expired and qualified
   learning. `BrainView.learning_stats` (null while the toggle is off) sums the last 30 days; the Knowledge page shows
   it, and each pending card shows the note's trigger, evidence (a `path:line` links to the file on GitHub) and "Seen

@@ -5,6 +5,8 @@ export interface BrainNote {
   path: string
   title: string
   type: string
+  /** decision | convention | architecture | environment | flaky-test | test-howto; '' until classified */
+  kind?: string
   repos: string[]
   sources: string[]
   verified: string | null
@@ -28,6 +30,7 @@ export interface BrainPendingNote {
   change: BrainChange
   title: string
   type: string
+  kind?: string
   team: boolean
   diff: string
   body_md: string

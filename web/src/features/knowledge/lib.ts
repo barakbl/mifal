@@ -41,10 +41,22 @@ export type NoteSortDir = 'asc' | 'desc'
 
 export const NOTE_SORT_LABEL: Record<NoteSortKey, string> = { title: 'Title', shown: 'Shown', opened: 'Opened', last_used: 'Last used' }
 
-/** The note list's filter: the text (title, summary, type) and, optionally, only notes no agent has ever opened. */
-export function filterNotes(notes: BrainNote[], text: string, neverOpened: boolean): BrainNote[] {
+/** The kinds of a note (docs/brain.md), with the label the page shows. */
+export const NOTE_KIND_LABEL: Record<string, string> = {
+  decision: 'Decision', convention: 'Convention', architecture: 'Architecture',
+  environment: 'Environment', 'flaky-test': 'Flaky test', 'test-howto': 'Test how-to',
+}
+export const NOTE_KINDS = Object.keys(NOTE_KIND_LABEL)
+
+export const kindLabel = (kind: string | undefined) => (kind ? (NOTE_KIND_LABEL[kind] ?? kind) : '')
+
+/** The note list's filter: the text (title, summary, type, kind), a kind ('' = all) and, optionally, only notes no agent has ever opened. */
+export function filterNotes(notes: BrainNote[], text: string, neverOpened: boolean, kind = ''): BrainNote[] {
   const f = text.trim().toLowerCase()
-  return notes.filter((n) => (!f || `${n.title} ${n.summary} ${n.type}`.toLowerCase().includes(f)) && (!neverOpened || n.opened === 0))
+  return notes.filter(
+    (n) => (!f || `${n.title} ${n.summary} ${n.type} ${n.kind ?? ''}`.toLowerCase().includes(f))
+      && (!neverOpened || n.opened === 0) && (!kind || n.kind === kind),
+  )
 }
 
 /** A sorted copy. Notes never used sort as the oldest; ties keep the title order. */

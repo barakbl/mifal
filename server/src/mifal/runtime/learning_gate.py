@@ -2,8 +2,12 @@
 
 1. Every learning cites 1-3 evidence items; the runtime checks them mechanically (`check_evidence`): a `path:line` must
    exist in the run's worktree at its final commit, a command must appear in the run's trace, an id must exist in the run.
-   A learning with no item that checks out is dropped ("dropped: evidence not found").
-2. `failure`, `repair` and `answer` learnings qualify at once. An `observation` becomes a *candidate* in
+   At least one item that checks out must also *support* the claim (`supports`): a `path:line` (or `path: symbol`) or a
+   command with its result. A step id, `tr:` or `ev:` alone does not. Otherwise the learning is dropped
+   ("dropped: evidence not found").
+2. `failure` and `repair` qualify at once only when a check step of the run failed or a Repair step ran and an
+   evidence item points at that step (`points_at_failure`); otherwise the learning is an `observation` (an error in the
+   Coder's own work is not a failed check). `answer` learnings qualify at once. An `observation` becomes a *candidate* in
    `raw/.candidates.json` and qualifies when a second run reports it (`same_as`); a candidate not confirmed within
    `EXPIRE_DAYS` expires.
 3. Every step is counted in `raw/.learning-events.jsonl`: the counter on the Knowledge page.
@@ -39,7 +43,7 @@ STATS_DAYS = 30
 _PATH_LINE_RE = re.compile(r"^(?P<path>[\w@+./-]+?):(?P<line>\d+)(?:-\d+)?$")
 _PATH_SYMBOL_RE = re.compile(r"^(?P<path>[\w@+./-]+\.\w+):\s+(?P<name>[A-Za-z_][\w.]*)$")
 _STEP_ID_RE = re.compile(r"^\d{2,3}-[a-z0-9][a-z0-9-]*$")
-_CMD_RE = re.compile(r"^`+(?P<cmd>.+?)`+(?:\s*(?:→|->).*)?$", re.DOTALL)
+_CMD_RE = re.compile(r"^`+(?P<cmd>.+?)`+(?:\s*(?:→|->)(?P<result>.*))?$", re.DOTALL)
 _GIT_TIMEOUT_S = 20
 
 
@@ -60,6 +64,7 @@ class Evidence:
     path: str = ""
     line: int = 0
     text: str = ""  # symbol name, command, or id
+    has_result: bool = False  # a command item with a non-empty `→ result`
 
 
 def parse_evidence(item: str) -> Evidence:
@@ -67,7 +72,7 @@ def parse_evidence(item: str) -> Evidence:
     if text[:3] in ("tr:", "ev:") and len(text) > 3:
         return Evidence(text[:2], text=text[3:].strip())
     if m := _CMD_RE.match(text):
-        return Evidence("cmd", text=m.group("cmd").strip())
+        return Evidence("cmd", text=m.group("cmd").strip(), has_result=bool((m.group("result") or "").strip()))
     if m := _PATH_SYMBOL_RE.match(text):
         return Evidence("symbol", path=m.group("path"), text=m.group("name"))
     if m := _PATH_LINE_RE.match(text):
@@ -75,6 +80,13 @@ def parse_evidence(item: str) -> Evidence:
     if _STEP_ID_RE.match(text):
         return Evidence("step", text=text)
     return Evidence("unknown", text=text)
+
+
+def supports(item: str) -> bool:
+    """Does this kind of item back a claim? A `path:line`, a `path: symbol` or a command with its result do. A step id,
+    a trace id or an event id only says that something happened in the run."""
+    ev = parse_evidence(item)
+    return ev.kind in ("path", "symbol") or (ev.kind == "cmd" and ev.has_result)
 
 
 def _git(cwd: Path, *args: str) -> str | None:
@@ -158,6 +170,46 @@ class RunEvidence:
                             continue
             self._commands = _norm(" ".join(parts))
         return self._commands
+
+
+    def failure_step_ids(self) -> list[str]:
+        """Ids of the steps a `failure` or `repair` learning may point at: failed check steps and Repair steps."""
+        return [
+            s.id for s in self.record.steps
+            if (s.node_type == "check" and s.status == "failed") or s.node_type == "repair"
+        ]
+
+    def _step_text(self, step_id: str) -> str:
+        """What one step ran and printed: its check command and logs, or its trace's tool calls."""
+        d = self.run_dir / "steps" / step_id
+        parts: list[str] = []
+        step = next((s for s in self.record.steps if s.id == step_id), None)
+        names = ["command.txt", (step.files.stdout if step else "") or "stdout.log", (step.files.stderr if step else "") or "stderr.log"]
+        for name in names:
+            try:
+                parts.append((d / name).read_text(encoding="utf-8", errors="replace"))
+            except OSError:
+                continue
+        for e in _jsonl(d / TRACE_JSONL):
+            if e.get("kind") == "tool_use" and isinstance(e.get("input"), dict):
+                parts.append(json.dumps(e["input"], ensure_ascii=False))
+        return _norm(" ".join(parts))
+
+    def points_at_failure(self, item: str) -> bool:
+        """Does this evidence item point at a failed check step or a Repair step of the run?"""
+        ids = self.failure_step_ids()
+        if not ids:
+            return False
+        ev = parse_evidence(item)
+        if ev.kind == "step":
+            return ev.text in ids
+        if ev.kind == "tr":
+            return any(
+                e.get("id") == ev.text for sid in ids for e in _jsonl(self.run_dir / "steps" / sid / TRACE_JSONL)
+            )
+        if ev.kind == "cmd" and len(ev.text) >= 3:
+            return any(_norm(ev.text) in self._step_text(sid) for sid in ids)
+        return False
 
 
 def _norm(text: str) -> str:
@@ -321,6 +373,7 @@ class Qualified:
     evidence: list[str]  # the items that check out
     runs: int
     trigger: str
+    kind: str = ""
 
 
 @dataclass
@@ -343,12 +396,15 @@ def gate(
         for lr in learnings:
             log_event(vault, "proposed", repo, lr.title, now)
             good = [e for e in lr.evidence if check_evidence(e, run)]
-            if not good:
+            if not any(supports(e) for e in good):  # a step id or a trace reference alone proves nothing
                 out.dropped.append(lr.title)
                 log_event(vault, "dropped", repo, lr.title, now)
                 continue
+            if lr.trigger in ("failure", "repair") and not any(run.points_at_failure(e) for e in good):
+                # no failed check or Repair step behind it (an error in the Coder's own work): an observation
+                lr = lr.model_copy(update={"trigger": "observation"})
             if lr.trigger != "observation":
-                out.qualified.append(Qualified(lr, good, 1, lr.trigger))
+                out.qualified.append(Qualified(lr, good, 1, lr.trigger, lr.kind))
                 log_event(vault, "noted", repo, lr.title, now)
                 continue
             cand = next((c for c in items if c["id"] == lr.same_as and c.get("repo") == repo), None) if lr.same_as else None
@@ -360,7 +416,7 @@ def gate(
                 items.append({
                     "id": candidate_id(repo, lr.title), "repo": repo, "title": lr.title, "body_md": lr.body_md,
                     "destination": lr.destination, "evidence": good, "runs": [run.run_key], "first_seen": stamp,
-                    "last_seen": stamp, "trigger": lr.trigger,
+                    "last_seen": stamp, "trigger": lr.trigger, "kind": lr.kind,
                 })
                 out.waiting.append(lr.title)
                 log_event(vault, "candidate", repo, lr.title, now)
@@ -373,7 +429,7 @@ def gate(
             runs.append(run.run_key)
             merged = list(dict.fromkeys([*(cand.get("evidence") or []), *good]))[:3]
             items.remove(cand)
-            out.qualified.append(Qualified(lr, merged, len(runs), lr.trigger))
+            out.qualified.append(Qualified(lr, merged, len(runs), lr.trigger, lr.kind))
             log_event(vault, "noted", repo, lr.title, now)
         _save_candidates(vault, items)
     return out

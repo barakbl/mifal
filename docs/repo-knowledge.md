@@ -489,7 +489,7 @@ that are succeeded or failed, never cancelled or explore):
   - `effort="low"` and the default model;
   - structured `RetroOutput{learnings: list[RetroLearning] (max 5)}`: a `LearningDraft` plus a required `trigger`
     (`failure`, `repair`, `answer` or `observation`), 1-3 required `evidence` items and an optional `same_as`
-    (an open candidate id). The runtime checks the evidence, and an observation waits for a second run before it
+    (an open candidate id) and a required `kind` (decision, convention, architecture, environment, flaky-test or test-howto). At least one evidence item must be a `path:line` or a command with its result. The runtime checks the evidence, and an observation waits for a second run before it
     reaches the librarian (docs/brain.md §3, toggle `mifal-153-brain-evidence`).
 - The brief (`retro.build_retro_brief(record, run_dir, existing_titles)`) contains:
   - the issue title;

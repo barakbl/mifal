@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Request
 
@@ -128,6 +128,15 @@ async def approve(body: BrainApproveRequest, request: Request) -> BrainView:
     return await asyncio.to_thread(_view, ctx)
 
 
+def _schedule_kinds(env: Any, repo: str) -> bool:
+    """The one-time pass that gives every note of the repo a `kind` (toggle `mifal-153-brain-evidence`). It goes
+    through the approval diff like any librarian run. True when it was scheduled."""
+    if not learning_gate.enabled(env.project.home):
+        return False
+    _entries, _problems, skip = librarian.plan(librarian.vault_of(env), repo, "kinds")
+    return skip is None and librarian.schedule(env, repo, "kinds") is not None
+
+
 async def _lint_after_approval(ctx: RepoContext) -> None:
     """After every approval the librarian lints the brain in the background. It spends no agent run when there is
     nothing to fix (`librarian.plan`); strays and broken links it finds go to the pending queue for the next approval."""
@@ -137,6 +146,8 @@ async def _lint_after_approval(ctx: RepoContext) -> None:
         env = ctx.runtime._exec_env()  # type: ignore[attr-defined]  # noqa: SLF001
         repo = await asyncio.to_thread(librarian.repo_name, env)
         if repo is None:
+            return
+        if await asyncio.to_thread(_schedule_kinds, env, repo):
             return
         _entries, _problems, skip = await asyncio.to_thread(librarian.plan, librarian.vault_of(env), repo, "lint")
         if skip is None:
@@ -164,6 +175,8 @@ async def update_now(request: Request) -> dict[str, bool | str | None]:
     repo = await asyncio.to_thread(librarian.repo_name, env)
     if repo is None:
         raise ApiError(409, "This repo has no GitHub remote configured", "github_not_configured")
+    if await asyncio.to_thread(_schedule_kinds, env, repo):
+        return {"started": True, "reason": None}
     _entries, _problems, skip = await asyncio.to_thread(librarian.plan, librarian.vault_of(env), repo, "lint")
     if skip is not None:
         return {"started": False, "reason": skip}

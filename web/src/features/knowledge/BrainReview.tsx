@@ -7,7 +7,7 @@ import type { BrainNote, BrainPendingNote, BrainView, LearningStats } from '@/li
 import { cn } from '@/lib/utils'
 import { formatRelative } from '@/lib/format-run'
 import { useBrain, useBrainActions } from './hooks'
-import { NOTE_SORT_LABEL, filterNotes, sortNotes, type NoteSortDir, type NoteSortKey } from './lib'
+import { NOTE_KINDS, NOTE_SORT_LABEL, filterNotes, kindLabel, sortNotes, type NoteSortDir, type NoteSortKey } from './lib'
 
 const CHANGE_LABEL = { added: 'New', modified: 'Changed', deleted: 'Removed' } as const
 
@@ -138,6 +138,7 @@ function PendingCard({ note, accepted, reason, showProvenance, onToggle, onReaso
             <span className="text-sm font-semibold">{note.title}</span>
             <Badge tone={note.change === 'deleted' ? 'bad' : note.change === 'added' ? 'good' : 'muted'}>{CHANGE_LABEL[note.change]}</Badge>
             <Badge>{note.type}</Badge>
+            {note.kind && <Badge testId="pending-kind">{kindLabel(note.kind)}</Badge>}
             {note.team && <Badge tone="warn">team</Badge>}
           </label>
           <p className="mt-0.5 break-all font-mono text-xs text-muted-foreground">{note.path}</p>
@@ -250,6 +251,7 @@ function NoteRow({ note }: { note: BrainNote }) {
         <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium">
           <span className="break-words">{note.title}</span>
           <Badge>{note.type}</Badge>
+          {note.kind && <Badge testId="note-kind">{kindLabel(note.kind)}</Badge>}
           {note.team && <Badge tone="good">team</Badge>}
           {note.stale && <Badge tone="warn" testId="badge-stale"><ClockIcon className="size-3" aria-hidden /> stale</Badge>}
           {note.orphan && <Badge tone="warn" testId="badge-orphan"><UnlinkIcon className="size-3" aria-hidden /> orphan</Badge>}
@@ -279,7 +281,8 @@ function Notes({ view }: { view: BrainView }) {
   const [sortKey, setSortKey] = useState<NoteSortKey>('title')
   const [sortDir, setSortDir] = useState<NoteSortDir>('asc')
   const [neverOpened, setNeverOpened] = useState(false)
-  const notes = useMemo(() => sortNotes(filterNotes(view.notes, filter, neverOpened), sortKey, sortDir), [view.notes, filter, neverOpened, sortKey, sortDir])
+  const [kind, setKind] = useState('')
+  const notes = useMemo(() => sortNotes(filterNotes(view.notes, filter, neverOpened, kind), sortKey, sortDir), [view.notes, filter, neverOpened, kind, sortKey, sortDir])
   const team = view.notes.filter((n) => n.team).length
   return (
     <section aria-labelledby="notes-title" data-testid="brain-notes">
@@ -312,6 +315,16 @@ function Notes({ view }: { view: BrainView }) {
           >
             {sortDir === 'asc' ? <ArrowUpIcon /> : <ArrowDownIcon />}
           </Button>
+          <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            Kind
+            <select
+              value={kind} aria-label="Filter by kind" data-testid="note-kind-filter" onChange={(e) => setKind(e.target.value)}
+              className="h-9 rounded-lg border bg-background px-2 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-11"
+            >
+              <option value="">All kinds</option>
+              {NOTE_KINDS.map((k) => <option key={k} value={k}>{kindLabel(k)}</option>)}
+            </select>
+          </label>
           <Button
             type="button" size="sm" variant={neverOpened ? 'default' : 'outline'} className="max-md:h-11" aria-pressed={neverOpened}
             onClick={() => setNeverOpened(!neverOpened)} data-testid="never-opened"
@@ -327,7 +340,7 @@ function Notes({ view }: { view: BrainView }) {
           <p className="mt-1 max-w-sm text-sm text-balance text-muted-foreground">After a run, the librarian turns what happened into linked notes. You approve them here before agents can read them.</p>
         </div>
       ) : notes.length === 0 ? (
-        <p className="rounded-xl border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">{neverOpened && !filter.trim() ? 'Every note has been opened by an agent.' : `No note matches “${filter}”.`}</p>
+        <p className="rounded-xl border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">{neverOpened && !filter.trim() && !kind ? 'Every note has been opened by an agent.' : filter.trim() ? `No note matches “${filter}”.` : 'No note has that kind.'}</p>
       ) : (
         <ul className="divide-y rounded-xl border bg-card shadow-[var(--shadow-card)]" aria-label="Notes">
           {notes.map((n) => <NoteRow key={n.id} note={n} />)}

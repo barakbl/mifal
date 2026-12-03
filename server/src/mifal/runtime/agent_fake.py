@@ -417,6 +417,14 @@ def _librarian_default(req: AgentRequest) -> _Base:
     """Compile each raw entry of the brief into one note, then rewrite the hub, index.md and log.md in `req.cwd`."""
     m = _LIB_REPO_RE.search(req.prompt)
     repo = m.group(1) if m else "fake/repo"
+    if "## Notes without a kind" in req.prompt:  # the one-time pass: add `kind` to each listed note, nothing else
+        paths = re.findall(r"^- (\S+\.md) - ", req.prompt, flags=re.MULTILINE)
+        for rel in paths:
+            f = req.cwd / rel
+            text = f.read_text(encoding="utf-8")
+            if text.startswith("---\n") and "\nkind:" not in text.split("\n---", 1)[0]:
+                f.write_text("---\nkind: convention\n" + text[4:], encoding="utf-8")
+        return _Base(text=f"Gave {len(paths)} notes a kind.", tool_calls=[])
     entries = _RAW_RE.findall(req.prompt)
     links: list[str] = []
     for raw_id, title in entries:
@@ -471,7 +479,7 @@ def _retro_default(req: AgentRequest) -> _Base:
     if "[fake:learn]" in req.prompt:
         drafts.append(RetroLearning(
             title=f"Learning from {title}"[:120], body_md=body, destination="memory", trigger="failure",
-            evidence=[step_ref],
+            kind="test-howto", evidence=[step_ref],
         ))
     if "[fake:learn-observation]" in req.prompt:
         same = _RETRO_SAME_RE.search(req.prompt)
@@ -481,12 +489,12 @@ def _retro_default(req: AgentRequest) -> _Base:
             same_as = cand.group(1) if cand else None
         drafts.append(RetroLearning(
             title=f"Observation from {title}"[:120], body_md=body, destination="memory", trigger="observation",
-            evidence=[step_ref], same_as=same_as,
+            kind="convention", evidence=[step_ref], same_as=same_as,
         ))
     if "[fake:learn-bad]" in req.prompt:
         drafts.append(RetroLearning(
             title=f"Unfounded fact from {title}"[:120], body_md=body, destination="memory", trigger="failure",
-            evidence=["nowhere/missing.py:99"],
+            kind="convention", evidence=["nowhere/missing.py:99"],
         ))
     return _Base(text="", structured=RetroOutput(learnings=drafts).model_dump(mode="json"))
 

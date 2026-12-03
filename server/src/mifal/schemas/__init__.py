@@ -5,7 +5,7 @@ One module per feature; import every name from `mifal.schemas`, not the submodul
 
 from .agents import (
     AgentDetail, AgentSummary, CLAUDE_MD_SECTIONS, EnvVarNote, ExplorerOutput, Finding,
-    KnowledgeDestination, LearningDraft, LearningTrigger, MAX_PLANNER_QUESTIONS, MemoryType,
+    KnowledgeDestination, LEARNING_KINDS, LEARNING_TRIGGERS, LearningDraft, LearningKind, LearningTrigger, MAX_PLANNER_QUESTIONS, MemoryType,
     Overlap, OverlapKind, PlannerNext, PlannerOutput, RepairFix, RepairOutput, ResearchFinding,
     ResearchItem, ResearchSource, RetroLearning, RetroOutput, Risk, ToggleDecision, VerdictOutput,
 )
@@ -154,7 +154,7 @@ __all__ = [
     "GrillQuestion", "GrillQuestionsRequest", "GrillQuestionsResponse", "GrillResearchRequest",
     "GrillResearchResponse", "Health", "IssueComment", "IssueDetail", "IssueRef", "JoinNode",
     "JoinState", "KnowledgeDestination", "KnowledgePrResult", "LastRepoRequest", "LearningDraft",
-    "LearningStats", "LearningTrigger", "LinkFollowUpsRequest", "MAX_BATCH_TASKS",
+    "LEARNING_KINDS", "LEARNING_TRIGGERS", "LearningKind", "LearningStats", "LearningTrigger", "LinkFollowUpsRequest", "MAX_BATCH_TASKS",
     "MAX_NEW_ISSUE_BODY", "MAX_NEW_ISSUE_TITLE", "MAX_PLANNER_QUESTIONS", "MAX_SKILL_BUDGET_USD",
     "MODEL_PATTERN", "MemoryType", "MergeMethod", "MergeOutcome", "MergeOutcomeKind",
     "MergeRequest", "MergeRule", "MergeRules", "MergeRunResult", "MergeStageCi", "MergeStageTestTime", "MergeStageRecord",
