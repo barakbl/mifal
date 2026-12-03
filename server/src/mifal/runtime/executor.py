@@ -224,6 +224,17 @@ REPAIR_NOTE = (
 RERUN_SUFFIX = " (rerun after flake)"  # the name suffix of the one automatic rerun of a check
 
 
+@dataclass
+class _DiffSnap:
+    """What one step's readers share of the run's diff (issue #257); `head` is the commit `stat` and `patch` describe."""
+
+    base: str
+    head: str | None = None
+    stat: list[tuple[str, int, int]] | None = None
+    patch: str | None = None
+    checked: bool = True  # HEAD is known to still be `head`; False from a step's start until a reader looks
+
+
 class RunGraph:
     """Adjacency view of one run's workflow graph snapshot."""
 
@@ -469,6 +480,12 @@ class RunExecutor:
         self._step_change: dict[str, str] = {}
         #: step ids that ended `skipped` (no script for the check kind)
         self._skipped: set[str] = set()
+        # issue #257: the run's diff against its base, read once and reused by every reader of the same step
+        self._diff_snap: _DiffSnap | None = None
+        self._diff_lock = asyncio.Lock()
+        count = getattr(self.env.ports.git, "count", None)
+        self._git_count0 = count if isinstance(count, int) else None  # the run's share is what starts after this
+        self._steps_running = 0
         self._local_plans: dict[str, local_tests.LocalPlan] = {}  # step id -> what a test check runs (#302)
         self._local_inputs: dict[str, tuple[str, list[str]]] = {}  # step id -> (test command, quarantined ids)
         #: step id -> the staggered-start gate of its reviewer round (issue #214)
@@ -1244,6 +1261,22 @@ class RunExecutor:
             raise RunFailure("limit:run_cost", msg, step.id)
 
     async def _execute(self, step: StepRecord) -> Outcome:
+        """Run one step and note how many `git` processes started meanwhile (approximate when steps overlap)."""
+        git = self.env.ports.git
+        counter = getattr(git, "count", None)
+        before = counter if isinstance(counter, int) else None
+        if self._steps_running == 0 and self._diff_snap is not None:  # a person may have committed since: HEAD is
+            self._diff_snap.checked = False                           # compared again by the first reader
+        self._steps_running += 1
+        try:
+            return await self._execute_node(step)
+        finally:
+            self._steps_running -= 1
+            after = getattr(git, "count", None)
+            if before is not None and isinstance(after, int):
+                step.git_calls = after - before
+
+    async def _execute_node(self, step: StepRecord) -> Outcome:
         if self.record.kind == "explore":
             return await self._run_explore_step(step)
         assert self.graph is not None
@@ -1915,27 +1948,64 @@ class RunExecutor:
             options.append("deep")
         return options, research_left, max_research
 
+    async def _snap(self) -> _DiffSnap | None:
+        """The run's diff snapshot, valid for the worktree as it is now: reused while HEAD and base are what they were
+        (an uncommitted edit is not part of `base..HEAD`), dropped when a person moved HEAD between steps."""
+        git, base = self.env.ports.git, self.record.base_sha
+        if git is None or not base:
+            return None
+        snap = self._diff_snap
+        if snap is not None and (snap.base != base or not snap.checked):
+            if snap.base == base and snap.head is not None:
+                try:
+                    snap.checked = await asyncio.to_thread(git.rev_parse, "HEAD", self.worktree) == snap.head
+                except Exception:  # noqa: BLE001 - unreadable HEAD: read everything again
+                    snap.checked = False
+            if not snap.checked:
+                snap = None
+        if snap is None:
+            snap = self._diff_snap = _DiffSnap(base)
+        return snap
+
+    async def _step_head(self) -> str | None:
+        """HEAD of the worktree, read once per step and shared by its readers."""
+        async with self._diff_lock:
+            snap = await self._snap()
+            if snap is None:
+                return await self._head_sha()
+            if snap.head is None:
+                snap.head = await self._head_sha()
+            return snap.head
+
+    async def _step_diff(self, want_patch: bool) -> tuple[list[tuple[str, int, int]] | None, str | None]:
+        """The stat and (when wanted) the patch of `base..HEAD`, read once per step and shared by its readers
+        (issue #257). Dropped when HEAD moves. (None, None) when unavailable (no git, no base)."""
+        git = self.env.ports.git
+        async with self._diff_lock:  # parallel reviewers wait for one read instead of making their own
+            snap = await self._snap()
+            if snap is None:
+                return None, None
+            if snap.head is None:
+                snap.head = await self._head_sha()  # what the stat and patch below describe
+            if snap.stat is None and hasattr(git, "diff_stat"):
+                try:  # read-only, so not under the repository lock
+                    snap.stat = list(await asyncio.to_thread(git.diff_stat, self.worktree, snap.base))
+                except Exception as exc:  # noqa: BLE001 - no filter / no depth measure rather than a failed run
+                    log.warning("could not read the diff stat: %s", exc)
+            if want_patch and snap.patch is None and hasattr(git, "diff_patch"):
+                try:
+                    snap.patch = str(await asyncio.to_thread(git.diff_patch, self.worktree, snap.base))
+                except Exception as exc:  # noqa: BLE001 - the brief falls back to "inspect with git diff"
+                    log.warning("could not read the diff for the review brief: %s", exc)
+            return snap.stat, snap.patch
+
     async def _review_diff(self) -> str:
         """`git diff <base>..HEAD` of the worktree for a reviewer's brief; "" when unavailable (no git, no base)."""
-        git, base = self.env.ports.git, self.record.base_sha
-        if git is None or not base or not hasattr(git, "diff_patch"):
-            return ""
-        try:  # read-only, so not under the repository lock: parallel reviewers do not queue for it
-            return str(await asyncio.to_thread(git.diff_patch, self.worktree, base))
-        except Exception as exc:  # noqa: BLE001 - the brief falls back to "inspect with git diff"
-            log.warning("could not read the diff for the review brief: %s", exc)
-            return ""
+        return (await self._step_diff(True))[1] or ""
 
     async def _diff_stat(self) -> list[tuple[str, int, int]] | None:
         """[(path, added, deleted)] of the run's change; None when unavailable (no git, no base)."""
-        git, base = self.env.ports.git, self.record.base_sha
-        if git is None or not base or not hasattr(git, "diff_stat"):
-            return None
-        try:  # read-only, like _review_diff
-            return list(await asyncio.to_thread(git.diff_stat, self.worktree, base))
-        except Exception as exc:  # noqa: BLE001 - no filter / no depth measure rather than a failed run
-            log.warning("could not read the diff stat: %s", exc)
-            return None
+        return (await self._step_diff(False))[0]
 
     async def _refresh_where_to_look(self) -> None:
         """Rebuild the "Where to look" block of the whole run (issue #249). Never fails the step."""
@@ -2048,7 +2118,7 @@ class RunExecutor:
                 self._skipped.add(step.id)
                 self._event("info", f"{step.node_name}: {step.summary} (not re-run)", step=step.id)
                 return "done"
-            step.reviewed_sha = await self._head_sha()
+            step.reviewed_sha = await self._step_head()
         reason, findings = self._upstream(step)
         planner = role == "planner"
         options, research_left, max_research = self._planner_options(node) if planner else (None, 0, 10)
@@ -2382,14 +2452,13 @@ class RunExecutor:
     async def _commit_step(self, step: StepRecord, step_dir: Path) -> None:
         git = self.env.ports.git
         assert git is not None and self.record.issue is not None
-        before = await self._git(git.rev_parse, "HEAD", self.worktree)
         msg = f"mifal(#{self.record.issue.number}): {step.node_name} (step {step.index:02d})"
         sha = await self._git(git.commit_all, self.worktree, msg)
-        if sha is None:  # the agent may have committed on its own
-            head = await self._git(git.rev_parse, "HEAD", self.worktree)
-            sha = head if head != before else None
+        self._diff_snap = None  # HEAD moved (or the agent committed on its own): read it again
         if sha is None:
             return
+        if self.record.base_sha:
+            self._diff_snap = _DiffSnap(self.record.base_sha, head=sha)  # `commit_all` told us where HEAD is
         step.commit = sha
         self.redactor.write_text(step_dir / DIFF_PATCH, await self._git(git.show_patch, self.worktree, sha))
         step.files.diff = DIFF_PATCH
@@ -3264,6 +3333,10 @@ class RunExecutor:
         r.finished_at = now_iso()
         r.duration_ms = run_duration_ms(r)
         r.frontier = []
+        count = getattr(self.env.ports.git, "count", None)
+        if self._git_count0 is not None and isinstance(count, int):
+            r.git_calls = count - self._git_count0
+            log.info("run %s/%s: %d git processes in %d steps", r.ticket, r.seq, r.git_calls, len(r.steps))
         if status == "succeeded":
             await self._apply_labels(lambda held: on_success(_without_risk(held), final_label(self.workflow)))
         elif self._blocked_wait is not None:  # waiting for a blocker: keep the trigger so the ticket is queued again

@@ -224,6 +224,8 @@ class StepRecord(BaseModel):
     node_id: str
     node_type: StepNodeType
     node_name: str
+    #: `git` processes started while the step ran (issue #257); approximate when steps or runs overlap
+    git_calls: int | None = None
     agent: str | None = None
     check_id: int | None = None
     check_path: str | None = None
@@ -365,6 +367,8 @@ class RunRecord(BaseModel):
     seq: int
     kind: RunKind
     status: RunStatus = "queued"
+    #: `git` processes started while the run ran (issue #257); includes other runs of the repo that overlapped it
+    git_calls: int | None = None
     #: phase 4: the workflow and version this run executes (None for explore runs)
     workflow_id: str | None = None
     workflow_version: int | None = None

@@ -545,3 +545,21 @@ def test_librarian_still_runs_for_a_qualified_learning_or_other_kinds(
     assert not librarian.nothing_qualified([])
     vault.write_raw("feedback", "no", "not that", repo=REPO, stem="f1")
     assert not librarian.nothing_qualified(vault.waiting(REPO))
+
+
+def test_pending_reads_every_note_diff_with_one_git_process(vault: Vault) -> None:
+    """issue #257: the listing does not start a `git diff` per note, and `ensure` reads HEAD once per Vault."""
+    vault.ensure_pending()
+    for i in range(5):
+        note(vault, f"repos/{REPO}/gotchas/n{i}.md", fm(f"Note {i}", "text"))
+    assert vault.commit_pending("x")
+    before = vault.git_calls
+    pend = vault.pending()
+    assert len(pend.notes) == 5
+    assert len({n.diff for n in pend.notes}) == 5
+    # branch list, name-status, one diff, one show per note, log: no `diff` per note
+    assert vault.git_calls - before == 1 + 1 + 1 + 5 + 1
+    before = vault.git_calls
+    vault.ensure()
+    vault.ensure()
+    assert vault.git_calls == before  # the vault already has its first commit: nothing to read
