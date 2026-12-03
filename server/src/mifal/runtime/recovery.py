@@ -7,6 +7,7 @@ import shutil
 from dataclasses import dataclass, field
 from datetime import datetime
 
+from .states import is_executing, is_resumable_step
 from ..schemas import Activation, JoinState, RunRecord, StepRecord, WorkflowGraph
 from .executor import RunGraph, initial_frontier
 from .paths import PROMPT_MD, TRACE_JSONL, RuntimePaths
@@ -65,7 +66,7 @@ def recover_interrupted(paths: RuntimePaths, index: RunIndex) -> list[RunRecord]
     """
     recovered: list[RunRecord] = []
     for record in index.active():
-        if record.status not in ("running", "interrupted"):
+        if not is_executing(record.status):
             continue
         interrupt_running_steps(paths, record)
         record.status = "running"
@@ -96,7 +97,7 @@ def failed_step(old: RunRecord) -> StepRecord | None:
         found = next((s for s in old.steps if s.id == old.error.step), None)
         if found:
             return found
-    candidates = [s for s in old.steps if s.status in ("failed", "cancelled", "interrupted", "waiting") and not _is_finished(s)]
+    candidates = [s for s in old.steps if is_resumable_step(s.status) and not _is_finished(s)]
     return min(candidates, key=lambda s: s.index, default=None)
 
 

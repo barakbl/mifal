@@ -16,6 +16,7 @@ import logging
 import time
 from typing import Any
 
+from .states import is_in_flight
 from .. import prod_verify, toggles_setup
 from ..prod import ProdBusy, ProdError, ProdService
 from ..schemas import RunError, RunRecord, StepRecord, StepStatus
@@ -251,7 +252,7 @@ class VerifyExecutor:
     async def _finish(self, status: str, failure: RunFailure | None = None) -> None:
         r = self.record
         for s in r.steps:
-            if s.status in ("running", "waiting"):
+            if is_in_flight(s.status):
                 self._end(s, "cancelled" if status == "cancelled" else "failed")
         if failure is not None:
             r.error = RunError(reason=failure.reason, message=failure.message, step=failure.step)

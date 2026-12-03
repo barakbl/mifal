@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from sqlalchemy import Engine
 from sqlmodel import Session, col, select
 
+from .runtime.states import is_failed_or_interrupted
 from . import merge_manager as mm
 from . import risk_diff
 from .board import _merge_summary, _stale_merge
@@ -180,7 +181,7 @@ def _ticket_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
             if run.status != "waiting":
                 continue  # a continuing run after an answer: nothing waits for the owner now
             out.append(_question(index, run, base, run_link))
-        elif status in ("failed", "interrupted"):
+        elif is_failed_or_interrupted(status):
             what = "failed" if status == "failed" else "was interrupted and not resumed"
             reason = (run.error_reason or "").strip()
             out.append(AttentionItem(

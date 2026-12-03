@@ -25,6 +25,7 @@ from typing import Any
 from sqlalchemy import Engine
 from sqlmodel import Session, select
 
+from .states import is_in_flight, is_succeeded_or_failed
 from .. import claude_memory, env_problems, envvars, explorer
 from .. import profile as repo_profile
 from ..agents import AgentMeta, load_agent_meta
@@ -3247,7 +3248,7 @@ class RunExecutor:
     async def _finish(self, status: str, failure: RunFailure | None = None) -> None:
         r = self.record
         for s in r.steps:  # first: the cancelled run's error names the step that was cancelled
-            if s.status in ("running", "waiting"):
+            if is_in_flight(s.status):
                 self._finish_step(s, "cancelled")
         if failure is not None and failure.reason == "stack_paused" and self._stack_pause is not None:
             await self._finish_paused(failure)
@@ -3280,7 +3281,7 @@ class RunExecutor:
             await self.comment.flush()
         if r.kind == "explore":
             await self._remove_explore_worktree()
-        elif status in ("succeeded", "failed"):
+        elif is_succeeded_or_failed(status):
             try:
                 retro.schedule(self)
             except Exception:  # noqa: BLE001 - a stub or failing retro never breaks a run

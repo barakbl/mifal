@@ -13,6 +13,7 @@ from typing import Annotated, Any, Optional
 
 import typer
 
+from .runtime.states import is_stopped
 from . import __version__, self_update, service
 from .app import BIND_HOST_ENV
 from .home import HOME_ENV, Home, load_global_settings, open_home
@@ -235,7 +236,7 @@ class _ProgressLogger:
         label = f"{repo_id} run {ticket}/{seq}"
         for s in record.steps:
             key = (repo_id, ticket, seq, s.id)
-            if s.status in ("succeeded", "failed", "cancelled", "interrupted") and self._steps.get(key) != s.status:
+            if is_stopped(s.status) and self._steps.get(key) != s.status:
                 self._steps[key] = s.status
                 tail = f" ({s.summary})" if s.summary else ""
                 _log(f"  {label} step {s.id} {s.status} in {_format_ms(s.duration_ms)}{tail}")
@@ -247,7 +248,7 @@ class _ProgressLogger:
                 _log(f"{label}{wf} started")
             elif record.status == "waiting":
                 _log(f"{label} waiting for your answer (answer it in the mifal UI or on the GitHub issue)")
-            elif record.status in ("succeeded", "failed", "cancelled", "interrupted"):
+            elif is_stopped(record.status):
                 extra = f": {record.error.message}" if record.error else (f" -> {record.pr.url}" if record.pr else "")
                 _log(f"{label} {record.status} in {_format_ms(record.duration_ms)}, ${record.cost_usd:.2f}{extra}")
 

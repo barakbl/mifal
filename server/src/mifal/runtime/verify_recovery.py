@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .states import is_succeeded_or_failed
 from .. import toggles
 from ..prod import ProdBusy, ProdError, ProdService
 from ..schemas import FeedbackRef, RunRecord, StepRecord
@@ -498,7 +499,7 @@ class VerifyRecovery:
     def check_rollback(self, record: RunRecord, started: bool = False) -> str:
         """The release a manual rollback goes to; RecoveryRefused when there is none."""
         info = record.verify
-        if info is None or record.kind != "verify" or record.status not in ("failed", "succeeded"):
+        if info is None or record.kind != "verify" or not is_succeeded_or_failed(record.status):
             raise RecoveryRefused("Only a finished verify run can be rolled back")
         if info.recovery in BUSY and not started:
             raise RecoveryRefused("A recovery action is already running for this run")
@@ -511,7 +512,7 @@ class VerifyRecovery:
 
     def check_toggle_off(self, record: RunRecord, started: bool = False) -> str:
         info = record.verify
-        if info is None or record.kind != "verify" or record.status not in ("failed", "succeeded"):
+        if info is None or record.kind != "verify" or not is_succeeded_or_failed(record.status):
             raise RecoveryRefused("Only a finished verify run can have its toggle turned off")
         if not info.toggle:
             raise RecoveryRefused("This change has no feature toggle")

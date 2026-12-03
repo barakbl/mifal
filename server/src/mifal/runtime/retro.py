@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
 
+from .states import is_succeeded_or_failed
 from .. import brain, brain_index, claude_md
 from ..schemas import RetroLearning, RetroOutput, RetroRecord, RunRecord
 from ..settings import load_settings
@@ -71,7 +72,7 @@ SYSTEM_PROMPT = (
 
 def wants_retro(record: RunRecord, learn_from_runs: bool) -> bool:
     """issue/feedback run, status succeeded|failed, learn_from_runs."""
-    return learn_from_runs and record.kind in ("issue", "feedback") and record.status in ("succeeded", "failed")
+    return learn_from_runs and record.kind in ("issue", "feedback") and is_succeeded_or_failed(record.status)
 
 
 def _read(path: Path, cap: int) -> str:
@@ -468,7 +469,7 @@ def schedule(executor: RunExecutor) -> asyncio.Task[None] | None:
     """Start the retro in a background task tied to the runtime (not the run task). Sets `record.retro` to running,
     then succeeded/failed/skipped, adds the cost to the run, saves, creates knowledge items, `bus.knowledge()`."""
     r = executor.record
-    if r.kind not in ("issue", "feedback") or r.status not in ("succeeded", "failed") or r.retro is not None:
+    if r.kind not in ("issue", "feedback") or not is_succeeded_or_failed(r.status) or r.retro is not None:
         return None
     if not load_settings(executor.env.project, apply_env=False).learn_from_runs:
         r.retro = RetroRecord(status="skipped", finished_at=utc_now_iso())

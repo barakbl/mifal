@@ -102,7 +102,7 @@ async def start(rt: Runtime, gh: GitHub, number: int, workflow_id: str, trigger:
 
 
 def _queueable(rt: Runtime, number: int, workflow_id: str) -> bool:
-    from .sync import ACTIVE_STATUSES
+    from .states import is_active
 
     with Session(rt.engine) as s:
         row = s.get(IssueRow, number)
@@ -112,7 +112,7 @@ def _queueable(rt: Runtime, number: int, workflow_id: str) -> bool:
         latest = rt.index.latest_for_issue(number)
     except IndexError:
         latest = None
-    if latest is not None and (latest.status in ACTIVE_STATUSES or latest.status == "succeeded"):
+    if latest is not None and (is_active(latest.status) or latest.status == "succeeded"):
         return False
     return True
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from .states import is_succeeded_or_failed
 from ..schemas import MergeStageRecord, RunRecord, StepRecord, StorySentence
 
 _MAX_REASON = 160
@@ -81,7 +82,7 @@ def _change(record: RunRecord, diff: DiffTotals | None) -> StorySentence | None:
 
 
 def _review(record: RunRecord) -> StorySentence | None:
-    reviews = [s for s in _steps(record, "reviewer") if s.status in ("succeeded", "failed") and s.approved_round is None]
+    reviews = [s for s in _steps(record, "reviewer") if is_succeeded_or_failed(s.status) and s.approved_round is None]
     if not reviews:
         return None
     by_node: dict[str, list[StepRecord]] = {}

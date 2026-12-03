@@ -11,6 +11,7 @@ from typing import Any
 
 from sqlalchemy import Engine
 
+from .runtime.states import is_active
 from .config import Project
 from .home import load_global_settings
 from .prod import ProdService
@@ -19,7 +20,6 @@ from .settings import get_setting, set_setting
 
 MODE_PREFIX = "prod_verify_mode:"
 #: run statuses that hold the train: the PR is merged and not verified yet
-_OPEN = ("queued", "running", "interrupted", "waiting")
 
 
 def mode_key(workflow_id: str) -> str:
@@ -58,7 +58,7 @@ def verify_enabled(project: Project, engine: Engine, graph: WorkflowGraph | None
 
 def open_verify_runs(index: Any) -> list[RunRecord]:
     """The repo's verify runs that are not over (the train waits for them), oldest first."""
-    runs = [r for r in [*index.active(), *index.waiting()] if r.kind == "verify" and r.status in _OPEN]
+    runs = [r for r in [*index.active(), *index.waiting()] if r.kind == "verify" and is_active(r.status)]
     return sorted(runs, key=lambda r: (r.created_at, r.seq))
 
 

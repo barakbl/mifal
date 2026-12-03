@@ -39,6 +39,7 @@ from .runtime.paths import RuntimePaths
 from .runtime.requests import lock_is_alive, read_lock
 from .runtime.runindex import RunIndex, is_review_run
 from .runtime.slots import RunSlots
+from .runtime.states import is_failed_ticket, is_queued_or_running, ticket_state
 from .self_update import SelfUpdater
 from .schemas import (
     REPO_ID_RE,
@@ -769,26 +770,28 @@ class Hub:
             run = latest_of(number, claim)
             if state == "closed" and run is None:
                 continue
-            status = run[1] if run else None
-            if status == "waiting":
+            facts: dict[str, Any] = dict(  # a closed issue is counted by its run like an open one (closed_is_final)
+                issue_state=state, run_status=run[1] if run else None, pr_number=run[2] if run else None,
+                trigger=triggers[claim] in labels, closed_is_final=False,
+            )
+            ticket = ticket_state(**facts)
+            if ticket == "needs_review":  # a succeeded run with an open PR: the merge view says which bucket
+                bucket = attention_mod.classify_open_pr(merge_view, number, run[0], run[2], run[3], author, claim, run[4])
+                ticket = ticket_state(**facts, merge=bucket)
+            if ticket == "waiting_owner":
                 c.review += 1
-            elif status == "queued":
+            elif ticket in ("ready", "waiting_slot"):
                 c.ready += 1
-            elif status in ("running", "interrupted"):
+            elif ticket == "running":
                 c.running += 1
-            elif triggers[claim] in labels:
-                c.ready += 1
-            elif run is not None:
-                if status == "succeeded":
-                    if run[2] is not None and state == "open":
-                        bucket = attention_mod.classify_open_pr(merge_view, number, run[0], run[2], run[3], author, claim, run[4])
-                        setattr(c, bucket, getattr(c, bucket) + 1)
-                        c.in_review += 1
-                    else:
-                        c.done += 1
-                else:
-                    c.failed += 1
-            elif state == "open":
+            elif ticket in ("needs_review", "merging", "merge_failed"):
+                setattr(c, ticket, getattr(c, ticket) + 1)
+                c.in_review += 1
+            elif ticket == "merged":
+                c.done += 1
+            elif is_failed_ticket(ticket):
+                c.failed += 1
+            else:  # backlog: an open issue with no run
                 c.backlog += 1
                 claimed_backlog[claim] += 1
         total = RepoCounts(backlog=unclaimed_backlog + sum(claimed_backlog.values()))
@@ -807,7 +810,7 @@ class Hub:
     def _live(self, ctx: RepoContext) -> list[RunSummary]:
         from .runtime.runindex import summarize
 
-        records = [r for r in RunIndex(ctx.project, ctx.engine).active() if r.status in ("queued", "running")]
+        records = [r for r in RunIndex(ctx.project, ctx.engine).active() if is_queued_or_running(r.status)]
         records.sort(key=lambda r: (r.created_at, r.seq), reverse=True)
         return [summarize(r) for r in records[:5]]
 
