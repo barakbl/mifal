@@ -105,6 +105,14 @@ function PillBody({ status, onNavigate }: { status: RuntimeStatus; onNavigate: (
           <p role="alert" className="mt-1 rounded-md bg-status-fail/10 px-2 py-1 text-xs text-status-fail-text">{status.sync_error}</p>
         )}
       </Row>
+      {status.github_calls_1h != null && (
+        <Row icon={RefreshCwIcon} label="GitHub API">
+          <span data-testid="runtime-github-api">
+            {status.github_calls_1h} calls/h · {status.github_not_modified_pct ?? 0}% not modified
+            {status.github_remaining != null ? ` · ${status.github_remaining} left` : ''}
+          </span>
+        </Row>
+      )}
       {external && (
         <p className="rounded-md bg-muted px-2.5 py-2 text-xs text-muted-foreground">
           {status.external_owner ? `Owned by ${status.external_owner}. ` : ''}Runs and cancellations are handed to that process.

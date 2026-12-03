@@ -45,6 +45,19 @@ def allowed_values(allowed: Mapping[str, str]) -> list[str]:
     return sorted(out, key=len, reverse=True)
 
 
+_secrets: set[str] = set()
+_secrets_re: re.Pattern[str] | None = None
+
+
+def register_secret(value: str) -> None:
+    """Hide `value` (a token read at run time, for example the GitHub token) in every Redactor from now on."""
+    global _secrets_re
+    if len(value) < _MIN_ENV_VALUE_LEN or value in _secrets:
+        return
+    _secrets.add(value)
+    _secrets_re = re.compile("|".join(re.escape(v) for v in sorted(_secrets, key=len, reverse=True)))
+
+
 class Redactor:
     """Replaces known secret shapes, the values of secret-looking env vars and `extra_values` with `«redacted»`."""
 
@@ -63,6 +76,8 @@ class Redactor:
             return s
         if self._env_re is not None:
             s = self._env_re.sub(REDACTED, s)
+        if _secrets_re is not None:
+            s = _secrets_re.sub(REDACTED, s)
         return _STATIC_RE.sub(REDACTED, s)
 
     def obj(self, o: Any) -> Any:

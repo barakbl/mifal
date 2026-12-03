@@ -41,8 +41,8 @@ def test_fake_env_reports_fakes_ok(project, engine, clean_env, monkeypatch):
     save_workflow(project, engine, activate=True)
     report = doctor.run(project, rt, engine)
     checks = by_id(report)
-    assert [c.id for c in report.checks] == ["git", "repo", "gh", "gh_auth", "sdk", "claude_auth", "workflow", "disk"]
-    for cid in ("repo", "gh", "gh_auth", "sdk", "claude_auth"):
+    assert [c.id for c in report.checks] == ["git", "repo", "gh", "gh_auth", "github_transport", "sdk", "claude_auth", "workflow", "disk"]
+    for cid in ("repo", "gh", "gh_auth", "github_transport", "sdk", "claude_auth"):
         assert checks[cid].status == "ok" and "ok (fake)" in checks[cid].detail
     assert checks["git"].status == "ok" and checks["workflow"].status == "ok"
     assert report.ok
@@ -79,14 +79,17 @@ def test_repo_from_settings_origin_or_missing(project, clean_env):
 
 def test_gh_missing_and_auth_states(clean_env, monkeypatch):
     monkeypatch.setattr(doctor, "gh_version", lambda: None)
-    gh, auth = doctor._check_gh()
+    gh, auth, _transport = doctor._check_gh()
     assert gh.status == auth.status == "error" and "brew install gh" in gh.fix
     monkeypatch.setattr(doctor, "gh_version", lambda: "2.50.0")
     monkeypatch.setattr(doctor, "gh_auth_login", lambda: (False, None, "gh is not logged in: run `gh auth login`"))
-    gh, auth = doctor._check_gh()
+    gh, auth, transport = doctor._check_gh()
+    assert "fallback" in transport.detail
     assert gh.status == "ok" and auth.status == "error" and auth.fix == "gh auth login"
     monkeypatch.setattr(doctor, "gh_auth_login", lambda: (True, "octo", "Logged in as octo"))
-    assert doctor._check_gh()[1].status == "ok"
+    assert doctor._check_gh()[1].status == "ok" and doctor._check_gh()[2].detail.startswith("http")
+    monkeypatch.setenv("MIFAL_GITHUB_TRANSPORT", "gh")
+    assert doctor._check_gh()[2].detail.startswith("gh CLI")
 
 
 def test_sdk_check(clean_env, monkeypatch):
@@ -142,4 +145,4 @@ def test_workflow_check_states(project, engine):
 def test_run_without_engine_argument_opens_its_own(project, clean_env, monkeypatch):
     monkeypatch.setenv("MIFAL_FAKE", "1")
     report = doctor.run(project, None)
-    assert len(report.checks) == 8
+    assert len(report.checks) == 9

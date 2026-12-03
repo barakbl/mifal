@@ -327,3 +327,16 @@ def test_scratch_retry_marks_reset_and_check_timeout_is_limit(tmp_path):
         await h.rt.stop()
 
     run(main())
+
+
+def test_status_shows_github_numbers(tmp_path):
+    h = Harness(tmp_path)
+    assert h.rt.status().github_calls_1h is None  # the fake GitHub does not measure
+
+    class Stats:
+        def transport_stats(self):
+            return {"calls_1h": 8, "not_modified_1h": 6, "remaining": 4900, "limit": 5000, "reset": None}
+
+    h.rt.ports.github = Stats()
+    st = h.rt.status()
+    assert (st.github_calls_1h, st.github_not_modified_pct, st.github_remaining) == (8, 75, 4900)

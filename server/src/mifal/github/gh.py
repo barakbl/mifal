@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+from .transport import GhApiTransport, HttpTransport, _NotFound, _tail, gh_error, select_transport
 from ..runtime.ports import (
     GhBlocker,
     GhSubIssue,
@@ -32,41 +33,19 @@ from ..runtime.ports import (
 
 _PER_PAGE = 100
 _NOT_LOGGED_IN = re.compile(r"not logged in|gh auth login|authentication required|no oauth token", re.I)
-_HTTP_STATUS = re.compile(r"HTTP (\d{3})")
-
-
-class _NotFound(GitHubError):
-    """HTTP 404 from the API (callers may choose to ignore it)."""
-
-
-def _parse_stream(text: str) -> list[Any]:
-    """Parse one or more concatenated JSON values (what `gh api --paginate` prints)."""
-    dec = json.JSONDecoder()
-    out: list[Any] = []
-    i, n = 0, len(text)
-    while i < n:
-        while i < n and text[i].isspace():
-            i += 1
-        if i >= n:
-            break
-        value, i = dec.raw_decode(text, i)
-        out.append(value)
-    return out
 
 
 def _login(user: Any) -> str | None:
     return user.get("login") if isinstance(user, dict) else None
 
 
-def _tail(text: str, limit: int = 300) -> str:
-    text = text.strip()
-    return text if len(text) <= limit else "…" + text[-limit:]
-
-
 class GhCliGitHub:
-    """`ports.GitHub` over `gh api`. `repo` is `owner/name`."""
+    """`ports.GitHub` over the GitHub REST API (`github/transport.py`). `repo` is `owner/name`."""
 
-    def __init__(self, repo: str, cwd: Path | None = None, gh: str = "gh", timeout_s: float = 60) -> None:
+    def __init__(
+        self, repo: str, cwd: Path | None = None, gh: str = "gh", timeout_s: float = 60,
+        transport: GhApiTransport | HttpTransport | None = None,
+    ) -> None:
         if "/" not in repo:
             raise GitHubError(f"Invalid repository {repo!r}: expected owner/name")
         self._repo = repo
@@ -75,86 +54,28 @@ class GhCliGitHub:
         self._gh = gh
         self._timeout = timeout_s
         self._info: RepoInfo | None = None
+        if transport is None:  # a custom binary (the tests' fake) always means one process per call
+            transport = GhApiTransport(gh, cwd, timeout_s) if gh != "gh" else select_transport(gh, cwd, timeout_s)
+        self._transport = transport
 
     # ------------------------------------------------------------------ transport
 
     def _run(self, method: str, path: str, body: Any = None, paginate: bool = False) -> Any:
-        cmd = [self._gh, "api", "-X", method, path]
-        if paginate:
-            cmd.append("--paginate")
-        if body is not None:
-            cmd += ["--input", "-"]
-        try:
-            proc = subprocess.run(
-                cmd,
-                input=json.dumps(body) if body is not None else None,
-                capture_output=True,
-                text=True,
-                timeout=self._timeout,
-                cwd=self._cwd,
-            )
-        except FileNotFoundError as e:
-            raise GitHubError("GitHub CLI (gh) is not installed") from e
-        except subprocess.TimeoutExpired as e:
-            raise GitHubError(f"GitHub request timed out after {self._timeout:g}s ({method} {path})") from e
-        if proc.returncode != 0:
-            err = self._error(method, path, proc.stdout, proc.stderr)
-            if isinstance(err, GitHubRateLimited):
-                err.reset_at = self._core_reset()
-            raise err
-        text = proc.stdout.strip()
-        if not text:
-            return None
-        try:
-            values = _parse_stream(text)
-        except ValueError as e:
-            raise GitHubError(f"Unexpected response from gh ({method} {path})") from e
-        if paginate:
-            merged: list[Any] = []
-            for v in values:
-                if isinstance(v, list):
-                    merged.extend(v)
-                else:
-                    merged.append(v)
-            return merged
-        return values[0]
+        return self._transport.request(method, path, body, paginate)
 
     @staticmethod
     def _error(method: str, path: str, stdout: str, stderr: str) -> GitHubError:
-        detail = stderr.strip() or stdout.strip()
-        message = ""
-        try:  # gh prints the API error body on stdout as JSON
-            payload = json.loads(stdout)
-            if isinstance(payload, dict):
-                message = str(payload.get("message", ""))
-        except ValueError:
-            pass
-        if _NOT_LOGGED_IN.search(detail):
-            return GitHubError("gh is not logged in: run `gh auth login`")
-        m = _HTTP_STATUS.search(detail)
-        status = int(m.group(1)) if m else None
-        text = message or _tail(detail) or "request failed"
-        if status == 404:
-            return _NotFound(f"GitHub returned HTTP 404 for {method} {path}: {text}")
-        if status in (403, 429, None) and "rate limit" in f"{message} {detail}".lower():
-            return GitHubRateLimited(f"GitHub rate limit exceeded ({method} {path}): {text}")
-        if status is not None:
-            return GitHubError(f"GitHub returned HTTP {status} for {method} {path}: {text}")
-        return GitHubError(f"gh api {method} {path} failed: {text}")
+        return gh_error(method, path, stdout, stderr)
 
-    def _core_reset(self) -> datetime | None:
-        """When the REST quota refills, if it is used up. `GET rate_limit` itself does not count against it. None when
-        the quota is not empty (a secondary rate limit, which clears within a minute) or the call fails."""
-        try:
-            proc = subprocess.run(
-                [self._gh, "api", "-X", "GET", "rate_limit"], capture_output=True, text=True, timeout=self._timeout, cwd=self._cwd
-            )
-            core = json.loads(proc.stdout)["resources"]["core"]
-            if proc.returncode != 0 or int(core["remaining"]) > 0:
-                return None
-            return datetime.fromtimestamp(int(core["reset"]), timezone.utc)
-        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
-            return None
+    def transport_name(self) -> str:
+        """The transport in use, with the reason when it is a fallback."""
+        t = self._transport
+        return t.label + (f" (fallback: {t.fallback_reason})" if t.fallback_reason else "")
+
+    def transport_stats(self) -> dict[str, Any] | None:
+        """Calls in the last hour, how many were 304, and the remaining budget (None on the process transport)."""
+        return self._transport.stats()
+
 
     def _get(self, path: str, paginate: bool = False) -> Any:
         return self._run("GET", path, paginate=paginate)
@@ -422,16 +343,8 @@ class GhCliGitHub:
 
     def _run_raw(self, path: str) -> bytes:
         """GET `path` and return the body as it is (an artifact zip, a job log)."""
-        try:
-            proc = subprocess.run([self._gh, "api", "-X", "GET", path], capture_output=True, timeout=self._timeout,
-                                  cwd=self._cwd)
-        except FileNotFoundError as e:
-            raise GitHubError("GitHub CLI (gh) is not installed") from e
-        except subprocess.TimeoutExpired as e:
-            raise GitHubError(f"GitHub request timed out after {self._timeout:g}s (GET {path})") from e
-        if proc.returncode != 0:
-            raise self._error("GET", path, proc.stdout.decode("utf-8", "replace"), proc.stderr.decode("utf-8", "replace"))
-        return proc.stdout
+        return self._transport.raw(path)
+
 
     def run_report(self, run_id: int, artifact: str) -> str | None:
         raw = self._get(self._repo_path(f"actions/runs/{run_id}/artifacts?per_page={_PER_PAGE}"))
