@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import subprocess
 import time
 from pathlib import Path
@@ -1306,3 +1307,48 @@ def test_a_rebase_without_coder_changes_keeps_the_diff_risk_as_it_was(live, stag
     assert merge(live, 504) == {504: "merged"}
 
     assert diff_risk_of(live, 504) is None
+
+
+# ---- the test map in the Tests step (#255) --------------------------------------------------------------------
+
+
+def map_setup(live, *, toggle: bool = True, commit: str | None = None, store: bool = True) -> str:
+    """Six more test files on main, a map that lists `feature.py` in `tests/test_e3.py`, and the toggle."""
+    from mifal import features
+    from mifal.runtime import testmap
+
+    for i in range(6):
+        commit_on_main(live, f"tests/test_e{i}.py", "def test_it():\n    pass\n", f"test e{i}")
+    ctx = ctx_of(live)
+    sha = commit or git(ctx.project.root, "rev-parse", "HEAD")
+    tests = {f"tests/test_{n}.py": [] for n in ("unrelated", "feature", "other", *(f"e{i}" for i in range(6)))}
+    tests["tests/test_e3.py"] = ["feature.py"]
+    if store:
+        testmap.store(ctx.project.mifal_dir / "context", json.dumps({"version": 1, "commit": sha, "tests": tests}), sha)
+    features.set_feature(ctx.project.home, "mifal-255-test-map-selection", "on" if toggle else "off", by="test")
+    return sha
+
+
+def run_conflicting(live, stage_env, number: int, resolver_text="# demo\nfrom main\nfrom the branch\n"):
+    ran, _, _ = stage_env
+    conflicting_pr(live, number)
+    set_resolver(live, Resolver(resolver_text))
+    assert merge(live, number) == {number: "merged"}
+    return [c for c, _ in ran], next(s for s in stage(live, number)["steps"] if s["name"] == "Tests")["detail"]
+
+
+def test_the_tests_step_runs_the_files_the_map_lists_in_place_of_the_import_rule(live, stage_env):
+    sha = map_setup(live)
+    ran, detail = run_conflicting(live, stage_env, 350)
+    assert ran == [f"{PYTEST} tests/test_e3.py tests/test_feature.py tests/test_other.py"]
+    assert f"3 test file(s), selected by the map of {sha[:7]}" in detail
+
+
+@pytest.mark.parametrize("how", ["no_map", "toggle_off", "old_map", "does_not_wait"])
+def test_without_a_usable_map_the_tests_step_keeps_the_import_rule(live, stage_env, how):
+    map_setup(live, toggle=how != "toggle_off", store=how != "no_map", commit="c" * 40 if how == "old_map" else None)
+    if how == "does_not_wait":
+        set_rule(live, required_checks=[], wait_for_checks=False)
+    ran, detail = run_conflicting(live, stage_env, 351)
+    assert ran == [f"{PYTEST} tests/test_feature.py tests/test_other.py"]
+    assert "selected by the map" not in detail and "from this PR's own tests" in detail

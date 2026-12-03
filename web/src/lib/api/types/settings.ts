@@ -143,6 +143,8 @@ export interface RepoSettings {
   worktree_keep_days?: number | null
   /** issue #249: globs of shared files a change should draw attention to */
   shared_files?: string[]
+  /** issue #255: globs of files whose change makes the test map select every test; empty = the defaults */
+  test_map_global_files?: string[]
 }
 
 export interface RepoSettingsView {

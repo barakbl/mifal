@@ -49,6 +49,15 @@ class RuntimeSettings(BaseModel):
     worktree_keep_days: int = Field(3, ge=0, le=365)
     #: repo-relative globs of files a change should draw attention to ("Where to look"); empty by default
     shared_files: list[str] = Field(default_factory=list)
+    #: files whose change makes the test map select everything (#255); globs, a name without `/` matches at any depth
+    test_map_global_files: list[str] = Field(default_factory=lambda: list(DEFAULT_TEST_MAP_GLOBAL_FILES))
+
+
+#: files whose change can change what any server test does: the test map then selects everything (#255). Test helpers
+#: that are not tests (`server/tests/helpers.py`) are covered by `local_tests.affects_every_test`.
+DEFAULT_TEST_MAP_GLOBAL_FILES: tuple[str, ...] = (
+    "conftest.py", "pyproject.toml", "uv.lock", "*.lock", "package-lock.json", "**/seeds/**", ".github/**",
+)
 
 
 #: phase-2 RuntimeSettings defaults; a migrated `runtime:` key equal to one of these is dropped (inherits)
@@ -207,6 +216,9 @@ class RepoSettings(BaseModel):
     worktree_keep_days: int | None = Field(None, ge=0, le=365)
     #: files shared across the repo (globs); a change to one is listed under "Where to look"
     shared_files: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(default_factory=list, max_length=100)
+    #: globs of files that make the test map select everything (docs/ci.md); empty = the defaults
+    test_map_global_files: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
+        default_factory=list, max_length=100)
 
 
 class RepoSettingsView(BaseModel):

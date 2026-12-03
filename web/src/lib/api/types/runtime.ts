@@ -27,6 +27,7 @@ export interface RuntimeSettings {
   /** days the worktree of a finished run is kept before the cleanup removes it */
   worktree_keep_days?: number
   shared_files?: string[]
+  test_map_global_files?: string[]
 }
 
 export type SetupNeed =

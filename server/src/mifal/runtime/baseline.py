@@ -160,7 +160,7 @@ class BaselineService:
 
         slots = load_settings(self.project).max_concurrent_checks
         # the baseline always runs everything: never hand it the changed-files variables
-        run_env = {k: v for k, v in env.items() if k not in ("MIFAL_BASE_SHA", "MIFAL_CHANGED_FILES")}
+        run_env = {k: v for k, v in env.items() if k not in ("MIFAL_BASE_SHA", "MIFAL_CHANGED_FILES", "MIFAL_SELECTED_TESTS")}
         (step_dir / JUNIT_FILE).unlink(missing_ok=True)  # a report of an earlier run of this script
         run_env[JUNIT_ENV] = str(step_dir / JUNIT_FILE)
         result = await self.ports.checks.run(CheckRequest(

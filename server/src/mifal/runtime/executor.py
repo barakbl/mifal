@@ -73,7 +73,7 @@ from ..schemas import (
     WorkflowGraph,
 )
 from .. import brain, brain_index, brain_pack
-from . import brain_usage, junit, librarian, local_tests, retro, targeted_tests
+from . import brain_usage, junit, librarian, local_tests, retro, targeted_tests, testmap
 from .depth import matches_paths, trace_depth
 from .depth import retry_note as retry_note_fn
 from .agent_sdk import claude_temp_dirs
@@ -1682,7 +1682,16 @@ class RunExecutor:
             except Exception as e:  # noqa: BLE001
                 log.warning("changed files of %s unavailable: %s", r.ticket, e)
                 files = None
-        if step is not None and step.check_kind == "test" and self._narrows_tests():
+        mapped = await self._plan_mapped(step, files) if step is not None and step.check_kind == "test" else None
+        if mapped is not None:
+            assert step is not None
+            self._local_plans[step.id] = mapped
+            if mapped.mode == "mapped":
+                listing = step_dir / "selected-tests.txt"
+                listing.parent.mkdir(parents=True, exist_ok=True)
+                listing.write_text("".join(f"{t}\n" for t in mapped.tests), encoding="utf-8")
+                env["MIFAL_SELECTED_TESTS"] = str(listing)
+        elif step is not None and step.check_kind == "test" and self._narrows_tests():
             plan = await self._plan_local_tests(step, files)
             self._local_plans[step.id] = plan
             if plan.env_cmd is not None:
@@ -1763,6 +1772,33 @@ class RunExecutor:
     def _narrows_tests(self) -> bool:
         """The repo wants the tests near the change, and its env has no `MIFAL_TEST_CMD` of its own (that one wins)."""
         return self.env.settings.local_tests == "near_change" and "MIFAL_TEST_CMD" not in self._allowed
+
+    async def _plan_mapped(self, step: StepRecord, files: list[str] | None) -> local_tests.LocalPlan | None:
+        """The test files the test map selects (#255), or None: toggle off, the repo sets its own test command, no map,
+        or the board's merge does not wait for CI. Never raises: a failure here means today's behaviour."""
+        env = self.env
+        if (not features.is_on("mifal-255-test-map-selection", env.project.home) or "MIFAL_TEST_CMD" in self._allowed
+                or "MIFAL_SELECTED_TESTS" in self._allowed or not self.record.base_sha or env.ports.git is None):
+            return None
+        try:
+            return await asyncio.to_thread(self._plan_mapped_sync, step, files)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("test map selection of %s failed: %s", step.id, exc)
+            return None
+
+    def _plan_mapped_sync(self, step: StepRecord, files: list[str] | None) -> local_tests.LocalPlan | None:
+        env, base_sha = self.env, self.record.base_sha or ""
+        ci_ok, _why = self._ci_covers_tests()
+        if not ci_ok:
+            return None
+        ctx = env.project.mifal_dir / "context"
+        branch = self.record.base_branch or env.settings.base_branch or "main"
+        testmap.refresh(env.ports.github, ctx, branch)
+        tm, unusable = testmap.choose(ctx, base_sha, env.ports.git, self.worktree)
+        return local_tests.plan_mapped_tests(
+            self.worktree, files, self._previous_failed_tests(step), tm, unusable, ci_ok,
+            list(env.settings.test_map_global_files),
+        )
 
     async def _plan_local_tests(self, step: StepRecord, files: list[str] | None) -> local_tests.LocalPlan:
         from .. import flaky

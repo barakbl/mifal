@@ -257,6 +257,14 @@ class GitCli:
         rows = [line.split("\t", 1) for line in out.splitlines() if line.strip()]
         return [(r[0], r[1] if len(r) > 1 else "") for r in rows]
 
+    def commit_time(self, ref: str, cwd: Path | None = None) -> int:
+        """The committer time of `ref` in Unix seconds."""
+        out = self._out(["show", "-s", "--format=%ct", f"{ref}^{{commit}}"], cwd=cwd).strip()
+        try:
+            return int(out)
+        except ValueError as exc:
+            raise GitError(f"no commit time for {ref}: {out[:80]!r}") from exc
+
     def fast_forward(self, worktree: Path, branch: str) -> None:
         self._run(["merge", "--ff-only", f"origin/{branch}"], cwd=worktree)
 

@@ -26,6 +26,7 @@ from .schemas import (
     RepoSettingsView,
     RuntimeSettings,
 )
+from .schemas.settings import DEFAULT_TEST_MAP_GLOBAL_FILES
 from .util import atomic_write
 
 # keys of the `settings` table
@@ -75,6 +76,7 @@ def effective_settings(global_: GlobalSettings, repo: RepoSettings, *, umbrellas
         local_tests=repo.local_tests or "everything",
         worktree_keep_days=repo.worktree_keep_days if repo.worktree_keep_days is not None else 3,
         shared_files=list(dict.fromkeys(repo.shared_files)),
+        test_map_global_files=list(dict.fromkeys(repo.test_map_global_files or DEFAULT_TEST_MAP_GLOBAL_FILES)),
     )
 
 
@@ -106,6 +108,8 @@ def save_repo_settings(project: Project, settings: RepoSettings) -> RepoSettings
         overrides.pop("env_allow", None)
     if not overrides.get("shared_files"):
         overrides.pop("shared_files", None)
+    if not overrides.get("test_map_global_files"):
+        overrides.pop("test_map_global_files", None)
     if overrides:
         data["runtime"] = overrides
     else:

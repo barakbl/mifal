@@ -15,8 +15,9 @@ from pathlib import Path, PurePosixPath
 from typing import Literal
 
 from . import targeted_tests as tt
+from . import testmap
 
-Mode = Literal["narrowed", "everything", "none"]
+Mode = Literal["narrowed", "everything", "none", "mapped"]
 
 #: file names that configure or feed every test
 _GLOBAL_NAMES = frozenset({
@@ -31,7 +32,7 @@ _DOC_SUFFIXES = (".md", ".mdx", ".rst", ".txt")
 @dataclass(frozen=True)
 class LocalPlan:
     mode: Mode
-    #: the `MIFAL_TEST_CMD` to set (narrowed only)
+    #: the `MIFAL_TEST_CMD` to set (narrowed only; a mapped plan sets `MIFAL_SELECTED_TESTS` from `tests` instead)
     env_cmd: str | None = None
     tests: list[str] = field(default_factory=list)
     #: why everything runs (everything only)
@@ -101,4 +102,48 @@ def plan_local_tests(
     return LocalPlan(
         "narrowed", env_cmd=env_cmd, tests=sel.tests,
         note=f"Ran {n} test file{'s' if n != 1 else ''} near the change{limit}; CI runs the full suite",
+    )
+
+
+def plan_mapped_tests(
+    root: Path, changed: list[str] | None, previous_failed: list[str], tm: testmap.CoverageMap | None,
+    unusable: str, ci_ok: bool, every_globs: list[str],
+) -> LocalPlan | None:
+    """The server test files the test map selects for `changed` (#255). None means "the map has no say": the caller
+    keeps today's logic. That is the case when CI does not cover the full suite (the board never gets a selection), when
+    there is no map, and when the map selects no Python test while other files changed (the web tests still run)."""
+    if not ci_ok or (tm is None and not unusable):
+        return None
+    if tm is None:
+        return _everything(unusable)
+    if changed is None:
+        return _everything("the changed files are unknown")
+    changed = sorted(set(changed))
+    if not changed:
+        return _everything("no changed files were found")
+    if all(is_doc(f) or _is_e2e(f) for f in changed):
+        kind = "docs" if all(is_doc(f) for f in changed) else "docs and e2e specs"
+        return LocalPlan("none", note=f"Only {kind} changed: no tests run; CI runs the full suite")
+    files: list[str] | None = None
+
+    def import_fallback(path: str) -> set[str]:
+        nonlocal files
+        if files is None:
+            files = tt._walk(root)
+        return tt._map_sources(root, files, {path})
+
+    existing = {f for f in tt._walk(root) if f.endswith(".py") and tt.is_test_file(f)}
+    sel = testmap.select(
+        tm, changed, previous_failed, existing,
+        lambda f: affects_every_test(f) or testmap.matches_any(f, every_globs), import_fallback,
+    )
+    if sel.everything:
+        return _everything(sel.everything)
+    if not sel.tests:
+        return None
+    n = len(sel.tests)
+    return LocalPlan(
+        "mapped", tests=sel.tests,
+        note=f"Ran {n} of {sel.total:,} test file{'s' if sel.total != 1 else ''}, selected by the map of {tm.short}; "
+             "CI runs the full suite",
     )
