@@ -167,14 +167,17 @@ def menu_ids(menu: str) -> list[str]:
 
 
 def build(
-    vault: Path, trace: Path, output_text: str, shown: list[str], inlined: list[str],
+    vault: Path, trace: Path, output_text: str, shown: list[str], inlined: list[str], injected: list[str] | None = None,
 ) -> dict[str, Any]:
     entries = trace_entries(trace)
-    return {
+    data: dict[str, Any] = {
         "shown": list(dict.fromkeys(shown)), "inlined": list(dict.fromkeys(inlined)),
         "opened": opened_notes(entries, vault), "cited": cited_notes(output_text, vault),
         "searches": count_searches(entries),
     }
+    if injected:  # toggle `mifal-260-brain-pack`: the notes put in the prompt in full
+        data["injected"] = list(dict.fromkeys(injected))
+    return data
 
 
 def _bump(rows: dict[str, BrainNoteUse], nid: str) -> BrainNoteUse:

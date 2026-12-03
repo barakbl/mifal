@@ -28,11 +28,13 @@ _SPECIAL = {"index.md", "log.md", "BRAIN.md"}
 
 _SCHEMA = """
 CREATE TABLE notes(id TEXT PRIMARY KEY, path TEXT, title TEXT, type TEXT, repos TEXT, sources TEXT,
-  verified TEXT, updated TEXT, team INTEGER, summary TEXT, body TEXT);
+  verified TEXT, updated TEXT, team INTEGER, summary TEXT, body TEXT, paths TEXT);
 CREATE TABLE links(src TEXT, dst TEXT);
 CREATE TABLE note_sources(note TEXT, raw_id TEXT);
 CREATE VIRTUAL TABLE fts USING fts5(id UNINDEXED, title, body, tokenize='porter unicode61');
+PRAGMA user_version = 2;
 """
+SCHEMA_VERSION = 2  # bump with the schema: an older `.index.db` is derived data and is rebuilt
 
 
 def _db(vault: Vault) -> Path:
@@ -80,6 +82,13 @@ def _resolve(target: str, ids: set[str], by_stem: dict[str, list[str]], src: str
     return local[0] if len(local) == 1 else None
 
 
+def paths_of(meta: dict) -> list[str]:
+    """The `paths` globs of a note's frontmatter (a string or a list); [] = unscoped."""
+    raw = meta.get("paths")
+    items = [raw] if isinstance(raw, str) else raw if isinstance(raw, list) else []
+    return [str(i).strip() for i in items if str(i).strip()]
+
+
 def rebuild(vault: Vault) -> None:
     """Rebuild `.index.db` from the merged vault files."""
     from .brain import _guard
@@ -104,11 +113,11 @@ def rebuild(vault: Vault) -> None:
                 repos = [str(s) for s in (meta.get("repos") or [])] if isinstance(meta.get("repos"), list) else []
                 title = _title_of(body, rel)
                 con.execute(
-                    "INSERT INTO notes VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    "INSERT INTO notes VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                     (nid, rel, title, str(meta.get("type") or "note"), json.dumps(repos), json.dumps(sources),
                      str(meta["verified"]) if meta.get("verified") else None,
                      str(meta["updated"]) if meta.get("updated") else None,
-                     1 if meta.get("team") is True else 0, _summary(body), body),
+                     1 if meta.get("team") is True else 0, _summary(body), body, json.dumps(paths_of(meta))),
                 )
                 con.execute("INSERT INTO fts(id, title, body) VALUES(?,?,?)", (nid, title, body))
                 con.executemany("INSERT INTO note_sources VALUES(?,?)", [(nid, s) for s in sources])
@@ -126,6 +135,10 @@ def _connect(vault: Vault) -> sqlite3.Connection:
     if not _db(vault).exists():
         rebuild(vault)
     con = sqlite3.connect(_db(vault))
+    if con.execute("PRAGMA user_version").fetchone()[0] < SCHEMA_VERSION:
+        con.close()  # an index from before the `paths` column: derived data, rebuilt from the files
+        rebuild(vault)
+        con = sqlite3.connect(_db(vault))
     con.row_factory = sqlite3.Row
     return con
 
@@ -469,3 +482,45 @@ def failure_notes(
         if len(out) >= limit:
             break
     return out
+
+
+_TEST_ID_RE = re.compile(r"(?:[\w./-]+\.py)?::(\w+(?:::\w+)*)|\b(test_\w+)")
+_ERROR_LINE_RE = re.compile(r"\b\w*(?:Error|Exception)\b|\bassert\b|\bFAILED\b|\bnot found\b", re.IGNORECASE)
+
+
+def failure_query(tail: str) -> tuple[list[str], list[str]]:
+    """What a failed check names, from the last 20 lines of its output (never the command): (test names, error lines).
+    Test names are the pytest `file::test_x` ids and `test_x` words, in order of first appearance."""
+    lines = [ln.strip() for ln in tail.splitlines() if ln.strip()][-20:]
+    tests: list[str] = []
+    errors: list[str] = []
+    for ln in lines:
+        for m in _TEST_ID_RE.finditer(ln):
+            name = (m.group(1) or m.group(2)).split("::")[-1]
+            if name not in tests:
+                tests.append(name)
+        if _ERROR_LINE_RE.search(ln) and ln not in errors:
+            errors.append(ln[:200])
+    return tests, errors
+
+
+def pack_candidates(vault: Vault, repo: str) -> list[dict]:
+    """The notes a step's brain pack may pick from: merged notes of `repo` and `topics/` as
+    {id, path, type, title, body, paths}. Never the hub, `how-to-run` or the index. [] without an index."""
+    try:
+        con = _connect(vault)
+    except (sqlite3.Error, OSError):
+        return []
+    try:
+        rows = con.execute("SELECT id, path, type, title, body, paths FROM notes ORDER BY path").fetchall()
+    except sqlite3.Error:
+        return []
+    finally:
+        con.close()
+    return [
+        {"id": r["id"], "path": r["path"], "type": r["type"], "title": r["title"], "body": (r["body"] or "").strip(),
+         "paths": json.loads(r["paths"] or "[]")}
+        for r in rows
+        if _in_scope(r["path"], repo) and r["path"] != "index.md"
+        and Path(r["path"]).name not in ("_hub.md", "how-to-run.md") and (r["body"] or "").strip()
+    ]

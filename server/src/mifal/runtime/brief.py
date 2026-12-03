@@ -7,6 +7,7 @@ import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from .. import claude_memory
 from ..config import Project
@@ -86,6 +87,8 @@ class BriefContext:
     brain_repo: str = ""
     #: whether this step's tools can run `mifal brain search` (the prompt offers it only then)
     brain_search: bool = False
+    #: toggle `mifal-260-brain-pack`: the scoped pack (a `brain_pack.Pack`) that replaces the hub and the menu
+    brain_pack: Any = None
     #: (note id, body) of the notes matching a failed check, for the Coder's fix pass and the repairer
     failure_notes: list[tuple[str, str]] = field(default_factory=list)
     #: reviewers: the full `git diff <base>..HEAD` of the change ("" = not available; the step says how to read it)
@@ -248,10 +251,16 @@ def _brain_guidance(role: str, menu: str, search: bool = False) -> str:
     return ""
 
 
-def brain_section(*, role: str, hub: str, menu: str, vault: str, repo: str, search: bool = False) -> str:
+def brain_section(
+    *, role: str, hub: str, menu: str, vault: str, repo: str, search: bool = False, pack: Any = None,
+) -> str:
     """The brain part of a brief (docs/brain.md §5): the hub, the note menu (paths relative to the vault, stated once),
     the search command only when the role can run it (`search`), and one sentence of role guidance. "" when there is
-    neither hub nor menu."""
+    neither hub nor menu. With a `pack` (toggle `mifal-260-brain-pack`) the section is the core and the full notes."""
+    if pack is not None and (pack.core or pack.notes):
+        from .. import brain_pack
+
+        return brain_pack.render(role=role, pack=pack, vault=vault, repo=repo, search=search)
     if not hub and not menu:
         return ""
     parts = ["## Brain briefing (what earlier runs learned about this repo)"]
@@ -949,7 +958,7 @@ def build_brief(ctx: BriefContext) -> Brief:
     )
     brain = brain_section(
         role=ctx.role, hub=ctx.brain_hub, menu=ctx.brain_menu, vault=ctx.brain_vault, repo=ctx.brain_repo,
-        search=ctx.brain_search,
+        search=ctx.brain_search, pack=ctx.brain_pack,
     )
     head = [x for x in (
         _issue_section(ctx.issue, ctx.run.discarded), _issue_changed_section(ctx.issue_change), _worktree_section(ctx),
@@ -1109,6 +1118,8 @@ class RepairBriefContext:
     brain_repo: str = ""
     #: whether this step's tools can run `mifal brain search` (the prompt offers it only then)
     brain_search: bool = False
+    #: toggle `mifal-260-brain-pack`: the scoped pack (a `brain_pack.Pack`) that replaces the hub and the menu
+    brain_pack: Any = None
     #: (note id, body) of the notes matching a failed check, for the Coder's fix pass and the repairer
     failure_notes: list[tuple[str, str]] = field(default_factory=list)
     #: "Seen 3 times in 14 days · ticket #N" once the same problem has a fix ticket (#244)
@@ -1187,7 +1198,7 @@ def build_repair_brief(ctx: RepairBriefContext) -> Brief:
         parts += ["", "## The Coder's last summary", "", _cap(ctx.coder_summary, _OUTPUT_CAP)]
     brain = brain_section(
         role="repairer", hub=ctx.brain_hub, menu=ctx.brain_menu, vault=ctx.brain_vault, repo=ctx.brain_repo,
-        search=True,  # the repairer has full Bash
+        search=True, pack=ctx.brain_pack,  # the repairer has full Bash
     )
     matched = failure_notes_section(ctx.failure_notes)
     if matched:

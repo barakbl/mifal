@@ -238,6 +238,7 @@ repairers) writes `brain.json` in its step folder when it ends, also when it fai
 |---|---|
 | `shown` | notes listed in the prompt's note menu, plus the repo's hub (`repos/<repo>/_hub`) |
 | `inlined` | notes put into the prompt after a failed check (the failure notes) |
+| `injected` | with the scoped pack on (§12): the notes put into the prompt in full (they are also in `shown`, so the counters keep working) |
 | `opened` | vault notes the agent read: a `Read`, or a Bash `cat`/`head`/`tail`/`sed`/… of a file in the vault, from `trace.jsonl`. `raw/`, `.index.db` and `.git` do not count |
 | `cited` | notes named in the step's final output as `[[id]]` or by their vault path; only notes that exist |
 | `searches` | real search commands |
@@ -264,3 +265,47 @@ phone the three numbers sit under the title.
 raw entry is a run digest without a "Proposed learnings" section, nothing passed the gate: no agent starts. The code
 appends `ingest <repo>: N raw entries, nothing qualified` to `log.md` on the pending branch and marks the entries
 ingested. Feedback and other entries, lint runs and runs with expired candidates still start the agent.
+
+## 12. Scoped pack (toggle `mifal-260-brain-pack`)
+
+Agents rarely open the notes a menu lists (research of 30 Nov 2026: 84 of 97 notes never opened), so with the toggle
+on the runtime chooses the notes and puts them in the prompt in full. **Off** (the default) is the hub and the note
+menu of §5, byte for byte.
+
+**What a prompt gets** (Planner, Coder, reviewers, repairer; research steps keep the hub and menu): the *core*, the
+line that says where the brain is and how to search it, 6 to 8 full notes and one sentence of guidance. No hub, no
+menu. The whole section is at most 8 KB (`brain_pack.SECTION_CAP`); a note that does not fit the room left is skipped,
+never cut.
+
+**The core** (`brain_pack.core_for`) is at most 300 words per repo: the hub's prose (its map of the code) without
+link lists, code blocks and any line with a command, plus pointers to the files in the repo's `docs/`. Commands come
+from the repo profile (the "Commands (detected)" table of the repository context), so they appear once.
+
+**Selection** (`brain_pack.select`, pure: the same input gives the same notes). Candidates are the merged notes of the
+repo and `topics/`, never the hub, `how-to-run` or the index. Sorted by, in order:
+1. the note names the failing test or an error line (a failed check only; matched on the output tail, never on the
+   command);
+2. the note's `paths` globs match the step's files;
+3. the role's kind of note: Planner decisions, conventions, topics; Coder gotchas, how-tos, conventions; reviewers
+   conventions, gotchas; repairer gotchas;
+4. the full-text score (bm25, any word) against the failing test names and error lines, else the issue text;
+5. the use counters of §11 (opened + cited); the reviewers do not use them, because the reviewers of a round must get
+   the same prompt (#214) and the counters change while they run;
+6. the note id.
+
+Notes that are relevant (a failure or path match, or any word in common) come first; if fewer than 6 are, the rest of
+the order fills up to 6. At most 8 notes.
+
+**The step's files**: the plan's `files` for the Planner's and the first Coder step (the paths named in the issue text
+when the plan has none; for the Planner, the issue's paths and the branch diff), the branch diff for fix rounds and
+reviewers; for the repairer the paths in the failing output and the issue. After a failed check, the Coder's pack is
+chosen by the output tail and the separate "Notes that match this failure" section is not added.
+
+**`paths`** is a list of globs in a note's frontmatter (`server/src/mifal/brain*.py`, `web/**`); a note without it is
+unscoped and only ranks by kind and text. The librarian is asked to write `paths` on new notes. For existing notes,
+`mifal brain scope-notes --repo <owner/name> [--repo-dir <repo>]` (`brain_migration.scope_notes`) fills `paths` from the
+code a note's evidence cites and the existing files named in backticks in its text (three or more files in one folder
+become `folder/**`). The edits go to the pending branch and through the normal approval diff. A note that already has
+`paths` or cites no existing file is skipped, so the command can run again safely.
+
+`brain.json` lists the notes put in the prompt in `injected` (§11).
