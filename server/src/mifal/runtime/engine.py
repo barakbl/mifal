@@ -282,9 +282,12 @@ class Runtime:
         #: merge stages (`merge_stage.py`): issue number -> its task (None between queueing and spawning). Queued from
         #: the merge manager's worker thread, so guarded, and spawned on the runtime's own event loop
         self._stages: dict[int, asyncio.Task[None] | None] = {}
-        #: one lock per board (workflow id): its merge stages rebase and merge one at a time (merge_stage.py)
-        self._merge_locks: dict[str, asyncio.Lock] = {}
-        self.merge_holders: dict[str, int] = {}  # board -> the PR of the stage that holds its merge turn (for "Waiting for #n")
+        #: the merge line (docs/merge-stage.md): base branch -> the issue whose stage holds the turn. One runtime serves
+        #: one repo, so this is one line per (repo, base) shared by every board. Guarded by `_stages_guard`.
+        self.line_holders: dict[str, int] = {}
+        #: issue -> (PR, when its turn started) for the merged PRs whose turn lasts until Prod verify is over; the stage
+        #: has ended, the turn is released by `line_holder` once the task's verify run is (docs/prod.md)
+        self.verify_turns: dict[int, tuple[int, float]] = {}
         #: set by the hub: Prod verify messages (`deploy_started`, ..., `approval`) go to chat
         self.on_verify_event: Callable[[str, RunRecord], None] | None = None
         self._stages_guard = threading.Lock()
@@ -416,6 +419,8 @@ class Runtime:
         with self._stages_guard:
             stages = [t for t in self._stages.values() if t is not None]
             self._stages.clear()
+            self.line_holders.clear()
+            self.verify_turns.clear()
         for t in stages:  # a stopped stage is marked failed by the next start (`interrupt_stages`)
             t.cancel()
         await asyncio.gather(*stages, return_exceptions=True)
@@ -970,11 +975,46 @@ class Runtime:
 
     # ---- merge stages ------------------------------------------------------------------------
 
-    def merge_lock(self, workflow_id: str) -> asyncio.Lock:
-        """The lock of a board's merge stages. Call it on the runtime's loop (the stages do). One runtime serves one
-        repo, so stages of other repos never share it."""
-        return self._merge_locks.setdefault(workflow_id, asyncio.Lock())
+    def line_holder(self, base: str) -> int | None:
+        """The issue whose merge stage holds the turn of the line of `base` (None: nobody; the next card may go). A merged
+        PR keeps the turn until its Prod verify run is over, and this is where that ends."""
+        with self._stages_guard:
+            holder = self.line_holders.get(base)
+            held = self.verify_turns.get(holder) if holder is not None else None
+        if holder is None or held is None:
+            return holder
+        try:
+            open_runs = [r for r in prod_verify.open_verify_runs(self.index) if r.ticket == str(holder)]
+        except Exception:  # noqa: BLE001 - never hold the line on a read that fails
+            log.exception("could not read the verify runs of #%s", holder)
+            open_runs = []
+        if open_runs:
+            return holder
+        with self._stages_guard:
+            if self.verify_turns.pop(holder, None) is None:
+                return self.line_holders.get(base)  # released by someone else meanwhile
+            if self.line_holders.get(base) == holder:
+                del self.line_holders[base]
+        from .. import merge_manager
 
+        merge_manager.record_turn(self.engine, holder, held[0], time.monotonic() - held[1])
+        self.bus.board()
+        return None
+
+    def hold_turn_for_verify(self, base: str, number: int, pr: int, started: float) -> None:
+        """The stage merged the PR and queued its Prod verify run: the turn goes on until that run is over."""
+        with self._stages_guard:
+            if self.line_holders.get(base) == number:
+                self.verify_turns[number] = (pr, started)
+
+    def release_turn(self, base: str, number: int) -> None:
+        """The stage of issue `number` is done with the turn of the line of `base` (idempotent). A turn held for Prod
+        verify is not released here."""
+        with self._stages_guard:
+            if number in self.verify_turns:
+                return
+            if self.line_holders.get(base) == number:
+                del self.line_holders[base]
     def _abort_interrupted_rebases(self, numbers: list[int]) -> None:
         """Best effort: a rebase the interrupted stage left in its worktree is aborted so the retry starts clean."""
         for n in numbers:
@@ -1001,6 +1041,10 @@ class Runtime:
         with self._stages_guard:
             if loop is None or not self._started or request.number in self._stages:
                 return False
+            holder = self.line_holders.get(request.base)
+            if holder is not None and holder != request.number:
+                return False  # one PR at a time per line: the turn is taken
+            self.line_holders[request.base] = request.number
             self._stages[request.number] = None
         loop.call_soon_threadsafe(self._spawn_stage, request)
         return True
@@ -1016,6 +1060,8 @@ class Runtime:
         with self._stages_guard:
             if request.number not in self._stages:  # stop() ran in between
                 task.cancel()
+                if self.line_holders.get(request.base) == request.number:
+                    del self.line_holders[request.base]
                 return
             self._stages[request.number] = task
 
@@ -1023,6 +1069,7 @@ class Runtime:
             with self._stages_guard:
                 if self._stages.get(request.number) is task:
                     del self._stages[request.number]
+            self.release_turn(request.base, request.number)  # a cancelled or crashed stage never holds the line
             self.stack.kick()  # a merged PR retargets the runs stacked on it; a stage that pushed restacks them
 
         task.add_done_callback(done)

@@ -54,6 +54,20 @@ def merge(live, number: int | None = None) -> dict[int, str]:
     return {n: (states.get(n, o) if o == "merging" else o) for n, o in out.items()}
 
 
+def merge_all(live, rounds: int = 12) -> dict[int, str]:
+    """Press Merge until the whole line has had its turn (one PR per press: the others wait in line, outcome `train`).
+    Answers each card's final state."""
+    final: dict[int, str] = {}
+    for _ in range(rounds):
+        out = merge_started(live)
+        wait_for_stages(live)
+        states = merge_manager.merge_states(ctx_of(live).engine)
+        final.update({n: (states.get(n, o) if o == "merging" else o) for n, o in out.items()})
+        if "train" not in out.values():
+            break
+    return final
+
+
 def merge_started(live, number: int | None = None) -> dict[int, str]:
     """Press Merge and answer with what the route said right away."""
     r = live.post(f"{R}/workflows/default/merge", json={"number": number})
@@ -778,7 +792,7 @@ def tick(live):
     return merge_manager.run(ctx.project, ctx.engine, ctx.runtime, "default")
 
 
-def test_no_check_ever_starts_the_stage_fails_after_the_idle_limit(live, waits, fast_clock, monkeypatch):
+def test_no_check_ever_starts_the_stage_steps_aside_then_fails_on_its_retry(live, waits, fast_clock, monkeypatch):
     monkeypatch.setattr(merge_manager, "_CHECKS_IDLE_S", 100.0)
     pr = seed_running(live, 88)
     outcome_of(live, 88)
@@ -788,8 +802,23 @@ def test_no_check_ever_starts_the_stage_fails_after_the_idle_limit(live, waits, 
     monkeypatch.setattr(gh, "get_pr", lambda n: real(n).model_copy(update={"mergeable": None}))
     gh.set_checks(sha_of(live, pr), [])  # nothing is running any more
     wait_for_stages(live)
+    # the idle limit gives up the turn but keeps the place: "Stepped aside", the head is marked as retried
+    rec = stage_of(live, 88)
+    assert merge_manager.merge_states(ctx_of(live).engine)[88] == "pending"
+    assert rec["category"] == "timeout" and rec["waiting"] is True and rec["stepped_aside"] is True
+    assert rec["detail"].startswith("Stepped aside: ") and rec["auto_retried_head"] == sha_of(live, pr)
+    assert ctx_of(live).runtime.line_holder("main") is None
+    assert [r.number for r in merge_manager.line_rows(ctx_of(live).engine, "main")] == [88]
+    # its next turn is the one retry; stuck again on the same head it goes to Failed with the reason
+    monkeypatch.setattr(gh, "get_pr", real)  # GitHub has worked out the PR's state now: a check runs, and runs on
+    gh.set_checks(sha_of(live, pr), [GhCheck(name="test", state="pending")])
+    set_state(live, pr, "unstable")
+    tick(live)
+    wait_for_stages(live)
     assert merge_manager.merge_states(ctx_of(live).engine)[88] == "merge_failed"
-    assert stage_of(live, 88)["category"] == "timeout" and not stage_of(live, 88)["waiting"]
+    rec = stage_of(live, 88)
+    assert rec["category"] == "timeout" and not rec["waiting"] and rec["detail"].startswith("Merge failed")
+    assert [r.number for r in merge_manager.line_rows(ctx_of(live).engine, "main")] == []
 
 
 def test_checks_running_longer_than_the_old_limit_do_not_time_out(live, waits, fast_clock):
@@ -815,15 +844,17 @@ def test_checks_still_running_at_the_ceiling_wait_for_ci_and_the_tick_merges(liv
     outcome_of(live, 94)
     wait_for_stages(live)
     stage = stage_of(live, 94)
-    assert stage["waiting"] is True and stage["category"] == "timeout" and stage["detail"].startswith("Waiting for `test`")
+    assert stage["waiting"] is True and stage["category"] == "timeout" and stage["detail"].startswith(
+        "Stepped aside: Waiting for `test`")
     assert merge_manager.merge_states(ctx_of(live).engine)[94] == "pending"
-    assert re.fullmatch(r"Waiting for CI: test · \d+m", board_card(live, 94)["merge_detail"])  # `fast_clock`: minutes pass
+    assert re.fullmatch(r"Stepped aside: Waiting for CI: test · \d+m", board_card(live, 94)["merge_detail"])
+    assert board_card(live, 94)["merge_step"] == "stepped_aside" and board_card(live, 94)["merge_line_pos"] == 1  # `fast_clock`: minutes pass
     assert comments_of(live) == 0
     go_green(live, pr)
     tick(live)
     wait_for_stages(live)
     assert state_of(live, pr) == "merged"
-    assert stage_of(live, 94)["steps"][0]["name"] == "Retry after checks passed"
+    assert stage_of(live, 94)["steps"][0]["name"] == "Retry after stepping aside"
 
 
 def test_one_github_timeout_in_the_wait_is_retried(live, waits, fast_clock, monkeypatch):

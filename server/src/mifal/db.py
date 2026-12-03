@@ -57,6 +57,10 @@ class IssueRow(SQLModel, table=True):
     synced_at: datetime = Field(default_factory=utcnow)
     #: Ready-column order (lower first); None = by ready_since
     queue_pos: float | None = None
+    #: merge line (docs/merge-stage.md): the order of the PRs of one repo and base branch that wait for their turn to
+    #: merge (lower first); None = not in the line. `merge_base` is the line's base branch.
+    merge_pos: float | None = None
+    merge_base: str | None = None
     #: first time mifal saw the trigger label on this issue
     ready_since: datetime | None = None
     #: phase 4: the workflow that claimed this issue (None = unclaimed); mirrored by the `mifal:wf:<id>` label

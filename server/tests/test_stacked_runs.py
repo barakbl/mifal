@@ -420,7 +420,7 @@ def test_the_merge_manager_holds_a_stacked_pr_until_its_base_merged(tmp_path):
         save_global_settings(home, load_global_settings(home).model_copy(update={"merge_manager": True}))
         result = await asyncio.to_thread(merge_manager.run, h.project, h.engine, h.rt, "default")
         by = {o.number: o for o in result.outcomes}
-        assert by[3].outcome == "train" and "Waiting for #2 to merge first" in by[3].detail
+        assert by[3].outcome == "train" and "after #2, stacked" in by[3].detail
         await h.rt.stop()
 
     asyncio.run(main())

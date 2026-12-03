@@ -119,6 +119,13 @@ class BoardCard(BaseModel):
     merge_state: MergeOutcomeKind | None = None
     #: why the merge stage failed or what it is doing (the stage record's detail); None when there is no stage record
     merge_detail: str | None = None
+    #: the merge line (docs/merge-stage.md): what the card's turn is doing (`queued`, `rebase`, `resolve`, `tests`, `fix`,
+    #: `push`, `ci`, `merging`, `deploy`, `verify`, `paused`, `stepped_aside`), since when, its place in the line
+    #: (1 = in turn) and the issue just ahead of it. None when the card is not in a line.
+    merge_step: str | None = None
+    merge_step_started_at: str | None = None
+    merge_line_pos: int | None = None
+    merge_line_after: int | None = None
     #: "Adds 34 s of tests": the test time the PR adds over the repo's budget (docs/ci.md); None when it did not warn
     test_time_note: str | None = None
     #: a failed stage's one-line summary (<= 140 chars, docs/merge-stage.md); None when the stage has not failed
@@ -162,6 +169,9 @@ class Board(BaseModel):
     quarantine_overdue: int = 0
     #: the base branch's checks, while the merge manager is on (None until they were read)
     base_health: "BaseHealth | None" = None
+    #: how long the last merge turns of this repo took (seconds, oldest first; start to merge, or to the end of Prod
+    #: verify): the ETA of the merge line
+    merge_turn_seconds: list[float] = Field(default_factory=list)
 
 
 class IssueComment(BaseModel):
