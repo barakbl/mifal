@@ -19,6 +19,7 @@ import { ceilMinute, emptyFilters, parseFilters, parseSelection, selectionKey, t
 import { laneTicket } from './lib/layout'
 import { dayRange } from './lib/series'
 import { MobileList } from './MobileList'
+import { ReviewersTable } from './ReviewersTable'
 import { RunDrawer, runHref } from './RunDrawer'
 import { EmptyWindow, ErrorState, PanelsSkeleton, TimelineSkeleton } from './states'
 import { Timeline, TruncatedHint } from './Timeline'
@@ -179,6 +180,7 @@ export default function DashboardPage() {
                 />
               </div>
             )}
+            {data.breakdowns.reviewers && data.lanes.length > 0 && <ReviewersTable reviewers={data.breakdowns.reviewers} />}
           </>
         )}
       </main>

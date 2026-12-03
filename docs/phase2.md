@@ -91,6 +91,28 @@ An agent step lists `files.prompt` and `files.trace` in `run.json` as soon as th
 follow the trace live. Reviewer steps also carry `findings` (`FindingCounts`: blocking / should_fix / nice_to_have).
 `nice_to_have` findings are also saved as follow-ups (see Follow-ups below).
 
+**Findings and their outcomes.** Every finding of a reviewer step also gets a row in the repo database's `findings`
+table (`FindingRow`: run, review round, step, reviewer node name, `ordinal` in the verdict, severity, summary, file,
+line, `outcome`, `outcome_at`, `follow_up_id`). `runtime/finding_outcomes.py` rebuilds a run's rows from its folder
+(`run.json`, each reviewer's `verdict.json`, each Coder step's `diff.patch`); the engine calls it when a reviewer
+step succeeds and again when the run finishes, so repeating it is safe. A round is a succeeded step of a reviewer node;
+the next round is that node's next one. Outcomes are set by code:
+- `fixed`: a Coder step between the two rounds changed the finding's file (a finding with no file counts when a fix round
+  ran) and the same reviewer did not raise it again.
+- `raised_again`: the next round of the same reviewer has a finding with the same file and normalised summary
+  (lowercase, punctuation dropped, whitespace collapsed, first 120 characters).
+- `open_at_delivery`: no later round settled it and the run succeeded (the should-fix items listed on the PR).
+- `not_reached`: no later round settled it and the run failed, was cancelled or interrupted before a fix round.
+- no outcome (empty) while the run is still active.
+- `nice_to_have`: the state of its follow-up: `follow_up` (pending), `ticket` or `closed`. Closing a follow-up, linking
+  it to a ticket, or a linked ticket closing on GitHub updates the finding. A suggestion a review loop repeats is
+  one row, from the round it first appeared in.
+The run page shows the outcome next to each finding of a review step (`GET .../steps/{id}` adds `outcome` and
+`outcome_at` to the verdict's findings; `verdict.json` itself is not changed). A one-time background job
+(`runtime/findings_backfill.py`, setting `findings_backfill`, no agent calls) fills the table from the run folders that
+exist when the runtime starts; runs with no `run.json` or no verdict files are skipped. The dashboard's Reviewers table
+reads these rows (docs/dashboard.md).
+
 **Truncation**: a tool result over 32 KB is written to `blobs/<n>.txt` (redacted) and the trace entry keeps the
 first 2 KB with `truncated: true, blob: "blobs/<n>.txt", bytes: <full size>`.
 

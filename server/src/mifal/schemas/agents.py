@@ -34,6 +34,10 @@ class Finding(BaseModel):
     reviewer: str | None = None  # node name; filled in when the join merges findings
     #: what backs the claim: `path:line`, `cmd → result`, or a `tr:<id>` trace reference
     evidence: list[str] = Field(default_factory=list)
+    #: what happened to it (docs/phase2.md "Findings and their outcomes"); set by the step detail API, never stored in
+    #: verdict.json: fixed | raised_again | open_at_delivery | not_reached | follow_up | ticket | closed
+    outcome: str | None = None
+    outcome_at: str | None = None
 
     @field_validator("category", mode="after")
     @classmethod

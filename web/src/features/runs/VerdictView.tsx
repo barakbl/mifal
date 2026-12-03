@@ -1,5 +1,5 @@
 import { CircleCheckIcon, MessageSquareWarningIcon } from 'lucide-react'
-import type { Finding, FindingSeverity, VerdictOutput } from '@/lib/api/types'
+import type { Finding, FindingOutcome, FindingSeverity, VerdictOutput } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 
 export const SEVERITY: Record<FindingSeverity, { label: string; text: string; card: string; dot: string }> = {
@@ -56,11 +56,32 @@ export function VerdictChip({ verdict, className }: { verdict: 'approve' | 'requ
   )
 }
 
+export const OUTCOME: Record<FindingOutcome, { label: string; title: string; cls: string }> = {
+  fixed: { label: 'Fixed', title: 'The fix round changed this file and the reviewer did not raise it again', cls: 'bg-status-ok/12 text-status-ok-text ring-status-ok/25' },
+  raised_again: { label: 'Raised again', title: 'The same reviewer raised it again in the next round', cls: 'bg-status-fail/10 text-status-fail-text ring-status-fail/25' },
+  open_at_delivery: { label: 'Open at delivery', title: 'The run delivered with this finding still open', cls: 'bg-status-warn/15 text-status-warn-text ring-status-warn/30' },
+  not_reached: { label: 'Not reached', title: 'The run ended before a fix round', cls: 'bg-muted text-muted-foreground ring-foreground/10' },
+  follow_up: { label: 'Follow-up', title: 'Saved as a follow-up', cls: 'bg-muted text-muted-foreground ring-foreground/10' },
+  ticket: { label: 'Ticket', title: 'The follow-up became a ticket', cls: 'bg-status-ok/12 text-status-ok-text ring-status-ok/25' },
+  closed: { label: 'Closed', title: 'The follow-up was closed', cls: 'bg-muted text-muted-foreground ring-foreground/10' },
+}
+
 function FindingCard({ f }: { f: Finding }) {
   const s = SEVERITY[f.severity]
   return (
     <li data-testid="finding" className={cn('rounded-lg border p-3', s.card)}>
-      <p className="text-[13px] leading-snug font-medium">{f.summary}</p>
+      <div className="flex items-start justify-between gap-2">
+        <p className="min-w-0 text-[13px] leading-snug font-medium">{f.summary}</p>
+        {f.outcome && OUTCOME[f.outcome] && (
+          <span
+            data-testid="finding-outcome"
+            title={OUTCOME[f.outcome].title}
+            className={cn('inline-flex h-[18px] shrink-0 items-center rounded-full px-1.5 text-[10.5px] font-medium ring-1 ring-inset', OUTCOME[f.outcome].cls)}
+          >
+            {OUTCOME[f.outcome].label}
+          </span>
+        )}
+      </div>
       {(f.file || f.reviewer) && (
         <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
           {f.file && <code className="font-mono break-all text-foreground/80">{f.file}{f.line != null ? `:${f.line}` : ''}</code>}

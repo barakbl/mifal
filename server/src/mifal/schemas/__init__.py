@@ -46,7 +46,7 @@ from .common import (
 )
 from .dashboard import (
     DashAttention, DashBreakdownRow, DashBreakdowns, DashDay, DashFailureReason, DashKpiWindow,
-    DashKpis, DashLane, DashLive, DashPr, DashRun, DashStep, DashWorkflow, DashboardResponse,
+    DashKpis, DashLane, DashLive, DashPr, DashReviewer, DashRun, DashStep, DashWorkflow, DashboardResponse,
 )
 from .followups import (
     CreateFollowUpTicketRequest, FixedFollowUp, FlakyOccurrence, FlakyTestView, TestTimeCheck, TestTimeFile, TestTimePoint, TestTimeView, FollowUpIds,
@@ -140,7 +140,7 @@ __all__ = [
     "CreateWorkflowTemplate", "CreateWorkflowTypeRequest", "CreatedIssue", "CreatedIssues",
     "DEFAULT_AUTO_TAKE_AUTHORS", "DEFAULT_REPO_MAX_CONCURRENT", "DashAttention", "DashBreakdownRow",
     "DashBreakdowns", "DashDay", "DashFailureReason", "DashKpiWindow", "DashKpis", "DashLane",
-    "DashLive", "DashPr", "DashRun", "DashStep", "DashWorkflow", "DashboardResponse",
+    "DashLive", "DashPr", "DashReviewer", "DashRun", "DashStep", "DashWorkflow", "DashboardResponse",
     "DetectedCommand", "DiffFileStat", "DoctorCheck", "DoctorReport", "DraftChatMessage",
     "DraftChatRequest", "DraftChatResponse", "DraftProposal", "DraftSaved", "ENV_NAME_PATTERN",
     "ERROR_REASONS", "Effort", "EndNode", "EnvCandidate", "EnvVarNote", "ExpectedCard",

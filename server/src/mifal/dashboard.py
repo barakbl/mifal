@@ -29,7 +29,8 @@ from .runtime.states import LISTED_ACTIVE, is_finished
 from . import features
 from . import home as home_mod
 from . import merge_manager
-from .db import IssueRow, RunRow, SkillUsageRow
+from .db import FindingRow, IssueRow, RunRow, SkillUsageRow
+from .runtime.finding_outcomes import ACCEPTED_OUTCOMES
 from .runtime.paths import RuntimePaths
 from .settings import get_setting
 from .runtime.runindex import is_review_run
@@ -45,6 +46,7 @@ from .schemas import (
     DashLane,
     DashLive,
     DashPr,
+    DashReviewer,
     DashRun,
     DashStep,
     DashWorkflow,
@@ -391,6 +393,68 @@ def _read_step_costs(paths: RuntimePaths, ticket: str, seq: int) -> list[tuple[s
     ]
 
 
+def _read_reviewer_steps(paths: RuntimePaths, ticket: str, seq: int) -> list[tuple[str, float, bool, str | None]]:
+    """(node name, cost, succeeded, verdict) per reviewer step of a run."""
+    try:
+        data = json.loads(paths.run_json(ticket, seq).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    out: list[tuple[str, float, bool, str | None]] = []
+    for s in data.get("steps") or []:
+        if isinstance(s, dict) and s.get("role") == "reviewer" and s.get("node_name"):
+            out.append((str(s["node_name"]), float(s.get("cost_usd") or 0.0), s.get("status") == "succeeded",
+                        s.get("verdict")))
+    return out
+
+
+def _reviewer_rows(runs: list[_Row]) -> list[DashReviewer]:
+    """The Reviewers table: per reviewer (node name) over `runs`, which the dashboard filters already applied.
+    Sessions, cost and the share of rounds asking for changes come from the runs' steps, the findings and their
+    outcomes from the `findings` table. Ratios are None where the divisor is 0."""
+    runs = [r for r in runs if r.run.kind != "explore"]
+    if not runs:
+        return []
+    with ThreadPoolExecutor(max_workers=_STEP_READERS) as pool:
+        read = list(pool.map(lambda r: _read_reviewer_steps(RuntimePaths(r.repo.project), r.run.ticket, r.run.seq), runs))
+    table: dict[str, DashReviewer] = {}
+
+    def row(name: str) -> DashReviewer:
+        return table.setdefault(name, DashReviewer(node_name=name))
+
+    for steps in read:
+        for name, cost, ok, verdict in steps:
+            rv = row(name)
+            rv.cost_usd = round(rv.cost_usd + cost, 6)
+            if ok:
+                rv.sessions += 1
+                if verdict in ("approve", "request_changes"):
+                    rv.rounds += 1
+                    rv.rounds_changes += verdict == "request_changes"
+    by_repo: dict[str, tuple[RepoContext, set[tuple[str, int]]]] = {}
+    for r in runs:
+        by_repo.setdefault(r.repo.id, (r.repo, set()))[1].add((r.run.ticket, r.run.seq))
+    for ctx, keys in by_repo.values():
+        try:
+            with Session(ctx.engine) as s:
+                found = s.exec(select(FindingRow).where(col(FindingRow.run_ticket).in_({t for t, _ in keys}))).all()
+        except Exception:  # noqa: BLE001 - an old file without the table: no finding data, the rest still shows
+            log.warning("could not read the findings of repo %s", ctx.id, exc_info=True)
+            continue
+        for f in found:
+            if (f.run_ticket, f.run_seq) not in keys:
+                continue
+            rv = row(f.reviewer)
+            rv.raised += 1
+            if f.severity in ("blocking", "should_fix", "nice_to_have"):
+                setattr(rv, f.severity, getattr(rv, f.severity) + 1)
+            rv.accepted += f.outcome in ACCEPTED_OUTCOMES
+    for rv in table.values():
+        rv.resolution_rate = round(rv.accepted / rv.raised, 4) if rv.raised else None
+        rv.cost_per_accepted = round(rv.cost_usd / rv.accepted, 6) if rv.accepted else None
+        rv.changes_share = round(rv.rounds_changes / rv.rounds, 4) if rv.rounds else None
+    return sorted(table.values(), key=lambda v: (-v.cost_usd, v.node_name))
+
+
 def _read_stages(ctx: RepoContext, ticket: str) -> list[MergeStageRecord]:
     return merge_manager.list_stages(RuntimePaths(ctx.project), ticket)
 
@@ -624,6 +688,7 @@ def build_dashboard(hub: Hub, q: DashQuery) -> DashboardResponse:
         by_board=sorted(by_board.values(), key=lambda b: -b.cost_usd),
         failure_reasons=[DashFailureReason(reason=k, count=v) for k, v in sorted(reasons.items(), key=lambda kv: (-kv[1], kv[0]))],
         attention=attention,
+        reviewers=_reviewer_rows(current),
     )
     return DashboardResponse(
         from_=iso(q.from_), to=iso(q.to), tz=q.tz_name, lanes=lanes, total_lanes=total_lanes,

@@ -19,6 +19,7 @@ from sqlmodel import Session, col, select
 from .. import settings as settings_mod
 from .. import followup_triage
 from ..db import FollowUp, IssueRow
+from ..runtime.finding_outcomes import sync_follow_up_outcomes
 from ..followups_chat import FollowUpsChatError, run_followups_chat
 from .. import features
 from ..hub import RepoContext
@@ -271,6 +272,7 @@ def link_follow_ups(body: LinkFollowUpsRequest, request: Request) -> list[Follow
             r.group_ticket = body.issue_number
             s.add(r)
         s.commit()
+        sync_follow_up_outcomes(ctx_of(request).engine, list(rows))
         for r in rows.values():
             s.refresh(r)
         return [_view(rows[i]) for i in ids]
@@ -299,6 +301,7 @@ def close_follow_ups(body: FollowUpIds, request: Request) -> list[FollowUpView]:
             r.status = "closed"
             s.add(r)
         s.commit()
+        sync_follow_up_outcomes(ctx.engine, [r.id for r in rows if r.id is not None])
         for r in rows:
             s.refresh(r)
         return [_view(r) for r in rows]
@@ -323,6 +326,7 @@ async def ticket_from_follow_ups(body: FollowUpsTicketRequest, request: Request)
             s.rollback()
             raise HTTPException(409, "some of the follow-ups are already taken")
         s.commit()
+    sync_follow_up_outcomes(ctx.engine, ids)
     try:
         created = await create_ticket(
             ctx, CreateIssueRequest(title=body.title.strip() or _title("Follow-ups"), body=_plain(body.body), workflow=workflow, start=False),
@@ -336,6 +340,7 @@ async def ticket_from_follow_ups(body: FollowUpsTicketRequest, request: Request)
             else:
                 s.exec(sa_update(FollowUp).where(col(FollowUp.id).in_(ids)).values(status="pending"))  # type: ignore[call-overload]
             s.commit()
+        sync_follow_up_outcomes(ctx.engine)
         raise
     with Session(ctx.engine) as s:
         s.exec(sa_update(FollowUp).where(col(FollowUp.id).in_(ids)).values(ticket_number=created.number, ticket_url=created.url, group_ticket=created.number))  # type: ignore[call-overload]
@@ -425,6 +430,7 @@ def close_follow_up(follow_up_id: FollowUpParam, request: Request) -> FollowUpVi
         row.status = "closed"
         s.add(row)
         s.commit()
+        sync_follow_up_outcomes(ctx_of(request).engine, [follow_up_id])
         s.refresh(row)
         return _view(row)
 
@@ -473,6 +479,7 @@ async def ticket_from_follow_up(
         if s.exec(claim).rowcount != 1:  # type: ignore[attr-defined]
             raise HTTPException(409, f"follow-up {follow_up_id} is already taken")
         s.commit()
+    sync_follow_up_outcomes(ctx.engine, [follow_up_id])
     try:
         created = await create_ticket(ctx, CreateIssueRequest(title=title, body=body, workflow=workflow, start=options.start))
     except HTTPException as e:
@@ -487,6 +494,7 @@ async def ticket_from_follow_up(
             else:
                 s.exec(sa_update(FollowUp).where(col(FollowUp.id) == follow_up_id).values(status="pending"))  # type: ignore[call-overload]
             s.commit()
+        sync_follow_up_outcomes(ctx.engine)
         raise
     with Session(ctx.engine) as s:
         s.exec(sa_update(FollowUp).where(col(FollowUp.id) == follow_up_id).values(ticket_number=created.number, ticket_url=created.url, group_ticket=created.number))  # type: ignore[call-overload]

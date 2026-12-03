@@ -82,7 +82,11 @@ export interface Finding {
   reviewer: string | null
   /** what backs the claim: `path:line`, `cmd → result` or a `tr:<id>` reference */
   evidence?: string[]
+  /** what happened to the finding (set by the step detail API; absent while the run may still act on it) */
+  outcome?: FindingOutcome | null
+  outcome_at?: string | null
 }
+export type FindingOutcome = 'fixed' | 'raised_again' | 'open_at_delivery' | 'not_reached' | 'follow_up' | 'ticket' | 'closed'
 export interface VerdictOutput {
   verdict: Verdict
   summary: string

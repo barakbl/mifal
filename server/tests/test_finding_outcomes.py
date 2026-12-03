@@ -1,0 +1,207 @@
+"""What happened to every reviewer finding: the `findings` table, its outcomes and the follow-up link (#251)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+
+import pytest
+from api_helpers import R, app_client, ctx_of
+from cli_helpers import make_git_repo
+from engine_stubs import Harness
+from sqlmodel import Session, select
+
+from mifal.config import load_project
+from mifal.db import FindingRow, FollowUp, create_tables, make_engine
+from mifal.runtime import finding_outcomes as fo
+from mifal.runtime.finding_outcomes import changed_files, compute, normalise, record_run, sync_follow_up_outcomes
+from mifal.runtime.paths import DIFF_PATCH, VERDICT_JSON, RuntimePaths
+from mifal.schemas import RunRecord, StepRecord
+
+
+def _f(severity: str, summary: str, file: str = "a.py") -> dict:
+    return {"severity": severity, "summary": summary, "file": file, "line": 3}
+
+
+def _review(attempt: int, findings: list[dict], verdict: str = "request_changes") -> dict:
+    return {
+        "match": {"node": "Code review", "attempt": attempt},
+        "structured": {"verdict": verdict, "summary": "Code review read the whole diff and the tests", "findings": findings},
+    }
+
+
+def rows_of(engine, reviewer: str = "Code review") -> list[FindingRow]:
+    with Session(engine) as s:
+        return list(s.exec(select(FindingRow).where(FindingRow.reviewer == reviewer).order_by(
+            FindingRow.round, FindingRow.ordinal)).all())
+
+
+def test_normalise_and_changed_files():
+    assert normalise("  The  Parser, drops   input!! ") == "the parser drops input"
+    assert len(normalise("x" * 500)) == 120
+    patch = "diff --git a/src/a.py b/src/a.py\nindex 1..2\n--- a/src/a.py\n+++ b/src/a.py\ndiff --git a/b.md b/b.md\n"
+    assert changed_files(patch) == {"src/a.py", "b.md"}
+    assert changed_files("") == set()
+
+
+def test_each_outcome_over_review_rounds(tmp_path):
+    """Round 1: one finding fixed, one raised again, a nice-to-have. The last round delivers with a should-fix open."""
+    async def main():
+        h = Harness(tmp_path, responses=[
+            _review(1, [_f("blocking", "Fix the parser", "a.py"), _f("blocking", "Keep failing", "b.py"),
+                        _f("nice_to_have", "Rename the helper", "c.py")]),
+            {"match": {"node": "Coder", "attempt": 2}, "edits": [{"path": "a.py", "content": "fixed = 1\n"}]},
+            _review(2, [_f("blocking", "Keep failing.", "b.py"), _f("should_fix", "Left open", "d.py")]),
+            _review(3, [_f("should_fix", "Left open", "d.py")], verdict="approve"),
+            _review(4, [_f("should_fix", "Left open", "d.py")], verdict="approve"),
+        ])
+        from mifal.workflows import WorkflowStore
+
+        store = WorkflowStore(h.project)  # the lean review loop is off: the retries run out and the run delivers
+        graph = store.latest("default").graph.model_copy(deep=True)
+        for node in graph.nodes:
+            if node.type == "join":
+                node.lean_review_rounds = False
+        store.set_active("default", store.publish("default", graph).version)
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert rec.status == "succeeded", rec.error
+        got = [(r.round, r.summary, r.outcome) for r in rows_of(h.engine)]
+        assert (1, "Fix the parser", "fixed") in got
+        assert (1, "Keep failing", "raised_again") in got
+        assert (1, "Rename the helper", "follow_up") in got
+        assert (2, "Left open", "raised_again") in got
+        last = max(r.round for r in rows_of(h.engine))
+        assert [(r.summary, r.outcome) for r in rows_of(h.engine) if r.round == last] == [("Left open", "open_at_delivery")]
+        # the nice-to-have is one row (the loop repeats it) linked to its follow-up
+        nice = [r for r in rows_of(h.engine) if r.severity == "nice_to_have"]
+        assert len(nice) == 1 and nice[0].follow_up_id is not None
+        assert all(r.outcome_at is not None for r in rows_of(h.engine) if r.outcome)
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_a_failed_run_leaves_findings_not_reached(tmp_path):
+    async def main():
+        h = Harness(tmp_path, responses=[
+            _review(1, [_f("blocking", "Never fixed")]),
+            {"match": {"node": "Coder", "attempt": 2}, "error": "boom"},
+        ])
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        assert h.record(n).status == "failed"
+        assert ("Never fixed", "not_reached") in [(r.summary, r.outcome) for r in rows_of(h.engine)]
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def make_run(tmp_path, status: str, steps: list[tuple[str, str, str, list[dict]]]) -> tuple[RunRecord, RuntimePaths]:
+    """steps: (id, role, node, items). A reviewer's items are its findings, a coder's the files its diff changed."""
+    project = load_project(make_git_repo(tmp_path / "repo", origin=True))
+    paths = RuntimePaths(project)
+    recs = []
+    for i, (sid, role, node, items) in enumerate(steps, 1):
+        d = paths.step_dir("5", 1, sid)
+        d.mkdir(parents=True, exist_ok=True)
+        if role == "reviewer":
+            (d / VERDICT_JSON).write_text(json.dumps({"verdict": "request_changes", "summary": "s", "findings": items}))
+        elif items:
+            (d / DIFF_PATCH).write_text("".join(f"diff --git a/{x['file']} b/{x['file']}\n" for x in items))
+        recs.append(StepRecord(id=sid, index=i, node_id=node.lower().replace(" ", "-"), node_type="agent",
+                               node_name=node, role=role, status="succeeded"))  # type: ignore[arg-type]
+    return RunRecord(ticket="5", seq=1, kind="issue", status=status, steps=recs,
+                     created_at="2026-12-01T00:00:00+00:00"), paths  # type: ignore[arg-type]
+
+
+def test_compute_skips_missing_verdicts_and_matches_by_file_and_summary(tmp_path):
+    rec, paths = make_run(tmp_path, "succeeded", [
+        ("01-code-review", "reviewer", "Code review", [_f("blocking", "Fix A"), _f("should_fix", "No file", "")]),
+        ("02-coder", "coder", "Coder", [{"file": "a.py"}]),
+        ("03-code-review", "reviewer", "Code review", [_f("should_fix", "no  file!", "")]),
+        ("04-ui-review", "reviewer", "UI review", []),
+    ])
+    (paths.step_dir("5", 1, "04-ui-review") / VERDICT_JSON).unlink()  # an old run: no verdict file
+    rows = compute(rec, paths)
+    by = {(r["round"], r["summary"]): r["outcome"] for r in rows}
+    assert by[(1, "Fix A")] == "fixed"
+    assert by[(1, "No file")] == "raised_again"  # same file (none) and normalised summary
+    assert by[(2, "no  file!")] == "open_at_delivery"
+    assert not [r for r in rows if r["reviewer"] == "UI review"]
+
+
+def test_compute_open_run_has_no_outcome_yet(tmp_path):
+    rec, paths = make_run(tmp_path, "running", [("01-code-review", "reviewer", "Code review", [_f("blocking", "Open")])])
+    assert [r["outcome"] for r in compute(rec, paths)] == [None]
+    rec.status = "cancelled"
+    assert [r["outcome"] for r in compute(rec, paths)] == ["not_reached"]
+
+
+def test_record_run_is_repeatable_and_keeps_outcome_time(tmp_path):
+    rec, paths = make_run(tmp_path, "succeeded", [("01-code-review", "reviewer", "Code review", [_f("blocking", "X")])])
+    engine = make_engine(paths.project.db_path)
+    create_tables(engine)
+    assert record_run(engine, paths, rec) == 1
+    first = rows_of(engine)[0]
+    assert record_run(engine, paths, rec) == 1
+    again = rows_of(engine)
+    assert len(again) == 1 and again[0].outcome_at == first.outcome_at and again[0].id == first.id
+
+
+@pytest.fixture
+def client(tmp_path, web_dist, monkeypatch):
+    monkeypatch.setenv("MIFAL_FAKE", "1")
+    monkeypatch.setenv("MIFAL_RUNTIME", "1")
+    monkeypatch.setenv("MIFAL_POLL_INTERVAL_S", "5")
+    root = make_git_repo(tmp_path / "repo", origin=True)
+    with app_client(load_project(root), web_dist) as c:
+        yield c
+
+
+def _seed_pair(c, summary: str) -> tuple[int, int]:
+    with Session(ctx_of(c).engine) as s:
+        fu = FollowUp(summary=summary, reviewer="Code review", run_ticket="7", run_seq=1, step_id="01-code-review")
+        s.add(fu)
+        s.commit()
+        s.refresh(fu)
+        f = FindingRow(run_ticket="7", run_seq=1, round=1, step_id="01-code-review", reviewer="Code review", ordinal=0,
+                       severity="nice_to_have", summary=summary, outcome="follow_up", follow_up_id=fu.id)
+        s.add(f)
+        s.commit()
+        s.refresh(f)
+        return fu.id, f.id
+
+
+def _outcome(c, finding_id: int) -> str | None:
+    with Session(ctx_of(c).engine) as s:
+        return s.get(FindingRow, finding_id).outcome
+
+
+def test_closing_a_follow_up_updates_its_finding(client):
+    fu, f = _seed_pair(client, "close me")
+    assert client.post(f"{R}/follow-ups/{fu}/close").status_code == 200
+    assert _outcome(client, f) == "closed"
+
+
+def test_a_follow_up_linked_to_a_ticket_updates_its_finding(client):
+    fu, f = _seed_pair(client, "ticket me")
+    body = {"ids": [fu], "issue_number": 12, "issue_url": "https://example.test/12"}
+    assert client.post(f"{R}/follow-ups/link", json=body).status_code == 200
+    assert _outcome(client, f) == "ticket"
+
+
+def test_sync_follows_a_follow_up_state(client):
+    fu, f = _seed_pair(client, "sync me")
+    with Session(ctx_of(client).engine) as s:
+        row = s.get(FollowUp, fu)
+        row.status = "ticket"
+        s.add(row)
+        s.commit()
+    sync_follow_up_outcomes(ctx_of(client).engine, [fu])
+    assert _outcome(client, f) == "ticket"
+    sync_follow_up_outcomes(ctx_of(client).engine, [])  # nothing to do, no error
+    assert fo.ACCEPTED_OUTCOMES == ("fixed", "ticket")

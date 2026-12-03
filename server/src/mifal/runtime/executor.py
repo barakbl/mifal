@@ -73,7 +73,16 @@ from ..schemas import (
     WorkflowGraph,
 )
 from .. import brain, brain_index, brain_pack
-from . import brain_usage, junit, librarian, local_tests, retro, targeted_tests, testmap
+from . import (
+    brain_usage,
+    finding_outcomes,
+    junit,
+    librarian,
+    local_tests,
+    retro,
+    targeted_tests,
+    testmap,
+)
 from .depth import matches_paths, trace_depth
 from .depth import retry_note as retry_note_fn
 from .agent_sdk import claude_temp_dirs
@@ -1228,6 +1237,16 @@ class RunExecutor:
             refs=[trace_ref] if trace_ref else None,
         )
         self._save(step)
+        if step.role == "reviewer" and status == "succeeded":
+            self._record_findings()
+
+    def _record_findings(self) -> None:
+        """Write the finding rows and their outcomes (finding_outcomes). Never fails the run."""
+        r = self.record
+        try:
+            finding_outcomes.record_run(self.env.engine, self.paths, r)
+        except Exception:  # noqa: BLE001 - bookkeeping; a DB hiccup must not fail the run
+            log.warning("could not record the findings of %s run %s", r.ticket, r.seq, exc_info=True)
 
     async def _run_step(self, step: StepRecord) -> None:
         try:
@@ -3455,6 +3474,7 @@ class RunExecutor:
             await self._apply_labels(_requeue)
         else:
             await self._apply_labels(lambda held: on_failure(_without_risk(held), trigger_label(self.workflow)))
+        self._record_findings()  # settles open_at_delivery / not_reached
         self._event("run.finished", f"Run {r.seq} {status}" + (f": {failure.message}" if failure else ""), status=status)
         self._save()
         if self.comment is not None:
