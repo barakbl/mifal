@@ -442,7 +442,14 @@ class Runtime:
             state = "external"
         else:
             state = "paused" if self.is_paused() else "running"
+        calls = notmod = remaining = None
+        stats_fn = getattr(self.ports.github, "transport_stats", None)
+        stats = stats_fn() if callable(stats_fn) else None
+        if stats:
+            calls, remaining = stats["calls_1h"], stats["remaining"]
+            notmod = round(100 * stats["not_modified_1h"] / calls) if calls else 0
         return RuntimeStatus(
+            github_calls_1h=calls, github_not_modified_pct=notmod, github_remaining=remaining,
             state=state, external_owner=self._external.describe() if self._external else None,
             active_workflows=[m.id for m in active], repo=settings.repo or self._repo,
             running=running, queued=queued,

@@ -519,6 +519,12 @@ class RuntimeStatus(BaseModel):
     has_profile: bool | None = None
     #: stacked umbrellas: umbrella number -> queued sub-ticket runs that wait only for a slot
     waiting_for_slot: dict[int, int] = Field(default_factory=dict)
+    #: GitHub API numbers of the last hour (None: not measured, e.g. the fake GitHub or the process transport)
+    github_calls_1h: int | None = None
+    #: share of those calls answered "304 Not Modified", in percent
+    github_not_modified_pct: int | None = None
+    #: the REST budget left, from the last response
+    github_remaining: int | None = None
 
 
 class StorySentence(BaseModel):

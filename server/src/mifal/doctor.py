@@ -20,6 +20,7 @@ from sqlalchemy import Engine
 from .config import Project
 from .db import create_tables, make_engine
 from .github.gh import gh_auth_login, gh_version
+from .github.transport import TRANSPORT_ENV
 from .graph import validate_for_activation
 from .schemas import DoctorCheck, DoctorReport
 from .settings import load_settings
@@ -100,17 +101,26 @@ def _check_gh() -> list[DoctorCheck]:
         return [
             _check("gh", "GitHub CLI", "ok", "ok (fake)"),
             _check("gh_auth", "GitHub login", "ok", "ok (fake)"),
+            _check("github_transport", "GitHub transport", "ok", "ok (fake)"),
         ]
     version = gh_version()
     if version is None:
         return [
             _check("gh", "GitHub CLI", "error", "The GitHub CLI (gh) is not installed.", "brew install gh"),
             _check("gh_auth", "GitHub login", "error", "Needs the GitHub CLI (gh).", "brew install gh && gh auth login"),
+            _check("github_transport", "GitHub transport", "error", "Needs the GitHub CLI (gh).", "brew install gh"),
         ]
     ok, _login, detail = gh_auth_login()
+    if os.environ.get(TRANSPORT_ENV, "").strip().lower() == "gh":
+        transport = f"gh CLI (one process per call; {TRANSPORT_ENV}=gh)"
+    elif ok:
+        transport = "http (persistent connection, ETag)"
+    else:
+        transport = "gh CLI (fallback: no token)"
     return [
         _check("gh", "GitHub CLI", "ok", f"gh {version}"),
         _check("gh_auth", "GitHub login", "ok" if ok else "error", detail, None if ok else "gh auth login"),
+        _check("github_transport", "GitHub transport", "ok", transport),
     ]
 
 

@@ -49,6 +49,10 @@ export interface RuntimeStatus {
   has_profile?: boolean | null
   /** stacked umbrellas: umbrella number → queued sub-ticket runs that wait only for a free slot */
   waiting_for_slot?: Record<string, number>
+  /** GitHub API calls in the last hour, the share answered "not modified" (%), and the budget left; null = not measured */
+  github_calls_1h?: number | null
+  github_not_modified_pct?: number | null
+  github_remaining?: number | null
 }
 
 
