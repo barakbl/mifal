@@ -173,7 +173,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
   const isDone = column?.kind === 'done'
   const isReview = column?.kind === 'review'
   const review = run?.review ?? null
-  const canDrag = ctx.dnd && isDraggable(column)
+  const canDrag = ctx.dnd && isDraggable(column, card)
   const feedback = run?.kind === 'feedback' || card.feedback_pending
   const mergeFailed = card.merge_state === 'merge_failed' || card.merge_state === 'sha_mismatch'
   const open = () => {
@@ -300,6 +300,11 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
             className="line-clamp-2 text-[12px] leading-[1.35] break-words text-status-fail-text"
           >
             {card.merge_summary ?? card.merge_detail}
+          </span>
+        )}
+        {card.merge_group === 'blocked' && card.merge_gate && !mergeFailed && card.merge_state !== 'pending' && (
+          <span data-testid={`merge-gate-${card.number}`} className="text-[12px] leading-[1.35] break-words text-status-warn-text">
+            {card.merge_gate}
           </span>
         )}
         {card.merge_state === 'pending' && card.merge_detail && (

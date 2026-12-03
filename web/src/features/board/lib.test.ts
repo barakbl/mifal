@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { card, makeBoard, run } from './fixtures'
 import {
   applyBacklogFilter, availableActions, canDropOn, dropRefusal, EMPTY_FILTER, expectOf, failReason, filterOptions, groupCards,
-  optimisticBacklog, optimisticReady, pickStartColumn, planDrop, returnToBacklogConfirm,
+  lineMovePlan, lineMoveStates, optimisticBacklog, optimisticMerge, optimisticReady, pickStartColumn, planDrop, returnToBacklogConfirm,
 } from './lib'
 
 const board = makeBoard()
@@ -193,5 +193,71 @@ describe('pickStartColumn', () => {
   })
   it('opens Backlog when the board is empty', () => {
     expect(pick([])).toBe('backlog')
+  })
+})
+
+describe('the Merge column', () => {
+  const inLine = (n: number, pos: number, extra: Partial<BoardCard> = {}) =>
+    card(n, 'done', { merge_group: 'line', merge_line_pos: pos, merge_state: 'train', ...extra })
+  const mergeBoard = () =>
+    makeBoard({
+      cards: [
+        card(30, 'done', { merge_group: 'merged', merge_state: 'merged', updated_at: '2026-11-01T00:00:00Z' }),
+        card(20, 'done', { merge_group: 'blocked', merge_state: 'needs_review', merge_gate: 'Needs your review' }),
+        inLine(12, 3, { run: run({ ticket: '12', status: 'succeeded', current: [], stack_on: 11 }) }),
+        inLine(13, 4),
+        inLine(11, 2),
+        inLine(10, 1),
+        card(31, 'done', { merge_group: 'merged', merge_state: 'merged', updated_at: '2026-11-10T00:00:00Z' }),
+      ],
+    })
+  const b = mergeBoard()
+  const done = col('done')
+  const at = (n: number) => b.cards.find((c) => c.number === n)!
+
+  it('sorts the line by place, then Can’t merge yet, then Merged by date', () => {
+    expect(groupCards(b).get('done')!.map((c) => c.number)).toEqual([10, 11, 12, 13, 20, 31, 30])
+  })
+  it('lets a card in line be dragged, but not the one in turn or a blocked one', () => {
+    expect(canDropOn(b, at(13), done)).toBe(true)
+    expect(canDropOn(b, at(10), done)).toBe(false)
+    expect(canDropOn(b, at(20), done)).toBe(false)
+    expect(dropRefusal(b, at(10), done)).toBe('In turn: it can’t move')
+    expect(dropRefusal(b, at(20), done)).toBe('Only the cards in line can be reordered')
+  })
+  it('plans a reorder inside the line with the card it goes before', () => {
+    expect(planDrop(b, at(13), done, at(11))).toEqual({ type: 'merge', before: 11 })
+    expect(planDrop(b, at(12), done, at(13))).toEqual({ type: 'merge', before: null }) // down onto the last: the end
+    expect(planDrop(b, at(12), done, null)).toEqual({ type: 'merge', before: null }) // onto the column: the end
+    expect(planDrop(b, at(13), done, at(13))).toBeNull()
+    expect(planDrop(b, at(13), done, null)).toBeNull() // already last
+  })
+  it('refuses a drop above the card in turn, onto a blocked card, or above the base PR', () => {
+    expect(planDrop(b, at(13), done, at(10))).toBeNull()
+    expect(lineMovePlan(b, at(13), { over: at(10) })).toEqual({ refusal: 'Can’t go above the PR in turn' })
+    expect(lineMovePlan(b, at(13), { over: at(20) })).toEqual({ refusal: 'Only inside the line' })
+    expect(lineMovePlan(b, at(12), { over: at(11) })).toEqual({ refusal: 'Can’t go above #11, its base PR' })
+    expect(lineMovePlan(b, at(11), { move: 'down' })).toEqual({ refusal: 'Can’t go below #12, stacked on it' })
+    expect(planDrop(b, at(10), done, at(13))).toBeNull() // in turn
+  })
+  it('moves up, down and to the top for the menu', () => {
+    expect(lineMovePlan(b, at(13), { move: 'up' })).toEqual({ before: 12 })
+    expect(lineMovePlan(b, at(12), { move: 'down' })).toEqual({ before: null })
+    expect(lineMovePlan(b, at(13), { move: 'top' })).toEqual({ before: 11 })
+    expect(lineMovePlan(b, at(11), { move: 'up' })).toEqual({ refusal: 'Can’t go above the PR in turn' })
+    expect(lineMovePlan(b, at(11), { move: 'top' })).toEqual({ noop: true })
+    expect(lineMovePlan(b, at(13), { move: 'down' })).toEqual({ noop: true })
+    expect(lineMoveStates(b, 13)).toEqual({ up: true, down: false, top: true })
+    expect(lineMoveStates(b, 11)).toEqual({ up: false, down: false, top: false }) // 12 is stacked on it
+  })
+  it('offers the moves for a card in line that is not in turn, with the merge manager on', () => {
+    expect(availableActions(at(13), done, { merge: true })).toEqual(expect.arrayContaining(['move_up', 'move_down', 'move_top']))
+    expect(availableActions(at(10), done, { merge: true })).not.toContain('move_up')
+    expect(availableActions(at(20), done, { merge: true })).not.toContain('move_up')
+    expect(availableActions(at(13), done)).not.toContain('move_up')
+  })
+  it('reorders the cached line and hands the places out again', () => {
+    const next = optimisticMerge(b, 13, 11)
+    expect(groupCards(next).get('done')!.slice(0, 4).map((c) => [c.number, c.merge_line_pos])).toEqual([[10, 1], [13, 2], [11, 3], [12, 4]])
   })
 })

@@ -76,7 +76,7 @@ export interface TracePage { entries: TraceEntry[]; next_offset: number; done: b
 /** phase 4: `workflow` is required for 'ready' (the claiming workflow) */
 /** the card as the board showed it: the server refuses the move with 409 `stale` when it differs */
 export interface ExpectedCard { column: string; run_seq: number | null }
-export interface MoveIssueRequest { to: 'backlog' | 'ready'; workflow?: string | null; before?: number | null; expect?: ExpectedCard; confirm_replace?: boolean }
+export interface MoveIssueRequest { to: 'backlog' | 'ready' | 'merge'; workflow?: string | null; before?: number | null; expect?: ExpectedCard; confirm_replace?: boolean }
 export interface ClaimIssueRequest { workflow: string }
 
 /** "New ticket" on the board: `start` claims it for `workflow` (lands in Ready), otherwise it stays in the Backlog */

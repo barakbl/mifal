@@ -1,6 +1,6 @@
 import {
   ArrowRightIcon, ArrowRightLeftIcon, ExternalLinkIcon, GitPullRequestIcon, InboxIcon, MessageSquareReplyIcon, MoreHorizontalIcon, PlayIcon, RotateCcwIcon, SendIcon,
-  CircleCheckBigIcon, GitMergeIcon, ScanSearchIcon, SquareArrowOutUpRightIcon, StepForwardIcon, Trash2Icon, XIcon, type LucideIcon,
+  ArrowDownIcon, ArrowUpIcon, ArrowUpToLineIcon, CircleCheckBigIcon, GitMergeIcon, ScanSearchIcon, SquareArrowOutUpRightIcon, StepForwardIcon, Trash2Icon, XIcon, type LucideIcon,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
@@ -25,6 +25,9 @@ export const ACTION_META: Record<CardAction, { label: string; icon: LucideIcon; 
   resume: { label: 'Resume from failed step', icon: StepForwardIcon },
   retry_merge: { label: 'Retry merge', icon: GitMergeIcon },
   send_back: { label: 'Send back to Coder…', icon: SendIcon },
+  move_up: { label: 'Move up', icon: ArrowUpIcon },
+  move_down: { label: 'Move down', icon: ArrowDownIcon },
+  move_top: { label: 'Move to top of line', icon: ArrowUpToLineIcon },
   mark_reviewed: { label: 'Mark as reviewed', icon: CircleCheckBigIcon },
   unmark_reviewed: { label: 'Remove reviewed mark', icon: XIcon },
   close_failed: { label: 'Close task…', icon: Trash2Icon, destructive: true },
@@ -66,9 +69,10 @@ function MoveToWorkflow({ number }: { number: number }) {
 
 /** The ⋯ menu on a card: every action that is valid for the card's current state. */
 export function CardMenu({ card, column, className }: { card: BoardCard; column: BoardColumn | undefined; className?: string }) {
-  const { runAction, merge } = useBoardCtx()
+  const { runAction, merge, lineMoves } = useBoardCtx()
   const actions = availableActions(card, column, { merge })
   const primary = actions.filter((a) => !['open_github', 'open_pr', 'open_run'].includes(a))
+  const moves = lineMoves?.(card.number)
   const links = actions.filter((a) => ['open_run', 'open_pr', 'open_github'].includes(a))
   return (
     <DropdownMenu>
@@ -93,6 +97,13 @@ export function CardMenu({ card, column, className }: { card: BoardCard; column:
           if (a === 'move_workflow') return <MoveToWorkflow key={a} number={card.number} />
           const m = ACTION_META[a]
           const blocked = a === 'send_back' ? sendBackBlock(card) : null
+          if ((a === 'move_up' || a === 'move_down' || a === 'move_top') && moves && !moves[a === 'move_up' ? 'up' : a === 'move_down' ? 'down' : 'top']) {
+            return (
+              <DropdownMenuItem key={a} disabled data-testid={`action-${a}`}>
+                <m.icon /> {m.label}
+              </DropdownMenuItem>
+            )
+          }
           if (blocked) {
             return (
               <DropdownMenuItem key={a} disabled title={blocked} data-testid={`action-${a}`}>

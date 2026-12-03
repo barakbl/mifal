@@ -343,8 +343,9 @@ def issue_error_response(exc: Exception, number: int) -> HTTPException | ApiErro
     return None
 
 
-async def refuse_stale(ctx: Any, runtime: Any, number: int, workflow: str, expect: Any) -> None:
-    """`409 stale` (with the current card) when the card is not in the column and run the caller's board showed."""
+async def refuse_stale(ctx: Any, runtime: Any, number: int, workflow: str, expect: Any, in_line: bool = False) -> None:
+    """`409 stale` (with the current card) when the card is not in the column and run the caller's board showed.
+    `in_line`: a merge-line reorder, so the card must also still be in the line (not Can't merge yet or Merged)."""
     try:
         board = await asyncio.to_thread(board_mod.build_board, ctx.project, ctx.engine, runtime, workflow)
     except WorkflowInactive as exc:
@@ -353,7 +354,9 @@ async def refuse_stale(ctx: Any, runtime: Any, number: int, workflow: str, expec
         raise HTTPException(404, f"workflow {workflow} not found") from exc
     card = next((c for c in board.cards if c.number == number), None)
     seq = (card.run.seq if card is not None and card.run is not None else 0)
-    if card is None or card.column != expect.column or seq != (expect.run_seq or 0):
+    if card is None or card.column != expect.column or seq != (expect.run_seq or 0) or (
+        in_line and card.merge_group != "line"
+    ):
         raise ApiError(
             409, f"#{number} changed. Nothing was moved.", "stale", code="stale",
             card=card.model_dump(mode="json") if card is not None else None,

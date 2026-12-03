@@ -126,6 +126,10 @@ class BoardCard(BaseModel):
     merge_step_started_at: str | None = None
     merge_line_pos: int | None = None
     merge_line_after: int | None = None
+    #: the Merge column's group (docs/merge-stage.md): `line` (waits for or holds the turn), `blocked` ("Can't merge yet",
+    #: with `merge_gate`, the short reason) or `merged`. None outside the Merge column.
+    merge_group: Literal["line", "blocked", "merged"] | None = None
+    merge_gate: str | None = None
     #: "Adds 34 s of tests": the test time the PR adds over the repo's budget (docs/ci.md); None when it did not warn
     test_time_note: str | None = None
     #: a failed stage's one-line summary (<= 140 chars, docs/merge-stage.md); None when the stage has not failed
@@ -309,8 +313,9 @@ class CreatedIssues(BaseModel):
 class MoveIssueRequest(BaseModel):
     """`POST /issues/{n}/move` body (docs/workflows.md §4)."""
 
-    to: Literal["backlog", "ready"]
-    #: required for "ready" (the workflow that claims it); ignored for "backlog"
+    to: Literal["backlog", "ready", "merge"]
+    #: required for "ready" (the workflow that claims it) and "merge" (a reorder in the merge line, `before` = the card
+    #: it goes ahead of, None = the end of the line); ignored for "backlog"
     workflow: WorkflowId | None = None
     before: int | None = None
     #: the card as the caller's board showed it; a different column or run seq is refused as `409 stale`. Optional.

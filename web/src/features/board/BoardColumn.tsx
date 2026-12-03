@@ -11,7 +11,7 @@ import type { Board, BoardCard, BoardColumn as ColumnT } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { IssueCardView } from './IssueCard'
 import { useBoardCtx } from './context'
-import { canDropOn, dropRefusal, filterActiveCount, filterOptions, isDraggable, type BacklogFilter } from './lib'
+import { canDropOn, dropRefusal, filterActiveCount, filterOptions, isDraggable, MERGE_GROUP_TITLE, type BacklogFilter } from './lib'
 
 // ---- drag state shared with columns (changes while dragging, so it is a separate context) ----------------------
 export interface DragState {
@@ -72,7 +72,7 @@ export function ColumnEmpty({ kind, filtered, onClear }: { kind: ColumnT['kind']
 // ---- cards -------------------------------------------------------------------------------------------------------
 export const DraggableCard = memo(function DraggableCard({ card, column }: { card: BoardCard; column: ColumnT | undefined }) {
   const ctx = useBoardCtx()
-  const canDrag = ctx.dnd && isDraggable(column)
+  const canDrag = ctx.dnd && isDraggable(column, card)
   const drag = useDraggable({ id: `card:${card.number}`, data: { type: 'card', number: card.number }, disabled: !canDrag })
   const drop = useDroppable({ id: `over:${card.number}`, data: { type: 'over', number: card.number }, disabled: !ctx.dnd })
   const ref = (el: HTMLDivElement | null) => {
@@ -89,6 +89,21 @@ export const DraggableCard = memo(function DraggableCard({ card, column }: { car
     />
   )
 })
+
+/** The Merge column titles its groups once it has more than the line: "In line", "Can't merge yet", "Merged". */
+function showGroupHeader(cards: BoardCard[], i: number): boolean {
+  const group = cards[i].merge_group
+  if (!group) return false
+  return i === 0 ? cards.some((c) => c.merge_group !== group) : cards[i - 1].merge_group !== group
+}
+
+function GroupHeader({ group }: { group: NonNullable<BoardCard['merge_group']> }) {
+  return (
+    <div role="presentation" data-testid={`merge-group-${group}`} className="px-1 pt-1 text-[11px] font-medium tracking-wide text-muted-foreground uppercase first:pt-0">
+      {MERGE_GROUP_TITLE[group]}
+    </div>
+  )
+}
 
 function DropLine() {
   return <div aria-hidden className="-my-1 h-0.5 rounded-full bg-brand shadow-[0_0_0_2px_color-mix(in_oklch,var(--brand)_20%,transparent)]" />
@@ -231,8 +246,11 @@ export const BoardColumnView = memo(function BoardColumnView({
           <ColumnEmpty kind={column.kind} filtered={filtered} onClear={onFilter ? () => onFilter({ query: '', labels: [], assignees: [] }) : undefined} />
         ) : (
           <ol className="flex flex-col gap-2">
-            {cards.map((c) => (
+            {cards.map((c, i) => (
               <li key={c.number} className="contents">
+                {column.kind === 'done' && showGroupHeader(cards, i) && (
+                  <GroupHeader group={c.merge_group!} />
+                )}
                 {drag.hint?.column === column.id && drag.hint.before === c.number && <DropLine />}
                 <DraggableCard card={c} column={columnsById.get(c.column)} />
               </li>

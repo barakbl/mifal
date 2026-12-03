@@ -43,7 +43,7 @@ import { MobileBoard } from './MobileBoard'
 import { Onboarding } from './Onboarding'
 import { WorkflowTabs } from './WorkflowTabs'
 import {
-  applyBacklogFilter, canDropOn, dropRefusal, EMPTY_FILTER, groupCards, planDrop, returnToBacklogConfirm, sendBackBlock, type BacklogFilter, type CardAction,
+  applyBacklogFilter, canDropOn, dropRefusal, EMPTY_FILTER, groupCards, lineMovePlan, lineMoveStates, planDrop, returnToBacklogConfirm, sendBackBlock, type BacklogFilter, type CardAction,
 } from './lib'
 
 // The run view is owned elsewhere and heavy: load it when a run is opened.
@@ -253,6 +253,12 @@ function BoardScreen({ workflow }: { workflow: string }) {
         case 'cancel_run': setConfirm({ kind: 'cancel', number: n }); break
         case 'rerun_reviews': setConfirm({ kind: 'rerun', number: n }); break
         case 'retry_merge': void retryMerge(n); break
+        case 'move_up': case 'move_down': case 'move_top': {
+          const move = lineMovePlan(b, card, { move: action === 'move_up' ? 'up' : action === 'move_down' ? 'down' : 'top' })
+          if ('before' in move) void actions.moveInLine(n, move.before)
+          else if ('refusal' in move) toast.info(`#${n} can’t go there`, { description: move.refusal })
+          break
+        }
         case 'send_back': if (!sendBackBlock(card)) setSendingBack(n); break
         case 'mark_reviewed': void actions.setReviewed(n, true); break
         case 'unmark_reviewed': void actions.setReviewed(n, false); break
@@ -270,7 +276,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
 
   const dnd = !isMobile
   const ctxValue = useMemo<BoardCtxValue>(
-    () => ({ workflow, repo: board?.runtime.repo, columns: columnsById, actions, openCard, openRun, openReview: setReviewNumber, confirm: setConfirm, dnd, merge: !!board?.merge_enabled, turnSeconds: board?.merge_turn_seconds, prodVerify: !!board?.prod_verify, mergeHeadStartedAt: headStartedAt(board?.cards ?? []), runAction, openIssue: (n: number) => setSheet('issue', String(n)), waitingForSlot: board?.runtime.waiting_for_slot }),
+    () => ({ workflow, repo: board?.runtime.repo, columns: columnsById, actions, openCard, openRun, openReview: setReviewNumber, confirm: setConfirm, dnd, merge: !!board?.merge_enabled, turnSeconds: board?.merge_turn_seconds, prodVerify: !!board?.prod_verify, mergeHeadStartedAt: headStartedAt(board?.cards ?? []), lineMoves: (n: number) => lineMoveStates(boardRef.current, n), runAction, openIssue: (n: number) => setSheet('issue', String(n)), waitingForSlot: board?.runtime.waiting_for_slot }),
     [workflow, board?.runtime.repo, columnsById, actions, openCard, openRun, dnd, board?.merge_enabled, board?.merge_turn_seconds, board?.prod_verify, board?.cards, runAction, setReviewNumber, setConfirm, setSheet, board?.runtime.waiting_for_slot],
   )
 
@@ -304,7 +310,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
     const r = resolveOver(e.over?.id)
     if (!board || !activeCard || !r?.column) return setHint(null)
     const plan = planDrop(board, activeCard, r.column, r.overCard)
-    setHint(plan?.type === 'ready' ? { column: r.column.id, before: plan.before } : null)
+    setHint(plan?.type === 'ready' || plan?.type === 'merge' ? { column: r.column.id, before: plan.before } : null)
   }
   const endDrag = () => {
     setActiveNumber(null)
@@ -317,7 +323,11 @@ function BoardScreen({ workflow }: { workflow: string }) {
     if (!board || !card || !r?.column) return
     const plan = planDrop(board, card, r.column, r.overCard)
     if (!plan) {
-      if (r.column.kind === 'backlog' && r.column.id !== card.column) {
+      if (r.column.kind === 'done' && r.column.id === card.column) {
+        // a reorder of the merge line the rules refuse: say why (a no-op drop says nothing)
+        const move = lineMovePlan(board, card, { over: r.overCard })
+        if ('refusal' in move) toast.info(`#${card.number} can’t go there`, { description: move.refusal })
+      } else if (r.column.kind === 'backlog' && r.column.id !== card.column) {
         toast.info('Use Return to backlog in the card menu.')
       } else if (r.column.id !== card.column && !canDropOn(board, card, r.column)) {
         toast.info(`#${card.number} can’t be moved to ${r.column.title}`, { description: dropRefusal(board, card, r.column) ?? undefined })
@@ -325,6 +335,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
       return
     }
     if (plan.type === 'ready') void actions.sendToReady(card.number, plan.before)
+    else if (plan.type === 'merge') void actions.moveInLine(card.number, plan.before)
     else void actions.retry(card.number, 'scratch')
   }
 

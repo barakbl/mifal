@@ -773,6 +773,68 @@ def line_view(engine: Engine, runtime: Any) -> dict[int, dict[str, Any]]:
     return out
 
 
+class LineMoveRefused(Exception):
+    """A reorder of the merge line the rules refuse (nothing changed): `code` is `in_turn` (the card in turn cannot
+    move), `above_turn` (nothing goes above the card in turn), `above_base` (a sub-ticket above its base PR),
+    `below_stacked` (a base PR below its sub-ticket) or `stale` (the card, or the one it goes before, left the line)."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def line_move(engine: Engine, runtime: Any, number: int, before: int | None) -> None:
+    """A person drags a card of the line ahead of `before` (None = the end of the line): renumber the line's
+    `merge_pos` 1.0, 2.0, ... Raises `LineMoveRefused`."""
+    from .db import IssueRow
+
+    with _store_lock:
+        view = line_view(engine, runtime)
+        me = view.get(number)
+        if me is None:
+            raise LineMoveRefused("stale", f"#{number} is not in the merge line any more. Nothing was moved.")
+        if me["pos"] == 1:
+            raise LineMoveRefused("in_turn", f"#{number} is in turn: it can't move.")
+        base = me["base"]
+        if before is not None:
+            ahead = view.get(before)
+            if ahead is None or ahead["base"] != base:
+                raise LineMoveRefused("stale", f"#{before} is not in the merge line any more. Nothing was moved.")
+            if ahead["pos"] == 1:
+                raise LineMoveRefused("above_turn", f"Nothing goes above #{before}: it is in turn.")
+        order = [r.number for r in line_rows(engine, base)]
+        holder = next((n for n, e in view.items() if e["base"] == base and e["pos"] == 1), None)
+        if holder in order:
+            order = [holder, *[n for n in order if n != holder]]
+        order.remove(number)
+        order.insert(order.index(before) if before is not None else len(order), number)
+        _check_stack_order(engine, order, number)
+        with Session(engine) as s:
+            for i, n in enumerate(order):
+                row = s.get(IssueRow, n)
+                if row is not None:
+                    row.merge_pos = float(i + 1)
+                    s.add(row)
+            s.commit()
+
+
+def _check_stack_order(engine: Engine, order: list[int], moved: int) -> None:
+    """A sub-ticket stays below its base PR (`stack_on`) while both are in the line."""
+    place = {n: i for i, n in enumerate(order)}
+    with Session(engine) as s:
+        rows = s.exec(select(RunRow).where(col(RunRow.ticket).in_([str(n) for n in order]),
+                                           col(RunRow.kind).not_in(("review", "verify"))).order_by(RunRow.seq)).all()
+    latest = {r.ticket: r for r in rows}  # the last seq of a ticket wins
+    for n in order:
+        row = latest.get(str(n))
+        base = row.stack_on if row is not None else None
+        if base is None or base not in place or place[n] >= place[base]:
+            continue
+        if n == moved:
+            raise LineMoveRefused("above_base", f"#{n} can't go above #{base}, its base PR.")
+        raise LineMoveRefused("below_stacked", f"#{base} can't go below #{n}, which is stacked on it.")
+
+
 def record_turn(engine: Engine, number: int, pr: int, seconds: float) -> None:
     """A turn ended in a merge (or in the end of its Prod verify): keep how long it took, for the ETA."""
     with _store_lock:

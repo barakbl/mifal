@@ -6,7 +6,7 @@ import { claimOwner, conflictReason, errorBody } from '@/features/workflows/hook
 import { api, qk } from '@/lib/api/client'
 import type { Board, BoardCard, RunSummary } from '@/lib/api/types'
 import { useRepoId, workflowBoardPath } from '@/lib/repo'
-import { expectOf, optimisticBacklog, optimisticReady, optimisticRemove } from './lib'
+import { expectOf, optimisticBacklog, optimisticMerge, optimisticReady, optimisticRemove } from './lib'
 import { replacedPr } from './replaces'
 
 /** The board of one workflow, live via SSE `board` events with a 30 s poll as a fallback. */
@@ -23,6 +23,8 @@ export function useBoard(workflow: string, enabled = true) {
 
 export interface BoardActions {
   sendToReady: (n: number, before?: number | null) => Promise<void>
+  /** reorder the merge line: put the card before `before` (null = the end of the line) */
+  moveInLine: (n: number, before: number | null) => Promise<void>
   moveToBacklog: (n: number) => Promise<void>
   /** hand the issue to another (active) workflow: it lands in that workflow's Backlog, claimed */
   claimTo: (n: number, workflow: string, workflowName?: string) => Promise<void>
@@ -81,7 +83,7 @@ export function useBoardActions(workflow: string, askReplace?: (pr: number, proc
           const col = card ? prev?.columns.find((c) => c.id === card.column)?.title : undefined
           toast.error(`#${n} changed${col ? ` (now ${col})` : ''}. Nothing was moved.`)
           void qc.invalidateQueries({ queryKey: key })
-        } else if (reason === 'run_active' || reason === 'not_in_ready' || reason === 'not_failed') {
+        } else if (reason === 'run_active' || reason === 'not_in_ready' || reason === 'not_failed' || reason === 'in_turn' || reason === 'above_turn' || reason === 'above_base' || reason === 'below_stacked') {
           toast.error(e instanceof Error ? e.message : failTitle)
           void qc.invalidateQueries({ queryKey: key })
         } else if (reason === 'workflow_inactive') {
@@ -104,6 +106,10 @@ export function useBoardActions(workflow: string, askReplace?: (pr: number, proc
       sendToReady: (n, before = null) => {
         const expect = expectOf(qc.getQueryData<Board>(key)?.cards.find((c) => c.number === n))
         return optimistic(n, (b) => optimisticReady(b, n, before), (confirm) => api.moveIssue(repo, n, { to: 'ready', workflow, before, expect, ...(confirm ? { confirm_replace: true } : {}) }), `Could not send #${n} to Ready`)
+      },
+      moveInLine: (n, before) => {
+        const expect = expectOf(qc.getQueryData<Board>(key)?.cards.find((c) => c.number === n))
+        return optimistic(n, (b) => optimisticMerge(b, n, before), () => api.moveIssue(repo, n, { to: 'merge', workflow, before, expect }), `Could not move #${n} in the line`)
       },
       moveToBacklog: (n) =>
         optimistic(n, (b) => optimisticBacklog(b, n), () => api.moveIssue(repo, n, { to: 'backlog' }), `Could not return #${n} to the backlog`),

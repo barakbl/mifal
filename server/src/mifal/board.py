@@ -190,9 +190,9 @@ def flow_columns(graph: WorkflowGraph) -> list[BoardColumn]:
     return columns
 
 
-def board_columns(flow: list[BoardColumn], done_title: str = "Done", prod_verify: bool = False) -> list[BoardColumn]:
-    """`prod_verify`: the workflow has a Prod verify node. The merge column is then called Merge and a verified task
-    is Done after Deploying and Verifying (docs/prod.md)."""
+def board_columns(flow: list[BoardColumn], prod_verify: bool = False) -> list[BoardColumn]:
+    """The column before Failed is always Merge (docs/merge-stage.md). `prod_verify`: the workflow has a Prod verify
+    node, so a verified task is Done after Deploying and Verifying (docs/prod.md)."""
     after_merge = [
         BoardColumn(id="deploying", kind="deploying", title="Deploying"),
         BoardColumn(id="verifying", kind="verifying", title="Verifying"),
@@ -202,7 +202,7 @@ def board_columns(flow: list[BoardColumn], done_title: str = "Done", prod_verify
         BoardColumn(id="backlog", kind="backlog", title="Backlog"),
         BoardColumn(id="ready", kind="ready", title="Ready"),
         *flow,
-        BoardColumn(id="done", kind="done", title="Merge" if prod_verify else done_title),
+        BoardColumn(id="done", kind="done", title="Merge"),
         *after_merge,
         BoardColumn(id="failed", kind="failed", title="Failed"),
     ]
@@ -354,7 +354,6 @@ def _add_verify_columns(columns: list[BoardColumn], column_by_id: dict[str, Boar
     for offset, column in enumerate(c for c in full if c.kind in ("deploying", "verifying", "verified")):
         columns.insert(at + offset, column)
         column_by_id[column.id] = column
-    column_by_id["done"].title = "Merge"
 
 
 def _verify_column(record: RunRecord) -> str:
@@ -409,6 +408,47 @@ def _merge_line_fields(
         step, since = "stepped_aside", stage.get("finished_at")
     return {"merge_step": step, "merge_step_started_at": since, "merge_line_pos": entry["pos"],
             "merge_line_after": entry["after"]}
+
+
+#: the short reason a PR is in "Can't merge yet" (the gate that stopped it); falls back to the stage summary
+MERGE_GATE_REASON: dict[str, str] = {
+    "needs_review": "Needs your review",
+    "draft": "Draft",
+    "checks": "Checks failing on the PR",
+    "pending": "Waiting for CI",
+    "conflict": "Conflict with main",
+    "resolving": "Resolving a conflict",
+    "behind": "Behind main",
+    "blocked": "Blocked on GitHub",
+    "sha_mismatch": "The PR changed since it was reviewed",
+    "merge_failed": "The merge failed",
+    "error": "Could not check the PR",
+    "unknown": "Not checked yet",
+}
+_MERGE_GROUP_RANK = {"line": 0, "blocked": 1, "merged": 2}
+
+
+def _merge_group(column_id: str, state: str | None, in_line: bool) -> str | None:
+    """The Merge column's group of a card (docs/merge-stage.md): `line` (waiting for or holding the turn), `blocked`
+    ("Can't merge yet": a gate stopped it) or `merged`. None outside the column or before the PR was checked."""
+    if column_id != "done":
+        return None
+    if in_line or state in ("merging", "train", "base_red"):
+        return "line"
+    if state == "merged":
+        return "merged"
+    return "blocked" if state is not None else None
+
+
+def _merge_order(card: BoardCard) -> tuple[int, float, float, int]:
+    """The Merge column's order: the line by place (in turn first), then Can't merge yet, then Merged by date."""
+    rank = _MERGE_GROUP_RANK.get(card.merge_group or "", 2)
+    return (rank, float(card.merge_line_pos or 10**6), -_ts(card.updated_at), card.number)
+
+
+def _ts(value: str) -> float:
+    parsed = _parse_iso(value)
+    return parsed.timestamp() if parsed else 0.0
 
 
 def _verify_phase(vrecord: Any, verify_turns: dict[int, Any], number: int) -> str | None:
@@ -520,7 +560,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
     mode = prod_verify.get_mode(engine, workflow_id) if verifies else "off"
     # the Deploying / Verifying / Done columns show once the board verifies (mode not Off), or for a task that still has
     # a verify run from before it was switched off
-    columns = board_columns(flow_columns(graph), done_title="Merge" if meta.type == "dev" else "Done", prod_verify=mode != "off")
+    columns = board_columns(flow_columns(graph), prod_verify=mode != "off")
     column_by_id = {c.id: c for c in columns}
     flow = [c for c in columns if c.kind in ("node", "group", "review")]
     trigger = trigger_label(graph)
@@ -622,6 +662,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
         card_stage = stages.get(issue.number) if mine else None
         if _stale_merge(card_stage, card_state, row):  # a newer run exists: the PR of the old run is not this card's
             card_state, card_stage = None, None
+        group = _merge_group(column_id, card_state, issue.number in line) if mine and merge_on else None
 
         tracking = umbrellas_on and mine and issue.umbrella and issue.tracking and issue.state == "open"
         if tracking:
@@ -671,6 +712,9 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
                 needs_workflow=issue.needs_workflow and issue.workflow_id is None,
                 merge_reviewed=mark_matches_run(marks.get(issue.number), *_pr_and_seq(row)),
                 merge_state=card_state,  # type: ignore[arg-type]
+                merge_group=group,  # type: ignore[arg-type]
+                merge_gate=(MERGE_GATE_REASON.get(card_state or "") or _merge_summary(card_stage, card_state))
+                if group == "blocked" else None,
                 merge_detail=_merge_detail(card_stage, card_state, _line_text(line.get(issue.number), run_stack)),
                 **(_merge_line_fields(card_stage, line.get(issue.number), line_paused,
                                       bool(card_stage) and runtime_active(issue.number),
@@ -694,8 +738,9 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
     _flag_dependency_loops(cards, issues, status.repo)
     _flag_overlaps(cards, overlap_of)
     ready = sorted((c for c in cards if c.column == "ready"), key=lambda c: _ready_key(c, ready_since))
-    others = sorted((c for c in cards if c.column != "ready"), key=lambda c: c.updated_at, reverse=True)
-    cards = [*ready, *others]
+    others = sorted((c for c in cards if c.column not in ("ready", "done")), key=lambda c: c.updated_at, reverse=True)
+    merge = sorted((c for c in cards if c.column == "done"), key=_merge_order)
+    cards = [*ready, *others, *merge]
     counts: dict[str, int] = {}
     for c in cards:
         counts[c.column] = counts.get(c.column, 0) + 1
