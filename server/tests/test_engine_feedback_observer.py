@@ -81,7 +81,9 @@ def test_closed_issue_with_runs_stays_closed(tmp_path):
         n = h.issue()
         other = h.issue("other", labels=())
         await h.run_to_idle()
+        # one close per pass: a pass that lacks several cached open issues is not believed (#338)
         h.gh.close_issue(n)
+        await h.rt.sync_now()
         h.gh.close_issue(other)
         await h.rt.sync_now()
         with Session(h.engine) as s:
