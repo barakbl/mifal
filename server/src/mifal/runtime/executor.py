@@ -26,7 +26,7 @@ from sqlalchemy import Engine
 from sqlmodel import Session, select
 
 from .states import is_in_flight, is_succeeded_or_failed
-from .. import claude_memory, env_problems, envvars, explorer
+from .. import claude_memory, env_problems, envvars, explorer, followup_triage
 from .. import profile as repo_profile
 from ..agents import AgentMeta, load_agent_meta
 from ..config import Project
@@ -904,8 +904,13 @@ class RunExecutor:
                     )
                     if s.exec(stmt).first() is not None:
                         continue
-                    detail = f"Suggested fix: {self.redactor.text(f.fix.strip())}" if f.fix else ""
                     file = self.redactor.text(f.file.strip())[:500] if f.file else None
+                    twin = followup_triage.find_duplicate(s, file or None, summary)
+                    if twin is not None:  # the same finding again: count it, do not store it twice
+                        followup_triage.bump_seen(twin, r.ticket, r.seq)
+                        s.add(twin)
+                        continue
+                    detail = f"Suggested fix: {self.redactor.text(f.fix.strip())}" if f.fix else ""
                     s.add(FollowUp(
                         summary=summary, detail=detail[:_FOLLOW_UP_MAX], reviewer=step.node_name,
                         run_ticket=r.ticket, run_seq=r.seq, step_id=step.id,

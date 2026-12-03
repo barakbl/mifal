@@ -37,6 +37,8 @@ class FollowUpView(BaseModel):
     ticket_title: str | None = None  # the source issue's title (run_ticket), when the cache has it
     pr_url: str | None = None  # the PR page, when the repo's URL is known from the source issue
     file_url: str | None = None  # `file:line` on GitHub at the PR's head commit; None when the head is unknown
+    seen: int = 1  # how many runs reported this same finding
+    closed_reason: str | None = None  # triage: "file removed" | "code changed since"
 
 
 class CreateFollowUpTicketRequest(BaseModel):
@@ -61,6 +63,16 @@ class FollowUpsTicketRequest(BaseModel):
     title: str = Field(min_length=1, max_length=MAX_NEW_ISSUE_TITLE)
     body: str = Field("", max_length=MAX_NEW_ISSUE_BODY)
     workflow: WorkflowId | None = None
+
+
+class TriageSummary(BaseModel):
+    """What follow-up triage did in the last 7 days, and the high-impact items still pending."""
+
+    duplicates_merged: int = 0
+    closed_removed: int = 0
+    closed_changed: int = 0
+    cleanup_tickets: int = 0
+    high_pending: int = 0
 
 
 class FixedFollowUp(BaseModel):

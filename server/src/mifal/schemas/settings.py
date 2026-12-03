@@ -7,6 +7,8 @@ from pydantic import BaseModel, Field
 
 from .common import BRANCH_PATTERN, ENV_NAME_PATTERN, Effort, GITHUB_SLUG_PATTERN, MODEL_PATTERN, NODE_NAME_PATTERN
 
+Weekday = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+
 
 class RuntimeLimits(BaseModel):
     agent_timeout_s: int = Field(1200, ge=30, le=86400)
@@ -53,6 +55,9 @@ class RuntimeSettings(BaseModel):
     shared_files: list[str] = Field(default_factory=list)
     #: files whose change makes the test map select everything (#255); globs, a name without `/` matches at any depth
     test_map_global_files: list[str] = Field(default_factory=lambda: list(DEFAULT_TEST_MAP_GLOBAL_FILES))
+    #: follow-up triage (docs/phase2.md): one cleanup ticket a week from the pending follow-ups, on this weekday
+    follow_up_cleanup: bool = True
+    follow_up_cleanup_day: Weekday = "mon"
 
 
 #: files whose change can change what any server test does: the test map then selects everything (#255). Test helpers
@@ -223,6 +228,10 @@ class RepoSettings(BaseModel):
     #: globs of files that make the test map select everything (docs/ci.md); empty = the defaults
     test_map_global_files: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
         default_factory=list, max_length=100)
+    #: the weekly follow-up cleanup ticket; None = the default, on
+    follow_up_cleanup: bool | None = None
+    #: the weekday of the cleanup ticket; None = the default, Monday
+    follow_up_cleanup_day: Weekday | None = None
 
 
 class RepoSettingsView(BaseModel):

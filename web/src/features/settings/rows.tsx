@@ -7,7 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { cn } from '@/lib/utils'
 import { controlCls, describedBy, NumberField, SettingRow, useFieldIds } from './fields'
 import { EFFORTS } from '@/lib/api/types'
-import { INHERIT, toDisplay, type FormErrors, type FormValues, type NumSpec } from './forms'
+import { INHERIT, toDisplay, WEEKDAYS, type FormErrors, type FormValues, type NumSpec } from './forms'
 import { CUSTOM_MODEL, MODEL_PRESETS } from './model'
 
 export function OverrideBadge({ overridden }: { overridden: boolean }) {
@@ -313,6 +313,46 @@ export function StackUmbrellasRow({ values, set }: { values: FormValues; set: (k
           </Select>
         </div>
         {overridden && <ResetButton label="stack umbrellas" onClick={() => set('stack_umbrellas', INHERIT)} />}
+      </div>
+    </SettingRow>
+  )
+}
+
+const CLEANUP_HELP = 'Once a week mifal opens one Backlog ticket from the small pending follow-ups: up to 12 effort-S items of one file or one category, highest impact first. It is not started. No new ticket while the last one is open.'
+
+/** Per-repo "Weekly cleanup ticket": Default (on) / On / Off, and the weekday it is opened on. */
+export function FollowUpCleanupRow({ values, set }: { values: FormValues; set: (k: string, v: string) => void }) {
+  const f = useFieldIds()
+  const value = values.follow_up_cleanup ?? INHERIT
+  const day = values.follow_up_cleanup_day ?? INHERIT
+  const items = [
+    { value: INHERIT, label: 'Default (on)' },
+    { value: 'on', label: 'On' },
+    { value: 'off', label: 'Off' },
+  ]
+  const days = [{ value: INHERIT, label: 'Default (Monday)' }, ...WEEKDAYS]
+  const overridden = value !== INHERIT || day !== INHERIT
+  const off = value === 'off'
+  return (
+    <SettingRow label="Weekly cleanup ticket" htmlFor={f.id} descId={f.descId} testId="row-follow-up-cleanup" badge={<OverrideBadge overridden={overridden} />} help={CLEANUP_HELP}>
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+        <Select value={value} items={items} onValueChange={(v) => set('follow_up_cleanup', v as string)}>
+          <SelectTrigger id={f.id} data-testid="settings-follow-up-cleanup" aria-describedby={describedBy(f.descId, true, false)} className={cn('w-full sm:w-44', controlCls)}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent alignItemWithTrigger={false}>
+            {items.map((m) => <SelectItem key={m.value} value={m.value} className="min-h-11 md:min-h-0">{m.label}</SelectItem>)}
+          </SelectContent>
+        </Select>
+        <Select value={day} items={days} disabled={off} onValueChange={(v) => set('follow_up_cleanup_day', v as string)}>
+          <SelectTrigger data-testid="settings-follow-up-cleanup-day" aria-label="Weekday" className={cn('w-full sm:w-44', controlCls)}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent alignItemWithTrigger={false}>
+            {days.map((m) => <SelectItem key={m.value} value={m.value} className="min-h-11 md:min-h-0">{m.label}</SelectItem>)}
+          </SelectContent>
+        </Select>
+        {overridden && <ResetButton label="weekly cleanup ticket" onClick={() => { set('follow_up_cleanup', INHERIT); set('follow_up_cleanup_day', INHERIT) }} />}
       </div>
     </SettingRow>
   )

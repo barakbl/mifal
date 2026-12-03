@@ -78,6 +78,8 @@ def effective_settings(global_: GlobalSettings, repo: RepoSettings, *, umbrellas
         worktree_keep_days=repo.worktree_keep_days if repo.worktree_keep_days is not None else 3,
         shared_files=list(dict.fromkeys(repo.shared_files)),
         test_map_global_files=list(dict.fromkeys(repo.test_map_global_files or DEFAULT_TEST_MAP_GLOBAL_FILES)),
+        follow_up_cleanup=repo.follow_up_cleanup if repo.follow_up_cleanup is not None else True,
+        follow_up_cleanup_day=repo.follow_up_cleanup_day or "mon",
     )
 
 

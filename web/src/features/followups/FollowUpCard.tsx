@@ -71,6 +71,7 @@ function Card({ item, repo, selected, locked, showTicket, onSelect, onClose, onC
           <ImpactBadge impact={item.impact} />
           {item.effort && <Badge variant="outline" title="Effort" aria-label={`Effort ${item.effort}`}>Effort {item.effort}</Badge>}
           {item.category && <Badge variant="secondary">{item.category}</Badge>}
+          {(item.seen ?? 1) > 1 && <Badge variant="outline" data-testid="seen-badge" title="Reported by several runs">seen ×{item.seen}</Badge>}
           {item.ranked_by === 'backfill' && (
             <span className="text-xs text-muted-foreground italic" data-testid="ranked-later" title="Ranked after the review, from the saved text">ranked later</span>
           )}

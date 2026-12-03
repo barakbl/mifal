@@ -17,6 +17,7 @@ from sqlalchemy import update as sa_update
 from sqlmodel import Session, col, select
 
 from .. import settings as settings_mod
+from .. import followup_triage
 from ..db import FollowUp, IssueRow
 from ..followups_chat import FollowUpsChatError, run_followups_chat
 from .. import features
@@ -35,6 +36,7 @@ from ..schemas import (
     FollowUpsChatResponse,
     FollowUpsTicketRequest,
     FollowUpView,
+    TriageSummary,
     LinkFollowUpsRequest,
     pr_url_from_issue,
 )
@@ -127,6 +129,7 @@ def _view(row: FollowUp, *, ticket_title: str | None = None, pr_url: str | None 
         impact=row.impact, effort=row.effort, category=row.category,  # type: ignore[arg-type]
         file=row.file, line=row.line, pr_number=row.pr_number, workflow_id=row.workflow_id,
         ranked_by=row.ranked_by, group_ticket=row.group_ticket,  # type: ignore[arg-type]
+        seen=row.seen or 1, closed_reason=row.closed_reason if row.closed_by == "triage" else None,
     )
 
 
@@ -197,14 +200,16 @@ def list_follow_ups(
     category: str | None = None,
     sort: Literal["rank", "newest"] = "newest",
     links: bool = False,
+    status: Literal["pending", "triaged"] = "pending",
 ) -> list[FollowUpView]:
     """The pending items, optionally filtered; `sort=rank` is impact, then effort, then newest (unranked last).
-    `links=1` also looks up each PR's head on the host for `file_url` (the grouped page asks; the flat list does not)."""
+    `status=triaged` lists the items triage closed (with the reason) instead. `links=1` also looks up each PR's head on the host for `file_url` (the grouped page asks; the flat list does not)."""
     with Session(ctx_of(request).engine) as s:
-        stmt = (
-            select(FollowUp).where(FollowUp.status == "pending")
-            .order_by(col(FollowUp.created_at).desc(), col(FollowUp.id).desc())
-        )
+        stmt = select(FollowUp).order_by(col(FollowUp.created_at).desc(), col(FollowUp.id).desc())
+        if status == "triaged":
+            stmt = stmt.where(FollowUp.status == "closed", FollowUp.closed_by == "triage")
+        else:
+            stmt = stmt.where(FollowUp.status == "pending")
         if impact:
             stmt = stmt.where(FollowUp.impact == impact)
         if reviewer:
@@ -215,6 +220,12 @@ def list_follow_ups(
         if sort == "rank":
             rows.sort(key=_rank_key)
         return _views(ctx_of(request), s, rows, heads=links)
+
+
+@router.get("/follow-ups/triage-summary")
+def triage_summary(request: Request) -> TriageSummary:
+    """What triage did in the last 7 days, and how many high-impact items are pending."""
+    return TriageSummary(**followup_triage.summary(ctx_of(request).engine))
 
 
 @router.post("/follow-ups/chat")
@@ -336,19 +347,7 @@ _GIT_TIMEOUT_S = 10
 _MAX_FILE_BYTES = 5_000_000
 
 
-def _resolve_ref(root: Path, base: str) -> str | None:
-    """`base` if it exists in the clone, else `origin/<base>`, else None."""
-    for ref in (base, f"origin/{base}"):
-        try:
-            ok = subprocess.run(
-                ["git", "-C", str(root), "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
-                capture_output=True, timeout=_GIT_TIMEOUT_S, stdin=subprocess.DEVNULL,
-            ).returncode == 0
-        except (OSError, subprocess.TimeoutExpired):
-            return None
-        if ok:
-            return ref
-    return None
+_resolve_ref = followup_triage.resolve_ref
 
 
 def _show(root: Path, ref: str, path: str) -> tuple[bool, bytes | None]:
@@ -425,6 +424,26 @@ def close_follow_up(follow_up_id: FollowUpParam, request: Request) -> FollowUpVi
         row = _pending(s, follow_up_id)
         row.status = "closed"
         s.add(row)
+        s.commit()
+        s.refresh(row)
+        return _view(row)
+
+
+@router.post("/follow-ups/{follow_up_id}/reopen")
+async def reopen_follow_up(follow_up_id: FollowUpParam, request: Request) -> FollowUpView:
+    """Puts an item triage closed back to pending. Triage does not close it again for what it already judged."""
+    ctx = ctx_of(request)
+    with Session(ctx.engine) as s:
+        row = s.get(FollowUp, follow_up_id)
+        if row is None:
+            raise HTTPException(404, f"follow-up {follow_up_id} not found")
+        if row.status != "closed" or row.closed_by != "triage":
+            raise HTTPException(409, f"follow-up {follow_up_id} was not closed by triage")
+        github = ctx.runtime.ports.github if ctx.runtime is not None else None
+        base = await asyncio.to_thread(base_branch_of, ctx.project, github)
+        ref = await asyncio.to_thread(_resolve_ref, ctx.project.root, base)
+        head = await asyncio.to_thread(followup_triage.head_of, ctx.project.root, ref) if ref else None
+        followup_triage.reopen(s, row, head)
         s.commit()
         s.refresh(row)
         return _view(row)

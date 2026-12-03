@@ -135,6 +135,10 @@ export interface RepoSettings {
   learn_from_runs: boolean | null
   /** umbrellas: null = inherit (on) */
   stack_umbrellas?: boolean | null
+  /** weekly follow-up cleanup ticket: null = inherit (on) */
+  follow_up_cleanup?: boolean | null
+  /** its weekday: null = inherit (Monday) */
+  follow_up_cleanup_day?: 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun' | null
   /** null = inherit (off) */
   labels_locked?: boolean | null
   /** "Local tests": null = inherit (everything) */

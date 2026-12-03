@@ -88,7 +88,7 @@ describe('RepoSettingsPage', () => {
     expect(repo).toBe('widgets')
     expect(body).toEqual({
       repo: null, base_branch: null, max_concurrent: null, default_model: null, default_effort: null,
-      limits: { ...none, agent_timeout_s: 2700 }, default_workflow: null, env_allow: [], learn_from_runs: null, stack_umbrellas: null,
+      limits: { ...none, agent_timeout_s: 2700 }, default_workflow: null, env_allow: [], learn_from_runs: null, stack_umbrellas: null, follow_up_cleanup: null, follow_up_cleanup_day: null,
       labels_locked: null, local_tests: null, worktree_keep_days: null, idle_poll_interval_s: null,
     })
   })
@@ -239,6 +239,25 @@ describe('Learn from runs (repo)', () => {
     await userEvent.click(screen.getByTestId('settings-save'))
     await waitFor(() => expect(m.saveRepoSettings).toHaveBeenCalled())
     expect((m.saveRepoSettings.mock.calls[0][1] as RepoSettings).learn_from_runs).toBe(false)
+  })
+})
+
+describe('Weekly follow-up cleanup (repo)', () => {
+  it('is on by default, has a weekday and both are saved', async () => {
+    m.saveRepoSettings.mockImplementation(async (_r: string, b: RepoSettings) => view(b))
+    renderPage()
+    const sw = await screen.findByTestId('settings-follow-up-cleanup')
+    expect(sw).toHaveTextContent('Default (on)')
+    expect(screen.getByTestId('settings-follow-up-cleanup-day')).toHaveTextContent('Default (Monday)')
+    await userEvent.click(screen.getByTestId('settings-follow-up-cleanup-day'))
+    await userEvent.click(await screen.findByRole('option', { name: 'Friday' }))
+    await userEvent.click(sw)
+    await userEvent.click(await screen.findByRole('option', { name: 'Off' }))
+    await userEvent.click(screen.getByTestId('settings-save'))
+    await waitFor(() => expect(m.saveRepoSettings).toHaveBeenCalled())
+    const saved = m.saveRepoSettings.mock.calls[0][1] as RepoSettings
+    expect(saved.follow_up_cleanup).toBe(false)
+    expect(saved.follow_up_cleanup_day).toBe('fri')
   })
 })
 
