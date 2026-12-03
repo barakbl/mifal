@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -49,7 +50,14 @@ class StubHub:
 
 def recovery(tmp_path: Path, populate):
     git, hub = StubGit(populate), StubHub()
-    rt = SimpleNamespace(paths=SimpleNamespace(worktree=lambda name: tmp_path / "wts" / name), git_lock=asyncio.Lock())
+    lock = asyncio.Lock()
+
+    @contextlib.asynccontextmanager
+    async def locked(holder):
+        async with lock:
+            yield
+
+    rt = SimpleNamespace(paths=SimpleNamespace(worktree=lambda name: tmp_path / "wts" / name), git_lock=lock, git=locked)
     stage = SimpleNamespace(engine=None, hub=hub, git=git, rt=rt, req=SimpleNamespace(number=1, pr=1))
     return merge_ci.CiRecovery(stage), git, hub
 

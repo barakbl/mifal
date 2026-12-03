@@ -48,6 +48,11 @@ covers the PR and the merge. The stage lives in `server/src/mifal/merge_stage.py
    worktree. While files are conflicted the Coder resolves them and stages them (at most 5 rounds over the whole
    rebase); mifal runs `rebase --continue`. The rounds are recorded as one step, Resolve conflict (Coder). If the conflict is still there after that, the rebase is aborted and the
    stage **fails** with the conflicted files (category `conflict`). A person resolves it by hand.
+   The rebase needs the runtime's git lock, which every git operation of the runtime shares. The lock is held only for
+   git, never for tests (a stacked PR's restack runs its tests outside it). A stage that waits for the lock for more than
+   about 30 seconds says so and names the holder: "Waiting for the git lock (restack of #333), 35s." Its step reads
+   "Rebasing ..." only once the rebase can start. While a restack or retarget of this very PR runs its tests in the
+   PR's worktree, the stage waits for it: "Waiting for the restack of this PR's tests (#333)."
 2. **Targeted tests**, only after a rebase. `runtime/targeted_tests.py` (`select_after_rebase`) picks the test files
    from three rules, for Python and for the web side (`*.test.ts` / `*.test.tsx`):
    1. the test files the PR itself adds or changes (`git diff origin/<base>...HEAD`, so the Coder's fix commits count);

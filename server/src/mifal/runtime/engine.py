@@ -278,6 +278,8 @@ class Runtime:
         self._workflow_error: str | None = None
         self._repo: str | None = None
         self._git_lock = asyncio.Lock()
+        #: who holds the git lock now (set by `git()`, for the merge stage's "Waiting for the git lock (...)")
+        self.git_holder: str | None = None
         self._bg: set[asyncio.Task[None]] = set()
         #: merge stages (`merge_stage.py`): issue number -> its task (None between queueing and spawning). Queued from
         #: the merge manager's worker thread, so guarded, and spawned on the runtime's own event loop
@@ -323,6 +325,16 @@ class Runtime:
     def git_lock(self) -> asyncio.Lock:
         """Serialises fetches and worktree changes of the shared repository (runs, explore, the hub, knowledge PRs)."""
         return self._git_lock
+
+    @contextlib.asynccontextmanager
+    async def git(self, holder: str) -> AsyncIterator[None]:
+        """Take the git lock and record `holder` while it is held (git work only: never run tests under it)."""
+        async with self._git_lock:
+            self.git_holder = holder
+            try:
+                yield
+            finally:
+                self.git_holder = None
 
     @property
     def is_owner(self) -> bool:
@@ -1848,7 +1860,7 @@ class Runtime:
                 gh = self.ports.github
                 base = (await asyncio.to_thread(gh.repo)).default_branch if gh is not None else "main"
             if not git_fetched:
-                async with self._git_lock:
+                async with self.git("re-verify check"):
                     await asyncio.to_thread(git.fetch, base)
             now = await asyncio.to_thread(
                 repo_profile.setup_fingerprint, git, f"origin/{base}", repo_profile.setup_globs(prof)

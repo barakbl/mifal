@@ -1360,3 +1360,41 @@ def test_without_a_usable_map_the_tests_step_keeps_the_import_rule(live, stage_e
     ran, detail = run_conflicting(live, stage_env, 351)
     assert ran == [f"{PYTEST} tests/test_feature.py tests/test_other.py"]
     assert "selected by the map" not in detail and "from this PR's own tests" in detail
+
+
+def test_a_stage_waiting_for_the_git_lock_names_the_holder(live, stage_env, monkeypatch):
+    monkeypatch.setattr(merge_stage, "GIT_LOCK_NOTICE_S", 0.1)
+    monkeypatch.setattr(merge_stage, "_GIT_LOCK_REFRESH_S", 0.1)
+    rt = ctx_of(live).runtime
+    loop = rt._loop
+    assert loop is not None
+    state: dict = {}
+
+    async def hold() -> None:
+        async with rt.git("restack of #333"):
+            state["held"].set()
+            await state["release"].wait()
+
+    async def start_holding() -> None:
+        state["held"], state["release"] = asyncio.Event(), asyncio.Event()
+        asyncio.ensure_future(hold())
+        await state["held"].wait()
+
+    asyncio.run_coroutine_threadsafe(start_holding(), loop).result(10)
+    conflicting_pr(live, 321)
+    set_resolver(live, Resolver("# demo\nresolved\n"))
+    try:
+        assert merge_started(live, 321) == {321: "merging"}
+        deadline = time.monotonic() + 15
+        while True:
+            steps = [s for s in stage(live, 321)["steps"] if s["name"] == "Rebase"]
+            if steps and "Waiting for the git lock (restack of #333)" in steps[0]["detail"]:
+                break
+            assert time.monotonic() < deadline, "the Rebase step never named the lock holder"
+            time.sleep(0.05)
+        assert "Rebasing" not in steps[0]["detail"]
+    finally:
+        loop.call_soon_threadsafe(state["release"].set)
+    wait_for_stages(live)
+    assert merge_manager.merge_states(ctx_of(live).engine)[321] == "merged"
+    assert rt.git_holder is None and not rt.git_lock.locked()

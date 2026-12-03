@@ -350,7 +350,7 @@ class VerifyRecovery:
         base = load_settings(self.rt.project).base_branch or (await asyncio.to_thread(gh.repo)).default_branch
         branch = f"mifal/revert-{info.sha[:7]}"
         worktree = self.paths.run_dir(record.ticket, record.seq) / "revert-worktree"
-        async with self.rt._git_lock:
+        async with self.rt.git("verify recovery"):
             try:
                 await asyncio.to_thread(git.fetch, base)
                 await asyncio.to_thread(git.create_branch_worktree, worktree, branch, f"origin/{base}")
