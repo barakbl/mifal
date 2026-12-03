@@ -706,7 +706,19 @@ def keeps_place(engine: Engine, number: int) -> bool:
     """The PR left the line to Fix (CI failed on its tests, failing tests or an unresolved conflict were sent to the
     Coder): it keeps its `merge_pos`, so after the fix it rejoins at its board position."""
     rec = stage_records(engine).get(number)
-    return bool(rec and rec.get("status") == "failed" and (rec.get("category") in LINE_FIX_CATEGORIES or rec.get("fix")))
+    return bool(rec and rec.get("status") == "failed" and not rec.get("rejoined")
+                and (rec.get("category") in LINE_FIX_CATEGORIES or rec.get("fix")))
+
+
+def line_rejoin(engine: Engine, number: int, run_seq: int) -> None:
+    """A newer run of the card succeeded after it was sent to Fix: the fix is done, so the card is back in the line at
+    its own position (`keeps_place` turns false) and shows in the line view while it waits for its turn."""
+    rec = stage_records(engine).get(number)
+    if rec is None or not keeps_place(engine, number):
+        return
+    if run_seq <= int(rec.get("run_seq") or 0):
+        return  # the Fix run has not finished: the PR is still out of the line
+    write_stage(engine, number, {**rec, "rejoined": True})
 
 
 def line_join(engine: Engine, number: int, base: str) -> float:
@@ -811,6 +823,7 @@ def run(
             if card_run is None or card_run.pr is None or card_run.status != "succeeded":
                 line_leave(engine, card.number)  # no PR or no finished run (a PR sent to Fix keeps its place)
                 continue
+            line_rejoin(engine, card.number, card_run.seq)  # the Fix run finished: back in the line view
             level = current_level(project, engine, card.number, card_run.seq, card_run.risk)  # no level: high
             stacked: int | None = None
             seen: dict[str, Any] = {}
