@@ -132,6 +132,12 @@ export interface BoardCard {
   merge_state?: MergeOutcomeKind | null
   /** merge stage: what it is doing, or why it failed (shown next to the merge badge) */
   merge_detail?: string | null
+  /** merge line: the step of the card's turn (queued, rebase, resolve, tests, fix, push, ci, merging, paused, stepped_aside, ...) and since when */
+  merge_step?: string | null
+  merge_step_started_at?: string | null
+  /** merge line: 1 = in turn; `merge_line_after` is the issue just ahead of it */
+  merge_line_pos?: number | null
+  merge_line_after?: number | null
   /** "Adds 34 s of tests": the PR adds more test time than the repo's budget (a warning; the merge is not blocked) */
   test_time_note?: string | null
   /** a failed stage's one-line summary (at most about 140 characters): what the card shows instead of the raw detail */
@@ -192,4 +198,6 @@ export interface Board {
   quarantine_overdue?: number
   /** The base branch's checks (null/absent until read, or with the merge manager off). */
   base_health?: BaseHealth | null
+  /** how long the last merge turns took (seconds, oldest first): the merge line's ETA */
+  merge_turn_seconds?: number[]
 }

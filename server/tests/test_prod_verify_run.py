@@ -13,7 +13,7 @@ from api_helpers import R, ctx_of, write_run
 from prod_helpers import calls, setup_prod
 from smoke_fake_service import TOKEN, FakeService
 from test_api_integration import live, wait_for  # noqa: F401  (fixture)
-from test_merge_manager import ME, board_card, fake, merge, merge_on, state_of, wait_for_stages  # noqa: F401
+from test_merge_manager import ME, board_card, fake, merge, merge_all, merge_on, state_of, wait_for_stages  # noqa: F401
 from test_merge_manager import seed as seed_row
 
 from mifal import prod_verify
@@ -194,10 +194,14 @@ def test_the_train_holds_the_next_pr_until_the_first_is_verified(live, prod):
     run = verify_run(live, 511)
     assert run.status == "waiting"
     assert verify_runs(live, 512) == []
+    assert ctx_of(live).runtime.line_holder("main") == 511  # the turn lasts until Verifying ends
 
     assert merge(live, 512) == {512: "train"}
     card = board_card(live, 512)
-    assert card["merge_state"] == "train" and card["merge_detail"] == "waiting for the train (#511 verifying)"
+    assert card["merge_state"] == "train" and card["merge_detail"] == "In line, #2, after #511"
+    assert card["merge_step"] == "queued" and card["merge_line_pos"] == 2 and card["merge_line_after"] == 511
+    held = board_card(live, 511)
+    assert held["merge_step"] == "deploy" and held["merge_line_pos"] == 1
     assert state_of(live, pr512) == "open"
 
     assert live.post(f"{R}/runs/511/{run.seq}/approve-deploy").status_code == 200
@@ -210,8 +214,8 @@ def test_the_train_ignores_a_repo_without_verify(live, prod):
     set_mode(live, "off")
     seed(live, 513, "low")
     seed(live, 514, "low")
-    out = merge(live)
-    assert out == {513: "merged", 514: "merged"}  # no train when nothing is verified
+    out = merge_all(live)
+    assert out == {513: "merged", 514: "merged"}  # one at a time, but nothing holds the turn after the merge
     assert prod_verify.open_verify_runs(ctx_of(live).runtime.index) == []
 
 
@@ -387,5 +391,4 @@ def test_the_tasks_own_verify_run_does_not_replace_its_merge_outcome(live, prod)
     assert merge(live, 521) == {521: "merged"}
     wait_for_stages(live)
     assert verify_run(live, 521).status == "waiting"
-    assert mm.train_hold(ctx_of(live).runtime, 521) is None
-    assert mm.train_hold(ctx_of(live).runtime, 522) == "waiting for the train (#521 verifying)"
+    assert ctx_of(live).runtime.line_holder("main") == 521  # its turn lasts until its verify run is over

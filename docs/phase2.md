@@ -289,7 +289,7 @@ issue or comment while the run goes, so the executor checks before it starts an 
 
 ### Tickets in flight and overlaps
 
-Two tickets that change the same code collide at the merge stage, after both are reviewed and green. So the planner
+Two tickets that change the same code collide at the merge stage, after both are reviewed and green. (The merge stage runs one PR at a time per repo and base branch, in the order of the merge line: docs/merge-stage.md.) So the planner
 sees the other tickets that are open (issue #206; code: `runtime/in_flight.py`):
 
 - **In flight section.** The planner brief gets `## In flight`: the repo's open mifal PRs (`list_prs`, files from

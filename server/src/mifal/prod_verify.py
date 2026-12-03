@@ -57,10 +57,6 @@ def verify_enabled(project: Project, engine: Engine, graph: WorkflowGraph | None
 
 
 def open_verify_runs(index: Any) -> list[RunRecord]:
-    """The repo's verify runs that are not over (the train waits for them), oldest first."""
+    """The repo's verify runs that are not over (the merge line holds the turn until they are over), oldest first."""
     runs = [r for r in [*index.active(), *index.waiting()] if r.kind == "verify" and is_active(r.status)]
     return sorted(runs, key=lambda r: (r.created_at, r.seq))
-
-
-def train_detail(blocker: RunRecord) -> str:
-    return f"waiting for the train (#{blocker.ticket} verifying)"

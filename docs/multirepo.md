@@ -53,7 +53,7 @@ Tables (separate metadata set from the per-repo DB — `db.HOME_TABLES` / `db.RE
   `load_settings` is unchanged.
 - Repo Settings → Merge (risk from the diff; the `risk_rules` setting, one per repo): `mode` (`off`, `observe` by default,
   `enforce`), an ordered `paths` list of `{glob, level}`, `medium_lines` (800) and `high_lines` (2000). `GET/PUT
-  /api/repos/{repo}/risk-rules`, `POST /api/repos/{repo}/risk-rules/preview`. See docs/merge-stage.md.
+  /api/repos/{repo}/risk-rules`, `POST /api/repos/{repo}/risk-rules/preview`. See docs/merge-stage.md. Merging is one PR at a time per repo and base branch (the merge line, shared by every board of the repo); repos do not share a line.
 - `settings.load_repo_settings(project) -> RepoSettings`, `save_repo_settings(project, RepoSettings)`.
 - API: `GET/PUT /api/settings` → `GlobalSettings`; `GET /api/repos/{repo}/settings` → `RepoSettingsView`
   `{overrides, effective}`; `PUT` takes `RepoSettings`, returns `RepoSettingsView`.

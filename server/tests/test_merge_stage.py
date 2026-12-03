@@ -12,7 +12,7 @@ from api_helpers import R, ctx_of
 from test_api_integration import live  # noqa: F401  (fixture)
 from test_merge_verified_sha import write_verified
 from test_merge_manager import (  # noqa: F401  (fixtures)
-    board_card, fake, merge, merge_manager, merge_on, merge_started, seed, state_of, wait_for_stages,
+    board_card, fake, merge, merge_all, merge_manager, merge_on, merge_started, seed, state_of, wait_for_stages,
 )
 
 from mifal import merge_stage
@@ -581,7 +581,7 @@ def test_a_real_rebase_conflict_keeps_its_own_wording(live, stage_env):
     assert any("the rebase could not resolve the merge conflict" in b for b in fake(live).comment_bodies(405))
 
 
-def test_two_stages_of_one_board_take_turns_and_the_second_rebases_once(live, moving, monkeypatch):
+def test_two_ready_prs_take_turns_and_the_second_rebases_once(live, moving, monkeypatch):
     prs = {406: clean_pr(live, 406), 407: clean_pr(live, 407)}
     landed: list[int] = []
     original = merge_manager._decide
@@ -609,18 +609,24 @@ def test_two_stages_of_one_board_take_turns_and_the_second_rebases_once(live, mo
 
     monkeypatch.setattr(merge_stage.MergeStage, "_rebase_and_verify", rebase)
 
-    assert merge(live) == {406: "merged", 407: "merged"}
+    assert merge_all(live) == {406: "merged", 407: "merged"}
 
-    assert active["max"] == 1
+    assert active["max"] == 1  # one PR at a time: the second starts only after the first merged
     second = 407 if landed[0] == 406 else 406
-    assert len([n for n in step_names(live, second) if n.startswith("Rebase (")]) == 1
+    assert len([n for n in step_names(live, second) if n.startswith("Rebase")]) == 1  # it starts on the moved main
     assert not [n for n in step_names(live, landed[0]) if n.startswith("Rebase (")]
 
 
-def test_the_merge_lock_is_per_board_and_per_runtime(live):
+def test_the_turn_is_per_base_branch_and_per_runtime(live):
     rt = ctx_of(live).runtime
-    assert rt.merge_lock("default") is rt.merge_lock("default")
-    assert rt.merge_lock("default") is not rt.merge_lock("other")
+    assert rt.line_holder("main") is None
+    rt.line_holders["main"] = 5
+    assert rt.line_holder("main") == 5 and rt.line_holder("release") is None
+    rt.release_turn("main", 6)  # not the holder: nothing changes
+    assert rt.line_holder("main") == 5
+    rt.release_turn("main", 5)
+    rt.release_turn("main", 5)  # idempotent
+    assert rt.line_holder("main") is None
 
 
 def test_a_pr_that_turns_behind_between_the_poll_and_the_decision_is_rebased_again(live, moving):
@@ -722,22 +728,23 @@ def test_a_base_that_moves_during_the_wait_sends_the_stage_back_to_rebase_withou
 
 def test_the_base_is_checked_again_right_before_the_merge_call(live, stage_env, monkeypatch):
     pr = clean_pr(live, 505)
-    original, landed = merge_stage.MergeStage._take_turn, []
+    original, landed, calls = merge_stage.MergeStage._turned_off, [], []
 
-    async def take_turn(self):
-        await original(self)
-        if not landed:  # the base moves after the stage's last poll, while it waited for its turn
+    def turned_off(self):
+        calls.append(1)
+        if len(calls) == 2 and not landed:  # the base moves after the stage's poll, before its merge call
             landed.append(1)
             land_on_main(live, "another change (#495)")
+        return original(self)
 
-    monkeypatch.setattr(merge_stage.MergeStage, "_take_turn", take_turn)
+    monkeypatch.setattr(merge_stage.MergeStage, "_turned_off", turned_off)
 
     assert merge(live, 505) == {505: "merged"}
 
     assert "Rebase (2): main moved, #495 merged" in step_names(live, 505) and state_of(live, pr) == "merged"
 
 
-def test_two_ready_prs_converge_each_updated_once_for_the_other_and_the_second_waits_for_the_first(
+def test_two_ready_prs_merge_in_line_the_second_starts_on_the_moved_base(
         live, stage_env, monkeypatch):
     monkeypatch.setattr(merge_stage, "MAX_REREBASES", 0)
     prs = {506: clean_pr(live, 506), 507: clean_pr(live, 507)}
@@ -763,15 +770,16 @@ def test_two_ready_prs_converge_each_updated_once_for_the_other_and_the_second_w
 
     monkeypatch.setattr(merge_stage.MergeStage, "_step", step)
 
-    assert merge(live) == {506: "merged", 507: "merged"}
+    assert merge_all(live) == {506: "merged", 507: "merged"}
 
     first = landed[0]
     second = 507 if first == 506 else 506
     assert [n for n in step_names(live, first) if n.startswith("Rebase")] == ["Rebase"]
-    assert [n for n in step_names(live, second) if n.startswith("Rebase")] == [
-        "Rebase", f"Rebase (2): main moved, #{prs[first]} merged"]  # one update for the one PR that merged before it
-    assert any(d == f"Waiting for #{prs[first]} to merge first." for d in details)
-    assert ctx_of(live).runtime.merge_holders == {} and not ctx_of(live).runtime.merge_lock("default").locked()
+    # nothing else of the line merged during the second turn: one rebase, no re-rebase and no waiting for the first
+    assert len([n for n in step_names(live, second) if n.startswith("Rebase")]) == 1
+    assert not any(n.startswith("Rebase (") for n in step_names(live, second))
+    assert not any(d.startswith("Waiting for #") for d in details)
+    assert ctx_of(live).runtime.line_holders == {}
 
 
 # ---- fix rounds after a rebase that brought in new base commits (#204) ------------------------------------------
@@ -835,7 +843,7 @@ def shell_exits(monkeypatch, exits: list[int]) -> list[str]:
 
 def test_a_test_failing_after_a_rebase_gets_a_fix_round_and_withdraws_the_mark(live, moving, stage_env, monkeypatch):
     _, _, pushes = stage_env
-    ran = shell_exits(monkeypatch, [1, 0])
+    ran = shell_exits(monkeypatch, [1, 1, 0])
     pr, merged = landed_pr(live, 410, "medium")
     engine = ctx_of(live).engine
     merge_manager._write_mark(engine, 410, {"pr": pr, "sha": fake(live).get_pr(pr).head_sha, "run": 1})
@@ -846,7 +854,7 @@ def test_a_test_failing_after_a_rebase_gets_a_fix_round_and_withdraws_the_mark(l
 
     names = step_names(live, 410)
     assert names[:5] == ["Rebase", "Tests", "Fix after rebase (Coder)", "Push", "Review"]
-    assert len(ran) == 2 and len(fixer.requests) == 1
+    assert len(ran) == 3 and len(fixer.requests) == 1
     assert pushes == [("mifal/issue-410", True)]
     assert merge_manager.review_marks(engine).get(410) is None
     steps = {s["name"]: s for s in stage(live, 410)["steps"]}
@@ -860,7 +868,7 @@ def test_a_test_failing_after_a_rebase_gets_a_fix_round_and_withdraws_the_mark(l
 
 
 def test_the_fix_brief_has_the_merged_pr_its_criteria_the_shared_diff_and_the_rule(live, moving, stage_env, monkeypatch):
-    shell_exits(monkeypatch, [1, 0])
+    shell_exits(monkeypatch, [1, 1, 0])
     _, merged = landed_pr(live, 411)
     fixer = Fixer()
     set_resolver(live, fixer)
@@ -878,7 +886,7 @@ def test_the_fix_brief_has_the_merged_pr_its_criteria_the_shared_diff_and_the_ru
 
 def test_two_failed_fix_rounds_fail_the_stage_and_name_the_merged_pr(live, moving, stage_env, monkeypatch):
     _, _, pushes = stage_env
-    ran = shell_exits(monkeypatch, [1, 1, 1])
+    ran = shell_exits(monkeypatch, [1, 1, 1, 1])
     pr, merged = landed_pr(live, 412)
     fixer = Fixer()
     set_resolver(live, fixer)
@@ -887,7 +895,7 @@ def test_two_failed_fix_rounds_fail_the_stage_and_name_the_merged_pr(live, movin
 
     rec = stage(live, 412)
     assert rec["category"] == "tests" and f"Tests from #{merged} fail after the rebase" in rec["detail"]
-    assert len(fixer.requests) == 2 and len(ran) == 3 and pushes == []
+    assert len(fixer.requests) == 2 and len(ran) == 4 and pushes == []
     assert any(f"Tests from #{merged} fail after the rebase" in b for b in fake(live).comment_bodies(412))
     assert [s["status"] for s in rec["steps"] if s["name"] == "Fix after rebase (Coder)"] == ["failed"]
     wt = ctx_of(live).runtime.paths.worktree("412")
@@ -923,7 +931,7 @@ def commit_on_main(live, rel: str, text: str, message: str) -> None:
 def test_a_test_that_arrived_with_the_base_commits_is_run_and_its_failure_starts_a_fix_round(
         live, moving, stage_env, monkeypatch):
     """The #198 shape: the PR and a merged ticket changed the same function; the merged ticket's test fails on the PR."""
-    ran = shell_exits(monkeypatch, [1, 0])
+    ran = shell_exits(monkeypatch, [1, 1, 0])
     pr, merged = landed_pr(live, 414)
     commit_on_main(live, "tests/test_shared_guard.py",
                    "import shared\n\n\ndef test_bottom():\n    assert shared.BOTTOM\n", f"the merged tests (#{merged})")
@@ -932,7 +940,7 @@ def test_a_test_that_arrived_with_the_base_commits_is_run_and_its_failure_starts
 
     merge(live, 414)
 
-    assert len(ran) == 2 and "tests/test_shared_guard.py" in ran[0] and "tests/test_feat414.py" in ran[0]
+    assert len(ran) == 3 and "tests/test_shared_guard.py" in ran[0] and "tests/test_feat414.py" in ran[0]
     assert len(fixer.requests) == 1
     tests_step = next(s for s in stage(live, 414)["steps"] if s["name"] == "Tests")
     assert "1 from this PR's own tests, 1 from the base commits" in tests_step["detail"]
@@ -1170,7 +1178,7 @@ def test_a_restart_during_the_tests_after_a_coder_conflict_round_is_retried(live
 
 def test_a_restart_after_a_fix_commit_is_retried_and_the_fix_head_is_the_one_dropped(live, moving, stage_env, monkeypatch):
     _, _, pushes = stage_env
-    restart_in_tests(live, monkeypatch, [1, "stop"])  # the tests fail, the Coder fixes, the server stops in the re-run
+    restart_in_tests(live, monkeypatch, [1, 1, "stop"])  # the tests fail, the Coder fixes, the server stops in the re-run
     pr, _ = landed_pr(live, 422)
     set_resolver(live, Fixer())
 
@@ -1284,7 +1292,7 @@ def diff_risk_of(live, number: int):
 
 
 def test_a_push_with_coder_changes_scores_the_diff_of_the_new_head_again(live, moving, stage_env, monkeypatch):
-    shell_exits(monkeypatch, [1, 0])
+    shell_exits(monkeypatch, [1, 1, 0])
     pr, _ = landed_pr(live, 411, "medium")
     write_verified(live, 411, fake(live).get_pr(pr).head_sha)
     assert diff_risk_of(live, 411) is None
