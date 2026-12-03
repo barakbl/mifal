@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from sqlalchemy import Engine, func, or_
 from sqlmodel import Session, col, delete, select
 
-from .states import LIVE, QUEUED_OR_RUNNING
+from .states import LISTED_ACTIVE, LIVE, QUEUED_OR_RUNNING
 from ..config import Project
 from ..db import RunRow, utcnow
 from ..ids import entry_id
@@ -337,7 +337,7 @@ class RunIndex:
         """Runs that are queued, running or waiting (for an answer)."""
         with Session(self.engine) as s:
             return int(s.exec(
-                select(func.count()).select_from(RunRow).where(col(RunRow.status).in_(("queued", "running", "waiting")))
+                select(func.count()).select_from(RunRow).where(col(RunRow.status).in_(LISTED_ACTIVE))
             ).one())
 
     def has_open_pr(self) -> bool:
