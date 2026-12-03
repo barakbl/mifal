@@ -139,6 +139,18 @@ describe('Prod verify board', () => {
     expect(held.getByTestId('merge-state-70')).toHaveTextContent(MERGE_OUTCOME.train.label)
   })
 
+  it('a PR that adds too much test time shows "Adds 34 s of tests" on its card; one under the budget shows nothing', async () => {
+    const base = prodBoard()
+    const run70 = base.cards.find((c) => c.number === 70)?.run
+    const cards = [
+      card(70, 'done', { title: 'Slow tests', run: run70, merge_state: 'merged', test_time_note: 'Adds 34 s of tests' }),
+      card(71, 'done', { title: 'Fast tests', run: run70, merge_state: 'merged' }),
+    ]
+    setup({ ...base, cards })
+    expect(await within(await screen.findByTestId('card-70')).findByTestId('test-time-70')).toHaveTextContent('Adds 34 s of tests')
+    expect(within(screen.getByTestId('card-71')).queryByTestId('test-time-71')).not.toBeInTheDocument()
+  })
+
   it('Ask mode: Approve deploy on the card calls the API once', async () => {
     setup(prodBoard())
     const block = within(await screen.findByTestId('verify-71'))

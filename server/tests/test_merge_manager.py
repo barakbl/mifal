@@ -137,7 +137,7 @@ def test_default_rules_and_validation(live):
     assert live.get(f"{R}/workflows/default/merge-rules").json() == {
         "method": "squash", "levels": {"low": "auto", "medium": "review", "high": "review"}, "auto_authors": [ME],
         "wait_for_checks": False, "auto_ci_recovery": True, "require_up_to_date": True,
-        "checks_max_wait_min": 60, "required_checks": ["test"]}
+        "checks_max_wait_min": 60, "required_checks": ["test"], "test_time_budget_s": 20}
     r = live.put(f"{R}/workflows/default/merge-rules", json={"method": "rebase", "levels": {"medium": "auto"}})
     assert r.status_code == 200
     assert r.json()["levels"] == {"low": "auto", "medium": "auto", "high": "review"}

@@ -67,6 +67,34 @@ Required check names must match the job names. GitHub only offers a check for
 selection after it has run once, so run the script after the first CI run.
 Branch protection may be unavailable on private repos on a free plan.
 
+## Test time (server)
+
+mifal watches how long the server tests take, because nothing else does: the suite got 3.3 times slower in a week
+without anyone deciding it. The source is the JUnit file CI already uploads (`server-junit`, the same artifact the
+merge stage reads for flakes); it has the time of every test, so the numbers do not depend on how CI splits the tests
+into shards.
+
+- **Recording** (`test_time.py`, `base_health.py`). The merge manager already reads the checks of the base branch's head
+  on every tick. Once that run has finished (green or red), mifal downloads `server-junit` and stores the time of each
+  test file (the sum of its tests; a retried test counts its last attempt) in the repo database, per commit, **once per
+  commit**. Rows are kept for 90 days. The time of each single test is kept for the newest commit only. A repo with no
+  `server-junit` artifact, or an unreadable one, stores nothing and nothing fails.
+- **The Test time panel** on the repo's Logs page (see `flaky-tests.md`): the suite's total over time, the ten slowest
+  test files, the ten that grew most against the commit a week earlier, and the **Run tests** check's last real duration
+  next to its timeout (amber when the timeout is 10 times the duration or more, so a timeout that is far too large is
+  visible). With no CI data the panel shows an empty state. `GET /api/repos/<repo>/test-time` serves it.
+- **A warning on a PR** (merge stage). When the stage reads the PR's `server-junit` it compares it with the newest
+  recorded base commit. The PR is flagged when it **adds more than the budget** to the suite's total, or when **one new
+  test takes more than 5 s**. The budget is the board merge rule `test_time_budget_s` (default 20 s, 1 to 3600; the
+  merge rules form: Test time a PR may add). Added time is the sum, over the files in the PR's report, of the PR's time
+  minus the base's (a new file adds all of its time); a file missing from the PR's report, such as a skipped shard, never
+  subtracts. A new test is one the base's per-test times do not list. A PR that touches only `web/` has no server report
+  and gets no warning.
+- **What the warning does.** One comment on the PR per head, starting with `<!-- mifal:test-time:<head7> -->`, naming
+  the slow tests, the added seconds and the budget; and the line "Adds 34 s of tests" in the Merge section of the run
+  page and on the board card. **The merge is never blocked**, and a failed comment or an unreadable report changes
+  nothing. A PR under both limits gets neither.
+
 ## Test speed (server)
 
 The server suite is slow because of process creation and per-test set-up, not a few slow tests. These switches cut it

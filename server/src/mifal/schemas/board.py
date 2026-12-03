@@ -119,6 +119,8 @@ class BoardCard(BaseModel):
     merge_state: MergeOutcomeKind | None = None
     #: why the merge stage failed or what it is doing (the stage record's detail); None when there is no stage record
     merge_detail: str | None = None
+    #: "Adds 34 s of tests": the test time the PR adds over the repo's budget (docs/ci.md); None when it did not warn
+    test_time_note: str | None = None
     #: a failed stage's one-line summary (<= 140 chars, docs/merge-stage.md); None when the stage has not failed
     merge_summary: str | None = None
     #: the run that owns the card's merge stage (a failed card opens it at its Merge section)

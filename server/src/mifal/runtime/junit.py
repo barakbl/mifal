@@ -101,3 +101,30 @@ def excerpt(text: str, cap: int = EXCERPT_CAP) -> str:
     if len(raw) <= cap:
         return text
     return "…" + raw[-(cap - 3):].decode("utf-8", errors="ignore")
+
+
+@dataclass(frozen=True)
+class CaseTime:
+    nodeid: str
+    seconds: float
+
+
+def parse_times(xml: str | bytes) -> list[CaseTime]:
+    """The time of each test in a JUnit report, in report order. A retried test is listed once, with its last attempt's
+    time (summing the attempts would inflate it). A missing or bad `time` is 0. Raises ValueError on a report that is
+    not XML."""
+    try:
+        root = ET.fromstring(xml)
+    except ET.ParseError as exc:
+        raise ValueError(f"not a JUnit report: {exc}") from exc
+    times: dict[str, float] = {}
+    for case in root.iter("testcase"):
+        tid = nodeid(case.get("classname") or "", case.get("name") or "", case.get("file") or "")
+        if not tid:
+            continue
+        try:
+            seconds = max(0.0, float(case.get("time") or 0))
+        except ValueError:
+            seconds = 0.0
+        times[tid] = seconds if seconds == seconds else 0.0  # NaN -> 0; dict keeps first-seen order
+    return [CaseTime(t, s) for t, s in times.items()]

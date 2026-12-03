@@ -176,6 +176,7 @@ class MergeStage:
         self._own_from = self._own_branch = ""  # what the current rebase started from (see _record_own)
         self.rebasing = False  # a rebase is in progress in the worktree (to abort it when cancelled)
         self.ci: dict[str, Any] | None = None  # the failing tests of the CI run: ids, job, run URL, log excerpt, triage
+        self.test_time: dict[str, Any] | None = None  # the test time the PR adds over the budget (merge_ci._test_time)
         self.rerun_at: float | None = None  # when the failed jobs were last rerun (monotonic)
         self.recovery: merge_ci.CiRecovery | None = None
         self.gh_fails = 0  # GitHub errors in a row inside the wait
@@ -193,7 +194,8 @@ class MergeStage:
             **previous, "status": status, "pr": self.req.pr, "head": self.req.head, "detail": detail or
             previous.get("detail", ""), "category": category, "steps": self.steps, "cost_usd": round(self.cost_usd, 4),
             "finished_at": now_iso() if status != "running" else None, "n": self.n,
-            "run_seq": self.req.run_seq, **({"ci": self.ci} if self.ci is not None else {}), "cause": None, "waiting": False,
+            "run_seq": self.req.run_seq, **({"ci": self.ci} if self.ci is not None else {}),
+            **({"test_time": self.test_time} if self.test_time is not None else {}), "cause": None, "waiting": False,
             "summary": None, **self.extra,
         }
         mm.write_stage(self.engine, self.req.number, record)

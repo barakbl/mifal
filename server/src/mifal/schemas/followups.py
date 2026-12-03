@@ -93,3 +93,41 @@ class FlakyTestView(BaseModel):
     fix_ticket: int | None = None
     quarantine_passes: int = 0  # quarantine runs in a row that passed
     occurrences: list[FlakyOccurrence] = Field(default_factory=list)  # the last 10
+
+
+class TestTimePoint(BaseModel):
+    __test__ = False  # not a pytest class
+
+    sha: str
+    short_sha: str
+    at: str
+    seconds: float
+
+
+class TestTimeFile(BaseModel):
+    __test__ = False  # not a pytest class
+
+    file: str
+    seconds: float
+    delta_s: float | None = None  # growth against the commit a week earlier (only in `growth`)
+
+
+class TestTimeCheck(BaseModel):
+    """The "Run tests" check's last real duration next to its timeout (#256)."""
+
+    __test__ = False  # not a pytest class
+
+    name: str
+    duration_s: float
+    timeout_s: int
+
+
+class TestTimeView(BaseModel):
+    """The Test time panel of the Logs page (docs/ci.md): empty lists mean no CI data yet."""
+
+    __test__ = False  # not a pytest class
+
+    totals: list[TestTimePoint] = Field(default_factory=list)  # oldest first, 90 days
+    slowest: list[TestTimeFile] = Field(default_factory=list)  # ten, newest commit
+    growth: list[TestTimeFile] = Field(default_factory=list)  # ten, grew most in 7 days
+    check: TestTimeCheck | None = None

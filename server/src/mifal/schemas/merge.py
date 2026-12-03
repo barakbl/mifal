@@ -44,6 +44,9 @@ class MergeRules(BaseModel):
     #: checks that must be present and green on the head before a merge (docs/merge-stage.md). Enforced only for names
     #: the base branch's head also has, so a repo whose CI job is named otherwise is not blocked
     required_checks: list[str] = Field(default_factory=lambda: ["test"], max_length=20)
+    #: a PR that adds more than this many seconds to the suite's test time gets one warning comment per head and "Adds N s
+    #: of tests" on the run page; the merge is never blocked (docs/ci.md)
+    test_time_budget_s: int = Field(20, ge=1, le=3600)
 
     @field_validator("required_checks")
     @classmethod
@@ -127,6 +130,14 @@ class MergeStageCi(BaseModel):
     triage: str = ""  # "reran the failed jobs (1 of 1)", "sent back to the Coder", "failed on tests this PR does not touch"
 
 
+class MergeStageTestTime(BaseModel):
+    """The test time a PR adds (#256): what the run page and the card show as "Adds 34 s of tests"."""
+
+    added_s: float
+    budget_s: int
+    slow: list[str] = Field(default_factory=list)  # new tests over 5 s
+
+
 class MergeStageRecord(BaseModel):
     """One merge stage of a task, kept as `merge/stages/<n>.json` (docs/merge-stage.md)."""
 
@@ -144,6 +155,7 @@ class MergeStageRecord(BaseModel):
     steps: list[MergeStageStep] = Field(default_factory=list)
     resolve_dirs: list[str] = Field(default_factory=list)  # `merge/resolve-<k>`, relative to the ticket directory
     ci: MergeStageCi | None = None
+    test_time: MergeStageTestTime | None = None
     waiting: bool = False  # timed out with the checks still running: the card shows Waiting for CI, not Merge failed
     cause: str | None = None  # "github": GitHub did not answer (the tick retries it once)
     summary: str | None = None  # the one-line summary of a failed stage (merge_summary.py)

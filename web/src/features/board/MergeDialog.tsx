@@ -11,6 +11,8 @@ import { MERGE_OUTCOME, MERGE_TONE, mergeCandidates, useMergeRules, useRunMerge,
 
 const MIN_WAIT = 5
 const MAX_WAIT = 240
+const MAX_BUDGET = 3600
+const validBudget = (v: string) => /^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= MAX_BUDGET
 const validWait = (v: string) => /^\d+$/.test(v) && Number(v) >= MIN_WAIT && Number(v) <= MAX_WAIT
 
 const LEVELS: { id: RiskLevel; label: string }[] = [
@@ -160,6 +162,7 @@ export function MergeDialog({
   const run = useRunMerge(workflow)
   const [draft, setDraft] = useState<MergeRules | null>(null)
   const [result, setResult] = useState<MergeRunResult | null>(null)
+  const [budgetText, setBudgetText] = useState<string | null>(null)  // the budget field while it is typed
   const [waitText, setWaitText] = useState<string | null>(null)  // the field while it is typed (may be out of range)
 
   useEffect(() => {
@@ -307,6 +310,32 @@ export function MergeDialog({
             {waitText !== null && !validWait(waitText) && (
               <p id="rule-max-wait-hint" role="alert" className="text-xs text-status-fail-text">Enter {MIN_WAIT} to {MAX_WAIT}.</p>
             )}
+            <div className="flex flex-wrap items-center justify-between gap-2 max-sm:flex-col max-sm:items-stretch">
+              <label htmlFor="rule-test-budget" className="text-sm">Test time a PR may add (seconds)</label>
+              <Input
+                id="rule-test-budget"
+                data-testid="rule-test-budget"
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={MAX_BUDGET}
+                value={budgetText ?? String(current?.test_time_budget_s ?? 20)}
+                aria-invalid={budgetText !== null && !validBudget(budgetText) ? true : undefined}
+                aria-describedby={budgetText !== null && !validBudget(budgetText) ? 'rule-test-budget-hint' : undefined}
+                onChange={(e) => {
+                  setBudgetText(e.target.value)
+                  if (validBudget(e.target.value)) change({ test_time_budget_s: Number(e.target.value) })
+                }}
+                onBlur={() => setBudgetText(null)}
+                className="h-8 w-24 max-sm:h-11 max-sm:w-full"
+              />
+            </div>
+            {budgetText !== null && !validBudget(budgetText) && (
+              <p id="rule-test-budget-hint" role="alert" className="text-xs text-status-fail-text">Enter 1 to {MAX_BUDGET}.</p>
+            )}
+            <p className="text-xs text-muted-foreground" data-testid="test-budget-note">
+              A PR that adds more than this to the suite's test time, or a new test over 5 s, gets one comment per commit and “Adds N s of tests” on its card. A warning only: the merge is never blocked.
+            </p>
             <p className="text-xs text-muted-foreground" data-testid="ci-recovery-note">
               On: when the required checks fail and no test failed, the failed jobs run once more; when a test the PR touches fails even after its retry, the Coder gets one try per commit. Off: the stage just fails.
             </p>

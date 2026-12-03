@@ -61,6 +61,13 @@ function Stage({ ticket, seq, stage }: { ticket: string; seq: number; stage: Mer
         <span className="text-xs text-muted-foreground tabular-nums">{clock(stage.started_at)} · {span(stage.started_at, stage.finished_at)}</span>
         <span className="ml-auto text-xs tabular-nums" title={`${formatTokens(t.input + t.output + t.cache_read + t.cache_write)} tokens`}>{formatCost(stage.cost_usd)}</span>
       </div>
+      {stage.test_time && (
+        <p data-testid="merge-test-time" className="mt-1.5 text-xs text-status-warn-text break-words">
+          <span className="font-medium">Adds {Math.max(0, Math.round(stage.test_time.added_s))} s of tests</span>
+          {' '}(budget {stage.test_time.budget_s} s; the merge is not blocked)
+          {stage.test_time.slow.length > 0 && <> · new slow tests: <span className="font-mono">{stage.test_time.slow.join(', ')}</span></>}
+        </p>
+      )}
       {stage.status === 'failed' && stage.summary && <p data-testid="merge-summary" className="mt-1.5 text-xs font-medium text-status-fail-text break-words">{stage.summary}</p>}
       {stage.status === 'failed' && stage.detail && (
         <pre data-testid="merge-detail" className="mt-1.5 max-h-60 overflow-auto rounded-md bg-status-fail/8 p-2 font-mono text-xs whitespace-pre-wrap break-words text-status-fail-text">{stage.detail}</pre>

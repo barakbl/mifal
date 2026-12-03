@@ -49,12 +49,12 @@ from .dashboard import (
     DashKpis, DashLane, DashLive, DashPr, DashRun, DashStep, DashWorkflow, DashboardResponse,
 )
 from .followups import (
-    CreateFollowUpTicketRequest, FixedFollowUp, FlakyOccurrence, FlakyTestView, FollowUpIds,
+    CreateFollowUpTicketRequest, FixedFollowUp, FlakyOccurrence, FlakyTestView, TestTimeCheck, TestTimeFile, TestTimePoint, TestTimeView, FollowUpIds,
     FollowUpStatus, FollowUpView, FollowUpsTicketRequest, LinkFollowUpsRequest,
 )
 from .merge import (
     BaseHealth, BaseHealthOverride, MergeMethod, MergeOutcome, MergeOutcomeKind, MergeRequest,
-    MergeRule, MergeRules, MergeRunResult, MergeStageCi, MergeStageRecord, MergeStageStep,
+    MergeRule, MergeRules, MergeRunResult, MergeStageCi, MergeStageRecord, MergeStageStep, MergeStageTestTime,
     ReviewedRequest,
 )
 from .risk import (
@@ -146,7 +146,7 @@ __all__ = [
     "ERROR_REASONS", "Effort", "EndNode", "EnvCandidate", "EnvVarNote", "ExpectedCard",
     "ExploreRequest", "ExploreResult", "ExplorerOutput", "FOLLOW_UP_CATEGORY_MAX",
     "FailureCategory", "FeedbackRef", "Finding", "FindingCounts", "FindingSeverity",
-    "FixedFollowUp", "FlakyOccurrence", "FlakyTestView", "FollowUpDraft", "FollowUpEffort",
+    "FixedFollowUp", "FlakyOccurrence", "FlakyTestView", "TestTimeCheck", "TestTimeFile", "TestTimePoint", "TestTimeView", "FollowUpDraft", "FollowUpEffort",
     "FollowUpFixed", "FollowUpIds", "FollowUpImpact", "FollowUpPick", "FollowUpStatus",
     "FollowUpView", "FollowUpsChatRequest", "FollowUpsChatResponse", "FollowUpsTicketRequest",
     "GITHUB_SLUG_PATTERN", "GRILL_QUESTIONS", "GitHubLogin", "GlobalSettings", "GrillAnswer",
@@ -157,7 +157,7 @@ __all__ = [
     "LearningStats", "LearningTrigger", "LinkFollowUpsRequest", "MAX_BATCH_TASKS",
     "MAX_NEW_ISSUE_BODY", "MAX_NEW_ISSUE_TITLE", "MAX_PLANNER_QUESTIONS", "MAX_SKILL_BUDGET_USD",
     "MODEL_PATTERN", "MemoryType", "MergeMethod", "MergeOutcome", "MergeOutcomeKind",
-    "MergeRequest", "MergeRule", "MergeRules", "MergeRunResult", "MergeStageCi", "MergeStageRecord",
+    "MergeRequest", "MergeRule", "MergeRules", "MergeRunResult", "MergeStageCi", "MergeStageTestTime", "MergeStageRecord",
     "MergeStageStep", "MoveIssueRequest", "NODE_NAME_PATTERN", "NODE_OUTCOMES", "NewTask",
     "NodeType", "OpenTicketAction", "Outcome", "Overlap", "OverlapKind", "PHASE2_DEFAULTS",
     "PROD_RELEASE_PATTERN", "PROD_SHA_PATTERN", "PathCompletion", "PathEntry", "PathInspection",

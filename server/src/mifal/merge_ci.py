@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 
-from . import flaky, quarantine_edit
+from . import flaky, quarantine_edit, test_time
 from . import merge_manager as mm
 from .runtime import junit, targeted_tests
 from .runtime.ports import GhCheck, GhPr, GitError, GitHubError
@@ -71,7 +71,7 @@ def _state(engine: Any, number: int, head: str) -> dict[str, Any]:
     raw = mm.get_setting(engine, STATE_KEY, {})
     st = raw.get(str(number)) if isinstance(raw, dict) else None
     if not isinstance(st, dict) or st.get("head") != head:
-        return {"head": head, "rerun": 0, "feedback": 0, "failed": {}, "commented": False}
+        return {"head": head, "rerun": 0, "feedback": 0, "failed": {}, "commented": False, "warned_time": False}
     return st
 
 
@@ -156,11 +156,37 @@ class CiRecovery:
             for test_id, source, both in flakes:
                 await self._flake(test_id, head, scan.run_url, source, both, str((st.get("excerpts") or {}).get(test_id, "")))
             await self._quarantine_results(scan.run_id, head)
+            await self._test_time(head, report)
         except GitHubError as exc:
             log.warning("merge: could not read the CI report of %s: %s", head[:7], exc)
         except Exception:  # noqa: BLE001 - the registry must never turn a red or green run into a crashed stage
             log.exception("merge: could not process the CI report of %s", head[:7])
         return scan
+
+    async def _test_time(self, head: str, report: str | None) -> None:
+        """Compare the PR's test times with the base's. Over the budget, or a new test over 5 s: one comment per head and
+        `stage.test_time` for the run page and the card. A warning only; never raises."""
+        if report is None:
+            return
+        try:
+            results = junit.parse_times(report)
+            ref = await asyncio.to_thread(test_time.base, self.engine)
+            if not results or ref is None:
+                return
+            rules = await self.s._rules()
+            cmp = test_time.compare(results, ref, rules.test_time_budget_s)
+            if not cmp.warn:
+                return
+            self.s.test_time = {"added_s": cmp.added_s, "budget_s": cmp.budget_s,
+                                "slow": [flaky.clean_id(t) for t, _ in cmp.slow[:10]]}
+            st = _state(self.engine, self.number, head)
+            if st.get("warned_time"):
+                return
+            st["warned_time"] = True
+            _save_state(self.engine, self.number, st)  # before the comment: a failed post is not retried into a duplicate
+            await self._comment(self.s.req.pr, test_time.comment_body(cmp, head))
+        except Exception:  # noqa: BLE001 - the test-time warning never fails or blocks the stage
+            log.exception("merge: could not compare the test times of %s", head[:7])
 
     async def _quarantine_results(self, run_id: int, head: str) -> None:
         """The quarantine step's report (shard 1 of the `server` job) feeds the streak of each quarantined test (20 passes: ready to leave)."""

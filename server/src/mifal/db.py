@@ -230,6 +230,30 @@ class FlakyTest(SQLModel, table=True):
     escalated: bool = False  # the fix ticket was moved to the top of Ready after the quarantine deadline
 
 
+class TestFileTime(SQLModel, table=True):
+    """The summed test time of one test file in the CI run of one base-branch commit (docs/ci.md, "Test time")."""
+
+    __test__ = False  # not a pytest class
+    __tablename__ = "test_file_times"
+
+    sha: str = Field(primary_key=True)
+    file: str = Field(primary_key=True)
+    seconds: float = 0.0
+    tests: int = 0
+    recorded_at: datetime = Field(default_factory=utcnow, index=True)
+
+
+class TestCaseTime(SQLModel, table=True):
+    """The time of each test in the newest recorded base commit; other commits' rows are deleted."""
+
+    __test__ = False  # not a pytest class
+    __tablename__ = "test_case_times"
+
+    sha: str = Field(primary_key=True)
+    test_id: str = Field(primary_key=True)
+    seconds: float = 0.0
+
+
 class SkillRow(SQLModel, table=True):
     """A skill of the global library (docs/skills.md). `source` is JSON text, `does`/`risks`/`allowed_tools` JSON lists."""
 
@@ -400,7 +424,7 @@ class EnvProblemTicket(SQLModel, table=True):
 REPO_TABLES = [
     Check.__table__, CheckRun.__table__, IssueRow.__table__, RunRow.__table__, SettingRow.__table__,
     HandledReview.__table__, FollowUp.__table__, FlakyTest.__table__, BrainNoteUse.__table__,
-    EnvOccurrence.__table__, EnvProblemTicket.__table__,
+    EnvOccurrence.__table__, EnvProblemTicket.__table__, TestFileTime.__table__, TestCaseTime.__table__,
 ]
 #: tables of ~/.mifal/mifal.db (`settings` keys there: global_settings, last_repo)
 HOME_TABLES = [

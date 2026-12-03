@@ -32,6 +32,8 @@ export interface MergeRules {
   checks_max_wait_min?: number
   /** checks that must be present and green on the head before a merge (default: test) */
   required_checks?: string[]
+  /** seconds a PR may add to the suite's test time before it gets a warning (1-3600, default 20) */
+  test_time_budget_s?: number
 }
 export interface MergeOutcome {
   number: number
@@ -76,6 +78,15 @@ export interface MergeStageRecord {
   resolve_dirs: string[]
   /** what the CI run showed when the checks failed */
   ci?: MergeStageCi | null
+  /** the test time the PR adds, when it is over the budget or has a new slow test */
+  test_time?: MergeStageTestTime | null
+}
+
+export interface MergeStageTestTime {
+  added_s: number
+  budget_s: number
+  /** new tests over 5 s */
+  slow: string[]
 }
 
 export interface MergeStageCi {
@@ -130,3 +141,28 @@ export interface RiskPreviewItem {
   source: 'stored' | 'github' | 'missing'
 }
 export interface RiskPreview { items: RiskPreviewItem[]; total: number; would_wait: number; missing: number; days: number }
+
+export interface TestTimePoint {
+  sha: string
+  short_sha: string
+  at: string
+  seconds: number
+}
+export interface TestTimeFile {
+  file: string
+  seconds: number
+  /** growth against the commit a week earlier; only in `growth` */
+  delta_s: number | null
+}
+export interface TestTimeCheck {
+  name: string
+  duration_s: number
+  timeout_s: number
+}
+/** The Test time panel of the Logs page (docs/ci.md): empty lists mean no CI data yet. */
+export interface TestTime {
+  totals: TestTimePoint[]
+  slowest: TestTimeFile[]
+  growth: TestTimeFile[]
+  check: TestTimeCheck | null
+}

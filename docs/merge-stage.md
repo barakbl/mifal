@@ -82,6 +82,9 @@ in `merge_manager.py` (`run`, `_decide`).
    - the hard ceiling is reached: the board's merge rule **Longest wait for checks** (`checks_max_wait_min`, 5 to 240
      minutes, default 60, read when the stage starts). With checks still running this is not a failure, see "Waiting for
      CI" under Retries.
+   The board's merge rule **Test time a PR may add** (`test_time_budget_s`, 1 to 3600 seconds, default 20) is a warning
+   only: a PR that adds more than that to the suite's test time, or a new test over 5 s, gets one comment per head and
+   "Adds N s of tests" in its Merge section and on its card; the merge is not blocked (`ci.md`, "Test time (server)").
    A GitHub API error inside the wait (timeout, 5xx, connection reset) is retried after 30 s, 60 s and 120 s and fails the
    stage on the third in a row ("GitHub did not answer: ... (3 attempts)"); an answer that cannot change (403, 404, 405,
    422) fails at once, and a rate limit waits for its reset time. A new commit on the PR while it waits fails the stage (the stage's own pushes do not count; if main moved, it goes
