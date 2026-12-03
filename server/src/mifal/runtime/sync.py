@@ -46,6 +46,11 @@ _BRANCH_RE = re.compile(r"^mifal/issue-(\d+)$")
 #: worktree cleanup lists every PR of the repo, so it runs this often (and right after an issue closes)
 CLEANUP_INTERVAL_S = 600
 
+#: an open list that would close more than this many rows at once (or more than this share of the cached open rows)
+#: is not believed: nothing is closed that pass, then at most one issue per pass is confirmed by a per-issue read
+MASS_CLOSE_MAX = 3
+MASS_CLOSE_FRACTION = 0.2
+
 
 def apply_issue(row: IssueRow, issue: GhIssue) -> None:
     row.title, row.body, row.state, row.url = issue.title, issue.body, issue.state, issue.url
@@ -87,6 +92,13 @@ class Syncer:
         #: issues whose trigger label was added on GitHub (not in the cached labels): reverted while a run is active
         self._trigger_added: list[int] = []
         self._labels = LabelReconciler(self)
+        #: the last pass tripped the mass-disappearance guard: confirm one issue per pass until it is within limits
+        self._mass_pending = False
+        #: issues confirmed closed by a per-issue read in the current pass, with what GitHub answered
+        self._confirmed_detail: dict[int, GhIssueDetail] = {}
+        #: pass counter and the pass in which each missing issue was last read (the guard rotates through them)
+        self._pass = 0
+        self._read_pass: dict[int, int] = {}
 
     def _may_touch(self, number: int) -> bool:
         return self.rt.sync_may_touch(number, self._started)
@@ -104,9 +116,10 @@ class Syncer:
         claim_adds = self._upsert(issues, active)
         await self._refresh_blockers(gh, issues)
         await umbrella_mod.sync_pass(rt, gh, issues, self._may_touch)
-        await self._cancel_closed_waiting({i.number for i in issues})
-        await self._cancel_closed_queued(gh, {i.number for i in issues})
-        await self._refresh_closed(gh, {i.number for i in issues})
+        closed = await self._confirm_closed(gh, issues)
+        await self._cancel_closed_waiting(closed, len(issues))
+        await self._cancel_closed_queued(gh, closed, len(issues))
+        await self._refresh_closed(gh, closed, len(issues))
         await self._close_ticketed_follow_ups(gh, {i.number for i in issues})
         self._refresh_snapshots(issues)
         await self._collect_answers(gh)
@@ -162,12 +175,74 @@ class Syncer:
         if unblocked:
             self.rt._wake.set()
 
-    async def _cancel_closed_waiting(self, open_numbers: set[int]) -> None:
+    def _unstarted(self, r: RunRecord) -> bool:
+        return r.status == "queued" and not r.started_at and r.kind not in ("explore", "verify")
+
+    async def _confirm_closed(self, gh: GitHub, issues: list[GhIssue]) -> set[int]:
+        """The issues to treat as closed this pass. Missing from the open list is only a hint (a partial, stale or
+        empty answer looks the same): an issue counts as closed once `get_issue` says so. A failing read, or an
+        answer of `open`, keeps it open for this pass. Rows already closed locally need no new proof. A pass that
+        would close more than `MASS_CLOSE_MAX` rows (or `MASS_CLOSE_FRACTION` of the cached open rows) closes none
+        and confirms one issue per pass afterwards."""
+        rt = self.rt
+        self._confirmed_detail = {}
+        open_numbers = {i.number for i in issues}
+        with Session(rt.engine) as s:
+            rows = {r.number: r.state for r in s.exec(select(IssueRow)).all()}
+        cached_open = sum(1 for st in rows.values() if st != "closed")
+        candidates = {n for n in rows if n not in open_numbers}
+        parked = [*rt.index.waiting(), *(r for r in rt.index.active() if is_review_run(r.status, r.started_at))]
+        for r in parked:
+            if r.issue is not None and r.kind != "explore" and r.issue.number not in open_numbers:
+                candidates.add(r.issue.number)
+        for r in rt.index.active():
+            if r.issue is not None and self._unstarted(r) and r.issue.number not in open_numbers:
+                candidates.add(r.issue.number)
+        candidates = {n for n in candidates if self._may_touch(n)}
+        closed = {n for n in candidates if rows.get(n) == "closed"}
+        new = sorted(candidates - closed)
+        if not new:
+            self._mass_pending = False
+            return closed
+        # one missing issue is always read (that is the per-pass budget while the guard holds anyway)
+        mass = len(new) > MASS_CLOSE_MAX or (len(new) > 1 and len(new) > MASS_CLOSE_FRACTION * cached_open)
+        to_read = new
+        if mass and not self._mass_pending:
+            log.warning(
+                "sync: the open list (%d issues) lacks %d of %d cached open issues %s: not believed, nothing is closed "
+                "this pass; confirming one per pass",
+                len(issues), len(new), cached_open, new,
+            )
+            self._mass_pending = True
+            return closed
+        if mass:
+            # still too many missing: one per pass, the one read longest ago (so an open one cannot starve the rest)
+            to_read = [min(new, key=lambda n: (self._read_pass.get(n, 0), n))]
+        else:
+            self._mass_pending = False
+        self._pass += 1
+        for number in to_read:
+            self._read_pass[number] = self._pass
+            try:
+                detail = await asyncio.to_thread(gh.get_issue, number)
+            except Exception as exc:  # noqa: BLE001 - not found / transient: the issue stays open, the next pass retries
+                log.info("sync: #%s missing from the open list (list=%d), get_issue failed (%s): kept, retry next pass",
+                         number, len(issues), exc)
+                continue
+            if detail.state == "closed":
+                log.info("sync: #%s closed (list=%d, get_issue=closed, confirmed)", number, len(issues))
+                self._confirmed_detail[number] = detail
+                closed.add(number)
+            else:
+                log.info("sync: #%s missing from the open list (list=%d) but get_issue=%s: kept", number, len(issues), detail.state)
+        return closed
+
+    async def _cancel_closed_waiting(self, closed: set[int], list_size: int = 0) -> None:
         """An issue closed on GitHub while its run waits for an answer (or was answered and has not continued yet):
         the run is cancelled (like a return)."""
         parked = [*self.rt.index.waiting(), *(r for r in self.rt.index.active() if is_review_run(r.status, r.started_at))]
         for record in parked:
-            if record.issue is None or record.issue.number in open_numbers or record.kind == "explore":
+            if record.issue is None or record.issue.number not in closed or record.kind == "explore":
                 continue
             number = record.issue.number
             if not self._may_touch(number):
@@ -176,17 +251,16 @@ class Syncer:
                 latest = self.rt.index.latest_for_issue(number)
                 if latest is None or not is_review_run(latest.status, latest.started_at):
                     continue
+                log.info("sync: cancelling run %s/%s of #%s: list=%d get_issue=closed (confirmed)", latest.ticket, latest.seq, number, list_size)
                 await self.rt._cancel_record(latest, number, relabel=False)
                 # re-read: the cancel may have ended the run through its executor; `latest` is stale then
                 await self.rt._clear_labels_after_cancel(self.rt.index.load(latest.ticket, latest.seq))
 
-    async def _cancel_closed_queued(self, gh: GitHub, open_numbers: set[int]) -> None:
+    async def _cancel_closed_queued(self, gh: GitHub, closed: set[int], list_size: int = 0) -> None:
         """A queued run that has not started, of a ticket whose issue closed on GitHub or whose PR merged or closed:
         dropped, so it never changes code for a finished ticket. Labels stay as they are. `explore` and `verify` runs
         and the verify fix runs (they exist because the PR merged) are left alone."""
-
-        def unstarted(r: RunRecord) -> bool:
-            return r.status == "queued" and not r.started_at and r.kind not in ("explore", "verify")
+        unstarted = self._unstarted
 
         for record in [r for r in self.rt.index.active() if unstarted(r)]:
             if record.issue is None:
@@ -198,7 +272,7 @@ class Syncer:
             if not self._may_touch(number):
                 continue
             reason = ""
-            if number not in open_numbers:
+            if number in closed:
                 reason = f"Cancelled: issue #{number} was closed on GitHub before the run started"
             elif fb is not None:
                 try:
@@ -217,6 +291,7 @@ class Syncer:
                 fresh = self.rt.index.load(*key)
                 if not unstarted(fresh):
                     continue
+                log.info("sync: cancelling queued run %s/%s of #%s: list=%d, %s", record.ticket, record.seq, number, list_size, reason)
                 await self.rt._cancel_record(fresh, number, relabel=False, reason=reason)
 
     async def _collect_answers(self, gh: GitHub) -> None:
@@ -332,15 +407,16 @@ class Syncer:
             s.commit()
         return to_label
 
-    async def _refresh_closed(self, gh: GitHub, open_numbers: set[int]) -> None:
+    async def _refresh_closed(self, gh: GitHub, closed: set[int], list_size: int = 0) -> None:
         """Cached rows that are no longer open: keep them (as closed) only when they have runs.
 
-        Only an issue that closed since the last pass is read from GitHub. Re-reading every closed issue cost two
-        calls each on every pass, and with a few dozen closed issues that used up the hourly API quota. The local
-        cleanup (no claim, no queue position) still runs on every pass.
+        `closed` holds the issues `_confirm_closed` proved closed with a per-issue read (or that were already closed
+        locally): a row missing from the open list is never closed on that alone. Only an issue that closed since the
+        last pass is read from GitHub (by `_confirm_closed`); re-reading every closed issue cost two calls each on
+        every pass and used up the hourly API quota. The local cleanup (no claim, no queue position) runs every pass.
         """
         with Session(self.rt.engine) as s:
-            rows = [r for r in s.exec(select(IssueRow)).all() if r.number not in open_numbers]
+            rows = [r for r in s.exec(select(IssueRow)).all() if r.number in closed]
             stale = [r.number for r in rows]
             just_closed = {r.number for r in rows if r.state != "closed"}
             newly_closed = any(self._may_touch(n) for n in just_closed)
@@ -348,18 +424,15 @@ class Syncer:
             if not self._may_touch(number):
                 continue
             has_runs = bool(self.rt.paths.list_seqs(str(number)))
-            detail: GhIssueDetail | None = None
-            if has_runs and number in just_closed:
-                try:
-                    detail = await asyncio.to_thread(gh.get_issue, number)
-                except Exception as exc:  # not found / transient: fall back to marking it closed locally
-                    log.info("could not refresh issue #%s: %s", number, exc)
+            detail = self._confirmed_detail.get(number) if has_runs else None
             with Session(self.rt.engine) as s:
                 row = s.get(IssueRow, number)
                 if row is None:
                     continue
                 claimed = row.workflow_id or claimed_workflow(json.loads(row.labels_json))
             if claimed:  # the claim ends when the issue closes
+                log.info("sync: removing claim label %s from #%s: list=%d get_issue=%s",
+                         claim_label(claimed), number, list_size, "closed (confirmed)" if number in self._confirmed_detail else "closed (already closed locally)")
                 try:
                     await asyncio.to_thread(gh.remove_labels, number, [claim_label(claimed)])
                 except Exception as exc:  # noqa: BLE001 - the issue is closed; losing the label is cosmetic
