@@ -128,13 +128,15 @@ class LocalCi:
         await asyncio.to_thread(self._mark, job)
         await self.post(job.sha, "pending", text)
 
-    async def finish(self, sha: str, state: str, description: str) -> None:
+    async def finish(self, sha: str, state: str, description: str) -> bool:
         if await self.post(sha, state, description):
             await asyncio.to_thread(self._unmark, sha)
+            return True
+        return False
 
-    async def publish(self, sha: str, result: LocalResult) -> None:
-        """Post the result of a run on `sha` (a commit GitHub has)."""
-        await self.finish(sha, "success" if result.ok else "failure", result.description)
+    async def publish(self, sha: str, result: LocalResult) -> bool:
+        """Post the result of a run on `sha` (a commit GitHub has). False when the post failed."""
+        return await self.finish(sha, "success" if result.ok else "failure", result.description)
 
     # ---- one run -----------------------------------------------------------------------------
 

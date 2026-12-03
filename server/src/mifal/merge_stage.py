@@ -842,8 +842,12 @@ class MergeStage:
 
     async def _publish_local(self, sha: str) -> None:
         result = self.local_results.get(sha)
-        if result is not None:
-            await self.rt.local_ci.publish(sha, result)
+        if result is None:
+            return
+        for _ in range(2):  # one retry: a missing status would make the Checks step wait out its timeout
+            if await self.rt.local_ci.publish(sha, result):
+                return
+        raise StageFailed("error", f"Local CI could not post the `test` status on {sha[:7]} to GitHub.")
 
     async def _local_ci_on_head(self, pr: GhPr) -> None:
         """No rebase and no push: the PR head is on GitHub already. Run the full suite on it with `pending` and the result
