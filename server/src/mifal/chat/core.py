@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Callable
 from fastapi import HTTPException
 from sqlmodel import Session
 
+from ..runtime.states import is_failed_or_cancelled, is_listed_active
 from .. import board as board_mod
 from .. import merge_manager
 from .. import skill_runner
@@ -624,7 +625,7 @@ class ChatController:
         text = _run_text(runs[0], with_title=False) if runs else "No runs yet."
         head = f"📋 Task #{number} {title}".strip()
         row1 = []
-        if runs and runs[0].status in ("failed", "cancelled"):
+        if runs and is_failed_or_cancelled(runs[0].status):
             row1 = [Button("🔁 Retry", f"a:{number}:r"), Button("♻️ From scratch", f"c:{number}:s")]
         row2 = []
         if merge_manager.enabled(ctx.project):
@@ -682,8 +683,7 @@ class ChatController:
                 counts[card.column] = counts.get(card.column, 0) + 1
             titles = {c.id: c.title for c in board.columns}
             summary = ", ".join(f"{titles.get(k, k)} {n}" for k, n in counts.items() if n)
-            interesting = [c for c in board.cards if c.column == "failed" or (c.run and c.run.status in
-                           ("running", "queued", "waiting"))]
+            interesting = [c for c in board.cards if c.column == "failed" or (c.run and is_listed_active(c.run.status))]
             out.append((i, wf.name or wf.id, summary or "no tasks", interesting))
         return out
 

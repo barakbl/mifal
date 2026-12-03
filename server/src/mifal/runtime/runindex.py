@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from sqlalchemy import Engine, func, or_
 from sqlmodel import Session, col, delete, select
 
+from .states import LIVE, QUEUED_OR_RUNNING
 from ..config import Project
 from ..db import RunRow, utcnow
 from ..ids import entry_id
@@ -302,7 +303,7 @@ class RunIndex:
         """The issue's queued, running or interrupted `review` run, if any."""
         q = select(RunRow).where(
             RunRow.ticket == str(number), RunRow.kind == "review",
-            col(RunRow.status).in_(("queued", "running", "interrupted")),
+            col(RunRow.status).in_(LIVE),
         ).order_by(col(RunRow.seq).desc()).limit(1)
         with Session(self.engine) as s:
             row = s.exec(q).first()
@@ -310,7 +311,7 @@ class RunIndex:
 
     def active(self) -> list[RunRecord]:
         """Runs an engine still owns: queued, running, or interrupted by a stopped engine (resumed on restart)."""
-        q = select(RunRow).where(col(RunRow.status).in_(("queued", "running", "interrupted"))).order_by(col(RunRow.id))
+        q = select(RunRow).where(col(RunRow.status).in_(LIVE)).order_by(col(RunRow.id))
         with Session(self.engine) as s:
             rows = list(s.exec(q).all())
         return self._load_rows(rows)
@@ -326,7 +327,7 @@ class RunIndex:
         """(running, queued) without reading files."""
         with Session(self.engine) as s:
             rows = s.exec(
-                select(RunRow.status, func.count()).where(col(RunRow.status).in_(("queued", "running")))
+                select(RunRow.status, func.count()).where(col(RunRow.status).in_(QUEUED_OR_RUNNING))
                 .group_by(RunRow.status)
             ).all()
         by = {status: n for status, n in rows}

@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from .states import is_finished
 from .. import merge_manager
 from .paths import issue_branch
 from .ports import GitError
@@ -20,7 +21,6 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("mifal.runtime")
 
-_ENDED = ("succeeded", "failed", "cancelled")
 
 
 @dataclass(frozen=True)
@@ -72,7 +72,7 @@ def idle_worktrees(
         if not path.exists() or t in busy:
             continue
         latest = rt.index.latest_for_issue(number)
-        if latest is None or latest.status not in _ENDED or rt.index.active_review(number) is not None:
+        if latest is None or not is_finished(latest.status) or rt.index.active_review(number) is not None:
             continue
         ended = _parse_ts(latest.finished_at)
         if ended is None or ended > cutoff:

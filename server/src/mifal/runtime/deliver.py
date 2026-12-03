@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, TypeVar
 
+from .states import is_succeeded_or_failed
 from ..risk_diff import facts_from_git, risk_section, score
 from ..schemas import PlannerOutput, RiskRules, PrRef, ReplacedPr, RunRecord, StepRecord, VerdictOutput, pr_url_from_issue
 from .paths import OUTPUT_MD, VERDICT_JSON, RuntimePaths, issue_branch
@@ -71,7 +72,7 @@ def _latest_per_node(record: RunRecord) -> list[StepRecord]:
     latest: dict[str, StepRecord] = {}
     for s in sorted(record.steps, key=lambda s: s.index):
         if s.node_type in ("agent", "check") and (
-            s.status in ("succeeded", "failed") or (s.status == "skipped" and s.node_type == "agent")
+            is_succeeded_or_failed(s.status) or (s.status == "skipped" and s.node_type == "agent")
         ):
             latest[s.node_id] = s
     return sorted(latest.values(), key=lambda s: s.index)
@@ -450,7 +451,7 @@ def _reviewer_steps(record: RunRecord) -> list[StepRecord]:
     """The latest finished step of every reviewer node in the run (one per node), in step order."""
     latest: dict[str, StepRecord] = {}
     for s in sorted(record.steps, key=lambda s: s.index):
-        if s.node_type == "agent" and s.role == "reviewer" and s.status in ("succeeded", "failed"):
+        if s.node_type == "agent" and s.role == "reviewer" and is_succeeded_or_failed(s.status):
             latest[s.node_id] = s
     return sorted(latest.values(), key=lambda s: s.index)
 

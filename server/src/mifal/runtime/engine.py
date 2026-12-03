@@ -21,6 +21,16 @@ from typing import Any, Literal
 from sqlalchemy import Engine
 from sqlmodel import Session, select
 
+from .states import (
+    can_hold_label_request,
+    is_active,
+    is_executing,
+    is_failed_or_cancelled,
+    is_finished,
+    is_in_flight,
+    is_live,
+    is_succeeded_or_waiting,
+)
 from ..config import Project
 from ..db import IssueRow, RunRow, utcnow
 from .. import profile as repo_profile
@@ -117,7 +127,7 @@ from .slots import RunSlots
 from .stack import Stacker, stackable_blocker
 from .status_comment import StatusComment
 from . import umbrella as umbrella_mod
-from .sync import ACTIVE_STATUSES, RESET_STATUSES, Syncer, apply_issue, pick_default_workflow
+from .sync import Syncer, apply_issue, pick_default_workflow
 
 log = logging.getLogger("mifal.runtime")
 
@@ -168,7 +178,6 @@ class MoveRefused(ValueError):
 
 
 #: a hand-made start (Ready move) on a card in one of these starts over; sync never resets after `succeeded`
-MANUAL_RESET_STATUSES = (*RESET_STATUSES, "succeeded")
 
 
 class IssueClaimedElsewhere(ValueError):
@@ -553,7 +562,7 @@ class Runtime:
                 continue
             latest = self.index.latest_for_issue(number)
             if latest is not None and (
-                latest.status in ("running", "interrupted", "waiting") or (latest.status == "queued" and latest.started_at)
+                can_hold_label_request(latest.status) or (latest.status == "queued" and latest.started_at)
             ):
                 continue  # finishes (or is answered, or continues after an answer) first; the next pass clears the claim
             remove = [claim_label(wid)]
@@ -951,7 +960,7 @@ class Runtime:
             self._wake.clear()
 
     def _priority(self, record: RunRecord, rows: dict[int, IssueRow]) -> tuple[Any, ...]:
-        if record.status in ("running", "interrupted") or record.started_at:  # recovered, or answered review
+        if is_executing(record.status) or record.started_at:  # recovered, or answered review
             return (0, record.created_at)
         if record.kind != "issue":
             return (1, record.created_at)
@@ -965,7 +974,7 @@ class Runtime:
     def _blocked(record: RunRecord, rows: dict[int, IssueRow]) -> bool:
         """A fresh issue run waits while a GitHub blocker is open. Started, recovered and answered runs and feedback
         re-runs are never held back."""
-        if record.kind != "issue" or record.status in ("running", "interrupted") or record.started_at:
+        if record.kind != "issue" or is_executing(record.status) or record.started_at:
             return False
         row = rows.get(int(record.ticket)) if record.ticket.isdigit() else None
         return row is not None and row.blocked_open > 0
@@ -1180,7 +1189,7 @@ class Runtime:
         """Verify the same merge again after a failed verify run. `RecoveryRefused` when the last verify did not fail
         or the task is busy."""
         record = self._verify_record(number, seq)
-        if record.kind != "verify" or record.verify is None or record.status not in ("failed", "cancelled"):
+        if record.kind != "verify" or record.verify is None or not is_failed_or_cancelled(record.status):
             raise RecoveryRefused("Only a failed verify run can be retried")
         if any(r.ticket == str(number) and r.seq > record.seq for r in self.index.list(ticket=str(number), limit=200)):
             raise RecoveryRefused("The task has a newer run: retry that one")
@@ -1255,7 +1264,7 @@ class Runtime:
         if record.started_at:
             record.duration_ms = run_duration_ms(record)
         for s in record.steps:
-            if s.status in ("running", "waiting"):
+            if is_in_flight(s.status):
                 s.status = "cancelled"
                 s.finished_at = s.finished_at or record.finished_at
         if status == "cancelled" and record.waiting_step:  # a cancelled review is where a resume picks up
@@ -1390,8 +1399,7 @@ class Runtime:
         if (review := self.index.active_review(number)) is not None:
             return review  # a rerun of the reviews is in flight: cancel and "is it busy" see it
         latest = self.index.latest_for_issue(number)
-        active = ("queued", "running", "waiting", "interrupted")
-        return latest if latest is not None and latest.status in active else None
+        return latest if latest is not None and is_active(latest.status) else None
 
     async def cancel_issue(self, number: int) -> RunSummary:
         record = self._active_run(number)
@@ -1402,7 +1410,7 @@ class Runtime:
     async def cancel_explore(self) -> RunSummary:
         """Cancel the queued or running explorer run (it has no issue to cancel through)."""
         record = next(
-            (r for r in self.index.active() if r.kind == "explore" and r.status in ("queued", "running", "interrupted")),
+            (r for r in self.index.active() if r.kind == "explore" and is_live(r.status)),
             None,
         )
         if record is None:
@@ -1456,11 +1464,11 @@ class Runtime:
         latest = self.index.latest_for_issue(number)
         if latest is None:
             raise LookupError(f"Issue #{number} has no runs")
-        if latest.status in ("queued", "running", "waiting", "interrupted"):
+        if is_active(latest.status):
             raise MoveRefused(
                 "run_active", f"#{number} is {latest.status}. It goes back to Ready on its own if it fails.",
             )
-        if latest.status not in ("failed", "cancelled"):
+        if not is_failed_or_cancelled(latest.status):
             raise MoveRefused(
                 "not_failed", f"The latest run of #{number} is {latest.status}; only failed or cancelled runs can be retried",
             )
@@ -1472,7 +1480,7 @@ class Runtime:
                 source = self.index.load(str(number), from_seq)
             except OSError as exc:
                 raise LookupError(f"Issue #{number} has no run {from_seq}") from exc
-            if source.status not in ("failed", "cancelled"):
+            if not is_failed_or_cancelled(source.status):
                 raise ValueError(f"Run {from_seq} of #{number} is {source.status}; only failed or cancelled runs can be resumed")
         if mode == "scratch" and ask_replace:  # (False: an automatic caller; the run start then keeps an open PR's branch)
             await self._replace_guard(number, confirm_replace)
@@ -1516,11 +1524,11 @@ class Runtime:
             raise LookupError(f"Issue #{number} has no runs")
         if self.index.active_review(number) is not None:
             raise ValueError(f"The reviews of #{number} are already being rerun")
-        if latest.status in ("queued", "running", "interrupted"):
+        if is_live(latest.status):
             raise ValueError(f"Issue #{number} has a run in progress; wait for it to finish")
         if latest.kind == "explore" or latest.pr is None:
             raise ValueError(f"The latest run of #{number} has no pull request to review")
-        if latest.status not in ("succeeded", "waiting"):
+        if not is_succeeded_or_waiting(latest.status):
             raise ValueError(f"The latest run of #{number} is {latest.status}; only a run with an open PR can be rerun")
         if not latest.workflow_id:
             raise ValueError(f"The latest run of #{number} has no workflow")
@@ -1575,7 +1583,7 @@ class Runtime:
         latest = self.index.latest_for_issue(number)
         if latest is None:
             raise LookupError(f"Issue #{number} has no runs")
-        if latest.status in ACTIVE_STATUSES or self.index.active_review(number) is not None:
+        if is_active(latest.status) or self.index.active_review(number) is not None:
             raise MoveRefused("run_active", f"#{number} has a run in progress; wait for it to finish")
         if self.merge_stage_active(number):
             raise MoveRefused("merge_running", f"The merge stage of #{number} is running; wait for it to finish")
@@ -1613,7 +1621,7 @@ class Runtime:
             issue = await self._fresh_issue(number)
             # Re-check with no await before create_run: the awaits above let a second submit get this far.
             current = self.index.latest_for_issue(number)
-            if (current is None or current.status in ACTIVE_STATUSES or self.index.active_review(number) is not None
+            if (current is None or is_active(current.status) or self.index.active_review(number) is not None
                     or current.seq != latest.seq):
                 raise MoveRefused("run_active", f"#{number} has a run in progress; wait for it to finish")
             if self.merge_stage_active(number):
@@ -1780,7 +1788,7 @@ class Runtime:
                 raise IssueClaimedElsewhere(on_github)
             if self._external is None and self._active_run(number) is None and not umbrella_mod.is_umbrella_issue(self, number):
                 latest = self.index.latest_for_issue(number)
-                if latest is not None and latest.status in MANUAL_RESET_STATUSES:
+                if latest is not None and is_finished(latest.status):
                     await self._replace_guard(number, req.confirm_replace)  # raises before any label changes
             if umbrella_mod.is_umbrella_issue(self, number):  # an umbrella never runs: it queues its sub-tickets
                 await umbrella_mod.start(self, gh, number, workflow_id, trigger)
@@ -1795,7 +1803,7 @@ class Runtime:
             self._place_in_ready(detail, trigger, req.before, workflow_id)
             if self._external is None and self._active_run(number) is None:
                 latest = self.index.latest_for_issue(number)
-                reset = latest is not None and latest.status in MANUAL_RESET_STATUSES
+                reset = latest is not None and is_finished(latest.status)
                 self.create_run(
                     "issue", str(number), detail, workflow_id=workflow_id, reset=reset, replace_ok=req.confirm_replace,
                 )
@@ -1824,13 +1832,13 @@ class Runtime:
         status = latest.status if latest is not None else None
         queued = latest is not None and latest.kind == "issue" and status == "queued"
         expect_col = req.expect.column if req.expect is not None else None
-        if status in ("queued", "running", "waiting", "interrupted") and not queued:
+        if is_active(status) and not queued:
             raise MoveRefused(
                 "run_active", f"#{number} is {status}. It goes back to Ready on its own if it fails.",
             )
         if expect_col == "ready" and not queued:
             raise MoveRefused("not_in_ready", f"#{number} is not queued in Ready.")
-        if expect_col == "failed" and status not in ("failed", "cancelled"):
+        if expect_col == "failed" and not is_failed_or_cancelled(status):
             raise MoveRefused("not_failed", f"#{number} has no failed run to retry.")
 
     async def _return_to_backlog(self, gh: Any, number: int) -> str | None:
@@ -2057,7 +2065,7 @@ class Runtime:
             latest = self.index.latest_for_issue(number)
             if latest is None:
                 raise LookupError(f"issue #{number} has no run")
-            if latest.status not in ("failed", "cancelled"):
+            if not is_failed_or_cancelled(latest.status):
                 raise ValueError(f"issue #{number} did not fail (its latest run is {latest.status})")
             return latest
 

@@ -14,6 +14,7 @@ from typing import Any, Protocol
 from sqlalchemy import Engine
 from sqlmodel import Session, col, select
 
+from .runtime.states import is_active, is_executing, is_failed_or_cancelled, is_live, needs_run_record, is_failed_ticket, ticket_state
 from . import flaky, merge_summary
 from .config import Project
 from .db import IssueRow, RunRow
@@ -50,10 +51,6 @@ from .schemas import (
 )
 from .workflows import WorkflowInvalid, WorkflowStore
 
-#: run statuses for which the engine still owns the card
-_LIVE = ("queued", "running", "interrupted")
-#: run statuses that need run.json for the card (current nodes, branches, error message)
-_NEEDS_RECORD = (*_LIVE, "waiting", "failed", "cancelled")
 
 
 def open_blockers(blocked_by_json: str) -> list[BlockerRef]:
@@ -83,21 +80,24 @@ def _stack_state(issue: IssueRow, run: RunRow | None, open_blocked: bool) -> str
     """The state chip of one sub-ticket from its issue row and latest run row (no run.json read).
 
     `restacking` = a conflict run resolving a restack; the plain restack is instant and shows as its timeline event."""
-    if issue.state == "closed":
-        merged = run is not None and (
-            run.pr_state == "merged"
-            or (run.pr_state in (None, "", "open") and run.status == "succeeded" and run.pr_number is not None)
-        )
-        return "merged" if merged else "closed_not_planned"
+    state = ticket_state(
+        issue_state=issue.state, run_status=run.status if run else None, started=bool(run and run.started_at),
+        kind=run.kind if run else "issue", pr_number=run.pr_number if run else None,
+        pr_state=run.pr_state if run else None, open_blocked=open_blocked,
+    )
+    if state == "closed":
+        return "closed_not_planned"
+    if state == "merged" and issue.state == "closed":
+        return "merged"
     if run is None:
         return "waiting_blocker" if open_blocked else "queued"
-    if run.stack_held or run.status in ("failed", "cancelled"):
+    if run.stack_held or is_failed_ticket(state):
         return "paused"
-    if _unstarted_issue_run(run):
-        return "waiting_blocker" if open_blocked else "waiting_slot"
-    if run.status == "succeeded":
+    if state in ("waiting_blocker", "waiting_slot"):
+        return state
+    if state in ("needs_review", "merging", "merge_failed", "merged"):  # "merged" here: succeeded without a PR
         return "ready_to_merge"
-    if is_review_run(run.status, run.started_at):
+    if state == "waiting_owner":
         return "in_review"
     if run.feedback_kind == "conflict":
         return "restacking"
@@ -313,7 +313,7 @@ def _row_risk(row: RunRow) -> Risk | None:
 def _card_run(
     row: RunRow, record: RunRecord | None, column: BoardColumn | None, graph: WorkflowGraph | None
 ) -> CardRun:
-    live = row.status in ("running", "interrupted")
+    live = is_executing(row.status)
     if record is None:
         pr = PrRef(number=row.pr_number, url=row.pr_url or "") if row.pr_number is not None else None
         error = RunError(reason=row.error_reason, message="") if row.error_reason else None
@@ -359,7 +359,7 @@ def _add_verify_columns(columns: list[BoardColumn], column_by_id: dict[str, Boar
 
 def _verify_column(record: RunRecord) -> str:
     """The board column of a task's Prod verify run (the run must exist in `columns`, see `build_board`)."""
-    if record.status in ("failed", "cancelled"):
+    if is_failed_or_cancelled(record.status):
         return "failed"
     if record.status == "succeeded":
         return "verified"
@@ -497,7 +497,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
             if r.workflow_id in (None, workflow_id):
                 if n not in latest_verify or r.seq > latest_verify[n].seq:
                     latest_verify[n] = r
-                if r.status in ("queued", "running", "interrupted", "waiting"):
+                if is_active(r.status):
                     open_verify.append(r)
             continue
         if r.kind == "review":
@@ -508,7 +508,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
             continue  # a run of another workflow (the issue was moved here since): not this board's history
         if n not in latest or r.seq > latest[n].seq:
             latest[n] = r
-        if r.kind == "feedback" and r.status in ("queued", "running", "interrupted"):
+        if r.kind == "feedback" and is_live(r.status):
             feedback_pending.add(n)
 
     from .merge_manager import (  # it imports this module
@@ -547,7 +547,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
             if issue.state == "closed" and row is None:
                 continue
             record: RunRecord | None = None
-            if row is not None and (row.status in _NEEDS_RECORD or row.stack_held):
+            if row is not None and (needs_run_record(row.status) or row.stack_held):
                 try:
                     record = runtime.index.load(row.ticket, row.seq)
                 except (FileNotFoundError, ValueError):
@@ -559,7 +559,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
                     columns.insert(next(i for i, c in enumerate(columns) if c.id == "done"), review)
                     column_by_id["review"] = review
                 column_id = "review"
-            elif row is not None and row.status in _LIVE:
+            elif row is not None and is_live(row.status):
                 column_id = "ready" if row.status == "queued" else None
                 if column_id is None and record is not None:
                     column_id = _active_column(record, flow)
@@ -596,7 +596,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
 
         if not mine:
             record = None
-        if record is not None and record.overlaps and row is not None and row.status in _LIVE + ("waiting",):
+        if record is not None and record.overlaps and row is not None and is_active(row.status):
             overlap_of[issue.number] = {o.ticket for o in record.overlaps if o.ticket != issue.number}
         blockers = open_blockers(issue.blocked_by_json)
         is_umbrella = umbrellas_on and issue.umbrella

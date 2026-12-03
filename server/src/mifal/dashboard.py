@@ -25,6 +25,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy import or_
 from sqlmodel import Session, col, func, select
 
+from .runtime.states import LISTED_ACTIVE, is_finished
 from . import features
 from . import home as home_mod
 from . import merge_manager
@@ -63,7 +64,6 @@ DEFAULT_LANE_LIMIT = 200
 MAX_LANE_LIMIT = 1000
 ATTENTION_LIMIT = 20
 _STEP_READERS = 8
-_FINISHED = ("succeeded", "failed", "cancelled")
 
 
 class DashboardError(ValueError):
@@ -272,7 +272,7 @@ def _first_starts(ctx: RepoContext, numbers: set[int]) -> dict[int, datetime]:
 def _live(ctx: RepoContext, q: DashQuery) -> DashLive:
     has_start = col(RunRow.started_at).is_not(None)
     stmt = select(RunRow.status, has_start, func.count()).where(
-        col(RunRow.status).in_(("queued", "running", "waiting"))
+        col(RunRow.status).in_(LISTED_ACTIVE)
     ).group_by(RunRow.status, has_start)
     if q.workflows:
         stmt = stmt.where(col(RunRow.workflow_id).in_(q.workflows))
@@ -299,7 +299,7 @@ def _kpi_window(
         if r.activity is None or not (lo <= r.activity <= hi):
             continue
         run = r.run
-        if run.status in _FINISHED:
+        if is_finished(run.status):
             k.finished += 1
             if run.status == "succeeded":
                 k.succeeded += 1
@@ -541,7 +541,7 @@ def build_dashboard(hub: Hub, q: DashQuery) -> DashboardResponse:
         d = days.get(r.activity.astimezone(q.tz).date())
         if d is None:
             continue
-        if r.run.status in _FINISHED:
+        if is_finished(r.run.status):
             setattr(d, r.run.status, getattr(d, r.run.status) + 1)
         else:
             d.other += 1

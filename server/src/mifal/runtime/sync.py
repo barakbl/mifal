@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 from sqlmodel import Session, select
 
+from .states import is_active, is_failed_or_cancelled
 from ..config import Project
 from ..db import FollowUp, HandledReview, IssueRow, utcnow
 from ..schemas import AnswerReviewRequest, FeedbackRef, MoveIssueRequest, WorkflowMeta, WorkflowVersion
@@ -36,11 +37,9 @@ if TYPE_CHECKING:
 log = logging.getLogger("mifal.runtime")
 
 #: a run in one of these states still owns its issue (nothing new is queued for it)
-ACTIVE_STATUSES = ("queued", "running", "waiting", "interrupted")
 
 #: a new run after one of these starts on a fresh branch from the base: the old `mifal/issue-N` is stale (after a
 #: success the base moved on, and the review diff `base..HEAD` would show its later commits as deletions)
-RESET_STATUSES = ("failed", "cancelled")
 
 _BRANCH_RE = re.compile(r"^mifal/issue-(\d+)$")
 
@@ -464,7 +463,7 @@ class Syncer:
                     log.warning("could not start umbrella #%s: %s", issue.number, exc)
                 continue
             latest = self.rt.index.latest_for_issue(issue.number)
-            if latest is not None and latest.status in ACTIVE_STATUSES:
+            if latest is not None and is_active(latest.status):
                 continue
             if node:
                 owner = node_claim_state(issue.labels, node)
@@ -498,7 +497,7 @@ class Syncer:
         from .engine import WorkflowInactive
 
         detail = await asyncio.to_thread(gh.get_issue, number)
-        reset = latest is not None and getattr(latest, "status", None) in RESET_STATUSES
+        reset = latest is not None and is_failed_or_cancelled(getattr(latest, "status", None))
         if latest is not None and getattr(latest, "status", None) == "succeeded":
             log.info("#%s: its last run succeeded; the new run continues on the branch (sync never resets it)", number)
         try:
@@ -533,7 +532,7 @@ class Syncer:
                 self._pr_seen[pr.number] = pr.updated_at
                 continue
             latest = self.rt.index.latest_for_issue(number)
-            if latest is not None and latest.status in ACTIVE_STATUSES:
+            if latest is not None and is_active(latest.status):
                 continue  # picked up on a later pass, once the active run is done
             if not self._may_touch(number):
                 continue  # being moved right now: the next pass
@@ -617,7 +616,7 @@ class Syncer:
             number = int(m.group(1))
             worktree = self.rt.paths.worktree(str(number))
             latest = self.rt.index.latest_for_issue(number)
-            if not worktree.exists() or (latest is not None and latest.status in ACTIVE_STATUSES):
+            if not worktree.exists() or (latest is not None and is_active(latest.status)):
                 continue
             try:
                 await asyncio.to_thread(git.remove_worktree, worktree, issue_branch(number))

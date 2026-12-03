@@ -14,8 +14,8 @@ import urllib.request
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, TextIO
+from .runtime.states import is_cancelled_or_interrupted, is_finished
 
-FINAL_STATUSES = ("succeeded", "failed", "cancelled")
 #: at most one `--trace` line this often (seconds)
 TRACE_INTERVAL_S = 2.0
 #: connect/read timeout for plain requests; the event stream has no read timeout beyond the server heartbeat
@@ -259,7 +259,7 @@ def state_lines(detail: dict[str, Any], *, header: str = "state") -> list[str]:
     steps = rec.get("steps") or []
     current = [s for s in steps if s["status"] == "running"]
     done = sum(1 for s in steps if s["status"] == "succeeded")
-    if rec["status"] in FINAL_STATUSES:
+    if is_finished(rec["status"]):
         return final_lines(rec)
     bits = [f"{header}: {_label(rec)} {rec['status']}"]
     if current:
@@ -319,7 +319,7 @@ def diff_lines(prev: dict[str, Any] | None, cur: dict[str, Any]) -> list[str]:
         elif new == "failed":
             err = _error_text(s.get("error"))
             lines.append(f"step {name} failed" + (f": {err}" if err else ""))
-        elif new in ("cancelled", "interrupted"):
+        elif is_cancelled_or_interrupted(new):
             lines.append(f"step {name} {new}")
     if c["status"] == "waiting" and (p["status"] != "waiting" or p.get("waiting_step") != c.get("waiting_step")):
         lines.extend(wait_lines(c))
@@ -327,7 +327,7 @@ def diff_lines(prev: dict[str, Any] | None, cur: dict[str, Any]) -> list[str]:
         lines.append(f"{_label(c)} interrupted (`mifal issue retry` starts it again)")
     if c.get("pr") and not p.get("pr"):
         lines.append(f"PR opened: {c['pr']['url']}")
-    if c["status"] in FINAL_STATUSES and p["status"] != c["status"]:
+    if is_finished(c["status"]) and p["status"] != c["status"]:
         lines.extend(final_lines(c))
     return lines
 
@@ -396,7 +396,7 @@ def watch(
                 else:
                     emit(state_lines(detail, header=header))
                 prev = rec
-                if rec["status"] in FINAL_STATUSES:
+                if is_finished(rec["status"]):
                     return exit_code_for(rec["status"])
             offsets: dict[str, int] = {}
             last_trace = -TRACE_INTERVAL_S
@@ -416,7 +416,7 @@ def watch(
                     else:
                         emit(diff_lines(prev, rec))
                     prev = rec
-                    if rec["status"] in FINAL_STATUSES:
+                    if is_finished(rec["status"]):
                         return exit_code_for(rec["status"])
                 elif kind == "trace" and trace and prev is not None and "step" in event:
                     now = clock()

@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING
 
 from sqlmodel import Session, select
 
+from .states import can_hold_label_request, is_in_flight, is_settled
 from ..db import IssueRow
 from ..graph import load_graph_file
 from ..schemas import MoveIssueRequest, RunRecord, WorkflowMeta, WorkflowVersion
@@ -43,7 +44,6 @@ MARKER = "<!-- mifal:label-reverted -->"
 CLAIM_PREFIX = "mifal:wf:"
 
 #: statuses whose labels are reconciled: nothing is changing them (a running or queued run is mid-update)
-_SETTLED = ("succeeded", "failed", "waiting", "interrupted")
 _RUN_KINDS = ("issue", "feedback")
 
 
@@ -175,7 +175,7 @@ class LabelReconciler:
         run is a legitimate Ready card, so its label stays."""
         rt = self.rt
         latest = rt.index.latest_for_issue(number)
-        if latest is None or latest.kind not in _RUN_KINDS or latest.status not in ("running", "waiting", "interrupted"):
+        if latest is None or latest.kind not in _RUN_KINDS or not can_hold_label_request(latest.status):
             return False
         with Session(rt.engine) as s:
             row = s.get(IssueRow, number)
@@ -212,7 +212,7 @@ class LabelReconciler:
             desired: set[str] = set()
             record = None
         else:
-            if latest.workflow_id != owner or latest.kind not in _RUN_KINDS or latest.status not in _SETTLED:
+            if latest.workflow_id != owner or latest.kind not in _RUN_KINDS or not is_settled(latest.status):
                 return False
             snapshot = rt.paths.run_snapshot(latest.ticket, latest.seq)
             if not snapshot.is_file():
@@ -265,7 +265,7 @@ class LabelReconciler:
     async def _node_labels(self, gh: GitHub, by_number: dict[int, GhIssue], node: str, handled: set[int]) -> None:
         """This node owns the active run: its label stays on the issue and no other node's label does."""
         for record in self.rt.index.active():
-            if record.kind not in _RUN_KINDS or record.status not in ("running", "waiting") or record.issue is None:
+            if record.kind not in _RUN_KINDS or not is_in_flight(record.status) or record.issue is None:
                 continue
             issue = by_number.get(record.issue.number)
             if issue is None or not self.sync._may_touch(issue.number):

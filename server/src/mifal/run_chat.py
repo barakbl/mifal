@@ -18,6 +18,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
+from .runtime.states import is_failed_or_cancelled
 from . import brain, brain_index, envvars, skill_runner
 from .config import Project
 from .home import Home
@@ -253,11 +254,11 @@ def valid_actions(
             continue
         if a.type == "retry":
             # the engine only retries the latest run of an issue, and only when it failed or was cancelled
-            if record.kind != "issue" or record.status not in ("failed", "cancelled") or record.seq != latest:
+            if record.kind != "issue" or not is_failed_or_cancelled(record.status) or record.seq != latest:
                 continue
             from_seq = a.from_seq
             if a.mode != "resume" or from_seq == record.seq or not any(
-                s.seq == from_seq and s.status in ("failed", "cancelled") for s in siblings
+                s.seq == from_seq and is_failed_or_cancelled(s.status) for s in siblings
             ):
                 from_seq = None
             out.append(RetryAction(mode=a.mode, from_seq=from_seq))

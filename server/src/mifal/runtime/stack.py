@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlmodel import Session, select
 
+from .states import is_failed_or_cancelled, is_live
 from ..db import IssueRow
 from ..schemas import BlockerRef, FeedbackRef, RunRecord, StackHold
 from ..settings import load_settings
@@ -467,14 +468,14 @@ class Stacker:
             if rec.stack_hold is not None or rec.stack_on is None:
                 continue
             blocker = self.rt.index.latest_for_issue(rec.stack_on)
-            if blocker is not None and blocker.status in ("failed", "cancelled"):
+            if blocker is not None and is_failed_or_cancelled(blocker.status):
                 await self.pause(rec.stack_on)
 
     async def pause(self, blocker: int) -> int:
         """Pause every run stacked on `blocker`, directly and further up ("Blocker #N failed"). Returns how many."""
         paused = 0
         for rec in self.walk(self.stacked_runs(), blocker):
-            if rec.stack_hold is not None or rec.status in ("failed", "cancelled"):
+            if rec.stack_hold is not None or is_failed_or_cancelled(rec.status):
                 continue
             await self._hold(rec, StackHold(blocker=blocker, reason=f"Blocker #{blocker} failed", since=now_iso()))
             paused += 1
@@ -489,7 +490,7 @@ class Stacker:
             await asyncio.wait({task}, timeout=30)
             return
         fresh = rt.index.load(rec.ticket, rec.seq)
-        if fresh.status in ("queued", "running", "interrupted"):  # no executor: stop it on the files
+        if is_live(fresh.status):  # no executor: stop it on the files
             rt._end_unstarted(fresh, "stack_paused", hold.reason, status="cancelled")
             fresh = rt.index.load(rec.ticket, rec.seq)
             fresh.status, fresh.finished_at = "waiting", None
