@@ -85,6 +85,15 @@ class Shell:
             self.running -= 1
 
 
+MAIN_NOTE = "main tested"
+
+
+def main_is_tested(live) -> None:
+    """A background sync pass would queue the fake `main` head (not a real commit) and report an error: give it a status."""
+    hub = fake(live)
+    hub.post_status(hub.get_ref_sha("main"), "success", MAIN_NOTE)
+
+
 def profile(live, install: str | None = None) -> None:
     save_profile(ctx_of(live).project, RepoProfile(
         status="verified", install=VerifiedCommand(kind="install", command=install, status="pass") if install else None,
@@ -244,6 +253,8 @@ def test_sync_queues_a_persons_heads_one_at_a_time_and_skips_mifal_and_tested_he
 def test_the_merge_stage_runs_the_full_suite_and_accepts_the_test_status(live, stage_env, monkeypatch):
     ran, _, pushes = stage_env
     turn_on(live)
+    profile(live)
+    main_is_tested(live)
     shell = Shell(monkeypatch)
     pr = conflicting_pr(live, 311)
     set_resolver(live, Resolver("# demo\nfrom main\nfrom the branch\n"))
@@ -253,7 +264,7 @@ def test_the_merge_stage_runs_the_full_suite_and_accepts_the_test_status(live, s
     assert state_of(live, pr) == "merged"
     assert ran == []  # no targeted tests: the full suite replaced them
     assert [c for c, _, _ in shell.ran].count(PYTEST) >= 1
-    pushed = [s for s in fake(live).state.statuses if s["state"] == "success"]
+    pushed = [s for s in fake(live).state.statuses if s["state"] == "success" and s["description"] != MAIN_NOTE]
     assert pushed and pushed[0]["sha"] == fake(live).get_pr(pr).head_sha  # posted on the head it merged
     assert pushes == [("mifal/issue-311", True)]
 
@@ -261,6 +272,8 @@ def test_the_merge_stage_runs_the_full_suite_and_accepts_the_test_status(live, s
 def test_a_failing_full_suite_blocks_the_push_and_posts_no_success(live, stage_env, monkeypatch):
     ran, _, pushes = stage_env
     turn_on(live)
+    profile(live)
+    main_is_tested(live)
     Shell(monkeypatch, report=FAILING, exit_code=1)
     pr = conflicting_pr(live, 312)
     set_resolver(live, Resolver("# demo\nresolved\n"))
@@ -268,7 +281,7 @@ def test_a_failing_full_suite_blocks_the_push_and_posts_no_success(live, stage_e
     assert merge(live, 312) == {312: "merge_failed"}
 
     assert state_of(live, pr) == "open" and pushes == []
-    assert not [s for s in fake(live).state.statuses if s["state"] == "success"]
+    assert not [s for s in fake(live).state.statuses if s["state"] == "success" and s["description"] != MAIN_NOTE]
 
 
 def test_with_the_setting_off_nothing_changes(live, stage_env, monkeypatch):
