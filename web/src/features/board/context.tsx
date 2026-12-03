@@ -25,6 +25,12 @@ export interface BoardCtxValue {
   dnd: boolean
   /** the merge manager is on (global setting): the Merge button and the "Mark reviewed" actions show */
   merge?: boolean
+  /** the last completed merge turns in seconds (the ETA's history) */
+  turnSeconds?: number[]
+  /** when the merge turn in progress began (the ETA of the cards in line counts what remains of it) */
+  mergeHeadStartedAt?: string | null
+  /** the board verifies merged PRs in production: the steps row ends with Deploy and Verify */
+  prodVerify?: boolean
   runAction: (action: CardAction, number: number) => void
   /** stacked umbrellas: open an issue's preview (a sub-ticket row of an umbrella card) */
   openIssue?: (number: number) => void

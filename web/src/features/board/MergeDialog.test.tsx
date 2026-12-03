@@ -47,6 +47,19 @@ describe('MergeDialog', () => {
     expect(screen.queryByTestId('rule-wait-for-checks')).toBeNull()
   })
 
+  it('describes the queue, lists the line and the PRs that cannot merge yet with their reasons', async () => {
+    setup([
+      card(330, 'done', { title: 'First', merge_state: 'merging', merge_step: 'ci', merge_line_pos: 1, merge_detail: 'Waiting for CI: test · 4m' }),
+      card(331, 'done', { title: 'Second', merge_state: 'train', merge_step: 'queued', merge_line_pos: 2, merge_line_after: 330 }),
+      card(340, 'done', { title: 'Red one', merge_state: 'checks', merge_detail: 'Required check lint is failing' }),
+    ])
+    expect(await screen.findByTestId('merge-stage-note')).toHaveTextContent('queue')
+    expect(screen.getByTestId('queue-item-330')).toHaveTextContent('1.')
+    expect(screen.getByTestId('queue-item-331')).toHaveTextContent('In line · 2nd (after #330)')
+    expect(screen.getByTestId('cant-merge-340')).toHaveTextContent('Required check lint is failing')
+    expect(screen.queryByText(/to merge first|the train/)).toBeNull()
+  })
+
   it('shows a merging outcome and says the merges started', async () => {
     m.runMerge.mockResolvedValue({
       workflow: 'default',

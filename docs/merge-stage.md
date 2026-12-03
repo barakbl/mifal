@@ -194,7 +194,22 @@ steps use the same wording; the comment names the PR that moved main.
 
 ## Where it shows
 
-- The card's merge badge: `Merging` (spinner), then `Merged`, an amber `Waiting for CI` (the stage hit its ceiling with checks still running; the tooltip says which check; no comment, no Retry merge needed) or `Merge failed` (a failed card also shows a **Retry merge** action). The badge's tooltip is the stage's
+- **The card in its turn** shows what the turn is doing: a live icon (rebase, Coder resolving, tests, Coder fixing,
+  push, CI, merging, deploy, verify, paused, each with an `aria-label`), the step text with its elapsed time ("Rebasing
+  on main", "Coder resolving a conflict · 2m", "Tests near the change · 1m", "CI: test · 4m of ~9m", "Merging",
+  "Verifying", "Paused: main is red") and a steps row, `Rebase ✓ › Tests ✓ › CI ● › Merge` (plus `› Deploy › Verify` on
+  Prod verify boards). The current step is highlighted, a failed one is marked, a skipped one is dimmed. The step
+  text is an `aria-live="polite"` region. The row is derived from `merge_step` (earlier steps are done) and
+  `merge_state`.
+- **A waiting card** says "In line · 2nd (after #330) · ~10m", "In line · after #n, stacked" or "Stepped aside:
+  <reason>; tries again at its turn".
+- **ETA**: the median of the repo's last 10 completed turns (`BoardState.merge_turn_seconds`) × the turns ahead, plus
+  what remains of the current turn. It is hidden until there are 3 turns of history and shown as "~10m" or "~1h 20m".
+- **The "Merge queue" strip** above the board (shown while the line is not empty): the line in order with number,
+  title, the current step of #1 and the ETA; tapping a PR scrolls to its card. On mobile it collapses to one line
+  ("Merge queue: 4 · #330 in CI 4m") that expands on tap.
+- **The merge dialog** lists the same line, and the PRs that can't merge yet with their reasons.
+- The card's merge badge: `Merging` (spinner), then `Merged`, `In line`, an amber `Waiting for CI` (the stage hit its ceiling with checks still running; the tooltip says which check; no comment, no Retry merge needed) or `Merge failed` (a failed card also shows a **Retry merge** action). The badge's tooltip is the stage's
   latest line (`BoardCard.merge_detail`), for example the failed test output.
 - A failed stage also comments on the issue ("mifal could not merge PR #N ... Resolve it by hand, then press Retry merge on the card (or Start merging) on the
   board"). That comment is the notification.

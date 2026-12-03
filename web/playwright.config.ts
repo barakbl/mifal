@@ -58,7 +58,7 @@ export default defineConfig({
     {
       name: 'mobile',
       use: { ...devices['Pixel 7'] },
-      testMatch: [/mobile\.spec\.ts/, /theme\.spec\.ts/, /workflows-page\.spec\.ts/, /board\.spec\.ts/, /onboarding\.spec\.ts/, /mobile-multirepo\.spec\.ts/, /mobile-review\.spec\.ts/, /mobile-phase6\.spec\.ts/, /toggles\.spec\.ts/],
+      testMatch: [/mobile\.spec\.ts/, /theme\.spec\.ts/, /workflows-page\.spec\.ts/, /board\.spec\.ts/, /merge-queue\.spec\.ts/, /onboarding\.spec\.ts/, /mobile-multirepo\.spec\.ts/, /mobile-review\.spec\.ts/, /mobile-phase6\.spec\.ts/, /toggles\.spec\.ts/],
     },
   ],
 })

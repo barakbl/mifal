@@ -15,11 +15,11 @@ vi.mock('@/lib/api/client', async (orig) => ({ ...(await orig<typeof import('@/l
 const pr = { number: 70, url: 'https://github.com/acme/widgets/pull/70' }
 const finished = () => run({ ticket: '7', seq: 2, status: 'succeeded', current: [], pr })
 
-function renderCard(c: BoardCard) {
+function renderCard(c: BoardCard, extra: Partial<BoardCtxValue> = {}) {
   const openCard = vi.fn()
   const ctx = {
     workflow: 'default', columns: new Map(), actions: { setReviewed: vi.fn() }, openCard, openRun: vi.fn(),
-    openReview: vi.fn(), confirm: vi.fn(), dnd: false, merge: true, runAction: vi.fn(),
+    openReview: vi.fn(), confirm: vi.fn(), dnd: false, merge: true, runAction: vi.fn(), ...extra,
   } as unknown as BoardCtxValue
   render(
     <QueryClientProvider client={new QueryClient()}>
@@ -73,5 +73,48 @@ describe('merge states on the card', () => {
     renderCard(card(7, 'backlog', { needs_workflow: true, umbrella: true }))
     expect(screen.getByTestId('needs-workflow-hint-7')).toHaveTextContent(/Send it to Ready/)
     expect(screen.getByTestId('umbrella-hint-7')).toHaveTextContent(/Never runs/)
+  })
+
+  const turn = (extra: Partial<BoardCard> = {}) => card(7, 'done', {
+    run: finished(), merge_state: 'merging', merge_step: 'ci', merge_line_pos: 1,
+    merge_step_started_at: new Date(Date.now() - 4 * 60_000).toISOString(), ...extra,
+  })
+
+  it('a card in its turn shows the live step with its elapsed time, a labelled icon and a polite live region', () => {
+    renderCard(turn({ merge_detail: 'Waiting for CI: test · 4m' }), { turnSeconds: [540, 540, 540] })
+    const text = screen.getByTestId('merge-step-text-7')
+    expect(text).toHaveTextContent('CI: test · 4m of ~9m')
+    expect(text).toHaveAttribute('aria-live', 'polite')
+    expect(screen.getByTestId('merge-step-7').querySelector('[aria-label="Waiting for CI"]')).not.toBeNull()
+    expect(screen.queryByTestId('merge-wait-7')).not.toBeInTheDocument()
+  })
+
+  it('shows the steps row with done, current and later steps', () => {
+    renderCard(turn())
+    const row = screen.getByTestId('merge-steps-7')
+    expect(row).toHaveTextContent('Rebase')
+    expect(row.querySelector('[data-step="rebase"]')).toHaveAttribute('data-status', 'done')
+    expect(row.querySelector('[data-step="ci"]')).toHaveAttribute('data-status', 'current')
+    expect(row.querySelector('[data-step="merge"]')).toHaveAttribute('data-status', 'todo')
+    expect(row.querySelector('[data-step="deploy"]')).toBeNull()
+  })
+
+  it('a Prod verify board extends the row with Deploy and Verify, and a failed step is marked', () => {
+    renderCard(turn({ merge_step: 'tests', merge_state: 'merge_failed', merge_detail: 'x' }), { prodVerify: true })
+    const row = screen.getByTestId('merge-steps-7')
+    expect(row.querySelector('[data-step="verify"]')).not.toBeNull()
+    expect(row.querySelector('[data-step="tests"]')).toHaveAttribute('data-status', 'failed')
+  })
+
+  it('a waiting card shows its place in line, with the ETA once there are 3 turns', () => {
+    const c = card(8, 'done', { run: finished(), merge_state: 'train', merge_step: 'queued', merge_line_pos: 2, merge_line_after: 330, merge_detail: 'In line, #2, after #330' })
+    renderCard(c, { turnSeconds: [600, 600, 600] })
+    expect(screen.getByTestId('merge-line-8')).toHaveTextContent('In line · 2nd (after #330) · ~20m')
+  })
+
+  it('a stepped-aside card says why and that it tries again', () => {
+    const c = card(8, 'done', { run: finished(), merge_state: 'merging', merge_step: 'stepped_aside', merge_line_pos: 2, merge_detail: 'Stepped aside: main moved' })
+    renderCard(c)
+    expect(screen.getByTestId('merge-line-8')).toHaveTextContent('Stepped aside: main moved; tries again at its turn')
   })
 })

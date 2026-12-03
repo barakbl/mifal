@@ -4,8 +4,10 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import type { BoardCard, MergeMethod, MergeRule, MergeRules, MergeRunResult, RiskLevel } from '@/lib/api/types'
+import type { BoardCard, MergeMethod, MergeOutcomeKind, MergeRule, MergeRules, MergeRunResult, RiskLevel } from '@/lib/api/types'
+import { useNow } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
+import { inTurn, lineCards, stepText, waitingText } from './mergeLine'
 import { PendingSpinner } from './PendingSpinner'
 import { MERGE_OUTCOME, MERGE_TONE, mergeCandidates, useMergeRules, useRunMerge, useSaveMergeRules } from './merge'
 
@@ -122,6 +124,54 @@ function AuthorList({ authors, onChange }: { authors: string[]; onChange: (autho
         </Button>
       </div>
       {error && <p id="auto-author-error" role="alert" className="text-xs text-status-fail-text">{error}</p>}
+    </div>
+  )
+}
+
+const CANT_MERGE: MergeOutcomeKind[] = ['checks', 'blocked', 'behind', 'draft', 'conflict', 'needs_review', 'unknown', 'error', 'sha_mismatch', 'merge_failed', 'base_red']
+
+/** The merge queue as the board sees it: the line in order, then the PRs that can't merge yet and why. */
+function QueueList({ cards }: { cards: BoardCard[] }) {
+  const now = useNow(true, 30_000)
+  const line = lineCards(cards)
+  const stuck = cards.filter((c) => c.merge_line_pos == null && c.merge_state && CANT_MERGE.includes(c.merge_state) && c.state !== 'closed')
+  if (line.length === 0 && stuck.length === 0) return null
+  return (
+    <div data-testid="merge-queue-list-dialog" className="flex flex-col gap-3">
+      {line.length > 0 && (
+        <section aria-label="Merge queue" className="flex flex-col gap-1">
+          <h3 className="text-xs font-semibold">Merge queue</h3>
+          <ol className="flex flex-col divide-y rounded-lg border">
+            {line.map((c) => (
+              <li key={c.number} data-testid={`queue-item-${c.number}`} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 p-2 text-xs">
+                <span className="font-mono font-medium text-muted-foreground">{c.merge_line_pos}.</span>
+                <span className="font-mono font-medium">#{c.number}</span>
+                <span className="min-w-0 flex-1 truncate">{c.title}</span>
+                <span className="text-muted-foreground tabular-nums">
+                  {inTurn(c) ? stepText(c, undefined, now) : (waitingText(c, undefined, now) ?? 'In line')}
+                </span>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+      {stuck.length > 0 && (
+        <section aria-label="Can't merge yet" className="flex flex-col gap-1">
+          <h3 className="text-xs font-semibold">Can't merge yet</h3>
+          <ul className="flex flex-col divide-y rounded-lg border">
+            {stuck.map((c) => (
+              <li key={c.number} data-testid={`cant-merge-${c.number}`} className="flex flex-col gap-0.5 p-2 text-xs">
+                <span className="flex items-center gap-2">
+                  <span className="font-mono font-medium">#{c.number}</span>
+                  <span className="min-w-0 flex-1 truncate">{c.title}</span>
+                  <span className="text-muted-foreground">{MERGE_OUTCOME[c.merge_state as MergeOutcomeKind].label}</span>
+                </span>
+                {(c.merge_summary ?? c.merge_detail) && <span className="line-clamp-2 break-words text-muted-foreground">{c.merge_summary ?? c.merge_detail}</span>}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </div>
   )
 }
@@ -340,7 +390,7 @@ export function MergeDialog({
               On: when the required checks fail and no test failed, the failed jobs run once more; when a test the PR touches fails even after its retry, the Coder gets one try per commit. Off: the stage just fails.
             </p>
             <p className="text-xs text-muted-foreground" data-testid="merge-stage-note">
-              Each merge is one stage: it rebases a conflicting branch, runs only the tests of the changed files, then waits for the required GitHub checks before merging: as long as one is still running, up to {maxWait} minutes, then it shows Waiting for CI and merges when they pass. Needs the server to stay running.
+              Merges go through a queue, one PR at a time: the first in line has its turn and each card shows its step, its place in line and an estimate. In its turn a PR rebases a conflicting branch, runs only the tests of the changed files, then waits for the required GitHub checks before merging: as long as one is still running, up to {maxWait} minutes, then it shows Waiting for CI and merges when they pass. Needs the server to stay running.
             </p>
           </section>
         )}
@@ -351,6 +401,7 @@ export function MergeDialog({
 
         <div role="status" aria-live="polite">
           {run.isPending && <span className="sr-only">Merging…</span>}
+          {cards && <QueueList cards={cards} />}
           {result && <Outcomes result={result} titles={titles} />}
         </div>
 
