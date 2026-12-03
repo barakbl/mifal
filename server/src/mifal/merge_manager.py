@@ -535,7 +535,7 @@ def _record_pr(project: Project, engine: Engine, number: int, pr: GhPr, bus: Any
 def _decide(
     gh: GitHub, engine: Engine, rules: MergeRules, number: int, pr_number: int, run_seq: int, level: str,
     author: str | None = None, project: Project | None = None, bus: Any = None, stage: bool = False,
-    expected_head: str | None = None, known_heads: Iterable[str] = (),
+    expected_head: str | None = None, known_heads: Iterable[str] = (), seen: dict[str, Any] | None = None,
 ) -> tuple[MergeOutcome | None, bool]:
     """(outcome, merged by this call). A None outcome = the PR is closed without merging (nothing to do).
 
@@ -547,6 +547,8 @@ def _decide(
         return MergeOutcome(number=number, pr=pr_number, outcome=kind, detail=detail)  # type: ignore[arg-type]
 
     pr = _check_pr(gh, pr_number)
+    if seen is not None:
+        seen["base"] = pr.base  # the merge line the PR belongs to
     if project is not None and pr.state != "open":
         _record_pr(project, engine, number, pr, bus)
     if pr.state == "merged":
@@ -673,6 +675,106 @@ def _mismatch(
     return out("sha_mismatch", detail)  # type: ignore[no-any-return]
 
 
+LINE_FIX_CATEGORIES = ("checks_feedback",)  # a stage failed this way sent the PR back to the Coder (Fix): it keeps its place
+TURN_HISTORY_KEY = "merge_turn_history"  # per repo: how long the last turns took (start to merge, or to verify)
+TURN_HISTORY_MAX = 20
+
+
+class _Candidate:
+    """A card of this board that the run looked at: what the turn pick needs."""
+
+    def __init__(self, card: Any, card_run: Any, level: str, outcome: MergeOutcome | None, base: str | None,
+                 stacked: int | None, eligible: bool) -> None:
+        self.card, self.card_run, self.level, self.outcome = card, card_run, level, outcome
+        self.base, self.stacked, self.eligible = base, stacked, eligible
+
+
+def line_rows(engine: Engine, base: str | None = None) -> list[Any]:
+    """The cards that are in a merge line (one line per base branch of the repo), in line order: lowest `merge_pos`
+    first. Read fresh each time, so a reorder applies at once."""
+    from .db import IssueRow
+
+    q = select(IssueRow).where(col(IssueRow.merge_pos).is_not(None))
+    if base is not None:
+        q = q.where(IssueRow.merge_base == base)
+    with Session(engine, expire_on_commit=False) as s:
+        rows = list(s.exec(q))
+    return sorted(rows, key=lambda r: (r.merge_pos if r.merge_pos is not None else 0.0, r.number))
+
+
+def keeps_place(engine: Engine, number: int) -> bool:
+    """The PR left the line to Fix (CI failed on its tests, failing tests or an unresolved conflict were sent to the
+    Coder): it keeps its `merge_pos`, so after the fix it rejoins at its board position."""
+    rec = stage_records(engine).get(number)
+    return bool(rec and rec.get("status") == "failed" and (rec.get("category") in LINE_FIX_CATEGORIES or rec.get("fix")))
+
+
+def line_join(engine: Engine, number: int, base: str) -> float:
+    """The card passes the gates: it keeps its place in the line of `base`, or joins at the bottom."""
+    from .db import IssueRow
+
+    with _store_lock, Session(engine) as s:
+        row = s.get(IssueRow, number)
+        if row is None:
+            return 0.0
+        if row.merge_pos is not None and row.merge_base == base:
+            return row.merge_pos
+        top = max((r.merge_pos or 0.0 for r in s.exec(select(IssueRow).where(IssueRow.merge_base == base))
+                   if r.merge_pos is not None), default=0.0)
+        row.merge_pos, row.merge_base = top + 1.0, base
+        s.add(row)
+        s.commit()
+        return row.merge_pos
+
+
+def line_leave(engine: Engine, number: int, *, force: bool = False) -> None:
+    """The card stops passing the gates, has no PR, merged or failed for good: it leaves the line and keeps no
+    position. A PR that went to Fix keeps its place (`keeps_place`) unless `force`."""
+    from .db import IssueRow
+
+    if not force and keeps_place(engine, number):
+        return
+    with _store_lock, Session(engine) as s:
+        row = s.get(IssueRow, number)
+        if row is None or (row.merge_pos is None and row.merge_base is None):
+            return
+        row.merge_pos, row.merge_base = None, None
+        s.add(row)
+        s.commit()
+
+
+def line_view(engine: Engine, runtime: Any) -> dict[int, dict[str, Any]]:
+    """number -> {"pos", "after", "base"} for every card in a line: pos 1 = in turn (the holder, else the lowest
+    `merge_pos`), `after` = the issue just ahead of it. A PR that went to Fix is out of the line for now."""
+    by_base: dict[str, list[int]] = {}
+    for row in line_rows(engine):
+        if row.merge_base is None or keeps_place(engine, row.number):
+            continue
+        by_base.setdefault(row.merge_base, []).append(row.number)
+    out: dict[int, dict[str, Any]] = {}
+    for base, numbers in by_base.items():
+        holder = runtime.line_holder(base) if hasattr(runtime, "line_holder") else None
+        if holder is not None:  # in turn: the stage runs, or the merged PR is still being verified
+            numbers = [holder, *[n for n in numbers if n != holder]]
+        for i, n in enumerate(numbers):
+            out[n] = {"pos": i + 1, "after": numbers[i - 1] if i else None, "base": base}
+    return out
+
+
+def record_turn(engine: Engine, number: int, pr: int, seconds: float) -> None:
+    """A turn ended in a merge (or in the end of its Prod verify): keep how long it took, for the ETA."""
+    with _store_lock:
+        raw = get_setting(engine, TURN_HISTORY_KEY, [])
+        history = [h for h in raw if isinstance(h, dict)] if isinstance(raw, list) else []
+        history.append({"number": number, "pr": pr, "seconds": round(seconds, 1), "at": now_iso()})
+        set_setting(engine, TURN_HISTORY_KEY, history[-TURN_HISTORY_MAX:])
+
+
+def turn_history(engine: Engine) -> list[dict[str, Any]]:
+    raw = get_setting(engine, TURN_HISTORY_KEY, [])
+    return [h for h in raw if isinstance(h, dict)] if isinstance(raw, list) else []
+
+
 def run(
     project: Project, engine: Engine, runtime: Any, workflow_id: str, only: int | None = None, bus: Any = None,
     by_person: bool = False,
@@ -680,10 +782,12 @@ def run(
     """Blocking (GitHub calls): callers use `asyncio.to_thread`. Raises MergeOff, MergeBusy, MergeUnavailable and the
     board's WorkflowNotFound / WorkflowInactive.
 
-    Merges nothing itself: a task that passes the gates gets a merge stage (outcome `merging`). `only` is a person
-    pressing Retry merge on one task: a stage that failed on the same PR head is always started again. `by_person` is
-    the dialog's Start merging (no `only`): a failed stage is retried when something changed (`_retry_reason`). The
-    minute tick retries only after the checks went green, once per head."""
+    Merges nothing itself, and starts a stage only for the card whose turn it is: the cards that pass the gates join
+    the line of their repo and base branch (`merge_pos`, at the bottom), and when no PR of the line holds the turn the
+    lowest `merge_pos` gets a merge stage (outcome `merging`); the others wait (`train`: "In line, #n"). `only` is a
+    person pressing Retry merge on one task: a stage that failed on the same PR head is always started again.
+    `by_person` is the dialog's Start merging (no `only`): a failed stage is retried when something changed
+    (`_retry_reason`). The minute tick retries only after the checks went green, once per head."""
     ensure_enabled(project)
     hub = runtime.ports.github
     if hub is None:
@@ -694,75 +798,131 @@ def run(
     try:
         board = board_mod.build_board(project, engine, runtime, workflow_id)
         rules = get_rules(engine, workflow_id, viewer_login(hub))
-        train = _train_on(project, engine, runtime, workflow_id)
         from . import base_health  # imports this module
 
         red = base_health.paused(hub, engine, rules)  # one read per run; also refreshes the board's snapshot
-        outcomes: list[MergeOutcome] = []
+        outcomes: dict[int, MergeOutcome] = {}
+        cands: dict[int, _Candidate] = {}
+        default_base: str | None = None
         for card in sorted(board.cards, key=lambda c: c.number):
             card_run = card.run
-            if card_run is None or card_run.pr is None or card_run.status != "succeeded":
-                continue
             if only is not None and card.number != only:
                 continue
+            if card_run is None or card_run.pr is None or card_run.status != "succeeded":
+                line_leave(engine, card.number)  # no PR or no finished run (a PR sent to Fix keeps its place)
+                continue
             level = current_level(project, engine, card.number, card_run.seq, card_run.risk)  # no level: high
+            stacked: int | None = None
+            seen: dict[str, Any] = {}
             try:
-                if runtime.merge_stage_active(card.number):
+                if runtime.merge_stage_active(card.number) and card_run.pr.state not in ("merged", "closed"):
                     outcome: MergeOutcome | None = MergeOutcome(
                         number=card.number, pr=card_run.pr.number, outcome="merging", detail="A merge is in progress.")
-                elif card_run.stack_hold is not None:  # stacked umbrellas: the stack is paused
-                    outcome = MergeOutcome(number=card.number, pr=card_run.pr.number, outcome="train",
-                                           detail=f"{card_run.stack_hold.reason}: the stack is paused.")
-                elif card_run.stack_on is not None:  # bottom-up: the base PR merges first, then this one is retargeted
-                    outcome = MergeOutcome(number=card.number, pr=card_run.pr.number, outcome="train",
-                                           detail=f"Waiting for #{card_run.stack_on} to merge first (stacked).")
-                elif train and card_run.pr.state not in ("merged", "closed") and (hold := train_hold(runtime, card.number)) is not None:
-                    outcome = MergeOutcome(number=card.number, pr=card_run.pr.number, outcome="train", detail=hold)
+                elif card_run.stack_hold is not None or card_run.stack_on is not None:
+                    # a stacked card waits in place while the next one goes: its base PR merges first
+                    stacked = card_run.stack_on or 0
+                    if card_run.stack_hold is not None:
+                        detail = f"{card_run.stack_hold.reason}: the stack is paused."
+                    else:
+                        detail = f"after #{card_run.stack_on}, stacked"
+                    outcome = MergeOutcome(number=card.number, pr=card_run.pr.number, outcome="train", detail=detail)
+                    if default_base is None:
+                        default_base = hub.default_branch()
+                    seen["base"] = default_base
                 else:
                     outcome, _ = _decide(hub, engine, rules, card.number, card_run.pr.number, card_run.seq, level,
-                                         card.author, project, bus, stage=True)
+                                         card.author, project, bus, stage=True, seen=seen)
                     if only is not None and outcome is not None and outcome.outcome == "checks":
                         outcome = _retry_red_ci(hub, engine, rules, card.number, card_run.pr.number, outcome)
-                    if red is not None and outcome is not None and outcome.outcome == "merging":
-                        outcome = MergeOutcome(number=card.number, pr=card_run.pr.number, outcome="base_red",
-                                               detail=f"Paused: main is red ({red.short_sha})")
-                    elif outcome is not None and (outcome.outcome == "merging" or _waiting_went_red(engine, card.number, outcome)):
-                        outcome = _queue_stage(hub, engine, runtime, workflow_id, card.number, card_run.pr.number,
-                                               card_run.seq, level, card.author,
-                                               source="task" if only is not None else "dialog" if by_person else "tick")
             except GitHubError as exc:
                 outcome = MergeOutcome(number=card.number, pr=card_run.pr.number, outcome="error",
                                        detail=str(exc)[:300])
-            if outcome is None:
-                continue
-            outcomes.append(outcome)
-        _remember(engine, outcomes)
-        return MergeRunResult(workflow=workflow_id, outcomes=outcomes)
+            running = outcome is not None and outcome.detail == "A merge is in progress."
+            eligible = outcome is not None and stacked is None and not running and (
+                outcome.outcome == "merging" or _waiting_went_red(engine, card.number, outcome))
+            base = seen.get("base")
+            if running:
+                pass  # the holder of the turn: it keeps its place until it merges or fails
+            elif (eligible or stacked is not None) and isinstance(base, str):
+                line_join(engine, card.number, base)  # at the bottom of its line, or where it already is
+            else:
+                line_leave(engine, card.number)  # it stops passing the gates: no position until it passes again
+            cands[card.number] = _Candidate(card, card_run, level, outcome, base if isinstance(base, str) else None,
+                                            stacked, eligible)
+            if outcome is not None:
+                outcomes[card.number] = outcome
+        bases = {c.base for c in cands.values() if c.base is not None and (c.eligible or c.stacked is not None)}
+        for base in sorted(bases):
+            _start_turn(hub, engine, runtime, workflow_id, base, cands, outcomes, red, only, by_person)
+        _label_line(engine, runtime, cands, outcomes, red)
+        result = list(outcomes.values())
+        _remember(engine, result)
+        return MergeRunResult(workflow=workflow_id, outcomes=result)
     finally:
         lock.release()
 
 
-def _train_on(project: Project, engine: Engine, runtime: Any, workflow_id: str) -> bool:
-    """Prod verify merges one PR at a time per repo (docs/prod.md): true when this board verifies after merging."""
-    try:
-        graph = runtime.load_active(workflow_id)[1].graph
-    except Exception:  # noqa: BLE001 - an unusable workflow: the board build above would already have failed
-        return False
-    return prod_verify.verify_enabled(project, engine, graph, workflow_id)
-
-
-def train_hold(runtime: Any, number: int) -> str | None:
-    """Why the PR of task `number` waits for the merge train: a verify run of this repo is queued, running or waiting
-    for approval, or another task's merge is in progress. None = it may go on."""
-    for run_ in prod_verify.open_verify_runs(runtime.index):
-        if run_.ticket == str(number):  # the task's own verify run does not hold its own merge outcome
+def _start_turn(
+    hub: GitHub, engine: Engine, runtime: Any, workflow_id: str, base: str, cands: dict[int, _Candidate],
+    outcomes: dict[int, MergeOutcome], red: Any, only: int | None, by_person: bool,
+) -> None:
+    """When no PR of the line holds the turn, the next turn goes to the eligible card with the lowest `merge_pos`
+    (read fresh). A stacked card is skipped and keeps its place; a card of another board that this run did not look at
+    ends the pick (its own board's run decides it); red `main` starts no turn."""
+    if red is not None or runtime.line_holder(base) is not None:
+        return
+    active = {m.id for m in runtime.active_workflows()}
+    for row in line_rows(engine, base):
+        number = row.number
+        c = cands.get(number)
+        if c is None:
+            if only is not None or row.workflow_id == workflow_id:
+                continue  # not looked at in this run (Retry merge on one card): it cannot be judged here
+            if row.workflow_id not in active or keeps_place(engine, number) or not _has_finished_pr(engine, number):
+                continue
+            break  # another board's card: its board's run starts it
+        if c.stacked is not None or not c.eligible or c.outcome is None:
             continue
-        return prod_verify.train_detail(run_)
-    with runtime._stages_guard:
-        others = sorted(n for n in runtime._stages if n != number)
-    if others:
-        return f"waiting for the train (#{others[0]} merging)"
-    return None
+        if only is not None and number != only:
+            continue
+        source = "task" if only == number else "dialog" if by_person else "tick"
+        try:
+            started = _queue_stage(hub, engine, runtime, workflow_id, number, c.card_run.pr.number, c.card_run.seq,
+                                   c.level, c.card.author, source=source, base=base)
+        except GitHubError as exc:
+            outcomes[number] = MergeOutcome(number=number, pr=c.card_run.pr.number, outcome="error",
+                                            detail=str(exc)[:300])
+            continue
+        outcomes[number] = started
+        if started.outcome != "merge_failed":
+            break  # it holds the turn (or the runtime is down): the others wait
+
+
+def _has_finished_pr(engine: Engine, number: int) -> bool:
+    """The issue's latest run finished and made a PR (so its board can put the card in the line)."""
+    with Session(engine) as s:
+        run_ = s.exec(select(RunRow).where(RunRow.ticket == str(number), col(RunRow.kind).not_in(("review", "verify")))
+                      .order_by(col(RunRow.seq).desc()).limit(1)).first()
+    return run_ is not None and run_.status == "succeeded" and run_.pr_number is not None
+
+
+def _label_line(engine: Engine, runtime: Any, cands: dict[int, _Candidate], outcomes: dict[int, MergeOutcome],
+                red: Any) -> None:
+    """The cards of the line that are not in turn wait: outcome `train` with their place ("In line, #3"); with red
+    `main` the line is paused (`base_red`)."""
+    view = line_view(engine, runtime)
+    for number, c in cands.items():
+        outcome = outcomes.get(number)
+        if outcome is None or not c.eligible or number not in view or outcome.outcome != "merging":
+            continue
+        if red is not None:
+            outcomes[number] = MergeOutcome(number=number, pr=outcome.pr, outcome="base_red",
+                                            detail=f"Paused: main is red ({red.short_sha})")
+        elif view[number]["pos"] > 1 or runtime.line_holder(view[number]["base"]) not in (None, number):
+            ahead = view[number]["after"]
+            outcomes[number] = MergeOutcome(
+                number=number, pr=outcome.pr, outcome="train",
+                detail=f"In line, #{view[number]['pos']}" + (f", after #{ahead}" if ahead else ""))
 
 
 def _retry_red_ci(
@@ -793,14 +953,16 @@ def _waiting_went_red(engine: Engine, number: int, outcome: MergeOutcome) -> boo
 
 def _queue_stage(
     hub: GitHub, engine: Engine, runtime: Any, workflow_id: str, number: int, pr_number: int, run_seq: int, level: str,
-    author: str | None, *, source: str,
+    author: str | None, *, source: str, base: str = "",
 ) -> MergeOutcome:
     """Start the task's merge stage. A stage that already failed on this PR head is started again when `source` allows
     it (`_retry_reason`); otherwise the outcome says why it was not (it would fail the same way, and the Coder is not
     free). `source`: "task" (Retry merge on the card: always), "dialog" (Start merging) or "tick" (the minute loop)."""
     from .merge_stage import StageRequest
 
-    head = hub.get_pr(pr_number).head_sha
+    pr = hub.get_pr(pr_number)
+    head = pr.head_sha
+    base = base or pr.base
     previous = stage_records(engine).get(number)
     retry: str | None = None
     if previous is not None and previous.get("status") == "failed" and previous.get("head") == head:
@@ -808,7 +970,7 @@ def _queue_stage(
         if skipped is not None:
             return MergeOutcome(number=number, pr=pr_number, outcome="merge_failed", detail=skipped)
     request = StageRequest(number=number, pr=pr_number, workflow_id=workflow_id, run_seq=run_seq, level=level,
-                           author=author, head=head, retry=retry)
+                           author=author, head=head, retry=retry, base=base)
     write_stage(engine, number, {
         "status": "running", "pr": pr_number, "head": head, "detail": "Starting the merge.", "category": None,
         "steps": [], "started_at": now_iso(), "finished_at": None,
@@ -840,6 +1002,8 @@ def _retry_reason(hub: GitHub, previous: dict[str, Any], head: str, source: str)
     failure. A stage interrupted by a restart (`cause: "restart"`) retries the same way, once per head from the tick."""
     if source == "task":
         return "Retry merge", None
+    if previous.get("stepped_aside"):  # it gave up its turn and kept its place: its next turn is the one retry
+        return "Retry after stepping aside", None
     category = previous.get("category")
     checks = counted(hub.list_checks(head))
     green = category in ("checks", "checks_unmapped", "timeout") and bool(checks) and all(c.state == "success" for c in checks)

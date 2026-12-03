@@ -1,9 +1,45 @@
 # Merging is a stage: PR, rebase, targeted tests, merge
 
 The merge manager dialog's "Start merging" button (and the minute tick) no longer merges anything itself. For each task whose
-PR passes the manager's gates (review marks, risk rules, not a draft, no failing checks) it starts a **merge stage**:
-one item per task that covers the PR and the merge. The stage lives in `server/src/mifal/merge_stage.py`; the gates stay
-in `merge_manager.py` (`run`, `_decide`).
+PR passes the manager's gates (review marks, risk rules, not a draft, no failing checks) it joins **the merge line** of
+its repo and base branch (next section). The card whose turn it is gets a **merge stage**: one item per task that
+covers the PR and the merge. The stage lives in `server/src/mifal/merge_stage.py`; the gates and the line stay in
+`merge_manager.py` (`run`, `_decide`, `_start_turn`).
+
+## The merge line: one PR at a time per repo and base branch
+
+- **One line per `(repo, base branch)`**, shared by every board of the repo (`Runtime.line_holders`, keyed by the base).
+  At most one PR of a line is in its turn; the others run nothing: no rebase, no CI wait, no polling.
+- **Joining.** A card that passes the gates (`_decide(..., stage=True)`) gets a position at the **bottom** of its line:
+  `IssueRow.merge_pos` (lower first; `merge_base` is the line). A card that stops passing the gates (CI red, a review
+  mark withdrawn, no PR, a closed PR) leaves the line, keeps no position, and joins at the bottom again when it passes.
+  Hand-made PRs (not mifal tasks) are never in a line.
+- **The turn.** When no PR of the line holds the turn, the next turn goes to the eligible card with the lowest
+  `merge_pos`, read fresh each time, so a reorder applies at once. Stack order wins: a sub-ticket whose base PR has
+  not merged is skipped ("after #n, stacked") and keeps its place. Cards waiting in the line show `In line, #3, after
+  #2` (outcome `train`). A card of another board of the repo that the run did not look at ends the pick: its own board's
+  run (the same minute tick) starts it.
+- **What the turn does,** holding the line until it ends: rebase onto `origin/<base>` (the Coder resolves conflicts);
+  the targeted tests, when the rebase brought in new base commits (with the "Fix after rebase" Coder rounds); push;
+  wait for CI (`required_checks`); merge. The turn ends at the merge. On a board with a Prod verify node it ends after
+  Verifying (`docs/prod.md`): the merged PR keeps the turn until its verify run is over (`Runtime.verify_turns`).
+- **Failing tests in the turn.** Failed targeted tests are rerun once (only the failed tests when their ids can be read
+  from the output); a pass is recorded as a flake. A failing CI test job is rerun once per head (`CiRecovery`). If they
+  still fail, the PR leaves the line to **Fix** (the Coder gets the failure: `checks_feedback`, or `tests` / `conflict`
+  when the rebase's tests fail or the Coder cannot resolve a conflict) and the turn passes to the next card. The PR keeps
+  its `merge_pos`, so after the fix it rejoins at its board position (`merge_manager.keeps_place`).
+- **A stuck turn** (the wait ceiling `checks_max_wait_min`, or no progress for the idle limit) **steps aside**: "Stepped
+  aside: <reason>", the turn passes on, the position is kept and the head is marked as retried
+  (`auto_retried_head`). At its next turn the stage tries again, once per head. Stuck again, it goes to Failed with the
+  reason and leaves the line.
+- **Red `main`** pauses the whole line: no new turn starts (cards show `base_red`, "Paused: main is red"). A running
+  turn waits as before, without its timer.
+- **State for the board.** `BoardCard.merge_step` (`queued`, `rebase`, `resolve`, `tests`, `fix`, `push`, `ci`,
+  `merging`, `deploy`, `verify`, `paused`, `stepped_aside`), `merge_step_started_at`, `merge_line_pos` (1 = in turn) and
+  `merge_line_after` (the issue just ahead). `Board.merge_turn_seconds` holds how long the last 20 turns took (start to
+  merge, or to the end of Prod verify) for the ETA (`merge_manager.record_turn`).
+- **Restart.** The order is in the database and survives. A turn that was running is marked interrupted
+  (`interrupt_stages`) and retried once per head; the turn is free again.
 
 ## What the stage does
 
@@ -101,7 +137,8 @@ in `merge_manager.py` (`run`, `_decide`).
 
 ### When main moves during the wait
 
-The stage rebases at the start, but another PR of the board may merge while it waits for CI. Each poll that sees the PR
+Nothing else of the line merges during a turn, so a stage normally rebases once, at its start. The "main moved"
+re-rebase is only a fallback for a person pushing or merging into the base during the turn. Each poll that sees the PR
 **conflicting** (`dirty`) or **behind** (GitHub reports `behind` only when branch protection requires an up-to-date branch; otherwise the
 state stays `clean`. With the board rule `require_up_to_date` on, the default, local git detects it and the stage goes
 back to step 1; see "A head that contains the base") sends the stage **back to step 1** instead of failing it:
@@ -121,13 +158,10 @@ back to step 1; see "A head that contains the base") sends the stage **back to s
   "main kept moving while the merge waited" and the detail "main kept moving: re-rebased 3 times; retry the merge".
   Without branch protection GitHub never reports `behind`; with the rule `require_up_to_date` off such a branch is never
   rebased and does not count. With it on, such updates do not count against `MAX_REREBASES`.
-- **One at a time per board:** a stage takes the board's merge turn (`Runtime.merge_lock(workflow_id)`) around the call
-  that merges. A stage that **updated its branch** keeps the turn until it merges or fails, also while it waits for CI,
-  and the others show "Waiting for #n to merge first" ("Waiting for another merge of this board to finish." when the holder is
-  unknown). The holder keeps the turn through its whole CI wait (up to the longest wait for checks), so one slow CI run
-  delays every other ready PR of the board. A stage that wants to rebase re-reads the PR once it has the
-  turn: if the PR is fine by then it does not rebase. So when two PRs of one board are ready, one merges and the other
-  is updated once, instead of both racing. Stages of other repos have their own runtime and never wait for each other.
+- **One at a time per line:** the stage holds the line's turn (`Runtime.line_holders[base]`, taken when the manager
+  queues the stage) from its start to its end, so two ready PRs never race: the second starts after the first merged,
+  already on the moved base, and rebases once. The turn is also released when the stage is cancelled or crashes.
+  Stages of other repos have their own runtime and their own lines.
 - Right after a push GitHub may still show the old state for a while (`PUSH_GRACE_S`); the stage waits that out.
 
 ### A head that contains the base (`require_up_to_date`)
@@ -304,8 +338,9 @@ The state is **green**, **running**, **red** or **none** (the repo has no CI).
 
 - **Pause.** While the latest result is red, nothing merges into that base, by any path: the minute tick, Start merging,
   Retry merge and the stage's final merge all stop at the same gate. A task without a stage gets the outcome `base_red`
-  and no stage starts. A stage that already runs **waits** ("Paused: main is red"): the wait timer does not run, it does
-  not release a merge to the board's turn, and it never fails because of the pause.
+  and no stage starts; the cards stay in the line with their places, and no new turn starts for any of them. A stage
+  that already runs **waits** ("Paused: main is red"): the wait timer does not run (its ceiling and idle limit move
+  forward by the wait), it keeps its turn, and it never fails because of the pause.
 - **No pause** while the checks on `main` are running or when there are none. One exception, stated as an assumption:
   while the rerun mifal started for a red commit is still running, merging stays paused (otherwise merges would slip
   through during the rerun). A failed GitHub read never pauses.
@@ -321,7 +356,7 @@ The state is **green**, **running**, **red** or **none** (the repo has no CI).
 
 ## Stacked PRs
 
-A PR stacked on another sub-ticket's PR (docs/workflows.md, "Stacked umbrellas") is merged bottom-up. The merge manager does not start a stage for it while its base PR is open: the card shows `Waiting for #n to merge first (stacked)`, or `Blocker #n failed: the stack is paused`. When the base PR merged, mifal rebases the branch `--onto origin/<base> <old blocker head>`, pushes it, retargets the PR to the base branch and clears `stack_on` (the stack tick, once a minute and after a run or stage ends). From then on it is a normal PR: the stage, `_decide` and the merge rules apply as always. When a merge stage pushes a rebased blocker branch, the PRs stacked on it are restacked by the same tick.
+A PR stacked on another sub-ticket's PR (docs/workflows.md, "Stacked umbrellas") is merged bottom-up. The merge manager does not start a stage for it while its base PR is open: the card shows `after #n, stacked`, or `Blocker #n failed: the stack is paused`. A stacked card is skipped when the line picks its next turn and keeps its `merge_pos`, so the next card goes while it waits in place. When the base PR merged, mifal rebases the branch `--onto origin/<base> <old blocker head>`, pushes it, retargets the PR to the base branch and clears `stack_on` (the stack tick, once a minute and after a run or stage ends). From then on it is a normal PR: the stage, `_decide` and the merge rules apply as always. When a merge stage pushes a rebased blocker branch, the PRs stacked on it are restacked by the same tick.
 
 ## Conflicts
 

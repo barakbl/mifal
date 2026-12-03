@@ -390,18 +390,62 @@ def _ready_key(card: BoardCard, ready_since: dict[int, datetime | None]) -> tupl
     )
 
 
-def _merge_detail(stage: dict[str, Any] | None, state: str | None, train_text: str | None = None) -> str | None:
+def _merge_line_fields(
+    stage: dict[str, Any] | None, entry: dict[str, Any] | None, paused: bool, active: bool, verify_phase: str | None,
+) -> dict[str, Any]:
+    """`merge_step`, `merge_step_started_at`, `merge_line_pos` and `merge_line_after` of a card (docs/merge-stage.md):
+    the step of its turn, its place in the line (1 = in turn) and the issue just ahead. A merged PR whose turn still
+    runs (Prod verify) is in turn at `deploy` or `verify`."""
+    if entry is None:
+        return {}
+    if verify_phase is not None:
+        return {"merge_step": verify_phase, "merge_step_started_at": (stage or {}).get("phase_started_at"),
+                "merge_line_pos": 1}
+    step: str = "paused" if paused else "queued"
+    since: str | None = None
+    if stage is not None and stage.get("status") == "running" and active:
+        step, since = str(stage.get("phase") or "rebase"), stage.get("phase_started_at") or stage.get("started_at")
+    elif stage is not None and stage.get("stepped_aside"):
+        step, since = "stepped_aside", stage.get("finished_at")
+    return {"merge_step": step, "merge_step_started_at": since, "merge_line_pos": entry["pos"],
+            "merge_line_after": entry["after"]}
+
+
+def _verify_phase(vrecord: Any, verify_turns: dict[int, Any], number: int) -> str | None:
+    """A merged PR keeps the turn of the line until its Prod verify run is over: `deploy` or `verify`."""
+    if number not in verify_turns or vrecord is None:
+        return None
+    return "deploy" if getattr(vrecord, "verify", None) is None or vrecord.verify.phase == "deploy" else "verify"
+
+
+def _line_text(entry: dict[str, Any] | None, run: Any) -> str | None:
+    """What a card that waits in the merge line shows: its place, or the stack it waits for."""
+    if run is not None and getattr(run, "stack_hold", None) is None and getattr(run, "stack_on", None) is not None:
+        return f"after #{run.stack_on}, stacked"
+    if run is not None and getattr(run, "stack_hold", None) is not None:
+        return f"{run.stack_hold.reason}: the stack is paused."
+    if entry is None:
+        return None
+    return f"In line, #{entry['pos']}" + (f", after #{entry['after']}" if entry["after"] else "")
+
+
+def _merge_detail(stage: dict[str, Any] | None, state: str | None, line_text: str | None = None) -> str | None:
     """The merge stage's latest line, while it runs or after it failed: what the card shows next to its badge. A PR
-    held by the merge train shows who it waits for."""
+    waiting in the merge line shows its place."""
     if state == "train":
-        return train_text or "waiting for the train"
+        return line_text or "waiting in the merge line"
     waiting = state == "pending" and stage is not None and stage.get("waiting") is True
     if stage is None or (state not in ("merging", "merge_failed") and not waiting):
         return None
     detail = stage.get("detail")
     if not detail:
         return None
-    return wait_text(str(detail)) if state in ("merging", "pending") else str(detail)
+    if state in ("merging", "pending"):
+        aside = "Stepped aside: "
+        if str(detail).startswith(aside):  # the turn was given up: the wait text follows the reason
+            return aside + wait_text(str(detail)[len(aside):])
+        return wait_text(str(detail))
+    return str(detail)
 
 
 def _test_time_note(stage: dict[str, Any] | None) -> str | None:
@@ -488,7 +532,6 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
 
     latest: dict[int, RunRow] = {}
     latest_verify: dict[int, RunRow] = {}
-    open_verify: list[RunRow] = []
     feedback_pending: set[int] = set()
     for r in run_rows:
         n = r.issue_number
@@ -497,8 +540,6 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
             if r.workflow_id in (None, workflow_id):
                 if n not in latest_verify or r.seq > latest_verify[n].seq:
                     latest_verify[n] = r
-                if is_active(r.status):
-                    open_verify.append(r)
             continue
         if r.kind == "review":
             continue  # a rerun of the reviews changes nothing about the card
@@ -512,20 +553,24 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
             feedback_pending.add(n)
 
     from .merge_manager import (  # it imports this module
-        enabled, mark_matches_run, merge_states, review_marks, stage_records,
+        enabled, line_view, mark_matches_run, merge_states, review_marks, stage_records, turn_history,
     )
 
     deploys_paused = prod_verify.deploys_paused(project)
-    train_text = (
-        f"waiting for the train (#{min(open_verify, key=lambda r: (r.created_at, r.seq)).ticket} verifying)"
-        if open_verify else None
-    )
     from . import base_health  # imports merge_manager, which imports this module
 
     merge_on = enabled(project)  # off: no marks or merge badges, whatever an earlier merge run left
     marks = review_marks(engine) if merge_on else {}
     merge_state = merge_states(engine) if merge_on else {}
     stages = stage_records(engine) if merge_on else {}
+    line = line_view(engine, runtime) if merge_on else {}
+    snapshot = base_health.snapshot(engine) if merge_on else None
+    line_paused = bool(snapshot and snapshot.paused)
+    stage_active = getattr(runtime, "merge_stage_active", None)
+    verify_turns = getattr(runtime, "verify_turns", {})
+
+    def runtime_active(number: int) -> bool:
+        return bool(stage_active(number)) if stage_active is not None else False
 
     umbrellas_on = load_settings(project).umbrellas  # toggle mifal-167-umbrellas (features.is_on)
     stack_setting = load_settings(project).stack_umbrellas
@@ -582,6 +627,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
         if tracking:
             column_id = tracking_column  # Tracking: the umbrella is in progress while its sub-tickets run
         verify_card: CardVerify | None = None
+        vrecord = None
         vrow = latest_verify.get(issue.number) if mine and verifies else None
         if vrow is not None and (row is None or vrow.seq > row.seq):
             try:
@@ -602,6 +648,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
         is_umbrella = umbrellas_on and issue.umbrella
         subs = build_sub_tickets(issues, latest, issue.number, runtime) if is_umbrella else []
         ready_since[issue.number] = issue.ready_since
+        run_stack = _card_run(row, record, column_by_id[column_id], graph) if row is not None else None
         cards.append(
             BoardCard(
                 blocked_by=blockers,
@@ -618,13 +665,16 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
                 column=column_id,
                 queue_pos=issue.queue_pos,
                 low_priority=issue.low_priority,
-                run=_card_run(row, record, column_by_id[column_id], graph) if row is not None else None,
+                run=run_stack,
                 feedback_pending=issue.number in feedback_pending,
                 workflow_id=issue.workflow_id,
                 needs_workflow=issue.needs_workflow and issue.workflow_id is None,
                 merge_reviewed=mark_matches_run(marks.get(issue.number), *_pr_and_seq(row)),
                 merge_state=card_state,  # type: ignore[arg-type]
-                merge_detail=_merge_detail(card_stage, card_state, train_text),
+                merge_detail=_merge_detail(card_stage, card_state, _line_text(line.get(issue.number), run_stack)),
+                **(_merge_line_fields(card_stage, line.get(issue.number), line_paused,
+                                      bool(card_stage) and runtime_active(issue.number),
+                                      _verify_phase(vrecord, verify_turns, issue.number)) if mine else {}),
                 test_time_note=_test_time_note(card_stage),
                 merge_summary=_merge_summary(card_stage, card_state),
                 merge_run_seq=_merge_run_seq(card_stage, card_state),
@@ -665,7 +715,9 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
         prod_verify_mode=mode,
         deploys_paused=deploys_paused,
         quarantine_overdue=flaky.overdue_count(engine),
-        base_health=base_health.snapshot(engine) if merge_on else None,
+        base_health=snapshot,
+        merge_turn_seconds=[float(h["seconds"]) for h in turn_history(engine) if isinstance(h.get("seconds"), (int, float))]
+        if merge_on else [],
     )
 
 
