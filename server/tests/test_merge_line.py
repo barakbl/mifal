@@ -223,6 +223,15 @@ def test_a_failing_test_sends_the_pr_to_fix_and_the_turn_passes_on_and_it_keeps_
     assert positions(live) == [680]
     assert merge_manager.keeps_place(ctx_of(live).engine, 680)
 
+    engine = ctx_of(live).engine
+    run_seq = int(rec["run_seq"])
+    merge_manager.line_rejoin(engine, 680, run_seq)  # the Fix run is not done yet: still out of the line view
+    assert merge_manager.keeps_place(engine, 680)
+    merge_manager.line_rejoin(engine, 680, run_seq + 1)  # the Fix run succeeded
+    assert not merge_manager.keeps_place(engine, 680)
+    assert positions(live) == [680]  # the same place
+    assert 680 in merge_manager.line_view(engine, ctx_of(live).runtime)
+
 
 def test_the_line_state_is_in_the_db_and_the_column_is_added_to_an_old_database(tmp_path):
     engine = make_engine(tmp_path / "old.db")
