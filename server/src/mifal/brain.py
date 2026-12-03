@@ -609,9 +609,13 @@ NOTE_TRIGGERS = ("failure", "repair", "answer", "observation")
 NOTE_KINDS = ("decision", "convention", "architecture", "environment", "flaky-test", "test-howto")
 
 
+_KIND_REQUIRED_RE = re.compile(r"^repos/[^/]+/[^/]+/(gotchas|conventions|decisions)/[^/]+\.md$")
+
+
 def invalid_frontmatter(vault: "Vault", wt: Path, repo: str) -> list[str]:
     """One problem line per note the librarian added or changed whose `trigger` is not one of the four values or
-    whose `kind` is not one of the six (free text in either is refused)."""
+    whose `kind` is not one of the six (free text in either is refused). A note under gotchas/, conventions/ or
+    decisions/ must have a `kind`."""
     problems: list[str] = []
     for status, path in _changed_files(vault, wt):
         if status == "D" or not path.endswith(".md") or path.startswith("raw/") or not allowed_librarian_path(path, repo):
@@ -623,6 +627,8 @@ def invalid_frontmatter(vault: "Vault", wt: Path, repo: str) -> list[str]:
         trigger, kind = meta.get("trigger"), meta.get("kind")
         if trigger is not None and str(trigger).strip() not in NOTE_TRIGGERS:
             problems.append(f"{path}: `trigger` must be exactly one of {', '.join(NOTE_TRIGGERS)} (got {str(trigger)[:60]!r})")
+        if kind is None and _KIND_REQUIRED_RE.match(path):
+            problems.append(f"{path}: `kind` is missing; set it to exactly one of {', '.join(NOTE_KINDS)}")
         if kind is not None and str(kind).strip() not in NOTE_KINDS:
             problems.append(f"{path}: `kind` must be exactly one of {', '.join(NOTE_KINDS)} (got {str(kind)[:60]!r})")
     return problems

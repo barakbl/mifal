@@ -254,14 +254,18 @@ def _read_memo(vault: Vault) -> dict[str, Any]:
         return {}
 
 
-def _remember_lint(vault: Vault, repo: str, problems: list[str]) -> None:
+def _remember_lint(vault: Vault, repo: str, problems: list[str], key: str | None = None) -> None:
     memo = _read_memo(vault)
-    memo[repo] = {"problems": sorted(problems), "at": time.time()}
+    memo[key or repo] = {"problems": sorted(problems), "at": time.time()}
     try:
         _memo_path(vault).parent.mkdir(parents=True, exist_ok=True)
         _memo_path(vault).write_text(json.dumps(memo, indent=1), encoding="utf-8")
     except OSError as exc:  # best effort: without the memo the next lint just runs
         log.info("librarian: cannot write the lint memo: %s", exc)
+
+
+def _kinds_key(repo: str) -> str:
+    return f"{repo}#kinds"
 
 
 def plan(
@@ -273,7 +277,13 @@ def plan(
         missing = brain_index.notes_without_kind(vault, repo)
         if not missing:
             return [], [], "Nothing new: every note of this repo already has a kind."
-        return [], [f"{n.path} has no kind" for n in missing], None
+        if vault.pending(repo).notes:  # the pass reads the merged vault: wait for the open diff to be approved
+            return [], [], "Nothing new: a pending change is waiting for approval; the kind pass runs after it."
+        found = [f"{n.path} has no kind" for n in missing]
+        last = _read_memo(vault).get(_kinds_key(repo)) or {}
+        if last.get("problems") == sorted(found) and time.time() - float(last.get("at") or 0) < LINT_RETRY_S:
+            return [], found, "Nothing new: the kind pass already tried these notes."
+        return [], found, None
     entries = vault.waiting(repo)
     problems: list[str] = []
     if mode == "lint":
@@ -378,7 +388,7 @@ async def _run_locked(env: ExecEnv, vault: Vault, repo: str, mode: str) -> Libra
     await asyncio.to_thread(_redact_changed, vault, wt, red)
     committed = await asyncio.to_thread(vault.commit_pending, f"Librarian: {repo} ({len(entries)} raw entries)")
     if problems:  # the agent finished: remember what it was asked to fix (a failed run is retried)
-        await asyncio.to_thread(_remember_lint, vault, repo, problems)
+        await asyncio.to_thread(_remember_lint, vault, repo, problems, _kinds_key(repo) if kinds else None)
     if committed:
         await asyncio.to_thread(vault.mark_ingested, [e.id for e in entries])
         return LibrarianResult("updated")

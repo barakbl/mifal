@@ -432,7 +432,7 @@ def _librarian_default(req: AgentRequest) -> _Base:
         note = req.cwd / "repos" / repo / "gotchas" / f"{stem}.md"
         note.parent.mkdir(parents=True, exist_ok=True)
         note.write_text(
-            f"---\ntype: gotcha\nrepos: [{repo}]\nsources: [{raw_id}]\nverified: 2026-11-22\nupdated: 2026-11-22\n"
+            f"---\ntype: gotcha\nkind: convention\nrepos: [{repo}]\nsources: [{raw_id}]\nverified: 2026-11-22\nupdated: 2026-11-22\n"
             f"team: false\n---\n\n# {title or stem}\n\nFake librarian note compiled from {raw_id}.\n\nBack to [[_hub]].\n",
             encoding="utf-8",
         )

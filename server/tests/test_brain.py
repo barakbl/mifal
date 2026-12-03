@@ -421,10 +421,13 @@ def test_invalid_frontmatter_names_a_bad_trigger_and_a_bad_kind(vault: Vault) ->
     d.mkdir(parents=True)
     (d / "a.md").write_text("---\ntrigger: it broke\nkind: trivia\n---\n# A\n")
     (d / "b.md").write_text("---\ntrigger: observation\nkind: flaky-test\n---\n# B\n")
-    (d / "c.md").write_text("---\ntype: gotcha\n---\n# C (no trigger or kind: allowed here)\n")
+    (d / "c.md").write_text("---\ntype: gotcha\nkind: convention\n---\n# C (no trigger: allowed here)\n")
+    (d / "d.md").write_text("---\ntype: gotcha\n---\n# D (no kind)\n")
+    (wt / "repos" / REPO / "_hub.md").write_text("---\ntype: hub\n---\n# Hub (no kind: allowed)\n")
     problems = brain.invalid_frontmatter(vault, wt, REPO)
-    assert len(problems) == 2 and all("gotchas/a.md" in p for p in problems)
-    assert "`trigger`" in problems[0] and "`kind`" in problems[1]
+    assert len(problems) == 3
+    assert "`trigger`" in problems[0] and "gotchas/a.md" in problems[1] and "`kind`" in problems[1]
+    assert "gotchas/d.md" in problems[2] and "missing" in problems[2]
 
 
 def test_the_kind_pass_gives_every_note_a_kind_through_the_pending_diff(vault: Vault, tmp_path: Path) -> None:
@@ -672,3 +675,24 @@ def test_pending_reads_every_note_diff_with_one_git_process(vault: Vault) -> Non
     vault.ensure()
     vault.ensure()
     assert vault.git_calls == before  # the vault already has its first commit: nothing to read
+
+
+def test_the_kind_pass_waits_for_a_pending_diff_and_does_not_repeat(vault: Vault) -> None:
+    vault.write_main(
+        f"repos/{REPO}/gotchas/one.md", brain.make_note({"type": "gotcha", "repos": [REPO]}, "# one\n\nA fact.\n"), "add one",
+    )
+    brain_index.rebuild(vault)
+    assert librarian.plan(vault, REPO, "kinds")[2] is None
+    librarian._remember_lint(vault, REPO, [f"repos/{REPO}/gotchas/one.md has no kind"], librarian._kinds_key(REPO))
+    assert "already tried" in (librarian.plan(vault, REPO, "kinds")[2] or "")
+    # a different missing set runs again
+    vault.write_main(
+        f"repos/{REPO}/gotchas/two.md", brain.make_note({"type": "gotcha", "repos": [REPO]}, "# two\n\nA fact.\n"), "add two",
+    )
+    brain_index.rebuild(vault)
+    assert librarian.plan(vault, REPO, "kinds")[2] is None
+    # an open pending diff holds the pass back
+    wt = vault.ensure_pending()
+    (wt / "repos" / REPO / "gotchas" / "three.md").write_text("---\ntype: gotcha\nkind: decision\n---\n# three\n")
+    vault.commit_pending("pending")
+    assert "pending change" in (librarian.plan(vault, REPO, "kinds")[2] or "")
