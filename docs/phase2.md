@@ -105,6 +105,15 @@ first 2 KB with `truncated: true, blob: "blobs/<n>.txt", bytes: <full size>`.
   reviews → enqueue `feedback` runs for new `CHANGES_REQUESTED` reviews (dedupe in `pr_reviews`) → detect merged
   or closed mifal PRs → remove their worktrees → remove idle worktrees → prune stale tracking refs
   (see "Worktree cleanup" below; this runs every 10 minutes and after an issue closes). Sync errors are kept in `RuntimeStatus.sync_error` (shown in UI).
+- **Closed-issue handling** (issue #338, `Syncer._confirm_closed`): an issue missing from the open list is only a
+  hint, never proof (a partial, stale or empty answer looks the same). It counts as closed once `get_issue` says
+  `closed`; only then does sync remove its claim label, close its row, cancel its queued run or cancel its waiting
+  run. A read that fails, or says `open`, keeps everything as it is and the next pass retries. A pass in which more
+  than 3 cached open rows, or more than 20% of them, are missing at once (one missing issue is always read) logs a
+  warning with the list size and the numbers, and closes none; the following passes confirm one issue each (the one
+  read longest ago) until the number is back within the limit. Rows already closed locally need no new read. Each
+  claim removal and run cancellation by sync is logged in `mifal.log` with its evidence (`list=<size>`, the
+  `get_issue` state, confirmed).
 - **Labels** (ensured to exist with colours on first sync):
 
   | Label | Meaning | Colour |
