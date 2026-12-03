@@ -205,3 +205,16 @@ def test_sync_follows_a_follow_up_state(client):
     assert _outcome(client, f) == "ticket"
     sync_follow_up_outcomes(ctx_of(client).engine, [])  # nothing to do, no error
     assert fo.ACCEPTED_OUTCOMES == ("fixed", "ticket")
+
+
+def test_a_ticket_that_closes_stays_accepted(client):
+    fu, f = _seed_pair(client, "ticket then done")
+    with Session(ctx_of(client).engine) as s:
+        row = s.get(FollowUp, fu)
+        row.status, row.ticket_number = "closed", 12  # sync.py closes the follow-up when its ticket closes
+        s.add(row)
+        s.commit()
+    sync_follow_up_outcomes(ctx_of(client).engine, [fu])
+    assert _outcome(client, f) == "ticket"
+    assert fo.follow_up_state("closed", None) == "closed"
+    assert fo.follow_up_state("closed", 12) == "ticket"

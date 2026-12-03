@@ -42,6 +42,11 @@ _DIFF_FILE = re.compile(r"^diff --git a/(?:.+?) b/(.+)$", re.MULTILINE)
 ACCEPTED_OUTCOMES = ("fixed", "ticket")
 
 
+def follow_up_state(status: str, ticket_number: int | None) -> str:
+    """A follow-up that became a ticket stays `ticket` when that ticket closes; only one closed without a ticket is `closed`."""
+    return "ticket" if status == "closed" and ticket_number is not None else status
+
+
 def normalise(summary: str) -> str:
     """Lowercase, punctuation to spaces, whitespace collapsed, the first ~120 characters."""
     return " ".join(re.sub(r"[^\w]+", " ", (summary or "").lower()).split())[:SUMMARY_KEY_MAX]
@@ -154,7 +159,8 @@ def compute(
 
 def _follow_up_map(session: Session, record: RunRecord) -> dict[tuple[str, str], tuple[int, str]]:
     stmt = select(FollowUp).where(FollowUp.run_ticket == record.ticket, FollowUp.run_seq == record.seq)
-    return {(r.reviewer, r.summary): (r.id, r.status) for r in session.exec(stmt).all() if r.id is not None}
+    return {(r.reviewer, r.summary): (r.id, follow_up_state(r.status, r.ticket_number))
+            for r in session.exec(stmt).all() if r.id is not None}
 
 
 def record_run(engine: Engine, paths: RuntimePaths, record: RunRecord) -> int:
@@ -202,7 +208,8 @@ def sync_follow_up_outcomes(engine: Engine, follow_up_ids: Iterable[int] | None 
                 stmt = stmt.where(col(FindingRow.follow_up_id).in_(ids))
             rows = list(s.exec(stmt).all())
             states = {
-                fid: st for fid, st in s.exec(select(FollowUp.id, FollowUp.status).where(
+                fid: follow_up_state(st, tn) for fid, st, tn in s.exec(
+                    select(FollowUp.id, FollowUp.status, FollowUp.ticket_number).where(
                     col(FollowUp.id).in_({r.follow_up_id for r in rows}))).all()
             } if rows else {}
             for r in rows:
