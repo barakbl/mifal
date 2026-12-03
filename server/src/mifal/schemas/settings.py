@@ -23,6 +23,8 @@ class RuntimeSettings(BaseModel):
     #: None = repo default branch. A git ref name; never starts with "-" (it reaches `git fetch` as an argument)
     base_branch: str | None = Field(None, pattern=r"^[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}$")
     poll_interval_s: int = Field(30, ge=5, le=3600)
+    #: how often an idle repo syncs (and runs its merge tick); equal to `poll_interval_s` = the feature is off
+    idle_poll_interval_s: int = Field(180, ge=5, le=3600)
     max_concurrent: int = Field(3, ge=1, le=10)
     #: test and build checks, baselines, merge stage and restack tests running at once across every repo on this machine (runtime/check_slots.py)
     max_concurrent_checks: int = Field(2, ge=1, le=20)
@@ -214,6 +216,8 @@ class RepoSettings(BaseModel):
     local_tests: Literal["everything", "near_change"] | None = None
     #: days to keep the worktree of a finished run; None = the default, 3
     worktree_keep_days: int | None = Field(None, ge=0, le=365)
+    #: how often an idle repo syncs; None = 180. The same value as the poll interval turns the feature off
+    idle_poll_interval_s: int | None = Field(None, ge=5, le=3600)
     #: files shared across the repo (globs); a change to one is listed under "Where to look"
     shared_files: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(default_factory=list, max_length=100)
     #: globs of files that make the test map select everything (docs/ci.md); empty = the defaults

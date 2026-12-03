@@ -285,6 +285,7 @@ function OverridesForm({ repo, summary, view, onRemove }: { repo: string; summar
             <PauseRow repo={repo} />
             <NumRow spec={SPECS.max_concurrent} values={values} set={set} errors={errors} inherit={DEFAULT_REPO_CONCURRENCY} />
             <NumRow spec={SPECS.worktree_keep_days} values={values} set={set} errors={errors} inherit={3} />
+            <NumRow spec={SPECS.idle_poll_interval_s} values={values} set={set} errors={errors} inherit={180} />
           </SectionCard>
 
           <SectionCard id="limits" title="Limits & model" description="Leave a field empty to inherit the global default. Set it to override for this repo only.">

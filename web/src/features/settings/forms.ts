@@ -4,7 +4,7 @@ import { EFFORTS, type Effort, type GlobalSettings, type RepoSettings, type Runt
 import { CUSTOM_MODEL, MODEL_PRESETS, REPO_RE } from './model'
 
 export type NumKey =
-  | 'poll_interval_s' | 'max_concurrent_total' | 'max_concurrent_checks' | 'max_concurrent' | 'worktree_keep_days'
+  | 'poll_interval_s' | 'max_concurrent_total' | 'max_concurrent_checks' | 'max_concurrent' | 'worktree_keep_days' | 'idle_poll_interval_s'
   | 'agent_timeout_s' | 'agent_max_turns' | 'check_timeout_s' | 'run_max_cost_usd' | 'run_max_duration_s'
 
 export interface NumSpec {
@@ -27,6 +27,7 @@ export const SPECS: Record<NumKey, NumSpec> = {
   max_concurrent_checks: { key: 'max_concurrent_checks', label: 'Max concurrent checks (all repos)', unit: 'checks', factor: 1, min: 1, max: 20, int: true, testId: 'max-checks', help: 'Check scripts such as test suites and builds that run at once on this machine. Others wait for a free slot.' },
   max_concurrent: { key: 'max_concurrent', label: 'Max concurrent runs', unit: 'runs', factor: 1, min: 1, max: 10, int: true, testId: 'max-concurrent', help: 'Runs at once in this repo, within the global cap.' },
   worktree_keep_days: { key: 'worktree_keep_days', label: 'Keep idle worktrees', unit: 'days', factor: 1, min: 0, max: 365, int: true, testId: 'worktree-keep-days', help: 'How long the worktree of a finished run is kept before the cleanup removes it. The branch is kept, so a retry makes the worktree again.' },
+  idle_poll_interval_s: { key: 'idle_poll_interval_s', label: 'Idle poll interval', unit: 'seconds', factor: 1, min: 5, max: 3600, int: true, testId: 'idle-poll', help: 'How often an idle repo is checked. The same value as the poll interval turns it off.' },
   agent_timeout_s: { key: 'agent_timeout_s', label: 'Agent step timeout', unit: 'minutes', factor: 60, min: 30, max: 86400, int: true, testId: 'agent-timeout', help: 'The longest a single agent step may take before it is stopped.' },
   agent_max_turns: { key: 'agent_max_turns', label: 'Agent max turns', unit: 'turns', factor: 1, min: 1, max: 1000, int: true, testId: 'agent-turns', help: 'Conversation turns an agent may take in one step.' },
   check_timeout_s: { key: 'check_timeout_s', label: 'Check timeout', unit: 'minutes', factor: 60, min: 5, max: 86400, int: true, testId: 'check-timeout', help: 'The longest a check script may run. A timeout counts as a failed check.' },
@@ -189,6 +190,7 @@ export function toRepoForm(o: RepoSettings): FormValues {
     base_branch: o.base_branch ?? '',
     max_concurrent: o.max_concurrent == null ? '' : String(o.max_concurrent),
     worktree_keep_days: o.worktree_keep_days == null ? '' : String(o.worktree_keep_days),
+    idle_poll_interval_s: o.idle_poll_interval_s == null ? '' : String(o.idle_poll_interval_s),
     default_workflow: o.default_workflow ?? INHERIT,
     ...modelToForm(o.default_model),
     effort_choice: effortToForm(o.default_effort),
@@ -209,7 +211,7 @@ export function validateRepo(v: FormValues): FormErrors {
   const b = v.base_branch.trim()
   if (/\s/.test(b)) e.base_branch = 'A branch name cannot contain spaces.'
   else if (b && !BRANCH_RE.test(b)) e.base_branch = 'Use letters, digits, “.”, “_”, “-” and “/”; it cannot start with “-” or “.”.'
-  for (const k of ['max_concurrent', 'worktree_keep_days', ...LIMIT_KEYS] as const) e[k] = numError(SPECS[k], v[k], true)
+  for (const k of ['max_concurrent', 'worktree_keep_days', 'idle_poll_interval_s', ...LIMIT_KEYS] as const) e[k] = numError(SPECS[k], v[k], true)
   e.custom_model = modelError(v)
   const names = envFromForm(v.env_allow)
   if (names.length > MAX_ENV_ALLOW) e.env_allow = `At most ${MAX_ENV_ALLOW} variables.`
@@ -234,6 +236,7 @@ export function fromRepoForm(v: FormValues, base: RepoSettings): RepoSettings {
     labels_locked: learnFromForm(v.labels_locked),
     local_tests: v.local_tests === 'everything' || v.local_tests === 'near_change' ? v.local_tests : null,
     worktree_keep_days: numValue(SPECS.worktree_keep_days, v.worktree_keep_days, base.worktree_keep_days),
+    idle_poll_interval_s: numValue(SPECS.idle_poll_interval_s, v.idle_poll_interval_s, base.idle_poll_interval_s),
     ...(base.shared_files?.length ? { shared_files: base.shared_files } : {}), // set in config.yaml; the form keeps it
     ...(base.test_map_global_files?.length ? { test_map_global_files: base.test_map_global_files } : {}), // same
   }

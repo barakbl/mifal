@@ -12,6 +12,8 @@ export interface RuntimeSettings {
   repo: string | null
   base_branch: string | null
   poll_interval_s: number
+  /** how often an idle repo syncs; equal to poll_interval_s = off */
+  idle_poll_interval_s?: number
   max_concurrent: number
   default_model: string
   default_effort: Effort | null
@@ -46,6 +48,10 @@ export interface RuntimeStatus {
   /** MIFAL_POLL_INTERVAL_S when set: the engine polls at this interval instead of the saved poll_interval_s */
   poll_interval_override_s: number | null
   needs_setup: SetupNeed[]
+  /** the repo is idle: it syncs at the idle pace until something happens */
+  idle?: boolean
+  /** seconds between sync passes in force now */
+  poll_every_s?: number | null
   /** phase 6: the repo has a profile (`.mifal/context/profile.json`); null/absent = unknown */
   has_profile?: boolean | null
   /** stacked umbrellas: umbrella number → queued sub-ticket runs that wait only for a free slot */

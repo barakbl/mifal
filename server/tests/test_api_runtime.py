@@ -68,6 +68,16 @@ def test_lifespan_starts_and_stops_runtime(project, web_dist, stub):
     assert stub[0].stopped
 
 
+def test_a_board_read_and_an_api_write_wake_the_repo_but_other_reads_do_not(api, stub):
+    rt = stub[0]
+    api.get(f"{R}/runtime")
+    assert rt.activity == []
+    api.get(f"{R}/workflows/default/board")
+    assert rt.activity == ["board"]
+    api.post(f"{R}/runtime/pause")
+    assert rt.activity == ["board", "api"]
+
+
 def test_runtime_disabled_answers_503_but_phase1_works(project, web_dist):
     with app_client(project, web_dist, start_runtime=False) as c:
         assert c.get("/api/health").status_code == 200
