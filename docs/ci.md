@@ -35,18 +35,27 @@ which cost nothing.
 - **Choosing.** Every job has `runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}`. The repo variable
   `CI_RUNS_ON` is `["self-hosted","mifal-mac"]`. To go back to GitHub's machines, delete it:
   `gh variable delete CI_RUNS_ON -R barakbl/mifal`. To come back: `gh variable set CI_RUNS_ON -R barakbl/mifal --body '["self-hosted","mifal-mac"]'`.
-- **The runners.** Two runners, `mac-mifal-1` and `mac-mifal-2` (label `mifal-mac`), in `~/actions-runner/mifal-N`,
-  each a launchd agent (`actions.runner.barakbl-mifal.mac-mifal-N`) that starts at login. Logs are in
-  `~/Library/Logs/actions.runner.barakbl-mifal.mac-mifal-N/`; manage one with `./svc.sh status|stop|start` in its folder.
-- **Isolation.** Each runner's `.env` sets `HOME=~/actions-runner/home` (shared by both, so the uv and npm caches are
-  shared), a fixed `PATH` and `PYTEST_XDIST_AUTO_NUM_WORKERS=4`, so a job never reads or writes the owner's real home
-  (`~/.mifal`, `~/.claude`, `~/.gitconfig`) and two jobs leave cores for mifal's own runs. The server job writes its
-  git identity to `$RUNNER_TEMP/gitconfig` (`GIT_CONFIG_GLOBAL`), never to a global config.
+- **The runner.** One runner, `mac-mifal-1` (label `mifal-mac`), in `~/actions-runner/mifal-1`, a launchd agent
+  (`actions.runner.barakbl-mifal.mac-mifal-1`) that starts at login, at normal priority (`ProcessType` `Standard`).
+  Logs are in `~/Library/Logs/actions.runner.barakbl-mifal.mac-mifal-1/`; manage it with `./svc.sh status|stop|start`
+  in its folder. A second runner (`mac-mifal-2`) is registered but stopped: two runners at interactive priority next to
+  mifal's own runs saturated the 10-core Mac on 3 December 2026 (up to 18 test workers, checks 10-52 minutes instead of
+  about 3, and the install pushed the disk under macOS's low-disk line, which pinned `fseventsd`).
+- **Isolation.** The runner's `.env` sets `HOME=~/actions-runner/home` (so the uv and npm caches stay out of the
+  owner's home), a fixed `PATH`, and `PYTEST_XDIST_AUTO_NUM_WORKERS=4` / `VITEST_MAX_WORKERS=4`, so a job never reads
+  or writes the owner's real home (`~/.mifal`, `~/.claude`, `~/.gitconfig`). The server job writes its git identity to
+  `$RUNNER_TEMP/gitconfig` (`GIT_CONFIG_GLOBAL`), never to a global config.
 - **When the Mac is off,** jobs wait in the queue (up to 24 hours) and start when a runner comes back. For a long
   absence, delete `CI_RUNS_ON` first.
 - **Adding a runner:** extract the runner release into `~/actions-runner/mifal-3`, run `config.sh --unattended --url
   https://github.com/barakbl/mifal --token <registration token> --name mac-mifal-3 --labels mifal-mac`, copy `.env`
   from `mifal-1`, then `./svc.sh install && ./svc.sh start`.
+- **Skipping the test jobs.** The repo variable `CI_SKIP_TESTS=1` skips `server (N)` and `web (N)`; `changes`, `lint`
+  and `test` still run, and `test` passes as for a path filter, so mifal's merge gates and branch protection keep
+  working. It is set while the full suite runs in mifal instead: the repo setting `local_tests` is `everything`, so every
+  run's Tests step runs the whole suite before review, and the merge stage runs the tests near the change after a rebase.
+  What is not covered meanwhile: a full run on the exact rebased commit, and a red `main` from CI. Turn it off with
+  `gh variable delete CI_SKIP_TESTS -R barakbl/mifal` (and `local_tests` back to `near_change`); local CI (#333) replaces both.
 
 ## Protecting main
 
