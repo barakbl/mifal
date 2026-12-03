@@ -30,11 +30,13 @@ and once by the minute tick after the checks turned green (`merge_manager._retry
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
 import re
 import time
+from collections.abc import AsyncIterator
 from datetime import datetime, timezone
 from dataclasses import dataclass
 from pathlib import Path
@@ -69,6 +71,8 @@ MAX_REREBASES = 3  # times one stage goes back to Rebase because main moved whil
 MAX_BEHIND_UPDATES = 10  # sanity cap on updates that were needed only because the base moved (a person merging by hand)
 MOVED_TITLE = "main kept moving while the merge waited"
 _GH_BACKOFF_S = (30.0, 60.0, 120.0)  # a GitHub error inside the wait is retried after these; the 3rd failure in a row fails the stage
+GIT_LOCK_NOTICE_S = 30.0  # waiting this long for the runtime's git lock shows who holds it (#345)
+_GIT_LOCK_REFRESH_S = 5.0  # then the detail is refreshed this often
 _GH_PERMANENT = re.compile(r"HTTP (?:403|404|405|422)\b")  # an answer that will not change by asking again
 
 _SYSTEM_PROMPT = (
@@ -409,6 +413,46 @@ class MergeStage:
         self.rerun_at = None
         return True
 
+    @contextlib.asynccontextmanager
+    async def _git_turn(self, step: str, branch: str, base: str) -> AsyncIterator[None]:
+        """The runtime's git lock for the rebase. While it is not ours the step says what it waits for: a restack or
+        retarget of this PR that runs its tests (it uses this PR's worktree), or, after `GIT_LOCK_NOTICE_S`, the holder
+        of the lock. "Rebasing" is shown only once the rebase can start."""
+        rt, number = self.rt, self.req.number
+        lock = rt.git_lock
+        waited = 0.0
+        while True:
+            while rt.stack.busy(str(number)):
+                self._step(step, "running", f"Waiting for the restack of this PR's tests (#{number}).")
+                await asyncio.sleep(min(2.0, _GIT_LOCK_REFRESH_S))
+            acquiring = asyncio.ensure_future(lock.acquire())
+            try:
+                interval = GIT_LOCK_NOTICE_S
+                while True:
+                    done, _ = await asyncio.wait({acquiring}, timeout=interval)
+                    if done:
+                        break
+                    waited += interval
+                    interval = min(_GIT_LOCK_REFRESH_S, GIT_LOCK_NOTICE_S)
+                    holder = rt.git_holder or "another git operation"
+                    self._step(step, "running", f"Waiting for the git lock ({holder}), {int(waited)}s.")
+            except BaseException:
+                if acquiring.done() and not acquiring.cancelled():
+                    lock.release()
+                else:
+                    acquiring.cancel()
+                raise
+            if rt.stack.busy(str(number)):  # a restack began while we queued: let it finish first
+                lock.release()
+                continue
+            break
+        rt.git_holder = f"rebase of #{number}"
+        try:
+            yield
+        finally:
+            rt.git_holder = None
+            lock.release()
+
     async def _rebase_and_verify(self, pr: GhPr, n: int = 1, moved_by: str | None = None,
                                  reason: str | None = None) -> None:
         git = self.git
@@ -423,8 +467,8 @@ class MergeStage:
         rebase_step = reason if n == 1 and reason else "Rebase" if n == 1 else f"Rebase ({n}): " + (
             f"main moved, {moved_by} merged" if moved_by and moved_by.startswith("#")
             else f"main moved to {moved_by}" if moved_by else "main moved")
-        self._step(rebase_step, "running", f"Rebasing {branch} onto {base}.")
-        async with self.rt.git_lock:
+        async with self._git_turn(rebase_step, branch, base):
+            self._step(rebase_step, "running", f"Rebasing {branch} onto {base}.")
             busy = next((r for r in self.rt.index.active() if r.ticket == str(self.req.number)), None)
             if busy is not None:
                 raise StageFailed("error", f"Run #{busy.seq} of this task is still {busy.status} and uses the same "

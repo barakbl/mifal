@@ -673,3 +673,88 @@ def test_a_restack_without_a_test_command_takes_no_slot(tmp_path):
         await h.rt.stop()
 
     asyncio.run(main())
+
+
+# -- the git lock covers only git (#345) --------------------------------------------------------
+
+
+def _block_tests(monkeypatch):
+    """Stand in for the targeted tests: they block until `release` is set, and `started` says they are running."""
+    from mifal.runtime.stack import Stacker
+
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def slow(self, rec, base_ref):
+        started.set()
+        await release.wait()
+        return None
+
+    monkeypatch.setattr(Stacker, "_targeted_failure", slow)
+    return started, release
+
+
+def test_a_restack_runs_its_tests_without_the_git_lock_and_guards_its_worktree(tmp_path, monkeypatch):
+    async def main():
+        h = await stacked_pair(tmp_path)
+        a, b = 2, 3
+        new_head = Clone(h).push_commit(f"mifal/issue-{a}", "extra-a.txt", "a fix\n")
+        started, release = _block_tests(monkeypatch)
+        task = asyncio.ensure_future(h.rt.stack.restack(h.record(b)))
+        await asyncio.wait_for(started.wait(), 30)
+        assert not h.rt.git_lock.locked() and h.rt.stack.busy(str(b))
+        async with h.rt.git("another git operation"):  # a merge stage's rebase of another task gets the lock at once
+            pass
+        assert not await h.rt.stack.restack(h.record(b))  # a second restack of the ticket waits
+        assert not await h.rt.stack.retarget(h.record(b), force=True)
+        assert not task.done()
+        release.set()
+        assert await task
+        assert not h.rt.stack.busy(str(b)) and h.record(b).stack_base_sha == new_head
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_a_blocker_that_moves_while_the_restack_tests_run_means_no_push_and_a_new_restack(tmp_path, monkeypatch):
+    async def main():
+        h = await stacked_pair(tmp_path)
+        a, b = 2, 3
+        clone = Clone(h)
+        clone.push_commit(f"mifal/issue-{a}", "extra-a.txt", "a fix\n")
+        before = remote(h, "rev-parse", f"mifal/issue-{b}")
+        started, release = _block_tests(monkeypatch)
+        task = asyncio.ensure_future(h.rt.stack.restack(h.record(b)))
+        await asyncio.wait_for(started.wait(), 30)
+        second = clone.push_commit(f"mifal/issue-{a}", "extra-a2.txt", "another fix\n")  # the blocker moves again
+        release.set()
+        assert not await task
+        assert remote(h, "rev-parse", f"mifal/issue-{b}") == before  # nothing was sent to GitHub
+        assert not h.rt.stack._failed and not h.rt.stack.busy(str(b))
+        assert await h.rt.stack.restack(h.record(b))  # the next poll restacks on the newer head
+        assert h.record(b).stack_base_sha == second
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_a_base_that_moves_while_the_retarget_tests_run_means_no_push_and_a_new_retarget(tmp_path, monkeypatch):
+    async def main():
+        h = await stacked_pair(tmp_path)
+        a, b = 2, 3
+        clone = Clone(h)
+        clone.squash_merge(h, f"mifal/issue-{a}", pr_of(h, a).number)
+        before = remote(h, "rev-parse", f"mifal/issue-{b}")
+        started, release = _block_tests(monkeypatch)
+        task = asyncio.ensure_future(h.rt.stack.retarget(h.record(b)))
+        await asyncio.wait_for(started.wait(), 30)
+        assert not h.rt.git_lock.locked()
+        clone.push_commit("main", "other.txt", "main moved\n")
+        release.set()
+        assert not await task
+        assert remote(h, "rev-parse", f"mifal/issue-{b}") == before and h.record(b).stack_on == a
+        assert not h.rt.stack._failed
+        assert await h.rt.stack.retarget(h.record(b))
+        assert h.record(b).stack_on is None
+        await h.rt.stop()
+
+    asyncio.run(main())

@@ -315,7 +315,7 @@ class CiRecovery:
         wt = rt.paths.worktree(f"quarantine-{slug}")
         try:
             base = await asyncio.to_thread(hub.default_branch)
-            async with rt.git_lock:
+            async with rt.git("quarantine of a flaky test"):
                 await asyncio.to_thread(git.fetch, base)
                 await asyncio.to_thread(git.create_branch_worktree, wt, branch, f"origin/{base}")
                 try:
@@ -397,7 +397,7 @@ class CiRecovery:
             return []
         wt, base, branch = s.worktree, pr.base, pr.head
         try:
-            async with s.rt.git_lock:
+            async with s.rt.git("CI triage"):
                 await asyncio.to_thread(git.fetch, base)
                 await asyncio.to_thread(git.fetch, branch)
                 await asyncio.to_thread(git.ensure_worktree, wt, branch, f"origin/{base}", False)
