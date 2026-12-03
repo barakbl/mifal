@@ -360,6 +360,7 @@ class Runtime:
                     asyncio.create_task(self._scheduler_loop()),
                     asyncio.create_task(self._merge_loop()),
                     asyncio.create_task(self._follow_up_backfill()),  # one-time; cancelled with the loops
+                    asyncio.create_task(self._follow_up_duplicates()),  # one-time duplicate merge
                 ]
                 log.info("runtime started (%s) for %s", self.mode, self.project.root)
             else:
@@ -379,6 +380,17 @@ class Runtime:
             raise
         except Exception:  # noqa: BLE001 - a background job; the next start retries
             log.exception("follow-up backfill failed")
+
+    async def _follow_up_duplicates(self) -> None:
+        """Merge the duplicate pending follow-ups saved before triage (once per repo, see followup_triage)."""
+        from .. import followup_triage
+
+        try:
+            await asyncio.to_thread(followup_triage.run_duplicates_once, self)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - a background job; the next start retries
+            log.exception("follow-up duplicate merge failed")
 
     async def stop(self) -> None:
         """Stop the loops. Running runs keep status `running` and are resumed by the next owner."""
@@ -902,8 +914,15 @@ class Runtime:
             started = self.idle_clock()
             with repo_context(self.repo_key):
                 await self.flaky_tick()
+                await self._follow_up_triage_tick()
                 await self._merge_tick()
             await self._nap(started, self.merge_delay, self._merge_kick)
+
+    async def _follow_up_triage_tick(self) -> None:
+        """The follow-up close pass and the weekly cleanup ticket (docs/phase2.md "Follow-up triage"). Never raises."""
+        from .. import followup_triage
+
+        await followup_triage.tick(self)
 
     async def flaky_tick(self) -> list[int]:
         """The fix ticket of a test quarantined for over 7 days moves to the top of Ready (docs/flaky-tests.md). Never

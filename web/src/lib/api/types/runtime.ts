@@ -23,6 +23,8 @@ export interface RuntimeSettings {
   learn_from_runs?: boolean
   /** umbrellas: stack the sub-tickets of an umbrella (default on) */
   stack_umbrellas?: boolean
+  follow_up_cleanup?: boolean
+  follow_up_cleanup_day?: 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun'
   /** "Only mifal changes labels": hand edits of mifal labels on GitHub are reverted */
   labels_locked?: boolean
   local_tests?: 'everything' | 'near_change'

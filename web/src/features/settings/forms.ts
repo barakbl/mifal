@@ -35,6 +35,13 @@ export const SPECS: Record<NumKey, NumSpec> = {
   run_max_duration_s: { key: 'run_max_duration_s', label: 'Run max duration', unit: 'hours', factor: 3600, min: 60, max: 7 * 86400, int: true, testId: 'max-duration', help: 'Wall-clock limit for a whole run, from start to PR.' },
 }
 
+/** The weekday of the weekly follow-up cleanup ticket (`follow_up_cleanup_day`). */
+export const WEEKDAYS = [
+  { value: 'mon', label: 'Monday' }, { value: 'tue', label: 'Tuesday' }, { value: 'wed', label: 'Wednesday' },
+  { value: 'thu', label: 'Thursday' }, { value: 'fri', label: 'Friday' }, { value: 'sat', label: 'Saturday' },
+  { value: 'sun', label: 'Sunday' },
+] as const
+
 export const LIMIT_KEYS = ['agent_timeout_s', 'agent_max_turns', 'check_timeout_s', 'run_max_cost_usd', 'run_max_duration_s'] as const satisfies readonly (keyof RuntimeLimits)[]
 
 /** The Chat switches: what to push to Telegram (key of `ChatSettings`, label). All on by default. */
@@ -196,6 +203,8 @@ export function toRepoForm(o: RepoSettings): FormValues {
     effort_choice: effortToForm(o.default_effort),
     learn_from_runs: learnToForm(o.learn_from_runs),
     stack_umbrellas: learnToForm(o.stack_umbrellas),
+    follow_up_cleanup: learnToForm(o.follow_up_cleanup),
+    follow_up_cleanup_day: o.follow_up_cleanup_day ?? INHERIT,
     labels_locked: learnToForm(o.labels_locked),
     local_tests: o.local_tests ?? INHERIT,
     env_allow: envToForm(o.env_allow),
@@ -233,6 +242,8 @@ export function fromRepoForm(v: FormValues, base: RepoSettings): RepoSettings {
     env_allow: envFromForm(v.env_allow),
     learn_from_runs: learnFromForm(v.learn_from_runs),
     stack_umbrellas: learnFromForm(v.stack_umbrellas),
+    follow_up_cleanup: learnFromForm(v.follow_up_cleanup),
+    follow_up_cleanup_day: WEEKDAYS.find((d) => d.value === v.follow_up_cleanup_day)?.value ?? null,
     labels_locked: learnFromForm(v.labels_locked),
     local_tests: v.local_tests === 'everything' || v.local_tests === 'near_change' ? v.local_tests : null,
     worktree_keep_days: numValue(SPECS.worktree_keep_days, v.worktree_keep_days, base.worktree_keep_days),

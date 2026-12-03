@@ -6,7 +6,7 @@ import type {
   MergeRules, MergeRunResult, RiskPreview, RiskRules, ProdVerifyMode, ProdVerifySettings, RuntimeStatus, StepDetail, TracePage, UpdateRepoRequest,
   ClaimIssueRequest, CreateWorkflowRequest, CreateWorkflowTypeRequest, PublishRequest, SetActiveVersionRequest,
   UpdateWorkflowRequest, UpdateWorkflowTypeRequest, WorkflowDetail, WorkflowGraph, WorkflowSummary, WorkflowType,
-  CreatedIssue, CreatedIssues, CreateIssueRequest, CreateIssuesRequest, FlakyTest, TestTime, FollowUp, FollowUpFilters, CreateFollowUpTicketRequest, FixedFollowUp, FollowUpsTicketRequest, LinkFollowUpsRequest, DraftChatRequest, DraftChatResponse, RunChatRequest, RunChatResponse,
+  CreatedIssue, CreatedIssues, CreateIssueRequest, CreateIssuesRequest, FlakyTest, TestTime, FollowUp, FollowUpFilters, CreateFollowUpTicketRequest, FixedFollowUp, FollowUpsTicketRequest, LinkFollowUpsRequest, TriageSummary, DraftChatRequest, DraftChatResponse, RunChatRequest, RunChatResponse,
   WorkflowChatRequest, WorkflowChatResponse, FollowUpsChatRequest, FollowUpsChatResponse,
   GrillFinishRequest, GrillFinishResponse, GrillQuestionsRequest, GrillQuestionsResponse, GrillResearchRequest, GrillResearchResponse,
   UpdateIssueRequest,
@@ -152,6 +152,9 @@ export const api = {
     for (const [k, v] of Object.entries(filters)) if (v) q.set(k, v)
     return req<FollowUp[]>('GET', r(repo, `/follow-ups${q.size ? `?${q}` : ''}`))
   },
+  listTriagedFollowUps: (repo: string) => req<FollowUp[]>('GET', r(repo, '/follow-ups?status=triaged')),
+  followUpTriageSummary: (repo: string) => req<TriageSummary>('GET', r(repo, '/follow-ups/triage-summary')),
+  reopenFollowUp: (repo: string, id: number) => req<FollowUp>('POST', r(repo, `/follow-ups/${id}/reopen`)),
   closeFollowUp: (repo: string, id: number) => req<FollowUp>('POST', r(repo, `/follow-ups/${id}/close`)),
   ticketFromFollowUp: (repo: string, id: number, body?: CreateFollowUpTicketRequest) =>
     req<CreatedIssue>('POST', r(repo, `/follow-ups/${id}/ticket`), body),
@@ -394,6 +397,7 @@ export const qk = {
   flakyTests: (repo: string) => ['repo', repo, 'flaky-tests'] as const,
   testTime: (repo: string) => ['repo', repo, 'test-time'] as const,
   followUps: (repo: string) => ['repo', repo, 'follow-ups'] as const,
+  followUpTriage: (repo: string) => ['repo', repo, 'follow-ups', 'triage'] as const,
   logs: (repo: string, p: object = {}) => ['repo', repo, 'logs', p] as const,
   knowledge: (repo: string) => ['repo', repo, 'knowledge'] as const,
   research: (repo: string, ticket: string, seq: number) => ['repo', repo, 'run', ticket, seq, 'research'] as const,

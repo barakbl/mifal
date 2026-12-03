@@ -18,6 +18,7 @@ import {
   rememberView, storedView, type Filters, type View,
 } from './grouping'
 import { TicketGroup } from './TicketGroup'
+import { TriagedList, TriageStrip, useTriagedView } from './Triage'
 import { useFollowUpOps, useFollowUps } from './hooks'
 
 /** Ticket groups drawn at first, and flat-list cards drawn at first; "Show more" adds the same again. */
@@ -58,6 +59,7 @@ export default function GroupedFollowUps() {
   const repo = useRepoId()
   const query = useFollowUps(true)
   const ops = useFollowUpOps()
+  const [triaged, setTriaged] = useTriagedView()
   const [params, setParams] = useSearchParams()
   const viewParam = params.get('view')
   const explicit: View | null = viewParam === 'ranked' || viewParam === 'grouped' ? viewParam : null
@@ -157,7 +159,10 @@ export default function GroupedFollowUps() {
       <SiteHeader />
       <main ref={mainRef} tabIndex={-1} className={cn('mx-auto max-w-4xl px-4 py-8 outline-none sm:px-6 sm:py-10', chosen.length > 0 ? 'pb-48 md:pb-28' : 'pb-28')}>
         <PageHeader title="Follow-ups" description="Nice-to-fix items the reviewers noted but did not block on. Open a ticket for one or several, or close them." />
-        {query.isError ? (
+        <TriageStrip triaged={triaged} onTriaged={setTriaged} />
+        {triaged ? (
+          <TriagedList />
+        ) : query.isError ? (
           <LoadError title="Could not load the follow-ups" error={query.error} onRetry={() => void query.refetch()} retrying={query.isFetching} />
         ) : query.isPending ? (
           <div className="space-y-3" aria-busy="true" aria-label="Loading follow-ups">
