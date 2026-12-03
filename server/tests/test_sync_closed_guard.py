@@ -9,6 +9,7 @@ from engine_stubs import Harness
 from sqlmodel import Session
 
 from mifal.db import IssueRow
+from mifal.runtime.runindex import save_record
 
 CLAIM = "mifal:wf:default"
 
@@ -123,5 +124,67 @@ def test_a_failing_get_issue_defers_the_decision(tmp_path):
         await h.rt.sync_now()  # the cancel touched the issue: its row closes on the next pass
         assert h.rt.index.latest_for_issue(n).status == "cancelled" and state(h, n) == "closed"
         assert not claimed(h, n)
+
+    run(main())
+
+
+def park(h: Harness, n: int, status: str) -> None:
+    """Move the issue's queued run to `status` (waiting for an answer, or running)."""
+    rec = h.rt.index.latest_for_issue(n)
+    assert rec is not None
+    rec = rec.model_copy(update={"status": status})
+    save_record(h.rt.index.paths, rec)
+    h.rt.index.upsert(rec)
+    assert h.rt.index.latest_for_issue(n).status == status
+
+
+def test_a_hidden_but_open_issue_keeps_its_waiting_run_and_labels(tmp_path):
+    async def main():
+        h = Harness(tmp_path)
+        await h.rt.start()
+        await h.rt.pause()
+        n = h.issue(labels=(CLAIM, "mifal:ready"))
+        await h.rt.sync_now()
+        park(h, n, "waiting")
+        hide(h, {n})
+        for _ in range(3):
+            await h.rt.sync_now()
+        assert not removed(h) and claimed(h, n) and state(h, n) == "open"
+        assert h.rt.index.latest_for_issue(n).status == "waiting"
+
+    run(main())
+
+
+def test_a_truly_closed_issue_cancels_its_waiting_run(tmp_path):
+    async def main():
+        h = Harness(tmp_path)
+        await h.rt.start()
+        await h.rt.pause()
+        n = h.issue(labels=(CLAIM, "mifal:ready"))
+        other = h.issue(labels=(CLAIM,))
+        await h.rt.sync_now()
+        park(h, n, "waiting")
+        h.gh.close_issue(n)
+        for _ in range(3):
+            await h.rt.sync_now()
+        assert h.rt.index.latest_for_issue(n).status == "cancelled"
+        assert not claimed(h, n) and claimed(h, other)
+
+    run(main())
+
+
+def test_a_hidden_but_open_issue_with_a_running_run_keeps_its_claim(tmp_path):
+    async def main():
+        h = Harness(tmp_path)
+        await h.rt.start()
+        await h.rt.pause()
+        n = h.issue(labels=(CLAIM, "mifal:ready"))
+        await h.rt.sync_now()
+        park(h, n, "running")
+        hide(h, {n})
+        for _ in range(3):
+            await h.rt.sync_now()
+        assert not removed(h) and claimed(h, n) and state(h, n) == "open"
+        assert h.rt.index.latest_for_issue(n).status == "running"
 
     run(main())
