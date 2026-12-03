@@ -135,6 +135,10 @@ export interface RepoSettings {
   learn_from_runs: boolean | null
   /** umbrellas: null = inherit (on) */
   stack_umbrellas?: boolean | null
+  /** weekly follow-up cleanup ticket: null = inherit (on) */
+  follow_up_cleanup?: boolean | null
+  /** its weekday: null = inherit (Monday) */
+  follow_up_cleanup_day?: 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun' | null
   /** null = inherit (off) */
   labels_locked?: boolean | null
   /** "Local CI": null = inherit (off) */
@@ -143,8 +147,12 @@ export interface RepoSettings {
   local_tests?: 'everything' | 'near_change' | null
   /** null = inherit (3 days) */
   worktree_keep_days?: number | null
+  /** null = inherit (180 seconds) */
+  idle_poll_interval_s?: number | null
   /** issue #249: globs of shared files a change should draw attention to */
   shared_files?: string[]
+  /** issue #255: globs of files whose change makes the test map select every test; empty = the defaults */
+  test_map_global_files?: string[]
 }
 
 export interface RepoSettingsView {

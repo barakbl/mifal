@@ -14,7 +14,13 @@ export interface FollowUp {
   group_ticket: number | null
   /** The source issue's title, the PR page and `file:line` at the PR's head; null when unknown. */
   ticket_title?: string | null; pr_url?: string | null; file_url?: string | null
+  /** How many runs reported this same finding (1 = once). */
+  seen?: number
+  /** Triage closed it: "file removed" | "code changed since". */
+  closed_reason?: string | null
 }
+/** What follow-up triage did in the last 7 days, and the high-impact items still pending. */
+export interface TriageSummary { duplicates_merged: number; closed_removed: number; closed_changed: number; cleanup_tickets: number; high_pending: number }
 export type FollowUpImpact = 'high' | 'medium' | 'low'
 export type FollowUpEffort = 'S' | 'M' | 'L'
 export interface FollowUpFilters { impact?: FollowUpImpact; reviewer?: string; category?: string; sort?: 'rank' | 'newest' }

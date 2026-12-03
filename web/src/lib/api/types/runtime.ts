@@ -12,6 +12,8 @@ export interface RuntimeSettings {
   repo: string | null
   base_branch: string | null
   poll_interval_s: number
+  /** how often an idle repo syncs; equal to poll_interval_s = off */
+  idle_poll_interval_s?: number
   max_concurrent: number
   default_model: string
   default_effort: Effort | null
@@ -21,6 +23,8 @@ export interface RuntimeSettings {
   learn_from_runs?: boolean
   /** umbrellas: stack the sub-tickets of an umbrella (default on) */
   stack_umbrellas?: boolean
+  follow_up_cleanup?: boolean
+  follow_up_cleanup_day?: 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun'
   /** "Only mifal changes labels": hand edits of mifal labels on GitHub are reverted */
   labels_locked?: boolean
   /** Local CI: mifal runs the full suite and posts the `test` status */
@@ -29,6 +33,7 @@ export interface RuntimeSettings {
   /** days the worktree of a finished run is kept before the cleanup removes it */
   worktree_keep_days?: number
   shared_files?: string[]
+  test_map_global_files?: string[]
 }
 
 export type SetupNeed =
@@ -47,6 +52,10 @@ export interface RuntimeStatus {
   /** MIFAL_POLL_INTERVAL_S when set: the engine polls at this interval instead of the saved poll_interval_s */
   poll_interval_override_s: number | null
   needs_setup: SetupNeed[]
+  /** the repo is idle: it syncs at the idle pace until something happens */
+  idle?: boolean
+  /** seconds between sync passes in force now */
+  poll_every_s?: number | null
   /** phase 6: the repo has a profile (`.mifal/context/profile.json`); null/absent = unknown */
   has_profile?: boolean | null
   /** stacked umbrellas: umbrella number → queued sub-ticket runs that wait only for a free slot */

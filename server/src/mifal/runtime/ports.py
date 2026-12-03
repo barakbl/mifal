@@ -272,6 +272,11 @@ class GitHub(Protocol):
         has no such artifact (docs/flaky-tests.md)."""
         ...
 
+    def latest_run_report(self, branch: str, artifact: str, limit: int = 10) -> tuple[str, str] | None:
+        """`(head_sha, text)` of artifact `artifact` from the newest successful push run on `branch` that has it (looks at
+        the newest `limit` runs); None when none does (the test map, docs/ci.md)."""
+        ...
+
     def failed_job_log(self, run_id: int) -> str:
         """The log of the run's failed jobs, joined; "" when there is none."""
         ...
@@ -323,6 +328,7 @@ class FakeGitHubState(BaseModel):
     pr_checks: dict[str, str] = Field(default_factory=dict)  # str(pr number) -> mergeable_state (default clean)
     checks: dict[str, list[GhCheck]] = Field(default_factory=dict)  # head sha -> CI checks
     run_reports: dict[str, str] = Field(default_factory=dict)  # "<run id>/<artifact>" -> report text
+    branch_reports: dict[str, tuple[str, str]] = Field(default_factory=dict)  # "<branch>/<artifact>" -> (sha, text)
     run_logs: dict[str, str] = Field(default_factory=dict)  # str(run id) -> failed jobs' log
     reruns: list[int] = Field(default_factory=list)  # run ids passed to rerun_failed_jobs
     rerun_error: str | None = None  # the next rerun_failed_jobs raises GitHubError(this), once
@@ -405,6 +411,10 @@ class Git(Protocol):
 
     def behind_commits(self, base: str, head: str, cwd: Path | None = None) -> list[tuple[str, str]]:
         """[(sha, subject)] of the commits on `base` that `head` does not contain, newest first."""
+        ...
+
+    def commit_time(self, ref: str, cwd: Path | None = None) -> int:
+        """The committer time of `ref` in Unix seconds; GitError when `ref` is unknown."""
         ...
 
     def fast_forward(self, worktree: Path, branch: str) -> None:

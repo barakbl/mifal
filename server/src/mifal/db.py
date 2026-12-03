@@ -210,6 +210,13 @@ class FollowUp(SQLModel, table=True):
     workflow_id: str | None = None  # the source run's workflow
     ranked_by: str | None = None  # reviewer | backfill
     group_ticket: int | None = Field(default=None, index=True)  # issue number shared by rows grouped into one ticket
+    #: triage (docs/phase2.md "Follow-up triage"): how many times the same finding was reported, and by which runs
+    seen: int = 1
+    seen_runs: str = ""  # JSON list of "ticket/seq" of the later reports
+    closed_reason: str | None = None  # why triage closed it
+    closed_by: str | None = None  # "triage" when triage closed it
+    closed_at: datetime | None = None
+    triage_sha: str | None = None  # the base head triage last judged the row at (or it was reopened at)
 
 
 class FlakyTest(SQLModel, table=True):

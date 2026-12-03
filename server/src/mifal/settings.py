@@ -26,6 +26,7 @@ from .schemas import (
     RepoSettingsView,
     RuntimeSettings,
 )
+from .schemas.settings import DEFAULT_TEST_MAP_GLOBAL_FILES
 from .util import atomic_write
 
 # keys of the `settings` table
@@ -59,6 +60,7 @@ def effective_settings(global_: GlobalSettings, repo: RepoSettings, *, umbrellas
         repo=repo.repo,
         base_branch=repo.base_branch,
         poll_interval_s=global_.poll_interval_s,
+        idle_poll_interval_s=repo.idle_poll_interval_s if repo.idle_poll_interval_s is not None else 180,
         max_concurrent_checks=global_.max_concurrent_checks,
         max_concurrent=repo.max_concurrent if repo.max_concurrent is not None else DEFAULT_REPO_MAX_CONCURRENT,
         default_model=repo.default_model or global_.default_model,
@@ -76,6 +78,9 @@ def effective_settings(global_: GlobalSettings, repo: RepoSettings, *, umbrellas
         local_tests=repo.local_tests or "everything",
         worktree_keep_days=repo.worktree_keep_days if repo.worktree_keep_days is not None else 3,
         shared_files=list(dict.fromkeys(repo.shared_files)),
+        test_map_global_files=list(dict.fromkeys(repo.test_map_global_files or DEFAULT_TEST_MAP_GLOBAL_FILES)),
+        follow_up_cleanup=repo.follow_up_cleanup if repo.follow_up_cleanup is not None else True,
+        follow_up_cleanup_day=repo.follow_up_cleanup_day or "mon",
     )
 
 
@@ -88,7 +93,7 @@ def load_settings(project: Project, *, apply_env: bool = True) -> RuntimeSetting
     )
     override = poll_interval_override() if apply_env else None
     if override is not None:
-        s = s.model_copy(update={"poll_interval_s": override})
+        s = s.model_copy(update={"poll_interval_s": override, "idle_poll_interval_s": override})
     return s
 
 
@@ -107,6 +112,8 @@ def save_repo_settings(project: Project, settings: RepoSettings) -> RepoSettings
         overrides.pop("env_allow", None)
     if not overrides.get("shared_files"):
         overrides.pop("shared_files", None)
+    if not overrides.get("test_map_global_files"):
+        overrides.pop("test_map_global_files", None)
     if overrides:
         data["runtime"] = overrides
     else:

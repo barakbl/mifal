@@ -77,7 +77,8 @@ jobs:
   server:
     name: server (${{ matrix.shard }})
     needs: changes
-    if: needs.changes.outputs.server == 'true'
+    # CI_SKIP_TESTS (repo variable) = 1: skipped, and the `test` gate passes as for a path filter (docs/ci.md)
+    if: needs.changes.outputs.server == 'true' && vars.CI_SKIP_TESTS != '1'
     runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 20
     strategy:
@@ -150,7 +151,7 @@ jobs:
   web:
     name: web (${{ matrix.shard }})
     needs: changes
-    if: needs.changes.outputs.web == 'true'
+    if: needs.changes.outputs.web == 'true' && vars.CI_SKIP_TESTS != '1'
     runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 20
     strategy:

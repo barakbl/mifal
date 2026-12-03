@@ -10,7 +10,7 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { listRepos: vi.fn(), getFeatures: vi.fn(), listFollowUps: vi.fn(), closeFollowUp: vi.fn(), ticketFromFollowUp: vi.fn() } }
+  return { ...mod, api: { listRepos: vi.fn(), getFeatures: vi.fn(), listFollowUps: vi.fn(), followUpTriageSummary: vi.fn(), listTriagedFollowUps: vi.fn(), reopenFollowUp: vi.fn(), closeFollowUp: vi.fn(), ticketFromFollowUp: vi.fn() } }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -35,6 +35,7 @@ describe('FollowUpsPage', () => {
     stubMatchMedia()
     m.listRepos.mockResolvedValue({ repos: [], last_repo: null })
     m.getFeatures.mockResolvedValue(featuresOn())  // the toggle is off: the flat list
+    m.followUpTriageSummary.mockResolvedValue({ duplicates_merged: 0, closed_removed: 0, closed_changed: 0, cleanup_tickets: 0, high_pending: 0 })
   })
 
   it('lists pending items with a link to the run', async () => {
@@ -92,5 +93,39 @@ describe('FollowUpsPage', () => {
     await waitFor(() => expect(m.getFeatures).toHaveBeenCalled())
     await new Promise((r) => setTimeout(r, 30))
     expect(screen.queryByTestId('feature-notice')).toBeNull()
+  })
+
+  describe('triage', () => {
+    it('shows the last 7 days and the high-impact badge', async () => {
+      m.listFollowUps.mockResolvedValue([item(1, 'Rename the helper')])
+      m.followUpTriageSummary.mockResolvedValue({ duplicates_merged: 12, closed_removed: 0, closed_changed: 31, cleanup_tickets: 1, high_pending: 3 })
+      renderPage()
+      expect(await screen.findByTestId('triage-summary')).toHaveTextContent('12 duplicates merged · 31 closed: code changed · 1 cleanup ticket')
+      expect(screen.getByTestId('high-pending')).toHaveTextContent('3 high-impact pending')
+    })
+
+    it('hides the summary and the badge when triage did nothing', async () => {
+      m.listFollowUps.mockResolvedValue([item(1, 'Rename the helper')])
+      renderPage()
+      await screen.findByTestId('triage-strip')
+      await waitFor(() => expect(m.followUpTriageSummary).toHaveBeenCalled())
+      expect(screen.queryByTestId('triage-summary')).toBeNull()
+      expect(screen.queryByTestId('high-pending')).toBeNull()
+    })
+
+    it('lists what triage closed with the reason and reopens one', async () => {
+      m.listFollowUps.mockResolvedValue([item(1, 'Rename the helper')])
+      m.listTriagedFollowUps.mockResolvedValueOnce([{ ...item(5, 'Old finding'), status: 'closed', closed_reason: 'file removed', seen: 2 }]).mockResolvedValue([])
+      m.reopenFollowUp.mockResolvedValue({ ...item(5, 'Old finding') })
+      renderPage()
+      await userEvent.click(await screen.findByTestId('filter-triaged'))
+      expect(await screen.findByTestId('closed-reason')).toHaveTextContent('file removed')
+      expect(screen.getByText('Old finding')).toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: /reopen/i }))
+      await waitFor(() => expect(m.reopenFollowUp).toHaveBeenCalledWith('widgets', 5))
+      expect(await screen.findByTestId('triaged-empty')).toBeInTheDocument()
+      await userEvent.click(screen.getByTestId('filter-triaged'))
+      expect(await screen.findAllByTestId('follow-up')).toHaveLength(1)
+    })
   })
 })

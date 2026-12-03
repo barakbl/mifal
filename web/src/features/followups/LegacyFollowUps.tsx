@@ -8,6 +8,7 @@ import { NewFeatureNotice } from './NewFeatureNotice'
 import type { FollowUp } from '@/lib/api/types'
 import { repoPath, useRepoId } from '@/lib/repo'
 import { useFollowUpActions, useFollowUps } from './hooks'
+import { TriagedList, TriageStrip, useTriagedView } from './Triage'
 
 function when(iso: string): string {
   const d = new Date(iso)
@@ -52,6 +53,7 @@ function Item({ item, busy, locked, onTicket, onClose }: { item: FollowUp; busy:
 
 export default function LegacyFollowUps() {
   const query = useFollowUps()
+  const [triaged, setTriaged] = useTriagedView()
   const { close, ticket } = useFollowUpActions()
   const items = query.data ?? []
   const busyId = close.isPending ? close.variables : ticket.isPending ? ticket.variables : null
@@ -61,7 +63,10 @@ export default function LegacyFollowUps() {
       <main className="mx-auto max-w-4xl px-4 py-8 sm:px-6 sm:py-10">
         <NewFeatureNotice toggle="mifal-156-followups-grouped">Grouped Follow-ups is available</NewFeatureNotice>
         <PageHeader title="Follow-ups" description="Nice-to-fix items the reviewers noted but did not block on. Open a ticket for one, or close it." />
-        {query.isError ? (
+        <TriageStrip triaged={triaged} onTriaged={setTriaged} />
+        {triaged ? (
+          <TriagedList />
+        ) : query.isError ? (
           <LoadError title="Could not load the follow-ups" error={query.error} onRetry={() => void query.refetch()} retrying={query.isFetching} />
         ) : query.isPending ? (
           <div className="space-y-2" aria-busy="true" aria-label="Loading follow-ups">

@@ -136,6 +136,7 @@ RATE_LIMIT_BACKOFF = timedelta(seconds=60)
 #: an unchanged sync pass still tells the UI "last synced" this often, as a light `runtime` event
 LIGHT_RUNTIME_EVERY_S = 60.0
 
+IDLE_AFTER_S = 600.0  # a repo with nothing going on for this long syncs at `idle_poll_interval_s`
 MERGE_TICK_S = 60.0  # how often the merge manager checks every active board for PRs it may merge
 SCHEDULER_TICK_S = 1.0
 #: phase 6: an automatic re-verify for the same setup files runs at most once per this many seconds, so a verify that
@@ -246,6 +247,11 @@ class Runtime:
         self.watch_interval_s = 1.0
         self.tick_s = SCHEDULER_TICK_S
         self.merge_tick_s = MERGE_TICK_S
+        #: idle polling (#259): the clock tests replace, when anything last happened, and the loops' wake-up events
+        self.idle_clock: Callable[[], float] = time.monotonic
+        self._last_change_at = self.idle_clock()
+        self._sync_kick = asyncio.Event()
+        self._merge_kick = asyncio.Event()
 
         self._lock_info: LockInfo | None = None
         self._external: LockInfo | None = None
@@ -332,6 +338,7 @@ class Runtime:
             return
         self._started = True
         self._loop = asyncio.get_running_loop()
+        self._last_change_at = self.idle_clock()  # a fresh boot counts as busy for the first 10 minutes
         self._unsubscribe_slots = self.slots.subscribe(self._wake.set)
         _ = self.ports
         if self._repo is None and self.ports.git is not None:
@@ -363,6 +370,7 @@ class Runtime:
                     asyncio.create_task(self._scheduler_loop()),
                     asyncio.create_task(self._merge_loop()),
                     asyncio.create_task(self._follow_up_backfill()),  # one-time; cancelled with the loops
+                    asyncio.create_task(self._follow_up_duplicates()),  # one-time duplicate merge
                 ]
                 log.info("runtime started (%s) for %s", self.mode, self.project.root)
             else:
@@ -382,6 +390,17 @@ class Runtime:
             raise
         except Exception:  # noqa: BLE001 - a background job; the next start retries
             log.exception("follow-up backfill failed")
+
+    async def _follow_up_duplicates(self) -> None:
+        """Merge the duplicate pending follow-ups saved before triage (once per repo, see followup_triage)."""
+        from .. import followup_triage
+
+        try:
+            await asyncio.to_thread(followup_triage.run_duplicates_once, self)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - a background job; the next start retries
+            log.exception("follow-up duplicate merge failed")
 
     async def stop(self) -> None:
         """Stop the loops. Running runs keep status `running` and are resumed by the next owner."""
@@ -461,6 +480,7 @@ class Runtime:
         if stats:
             calls, remaining = stats["calls_1h"], stats["remaining"]
             notmod = round(100 * stats["not_modified_1h"] / calls) if calls else 0
+        idle = self.is_idle()
         return RuntimeStatus(
             github_calls_1h=calls, github_not_modified_pct=notmod, github_remaining=remaining,
             state=state, external_owner=self._external.describe() if self._external else None,
@@ -469,6 +489,8 @@ class Runtime:
             max_concurrent=settings.max_concurrent, last_sync_at=get_setting(self.engine, LAST_SYNC_AT),
             sync_error=self._sync_error or self._workflow_error, needs_setup=needs,
             poll_interval_override_s=poll_interval_override(),
+            idle=idle if state == "running" else False,
+            poll_every_s=int(self.poll_delay(settings)) if state == "running" else None,
             has_profile=repo_profile.profile_path(self.project).is_file(),
             waiting_for_slot=dict(self._slot_wait),
         )
@@ -756,11 +778,16 @@ class Runtime:
         self.bus.run(ticket, seq)
         self.bus.board()
         self._wake.set()
+        self.note_activity("run")
         return record
 
     # ---- sync -----------------------------------------------------------------------------
 
-    async def sync_now(self) -> RuntimeStatus:
+    async def sync_now(self, *, polled: bool = False) -> RuntimeStatus:
+        """One sync pass. A manual call ("Sync now", the API) counts as activity: the repo goes back to the normal
+        pace; the poll loop passes `polled=True`."""
+        if not polled:
+            self.note_activity("sync_now")
         if self._external is not None or not self._started:
             return self.status()
         if self._sync_paused_until is not None and datetime.now(timezone.utc) < self._sync_paused_until:
@@ -812,6 +839,8 @@ class Runtime:
         digest = self._sync_digest_now()
         now = time.monotonic()
         if digest != self._sync_digest:
+            if self._sync_digest is not None:
+                self.note_activity("change")  # the first digest after boot is not a change
             self._sync_digest = digest
             self._last_runtime_at = now
             self.bus.board()
@@ -820,23 +849,93 @@ class Runtime:
             self._last_runtime_at = now
             self.bus.runtime(light=True)
 
+    # ---- idle polling (#259) ----------------------------------------------------------------
+
+    def is_idle(self) -> bool:
+        """No run queued, running or waiting, no merge stage, no open PR, and nothing changed for 10 minutes."""
+        if self.idle_clock() - self._last_change_at <= IDLE_AFTER_S:
+            return False
+        if self.merge_stages_running() > 0:
+            return False
+        return self.index.active_count() == 0 and not self.index.has_open_pr()
+
+    def note_activity(self, reason: str = "") -> None:
+        """Something happened in this repo: back to the normal pace, and the sleeping loops re-check at once. Safe
+        from any thread."""
+        self._last_change_at = self.idle_clock()
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            self._sync_kick.set()
+            self._merge_kick.set()
+            return
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if running is loop:
+            self._sync_kick.set()
+            self._merge_kick.set()
+        else:
+            try:
+                loop.call_soon_threadsafe(self._sync_kick.set)
+                loop.call_soon_threadsafe(self._merge_kick.set)
+            except RuntimeError:  # the loop closed between the check and the call
+                pass
+
+    def _idle_pace(self, normal: float, idle_s: float, idle: bool) -> float:
+        return max(normal, idle_s) if idle else normal
+
+    def poll_delay(self, settings: Any | None = None) -> float:
+        """Seconds between sync passes now: `poll_interval_s`, or the idle pace while the repo is idle (never faster
+        than the normal one, so equal values turn the feature off)."""
+        s = settings or load_settings(self.project)
+        delay: float = self._idle_pace(s.poll_interval_s, s.idle_poll_interval_s, self.is_idle())
+        if self._sync_paused_until is not None:
+            delay = max(delay, (self._sync_paused_until - datetime.now(timezone.utc)).total_seconds())
+        return delay
+
+    def merge_delay(self, settings: Any | None = None) -> float:
+        """Seconds between merge ticks now: `merge_tick_s`, or the idle pace while the repo is idle and the idle pace
+        is slower than the sync's normal one."""
+        s = settings or load_settings(self.project)
+        idle = self.is_idle() and s.idle_poll_interval_s > s.poll_interval_s
+        return self._idle_pace(self.merge_tick_s, s.idle_poll_interval_s, idle)
+
+    async def _nap(self, since: float, delay_of: Callable[[], float], kick: asyncio.Event) -> None:
+        """Sleep until `since + delay_of()`, re-evaluating the delay after every wake-up (a kick shortens it)."""
+        while True:
+            wait = since + delay_of() - self.idle_clock()
+            if wait <= 0:
+                return
+            kick.clear()
+            try:
+                await asyncio.wait_for(kick.wait(), wait)
+            except asyncio.TimeoutError:
+                return
+
     async def _sync_loop(self) -> None:
         while True:
-            await self.sync_now()
-            delay: float = load_settings(self.project).poll_interval_s
-            if self._sync_paused_until is not None:
-                delay = max(delay, (self._sync_paused_until - datetime.now(timezone.utc)).total_seconds())
-            await asyncio.sleep(delay)
+            started = self.idle_clock()
+            await self.sync_now(polled=True)
+            await self._nap(started, self.poll_delay, self._sync_kick)
 
     # ---- merge manager ----------------------------------------------------------------------
 
     async def _merge_loop(self) -> None:
         """Owner only: about once a minute the merge manager runs on every active board."""
         while True:
+            started = self.idle_clock()
             with repo_context(self.repo_key):
                 await self.flaky_tick()
+                await self._follow_up_triage_tick()
                 await self._merge_tick()
-            await asyncio.sleep(self.merge_tick_s)
+            await self._nap(started, self.merge_delay, self._merge_kick)
+
+    async def _follow_up_triage_tick(self) -> None:
+        """The follow-up close pass and the weekly cleanup ticket (docs/phase2.md "Follow-up triage"). Never raises."""
+        from .. import followup_triage
+
+        await followup_triage.tick(self)
 
     async def flaky_tick(self) -> list[int]:
         """The fix ticket of a test quarantined for over 7 days moves to the top of Ready (docs/flaky-tests.md). Never
@@ -1287,6 +1386,7 @@ class Runtime:
             self._run_tasks[key] = task
             task.add_done_callback(lambda _t, k=key: self._run_done(k))
             self.bus.runtime()
+            self.note_activity("launch")
             return True
         if record.kind != "explore":
             try:
@@ -1302,6 +1402,7 @@ class Runtime:
         self._run_tasks[key] = task
         task.add_done_callback(lambda _t, k=key: self._run_done(k))
         self.bus.runtime()
+        self.note_activity("launch")
         return True
 
     async def _supervise(self, executor: RunExecutor) -> None:

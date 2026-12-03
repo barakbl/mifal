@@ -88,8 +88,8 @@ describe('RepoSettingsPage', () => {
     expect(repo).toBe('widgets')
     expect(body).toEqual({
       repo: null, base_branch: null, max_concurrent: null, default_model: null, default_effort: null,
-      limits: { ...none, agent_timeout_s: 2700 }, default_workflow: null, env_allow: [], learn_from_runs: null, stack_umbrellas: null,
-      labels_locked: null, local_ci: null, local_tests: null, worktree_keep_days: null,
+      limits: { ...none, agent_timeout_s: 2700 }, default_workflow: null, env_allow: [], learn_from_runs: null, stack_umbrellas: null, follow_up_cleanup: null, follow_up_cleanup_day: null,
+      labels_locked: null, local_ci: null, local_tests: null, worktree_keep_days: null, idle_poll_interval_s: null,
     })
   })
 
@@ -242,6 +242,25 @@ describe('Learn from runs (repo)', () => {
   })
 })
 
+describe('Weekly follow-up cleanup (repo)', () => {
+  it('is on by default, has a weekday and both are saved', async () => {
+    m.saveRepoSettings.mockImplementation(async (_r: string, b: RepoSettings) => view(b))
+    renderPage()
+    const sw = await screen.findByTestId('settings-follow-up-cleanup')
+    expect(sw).toHaveTextContent('Default (on)')
+    expect(screen.getByTestId('settings-follow-up-cleanup-day')).toHaveTextContent('Default (Monday)')
+    await userEvent.click(screen.getByTestId('settings-follow-up-cleanup-day'))
+    await userEvent.click(await screen.findByRole('option', { name: 'Friday' }))
+    await userEvent.click(sw)
+    await userEvent.click(await screen.findByRole('option', { name: 'Off' }))
+    await userEvent.click(screen.getByTestId('settings-save'))
+    await waitFor(() => expect(m.saveRepoSettings).toHaveBeenCalled())
+    const saved = m.saveRepoSettings.mock.calls[0][1] as RepoSettings
+    expect(saved.follow_up_cleanup).toBe(false)
+    expect(saved.follow_up_cleanup_day).toBe('fri')
+  })
+})
+
 describe('Stack umbrellas (repo)', () => {
   it('has a one-line description and is the anchor of the concurrency row', async () => {
     renderPage()
@@ -284,5 +303,21 @@ describe('Stack umbrellas (repo)', () => {
     await userEvent.click(screen.getByTestId('settings-save'))
     await waitFor(() => expect(m.saveRepoSettings).toHaveBeenCalled())
     expect((m.saveRepoSettings.mock.calls[0][1] as RepoSettings).worktree_keep_days).toBe(7)
+  })
+
+  it('has an "Idle poll interval" field that shows the default, validates and is saved', async () => {
+    m.saveRepoSettings.mockImplementation(async (_r: string, b: RepoSettings) => view(b))
+    renderPage()
+    const field = await screen.findByLabelText('Idle poll interval')
+    expect(field).toHaveValue('')
+    expect(field).toHaveAttribute('placeholder', '180')
+    await userEvent.type(field, '4')
+    await userEvent.click(screen.getByTestId('settings-save'))
+    expect(m.saveRepoSettings).not.toHaveBeenCalled()
+    await userEvent.clear(field)
+    await userEvent.type(field, '300')
+    await userEvent.click(screen.getByTestId('settings-save'))
+    await waitFor(() => expect(m.saveRepoSettings).toHaveBeenCalled())
+    expect((m.saveRepoSettings.mock.calls[0][1] as RepoSettings).idle_poll_interval_s).toBe(300)
   })
 })

@@ -84,6 +84,7 @@ class StubRuntime:
         self.started = False
         self.stopped = False
         self.calls: list[tuple[str, Any]] = []
+        self.activity: list[str] = []  # note_activity reasons (#259)
         self.errors: dict[str, Exception] = {}
 
     @property
@@ -109,6 +110,9 @@ class StubRuntime:
 
     def wake(self) -> None:
         self.calls.append(("wake", None))
+
+    def note_activity(self, reason: str = "") -> None:
+        self.activity.append(reason)
 
     async def sync_now(self) -> RuntimeStatus:
         self.calls.append(("sync", None))

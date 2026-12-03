@@ -105,6 +105,15 @@ first 2 KB with `truncated: true, blob: "blobs/<n>.txt", bytes: <full size>`.
   reviews → enqueue `feedback` runs for new `CHANGES_REQUESTED` reviews (dedupe in `pr_reviews`) → detect merged
   or closed mifal PRs → remove their worktrees → remove idle worktrees → prune stale tracking refs
   (see "Worktree cleanup" below; this runs every 10 minutes and after an issue closes). Sync errors are kept in `RuntimeStatus.sync_error` (shown in UI).
+- **Closed-issue handling** (issue #338, `Syncer._confirm_closed`): an issue missing from the open list is only a
+  hint, never proof (a partial, stale or empty answer looks the same). It counts as closed once `get_issue` says
+  `closed`; only then does sync remove its claim label, close its row, cancel its queued run or cancel its waiting
+  run. A read that fails, or says `open`, keeps everything as it is and the next pass retries. A pass in which more
+  than 3 cached open rows, or more than 20% of them, are missing at once (one missing issue is always read) logs a
+  warning with the list size and the numbers, and closes none; the following passes confirm one issue each (the one
+  read longest ago) until the number is back within the limit. Rows already closed locally need no new read. Each
+  claim removal and run cancellation by sync is logged in `mifal.log` with its evidence (`list=<size>`, the
+  `get_issue` state, confirmed).
 - **Labels** (ensured to exist with colours on first sync):
 
   | Label | Meaning | Colour |
@@ -233,6 +242,14 @@ wait). Pause state persists in `settings.runtime_paused`.
    continues when the runtime starts again. `interrupted` runs count as active (nothing new is queued for the issue).
 7. Cancel (API or `cancel` file): interrupt agents (SDK `interrupt()`), kill check process groups, mark running
    steps `cancelled`, run `cancelled` with error reason `cancelled`, labels → failed.
+
+**Idle polling** (issue #259, `Runtime.is_idle`): a repo is idle when no run is queued, running or waiting, no merge
+stage runs, no run has an open PR (mifal may still merge it) and nothing changed for 10 minutes. An idle repo syncs and
+runs its merge tick every `idle_poll_interval_s` (repo setting `runtime.idle_poll_interval_s`, default 180, 5 to 3600,
+Settings row "Idle poll interval"; the same value as `poll_interval_s` turns the feature off). It goes back to the normal
+pace at once when a run is created or starts, a pass sees a change, someone opens the board or presses "Sync now", or
+the API writes anything in the repo. `RuntimeStatus.idle` and `poll_every_s` say it, and the runtime pill shows "Idle:
+syncing every 3 min". The cost: on an idle repo, a `mifal:ready` label added on GitHub is seen up to 3 minutes later.
 
 **Worktree cleanup** (issue #226, `runtime/housekeeping.py`): besides the worktrees of merged or closed PRs, the cleanup
 pass removes a ticket's worktree when all of these hold: its latest run ended (succeeded, failed or cancelled) more than
@@ -456,7 +473,13 @@ wins, per variable), and the two variables below:
   repo's test command narrowed to the tests near the change (docs/repo-knowledge.md §3, "Local tests"). An explicit
   `MIFAL_TEST_CMD` in the repo's env wins. The shipped `run-tests.sh` honours it and otherwise runs everything.
 
-A baseline run (the check on the base commit itself) sets neither changed-files variable, so a script that reads them runs everything there.
+- `MIFAL_SELECTED_TESTS`: for a `test` check, when the toggle `mifal-255-test-map-selection` is on and the test map picks
+  the tests (docs/ci.md, "Test map"), the path of a file (`<step dir>/selected-tests.txt`) with one repo-relative test
+  file per line. It is not set when everything should run. The Python tests only: web tests are not part of the
+  selection. A script that ignores it runs everything, as before; the shipped `run-tests.sh` passes the files to the
+  `pytest` command it detects itself. An explicit `MIFAL_TEST_CMD` or `MIFAL_SELECTED_TESTS` in the repo's env wins.
+
+A baseline run (the check on the base commit itself) sets neither changed-files variable nor `MIFAL_SELECTED_TESTS`, so a script that reads them runs everything there.
 A test script can skip the web suite when no `web/` file changed:
 
 ```bash
@@ -648,7 +671,7 @@ with dirty state; validation inline.
 | `MIFAL_FAKE=1` | fake GitHub (state in `.mifal/runtime/fake-github.json` unless `MIFAL_FAKE_GITHUB` set) + default fake agent script |
 | `MIFAL_FAKE_GITHUB=<path>` | FakeGitHub persisted at that JSON file (`FakeGitHubState`; PR conversation comments, e.g. feedback replies, are in `pr_comments`) |
 | `MIFAL_FAKE_AGENT=<path>` | FakeAgentRunner with that YAML script |
-| `MIFAL_POLL_INTERVAL_S` | overrides `poll_interval_s` for the engine only (tests use 1); reported as `RuntimeStatus.poll_interval_override_s` |
+| `MIFAL_POLL_INTERVAL_S` | overrides `poll_interval_s` and `idle_poll_interval_s` for the engine only (tests use 1); reported as `RuntimeStatus.poll_interval_override_s` |
 
 ## 16. Build ownership (swarm)
 
@@ -712,6 +735,18 @@ With the toggle on:
 - **Bulk actions.** A checkbox per item and per group (select all of a group). A sticky bar shows the selected count and **One ticket** (a dialog drafts the title from the top-ranked summary and the body from the selected items; both editable, with the board picker; creates one Backlog issue and links every item), **Close selected** and **Close already-fixed**. "Find already-fixed" in the toolbar runs the same check on the selected items, or on the visible ones when none is selected, and lists what it found for confirmation.
 - **Locking.** An action locks only the items it touches (their buttons and checkboxes are disabled) until it finishes and the list is refreshed; everything else stays usable, and a second action can run meanwhile.
 - **Performance.** Collapsed groups draw no cards, the lists are drawn in chunks, and cards use `content-visibility: auto` with a reserved size, so 300 or more items stay smooth with no layout shift.
+
+### Triage (no duplicates, closed by the code, one cleanup ticket a week)
+
+The list is kept short by `server/src/mifal/followup_triage.py`. Its state (last pass, last base head, the last cleanup ticket, and a 7-day event list) is the repo `settings` row `follow_up_triage`. It is not behind a toggle.
+
+- **No duplicates.** A new finding with the same `file` (both without a file counts as the same) and the same normalised summary (lowercase, punctuation dropped, whitespace collapsed) as a *pending* row is not stored. The existing row gets `seen` + 1 and the run in `seen_runs` (JSON list of `ticket/seq`). Different findings in one file stay apart. A one-time background job at start (`Runtime._follow_up_duplicates`, flagged `duplicates_done` in the state row) merges the duplicates that already exist: the oldest row stays and carries the summed `seen` and the runs; the others are deleted. Running it again finds nothing.
+- **Closed by the code.** About once a minute the merge loop checks whether the base branch head moved since the last pass, or the last pass is a day old; if so it runs the close pass (read-only git, no fetch, on the base branch or `origin/<base>`). Only pending rows with a `file` whose source ticket is closed are judged. The file no longer on the base branch: closed, reason `file removed`. A row with a `line` and a `pr_number`: the PR's merge commit is the earliest commit on the base whose message names `#<pr>`; `git blame` of the 5 lines each way around `line`; when one of those lines was last written by a commit that descends from the merge commit (not the merge commit itself), the row is closed with the reason `code changed since`. A change elsewhere in the file leaves the row; so does any case git cannot answer (no PR, no merge commit, a line past the end). A closed row has `closed_by="triage"`, `closed_reason` and `closed_at`.
+- **Reopen.** `POST .../follow-ups/{id}/reopen` (only for rows triage closed) puts the row back to pending and remembers the base head in `triage_sha`. The pass skips the row at that head and afterwards only closes it for a change newer than that head. `GET .../follow-ups?status=triaged` lists the closed rows; the page's **Closed by triage** filter shows them with the reason and a Reopen button (`?triaged=1`).
+- **One cleanup ticket a week.** On the configured weekday (Repo Settings, "Follow-ups": a switch, on by default, and the weekday, Monday by default) one issue is opened from pending rows of effort S that are not in a ticket: the file with 3 or more of them (most rows, then most impact), else the category with the most rows; highest impact first, at most 12. The issue goes to the default workflow's Backlog and is not started; its body is a checklist of `file:line — summary (suggested fix: …)`. The rows become `ticket` and share `group_ticket`, as "Create ticket" does (they are claimed first and go back to pending when GitHub refuses). Nothing is opened twice in one ISO week, while the last cleanup issue is still open, or when GitHub cannot say whether it is open. The switch off opens none.
+- **The page.** A strip above the list: `GET .../follow-ups/triage-summary` gives the last 7 days (`duplicates_merged`, `closed_removed`, `closed_changed`, `cleanup_tickets`) and `high_pending`. It reads "12 duplicates merged · 31 closed: code changed · 1 cleanup ticket" (hidden when triage did nothing), plus a red "N high-impact pending" badge. A card shows `seen ×N` when the same finding was reported by several runs. The strip wraps on a phone and the filter button is 44 px high there.
+
+New `follow_ups` columns (added with `ensure_columns`, nothing dropped): `seen`, `seen_runs`, `closed_reason`, `closed_by`, `closed_at`, `triage_sha`.
 
 ### The chat and "Top 5 worth doing"
 

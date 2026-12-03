@@ -7,6 +7,8 @@ from pydantic import BaseModel, Field
 
 from .common import BRANCH_PATTERN, ENV_NAME_PATTERN, Effort, GITHUB_SLUG_PATTERN, MODEL_PATTERN, NODE_NAME_PATTERN
 
+Weekday = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+
 
 class RuntimeLimits(BaseModel):
     agent_timeout_s: int = Field(1200, ge=30, le=86400)
@@ -23,6 +25,8 @@ class RuntimeSettings(BaseModel):
     #: None = repo default branch. A git ref name; never starts with "-" (it reaches `git fetch` as an argument)
     base_branch: str | None = Field(None, pattern=r"^[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}$")
     poll_interval_s: int = Field(30, ge=5, le=3600)
+    #: how often an idle repo syncs (and runs its merge tick); equal to `poll_interval_s` = the feature is off
+    idle_poll_interval_s: int = Field(180, ge=5, le=3600)
     max_concurrent: int = Field(3, ge=1, le=10)
     #: test and build checks, baselines, merge stage and restack tests running at once across every repo on this machine (runtime/check_slots.py)
     max_concurrent_checks: int = Field(2, ge=1, le=20)
@@ -51,6 +55,18 @@ class RuntimeSettings(BaseModel):
     worktree_keep_days: int = Field(3, ge=0, le=365)
     #: repo-relative globs of files a change should draw attention to ("Where to look"); empty by default
     shared_files: list[str] = Field(default_factory=list)
+    #: files whose change makes the test map select everything (#255); globs, a name without `/` matches at any depth
+    test_map_global_files: list[str] = Field(default_factory=lambda: list(DEFAULT_TEST_MAP_GLOBAL_FILES))
+    #: follow-up triage (docs/phase2.md): one cleanup ticket a week from the pending follow-ups, on this weekday
+    follow_up_cleanup: bool = True
+    follow_up_cleanup_day: Weekday = "mon"
+
+
+#: files whose change can change what any server test does: the test map then selects everything (#255). Test helpers
+#: that are not tests (`server/tests/helpers.py`) are covered by `local_tests.affects_every_test`.
+DEFAULT_TEST_MAP_GLOBAL_FILES: tuple[str, ...] = (
+    "conftest.py", "pyproject.toml", "uv.lock", "*.lock", "package-lock.json", "**/seeds/**", ".github/**",
+)
 
 
 #: phase-2 RuntimeSettings defaults; a migrated `runtime:` key equal to one of these is dropped (inherits)
@@ -209,8 +225,17 @@ class RepoSettings(BaseModel):
     local_tests: Literal["everything", "near_change"] | None = None
     #: days to keep the worktree of a finished run; None = the default, 3
     worktree_keep_days: int | None = Field(None, ge=0, le=365)
+    #: how often an idle repo syncs; None = 180. The same value as the poll interval turns the feature off
+    idle_poll_interval_s: int | None = Field(None, ge=5, le=3600)
     #: files shared across the repo (globs); a change to one is listed under "Where to look"
     shared_files: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(default_factory=list, max_length=100)
+    #: globs of files that make the test map select everything (docs/ci.md); empty = the defaults
+    test_map_global_files: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
+        default_factory=list, max_length=100)
+    #: the weekly follow-up cleanup ticket; None = the default, on
+    follow_up_cleanup: bool | None = None
+    #: the weekday of the cleanup ticket; None = the default, Monday
+    follow_up_cleanup_day: Weekday | None = None
 
 
 class RepoSettingsView(BaseModel):

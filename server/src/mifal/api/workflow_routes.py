@@ -407,6 +407,7 @@ async def get_workflow_board(workflow_id: WorkflowParam, request: Request) -> Bo
     ctx = ctx_of(request)
     runtime = _runtime(request)
     ctx.workflows.meta(workflow_id)  # 404
+    runtime.note_activity("board")  # opening the board: the repo goes back to the normal pace
     try:
         return await asyncio.to_thread(board_mod.build_board, ctx.project, ctx.engine, runtime, workflow_id)
     except WorkflowInactive as exc:

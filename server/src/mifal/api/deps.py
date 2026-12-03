@@ -23,6 +23,8 @@ async def resolve_ctx(request: Request, repo: RepoParam) -> RepoContext:
     Async so the repo it binds for logging (see `logs.current_repo`) reaches the endpoint's own task / thread."""
     ctx = get_hub(request).get(repo)
     request.state.ctx = ctx
+    if request.method not in ("GET", "HEAD", "OPTIONS") and ctx.runtime is not None:
+        ctx.runtime.note_activity("api")  # an API write: the repo goes back to the normal pace
     logs.current_repo.set(repo)
     return ctx
 

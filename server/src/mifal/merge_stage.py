@@ -40,11 +40,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import flaky, merge_ci, merge_summary, risk_diff
+from . import features, flaky, merge_ci, merge_summary, risk_diff
 from . import merge_manager as mm
 from .local_ci import LocalCiError, LocalResult
 from . import profile as repo_profile
-from .runtime import targeted_tests
+from .runtime import targeted_tests, testmap
 from .runtime.checks_runner import run_shell
 from .runtime.ports import AgentRequest, GhPr, GitError, GitHubError, GitHubRateLimited
 from .runtime.roles import denied_tools_for, step_limits, tools_for
@@ -882,13 +882,17 @@ class MergeStage:
             except GitError as exc:
                 log.warning("merge: could not list the files the base commits changed: %s", exc)
         sel = await asyncio.to_thread(targeted_tests.select_after_rebase, wt, own_changed, base_changed, conflicted)
+        sel = await self._with_test_map(sel, base, own_changed, base_changed)
         tests = sel.tests
         if not tests:
             self._step(f"Tests{suffix}", "skipped", "No test files changed or mapped; CI decides")
             return
         kept_mapped = len(tests) - len(sel.own) - len(sel.base)
-        counts = (f"{len(tests)} test file(s): {len(sel.own)} from this PR's own tests, {len(sel.base)} from the base "
-                  f"commits, {kept_mapped} mapped from conflicted or shared files")
+        if sel.source:
+            counts = f"{len(tests)} test file(s), selected by {sel.source}"
+        else:
+            counts = (f"{len(tests)} test file(s): {len(sel.own)} from this PR's own tests, {len(sel.base)} from the "
+                      f"base commits, {kept_mapped} mapped from conflicted or shared files")
         limit_note = f" Ran {len(tests)} of {sel.total_mapped} mapped test files; CI runs the rest." if sel.limited else ""
         profile = repo_profile.load_profile(self.project)
         command = profile.commands.get("test") if profile is not None else None
@@ -937,6 +941,52 @@ class MergeStage:
                                   output=_cap(full, _TESTS_TAIL_CAP))
         note = f" Quarantined, not blocking: {', '.join(skipped)}." if skipped else ""
         self._step(f"Tests{suffix}", "succeeded", f"{counts} passed.{limit_note}{note}")
+
+    async def _with_test_map(self, sel: targeted_tests.Selection, base: str, own_changed: list[str],
+                             base_changed: list[str]) -> targeted_tests.Selection:
+        """The Python test files the test map selects in place of the import rule (#255), the JS ones kept. `sel`
+        unchanged when the toggle is off, the board's merge does not wait for the GitHub checks (nothing then runs the
+        rest), there is no usable map, or the map says "run everything"; the full suite then stays in CI."""
+        git = self.git
+        assert git is not None
+        if not features.is_on("mifal-255-test-map-selection", self.project.home):
+            return sel
+        try:
+            rules = await self._rules()
+            if not (rules.required_checks or rules.wait_for_checks):
+                return sel
+            ctx = self.project.mifal_dir / "context"
+            await asyncio.to_thread(testmap.refresh, self.hub, ctx, base)
+            head = await self._git(git.rev_parse, f"origin/{base}", self.worktree)
+            tm, _why = await asyncio.to_thread(testmap.choose, ctx, head, git, self.worktree)
+            if tm is None:
+                return sel
+            picked = await asyncio.to_thread(self._map_tests, tm, sorted({*own_changed, *base_changed}))
+        except Exception as exc:  # noqa: BLE001 - the import rule is always a safe answer
+            log.warning("merge: the test map could not be used: %s", exc)
+            return sel
+        if picked is None:
+            return sel
+        js = [t for t in sel.tests if not t.endswith(".py")]
+        tests = sorted({*js, *picked})
+        return targeted_tests.Selection(
+            own=sel.own, base=sel.base, mapped=[], total_mapped=len(tests), tests=tests, limited=False,
+            source=f"the map of {tm.short}",
+        )
+
+    def _map_tests(self, tm: testmap.CoverageMap, changed: list[str]) -> list[str] | None:
+        """The Python test files for `changed`; None for "run everything" (CI runs the rest)."""
+        from .runtime import local_tests
+
+        files = targeted_tests._walk(self.worktree)
+        existing = {f for f in files if f.endswith(".py") and targeted_tests.is_test_file(f)}
+        globs = list(load_settings(self.project).test_map_global_files)
+        sel = testmap.select(
+            tm, changed, [], existing,
+            lambda f: local_tests.affects_every_test(f) or testmap.matches_any(f, globs),
+            lambda path: targeted_tests._map_sources(self.worktree, files, {path}),
+        )
+        return None if sel.everything else sel.tests
 
     async def _run_test_commands(self, commands: list[Any], wt: Path, env: dict[str, str], timeout_s: int, running: str,
                                  suffix: str, quarantined_skipped: bool) -> _TestFailure | None:

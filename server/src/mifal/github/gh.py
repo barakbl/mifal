@@ -370,6 +370,19 @@ class GhCliGitHub:
         except zipfile.BadZipFile as e:
             raise GitHubError(f"artifact {artifact} of run {run_id} is not a zip file") from e
 
+    def latest_run_report(self, branch: str, artifact: str, limit: int = 10) -> tuple[str, str] | None:
+        if not re.fullmatch(r"[A-Za-z0-9._/-]{1,200}", branch):
+            return None
+        raw = self._get(self._repo_path(
+            f"actions/runs?branch={branch}&event=push&status=success&per_page={max(1, min(limit, 30))}"))
+        for run in (raw or {}).get("workflow_runs") or []:
+            if not isinstance(run, dict) or not run.get("id") or not run.get("head_sha"):
+                continue
+            text = self.run_report(int(run["id"]), artifact)
+            if text is not None:
+                return str(run["head_sha"]), text
+        return None
+
     def failed_job_log(self, run_id: int) -> str:
         raw = self._get(self._repo_path(f"actions/runs/{run_id}/jobs?filter=latest&per_page={_PER_PAGE}"))
         logs = []

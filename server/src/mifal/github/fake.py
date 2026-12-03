@@ -467,6 +467,16 @@ class FakeGitHub:
         with self._locked():
             return self._state.run_reports.get(f"{run_id}/{artifact}")
 
+    def latest_run_report(self, branch: str, artifact: str, limit: int = 10) -> tuple[str, str] | None:
+        with self._locked():
+            hit = self._state.branch_reports.get(f"{branch}/{artifact}")
+        return (hit[0], hit[1]) if hit else None
+
+    def set_branch_report(self, branch: str, artifact: str, sha: str, text: str) -> None:
+        """Test helper: seed the newest push run of `branch` with an artifact (the test map)."""
+        with self._mutate() as s:
+            s.branch_reports[f"{branch}/{artifact}"] = (sha, text)
+
     def failed_job_log(self, run_id: int) -> str:
         with self._locked():
             return self._state.run_logs.get(str(run_id), "")

@@ -206,6 +206,17 @@ def test_repo_settings_view_and_overrides(two):
     assert cleared["overrides"]["default_model"] is None and cleared["effective"]["max_concurrent"] == 1
 
 
+def test_idle_poll_interval_is_a_validated_repo_setting(two):
+    assert two.get(f"{R}/settings").json()["effective"]["idle_poll_interval_s"] == 180
+    for ok in (5, 3600):
+        r = two.put(f"{R}/settings", json={"idle_poll_interval_s": ok})
+        assert r.status_code == 200 and r.json()["effective"]["idle_poll_interval_s"] == ok
+    for bad in (4, 3601):
+        assert two.put(f"{R}/settings", json={"idle_poll_interval_s": bad}).status_code == 422
+    cleared = two.put(f"{R}/settings", json={}).json()
+    assert cleared["effective"]["idle_poll_interval_s"] == 180
+
+
 def test_machine_doctor_is_global(api, monkeypatch):
     monkeypatch.setenv("MIFAL_FAKE", "1")
     body = api.get("/api/doctor").json()

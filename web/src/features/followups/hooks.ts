@@ -11,6 +11,18 @@ export function useFollowUps(links = false) {
   return useQuery({ queryKey: [...qk.followUps(repo), { links }], queryFn: () => (links ? api.listFollowUps(repo, {}, true) : api.listFollowUps(repo)) })
 }
 
+/** What triage did in the last 7 days; a failure just hides the strip. */
+export function useTriageSummary() {
+  const repo = useRepoId()
+  return useQuery({ queryKey: qk.followUpTriage(repo), queryFn: () => api.followUpTriageSummary(repo), retry: false })
+}
+
+/** The items triage closed ("Closed by triage"), only fetched while the filter is on. */
+export function useTriagedFollowUps(enabled: boolean) {
+  const repo = useRepoId()
+  return useQuery({ queryKey: [...qk.followUps(repo), 'triaged'], queryFn: () => api.listTriagedFollowUps(repo), enabled })
+}
+
 /** Close an item, or open a ticket from it; either way it leaves the pending list. */
 export function useFollowUpActions() {
   const repo = useRepoId()

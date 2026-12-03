@@ -26,7 +26,7 @@ import { FormSkeleton, LoadError, PageHeader, SaveBar, SectionCard, SectionNav, 
 import { EnvSection } from './EnvSection'
 import { MergeSection } from './MergeSection'
 import { ProductionSection } from './ProductionSection'
-import { EffortRow, LabelsLockedRow, LearnRow, LocalCiRow, LocalTestsRow, ModelRow, NumRow, StackUmbrellasRow, TextRow } from './rows'
+import { EffortRow, FollowUpCleanupRow, LabelsLockedRow, LearnRow, LocalCiRow, LocalTestsRow, ModelRow, NumRow, StackUmbrellasRow, TextRow } from './rows'
 import { usePageTitle } from '@/hooks/use-page-title'
 
 const SECTIONS = [
@@ -37,6 +37,7 @@ const SECTIONS = [
   { id: 'skills', label: 'Skills' },
   { id: 'learning', label: 'Learning' },
   { id: 'umbrellas', label: 'Umbrellas' },
+  { id: 'follow-ups', label: 'Follow-ups' },
   { id: 'labels', label: 'Labels' },
   { id: 'tests', label: 'Tests' },
   { id: 'merge', label: 'Merge' },
@@ -285,6 +286,7 @@ function OverridesForm({ repo, summary, view, onRemove }: { repo: string; summar
             <PauseRow repo={repo} />
             <NumRow spec={SPECS.max_concurrent} values={values} set={set} errors={errors} inherit={DEFAULT_REPO_CONCURRENCY} />
             <NumRow spec={SPECS.worktree_keep_days} values={values} set={set} errors={errors} inherit={3} />
+            <NumRow spec={SPECS.idle_poll_interval_s} values={values} set={set} errors={errors} inherit={180} />
           </SectionCard>
 
           <SectionCard id="limits" title="Limits & model" description="Leave a field empty to inherit the global default. Set it to override for this repo only.">
@@ -307,6 +309,10 @@ function OverridesForm({ repo, summary, view, onRemove }: { repo: string; summar
 
           <SectionCard id="umbrellas" title="Umbrellas" description="Issues that group sub-tickets.">
             <StackUmbrellasRow values={values} set={set} />
+          </SectionCard>
+
+          <SectionCard id="follow-ups" title="Follow-ups" description="How mifal tidies the Follow-ups list.">
+            <FollowUpCleanupRow values={values} set={set} />
           </SectionCard>
 
           <SectionCard id="labels" title="Labels" description="How mifal treats label edits made on GitHub.">

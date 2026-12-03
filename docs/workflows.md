@@ -126,7 +126,7 @@ line in the summary.
 - Issue actions (Ready / Return / Move to workflow) and deactivation never wait for a sync pass in flight (on a real
   repo a pass is many GitHub calls). The engine marks the issue while it changes it; a pass whose GitHub snapshot
   predates the change leaves that issue alone, and the next pass reconciles it.
-- The claim ends only when the GitHub issue closes (sync clears it and removes the claim label) or by the two actions
+- The claim ends only when the GitHub issue closes (confirmed by a per-issue read, never by absence from the open list alone; sync clears it and removes the claim label) or by the two actions
   above. Done/failed issues stay on their workflow's board (PR re-runs keep working).
 - **Bare trigger label** (an issue labelled e.g. `mifal:ready` on GitHub with no claim): the active workflows whose
   start-node `trigger_label` equals that label are the candidates. Exactly one → it claims the issue. Several → the

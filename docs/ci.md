@@ -35,18 +35,27 @@ which cost nothing.
 - **Choosing.** Every job has `runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}`. The repo variable
   `CI_RUNS_ON` is `["self-hosted","mifal-mac"]`. To go back to GitHub's machines, delete it:
   `gh variable delete CI_RUNS_ON -R barakbl/mifal`. To come back: `gh variable set CI_RUNS_ON -R barakbl/mifal --body '["self-hosted","mifal-mac"]'`.
-- **The runners.** Two runners, `mac-mifal-1` and `mac-mifal-2` (label `mifal-mac`), in `~/actions-runner/mifal-N`,
-  each a launchd agent (`actions.runner.barakbl-mifal.mac-mifal-N`) that starts at login. Logs are in
-  `~/Library/Logs/actions.runner.barakbl-mifal.mac-mifal-N/`; manage one with `./svc.sh status|stop|start` in its folder.
-- **Isolation.** Each runner's `.env` sets `HOME=~/actions-runner/home` (shared by both, so the uv and npm caches are
-  shared), a fixed `PATH` and `PYTEST_XDIST_AUTO_NUM_WORKERS=4`, so a job never reads or writes the owner's real home
-  (`~/.mifal`, `~/.claude`, `~/.gitconfig`) and two jobs leave cores for mifal's own runs. The server job writes its
-  git identity to `$RUNNER_TEMP/gitconfig` (`GIT_CONFIG_GLOBAL`), never to a global config.
+- **The runner.** One runner, `mac-mifal-1` (label `mifal-mac`), in `~/actions-runner/mifal-1`, a launchd agent
+  (`actions.runner.barakbl-mifal.mac-mifal-1`) that starts at login, at normal priority (`ProcessType` `Standard`).
+  Logs are in `~/Library/Logs/actions.runner.barakbl-mifal.mac-mifal-1/`; manage it with `./svc.sh status|stop|start`
+  in its folder. A second runner (`mac-mifal-2`) is registered but stopped: two runners at interactive priority next to
+  mifal's own runs saturated the 10-core Mac on 3 December 2026 (up to 18 test workers, checks 10-52 minutes instead of
+  about 3, and the install pushed the disk under macOS's low-disk line, which pinned `fseventsd`).
+- **Isolation.** The runner's `.env` sets `HOME=~/actions-runner/home` (so the uv and npm caches stay out of the
+  owner's home), a fixed `PATH`, and `PYTEST_XDIST_AUTO_NUM_WORKERS=4` / `VITEST_MAX_WORKERS=4`, so a job never reads
+  or writes the owner's real home (`~/.mifal`, `~/.claude`, `~/.gitconfig`). The server job writes its git identity to
+  `$RUNNER_TEMP/gitconfig` (`GIT_CONFIG_GLOBAL`), never to a global config.
 - **When the Mac is off,** jobs wait in the queue (up to 24 hours) and start when a runner comes back. For a long
   absence, delete `CI_RUNS_ON` first.
 - **Adding a runner:** extract the runner release into `~/actions-runner/mifal-3`, run `config.sh --unattended --url
   https://github.com/barakbl/mifal --token <registration token> --name mac-mifal-3 --labels mifal-mac`, copy `.env`
   from `mifal-1`, then `./svc.sh install && ./svc.sh start`.
+- **Skipping the test jobs.** The repo variable `CI_SKIP_TESTS=1` skips `server (N)` and `web (N)`; `changes`, `lint`
+  and `test` still run, and `test` passes as for a path filter, so mifal's merge gates and branch protection keep
+  working. It is set while the full suite runs in mifal instead: the repo setting `local_tests` is `everything`, so every
+  run's Tests step runs the whole suite before review, and the merge stage runs the tests near the change after a rebase.
+  What is not covered meanwhile: a full run on the exact rebased commit, and a red `main` from CI. Turn it off with
+  `gh variable delete CI_SKIP_TESTS -R barakbl/mifal` (and `local_tests` back to `near_change`); local CI (#333) replaces both.
 
 ## Local CI: mifal is the CI (#333)
 
@@ -155,7 +164,7 @@ without changing what a test checks:
 
 mifal picks the tests a change needs by following imports (`runtime/targeted_tests.py`), and nearly every test imports
 the whole app, so it selects about 96% of the server tests. The test map follows what each test **runs** instead. It is
-built on `main`; nothing uses it yet (#255).
+built on `main`. The "Run tests" step and the merge stage's Tests step select with it (#255, below).
 
 **Format.** `test-map.json`:
 
@@ -177,6 +186,35 @@ shard uploads `coverage-shard-N`; the `test` job merges them, runs `scripts/test
 `test-map`. Those steps are `continue-on-error`, so they cannot fail the required check. Pull request runs are plain.
 `tests/conftest.py` imports every `mifal` module before the first test when coverage is on, so a module that a fixture
 imports lazily is not counted for whichever test happens to come first in a process.
+
+**Selecting with it (#255).** Behind the toggle `mifal-255-test-map-selection` (off: today's behaviour, nothing is
+fetched). mifal downloads the newest `test-map` artifact of the base branch (the newest successful `push` run that has
+one) into `.mifal/context/testmap/<commit>.json`, keeps the last five files, and asks GitHub at most once every five
+minutes per repo. A failed download keeps the stored maps. A repo with no `test-map` artifact behaves exactly as
+before.
+
+For the changed files the selection is: the test files whose list holds a changed source file, the changed and new test
+files, and the test files that failed in the previous attempt of the same run. A changed source file that no list holds
+falls back to the import rule (`targeted_tests`); files outside `server/` (web, docs, scripts) select no Python test. The
+data is per file, so the step says test files: "Ran 212 of 2,005 test files, selected by the map of abc1234; CI runs the
+full suite".
+
+**Everything runs instead**, and the step says why ("Ran everything: `conftest.py` changed"), when:
+
+- the map's commit is not an ancestor of the run's base (the newest stored map that is one is used), is more than 50
+  commits behind it, or is more than 3 days older than it;
+- a changed file affects every test: `conftest.py`, a helper under `tests/` that is not a test, a lockfile,
+  `pyproject.toml`, `package.json` and the web configuration, a seed file (`**/seeds/**`), CI configuration (`.github/`).
+  The map's part of the list is the repo setting `test_map_global_files` in `config.yaml` under `runtime:` (globs; a
+  name without `/` matches at any depth; empty = the defaults `conftest.py`, `pyproject.toml`, `uv.lock`, `*.lock`,
+  `package-lock.json`, `**/seeds/**`, `.github/**`);
+- a changed source file is in no test's list and the import rule finds no test for it;
+- the selection is more than 60% of the test files.
+
+With no map at all the step behaves as it did before (the repo setting `local_tests` decides). The map is never used
+when the board's merge rules neither require checks nor wait for them: nothing would run the rest. The check script gets
+the selection through `MIFAL_SELECTED_TESTS` (docs/phase2.md §7). The full suite stays in the PR's CI run, which the merge
+stage waits for.
 
 **Build it locally** (a few test files, not the suite):
 

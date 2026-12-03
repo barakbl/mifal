@@ -25,6 +25,11 @@ export interface PillModel {
   dot: string
 }
 
+/** "3 min", "90 s": the idle sync pace in words. */
+export function formatEvery(seconds: number): string {
+  return seconds < 120 ? `${Math.round(seconds)} s` : `${Math.round(seconds / 60)} min`
+}
+
 /** Pure mapping from runtime status to the pill's look (unit-tested). */
 export function pillModel(s: RuntimeStatus): PillModel {
   const needsSetup = s.needs_setup.length > 0
@@ -33,6 +38,12 @@ export function pillModel(s: RuntimeStatus): PillModel {
   if (s.state === 'paused') return { kind: 'paused', label: 'Paused', short: 'Paused', tone: 'text-status-warn-text bg-status-warn/12 ring-status-warn/30', dot: 'bg-status-warn' }
   if (s.state === 'stopped') return { kind: 'stopped', label: 'Stopped', short: 'Stopped', tone: 'text-muted-foreground bg-muted ring-border', dot: 'bg-muted-foreground/50' }
   const active = s.running
+  if (s.idle && active === 0 && s.poll_every_s) {
+    return {
+      kind: 'idle', label: `Idle: syncing every ${formatEvery(s.poll_every_s)}`, short: 'Idle',
+      tone: 'text-status-ok-text bg-status-ok/10 ring-status-ok/25', dot: 'bg-status-ok',
+    }
+  }
   return {
     kind: active > 0 ? 'running' : 'idle',
     label: active > 0 ? `Running · ${active} active` : 'Running',
@@ -67,6 +78,7 @@ function stateDetail(s: RuntimeStatus): string {
   if (s.state === 'paused') return `new runs wait until you resume${queued}`
   if (s.state === 'external') return 'another mifal process runs the workflows'
   if (s.state === 'stopped') return 'the engine is not running'
+  if (s.idle && s.poll_every_s) return `idle, syncing every ${formatEvery(s.poll_every_s)}${queued}`
   return `${s.running} of ${s.max_concurrent} run slots busy${queued}`
 }
 

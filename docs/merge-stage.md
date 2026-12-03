@@ -65,6 +65,13 @@ covers the PR and the merge. The stage lives in `server/src/mifal/merge_stage.py
    cannot be narrowed, the step is skipped too: the full suite runs in GitHub. CI recovery and stacked restacks still
    use the transitive mapping `select_tests`.
 
+   **With the test map** (toggle `mifal-255-test-map-selection`, docs/ci.md "Test map"), when the board's merge rules
+   require checks or wait for them and a usable map of the base branch exists, the Python test files come from the map
+   in place of the import rule: the files this PR and the base commits changed (the rebase brought both) select the tests
+   that list them. The JS tests still come from the rules above. The step says "N test file(s), selected by the map of
+   abc1234". With no map, a map that is too old, a change that needs everything (docs/ci.md) or a board that does not
+   wait for checks, the rules above apply as before; GitHub runs the full suite, which the Checks step waits for.
+
    The Tests step holds a **check slot** (`max_concurrent_checks`, docs/phase2.md), like a test check: while every slot
    is busy it shows "Waiting for another check to finish." and the timeout starts once it holds the slot. It holds no
    git lock while it waits, and a cancelled or stopped stage gives the slot back. The tests get the check's worker share
