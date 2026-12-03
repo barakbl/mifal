@@ -49,6 +49,24 @@ def _sqlite_no_sync(dbapi_connection, _record) -> None:
 def pytest_sessionstart(session: pytest.Session) -> None:
     """Test-only: `os.fsync` is a no-op for the whole session (atomic writes keep their temp-file + rename)."""
     os.fsync = lambda fd: None  # type: ignore[assignment]
+    if session.config.getoption("cov_source", None):
+        _import_every_module()
+
+
+def _import_every_module() -> None:
+    """The test map (docs/ci.md) records coverage per test. A module imported for the first time inside a test (hub.py
+    imports `chat` lazily) would put its import-time lines in that test's list, and the first test of each process or
+    shard would differ. Importing every module before the first test keeps those lines out of every list."""
+    import importlib
+    import pkgutil
+
+    import mifal
+
+    for mod in pkgutil.walk_packages(mifal.__path__, "mifal."):
+        try:
+            importlib.import_module(mod.name)
+        except Exception:  # a module that cannot be imported here is imported by the test that needs it
+            pass
 
 
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:

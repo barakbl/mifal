@@ -84,3 +84,61 @@ without changing what a test checks:
   vault. Nothing hands the template to a test, and `pytest_sessionfinish` fails the session if its hash changed.
 - **Brain tests** seed their notes with one commit and rebuild the index once (`_merge` in `test_brain_agents.py`),
   instead of going through `approve`, which spends two `git` processes per note.
+
+## Test map
+
+mifal picks the tests a change needs by following imports (`runtime/targeted_tests.py`), and nearly every test imports
+the whole app, so it selects about 96% of the server tests. The test map follows what each test **runs** instead. It is
+built on `main`; nothing uses it yet (#255).
+
+**Format.** `test-map.json`:
+
+```json
+{"version": 1, "commit": "<sha>", "generated_at": "2026-12-01T03:00:00Z",
+ "tests": {"server/tests/test_x.py": ["server/src/mifal/a.py", "server/src/mifal/b.py"]}}
+```
+
+Every `server/tests/test_*.py` is a key (an empty list when no mapped line ran). A list holds the `server/src/mifal`
+files in which at least one line ran during a test of that file: setup, call or teardown. Lines that run at import do
+not count, so a file that tests only import is in no list. Fixtures run inside each test's setup, so `app.py` and
+`hub.py` are in most lists; the replay shows what that costs. Paths are repo-relative, as `git diff --name-only` prints
+them, and the lists are sorted.
+
+**How CI builds it.** The run that starts on a push to `main` runs the four server shards with
+`--cov --cov-context=test` (`COVERAGE_CORE=ctrace`, `core = "ctrace"` in `server/pyproject.toml`: the default `sysmon`
+core of Python 3.14 records a line for too few of the tests that run it). This is the same run, not a second one. Each
+shard uploads `coverage-shard-N`; the `test` job merges them, runs `scripts/test_map.py` and uploads the artifact
+`test-map`. Those steps are `continue-on-error`, so they cannot fail the required check. Pull request runs are plain.
+`tests/conftest.py` imports every `mifal` module before the first test when coverage is on, so a module that a fixture
+imports lazily is not counted for whichever test happens to come first in a process.
+
+**Build it locally** (a few test files, not the suite):
+
+```sh
+cd server
+COVERAGE_CORE=ctrace COVERAGE_FILE=.coverage.local env -u MIFAL_BIND_HOST \
+  uv run pytest -q --cov --cov-context=test --cov-report= tests/test_billing.py tests/test_junit.py
+.venv/bin/python ../scripts/test_map.py --data .coverage.local --tests-dir tests --out /tmp/test-map.json
+.venv/bin/python ../scripts/test_map.py --compare /tmp/test-map.json other-map.json   # exit 1 when they differ
+```
+
+`.coverage*` and `.cov-*` are git-ignored. Several data files (one per shard) go after one `--data`.
+
+**Measure it after the merge.** Download the map and the JUnit report of the same run, list the last 40 merged PRs and
+print the table (share of test files and of test time, map next to import selection, with medians):
+
+```sh
+RUN=$(gh run list --branch main --workflow ci.yml --event push --status success --limit 1 --json databaseId -q '.[0].databaseId')
+gh run download "$RUN" -n test-map -D /tmp/tm && gh run download "$RUN" -n server-junit -D /tmp/tm
+gh pr list --state merged --limit 40 --json number,title,files > /tmp/tm/prs.json
+python3 scripts/test_map_replay.py --map /tmp/tm/test-map.json --junit /tmp/tm/junit.xml --prs /tmp/tm/prs.json
+```
+
+Without `--junit` every test file weighs the same, and the output says so. **A median above 40% of test time calls for a
+finer map** (source lines per test instead of files). Building it is not part of #254.
+
+**Cost of the coverage run.** Coverage with the C tracer slows the server shards; the amount is not measured yet. After
+the first pushes to `main`, compare the duration of the `server (1..4)` jobs of the push runs before and after the
+merge of this change (Actions → CI → a push run). **When the run is more than 30% slower, build the map on a schedule
+and keep the `push` run plain:** set `TEST_MAP_EVENT: schedule` in `.github/workflows/ci.yml` and add
+`schedule: [{cron: "0 2 * * *"}]` under `on:` (once a night, on the default branch).
