@@ -85,6 +85,7 @@ _FIX_SYSTEM_PROMPT = (
 _CATEGORY_TITLE = {
     "conflict": "the rebase could not resolve the merge conflict",
     "tests": "the tests for the changed files failed after the rebase",
+    "lint": "lint or typecheck failed after the rebase",
     "checks": "the GitHub checks failed",
     "checks_feedback": "CI failed: sent back to the Coder",
     "checks_unmapped": "CI failed on tests this PR does not touch",
@@ -137,7 +138,7 @@ def _phase_of(step: str) -> str | None:
         return "resolve"
     if step.startswith(FIX_STEP):
         return "fix"
-    for prefix, phase in (("Rebase", "rebase"), ("Tests", "tests"), ("Push", "push"), ("Checks", "ci"),
+    for prefix, phase in (("Rebase", "rebase"), ("Tests", "tests"), ("Lint", "tests"), ("Push", "push"), ("Checks", "ci"),
                           ("Rerunning", "ci"), ("Merge", "merging"), ("Verify", "verify")):
         if step.startswith(prefix):
             return phase
@@ -830,15 +831,26 @@ class MergeStage:
             self._step(step, "running", "Waiting for another check to finish.")
 
         try:
-            result = await self.rt.local_ci.run(sha, pr=self.req.pr, on_wait=waiting)
+            result = await self.rt.local_ci.run(sha, pr=self.req.pr, on_wait=waiting, lint=True)
         except LocalCiError as exc:
             raise StageFailed("error", f"Local CI could not run the tests: {exc}") from exc
         self.local_results[sha] = result
+        self._check_local_result(result, suffix)
+        self._step(step, "succeeded", f"Full suite: {result.description}")
+
+    def _check_local_result(self, result: LocalResult, suffix: str = "") -> None:
+        """The Lint step of a local CI run; a failed lint or typecheck, or a failed suite, fails the stage."""
+        if result.stage == "lint":
+            self._step(f"Lint{suffix}", "failed", result.description)
+            tail = "\n".join(result.output.splitlines()[-12:])
+            raise StageFailed("lint", f"`{_cap(result.command, 160)}`: {result.description}:\n{tail}",
+                              output=_cap(result.output, _TESTS_TAIL_CAP))
+        if result.lint_ok:
+            self._step(f"Lint{suffix}", "succeeded", f"Lint and typecheck: {result.lint_description}")
         if not result.ok:
             tail = "\n".join(result.output.splitlines()[-12:])
             raise StageFailed("tests", f"The full suite failed ({result.description}):\n{tail}",
                               output=_cap(result.output, _TESTS_TAIL_CAP))
-        self._step(step, "succeeded", f"Full suite: {result.description}")
 
     async def _publish_local(self, sha: str) -> None:
         result = self.local_results.get(sha)
@@ -853,16 +865,14 @@ class MergeStage:
         step = "Tests"
         self._step(step, "running", f"Running the full test suite on {pr.head_sha[:7]} (local CI).")
         try:
-            result = await self.rt.local_ci.ensure_published(Job(sha=pr.head_sha, kind="pr", branch=pr.head, pr=pr.number))
+            result = await self.rt.local_ci.ensure_published(
+                Job(sha=pr.head_sha, kind="pr", branch=pr.head, pr=pr.number), lint=True)
         except LocalCiError as exc:
             raise StageFailed("error", f"Local CI could not run the tests: {exc}") from exc
         if result is None:
             self._step(step, "succeeded", "A finished `test` status is already on this commit.")
-        elif not result.ok:
-            tail = "\n".join(result.output.splitlines()[-12:])
-            raise StageFailed("tests", f"The full suite failed ({result.description}):\n{tail}",
-                              output=_cap(result.output, _TESTS_TAIL_CAP))
         else:
+            self._check_local_result(result)
             self._step(step, "succeeded", f"Full suite: {result.description}")
 
     async def _run_targeted_tests(self, base: str, suffix: str = "", rerun: bool = True) -> None:
@@ -1258,10 +1268,10 @@ class MergeStage:
     async def _send_to_fix(self, failure: StageFailed) -> bool:
         """Failing tests (after the rerun and the fix rounds) or a conflict the Coder could not resolve: the PR leaves the
         line to Fix, the Coder gets the failure, and the turn passes on. Not for "main kept moving" (that one is a retry)."""
-        if failure.category not in ("tests", "conflict") or failure.title == MOVED_TITLE:
+        if failure.category not in ("tests", "conflict", "lint") or failure.title == MOVED_TITLE:
             return False
-        what = ("the targeted tests fail after the rebase" if failure.category == "tests"
-                else "the rebase could not be resolved")
+        what = {"tests": "the targeted tests fail after the rebase", "lint": "lint or typecheck fails on the rebased code",
+                "conflict": "the rebase could not be resolved"}[failure.category]
         text = (f"The merge stage could not merge PR #{self.req.pr}: {what}.\n\n```\n"
                 f"{_cap(failure.output or failure.message, _TESTS_TAIL_CAP)}\n```")
         try:

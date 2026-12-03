@@ -66,10 +66,13 @@ class Shell:
         self.ran: list[tuple[str, Path, dict[str, str]]] = []
         self.running = self.peak = 0
         self.gate: asyncio.Event | None = None  # the first suite run waits for it
+        self.fail: set[str] = set()  # commands (lint, typecheck) that exit 2
         monkeypatch.setattr(local_ci, "run_shell", self)
 
     async def __call__(self, command, *, cwd, env, timeout_s, cap=0):
         self.ran.append((command, cwd, dict(env)))
+        if command in self.fail:
+            return ShellResult(2, f"error: {command} broke")
         if command != PYTEST:
             return ShellResult(0, "")
         self.running += 1
@@ -94,10 +97,18 @@ def main_is_tested(live) -> None:
     hub.post_status(hub.get_ref_sha("main"), "success", MAIN_NOTE)
 
 
-def profile(live, install: str | None = None) -> None:
+LINT, TYPECHECK = "npm run lint", "npm run typecheck"
+
+
+def profile(live, install: str | None = None, lint: str | None = None, typecheck: str | None = None) -> None:
+    commands = {"test": VerifiedCommand(kind="test", command=PYTEST, status="pass")}
+    if lint:
+        commands["lint"] = VerifiedCommand(kind="lint", command=lint, status="pass")
+    if typecheck:
+        commands["typecheck"] = VerifiedCommand(kind="typecheck", command=typecheck, status="pass")
     save_profile(ctx_of(live).project, RepoProfile(
         status="verified", install=VerifiedCommand(kind="install", command=install, status="pass") if install else None,
-        commands={"test": VerifiedCommand(kind="test", command=PYTEST, status="pass")}))
+        commands=commands))
 
 
 async def idle(ci) -> None:
@@ -282,6 +293,132 @@ def test_a_failing_full_suite_blocks_the_push_and_posts_no_success(live, stage_e
 
     assert state_of(live, pr) == "open" and pushes == []
     assert not [s for s in fake(live).state.statuses if s["state"] == "success" and s["description"] != MAIN_NOTE]
+
+
+def send_to_fix_calls(live, monkeypatch) -> list[tuple[int, int, str]]:
+    calls: list[tuple[int, int, str]] = []
+
+    async def fake_feedback(number, pr, text):
+        calls.append((number, pr, text))
+        return True
+
+    monkeypatch.setattr(ctx_of(live).runtime, "start_checks_feedback_run", fake_feedback)
+    return calls
+
+
+@pytest.mark.parametrize("broken", [LINT, TYPECHECK])
+def test_a_lint_or_typecheck_failure_stops_before_the_tests_and_goes_to_fix(live, stage_env, monkeypatch, broken):
+    ran, _, pushes = stage_env
+    turn_on(live)
+    profile(live, lint=LINT, typecheck=TYPECHECK)
+    main_is_tested(live)
+    shell = Shell(monkeypatch)
+    shell.fail.add(broken)
+    fixes = send_to_fix_calls(live, monkeypatch)
+    pr = conflicting_pr(live, 321)
+    set_resolver(live, Resolver("# demo\nresolved\n"))
+
+    assert merge(live, 321) == {321: "merge_failed"}
+
+    cmds = [c for c, _, _ in shell.ran]
+    assert PYTEST not in cmds  # fail fast: the tests never ran
+    assert cmds == ([LINT] if broken == LINT else [LINT, TYPECHECK])
+    assert state_of(live, pr) == "open" and pushes == []
+    assert len(fixes) == 1 and fixes[0][:2] == (321, pr) and f"{broken} broke" in fixes[0][2]
+    assert "lint or typecheck fails" in fixes[0][2]
+    assert not [s for s in fake(live).state.statuses if s["state"] == "success" and s["description"] != MAIN_NOTE]
+    assert not [s for s in fake(live).state.statuses if s["context"] == "test"
+                and s["description"] != MAIN_NOTE]  # no `test` status on a commit that was never tested
+
+
+def test_lint_and_test_pass_and_both_statuses_land_on_the_pushed_sha(live, stage_env, monkeypatch):
+    _, _, pushes = stage_env
+    turn_on(live)
+    profile(live, install="uv sync --frozen", lint=LINT, typecheck=TYPECHECK)
+    main_is_tested(live)
+    shell = Shell(monkeypatch)
+    pr = conflicting_pr(live, 322)
+    set_resolver(live, Resolver("# demo\nfrom main\nfrom the branch\n"))
+
+    assert merge(live, 322) == {322: "merged"}
+
+    assert [c for c, _, _ in shell.ran][:4] == ["uv sync --frozen", LINT, TYPECHECK, PYTEST]
+    head = fake(live).get_pr(pr).head_sha
+    got = {s["context"]: s for s in fake(live).state.statuses if s["state"] == "success" and s["description"] != MAIN_NOTE}
+    assert set(got) == {"lint", "test"} and got["lint"]["sha"] == got["test"]["sha"] == head
+    assert re.fullmatch(r"lint \+ typecheck passed, \d+s", got["lint"]["description"])
+    assert pushes == [("mifal/issue-322", True)]
+
+
+def test_a_profile_without_lint_posts_no_lint_status(live, stage_env, monkeypatch):
+    turn_on(live)
+    profile(live)
+    main_is_tested(live)
+    shell = Shell(monkeypatch)
+    pr = conflicting_pr(live, 323)
+    set_resolver(live, Resolver("# demo\nfrom main\nfrom the branch\n"))
+
+    assert merge(live, 323) == {323: "merged"}
+
+    assert PYTEST in [c for c, _, _ in shell.ran]
+    assert {s["context"] for s in fake(live).state.statuses if s["description"] != MAIN_NOTE} == {"test"}
+    assert state_of(live, pr) == "merged"
+
+
+def test_a_profile_with_only_a_typecheck_still_posts_lint(live, monkeypatch):
+    turn_on(live)
+    profile(live, typecheck=TYPECHECK)
+    shell = Shell(monkeypatch)
+    sha, _ = two_shas(live)
+    ci = ctx_of(live).runtime.local_ci
+
+    async def go():
+        job = Job(sha=sha, kind="pr", branch="main", pr=9)
+        assert await ci.ensure_published(job, lint=True) is not None
+
+    asyncio.run(go())
+
+    assert [c for c, _, _ in shell.ran] == [TYPECHECK, PYTEST]
+    assert [(s["context"], s["state"]) for s in fake(live).state.statuses] == [
+        ("test", "pending"), ("lint", "pending"), ("lint", "success"), ("test", "success")]
+
+
+def test_a_lint_failure_on_the_pr_head_posts_lint_failure_and_closes_the_test_pending(live, monkeypatch):
+    turn_on(live)
+    profile(live, lint=LINT)
+    shell = Shell(monkeypatch)
+    shell.fail.add(LINT)
+    sha, _ = two_shas(live)
+    ci = ctx_of(live).runtime.local_ci
+
+    async def go():
+        return await ci.ensure_published(Job(sha=sha, kind="pr", branch="main", pr=9), lint=True)
+
+    result = asyncio.run(go())
+
+    assert result is not None and result.stage == "lint" and not result.ok
+    assert [c for c, _, _ in shell.ran] == [LINT]
+    by_ctx = {s["context"]: s for s in fake(live).state.statuses if s["state"] != "pending"}
+    assert by_ctx["lint"]["state"] == "failure" and by_ctx["test"]["state"] == "failure"
+    assert by_ctx["lint"]["sha"] == sha and re.fullmatch(r"lint failed \(exit 2\), \d+s", by_ctx["lint"]["description"])
+    assert ci._pending() == {}
+
+
+def test_an_interrupted_run_closes_a_pending_lint_too(live, monkeypatch):
+    turn_on(live)
+    profile(live, lint=LINT)
+    sha, _ = two_shas(live)
+    ci = ctx_of(live).runtime.local_ci
+
+    async def go():
+        await ci.begin(Job(sha=sha, kind="pr", branch="main", pr=9), lint=True)
+        await ci.finish(sha, "error", "Superseded by a newer commit")
+
+    asyncio.run(go())
+
+    assert [(s["context"], s["state"]) for s in fake(live).state.statuses] == [
+        ("test", "pending"), ("lint", "pending"), ("lint", "error"), ("test", "error")]
+    assert ci._pending() == {}
 
 
 def test_with_the_setting_off_nothing_changes(live, stage_env, monkeypatch):

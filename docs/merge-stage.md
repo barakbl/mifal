@@ -331,6 +331,10 @@ With the repo setting `local_ci` on, mifal is the CI (`docs/ci.md`, "Local CI").
 - The **Tests** step runs the repo's full test command on the commit the stage will push, in a clean detached worktree,
   in a check slot (`max_concurrent_checks`), and shows "Full suite: 1,834 passed, 2 flaky, 6m12s". A failure raises the
   same `tests` failure as the targeted tests (with the Coder's fix rounds after a rebase).
+- A **Lint** step runs before the tests: the profile's `lint` command, then `typecheck` (skipped when the profile has
+  neither). A failure raises the `lint` failure ("lint or typecheck failed after the rebase"): no retry and no Coder fix
+  rounds, the tests do not run, and the PR goes back to Fix with the error output, keeping its place in line. A pass is
+  posted as the commit status `lint` next to `test`, on the same commit.
 - Once the rebased commit is pushed, its result is posted as the commit status `test` (GitHub only accepts a status on
   a commit it has, so a failing run after a rebase leaves no `failure` status). With no rebase the run is on the PR head,
   with `pending` posted first.

@@ -62,6 +62,14 @@ Actions minutes and no runners are needed. Repos with real CI keep it: the setti
 - **The retry rule is CI's.** mifal sets `PYTEST_ADDOPTS="--reruns 1 --reruns-delay 1 -m 'not quarantine' --junitxml=…"`,
   so any profile command that runs pytest gets it. The quarantined tests then run once apart, non-blocking
   (`docs/flaky-tests.md`).
+- **Lint and typecheck on the merge candidate (#344).** A ticket's run lints and typechecks its own branch; the merge
+  queue then rebases it onto the latest `main`, and the combined code can fail typecheck while every test passes
+  (vitest does not check types). So the merge stage's run goes: install, the profile's `lint`, its `typecheck`, then the
+  tests. Lint and typecheck fail fast: a failure skips the tests. They report together as the commit status `lint`
+  (`pending`, then `success` or `failure` with a line like "lint + typecheck passed, 41s" or "typecheck failed
+  (exit 2), 12s"). A profile without a lint or typecheck command posts no `lint` status (skipped, not failed). They are
+  not retried (not flaky): the PR goes back to Fix with the error output and the queue moves on. Only the merge stage
+  asks for them; the queued `main` and non-mifal PR runs run the tests only.
 - **The status.** `POST /repos/{o}/{r}/statuses/{sha}`, context `test`: `pending` when the run starts (or is queued),
   then `success` or `failure` with a line like "1,834 passed, 2 flaky, 6m12s". A run that cannot start, or that a newer
   head replaced, ends `error`. `target_url` is not set. The merge stage's check wait, `required_checks` (default `test`),

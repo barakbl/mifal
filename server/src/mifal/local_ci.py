@@ -31,6 +31,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 CONTEXT = "test"
+CONTEXT_LINT = "lint"  # lint and typecheck together (the merge stage asks for them)
 STATE_KEY = "local_ci"  # settings row: {sha: {"ref", "pr", "kind"}} for every status left `pending`
 SOURCE = "ci-local"  # the flaky registry's source of a flake seen by a local run
 _MIN_TIMEOUT_S = 1800  # the whole suite, not one check script
@@ -56,6 +57,9 @@ class LocalResult:
     flaky: list[str] = field(default_factory=list)
     seconds: float = 0.0
     report: Path | None = None  # the JUnit report kept at <runtime>/ci/<sha>/junit.xml
+    stage: str = "test"  # "lint" when lint or typecheck failed (the tests did not run)
+    lint_ok: bool | None = None  # None: lint was not asked for, or the profile has no lint and no typecheck command
+    lint_description: str = ""  # the `lint` status line ("lint + typecheck passed, 41s")
 
 
 @dataclass
@@ -71,6 +75,16 @@ class Job:
 def _duration(seconds: float) -> str:
     s = max(0, int(round(seconds)))
     return f"{s // 60}m{s % 60:02d}s" if s >= 60 else f"{s}s"
+
+
+def lint_commands(profile: Any) -> list[tuple[str, str]]:
+    """The profile's `lint` then `typecheck` commands that are set (a missing or blank one is skipped)."""
+    out: list[tuple[str, str]] = []
+    for name in ("lint", "typecheck"):
+        cmd = profile.commands.get(name) if profile is not None else None
+        if cmd is not None and cmd.command.strip():
+            out.append((name, cmd.command))
+    return out
 
 
 def describe(passed: int, failed: int, flaky_n: int, seconds: float) -> str:
@@ -95,13 +109,14 @@ class LocalCi:
     def _gh(self) -> GitHub | None:
         return self.rt.ports.github
 
-    async def post(self, sha: str, state: str, description: str, target_url: str | None = None) -> bool:
-        """Post the `test` status; a failing call is logged and reported as False, never raised."""
+    async def post(self, sha: str, state: str, description: str, target_url: str | None = None,
+                   context: str = CONTEXT) -> bool:
+        """Post the `test` status (or `lint`); a failing call is logged and reported as False, never raised."""
         gh = self._gh
         if gh is None:
             return False
         try:
-            await asyncio.to_thread(gh.post_status, sha, state, description, target_url, CONTEXT)
+            await asyncio.to_thread(gh.post_status, sha, state, description, target_url, context)
         except GitHubError as exc:
             log.warning("local CI: could not post %s on %s: %s", state, sha[:12], exc)
             return False
@@ -113,9 +128,9 @@ class LocalCi:
         raw = mm.get_setting(self.rt.engine, STATE_KEY, {})
         return raw if isinstance(raw, dict) else {}
 
-    def _mark(self, job: Job) -> None:
+    def _mark(self, job: Job, lint: bool = False) -> None:
         data = self._pending()
-        data[job.sha] = {"ref": job.branch, "pr": job.pr, "kind": job.kind}
+        data[job.sha] = {"ref": job.branch, "pr": job.pr, "kind": job.kind, **({"lint": True} if lint else {})}
         mm.set_setting(self.rt.engine, STATE_KEY, data)
 
     def _unmark(self, sha: str) -> None:
@@ -123,18 +138,33 @@ class LocalCi:
         if data.pop(sha, None) is not None:
             mm.set_setting(self.rt.engine, STATE_KEY, data)
 
-    async def begin(self, job: Job, text: str = "Running the full test suite") -> None:
-        """Post `pending` on the commit and remember it until a final status is posted."""
-        await asyncio.to_thread(self._mark, job)
+    async def begin(self, job: Job, text: str = "Running the full test suite", lint: bool = False) -> None:
+        """Post `pending` on the commit and remember it until a final status is posted. With `lint`, the `lint` status
+        goes `pending` too when the profile has a lint or typecheck command."""
+        lint = lint and bool(lint_commands(repo_profile.load_profile(self.rt.project)))
+        await asyncio.to_thread(self._mark, job, lint)
         await self.post(job.sha, "pending", text)
+        if lint:
+            await self.post(job.sha, "pending", "Running lint and typecheck", context=CONTEXT_LINT)
 
-    async def finish(self, sha: str, state: str, description: str) -> None:
+    async def finish(self, sha: str, state: str, description: str, close_lint: bool = True) -> None:
+        """Post the final status. A `lint` left pending by `begin` is closed with the same state (an error path)."""
+        marker = (await asyncio.to_thread(self._pending)).get(sha)
+        if close_lint and isinstance(marker, dict) and marker.get("lint"):
+            await self.post(sha, state, description, context=CONTEXT_LINT)
         if await self.post(sha, state, description):
             await asyncio.to_thread(self._unmark, sha)
 
     async def publish(self, sha: str, result: LocalResult) -> None:
-        """Post the result of a run on `sha` (a commit GitHub has)."""
-        await self.finish(sha, "success" if result.ok else "failure", result.description)
+        """Post the result of a run on `sha` (a commit GitHub has): `lint` when lint or typecheck ran, then `test`."""
+        if result.lint_ok is not None:
+            await self.post(sha, "success" if result.lint_ok else "failure", result.lint_description or result.description,
+                            context=CONTEXT_LINT)
+        if result.stage == "lint":
+            if sha in await asyncio.to_thread(self._pending):  # a `test` pending was posted: close it
+                await self.finish(sha, "failure", "Not run: lint failed", close_lint=False)
+            return
+        await self.finish(sha, "success" if result.ok else "failure", result.description, close_lint=False)
 
     # ---- one run -----------------------------------------------------------------------------
 
@@ -142,7 +172,7 @@ class LocalCi:
         return self.rt.paths.root / "ci" / sha[:12] / "junit.xml"
 
     async def run(self, sha: str, *, branch: str | None = None, pr: int | None = None, record_times: bool = False,
-                  on_wait: Callable[[], None] | None = None) -> LocalResult:
+                  on_wait: Callable[[], None] | None = None, lint: bool = False) -> LocalResult:
         """The full suite on `sha`, in a detached worktree of its own (never the Coder's), one check slot at a time. Raises
         LocalCiError when there is nothing to run. A failing suite is a result, not an exception."""
         rt = self.rt
@@ -160,7 +190,7 @@ class LocalCi:
             except GitError as exc:
                 raise LocalCiError(f"cannot check out {sha[:12]}: {exc}") from exc
         try:
-            return await self._run_in(wt, sha, profile, command.command, pr, record_times, on_wait)
+            return await self._run_in(wt, sha, profile, command.command, pr, record_times, on_wait, lint)
         finally:
             async with rt.git_lock:
                 try:
@@ -169,7 +199,7 @@ class LocalCi:
                     log.warning("local CI: could not remove %s: %s", wt, exc)
 
     async def _run_in(self, wt: Path, sha: str, profile: Any, command: str, pr: int | None, record_times: bool,
-                      on_wait: Callable[[], None] | None) -> LocalResult:
+                      on_wait: Callable[[], None] | None, lint: bool = False) -> LocalResult:
         rt = self.rt
         settings = load_settings(rt.project)
         slots = settings.max_concurrent_checks
@@ -189,6 +219,22 @@ class LocalCi:
                     why = "timed out" if done.timed_out else f"exit {done.exit_code}"
                     return self._failed(sha, profile.install.command, done.output, done.exit_code, done.timed_out,
                                         f"install failed ({why}), {_duration(time.monotonic() - started)}", started)
+            lint_ok: bool | None = None
+            lint_text = ""
+            steps = lint_commands(profile) if lint else []
+            if steps:
+                lint_started = time.monotonic()
+                for name, cmd in steps:
+                    done = await run_shell(cmd, cwd=wt, env=env, timeout_s=timeout_s)
+                    if done.timed_out or done.exit_code != 0:
+                        why = f"timed out after {timeout_s}s" if done.timed_out else f"failed (exit {done.exit_code})"
+                        failed = self._failed(sha, cmd, done.output, done.exit_code, done.timed_out,
+                                              f"{name} {why}, {_duration(time.monotonic() - lint_started)}", started)
+                        failed.stage, failed.lint_ok = "lint", False
+                        failed.lint_description = failed.description
+                        return failed
+                lint_ok = True
+                lint_text = f"{' + '.join(n for n, _ in steps)} passed, {_duration(time.monotonic() - lint_started)}"
             env["PYTEST_ADDOPTS"] = " ".join(
                 x for x in (extra, f"{PYTEST_FLAGS} --junitxml={shlex.quote(str(report))}") if x)
             res = await run_shell(command, cwd=wt, env=env, timeout_s=timeout_s)
@@ -214,7 +260,7 @@ class LocalCi:
         return LocalResult(
             sha=sha, ok=ok, description=text, output=_tail(res.output) if not ok else "", command=command,
             exit_code=res.exit_code, timed_out=res.timed_out, passed=passed, failed=failed, flaky=flaky_ids,
-            seconds=seconds, report=report if report.exists() else None)
+            seconds=seconds, report=report if report.exists() else None, lint_ok=lint_ok, lint_description=lint_text)
 
     def _failed(self, sha: str, command: str, output: str, code: int | None, timed_out: bool, text: str,
                 started: float) -> LocalResult:
@@ -380,18 +426,21 @@ class LocalCi:
             else:
                 await self.finish(sha, "error", "Interrupted by a restart; superseded")
 
-    async def ensure_published(self, job: Job) -> LocalResult | None:
+    async def ensure_published(self, job: Job, lint: bool = False) -> LocalResult | None:
         """For a commit that is on GitHub (the merge stage's head when no rebase happened): the full run, with `pending`
         before and the result after. None when a `success` `test` status is already there (nothing to run again).
         A `failure` or `error` status is run again."""
         gh = self._gh
         if gh is not None:
             checks = await asyncio.to_thread(gh.list_checks, job.sha)
-            if any(c.name == CONTEXT and c.state == "success" for c in checks):
+            test_ok = any(c.name == CONTEXT and c.state == "success" for c in checks)
+            lint_ok = (not lint or not lint_commands(repo_profile.load_profile(self.rt.project))
+                       or any(c.name == CONTEXT_LINT and c.state == "success" for c in checks))
+            if test_ok and lint_ok:
                 return None
-        await self.begin(job)
+        await self.begin(job, lint=lint)
         try:
-            result = await self.run(job.sha, branch=job.branch, pr=job.pr)
+            result = await self.run(job.sha, branch=job.branch, pr=job.pr, lint=lint)
         except asyncio.CancelledError:
             raise  # the marker stays: `resume` closes it
         except LocalCiError as exc:
@@ -405,4 +454,4 @@ def _tail(text: str, lines: int = _TAIL_LINES) -> str:
     return "\n".join(text.strip().splitlines()[-lines:])
 
 
-__all__ = ["CONTEXT", "Job", "LocalCi", "LocalCiError", "LocalResult", "describe"]
+__all__ = ["CONTEXT", "CONTEXT_LINT", "Job", "LocalCi", "LocalCiError", "LocalResult", "describe", "lint_commands"]
