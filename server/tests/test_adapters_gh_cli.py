@@ -263,6 +263,17 @@ def test_run_report_reads_the_artifact_zip(h, monkeypatch):
     assert c.run_report(5, "missing") is None
 
 
+def test_latest_run_report_takes_the_newest_successful_push_run_that_has_the_artifact(h, monkeypatch):
+    h.route("GET repos/acme/widgets/actions/runs?branch=main&event=push&status=success&per_page=10", {"workflow_runs": [
+        {"id": 3, "head_sha": "c" * 40}, {"id": 2, "head_sha": "b" * 40}]})
+    c = h.client()
+    monkeypatch.setattr(c, "run_report", lambda run_id, artifact: "map" if run_id == 2 else None)
+    assert c.latest_run_report("main", "test-map") == ("b" * 40, "map")
+    monkeypatch.setattr(c, "run_report", lambda run_id, artifact: None)
+    assert c.latest_run_report("main", "test-map") is None
+    assert c.latest_run_report("bad branch;", "test-map") is None
+
+
 def test_failed_job_log_joins_only_failed_jobs(h, monkeypatch):
     h.route("GET repos/acme/widgets/actions/runs/5/jobs?filter=latest&per_page=100", {"jobs": [
         {"id": 1, "conclusion": "success"}, {"id": 2, "conclusion": "failure"}, {"id": 3, "conclusion": "timed_out"}]})

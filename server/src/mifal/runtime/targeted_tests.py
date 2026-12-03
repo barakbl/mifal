@@ -209,6 +209,8 @@ class Selection:
     total_mapped: int
     tests: list[str]
     limited: bool
+    #: what chose the Python test files: "" (the import rule) or "the map of abc1234" (#255)
+    source: str = ""
 
 
 def _name_matches(source: str) -> set[str]:

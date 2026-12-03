@@ -126,7 +126,7 @@ without changing what a test checks:
 
 mifal picks the tests a change needs by following imports (`runtime/targeted_tests.py`), and nearly every test imports
 the whole app, so it selects about 96% of the server tests. The test map follows what each test **runs** instead. It is
-built on `main`; nothing uses it yet (#255).
+built on `main`. The "Run tests" step and the merge stage's Tests step select with it (#255, below).
 
 **Format.** `test-map.json`:
 
@@ -148,6 +148,35 @@ shard uploads `coverage-shard-N`; the `test` job merges them, runs `scripts/test
 `test-map`. Those steps are `continue-on-error`, so they cannot fail the required check. Pull request runs are plain.
 `tests/conftest.py` imports every `mifal` module before the first test when coverage is on, so a module that a fixture
 imports lazily is not counted for whichever test happens to come first in a process.
+
+**Selecting with it (#255).** Behind the toggle `mifal-255-test-map-selection` (off: today's behaviour, nothing is
+fetched). mifal downloads the newest `test-map` artifact of the base branch (the newest successful `push` run that has
+one) into `.mifal/context/testmap/<commit>.json`, keeps the last five files, and asks GitHub at most once every five
+minutes per repo. A failed download keeps the stored maps. A repo with no `test-map` artifact behaves exactly as
+before.
+
+For the changed files the selection is: the test files whose list holds a changed source file, the changed and new test
+files, and the test files that failed in the previous attempt of the same run. A changed source file that no list holds
+falls back to the import rule (`targeted_tests`); files outside `server/` (web, docs, scripts) select no Python test. The
+data is per file, so the step says test files: "Ran 212 of 2,005 test files, selected by the map of abc1234; CI runs the
+full suite".
+
+**Everything runs instead**, and the step says why ("Ran everything: `conftest.py` changed"), when:
+
+- the map's commit is not an ancestor of the run's base (the newest stored map that is one is used), is more than 50
+  commits behind it, or is more than 3 days older than it;
+- a changed file affects every test: `conftest.py`, a helper under `tests/` that is not a test, a lockfile,
+  `pyproject.toml`, `package.json` and the web configuration, a seed file (`**/seeds/**`), CI configuration (`.github/`).
+  The map's part of the list is the repo setting `test_map_global_files` in `config.yaml` under `runtime:` (globs; a
+  name without `/` matches at any depth; empty = the defaults `conftest.py`, `pyproject.toml`, `uv.lock`, `*.lock`,
+  `package-lock.json`, `**/seeds/**`, `.github/**`);
+- a changed source file is in no test's list and the import rule finds no test for it;
+- the selection is more than 60% of the test files.
+
+With no map at all the step behaves as it did before (the repo setting `local_tests` decides). The map is never used
+when the board's merge rules neither require checks nor wait for them: nothing would run the rest. The check script gets
+the selection through `MIFAL_SELECTED_TESTS` (docs/phase2.md §7). The full suite stays in the PR's CI run, which the merge
+stage waits for.
 
 **Build it locally** (a few test files, not the suite):
 

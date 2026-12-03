@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 from typing import Any
 
@@ -347,3 +348,177 @@ def test_no_baseline_when_every_selected_test_is_new(tmp_path):
         assert step.failure_category != "preexisting"
 
     asyncio.run(main())
+
+
+# ---- the test map (#255) --------------------------------------------------------------------------------
+
+
+MAP_TOGGLE = "mifal-255-test-map-selection"
+
+
+EXTRA = {f"server/tests/test_extra{i}.py": "def test_e(): pass\n" for i in range(3)}  # 6 test files in all
+
+
+def seed_map(h: Harness, *, on: bool = True, commit: str | None = None) -> str:
+    """A map of the REPO files at the base commit; the toggle on."""
+    from mifal import features
+    from mifal.runtime import testmap
+
+    sha = commit or sh("git", "rev-parse", "HEAD", cwd=h.root)
+    tests = {"server/tests/test_mod.py": ["server/src/app/mod.py"],
+             "server/tests/test_uses_other.py": ["server/src/app/other.py"], "server/tests/test_x.py": []}
+    testmap.store(h.project.mifal_dir / "context", json.dumps({"version": 1, "commit": sha, "tests": tests}), sha)
+    features.set_feature(h.project.home, MAP_TOGGLE, "on" if on else "off", by="test")
+    return sha
+
+
+def selected(call) -> list[str]:
+    return Path(call.env["MIFAL_SELECTED_TESTS"]).read_text().splitlines()
+
+
+def test_a_change_runs_the_test_files_the_map_lists_and_the_step_says_so(tmp_path):
+    async def main() -> None:
+        h = make(tmp_path, [coder(("server/src/app/mod.py", "X = 2\n"), ("server/tests/test_x.py", "def test_t(): assert 1\n"))], base_files=EXTRA)
+        sha = seed_map(h)
+        rec = await run(h)
+        (call, *_) = check_calls(h)
+        assert selected(call) == ["server/tests/test_mod.py", "server/tests/test_x.py"]
+        assert "MIFAL_TEST_CMD" not in call.env
+        step = steps(rec, "Run tests")[0]
+        assert step.summary.endswith(f"Ran 2 of 6 test files, selected by the map of {sha[:7]}; CI runs the full suite")
+
+    asyncio.run(main())
+
+
+@pytest.mark.parametrize("path,reason", [
+    ("server/tests/conftest.py", "`server/tests/conftest.py` changed"),
+    ("server/tests/api_helpers.py", "`server/tests/api_helpers.py` changed"),
+    ("server/uv.lock", "`server/uv.lock` changed"),
+    ("server/pyproject.toml", "`server/pyproject.toml` changed"),
+    ("server/src/app/seeds/s.sh", "`server/src/app/seeds/s.sh` changed"),
+    (".github/workflows/other.yml", "`.github/workflows/other.yml` changed"),
+    ("server/src/app/lonely.py", "`server/src/app/lonely.py` is in no test's list"),
+])
+def test_the_map_runs_everything_and_names_the_reason(tmp_path, path, reason):
+    async def main() -> None:
+        h = make(tmp_path, [coder((path, "Q = 2\n"))])
+        seed_map(h)
+        rec = await run(h)
+        (call, *_) = check_calls(h)
+        assert "MIFAL_SELECTED_TESTS" not in call.env and "MIFAL_TEST_CMD" not in call.env
+        assert steps(rec, "Run tests")[0].summary.endswith(f"Ran everything: {reason}")
+
+    asyncio.run(main())
+
+
+def test_a_map_that_is_not_an_ancestor_of_the_base_runs_everything(tmp_path):
+    async def main() -> None:
+        h = make(tmp_path, [coder(("server/src/app/mod.py", "X = 2\n"))])
+        seed_map(h, commit="c" * 40)
+        rec = await run(h)
+        (call, *_) = check_calls(h)
+        assert "MIFAL_SELECTED_TESTS" not in call.env
+        assert "Ran everything: the test map (ccccccc)" in steps(rec, "Run tests")[0].summary
+
+    asyncio.run(main())
+
+
+def test_no_map_the_toggle_off_and_a_board_that_does_not_wait_change_nothing(tmp_path):
+    async def main() -> None:
+        for kw, seed in (({}, "none"), ({}, "off"), ({"ci": False}, "on"), ({"merge": False}, "on")):
+            h = make(tmp_path / f"{len(kw)}{seed}{kw}".replace(" ", "").replace("'", "")[:20],
+                     [coder(("server/src/app/mod.py", "X = 2\n"))], setting="everything", **kw)
+            if seed != "none":
+                seed_map(h, on=seed == "on")
+            rec = await run(h)
+            (call, *_) = check_calls(h)
+            assert "MIFAL_SELECTED_TESTS" not in call.env and "MIFAL_TEST_CMD" not in call.env
+            assert steps(rec, "Run tests")[0].summary == "ok", (kw, seed)
+
+    asyncio.run(main())
+
+
+def test_the_map_selection_keeps_the_near_change_text_for_a_repo_without_a_map(tmp_path):
+    async def main() -> None:
+        from mifal import features
+
+        h = make(tmp_path, [coder(("server/src/app/mod.py", "X = 2\n"))])
+        features.set_feature(h.project.home, MAP_TOGGLE, "on", by="test")  # on, but no map was ever fetched
+        rec = await run(h)
+        (call, *_) = check_calls(h)
+        assert call.env["MIFAL_TEST_CMD"] == f"(cd server && {PYTEST} tests/test_mod.py)"
+        assert "MIFAL_SELECTED_TESTS" not in call.env
+        assert steps(rec, "Run tests")[0].summary.endswith("Ran 1 test file near the change; CI runs the full suite")
+
+    asyncio.run(main())
+
+
+def test_a_test_file_that_failed_last_time_runs_again_and_the_baseline_has_no_selection(tmp_path):
+    async def main() -> None:
+        base = CapturingBaseline()
+        out = "FAILED tests/test_x.py::test_t - assert 0\n1 failed"
+
+        class FailOnce(Checks):
+            async def run(self, req):
+                self.calls.append(req)
+                if req.script.name == "run-tests.sh" and len([c for c in self.calls if c.script.name == "run-tests.sh"]) == 1:
+                    res = make_result("fail")
+                    res.details["output_tail"] = out
+                    return res
+                return make_result("pass")
+
+        h = make(tmp_path, [coder(("server/src/app/mod.py", "X = 2\n"), attempt=1),
+                            coder(("server/src/app/mod.py", "X = 3\n"), attempt=2)], baseline=base, base_files=EXTRA)
+        seed_map(h)
+        h.checks = FailOnce()
+        h.ports.checks = h.checks  # type: ignore[assignment]
+        await run(h)
+        first, second = check_calls(h)[:2]
+        assert selected(first) == ["server/tests/test_mod.py"]
+        assert selected(second) == ["server/tests/test_mod.py", "server/tests/test_x.py"]
+        assert base.envs and all("MIFAL_SELECTED_TESTS" not in e for e in base.envs)
+
+    asyncio.run(main())
+
+
+def test_a_docs_only_change_with_a_map_skips_the_test_check(tmp_path):
+    async def main() -> None:
+        h = make(tmp_path, [coder(("docs/guide.md", "# changed\n"))])
+        seed_map(h)
+        rec = await run(h)
+        assert check_calls(h) == []
+        assert steps(rec, "Run tests")[0].summary == "Only docs changed: no tests run; CI runs the full suite"
+
+    asyncio.run(main())
+
+
+# ---- the planner with a map -----------------------------------------------------------------------------
+
+
+def mapped_plan(tmp_path: Path, changed, *, tm="map", unusable="", ci_ok=True, failed=None):
+    from mifal.runtime import testmap
+    from mifal.schemas.settings import DEFAULT_TEST_MAP_GLOBAL_FILES
+
+    write(tmp_path, REPO)
+    cov = testmap.parse(json.dumps({"version": 1, "commit": "d" * 40, "tests": {
+        "server/tests/test_mod.py": ["server/src/app/mod.py"], "server/tests/test_uses_other.py": ["server/src/app/other.py"],
+        "server/tests/test_x.py": []}})) if tm == "map" else None
+    return local_tests.plan_mapped_tests(tmp_path, changed, failed or [], cov, unusable, ci_ok,
+                                         list(DEFAULT_TEST_MAP_GLOBAL_FILES))
+
+
+def test_no_selection_when_ci_does_not_cover_the_suite_or_there_is_no_map(tmp_path):
+    assert mapped_plan(tmp_path, ["server/src/app/mod.py"], ci_ok=False) is None
+    assert mapped_plan(tmp_path, ["server/src/app/mod.py"], tm="none") is None
+    p = mapped_plan(tmp_path, ["server/src/app/mod.py"], tm="none", unusable="the test map (ddddddd) is 51 commits behind the base")
+    assert p is not None and p.mode == "everything" and p.reason.endswith("51 commits behind the base")
+
+
+def test_the_import_rule_is_the_fallback_for_a_source_the_map_does_not_list(tmp_path):
+    write(tmp_path, {"server/src/app/third.py": "T = 1\n", "server/tests/test_third.py": "from app import third\n"})
+    p = mapped_plan(tmp_path, ["server/src/app/third.py"])
+    assert p is not None and p.mode == "mapped" and p.tests == ["server/tests/test_third.py"]
+
+
+def test_a_web_change_with_no_python_selection_keeps_todays_logic(tmp_path):
+    assert mapped_plan(tmp_path, ["web/src/a.ts"]) is None

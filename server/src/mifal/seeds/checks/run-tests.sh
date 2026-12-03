@@ -6,7 +6,9 @@
 # Also set by mifal for every check of a run (a script may use them to run less; this one still runs everything):
 #   MIFAL_BASE_SHA       the run's base commit (for a stacked run, the commit it is stacked on)
 #   MIFAL_CHANGED_FILES  path of a file listing the files that differ from that base, committed or not, one per line
-# Neither is set when the check runs as a baseline on the base commit itself: a script that reads them runs everything.
+#   MIFAL_SELECTED_TESTS path of a file listing the test files the test map selected, one per line (unset: run everything).
+#                        Only the pytest command this script detects itself runs just those files; any other command ignores it.
+# Neither of the first two is set when the check runs as a baseline on the base commit itself: a script that reads them runs everything.
 # MIFAL_JUNIT_FILE: where to write a JUnit report; pytest commands get --junitxml (via PYTEST_ADDOPTS)
 # The runner is detected by lockfile: uv.lock -> uv run, poetry.lock -> poetry run, pnpm-lock.yaml -> pnpm,
 # yarn.lock -> yarn, otherwise npm / plain tools.
@@ -39,6 +41,11 @@ elif [ -f package.json ] && grep -q '"test"' package.json; then
   if [ "$pm" = npm ]; then cmd="npm test --silent"; else cmd="$pm test"; fi
 elif [ -f pyproject.toml ] || [ -f pytest.ini ] || [ -f setup.cfg ]; then
   if [ -n "$py" ]; then cmd="${py}pytest -q"; else cmd="python3 -m pytest -q"; fi
+  if [ -n "${MIFAL_SELECTED_TESTS:-}" ] && [ -s "$MIFAL_SELECTED_TESTS" ]; then
+    while IFS= read -r t; do
+      [ -n "$t" ] && cmd="$cmd $(printf '%q' "$t")"
+    done < "$MIFAL_SELECTED_TESTS"
+  fi
 elif [ -f go.mod ]; then
   cmd="go test ./..."
 elif [ -f Cargo.toml ]; then

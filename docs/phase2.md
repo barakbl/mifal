@@ -465,7 +465,13 @@ wins, per variable), and the two variables below:
   repo's test command narrowed to the tests near the change (docs/repo-knowledge.md §3, "Local tests"). An explicit
   `MIFAL_TEST_CMD` in the repo's env wins. The shipped `run-tests.sh` honours it and otherwise runs everything.
 
-A baseline run (the check on the base commit itself) sets neither changed-files variable, so a script that reads them runs everything there.
+- `MIFAL_SELECTED_TESTS`: for a `test` check, when the toggle `mifal-255-test-map-selection` is on and the test map picks
+  the tests (docs/ci.md, "Test map"), the path of a file (`<step dir>/selected-tests.txt`) with one repo-relative test
+  file per line. It is not set when everything should run. The Python tests only: web tests are not part of the
+  selection. A script that ignores it runs everything, as before; the shipped `run-tests.sh` passes the files to the
+  `pytest` command it detects itself. An explicit `MIFAL_TEST_CMD` or `MIFAL_SELECTED_TESTS` in the repo's env wins.
+
+A baseline run (the check on the base commit itself) sets neither changed-files variable nor `MIFAL_SELECTED_TESTS`, so a script that reads them runs everything there.
 A test script can skip the web suite when no `web/` file changed:
 
 ```bash
