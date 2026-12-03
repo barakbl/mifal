@@ -42,7 +42,7 @@ function prodBoard(over: Partial<Board> = {}): Board {
   ]
   const issueRun = run({ ticket: '70', status: 'succeeded', current: [], pr: { number: 9, url: 'https://github.com/acme/widgets/pull/9' } })
   const cards: BoardCard[] = [
-    card(70, 'done', { title: 'Held in the line', run: issueRun, merge_state: 'train', merge_detail: 'In line, #2, after #71 (verifying)' }),
+    card(70, 'done', { title: 'Held in the line', run: issueRun, merge_state: 'train', merge_detail: 'In line, #2, after #71', merge_step: 'queued', merge_line_pos: 2, merge_line_after: 71 }),
     card(71, 'deploying', { title: 'Needs a go', run: { ...issueRun, ticket: '71' }, merge_state: 'merged', verify: verify({ status: 'waiting', awaiting_approval: true }) }),
     card(72, 'verifying', { title: 'Smoke running', run: { ...issueRun, ticket: '72' }, verify: verify({ phase: 'smoke', release: 'r1a2b3c4', url: 'https://prod.example' }) }),
     card(73, 'verified', { title: 'Shipped', run: { ...issueRun, ticket: '73' }, verify: verify({ status: 'succeeded', phase: 'outcome', release: 'r9f8e7d6', url: 'https://prod.example' }) }),
@@ -135,7 +135,7 @@ describe('Prod verify board', () => {
   it('a PR held in the line says who it waits for', async () => {
     setup(prodBoard())
     const held = within(await screen.findByTestId('card-70'))
-    expect(held.getByTestId('merge-train-70')).toHaveTextContent('In line, #2, after #71 (verifying)')
+    expect(held.getByTestId('merge-line-70')).toHaveTextContent('In line · 2nd (after #71)')
     expect(held.getByTestId('merge-state-70')).toHaveTextContent(MERGE_OUTCOME.train.label)
   })
 

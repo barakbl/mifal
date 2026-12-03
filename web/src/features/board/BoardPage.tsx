@@ -25,6 +25,8 @@ import { WorkflowTypeIcon } from '@/lib/workflow-style'
 import { ReviewPanel } from '@/features/review/ReviewPanel'
 import { RerunReviewsConfirm } from '@/features/runs/RerunReviewsDialog'
 import { BoardBanners } from './Banners'
+import { headStartedAt } from './mergeLine'
+import { MergeQueueStrip } from './MergeQueueStrip'
 import { DeploysPausedBanner } from './prodVerify'
 import { BoardColumnView, DragCtx, type DragState } from './BoardColumn'
 import { BoardSkeleton } from './BoardSkeleton'
@@ -268,8 +270,8 @@ function BoardScreen({ workflow }: { workflow: string }) {
 
   const dnd = !isMobile
   const ctxValue = useMemo<BoardCtxValue>(
-    () => ({ workflow, repo: board?.runtime.repo, columns: columnsById, actions, openCard, openRun, openReview: setReviewNumber, confirm: setConfirm, dnd, merge: !!board?.merge_enabled, runAction, openIssue: (n: number) => setSheet('issue', String(n)), waitingForSlot: board?.runtime.waiting_for_slot }),
-    [workflow, board?.runtime.repo, columnsById, actions, openCard, openRun, dnd, board?.merge_enabled, runAction, setReviewNumber, setConfirm, setSheet, board?.runtime.waiting_for_slot],
+    () => ({ workflow, repo: board?.runtime.repo, columns: columnsById, actions, openCard, openRun, openReview: setReviewNumber, confirm: setConfirm, dnd, merge: !!board?.merge_enabled, turnSeconds: board?.merge_turn_seconds, prodVerify: !!board?.prod_verify, mergeHeadStartedAt: headStartedAt(board?.cards ?? []), runAction, openIssue: (n: number) => setSheet('issue', String(n)), waitingForSlot: board?.runtime.waiting_for_slot }),
+    [workflow, board?.runtime.repo, columnsById, actions, openCard, openRun, dnd, board?.merge_enabled, board?.merge_turn_seconds, board?.prod_verify, board?.cards, runAction, setReviewNumber, setConfirm, setSheet, board?.runtime.waiting_for_slot],
   )
 
   // ---- drag & drop ------------------------------------------------------------------------------------------------
@@ -410,6 +412,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
           <BoardCtx.Provider value={ctxValue}>
             <BoardToolbar board={board} summary={summary} />
             <BoardBanners runtime={board.runtime} quarantineOverdue={board.quarantine_overdue ?? 0} baseHealth={board.base_health} workflow={workflow} />
+            {board.merge_enabled && <MergeQueueStrip cards={board.cards} turnSeconds={board.merge_turn_seconds} mobile={isMobile} />}
             {board.deploys_paused && <DeploysPausedBanner />}
             {needsWorkflow ? (
               <div className="min-h-0 flex-1 overflow-y-auto"><Onboarding runtime={board.runtime} /></div>
