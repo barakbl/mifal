@@ -81,7 +81,9 @@ def test_closed_issue_with_runs_stays_closed(tmp_path):
         n = h.issue()
         other = h.issue("other", labels=())
         await h.run_to_idle()
+        # one at a time: closing every cached open issue in one pass trips the mass-disappearance guard (#338)
         h.gh.close_issue(n)
+        await h.rt.sync_now()
         h.gh.close_issue(other)
         await h.rt.sync_now()
         with Session(h.engine) as s:
