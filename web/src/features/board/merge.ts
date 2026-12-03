@@ -93,7 +93,7 @@ export const MERGE_OUTCOME: Record<MergeOutcomeKind, { label: string; tone: 'ok'
   sha_mismatch: { label: 'Commit mismatch', tone: 'fail' },
   merging: { label: 'Merging', tone: 'info' },
   merge_failed: { label: 'Merge failed', tone: 'fail' },
-  train: { label: 'Waiting for the train', tone: 'muted' },
+  train: { label: 'In line', tone: 'muted' },
   base_red: { label: 'Paused: main is red', tone: 'warn' },
 }
 

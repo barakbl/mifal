@@ -144,7 +144,7 @@ The `/api/dashboard` runs and the run page show verify runs with a rocket icon a
 ## When verify fails
 
 A failed verify run first makes prod safe, then fixes the change once. The code is `server/src/mifal/runtime/verify_recovery.py`
-and it runs while the failed verify run is still open, so the merge train holds until prod is safe.
+and it runs while the failed verify run is still open, so the merge line holds until prod is safe.
 
 **Decision rule.**
 
@@ -186,10 +186,13 @@ asks for confirmation (a dialog; a second button in Telegram). A manual action s
 started, verify failed again (needs you), and the urgent "rollback failed". **Audit:** every toggle change, deploy and
 rollback is in the release log (Production tab) and, with a `kind` in the event data, in the verify run's events.
 
-**The merge train.** Per repo, the merge manager starts the merge of the next ready PR only when no verify run of that repo
-is queued, running or waiting for approval, and no other task's merge is in progress. A held PR shows the outcome `train`
-and the text "waiting for the train (#N verifying)". Different repos have their own train and run in parallel. Verify runs
-themselves also never overlap inside a repo. Boards without Prod verify have no train.
+**The merge line holds the turn through Verifying.** Merging is one PR at a time per repo and base branch
+(`docs/merge-stage.md`, "The merge line"). On a board with a Prod verify node the turn of a PR does not end at the merge:
+the merged PR keeps the turn until its verify run is over (queued, running or waiting for approval), so the next PR of
+the line never merges on top of a deploy that is still being checked. The card of the PR in turn shows the step `deploy`
+or `verify` and the others show "In line, #n, after #m" (outcome `train`). Different repos have their own lines and run in
+parallel. Verify runs themselves also never overlap inside a repo. Boards without Prod verify end the turn at the merge.
+The earlier separate hold ("waiting for the train (#N verifying)") is gone: it is this rule.
 
 **Ask before deploy.** The verify run is created in the waiting state and nothing is deployed. The card, the run page and a
 Telegram message have an **Approve deploy** button (`POST /api/repos/{repo}/runs/{ticket}/{seq}/approve-deploy`; 409 when
