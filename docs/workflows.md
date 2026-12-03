@@ -439,28 +439,13 @@ Error bodies are `{detail, reason?, …}`; 409 reasons: `workflow_exists`, `work
   / import from another repo.
 - ⌘K: "Open board: <workflow>", "Edit workflow: <workflow>", "New workflow", activate/deactivate.
 
-## 8. Migration (automatic, once, idempotent — when a repo is opened by the hub or added)
+## 8. Migration from factories (removed)
 
-For each `.mifal/factories/<name>/factory.yaml`: id = slug(name) (deduped), `name` = original name, `description`
-= the factory's description or `Migrated from factory <name>`, `type: dev`, `created_at` = file mtime, `v1` = the
-graph (note "Migrated from factory <name>"), the factory draft → `.draft.yaml`. The repo's `active_factory` (repo DB
-setting) → that workflow's `active_version: 1`; others inactive; the DB setting is deleted. Run records: `factory_name`
-→ `workflow_id` (slug map) + `workflow_version: 1` (read-time compatibility in `RunRecord`, plus a one-time rewrite of
-run.json files). Issues with runs: claimed by their latest run's workflow (`IssueRow.workflow_id`; the claim label is
-added by the next sync). The old folder moves to `.mifal/.backup/factories-<YYYYmmddHHMMSS>/` (gitignored). Notes
-are returned like phase 3 (`AddRepoResult.notes`, hub log). New DB columns are added with `db.ensure_columns`.
-
-Robustness (the migration runs on users' real repos):
-- It holds a lock file (`.mifal/runtime/.migrate.lock`) so the server and `mifal run` opening a repo together
-  migrate it once.
-- It is resumable: a workflow already created by an interrupted run (same name, v1 note "Migrated from factory …")
-  is reused, its draft is copied if it is still missing; the active workflow is set before the `active_factory`
-  setting is deleted. Nothing is moved to the backup until everything else is done.
-- An active factory that cannot be migrated (invalid yaml) is reported in the notes; nothing is activated for it.
-- Runs of a factory deleted back in phase 3 keep their (mapped) `workflow_id` but claim nothing.
-- A failing migration never blocks opening a registered repo (it is logged and retried on the next open); `add` fails
-  with a clear 422 and registers nothing, so adding again resumes.
-- Legacy URLs `/r/:repo/f/:name` map the factory name through the same slug (`Review.Flow` → `review-flow`).
+The automatic factories-to-workflows migration was removed in #265 (docs/history.md). A repo that still has
+`.mifal/factories/` is refused, with the last version that can migrate it. Run files from before workflows still load:
+`RunRecord` reads `factory_name` as `workflow_id` (slug) + `workflow_version: 1`, and a run's `factory.yaml` is read when
+`workflow.yaml` is missing. Legacy URLs `/r/:repo/f/:name` map the factory name through the same slug
+(`Review.Flow` → `review-flow`).
 
 Seeding a new repo creates workflow `default` (name "Development", type `dev`, description "Plan, code, check and
 review GitHub issues", v1 from the dev template). Adding a repo activates `default` v1 when no workflow is active

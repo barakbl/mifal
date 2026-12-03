@@ -828,3 +828,19 @@ def test_baseline_prefetch_seed_and_retention(brepo):
         svc.seed(f"{i:040x}", "bad.sh", h, seeded)
     files = list(svc.cache_dir.glob("*.json"))
     assert len(files) == KEEP_FILES
+
+
+def test_base_branch_of_prefers_settings_then_profile_then_github_then_main(proj: Project) -> None:
+    from mifal import repo_base
+    from mifal.schemas import RepoSettings
+    from mifal.settings import save_repo_settings
+
+    class Gh:
+        def repo(self):
+            return types.SimpleNamespace(default_branch="trunk")
+
+    assert repo_base.base_branch_of(proj, None) == "main"
+    assert repo_base.base_branch_of(proj, Gh()) == "trunk"  # type: ignore[arg-type]
+    assert repo_base.base_branch_of(proj, Gh(), "develop") == "develop"  # type: ignore[arg-type]
+    save_repo_settings(proj, RepoSettings(base_branch="release"))
+    assert repo_base.base_branch_of(proj, Gh(), "develop") == "release"  # type: ignore[arg-type]

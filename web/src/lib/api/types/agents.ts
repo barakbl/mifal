@@ -36,8 +36,6 @@ export interface ApiError {
   detail: string
 }
 
-export const FACTORY_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/
-
 export interface ValidationIssue {
   severity: 'error' | 'warning'
   code: string

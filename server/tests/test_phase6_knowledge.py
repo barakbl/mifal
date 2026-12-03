@@ -429,14 +429,6 @@ def _wire_brain(rt, project) -> None:
     rt._exec_env = lambda: SimpleNamespace(settings=settings, ports=rt.ports)
 
 
-def test_the_inbox_item_routes_are_gone(api) -> None:
-    assert api.get(f"{R}/knowledge").status_code in (404, 405)
-    assert api.patch(f"{R}/knowledge/k20261122T153000-ab12", json={"title": "x"}).status_code in (404, 405)
-    assert api.post(f"{R}/knowledge/k20261122T153000-ab12/approve").status_code in (404, 405)
-    assert api.post(f"{R}/knowledge/k20261122T153000-ab12/reject").status_code in (404, 405)
-    assert api.post(f"{R}/brain/promote").status_code in (404, 405)
-
-
 def test_knowledge_pr_route_builds_the_pr_from_team_notes(project, web_dist, stub, tmp_path) -> None:
     make_repo(project.root)
     with app_client(project, web_dist, runtime_factory=stub_factory(stub)) as api:

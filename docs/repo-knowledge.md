@@ -4,7 +4,7 @@ Status: contract. Builds on docs/phase2.md (runtime), docs/workflows.md and docs
 
 > **Phase 7 (docs/brain.md) replaced the Knowledge inbox**: the retro, the repair agent and the explorer write raw
 > entries into the brain, the librarian compiles notes, and the Knowledge page reviews the pending diff. The inbox
-> store (`KnowledgeStore`) is gone; a one-time migration moved the items it still held. With the `mifal-153-brain-evidence` toggle on, the digest also lists dropped learnings,
+> store (`KnowledgeStore`) is gone; the migration that moved its items was removed (docs/history.md). With the `mifal-153-brain-evidence` toggle on, the digest also lists dropped learnings,
 > waiting candidates and expired candidates (docs/brain.md §3).
 
 **Motivating case: eifo#174, run 1, which failed with `retries_exhausted`.**
@@ -455,9 +455,8 @@ page. The old store (`.mifal/knowledge/items/<id>.json`, `KnowledgeStore`) and i
 - `project_key(root)` is `re.sub(r"[^A-Za-z0-9]", "-", str(root.resolve()))`; for example `/Users/x/dev/tvil`
   becomes `-Users-x-dev-tvil`.
 - `memory_dir(root)` is `claude_dir()/projects/<key>/memory`.
-- `write_brain_pointer(root, hub)` appends one line to `MEMORY.md` that points at the repo's brain hub; the file is
-  created with `# Memory index\n\n` if it is missing, and no other line is ever changed. mifal writes no other memory
-  notes.
+- mifal writes nothing to this folder (the brain pointer line was written by a migration that was removed in #265, see
+  docs/history.md).
 - `index_titles(root) -> list[str]` lists the index titles.
 
 **CLAUDE.md PR:** `POST /knowledge/claude-md/pr` (the "Open CLAUDE.md PR" button).
@@ -571,7 +570,6 @@ that are succeeded or failed, never cancelled or explore):
   - `tests/test_phase6_runtime.py` (S1): classify, repair, no-progress, environment review and retry, setup,
     guard, timeouts.
   - `tests/test_phase6_knowledge.py` (S3): apply_claude_md, team notes → CLAUDE.md PR via fake GitHub, retro, env, API.
-  - `tests/test_inbox_migration.py`: the one-time inbox migration.
 - **Web:** vitest for each new component, plus `e2e/phase6.spec.ts` (QA).
 - **Fake runner** defaults (S1):
   - `repairer`: `cause=unknown`, `fix=none`, unless the prompt contains `[fake:repair:<command>]`, which gives

@@ -1,7 +1,7 @@
 import { cn } from '@/lib/utils'
 
-/** Illustrative mini factory graph: start → agent → check → end, with a fail loop. */
-export function FactoryGlyph({ className }: { className?: string }) {
+/** Illustrative mini workflow graph: start → agent → check → end, with a fail loop. */
+export function WorkflowGlyph({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 240 96" fill="none" aria-hidden="true" className={cn('h-24 w-60', className)}>
       <g strokeWidth="1.75" strokeLinecap="round">

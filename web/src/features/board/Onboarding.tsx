@@ -5,7 +5,7 @@ import {
 } from 'lucide-react'
 import { Link, useNavigate } from 'react-router'
 import { toast } from 'sonner'
-import { FactoryGlyph } from '@/components/factory-glyph'
+import { WorkflowGlyph } from '@/components/workflow-glyph'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { invalidateWorkflowState, parseActivationError } from '@/features/workflows/activation'
@@ -161,7 +161,7 @@ export function Onboarding({ runtime }: { runtime: RuntimeStatus }) {
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 py-6 sm:py-10" data-testid="onboarding">
       <div className="flex flex-col items-center text-center">
-        <FactoryGlyph className="mb-5 max-w-full" />
+        <WorkflowGlyph className="mb-5 max-w-full" />
         <h2 className="text-2xl font-semibold tracking-tight text-balance">Set up a workflow</h2>
         <p className="mt-2 max-w-lg text-sm text-balance text-muted-foreground">
           A workflow decides how each GitHub issue is planned, built, checked and reviewed, and every active workflow gets its own board. Pick a starting point; you can change everything in the editor later.

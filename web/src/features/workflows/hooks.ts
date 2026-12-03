@@ -61,7 +61,7 @@ export function slugify(name: string, max = 64): string {
     .replace(/-+$/g, '')
 }
 
-/** The workflow id the phase-4 migration gave a phase-3 factory name (server `initialize.slug_workflow_id`), for
+/** The workflow id an old name maps to, for
  * legacy `/f/:name` links: "Review.Flow" → "review-flow". */
 export function legacyWorkflowId(factoryName: string): string {
   return slugify(factoryName) || 'workflow'

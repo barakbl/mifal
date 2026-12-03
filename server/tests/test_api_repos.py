@@ -160,7 +160,7 @@ def test_fs_inspect(two, project, tmp_path):
     subprocess.run(["git", "init", "-q", str(fresh)], check=True)
     body = two.get("/api/fs/inspect", params={"path": str(fresh)}).json()
     assert body["is_git"] and body["conflict"] is None and body["error"] is None
-    assert body["suggested_id"] == "fresh-repo" and body["has_mifal"] is False and body["legacy_install"] is False
+    assert body["suggested_id"] == "fresh-repo" and body["has_mifal"] is False
 
     sub = fresh / "sub"
     sub.mkdir()

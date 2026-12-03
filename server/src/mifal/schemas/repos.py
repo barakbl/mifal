@@ -139,7 +139,6 @@ class PathInspection(BaseModel):
     suggested_name: str | None = None
     has_mifal: bool = False
     #: phase-2 per-repo install found (.mifal/.core or the .mifal/mifal launcher): it will be migrated
-    legacy_install: bool = False
     conflict: RepoConflict | None = None
     #: why it can't be added as-is (None = addable)
     error: str | None = None

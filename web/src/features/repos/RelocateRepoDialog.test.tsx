@@ -19,7 +19,7 @@ beforeEach(() => {
   m.completePath.mockResolvedValue({ prefix: '', entries: [] })
   m.inspectPath.mockResolvedValue({
     input: '/new', path: '/Users/me/new/widgets', exists: true, is_dir: true, is_git: true, git_root: '/Users/me/new/widgets',
-    github: 'acme/widgets', suggested_id: 'widgets-2', suggested_name: 'widgets', has_mifal: true, legacy_install: false,
+    github: 'acme/widgets', suggested_id: 'widgets-2', suggested_name: 'widgets', has_mifal: true,
     // same GitHub remote as the repo being relocated: fine
     conflict: { kind: 'github', repo_id: 'widgets' }, error: null,
   })

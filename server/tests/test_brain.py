@@ -10,7 +10,6 @@ from types import SimpleNamespace
 import pytest
 
 from mifal import brain, brain_index
-from mifal import claude_memory as cm
 from mifal.brain import Vault
 from mifal.runtime import librarian
 from mifal.runtime.agent_fake import FakeAgentRunner
@@ -193,18 +192,6 @@ def test_claim_dedupes(tmp_path: Path) -> None:
     assert not brain.claim(m, "lint", 100, now=1050)
     assert brain.claim(m, "lint", 100, now=1101)
     assert brain.claim(m, "other", 100, now=1050)
-
-
-def test_memory_pointer_is_one_idempotent_line(tmp_path: Path) -> None:
-    root = tmp_path / "proj"
-    root.mkdir()
-    mem = cm.memory_dir(root)
-    mem.mkdir(parents=True)
-    (mem / "MEMORY.md").write_text("- [Mine](mine.md) — my own note")
-    assert cm.write_brain_pointer(root, Path("/b/repos/a/b/_hub.md"))
-    assert not cm.write_brain_pointer(root, Path("/b/repos/a/b/_hub.md"))
-    lines = (mem / "MEMORY.md").read_text().splitlines()
-    assert lines[0] == "- [Mine](mine.md) — my own note" and len(lines) == 2
 
 
 # ---- the librarian with the fake agent ------------------------------------------------------------

@@ -10,10 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from mifal import brain, brain_index, brain_migration
+from mifal import brain, brain_index
 from mifal.brain import Vault
-from mifal.config import load_project
-from inbox_helpers import write_item
 from mifal.runtime import agent_sdk
 from mifal.schemas import BrainApproveRequest
 
@@ -57,18 +55,6 @@ def test_scoped_search_treats_like_wildcards_literally(vault: Vault) -> None:
         "repos/acme/aXb/x.md": _note("acme/aXb", "Not mine", "needle"),
     })
     assert [h.path for h in brain_index.search(vault, "needle", "acme/a_b")] == ["repos/acme/a_b/x.md"]
-
-
-def test_migration_redacts_allowed_env_values(vault: Vault, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from mifal import envvars
-
-    secret = "super-secret-value-123"
-    monkeypatch.setattr(envvars, "allowed_env", lambda project: {"MY_VAR": secret})
-    project = load_project(tmp_path / "proj")
-    write_item(project, "k20261122T100000-aaaa", f"Token {secret}", f"use {secret}")
-    brain_migration.migrate_inbox(project, vault, A)
-    raw = "".join(p.read_text(encoding="utf-8") for p in (vault.path / "raw").rglob("*.md"))
-    assert raw and secret not in raw
 
 
 def test_mifal_agents_are_marked_for_the_brain_hooks(tmp_path: Path) -> None:

@@ -1,6 +1,6 @@
 import { cn } from '@/lib/utils'
 
-/** Small mark: three linked nodes with a return loop — a factory graph in miniature. */
+/** Small mark: three linked nodes with a return loop — a workflow graph in miniature. */
 export function LogoMark({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" className={cn('size-5', className)}>

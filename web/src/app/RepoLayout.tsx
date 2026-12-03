@@ -163,7 +163,7 @@ export function RepoIndexRedirect() {
   return <Navigate replace to={target ? workflowBoardPath(repo, target.meta.id) + search : repoPath(repo, '/workflows')} />
 }
 
-/** Legacy `/r/:repo/factories` and `/r/:repo/f/:name` (the factory name maps to the id the migration gave it). */
+/** Legacy `/r/:repo/factories` and `/r/:repo/f/:name` (an old factory name maps to its workflow id). */
 export function LegacyWorkflowRedirect() {
   const repo = useRepoId()
   const { name } = useParams()

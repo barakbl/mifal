@@ -31,7 +31,8 @@ from .config import Project, load_project
 from .db import IssueRow, RepoRow, RunRow, create_tables, make_engine, utcnow
 from .home import Home, get_last_repo, home_engine, load_global_settings
 from .home import set_last_repo as _set_last_repo
-from .initialize import is_legacy_install, migrate_factories, migrate_legacy, seed_repo
+from .initialize import seed_repo
+from .old_layout import old_layout_problem
 from .repo_base import base_branch_of, refresh_staleness
 from .runtime.bus import EventBus, ScopedBus
 from .runtime.labels import trigger_label
@@ -121,6 +122,10 @@ class RepoConflictError(ValueError):
         self.repo_id = repo_id
 
 
+class OldLayoutError(RuntimeError):
+    """The repo's state folder has the old layout; the message is the one sentence shown as its state."""
+
+
 class RepoInvalid(ValueError):
     """The path can't be a repo (HTTP 422): not a directory, not a git top level, …"""
 
@@ -178,7 +183,6 @@ def _inspect(raw: str, rows: list[RepoRow], ignore: str | None = None) -> PathIn
     out = PathInspection(input=raw, path=str(path), exists=exists, is_dir=is_dir, is_git=False)
     mifal = path / ".mifal"
     out.has_mifal = mifal.is_dir()
-    out.legacy_install = is_dir and is_legacy_install(path)
     out.suggested_name = path.name or str(path)
     out.suggested_id = suggest_repo_id(path.name, {r.id for r in rows})
     if not exists:
@@ -325,14 +329,12 @@ class Hub:
     # ---- opening / closing ---------------------------------------------------------------------
 
     def _open(self, row: RepoRow) -> RepoContext:
+        problem = old_layout_problem(row.path)  # before anything is created: mifal.db is written below
+        if problem is not None:
+            raise OldLayoutError(problem)
         project = load_project(row.path, home=self.home.root)
         engine = make_engine(project.db_path)
         create_tables(engine)
-        try:
-            for note in migrate_factories(project, engine):
-                log.info("repo %s: %s", row.id, note, extra={"repo": row.id})
-        except Exception:  # a failed migration must never keep the repo from opening
-            log.exception("repo %s: factories -> workflows migration failed", row.id, extra={"repo": row.id})
         ctx = RepoContext(
             id=row.id, name=row.name, project=project, engine=engine, workflows=WorkflowStore(project),
             bus=self.bus.scoped(row.id),
@@ -357,6 +359,11 @@ class Hub:
         the repo's state and retried by the health loop."""
         try:
             ctx = self._open(row)
+        except OldLayoutError as exc:
+            if self._open_errors.get(row.id) != str(exc):
+                log.warning("repo %s: %s", row.id, exc, extra={"repo": row.id})
+            self._open_errors[row.id] = str(exc)
+            return None
         except Exception as exc:
             log.exception("repo %s could not be opened", row.id, extra={"repo": row.id})
             self._open_errors[row.id] = f"{_display(row.path)} could not be opened: {exc}"
@@ -366,7 +373,6 @@ class Hub:
         self._states[row.id] = ("ok", None)
         if ctx.runtime is not None:
             await self._migrate_phase6(ctx)
-            await self._migrate_brain(ctx)
             try:
                 await ctx.runtime.start()
             except Exception:
@@ -398,34 +404,6 @@ class Hub:
         if not (vault.path / ".git").exists():
             return 0
         return sum(vault.counts(repo))
-
-    async def _migrate_brain(self, ctx: RepoContext) -> None:
-        """Phase 7 (docs/brain.md §10): marker-guarded migration of the inbox and memory notes into the brain."""
-        from . import brain, brain_migration
-        from .runtime import librarian
-        from .settings import load_settings
-
-        if ctx.runtime is None:
-            return
-        try:
-            exec_env = ctx.runtime._exec_env()  # noqa: SLF001
-            repo = await asyncio.to_thread(librarian.repo_name, exec_env)
-            if repo is None:  # no GitHub remote yet: retried at the next start
-                return
-            vault = brain.Vault(brain.brain_dir(load_settings(ctx.project).brain_dir))
-        except Exception:  # a failed migration must never keep the runtime from starting
-            log.exception("repo %s: brain migration failed", ctx.id)
-            return
-        changes: list[str] = []
-        for step in (brain_migration.migrate_brain, brain_migration.migrate_inbox):
-            try:  # separate tries: one failing step must not lose the other's wake-up
-                changes += await asyncio.to_thread(step, ctx.project, vault, repo)
-            except Exception:
-                log.exception("repo %s: brain migration %s failed", ctx.id, step.__name__)
-        for change in changes:
-            log.info("repo %s: brain: %s", ctx.id, change)
-        if changes:
-            librarian.schedule(exec_env, repo)
 
     async def _profile_loop(self) -> None:
         """Every REVERIFY_INTERVAL_S, per repo this process owns: fetch the base branch, refresh the cached stale
@@ -882,16 +860,12 @@ class Hub:
             path = Path(insp.path)
             try:
                 project = load_project(path, home=self.home.root)
-                notes = await self._io(migrate_legacy, project, self.home)
-                project = load_project(path, home=self.home.root)
             except yaml.YAMLError as exc:
                 raise RepoInvalid(f"{_display(path / '.mifal' / 'config.yaml')} is not valid YAML: {exc}") from exc
-            try:
-                notes += await self._io(self._migrate_factories, project)
-            except Exception as exc:  # nothing is registered yet; adding again resumes the migration
-                log.exception("factories -> workflows migration of %s failed", path)
-                raise RepoInvalid(f"Could not migrate the phase-3 factories of {_display(path)}: {exc}") from exc
-            notes += await self._io(seed_repo, project)
+            problem = await self._io(old_layout_problem, path)
+            if problem is not None:
+                raise RepoInvalid(problem)
+            notes: list[str] = await self._io(seed_repo, project)
             row = RepoRow(
                 id=repo_id, name=req.name or insp.suggested_name or repo_id, path=str(path), github=insp.github,
                 position=max((r.position for r in rows), default=-1) + 1, added_at=utcnow(),
@@ -919,18 +893,6 @@ class Hub:
                         notes.append(f"Could not start the explorer run: {exc}")
         self._publish()
         return AddRepoResult(repo=self.summary(repo_id), explore_run=explore_run, notes=notes)
-
-    @staticmethod
-    def _migrate_factories(project: Project) -> list[str]:
-        """Phase-3 factories -> workflows for a repo being added (before `seed_repo`, so `default` is not re-seeded)."""
-        if not project.mifal_dir.is_dir():
-            return []
-        engine = make_engine(project.db_path)
-        try:
-            create_tables(engine)
-            return migrate_factories(project, engine)
-        finally:
-            engine.dispose()
 
     @staticmethod
     def _activate_default(ctx: RepoContext) -> bool:

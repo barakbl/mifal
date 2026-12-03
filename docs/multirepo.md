@@ -59,8 +59,7 @@ Tables (separate metadata set from the per-repo DB — `db.HOME_TABLES` / `db.RE
 - `settings.load_repo_settings(project) -> RepoSettings`, `save_repo_settings(project, RepoSettings)`.
 - API: `GET/PUT /api/settings` → `GlobalSettings`; `GET /api/repos/{repo}/settings` → `RepoSettingsView`
   `{overrides, effective}`; `PUT` takes `RepoSettings`, returns `RepoSettingsView`.
-- Migration: a phase-2 `runtime:` section is read as overrides; on `repo add` keys equal to the old phase-2
-  defaults are dropped so they inherit (see §8).
+- A phase-2 `runtime:` section is read as overrides (the old migration of it was removed, see docs/history.md).
 
 ## 4. The hub (`mifal.hub`)
 
@@ -102,14 +101,13 @@ runtime's own priority order). `slots.subscribe(fn)` wakes waiting runtimes on r
    expanded; dot-dirs only when the typed segment starts with `.`; `is_git` flag per entry).
 2. `GET /api/fs/inspect?path=…` → `PathInspection`: resolved path, `exists`, `is_dir`, `is_git`, `git_root`,
    `github` (from `git remote get-url origin`, parsed by `vcs.git.parse_github_remote`), `suggested_id`
-   (slug of the folder name, deduped with `-2`, `-3`…), `suggested_name`, `has_mifal`, `legacy_install`
-   (`.mifal/.core` or `.mifal/mifal` present), `conflict` (`{kind: "path"|"github", repo_id}`), `error`
+   (slug of the folder name, deduped with `-2`, `-3`…), `suggested_name`, `has_mifal`,
+   `conflict` (`{kind: "path"|"github", repo_id}`), `error`
    (human sentence when it can't be added).
 3. `POST /api/repos` `AddRepoRequest{path, id?, name?, explore=true}` → 201 `AddRepoResult{repo, explore_run,
    notes}`. Rules: the path must be a git work tree **top level** (else 422 naming `git_root`); duplicate path or
    GitHub remote → 409 naming the existing repo. No GitHub remote is allowed (the repo shows "Connect GitHub":
-   set `repo` in its settings). Adding seeds `.mifal/` (`initialize.seed_repo`, idempotent), runs legacy
-   migration (§8), activates the seeded `default` factory when the repo has no active factory and `default`
+   set `repo` in its settings). Adding seeds `.mifal/` (`initialize.seed_repo`, idempotent), refuses an old layout (§8), activates the seeded `default` factory when the repo has no active factory and `default`
    validates (so the board works right away; an existing choice is never replaced), starts the runtime, and — when
    `explore` — starts the explorer run (a real agent run; its tailored factory is saved as a draft, never
    activated for you).
@@ -158,14 +156,12 @@ One SSE stream. Every event a runtime emits carries `repo` (the `ScopedBus` adds
 `{"type": "repos"}` when the registry or a repo's state changes. The web client invalidates `['repo', id, …]`
 keys for repo events, and the `repos` list (coalesced, ~120 ms) for `board`/`runtime`/`run` events so the overview stays live.
 
-## 8. Migration of phase-2 installs
+## 8. Old layouts
 
-`hub.add` on a repo with a phase-2 install: delete `.mifal/.core/` and `.mifal/mifal` (generated), drop
-`db_path`/`server` from `config.yaml` (host/port of the first migrated repo seed `GlobalSettings` if they
-differ from defaults and global settings were never saved), drop `runtime:` keys equal to phase-2 defaults (and
-`null` ones; a non-default `poll_interval_s` is kept but noted, since it is global now),
-remove the `.core/` line from `.mifal/.gitignore`. Runs, traces, factories, DB are kept. `AddRepoResult.notes`
-lists what was done. The developer's `~/dev/mifal-playground` is registered in the real `~/.mifal` at the end.
+The migrations of phase-2 installs and of factories were removed in #265 (docs/history.md). `hub.add` refuses a repo whose
+`.mifal/` still has a `factories/` folder or old Knowledge inbox items (422 with one sentence naming the last version
+that can migrate it), and the hub shows an already registered repo like that as `missing` with the same sentence.
+Nothing is changed in the repo. The phase-2 `.core/` and launcher are left alone.
 
 ## 9. CLI
 
@@ -200,7 +196,7 @@ Routes:
 - ⌘K palette gains a "Repos" group (switch to each repo, "Add repo…"); existing commands act on the current repo
   and are hidden outside a repo.
 - Add repo dialog: path input with live autocomplete (debounced `fs/complete`, ↑↓/Tab), inspection card
-  (git ✓, GitHub owner/repo or "no GitHub remote — connect later", conflicts, legacy install note), editable id +
+  (git ✓, GitHub owner/repo or "no GitHub remote — connect later", conflicts), editable id +
   name, "Explore now (~$0.30, real agent run)" checkbox **checked by default**, Add.
 - Missing repos: greyed in overview and switcher, "Missing" badge, actions Relocate… / Remove.
 
