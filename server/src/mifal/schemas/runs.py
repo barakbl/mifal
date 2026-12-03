@@ -516,6 +516,10 @@ class RuntimeStatus(BaseModel):
     sync_error: str | None = None
     #: `MIFAL_POLL_INTERVAL_S` when set: the engine polls at this interval instead of `poll_interval_s`
     poll_interval_override_s: int | None = None
+    #: the repo is idle (nothing active for 10 minutes): it syncs at the idle pace until something happens
+    idle: bool = False
+    #: seconds between sync passes in force right now (None while not running)
+    poll_every_s: int | None = None
     #: blockers shown as "Setup needed": "no_active_workflow" | "no_repo" | "gh_missing" | "gh_auth" | "git_missing"
     needs_setup: list[str] = Field(default_factory=list)
     #: phase 6: `.mifal/context/profile.json` exists (the board's "Verify" banner renders with the board, no extra

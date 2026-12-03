@@ -141,6 +141,8 @@ export interface RepoSettings {
   local_tests?: 'everything' | 'near_change' | null
   /** null = inherit (3 days) */
   worktree_keep_days?: number | null
+  /** null = inherit (180 seconds) */
+  idle_poll_interval_s?: number | null
   /** issue #249: globs of shared files a change should draw attention to */
   shared_files?: string[]
   /** issue #255: globs of files whose change makes the test map select every test; empty = the defaults */

@@ -243,6 +243,14 @@ wait). Pause state persists in `settings.runtime_paused`.
 7. Cancel (API or `cancel` file): interrupt agents (SDK `interrupt()`), kill check process groups, mark running
    steps `cancelled`, run `cancelled` with error reason `cancelled`, labels → failed.
 
+**Idle polling** (issue #259, `Runtime.is_idle`): a repo is idle when no run is queued, running or waiting, no merge
+stage runs, no run has an open PR (mifal may still merge it) and nothing changed for 10 minutes. An idle repo syncs and
+runs its merge tick every `idle_poll_interval_s` (repo setting `runtime.idle_poll_interval_s`, default 180, 5 to 3600,
+Settings row "Idle poll interval"; the same value as `poll_interval_s` turns the feature off). It goes back to the normal
+pace at once when a run is created or starts, a pass sees a change, someone opens the board or presses "Sync now", or
+the API writes anything in the repo. `RuntimeStatus.idle` and `poll_every_s` say it, and the runtime pill shows "Idle:
+syncing every 3 min". The cost: on an idle repo, a `mifal:ready` label added on GitHub is seen up to 3 minutes later.
+
 **Worktree cleanup** (issue #226, `runtime/housekeeping.py`): besides the worktrees of merged or closed PRs, the cleanup
 pass removes a ticket's worktree when all of these hold: its latest run ended (succeeded, failed or cancelled) more than
 `worktree_keep_days` ago (repo setting `runtime.worktree_keep_days`, default 3, 0 to 365, Settings row "Keep idle
@@ -663,7 +671,7 @@ with dirty state; validation inline.
 | `MIFAL_FAKE=1` | fake GitHub (state in `.mifal/runtime/fake-github.json` unless `MIFAL_FAKE_GITHUB` set) + default fake agent script |
 | `MIFAL_FAKE_GITHUB=<path>` | FakeGitHub persisted at that JSON file (`FakeGitHubState`; PR conversation comments, e.g. feedback replies, are in `pr_comments`) |
 | `MIFAL_FAKE_AGENT=<path>` | FakeAgentRunner with that YAML script |
-| `MIFAL_POLL_INTERVAL_S` | overrides `poll_interval_s` for the engine only (tests use 1); reported as `RuntimeStatus.poll_interval_override_s` |
+| `MIFAL_POLL_INTERVAL_S` | overrides `poll_interval_s` and `idle_poll_interval_s` for the engine only (tests use 1); reported as `RuntimeStatus.poll_interval_override_s` |
 
 ## 16. Build ownership (swarm)
 

@@ -60,6 +60,7 @@ def effective_settings(global_: GlobalSettings, repo: RepoSettings, *, umbrellas
         repo=repo.repo,
         base_branch=repo.base_branch,
         poll_interval_s=global_.poll_interval_s,
+        idle_poll_interval_s=repo.idle_poll_interval_s if repo.idle_poll_interval_s is not None else 180,
         max_concurrent_checks=global_.max_concurrent_checks,
         max_concurrent=repo.max_concurrent if repo.max_concurrent is not None else DEFAULT_REPO_MAX_CONCURRENT,
         default_model=repo.default_model or global_.default_model,
@@ -89,7 +90,7 @@ def load_settings(project: Project, *, apply_env: bool = True) -> RuntimeSetting
     )
     override = poll_interval_override() if apply_env else None
     if override is not None:
-        s = s.model_copy(update={"poll_interval_s": override})
+        s = s.model_copy(update={"poll_interval_s": override, "idle_poll_interval_s": override})
     return s
 
 

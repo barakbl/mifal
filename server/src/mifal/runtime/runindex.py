@@ -333,6 +333,18 @@ class RunIndex:
         by = {status: n for status, n in rows}
         return by.get("running", 0), by.get("queued", 0)
 
+    def active_count(self) -> int:
+        """Runs that are queued, running or waiting (for an answer)."""
+        with Session(self.engine) as s:
+            return int(s.exec(
+                select(func.count()).select_from(RunRow).where(col(RunRow.status).in_(("queued", "running", "waiting")))
+            ).one())
+
+    def has_open_pr(self) -> bool:
+        """Some run's PR is open: mifal may still be waiting to merge it."""
+        with Session(self.engine) as s:
+            return s.exec(select(RunRow.ticket).where(RunRow.pr_state == "open").limit(1)).first() is not None
+
     def last_update(self) -> str | None:
         with Session(self.engine) as s:
             value = s.exec(select(func.max(RunRow.updated_at))).one()
