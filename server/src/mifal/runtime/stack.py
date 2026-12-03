@@ -339,9 +339,13 @@ class Stacker:
                 head = await asyncio.to_thread(git.rev_parse, f"origin/{blocker_branch}")
                 if head == old or (rec.ticket, head) in self._failed:
                     return False
-            self._working.add(rec.ticket)
+            mine = False
             try:
                 async with self._slot(rec):
+                    if rec.ticket in self._working:  # (no await before the guard is set: a slot wait is not "busy")
+                        return False
+                    self._working.add(rec.ticket)
+                    mine = True
                     wt = rt.paths.worktree(rec.ticket)
                     async with rt.git(holder):  # lock A: fetch, worktree, rebase
                         await asyncio.to_thread(git.fetch, blocker_branch)
@@ -383,7 +387,8 @@ class Stacker:
                         if new_head != local:
                             await asyncio.to_thread(git.push, wt, rec.branch, True)  # the lease: a push since the fetch wins
             finally:
-                self._working.discard(rec.ticket)
+                if mine:
+                    self._working.discard(rec.ticket)
         except _Conflict:
             await self._conflict_run(rec, conflicts, blocker_branch)  # (the git lock is free again)
             return False
@@ -432,11 +437,13 @@ class Stacker:
         wt = rt.paths.worktree(rec.ticket)
         holder = f"retarget of #{rec.ticket}"
         try:
-            if rec.ticket in self._working:
-                return False
-            self._working.add(rec.ticket)
+            mine = False
             try:
                 async with self._slot(rec):
+                    if rec.ticket in self._working:  # (no await before the guard is set: a slot wait is not "busy")
+                        return False
+                    self._working.add(rec.ticket)
+                    mine = True
                     tested = False
                     failure: str | None = None
                     async with rt.git(holder):  # lock A: fetch, worktree, rebase
@@ -490,7 +497,8 @@ class Stacker:
                             await asyncio.to_thread(git.push, wt, rec.branch, True)
                         new_base_sha = await asyncio.to_thread(git.merge_base, f"origin/{base}", "HEAD", wt)
             finally:
-                self._working.discard(rec.ticket)
+                if mine:
+                    self._working.discard(rec.ticket)
             if rec.pr is not None and pr_before is not None and pr_before.state == "open" and pr_before.base != base:
                 # after the push: a retargeted PR on a branch that still holds the blocker's commits would show them
                 await asyncio.to_thread(gh.update_pr_base, rec.pr.number, base)
