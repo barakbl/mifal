@@ -382,11 +382,12 @@ class LocalCi:
 
     async def ensure_published(self, job: Job) -> LocalResult | None:
         """For a commit that is on GitHub (the merge stage's head when no rebase happened): the full run, with `pending`
-        before and the result after. None when a finished `test` status is already there (nothing to run again)."""
+        before and the result after. None when a `success` `test` status is already there (nothing to run again).
+        A `failure` or `error` status is run again."""
         gh = self._gh
         if gh is not None:
             checks = await asyncio.to_thread(gh.list_checks, job.sha)
-            if any(c.name == CONTEXT and c.state != "pending" for c in checks):
+            if any(c.name == CONTEXT and c.state == "success" for c in checks):
                 return None
         await self.begin(job)
         try:

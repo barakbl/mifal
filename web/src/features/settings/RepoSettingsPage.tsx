@@ -311,11 +311,11 @@ function OverridesForm({ repo, summary, view, onRemove }: { repo: string; summar
 
           <SectionCard id="labels" title="Labels" description="How mifal treats label edits made on GitHub.">
             <LabelsLockedRow values={values} set={set} />
-            <LocalCiRow values={values} set={set} />
           </SectionCard>
 
-          <SectionCard id="tests" title="Tests" description="What the Run tests step runs on this machine.">
+          <SectionCard id="tests" title="Tests" description="What the Run tests step runs on this machine, and whether mifal acts as the CI.">
             <LocalTestsRow values={values} set={set} />
+            <LocalCiRow values={values} set={set} />
           </SectionCard>
 
           <EnvSection repo={repo} values={values} set={set} errors={errors} />
