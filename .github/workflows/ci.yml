@@ -10,6 +10,8 @@ on:
 permissions:
   contents: read
 
+# Where the jobs run: the repo variable CI_RUNS_ON, a JSON runner label or list. It is set to
+# ["self-hosted","mifal-mac"] (runners on the owner's Mac, docs/ci.md); unset, the jobs run on GitHub's ubuntu-latest.
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -17,7 +19,7 @@ concurrency:
 jobs:
   lint:
     name: lint
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -39,7 +41,7 @@ jobs:
   changes:
     # Which parts of the repo a pull request touches. Anything but a pull request runs everything.
     name: changes
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 5
     outputs:
       server: ${{ steps.filter.outputs.server }}
@@ -71,7 +73,7 @@ jobs:
     name: server (${{ matrix.shard }})
     needs: changes
     if: needs.changes.outputs.server == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -84,9 +86,12 @@ jobs:
           enable-cache: true
           cache-dependency-glob: server/uv.lock
       - name: Configure git identity
+        # In a file of this job's own, never the runner user's ~/.gitconfig: on a self-hosted runner that is a real
+        # person's identity.
         run: |
-          git config --global user.name "ci"
-          git config --global user.email "ci@example.invalid"
+          echo "GIT_CONFIG_GLOBAL=$RUNNER_TEMP/gitconfig" >> "$GITHUB_ENV"
+          git config --file "$RUNNER_TEMP/gitconfig" user.name "ci"
+          git config --file "$RUNNER_TEMP/gitconfig" user.email "ci@example.invalid"
       - name: Install server dependencies
         run: uv sync --frozen
         working-directory: server
@@ -127,7 +132,7 @@ jobs:
     name: web (${{ matrix.shard }})
     needs: changes
     if: needs.changes.outputs.web == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -152,7 +157,7 @@ jobs:
     name: test
     needs: [changes, server, web]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
