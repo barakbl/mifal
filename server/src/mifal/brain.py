@@ -52,7 +52,7 @@ This vault is compiled by the mifal librarian from raw sources (`raw/`, never ed
 ## Notes
 Every note starts with frontmatter: `type` (hub, how-to-run, gotcha, convention, decision, topic, note), `repos`
 (owner/name list), `sources` (raw entry ids it was compiled from), `verified` (date), `updated` (date), `team`
-(true = may be promoted to the repo's CLAUDE.md). Also `why` and `solves`: one or two plain sentences each for a
+(true = may be promoted to the repo's CLAUDE.md), `paths` (globs of the code the note applies to; leave out for a general note). Also `why` and `solves`: one or two plain sentences each for a
 human reviewer, with no internal jargon (no run ids, "raw entry", "frontmatter"). `why` says what went wrong or was
 confusing that led to the note. `solves` says what the note prevents or fixes for the reader. Link notes with `[[wikilinks]]` (the file name without `.md`).
 Never write secrets or values of environment variables.

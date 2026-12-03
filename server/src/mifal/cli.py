@@ -563,6 +563,36 @@ def brain_search(
         typer.echo(f"{hit.path}: {hit.title}\n    {hit.snippet}")
 
 
+@brain_app.command("scope-notes")
+def brain_scope_notes(
+    repo: Annotated[str, typer.Option("--repo", help="owner/name of the repo whose notes get `paths`.")],
+    repo_dir: Annotated[Optional[Path], typer.Option("--repo-dir", help="The repo checkout (default: the current folder).")] = None,
+    vault_dir: Annotated[Optional[str], typer.Option("--vault", help="The brain folder (default: the configured one).")] = None,
+    home: HomeOpt = None,
+) -> None:
+    """Give `paths` to the notes that cite code, on the pending branch (approve them like any librarian change)."""
+    from . import brain, brain_migration
+    from .config import Project
+
+    if vault_dir:
+        vault = brain.Vault(Path(vault_dir))
+    else:
+        setting = ""
+        try:
+            setting = load_global_settings(_open_home(home)).brain_dir
+        except Exception:  # noqa: BLE001 - no home yet: the env var or default decides
+            pass
+        vault = brain.Vault(brain.brain_dir(setting))
+    if not (vault.path / ".git").exists():
+        typer.echo(f"No brain at {vault.path} yet.", err=True)
+        raise typer.Exit(1)
+    project = Project(root=(repo_dir or Path.cwd()).resolve())
+    changed = brain_migration.scope_notes(project, vault, repo)
+    for rel in changed:
+        typer.echo(rel)
+    typer.echo(f"Scoped {len(changed)} note(s); approve them on the Knowledge page." if changed else "Nothing to scope.")
+
+
 @brain_app.command("rebuild-usage")
 def brain_rebuild_usage(
     repo_dir: Annotated[Optional[Path], typer.Option("--repo-dir", help="The repo checkout (default: the current folder).")] = None,

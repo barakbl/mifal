@@ -71,7 +71,7 @@ from ..schemas import (
     WorkflowEdge,
     WorkflowGraph,
 )
-from .. import brain, brain_index
+from .. import brain, brain_index, brain_pack
 from . import brain_usage, junit, librarian, local_tests, retro, targeted_tests
 from .depth import matches_paths, trace_depth
 from .depth import retry_note as retry_note_fn
@@ -311,6 +311,8 @@ class BrainShown:
     vault: str
     shown: list[str] = field(default_factory=list)
     inlined: list[str] = field(default_factory=list)
+    #: toggle `mifal-260-brain-pack`: the notes injected in full
+    injected: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -433,6 +435,7 @@ def _verdict_summary(v: VerdictOutput) -> str:
 
 
 FEATURE_BASE_COMPARE = "mifal-242-base-compare-tests"
+FEATURE_BRAIN_PACK = "mifal-260-brain-pack"
 
 
 class RunExecutor:
@@ -1504,13 +1507,35 @@ class RunExecutor:
         issue = self._issue
         return "\n".join([issue.title, issue.body, *(paths or [])] if issue is not None else list(paths or []))
 
-    def _brain_context(self, relevance: str = "") -> dict[str, str]:
+    def _brain_context(
+        self, relevance: str = "", *, role: str = "", files: list[str] | None = None, failure_text: str = "",
+    ) -> dict[str, Any]:
         """issue #19: the hub, note menu, vault path and repo for a brief; all empty without notes (docs/brain.md §5).
-        The menu is ranked by `relevance` (the issue text and the changed files)."""
+        The menu is ranked by `relevance` (the issue text and the changed files).
+
+        With toggle `mifal-260-brain-pack` on and a `role` (planner, coder, reviewer, repairer): a scoped pack of full
+        notes chosen by `files` (and by `failure_text` after a failed check) replaces the hub and the menu."""
         repo, vault = self._brain_repo(), self._brain_vault()
         empty = {"brain_hub": "", "brain_menu": "", "brain_vault": "", "brain_repo": ""}
         if repo is None or vault is None:
             return empty
+        if role and features.is_on(FEATURE_BRAIN_PACK, self.env.project.home):
+            try:
+                issue = self._issue
+                text = "\n".join([issue.title, issue.body]) if issue is not None else ""
+                use = None  # the reviewers of a round share one prompt (#214): no counters, which change while they run
+                if role != "reviewer":
+                    use = {nid: r.opened + r.cited for nid, r in brain_usage.counters(self.env.engine).items()}
+                pack = brain_pack.select(
+                    vault, repo, role, files or [], text, failure_text=failure_text, use=use,
+                    project_root=self.env.project.root,
+                )
+            except Exception as exc:  # noqa: BLE001 - the brain never fails a step
+                log.warning("brain pack failed: %s", exc)
+                return empty
+            if not pack.core and not pack.notes:
+                return empty
+            return {**empty, "brain_vault": str(vault.path), "brain_repo": repo, "brain_pack": pack}
         try:
             hub = brain.hub_for_repo(vault, repo)
             menu = brain_index.note_menu(vault, repo, relevance)
@@ -1522,15 +1547,31 @@ class RunExecutor:
 
     def _brain_shown(self, ctx: Mapping[str, Any], failure_notes: list[tuple[str, str]] | None = None) -> BrainShown | None:
         """What a prompt's brain section showed: the menu notes and the hub, and the notes inlined after a failure.
-        None when the prompt had no brain section."""
+        With a pack: the notes injected in full. None when the prompt had no brain section."""
         vault = str(ctx.get("brain_vault") or "")
         if not vault:
             return None
+        pack = ctx.get("brain_pack")
+        if pack is not None:
+            return BrainShown(vault=vault, shown=list(pack.ids), injected=list(pack.ids))
         shown = brain_usage.menu_ids(str(ctx.get("brain_menu") or ""))
         repo = str(ctx.get("brain_repo") or "")
         if ctx.get("brain_hub") and repo:
             shown.append(f"repos/{repo}/_hub")
         return BrainShown(vault=vault, shown=shown, inlined=[nid for nid, _ in failure_notes or []])
+
+    def _pack_files(self, role: str, stat_names: list[str], fix_round: bool) -> list[str]:
+        """The files a step touches, for the brain pack: the plan's for the Planner's and the first Coder step (the
+        issue text's paths when the plan has none), the diff's for fix rounds and reviewers."""
+        issue = self._issue
+        issue_paths = brain_pack.paths_in_text("\n".join([issue.title, issue.body]) if issue is not None else "")
+        if role == "planner":
+            return list(dict.fromkeys([*issue_paths, *stat_names]))
+        if role == "reviewer" or (role == "coder" and fix_round and stat_names):
+            return stat_names
+        planners = [s for s in self.record.steps if s.role == "planner" and s.node_type == "agent" and s.status == "succeeded"]
+        plan = self._planner_output(max(planners, key=lambda s: s.index)) if planners else None
+        return list(plan.files) if plan is not None and plan.files else issue_paths
 
     def _failure_notes(self, command: str, tail: str) -> list[tuple[str, str]]:
         """The notes that match a failed command and its output tail (up to 3, capped); [] on no match or no brain."""
@@ -1555,6 +1596,17 @@ class RunExecutor:
         return self._failure_notes(
             str(res.details.get("command") or ""), str(res.details.get("output_tail") or parent.summary or "")
         )
+
+    def _failed_check_text(self, parent: StepRecord) -> str:
+        """The output tail (else the summary) of the failed check `parent`: what the brain pack matches a failure on."""
+        r = self.record
+        try:
+            res = CheckRunResult.model_validate_json(
+                (self.paths.step_dir(r.ticket, r.seq, parent.id) / RESULT_JSON).read_text(encoding="utf-8")
+            )
+            return str(res.details.get("output_tail") or parent.summary or "")
+        except (OSError, ValueError):
+            return parent.summary or ""
 
     def _brain_read_dirs(self) -> list[Path]:
         """docs/brain.md §5: only this repo's brain folder, topics/ and index.md, read-only."""
@@ -1867,7 +1919,9 @@ class RunExecutor:
     ) -> None:
         """Write the step's `brain.json` and add it to the note counters (docs/brain.md §11). Never fails a step."""
         try:
-            data = brain_usage.build(Path(shown.vault), step_dir / TRACE_JSONL, text, shown.shown, shown.inlined)
+            data = brain_usage.build(
+                Path(shown.vault), step_dir / TRACE_JSONL, text, shown.shown, shown.inlined, shown.injected,
+            )
             self.redactor.write_text(step_dir / BRAIN_JSON, json.dumps(data, indent=1))
             if agent is None:
                 step.files.brain = BRAIN_JSON
@@ -2057,16 +2111,23 @@ class RunExecutor:
         if stat is None and (role == "reviewer" or (role == "coder" and reason)):
             stat = await self._diff_stat()
         branch_stat = stat if stat is not None else (await self._diff_stat() if role in ("planner", "coder") else None)
-        brain_ctx: dict[str, Any] = self._brain_context(self._relevance_text([n for n, _, _ in stat or []]))
+        parent = next((s for s in self.record.steps if step.parents and s.id == step.parents[0]), None)
+        after_failed_check = (
+            role == "coder" and bool(reason) and parent is not None and parent.node_type == "check" and parent.outcome == "fail"
+        )
+        stat_names = [n for n, _, _ in stat or []]
+        pack_on = features.is_on(FEATURE_BRAIN_PACK, env.project.home)
+        brain_ctx: dict[str, Any] = (
+            self._brain_context(
+                self._relevance_text(stat_names), role=role, files=self._pack_files(role, stat_names, bool(reason)),
+                failure_text=self._failed_check_text(parent) if after_failed_check and parent is not None else "",
+            ) if pack_on and role in ("planner", "coder", "reviewer")
+            else self._brain_context(self._relevance_text(stat_names))
+        )
         curl = role == "reviewer" and node.allow_curl  # read-only web access, honoured only for reviewers
         tools = tools_for(role, meta, allow_curl=curl, brain=bool(brain_ctx["brain_vault"]))
         brain_ctx["brain_search"] = bool(brain_ctx["brain_vault"]) and can_search(tools)
-        parent = next((s for s in self.record.steps if step.parents and s.id == step.parents[0]), None)
-        failure_notes = (
-            self._failed_check_notes(parent)
-            if role == "coder" and reason and parent is not None and parent.node_type == "check" and parent.outcome == "fail"
-            else []
-        )
+        failure_notes = self._failed_check_notes(parent) if after_failed_check and parent is not None and not pack_on else []
         plan_ctx = self._plan_context(role)
         if planner:
             plan_ctx["toggle_unavailable"] = await self._toggle_block_reason()
@@ -2742,7 +2803,11 @@ class RunExecutor:
             project=env.project, run=r, target=target, name="Worktree setup" if target == SETUP_TARGET else (
                 failed.node_name if failed else target), reason=reason, output_tail=tail, profile=prof,
             allowed_env=sorted(self._allowed), worktree=self.worktree, issue=self._issue, seen=seen,
-            **self._brain_context(self._relevance_text()),
+            **self._brain_context(
+                self._relevance_text(), role="repairer",
+                files=list(dict.fromkeys([*brain_pack.paths_in_text(tail), *self._pack_files("planner", [], False)])),
+                failure_text=tail,
+            ),
         )
         if target == SETUP_TARGET:
             ctx.command = prof.install.command if prof is not None and prof.install is not None else ""
@@ -2774,7 +2839,8 @@ class RunExecutor:
             ctx.other_env = sorted(c.name for c in envvars.env_candidates(env.project) if c.in_dotenv and not c.allowed)
         except Exception:  # noqa: BLE001
             pass
-        ctx.failure_notes = self._failure_notes(ctx.command, tail)
+        if ctx.brain_pack is None:  # with a pack the failure picks the notes (toggle `mifal-260-brain-pack`)
+            ctx.failure_notes = self._failure_notes(ctx.command, tail)
         return ctx
 
     async def _run_repair(

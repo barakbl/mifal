@@ -44,6 +44,7 @@ FEATURES: list[Feature] = [
     Feature("mifal-157-followups-chat", "A chat panel and the \"Top 5 worth doing\" skill on Follow-ups", 157, 163),
     Feature("mifal-167-umbrellas", "Umbrella issues: Tracking state, ticked checklists, automatic close", 167, 170),
     Feature("mifal-242-base-compare-tests", "Test checks fail only on tests that pass on the base branch", 242),
+    Feature("mifal-260-brain-pack", "Brain prompt section: a scoped pack of notes in place of the hub and the menu", 260),
 ]
 
 #: the settings these toggles replaced (setting key -> toggle name); `migrate_settings` moves them once
