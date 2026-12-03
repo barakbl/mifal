@@ -259,6 +259,11 @@ yet started (join arrivals are re-queued the same way). Retry counters are repla
 $5 cost and 2 h wall clock. The per-step SDK `max_budget_usd` = remaining run budget. Limit hits produce
 `error.reason = "limit:agent_timeout" | "limit:agent_turns" | "limit:check_timeout" | "limit:run_cost" | "limit:run_duration"`.
 
+**`git` processes** (#257): `GitCli.count` / `GitCli.counts` count the processes it starts (the brain's `Vault.git_calls`
+does the same). A step records the number it saw in `git_calls`, the run record keeps the total, and the server log has
+one line per run. The origin repo and the git identity are cached per `.git/config` stamp, and a step's diff is read once
+per HEAD (`_DiffSnap`); `tests/test_git_ceiling.py` fails when a simple fake run starts more than a fixed number.
+
 ### Issue changes during a run
 
 The brief's issue section comes from the snapshot (`issue.json`) taken when the run starts. A person can edit the

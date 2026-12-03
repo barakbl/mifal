@@ -6,6 +6,8 @@ import os
 import re
 import shutil
 import subprocess
+import threading
+from collections import Counter
 from pathlib import Path
 
 from ..runtime.ports import GitError
@@ -65,11 +67,20 @@ class GitCli:
         self._root = root
         self._git = git
         self._timeout = timeout_s
+        # one GitCli per `repo` setting (runtime/build.py), so these caches die with a change of the setting
+        self._origin: tuple[object, str | None] | None = None  # (config stamp, origin repo)
+        self._identity: dict[Path, tuple[object, bool]] = {}  # per worktree: (config stamp, user.name and user.email set)
+        self._count_lock = threading.Lock()
+        self.count = 0  # the `git` processes this instance started (docs/phase2.md §5)
+        self.counts: Counter[str] = Counter()  # the same, by git subcommand
 
     # ------------------------------------------------------------------ transport
 
     def _run(self, args: list[str], cwd: Path | None = None, check: bool = True,
              identity: bool = False) -> subprocess.CompletedProcess[str]:
+        with self._count_lock:
+            self.count += 1
+            self.counts[next((a for a in args if not a.startswith("-") and "=" not in a), "?")] += 1
         cmd = [self._git, *(_MIFAL_IDENTITY if identity and not self._has_identity(cwd) else []), *args]
         try:
             proc = subprocess.run(cmd, cwd=cwd or self._root, capture_output=True, text=True, timeout=self._timeout,
@@ -87,11 +98,30 @@ class GitCli:
     def _env() -> dict[str, str]:
         return {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
 
+    def _config_stamp(self) -> object:
+        """Changes when the repository's config file does (`git remote set-url`, `git config user.name`): what the
+        caches below are keyed by, so they never outlive the setting they describe. None when it cannot be read."""
+        try:
+            st = (self._root / ".git" / "config").stat()
+        except OSError:
+            return None
+        return (st.st_mtime_ns, st.st_size)
+
     def _has_identity(self, cwd: Path | None) -> bool:
-        for key in ("user.name", "user.email"):
-            if not self._run(["config", "--get", key], cwd=cwd, check=False).stdout.strip():
-                return False
-        return True
+        """user.name and user.email are both set. Read once per worktree: it does not change inside a run."""
+        key = (cwd or self._root).absolute()
+        stamp = self._config_stamp()
+        hit = self._identity.get(key)
+        if hit is not None and stamp is not None and hit[0] == stamp:
+            return hit[1]
+        out = self._run(["config", "--get-regexp", r"^user\.(name|email)$"], cwd=cwd, check=False).stdout
+        last: dict[str, str] = {}  # the last value of a key wins, as with `config --get`
+        for ln in out.splitlines():
+            name, _, value = ln.partition(" ")
+            last[name] = value.strip()
+        found = bool(last.get("user.name") and last.get("user.email"))
+        self._identity[key] = (stamp, found)
+        return found
 
     def _out(self, args: list[str], cwd: Path | None = None) -> str:
         return self._run(args, cwd=cwd).stdout
@@ -99,8 +129,13 @@ class GitCli:
     # ------------------------------------------------------------------ Git protocol
 
     def origin_repo(self) -> str | None:
+        stamp = self._config_stamp()
+        if self._origin is not None and stamp is not None and self._origin[0] == stamp:
+            return self._origin[1]
         proc = self._run(["remote", "get-url", "origin"], check=False)
-        return parse_github_remote(proc.stdout) if proc.returncode == 0 else None
+        repo = parse_github_remote(proc.stdout) if proc.returncode == 0 else None
+        self._origin = (stamp, repo)
+        return repo
 
     def fetch(self, branch: str) -> None:
         self._run(["fetch", "origin", branch])
@@ -329,9 +364,10 @@ class GitCli:
         self._run(["add", "-A"], cwd=worktree)
         # a merge the Coder resolved in favour of its own side stages nothing, but it must still be concluded: the
         # merge commit is what puts the other branch's head into this one
-        merging = self._run(["rev-parse", "-q", "--verify", "MERGE_HEAD"], cwd=worktree, check=False).returncode == 0
-        if not merging and self._run(["diff", "--cached", "--quiet"], cwd=worktree, check=False).returncode == 0:
-            return None
+        if self._run(["diff", "--cached", "--quiet"], cwd=worktree, check=False).returncode == 0:
+            merging = self._run(["rev-parse", "-q", "--verify", "MERGE_HEAD"], cwd=worktree, check=False).returncode == 0
+            if not merging:
+                return None
         self._run(["commit", "--allow-empty", "-m", message], cwd=worktree, identity=True)
         return self.rev_parse("HEAD", cwd=worktree)
 
@@ -388,9 +424,10 @@ class GitCli:
         return self._out(["diff", "--no-color", "--no-ext-diff", f"{base}..{head}", "--", *paths], cwd=worktree)
 
     def has_diff(self, worktree: Path, base: str) -> bool:
-        if self.rev_parse("HEAD", cwd=worktree) == self.rev_parse(base, cwd=worktree):
-            return False
-        return self._run(["diff", "--quiet", base, "HEAD"], cwd=worktree, check=False).returncode != 0
+        proc = self._run(["diff", "--quiet", base, "HEAD"], cwd=worktree, check=False)  # same commit: no diff
+        if proc.returncode in (0, 1):
+            return proc.returncode == 1
+        raise GitError(f"`git diff --quiet {base} HEAD` failed ({proc.returncode}): {proc.stderr.strip()[-300:]}")
 
     def push(self, worktree: Path, branch: str, force_with_lease: bool = True) -> None:
         args = ["push", "-u", "origin", branch]

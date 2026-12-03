@@ -356,3 +356,72 @@ def test_worktree_changes_lists_committed_staged_unstaged_new_and_deleted_files(
     assert git.worktree_changes(project, base) == [
         "README.md", "committed.txt", "gone.txt", "new dir/untracked.txt", "staged.txt",
     ]
+
+
+# ---------------------------------------------------------------------- process counter and caches (issue #257)
+
+
+def test_origin_repo_is_read_once_until_the_config_changes(repo):
+    git, project, _ = repo
+    sh(project, "remote", "set-url", "origin", "git@github.com:acme/widgets.git")
+    before = git.count
+    assert [git.origin_repo() for _ in range(4)] == ["acme/widgets"] * 4
+    assert git.count - before == 1 and git.counts["remote"] == 1
+    sh(project, "remote", "set-url", "origin", "git@github.com:acme/other.git")  # a person changes it
+    assert git.origin_repo() == "acme/other" and git.count - before == 2
+    assert GitCli(project).origin_repo() == "acme/other"  # a new GitCli (a new `repo` setting) reads it afresh
+
+
+def test_identity_is_checked_once_per_worktree(repo):
+    git, project, _ = repo
+    git.ensure_worktree(wt_path(project), "mifal/issue-7", "origin/main")
+    other = project / ".mifal" / "runtime" / "8" / "worktree"
+    git.ensure_worktree(other, "mifal/issue-8", "origin/main")
+    for wt in (wt_path(project), other):
+        (wt / "a.txt").write_text("x\n")
+        git.commit_all(wt, "one")
+        (wt / "b.txt").write_text("y\n")
+        git.commit_all(wt, "two")
+    assert git.counts["config"] == 2  # not one per commit; one per worktree
+    assert len(sh(wt_path(project), "log", "--oneline").splitlines()) == 3
+
+
+def test_identity_check_sees_a_changed_config(repo):
+    git, project, _ = repo
+    wt = wt_path(project)
+    git.ensure_worktree(wt, "mifal/issue-7", "origin/main")
+    sh(project, "config", "user.name", "")  # no identity: mifal supplies its own
+    sh(project, "config", "user.email", "")
+    (wt / "a.txt").write_text("x\n")
+    git.commit_all(wt, "one")
+    assert sh(wt, "log", "-1", "--format=%an") == "mifal"
+    sh(project, "config", "user.name", "Person")
+    sh(project, "config", "user.email", "p@example.com")
+    (wt / "b.txt").write_text("y\n")
+    git.commit_all(wt, "two")
+    assert sh(wt, "log", "-1", "--format=%an") == "Person"
+
+
+def test_has_diff_is_one_process_and_sees_outside_commits(repo):
+    git, project, _ = repo
+    wt = wt_path(project)
+    git.ensure_worktree(wt, "mifal/issue-7", "origin/main")
+    base = git.rev_parse("origin/main")
+    before = git.count
+    assert git.has_diff(wt, base) is False
+    assert git.count - before == 1
+    (wt / "new.txt").write_text("x\n")
+    sh(wt, "add", "-A")
+    sh(wt, "commit", "-qm", "outside mifal")
+    assert git.has_diff(wt, base) is True and git.diff_stat(wt, base) == [("new.txt", 1, 0)]
+    with pytest.raises(GitError):
+        git.has_diff(wt, "no-such-ref")
+
+
+def test_commit_all_without_changes_is_two_processes_and_still_concludes_a_merge(repo):
+    git, project, _ = repo
+    wt = wt_path(project)
+    git.ensure_worktree(wt, "mifal/issue-7", "origin/main")
+    before = git.count
+    assert git.commit_all(wt, "nothing") is None
+    assert git.count - before == 3  # add, diff --cached, MERGE_HEAD

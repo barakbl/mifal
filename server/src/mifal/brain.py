@@ -138,16 +138,30 @@ def _runs_of(value: object) -> int:
 _COUNTS_CACHE: dict[tuple[str, str | None], tuple[tuple[object, ...], tuple[int, int]]] = {}
 
 
+def _split_patch(patch: str) -> dict[str, str]:
+    """A `git diff` split per file, keyed by path. Only plain `a/<path> b/<path>` headers are keyed (a quoted or
+    renamed path is read with its own `git diff`)."""
+    out: dict[str, str] = {}
+    for chunk in re.split(r"(?m)^(?=diff --git )", patch):
+        m = re.match(r"diff --git a/(.+) b/\1\n", chunk)
+        if m:
+            out[m.group(1)] = chunk
+    return out
+
+
 class Vault:
     """The brain folder. Every mutating method takes the vault's lock and refuses a non-temporary folder in tests."""
 
     def __init__(self, path: Path) -> None:
         self.path = path.expanduser()
         self.lock = lock_for(self.path)
+        self.git_calls = 0  # the `git` processes this Vault started (issue #257)
+        self._has_head = False  # `ensure` saw a commit here: a vault never loses its first commit
 
     # ---- git ---------------------------------------------------------------------------------
 
     def git(self, *args: str, cwd: Path | None = None, check: bool = True) -> str:
+        self.git_calls += 1
         env = {
             **os.environ, "GIT_AUTHOR_NAME": "mifal librarian", "GIT_AUTHOR_EMAIL": "mifal@localhost",
             "GIT_COMMITTER_NAME": "mifal librarian", "GIT_COMMITTER_EMAIL": "mifal@localhost",
@@ -184,8 +198,9 @@ class Vault:
                     (self.path / name).write_text(text, encoding="utf-8")
             for d in ("raw/runs", "raw/sessions", "raw/feedback", "topics", "repos"):
                 (self.path / d).mkdir(parents=True, exist_ok=True)
-            if not self.git("rev-parse", "--verify", "-q", "HEAD", check=False).strip():
+            if not self._has_head and not self.git("rev-parse", "--verify", "-q", "HEAD", check=False).strip():
                 self._commit_all("Initialize the brain")
+            self._has_head = True
             return self
 
     def repo_dir(self, repo: str) -> Path:
@@ -459,6 +474,7 @@ class Vault:
                 return BrainPending()
             rng = f"{MAIN}...{PENDING}"
             names = self.git("diff", "--name-status", "--no-renames", rng)
+            patches = _split_patch(self.git("diff", "--no-renames", rng))  # one process for every note's diff
             notes: list[BrainPendingNote] = []
             for line in names.splitlines():
                 status, _, rel = line.partition("\t")
@@ -473,7 +489,7 @@ class Vault:
                     team=bool(meta.get("team")), why=_explain(meta.get("why")), solves=_explain(meta.get("solves")),
                     trigger=_explain(meta.get("trigger"))[:20], evidence=_evidence_list(meta.get("evidence")),
                     runs=_runs_of(meta.get("runs")),
-                    diff=self.git("diff", rng, "--", rel)[:60_000], body_md=body[:60_000],
+                    diff=(patches[rel] if rel in patches else self.git("diff", rng, "--", rel))[:60_000], body_md=body[:60_000],
                 ))
             notes.sort(key=lambda n: (n.type != "hub", n.path))
             if not notes:
