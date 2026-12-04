@@ -182,7 +182,9 @@ def test_eifo_174_without_a_fix_asks_and_retry_reruns_the_check(tmp_path):
         await h.rt.run_until_idle(60)
         rec = h.record(n)
         assert rec.status == "succeeded", rec.error
-        assert steps(rec, "Run tests")[-1].status == "succeeded" and len(steps(rec, "Coder")) == 1
+        assert steps(rec, "Run tests")[-1].status == "succeeded"
+        # #370: the note goes to the Coder (a second round), then the check runs again
+        assert len(steps(rec, "Coder")) == 2
         assert "mifal:needs-input" not in h.gh.labels_of(n)
         await h.rt.stop()
 
