@@ -16,7 +16,7 @@ const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 function insp(over: Partial<PathInspection> = {}): PathInspection {
   return {
     input: '~/dev/bblog', path: '/Users/me/dev/bblog', exists: true, is_dir: true, is_git: true, git_root: '/Users/me/dev/bblog',
-    github: 'me/bblog', suggested_id: 'bblog', suggested_name: 'bblog', has_mifal: false, legacy_install: false, conflict: null,
+    github: 'me/bblog', suggested_id: 'bblog', suggested_name: 'bblog', has_mifal: false, conflict: null,
     error: null, ...over,
   }
 }
@@ -109,14 +109,13 @@ describe('AddRepoDialog', () => {
     await waitFor(() => expect(screen.queryByTestId('path-suggestions')).toBeNull())
   })
 
-  it('shows notes for existing and legacy data, a missing GitHub remote, and server errors inline', async () => {
-    m.inspectPath.mockResolvedValue(insp({ github: null, has_mifal: true, legacy_install: true }))
+  it('shows notes for existing data, a missing GitHub remote, and server errors inline', async () => {
+    m.inspectPath.mockResolvedValue(insp({ github: null, has_mifal: true }))
     m.addRepo.mockRejectedValue(new HttpError(409, 'Path already registered as blog'))
     renderApp(<AddRepoDialog />)
     await userEvent.type(await screen.findByTestId('add-repo-path'), '/x')
     expect(await screen.findByTestId('inspect-no-github')).toHaveTextContent('connect it later')
     expect(screen.getByTestId('inspect-has-mifal')).toHaveTextContent('Existing mifal data will be kept')
-    expect(screen.getByTestId('inspect-legacy')).toHaveTextContent('old per-repo install will be cleaned up')
     await userEvent.click(screen.getByTestId('add-repo-explore'))
     await userEvent.click(screen.getByTestId('add-repo-submit'))
     expect(await screen.findByTestId('add-repo-error')).toHaveTextContent('already registered')

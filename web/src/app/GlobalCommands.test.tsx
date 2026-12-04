@@ -63,7 +63,7 @@ describe('GlobalCommands', () => {
     expect(useCommandStore.getState().commands['repos.switch.other'].title).toBe('Switch to Other repo')
   })
 
-  it('outside a repo: no board/factory/runtime commands', async () => {
+  it('outside a repo: no board/workflow/runtime commands', async () => {
     setup('/')
     await waitFor(() => expect(ids()).toContain('repos.switch.test'))
     expect(ids()).toContain('repos.switch.other')

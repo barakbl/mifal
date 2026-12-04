@@ -1,5 +1,8 @@
 # mifal — Phase 1: Factory Graph Editor
 
+> **History.** This is the phase-1 spec as it was built. The `/api/factories` routes, `factories/<name>/factory.yaml`
+> and the factories pages below no longer exist: factories became workflows (docs/workflows.md, docs/history.md).
+
 > mifal is a factory that builds and manages AI factories. Phase 1 delivers a **polished, production-quality**
 > graph editor (not a POC) for creating, editing and saving factories, plus the minimal FastAPI + SQLite
 > backend behind it. Desktop **and** mobile are first-class.

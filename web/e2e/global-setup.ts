@@ -42,8 +42,6 @@ export const ETA = repoDef('eta', 'vandelay', 'eta-svc')
 export const THETA = repoDef('theta', 'umbrella', 'prod-svc')
 /** stacked-umbrella.spec.ts creates and registers it itself (like theta): an umbrella (#1) with a three-ticket chain (#2-#4). */
 export const IOTA = repoDef('iota', 'stackco', 'stacks')
-/** Phase-3 install (`.mifal/factories/…` + an active_factory setting), registered at startup to test the migration. */
-export const LEGACY = repoDef('legacy', 'oldco', 'relics')
 export const E2E_FAKE_GITHUB = ALPHA.fakeGithub
 
 /**
@@ -237,28 +235,6 @@ v.update({'created_at':now,'note':'Created by the e2e setup'})
 (d/'versions'/'v1.yaml').write_text(yaml.safe_dump(v,sort_keys=False))`,
     ALPHA.dir,
   )
-
-  // The phase-3 fixture: two factories (one with an unsaved draft) and "Legacy Dev" as the active one, written before
-  // the repo is registered so `repo add` migrates it.
-  makeRepo(LEGACY, '# relics\n\nA phase-3 install (factories/).\n', true)
-  seedFakeGithub(LEGACY, BETA_TITLES)
-  py(
-    `import sys,yaml,pathlib,shutil,sqlite3
-legacy=pathlib.Path(sys.argv[1]); alpha=pathlib.Path(sys.argv[2])
-m=legacy/'.mifal'; (m/'factories').mkdir(parents=True)
-shutil.copytree(alpha/'.mifal'/'agents', m/'agents'); shutil.copytree(alpha/'.mifal'/'checks', m/'checks')
-g=yaml.safe_load((alpha/'.mifal'/'workflows'/'default'/'versions'/'v1.yaml').read_text())['graph']
-for name,desc in (('Legacy Dev','The factory this repo used before workflows'),('Spare','An inactive spare factory')):
-    d=m/'factories'/name; d.mkdir()
-    (d/'factory.yaml').write_text(yaml.safe_dump({'name':name,'description':desc,**g},sort_keys=False))
-draft=dict(g); draft['nodes']=g['nodes'][:-1]; draft['edges']=[e for e in g['edges'] if e['target']!=g['nodes'][-1]['id']]
-(m/'factories'/'Legacy Dev'/'.draft.yaml').write_text(yaml.safe_dump({'name':'Legacy Dev','description':'draft',**draft},sort_keys=False))
-c=sqlite3.connect(m/'mifal.db'); c.execute('CREATE TABLE IF NOT EXISTS settings ("key" VARCHAR NOT NULL, value_json VARCHAR NOT NULL, PRIMARY KEY ("key"))')
-c.execute("INSERT OR REPLACE INTO settings(key, value_json) VALUES('active_factory', '\\"Legacy Dev\\"')"); c.commit()`,
-    LEGACY.dir,
-    ALPHA.dir,
-  )
-  addRepo(LEGACY)
 
   // phase 6: zeta and eta. The generic test check (run-tests.sh, source "generic" as in eifo#174) runs the failing
   // shim; lint passes. Each repo's brain starts with a pending diff of three notes (a gotcha, a team convention, a decision).

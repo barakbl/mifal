@@ -35,8 +35,6 @@ def test_repo_add_registers_and_seeds(tmp_path):
     assert "Added repo bblog" in result.output and str(root) in result.output
     assert (root / ".mifal" / "workflows" / "default" / "workflow.yaml").is_file()
     assert (root / ".mifal" / "workflows" / "default" / "versions" / "v1.yaml").is_file()
-    assert not (root / ".mifal" / "factories").exists()
-    assert not (root / ".mifal" / ".core").exists() and not (root / ".mifal" / "mifal").exists()
     listed = runner.invoke(app, ["repo", "list"])
     assert listed.exit_code == 0
     assert "bblog" in listed.output and "ok" in listed.output and str(root) in listed.output
@@ -79,17 +77,6 @@ def test_repo_add_duplicate_path_names_existing(tmp_path):
     result = runner.invoke(app, ["repo", "add", str(root), "--id", "second", "--no-explore"])
     assert result.exit_code == 1 and "first" in result.output
 
-
-def test_repo_add_prints_migration_notes(tmp_path):
-    root = make_git_repo(tmp_path / "old")
-    core = root / ".mifal" / ".core"
-    core.mkdir(parents=True)
-    (core / "x").write_text("x")
-    (root / ".mifal" / "mifal").write_text("#!/bin/sh\n")
-    result = runner.invoke(app, ["repo", "add", str(root), "--no-explore"])
-    assert result.exit_code == 0, result.output
-    assert "  - " in result.output  # notes from AddRepoResult
-    assert not core.exists() and not (root / ".mifal" / "mifal").exists()
 
 
 def test_repo_rename_and_remove(tmp_path):

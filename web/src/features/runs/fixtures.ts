@@ -10,7 +10,7 @@ export const at = (sec: number) => new Date(T0 + sec * 1000).toISOString()
 const node = (id: string, type: string, name: string, extra: object = {}) =>
   ({ id, type, name, position: { x: 0, y: 0 }, ...extra }) as WorkflowGraph['nodes'][number]
 
-export const factory: WorkflowGraph = {
+export const defaultGraph: WorkflowGraph = {
   schema_version: 1,
   nodes: [
     node('start', 'start', 'Start', { trigger_label: 'mifal:ready' }),
@@ -67,7 +67,7 @@ interface StepSpec {
 }
 
 function mkStep(i: number, s: StepSpec): StepRecord {
-  const n = factory.nodes.find((x) => x.id === s.node)!
+  const n = defaultGraph.nodes.find((x) => x.id === s.node)!
   const slug = n.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')
   const id = `${String(i).padStart(2, '0')}-${slug}`
   const running = s.end == null
@@ -93,7 +93,7 @@ function mkStep(i: number, s: StepSpec): StepRecord {
   }
 }
 
-/** A default-factory run, 13 steps, two retry loops, four parallel reviewers, the last coder step running. */
+/** A default-workflow run, 13 steps, two retry loops, four parallel reviewers, the last coder step running. */
 export function buildSteps(): StepRecord[] {
   const g = 'g-reviews'
   const specs: StepSpec[] = [
@@ -119,15 +119,15 @@ export function buildSteps(): StepRecord[] {
   for (const i of [8, 9, 10, 11]) steps[i - 1].parents = [idOf(7)]
   steps[11].parents = [idOf(8), idOf(9), idOf(10), idOf(11)]
   steps[12].parents = [idOf(12)]
-  // the factory fixture only declares a few edges; add the rest for the outcome chips
+  // the default graph fixture only declares a few edges; add the rest for the outcome chips
   return steps
 }
 
 export function buildRun(over: Partial<RunRecord> = {}, steps: StepRecord[] = buildSteps()): RunDetail {
   const f: WorkflowGraph = {
-    ...factory,
+    ...defaultGraph,
     edges: [
-      ...factory.edges,
+      ...defaultGraph.edges,
       { id: 'e7', source: 'lint', target: 'r-sec', outcome: 'pass', label: null, max_retries: null },
       { id: 'e8', source: 'lint', target: 'r-arch', outcome: 'pass', label: null, max_retries: null },
       { id: 'e9', source: 'lint', target: 'r-test', outcome: 'pass', label: null, max_retries: null },

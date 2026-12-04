@@ -94,7 +94,7 @@ function childrenOf(step: StepRecord, steps: StepRecord[]): StepRecord[] {
   return steps.filter((s) => s.index > step.index && (s.parents.includes(step.id) || s.parents.includes(step.node_id)))
 }
 
-export function outcomeChip(step: StepRecord, steps: StepRecord[], factory: WorkflowGraph | null): OutcomeChip | null {
+export function outcomeChip(step: StepRecord, steps: StepRecord[], graph: WorkflowGraph | null): OutcomeChip | null {
   if (!step.outcome || step.node_type === 'start' || step.node_type === 'end') return null
   if (step.status === 'running' || step.status === 'pending') return null
   const tone: OutcomeChip['tone'] = step.outcome === 'pass' || step.outcome === 'fail' ? step.outcome : 'done'
@@ -105,7 +105,7 @@ export function outcomeChip(step: StepRecord, steps: StepRecord[], factory: Work
   if (first) {
     text += ` → ${first.node_name}`
     if (kids.length > 1) text += ` +${kids.length - 1}`
-    const edge: WorkflowEdge | undefined = factory?.edges.find((e) => e.id === first.via_edge)
+    const edge: WorkflowEdge | undefined = graph?.edges.find((e) => e.id === first.via_edge)
     if (edge?.max_retries != null) {
       const n = steps.filter((s) => s.via_edge === edge.id && s.index <= first.index).length
       text += ` (${n}/${edge.max_retries})`
@@ -238,8 +238,8 @@ function nodeState(latest: StepRecord | undefined): ChipState {
 /** Detours a run may never take (research rounds, user reviews): shown in the strip only once the run reached them. */
 const DETOURS = new Set<StepNodeType>(['research', 'review'])
 
-export function buildFlow(columns: BoardColumn[], steps: StepRecord[], factory: WorkflowGraph | null): FlowColumn[] {
-  const nodeById = new Map<string, WorkflowNode>((factory?.nodes ?? []).map((n) => [n.id, n]))
+export function buildFlow(columns: BoardColumn[], steps: StepRecord[], graph: WorkflowGraph | null): FlowColumn[] {
+  const nodeById = new Map<string, WorkflowNode>((graph?.nodes ?? []).map((n) => [n.id, n]))
   const latest = new Map<string, StepRecord>()
   // a Repair step shares its check's node id but is not the check: it must not shadow the check's state
   for (const s of steps) if (s.node_type !== 'repair') latest.set(s.node_id, s)

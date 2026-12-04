@@ -64,7 +64,7 @@ _SKIP_DIRS = {".git", "node_modules", ".venv", ".mifal", "__pycache__", ".pytest
 _TREE_MAX_ENTRIES = 160
 _README_BYTES = 3 * 1024
 
-# check kinds in factory order; build is written but not wired into the draft
+# check kinds in workflow order; build is written but not wired into the draft
 _CHAIN_KINDS = ("test", "lint", "typecheck")
 _ENV_VAR = {"test": "MIFAL_TEST_CMD", "lint": "MIFAL_LINT_CMD", "typecheck": "MIFAL_TYPECHECK_CMD",
             "build": "MIFAL_BUILD_CMD"}

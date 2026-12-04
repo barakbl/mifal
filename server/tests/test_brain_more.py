@@ -10,14 +10,12 @@ from types import SimpleNamespace
 import pytest
 from typer.testing import CliRunner
 
-from mifal import brain, brain_index, brain_migration
-from mifal import claude_memory as cm
+from mifal import brain, brain_index
 from mifal.brain import Vault
 from mifal.cli import app
-from mifal.config import load_project
 from mifal.runtime import engine as engine_mod
 from mifal.runtime import librarian
-from mifal.schemas import BrainApproveRequest, RepoProfile, VerifiedCommand
+from mifal.schemas import BrainApproveRequest, RepoProfile
 
 A, B = "acme/app", "globex/gadgets"
 
@@ -71,40 +69,6 @@ def test_scoped_approve_keeps_other_repos_deletions(vault: Vault) -> None:
     vault.approve(BrainApproveRequest(accepted=[a1]), A)
     assert (vault.path / f"{b1}.md").exists()  # B's deletion is still pending
     assert [(n.id, n.change) for n in vault.pending(B).notes] == [(b1, "deleted")]
-
-
-def test_migration_is_idempotent_and_never_touches_user_notes(vault: Vault, tmp_path: Path) -> None:
-    project = load_project(tmp_path / "proj")
-    memdir = cm.memory_dir(project.root)
-    memdir.mkdir(parents=True)
-    (memdir / "mifal-deploys.md").write_text("---\nname: deploys\ntype: reference\n---\nDeploy from staging.\n", encoding="utf-8")
-    mine = memdir / "my-own-note.md"
-    mine.write_text("mine\n", encoding="utf-8")
-    (memdir / "MEMORY.md").write_text("- [mine](my-own-note.md) — keep\n", encoding="utf-8")
-
-    changes = brain_migration.migrate_brain(project, vault, A)
-    assert any("memory note" in c for c in changes)
-    assert {e.kind for e in vault.list_raw()} >= {"memory"}
-    index = (memdir / "MEMORY.md").read_text(encoding="utf-8")
-    assert "- [mine](my-own-note.md) — keep" in index and index.count("brain") >= 1
-    assert mine.read_text(encoding="utf-8") == "mine\n" and (memdir / "mifal-deploys.md").exists()
-    assert (project.mifal_dir / ".migrations" / "brain").exists()
-    before = (memdir / "MEMORY.md").read_text(encoding="utf-8")
-    assert brain_migration.migrate_brain(project, vault, A) == []  # the marker
-    assert (memdir / "MEMORY.md").read_text(encoding="utf-8") == before
-
-
-def test_migration_generates_how_to_run_for_a_profiled_repo(vault: Vault, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    project = load_project(tmp_path / "proj")
-    prof = RepoProfile(
-        status="verified", base_branch="main", setup_fingerprint="f1",
-        install=VerifiedCommand(kind="install", command="uv sync", status="pass"),
-        commands={"test": VerifiedCommand(kind="test", command="uv run pytest -q", status="pass")},
-    )
-    monkeypatch.setattr(brain_migration.profile_mod, "load_profile", lambda _p: prof)
-    brain_migration.migrate_brain(project, vault, A)
-    text = (vault.path / "repos" / A / "how-to-run.md").read_text(encoding="utf-8")
-    assert "uv run pytest -q" in text and "uv sync" in text
 
 
 class _Runtime(SimpleNamespace):

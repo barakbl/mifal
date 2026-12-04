@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { DownloadIcon, LoaderCircleIcon, MoreHorizontalIcon, PlusIcon, RotateCwIcon, SearchIcon, TriangleAlertIcon } from 'lucide-react'
 import { toast } from 'sonner'
-import { FactoryGlyph } from '@/components/factory-glyph'
+import { WorkflowGlyph } from '@/components/workflow-glyph'
 import { SiteHeader } from '@/components/site-header'
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader,
@@ -46,7 +46,7 @@ function CardSkeletons() {
 function EmptyState() {
   return (
     <div data-testid="workflows-empty" className="flex flex-col items-center rounded-2xl border border-dashed bg-card/40 px-6 py-14 text-center sm:py-20">
-      <FactoryGlyph className="mb-6 max-w-full" />
+      <WorkflowGlyph className="mb-6 max-w-full" />
       <h2 className="text-lg font-semibold tracking-tight">Create your first workflow</h2>
       <p className="mt-1.5 max-w-sm text-sm text-balance text-muted-foreground">
         A workflow is a graph every issue flows through: agents do the work, checks decide what happens next. Each active workflow gets its own board.

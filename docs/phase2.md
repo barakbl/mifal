@@ -48,7 +48,7 @@ active factory, runtime settings page + health check ("doctor"), PR-review feedb
 
 ```
 <project>/.mifal/
-  .gitignore                 # written by init: runtime/  .core/  mifal.db*  factories/*/.draft.yaml
+  .gitignore                 # written by init: runtime/  .core/  mifal.db*  factories/*/.draft.yaml  (old; see docs/history.md)
   context/repo.md            # explorer output; included in every agent brief when present
   runtime/
     .lock                    # {"pid", "host", "mode": "ui"|"headless", "started_at"} while an engine owns the project

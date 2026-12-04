@@ -284,7 +284,6 @@ export function InspectionCard({ path, state, selfId, onUsePath, onNavigate }: {
           <Line tone="info" icon={InfoIcon} testId="inspect-no-github">No GitHub remote — you can connect it later.</Line>
         ))}
         {ok && i.has_mifal && <Line tone="info" icon={InfoIcon} testId="inspect-has-mifal">Existing mifal data will be kept.</Line>}
-        {ok && i.legacy_install && <Line tone="warn" icon={TriangleAlertIcon} testId="inspect-legacy">An old per-repo install will be cleaned up.</Line>}
       </ul>
     </div>
   )

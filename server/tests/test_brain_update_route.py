@@ -8,6 +8,10 @@ from test_api_integration import live  # noqa: F401  (fixture)
 
 
 def test_run_librarian_with_nothing_to_do_returns_the_reason(live: TestClient) -> None:  # noqa: F811
+    from mifal.api import brain_routes
+
+    # the repo-start brain migration used to create the vault; the librarian's index needs it to exist
+    brain_routes.brain.Vault(brain_routes.brain.brain_dir(None)).ensure()
     res = live.post(f"{R}/brain/update")
     assert res.status_code == 202
     body = res.json()

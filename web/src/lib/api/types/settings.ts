@@ -218,8 +218,6 @@ export interface PathInspection {
   suggested_id: string | null
   suggested_name: string | null
   has_mifal: boolean
-  /** phase-2 per-repo install found: it will be migrated */
-  legacy_install: boolean
   conflict: RepoConflict | null
   /** why it can't be added as-is (null = addable) */
   error: string | null

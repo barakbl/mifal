@@ -34,9 +34,7 @@ scripts/install.sh            # builds the web UI, syncs the server, writes ~/.l
 The `mifal` command is a thin wrapper that runs the code in this clone (`MIFAL_BIN_DIR` changes the target
 folder; make sure it is on your `PATH`). One install manages many repos: the registry and global settings live in
 `~/.mifal/` (`$MIFAL_HOME` or `--home` override), and each repo keeps its own `<repo>/.mifal/`. The installer never
-touches `~/.mifal`. Upgrading from a phase-2 per-repo install: `mifal repo add <repo>` migrates it (removes
-`.mifal/.core` and the launcher, keeps runs and factories). Phase-3 factories become workflows automatically the
-first time a repo is opened or added (see "Upgrading to workflows" below).
+touches `~/.mifal`. Old layouts (a phase-2 install, `factories/`) are no longer migrated; see [docs/history.md](docs/history.md).
 
 ## Usage
 
@@ -125,14 +123,10 @@ The server's pydantic models live in the package `server/src/mifal/schemas/`, on
 module of its feature and is added to `schemas/__init__.py` and its `__all__`, which only re-export. Import from
 `mifal.schemas`, not from a submodule.
 
-### Upgrading to workflows
+### Old layouts
 
-The first time the hub opens or adds a repo that still has phase-3 `.mifal/factories/`, it migrates it once:
-every factory becomes a workflow (id = slug of its name, e.g. `Review.Flow` → `review-flow`; v1 = the factory;
-its unsaved draft stays a draft), the previously active factory becomes the active workflow, old runs are mapped
-to `<workflow> v1`, and open issues with runs are claimed by their latest run's workflow (the next sync adds the
-`mifal:wf:<id>` labels; it starts no runs). The old folder is moved to `.mifal/.backup/factories-<timestamp>/`.
-An interrupted migration resumes on the next open; what was done is logged (and listed by `mifal repo add`).
+The migrations from phase-2 installs and phase-3 factories were removed. A repo that still has the old layout is
+refused with one sentence that names the last version that can migrate it. See [docs/history.md](docs/history.md).
 
 ## Testing
 
@@ -152,4 +146,4 @@ repos in the system temp dir. The HTML report lands in `web/playwright-report/`.
 2. **Phase 2** - runtime: GitHub issue ingestion, explorer agent, executing agents and checks, kanban board, PRs.
 3. **Phase 3** - multi-repo: one install and UI for every local repo, global settings and run cap, factory import.
 4. **Phase 4** - workflows: many per repo, immutable versions + draft, one board per active workflow, issue
-   claims, global workflow types, migration from factories.
+   claims, global workflow types.

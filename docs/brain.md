@@ -12,7 +12,7 @@ page. The pending diff replaced the phase 6 inbox, which is gone.
 
 `brain_dir` (global setting; `""` = `<mifal home>/brain`). `$MIFAL_BRAIN_DIR` overrides it. The vault is its own git
 repo (branch `main` = merged notes). `.mifal/` is in this repo's `.gitignore`. Tests set `MIFAL_BRAIN_DIR` to a temp
-folder; under pytest `brain.py` refuses any other location (like `claude_memory.write_brain_pointer`).
+folder; under pytest `brain.py` refuses any other location (like `claude_memory`) 
 
 ```
 <brain_dir>/
@@ -29,8 +29,8 @@ Note frontmatter: `type` (hub, how-to-run, gotcha, convention, decision, topic, 
 
 ## 2. The brain is the source of truth
 
-All learnings go in, private ones included. Claude Code memory (`MEMORY.md`) only gets one pointer line to the repo's
-`_hub.md` (`claude_memory.write_brain_pointer`). A note with `team: true` can be shipped to the repo's CLAUDE.md:
+All learnings go in, private ones included. mifal writes no Claude Code memory (`MEMORY.md`); the one pointer line to the repo's
+`_hub.md` was written by the migration that #265 removed (docs/history.md). A note with `team: true` can be shipped to the repo's CLAUDE.md:
 "Open CLAUDE.md PR" (`POST /knowledge/claude-md/pr`) builds one pull request straight from the merged `team: true` notes
 that CLAUDE.md does not have yet (`claude_md.team_entries`, `claude_md.open_claude_md_pr`). No store sits in between.
 
@@ -247,17 +247,8 @@ Shown / Opened / Last used per note (§11) and `obsidian://open?path=…` links;
 
 ## 10. Migration
 
-Marker `.mifal/.migrations/brain` (`brain_migration.migrate_brain`, run when a repo's runtime starts): `mifal-*.md` memory notes become raw entries, MEMORY.md gets one pointer line (the user's notes are never edited or deleted), `how-to-run.md` is generated for a repo with a profile.
-
-Marker `.mifal/.migrations/brain-inbox` (`brain_migration.migrate_inbox`, run at every runtime start, also for repos that
-already have the `brain` marker): each pending or approved item left in the old inbox (`.mifal/knowledge/items/`) with
-no `raw/inbox/<id>.md` yet becomes one (rejected, applied and failed items are skipped). Only when every one of them has
-its raw file and none was unreadable is the folder copied to `.mifal/backups/knowledge-items-<UTC time>/` and deleted,
-and the marker is written last, so a failed run is retried.
-
-Rollback: copy `.mifal/backups/knowledge-items-<time>/` back to `.mifal/knowledge/items/` and delete the
-`.mifal/.migrations/brain-inbox` marker. The raw entries already written stay in `raw/inbox` (the librarian ignores
-duplicates by id).
+The one-time migration of the inbox and the `mifal-*.md` memory notes into the brain was removed in #265 (see
+`docs/history.md`). A repo that still has old inbox items is refused until it is migrated with the version named there.
 
 ## 11. Usage records: which notes agents use
 

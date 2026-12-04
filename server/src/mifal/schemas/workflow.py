@@ -155,7 +155,7 @@ class WorkflowEdge(BaseModel):
 
 
 def _legacy_workflow_slug(name: str) -> str:
-    """The workflow id phase-4 migration gives a phase-3 factory name (`initialize.slug_workflow_id`)."""
+    """The workflow id an old (phase-3) factory name maps to; read-time compatibility."""
     return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:64].strip("-") or "workflow"
 
 

@@ -36,7 +36,7 @@ describe('clipboard', () => {
     // original untouched
     expect(f.nodes).toHaveLength(5)
   })
-  it('works across factories and skips a second start', () => {
+  it('works across workflows and skips a second start', () => {
     const p = copySelection(sampleGraph(), ['n_start', 'n_plan'])!
     const target = emptyGraph()
     const r1 = pasteInto(target, p)
