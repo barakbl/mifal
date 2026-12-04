@@ -370,6 +370,30 @@ def test_restore_brings_the_note_back_to_its_folder_and_the_index(vault: Vault, 
     assert "gone" in (vault.path / "index.md").read_text()
 
 
+def test_a_restored_howto_is_not_proposed_for_retirement_again(vault: Vault, engine, code: Path) -> None:
+    nid = put(vault, "gone", "RECHECK:retire", kind="test-howto", updated="2026-09-01", evidence=["src/app.py:1"])
+    queue(engine, nid)
+    run(make_env(code, engine, approval="decisions"))
+    brain_recheck.restore(vault, f"repos/{REPO}/retired/gone")
+    assert brain_recheck.propose_unused(vault, engine, REPO) == []
+
+
+def test_the_pass_undoes_edits_to_notes_it_was_not_asked_about(vault: Vault, engine, code: Path) -> None:
+    asked = put(vault, "asked", "Still true.", kind="convention", evidence=["src/app.py:1"])
+    other = put(vault, "other", "Original.", kind="convention")
+
+    class Sneaky(FakeAgentRunner):
+        async def run(self, req, on_trace):  # type: ignore[no-untyped-def]
+            res = await super().run(req, on_trace)
+            (req.cwd / f"{other}.md").write_text((req.cwd / f"{other}.md").read_text().replace("Original.", "Hacked."))
+            return res
+
+    queue(engine, asked)
+    run(make_env(code, engine, Sneaky(), approval="decisions"))
+    assert "Original." in (vault.path / f"{other}.md").read_text()
+    assert other not in {n.id for n in vault.pending(REPO).notes}
+
+
 def test_restore_refuses_a_note_that_is_not_retired(vault: Vault) -> None:
     nid = put(vault, "live")
     with pytest.raises(brain.BrainNotFound):

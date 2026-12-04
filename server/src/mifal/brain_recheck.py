@@ -294,6 +294,17 @@ def on_merged(project: Any, engine: Engine, gh: Any, pr: Any, now: datetime | No
 DIFF_CAP = 6000
 
 
+def fetch_base(repo_root: Path) -> bool:
+    """Best effort: bring the base branch up to date, so the diff includes the PR that was just merged on GitHub.
+    False when there is no remote or the fetch fails (the checkout is then used as it is)."""
+    try:
+        r = subprocess.run(["git", "fetch", "--quiet", "origin"], cwd=repo_root, capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.info("recheck: git fetch failed: %s", exc)
+        return False
+    return r.returncode == 0
+
+
 def code_diff(repo_root: Path, files: list[str], limit: int = 4) -> tuple[str, str]:
     """(diff, head sha): the last `limit` commits to the base branch that touched `files`, capped; the sha is the base
     branch's tip, what a confirmation is recorded against. ("", "") when git has no answer."""
@@ -389,12 +400,14 @@ def propose_unused(vault: Vault, engine: Engine, repo: str, now: datetime | None
 
 
 def _age(meta: dict, now: datetime) -> timedelta | None:
+    """Time since the note was last written, verified, confirmed or restored: the most recent of those dates."""
+    ages: list[timedelta] = []
     for key in ("updated", "verified", "last_confirmed"):
         try:
-            return now - datetime.fromisoformat(str(meta[key])[:10]).replace(tzinfo=timezone.utc)
+            ages.append(now - datetime.fromisoformat(str(meta[key])[:10]).replace(tzinfo=timezone.utc))
         except (KeyError, ValueError):
             continue
-    return None
+    return min(ages) if ages else None
 
 
 def list_retired(vault: Vault, repo: str) -> list[BrainRetiredNote]:
@@ -439,7 +452,8 @@ def restore(vault: Vault, note_id: str) -> str:
             raise BrainError(f"cannot restore: {dst} already exists")
         (vault.path / dst).parent.mkdir(parents=True, exist_ok=True)
         vault.git("mv", rel, dst)
-        _rewrite_meta(vault.path / dst, {}, drop=("retired", "retired_from", "retired_reason", "retired_by"))
+        today = datetime.now(timezone.utc).date().isoformat()  # a restored note is not "unused" again for 30 days
+        _rewrite_meta(vault.path / dst, {"last_confirmed": today, "updated": today}, drop=("retired", "retired_from", "retired_reason", "retired_by"))
         vault.git("add", "--", dst)
         vault.git("commit", "-q", "-m", f"Restore {dst}")
         brain_gen.regenerate(vault, [brain._repo_of_path(dst)])  # noqa: SLF001 - also rebuilds the index

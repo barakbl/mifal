@@ -400,6 +400,7 @@ def build_recheck_brief(
         cmds += [f"- {k}: `{c.command}`" for k, c in sorted(profile.commands.items())]
         parts.append("## The repo's commands (from its profile)\n" + ("\n".join(cmds) or "(none)"))
     sha = ""
+    brain_recheck.fetch_base(repo_root)
     parts.append("## Notes to re-check")
     for d in items:
         diff, head = brain_recheck.code_diff(repo_root, d.files)
@@ -462,6 +463,12 @@ async def _run_recheck(env: ExecEnv, vault: Vault, repo: str) -> LibrarianResult
     await asyncio.to_thread(_redact_changed, vault, wt, red)
     answers = parse_answers(result.text)
     today = datetime.now(timezone.utc).date().isoformat()
+    # The agent may write only the notes it answered "rewrite" for. Code, not the prompt, keeps it to that: any other
+    # change (an unqueued note, an unanswered one, a new file) is undone before anything is committed or auto-merged.
+    keep = {f"{d.note_id}.md" for d in items if answers.get(d.note_id, ("", ""))[0] == "rewrite"}
+    extra = [p for _s, p in brain._changed_files(vault, wt) if p not in keep and not p.startswith("raw/")]  # noqa: SLF001
+    if extra:
+        await asyncio.to_thread(brain.revert_files, vault, wt, extra)
     changed = {path for _s, path in brain._changed_files(vault, wt)}  # noqa: SLF001
     final: dict[str, str] = {}
     for d in items:
