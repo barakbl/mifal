@@ -69,3 +69,10 @@ export function sortNotes(notes: BrainNote[], key: NoteSortKey, dir: NoteSortDir
     return sign * (value(a) - value(b)) || byTitle
   })
 }
+
+/** The re-check line of a note (docs/brain.md §13): "Confirmed on <day>", else "Re-check pending", else nothing. A note
+ * that was confirmed and has been queued again shows the pending state: the confirmation is out of date. */
+export function recheckLabel(n: Pick<BrainNote, 'last_confirmed' | 'recheck_pending'>): string | null {
+  if (n.recheck_pending) return 'Re-check pending'
+  return n.last_confirmed ? `Confirmed on ${n.last_confirmed.slice(0, 10)}` : null
+}

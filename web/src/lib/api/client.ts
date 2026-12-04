@@ -13,7 +13,7 @@ import type {
   ActiveSkill, ApproveSkillRequest, Skill, SkillChatType, SkillDetail, SkillRule, SkillRuleEntry, SkillHubSearch, SkillImportPreview, SkillImportRequest, SkillImportResult, SkillSource, SkillUpdatePreview, SkillUpdateStatus, SkillUsageReport, UpdateSkillRequest,
   WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo,
   DashboardParams, DashboardResponse, TimeReport,
-  BrainApproveRequest, BrainRefusal, BrainView, EntryHit, EnvCandidate, ExploreRequest, KnowledgePrResult, LogsParams, LogsView, RepoProfileView,
+  BrainApproveRequest, BrainRefusal, BrainRetiredNote, BrainView, EntryHit, EnvCandidate, ExploreRequest, KnowledgePrResult, LogsParams, LogsView, RepoProfileView,
   CleanupTicket, FeaturesView, FeatureToggle, HistoryEntry, TestersView, Tester, ToggleState, ToggleView, TogglesView,
 } from './types'
 
@@ -319,6 +319,9 @@ export const api = {
   rejectBrain: (repo: string) => req<BrainView>('POST', r(repo, '/brain/reject'), { accepted: [], reasons: {} }),
   removeAutoMerged: (repo: string, id: string, refusal: BrainRefusal) =>
     req<BrainView>('POST', r(repo, '/brain/auto-merged/remove'), { id, refusal }),
+  getRetiredNotes: (repo: string) => req<BrainRetiredNote[]>('GET', r(repo, '/brain/retired')),
+  /** answers with the notes that are still retired; 404 when the note is not retired, 409 when its old path is taken */
+  restoreNote: (repo: string, id: string) => req<BrainRetiredNote[]>('POST', r(repo, '/brain/restore'), { id }),
   updateBrain: (repo: string) => req<{ started: boolean; reason?: string | null }>('POST', r(repo, '/brain/update')),
   /** 409 nothing_approved (no team notes CLAUDE.md lacks); 502 git/GitHub failure */
   openClaudeMdPr: (repo: string) => req<KnowledgePrResult>('POST', r(repo, '/knowledge/claude-md/pr')),
@@ -401,6 +404,7 @@ export const qk = {
   profile: (repo: string) => ['repo', repo, 'profile'] as const,
   envCandidates: (repo: string) => ['repo', repo, 'env'] as const,
   brain: (repo: string) => ['repo', repo, 'brain'] as const,
+  brainRetired: (repo: string) => ['repo', repo, 'brain', 'retired'] as const,
   toggles: () => ['toggles'] as const,
   features: () => ['features'] as const,
   featureHistory: (name: string) => ['features', name, 'history'] as const,

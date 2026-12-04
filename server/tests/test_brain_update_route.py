@@ -53,3 +53,32 @@ def test_the_note_list_carries_the_usage_counters(live: TestClient) -> None:  # 
     assert notes["topics/used"]["last_used"] is not None
     assert (notes["topics/unused"]["shown"], notes["topics/unused"]["opened"], notes["topics/unused"]["last_used"]) == (1, 0, None)
     assert {n["id"]: n["opened"] for n in live.get(f"{R}/brain").json()["notes"]}["topics/used"] == 1
+
+
+def test_retired_notes_are_listed_and_restored_and_queued_notes_are_marked(live: TestClient) -> None:  # noqa: F811
+    from api_helpers import ctx_of
+    from mifal import brain, brain_index
+    from mifal.db import BrainRecheck
+    from sqlmodel import Session
+
+    repo = "acme/widgets"
+    vault = brain.Vault(brain.brain_dir(None)).ensure()
+    live_note = f"repos/{repo}/gotchas/live.md"
+    gone = f"repos/{repo}/retired/gone.md"
+    for rel, meta in ((live_note, {}), (gone, {"retired": "2026-12-01", "retired_from": f"repos/{repo}/gotchas/gone.md", "retired_reason": "Old."})):
+        (vault.path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (vault.path / rel).write_text(brain.make_note({"type": "gotcha", "repos": [repo], "sources": [], **meta}, f"# {rel[-8:]}\n\nbody"))
+    vault._commit_all("seed notes")
+    brain_index.rebuild(vault)
+    with Session(ctx_of(live).engine) as s:
+        s.add(BrainRecheck(note_id=live_note[:-3], reason="paths"))
+        s.commit()
+    notes = {n["id"]: n for n in live.get(f"{R}/brain/notes").json()}
+    assert notes[live_note[:-3]]["recheck_pending"] is True and gone[:-3] not in notes
+    [retired] = live.get(f"{R}/brain/retired").json()
+    assert retired["id"] == gone[:-3] and retired["reason"] == "Old." and retired["retired"] == "2026-12-01"
+    assert live.post(f"{R}/brain/restore", json={"id": live_note[:-3]}).status_code == 404  # not retired
+    assert live.post(f"{R}/brain/restore", json={"id": "repos/other/repo/retired/x"}).status_code == 404
+    assert live.post(f"{R}/brain/restore", json={"id": gone[:-3]}).json() == []
+    assert f"repos/{repo}/gotchas/gone" in {n["id"] for n in live.get(f"{R}/brain/notes").json()}
+    assert live.get(f"{R}/brain/retired").json() == []

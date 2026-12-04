@@ -28,6 +28,11 @@ class BrainNote(BaseModel):
     sources: list[str] = Field(default_factory=list)
     verified: str | None = None
     updated: str | None = None
+    #: the day the last re-check confirmed the note, and the commit it was checked against (docs/brain.md §13)
+    last_confirmed: str | None = None
+    confirmed_commit: str | None = None
+    #: a merge touched the note's code (or it was never checked) and the re-check has not run yet
+    recheck_pending: bool = False
     team: bool = False
     summary: str = ""
     backlinks: int = 0
@@ -40,6 +45,18 @@ class BrainNote(BaseModel):
     opened: int = 0
     cited: int = 0
     last_used: str | None = None
+
+
+class BrainRetiredNote(BaseModel):
+    """A note moved to `retired/`: out of the index and the prompts, still in git. `Restore` brings it back."""
+
+    id: str  # vault-relative path without `.md`
+    path: str
+    title: str
+    kind: str = ""
+    retired: str | None = None  # the day
+    reason: str = ""
+    restore_to: str = ""  # the path it goes back to
 
 
 class BrainRawEntry(BaseModel):

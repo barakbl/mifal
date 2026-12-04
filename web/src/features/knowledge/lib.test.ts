@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { BrainNote } from '@/lib/api/types'
-import { commandRows, explorePath, filterNotes, profileBadge, sha7, sortNotes } from './lib'
+import { commandRows, explorePath, filterNotes, profileBadge, recheckLabel, sha7, sortNotes } from './lib'
 import { bnote, profile, profileView } from './testData'
 
 describe('helpers', () => {
@@ -58,5 +58,14 @@ describe('note list sort and filter', () => {
     expect(titles(filterNotes(k, '', false, ''))).toBe('ABC')
     expect(titles(filterNotes(k, 'decision', false))).toBe('A')
     expect(titles(filterNotes(k, '', true, 'environment'))).toBe('')
+  })
+})
+
+describe('recheckLabel', () => {
+  it('shows the day of the last confirmation, or the pending re-check', () => {
+    expect(recheckLabel({ last_confirmed: '2026-12-01', recheck_pending: false })).toBe('Confirmed on 2026-12-01')
+    expect(recheckLabel({ last_confirmed: '2026-12-01', recheck_pending: true })).toBe('Re-check pending')
+    expect(recheckLabel({ last_confirmed: null, recheck_pending: false })).toBeNull()
+    expect(recheckLabel({})).toBeNull()
   })
 })

@@ -1,14 +1,14 @@
 import { useMemo, useState } from 'react'
-import { AlertTriangleIcon, ArrowDownIcon, ArrowUpIcon, CheckIcon, ExternalLinkIcon, LoaderCircleIcon, BotIcon, SparklesIcon, UnlinkIcon, ClockIcon, GitPullRequestIcon } from 'lucide-react'
+import { AlertTriangleIcon, ArrowDownIcon, ArrowUpIcon, CheckIcon, ExternalLinkIcon, LoaderCircleIcon, BotIcon, SparklesIcon, UnlinkIcon, ClockIcon, GitPullRequestIcon, Undo2Icon } from 'lucide-react'
 import { ABOVE_TAB_BAR } from '@/components/mobile-tab-bar'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import type { BrainAutoMerged, BrainNote, BrainPendingNote, BrainRefusal, BrainView, LearningStats } from '@/lib/api/types'
+import type { BrainAutoMerged, BrainNote, BrainPendingNote, BrainRetiredNote, BrainRefusal, BrainView, LearningStats } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { formatRelative } from '@/lib/format-run'
-import { useBrain, useBrainActions } from './hooks'
+import { useBrain, useBrainActions, useRetiredNotes } from './hooks'
 import { ReasonPicker, refusalReady } from './ReasonPicker'
-import { NOTE_KINDS, NOTE_SORT_LABEL, filterNotes, kindLabel, sortNotes, type NoteSortDir, type NoteSortKey } from './lib'
+import { NOTE_KINDS, NOTE_SORT_LABEL, filterNotes, kindLabel, recheckLabel, sortNotes, type NoteSortDir, type NoteSortKey } from './lib'
 
 const CHANGE_LABEL = { added: 'New', modified: 'Changed', deleted: 'Removed' } as const
 
@@ -289,6 +289,50 @@ function MergedWithoutApproval({ notes }: { notes: BrainAutoMerged[] }) {
   )
 }
 
+/** "Confirmed on <date>" once a re-check found the note right; "Re-check pending" while one is queued. */
+function RecheckLine({ note }: { note: BrainNote }) {
+  const label = recheckLabel(note)
+  if (!label) return null
+  return (
+    <p data-testid="note-recheck" className={cn('mt-0.5 text-xs', note.recheck_pending ? 'text-amber-700 dark:text-amber-400' : 'text-muted-foreground')} title={note.confirmed_commit ? `Checked against ${note.confirmed_commit}` : undefined}>
+      {label}
+    </p>
+  )
+}
+
+function RetiredRow({ note, restoring, onRestore }: { note: BrainRetiredNote; restoring: boolean; onRestore: () => void }) {
+  return (
+    <li data-testid={`retired-${note.id}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
+      <div className="min-w-0 flex-1 basis-56">
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium">
+          <span className="break-words">{note.title}</span>
+          {note.kind && <Badge>{kindLabel(note.kind)}</Badge>}
+        </p>
+        <p className="mt-0.5 text-xs text-muted-foreground">Retired{note.retired ? ` on ${note.retired}` : ''}{note.reason ? ` · ${note.reason}` : ''}</p>
+      </div>
+      <Button type="button" size="sm" variant="outline" className="max-md:h-11" disabled={restoring} onClick={onRestore} data-testid="restore-note">
+        {restoring ? <LoaderCircleIcon className="animate-spin" /> : <Undo2Icon />} Restore
+      </Button>
+    </li>
+  )
+}
+
+function RetiredNotes({ shown }: { shown: boolean }) {
+  const { restore } = useBrainActions()
+  const retired = useRetiredNotes(shown)
+  if (retired.isError) return <p role="alert" data-testid="retired-error" className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm">Couldn’t load the retired notes.</p>
+  const list = retired.data ?? []
+  if (retired.isPending) return <Skeleton className="h-16 w-full rounded-xl" />
+  if (list.length === 0) return <p data-testid="empty-retired" className="rounded-xl border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">No note is retired.</p>
+  return (
+    <ul className="divide-y rounded-xl border bg-card shadow-[var(--shadow-card)]" aria-label="Retired notes">
+      {list.map((n) => (
+        <RetiredRow key={n.id} note={n} restoring={restore.isPending && restore.variables === n.id} onRestore={() => restore.mutate(n.id)} />
+      ))}
+    </ul>
+  )
+}
+
 function NoteRow({ note }: { note: BrainNote }) {
   return (
     <li data-testid={`note-${note.id}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
@@ -302,6 +346,7 @@ function NoteRow({ note }: { note: BrainNote }) {
           {note.orphan && <Badge tone="warn" testId="badge-orphan"><UnlinkIcon className="size-3" aria-hidden /> orphan</Badge>}
         </p>
         {note.summary && <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{note.summary}</p>}
+        <RecheckLine note={note} />
       </div>
       <dl
         data-testid="note-use" aria-label="Use by agents"
@@ -327,6 +372,7 @@ function Notes({ view }: { view: BrainView }) {
   const [sortDir, setSortDir] = useState<NoteSortDir>('asc')
   const [neverOpened, setNeverOpened] = useState(false)
   const [kind, setKind] = useState('')
+  const [showRetired, setShowRetired] = useState(false)
   const notes = useMemo(() => sortNotes(filterNotes(view.notes, filter, neverOpened, kind), sortKey, sortDir), [view.notes, filter, neverOpened, kind, sortKey, sortDir])
   const team = view.notes.filter((n) => n.team).length
   return (
@@ -376,9 +422,17 @@ function Notes({ view }: { view: BrainView }) {
           >
             Never opened
           </Button>
+          <Button
+            type="button" size="sm" variant={showRetired ? 'default' : 'outline'} className="max-md:h-11" aria-pressed={showRetired}
+            onClick={() => setShowRetired(!showRetired)} data-testid="show-retired"
+          >
+            Retired
+          </Button>
         </div>
       </div>
-      {view.notes.length === 0 ? (
+      {showRetired ? (
+        <RetiredNotes shown={showRetired} />
+      ) : view.notes.length === 0 ? (
         <div data-testid="empty-notes" className="flex flex-col items-center rounded-xl border border-dashed bg-card/50 px-6 py-12 text-center">
           <div aria-hidden className="mb-3 grid size-10 place-items-center rounded-full bg-muted text-muted-foreground"><SparklesIcon className="size-5" /></div>
           <h4 className="text-sm font-semibold">The brain is empty</h4>

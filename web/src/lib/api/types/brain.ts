@@ -23,6 +23,21 @@ export interface BrainNote {
   opened: number
   cited: number
   last_used: string | null
+  /** the day a re-check last confirmed the note, and the commit it was checked against (docs/brain.md §13) */
+  last_confirmed?: string | null
+  confirmed_commit?: string | null
+  /** a merge touched the note's code (or it was never checked) and the re-check has not run yet */
+  recheck_pending?: boolean
+}
+/** A note moved to `retired/`: out of the index and the prompts, still in git. */
+export interface BrainRetiredNote {
+  id: string
+  path: string
+  title: string
+  kind?: string
+  retired: string | null
+  reason: string
+  restore_to: string
 }
 export interface BrainPendingNote {
   id: string

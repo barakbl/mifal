@@ -704,11 +704,16 @@ class Vault:
             _guard(self.path)
             if not self.has_pending():
                 return []
+            pend = self.pending(repo).notes
             eligible = [
-                n for n in self.pending(repo).notes
+                n for n in pend
                 if n.change in ("added", "modified") and n.type != "hub" and n.kind in AUTO_KINDS
                 and n.path.startswith(f"repos/{repo}/") and brain_index.note_evidence_ok(n.body_md, repo_root)
+                and not self._retired_by_use(n)  # retiring an unused note always waits for the owner
             ]
+            # a retire is a move: the old path goes with the note that lands in retired/
+            moved = {self._retired_from(n) for n in eligible if is_retired(n.path)}
+            eligible += [n for n in pend if n.change == "deleted" and n.path in moved and n not in eligible]
             if not eligible:
                 return []
             before = self.git("rev-parse", MAIN).strip()
@@ -726,6 +731,14 @@ class Vault:
                 })
             atomic_write(self._auto_path(), json.dumps(records))
             return merged
+
+    @staticmethod
+    def _retired_from(note: BrainPendingNote) -> str:
+        return str(split_frontmatter(note.body_md)[0].get("retired_from") or "")
+
+    @staticmethod
+    def _retired_by_use(note: BrainPendingNote) -> bool:
+        return is_retired(note.path) and split_frontmatter(note.body_md)[0].get("retired_by") == "use"
 
     def auto_merged(self, repo: str | None, now: datetime | None = None) -> list[BrainAutoMerged]:
         """The notes of `repo` that merged without approval in the last 7 days and are still there, newest first."""
@@ -792,6 +805,12 @@ def is_repo_log(rel: str) -> bool:
     return bool(_REPO_LOG_RE.match(rel))
 
 
+def is_retired(rel: str) -> bool:
+    """Is `rel` a retired note (`repos/<owner>/<name>/retired/...`)? It leaves the index and the prompts, not git."""
+    parts = rel.split("/")
+    return len(parts) >= 5 and parts[0] == "repos" and parts[3] == RETIRED_DIR
+
+
 def is_special(rel: str) -> bool:
     """Is `rel` not a note: `index.md`, `BRAIN.md`, the root `log.md` or a repo's `log.md`?"""
     return rel in SHARED_FILES or is_repo_log(rel)
@@ -807,6 +826,7 @@ def split_generated(text: str) -> tuple[str, str]:
 
 
 NOTE_FOLDERS = ("gotchas", "conventions", "decisions")
+RETIRED_DIR = "retired"
 
 
 def allowed_librarian_path(rel: str, repo: str) -> bool:
@@ -822,7 +842,7 @@ def allowed_librarian_path(rel: str, repo: str) -> bool:
     prefix = f"repos/{repo}/"
     if rel.startswith(prefix):
         rest = rel[len(prefix):].split("/")
-        return len(rest) >= 2 and rest[0] in NOTE_FOLDERS
+        return len(rest) >= 2 and (rest[0] in NOTE_FOLDERS or rest[0] == RETIRED_DIR)
     return False
 
 

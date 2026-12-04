@@ -16,6 +16,12 @@ export function useBrain() {
   return useQuery({ queryKey: qk.brain(repo), queryFn: () => api.getBrain(repo) })
 }
 
+/** The notes moved to `retired/`; only fetched while the "Retired" filter is on. */
+export function useRetiredNotes(enabled: boolean) {
+  const repo = useRepoId()
+  return useQuery({ queryKey: qk.brainRetired(repo), queryFn: () => api.getRetiredNotes(repo), enabled })
+}
+
 /** Approve (partial), reject, "Run librarian" and promote team notes to CLAUDE.md. */
 export function useBrainActions() {
   const repo = useRepoId()
@@ -49,6 +55,15 @@ export function useBrainActions() {
     },
     onSettled: settle,
   })
+  const restore = useMutation({
+    mutationFn: (id: string) => api.restoreNote(repo, id),
+    onSuccess: () => toast.success('Note restored', { description: 'It is back in its folder and in the index.' }),
+    onError: (e) => {
+      if (e instanceof HttpError && e.status === 409) toast.error('Could not restore the note', { description: 'A note already has its old name.' })
+      else toast.error('Could not restore the note', { description: errMsg(e) })
+    },
+    onSettled: settle, // `brain` is the prefix of the retired list too
+  })
   const update = useMutation({
     mutationFn: () => api.updateBrain(repo),
     onSuccess: (r) => {
@@ -77,7 +92,7 @@ export function useBrainActions() {
     onError: (e) => toast.error('Could not open the pull request', { description: errMsg(e) }),
     onSettled: settle,
   })
-  return { approve, reject, removeMerged, update, promote }
+  return { approve, reject, removeMerged, restore, update, promote }
 }
 
 /** Re-verify (profile only) or explore again (full run). */

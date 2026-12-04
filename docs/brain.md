@@ -347,6 +347,43 @@ become `folder/**`). The edits go to the pending branch and through the normal a
 
 `brain.json` lists the notes put in the prompt in `injected` (§11).
 
+## 13. Re-checking notes (issue #264)
+
+Nothing used to correct or remove a note when the code it describes changed. Three things now do.
+
+**The queue.** When a PR merges into the base branch, every merged note of that repo is queued (table `brain_recheck` in
+the repo's DB) when a file the PR changed is under the note's `paths` (reason `paths`) or is a file the note cites in its
+evidence (`evidence`). A note is queued once: a second merge adds its files to the open row. An unrelated merge queues
+nothing. Two more reasons need no merge: `command` (a note, or the hub, states an install, test, lint, typecheck or build
+command in backticks that is not part of the repo profile's command of that kind; a run on one file is not compared; a
+note comes back for this at most once a week) and `no-evidence` (a note that cites nothing, queued once; the pass adds a
+`path:line` or retires it).
+
+**The pass.** The librarian mode `recheck` runs at most once an hour per repo (`brain.claim` on `raw/.recheck.json`),
+takes at most 10 queued notes, oldest first, and one agent call with a budget of $0.50, booked with the librarian's cost.
+It does not run, and does not spend the hour, while nothing is queued. For each note the brief has the note, the repo's
+commands and the capped diff of the files that queued it. The answer is one JSON line per note:
+- `confirmed`: the note gets `last_confirmed` (the day) and `confirmed_commit` in its frontmatter. It changes no word, so
+  it is written straight to the merged vault like a `verified` bump.
+- `rewrite`: the agent edits the note. The change goes through the approval setting of §3: it waits in the pending diff
+  ("Ask me to approve: everything"), or merges at once when the note's kind is `test-howto`, `environment` or
+  `flaky-test` and its evidence checks out ("decisions").
+- `retire`: the note moves (`git mv`) to `repos/<owner>/<name>/retired/`, with `retired`, `retired_from` and
+  `retired_reason` in its frontmatter. That is a pending change too and follows the same rule.
+A note with no usable answer stays queued for the next pass.
+
+**Retired notes** are outside the index, the hub and index lists, the prompts, the pack and lint; they stay in git.
+`GET /brain/retired` lists them and `POST /brain/restore` moves one back to `retired_from` (else `gotchas/`) and into the
+index; it answers 409 when that path is taken.
+
+**Retire by use.** Once a day (mode `unused`, code only, no agent call) every `test-howto` note that no step opened,
+cited or inlined in 30 days (`last_used` of the counters in §11) and that is itself older than 30 days is moved to
+`retired/` in the pending diff. "Shown" has no date, so being shown does not count as use. Only `test-howto` notes are
+proposed, never a `decision`. These proposals are never merged without the owner, whatever the setting.
+
+The Knowledge page shows "Confirmed on <date>" or "Re-check pending" on each note and has a "Retired" filter with a
+Restore button per note. `Runtime.maybe_brain` queues the notes without evidence and schedules both modes.
+
 ## Generated files and per-repo pending
 
 Code writes these, never the librarian (`server/src/mifal/brain_gen.py`):
