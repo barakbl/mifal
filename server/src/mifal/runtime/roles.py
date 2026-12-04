@@ -17,6 +17,7 @@ from ..schemas import (
     AgentRole,
     ExplorerOutput,
     Finding,
+    FindingsCheckOutput,
     JoinNode,
     PlannerOutput,
     RepairOutput,
@@ -38,6 +39,7 @@ BACKGROUND_TOOLS: list[str] = ["Monitor", "ToolSearch", "TaskOutput", "TaskStop"
 WRITE_TOOLS: list[str] = ["Read", "Edit", "Write", "Glob", "Grep", "Bash", "NotebookEdit", *BACKGROUND_TOOLS]
 #: the explorer runs install and the checks (worktree is throwaway); the repairer runs commands but never edits repo files
 EXPLORER_TOOLS: list[str] = ["Read", "Grep", "Glob", "Bash", *BACKGROUND_TOOLS]
+CHECKER_TOOLS: list[str] = ["Read", "Grep", "Glob"]
 REPAIRER_TOOLS: list[str] = ["Read", "Grep", "Glob", "Bash", "Monitor", "ToolSearch", "TaskOutput"]
 DENIED_TOOLS: list[str] = [
     "Bash(git push:*)", "Bash(gh:*)", "Bash(curl:*)", "Bash(wget:*)", "WebFetch", "WebSearch",
@@ -103,6 +105,8 @@ def _base_tools_for(role: AgentRole, meta: AgentMeta | None) -> list[str]:
         return list(EXPLORER_TOOLS)
     if role == "repairer":
         return list(REPAIRER_TOOLS)
+    if role == "checker":
+        return list(CHECKER_TOOLS)
     return list(WRITE_TOOLS if is_write_role(role) else READ_ONLY_TOOLS)
 
 
@@ -150,6 +154,7 @@ VERDICT_SCHEMA: dict[str, Any] = _schema_of(VerdictOutput)
 VERDICT_SCHEMA["required"] = [*dict.fromkeys([*VERDICT_SCHEMA.get("required", []), "files_read", "claims_checked"])]
 EXPLORER_SCHEMA: dict[str, Any] = _schema_of(ExplorerOutput)
 REPAIR_SCHEMA: dict[str, Any] = _schema_of(RepairOutput)
+FINDINGS_CHECK_SCHEMA: dict[str, Any] = _schema_of(FindingsCheckOutput)
 
 
 # --------------------------------------------------------------------------------------------

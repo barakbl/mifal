@@ -64,6 +64,8 @@ export const OUTCOME: Record<FindingOutcome, { label: string; title: string; cls
   follow_up: { label: 'Follow-up', title: 'Saved as a follow-up', cls: 'bg-muted text-muted-foreground ring-foreground/10' },
   ticket: { label: 'Ticket', title: 'The follow-up became a ticket', cls: 'bg-status-ok/12 text-status-ok-text ring-status-ok/25' },
   closed: { label: 'Closed', title: 'The follow-up was closed', cls: 'bg-muted text-muted-foreground ring-foreground/10' },
+  duplicate_of: { label: 'Duplicate', title: 'Another reviewer reported the same problem; the join merged them into one finding', cls: 'bg-muted text-muted-foreground ring-foreground/10' },
+  not_confirmed: { label: 'Not confirmed', title: 'The checker read the code and did not find this problem; it was not sent to the Coder', cls: 'bg-muted text-muted-foreground ring-foreground/10' },
 }
 
 function FindingCard({ f }: { f: Finding }) {
@@ -85,7 +87,7 @@ function FindingCard({ f }: { f: Finding }) {
       {(f.file || f.reviewer) && (
         <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
           {f.file && <code className="font-mono break-all text-foreground/80">{f.file}{f.line != null ? `:${f.line}` : ''}</code>}
-          {f.reviewer && <span>{f.reviewer}</span>}
+          {(f.reviewers?.length ? f.reviewers.join(', ') : f.reviewer) && <span>{f.reviewers?.length ? f.reviewers.join(', ') : f.reviewer}</span>}
         </p>
       )}
       {f.fix && (

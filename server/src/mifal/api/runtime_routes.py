@@ -44,6 +44,7 @@ from ..runtime.paths import (
     ARTIFACT_RE,
     BLOB_RE,
     DIFF_PATCH,
+    FINDINGS_CHECK_JSON,
     OUTPUT_MD,
     RESEARCH_MD,
     PLANNER_JSON,
@@ -60,6 +61,7 @@ from ..runtime.run_story import DiffTotals, build_story
 from ..runtime.status_comment import UMBRELLA_SUMMARY_MARKER, review_comment_url
 from ..runtime.trace import read_trace
 from ..schemas import (
+    FindingsCheckReport,
     STEP_ID_PATTERN,
     TICKET_PATTERN,
     AnswerReviewRequest,
@@ -751,6 +753,7 @@ def get_step(ticket: TicketParam, seq: SeqParam, step_id: StepParam, request: Re
         review=review,
         step=step,
         output=_read_text(step_dir / OUTPUT_MD),
+        findings_check=_read_model(step_dir / FINDINGS_CHECK_JSON, FindingsCheckReport),
         verdict=_with_outcomes(request, record, step_id, _read_model(step_dir / VERDICT_JSON, VerdictOutput)),
         result=_read_model(step_dir / RESULT_JSON, CheckRunResult),
         diff_files=parse_diff_stats(patch) if patch is not None else None,

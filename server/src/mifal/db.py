@@ -238,9 +238,11 @@ class FindingRow(SQLModel, table=True):
     summary: str = ""
     file: str | None = None
     line: int | None = None
-    #: fixed | raised_again | open_at_delivery | not_reached | follow_up | ticket | closed
+    #: fixed | raised_again | open_at_delivery | not_reached | follow_up | ticket | closed | duplicate_of | not_confirmed
     outcome: str | None = None
     outcome_at: datetime | None = None
+    #: "step_id:ordinal" of the finding this one was merged into at a failed join (outcome `duplicate_of`)
+    duplicate_of: str | None = None
     follow_up_id: int | None = Field(default=None, index=True)
     workflow_id: str | None = None
     created_at: datetime = Field(default_factory=utcnow)

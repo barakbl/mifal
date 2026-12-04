@@ -21,6 +21,17 @@ class AgentDetail(AgentSummary):
     content: str
 
 
+CheckStatus = Literal["confirmed", "not_confirmed", "unclear"]
+
+
+class FindingCheck(BaseModel):
+    """What the "Check findings" step found out about one blocking finding."""
+
+    status: CheckStatus
+    reason: str = ""
+    looked_at: list[str] = Field(default_factory=list)  # paths (or `path:line`) the checker read
+
+
 class Finding(BaseModel):
     severity: FindingSeverity
     summary: str
@@ -32,6 +43,10 @@ class Finding(BaseModel):
     effort: FollowUpEffort | None = None
     category: str | None = None
     reviewer: str | None = None  # node name; filled in when the join merges findings
+    #: every reviewer that reported this problem (several once the join merged duplicates); empty = just `reviewer`
+    reviewers: list[str] = Field(default_factory=list)
+    #: the checker's answer for a blocking finding (never stored in verdict.json)
+    check: FindingCheck | None = None
     #: what backs the claim: `path:line`, `cmd → result`, or a `tr:<id>` trace reference
     evidence: list[str] = Field(default_factory=list)
     #: what happened to it (docs/phase2.md "Findings and their outcomes"); set by the step detail API, never stored in
@@ -110,6 +125,38 @@ class ExplorerOutput(BaseModel):
 
 
 RepairFix = Literal["check_command", "install_command", "env_vars", "code", "none"]
+
+
+class FindingCheckAnswer(BaseModel):
+    id: int
+    status: CheckStatus
+    reason: str = ""
+    looked_at: list[str] = Field(default_factory=list)
+
+
+class FindingsCheckOutput(BaseModel):
+    """Structured output of a "Check findings" step (role checker): one answer per blocking finding id."""
+
+    answers: list[FindingCheckAnswer] = Field(default_factory=list)
+
+
+class FindingsCheckGroup(BaseModel):
+    """One merged finding as the checker saw it (`findings_check.json`)."""
+
+    id: int
+    severity: FindingSeverity
+    summary: str
+    file: str | None = None
+    line: int | None = None
+    reviewers: list[str] = Field(default_factory=list)
+    check: FindingCheck
+
+
+class FindingsCheckReport(BaseModel):
+    """`findings_check.json` of a Check findings step: what the run page shows."""
+
+    findings: list[FindingsCheckGroup] = Field(default_factory=list)
+    error: str | None = None  # the step failed: every finding stayed as the reviewers gave it
 
 
 class RepairOutput(BaseModel):

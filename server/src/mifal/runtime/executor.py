@@ -42,6 +42,10 @@ from ..schemas import (
     EndNode,
     ExplorerOutput,
     Finding,
+    FindingCheck,
+    FindingsCheckGroup,
+    FindingsCheckOutput,
+    FindingsCheckReport,
     FindingCounts,
     JoinNode,
     JoinState,
@@ -75,6 +79,7 @@ from ..schemas import (
 from .. import brain, brain_index, brain_pack
 from . import (
     brain_usage,
+    finding_merge,
     finding_outcomes,
     junit,
     librarian,
@@ -93,6 +98,7 @@ from .brief import (
     RepairBriefContext,
     ResearchBriefContext,
     build_brief,
+    build_findings_check_brief,
     build_repair_brief,
     build_research_brief,
     runtime_rules_text,
@@ -124,6 +130,7 @@ from .paths import (
     BRAIN_JSON,
     DIFF_PATCH,
     EXPLORE_TICKET,
+    FINDINGS_CHECK_JSON,
     OUTPUT_MD,
     PLANNER_JSON,
     PROMPT_MD,
@@ -155,7 +162,9 @@ from .redact import Redactor, allowed_values, project_redactor
 from ..util import atomic_write
 from .roles import (
     EXPLORER_SCHEMA,
+    CHECKER_TOOLS,
     DIAGNOSIS_MIN,
+    FINDINGS_CHECK_SCHEMA,
     EXPLORER_TOOLS,
     PLAN_MIN,
     REPAIR_SCHEMA,
@@ -208,6 +217,10 @@ _EXPLORE_NEXT = {EXPLORE_NODE: VERIFY_NODE, VERIFY_NODE: MATERIALIZE_NODE}
 SETUP_LOG = "setup.log"
 SETUP_MARKER = "setup.json"  # `.mifal/runtime/<ticket>/setup.json`: {fingerprint, command} of the last good install
 REPAIR_JSON = "repair.json"
+#: "Check findings" step: a small cap on turns, time and money (the step only reads a few files)
+CHECK_MAX_TURNS = 20
+CHECK_TIMEOUT_S = 180
+CHECK_BUDGET_USD = 0.5
 BASELINE_JSON = "baseline.json"
 #: issue #218: only these check kinds get their baseline prefetched; `test` and `build` run theirs on first failure
 CHEAP_BASELINE_KINDS = frozenset({"lint", "typecheck"})
@@ -1318,7 +1331,7 @@ class RunExecutor:
         if isinstance(node, CheckNode):
             return await self._run_check(step)
         if isinstance(node, JoinNode):
-            return self._run_join(step)
+            return await self._run_join(step)
         if node.type == "end":
             await self._run_end(step)
             return "done"
@@ -1426,16 +1439,35 @@ class RunExecutor:
             return f"Reviewers requested changes ({blocking} blocking, {should_fix} should fix)", findings
         return f"{parent.node_name} failed: {parent.summary}", []
 
-    def _join_findings(self, join: StepRecord) -> list[Finding]:
-        """The merged findings of the reviewers that arrived at a join."""
+    def _merge_join(self, join: StepRecord) -> list[finding_merge.MergedFinding]:
+        """The findings of the reviewers that arrived at a join, duplicates merged (finding_merge)."""
         by_id = {s.id: s for s in self.record.steps}
-        items = []
+        items: list[finding_merge.Item] = []
         for sid in join.parents:
             src = by_id.get(sid)
             v = self._load_verdict(src) if src else None
             if src and v:
-                items.append((src.node_name, v))
-        return merge_findings(items)
+                items += [finding_merge.Item(src.node_name, src.id, i, f) for i, f in enumerate(v.findings)]
+        return finding_merge.merge(items)
+
+    def _join_groups(self, join: StepRecord) -> list[finding_merge.MergedFinding]:
+        """The join's merged findings with the checker's answers (its `findings.json`, else merged afresh)."""
+        stored = finding_merge.load(self.paths.step_dir(self.record.ticket, self.record.seq, join.id))
+        return stored if stored is not None else self._merge_join(join)
+
+    def _join_findings(self, join: StepRecord) -> list[Finding]:
+        """The merged findings of the reviewers that arrived at a join, without the ones the checker did not confirm.
+        A review run ("Rerun reviews") keeps the findings as the reviewers gave them."""
+        if self.record.kind == "review":
+            by_id = {s.id: s for s in self.record.steps}
+            items = []
+            for sid in join.parents:
+                src = by_id.get(sid)
+                v = self._load_verdict(src) if src else None
+                if src and v:
+                    items.append((src.node_name, v))
+            return merge_findings(items)
+        return [g.finding for g in self._join_groups(join) if finding_merge.is_active(g)]
 
     def _previous_findings(self, step: StepRecord) -> list[Finding]:
         """A reviewer's findings from its latest earlier finished step of the same node (a re-review round)."""
@@ -1904,6 +1936,7 @@ class RunExecutor:
         agent: ResearchAgentRecord | None = None, tools: list[str] | None = None,
         disallowed: list[str] | None = None, retry_note: str = REPAIR_NOTE, invalid_message: str | None = None,
         depth: Callable[[int], ReviewDepth] | None = None, brain_shown: BrainShown | None = None,
+        caps: tuple[int, int, float] | None = None,
     ) -> tuple[AgentResult, Any | None]:
         """Run the agent (with one repair retry when a structured result is required but invalid).
 
@@ -1915,10 +1948,15 @@ class RunExecutor:
         `agent` targets a research sub-agent of `step`: its own folder, trace and accounting (also summed into the
         step and the run).
 
-        `brain_shown` (the brain section of the prompt, if it had one) makes the step write `brain.json`."""
+        `brain_shown` (the brain section of the prompt, if it had one) makes the step write `brain.json`.
+
+        `caps` = (max turns, timeout seconds, budget USD): upper bounds under the run's own limits."""
         r = self.record
         step_dir = self.paths.step_dir(r.ticket, r.seq, step.id)
         max_turns, timeout_s = step_limits(meta, r.limits)
+        cap_budget = float("inf")
+        if caps is not None:
+            max_turns, timeout_s, cap_budget = min(max_turns, caps[0]), min(timeout_s, caps[1]), caps[2]
         if agent is not None:
             step_dir = step_dir / agent.dir
             step_dir.mkdir(parents=True, exist_ok=True)
@@ -1942,7 +1980,7 @@ class RunExecutor:
                 step_dir=step_dir, cwd=cwd, role=role, agent_file=step.agent, node_name=node_name,
                 system_prompt=brief.system_prompt, prompt=prompt, model=model or "",
                 tools=tools if tools is not None else tools_for(role, meta),
-                max_turns=max_turns, timeout_s=timeout_s, max_budget_usd=self._remaining_budget(step),
+                max_turns=max_turns, timeout_s=timeout_s, max_budget_usd=min(self._remaining_budget(step), cap_budget),
                 output_schema=schema, ticket=r.ticket, attempt=step.attempt, effort=effort,
                 disallowed_tools=disallowed if disallowed is not None else denied_tools_for(role),
                 env=self._agent_env(), read_dirs=self._read_dirs(),
@@ -3225,7 +3263,7 @@ class RunExecutor:
 
     # ---- step: join ------------------------------------------------------------------------
 
-    def _run_join(self, step: StepRecord) -> Outcome:
+    async def _run_join(self, step: StepRecord) -> Outcome:
         by_id = {s.id: s for s in self.record.steps}
         arrived = [by_id[p] for p in step.parents if p in by_id]
         approved = sum(1 for s in arrived if s.status != "failed" and s.verdict in (None, "approve"))
@@ -3234,7 +3272,80 @@ class RunExecutor:
         read, written = sum(s.tokens.cache_read for s in reviewers), sum(s.tokens.cache_write for s in reviewers)
         if read + written > 0:
             step.summary += f" · Reviewers: {_fmt_tokens(read)} tokens read from cache, {_fmt_tokens(written)} written"
-        return "pass" if approved == len(arrived) else "fail"
+        if approved == len(arrived):
+            return "pass"
+        if self.record.kind == "review" or self.graph is None:
+            return "fail"
+        # a failed join: merge the duplicates (always), then maybe check the blocking findings against the code
+        step_dir = self.paths.step_dir(self.record.ticket, self.record.seq, step.id)
+        groups = self._merge_join(step)
+        finding_merge.save(step_dir, groups)
+        node = self.graph.nodes.get(step.node_id)
+        blocking = [g for g in groups if g.finding.severity == "blocking"]
+        if isinstance(node, JoinNode) and node.check_blocking_findings and blocking:
+            await self._check_findings(step, step_dir, groups)
+        self._record_findings()
+        dismissed = [g for g in groups if not finding_merge.is_active(g)]
+        left = [g for g in groups if finding_merge.is_active(g) and g.finding.severity != "nice_to_have"]
+        if dismissed:
+            n = len(dismissed)
+            step.summary += f" · {n} blocking finding{'s' if n != 1 else ''} not confirmed"
+        if dismissed and not left and not any(s.status == "failed" for s in arrived):
+            return "pass"
+        return "fail"
+
+    async def _check_findings(
+        self, join: StepRecord, join_dir: Path, groups: list[finding_merge.MergedFinding],
+    ) -> None:
+        """The synthetic "Check findings" step: one read-only agent call that checks each blocking finding against the
+        code. `not_confirmed` findings leave the fix brief; when the step fails, every finding stays as it was."""
+        r, env = self.record, self.env
+        step = self._new_step(Activation(node_id=join.node_id, parents=[join.id]), ("findings_check", "Check findings", None, None))
+        step.role = "checker"
+        step.model = env.settings.default_model
+        step_dir = self.paths.step_dir(r.ticket, r.seq, step.id)
+        asked = {i: g for i, g in enumerate(groups, 1) if g.finding.severity == "blocking"}
+        answers: dict[int, Any] = {}
+        error: RunFailure | None = None
+        try:
+            brief = build_findings_check_brief(
+                env.project, r, r.issue.title if r.issue else "", [(i, g.finding) for i, g in asked.items()],
+            )
+            _, out = await self._call_agent(
+                step, brief=brief, role="checker", meta=None, cwd=self.worktree, schema=FINDINGS_CHECK_SCHEMA,
+                parse=_parse_findings_check, tools=list(CHECKER_TOOLS),
+                invalid_message="The checker returned no valid answers",
+                caps=(CHECK_MAX_TURNS, CHECK_TIMEOUT_S, CHECK_BUDGET_USD),
+            )
+            answers = {a.id: a for a in out.answers} if out is not None else {}
+        except RunFailure as f:
+            if f.reason == "limit:run_cost":
+                raise
+            error = f
+            step.error = RunError(reason=f.reason, message=f.message, step=step.id)
+        report = FindingsCheckReport(error=error.message if error else None)
+        if error is None:
+            for i, g in asked.items():
+                a = answers.get(i)  # a missing answer counts as unclear
+                g.finding.check = FindingCheck(
+                    status=a.status if a else "unclear",
+                    reason=a.reason.strip() if a else "The checker gave no answer for this finding.",
+                    looked_at=list(a.looked_at) if a else [],
+                )
+                report.findings.append(FindingsCheckGroup(
+                    id=i, severity=g.finding.severity, summary=g.finding.summary, file=g.finding.file,
+                    line=g.finding.line, reviewers=g.finding.reviewers, check=g.finding.check,
+                ))
+            finding_merge.save(join_dir, groups)
+        self.redactor.write_text(step_dir / FINDINGS_CHECK_JSON, report.model_dump_json(indent=1))
+        counts = {s: sum(1 for x in report.findings if x.check.status == s) for s in ("confirmed", "not_confirmed", "unclear")}
+        step.outcome = "done"
+        step.summary = (
+            f"The check failed: {error.message}" if error
+            else f"{counts['confirmed']} confirmed, {counts['not_confirmed']} not confirmed, {counts['unclear']} unclear"
+        )
+        self._finish_step(step, "failed" if error is not None else "succeeded", step.error)
+        self._check_cost(step)
 
     # ---- step: end -------------------------------------------------------------------------
 
@@ -3551,6 +3662,14 @@ def _parse_verdict(structured: dict[str, Any] | None) -> VerdictOutput | None:
     except ValueError:
         return None
     return None if out is None or is_stub(out.summary, SUMMARY_MIN) else out
+
+
+def _parse_findings_check(structured: dict[str, Any] | None) -> FindingsCheckOutput | None:
+    """The checker's answers, or None when the result is not valid."""
+    try:
+        return FindingsCheckOutput.model_validate(structured) if structured is not None else None
+    except ValueError:
+        return None
 
 
 def _parse_repair(structured: dict[str, Any] | None) -> RepairOutput | None:

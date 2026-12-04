@@ -1,4 +1,4 @@
-import { Bot, Flag, FlaskConical, Merge, MessageSquareMore, Play, Rocket, ShieldCheck, Wrench, type LucideIcon } from 'lucide-react'
+import { Bot, Flag, FlaskConical, Merge, MessageSquareMore, Play, Rocket, SearchCheck, ShieldCheck, Wrench, type LucideIcon } from 'lucide-react'
 import type { CheckKind, NodeType, Outcome, StepNodeType } from '@/lib/api/types'
 
 export interface NodeMeta {
@@ -70,6 +70,12 @@ export const STEP_META: Record<StepNodeType, NodeMeta> = {
   repair: {
     label: 'Repair', icon: Wrench,
     description: 'Diagnoses a failing check or setup and fixes the command.',
+    stripe: 'bg-status-warn', tile: 'bg-status-warn/15 text-status-warn-text', text: 'text-status-warn-text',
+    selected: 'border-status-warn ring-status-warn/25', cssVar: 'var(--status-warn)',
+  },
+  findings_check: {
+    label: 'Check findings', icon: SearchCheck,
+    description: 'Checks each blocking finding against the code before a fix round.',
     stripe: 'bg-status-warn', tile: 'bg-status-warn/15 text-status-warn-text', text: 'text-status-warn-text',
     selected: 'border-status-warn ring-status-warn/25', cssVar: 'var(--status-warn)',
   },

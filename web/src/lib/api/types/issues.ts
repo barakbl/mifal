@@ -1,6 +1,6 @@
 import type { BlockerRef, BoardColumn, CheckRunResult, RunSummary } from './board'
 import type { MergeStageRecord } from './merge'
-import type { PlannerOutput, ResearchItem, StepReview, VerdictOutput } from './review'
+import type { FindingsCheckReport, PlannerOutput, ResearchItem, StepReview, VerdictOutput } from './review'
 import type { RunRecord, RunStack, StepRecord, SubTicket, TraceEntry } from './runs'
 import type { WorkflowGraph } from './workflow'
 
@@ -69,6 +69,8 @@ export interface StepDetail {
   research?: ResearchItem[] | null
   /** User review steps; `output` is what the person is asked to read */
   review?: StepReview | null
+  /** a Check findings step */
+  findings_check?: FindingsCheckReport | null
 }
 
 export interface TracePage { entries: TraceEntry[]; next_offset: number; done: boolean }

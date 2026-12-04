@@ -34,6 +34,7 @@ ROLE_OUTCOMES: dict[str, list[str]] = {
     "researcher": ["done"],
     "repairer": ["done"],  # phase 6: synthetic steps only, never on a node
     "retro": ["done"],
+    "checker": ["done"],  # synthetic "Check findings" steps only, never on a node
 }
 
 
@@ -45,7 +46,7 @@ CHECK_KINDS: tuple[str, ...] = ("test", "lint", "typecheck", "build")
 
 
 #: run-record node types: workflow node types + phase-6 synthetic steps (repair). Setup is `RunRecord.setup`.
-StepNodeType = Literal["start", "agent", "check", "join", "end", "research", "review", "repair", "prod_verify"]
+StepNodeType = Literal["start", "agent", "check", "join", "end", "research", "review", "repair", "prod_verify", "findings_check"]
 
 
 #: synthetic target of setup (install) problems: `RunRecord.repairs`, `StepReview.target`, repair step node_id
@@ -95,6 +96,8 @@ class JoinNode(_BaseNode):
     type: Literal["join"]
     #: review loop (#213): approvals kept across fix rounds, and one fix round when nothing is blocking
     lean_review_rounds: bool = True
+    #: before a fix round, one read-only "Check findings" step checks each blocking finding against the code
+    check_blocking_findings: bool = True
 
 
 class EndNode(_BaseNode):

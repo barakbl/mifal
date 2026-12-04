@@ -363,6 +363,8 @@ def _role_default(req: AgentRequest) -> _Base:
         else:
             calls = [{"tool": "Bash", "input": {"command": "git diff HEAD~1"}, "output": "diff --git"}]
         return _Base(text="", structured=verdict.model_dump(mode="json", exclude_none=True), tool_calls=calls)
+    if req.role == "checker":
+        return _checker_default(req)
     if req.role == "repairer":
         return _repairer_default(req)
     if req.role == "retro":
@@ -392,6 +394,32 @@ def _tldr_turn(req: AgentRequest, structured: dict[str, Any] | None) -> dict[str
     if structured is None or "TL;DR mode is on." not in req.prompt or not isinstance(structured.get("reply"), str):
         return structured
     return {**structured, "reply": f"{structured['reply']}\n\n**TL;DR** Fake summary of the conversation."}
+
+
+_CHECK_ID_RE = re.compile(r"^(\d+)\. \*\*blocking\*\*(.*)$", re.MULTILINE)
+
+
+def _checker_default(req: AgentRequest) -> _Base:
+    """A "Check findings" step: `confirmed` for every id. Markers in the prompt (a finding's text) change that:
+    `[fake:check:not_confirmed]`, `[fake:check:unclear]` (all ids), `[fake:check:fail]` (the step fails)."""
+    if "[fake:check:fail]" in req.prompt:
+        return _Base(text="", error="Fake checker failure")
+    status = (
+        "not_confirmed" if "[fake:check:not_confirmed]" in req.prompt
+        else "unclear" if "[fake:check:unclear]" in req.prompt else "confirmed"
+    )
+    reasons = {
+        "confirmed": "The code has the problem.", "unclear": "Could not tell from the code.",
+        "not_confirmed": "The code does not have this problem: the guard is already there.",
+    }
+    answers = [
+        {"id": int(m.group(1)), "status": status, "reason": reasons[status], "looked_at": ["README.md"]}
+        for m in _CHECK_ID_RE.finditer(req.prompt)
+    ]
+    return _Base(
+        text="", structured={"answers": answers},
+        tool_calls=[{"tool": "Read", "input": {"file_path": "README.md"}, "output": "# Project\n"}],
+    )
 
 
 def _repairer_default(req: AgentRequest) -> _Base:

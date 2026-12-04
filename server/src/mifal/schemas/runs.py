@@ -6,7 +6,7 @@ import re
 from typing import Any, Literal
 from pydantic import BaseModel, Field, model_validator
 
-from .agents import Overlap, PlannerOutput, RepairOutput, ResearchItem, Risk, VerdictOutput
+from .agents import FindingsCheckReport, Overlap, PlannerOutput, RepairOutput, ResearchItem, Risk, VerdictOutput
 from .checks import CheckRunResult, CheckSource, FailureCategory, StepFailureCategory
 from .common import AgentRole, BoardColumn, Effort, ProdVerifyMode, ProfileStatus, ReviewKind, RunKind, RunStatus, RuntimeState, StepStatus, TokenUsage, ValidationIssue, Verdict, WorkflowId
 from .merge import MergeStageRecord
@@ -576,6 +576,7 @@ class StepDetail(BaseModel):
     planner: PlannerOutput | None = None  # phase 5: planner.json
     research: list[ResearchItem] | None = None  # phase 5: research.json
     review: StepReview | None = None  # phase 5: review.json (output = what the person is asked to read)
+    findings_check: FindingsCheckReport | None = None  # a Check findings step: findings_check.json
 
 
 class RetryRequest(BaseModel):

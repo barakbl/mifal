@@ -27,6 +27,7 @@ from ..schemas import (
 from .in_flight import InFlight, render as render_in_flight
 from .paths import OUTPUT_MD, RESULT_JSON, VERDICT_JSON, RuntimePaths
 from .ports import GhIssueDetail, GhReviewComment
+from . import finding_merge
 from .roles import STRUCTURED_RULE, brain_search_prefix, render_review_md, render_verdict_md
 
 MAX_PROMPT_BYTES = 60 * 1024
@@ -607,10 +608,15 @@ def _repo_context(project: Project) -> str:
 
 def _finding_line(n: int, f: Finding) -> str:
     where = f" `{f.file}:{f.line}`" if f.file and f.line else (f" `{f.file}`" if f.file else "")
-    who = f" ({f.reviewer})" if f.reviewer else ""
+    names = f.reviewers or ([f.reviewer] if f.reviewer else [])
+    who = f" ({', '.join(names)})" if names else ""
     fix = f"\n   Fix: {f.fix}" if f.fix else ""
     evidence = f"\n   Evidence: {'; '.join(f.evidence)}" if f.evidence else ""
-    return f"{n}. **{f.severity}**{who}{where}: {f.summary}{fix}{evidence}"
+    checked = ""
+    if f.check is not None and f.check.status != "not_confirmed":
+        note = f.check.reason.strip()
+        checked = f"\n   Checker: {f.check.status}" + (f", {note}" if note else "")
+    return f"{n}. **{f.severity}**{who}{where}: {f.summary}{fix}{evidence}{checked}"
 
 
 def _progress_entry(ctx: BriefContext, step: StepRecord) -> tuple[str, str]:
@@ -634,6 +640,9 @@ def _progress_entry(ctx: BriefContext, step: StepRecord) -> tuple[str, str]:
             return f"{head}\n\n{body}\n\nFull result: `{result_path}`", short
         if step.node_type == "agent" and verdict_path.is_file():
             v = VerdictOutput.model_validate_json(verdict_path.read_text(encoding="utf-8"))
+            gone = _not_confirmed_members(ctx)
+            if gone:  # the checker did not confirm these: the Coder is not shown them
+                v = v.model_copy(update={"findings": [f for i, f in enumerate(v.findings) if (step.id, i) not in gone]})
             return f"{head}\n\n{_cap(render_verdict_md(v), _OUTPUT_CAP)}\n\nFull verdict: `{verdict_path}`", short
         if step.node_type == "research" and output_path.is_file():
             text = _cap(output_path.read_text(encoding="utf-8", errors="replace"), _PLAN_CAP)
@@ -649,6 +658,18 @@ def _progress_entry(ctx: BriefContext, step: StepRecord) -> tuple[str, str]:
     except (OSError, ValueError):
         pass
     return f"{head}\n\n{step.summary or step.status}", short
+
+
+def _not_confirmed_members(ctx: BriefContext) -> set[tuple[str, int]]:
+    """(step id, ordinal) of every reviewer finding a join's checker did not confirm (their `findings.json`)."""
+    gone: set[tuple[str, int]] = set()
+    for s in ctx.run.steps:
+        if s.node_type != "join":
+            continue
+        for g in finding_merge.load(ctx.run_dir / "steps" / s.id) or []:
+            if not finding_merge.is_active(g):
+                gone.update((sid, i) for sid, i in g.members)
+    return gone
 
 
 def _preexisting_note(ctx: BriefContext, step: StepRecord, step_dir: Path) -> str:
@@ -1206,4 +1227,39 @@ def build_repair_brief(ctx: RepairBriefContext) -> Brief:
     if brain:
         parts += ["", brain]
     parts += ["", "## Your step", "", "- Role: repairer", "", _REPAIR_CONTRACT]
+    return Brief(system_prompt=system, prompt="\n".join(parts) + "\n")
+
+
+_CHECK_RULES = (
+    "Several reviewers read a diff and reported blocking findings. Check each one against the code before a fix round "
+    "starts. Read the files it names (and what they call) and decide: `confirmed` when the problem is real, "
+    "`not_confirmed` when the code does not have it (say why, and list the paths you looked at in `looked_at`), "
+    "`unclear` when you cannot tell. Never edit files and do not run commands. Be brief: read only what each finding "
+    "needs, then answer. Answer every id, once, in the structured result."
+)
+
+
+def build_findings_check_brief(project: Project, run: RunRecord, issue_title: str, findings: list[tuple[int, Finding]]) -> Brief:
+    """The "Check findings" step: the numbered blocking findings of a failed join, to be checked against the code."""
+    rules = [
+        "The working directory is the repository checkout (a git worktree); all paths are relative to it.",
+        "Do not push, open pull requests, change issue labels, or touch the `.mifal/` directory.",
+        _CHECK_RULES,
+        STRUCTURED_RULE,
+        *memory_rules(project),
+    ]
+    system = "## Runtime rules\n\n" + "\n".join(f"- {r}" for r in rules) + "\n"
+    lines = []
+    for fid, f in findings:
+        where = f" `{f.file}:{f.line}`" if f.file and f.line else (f" `{f.file}`" if f.file else "")
+        names = f.reviewers or ([f.reviewer] if f.reviewer else [])
+        who = f" ({', '.join(names)})" if names else ""
+        evidence = f"\n   Evidence: {'; '.join(f.evidence)}" if f.evidence else ""
+        lines.append(f"{fid}. **blocking**{who}{where}: {f.summary}{evidence}")
+    parts = [
+        f"# Check findings: {issue_title}", "",
+        f"Run #{run.seq} of issue #{run.ticket}. Blocking findings to check:", "", *lines,
+        "", "Return `{\"answers\": [{\"id\": <id>, \"status\": \"confirmed|not_confirmed|unclear\", "
+        "\"reason\": \"...\", \"looked_at\": [\"path\"]}]}`.",
+    ]
     return Brief(system_prompt=system, prompt="\n".join(parts) + "\n")
