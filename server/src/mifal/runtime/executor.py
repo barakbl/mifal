@@ -109,7 +109,7 @@ from .brief import (
 from .check_slots import UNSLOTTED_KINDS, check_env, load_snapshot, slots_dir, worker_env
 from .checks_runner import run_shell
 from .base_compare import JUNIT_ENV, JUNIT_FILE, compare, failed_ids, usable_base_ids
-from .envcheck import classify_failure
+from .envcheck import classify_base, classify_failure
 from .bus import Bus
 from .where_to_look import build_where_to_look, parse_handoff, patch_files, render_markdown, round_notes
 from .deliver import DeliverEnv, RunFailure, deliver, open_items_count, post_rerun_comment
@@ -385,6 +385,10 @@ class ExecEnv:
     recover: Callable[[RunRecord], Awaitable[None]] | None = None
     #: #398: the hub-wide Claude usage limit (None: the executor does not look at it)
     usage_limit: UsageLimit | None = None
+    #: #383: `Runtime.open_flake_tickets(test ids)` opens the fix tickets that a flake made due, whatever its source
+    flake_tickets: Callable[[list[str]], Awaitable[Any]] | None = None
+    #: #383: `Runtime.report_base_red(sha, test ids)` opens the one "main is red" ticket of a base commit
+    base_red: Callable[[str, list[str]], Awaitable[Any]] | None = None
 
     @property
     def paths(self) -> RuntimePaths:
@@ -476,7 +480,6 @@ def _verdict_summary(v: VerdictOutput) -> str:
 # --------------------------------------------------------------------------------------------
 
 
-FEATURE_BASE_COMPARE = "mifal-242-base-compare-tests"
 FEATURE_BRAIN_PACK = "mifal-260-brain-pack"
 
 
@@ -1885,6 +1888,8 @@ class RunExecutor:
                     flaky.record_flake, self.env.engine, tid, pr=r.pr.number if r.pr else None, head=head, run_url="",
                     source=source, run=f"{r.ticket}/{r.seq}", step=step.id,
                 )
+            if self.env.flake_tickets is not None:
+                await self.env.flake_tickets(ids)
         except Exception:  # noqa: BLE001
             log.exception("could not record the flaky tests of %s", step.id)
 
@@ -1900,6 +1905,8 @@ class RunExecutor:
     async def _record_check_flakes(self, step: StepRecord, step_dir: Path, result: CheckRunResult) -> None:
         """Flakes of a local test check: tests the JUnit file shows failing and then passing in this run (a retry), and,
         when this step is the one rerun of a check that failed, the tests of the first failure (they passed now)."""
+        from .. import flaky
+
         ids: list[str] = []
         try:
             report = step_dir / JUNIT_FILE
@@ -1907,6 +1914,10 @@ class RunExecutor:
                 ids += [t.nodeid for t in junit.parse_junit(report.read_bytes()) if t.flaky]
         except (OSError, ValueError) as exc:
             log.info("no retry flakes in %s: %s", step_dir, exc)
+        if flaky.overloaded(len(ids), result.error):  # an overloaded machine teaches the registry nothing (#383)
+            if ids:
+                self._event("warning", f"Overloaded run: {len(ids)} tests were retried; no flake recorded", step=step.id)
+            return
         first_id = self.record.flake_reruns.get(step.node_id)
         if result.status == "pass" and first_id and first_id != step.id and step.node_name.endswith(RERUN_SUFFIX):
             first = next((x for x in self.record.steps if x.id == first_id), None)
@@ -2850,12 +2861,12 @@ class RunExecutor:
 
     async def _analyse_failure(self, step: StepRecord, result: CheckRunResult, check_path: str, script: Path) -> bool:
         """Environment, already failing on the base commit, or code (docs/repo-knowledge.md §6). True when a test check
-        fails only on tests that also fail on the base: the step passes (toggle `mifal-242-base-compare-tests`)."""
+        fails only on tests that also fail on the base: the step passes."""
         if await self._stale_branch(step, result, check_path, script):
             return False  # the branch is behind main and its failures pass there: merged, or handed to the Coder
         category = classify_failure(result)
         ref, base = await self._baseline(step, check_path, script)
-        base_env = base is not None and base.status == "fail" and classify_failure(base) == "environment"
+        base_env = base is not None and base.status == "fail" and classify_base(base) == "environment"
         if category == "environment" or base_env:
             step.failure_category = "environment"
             why = "" if category == "environment" else f" (it fails the same way on {self._base_label()})"
@@ -2868,6 +2879,7 @@ class RunExecutor:
             step.failure_category = "preexisting"
             step.summary = f"{n} test{'s' if n != 1 else ''} fail; all of them also fail on {self._base_label()}"
             self._event("info", f"{step.node_name}: {step.summary}", step=step.id)
+            await self._report_base_red()
             return True
         if await self._rerun_known_flaky(step, result, split):
             return False
@@ -2876,6 +2888,19 @@ class RunExecutor:
         elif category == "code" or (ref is not None and ref.status == "pass"):
             step.failure_category = "code"
         return False
+
+    async def _report_base_red(self) -> None:
+        """The base commit's failing tests failed twice on it (#383): one ticket and one attention item per commit, however
+        many runs pass their Tests step as `preexisting`. Never raises."""
+        sha, svc = self.record.base_sha, self.env.baseline
+        if not sha or svc is None or self.env.base_red is None:
+            return
+        try:
+            ids = svc.red_ids(sha)
+            if ids:
+                await self.env.base_red(sha, ids)
+        except Exception:  # noqa: BLE001
+            log.exception("could not report the red base commit")
 
     async def _rerun_known_flaky(self, step: StepRecord, result: CheckRunResult, split: list[str] | None) -> bool:
         """A test check that fails only on tests that are known flaky (seen in the last 7 days) is run once more, with no
@@ -2904,10 +2929,10 @@ class RunExecutor:
     def _split_failures(self, step: StepRecord, result: CheckRunResult, base: CheckRunResult | None) -> list[str] | None:
         """Test check, toggle on, ids on both sides: record the failures the run adds and the ones the base has, return
         the new ones. None when the comparison does not apply (today's behaviour)."""
-        if step.check_kind != "test" or not features.is_on(FEATURE_BASE_COMPARE, self.env.project.home):
+        if step.check_kind != "test":
             return None
         run_ids = result.failed_tests
-        base_ids = usable_base_ids(base, classify_failure(base) if base is not None else None)
+        base_ids = usable_base_ids(base, classify_base(base) if base is not None else None)
         if not run_ids or not base_ids:
             return None
         new, old = compare(run_ids, base_ids)
@@ -2991,7 +3016,7 @@ class RunExecutor:
         if main is None or main.status not in ("pass", "fail"):
             return False
         if main.status == "fail":
-            main_ids = usable_base_ids(main, classify_failure(main))
+            main_ids = usable_base_ids(main, classify_base(main))
             if not main_ids or any(i in set(main_ids) for i in run_ids):
                 return False  # some of the failures are main's too: the baseline path handles them
         r.main_merges.append(main_sha)  # one try per main sha, whatever happens next
@@ -3067,7 +3092,7 @@ class RunExecutor:
             return step.baseline, None
         step.baseline = BaselineRef(
             base_sha=r.base_sha, status=base.status, summary=base.summary,
-            category=classify_failure(base) if base.status == "fail" else None,
+            category=classify_base(base) if base.status == "fail" else None,
             duration_ms=int((time.monotonic() - t0) * 1000),
         )
         self.redactor.write_text(self.paths.step_dir(r.ticket, r.seq, step.id) / BASELINE_JSON, base.model_dump_json(indent=1))

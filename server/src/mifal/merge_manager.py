@@ -1018,7 +1018,8 @@ def _retry_red_ci(
     if not merge_ci.rerun_available(engine, number, head):
         return outcome.model_copy(update={"detail": f"{outcome.detail} The failed jobs were already rerun on this commit."})
     return MergeOutcome(number=number, pr=pr_number, outcome="merging",
-                        detail="CI failed: the failed jobs are rerun, then it merges when they pass.")
+                        detail="CI failed: the failed jobs are rerun when no test failed or every failing test is known flaky "
+                               "or outside this PR, then it merges when they pass; the Coder gets the other failing tests.")
 
 
 def _waiting_went_red(engine: Engine, number: int, outcome: MergeOutcome) -> bool:

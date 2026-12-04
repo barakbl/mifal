@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,7 @@ from .base_compare import JUNIT_ENV, JUNIT_FILE, failed_ids
 from .check_slots import check_env, slots_dir
 from . import progress
 from .paths import RuntimePaths
+from . import targeted_tests
 from .ports import CheckRequest, Ports
 from .redact import Redactor
 
@@ -36,6 +38,8 @@ class BaselineEntry(BaseModel):
     install_fingerprint: str = ""  # profile.install command + setup fingerprint it ran with
     result: CheckRunResult
     ran_at: str
+    flaked: list[str] = Field(default_factory=list)  # failed on the first run of the base, passed on the retry
+    confirmed_red: bool = False  # the ids in `result.failed_tests` failed twice on this commit
 
 
 class BaselineFile(BaseModel):
@@ -49,8 +53,11 @@ class BaselineService:
     """One per Runtime (`Runtime.baseline`). Computations are serialised per repo; results are cached on disk."""
 
     def __init__(self, project: Project, ports: Ports, paths: RuntimePaths, redactor: Redactor | None = None, bus: Any = None,
-    ) -> None:
+                 on_flakes: Callable[[str, list[str]], None] | None = None,
+                 on_red: Callable[[str, list[str]], None] | None = None) -> None:
         self.bus = bus  # #303: live progress of a baseline run
+        self.on_flakes = on_flakes  # (base sha, test ids): ids that failed and then passed on the base
+        self.on_red = on_red  # (base sha, test ids): ids that failed twice on the base
         self.project = project
         self.ports = ports
         self.paths = paths
@@ -104,6 +111,14 @@ class BaselineService:
                 old.unlink(missing_ok=True)
         except OSError:
             pass
+
+    def red_ids(self, base_sha: str) -> list[str]:
+        """The tests that failed twice on `base_sha`, from any cached check of that commit."""
+        out: list[str] = []
+        for entry in self._load(base_sha).results.values():
+            if entry.confirmed_red:
+                out += [t for t in entry.result.failed_tests or [] if t not in out]
+        return out
 
     def cached(self, base_sha: str, check_path: str, script_hash: str) -> CheckRunResult | None:
         """The cached result when script hash and install fingerprint match, else None (never computes)."""
@@ -192,12 +207,75 @@ class BaselineService:
             return None
         if result.failed_tests is None:
             result.failed_tests = failed_ids(result, step_dir)
+        flaked: list[str] = []
+        red = False
+        if result.status == "fail" and result.failed_tests:
+            result, flaked, red = await self._retry_failed(result, script, step_dir, run_env, timeout_s, slots, use_slot)
         result = CheckRunResult.model_validate(self.redactor.obj(result.model_dump(mode="json")))
         self._store(base_sha, check_path, BaselineEntry(
             script_hash=script_hash, install_fingerprint=self._install_fingerprint(), result=result,
-            ran_at=utc_now_iso(),
+            ran_at=utc_now_iso(), flaked=flaked, confirmed_red=red,
         ))
+        # only a test run speaks for the red ids of the commit: a clean lint or typecheck must not clear them
+        self._notify(base_sha, flaked, result.failed_tests if red else [], clears_red=use_slot)
         return result
+
+    def _notify(self, base_sha: str, flaked: list[str], red: list[str], clears_red: bool = True) -> None:
+        for cb, ids, always in ((self.on_flakes, flaked, False), (self.on_red, red, clears_red)):  # `on_red([])` clears the commit
+            if cb is not None and (ids or always):
+                try:
+                    cb(base_sha, list(ids))
+                except Exception:  # noqa: BLE001 - the registry is a side record
+                    log.exception("baseline callback failed for %s", base_sha[:7])
+
+    async def _retry_failed(
+        self, first: CheckRunResult, script: Path, step_dir: Path, run_env: dict[str, str], timeout_s: int, slots: int,
+        use_slot: bool,
+    ) -> tuple[CheckRunResult, list[str], bool]:
+        """Run only the failing ids once more on the base. Ids that pass are flaky and are not base failures; ids that fail
+        again are (the third value: the retry really ran and they failed twice). Without a command that can be narrowed to the ids (not pytest, or the repo sets its own), `first` stands."""
+        from .. import profile as profile_mod
+
+        ids = list(first.failed_tests or [])
+        prof = profile_mod.load_profile(self.project)
+        command = prof.commands.get("test") if prof is not None else None
+        if command is None:
+            return first, [], False
+        cmds = targeted_tests.build_node_commands(command.command, ids)
+        if not cmds:
+            return first, [], False
+        retry_dir = step_dir / "rerun"
+        retry_dir.mkdir(parents=True, exist_ok=True)
+        (retry_dir / JUNIT_FILE).unlink(missing_ok=True)
+        env = {**run_env, "MIFAL_TEST_CMD": targeted_tests.join_commands(cmds), JUNIT_ENV: str(retry_dir / JUNIT_FILE)}
+        try:
+            with disk.bounded_pytest_temp(retry_dir, env) as temp_env:
+                second = await self.ports.checks.run(CheckRequest(
+                    script=script, cwd=self.worktree, step_dir=retry_dir, timeout_s=timeout_s,
+                    env={**env, **check_env(env, check_slots=slots), **temp_env},
+                    slots_dir=slots_dir(self.project.home), max_parallel=slots, use_slot=use_slot))
+        except Exception as exc:  # noqa: BLE001 - no second answer: the first one stands
+            log.info("baseline retry failed: %s", exc)
+            return first, [], False
+        if second.error:
+            return first, [], False
+        if second.status == "pass":
+            still: list[str] = []
+        else:
+            again = second.failed_tests if second.failed_tests is not None else failed_ids(second, retry_dir)
+            if not again:
+                return first, [], False  # cannot tell which ids failed again: keep the first result
+            still = [t for t in ids if t in set(again)]
+            if not still:
+                return first, [], False
+        flaked = [t for t in ids if t not in still]
+        if not flaked:
+            return first, [], True  # all of them failed twice
+        if not still:
+            return first.model_copy(update={
+                "status": "pass", "error": None, "failed_tests": [], "category": None,
+                "summary": f"passed on a retry ({len(flaked)} flaky test{'s' if len(flaked) != 1 else ''})"}), flaked, False
+        return first.model_copy(update={"failed_tests": still}), flaked, True
 
     def prefetch(
         self, base_sha: str, check_paths: list[str], *, env: dict[str, str], timeout_s: int, use_slot: bool = True,

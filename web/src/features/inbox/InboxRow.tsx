@@ -31,6 +31,7 @@ const ACTION_LABEL: Record<AttentionAction, string> = {
   fix_setup: 'Open settings',
   rerun_base: 'Open board',
   wait: 'Open board',
+  open_board: 'Open board',
 }
 
 export function actionLabel(item: AttentionItem): string {

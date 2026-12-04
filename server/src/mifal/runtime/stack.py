@@ -375,9 +375,17 @@ class Stacker:
                     return f"The tests timed out after {timeout_s}s: {cmd.command[:160]}"
                 if result.exit_code == 5 and skipped:
                     continue
+                if result.exit_code not in (0, None) and not (result.exit_code == 5 and skipped):
+                    # the whole targeted command again: it is already narrowed to the tests selected for this PR
+                    self._event(rec, "info", "The tests failed after the rebase; running them once more, like the merge turn")
+                    result = await run_shell(cmd.command, cwd=wt / cmd.cwd if cmd.cwd else wt, env=env, timeout_s=timeout_s)
+                    if result.timed_out:
+                        return f"The tests timed out after {timeout_s}s: {cmd.command[:160]}"
+                    if result.exit_code == 5 and skipped:
+                        continue
                 if result.exit_code != 0:
                     tail = "\n".join(result.output.strip().splitlines()[-8:])
-                    return f"`{cmd.command[:160]}` exited with {result.exit_code}:\n{tail}"
+                    return f"`{cmd.command[:160]}` exited with {result.exit_code} on both tries:\n{tail}"
         return None
 
     def _move_review_mark(self, rec: RunRecord, pr: Any, new_head: str) -> None:

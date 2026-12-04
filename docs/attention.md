@@ -31,6 +31,7 @@ question, a new run, a new head). A ticket appears at most once per kind.
 | `prod` | the last release in the release log (`runtime/prod/releases.json`) failed, or the latest verify run failed. The deploy script is never run | the release time | `fix_deploy` | Settings, or the verify run |
 | `base_red` | the base branch is red, its run complete, the reruns used (or `auto_ci_recovery` off) and not every failing test is known flaky (`docs/merge-stage.md`, "Red main"). One per base commit; no issue number; "main is red at abc1234: <tests or checks>; merging is paused" | none | `rerun_base` (the app and Telegram also offer Merge anyway) | the board |
 | `setup` | the folder is missing, the runtime needs setup, the sync stopped on an error, or the profile was never verified | none | `fix_setup` | Settings |
+| `base_red` | tests failed twice on the base commit (#383): runs on it pass their Tests step as `preexisting`, and one top-priority ticket "main is red" is open | none | `open_board` | the board |
 
 Only open issues have ticket items. Only the latest run of a ticket counts (a verify run and a withdrawn feedback run are
 not a ticket's latest run).
@@ -81,6 +82,7 @@ first; an item without `since` goes last.
 | `answer`, `fix_environment` | link to the run (**Answer**, **Fix environment**) |
 | `approve_brain` | link to Knowledge (**Review changes**) |
 | `rerun_base` | **Re-run failed jobs** and **Merge anyway** (Telegram: the same two buttons; switch `notify_base_red`) |
+| `open_board` | link to the repo's board (**Open board**) |
 | `fix_setup`, `fix_deploy` | link to Settings (**Open settings**); **Open run** when `fix_deploy` links to the verify run |
 
 After an in-place action the row shows its result ("Marked as reviewed") and leaves with the next refetch. When the

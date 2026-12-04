@@ -126,13 +126,13 @@ def test_a_changed_test_that_failed_the_stability_job_gets_a_line_in_the_stage(l
     assert fake(live).get_pr(pr).state == "merged"  # a warning only
 
 
-def test_two_flakes_in_a_week_open_one_low_priority_fix_ticket_and_a_third_adds_a_comment(live, waits):
-    for number, run in ((81, 801), (82, 802), (83, 803)):
+def test_three_flakes_in_a_week_open_one_low_priority_fix_ticket_and_a_fourth_adds_a_comment(live, waits):
+    for number, run in ((81, 801), (82, 802), (83, 803), (84, 804)):
         pr = running(live, number, run)
         start(live, number)
         green(live, pr)
         wait_for_stages(live)
-        if number == 81:
+        if number in (81, 82):
             assert fix_tickets(live) == []
     tickets = fix_tickets(live)
     assert len(tickets) == 1
@@ -141,11 +141,11 @@ def test_two_flakes_in_a_week_open_one_low_priority_fix_ticket_and_a_third_adds_
     body = fake(live).get_issue(t.number).body
     assert "docs/flaky-tests.md" in body and "PR #" in body
     row = flaky.get(engine(live), TEST_RACE)
-    assert row.count == 3 and row.fix_ticket == t.number
+    assert row.count == 4 and row.fix_ticket == t.number
     # claimed for the board's workflow with low priority (it runs now only because no other task waits)
     card = board_card(live, t.number)
     assert card["workflow_id"] == "default" and card["low_priority"] is True
-    # the third flake commented on the open ticket instead of opening another
+    # the fourth flake commented on the open ticket instead of opening another
     assert any("flaked again" in c for c in fake(live).comment_bodies(t.number))
 
 
@@ -397,7 +397,7 @@ def test_a_failing_test_the_pr_does_not_touch_fails_with_one_comment(live, waits
     rec = stage_of(live, 101)
     assert rec["category"] == "checks_unmapped"
     assert f"CI failed on tests this PR does not touch: {BAD}" in rec["detail"]
-    assert feedback_calls == [] and fake(live)._state.reruns == []  # no rerun: it is not infrastructure
+    assert feedback_calls == [] and fake(live)._state.reruns == [1010]  # outside the PR: one rerun, no Coder (#383)
     comments = fake(live).comment_bodies(101)
     assert len(comments) == 1 and BAD in comments[0]
     # not a flake: it was not seen to pass on the same commit
@@ -500,11 +500,10 @@ def test_a_test_that_fails_both_attempts_twice_but_passes_on_a_rerun_is_quaranti
     assert row.state == "quarantined" and row.quarantined_at is not None
     assert [o["source"] for o in flaky.occurrences(row)] == ["rerun", "rerun"]
     assert all(o["both_attempts_failed"] for o in flaky.occurrences(row))
-    assert row.fix_ticket and fix_tickets(live)
+    assert row.fix_ticket is None and not fix_tickets(live)  # a fix ticket needs 3 flakes in 7 days (#383)
     # the marker goes to the repo in a small PR of its own, and the fix ticket is told
     prs_open = [p for p in fake(live).list_prs("mifal/quarantine-", state="open")]
     assert len(prs_open) == 1 and "Quarantine flaky test" in prs_open[0].title
-    assert any("quarantined" in c for c in fake(live).comment_bodies(row.fix_ticket))
     subprocess.run(["git", "fetch", "-q", "origin"], cwd=root, check=True)
     shown = subprocess.run(["git", "show", f"origin/{prs_open[0].head}:tests/test_b.py"], cwd=root, check=True,
                            capture_output=True, text=True).stdout
@@ -612,3 +611,47 @@ def test_skipped_path_filtered_checks_count_as_success(live, waits):
     start(live, 96)
     wait_for_stages(live)
     assert fake(live).get_pr(pr).state == "merged"
+
+
+# ---- known flaky tests cost no Coder run (#383) --------------------------------------------------------------------
+
+
+def _known_flaky(live, test_id: str) -> None:
+    flaky.record_flake(engine(live), test_id, pr=None, head="a" * 40, run_url="", source="check")
+
+
+def test_a_known_flaky_failing_test_gets_one_rerun_and_no_coder_run(live, waits, feedback_calls):
+    pr = pr_touching_feature(live, 120, 1200, MAPPED_FAIL)
+    _known_flaky(live, "tests/test_feature.py::test_it")
+    start(live, 120)
+    red(live, pr)
+    assert eventually(lambda: fake(live)._state.reruns == [1200], seen=lambda: stage_of(live, 120))
+    assert feedback_calls == []
+    # the rerun passes: the test failed and then passed on the same head, a `rerun` flake
+    passing = MAPPED_FAIL.replace("<failure", "<skipped").replace("</failure>", "</skipped>")
+    fake(live).set_run_report(1200, merge_ci.TEST_REPORT, passing)
+    green(live, pr)
+    wait_for_stages(live)
+    assert fake(live).get_pr(pr).state == "merged"
+    row = flaky.get(engine(live), "tests/test_feature.py::test_it")
+    assert "rerun" in [o["source"] for o in flaky.occurrences(row)]
+    assert feedback_calls == []
+
+
+def test_a_known_flaky_test_that_fails_again_after_the_rerun_does_not_reach_the_coder(live, waits, feedback_calls):
+    pr = pr_touching_feature(live, 121, 1210, MAPPED_FAIL)
+    _known_flaky(live, "tests/test_feature.py::test_it")
+    start(live, 121)
+    red(live, pr)
+    wait_for_stages(live)
+    assert fake(live)._state.reruns == [1210] and feedback_calls == []
+    assert stage_of(live, 121)["category"] == "checks_unmapped"
+
+
+def test_a_mapped_failing_test_that_is_not_known_flaky_still_goes_to_the_coder(live, waits, feedback_calls):
+    pr = pr_touching_feature(live, 122, 1220, MAPPED_FAIL)
+    start(live, 122)
+    red(live, pr)
+    wait_for_stages(live)
+    assert len(feedback_calls) == 1 and fake(live)._state.reruns == []
+    assert stage_of(live, 122)["category"] == "checks_feedback"

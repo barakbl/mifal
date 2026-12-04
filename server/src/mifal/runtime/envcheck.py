@@ -80,3 +80,11 @@ def classify_failure(result: CheckRunResult) -> FailureCategory | None:
     if "pytest" in text.lower() and any(c in _PYTEST_BROKEN_EXITS for c in codes) and not _TEST_RESULT.search(text):
         return "environment"
     return None
+
+
+def classify_base(result: CheckRunResult) -> FailureCategory | None:
+    """`classify_failure` for a run on the base commit. A base result that names failing tests is never an environment
+    problem unless the script or the exit code says so: the words in the captured logs of those tests prove nothing (#383)."""
+    if result.failed_tests and result.category is None and ENV_EXIT_CODE not in _exit_codes(result):
+        return None
+    return classify_failure(result)

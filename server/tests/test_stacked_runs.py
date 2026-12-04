@@ -965,3 +965,41 @@ def test_the_step_record_is_cleared_when_a_step_succeeds_or_fails(tmp_path, monk
     for kind in ("retarget", "restack"):
         for fail in (False, True):
             asyncio.run(main(kind, fail))
+
+
+def test_the_targeted_tests_after_a_rebase_run_once_more_when_they_fail(tmp_path, monkeypatch):
+    """#383: one retry of a failed command, as the merge turn does; a failure after that is reported with both tries."""
+    from types import SimpleNamespace
+
+    from mifal import profile as repo_profile
+    from mifal.runtime import checks_runner, targeted_tests
+    from mifal.runtime.stack import Stacker
+    from mifal.schemas import RepoProfile, VerifiedCommand
+
+    class Shell:
+        def __init__(self, codes):
+            self.codes, self.calls = list(codes), 0
+
+        async def __call__(self, command, *, cwd, env, timeout_s):
+            self.calls += 1
+            code = self.codes.pop(0)
+            return SimpleNamespace(timed_out=False, exit_code=code, output="1 failed" if code else "ok")
+
+    async def main(codes, expected_failure):
+        h = await stacked_pair(tmp_path / f"t{len(codes)}{codes[0]}{codes[-1]}")
+        repo_profile.save_profile(h.project, RepoProfile(
+            status="unverified", commands={"test": VerifiedCommand(kind="test", command="pytest -q")}))
+        monkeypatch.setattr(targeted_tests, "select_tests", lambda wt, changed: ["tests/test_x.py"])
+        monkeypatch.setattr(h.rt.ports.git, "changed_files", lambda wt, ref: ["x.py"], raising=False)
+        shell = Shell(codes)
+        monkeypatch.setattr(checks_runner, "run_shell", shell)
+        failure = await Stacker._targeted_failure(h.rt.stack, h.record(3), "origin/main")
+        assert (failure is not None) is expected_failure, failure
+        assert shell.calls == len(codes)
+        if failure:
+            assert "both tries" in failure
+        monkeypatch.undo()
+        await h.rt.stop()
+
+    asyncio.run(main([1, 0], False))  # a flake: the second try passes, the restack goes on
+    asyncio.run(main([1, 1], True))  # failed twice: reported

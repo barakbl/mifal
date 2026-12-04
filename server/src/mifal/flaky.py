@@ -17,7 +17,9 @@ from .db import FlakyTest, IssueRow
 
 WINDOW = timedelta(days=7)  # flakes this recent count towards a fix ticket or a quarantine
 DEADLINE = timedelta(days=7)  # a test may stay quarantined this long before the board warns
-FLAKES_FOR_TICKET = 2
+FLAKES_FOR_TICKET = 3  # flakes within 7 days, from any source, that open a fix ticket
+FAILS_FOR_QUARANTINE = 2  # CI runs within 7 days where both attempts failed, then passed on a rerun
+OVERLOAD_RETRIES = 10  # a check that retries more tests than this ran on an overloaded machine: it teaches nothing
 RELEASE_PASSES = 20  # quarantine runs in a row that pass: ready to leave quarantine
 MAX_OCCURRENCES = 10
 EXCERPT_CAP = 4000  # the failure text kept on one occurrence
@@ -109,7 +111,8 @@ def known_flaky(engine: Engine, test_ids: list[str], now: datetime | None = None
 
 
 SOURCE_TEXT = {"retry": "a CI retry", "rerun": "a CI rerun", "quarantine-job": "the CI quarantine job",
-               "check": "a local check", "repair": "a repair step", "nightly": "the nightly flake hunt"}
+               "check": "a local check", "repair": "a repair step", "nightly": "the nightly flake hunt",
+               "base": "a base-commit run"}
 
 
 def get(engine: Engine, test_id: str) -> FlakyTest | None:
@@ -123,14 +126,43 @@ def list_all(engine: Engine) -> list[FlakyTest]:
 
 
 def fix_ticket_due(row: FlakyTest, now: datetime | None = None) -> bool:
-    """Two flakes within 7 days and no open fix ticket."""
+    """Three flakes within 7 days, from any source, and no open fix ticket."""
     return (row.state != "fixed" and row.fix_ticket is None
             and _recent(row, now or _now()) >= FLAKES_FOR_TICKET)
 
 
 def quarantine_due(row: FlakyTest, now: datetime | None = None) -> bool:
     """Failed both in-job attempts at least twice within 7 days while passing on a rerun of the same commit."""
-    return row.state == "active" and _recent(row, now or _now(), both_failed=True) >= FLAKES_FOR_TICKET
+    return row.state == "active" and _recent(row, now or _now(), both_failed=True) >= FAILS_FOR_QUARANTINE
+
+
+OVERLOAD_ERRORS = ("ENOSPC", "No space left", "timeout", "timed out")
+
+
+def overloaded(retried: int, error: str | None = None) -> bool:
+    """A run that retried more than 10 tests, or failed with a full disk or a timeout: the machine was overloaded, so
+    its flakes say nothing about the tests (#383). The caller logs one event and records no flake."""
+    text = error or ""
+    return retried > OVERLOAD_RETRIES or any(m in text for m in OVERLOAD_ERRORS)
+
+
+def prune(engine: Engine, now: datetime | None = None) -> int:
+    """Clean the registry once: an `active` row with no fix ticket stays only with 2 or more occurrences on 2 or more
+    days. A row seen in the last hour is left alone (a run may be using it). Returns the rows deleted."""
+    now = now or _now()
+    gone = 0
+    with Session(engine) as s:
+        for row in s.exec(select(FlakyTest)).all():
+            if row.state != "active" or row.fix_ticket or now - _aware(row.last_seen) < timedelta(hours=1):
+                continue
+            occ = occurrences(row)
+            days = {str(o.get("date"))[:10] for o in occ}
+            if len(occ) >= 2 and len(days) >= 2:
+                continue
+            s.delete(row)
+            gone += 1
+        s.commit()
+    return gone
 
 
 def set_fix_ticket(engine: Engine, test_id: str, number: int) -> None:
@@ -291,7 +323,7 @@ def brain_note(row: FlakyTest) -> tuple[str, str]:
     title = f"Flaky test {row.test_id}"
     body = (f"The test `{row.test_id}` is flaky: it failed and then passed on the same commit in CI. mifal records it in "
             "its flaky-test registry. A failure of this test on a PR may not be the PR's fault; a rerun of the CI job "
-            "may pass. After two flakes in a week a fix ticket opens, and a test that fails often is quarantined "
+            "may pass. After three flakes in a week a fix ticket opens, and a test that fails often is quarantined "
             "(`@pytest.mark.quarantine`, run apart from the required `test` job). Do not delete or skip it: fix the "
             "cause. See `docs/flaky-tests.md`.")
     return title, body

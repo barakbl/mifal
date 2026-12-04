@@ -11,7 +11,6 @@ from typing import Any
 import pytest
 from engine_stubs import Harness
 
-from mifal import features
 from mifal import profile as repo_profile
 from mifal.runtime import agent_sdk, retro
 from mifal.runtime.agent_fake import FakeAgentRunner
@@ -96,6 +95,9 @@ class StubBaseline:
 
     def seed(self, base_sha, check_path, script_hash, result):
         pass
+
+    def red_ids(self, base_sha):
+        return []
 
 
 def harness(tmp_path: Path, plan: dict[str, list[str]] | None = None, baseline: Any = "none", **kw: Any) -> Harness:
@@ -410,15 +412,7 @@ def failing(*ids: str | None, **kw: Any) -> CheckRunResult:
     )
 
 
-def compare_on() -> None:
-    from mifal.home import Home, home_dir
-
-    features.set_feature(Home(home_dir()), "mifal-242-base-compare-tests", "on", by="test")
-
-
-async def drive(tmp_path, run_result, base_result, *, later="pass", toggle=True):
-    if toggle:
-        compare_on()
+async def drive(tmp_path, run_result, base_result, *, later="pass"):
     base = StubBaseline(base_result)
     h = harness(tmp_path, {"run-tests.sh": [run_result, later]}, baseline=base)
     await h.rt.start()
@@ -509,17 +503,6 @@ def test_a_base_run_that_timed_out_is_not_a_base_failure(tmp_path):
         first = steps(rec, "Run tests")[0]
         assert first.outcome == "fail" and first.baseline.status == "unavailable" and first.base_failed_tests == []
         assert len(steps(rec, "Coder")) == 2
-        await h.rt.stop()
-
-    run(main())
-
-
-def test_toggle_off_keeps_todays_behaviour_even_with_ids(tmp_path):
-    async def main():
-        h, n, rec = await drive(tmp_path, failing("t.py::a"), failing("t.py::a"), toggle=False)
-        first = steps(rec, "Run tests")[0]
-        assert first.outcome == "fail" and first.failure_category == "preexisting"
-        assert first.base_failed_tests == [] and len(steps(rec, "Coder")) == 2
         await h.rt.stop()
 
     run(main())

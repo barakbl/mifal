@@ -3,10 +3,11 @@
 `merge_stage.MergeStage` calls `CiRecovery` when the required GitHub checks end:
 
 - `scan`: read the JUnit report of the run (the log of the failed jobs when there is none), record every flake in the
-  registry (`flaky.py`) and act on it: a fix ticket after two flakes, a quarantine after two failures of both attempts.
+  registry (`flaky.py`) and act on it: a fix ticket after three flakes in a week, a quarantine after two failures of both attempts.
   It runs on green runs too, because a retry that passed is still a flake.
-- `on_failed`: the checks failed. No test failed: rerun the failed jobs once per head. A test failed even after its in-job
-  retry: the Coder fixes it when the PR touches it (one feedback run per head), otherwise a person decides.
+- `on_failed`: the checks failed. No test failed, or every failing test is known flaky or outside the PR: rerun the failed
+  jobs once per head. A test failed even after its in-job retry and is not known flaky: the Coder fixes it when the PR
+  touches it (one feedback run per head), otherwise a person decides.
 
 Per PR head there is one whole-job rerun and one feedback run (`merge_ci_recovery` table), and the board's
 `auto_ci_recovery` rule turns both off."""
@@ -20,11 +21,10 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 
-from . import flaky, merge_store, quarantine_edit, stability, test_time
+from . import flaky, flaky_tickets, merge_store, quarantine_edit, stability, test_time
 from . import merge_manager as mm
 from .runtime import junit, targeted_tests
 from .runtime.ports import GhCheck, GhPr, GitError, GitHubError
-from .schemas import MoveIssueRequest
 
 if TYPE_CHECKING:
     from .merge_stage import MergeStage
@@ -147,6 +147,10 @@ class CiRecovery:
                     scan.source, text = "log", log_text
                     failed_now = {i: 2 if "::" in i else 1 for i in ids}  # a pytest `FAILED` line is after the retry
             scan.failed = list(failed_now)
+            retry_flakes = [f for f in flakes if f[1] == "retry"]
+            if flaky.overloaded(len(retry_flakes)):  # an overloaded run: one event, no flake per test (#383)
+                log.warning("merge: overloaded run %s: %d tests retried; no flake recorded for them", scan.run_id, len(retry_flakes))
+                flakes = [f for f in flakes if f[1] != "retry"]
             scan.flaked = [f[0] for f in flakes]
             scan.excerpt = junit.excerpt(text) if text else ""
             if scan.source != "none":  # a missing report must not erase what failed on this head before
@@ -256,36 +260,8 @@ class CiRecovery:
             log.exception("merge: could not write the brain note of %s", row.test_id)
 
     async def _open_fix_ticket(self, test_id: str, excerpt: str = "") -> bool:
-        """"Fix flaky test <id>" in Ready with low priority. A failure releases the claim so the next flake tries again."""
-        row = await asyncio.to_thread(flaky.get, self.engine, test_id)
-        rt = self.s.rt
-        try:
-            if row is None:
-                return False
-            title = flaky.FIX_TITLE.format(test_id)
-            body = flaky.fix_ticket_body(row, {test_id: excerpt} if excerpt else None)
-            issue = await asyncio.to_thread(self.hub.create_issue, title, body, [])
-            await asyncio.to_thread(flaky.set_fix_ticket, self.engine, test_id, issue.number)
-            await asyncio.to_thread(self._mark_low_priority, issue.number)
-            active = rt.active_workflows()
-            if active:
-                await rt.move_issue(issue.number, MoveIssueRequest(to="ready", workflow=active[0].id))
-            return True
-        except Exception as exc:  # noqa: BLE001 - recording the flake must not fail the stage
-            log.warning("merge: could not open the fix ticket of %s: %s", test_id, exc)
-            await asyncio.to_thread(flaky.release_fix_ticket, self.engine, test_id)
-            return False
-
-    def _mark_low_priority(self, number: int) -> None:
-        from sqlmodel import Session
-
-        from .db import IssueRow
-
-        with Session(self.engine) as s:
-            row = s.get(IssueRow, number) or IssueRow(number=number)
-            row.low_priority = True
-            s.add(row)
-            s.commit()
+        """"Fix flaky test <id>" in Ready with low priority (`flaky_tickets.py`)."""
+        return await flaky_tickets.open_fix_ticket(self.engine, self.hub, self.s.rt, test_id, excerpt)
 
     async def _comment(self, number: int, body: str) -> None:
         try:
@@ -367,25 +343,7 @@ class CiRecovery:
             if not auto or scan.run_id is None or st["rerun"] >= RERUN_LIMIT:
                 self.s.ci["triage"] = "failed, no test failures" + ("" if auto else " (automatic reruns are off)")
                 raise CiFailure("checks", detail)
-            others = mm.counted(await asyncio.to_thread(self.hub.list_checks, head))
-            if any(c.state == "pending" for c in others):  # GitHub refuses a rerun while the run still runs
-                self.s.ci["triage"] = "waiting for the other CI jobs before a rerun"
-                return "wait"
-            st["rerun"] += 1
-            _save_state(self.engine, self.number, st)
-            try:
-                await asyncio.to_thread(self.hub.rerun_failed_jobs, scan.run_id)
-            except GitHubError as exc:
-                if _already_running(exc):  # not a failure, and not a used rerun
-                    st["rerun"] -= 1
-                    _save_state(self.engine, self.number, st)
-                    self.s.ci["triage"] = "waiting for the other CI jobs before a rerun"
-                    return "wait"
-                raise CiFailure("checks", f"{detail} (rerunning the failed jobs failed: {exc})") from exc
-            self.s.ci["triage"] = f"reran the failed jobs ({st['rerun']} of {RERUN_LIMIT})"
-            self.s._step(f"Rerunning failed jobs ({st['rerun']} of {RERUN_LIMIT})", "running",
-                         f"No test failed ({scan.job or 'a required check'}); the failed jobs run again.")
-            return "rerun"
+            return await self._rerun_jobs(head, scan, st, detail, "No test failed")
         ids = ", ".join(scan.failed[:10])
         rebased = self.s.rebase_context  # `merge_tests: ci`: the tests only ran in GitHub, so every failure is sent back
         if rebased is not None:
@@ -393,9 +351,15 @@ class CiRecovery:
         else:
             selected = await self._selected(pr)
             mapped = [t for t in scan.failed if is_mapped(t, selected)]
-        if mapped and auto and st["feedback"] < FEEDBACK_LIMIT:
+        known = await asyncio.to_thread(flaky.known_flaky, self.engine, scan.failed)
+        real = [t for t in mapped if t not in known]
+        if rebased is None and not real and auto and scan.run_id is not None and st["rerun"] < RERUN_LIMIT:
+            # every failing test is known flaky or outside the PR: the Coder cannot fix it, a rerun may pass
+            why = "Every failing test is known flaky or outside this PR"
+            return await self._rerun_jobs(head, scan, st, detail, why, triage="known flaky or outside the PR: ")
+        if real and auto and st["feedback"] < FEEDBACK_LIMIT:
             text = (f"Failing tests (they failed again after the job's retry; CI run: {scan.run_url or 'unknown'}):\n"
-                    + "\n".join(f"- `{flaky.clean_id(t)}`" for t in scan.failed[:30]) + f"\n\n```\n{scan.excerpt}\n```")
+                    + "\n".join(f"- `{flaky.clean_id(t)}`" for t in real[:30]) + f"\n\n```\n{scan.excerpt}\n```")
             if rebased is not None:
                 context = await self.s._merged_context(rebased["merged"], rebased["old_base"], rebased["new_base"],
                                                        rebased["base"])
@@ -414,11 +378,37 @@ class CiRecovery:
                 raise CiFailure("checks_feedback", f"CI failed: sent back to the Coder. Failing tests: {ids}")
             self.s.ci["triage"] = "could not start a Coder run"
             raise CiFailure("checks", f"CI failed on tests this PR touches: {ids}. No Coder run could start.")
-        if mapped:
+        if real:
             self.s.ci["triage"] = "failed again after the Coder's attempt" if auto else "automatic feedback runs are off"
             raise CiFailure("checks", f"CI failed on tests this PR touches: {ids}.")
+        if mapped:
+            self.s.ci["triage"] = "failed on known flaky tests, again after the rerun"
+            raise CiFailure("checks_unmapped", f"CI failed on known flaky tests: {ids}")
         self.s.ci["triage"] = "failed on tests this PR does not touch"
         raise CiFailure("checks_unmapped", f"CI failed on tests this PR does not touch: {ids}")
+
+    async def _rerun_jobs(self, head: str, scan: CiScan, st: dict[str, Any], detail: str, why: str, triage: str = "") -> str:
+        """Rerun the failed jobs of the run once per head. "wait" while other jobs still run (GitHub refuses a rerun)."""
+        assert scan.run_id is not None
+        others = mm.counted(await asyncio.to_thread(self.hub.list_checks, head))
+        if any(c.state == "pending" for c in others):
+            self.s.ci["triage"] = "waiting for the other CI jobs before a rerun"
+            return "wait"
+        st["rerun"] += 1
+        _save_state(self.engine, self.number, st)
+        try:
+            await asyncio.to_thread(self.hub.rerun_failed_jobs, scan.run_id)
+        except GitHubError as exc:
+            if _already_running(exc):  # not a failure, and not a used rerun
+                st["rerun"] -= 1
+                _save_state(self.engine, self.number, st)
+                self.s.ci["triage"] = "waiting for the other CI jobs before a rerun"
+                return "wait"
+            raise CiFailure("checks", f"{detail} (rerunning the failed jobs failed: {exc})") from exc
+        self.s.ci["triage"] = f"{triage}reran the failed jobs ({st['rerun']} of {RERUN_LIMIT})"
+        self.s._step(f"Rerunning failed jobs ({st['rerun']} of {RERUN_LIMIT})", "running",
+                     f"{why} ({scan.job or 'a required check'}); the failed jobs run again.")
+        return "rerun"
 
     async def _selected(self, pr: GhPr) -> list[str]:
         """The test files the PR's changed files map to, read in the task's worktree (set up like the rebase does)."""

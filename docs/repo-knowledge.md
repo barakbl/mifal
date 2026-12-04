@@ -352,7 +352,7 @@ can join by writing one JSON object to that file, atomically (temp file, then `m
 (`total` may be null). It is optional and only a display: a missing or broken file changes nothing about the result.
 See docs/phase2.md §7 for the caps, the vitest/jest reporters and the events.
 
-**Test by test (issue #242, toggle `mifal-242-base-compare-tests`, off by default).** For a check of kind `test`, the
+**Test by test (issue #242, always on since #383).** For a check of kind `test`, the
 step records the ids of the failing tests (`CheckRunResult.failed_tests`): from a JUnit file the check wrote to
 `$MIFAL_JUNIT_FILE` (in the step folder; `run-tests.sh` and the generated test scripts ask pytest for one through
 `PYTEST_ADDOPTS`), else from the failing tests named in the output (`runtime/junit.py`). The baseline result stores its
