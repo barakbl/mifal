@@ -6,10 +6,10 @@ from __future__ import annotations
 import asyncio
 
 from engine_stubs import Harness, slow, wait_for
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from mifal.board import build_board
-from mifal.db import IssueRow
+from mifal.db import IssueRow, RunRow
 from mifal.runtime.runindex import is_withdrawn_feedback
 
 
@@ -29,7 +29,9 @@ def test_predicate():
     assert is_withdrawn_feedback("feedback", "cancelled", None)
     assert not is_withdrawn_feedback("feedback", "cancelled", "2026-12-01T00:00:00+00:00")
     assert not is_withdrawn_feedback("issue", "cancelled", None)
-    assert not is_withdrawn_feedback("feedback", "failed", None)
+    assert is_withdrawn_feedback("feedback", "failed", None)  # failed before it started (#358)
+    assert not is_withdrawn_feedback("feedback", "failed", "2026-12-01T00:00:00+00:00")
+    assert not is_withdrawn_feedback("issue", "failed", None)
 
 
 def test_cancel_queued_run_of_a_closed_ticket_keeps_labels(tmp_path):
@@ -85,6 +87,52 @@ def test_cancel_running_run_still_marks_failed(tmp_path):
         await wait_for(lambda: any(s.node_name == "Coder" and s.status == "running" for s in h.record(n).steps))
         await h.rt.cancel_issue(n)
         assert "mifal:failed" in h.gh.labels_of(n)
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_feedback_run_that_failed_before_it_started_is_not_the_latest_run(tmp_path):
+    async def main():
+        h = Harness(tmp_path)
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        await h.rt.pause()
+        await h.rt.send_back(n, "change X <!-- mifal:fake -->")
+        with Session(h.engine) as s:  # the run died on its setup: failed, no steps, never started
+            row = s.exec(select(RunRow).where(RunRow.ticket == str(n), RunRow.seq == 2)).one()
+            row.status, row.started_at = "failed", None
+            s.add(row)
+            s.commit()
+        latest = h.rt.index.latest_for_issue(n)
+        assert latest is not None and latest.seq == 1 and latest.status == "succeeded"
+        board = build_board(h.project, h.engine, h.rt, h.workflow)
+        card = next(c for c in board.cards if c.number == n)
+        assert card.run is not None and card.run.seq == 1 and card.run.status == "succeeded"
+        await h.rt.resume()  # send back is accepted again, on the run before it
+        summary = await h.rt.send_back(n, "try again <!-- mifal:fake -->")
+        assert summary.seq == 3 and summary.kind == "feedback"
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_feedback_run_that_failed_after_it_started_still_counts(tmp_path):
+    async def main():
+        h = Harness(tmp_path)
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        await h.rt.pause()
+        await h.rt.send_back(n, "change X <!-- mifal:fake -->")
+        with Session(h.engine) as s:
+            row = s.exec(select(RunRow).where(RunRow.ticket == str(n), RunRow.seq == 2)).one()
+            row.status, row.started_at = "failed", "2026-12-01T00:00:00+00:00"
+            s.add(row)
+            s.commit()
+        latest = h.rt.index.latest_for_issue(n)
+        assert latest is not None and latest.seq == 2  # (it started: it is the ticket's state)
         await h.rt.stop()
 
     run(main())

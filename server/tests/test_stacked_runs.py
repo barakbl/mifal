@@ -758,3 +758,89 @@ def test_a_base_that_moves_while_the_retarget_tests_run_means_no_push_and_a_new_
         await h.rt.stop()
 
     asyncio.run(main())
+
+
+# -- a merged base is not a base (#358) ---------------------------------------------------------
+
+
+def test_a_retarget_conflict_clears_the_stack_and_sends_the_pr_to_fix(tmp_path):
+    async def main():
+        h = make(tmp_path)
+        umbrella(h, 2)
+        await h.rt.start()
+        await settle(h)
+        a, b = 2, 3
+        clone = Clone(h)
+        clone.squash_merge(h, f"mifal/issue-{a}", pr_of(h, a).number)
+        main_sha = clone.push_commit("main", f"f-{b}.txt", "from main\n")  # the same file as B's own change
+        old = h.record(b).stack_base_sha
+        await h.rt.stack.tick()
+        rb = h.record(b)
+        assert rb.stack_on is None and rb.stack_base_sha is None and rb.stack_pr is None
+        seqs = h.paths.list_seqs(str(b))
+        assert seqs[:2] == [1, 2]
+        fix = h.record(b, 2)
+        assert fix.kind == "feedback" and fix.feedback is not None and fix.feedback.kind == "conflict"
+        assert fix.stack_on is None
+        note = fix.feedback.note or ""
+        assert f"f-{b}.txt" in note and "origin/main" in note and old[:7] in note
+        await h.rt.stack.tick()  # the same main sha: no second Fix
+        assert h.paths.list_seqs(str(b)) == seqs
+        assert remote(h, "rev-parse", "main") == main_sha
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_a_retarget_conflict_with_no_fix_leaves_the_card_cant_merge_not_stacked(tmp_path):
+    async def main():
+        h = make(tmp_path)
+        umbrella(h, 2)
+        await h.rt.start()
+        await settle(h)
+        a, b = 2, 3
+        clone = Clone(h)
+        clone.squash_merge(h, f"mifal/issue-{a}", pr_of(h, a).number)
+        clone.push_commit("main", f"f-{b}.txt", "from main\n")
+
+        def refuse(*args: Any, **kw: Any) -> Any:
+            raise RuntimeError("max runs reached")
+
+        h.rt.create_run = refuse  # type: ignore[method-assign]
+        await h.rt.stack.tick()
+        rb = h.record(b)
+        assert rb.stack_on is None and rb.stack_base_sha is None and rb.stack_pr is None
+        assert h.paths.list_seqs(str(b)) == [1]
+        from mifal import merge_manager
+
+        found = merge_manager.retarget_conflicts(h.engine)[b]
+        assert found["run"] == rb.seq and found["detail"].startswith("Can't merge: moving onto main conflicts in")
+        assert f"f-{b}.txt" in found["detail"]
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_a_run_started_from_a_record_whose_base_is_gone_starts_on_the_base_branch(tmp_path):
+    async def main():
+        h = await stacked_pair(tmp_path)
+        a, b = 2, 3
+        assert h.record(b).stack_on == a
+        remote(h, "branch", "-D", f"mifal/issue-{a}")  # the base merged and GitHub deleted its branch
+        fetched: list[str] = []
+        real = h.git.fetch
+
+        def spy(branch: str, *args: Any, **kw: Any) -> Any:
+            fetched.append(branch)
+            return real(branch, *args, **kw)
+
+        h.git.fetch = spy  # type: ignore[method-assign]
+        await h.rt.send_back(b, "change X <!-- mifal:fake -->")
+        await h.rt.run_until_idle(60)
+        rb = h.record(b, 2)
+        assert rb.kind == "feedback" and rb.status == "succeeded"
+        assert rb.stack_on is None and rb.base_branch == "main"
+        assert f"mifal/issue-{a}" not in fetched
+        await h.rt.stop()
+
+    asyncio.run(main())

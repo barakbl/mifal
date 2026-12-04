@@ -19,6 +19,9 @@ covers the PR and the merge. The stage lives in `server/src/mifal/merge_stage.py
   not merged is skipped ("after #n, stacked") and keeps its place. Cards waiting in the line show `In line, #3, after
   #2` (outcome `train`). A card of another board of the repo that the run did not look at ends the pick: its own board's
   run (the same minute tick) starts it.
+  Once the base PR has merged the card says "#n merged: moving onto main". If that move conflicts (or its tests
+  fail), the stack is cleared and a `conflict` Fix run starts with the conflicted files and the base in its note, once
+  per main commit. When no Fix can start, the card is Can't merge: "moving onto main conflicts in ...", with Send back.
 - **What the turn does,** holding the line until it ends: rebase onto `origin/<base>` (the Coder resolves conflicts);
   the targeted tests, when the rebase brought in new base commits (with the "Fix after rebase" Coder rounds); push;
   wait for CI (`required_checks`); merge. The turn ends at the merge. On a board with a Prod verify node it ends after

@@ -49,6 +49,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("mifal.merge")
 
+RETARGET_KEY = "retarget_conflict"  # {str(issue): {"run": seq, "detail": "..."}}: moving onto main conflicted, no Fix could start
 _RETRIES = 3  # GitHub answers `mergeable: null` while it computes it
 _RETRY_DELAY_S = 1.0
 _OK_STATES = {"clean", "has_hooks"}
@@ -280,10 +281,30 @@ def _remember(engine: Engine, outcomes: list[MergeOutcome]) -> None:
     merge_store.remember_outcomes(engine, outcomes)
 
 
+def retarget_conflicts(engine: Engine) -> dict[int, dict[str, Any]]:
+    raw = get_setting(engine, RETARGET_KEY, {})
+    if not isinstance(raw, dict):
+        return {}
+    return {int(k): v for k, v in raw.items() if str(k).isdigit() and isinstance(v, dict)}
+
+
+def remember_retarget_conflict(engine: Engine, number: int, run_seq: int, detail: str) -> None:
+    """The stacker could not move the card onto main and no Fix could start: the card is Can't merge with this text
+    until a new run starts for the task (`clear_merge_state`)."""
+    with _store_lock:
+        data: dict[str, Any] = {str(k): v for k, v in retarget_conflicts(engine).items()}
+        data[str(number)] = {"run": run_seq, "detail": detail}
+        set_setting(engine, RETARGET_KEY, data)
+
+
 def clear_merge_state(engine: Engine, number: int) -> None:
     """A new run starts for the task: drop the card's merge state and stage record of the earlier PR.
     A merged PR stays merged. The stage rows and files (`merge/stages/<n>.json`) stay as history."""
     merge_store.clear_merge_state(engine, number)
+    with _store_lock:
+        conflicts: dict[str, Any] = {str(k): v for k, v in retarget_conflicts(engine).items()}
+        if conflicts.pop(str(number), None) is not None:
+            set_setting(engine, RETARGET_KEY, conflicts)
 
 
 def remember_outcomes(engine: Engine, outcomes: list[MergeOutcome], head: str = "") -> None:
@@ -848,13 +869,19 @@ def run(
                 if runtime.merge_stage_active(card.number) and card_run.pr.state not in ("merged", "closed"):
                     outcome: MergeOutcome | None = MergeOutcome(
                         number=card.number, pr=card_run.pr.number, outcome="merging", detail="A merge is in progress.")
-                elif card_run.stack_hold is not None or card_run.stack_on is not None:
+                elif (stuck := retarget_conflicts(engine).get(card.number)) is not None and stuck.get("run") == card_run.seq \
+                        and card_run.stack_on is None:
+                    outcome = MergeOutcome(number=card.number, pr=card_run.pr.number, outcome="conflict",
+                                           detail=str(stuck.get("detail") or "Can't merge: moving onto main conflicts."))
+                elif card_run.stack_hold is not None or (card_run.stack_on is not None):
                     # a stacked card waits in place while the next one goes: its base PR merges first
                     stacked = card_run.stack_on or 0
                     if card_run.stack_hold is not None:
                         detail = f"{card_run.stack_hold.reason}: the stack is paused."
                     else:
                         detail = f"after #{card_run.stack_on}, stacked"
+                        if _base_merged(hub, engine, card_run):
+                            detail = f"#{card_run.stack_on} merged: moving onto main"
                     outcome = MergeOutcome(number=card.number, pr=card_run.pr.number, outcome="train", detail=detail)
                     if default_base is None:
                         default_base = hub.default_branch()
@@ -890,6 +917,21 @@ def run(
         return MergeRunResult(workflow=workflow_id, outcomes=result)
     finally:
         lock.release()
+
+
+def _base_merged(hub: GitHub, engine: Engine, run: Any) -> bool:
+    """The PR of the card's stack base is merged (its move onto main has not finished yet)."""
+    with Session(engine) as s:
+        base = s.exec(select(RunRow).where(RunRow.ticket == str(run.stack_on), col(RunRow.kind).not_in(("review", "verify")))
+                      .order_by(col(RunRow.seq).desc()).limit(1)).first()
+    if base is None or base.pr_number is None:
+        return False
+    if base.pr_state == "merged":
+        return True
+    try:
+        return hub.get_pr(base.pr_number).state == "merged"
+    except GitHubError:
+        return False
 
 
 def _start_turn(

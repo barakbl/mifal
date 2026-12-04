@@ -101,6 +101,14 @@ def depth_of(record: RunRecord, by_ticket: dict[int, RunRecord]) -> int:
     return depth
 
 
+class _RetargetFix(Exception):
+    """The retarget of a run whose base merged conflicts or fails its tests: it goes to a Fix (the git lock is free)."""
+
+    def __init__(self, problem: str, files: list[str]) -> None:
+        super().__init__(problem)
+        self.problem, self.files = problem, files
+
+
 class _Conflict(Exception):
     """The restack's rebase conflicts: leaves the git lock before the Coder run is queued."""
 
@@ -475,8 +483,10 @@ class Stacker:
                                 await asyncio.to_thread(git.reset_hard, wt, local)
                                 self._failed.add((rec.ticket, main_sha))
                                 self._event(rec, "error", f"Not retargeted: rebasing onto {base} conflicts in "
-                                                          f"{', '.join(conflicted[:5])}; rebase it by hand")
-                                return False
+                                                          f"{', '.join(conflicted[:5])}; sent to Fix")
+                                if force:
+                                    return False
+                                raise _RetargetFix("conflicts in " + ", ".join(conflicted[:10]), conflicted)
                             tested = True
                         rebased = await asyncio.to_thread(git.rev_parse, "HEAD", wt)
                     if tested:
@@ -486,7 +496,9 @@ class Stacker:
                             await asyncio.to_thread(git.reset_hard, wt, local)
                             self._failed.add((rec.ticket, main_sha))
                             self._event(rec, "error", f"Not retargeted: the tests failed after the rebase\n{failure}")
-                            return False
+                            if force:
+                                return False
+                            raise _RetargetFix(f"tests fail after the rebase: {failure[:500]}", [])
                         if tested:
                             await asyncio.to_thread(git.fetch, base)
                             now = await asyncio.to_thread(git.rev_parse, f"origin/{base}")
@@ -506,6 +518,9 @@ class Stacker:
             if rec.pr is not None and pr_before is not None and pr_before.state == "open" and pr_before.base != base:
                 # after the push: a retargeted PR on a branch that still holds the blocker's commits would show them
                 await asyncio.to_thread(gh.update_pr_base, rec.pr.number, base)
+        except _RetargetFix as fix:
+            await self._retarget_fix(rec, base, fix)  # (the git lock and the worktree guard are free again)
+            return False
         except (GitError, GitHubError) as exc:
             log.warning("stack: could not retarget #%s onto %s: %s", rec.ticket, base, exc)
             self._event(rec, "error", f"Not retargeted onto {base}: {exc}")
@@ -521,6 +536,39 @@ class Stacker:
         self._event(fresh, "stack.retargeted", f"Retargeted onto {base} (was stacked on #{was})", base=base, sha=new_head)
         rt._wake.set()
         return True
+
+    async def _retarget_fix(self, rec: RunRecord, base: str, fix: _RetargetFix) -> None:
+        """The base merged but moving onto `base` conflicts (or its tests fail): the stack is over. Clear it and send the
+        PR to a Fix (a `conflict` feedback run, which merges `origin/<base>` into the branch). When no Fix can start, the
+        card is Can't merge with the reason, never "stacked" on a merged base."""
+        rt = self.rt
+        fresh = rt.index.load(rec.ticket, rec.seq)
+        old_base = fresh.stack_base_sha
+        was = fresh.stack_on
+        fresh.stack_on = fresh.stack_base_sha = fresh.stack_pr = None
+        self._store(fresh)
+        where = f"#{was} merged and moving onto {base} {fix.problem}"
+        note = f"{where}; rebase onto origin/{base}" + (f" from {old_base[:7]}" if old_base else "")
+        if fresh.pr is None or fresh.workflow_id is None:
+            return
+        try:
+            feedback = FeedbackRef(
+                kind="conflict", pr_number=fresh.pr.number, review_id=0, reviewer="mifal stack", submitted_at=now_iso(),
+                note=note,
+            )
+            detail = await asyncio.to_thread(rt.ports.github.get_issue, int(rec.ticket))  # type: ignore[union-attr]
+            async with rt.issue_guard(int(rec.ticket)):
+                rt.create_run("feedback", rec.ticket, detail, workflow_id=fresh.workflow_id, feedback=feedback)
+            self._event(fresh, "info", f"Moving onto {base} {fix.problem}: sent to Fix")
+        except Exception as exc:  # the max-runs limit, an inactive workflow, GitHub: the card must say why it is stuck
+            log.warning("stack: no Fix for #%s after its base merged: %s", rec.ticket, exc)
+            self._event(fresh, "error", f"Moving onto {base} {fix.problem}; no Fix could start: {exc}")
+            from .. import merge_manager  # local: merge_manager -> board -> runtime
+
+            merge_manager.remember_retarget_conflict(
+                rt.engine, int(rec.ticket), fresh.seq, f"Can't merge: moving onto {base} {fix.problem}")
+            rt.bus.board()
+        rt._wake.set()
 
     # ---- blocker failure ---------------------------------------------------------------------
 

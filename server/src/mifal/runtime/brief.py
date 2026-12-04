@@ -849,6 +849,8 @@ def _feedback_section(fb: FeedbackBrief | None) -> str:
         ]
         parts += [f"- `{f}`" for f in fb.conflict_files] or ["_(no file is unmerged: the merge was clean; check the "
                                                               "result and leave the code as it is)_"]
+        if fb.note is not None:  # the stacker's reason: the base merged and moving onto main failed
+            parts += ["", _cap(fb.note, _OUTPUT_CAP)]
         return "\n".join(parts)
     if fb.note is not None:
         parts = [

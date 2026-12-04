@@ -737,6 +737,13 @@ class RunExecutor:
                 raise RunFailure("github_error", "No GitHub repository is configured")
             git, gh = ports.git, ports.github
             assert r.issue is not None
+            if r.stack_on is not None and r.kind in ("issue", "feedback"):
+                gone = issue_branch(r.stack_on)
+                async with self.env.git_lock:
+                    still_there = await self._git(git.remote_branch_exists, gone)
+                if not still_there:  # the base merged and its branch is deleted: start on the base branch
+                    self._event("info", f"Base #{r.stack_on} is gone ({gone} no longer exists): starting on the base branch")
+                    r.stack_on = r.stack_base_sha = r.stack_pr = None
             stacked = r.stack_on is not None and r.kind in ("issue", "feedback")
             if stacked:  # stacked umbrellas: the blocker's branch is the base of this ticket
                 assert r.stack_on is not None

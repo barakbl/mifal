@@ -719,6 +719,11 @@ class Runtime:
 
     # ---- run creation ---------------------------------------------------------------------
 
+    def _base_merged(self, number: int) -> bool:
+        """The PR of the run's stack base is merged or closed: its branch is deleted, so it is no base for a new run."""
+        base = self.index.latest_for_issue(number)
+        return base is not None and base.pr is not None and base.pr.state in ("merged", "closed")
+
     def create_run(
         self, kind: RunKind, ticket: str, issue: GhIssueDetail | None = None, *, workflow_id: str | None = None,
         feedback: FeedbackRef | None = None, reset: bool = False, replace_ok: bool = False,
@@ -780,7 +785,7 @@ class Runtime:
         if kind in ("issue", "feedback", "review") and ticket.isdigit() and (resume is not None or kind != "issue"):
             # a rerun of a stacked ticket stays stacked (the blocker's branch is its base) until it is retargeted
             prev = resume or self.index.latest_for_issue(int(ticket))
-            if prev is not None and prev.stack_on is not None:
+            if prev is not None and prev.stack_on is not None and not self._base_merged(prev.stack_on):
                 record.stack_on, record.stack_base_sha, record.stack_pr = prev.stack_on, prev.stack_base_sha, prev.stack_pr
         run_dir = self.paths.run_dir(ticket, seq)
         run_dir.mkdir(parents=True, exist_ok=True)
