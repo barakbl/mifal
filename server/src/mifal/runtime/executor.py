@@ -2783,7 +2783,7 @@ class RunExecutor:
         if self.record.base_sha:
             self._diff_snap = _DiffSnap(self.record.base_sha, head=after)  # we know where HEAD is
         step.commit = after
-        if before is not None and after != before:
+        if own and before is not None:
             patch = await self._git(git.diff_patch, self.worktree, before, after)
         else:
             patch = await self._git(git.show_patch, self.worktree, after)
