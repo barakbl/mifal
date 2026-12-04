@@ -41,8 +41,9 @@ def fm(title: str, body: str = "", **meta: object) -> str:
 
 
 def test_setup_creates_vault(vault: Vault) -> None:
-    for name in ("BRAIN.md", "index.md", "log.md", ".gitignore"):
+    for name in ("BRAIN.md", "index.md", ".gitignore"):
         assert (vault.path / name).is_file()
+    assert not (vault.path / "log.md").exists()  # logs are per repo now
     assert "raw/" in (vault.path / ".gitignore").read_text()
     assert vault.git("rev-parse", "--abbrev-ref", "HEAD").strip() == "main"
     vault.ensure()  # idempotent
@@ -81,7 +82,6 @@ def test_pending_diff_and_partial_merge_with_feedback(vault: Vault) -> None:
     vault.ensure_pending()
     note(vault, f"repos/{REPO}/gotchas/a.md", fm("A note", "links [[b]]"))
     note(vault, f"repos/{REPO}/gotchas/b.md", fm("B note", "links [[a]]"))
-    note(vault, "index.md", "# Index\n\n- [[a]] gotcha: a\n- [[b]] gotcha: b\n")  # shared: merges, never reviewed
     assert vault.commit_pending("x")
     pend = vault.pending()
     ids = {n.id: n for n in pend.notes}
@@ -94,7 +94,8 @@ def test_pending_diff_and_partial_merge_with_feedback(vault: Vault) -> None:
     merged = vault.approve(BrainApproveRequest(
         accepted=[f"repos/{REPO}/gotchas/a"], reasons={rejected: "too obvious"}))
     assert set(merged) == {f"repos/{REPO}/gotchas/a"}
-    assert "[[a]]" in (vault.path / "index.md").read_text()  # the shared index travels with the approved notes
+    index = (vault.path / "index.md").read_text()  # generated from the merged notes only
+    assert f"[[repos/{REPO}/gotchas/a]]" in index and "gotchas/b]]" not in index
     assert (vault.path / "repos" / REPO / "gotchas" / "a.md").is_file()
     assert not (vault.path / "repos" / REPO / "gotchas" / "b.md").exists()
     assert not vault.has_pending() and not vault.worktree.exists()
@@ -147,7 +148,7 @@ def test_index_search_scope_backlinks_orphans_lint(vault: Vault) -> None:
         "topics/pytest-topic.md": fm("Pytest topic", "run pytest -q", type="topic"),
         "repos/other/repo/gotchas/uv.md": fm("Other uv", "uv sync elsewhere", repos=["other/repo"]),
         f"repos/{REPO}/gotchas/lonely.md": fm("Lonely", "nothing links here", verified="2020-01-01"),
-        "index.md": "# Index\n- [[uv]] x\n- [[pytest-topic]] y\n- [[ghost]] z\n",
+        f"repos/{REPO}/gotchas/ghostly.md": fm("Ghostly", "see [[ghost]]"),
     })
     paths = {h.path for h in brain_index.search(vault, "uv sync", REPO)}
     assert f"repos/{REPO}/gotchas/uv.md" in paths and "repos/other/repo/gotchas/uv.md" not in paths
@@ -157,11 +158,10 @@ def test_index_search_scope_backlinks_orphans_lint(vault: Vault) -> None:
     notes = {n.id: n for n in brain_index.list_notes(vault, REPO)}
     assert notes["topics/pytest-topic"].backlinks == 1 and not notes["topics/pytest-topic"].orphan
     lonely = notes[f"repos/{REPO}/gotchas/lonely"]
-    assert lonely.orphan and lonely.stale and lonely.obsidian_url.startswith("obsidian://open?path=")
+    assert not lonely.orphan and lonely.stale and lonely.obsidian_url.startswith("obsidian://open?path=")
     problems = "\n".join(brain_index.lint(vault))
-    assert "lonely.md is not listed in index.md" in problems
-    assert "missing note: [[ghost]]" in problems
-    assert "lonely.md has no backlinks" in problems
+    assert "not listed in index.md" not in problems and "orphan" not in problems  # the index lists every note
+    assert "ghostly.md has a broken link: [[ghost]]" in problems
     # derived: delete and rebuild
     (vault.path / ".index.db").unlink()
     assert brain_index.search(vault, "uv sync", REPO)
@@ -482,8 +482,6 @@ def _two_repos(vault: Vault, hub_body: str, extra: dict[str, str] | None = None)
         f"repos/{REPO}/how-to-run.md": fm("App how-to-run", "uv sync", type="how-to-run"),
         f"repos/{OTHER}/_hub.md": fm("Other hub", f"[[repos/{OTHER}/how-to-run]]", type="hub", repos=[OTHER]),
         f"repos/{OTHER}/how-to-run.md": fm("Other how-to-run", "npm ci", type="how-to-run", repos=[OTHER]),
-        "index.md": (f"# Index\n- [[repos/{REPO}/_hub]] a\n- [[repos/{REPO}/how-to-run]] b\n"
-                     f"- [[repos/{OTHER}/_hub]] c\n- [[repos/{OTHER}/how-to-run]] d\n"),
         **(extra or {}),
     })
 
@@ -528,10 +526,11 @@ def test_unique_stems_still_resolve_from_anywhere(vault: Vault) -> None:
 
 
 def _orphan_vault(vault: Vault) -> None:
+    """A vault with a lint problem the librarian cannot fix by itself: a note that links into another repo."""
     _merge(vault, {
         f"repos/{REPO}/_hub.md": fm("Hub", "nothing linked", type="hub"),
-        f"repos/{REPO}/gotchas/lonely.md": fm("Lonely", "nobody links here"),
-        "index.md": f"# Index\n- [[repos/{REPO}/_hub]] h\n- [[lonely]] l\n",
+        "repos/other/repo/gotchas/x.md": fm("X", "elsewhere", repos=["other/repo"]),
+        f"repos/{REPO}/gotchas/lonely.md": fm("Lonely", "links away: [[repos/other/repo/gotchas/x]]"),
     })
 
 
@@ -567,7 +566,7 @@ def test_lint_runs_again_when_problems_change_entries_arrive_or_the_memo_is_old(
     asyncio.run(librarian.run_librarian(env, REPO, "lint"))  # type: ignore[arg-type]
     assert runner.calls == 2
     vault.mark_ingested([e.id for e in vault.waiting(REPO)])
-    _merge(vault, {f"repos/{REPO}/gotchas/lonely2.md": fm("Lonely 2", "also alone")})  # different problems: runs
+    _merge(vault, {f"repos/{REPO}/gotchas/lonely2.md": fm("Lonely 2", "[[repos/other/repo/gotchas/x]]")})  # different problems: runs
     asyncio.run(librarian.run_librarian(env, REPO, "lint"))  # type: ignore[arg-type]
     assert runner.calls == 3
     real_time = librarian.time.time
@@ -601,9 +600,9 @@ def test_lint_flags_notes_outside_the_layout_and_ignores_links_in_the_log(vault:
     _merge(vault, {
         f"repos/{REPO}/_hub.md": fm("Hub", "[[stray]]", type="hub"),
         "gotchas/stray.md": fm("Stray", "written at the vault root by mistake"),
-        "index.md": f"# Index\n- [[repos/{REPO}/_hub]] h\n- [[stray]] s\n",
-        "log.md": "# Log\n\n- replaced broken [[old-name]] links\n",
     })
+    vault.write_main("log.md", "# Log\n\n- replaced broken [[old-name]] links\n", "old log")
+    brain_index.rebuild(vault)
     problems = "\n".join(brain_index.lint(vault))
     assert "gotchas/stray.md is outside the vault layout" in problems
     assert "old-name" not in problems
@@ -627,7 +626,7 @@ def test_librarian_starts_no_agent_when_the_digest_qualified_nothing(
     res = asyncio.run(librarian.run_librarian(env, REPO))  # type: ignore[arg-type]
     assert res.status == "skipped" and res.detail == "nothing qualified"
     assert vault.waiting(REPO) == []  # marked ingested
-    log_md = (vault.worktree / "log.md").read_text()
+    log_md = (vault.worktree / "repos" / REPO / "log.md").read_text()
     assert f"ingest {REPO}: 1 raw entries, nothing qualified" in log_md
     assert asyncio.run(librarian.run_librarian(env, REPO)).status == "skipped"  # type: ignore[arg-type]
 
