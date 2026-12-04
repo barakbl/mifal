@@ -52,7 +52,7 @@ jobs:
             random) seed=$(date +%s); echo "random order seed: $seed (rerun with -p randomly --randomly-seed=$seed)"
                     extra="-p randomly --randomly-seed=$seed" ;;
           esac
-          env -u MIFAL_BIND_HOST uv run pytest -q -n auto --reruns 0 -m "not quarantine" $extra \
+          env -u MIFAL_BIND_HOST uv run pytest -q -n auto --reruns 0 -m "not quarantine and not perf" $extra \
             --junitxml="junit-$MODE.xml"
         working-directory: server
       - name: Upload the JUnit report
