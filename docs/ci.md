@@ -121,7 +121,10 @@ without changing what a test checks:
   vault. Nothing hands the template to a test, and `pytest_sessionfinish` fails the session if its hash changed.
 - **No git sample hooks** (`server/tests/conftest.py`). `GIT_TEMPLATE_DIR` points at an empty folder for the whole
   session, so every `git init` / `git clone` (in a test, a helper or the product code under test; children inherit it)
-  writes no `hooks/*.sample`. The repo templates also pass `--template=`.
+  writes no `hooks/*.sample`. The repo templates also pass `--template=`. A test that runs `git` with a hand-built
+  environment (`env={...}`) drops the variable, so it passes `GIT_TEMPLATE_DIR` itself (`test_risk_diff`,
+  `test_followup_triage`). `scripts/test_speed.py` reports any sample hooks left; `find <basetemp> -name '*.sample'`
+  names the culprit.
 - **Temp folders don't pile up.** `tmp_path_retention_policy = "failed"` with a count of 1: a green run leaves no pytest
   base temp folder, a failure keeps its files. The per-worker `mifal-test-template-*`, `-home-`, `-claude-`, `-brain-`
   and `-gittpl-` folders are removed when the session ends (and by an `atexit` hook when a worker dies). A template
@@ -132,8 +135,9 @@ without changing what a test checks:
 - **Load-tolerant timing tests.** Tests that assert a wall-clock limit carry `@pytest.mark.timing` and take their upper
   bound from `server/tests/timing.py` (`limit(seconds)`), which multiplies it by `MIFAL_TEST_TIME_FACTOR` (default 1).
   On a loaded machine run `MIFAL_TEST_TIME_FACTOR=3 pytest ...`, or skip them with `-m "not timing"`. Lower bounds
-  are never scaled. Limits that must stay under a child's lifetime use `capped`. mifal's checks do not set the factor
-  yet (follow-up: derive it from a load probe).
+  are never scaled. Limits that must stay under a child's lifetime use `capped`. mifal's check scripts (the Tests step,
+  merge-stage tests, base baselines) get `MIFAL_TEST_TIME_FACTOR` from the load average per CPU (1 when idle, at most 6;
+  `check_slots.time_factor_env`), unless the repo's env or mifal's environment sets it.
 - **Measuring.** `python3 scripts/test_speed.py [--json out.json]` runs the whole suite with `-n auto` and prints wall
   time, `git` processes started (a counting shim first on `PATH`; other processes are not counted), files created,
   `hooks/*.sample` files and the 20 slowest tests.
@@ -227,3 +231,8 @@ the first pushes to `main`, compare the duration of the `server (1..4)` jobs of 
 merge of this change (Actions → CI → a push run). **When the run is more than 30% slower, build the map on a schedule
 and keep the `push` run plain:** set `TEST_MAP_EVENT: schedule` in `.github/workflows/ci.yml` and add
 `schedule: [{cron: "0 2 * * *"}]` under `on:` (once a night, on the default branch).
+- **Status of the 5-minute target and of fewer processes.** Not reached and not measured on a quiet machine yet. One
+  full run on a loaded Mac took about 17 minutes (about 44k `git` processes, 13.4 per test). The per-test `git` calls
+  come mostly from product code the tests exercise, not from the helpers (which already copy the template); cutting
+  them (plumbing instead of porcelain, fewer calls in `test_stacked_runs`, `test_env_problem_ticket`) is deferred. Run
+  `scripts/test_speed.py` on `main` and on a branch on an idle machine, with and without `MIFAL_TEST_TMP`, to compare.

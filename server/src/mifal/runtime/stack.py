@@ -30,7 +30,7 @@ from .states import is_failed_or_cancelled, is_live
 from ..db import IssueRow
 from ..schemas import BlockerRef, FeedbackRef, RunRecord, StackHold
 from ..settings import load_settings
-from .check_slots import check_slot, slots_dir, worker_env
+from .check_slots import check_env, check_slot, slots_dir
 from .paths import issue_branch
 from .ports import GitError, GitHubError
 from .runindex import append_event, end_wait, now_iso, save_record
@@ -291,7 +291,7 @@ class Stacker:
         commands = targeted_tests.build_commands(command.command, tests, quarantined)
         skipped = targeted_tests.quarantined_in(quarantined, tests)
         allowed = load_allowed_env(rt.project)
-        env = {**allowed, **worker_env(allowed, check_slots=load_settings(rt.project).max_concurrent_checks),
+        env = {**allowed, **check_env(allowed, check_slots=load_settings(rt.project).max_concurrent_checks),
                "MIFAL_PROJECT": str(rt.project.root), "MIFAL_WORKTREE": str(wt)}
         timeout_s = load_settings(rt.project).limits.check_timeout_s
         for cmd in commands:

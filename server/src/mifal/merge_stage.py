@@ -892,13 +892,13 @@ class MergeStage:
             self._step(f"Tests{suffix}", "skipped", f"Not run: {why}. The full suite runs in GitHub.")
             return
         from .runtime.executor import load_allowed_env
-        from .runtime.check_slots import check_slot, slots_dir, worker_env
+        from .runtime.check_slots import check_env, check_slot, slots_dir
 
         allowed = load_allowed_env(self.project)
         settings = load_settings(self.project)
         slots = settings.max_concurrent_checks
         # the check share of the machine (#217): these tests hold a check slot, like a test check
-        env = {**allowed, **worker_env(allowed, check_slots=slots),
+        env = {**allowed, **check_env(allowed, check_slots=slots),
                "MIFAL_PROJECT": str(self.project.root), "MIFAL_WORKTREE": str(wt)}
         timeout_s = settings.limits.check_timeout_s
         running = f"{counts}: {{}}.{limit_note}"

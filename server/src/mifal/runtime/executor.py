@@ -97,7 +97,7 @@ from .brief import (
     build_research_brief,
     runtime_rules_text,
 )
-from .check_slots import UNSLOTTED_KINDS, slots_dir, worker_env
+from .check_slots import UNSLOTTED_KINDS, check_env, slots_dir, worker_env
 from .checks_runner import run_shell
 from .base_compare import JUNIT_ENV, JUNIT_FILE, compare, failed_ids, usable_base_ids
 from .envcheck import classify_failure
@@ -1692,7 +1692,7 @@ class RunExecutor:
         command narrowed to the tests near the change (`runtime/local_tests.py`)."""
         r = self.record
         env = self._check_env(step_dir)
-        env.update(worker_env(self._allowed, check_slots=self.env.settings.max_concurrent_checks))
+        env.update(check_env(self._allowed, check_slots=self.env.settings.max_concurrent_checks))
         env[JUNIT_ENV] = str(step_dir / JUNIT_FILE)  # a test check may write its JUnit report here
         git = self.env.ports.git
         files: list[str] | None = None

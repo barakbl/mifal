@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import fcntl
+import math
 import os
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
@@ -73,3 +74,24 @@ def worker_env(
     Pass `check_slots` (the `max_concurrent_checks` setting) when the env is for a check script or a test run in a slot."""
     value = str(xdist_workers(cpu_count, check_slots))
     return {name: value for name in _WORKER_ENVS if name not in base and name not in os.environ}
+
+
+def time_factor_env(base: dict[str, str], *, load: float | None = None, cpu_count: int | None = None) -> dict[str, str]:
+    """`MIFAL_TEST_TIME_FACTOR` for a test run in a check: the repo's tests that assert wall-clock limits scale them by it.
+    1 on an idle machine, else the load average per CPU rounded up (at most 6), so a busy Mac does not fail a timing test.
+    Not set when the repo's env or mifal's environment already sets it."""
+    name = "MIFAL_TEST_TIME_FACTOR"
+    if name in base or name in os.environ:
+        return {}
+    cpus = cpu_count if cpu_count is not None else (os.cpu_count() or 1)
+    try:
+        avg = load if load is not None else os.getloadavg()[0]
+    except OSError:  # no load average on this platform
+        return {}
+    factor = min(6, max(1, math.ceil(avg / cpus)))
+    return {name: str(factor)} if factor > 1 else {}
+
+
+def check_env(base: dict[str, str], *, check_slots: int) -> dict[str, str]:
+    """What a check script's environment gets on top of the repo's env: worker caps and the timing factor."""
+    return {**worker_env(base, check_slots=check_slots), **time_factor_env(base)}
