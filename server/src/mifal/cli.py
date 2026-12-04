@@ -462,6 +462,8 @@ def repo_remove(repo_id: Annotated[str, typer.Argument(metavar="ID")], home: Hom
         except RepoConflictError as e:
             typer.echo(f"Cannot remove {repo_id}: {e}", err=True)
             return 1
+        finally:
+            hub.release_threads()
         typer.echo(f"Removed repo {repo_id} (files untouched).")
         return 0
 
@@ -488,6 +490,8 @@ def repo_rename(
         except (RepoConflictError, RepoInvalid) as e:
             typer.echo(f"Cannot rename {repo_id}: {e}", err=True)
             return 1
+        finally:
+            hub.release_threads()
         typer.echo(f"Renamed repo {repo_id} -> {new_id}.")
         return 0
 

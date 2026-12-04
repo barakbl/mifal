@@ -592,6 +592,12 @@ class Hub:
             except Exception:
                 log.exception("repo health check failed")
 
+    def release_threads(self) -> None:
+        """Join the hub's own I/O threads. For a short-lived hub (a CLI command) that never ran `start`/`stop`."""
+        if self._pool is not None:
+            self._pool.shutdown(wait=True)
+            self._pool = None
+
     async def stop(self) -> None:
         """Stop every runtime (runs become `interrupted` and resume next start) and dispose per-repo engines."""
         self._started = False
