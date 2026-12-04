@@ -183,3 +183,15 @@ def test_parse_check_output_unit() -> None:
     assert parse_check_output("") is None
     assert parse_check_output('{"status":"pass","summary":"s"}').summary == "s"
     assert parse_check_output('x {"status":"pass"} y') is None
+
+
+def test_old_script_with_argument_list_too_long_names_the_cause(tmp_path: Path) -> None:
+    from mifal.runtime.envcheck import classify_failure
+
+    res = run(req(tmp_path, script(tmp_path, """
+        echo "c.sh: line 9: /usr/bin/python3: Argument list too long" >&2
+        exit 0
+    """)))
+    assert res.status == "fail" and "Argument list too long" in res.summary
+    assert res.error == res.summary and res.category == "code"
+    assert classify_failure(res) != "environment"

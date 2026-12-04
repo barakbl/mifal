@@ -389,9 +389,15 @@ _CHECK_TEMPLATE = """\
 set -u
 
 emit() {{
-  python3 - "$1" "$2" "$3" "$4" "${{5:-}}" <<'PY'
+  # the output can be megabytes: never pass it as an argument (python3 would fail with "Argument list too long").
+  # Cap it to its last 20000 bytes and hand it over in a file.
+  local tmp; tmp="$(mktemp)"
+  printf '%s' "$4" | tail -c 20000 > "$tmp"
+  python3 - "$1" "$2" "$3" "$tmp" "${{5:-}}" <<'PY'
 import json, sys
-status, summary, command, output, category = sys.argv[1:6]
+status, summary, command, path, category = sys.argv[1:6]
+with open(path, "rb") as f:
+    output = f.read().decode("utf-8", "replace")
 result = {{
     "status": status,
     "summary": summary,
@@ -401,6 +407,7 @@ if category:
     result["category"] = category
 print(json.dumps(result))
 PY
+  rm -f "$tmp"
 }}
 
 default_cmd={default_cmd}

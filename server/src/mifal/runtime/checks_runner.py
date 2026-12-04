@@ -26,6 +26,12 @@ LOG_CAP_BYTES = 5 * 1024 * 1024
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _DRAIN_TIMEOUT_S = 5.0
 _NO_RESULT = "Check printed no valid JSON result"
+_ARG_TOO_LONG = "Argument list too long"
+_NO_RESULT_ARG_TOO_LONG = (
+    "Check printed no valid JSON result: its script passed all of its output to python3 as one argument, "
+    f"which is longer than the system allows ('{_ARG_TOO_LONG}'). Regenerate the check script "
+    "(new scripts cap the output) or cap the output in this one."
+)
 
 
 class ScriptCheckRunner:
@@ -78,6 +84,12 @@ class ScriptCheckRunner:
             return self._result("fail", f"Timed out after {req.timeout_s}s", proc.returncode, started, error=msg)
         parsed = parse_check_output(stdout.decode("utf-8", errors="replace"))
         if parsed is None:
+            if _ARG_TOO_LONG in stderr.decode("utf-8", errors="replace"):
+                # a script defect (not a broken environment): an old script that passes its output as an argument
+                return self._result(
+                    "fail", _NO_RESULT_ARG_TOO_LONG, proc.returncode, started,
+                    error=_NO_RESULT_ARG_TOO_LONG, category="code",
+                )
             return self._result("fail", _NO_RESULT, proc.returncode, started, error=_NO_RESULT)
         data = parsed.model_dump()
         data["details"] = {k: _ANSI_RE.sub("", v) if isinstance(v, str) else v for k, v in data["details"].items()}
@@ -97,10 +109,12 @@ class ScriptCheckRunner:
 
     @staticmethod
     def _result(
-        status: str, summary: str, exit_code: int | None, started: float, error: str
+        status: str, summary: str, exit_code: int | None, started: float, error: str,
+        category: str | None = None,
     ) -> CheckRunResult:
         return CheckRunResult(
             status=status, summary=summary, exit_code=exit_code, duration_ms=_ms(started), error=error,  # type: ignore[arg-type]
+            category=category,  # type: ignore[arg-type]
         )
 
 

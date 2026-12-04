@@ -8,14 +8,21 @@
 set -u
 
 emit() {
-  python3 - "$1" "$2" "$3" "${4:-}" <<'PY'
+  # the output can be megabytes: never pass it as an argument (python3 would fail with "Argument list too long").
+  # Cap it to its last 20000 bytes and hand it over in a file.
+  local tmp; tmp="$(mktemp)"
+  printf '%s' "$3" | tail -c 20000 > "$tmp"
+  python3 - "$1" "$2" "$tmp" "${4:-}" <<'PY'
 import json, sys
-status, summary, output, category = sys.argv[1:5]
+status, summary, path, category = sys.argv[1:5]
+with open(path, "rb") as f:
+    output = f.read().decode("utf-8", "replace")
 result = {"status": status, "summary": summary, "details": {"output_tail": output[-4000:]}}
 if category:
     result["category"] = category
 print(json.dumps(result))
 PY
+  rm -f "$tmp"
 }
 
 [ -n "${MIFAL_WORKTREE:-}" ] && cd "$MIFAL_WORKTREE"
