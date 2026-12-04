@@ -256,5 +256,6 @@ export function fromRepoForm(v: FormValues, base: RepoSettings): RepoSettings {
     idle_poll_interval_s: numValue(SPECS.idle_poll_interval_s, v.idle_poll_interval_s, base.idle_poll_interval_s),
     ...(base.shared_files?.length ? { shared_files: base.shared_files } : {}), // set in config.yaml; the form keeps it
     ...(base.test_map_global_files?.length ? { test_map_global_files: base.test_map_global_files } : {}), // same
+    ...(base.reuse_agent_tests != null ? { reuse_agent_tests: base.reuse_agent_tests } : {}), // same
   }
 }
