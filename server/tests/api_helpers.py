@@ -53,11 +53,12 @@ def git_init(path: Path) -> None:
 @contextmanager
 def app_client(
     project: Project, web_dist: Path, *, repo_id: str = "test", runtime_factory=None, start_runtime: bool | None = None,
-    register: bool = True,
+    register: bool = True, background: bool = False,
 ):
-    """A TestClient on a fresh app (home from $MIFAL_HOME) with `project` registered as `repo_id`."""
+    """A TestClient on a fresh app (home from $MIFAL_HOME) with `project` registered as `repo_id`. Frozen by default:
+    no hub or runtime loop runs (`background=True` for a moving engine), so the test's own seeding is never raced."""
     git_init(project.root)
-    app = create_app(web_dist=web_dist, runtime_factory=runtime_factory, start_runtime=start_runtime)
+    app = create_app(web_dist=web_dist, runtime_factory=runtime_factory, start_runtime=start_runtime, background=background)
     with TestClient(app) as c:
         if register and repo_id not in app.state.hub.ids():
             c.portal.call(app.state.hub.add, AddRepoRequest(path=str(project.root), id=repo_id, explore=False))

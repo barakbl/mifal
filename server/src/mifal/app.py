@@ -101,6 +101,7 @@ def create_app(
     runtime_factory: hub_mod.RuntimeFactory | None = None,
     start_runtime: bool | None = None,
     hub: hub_mod.Hub | None = None,
+    background: bool = True,
 ) -> FastAPI:
     """Build the app around a `Hub` (every registered repo). The hub, and with it every repo's engine, runs inside
     the lifespan unless `start_runtime` is False (default: unless `MIFAL_RUNTIME=0`); then every runtime endpoint
@@ -109,7 +110,8 @@ def create_app(
         if start_runtime is None:
             start_runtime = os.environ.get(RUNTIME_ENV) != "0"
         hub = hub_mod.Hub(
-            home_mod.open_home(home), mode="ui", runtime_factory=runtime_factory, start_runtime=start_runtime
+            home_mod.open_home(home), mode="ui", runtime_factory=runtime_factory, start_runtime=start_runtime,
+            background=background,
         )
     dist = Path(web_dist).resolve() if web_dist else find_web_dist()
 
