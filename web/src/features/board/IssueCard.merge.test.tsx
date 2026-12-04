@@ -109,12 +109,46 @@ describe('merge states on the card', () => {
   it('a waiting card shows its place in line, with the ETA once there are 3 turns', () => {
     const c = card(8, 'done', { run: finished(), merge_state: 'train', merge_step: 'queued', merge_line_pos: 2, merge_line_after: 330, merge_detail: 'In line, #2, after #330' })
     renderCard(c, { turnSeconds: [600, 600, 600] })
-    expect(screen.getByTestId('merge-line-8')).toHaveTextContent('In line · 2nd (after #330) · ~20m')
+    expect(screen.getByTestId('merge-line-8')).toHaveTextContent('Queued · 2nd (after #330) · ~20m')
   })
 
   it('a stepped-aside card says why and that it tries again', () => {
     const c = card(8, 'done', { run: finished(), merge_state: 'merging', merge_step: 'stepped_aside', merge_line_pos: 2, merge_detail: 'Stepped aside: main moved' })
     renderCard(c)
     expect(screen.getByTestId('merge-line-8')).toHaveTextContent('Stepped aside: main moved; tries again at its turn')
+  })
+})
+
+describe('merge badge on the card', () => {
+  const badge = (n: number) => screen.getByTestId(`merge-state-${n}`)
+  const base = { run: finished(), merge_line_pos: 1 as number | null }
+
+  it('the card holding the turn says In progress with a spinner', () => {
+    renderCard(card(7, 'done', { ...base, merge_state: 'merging', merge_step: 'tests' }))
+    expect(badge(7)).toHaveTextContent('In progress')
+    expect(badge(7).querySelector('.animate-spin')).not.toBeNull()
+  })
+
+  it('a waiting card says Queued · #k with no spinner and the position in its accessible name', () => {
+    renderCard(card(8, 'done', { ...base, merge_state: 'merging', merge_step: 'queued', merge_line_pos: 2 }))
+    expect(badge(8)).toHaveTextContent('Queued · #2')
+    expect(badge(8).querySelector('.animate-spin')).toBeNull()
+    expect(screen.getByLabelText('Queued, number 2 in line')).toBe(badge(8))
+  })
+
+  it('a stacked card says Queued · after #N with no spinner', () => {
+    renderCard(card(8, 'done', { ...base, merge_state: 'train', merge_step: 'queued', merge_line_pos: null, merge_detail: 'after #41, stacked' }))
+    expect(badge(8)).toHaveTextContent('Queued · after #41')
+    expect(badge(8).querySelector('.animate-spin')).toBeNull()
+  })
+
+  it.each([
+    ['conflict', 'Conflict', false], ['checks', 'Checks not passing', false], ['sha_mismatch', 'Commit mismatch', false],
+    ['base_red', 'Paused: main is red', false], ['pending', 'Waiting for CI', true], ['resolving', 'Resolving conflict', true],
+    ['merge_failed', 'Merge failed', false],
+  ] as const)('%s keeps its badge', (state, label, spins) => {
+    renderCard(card(9, 'done', { run: finished(), merge_state: state }))
+    expect(badge(9)).toHaveTextContent(label)
+    expect(badge(9).querySelector('.animate-spin') !== null).toBe(spins)
   })
 })

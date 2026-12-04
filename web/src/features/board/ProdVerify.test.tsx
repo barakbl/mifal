@@ -135,7 +135,7 @@ describe('Prod verify board', () => {
   it('a PR held in the line says who it waits for', async () => {
     setup(prodBoard())
     const held = within(await screen.findByTestId('card-70'))
-    expect(held.getByTestId('merge-line-70')).toHaveTextContent('In line · 2nd (after #71)')
+    expect(held.getByTestId('merge-line-70')).toHaveTextContent('Queued · 2nd (after #71)')
     expect(held.getByTestId('merge-state-70')).toHaveTextContent(MERGE_OUTCOME.train.label)
   })
 

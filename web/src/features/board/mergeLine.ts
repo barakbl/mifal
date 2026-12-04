@@ -22,7 +22,7 @@ const ROW_STEP: Record<string, StepId> = {
 export const STEP_ARIA: Record<string, string> = {
   rebase: 'Rebasing', resolve: 'Coder resolving a conflict', tests: 'Running tests', fix: 'Coder fixing tests',
   push: 'Pushing', ci: 'Waiting for CI', merging: 'Merging', deploy: 'Deploying', verify: 'Verifying', paused: 'Paused',
-  queued: 'In line', stepped_aside: 'Stepped aside',
+  queued: 'Queued', stepped_aside: 'Stepped aside',
 }
 
 export function stepsRow(card: Pick<BoardCard, 'merge_step' | 'merge_state'>, prodVerify: boolean, skipped: StepId[] = []): { id: StepId; status: StepStatus }[] {
@@ -115,7 +115,7 @@ export function stepText(card: BoardCard, turnSeconds: number[] | undefined, now
     case 'deploy': return `Deploying${suffix}`
     case 'verify': return `Verifying${suffix}`
     case 'paused': return 'Paused: main is red'
-    default: return STEP_ARIA[step] ?? 'Merging'
+    default: return STEP_ARIA[step] ?? 'In progress'
   }
 }
 
@@ -126,11 +126,11 @@ export function waitingText(card: BoardCard, turnSeconds: number[] | undefined, 
     const reason = detail.replace(/^Stepped aside:\s*/, '').replace(/[.;]\s*$/, '')
     return `Stepped aside${reason ? `: ${reason}` : ''}; tries again at its turn`
   }
-  if (/, stacked$/.test(detail)) return `In line · ${detail}`
+  if (/, stacked$/.test(detail)) return `Queued · ${detail}`
   if (card.merge_line_pos == null || card.merge_line_pos < 2) return null
   const after = card.merge_line_after != null ? ` (after #${card.merge_line_after})` : ''
   const eta = cardEta(card, turnSeconds, now, headStarted)
-  return `In line · ${ordinal(card.merge_line_pos)}${after}${eta ? ` · ${eta}` : ''}`
+  return `Queued · ${ordinal(card.merge_line_pos)}${after}${eta ? ` · ${eta}` : ''}`
 }
 
 /** The cards in the merge line, in order. */

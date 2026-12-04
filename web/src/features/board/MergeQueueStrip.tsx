@@ -20,9 +20,9 @@ const SHORT: Record<string, string> = {
 }
 
 function shortStep(card: BoardCard, now: number): string {
-  if (!inTurn(card)) return card.merge_step === 'stepped_aside' ? 'stepped aside' : 'in line'
+  if (!inTurn(card)) return card.merge_step === 'stepped_aside' ? 'stepped aside' : 'queued'
   const m = minutes(card.merge_step_started_at, now)
-  const label = SHORT[card.merge_step ?? ''] ?? 'merging'
+  const label = SHORT[card.merge_step ?? ''] ?? 'in progress'
   return `${label}${m != null ? ` ${m}m` : ''}`
 }
 

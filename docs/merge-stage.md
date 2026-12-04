@@ -210,7 +210,7 @@ steps use the same wording; the comment names the PR that moved main.
   Prod verify boards). The current step is highlighted, a failed one is marked, a skipped one is dimmed. The step
   text is an `aria-live="polite"` region. The row is derived from `merge_step` (earlier steps are done) and
   `merge_state`.
-- **A waiting card** says "In line · 2nd (after #330) · ~10m", "In line · after #n, stacked" or "Stepped aside:
+- **A waiting card** says "Queued · 2nd (after #330) · ~10m", "Queued · after #n, stacked" or "Stepped aside:
   <reason>; tries again at its turn".
 - **ETA**: the median of the repo's last 10 completed turns (`BoardState.merge_turn_seconds`) × the turns ahead, plus
   what remains of the current turn. It is hidden until there are 3 turns of history and shown as "~10m" or "~1h 20m".
@@ -230,7 +230,7 @@ steps use the same wording; the comment names the PR that moved main.
   (`merge_manager.line_move`). Rules: the card in turn can't move and nothing goes above it; a sub-ticket can't go above its
   base PR (nor a base PR below its sub-ticket); a card that left the line meanwhile is `409 stale`. The web applies the same
   rules for instant feedback (`lineMovePlan`) and the server stays authoritative.
-- The card's merge badge: `Merging` (spinner), then `Merged`, `In line`, an amber `Waiting for CI` (the stage hit its ceiling with checks still running; the tooltip says which check; no comment, no Retry merge needed) or `Merge failed` (a failed card also shows a **Retry merge** action). The badge's tooltip is the stage's
+- The card's merge badge: `In progress` (spinner, only the card holding the turn), `Queued · #k` or `Queued · after #N` (waiting, no spinner), then `Merged`, an amber `Waiting for CI` (the stage hit its ceiling with checks still running; the tooltip says which check; no comment, no Retry merge needed) or `Merge failed` (a failed card also shows a **Retry merge** action). The badge's tooltip is the stage's
   latest line (`BoardCard.merge_detail`), for example the failed test output.
 - A failed stage also comments on the issue ("mifal could not merge PR #N ... Resolve it by hand, then press Retry merge on the card (or Start merging) on the
   board"). That comment is the notification.

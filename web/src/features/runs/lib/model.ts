@@ -3,7 +3,7 @@ import type {
   ResearchAgentRecord, ResearchItem, BoardColumn, WorkflowEdge, WorkflowGraph, WorkflowNode, StepNodeType, RunDetail, RunError, RunRecord, StepRecord, StepStatus,
   BoardCard, MergeStageRecord, Board,
 } from '@/lib/api/types'
-import { MERGE_OUTCOME } from '@/features/board/merge'
+import { MERGE_OUTCOME, mergeBadge } from '@/features/board/merge'
 
 // ---------------------------------------------------------------- error reasons
 
@@ -347,7 +347,7 @@ export function mergeHeaderState(r: RunRecord, stages: MergeStageRecord[] | unde
   const failedSummary = (stage: MergeStageRecord | null) => card?.merge_summary || stage?.summary || null
   if (card?.merge_state) {
     const st = card.merge_state
-    if (st === 'merging') return { label: 'Succeeded · merging', tone: 'info', kind: 'merging', summary: null, card }
+    if (st === 'merging') return { label: mergeBadge({ ...card, merge_state: st }).label.startsWith('Queued') ? 'Succeeded · queued' : 'Succeeded · merging', tone: 'info', kind: 'merging', summary: null, card }
     if (st === 'needs_review') return { label: 'Succeeded · needs your review', tone: 'warn', kind: 'review', summary: null, card }
     if (st === 'merge_failed' || st === 'sha_mismatch') return { label: 'Succeeded · merge failed', tone: 'fail', kind: 'failed', summary: failedSummary(last), card }
     const m = MERGE_OUTCOME[st]

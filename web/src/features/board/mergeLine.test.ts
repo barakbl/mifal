@@ -44,9 +44,9 @@ describe('texts', () => {
     expect(stepText(ci, [540], NOW)).toBe('CI: test · 4m')
   })
   it('waiting texts', () => {
-    expect(waitingText(c({ merge_step: 'queued', merge_line_pos: 2, merge_line_after: 330 }), undefined, NOW)).toBe('In line · 2nd (after #330)')
-    expect(waitingText(c({ merge_step: 'queued', merge_line_pos: 2, merge_line_after: 330 }), [300, 300, 300], NOW)).toBe('In line · 2nd (after #330) · ~10m')
-    expect(waitingText(c({ merge_state: 'train', merge_detail: 'after #5, stacked' }), undefined, NOW)).toBe('In line · after #5, stacked')
+    expect(waitingText(c({ merge_step: 'queued', merge_line_pos: 2, merge_line_after: 330 }), undefined, NOW)).toBe('Queued · 2nd (after #330)')
+    expect(waitingText(c({ merge_step: 'queued', merge_line_pos: 2, merge_line_after: 330 }), [300, 300, 300], NOW)).toBe('Queued · 2nd (after #330) · ~10m')
+    expect(waitingText(c({ merge_state: 'train', merge_detail: 'after #5, stacked' }), undefined, NOW)).toBe('Queued · after #5, stacked')
     expect(waitingText(c({ merge_step: 'stepped_aside', merge_line_pos: 1, merge_detail: 'Stepped aside: CI is flaky' }), undefined, NOW))
       .toBe('Stepped aside: CI is flaky; tries again at its turn')
   })
