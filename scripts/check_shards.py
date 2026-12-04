@@ -4,7 +4,7 @@
 Collects the tests of each shard (`pytest --collect-only --shard I/N`) and of the whole suite, and fails when two shards
 share a test or when the shards together differ from the full collection. Nothing is executed. Run from `server/`:
 
-    python ../scripts/check_shards.py 4 [-m "not quarantine"]
+    python ../scripts/check_shards.py 4 [-m "not quarantine and not perf"]
 """
 
 from __future__ import annotations

@@ -9,7 +9,7 @@ import sys
 import textwrap
 
 from mifal.runtime import check_slots
-from mifal.runtime.check_slots import UNSLOTTED_KINDS, check_slot, worker_env, xdist_workers
+from mifal.runtime.check_slots import UNSLOTTED_KINDS, check_slot, performance_cores, worker_env, xdist_workers
 from mifal.runtime.checks_runner import ScriptCheckRunner
 from mifal.runtime.ports import CheckRequest
 
@@ -100,7 +100,7 @@ def _clear(monkeypatch) -> None:
 
 def test_worker_env_keeps_an_explicit_setting(monkeypatch):
     _clear(monkeypatch)
-    n = str(xdist_workers(os.cpu_count()))
+    n = str(xdist_workers(performance_cores()))
     assert worker_env({}) == {PYTEST_VAR: n, VITEST_VAR: n}
     assert worker_env({PYTEST_VAR: "8", VITEST_VAR: "4"}) == {}
     monkeypatch.setenv(PYTEST_VAR, "6")
@@ -213,3 +213,28 @@ def test_load_snapshot_tolerates_a_platform_without_load(monkeypatch):
     assert check_slots.load_snapshot()[0] is None
     monkeypatch.setattr(os, "getloadavg", lambda: (3.456, 1.0, 1.0))
     assert check_slots.load_snapshot()[0] == 3.46
+
+
+def test_performance_cores_reads_the_mac_perf_level_and_falls_back(monkeypatch):
+    import subprocess
+
+    from mifal.runtime import check_slots
+
+    monkeypatch.setattr(check_slots.sys, "platform", "darwin")
+    out = subprocess.CompletedProcess([], 0, stdout="4\n")
+    monkeypatch.setattr(check_slots.subprocess, "run", lambda *a, **k: out)
+    assert performance_cores() == 4
+
+    def boom(*a, **k):
+        raise FileNotFoundError("sysctl")
+
+    monkeypatch.setattr(check_slots.subprocess, "run", boom)
+    monkeypatch.setattr(os, "cpu_count", lambda: 12)
+    assert performance_cores() == 12
+    monkeypatch.setattr(check_slots.sys, "platform", "linux")
+    assert performance_cores() == 12
+
+
+def test_default_workers_use_the_performance_cores(monkeypatch):
+    monkeypatch.setattr("mifal.runtime.check_slots.performance_cores", lambda: 4)
+    assert xdist_workers(None, 2) == 2 and xdist_workers(None, 1) == 4 and xdist_workers() == 2

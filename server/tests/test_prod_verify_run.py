@@ -12,7 +12,8 @@ import yaml
 from api_helpers import R, ctx_of, write_run
 from prod_helpers import calls, setup_prod
 from smoke_fake_service import TOKEN, FakeService
-from test_api_integration import live, wait_for  # noqa: F401  (fixture)
+from test_api_integration import live  # noqa: F401  (fixture)
+from engine_stubs import wait_for_sync
 from test_merge_manager import ME, board_card, fake, merge, merge_all, merge_on, state_of, wait_for_stages  # noqa: F401
 from test_merge_manager import seed as seed_row
 
@@ -74,7 +75,7 @@ def verify_runs(live, number: int):
 
 
 def verify_run(live, number: int):
-    runs = wait_for(lambda: verify_runs(live, number))
+    runs = wait_for_sync(lambda: verify_runs(live, number))
     return ctx_of(live).runtime.index.load(str(number), runs[0].seq)
 
 
@@ -83,7 +84,7 @@ def finished(live, number: int, timeout: float = 40.0):
         runs = verify_runs(live, number)
         return runs and runs[0].status in ("succeeded", "failed", "cancelled")
 
-    wait_for(done, timeout)
+    wait_for_sync(done, timeout)
     return verify_run(live, number)
 
 
@@ -380,13 +381,13 @@ def test_the_hub_sends_verify_events_to_every_allowed_chat(live, prod, monkeypat
         set_mode(live, "ask")
         seed(live, 522, "low")
         merge(live, 522)
-        wait_for(lambda: len(sent) == 2)
+        wait_for_sync(lambda: len(sent) == 2)
         assert sorted(c for c, _ in sent) == ["111", "222"]
         assert all(r.text.startswith("🛑 Approve deploy?") and r.buttons for _, r in sent)
         run = verify_run(live, 522)
         live.post(f"{R}/runs/522/{run.seq}/approve-deploy")
         finished(live, 522)
-        wait_for(lambda: len(sent) == 2 + 2 * 3)  # deploy started, deploy finished, passed: to both chats
+        wait_for_sync(lambda: len(sent) == 2 + 2 * 3)  # deploy started, deploy finished, passed: to both chats
         assert [r.text.splitlines()[0] for _, r in sent[2::2]] == ["🚀 Deploy started", "📦 Deploy finished", "✅ Verify passed"]
     finally:
         hub.chat._running.clear()

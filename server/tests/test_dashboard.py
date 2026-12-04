@@ -6,11 +6,12 @@ from timing import limit
 
 import asyncio
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from api_helpers import add_repo_dir, app_client, ctx_of, R, set_features
 from engine_stubs import Harness
+from sqlalchemy import event
 from sqlmodel import Session, select
 from test_api_integration import live  # noqa: F401  (fixture)
 
@@ -417,29 +418,62 @@ def test_bad_input_is_422(client):
     assert client.get("/api/dashboard", params={"from": "2026-06-08T00:00:00Z", "to": "2026-06-09T00:00:00Z"}).status_code == 200
 
 
-@pytest.mark.timing
-@pytest.mark.quarantine  # flaky: wall-clock assert (red main on 4 Dec); fix and unmark in #382
-def test_thirty_days_across_repos_is_fast(client, two):
-    a, b = two
-    now = datetime.now(timezone.utc)
+#: 26 measured, with slack for a statement or two more; far below the 2000 rows, so a query per run fails it
+STATEMENT_BOUND = 60
+
+
+def _seed_thirty_days(a, b, now):
+    """1000 runs in each of two repos, spread over 700 hours."""
     with Session(a.engine) as sa, Session(b.engine) as sb:
-        for ctx_s, name in ((sa, "a"), (sb, "b")):
+        for ctx_s in (sa, sb):
             for i in range(1000):
-                start = now.replace(microsecond=0) - __import__("datetime").timedelta(hours=i % 700)
+                start = now.replace(microsecond=0) - timedelta(hours=i % 700)
                 ctx_s.add(RunRow(
                     ticket=str(i + 1), seq=1, kind="issue", status="succeeded" if i % 5 else "failed",
                     issue_number=i + 1, workflow_id="default", created_at=start.isoformat(),
-                    started_at=start.isoformat(), finished_at=(start + __import__("datetime").timedelta(minutes=5)).isoformat(),
+                    started_at=start.isoformat(), finished_at=(start + timedelta(minutes=5)).isoformat(),
                     cost_usd=0.1,
                 ))
         sa.commit()
         sb.commit()
+
+
+def _thirty_days(client, now):
+    return client.get("/api/dashboard", params={"from": (now - timedelta(days=30)).isoformat(),
+                                                "to": now.isoformat(), "limit": 20})
+
+
+def test_thirty_days_across_repos_runs_a_bounded_number_of_statements(client, two):
+    """Not seconds: the number of SQL statements must not grow with the rows (no query per run)."""
+    a, b = two
+    now = datetime.now(timezone.utc)
+    _seed_thirty_days(a, b, now)
+    statements: list[str] = []
+
+    def count(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    for ctx in (a, b):
+        event.listen(ctx.engine, "before_cursor_execute", count)
+    try:
+        r = _thirty_days(client, now)
+    finally:
+        for ctx in (a, b):
+            event.remove(ctx.engine, "before_cursor_execute", count)
+    assert r.status_code == 200 and r.json()["truncated"] is True
+    assert len(statements) <= STATEMENT_BOUND, f"{len(statements)} statements for 2000 runs"
+
+
+@pytest.mark.perf
+def test_thirty_days_across_repos_is_fast(client, two):
+    a, b = two
+    now = datetime.now(timezone.utc)
+    _seed_thirty_days(a, b, now)
     began = time.perf_counter()
-    r = client.get("/api/dashboard", params={"from": (now - __import__("datetime").timedelta(days=30)).isoformat(),
-                                             "to": now.isoformat(), "limit": 20})
+    r = _thirty_days(client, now)
     elapsed = time.perf_counter() - began
     assert r.status_code == 200 and r.json()["truncated"] is True
-    assert elapsed < limit(1.0), elapsed  # the spec is 300 ms on a real machine; keep slack for a loaded CI box
+    assert elapsed < limit(1.0), elapsed  # the spec is 300 ms on a real machine; measured, never blocking
 
 
 def _stage(n: int, status: str, start: str, end: str | None, cost: float = 0.0, pr: int = 7, run_seq: int = 1) -> dict:

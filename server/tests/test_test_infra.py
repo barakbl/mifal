@@ -71,3 +71,81 @@ def test_ramdisk_usage_error() -> None:
         pytest.skip("the usage check runs after the platform check")
     r = subprocess.run(["bash", str(ROOT / "scripts" / "ramdisk.sh"), "bogus"], capture_output=True, text=True)
     assert r.returncode == 2
+
+
+class _FakeClock:
+    """A clock that only moves when a test sleeps: a deadline is then counted in sleeps, not in real seconds."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def time(self) -> float:
+        return self.now
+
+    async def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+def _slept_until_timeout(monkeypatch: pytest.MonkeyPatch, factor: str) -> tuple[float, str]:
+    """(fake seconds `wait_for(…, timeout=10)` waited, its error) with `MIFAL_TEST_TIME_FACTOR` = factor."""
+    import asyncio
+
+    import engine_stubs
+
+    clock = _FakeClock()
+    try:
+        monkeypatch.setenv("MIFAL_TEST_TIME_FACTOR", factor)
+        importlib.reload(timing)
+        monkeypatch.setattr(engine_stubs.asyncio, "get_running_loop", lambda: clock)
+        monkeypatch.setattr(engine_stubs.asyncio, "sleep", clock.sleep)
+        with pytest.raises(TimeoutError) as err:
+            asyncio.run(engine_stubs.wait_for(lambda: False, timeout=10, interval=1, describe=lambda: "#7 running"))
+        return clock.now, str(err.value)
+    finally:
+        monkeypatch.undo()
+        importlib.reload(timing)
+
+
+def test_wait_for_scales_with_the_time_factor_and_names_the_active_runs(monkeypatch: pytest.MonkeyPatch) -> None:
+    plain, _ = _slept_until_timeout(monkeypatch, "1")
+    scaled, message = _slept_until_timeout(monkeypatch, "3")
+    assert plain == 10 and scaled == 30
+    assert "after 30" in message and "#7 running" in message
+
+
+def test_run_to_idle_passes_the_scaled_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+    from types import SimpleNamespace
+
+    import engine_stubs
+
+    seen: list[float] = []
+
+    async def sync_now() -> None: ...
+
+    async def run_until_idle(timeout: float) -> None:
+        seen.append(timeout)
+
+    try:
+        monkeypatch.setenv("MIFAL_TEST_TIME_FACTOR", "3")
+        importlib.reload(timing)
+        fake = SimpleNamespace(rt=SimpleNamespace(sync_now=sync_now, run_until_idle=run_until_idle))
+        asyncio.run(engine_stubs.Harness.run_to_idle(fake, timeout=30))
+        assert seen == [90]
+    finally:
+        monkeypatch.undo()
+        importlib.reload(timing)
+
+
+def test_run_until_idle_names_the_runs_still_active() -> None:
+    import asyncio
+    from types import SimpleNamespace
+
+    from mifal.runtime.engine import Runtime
+
+    run = SimpleNamespace(ticket="7", seq=2, status="running")
+    fake = SimpleNamespace(
+        index=SimpleNamespace(active=lambda: [run]), _run_tasks={"t": object()}, _requests_in_flight=set(),
+    )
+    with pytest.raises(TimeoutError, match=r"#7 run 2 running"):
+        asyncio.run(Runtime.run_until_idle(fake, timeout=0.01))

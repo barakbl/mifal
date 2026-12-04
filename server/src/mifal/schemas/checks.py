@@ -50,3 +50,5 @@ class CheckRunResult(CheckResult):
     error: str | None = None  # crash / invalid JSON / timeout explanation
     #: ids of the failing tests of a `test` check (JUnit file, else the output); None = unknown
     failed_tests: list[str] | None = None
+    #: pytest-xdist workers the check was capped to (`PYTEST_XDIST_AUTO_NUM_WORKERS`); None = no cap set
+    workers: int | None = None

@@ -48,7 +48,8 @@ tmp_path_retention_count = 1
 addopts = "-p no:randomly"
 timeout = 120
 markers = [
-    "timing: asserts a wall-clock limit; limits scale with MIFAL_TEST_TIME_FACTOR, `-m 'not timing'` skips them",
+    "timing: asserts a wall-clock limit on a child process; limits scale with MIFAL_TEST_TIME_FACTOR, `-m 'not timing'` skips them",
+    "perf: measures wall-clock speed; never blocking (`-m 'not perf'` in the required runs, `-m perf` in its own step; docs/ci.md)",
     "leaks_ok: the test may leave a task or a thread running (the leak check of conftest.py skips it)",
     "quarantine: a flaky test that still fails after its in-job retry; CI runs it apart (docs/flaky-tests.md)",
 ]

@@ -259,27 +259,27 @@ def test_store_reads_never_leak_file_errors_during_concurrent_deletes(project):
 
 
 class SlowList:
-    """A GitHub port whose issue listing takes `delay` seconds (a real repo: a pass is a minute of REST calls)."""
+    """A GitHub port whose issue listing is held until the test releases `gate` (a real repo: a pass is a minute of
+    REST calls). The test says when the pass ends, so no mutation is judged by seconds, only by "answered before the
+    pass finished"."""
 
-    def __init__(self, inner, delay: float) -> None:
-        self.inner, self.delay = inner, delay
+    def __init__(self, inner, gate: threading.Event) -> None:
+        self.inner, self.gate = inner, gate
+        self.held = threading.Event()  # a pass is waiting on the gate
 
     def list_open_issues(self, limit: int = 200):
-        import time
-
         snapshot = self.inner.list_open_issues(limit)  # taken now, returned late: stale by then
-        time.sleep(self.delay)
+        if not self.gate.is_set():
+            self.held.set()
+        assert self.gate.wait(120), "the test never released the sync pass"
         return snapshot
 
     def __getattr__(self, name):
         return getattr(self.inner, name)
 
 
-@pytest.mark.timing
 def test_issue_mutations_and_drain_do_not_wait_for_a_sync_pass_nor_get_clobbered_by_it(tmp_path):
     async def main():
-        import time
-
         from mifal.runtime.ports import Ports
 
         h = Harness(tmp_path)
@@ -289,17 +289,23 @@ def test_issue_mutations_and_drain_do_not_wait_for_a_sync_pass_nor_get_clobbered
         a = h.issue("Move me", labels=())
         b = h.issue("Claim me", labels=())
         await h.rt.sync_now()
-        h.rt.ports = Ports(github=SlowList(h.gh, 2.0), git=h.git, agents=h.agents, checks=h.checks, fake=True)
+        gate = threading.Event()
+        h.rt.ports = Ports(github=SlowList(h.gh, gate), git=h.git, agents=h.agents, checks=h.checks, fake=True)
         sync = asyncio.create_task(h.rt.sync_now())
         await asyncio.sleep(0.3)  # the pass holds the sync lock, its snapshot predates what follows
         from mifal.schemas import MoveIssueRequest
 
-        t0 = time.monotonic()
-        await h.rt.move_issue(a, MoveIssueRequest(to="ready", workflow="other"))
-        await h.rt.claim_issue(b, "spare")
-        await h.rt.set_active_version("default", None)
-        assert time.monotonic() - t0 < limit(1.0), "mutations waited for the sync pass"
-        assert not sync.done()
+        async def mutations():
+            await h.rt.move_issue(a, MoveIssueRequest(to="ready", workflow="other"))
+            await h.rt.claim_issue(b, "spare")
+            await h.rt.set_active_version("default", None)
+
+        try:
+            # the order of events, not seconds: the pass is held on the gate, so a mutation that waited for it never ends
+            await asyncio.wait_for(mutations(), limit(30))
+            assert not sync.done(), "mutations waited for the sync pass"
+        finally:
+            gate.set()
         await sync
         with Session(h.engine) as s:
             ra, rb = s.get(IssueRow, a), s.get(IssueRow, b)
@@ -316,8 +322,6 @@ def test_issue_mutations_and_drain_do_not_wait_for_a_sync_pass_nor_get_clobbered
     run(main())
 
 
-@pytest.mark.timing
-@pytest.mark.quarantine  # flaky: wall-clock assert; fix and unmark in #382
 def test_hub_and_workflow_mutations_answer_fast_while_a_run_is_active_and_a_sync_is_slow(tmp_path, monkeypatch):
     import time
 
@@ -331,7 +335,10 @@ def test_hub_and_workflow_mutations_answer_fast_while_a_run_is_active_and_a_sync
     monkeypatch.setenv("MIFAL_POLL_INTERVAL_S", "1")
     h = Harness(tmp_path / "h", responses=[slow("Coder", 8)])
     h.add_workflow("spare", "mifal:spare")
-    slow_ports = Ports(github=SlowList(h.gh, 3.0), git=h.git, agents=h.agents, checks=h.checks, fake=True)
+    gate = threading.Event()
+    gate.set()  # open: the first passes find the issue and start the run
+    held = SlowList(h.gh, gate)
+    slow_ports = Ports(github=held, git=h.git, agents=h.agents, checks=h.checks, fake=True)
 
     def factory(ctx, slots, mode):
         if ctx.project.root.resolve() != h.root.resolve():
@@ -343,34 +350,35 @@ def test_hub_and_workflow_mutations_answer_fast_while_a_run_is_active_and_a_sync
     other = tmp_path / "other"
     make_repo(other)
     with TestClient(create_app(runtime_factory=factory, web_dist=tmp_path)) as c:
-        assert c.post("/api/repos", json={"path": str(h.root), "id": "main", "explore": False}).status_code == 201
-        n = h.issue()
-        deadline = time.monotonic() + 20
-        while c.get("/api/repos/main/runtime").json()["running"] == 0:
-            assert time.monotonic() < deadline, "the run never started"
-            time.sleep(0.1)
+        try:
+            assert c.post("/api/repos", json={"path": str(h.root), "id": "main", "explore": False}).status_code == 201
+            n = h.issue()
+            deadline = time.monotonic() + limit(20)
+            while c.get("/api/repos/main/runtime").json()["running"] == 0:
+                assert time.monotonic() < deadline, "the run never started"
+                time.sleep(0.1)
 
-        def timed(method, url, **kw):
-            t = time.monotonic()
-            r = c.request(method, url, **kw)
-            return r, time.monotonic() - t
+            gate.clear()  # from here the next pass is held
+            deadline = time.monotonic() + limit(20)
+            while not held.held.is_set():
+                assert time.monotonic() < deadline, "no sync pass started"
+                time.sleep(0.05)
+            # the sync pass is held on the gate: each mutation must answer while it is still held (order, not seconds)
+            r = c.post("/api/repos", json={"path": str(other), "id": "other", "explore": False})
+            assert r.status_code == 201 and not gate.is_set()
+            r = c.patch("/api/repos/other", json={"id": "other2"})
+            assert r.status_code == 200 and not gate.is_set()
+            r = c.put("/api/repos/main/workflows/spare/active", json={"version": None})
+            assert r.status_code == 200 and not gate.is_set()
+            r = c.post(f"/api/repos/main/issues/{n + 100}/claim", json={"workflow": "default"})
+            assert not gate.is_set()  # an unknown issue: answered (404/502) without waiting for the slow sync pass
+        finally:
+            gate.set()
 
-        r, d = timed("POST", "/api/repos", json={"path": str(other), "id": "other", "explore": False})
-        assert r.status_code == 201 and d < limit(1.5), d
-        r, d = timed("PATCH", "/api/repos/other", json={"id": "other2"})
-        assert r.status_code == 200 and d < limit(1.5), d
-        r, d = timed("PUT", "/api/repos/main/workflows/spare/active", json={"version": None})
-        assert r.status_code == 200 and d < limit(1.5), d
-        r, d = timed("POST", f"/api/repos/main/issues/{n + 100}/claim", json={"workflow": "default"})
-        assert d < limit(1.5), d  # an unknown issue: answered (404/502) without waiting for the slow sync pass
 
-
-@pytest.mark.timing
 def test_registry_operations_do_not_queue_behind_busy_runtime_threads(tmp_path, monkeypatch):
     """Runs park threads in `asyncio.to_thread` (git, gh, a fake GitHub's file lock). Even with every default thread
     taken, adding / renaming a repo answers at once: the hub has its own threads (and a larger default pool)."""
-    import time
-
     from engine_stubs import make_repo
 
     from mifal.hub import IO_WORKERS
@@ -387,10 +395,9 @@ def test_registry_operations_do_not_queue_behind_busy_runtime_threads(tmp_path, 
         parked = [asyncio.create_task(asyncio.to_thread(release.wait, 30)) for _ in range(IO_WORKERS + 4)]
         await asyncio.sleep(0.2)
         try:
-            t = time.monotonic()
-            await asyncio.wait_for(hub.add(AddRepoRequest(path=str(root), explore=False)), 5)
-            await asyncio.wait_for(hub.update("r", UpdateRepoRequest(id="r2")), 5)
-            assert time.monotonic() - t < limit(3)
+            # a fixed deadline well under the 30 s the parked threads wait: an operation queued behind them never answers
+            await asyncio.wait_for(hub.add(AddRepoRequest(path=str(root), explore=False)), 20)
+            await asyncio.wait_for(hub.update("r", UpdateRepoRequest(id="r2")), 20)
         finally:
             release.set()
             await asyncio.gather(*parked)

@@ -10,7 +10,7 @@ commit. mifal reads that result to pause merging while `main` is red (`docs/merg
 |---|---|---|
 | `lint` | web lint and typecheck | `cd web && npm run lint && npm run typecheck` |
 | `changes` | which of `server/` and `web/` a pull request touches (`git diff` against the base). A change to `ci.yml` or `scripts/` counts as both; anything but a pull request runs everything | |
-| `server (1)`..`server (4)` | one fourth of the server test files each (`pytest --shard I/N`, `-n auto`, one in-job retry, `-m "not quarantine"`); artifact `server-junit-shard-I-a<attempt>` (the attempt is in the name so a rerun of the failed jobs keeps the failing report) Shard 1 also checks that every test is in exactly one shard (`scripts/check_shards.py`) and runs the quarantined tests as a non-blocking step (artifact `quarantine-junit`). Skipped when no `server/**` file changed; then the quarantine step is skipped too and no `quarantine-junit` is uploaded | `cd server && env -u MIFAL_BIND_HOST uv run pytest -q -n auto --shard 2/4` (omit `--shard` for everything) |
+| `server (1)`..`server (4)` | one fourth of the server test files each (`pytest --shard I/N`, `-n auto`, one in-job retry, `-m "not quarantine and not perf"`); artifact `server-junit-shard-I-a<attempt>` (the attempt is in the name so a rerun of the failed jobs keeps the failing report) Shard 1 also checks that every test is in exactly one shard (`scripts/check_shards.py`) and runs the quarantined tests as a non-blocking step (artifact `quarantine-junit`) and the `perf` tests as another (artifact `perf-junit`). Skipped when no `server/**` file changed; then the quarantine step is skipped too and no `quarantine-junit` is uploaded | `cd server && env -u MIFAL_BIND_HOST uv run pytest -q -n auto --shard 2/4` (omit `--shard` for everything) |
 | `web (1)`, `web (2)` | vitest, half of the test files each (`--shard=I/2`). Skipped when no `web/**` file changed | `cd web && npm test` |
 | `stability` | pull requests only: each added or changed `server/tests/test_*.py` runs 5 times with `--reruns 0` and once with `-p chaos --chaos-delay 0.3`, in parallel (`-n auto`, `scripts/stability.py`); artifact `stability-report`. `continue-on-error`, not in `test`'s `needs`, and mifal's merge does not wait for it (`merge_manager.OPTIONAL_CHECKS`), so it never blocks. mifal comments once per head when a test fails (`docs/flaky-tests.md`) | `cd server && python3 ../scripts/stability.py --runner "uv run pytest -n auto" --base origin/main --runs 5` |
 | `test` | the aggregate, always runs: merges the shard reports into the one artifact `server-junit` (`scripts/merge_junit.py`; retried cases are kept, and of an older attempt of a shard only its failed cases) and fails when any job it needs failed or was cancelled. A job skipped by a path filter passes | |
@@ -154,12 +154,21 @@ without changing what a test checks:
   (12 to 27 s per test, 31 tests, 300 s alone), `test_env_problem_ticket` (14 to 18 s), `test_umbrellas`,
   `test_local_tests`, `test_brain_acceptance`, `test_phase6_acceptance`, `test_engine_slots`. Most of it is `git` started
   by product code.
-- **Load-tolerant timing tests.** Tests that assert a wall-clock limit carry `@pytest.mark.timing` and take their upper
-  bound from `server/tests/timing.py` (`limit(seconds)`), which multiplies it by `MIFAL_TEST_TIME_FACTOR` (default 1).
-  On a loaded machine run `MIFAL_TEST_TIME_FACTOR=3 pytest ...`, or skip them with `-m "not timing"`. Lower bounds
-  are never scaled. Limits that must stay under a child's lifetime use `capped`. mifal's check scripts (the Tests step,
-  merge-stage tests, base baselines) get `MIFAL_TEST_TIME_FACTOR` from the load average per CPU (1 when idle, at most 6;
+- **Speed is measured, not asserted (#382).** The required run has no assertion on elapsed seconds, apart from tests of
+  child-process timeouts (`test_runner_checks`, `@pytest.mark.timing`). A test that says "this is fast" is one of two
+  things: an order of events (a slow sync pass is held on a `threading.Event` and the mutation must answer before the
+  test releases it) or a bound on SQL statements (`before_cursor_execute`), or, when only seconds will do, a
+  `@pytest.mark.perf` test. The required commands run `-m "not quarantine and not perf"`; shard 1 runs `-m perf` in a
+  step that never fails the job and uploads `perf-junit`. Lower bounds are never scaled.
+- **Scaled waits.** `MIFAL_TEST_TIME_FACTOR` (default 1) multiplies the deadline of `engine_stubs.wait_for`,
+  `wait_for_sync`, `Harness.run_to_idle` and `wait_for_stages` (`server/tests/timing.py`, `limit(seconds)`; `capped` for a
+  limit that must stay under a child's lifetime). A timeout names the runs still active. mifal's check scripts (the
+  Tests step, merge-stage tests, base baselines) get the factor from the load average per CPU (1 when idle, at most 6;
   `check_slots.time_factor_env`), unless the repo's env or mifal's environment sets it.
+- **Workers per check.** `check_slots.worker_env` caps `PYTEST_XDIST_AUTO_NUM_WORKERS` at `performance cores //
+  max_concurrent_checks` (at least 2; performance cores from `sysctl hw.perflevel0.physicalcpu` on a Mac, else the CPU
+  count), so every check running at once together use about the performance cores. The Tests step, the baseline and the
+  merge stage take the same cap, and `result.json` records it as `workers`.
 - **Measuring.** `python3 scripts/test_speed.py [--json out.json]` runs the whole suite with `-n auto` and prints wall
   time, `git` processes started (a counting shim first on `PATH`; other processes are not counted), files created,
   `hooks/*.sample` files and the 20 slowest tests.

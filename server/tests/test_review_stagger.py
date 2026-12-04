@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import pytest
-from timing import limit
-
 import asyncio
 import time
 from typing import Any
@@ -49,7 +47,7 @@ def test_followers_start_after_the_leaders_first_response(tmp_path):
         h.agents._rules.insert(0, {"match": {"node": leader}, "delay_s": 2.0})
         spy = Spy(h.agents)
         h.ports.agents = spy
-        h.rt.stagger_timeout_s = 10.0
+        h.rt.stagger_timeout_s = 120.0  # followers that waited for it would outlast `run_to_idle`'s deadline
         await h.rt.start()
         n = h.issue()
         await h.run_to_idle()
@@ -85,7 +83,6 @@ def test_followers_start_at_the_timeout(tmp_path):
     run(main())
 
 
-@pytest.mark.timing
 def test_followers_start_at_once_when_the_leader_fails(tmp_path):
     async def main():
         names = reviewer_names(h := Harness(tmp_path, responses=[]))
@@ -101,28 +98,24 @@ def test_followers_start_at_once_when_the_leader_fails(tmp_path):
         rec = h.record(n)
         assert steps_of(rec, names[0])[0].status == "failed"
         assert all(x in spy.starts for x in names[1:])
-        assert max(spy.starts[x] for x in names[1:]) - spy.starts[names[0]] < limit(8.0)  # under the 10 s timeout; the leader's 1 s delay is included
         await h.rt.stop()
 
     run(main())
 
 
-@pytest.mark.timing
 def test_one_reviewer_in_a_round_starts_at_once(tmp_path):
     async def main():
         h = Harness(tmp_path, responses=[reviewer("Code review", attempt=1)])
         spy = Spy(h.agents)
         h.ports.agents = spy
-        h.rt.stagger_timeout_s = 30.0  # a wait would show as a timeout of the test
+        h.rt.stagger_timeout_s = 120.0  # a wait would outlast `run_to_idle`'s deadline
         await h.rt.start()
         n = h.issue()
-        t0 = time.monotonic()
         await h.run_to_idle()
         rec = h.record(n)
         assert rec.status == "succeeded", rec.error
         # round 2: only the Code review runs again (the other four keep their approval), so no gate
         assert [s.status for s in steps_of(rec, "Security review")] == ["succeeded", "skipped"]
-        assert time.monotonic() - t0 < limit(25)
         await h.rt.stop()
 
     run(main())

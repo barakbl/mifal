@@ -545,12 +545,16 @@ def test_ci_shards_server_tests_and_runs_quarantined_ones_in_shard_one():
     steps = {s.get("name"): s for s in server["steps"]}
     run = steps["Server tests"]["run"]
     assert "--reruns 1" in run and "--reruns-delay 0" in run and "-n auto" in run
-    assert '-m "not quarantine"' in run and "--shard ${{ matrix.shard }}/4" in run and "--junitxml" in run
+    assert '-m "not quarantine and not perf"' in run and "--shard ${{ matrix.shard }}/4" in run and "--junitxml" in run
     assert "actions/upload-artifact" in steps["Upload the JUnit report"]["uses"]
     quarantine = steps["Quarantined server tests"]
     assert quarantine["continue-on-error"] is True and "-m quarantine" in quarantine["run"]
     assert quarantine["if"] == "matrix.shard == 1"
     assert steps["Upload the quarantine report"]["with"]["name"] == merge_ci.QUARANTINE_REPORT
+    perf = steps["Perf tests (not blocking)"]  # speed is measured here, never asserted in the required run
+    assert perf["continue-on-error"] is True and "-m perf" in perf["run"] and perf["if"] == "matrix.shard == 1"
+    assert steps["Upload the perf report"]["with"]["name"] == "perf-junit"
+    assert '-m "not quarantine and not perf"' in steps["Every test is in exactly one shard"]["run"]
     assert "--reruns" not in " ".join(s.get("run", "") for s in wf["jobs"]["web"]["steps"])  # web tests: no retries
 
 

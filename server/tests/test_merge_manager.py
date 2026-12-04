@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 from api_helpers import R, ctx_of
 from sqlmodel import Session
+from timing import limit
 from test_api_integration import live  # noqa: F401  (fixture)
 
 from mifal import merge_manager, merge_stage
@@ -78,7 +79,7 @@ def merge_started(live, number: int | None = None) -> dict[int, str]:
 def wait_for_stages(live, timeout: float = 30.0) -> None:
     """Wait until no merge stage is running (a state, not a fixed time); a failure names the stages still running."""
     rt = ctx_of(live).runtime
-    deadline = time.monotonic() + timeout
+    deadline = time.monotonic() + limit(timeout)
     while rt._stages:
         if time.monotonic() >= deadline:
             records = merge_manager.stage_records(ctx_of(live).engine)
