@@ -74,13 +74,18 @@ def test_build_commands_narrows_each_part_of_the_command(tmp_path):
     tests = ["server/tests/test_a.py", "web/src/a.test.ts"]
     both = "(cd server && env -u X uv run pytest -q) && (cd web && npm test)"
     assert build_commands(both, tests) == [
-        ShellCommand("server", "env -u X uv run pytest -q tests/test_a.py"),
+        ShellCommand("server", 'env -u X uv run pytest -q tests/test_a.py -m "not perf"'),
         ShellCommand("web", "npm test -- src/a.test.ts"),
     ]
-    assert build_commands("cd server && pytest -q", tests) == [ShellCommand("server", "pytest -q tests/test_a.py")]
+    assert build_commands("cd server && pytest -q", tests) == [ShellCommand("server", 'pytest -q tests/test_a.py -m "not perf"')]
     assert build_commands("pytest", ["tests/test_a.py", "my tests/test b.py"]) == [
-        ShellCommand("", "pytest tests/test_a.py 'my tests/test b.py'")]
+        ShellCommand("", "pytest tests/test_a.py 'my tests/test b.py' -m \"not perf\"")]
     assert build_commands("npx vitest run", ["src/a.test.ts"]) == [ShellCommand("", "npx vitest run src/a.test.ts")]
+
+
+def test_perf_tests_are_deselected_unless_the_command_has_its_own_marker_filter():
+    assert build_commands("pytest -q", ["tests/a.py"])[0].command.endswith(' -m "not perf"')
+    assert build_commands("pytest -q -m 'not slow'", ["tests/a.py"])[0].command == "pytest -q -m 'not slow' tests/a.py"
 
 
 def test_build_commands_skips_what_it_cannot_narrow():
@@ -92,7 +97,7 @@ def test_build_commands_skips_what_it_cannot_narrow():
 def test_quarantined_tests_are_deselected_and_listed():
     cmds = build_commands("cd server && uv run pytest -q", ["server/tests/test_a.py", "server/tests/test_b.py"],
                           ["tests/test_a.py::test_racy", "tests/test_zzz.py::test_other", "src/a.test.ts > web"])
-    assert [c.command for c in cmds] == ["uv run pytest -q tests/test_a.py tests/test_b.py --deselect tests/test_a.py::test_racy"]
+    assert [c.command for c in cmds] == ["uv run pytest -q tests/test_a.py tests/test_b.py --deselect tests/test_a.py::test_racy -m \"not perf\""]
     from mifal.runtime.targeted_tests import quarantined_in
 
     assert quarantined_in(["tests/test_a.py::test_racy", "tests/test_zzz.py::t"], ["server/tests/test_a.py"]) == [
