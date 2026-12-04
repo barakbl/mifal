@@ -193,7 +193,7 @@ class Harness:
 
     async def run_to_idle(self, timeout: float = 30) -> None:
         await self.rt.sync_now()
-        await self.rt.run_until_idle(timeout)
+        await self.rt.run_until_idle(timeout, background=True)
 
     def step_names(self, rec: RunRecord) -> list[str]:
         return [f"{s.index:02d}-{s.node_name}" for s in rec.steps]

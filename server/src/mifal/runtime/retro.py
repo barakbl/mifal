@@ -383,6 +383,9 @@ def _persist(executor: RunExecutor) -> None:
     r = executor.record
     try:
         current = executor.env.index.load(r.ticket, r.seq)
+    except FileNotFoundError:  # the run was deleted (a closed task): saving it would bring the task back
+        log.info("retro: run %s/%s is gone, not saving it", r.ticket, r.seq)
+        return
     except (OSError, ValueError) as exc:  # unreadable: the executor's copy is the best there is
         log.warning("retro: could not reload run %s/%s, saving its own copy: %s", r.ticket, r.seq, exc)
         current = r
