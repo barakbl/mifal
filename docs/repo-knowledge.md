@@ -249,7 +249,8 @@ the whole suite, as before) or `near_change`. GitHub CI runs the full suite befo
   the baseline is "unavailable" and the failure keeps the `code` category.
 - **The test map goes first** (#255, toggle `mifal-255-test-map-selection`, docs/ci.md "Test map"): when CI covers the
   suite and a usable map exists, the executor selects the Python test files from the map, writes them to
-  `MIFAL_SELECTED_TESTS` (no `MIFAL_TEST_CMD`) and the summary says "selected by the map of abc1234". Docs-only
+  `MIFAL_SELECTED_TESTS`, sets `MIFAL_TEST_CMD` to the repo's test command narrowed to them (plus the JS tests near
+  a web change), and the summary says "selected by the map of abc1234". Docs-only
   changes still skip the step. Without a map, with the toggle off, or when the map selects no Python test (a web-only
   change), the rules above apply unchanged. A map that is too old or cannot be used hands over to these rules.
 - **A failure only CI finds** (a test outside the selection depends on the change) goes back to the Coder through CI

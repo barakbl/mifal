@@ -224,7 +224,8 @@ cannot place is left to CI.
 
 With no map at all the step behaves as it did before (the repo setting `local_tests` decides). The map is never used
 when the board's merge rules neither require checks nor wait for them: nothing would run the rest. The check script gets
-the selection through `MIFAL_SELECTED_TESTS` (docs/phase2.md §7). The full suite stays in the PR's CI run, which the merge
+the selection through `MIFAL_SELECTED_TESTS` and, as the narrowed command, `MIFAL_TEST_CMD` (docs/phase2.md §7), so a
+script that reads only `MIFAL_TEST_CMD` (the explorer's `mifal-test.sh`) runs the selection too. The full suite stays in the PR's CI run, which the merge
 stage waits for.
 
 **Build it locally** (a few test files, not the suite):

@@ -413,7 +413,9 @@ def test_a_change_runs_the_test_files_the_map_lists_and_the_step_says_so(tmp_pat
         rec = await run(h)
         (call, *_) = check_calls(h)
         assert selected(call) == ["server/tests/test_mod.py", "server/tests/test_x.py"]
-        assert "MIFAL_TEST_CMD" not in call.env
+        # the narrowed command too: a check script that only reads MIFAL_TEST_CMD (the explorer's) must not run everything
+        cmd = call.env["MIFAL_TEST_CMD"]
+        assert "tests/test_mod.py" in cmd and "tests/test_x.py" in cmd and "test_extra" not in cmd
         step = steps(rec, "Run tests")[0]
         assert step.summary.endswith(f"Ran 2 of 6 test files, selected by the map of {sha[:7]}; CI runs the full suite")
 
@@ -441,6 +443,21 @@ def test_with_the_map_a_shared_or_unlisted_file_never_runs_everything(tmp_path, 
 
     asyncio.run(main())
 
+
+
+def test_a_mapped_selection_keeps_the_js_tests_near_a_web_change_in_the_narrowed_command(tmp_path):
+    """The map lists Python tests only: a web file changed next to a mapped source keeps its vitest file, and the
+    whole suite never runs (neither `npm test` with no file nor pytest with no file)."""
+    async def main() -> None:
+        h = make(tmp_path, [coder(("server/src/app/mod.py", "X = 2\n"), ("web/src/a.ts", "export const a = 2\n"))],
+                 base_files=EXTRA)
+        seed_map(h)
+        await run(h)
+        (call, *_) = check_calls(h)
+        assert selected(call) == ["server/tests/test_mod.py"]
+        assert call.env["MIFAL_TEST_CMD"] == f"(cd server && {PYTEST} tests/test_mod.py) && (cd web && npm test -- src/a.test.ts)"
+
+    asyncio.run(main())
 
 def test_with_the_map_a_changed_helper_adds_the_tests_that_import_it(tmp_path):
     async def main() -> None:

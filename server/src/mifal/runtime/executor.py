@@ -1786,13 +1786,18 @@ class RunExecutor:
         mapped = await self._plan_mapped(step, files) if step is not None and step.check_kind == "test" else None
         if mapped is not None:
             assert step is not None
+            near = await self._plan_local_tests(step, files) if mapped.mode == "mapped" else None
             mapped = await self._apply_reuse(step, mapped, env, step_dir)
+            if mapped.mode == "mapped" and near is not None:
+                mapped = self._mapped_command(step, mapped, near)
             self._local_plans[step.id] = mapped
             if mapped.mode == "mapped":
                 listing = step_dir / "selected-tests.txt"
                 listing.parent.mkdir(parents=True, exist_ok=True)
                 listing.write_text("".join(f"{t}\n" for t in mapped.tests), encoding="utf-8")
                 env["MIFAL_SELECTED_TESTS"] = str(listing)
+                if mapped.env_cmd is not None:
+                    env["MIFAL_TEST_CMD"] = mapped.env_cmd
         elif step is not None and step.check_kind == "test" and self._narrows_tests():
             plan = await self._plan_local_tests(step, files)
             plan = await self._apply_reuse(step, plan, env, step_dir)
@@ -1812,6 +1817,22 @@ class RunExecutor:
             else:
                 self._rerun_ids.pop(step.node_id, None)
         return env
+
+    def _mapped_command(self, step: StepRecord, mapped: local_tests.LocalPlan,
+                        near: local_tests.LocalPlan) -> local_tests.LocalPlan:
+        """The map's Python test files plus the JS tests near the change, as the `MIFAL_TEST_CMD` of the repo's test
+        command. A check script only has to honour `MIFAL_TEST_CMD` (the explorer's generated `mifal-test.sh` never
+        read `MIFAL_SELECTED_TESTS`, so a mapped selection ran the whole suite). `mapped` unchanged when the command
+        cannot be narrowed."""
+        base_command, quarantined = self._local_inputs.get(step.id, ("", []))
+        if not base_command:
+            return mapped
+        js = [t for t in near.tests if not t.endswith(".py")] if near.mode == "narrowed" else []
+        cmds = targeted_tests.build_commands(base_command, [*mapped.tests, *js], quarantined, progress=True)
+        if not cmds:
+            return mapped
+        cmd = " && ".join(f"(cd {shlex.quote(c.cwd)} && {c.command})" if c.cwd else c.command for c in cmds)
+        return replace(mapped, env_cmd=cmd)
 
     async def _apply_reuse(self, step: StepRecord, plan: local_tests.LocalPlan, env: dict[str, str],
                            step_dir: Path) -> local_tests.LocalPlan:
