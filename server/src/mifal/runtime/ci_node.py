@@ -145,6 +145,12 @@ async def _wait(
             step.summary = waiting
             ex._save(step)
         pr = await _call(gh.get_pr, number)
+        if pr.head_sha and pr.head_sha != head and pr.head_sha == local_head:
+            # GitHub was slow to show the pushed commit: it has caught up, so watch that one
+            head, short = local_head, local_head[:7]
+            step.ci_heads = list(dict.fromkeys([local_head, head]))
+            settle = None
+            continue
         if pr.head_sha and pr.head_sha != head:
             return _fail(ex, step, f"A new commit {pr.head_sha[:7]} arrived on the PR while CI ran on {short}", head, [], {})
         settled = sel and all(c.state != "pending" for c in sel)
