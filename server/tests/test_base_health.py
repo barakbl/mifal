@@ -42,6 +42,12 @@ def health(live):
 
 
 @pytest.fixture(autouse=True)
+def _no_stale_guard(monkeypatch):
+    """Most tests read twice in a row with no clock in between; the guard has its own test."""
+    monkeypatch.setattr(base_health, "STALE_S", 0)
+
+
+@pytest.fixture(autouse=True)
 def _seed_base(live):
     """`_trees` falls back to a demo commit until a ref is set: pin main so the tests can move it."""
     with fake(live)._mutate() as s:
@@ -338,3 +344,41 @@ def test_rerun_now_goes_past_the_limit_and_refuses_when_main_is_not_red(live):
     r = live.post(f"{R}/workflows/default/base-health/rerun")
     assert r.status_code == 200, r.text
     assert hub._state.reruns == [77, 77]
+
+
+def test_a_stale_read_right_after_an_accepted_rerun_is_not_rerun_again_nor_told(live, monkeypatch):
+    engine, hub = ctx_of(live).engine, fake(live)
+    monkeypatch.setattr(base_health, "STALE_S", 180)
+    clock = [1000.0]
+    monkeypatch.setattr(base_health, "_now", lambda: clock[0])
+    with_report(live)
+    set_base(live, "failure")
+    rules = MergeRules(base_rerun_limit=2)
+    base_health.evaluate(hub, engine, rules)
+    assert hub._state.reruns == [77]
+    h = base_health.evaluate(hub, engine, rules)  # the same red read: GitHub has not caught up
+    assert hub._state.reruns == [77] and h.paused and not h.settled and base_red_items(live) == []
+    set_base(live, "pending")  # the rerun is seen running
+    base_health.evaluate(hub, engine, rules)
+    set_base(live, "failure")  # it failed again: a genuine second result
+    base_health.evaluate(hub, engine, rules)
+    assert hub._state.reruns == [77, 77]
+    clock[0] += 200  # a rerun that never shows as pending is believed after the guard time
+    h = base_health.evaluate(hub, engine, rules)
+    assert h.settled and len(base_red_items(live)) == 1
+
+
+def test_a_known_flaky_test_does_not_lift_the_pause_while_another_check_is_red(live):
+    engine, hub = ctx_of(live).engine, fake(live)
+    with_report(live)
+    flaky.record_flake(engine, TEST_ID, pr=3, head="old", run_url="u", source="retry")
+    set_checks(live, ("server (4)", "failure"), ("lint", "failure"))
+    h = base_health.evaluate(hub, engine, MergeRules(base_rerun_limit=0))
+    assert h.paused and not h.overridden and len(base_red_items(live)) == 1
+
+
+def test_rerun_now_while_the_run_is_going_is_a_409_not_a_502(live):
+    fake(live)._state.rerun_error = "HTTP 403 for POST .../rerun-failed-jobs: This workflow is already running"
+    set_base(live, "failure")
+    with pytest.raises(base_health.NotRed):
+        base_health.rerun_now(fake(live), ctx_of(live).engine)

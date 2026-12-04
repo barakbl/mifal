@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from typing import Any
 
 from sqlalchemy.engine import Engine
@@ -24,6 +25,12 @@ STATE_KEY = "base_health"  # {"snapshot": {...BaseHealth}, "commits": {sha: {rer
 KEEP_COMMITS = 20
 MAX_ERRORS = 3  # other GitHub errors on a rerun of one base commit before it gives up
 _RUN_URL = re.compile(r"^(.*?/actions/runs/\d+)")
+_TEST_JOB = re.compile(r"^(server \(\d+\)|test)$")  # the checks whose failures the JUnit report explains
+STALE_S = 180  # after an accepted rerun, a read that is still complete is taken as GitHub's stale view for this long
+
+
+def _now() -> float:
+    return time.time()
 
 
 class NotRed(Exception):
@@ -117,6 +124,13 @@ def evaluate(hub: GitHub, engine: Engine, rules: MergeRules) -> BaseHealth:
     sha = health.sha
     mine = dict(_load(engine)["commits"].get(sha) or {})
     complete = health.state == "red" and not pending and health.run_id is not None
+    if mine.get("awaiting"):
+        if pending or health.state != "red":
+            mine = _update(engine, sha, awaiting=False)  # the rerun started: later reads are its own
+        elif _now() - float(mine.get("rerun_at") or 0) < STALE_S:
+            complete = False  # right after an accepted rerun: this read may still show the old attempt
+        else:
+            mine = _update(engine, sha, awaiting=False)
     if complete:
         run_id = health.run_id
         assert run_id is not None
@@ -171,7 +185,7 @@ def _rerun(hub: GitHub, engine: Engine, health: BaseHealth, mine: dict[str, Any]
     n = mine.get("reruns", 0) + 1
     log.info("merge: main is red at %s (%s); reran the failed jobs (%d)", health.short_sha,
              ", ".join(health.checks_failed), n)
-    return _update(engine, health.sha, reruns=n, run_url=health.run_url)
+    return _update(engine, health.sha, reruns=n, run_url=health.run_url, awaiting=True, rerun_at=_now())
 
 
 def _settle(engine: Engine, rules: MergeRules, health: BaseHealth, mine: dict[str, Any], complete: bool,
@@ -185,7 +199,8 @@ def _settle(engine: Engine, rules: MergeRules, health: BaseHealth, mine: dict[st
     if waiting or mine.get("override") or mine.get("lifted"):
         return mine
     last = list(mine.get("last") or [])
-    if last and len(flaky.known_flaky(engine, last)) == len(last):
+    only_tests = all(_TEST_JOB.match(c) for c in health.checks_failed)  # a red lint or web check is not a flake
+    if last and only_tests and len(flaky.known_flaky(engine, last)) == len(last):
         flaky.promote_fix_tickets(engine, last)
         names = ", ".join(flaky.clean_id(t) for t in last[:5])
         note = f"Merging goes on: main is red at {health.short_sha}, but every failing test is known flaky ({names})."
@@ -197,14 +212,22 @@ def _settle(engine: Engine, rules: MergeRules, health: BaseHealth, mine: dict[st
 def rerun_now(hub: GitHub, engine: Engine) -> BaseHealth:
     """"Re-run failed jobs" by a person: one more rerun of the red head, past the limit. Raises NotRed when main is not
     red and complete, GitHubError when GitHub refuses."""
+    from . import merge_ci
+
     health, _, pending = _read(hub)
     if health.state != "red" or health.run_id is None:
         raise NotRed("main is not red at that commit any more.")
     if pending:
         raise NotRed("main's run is still going; it can be rerun when it ends.")
-    hub.rerun_failed_jobs(health.run_id)
+    try:
+        hub.rerun_failed_jobs(health.run_id)
+    except GitHubError as exc:
+        if merge_ci._already_running(exc):
+            raise NotRed("main's run is still going; it can be rerun when it ends.") from exc
+        raise
     mine = _load(engine)["commits"].get(health.sha) or {}
-    _update(engine, health.sha, reruns=mine.get("reruns", 0) + 1, run_url=health.run_url, scanned=None)
+    _update(engine, health.sha, reruns=mine.get("reruns", 0) + 1, run_url=health.run_url, scanned=None,
+            awaiting=True, rerun_at=_now())
     return health
 
 
