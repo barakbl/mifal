@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { card } from './fixtures'
@@ -20,6 +20,13 @@ describe('MergeQueueStrip', () => {
     expect(screen.getByTestId('merge-queue-step')).toHaveTextContent('CI: test · 4m of ~10m')
     expect(items[1]).toHaveTextContent('~16m')
     expect(screen.queryByText('Not in line')).not.toBeInTheDocument()
+  })
+  it('summarises a head that holds the turn as in progress and a waiting head as queued', () => {
+    render(<MergeQueueStrip cards={[card(330, 'done', { merge_state: 'merging', merge_step: 'rebase', merge_line_pos: 1 })]} mobile />)
+    expect(screen.getByTestId('merge-queue-summary')).toHaveTextContent('#330 rebasing')
+    cleanup()
+    render(<MergeQueueStrip cards={[card(330, 'done', { merge_state: 'merging', merge_step: 'queued', merge_line_pos: 1 })]} mobile />)
+    expect(screen.getByTestId('merge-queue-summary')).toHaveTextContent('#330 queued')
   })
   it('has no ETA before 3 turns of history', () => {
     render(<MergeQueueStrip cards={line} turnSeconds={[600]} mobile={false} />)

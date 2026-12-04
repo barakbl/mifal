@@ -9,7 +9,7 @@ import { useNow } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
 import { inTurn, lineCards, stepText, waitingText } from './mergeLine'
 import { PendingSpinner } from './PendingSpinner'
-import { MERGE_OUTCOME, MERGE_TONE, canSendBackFromMerge, mergeCandidates, useMergeRules, useRunMerge, useSaveMergeRules } from './merge'
+import { MERGE_OUTCOME, MERGE_TONE, mergeBadge, canSendBackFromMerge, mergeCandidates, useMergeRules, useRunMerge, useSaveMergeRules } from './merge'
 
 const MIN_WAIT = 5
 const MAX_WAIT = 240
@@ -184,14 +184,16 @@ function QueueList({ cards, onSendBack }: { cards: BoardCard[]; onSendBack?: (n:
   )
 }
 
-function Outcomes({ result, titles }: { result: MergeRunResult; titles: Map<number, string> }) {
+function Outcomes({ result, titles, cardsByNumber }: { result: MergeRunResult; titles: Map<number, string>; cardsByNumber: Map<number, BoardCard> }) {
   if (result.outcomes.length === 0) {
     return <p data-testid="merge-empty" className="rounded-lg border border-dashed p-3 text-sm text-muted-foreground">No finished tasks with a pull request on this board.</p>
   }
   return (
     <ul data-testid="merge-outcomes" aria-label="Merge results" className="flex flex-col divide-y rounded-lg border">
       {result.outcomes.map((o) => {
-        const meta = MERGE_OUTCOME[o.outcome]
+        const card = cardsByNumber.get(o.number)
+        // a merging outcome reads like the card: In progress for the turn holder, Queued · #k for one waiting
+        const meta = o.outcome === 'merging' && card ? mergeBadge({ ...card, merge_state: 'merging' }) : { ...MERGE_OUTCOME[o.outcome], busy: o.outcome === 'pending' || o.outcome === 'resolving' || o.outcome === 'merging' }
         return (
           <li key={o.number} data-testid={`merge-outcome-${o.number}`} data-outcome={o.outcome} className="flex flex-col gap-1 p-3 text-sm">
             <span className="flex flex-wrap items-center gap-2">
@@ -199,7 +201,7 @@ function Outcomes({ result, titles }: { result: MergeRunResult; titles: Map<numb
               {titles.get(o.number) && <span className="min-w-0 truncate text-xs font-medium">{titles.get(o.number)}</span>}
               <span className="text-xs text-muted-foreground">PR #{o.pr}</span>
               <span className={cn('ml-auto inline-flex items-center gap-1 rounded-full px-1.5 py-px text-[11px] font-medium ring-1 ring-inset', MERGE_TONE[meta.tone])}>
-                <PendingSpinner outcome={o.outcome} />
+                {meta.busy && <PendingSpinner />}
                 {meta.label}
               </span>
             </span>
@@ -263,13 +265,14 @@ export function MergeDialog({
       const res = await run.mutateAsync(undefined)
       setResult(res)
       const started = res.outcomes.filter((o) => o.outcome === 'merging').length
-      if (started > 0) toast.success(`${started} merge${started === 1 ? '' : 's'} started`, { description: 'Follow them on the cards: each shows Merging, then Merged or Merge failed.' })
+      if (started > 0) toast.success(`${started} merge${started === 1 ? '' : 's'} started`, { description: 'Follow them on the cards: each shows In progress, then Merged or Merge failed.' })
     } catch (e) {
       toast.error('The merge manager could not run', { description: e instanceof Error ? e.message : undefined })
     }
   }
 
   const titles = new Map((cards ?? []).map((c) => [c.number, c.title]))
+  const cardsByNumber = new Map((cards ?? []).map((c) => [c.number, c]))
   const candidates = cards ? mergeCandidates(cards).length : null
   const scope = candidates === null
     ? 'It runs on every finished task with an open pull request on this board.'
@@ -410,7 +413,7 @@ export function MergeDialog({
         <div role="status" aria-live="polite">
           {run.isPending && <span className="sr-only">Merging…</span>}
           {cards && <QueueList cards={cards} onSendBack={onSendBack ? (n) => { onOpenChange(false); onSendBack(n) } : undefined} />}
-          {result && <Outcomes result={result} titles={titles} />}
+          {result && <Outcomes result={result} titles={titles} cardsByNumber={cardsByNumber} />}
         </div>
 
         <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">

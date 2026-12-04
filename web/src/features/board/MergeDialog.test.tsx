@@ -55,7 +55,7 @@ describe('MergeDialog', () => {
     ])
     expect(await screen.findByTestId('merge-stage-note')).toHaveTextContent('queue')
     expect(screen.getByTestId('queue-item-330')).toHaveTextContent('1.')
-    expect(screen.getByTestId('queue-item-331')).toHaveTextContent('In line · 2nd (after #330)')
+    expect(screen.getByTestId('queue-item-331')).toHaveTextContent('Queued · 2nd (after #330)')
     expect(screen.getByTestId('cant-merge-340')).toHaveTextContent('Required check lint is failing')
     expect(screen.queryByText(/to merge first|the train/)).toBeNull()
   })
@@ -70,7 +70,7 @@ describe('MergeDialog', () => {
     await userEvent.click(screen.getByTestId('merge-run'))
     const row = await screen.findByTestId('merge-outcome-5')
     expect(row).toHaveAttribute('data-outcome', 'merging')
-    expect(row).toHaveTextContent('Merging')
+    expect(row).toHaveTextContent('In progress')
     expect(row.querySelector('.animate-spin')).not.toBeNull()
   })
 
@@ -313,7 +313,7 @@ describe('card merge badge', () => {
   it('shows a merging badge with a spinner and a progress tooltip', () => {
     renderCard({ merge_state: 'merging', merge_detail: '' })
     const badge = screen.getByTestId('merge-state-7')
-    expect(badge).toHaveTextContent('Merging')
+    expect(badge).toHaveTextContent('In progress')
     expect(badge).toHaveAttribute('title', expect.stringContaining('Merge in progress'))
     expect(badge.querySelector('.animate-spin')).not.toBeNull()
     expect(screen.queryByTestId('merge-detail-7')).toBeNull()

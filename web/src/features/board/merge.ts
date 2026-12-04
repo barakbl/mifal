@@ -46,7 +46,7 @@ export function useRetryMerge(workflow: string) {
         const res = await mutateAsync(number)
         const o = res.outcomes.find((x) => x.number === number)
         if (!o) toast.error(`#${number} could not be merged`, { id, description: 'It has no finished run with an open PR.' })
-        else if (o.outcome === 'merging') toast.success(`Merging #${number} again`, { id, description: 'The card shows Merging, then Merged or Merge failed.' })
+        else if (o.outcome === 'merging') toast.success(`Merging #${number} again`, { id, description: 'The card shows In progress, then Merged or Merge failed.' })
         else if (o.outcome === 'merged') toast.success(`#${number} is merged`, { id })
         else toast.error(`#${number}: ${MERGE_OUTCOME[o.outcome].label}`, { id, description: o.detail })
       } catch (e) {
@@ -96,9 +96,9 @@ export const MERGE_OUTCOME: Record<MergeOutcomeKind, { label: string; tone: 'ok'
   unknown: { label: 'Not ready yet', tone: 'muted' },
   error: { label: 'Merge failed', tone: 'fail' },
   sha_mismatch: { label: 'Commit mismatch', tone: 'fail' },
-  merging: { label: 'Merging', tone: 'info' },
+  merging: { label: 'In progress', tone: 'info' },
   merge_failed: { label: 'Merge failed', tone: 'fail' },
-  train: { label: 'In line', tone: 'muted' },
+  train: { label: 'Queued', tone: 'muted' },
   base_red: { label: 'Paused: main is red', tone: 'warn' },
 }
 
@@ -111,9 +111,37 @@ export const MERGE_TONE: Record<'ok' | 'warn' | 'fail' | 'muted' | 'info', strin
   info: 'bg-brand/10 text-brand ring-brand/20',
 }
 
-/** Outcomes that are still in progress: the card badge shows a spinner for them. */
-export function isMergeBusy(outcome: MergeOutcomeKind): boolean {
-  return outcome === 'pending' || outcome === 'resolving' || outcome === 'merging'
+export type MergeTone = 'ok' | 'warn' | 'fail' | 'muted' | 'info'
+
+export interface MergeBadge { label: string; tone: MergeTone; busy: boolean; aria: string }
+
+type BadgeCard = Pick<BoardCard, 'merge_state' | 'merge_step' | 'merge_line_pos' | 'merge_line_after' | 'merge_detail' | 'merge_reviewed'>
+
+/** The badge of a card in the Merge column: In progress for the card holding the turn, Queued · #k / Queued · after #N for
+ * the ones waiting, the outcome label for every other state. Only a running thing spins. */
+export function mergeBadge(card: BadgeCard & { merge_state: MergeOutcomeKind }): MergeBadge {
+  const st = card.merge_state
+  if (st === 'merging') {
+    const step = card.merge_step ?? ''
+    // no step at all (an older server) means a merge that is running
+    if (step === 'queued' || step === 'stepped_aside') {
+      const pos = card.merge_line_pos
+      return pos != null
+        ? { label: `Queued · #${pos}`, tone: 'muted', busy: false, aria: `Queued, number ${pos} in line` }
+        : { label: 'Queued', tone: 'muted', busy: false, aria: 'Queued' }
+    }
+    // a head card paused on a red main holds the turn but is not running anything
+    return { label: 'In progress', tone: 'info', busy: step !== 'paused', aria: 'In progress' }
+  }
+  if (st === 'train') {
+    const after = card.merge_line_after ?? Number(/after #(\d+)/.exec(card.merge_detail ?? '')?.[1] ?? NaN)
+    return Number.isFinite(after)
+      ? { label: `Queued · after #${after}`, tone: 'muted', busy: false, aria: `Queued, after #${after}` }
+      : { label: 'Queued', tone: 'muted', busy: false, aria: 'Queued' }
+  }
+  const m = MERGE_OUTCOME[st]
+  const label = st === 'needs_review' && card.merge_reviewed ? 'Reviewed' : m.label
+  return { label, tone: m.tone, busy: st === 'pending' || st === 'resolving', aria: label }
 }
 
 /** Finished tasks with an open, unmerged pull request: what a merge run looks at. */

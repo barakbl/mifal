@@ -12,7 +12,7 @@ import { CardMenu } from './CardMenu'
 import { MergeStep } from './MergeStep'
 import { CardVerifyBlock } from './prodVerify'
 import { PendingSpinner } from './PendingSpinner'
-import { MERGE_OUTCOME, MERGE_TONE, canRetryMerge, canSendBackFromMerge, isMergeBusy } from './merge'
+import { MERGE_TONE, canRetryMerge, canSendBackFromMerge, mergeBadge } from './merge'
 import { useBoardCtx } from './context'
 import { StackBadge, StackSection } from './stack'
 import { blockerLabel, canMarkReviewed, failReason, isDraggable, isMifalLabel, sendBackBlock } from './lib'
@@ -235,9 +235,12 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
               <LockIcon className="size-3" aria-hidden /> claimed
             </span>
           )}
-          {card.merge_state && card.merge_state !== 'unknown' && (
+          {card.merge_state && card.merge_state !== 'unknown' && (() => {
+            const badge = mergeBadge({ ...card, merge_state: card.merge_state })
+            return (
             <span
               data-testid={`merge-state-${card.number}`}
+              aria-label={badge.aria}
               data-state={card.merge_state}
               title={card.merge_reviewed && card.merge_state === 'needs_review'
                 ? 'Reviewed: the next merge run merges it'
@@ -249,14 +252,15 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
                       ? 'Merge in progress: rebase, targeted tests, then the GitHub checks'
                       : 'From the last merge run'}
               className={cn(
-                'inline-flex items-center gap-1 rounded-full px-1.5 py-px text-[11px] font-medium ring-1 ring-inset',
-                MERGE_TONE[MERGE_OUTCOME[card.merge_state].tone],
+                'inline-flex max-w-full shrink-0 items-center gap-1 rounded-full px-1.5 py-px text-[11px] font-medium whitespace-nowrap ring-1 ring-inset',
+                MERGE_TONE[badge.tone],
               )}
             >
-              {isMergeBusy(card.merge_state) ? <PendingSpinner outcome={card.merge_state} /> : <GitMergeIcon className="size-3" aria-hidden />}
-              {card.merge_state === 'needs_review' && card.merge_reviewed ? 'Reviewed' : MERGE_OUTCOME[card.merge_state].label}
+              {badge.busy ? <PendingSpinner /> : <GitMergeIcon className="size-3 shrink-0" aria-hidden />}
+              <span className="truncate">{badge.label}</span>
             </span>
-          )}
+            )
+          })()}
           {run?.risk && <RiskBadge risk={run.risk} effective={run.risk_effective} testId={`risk-${card.number}`} />}
           {run?.attempt_label && (
             <span className="rounded-full bg-status-warn/12 px-1.5 py-px text-[11px] font-medium text-status-warn-text ring-1 ring-status-warn/25 ring-inset">
@@ -280,7 +284,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
         )}
         {card.merge_step == null && card.merge_state === 'train' && card.merge_detail && (
           <span data-testid={`merge-line-${card.number}`} className="line-clamp-2 text-[12px] leading-[1.35] break-words text-muted-foreground">
-            {/, stacked$/.test(card.merge_detail) ? `In line · ${card.merge_detail}` : card.merge_detail}
+            {/, stacked$/.test(card.merge_detail) ? `Queued · ${card.merge_detail}` : card.merge_detail}
           </span>
         )}
         {card.merge_step == null && card.merge_state === 'merging' && card.merge_detail && !card.merge_detail.includes('Paused: main is red') && (
