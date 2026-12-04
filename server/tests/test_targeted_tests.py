@@ -83,9 +83,15 @@ def test_build_commands_narrows_each_part_of_the_command(tmp_path):
     assert build_commands("npx vitest run", ["src/a.test.ts"]) == [ShellCommand("", "npx vitest run src/a.test.ts")]
 
 
-def test_perf_tests_are_deselected_unless_the_command_has_its_own_marker_filter():
+def test_perf_tests_are_deselected_and_merged_into_the_commands_own_marker_filter():
     assert build_commands("pytest -q", ["tests/a.py"])[0].command.endswith(' -m "not perf"')
-    assert build_commands("pytest -q -m 'not slow'", ["tests/a.py"])[0].command == "pytest -q -m 'not slow' tests/a.py"
+    assert build_commands("pytest -q -m 'not slow'", ["tests/a.py"])[0].command == (
+        "pytest -q -m '(not slow) and not perf' tests/a.py")
+    assert build_commands('pytest -q -m "not quarantine" -n auto', ["tests/a.py"])[0].command == (
+        "pytest -q -m '(not quarantine) and not perf' -n auto tests/a.py")
+    assert build_commands("pytest -q -m slow", ["tests/a.py"])[0].command == "pytest -q -m '(slow) and not perf' tests/a.py"
+    assert build_commands('pytest -q -m "not quarantine and not perf"', ["tests/a.py"])[0].command == (
+        'pytest -q -m "not quarantine and not perf" tests/a.py')
 
 
 def test_build_commands_skips_what_it_cannot_narrow():

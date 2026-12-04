@@ -382,8 +382,13 @@ def build_commands(
         quoted = " ".join(shlex.quote(t) for t in local)
         if kind == "pytest":
             quoted += "".join(f" --deselect {shlex.quote(q)}" for q in quarantined_in(quarantined or [], local))
-            if not re.search(r"\s-m\s", cmd):  # speed is measured in the non-blocking `perf` step (docs/ci.md)
+            # speed is measured in the non-blocking `perf` step (docs/ci.md): an own `-m EXPR` gets `and not perf`
+            m = re.search(r"""(\s-m\s+)("[^"]*"|'[^']*'|\S+)""", cmd)
+            if m is None:
                 quoted += ' -m "not perf"'
+            elif "perf" not in m.group(2):
+                expr = shlex.split(m.group(2))[0]
+                cmd = cmd[:m.start()] + m.group(1) + shlex.quote(f"({expr}) and not perf") + cmd[m.end():]
         if kind == "js" and re.search(r"\b(npm|pnpm|yarn|bun)\b", cmd) and "vitest" not in cmd and "jest" not in cmd:
             cmd = f"{cmd} -- {quoted}"
         else:
