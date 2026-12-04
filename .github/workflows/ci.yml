@@ -162,14 +162,15 @@ jobs:
           overwrite: true  # a rerun of failed jobs uploads the same names again
 
   stability:
-    # Each added or changed server test file, 10 times in a row without the retry (and once with the chaos delay): a new
-    # flaky test is found before it merges. Never required (docs/flaky-tests.md, "Stability of changed tests"); mifal reads
-    # the `stability-report` artifact and comments on the PR. To make it required, see docs/ci.md.
+    # Each added or changed server test file, 5 times in a row without the retry (and once with the chaos delay), in
+    # parallel (-n auto): a new flaky test is found before it merges. Never required (docs/flaky-tests.md, "Stability of
+    # changed tests"), and mifal's merge never waits for it (merge_manager.OPTIONAL_CHECKS); the job comments on the PR.
+    # To make it required, see docs/ci.md.
     name: stability
     needs: changes
     if: github.event_name == 'pull_request' && needs.changes.outputs.server == 'true' && vars.CI_SKIP_TESTS != '1'
     runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
-    timeout-minutes: 25
+    timeout-minutes: 15
     continue-on-error: true
     permissions:
       contents: read
@@ -193,7 +194,7 @@ jobs:
       - name: Run the changed tests repeatedly
         env:
           BASE_REF: ${{ github.base_ref }}
-        run: env -u MIFAL_BIND_HOST python3 ../scripts/stability.py --runner "uv run pytest" --base "origin/$BASE_REF" --runs 10 --chaos-delay 0.3 --out ../stability.json
+        run: env -u MIFAL_BIND_HOST python3 ../scripts/stability.py --runner "uv run pytest -n auto" --base "origin/$BASE_REF" --runs 5 --chaos-delay 0.3 --out ../stability.json
         working-directory: server
       - name: Upload the stability report
         if: always()

@@ -409,17 +409,23 @@ def may_auto_merge(rules: MergeRules, author: str | None) -> bool:
 QUARANTINE_CHECK = "quarantine"  # a check of an older CI layout (the quarantined tests now run as a non-blocking step of `server (1)`, ci.yml); kept so an old PR head still merges
 
 
+STABILITY_CHECK = "stability"  # the changed tests run repeatedly (ci.yml, docs/flaky-tests.md): a warning, never a gate
+OPTIONAL_CHECKS = frozenset({QUARANTINE_CHECK, STABILITY_CHECK})
+
+
 def counted(checks: list[GhCheck]) -> list[GhCheck]:
-    """The checks that can block a merge: the quarantine job is allowed to fail and is never one of them."""
-    return [c for c in checks if c.name != QUARANTINE_CHECK]
+    """The checks that can block a merge. The optional jobs (quarantine, stability) may fail, time out or still be
+    running: none of them is ever waited for or counted as a failure."""
+    return [c for c in checks if c.name not in OPTIONAL_CHECKS]
 
 
-def _only_quarantine_red(pr: GhPr, checks: list[GhCheck]) -> bool:
-    """`unstable` because only the (non-required) quarantine job is red, everything else passed: the PR can merge."""
+def _only_optional_not_green(pr: GhPr, checks: list[GhCheck]) -> bool:
+    """`unstable` only because an optional job (quarantine, stability) is red or still running, and every other check
+    passed: the PR can merge."""
     if pr.mergeable_state != "unstable":
         return False
     rest = counted(checks)
-    return len(rest) < len(checks) and any(c.name == QUARANTINE_CHECK and c.state == "failure" for c in checks) \
+    return len(rest) < len(checks) and any(c.name in OPTIONAL_CHECKS and c.state != "success" for c in checks) \
         and all(c.state == "success" for c in rest)
 
 
@@ -566,13 +572,13 @@ def _decide(
             return out("needs_review", f"Risk {level}: waiting for a person to mark the task reviewed."), False
     if stage:
         read = gh.list_checks(pr.head_sha) if pr.mergeable_state == "unstable" else None  # one read for both
-        if not conflicted and pr.mergeable_state not in _OK_STATES and not (read and _only_quarantine_red(pr, read)):
+        if not conflicted and pr.mergeable_state not in _OK_STATES and not (read and _only_optional_not_green(pr, read)):
             kind, detail = _blocker(gh, pr, read)
             if kind not in ("behind", "pending"):  # the stage rebases a branch that is behind and waits for CI
                 return out(kind, detail), False
         return out("merging", "Merging: rebases if needed, waits for the GitHub checks, then merges."), False
     read = gh.list_checks(pr.head_sha) if pr.mergeable_state == "unstable" else None
-    if pr.mergeable_state not in _OK_STATES and not (read and _only_quarantine_red(pr, read)):
+    if pr.mergeable_state not in _OK_STATES and not (read and _only_optional_not_green(pr, read)):
         kind, detail = _blocker(gh, pr, read)
         return out(kind, detail), False
     if needs_mark and not _mark_holds(review_marks(engine).get(number), pr, run_seq):

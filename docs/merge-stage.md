@@ -381,7 +381,7 @@ reads the JUnit report of the run (artifact `server-junit`) and falls back to th
 ## Red main: merging pauses
 
 CI also runs on every push to `main` (`docs/ci.md`). mifal reads the checks on the head commit of the base branch (the
-repo's default branch) with the same counted checks as for a PR head (`base_health.py`; the `quarantine` job is ignored).
+repo's default branch) with the same counted checks as for a PR head (`base_health.py`; the optional `quarantine` and `stability` jobs are ignored).
 The state is **green**, **running**, **red** or **none** (the repo has no CI).
 
 - **Pause.** While the latest result is red, nothing merges into that base, by any path: the minute tick, Start merging,

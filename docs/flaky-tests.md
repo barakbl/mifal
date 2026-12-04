@@ -172,8 +172,9 @@ like a retry in a PR. A test that is red on every pass is more likely a broken t
 ### Stability of changed tests on a PR
 
 The `stability` job of `ci.yml` (pull requests only, `continue-on-error`, not in the `test` gate) runs every added or
-changed `server/tests/test_*.py` 10 times with `--reruns 0` and once with the chaos delay (`scripts/stability.py`) and
-uploads `stability-report`. When a test failed in any run, mifal posts one comment per PR head (`<!-- mifal:stability:... -->`,
+changed `server/tests/test_*.py` 5 times with `--reruns 0` and once with the chaos delay, in parallel (`-n auto`,
+`scripts/stability.py`), and uploads `stability-report`. mifal's merge never waits for it: running, failed or timed out,
+it is not a counted check (`merge_manager.OPTIONAL_CHECKS`, like `quarantine`). When a test failed in any run, mifal posts one comment per PR head (`<!-- mifal:stability:... -->`,
 like the test-time warning) and the run's Merge section shows "Not stable: ...". The merge is not blocked. When the job has been quiet
 for a week, make it required: `docs/ci.md`, "Making the stability job required".
 

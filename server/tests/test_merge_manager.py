@@ -617,6 +617,23 @@ def test_a_red_quarantine_job_never_blocks_the_merge(live, waits):
     assert o["outcome"] == "checks" and o["detail"] == "CI failed: test."
 
 
+
+def test_the_stability_job_is_never_waited_for_and_never_blocks_the_merge(live, waits):
+    """`stability` only warns (ci.yml, docs/flaky-tests.md): running, timed out (cancelled) or red, a PR whose other checks
+    passed merges; a real failure next to it is still named."""
+    live.put(f"{R}/workflows/default/merge-rules", json={"auto_ci_recovery": False})  # with recovery on, Retry merge reruns
+    for number, state in ((74, "pending"), (75, "failure")):
+        pr = seed(live, number, "low")
+        fake(live).set_checks(sha_of(live, pr), [GhCheck(name="test", state="success"), GhCheck(name="stability", state=state)])
+        set_state(live, pr, "unstable")
+        assert outcome_of(live, number)["outcome"] == "merging"
+        assert eventually(lambda: state_of(live, pr) == "merged", seen=lambda: (state_of(live, pr), stage_of(live, number)))
+    other = seed(live, 76, "low")
+    fake(live).set_checks(sha_of(live, other), [GhCheck(name="test", state="failure"), GhCheck(name="stability", state="pending")])
+    set_state(live, other, "unstable")
+    o = outcome_of(live, 76)
+    assert o["outcome"] == "checks" and o["detail"] == "CI failed: test."
+
 def test_blocked_and_draft_have_their_own_messages(live):
     pr = seed(live, 73, "low")
     set_state(live, pr, "blocked")
