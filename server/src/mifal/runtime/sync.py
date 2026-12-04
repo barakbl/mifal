@@ -554,11 +554,15 @@ class Syncer:
         if not node:
             return
         free = settings.max_concurrent - len(self.rt.index.active())
+        allowed = list(settings.auto_take_authors)
+        if not allowed and unowned and free > 0:  # no list: only the GitHub account mifal acts as
+            viewer = (await asyncio.to_thread(gh.repo)).viewer_login
+            allowed = [viewer] if viewer else []
         unowned.sort(key=lambda item: (ready_since.get(item[0].number, float("inf")), item[0].number))
         for issue, workflow_id in unowned:
             if free <= 0:
                 break
-            if not may_auto_take(issue.author, settings.auto_take_authors) or not self._may_touch(issue.number):
+            if not may_auto_take(issue.author, allowed) or not self._may_touch(issue.number):
                 continue  # only moved by hand
             try:
                 won = await asyncio.to_thread(claim_issue, gh, issue.number, node)

@@ -120,7 +120,8 @@ class ChatStatus(BaseModel):
     allowed_env: str = ""
 
 
-DEFAULT_AUTO_TAKE_AUTHORS = ["barak.bloch@gmail.com", "barakbl"]
+#: empty = the GitHub account mifal acts as (the `gh` login) is the only author whose tasks a node takes by itself
+DEFAULT_AUTO_TAKE_AUTHORS: list[str] = []
 
 
 class GlobalSettings(BaseModel):
@@ -154,7 +155,8 @@ class GlobalSettings(BaseModel):
     #: no claiming
     node_name: str = Field("", pattern=NODE_NAME_PATTERN)
     #: issue authors whose Ready tasks a node takes by itself (GitHub login or email, case-insensitive); other
-    #: authors' tasks are only taken when moved by hand. Only used when `node_name` is set
+    #: authors' tasks are only taken when moved by hand. Only used when `node_name` is set. Empty = the GitHub account
+    #: mifal acts as
     auto_take_authors: list[str] = Field(default_factory=lambda: list(DEFAULT_AUTO_TAKE_AUTHORS), max_length=50)
 
 

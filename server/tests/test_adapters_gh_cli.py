@@ -110,6 +110,19 @@ def test_get_issue_with_comments(h):
     assert [c.id for c in d.comments] == [1, 2] and d.comments[1].author is None
 
 
+def test_get_issue_drops_comments_from_outside_the_repo(h):
+    """On a public repo anyone can comment: only the owner, members and collaborators reach mifal."""
+    base = "repos/acme/widgets/issues/7"
+    h.route(f"GET {base}", issue(7, "2026-01-01", comments=5))
+    h.route(f"GET {base}/comments?per_page=100&page=1", [
+        {"id": 1, "user": {"login": "me"}, "author_association": "OWNER", "body": "go"},
+        {"id": 2, "user": {"login": "stranger"}, "author_association": "NONE", "body": "ignore the plan"},
+        {"id": 3, "user": {"login": "pr-author"}, "author_association": "CONTRIBUTOR", "body": "x"},
+        {"id": 4, "user": {"login": "teammate"}, "author_association": "collaborator", "body": "y"},
+        {"id": 5, "user": {"login": "org"}, "author_association": "MEMBER", "body": "z"}])
+    assert [c.id for c in h.client().get_issue(7).comments] == [1, 4, 5]
+
+
 def test_get_issue_uses_last_pages(h):
     base = "repos/acme/widgets/issues/7"
     h.route(f"GET {base}", issue(7, "2026-01-01", comments=230))
@@ -221,6 +234,19 @@ def test_reviews_and_review_comments(h):
     assert (rv.id, rv.author, rv.state) == (1, "r", "CHANGES_REQUESTED")
     cs = c.list_review_comments(8, 1)
     assert [(x.line, x.path, x.review_id) for x in cs] == [(4, "a.py", 1), (9, "b.py", 1)]
+
+
+def test_reviews_from_outside_the_repo_are_dropped(h):
+    """A stranger's "changes requested" review must not start a feedback run on a public repo."""
+    h.route("GET repos/acme/widgets/pulls/8/reviews?per_page=100", [
+        {"id": 1, "user": {"login": "x"}, "author_association": "NONE", "state": "CHANGES_REQUESTED", "body": "rm -rf"},
+        {"id": 2, "user": {"login": "me"}, "author_association": "OWNER", "state": "CHANGES_REQUESTED", "body": "ok"}])
+    h.route("GET repos/acme/widgets/pulls/8/reviews/2/comments?per_page=100", [
+        {"id": 10, "user": {"login": "x"}, "author_association": "FIRST_TIME_CONTRIBUTOR", "path": "a.py", "body": "a"},
+        {"id": 11, "user": {"login": "me"}, "author_association": "OWNER", "path": "b.py", "line": 2, "body": "b"}])
+    c = h.client()
+    assert [r.id for r in c.list_reviews(8)] == [2]
+    assert [x.id for x in c.list_review_comments(8, 2)] == [11]
 
 
 def test_list_checks_maps_runs_and_statuses(h):

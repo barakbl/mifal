@@ -23,7 +23,7 @@ from mifal.runtime.ports import GhComment
 from mifal.schemas import GlobalSettings, MoveIssueRequest as Move
 from mifal.workflows import claimed_node, node_label
 
-ALLOWED = "barak.bloch@gmail.com"
+ALLOWED = "owner@example.com"
 
 
 def run(coro):
@@ -46,8 +46,8 @@ def started(h: Harness, n: int) -> bool:
 
 
 def test_may_auto_take_matches_login_or_email_case_insensitively():
-    assert may_auto_take("Barak.Bloch@Gmail.com", [ALLOWED])
-    assert may_auto_take("barakbl", ["BarakBL"])
+    assert may_auto_take("Owner@Example.com", [ALLOWED])
+    assert may_auto_take("octo-owner", ["Octo-Owner"])
     assert not may_auto_take("octocat", [ALLOWED])
     assert not may_auto_take(None, [ALLOWED])
     assert not may_auto_take("octocat", [])
@@ -63,9 +63,10 @@ def test_node_labels_and_state():
     assert node_claim_state(["mifal:ready"], "a") == "none"
 
 
-def test_default_settings_allow_only_the_owner():
+def test_default_settings_name_nobody():
+    """No personal default: an empty list means the GitHub account mifal acts as (see the sync test below)."""
     s = GlobalSettings()
-    assert s.node_name == "" and ALLOWED in s.auto_take_authors
+    assert s.node_name == "" and s.auto_take_authors == []
     with pytest.raises(ValueError):
         GlobalSettings(node_name="Bad Name")
 
@@ -174,6 +175,22 @@ def test_other_authors_are_not_auto_taken_but_move_manually(tmp_path):
         await h.rt.move_issue(n, Move(to="ready", workflow="default"))
         assert started(h, n)
         assert "mifal:node:node-a" in h.gh.labels_of(n)
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_an_empty_author_list_auto_takes_only_the_github_account_mifal_acts_as(tmp_path):
+    async def main():
+        h = Harness(tmp_path, responses=[slow("Coder", 5)])
+        configure(h, allowed=[])
+        await h.rt.start()
+        viewer = h.gh.repo().viewer_login
+        assert viewer
+        other = h.issue(author="octocat")
+        mine = h.issue(author=viewer)
+        await h.rt.sync_now()
+        assert started(h, mine) and not started(h, other)
         await h.rt.stop()
 
     run(main())

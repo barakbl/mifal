@@ -169,14 +169,14 @@ line in the summary.
 ## Multiple nodes (issue #59)
 
 Several mifal instances (nodes) can work on one GitHub repo. Set a **node name** (global setting `node_name`, for
-example `barakbl-laptop`); empty means a single node and nothing below applies.
+example `alice-laptop`); empty means a single node and nothing below applies.
 
 - A node that takes an issue labels it `mifal:node:<name>`. Nodes never queue an issue that carries another node's label.
 - Claiming is atomic. Labels are not compare-and-swap, so the claim goes through comment order, which GitHub decides:
   the node posts `<!-- mifal:claim <name> -->`, reads the comments back, and the node of the **earliest** claim comment
   after the last `<!-- mifal:release -->` comment wins and adds its label; the others back off.
 - Every sync pass (`poll_interval_s`) looks at Ready issues without a node label. A node takes one only when its author is
-  in `auto_take_authors` (GitHub login or email, case-insensitive; default `barak.bloch@gmail.com`, `barakbl`) and the node
+  in `auto_take_authors` (GitHub login or email, case-insensitive; empty, the default, means the GitHub account mifal acts as) and the node
   has room: active runs on this node are fewer than the repo's `max_concurrent` (the limit is per node). Oldest Ready first.
 - Tasks from other authors are never auto-taken. Moving one to Ready by hand takes it for this node (409 `claimed_by_node`
   when another node owns it); a manual move ignores the author list and the capacity limit.
@@ -211,6 +211,19 @@ example `barakbl-laptop`); empty means a single node and nothing below applies.
   the reason when it is disabled.
 - Concurrency: the repo cap (`max_concurrent`) and the global cap are shared by all workflows of a repo. Scheduler
   order across workflows: queue position (one repo-wide Ready order), then ready_since.
+
+## Who can steer mifal on GitHub
+
+Only the repo's owner, org members and collaborators (GitHub's `author_association` `OWNER`, `MEMBER` or
+`COLLABORATOR`) can steer mifal from GitHub. The GitHub adapter (`github/gh.py`, `TRUSTED_ASSOCIATIONS`) drops every
+other comment and review as it reads them, so on a public repo a stranger's comment or review:
+
+- never reaches an agent: the issue comments in the brief and the "issue changed during this run" notice leave it out;
+- never answers a waiting run (a reply to mifal's question on the issue);
+- never starts a feedback run (a `CHANGES_REQUESTED` review on a mifal PR) and never counts as a node claim or release.
+
+Issues are taken only from `auto_take_authors` (multiple nodes) or when moved to Ready by hand, so a stranger's issue
+does nothing until someone with access moves it. A payload without `author_association` (not github.com) is kept.
 
 ## After merge: the Prod verify node
 
