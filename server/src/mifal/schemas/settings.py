@@ -49,6 +49,9 @@ class RuntimeSettings(BaseModel):
     labels_locked: bool = False
     #: what a local test check runs (docs/repo-knowledge.md, "Local tests"): everything, or the tests near the change
     local_tests: Literal["everything", "near_change"] = "everything"
+    #: which brain notes wait for the owner's approval (docs/brain.md): everything, or only decisions, conventions and
+    #: architecture (test-howto, environment and flaky-test notes with valid evidence merge by themselves)
+    brain_approval: Literal["everything", "decisions"] = "everything"
     #: days a finished run's worktree is kept before the cleanup removes it (docs/phase2.md §4)
     worktree_keep_days: int = Field(3, ge=0, le=365)
     #: repo-relative globs of files a change should draw attention to ("Where to look"); empty by default
@@ -219,6 +222,8 @@ class RepoSettings(BaseModel):
     labels_locked: bool | None = None
     #: "Local tests" (docs/repo-knowledge.md); None = the default, everything
     local_tests: Literal["everything", "near_change"] | None = None
+    #: "Ask me to approve" for brain notes (docs/brain.md); None = the default, everything
+    brain_approval: Literal["everything", "decisions"] | None = None
     #: days to keep the worktree of a finished run; None = the default, 3
     worktree_keep_days: int | None = Field(None, ge=0, le=365)
     #: how often an idle repo syncs; None = 180. The same value as the poll interval turns the feature off

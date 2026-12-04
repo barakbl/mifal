@@ -204,6 +204,11 @@ def build_brief(
             raw_parts.append(f"### RAW {e.id}\n(too long for this batch; it stays waiting)")
             break
         raw_parts.append(text)
+    refusals = vault.recent_refusals(repo)
+    if refusals:
+        parts.append(
+            "## The owner did not want these (do not write notes like them again)\n" + "\n".join(f"- {r}" for r in refusals)
+        )
     parts.append("## New raw entries\n" + ("\n\n".join(raw_parts) or "(none: lint only)"))
     parts.append("Compile them now.")
     return "\n\n".join(parts)
@@ -407,6 +412,8 @@ async def _run_locked(env: ExecEnv, vault: Vault, repo: str, mode: str) -> Libra
         await asyncio.to_thread(_remember_lint, vault, repo, problems, _kinds_key(repo) if kinds else None)
     if committed:
         await asyncio.to_thread(vault.mark_ingested, [e.id for e in entries])
+        if not kinds and env.settings.brain_approval == "decisions":
+            await asyncio.to_thread(_auto_merge, env, vault, repo)
         return LibrarianResult("updated")
     # nothing written: keep the entries waiting so the next run sees them again (an agent that wrote nothing,
     # for whatever reason, must not make them count as compiled)
@@ -414,6 +421,18 @@ async def _run_locked(env: ExecEnv, vault: Vault, repo: str, mode: str) -> Libra
     if not pend.notes:
         await asyncio.to_thread(vault.discard_pending)
     return LibrarianResult("unchanged", f"{len(entries)} raw entries still waiting" if entries else "")
+
+
+def _auto_merge(env: ExecEnv, vault: Vault, repo: str) -> None:
+    """Setting "Decisions, conventions and architecture": merge the notes that need no approval. Best effort: when it
+    fails the notes just wait for approval like the others."""
+    try:
+        merged = vault.auto_merge(repo, env.project.root)
+    except Exception:  # noqa: BLE001 - the notes stay pending
+        log.exception("could not merge the notes of %s without approval", repo)
+        return
+    if merged:
+        log.info("merged %d note(s) of %s without approval", len(merged), repo)
 
 
 def schedule(env: ExecEnv, repo: str | None = None, mode: str = "ingest") -> asyncio.Task[LibrarianResult] | None:

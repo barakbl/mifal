@@ -15,7 +15,7 @@ vi.mock('@/lib/api/client', async (orig) => {
   return {
     ...mod,
     api: {
-      listRepos: vi.fn(), getBrain: vi.fn(), approveBrain: vi.fn(), rejectBrain: vi.fn(), updateBrain: vi.fn(),
+      listRepos: vi.fn(), getBrain: vi.fn(), approveBrain: vi.fn(), rejectBrain: vi.fn(), removeAutoMerged: vi.fn(), updateBrain: vi.fn(),
       getProfile: vi.fn(), listEnvCandidates: vi.fn(), openClaudeMdPr: vi.fn(), explore: vi.fn(),
     },
   }
@@ -118,21 +118,39 @@ describe('Knowledge page: the pending diff', () => {
     expect(within(b).queryByTestId('note-why')).toBeNull()
   })
 
-  it('approves with an unticked note and its reason', async () => {
+  it('approves with an unticked note and its picked reason', async () => {
     const user = userEvent.setup()
     m.approveBrain.mockResolvedValue(view([]))
     renderPage(view([UV, DEPLOY]))
     const deploy = await screen.findByTestId(`pending-${DEPLOY.id}`)
-    expect(within(deploy).queryByTestId('note-reason')).toBeNull()
+    expect(within(deploy).queryByTestId('reason-picker')).toBeNull()
     await user.click(within(deploy).getByRole('checkbox'))
     expect(screen.getByTestId('approve-summary')).toHaveTextContent('1 of 2 notes will be merged, 1 dropped')
-    expect(within(deploy).getByTestId('note-reason')).toHaveFocus()  // unticking moves focus to the reason
     expect(screen.getByTestId('approve')).toHaveTextContent('Merge 1 note')
-    await user.type(within(deploy).getByTestId('note-reason'), '  too vague ')
+    // Merge waits for a reason
+    expect(screen.getByTestId('approve')).toBeDisabled()
+    expect(screen.getByTestId('approve-hint')).toHaveTextContent('Pick a reason for each unticked note')
+    await user.click(within(deploy).getByTestId('reason-duplicate'))
+    expect(within(deploy).getByTestId('reason-duplicate')).toHaveAttribute('aria-checked', 'true')
     await user.click(screen.getByTestId('approve'))
     await waitFor(() => expect(m.approveBrain).toHaveBeenCalledTimes(1))
-    expect(m.approveBrain.mock.calls[0][1]).toEqual({ accepted: [UV.id], reasons: { [DEPLOY.id]: 'too vague' } })
+    expect(m.approveBrain.mock.calls[0][1]).toEqual({ accepted: [UV.id], refusals: { [DEPLOY.id]: { code: 'duplicate', text: '' } } })
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Brain updated', expect.anything()))
+  })
+
+  it('"Other" asks for a line of text before Merge is enabled', async () => {
+    const user = userEvent.setup()
+    m.approveBrain.mockResolvedValue(view([]))
+    renderPage(view([UV, DEPLOY]))
+    const deploy = await screen.findByTestId(`pending-${DEPLOY.id}`)
+    await user.click(within(deploy).getByRole('checkbox'))
+    expect(within(deploy).queryByTestId('reason-text')).toBeNull()
+    await user.click(within(deploy).getByTestId('reason-other'))
+    expect(screen.getByTestId('approve')).toBeDisabled()
+    await user.type(within(deploy).getByTestId('reason-text'), '  too vague ')
+    await user.click(screen.getByTestId('approve'))
+    await waitFor(() => expect(m.approveBrain).toHaveBeenCalledTimes(1))
+    expect(m.approveBrain.mock.calls[0][1]).toEqual({ accepted: [UV.id], refusals: { [DEPLOY.id]: { code: 'other', text: 'too vague' } } })
   })
 
   it('disables Merge when every note is unticked and says why', async () => {
@@ -143,17 +161,41 @@ describe('Knowledge page: the pending diff', () => {
     expect(screen.getByTestId('approve-hint')).toHaveTextContent('Tick at least one note')
   })
 
-  it('keeps a typed reason when a note is ticked again', async () => {
+  it('keeps a picked reason when a note is ticked again', async () => {
     const user = userEvent.setup()
-    renderPage(view([UV]))
-    const box = await screen.findByRole('checkbox')
+    renderPage(view([UV, DEPLOY]))
+    const box = within(await screen.findByTestId(`pending-${UV.id}`)).getByRole('checkbox')
     await user.click(box)
-    await user.type(screen.getByTestId('note-reason'), 'meh')
+    await user.click(screen.getByTestId('reason-trivial'))
     await user.click(box)
-    expect(screen.queryByTestId('note-reason')).toBeNull()
+    expect(screen.queryByTestId('reason-picker')).toBeNull()
     expect(screen.getByTestId('reason-kept')).toBeInTheDocument()
     await user.click(box)
-    expect(screen.getByTestId('note-reason')).toHaveValue('meh')
+    expect(screen.getByTestId('reason-trivial')).toHaveAttribute('aria-checked', 'true')
+  })
+
+  it('lists the notes that merged without approval and removes one with a reason', async () => {
+    const user = userEvent.setup()
+    const merged = { id: 'repos/acme/widgets/gotchas/howto', path: 'repos/acme/widgets/gotchas/howto.md', title: 'Run one test', kind: 'test-howto', merged_at: new Date().toISOString() }
+    m.removeAutoMerged.mockResolvedValue(view([], { approval: 'decisions', auto_merged: [] }))
+    renderPage(view([], { approval: 'decisions', auto_merged: [merged] }))
+    const row = await screen.findByTestId(`merged-${merged.id}`)
+    expect(screen.getByTestId('approval-mode')).toBeInTheDocument()
+    expect(within(row).getByTestId('merged-kind')).toHaveTextContent('Test how-to')
+    expect(row).toHaveTextContent('Run one test')
+    await user.click(within(row).getByTestId('merged-remove'))
+    expect(within(row).getByTestId('merged-confirm')).toBeDisabled()
+    await user.click(within(row).getByTestId('reason-out_of_date'))
+    await user.click(within(row).getByTestId('merged-confirm'))
+    await waitFor(() => expect(m.removeAutoMerged).toHaveBeenCalledWith('widgets', merged.id, { code: 'out_of_date', text: '' }))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Note removed', expect.anything()))
+  })
+
+  it('shows no "Merged without approval" list when nothing merged by itself', async () => {
+    renderPage(view([UV]))
+    await screen.findByTestId(`pending-${UV.id}`)
+    expect(screen.queryByTestId('brain-merged')).toBeNull()
+    expect(screen.queryByTestId('approval-mode')).toBeNull()
   })
 
   it('asks before discarding everything, and Keep them cancels', async () => {

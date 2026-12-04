@@ -13,6 +13,7 @@ import re
 import subprocess
 import tempfile
 import threading
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote
 
@@ -21,17 +22,23 @@ from mifal import yamlio
 
 from .schemas import (
     BrainApproveRequest,
+    BrainAutoMerged,
     BrainPending,
     BrainPendingNote,
     BrainRawEntry,
+    BrainRefusal,
     RepoProfile,
 )
-from .util import utc_now_iso
+from .util import atomic_write, utc_now_iso
 
 ENV_DIR = "MIFAL_BRAIN_DIR"
 MAIN = "main"
 PENDING = "pending"
 HUB_MAX_WORDS = 1500
+#: with the approval setting "decisions", notes of these kinds merge without approval when their evidence checks out
+AUTO_KINDS = frozenset({"test-howto", "environment", "flaky-test"})
+AUTO_MERGED_DAYS = 7
+REFUSAL_NOTE_CHARS = 1500
 GENERATED_MARKER = "<!-- mifal:generated -->"
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 RAW_KINDS = {"run": "runs", "session": "sessions", "feedback": "feedback", "inbox": "inbox", "memory": "memory"}
@@ -63,6 +70,14 @@ Never write secrets or values of environment variables.
 
 class BrainError(RuntimeError):
     pass
+
+
+class BrainNotFound(BrainError):
+    """The note is not in the list of notes that merged without approval."""
+
+
+class NoteChanged(BrainError):
+    """The note was edited after it merged, so removing it would also undo that edit."""
 
 
 _locks: dict[str, threading.RLock] = {}
@@ -231,6 +246,7 @@ class Vault:
 
     def write_raw(
         self, kind: str, title: str, body: str, *, repo: str | None = None, stem: str | None = None, redactor=None,
+        extra: dict | None = None,
     ) -> BrainRawEntry:
         """Write one raw entry (never overwriting). Values of allowed env vars are redacted by `redactor`."""
         if kind not in RAW_KINDS:
@@ -246,7 +262,7 @@ class Vault:
                 try:
                     with (folder / f"{name}.md").open("x", encoding="utf-8") as fh:
                         created = utc_now_iso()
-                        meta = {"kind": kind, "repo": repo, "created": created, "title": red(title)[:200]}
+                        meta = {"kind": kind, "repo": repo, "created": created, "title": red(title)[:200], **(extra or {})}
                         fh.write(make_note(meta, red(body)))
                     break
                 except FileExistsError:
@@ -295,9 +311,29 @@ class Vault:
             done = sorted(self.ingested() | set(ids))
             self._ingested_path().write_text(json.dumps(done), encoding="utf-8")
 
+    def _refused_path(self) -> Path:
+        return self.path / "raw" / ".refused.json"
+
+    def refused(self) -> set[str]:
+        """Raw entries a refused note was compiled from: not compiled (they never wait again), and not trusted."""
+        try:
+            return set(json.loads(self._refused_path().read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            return set()
+
+    def mark_refused(self, ids: list[str]) -> None:
+        """Mark raw entries refused instead of compiled. Only ids of entries that exist count."""
+        with self.lock:
+            _guard(self.path)
+            real = {i for i in ids if self.read_raw(i) is not None}
+            if not real:
+                return
+            atomic_write(self._ingested_path(), json.dumps(sorted(self.ingested() - real)))
+            atomic_write(self._refused_path(), json.dumps(sorted(self.refused() | real)))
+
     def waiting(self, repo: str | None = None, kinds: tuple[str, ...] | None = None) -> list[BrainRawEntry]:
         """Raw entries the librarian has not compiled yet (optionally one repo / some kinds)."""
-        done = self.ingested()
+        done = self.ingested() | self.refused()
         return [
             e for e in self.list_raw()
             if e.id not in done and (repo is None or e.repo == repo) and (kinds is None or e.kind in kinds)
@@ -463,7 +499,12 @@ class Vault:
             ingested: tuple[int, int] | None = (st.st_mtime_ns, st.st_size)
         except OSError:
             ingested = None
-        return (self._ref_sha(MAIN), self._ref_sha(PENDING), tuple(sorted(stamps)), ingested)
+        try:
+            st = self._refused_path().stat()
+            refused: tuple[int, int] | None = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            refused = None
+        return (self._ref_sha(MAIN), self._ref_sha(PENDING), tuple(sorted(stamps)), ingested, refused)
 
     def counts(self, repo: str | None = None) -> tuple[int, int]:
         """`(pending, waiting)` for the nav badge, cached per vault and repo. The key is the state of the files
@@ -513,8 +554,13 @@ class Vault:
 
     # ---- approval ----------------------------------------------------------------------------
 
-    def approve(self, req: BrainApproveRequest, repo: str | None = None) -> list[str]:
-        """Merge the pending branch minus the unticked notes. Reasons go to raw/feedback/. Returns merged note ids.
+    def approve(
+        self, req: BrainApproveRequest, repo: str | None = None, *, keep_rest: bool = False, refuse_all: bool = True,
+    ) -> list[str]:
+        """Merge the pending branch minus the unticked notes. Every unticked note's reason goes to raw/feedback/
+        (`other` with no text when none was given; with `refuse_all` off only the notes with a reason). With
+        `keep_rest` (the automatic merge) the unticked notes of `repo` stay pending and no refusal is recorded.
+        Returns merged note ids.
 
         With `repo`, only that repo's notes and its `log.md` merge. The other repos' pending notes and logs are kept on
         a fresh pending branch, and the generated root files (`index.md`, root `log.md`) never travel. After the merge
@@ -531,7 +577,8 @@ class Vault:
                 raise BrainError("nothing is pending")
             accepted = set(req.accepted) & mine
             rejected = [n for n in full.notes if n.id not in accepted]  # unticked, and other repos' (carried over below)
-            keep = [n.path for n in rejected if n.id not in mine]
+            keep = [n.path for n in rejected if n.id not in mine or keep_rest]
+            waits = any(n.id not in accepted for n in full.notes if n.id in mine)
             if not self.worktree.exists():  # branch without a worktree: check it out temporarily
                 self.ensure_pending()
             tip = self.git("rev-parse", PENDING).strip()
@@ -539,7 +586,9 @@ class Vault:
             drops = [(n.path, n.change) for n in rejected]
             for line in self.git("diff", "--name-status", "--no-renames", f"{base}..{tip}").splitlines():
                 status, _, rel = line.partition("\t")
-                other_log = is_repo_log(rel) and repo is not None and _repo_of_path(rel) != repo
+                other_log = is_repo_log(rel) and repo is not None and (
+                    _repo_of_path(rel) != repo or (keep_rest and waits)  # the log goes with the last of the notes
+                )
                 if other_log or rel in ("index.md", "log.md"):  # other repos' logs wait; generated root files are dropped
                     drops.append((rel, {"A": "added", "D": "deleted"}.get(status[:1], "modified")))
                     if other_log:
@@ -567,20 +616,170 @@ class Vault:
                         self.git("rm", "-q", "-f", "--", rel, cwd=wt, check=False)
                 self._commit_all("Keep the other repos' pending notes", cwd=wt)
             for n in rejected:
-                reason = req.reasons.get(n.id, "").strip()
-                if reason and n.id in mine:
-                    self.write_raw(
-                        "feedback", f"Rejected {n.title}", f"The note `{n.path}` was rejected.\n\nReason: {reason}",
-                        repo=_repo_of_path(n.path), stem=f"{utc_now_iso()[:10]}-rejected-{n.id}",
-                    )
+                if n.id not in mine or keep_rest:
+                    continue
+                refusal = req.refusals.get(n.id)
+                if refusal is None and req.reasons.get(n.id, "").strip():
+                    refusal = BrainRefusal(code="other", text=req.reasons[n.id].strip()[:300])
+                if refusal is None and refuse_all:
+                    refusal = BrainRefusal()
+                if refusal is not None:
+                    self.record_refusal(n.path, n.title, n.kind, n.body_md, refusal, _repo_of_path(n.path) or repo)
             return merged
 
-    def reject(self, reasons: dict[str, str] | None = None, repo: str | None = None) -> None:
-        """Discard the pending notes (of `repo`); reasons are still saved to raw/feedback/."""
+    def reject(
+        self, reasons: dict[str, str] | None = None, repo: str | None = None, refusals: dict[str, BrainRefusal] | None = None,
+    ) -> None:
+        """Discard the pending notes (of `repo`); a reason that comes with a note is still saved to raw/feedback/."""
         try:
-            self.approve(BrainApproveRequest(accepted=[], reasons=reasons or {}), repo)
+            self.approve(
+                BrainApproveRequest(accepted=[], reasons=reasons or {}, refusals=refusals or {}), repo, refuse_all=False,
+            )
         except BrainError:  # nothing pending: nothing to discard
             return
+
+    # ---- refusals ----------------------------------------------------------------------------
+
+    def record_refusal(
+        self, path: str, title: str, kind: str, text: str, refusal: BrainRefusal, repo: str | None,
+    ) -> None:
+        """Save why a note was refused to raw/feedback/ (title, kind, reason and the note's text), and mark the raw
+        entries the note came from refused. The feedback entry is not a source for the librarian: it reads the newest
+        refusals in its brief (`recent_refusals`)."""
+        meta, note_body = split_frontmatter(text)
+        reason = refusal.code.replace("_", " ") + (f": {refusal.text.strip()}" if refusal.text.strip() else "")
+        body = (
+            f"The owner refused the note `{path}`.\n\nTitle: {title}\nKind: {kind or '(none)'}\nReason: {reason}\n\n"
+            f"The note:\n\n{note_body.strip()[:REFUSAL_NOTE_CHARS]}"
+        )
+        entry = self.write_raw(
+            "feedback", f"Refused: {title}", body, repo=repo, stem=f"{utc_now_iso()[:10]}-refused-{path[:-3] if path.endswith('.md') else path}",
+            extra={
+                "refused": True, "note_title": title[:200], "note_kind": kind, "code": refusal.code,
+                "reason": refusal.text.strip()[:300],
+            },
+        )
+        self.mark_ingested([entry.id])
+        sources = meta.get("sources")
+        if isinstance(sources, list):
+            self.mark_refused([str(i) for i in sources if isinstance(i, str)])
+
+    def recent_refusals(self, repo: str | None, limit: int = 10) -> list[str]:
+        """The newest refusals of `repo` as one line each: `title (kind): code, text`."""
+        found: list[tuple[str, str]] = []
+        folder = self.path / "raw" / RAW_KINDS["feedback"]
+        for p in folder.glob("*.md") if folder.is_dir() else []:
+            try:
+                meta, _ = split_frontmatter(p.read_text(encoding="utf-8", errors="replace"))
+            except OSError:
+                continue
+            if meta.get("refused") is not True or (repo is not None and meta.get("repo") != repo):
+                continue
+            line = f"{str(meta.get('note_title') or meta.get('title') or p.stem)[:120]} ({meta.get('note_kind') or 'no kind'}): "
+            line += str(meta.get("code") or "other").replace("_", " ")
+            if meta.get("reason"):
+                line += f", {str(meta['reason'])[:300]}"
+            found.append((str(meta.get("created") or ""), line))
+        found.sort(key=lambda f: f[0], reverse=True)
+        return [line for _, line in found[:limit]]
+
+    # ---- approval-free merges ----------------------------------------------------------------
+
+    def _auto_path(self) -> Path:
+        return self.path / "raw" / ".auto-merged.json"
+
+    def _auto_records(self) -> list[dict]:
+        try:
+            data = json.loads(self._auto_path().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        return [r for r in data if isinstance(r, dict)] if isinstance(data, list) else []
+
+    def auto_merge(self, repo: str, repo_root: Path | None, now: datetime | None = None) -> list[str]:
+        """Merge the pending notes of `repo` that need no approval (kind in AUTO_KINDS, evidence that checks out);
+        the rest stay pending. A hub, a note with no kind and a deleted note always wait. Returns merged note ids."""
+        from . import brain_index
+
+        with self.lock:
+            _guard(self.path)
+            if not self.has_pending():
+                return []
+            eligible = [
+                n for n in self.pending(repo).notes
+                if n.change in ("added", "modified") and n.type != "hub" and n.kind in AUTO_KINDS
+                and n.path.startswith(f"repos/{repo}/") and brain_index.note_evidence_ok(n.body_md, repo_root)
+            ]
+            if not eligible:
+                return []
+            before = self.git("rev-parse", MAIN).strip()
+            merged = self.approve(BrainApproveRequest(accepted=[n.id for n in eligible]), repo, keep_rest=True)
+            stamp = (now or datetime.now(timezone.utc)).isoformat(timespec="seconds")
+            horizon = (now or datetime.now(timezone.utc)) - timedelta(days=30)
+            records = [r for r in self._auto_records() if _parse_time(r.get("merged_at")) > horizon]
+            for n in eligible:
+                if n.id not in merged:
+                    continue
+                records.append({
+                    "id": n.id, "path": n.path, "title": n.title, "kind": n.kind, "repo": repo, "change": n.change,
+                    "merged_at": stamp, "before_sha": before,
+                    "blob": self.git("rev-parse", f"{MAIN}:{n.path}", check=False).strip(),
+                })
+            atomic_write(self._auto_path(), json.dumps(records))
+            return merged
+
+    def auto_merged(self, repo: str | None, now: datetime | None = None) -> list[BrainAutoMerged]:
+        """The notes of `repo` that merged without approval in the last 7 days and are still there, newest first."""
+        horizon = (now or datetime.now(timezone.utc)) - timedelta(days=AUTO_MERGED_DAYS)
+        out = [
+            BrainAutoMerged(
+                id=str(r["id"]), path=str(r.get("path") or ""), title=str(r.get("title") or r["id"]),
+                kind=str(r.get("kind") or ""), merged_at=str(r.get("merged_at") or ""),
+            )
+            for r in self._auto_records()
+            if "id" in r and not r.get("removed") and (repo is None or r.get("repo") == repo)
+            and _parse_time(r.get("merged_at")) > horizon
+        ]
+        out.sort(key=lambda a: a.merged_at, reverse=True)
+        return out
+
+    def remove_auto_merged(
+        self, note_id: str, refusal: BrainRefusal, repo: str | None = None, now: datetime | None = None,
+    ) -> None:
+        """Undo a note that merged without approval: restore the vault as it was before (on main), and record why."""
+        from . import brain_gen
+
+        with self.lock:
+            _guard(self.path)
+            records = self._auto_records()
+            horizon = (now or datetime.now(timezone.utc)) - timedelta(days=AUTO_MERGED_DAYS)
+            rec = next((
+                r for r in records if r.get("id") == note_id and not r.get("removed")
+                and (repo is None or r.get("repo") == repo) and _parse_time(r.get("merged_at")) > horizon
+            ), None)
+            if rec is None:
+                raise BrainNotFound(f"{note_id} is not in the list of notes that merged without approval")
+            path = str(rec["path"])
+            self._ensure_main()
+            if self.git("rev-parse", f"{MAIN}:{path}", check=False).strip() != rec.get("blob"):
+                raise NoteChanged(f"{note_id} changed after it merged; edit or remove it by hand")
+            text = self.read_note(path)
+            if rec.get("change") == "added":
+                self.git("rm", "-q", "-f", "--", path)
+            else:
+                self.git("checkout", str(rec["before_sha"]), "--", path)
+            self._commit_all(f"Remove {rec.get('title') or note_id} (merged without approval)")
+            brain_gen.regenerate(self, [str(rec["repo"])] if rec.get("repo") else None)
+            rec["removed"] = utc_now_iso()
+            atomic_write(self._auto_path(), json.dumps(records))
+            self.record_refusal(path, str(rec.get("title") or note_id), str(rec.get("kind") or ""), text, refusal, rec.get("repo"))
+
+
+def _parse_time(value: object) -> datetime:
+    try:
+        t = datetime.fromisoformat(str(value))
+    except ValueError:
+        return datetime.min.replace(tzinfo=timezone.utc)
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
 
 
 #: top-level files that are not notes: `index.md` is generated, root `log.md` is frozen history, `BRAIN.md` is the

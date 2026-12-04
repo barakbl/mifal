@@ -60,6 +60,19 @@ describe('RepoSettingsPage', () => {
     expect(within(row).getByRole('link', { name: /Manage skills/ })).toHaveAttribute('href', '/skills?repo=widgets')
   })
 
+  it('has an "Ask me to approve" row for the brain that saves the picked choice', async () => {
+    m.saveRepoSettings.mockImplementation(async (_r: string, b: RepoSettings) => view(b))
+    renderPage()
+    const row = await screen.findByTestId('row-brain-approval')
+    expect(row).toHaveTextContent('Ask me to approve')
+    expect(within(row).getByTestId('settings-brain-approval')).toHaveTextContent('Default (everything)')
+    await userEvent.click(within(row).getByTestId('settings-brain-approval'))
+    await userEvent.click(await screen.findByRole('option', { name: 'Decisions, conventions and architecture' }))
+    await userEvent.click(screen.getByTestId('settings-save'))
+    await waitFor(() => expect(m.saveRepoSettings).toHaveBeenCalled())
+    expect((m.saveRepoSettings.mock.calls[0] as [string, RepoSettings])[1].brain_approval).toBe('decisions')
+  })
+
   it('shows the repo header, inherited values as placeholders and Overridden badges', async () => {
     renderPage()
     expect(await screen.findByTestId('repo-id')).toHaveTextContent('widgets')
@@ -89,7 +102,7 @@ describe('RepoSettingsPage', () => {
     expect(body).toEqual({
       repo: null, base_branch: null, max_concurrent: null, default_model: null, default_effort: null,
       limits: { ...none, agent_timeout_s: 2700 }, default_workflow: null, env_allow: [], learn_from_runs: null, stack_umbrellas: null, follow_up_cleanup: null, follow_up_cleanup_day: null,
-      labels_locked: null, local_tests: null, worktree_keep_days: null, idle_poll_interval_s: null,
+      labels_locked: null, local_tests: null, brain_approval: null, worktree_keep_days: null, idle_poll_interval_s: null,
     })
   })
 

@@ -16,6 +16,7 @@ from ..schemas import (
     BrainApproveRequest,
     BrainNote,
     BrainPending,
+    BrainRemoveRequest,
     BrainSearchHit,
     BrainView,
 )
@@ -78,6 +79,8 @@ def _view(ctx: RepoContext) -> BrainView:
         raw_waiting=len(vault.waiting(repo)) if repo else 0,
         lint=brain_index.lint(vault, ctx.project.root if gating else None, repo) if repo else [],
         learning_stats=learning_gate.stats(vault, repo) if gating and repo else None,
+        approval=load_settings(ctx.project).brain_approval,
+        auto_merged=vault.auto_merged(repo) if repo else [],
     )
 
 
@@ -159,7 +162,23 @@ async def _lint_after_approval(ctx: RepoContext) -> None:
 @router.post("/reject")
 async def reject(body: BrainApproveRequest, request: Request) -> BrainView:
     ctx = ctx_of(request)
-    await asyncio.to_thread(vault_of(ctx).reject, body.reasons, repo_name(ctx))
+    await asyncio.to_thread(vault_of(ctx).reject, body.reasons, repo_name(ctx), body.refusals)
+    _changed(ctx)
+    return await asyncio.to_thread(_view, ctx)
+
+
+@router.post("/auto-merged/remove")
+async def remove_auto_merged(body: BrainRemoveRequest, request: Request) -> BrainView:
+    """Undo a note that merged without approval. The reason is saved to raw/feedback/."""
+    ctx = ctx_of(request)
+    try:
+        await asyncio.to_thread(vault_of(ctx).remove_auto_merged, body.id, body.refusal, repo_name(ctx))
+    except brain.BrainNotFound as exc:
+        raise ApiError(404, str(exc), "not_found") from exc
+    except brain.NoteChanged as exc:
+        raise ApiError(409, str(exc), "note_changed") from exc
+    except brain.BrainError as exc:
+        raise ApiError(409, str(exc), "remove_failed") from exc
     _changed(ctx)
     return await asyncio.to_thread(_view, ctx)
 

@@ -19,7 +19,7 @@ folder; under pytest `brain.py` refuses any other location (like `claude_memory`
   BRAIN.md   index.md (generated)   repos/<o>/<n>/log.md
   topics/<topic>.md
   repos/<owner>/<name>/{_hub.md, how-to-run.md, gotchas/, conventions/, decisions/}
-  raw/{runs,sessions,feedback,inbox,memory}/   untracked; raw/.ingested.json marks compiled entries
+  raw/{runs,sessions,feedback,inbox,memory}/   untracked; raw/.ingested.json marks compiled entries, raw/.refused.json refused ones
   .index.db                                    untracked, derived
   .pending/wt                                  untracked: the git worktree of the pending branch
 ```
@@ -53,8 +53,9 @@ logged and dropped.
 Only the **librarian** (`runtime/librarian.py`, role `librarian`) writes notes. It works in the vault worktree on the
 single **pending branch** and commits there. `GET /brain/pending` returns the per-note diff (`BrainPending`, one
 `BrainPendingNote` per changed `.md` file except `index.md`, `BRAIN.md`, the root `log.md` and each repo's `log.md`, which are never listed or ticked (a repo's `log.md` merges with that repo's approval; see "Generated files and per-repo pending"). `_hub.md` is listed). Each carries `trigger`, `evidence` and `runs` (see above) and `why` and `solves`, read from the note's frontmatter keys of the same name (plain sentences written by the librarian, capped at 400 characters; empty when missing, and the UI then shows a fallback). `POST /brain/approve` takes
-`accepted` note ids and `reasons`: unticked notes are reverted on the branch, the rest is merged (`--no-ff`), the
-branch and worktree are removed, reasons are saved to `raw/feedback/` (the next librarian run reads them) and the index
+`accepted` note ids and `refusals` (a reason per unticked note; the older `reasons` text still works and counts as
+`other`): unticked notes are reverted on the branch, the rest is merged (`--no-ff`), the
+branch and worktree are removed, every refusal is saved to `raw/feedback/` (see "Refusals") and the index
 is rebuilt. `POST /brain/reject` discards the branch. Agents read merged notes only.
 
 The branch is one for the whole vault, but a repo's Knowledge page decides only on **its own** notes
@@ -63,6 +64,21 @@ The branch is one for the whole vault, but a repo's Knowledge page decides only 
 are put back on a fresh pending branch after the merge. The Knowledge nav badge (`knowledge_pending`) is `Vault.pending_count(repo)` (its
 pending notes) plus the raw entries of the repo the librarian has not compiled yet (`BrainView.raw_waiting`). With
 nothing to review there is no badge.
+
+### Ask me to approve (setting `brain_approval`)
+
+A per-repo setting in the repo settings, **Brain > Ask me to approve**:
+
+- **Everything** (the default; a repo that never sets it behaves as before). Every note waits for approval.
+- **Decisions, conventions and architecture**. Right after a librarian run (`Vault.auto_merge`, called by the librarian after it commits the pending notes), a note of the repo merges without approval when ALL hold: it is added or modified; its `kind` is `test-howto`, `environment` or `flaky-test`; and its evidence checks out (`brain_index.note_evidence_ok`: at least one item backs a claim, and every cited file or symbol is still on the repo's main branch). Everything else waits as today: notes of other kinds, a note with no kind or with evidence that fails, a deleted note, and any change to a hub (`_hub.md`, so a hub's hand-written part always waits). A repo's `log.md` merges with the last note that merges. The other notes stay on the pending branch. If the automatic merge fails, the notes just wait.
+
+The Knowledge page lists the notes that merged this way for 7 days under **Merged without approval**, each with **Remove**. Each is recorded in `raw/.auto-merged.json` (the main commit before the merge, and the note's blob after it). Remove (`POST /brain/auto-merged/remove`, body `{id, refusal}`) restores the note as it was before the merge, commits it on main, rebuilds the generated lists and the index, and saves the reason. It answers 404 for a note that is not in the list and 409 `note_changed` when the note was edited after it merged (nothing is undone then). The attention item for brain changes counts only what waits: a merged note is no longer pending.
+
+### Refusals
+
+Unticking a note in the approval diff, or removing a merged one, takes one click on a reason: `wrong`, `trivial`, `duplicate`, `out_of_date` or `other` (with a line of text, at most 300 characters). Merge stays disabled until every unticked note has one. Every refusal is saved (`Vault.record_refusal`) as an entry in `raw/feedback/` named `<date>-refused-<note id>`: its frontmatter has `refused: true`, `note_title`, `note_kind`, `code` and `reason`, and its text has the note's title, kind, the reason and the note itself (about 1,500 characters). The feedback entry is not a source to compile (it is marked ingested at once). The raw entries the note was compiled from (its `sources`) are marked **refused** in `raw/.refused.json` instead of compiled: they never wait for the librarian again. **Discard all** records a refusal only for notes that come with a reason.
+
+The newest 10 refusals of the repo (`Vault.recent_refusals`) go into the retro brief and the librarian brief as **The owner did not want these**, one line each: `title (kind): code, text`.
 
 ### Evidence and the bar (toggle `mifal-153-brain-evidence`)
 
@@ -241,8 +257,8 @@ note in the linking note's own `repos/<owner>/<name>/` folder, and is reported a
 ## 9. API and UI
 
 `GET /api/repos/{repo}/brain` (view: pending diff, notes, waiting raw count, lint, `learning_stats`), `/pending`, `/notes`, `/search?q=`,
-`POST /approve`, `/reject`, `/update`. SSE event `brain`. The Knowledge page shows the pending diff with a
-checkbox per note (an unticked note takes a reason), an approve bar, the note list with stale/orphan markers,
+`POST /approve`, `/reject`, `/auto-merged/remove`, `/update`; the view also has `approval` and `auto_merged`. SSE event `brain`. The Knowledge page shows the pending diff with a
+checkbox per note (an unticked note takes a reason: five chips, "Other" with a line of text), the "Merged without approval" list, an approve bar, the note list with stale/orphan markers,
 Shown / Opened / Last used per note (§11) and `obsidian://open?path=…` links; browsing happens in Obsidian.
 
 ## 10. Migration

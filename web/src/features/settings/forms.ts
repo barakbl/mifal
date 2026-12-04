@@ -207,6 +207,7 @@ export function toRepoForm(o: RepoSettings): FormValues {
     follow_up_cleanup_day: o.follow_up_cleanup_day ?? INHERIT,
     labels_locked: learnToForm(o.labels_locked),
     local_tests: o.local_tests ?? INHERIT,
+    brain_approval: o.brain_approval ?? INHERIT,
     env_allow: envToForm(o.env_allow),
   }
   for (const k of LIMIT_KEYS) v[k] = o.limits[k] == null ? '' : toDisplay(SPECS[k], o.limits[k])
@@ -246,6 +247,7 @@ export function fromRepoForm(v: FormValues, base: RepoSettings): RepoSettings {
     follow_up_cleanup_day: WEEKDAYS.find((d) => d.value === v.follow_up_cleanup_day)?.value ?? null,
     labels_locked: learnFromForm(v.labels_locked),
     local_tests: v.local_tests === 'everything' || v.local_tests === 'near_change' ? v.local_tests : null,
+    brain_approval: v.brain_approval === 'everything' || v.brain_approval === 'decisions' ? v.brain_approval : null,
     worktree_keep_days: numValue(SPECS.worktree_keep_days, v.worktree_keep_days, base.worktree_keep_days),
     idle_poll_interval_s: numValue(SPECS.idle_poll_interval_s, v.idle_poll_interval_s, base.idle_poll_interval_s),
     ...(base.shared_files?.length ? { shared_files: base.shared_files } : {}), // set in config.yaml; the form keeps it

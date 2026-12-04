@@ -26,7 +26,7 @@ import { FormSkeleton, LoadError, PageHeader, SaveBar, SectionCard, SectionNav, 
 import { EnvSection } from './EnvSection'
 import { MergeSection } from './MergeSection'
 import { ProductionSection } from './ProductionSection'
-import { EffortRow, FollowUpCleanupRow, LabelsLockedRow, LearnRow, LocalTestsRow, ModelRow, NumRow, StackUmbrellasRow, TextRow } from './rows'
+import { BrainApprovalRow, EffortRow, FollowUpCleanupRow, LabelsLockedRow, LearnRow, LocalTestsRow, ModelRow, NumRow, StackUmbrellasRow, TextRow } from './rows'
 import { usePageTitle } from '@/hooks/use-page-title'
 
 const SECTIONS = [
@@ -40,6 +40,7 @@ const SECTIONS = [
   { id: 'follow-ups', label: 'Follow-ups' },
   { id: 'labels', label: 'Labels' },
   { id: 'tests', label: 'Tests' },
+  { id: 'brain', label: 'Brain' },
   { id: 'merge', label: 'Merge' },
   { id: 'env', label: 'Environment' },
   { id: 'production', label: 'Production' },
@@ -321,6 +322,10 @@ function OverridesForm({ repo, summary, view, onRemove }: { repo: string; summar
 
           <SectionCard id="tests" title="Tests" description="What the Run tests step runs on this machine.">
             <LocalTestsRow values={values} set={set} />
+          </SectionCard>
+
+          <SectionCard id="brain" title="Brain" description="Which notes the librarian writes wait for your approval.">
+            <BrainApprovalRow values={values} set={set} />
           </SectionCard>
 
           <EnvSection repo={repo} values={values} set={set} errors={errors} />

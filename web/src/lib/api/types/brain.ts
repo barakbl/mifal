@@ -49,7 +49,12 @@ export interface BrainPending {
   updating: boolean
   error: string | null
 }
-export interface BrainApproveRequest { accepted: string[]; reasons: Record<string, string> }
+export type BrainRefusalCode = 'wrong' | 'trivial' | 'duplicate' | 'out_of_date' | 'other'
+/** Why a note was refused: one of five codes, and a line of text for 'other' */
+export interface BrainRefusal { code: BrainRefusalCode; text: string }
+export interface BrainApproveRequest { accepted: string[]; reasons?: Record<string, string>; refusals?: Record<string, BrainRefusal> }
+/** A note that merged without approval; listed for 7 days */
+export interface BrainAutoMerged { id: string; path: string; title: string; kind: string; merged_at: string }
 export interface BrainView {
   brain_dir: string
   pending: BrainPending
@@ -58,5 +63,9 @@ export interface BrainView {
   lint: string[]
   /** the last 30 days of learnings; null while the toggle mifal-153-brain-evidence is off */
   learning_stats?: LearningStats | null
+  /** the repo's "Ask me to approve" setting */
+  approval?: 'everything' | 'decisions'
+  /** notes that merged without approval in the last 7 days */
+  auto_merged?: BrainAutoMerged[]
 }
 export interface LearningStats { proposed: number; dropped: number; candidates: number; expired: number; notes: number }
