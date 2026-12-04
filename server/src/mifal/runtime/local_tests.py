@@ -2,8 +2,10 @@
 
 With the repo setting `local_tests: near_change` the executor narrows the repo's test command to the files that differ
 from the run's base (`select_near_change`) and hands it to the check through `MIFAL_TEST_CMD`. GitHub CI runs the full
-suite before a merge, so the local step only has to catch what the change touches. A change that can affect any test,
-a command that cannot be narrowed, or a repo without CI on pull requests runs everything. No I/O besides reading the
+suite before a merge, so the local step only has to catch what the change touches. With that CI, nothing runs everything
+locally (#386): a changed test helper runs the tests that import it (capped like any selection), and a changed config,
+lockfile or CI file runs nothing extra, because CI runs the full suite on it. A command that cannot be narrowed, or a
+repo without CI on pull requests, runs everything. No I/O besides reading the
 worktree for the import graph."""
 
 from __future__ import annotations
@@ -65,6 +67,17 @@ def _everything(reason: str) -> LocalPlan:
     return LocalPlan("everything", reason=reason, note=f"Ran everything: {reason}")
 
 
+def _importable(path: str) -> bool:
+    """A shared file that tests import (a test helper module): the tests that import it are its tests. `conftest.py` is
+    never imported, so it is not one."""
+    return path.endswith(".py") and PurePosixPath(path).name != "conftest.py"
+
+
+def _ci_decides_note(files: list[str]) -> str:
+    shown = ", ".join(f"`{f}`" for f in files[:3]) + (f" and {len(files) - 3} more" if len(files) > 3 else "")
+    return f"{shown} changed: not run here; CI runs the full suite"
+
+
 def plan_local_tests(
     root: Path, changed: list[str] | None, previous_failed: list[str], base_command: str | None,
     quarantined: list[str], ci_ok: bool, ci_reason: str = "",
@@ -74,11 +87,17 @@ def plan_local_tests(
     changed = sorted(set(changed))
     if not changed:
         return _everything("no changed files were found")
-    for f in changed:
-        if affects_every_test(f):
-            return _everything(f"`{f}` changed")
+    shared = [f for f in changed if affects_every_test(f)]
     if not ci_ok:
+        if shared:
+            return _everything(f"`{shared[0]}` changed")
         return _everything(ci_reason or "CI does not cover the full suite before a merge")
+    # CI runs the full suite: a shared file is no reason to run everything here. A helper module counts as a source
+    # (the tests that import it run); a config, lockfile or CI file is left to CI.
+    left_to_ci = [f for f in shared if not _importable(f)]
+    changed = [f for f in changed if f not in left_to_ci]
+    if not changed:
+        return LocalPlan("none", note=_ci_decides_note(left_to_ci))
     if all(is_doc(f) or _is_e2e(f) for f in changed):
         kind = "docs" if all(is_doc(f) for f in changed) else "docs and e2e specs"
         return LocalPlan("none", note=f"Only {kind} changed: no tests run; CI runs the full suite")
@@ -91,7 +110,7 @@ def plan_local_tests(
     sources = [f for f in changed if not tt.is_test_file(f) and not is_doc(f) and not _is_e2e(f)]
     if not sel.tests:
         if sources:
-            return _everything("no tests were found for the changed files")
+            return LocalPlan("none", note="No tests were found for the changed files: none run here; CI runs the full suite")
         return LocalPlan("none", note="No test files changed or mapped: no tests run; CI runs the full suite")
     cmds = tt.build_commands(base_command, sel.tests, quarantined)
     if not cmds:
@@ -115,7 +134,7 @@ def plan_mapped_tests(
     if not ci_ok or (tm is None and not unusable):
         return None
     if tm is None:
-        return _everything(unusable)
+        return None  # an unusable map (not an ancestor of the base, ...): the import rule of `plan_local_tests` decides
     if changed is None:
         return _everything("the changed files are unknown")
     changed = sorted(set(changed))
@@ -133,13 +152,27 @@ def plan_mapped_tests(
         return tt._map_sources(root, files, {path})
 
     existing = {f for f in tt._walk(root) if f.endswith(".py") and tt.is_test_file(f)}
-    sel = testmap.select(
-        tm, changed, previous_failed, existing,
-        lambda f: affects_every_test(f) or testmap.matches_any(f, every_globs), import_fallback,
-    )
+    # CI runs the full suite (`ci_ok`): a shared file selects the tests that import it (a helper module) or nothing (a
+    # config, lockfile or CI file), never everything (#386)
+    shared = [f for f in changed if affects_every_test(f) or testmap.matches_any(f, every_globs)]
+    helper_tests: set[str] = set()
+    for f in shared:
+        if _importable(f):
+            helper_tests |= {t for t in import_fallback(f) if t in existing}
+    rest = [f for f in changed if f not in shared]
+    sel = testmap.select(tm, rest, previous_failed, existing, lambda f: False, import_fallback)
     if sel.everything:
+        if "is in no test's list" in sel.everything:
+            return None  # an unmapped source: the import rule of `plan_local_tests` decides, never everything
         return _everything(sel.everything)
+    if helper_tests:
+        picked = sorted(set(sel.tests) | helper_tests)
+        if len(picked) > tt.MAX_AFTER_REBASE:
+            return None  # a widely used helper: `plan_local_tests` caps the selection like any other
+        sel = testmap.MapSelection(tests=picked, share=len(picked) / sel.total if sel.total else 1.0, total=sel.total)
     if not sel.tests:
+        if shared and not rest:
+            return LocalPlan("none", note=_ci_decides_note(shared))
         return None
     n = len(sel.tests)
     return LocalPlan(

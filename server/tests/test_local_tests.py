@@ -85,20 +85,37 @@ def test_the_selection_is_capped_at_40_and_keeps_own_and_failed_tests(tmp_path):
     assert len(p.tests) == 40 and "(40 of 60 mapped)" in p.note
 
 
-@pytest.mark.parametrize("path,why", [
-    ("server/tests/conftest.py", "`server/tests/conftest.py` changed"),
-    ("server/tests/api_helpers.py", "`server/tests/api_helpers.py` changed"),
-    ("web/package-lock.json", "`web/package-lock.json` changed"),
-    ("server/uv.lock", "`server/uv.lock` changed"),
-    ("server/pyproject.toml", "`server/pyproject.toml` changed"),
-    ("web/package.json", "`web/package.json` changed"),
-    ("web/vite.config.ts", "`web/vite.config.ts` changed"),
-    (".github/workflows/ci.yml", "`.github/workflows/ci.yml` changed"),
-])
-def test_a_file_that_affects_every_test_runs_everything(tmp_path, path, why):
+SHARED_CONFIG = ["server/tests/conftest.py", "web/package-lock.json", "server/uv.lock", "server/pyproject.toml",
+                 "web/package.json", "web/vite.config.ts", ".github/workflows/ci.yml"]
+
+
+@pytest.mark.parametrize("path", SHARED_CONFIG)
+def test_with_full_ci_a_shared_config_file_never_runs_everything_here(tmp_path, path):
+    """#386: CI runs the full suite, so a config, lockfile or CI change is left to it; the rest of the change still
+    runs its own tests."""
     p = plan(tmp_path, ["server/src/app/mod.py", path])
-    assert p.mode == "everything" and p.env_cmd is None
-    assert p.note == f"Ran everything: {why}"
+    assert p.mode == "narrowed" and p.tests == ["server/tests/test_mod.py"]
+    alone = plan(tmp_path, [path])
+    assert alone.mode == "none" and alone.env_cmd is None
+    assert alone.note == f"`{path}` changed: not run here; CI runs the full suite"
+
+
+@pytest.mark.parametrize("path", SHARED_CONFIG + ["server/tests/api_helpers.py"])
+def test_without_full_ci_a_shared_file_still_runs_everything(tmp_path, path):
+    p = plan(tmp_path, ["server/src/app/mod.py", path], ci_ok=False, ci_reason="no CI")
+    assert p.mode == "everything" and p.note == f"Ran everything: `{path}` changed"
+
+
+def test_with_full_ci_a_changed_test_helper_runs_the_tests_that_import_it(tmp_path):
+    write(tmp_path, {"server/tests/api_helpers.py": "def client(): pass\n",
+                     "server/tests/test_api.py": "from api_helpers import client\n"})
+    p = plan(tmp_path, ["server/tests/api_helpers.py"])
+    assert p.mode == "narrowed" and p.tests == ["server/tests/test_api.py"]
+
+
+def test_many_shared_files_are_named_briefly(tmp_path):
+    p = plan(tmp_path, SHARED_CONFIG[:5])
+    assert p.mode == "none" and p.note.endswith("and 2 more changed: not run here; CI runs the full suite")
 
 
 def test_no_pull_request_ci_runs_everything(tmp_path):
@@ -118,10 +135,11 @@ def test_a_command_that_cannot_be_narrowed_runs_everything(tmp_path, command):
     assert p.reason in ("this repo has no test command", "the test command cannot be narrowed")
 
 
-def test_an_empty_selection_with_a_source_change_runs_everything(tmp_path):
+def test_with_full_ci_an_empty_selection_runs_nothing_here(tmp_path):
     write(tmp_path, {"server/src/app/lonely.py": "L = 1\n"})
     p = plan(tmp_path, ["server/src/app/lonely.py"])
-    assert p.mode == "everything" and p.note == "Ran everything: no tests were found for the changed files"
+    assert p.mode == "none"
+    assert p.note == "No tests were found for the changed files: none run here; CI runs the full suite"
 
 
 def test_a_docs_only_change_runs_no_tests(tmp_path):
@@ -227,14 +245,10 @@ def test_a_web_only_change_runs_no_pytest(tmp_path):
 
 
 @pytest.mark.parametrize("path,kw,reason", [
-    ("server/tests/conftest.py", {}, "`server/tests/conftest.py` changed"),
-    ("server/tests/api_helpers.py", {}, "`server/tests/api_helpers.py` changed"),
-    ("web/package-lock.json", {}, "`web/package-lock.json` changed"),
-    ("server/pyproject.toml", {}, "`server/pyproject.toml` changed"),
+    ("server/tests/conftest.py", {"ci": False}, "`server/tests/conftest.py` changed"),
     ("server/src/app/mod.py", {"ci": False}, "the repo has no CI check on pull requests"),
     ("server/src/app/mod.py", {"merge": False}, "the merge manager is off, so nothing waits for CI before a merge"),
     ("server/src/app/mod.py", {"command": "make test"}, "the test command cannot be narrowed"),
-    ("server/src/app/lonely.py", {}, "no tests were found for the changed files"),
 ])
 def test_each_run_everything_case_names_its_reason(tmp_path, path, kw, reason):
     async def main() -> None:
@@ -243,6 +257,22 @@ def test_each_run_everything_case_names_its_reason(tmp_path, path, kw, reason):
         (call, *_) = check_calls(h)
         assert "MIFAL_TEST_CMD" not in call.env
         assert steps(rec, "Run tests")[0].summary.endswith(f"Ran everything: {reason}")
+
+    asyncio.run(main())
+
+
+@pytest.mark.parametrize("path,summary", [
+    ("server/tests/conftest.py", "`server/tests/conftest.py` changed: not run here; CI runs the full suite"),
+    ("server/pyproject.toml", "`server/pyproject.toml` changed: not run here; CI runs the full suite"),
+    ("server/src/app/lonely.py", "No tests were found for the changed files: none run here; CI runs the full suite"),
+])
+def test_with_full_ci_a_shared_file_or_an_untested_source_skips_the_check(tmp_path, path, summary):
+    async def main() -> None:
+        h = make(tmp_path, [coder((path, "Q = 2\n"))])
+        rec = await run(h)
+        assert check_calls(h) == []
+        step = steps(rec, "Run tests")[0]
+        assert step.status == "skipped" and step.summary == summary
 
     asyncio.run(main())
 
@@ -390,35 +420,50 @@ def test_a_change_runs_the_test_files_the_map_lists_and_the_step_says_so(tmp_pat
     asyncio.run(main())
 
 
-@pytest.mark.parametrize("path,reason", [
-    ("server/tests/conftest.py", "`server/tests/conftest.py` changed"),
-    ("server/tests/api_helpers.py", "`server/tests/api_helpers.py` changed"),
-    ("server/uv.lock", "`server/uv.lock` changed"),
-    ("server/pyproject.toml", "`server/pyproject.toml` changed"),
-    ("server/src/app/seeds/s.sh", "`server/src/app/seeds/s.sh` changed"),
-    (".github/workflows/other.yml", "`.github/workflows/other.yml` changed"),
-    ("server/src/app/lonely.py", "`server/src/app/lonely.py` is in no test's list"),
+@pytest.mark.parametrize("path,summary", [
+    ("server/tests/conftest.py", "`server/tests/conftest.py` changed: not run here; CI runs the full suite"),
+    ("server/uv.lock", "`server/uv.lock` changed: not run here; CI runs the full suite"),
+    ("server/pyproject.toml", "`server/pyproject.toml` changed: not run here; CI runs the full suite"),
+    ("server/src/app/seeds/s.sh", "`server/src/app/seeds/s.sh` changed: not run here; CI runs the full suite"),
+    (".github/workflows/other.yml", "`.github/workflows/other.yml` changed: not run here; CI runs the full suite"),
+    ("server/tests/api_helpers.py", "`server/tests/api_helpers.py` changed: not run here; CI runs the full suite"),
+    ("server/src/app/lonely.py", "No tests were found for the changed files: none run here; CI runs the full suite"),
 ])
-def test_the_map_runs_everything_and_names_the_reason(tmp_path, path, reason):
+def test_with_the_map_a_shared_or_unlisted_file_never_runs_everything(tmp_path, path, summary):
+    """#386: with full CI the map never escalates to the whole suite; what nothing maps is left to CI."""
     async def main() -> None:
         h = make(tmp_path, [coder((path, "Q = 2\n"))])
         seed_map(h)
         rec = await run(h)
-        (call, *_) = check_calls(h)
-        assert "MIFAL_SELECTED_TESTS" not in call.env and "MIFAL_TEST_CMD" not in call.env
-        assert steps(rec, "Run tests")[0].summary.endswith(f"Ran everything: {reason}")
+        assert check_calls(h) == []
+        step = steps(rec, "Run tests")[0]
+        assert step.status == "skipped" and step.summary == summary
 
     asyncio.run(main())
 
 
-def test_a_map_that_is_not_an_ancestor_of_the_base_runs_everything(tmp_path):
+def test_with_the_map_a_changed_helper_adds_the_tests_that_import_it(tmp_path):
+    async def main() -> None:
+        files = {"server/tests/api_helpers.py": "def client(): pass\n",
+                 "server/tests/test_api.py": "from api_helpers import client\n"}
+        h = make(tmp_path, [coder(("server/tests/api_helpers.py", "def client(): return 1\n"),
+                                  ("server/src/app/mod.py", "X = 2\n"))], base_files={**EXTRA, **files})
+        seed_map(h)
+        await run(h)
+        (call, *_) = check_calls(h)
+        assert selected(call) == ["server/tests/test_api.py", "server/tests/test_mod.py"]
+
+    asyncio.run(main())
+
+
+def test_a_map_that_is_not_an_ancestor_of_the_base_falls_back_to_the_import_rule(tmp_path):
     async def main() -> None:
         h = make(tmp_path, [coder(("server/src/app/mod.py", "X = 2\n"))])
         seed_map(h, commit="c" * 40)
         rec = await run(h)
         (call, *_) = check_calls(h)
-        assert "MIFAL_SELECTED_TESTS" not in call.env
-        assert "Ran everything: the test map (ccccccc)" in steps(rec, "Run tests")[0].summary
+        assert "MIFAL_SELECTED_TESTS" not in call.env and "tests/test_mod.py" in call.env["MIFAL_TEST_CMD"]
+        assert steps(rec, "Run tests")[0].summary.endswith("Ran 1 test file near the change; CI runs the full suite")
 
     asyncio.run(main())
 
@@ -510,8 +555,9 @@ def mapped_plan(tmp_path: Path, changed, *, tm="map", unusable="", ci_ok=True, f
 def test_no_selection_when_ci_does_not_cover_the_suite_or_there_is_no_map(tmp_path):
     assert mapped_plan(tmp_path, ["server/src/app/mod.py"], ci_ok=False) is None
     assert mapped_plan(tmp_path, ["server/src/app/mod.py"], tm="none") is None
-    p = mapped_plan(tmp_path, ["server/src/app/mod.py"], tm="none", unusable="the test map (ddddddd) is 51 commits behind the base")
-    assert p is not None and p.mode == "everything" and p.reason.endswith("51 commits behind the base")
+    # an unusable map has no say either (#386): the import rule of `plan_local_tests` decides, never everything
+    assert mapped_plan(tmp_path, ["server/src/app/mod.py"], tm="none",
+                       unusable="the test map (ddddddd) is 51 commits behind the base") is None
 
 
 def test_the_import_rule_is_the_fallback_for_a_source_the_map_does_not_list(tmp_path):

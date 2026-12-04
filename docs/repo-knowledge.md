@@ -213,12 +213,17 @@ the whole suite, as before) or `near_change`. GitHub CI runs the full suite befo
 - **Big output:** the seed and generated scripts keep only the last 20,000 bytes of the output and hand it to python3 in a
   file, not as an argument (a few MB made python3 fail with "Argument list too long"). For an old script that still does,
   the runner's message names that cause and the result is `code`, never `environment`.
-- **Everything runs instead** (the step says "Ran everything: <reason>") when: a file changed that affects every test
-  (`conftest.py`, a non-test file under `tests/`, `test/` or `__tests__/`, a lockfile, `pyproject.toml`, `package.json`,
-  `setup.cfg`, `pytest.ini`, `tox.ini`, vite/vitest/jest/tsconfig config, anything under `.github/`); the repo has no
-  workflow that runs on `pull_request`, the merge manager is off, or the board's merge rules neither require checks nor
-  wait for them; the test command cannot be narrowed (unknown runner in any part, no profile command); the selection is
-  empty but source files changed; or the changed files are unknown.
+- **Shared files with full CI** (#386): when CI runs the full suite before a merge, nothing runs everything locally. A
+  changed file that affects every test (`conftest.py`, a non-test file under `tests/`, `test/` or `__tests__/`, a
+  lockfile, `pyproject.toml`, `package.json`, `setup.cfg`, `pytest.ini`, `tox.ini`, vite/vitest/jest/tsconfig config,
+  anything under `.github/`) is handled like this: a helper module (a non-test `.py` other than `conftest.py`) selects the
+  tests that import it, like any source; any other such file runs nothing extra. A change of only such files skips the
+  step with "`<file>` changed: not run here; CI runs the full suite", and a selection that is empty although source
+  files changed skips it with "No tests were found for the changed files: none run here; CI runs the full suite".
+- **Everything runs instead** (the step says "Ran everything: <reason>") when: the repo has no workflow that runs on
+  `pull_request`, the merge manager is off, or the board's merge rules neither require checks nor wait for them (then a
+  shared file also runs everything: "Ran everything: `conftest.py` changed"); the test command cannot be narrowed
+  (unknown runner in any part, no profile command); or the changed files are unknown.
 - **Docs only:** a change that only touches docs (`*.md`, `*.mdx`, `*.rst`, `*.txt`, `docs/`) or `web/e2e` runs no
   tests; the step is skipped with "Only docs changed: no tests run; CI runs the full suite".
 - **Baseline:** when a narrowed check fails, the comparison with the base commit runs the same narrowed command (its cache
@@ -229,7 +234,7 @@ the whole suite, as before) or `near_change`. GitHub CI runs the full suite befo
   suite and a usable map exists, the executor selects the Python test files from the map, writes them to
   `MIFAL_SELECTED_TESTS` (no `MIFAL_TEST_CMD`) and the summary says "selected by the map of abc1234". Docs-only
   changes still skip the step. Without a map, with the toggle off, or when the map selects no Python test (a web-only
-  change), the rules above apply unchanged. A map that is too old runs everything and says why.
+  change), the rules above apply unchanged. A map that is too old or cannot be used hands over to these rules.
 - **A failure only CI finds** (a test outside the selection depends on the change) goes back to the Coder through CI
   recovery (docs/merge-stage.md), as before.
 
