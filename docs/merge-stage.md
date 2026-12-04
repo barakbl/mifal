@@ -392,12 +392,24 @@ The state is **green**, **running**, **red** or **none** (the repo has no CI).
 - **No pause** while the checks on `main` are running or when there are none. One exception, stated as an assumption:
   while the rerun mifal started for a red commit is still running, merging stays paused (otherwise merges would slip
   through during the rerun). A failed GitHub read never pauses.
-- **One automatic rerun** per base commit when **Fix red CI automatically** (`auto_ci_recovery`) is on: the failed jobs
-  are rerun once through the same call as a PR's rerun, and the log says so ("main is red at abc1234 …; reran the failed
-  jobs once"). Still red: paused.
+- **Reruns of a completed run only.** When **Fix red CI automatically** (`auto_ci_recovery`) is on, the failed jobs are
+  rerun up to `base_rerun_limit` times per base commit (default 2, 0 to 3; the first rerun of a timing race can fail the
+  same way). While any counted check of the head is still pending, nothing is called and nothing is counted: GitHub
+  refuses a rerun with `HTTP 403 ... already running`. A rerun counts only when GitHub accepted it; "already running"
+  is tried again on the next tick, any other GitHub error up to 3 times, then mifal gives up and says so (below).
+  Before a rerun mifal reads what failed (the `server-junit` report, else the failed jobs' log, like a PR's recovery)
+  and stores the test ids with the commit.
+- **Green after a rerun means flake.** Every stored failing test is recorded in the flaky registry (`source: main`,
+  how: `rerun`; `docs/flaky-tests.md`), so the fix-ticket and quarantine rules apply.
+- **Still red after the reruns.** If every failing test is a known flaky test, the pause is lifted for that commit (as
+  Merge anyway does), the tests' fix ticket moves to the top of Ready and the banner says why. Otherwise merging stays
+  paused and one attention item `base_red` ("main is red at abc1234: <tests>; merging is paused") appears with Re-run
+  failed jobs and Merge anyway. It goes to Telegram once per commit (`notify_base_red`, on by default).
+- **Per base.** Only PRs whose base is the red branch wait; a PR into another base merges.
 - **Resume** happens by itself when a newer base commit is green or the rerun passed.
 - **Merge anyway** on the banner lifts the pause for that base commit only, after a confirmation (`POST
-  /workflows/{id}/base-health/override`). A newer red commit pauses again.
+  /workflows/{id}/base-health/override`). **Re-run failed jobs** (`POST /workflows/{id}/base-health/rerun`) reruns once
+  more past the limit. A newer red commit pauses again.
 - **Where it shows.** The board API carries `base_health` (the web never calls GitHub). Every board that merges into the
   base shows the banner "Merging is paused: `test` failed on main (abc1234)", a link to the run and Merge anyway, on
   desktop and phone. Cards say "Paused: main is red". The snapshot refreshes with the minute tick and the stage's polls.

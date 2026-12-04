@@ -5,6 +5,8 @@ on:
     branches: [main]
   push:
     branches: [main]
+  schedule:
+    - cron: "17 2 * * *"  # nightly: records the test map (TEST_MAP_EVENT)
   workflow_dispatch:
 
 permissions:
@@ -12,8 +14,9 @@ permissions:
 
 env:
   # The event whose run also records per-test coverage and builds the `test-map` artifact (docs/ci.md, "Test map").
-  # `push` = a run on main. If coverage makes the run more than 30% slower, set it to `schedule` and add the cron below.
-  TEST_MAP_EVENT: push
+  # `schedule` = the nightly run, so a run on main has the timing of the run that gated the PR (coverage made the
+  # same test 1.5x slower and a push run failed on a timing race). `push` would record it on every run on main.
+  TEST_MAP_EVENT: schedule
 
 # Where the jobs run: the repo variable CI_RUNS_ON, a JSON runner label or list. It is set to
 # ["self-hosted","mifal-mac"] (runners on the owner's Mac, docs/ci.md); unset, the jobs run on GitHub's ubuntu-latest.
@@ -119,10 +122,11 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: server-junit-shard-${{ matrix.shard }}
+          name: server-junit-shard-${{ matrix.shard }}-a${{ github.run_attempt }}
           path: server/junit.xml
           if-no-files-found: ignore
-          overwrite: true  # a rerun of failed jobs uploads the same names again
+          # the attempt is in the name: a rerun of the failed jobs must not delete the failing report
+          overwrite: true
       - name: Upload the coverage data
         # upload-artifact v4 skips dotfiles unless asked
         if: always() && github.event_name == env.TEST_MAP_EVENT

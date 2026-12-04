@@ -553,6 +553,30 @@ async def override_base_health(workflow_id: WorkflowParam, body: BaseHealthOverr
         raise _inactive(exc) from exc
 
 
+@router.post("/workflows/{workflow_id}/base-health/rerun")
+async def rerun_base_health(workflow_id: WorkflowParam, request: Request) -> Board:
+    """"Re-run failed jobs" on a red base commit, past the automatic limit (docs/merge-stage.md). Returns the board."""
+    ctx = ctx_of(request)
+    runtime = _runtime(request)
+    ctx.workflows.meta(workflow_id)  # 404
+    if not merge_manager.enabled(ctx.project):
+        raise ApiError(409, merge_manager.OFF_MESSAGE, "merge_off")
+    github = runtime.ports.github
+    if github is None:
+        raise ApiError(409, "this repo is not connected to GitHub", "no_repo")
+    try:
+        await asyncio.to_thread(base_health.rerun_now, github, ctx.engine)
+    except base_health.NotRed as exc:
+        raise ApiError(409, str(exc), "base_not_red") from exc
+    except GitHubError as exc:
+        raise ApiError(502, f"GitHub refused the rerun: {exc}", "github_error") from exc
+    ctx.bus.board()
+    try:
+        return await asyncio.to_thread(board_mod.build_board, ctx.project, ctx.engine, runtime, workflow_id)
+    except WorkflowInactive as exc:
+        raise _inactive(exc) from exc
+
+
 def _inactive(exc: Exception) -> ApiError:
     return ApiError(409, str(exc), "workflow_inactive")
 

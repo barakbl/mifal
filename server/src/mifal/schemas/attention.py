@@ -6,10 +6,11 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 AttentionKind = Literal[
-    "question", "environment", "merge_failed", "run_failed", "needs_review", "brain", "prod", "setup"
+    "question", "environment", "merge_failed", "run_failed", "needs_review", "brain", "prod", "setup", "base_red"
 ]
 AttentionAction = Literal[
-    "answer", "fix_environment", "retry_merge", "retry_run", "mark_reviewed", "approve_brain", "fix_deploy", "fix_setup"
+    "answer", "fix_environment", "retry_merge", "retry_run", "mark_reviewed", "approve_brain", "fix_deploy", "fix_setup",
+    "rerun_base",  # base_red: Telegram also offers "Merge anyway"
 ]
 
 

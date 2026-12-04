@@ -76,3 +76,25 @@ def test_merged_shard_reports_keep_every_case_and_the_flake(tmp_path):
     assert race.attempts == 2 and race.flaky
     assert results["tests/test_b.py::test_bad"].failed
     assert "nope" in junit.failure_text(out.read_text(), ["tests/test_b.py::test_bad"])
+
+
+def test_two_attempts_of_one_run_keep_the_failed_report_and_do_not_count_passes_twice(tmp_path):
+    def shard(name: str, body: str) -> str:
+        d = tmp_path / "shards" / name
+        d.mkdir(parents=True)
+        (d / "junit.xml").write_text(f'<testsuites><testsuite name="pytest">{body}</testsuite></testsuites>')
+        return str(d / "junit.xml")
+
+    case = '<testcase classname="tests.test_a" name="{}">{}</testcase>'
+    a1 = shard("server-junit-shard-4-a1", case.format("test_race", '<failure message="6 == 4"/>')
+               + case.format("test_race", '<failure message="6 == 4"/>') + case.format("test_ok", ""))
+    a2 = shard("server-junit-shard-4-a2", case.format("test_race", "") + case.format("test_ok", ""))
+    other = shard("server-junit-shard-2-a1", '<testcase classname="tests.test_b" name="test_fine"/>')
+    assert (tmp_path / "shards" / "server-junit-shard-4-a1" / "junit.xml").exists()  # a rerun deletes no report
+    out = tmp_path / "junit.xml"
+    assert load_script("merge_junit").main([str(out), a1, a2, other]) == 0
+    results = {r.nodeid: r for r in junit.parse_junit(out.read_text())}
+    race = results["tests/test_a.py::test_race"]
+    assert race.attempts == 3 and race.flaky and not race.failed  # the failed attempt is listed; the rerun passed
+    assert results["tests/test_a.py::test_ok"].attempts == 1  # a pass of attempt 1 is not counted again
+    assert results["tests/test_b.py::test_fine"].attempts == 1

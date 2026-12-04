@@ -35,12 +35,12 @@ No test is skipped by the local suite. CI retries server tests once and mifal re
 
 ## Flaky tests in CI
 
-A red GitHub check on a task's PR used to need a person. Four layers now deal with a flaky test, in this order. A flaky
+A red GitHub check on a task's PR used to need a person. Five layers now deal with a flaky test, in this order. A flaky
 test is one that **failed and then passed on the same commit**. A test that fails on two different commits is not a
 flake: it may be a real breakage.
 
 1. **Retry once inside the CI job.** Each `server (N)` shard runs `pytest -n auto --reruns 1 --reruns-delay 0 -m "not quarantine"
-   --junitxml=junit.xml` and uploads `junit.xml` as `server-junit-shard-N`; the `test` job merges the shard reports into the artifact `server-junit` (`.github/workflows/ci.yml`). Server tests
+   --junitxml=junit.xml` and uploads `junit.xml` as `server-junit-shard-N-a<attempt>`; the `test` job merges the shard reports into the artifact `server-junit` (`.github/workflows/ci.yml`). Server tests
    only: web tests (vitest) do not retry. Local runs and mifal's Tests step do not retry either, so flakes still show up
    there. A retry is never hidden: pytest-rerunfailures writes one `<testcase>` per attempt, so a test that appears twice
    and passes the second time is a flake, and mifal records it even when the job is green.
@@ -48,6 +48,12 @@ flake: it may be a real breakage.
    (`runtime/junit.py`; the failed jobs' log is the fallback, `FAILED <nodeid>` lines and vitest `FAIL` lines).
 3. **Quarantine** a test that still flakes after its retry.
 4. **Rerun the whole job**, only as the fallback for failures that are not test failures (`docs/merge-stage.md`).
+5. **`main`.** A push run that goes red is rerun (up to `base_rerun_limit` times, only once its run has completed). mifal
+   reads the failing tests before the rerun. When the same commit then passes, each of them is recorded as a flake
+   (`source: main`, how: `rerun`) and the fix-ticket and quarantine rules apply. When it stays red and every failing
+   test is already known flaky, the pause is lifted and the fix ticket goes to the top of Ready; otherwise merging stays
+   paused and the owner is told (`docs/merge-stage.md`, "Red main"). The shard reports of every attempt are kept
+   (`server-junit-shard-N-a<attempt>`), so a rerun never deletes the failing report.
 
 ### The base comparison in a run's Tests step
 

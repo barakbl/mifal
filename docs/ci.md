@@ -1,6 +1,6 @@
 # CI and branch protection
 
-`.github/workflows/ci.yml` runs on every pull request into `main`, on every push to `main`, and manually.
+`.github/workflows/ci.yml` runs on every pull request into `main`, on every push to `main`, nightly (02:17 UTC) and manually.
 
 A run on `main` is never cancelled by a newer push (each push has its own concurrency group); runs for a pull request
 are cancelled when a newer commit arrives. **Cost: every merge now costs one more CI run**, the one on the merge
@@ -10,9 +10,9 @@ commit. mifal reads that result to pause merging while `main` is red (`docs/merg
 |---|---|---|
 | `lint` | web lint and typecheck | `cd web && npm run lint && npm run typecheck` |
 | `changes` | which of `server/` and `web/` a pull request touches (`git diff` against the base). A change to `ci.yml` or `scripts/` counts as both; anything but a pull request runs everything | |
-| `server (1)`..`server (4)` | one fourth of the server test files each (`pytest --shard I/N`, `-n auto`, one in-job retry, `-m "not quarantine"`); artifact `server-junit-shard-I`. Shard 1 also checks that every test is in exactly one shard (`scripts/check_shards.py`) and runs the quarantined tests as a non-blocking step (artifact `quarantine-junit`). Skipped when no `server/**` file changed; then the quarantine step is skipped too and no `quarantine-junit` is uploaded | `cd server && env -u MIFAL_BIND_HOST uv run pytest -q -n auto --shard 2/4` (omit `--shard` for everything) |
+| `server (1)`..`server (4)` | one fourth of the server test files each (`pytest --shard I/N`, `-n auto`, one in-job retry, `-m "not quarantine"`); artifact `server-junit-shard-I-a<attempt>` (the attempt is in the name so a rerun of the failed jobs keeps the failing report) Shard 1 also checks that every test is in exactly one shard (`scripts/check_shards.py`) and runs the quarantined tests as a non-blocking step (artifact `quarantine-junit`). Skipped when no `server/**` file changed; then the quarantine step is skipped too and no `quarantine-junit` is uploaded | `cd server && env -u MIFAL_BIND_HOST uv run pytest -q -n auto --shard 2/4` (omit `--shard` for everything) |
 | `web (1)`, `web (2)` | vitest, half of the test files each (`--shard=I/2`). Skipped when no `web/**` file changed | `cd web && npm test` |
-| `test` | the aggregate, always runs: merges the shard reports into the one artifact `server-junit` (`scripts/merge_junit.py`; retried cases are kept) and fails when any job it needs failed or was cancelled. A job skipped by a path filter passes | |
+| `test` | the aggregate, always runs: merges the shard reports into the one artifact `server-junit` (`scripts/merge_junit.py`; retried cases are kept, and of an older attempt of a shard only its failed cases) and fails when any job it needs failed or was cancelled. A job skipped by a path filter passes | |
 
 Shards split the test **files** by a stable hash of the file name (`server/tests/shard.py`), so no durations file has
 to be kept up to date. If shards get unbalanced, switch to recorded durations (pytest-split). `test` is the one
@@ -178,16 +178,16 @@ not count, so a file that tests only import is in no list. Fixtures run inside e
 `hub.py` are in most lists; the replay shows what that costs. Paths are repo-relative, as `git diff --name-only` prints
 them, and the lists are sorted.
 
-**How CI builds it.** The run that starts on a push to `main` runs the four server shards with
+**How CI builds it.** The nightly run (`TEST_MAP_EVENT: schedule`; a run on `main` is plain, so it has the timing of the PR run that gated it: coverage made the same test 1.5x slower) runs the four server shards with
 `--cov --cov-context=test` (`COVERAGE_CORE=ctrace`, `core = "ctrace"` in `server/pyproject.toml`: the default `sysmon`
 core of Python 3.14 records a line for too few of the tests that run it). This is the same run, not a second one. Each
 shard uploads `coverage-shard-N`; the `test` job merges them, runs `scripts/test_map.py` and uploads the artifact
-`test-map`. Those steps are `continue-on-error`, so they cannot fail the required check. Pull request runs are plain.
+`test-map`. Those steps are `continue-on-error`, so they cannot fail the required check. Pull request and push runs are plain.
 `tests/conftest.py` imports every `mifal` module before the first test when coverage is on, so a module that a fixture
 imports lazily is not counted for whichever test happens to come first in a process.
 
 **Selecting with it (#255).** Behind the toggle `mifal-255-test-map-selection` (off: today's behaviour, nothing is
-fetched). mifal downloads the newest `test-map` artifact of the base branch (the newest successful `push` run that has
+fetched). mifal downloads the newest `test-map` artifact of the base branch (the newest successful run of the branch that has
 one) into `.mifal/context/testmap/<commit>.json`, keeps the last five files, and asks GitHub at most once every five
 minutes per repo. A failed download keeps the stored maps. A repo with no `test-map` artifact behaves exactly as
 before.
@@ -235,7 +235,7 @@ COVERAGE_CORE=ctrace COVERAGE_FILE=.coverage.local env -u MIFAL_BIND_HOST \
 print the table (share of test files and of test time, map next to import selection, with medians):
 
 ```sh
-RUN=$(gh run list --branch main --workflow ci.yml --event push --status success --limit 1 --json databaseId -q '.[0].databaseId')
+RUN=$(gh run list --branch main --workflow ci.yml --event schedule --status success --limit 1 --json databaseId -q '.[0].databaseId')
 gh run download "$RUN" -n test-map -D /tmp/tm && gh run download "$RUN" -n server-junit -D /tmp/tm
 gh pr list --state merged --limit 40 --json number,title,files > /tmp/tm/prs.json
 python3 scripts/test_map_replay.py --map /tmp/tm/test-map.json --junit /tmp/tm/junit.xml --prs /tmp/tm/prs.json
@@ -246,9 +246,7 @@ finer map** (source lines per test instead of files). Building it is not part of
 
 **Cost of the coverage run.** Coverage with the C tracer slows the server shards; the amount is not measured yet. After
 the first pushes to `main`, compare the duration of the `server (1..4)` jobs of the push runs before and after the
-merge of this change (Actions → CI → a push run). **When the run is more than 30% slower, build the map on a schedule
-and keep the `push` run plain:** set `TEST_MAP_EVENT: schedule` in `.github/workflows/ci.yml` and add
-`schedule: [{cron: "0 2 * * *"}]` under `on:` (once a night, on the default branch).
+merge of this change (Actions → CI → a push run). The map is built on the nightly schedule (#379), so the push run stays plain.
 - **Status of the 5-minute target and of fewer processes.** Not reached and not measured on a quiet machine yet. One
   full run on a loaded Mac took about 17 minutes (about 44k `git` processes, 13.4 per test). The per-test `git` calls
   come mostly from product code the tests exercise, not from the helpers (which already copy the template); cutting

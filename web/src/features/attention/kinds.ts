@@ -14,6 +14,7 @@ const PHRASE: Record<AttentionKind, [string, string]> = {
   brain: ['brain change', 'brain changes'],
   prod: ['deploy problem', 'deploy problems'],
   setup: ['setup', 'setup'],
+  base_red: ['red main', 'red main'],
 }
 
 /** "1 merge failed · 2 need review": the kinds behind a count, in the inbox order. */

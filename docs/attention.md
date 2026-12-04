@@ -29,6 +29,7 @@ question, a new run, a new head). A ticket appears at most once per kind.
 | `needs_review` | a finished run with an open PR that will not merge without the owner (below) | the run's `finished_at` | `mark_reviewed` | the board |
 | `brain` | the repo has brain changes or raw entries waiting for approval (one item per repo; the count is in the summary). Notes that merged without approval (docs/brain.md, "Ask me to approve") are not counted | none | `approve_brain` | Knowledge |
 | `prod` | the last release in the release log (`runtime/prod/releases.json`) failed, or the latest verify run failed. The deploy script is never run | the release time | `fix_deploy` | Settings, or the verify run |
+| `base_red` | the base branch is red, its run complete, the reruns used (or `auto_ci_recovery` off) and not every failing test is known flaky (`docs/merge-stage.md`, "Red main"). One per base commit; no issue number; "main is red at abc1234: <tests or checks>; merging is paused" | none | `rerun_base` (the app and Telegram also offer Merge anyway) | the board |
 | `setup` | the folder is missing, the runtime needs setup, the sync stopped on an error, or the profile was never verified | none | `fix_setup` | Settings |
 
 Only open issues have ticket items. Only the latest run of a ticket counts (a verify run and a withdrawn feedback run are
@@ -79,6 +80,7 @@ first; an item without `since` goes last.
 | `retry_run` | **Retry run**, in place (resumes the run, like "Retry from failed step") |
 | `answer`, `fix_environment` | link to the run (**Answer**, **Fix environment**) |
 | `approve_brain` | link to Knowledge (**Review changes**) |
+| `rerun_base` | **Re-run failed jobs** and **Merge anyway** (Telegram: the same two buttons; switch `notify_base_red`) |
 | `fix_setup`, `fix_deploy` | link to Settings (**Open settings**); **Open run** when `fix_deploy` links to the verify run |
 
 After an in-place action the row shows its result ("Marked as reviewed") and leaves with the next refetch. When the

@@ -146,6 +146,54 @@ def test_merge_failed_has_retry_merge(env, ctx, monkeypatch):
     assert [b["text"] for b in env.buttons(msg)] == ["🔗 Retry merge"]
 
 
+def _red_main(ctx) -> str:
+    """A settled red `main` in the repo's base-health snapshot (the attention list reads only this)."""
+    from mifal import base_health
+
+    from mifal.github.fake import FakeGitHub
+    from mifal.runtime.ports import GhCheck
+
+    hub = FakeGitHub()
+    object.__setattr__(ctx.runtime.ports, "github", hub)
+    sha = hub.get_ref_sha("main")
+    hub.set_checks(sha, [GhCheck(name="test", state="failure", url="https://github.com/a/b/actions/runs/77/job/1")])
+    health = base_health.BaseHealth(sha=sha, short_sha=sha[:7], branch="main", state="red", paused=True, settled=True,
+                                    checks_failed=["test"], failed_tests=["tests/test_x.py::test_race"])
+    mm.set_setting(ctx.engine, base_health.STATE_KEY, {"snapshot": health.model_dump(), "commits": {}})
+    return sha
+
+
+def test_red_main_is_pushed_once_with_its_two_buttons(env, ctx):
+    sha = _red_main(ctx)
+    env.push()
+    env.push()  # a second pass: nothing more
+    assert len(env.fake.sent(ALLOWED)) == 1
+    msg = env.fake.sent(ALLOWED)[0]
+    assert f"main is red at {sha[:7]}: tests/test_x.py::test_race; merging is paused" in msg["text"]
+    assert "#None" not in msg["text"]
+    assert [b["text"] for b in env.buttons(msg)] == ["🔁 Re-run failed jobs", "➡️ Merge anyway"]
+
+
+def test_red_main_buttons_do_what_the_board_does(env, ctx):
+    from mifal import base_health
+
+    sha = _red_main(ctx)
+    env.push()
+    msg = env.fake.sent(ALLOWED)[0]
+    reply = env.tap(env.data_of(msg, "Re-run"))
+    assert "Re-running the failed jobs" in reply.text and ctx.runtime.ports.github._state.reruns == [77]
+    reply = env.tap(env.data_of(msg, "Merge anyway"))
+    assert "Merging goes on" in reply.text
+    assert base_health.snapshot(ctx.engine).overridden is True and base_health.snapshot(ctx.engine).sha == sha
+
+
+def test_the_red_main_switch_turns_the_push_off(env, ctx):
+    env.settings(telegram_enabled=False, notify_base_red=False)
+    _red_main(ctx)
+    env.push()
+    assert env.fake.sent() == []
+
+
 def test_needs_review_shows_risk_and_links_to_the_pr(env, ctx):
     issue(ctx, 12, title="Dark mode")
     run(ctx, 12, 1, "succeeded", finished=ago(15), pr=40, risk="high")

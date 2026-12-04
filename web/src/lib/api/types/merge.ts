@@ -13,6 +13,11 @@ export interface BaseHealth {
   checks_failed: string[]
   run_id: number | null
   run_url: string
+  failed_tests?: string[]
+  /** why merging goes on although the base is red (every failing test is known flaky) */
+  note?: string
+  /** red, its run complete and no rerun is coming */
+  settled?: boolean
 }
 
 export type MergeOutcomeKind =
@@ -34,6 +39,8 @@ export interface MergeRules {
   required_checks?: string[]
   /** seconds a PR may add to the suite's test time before it gets a warning (1-3600, default 20) */
   test_time_budget_s?: number
+  /** reruns of the failed jobs of one red base commit, once its run has completed (0-3, default 2) */
+  base_rerun_limit?: number
 }
 export interface MergeOutcome {
   number: number

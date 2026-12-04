@@ -3,20 +3,46 @@
 
 Every `<testsuite>` goes under one `<testsuites>` root and every `<testcase>` is kept, including the repeated cases of
 a retried test, so mifal's flake detection (`runtime/junit.py`) still sees a failed-then-passed test.
+
+A rerun of the failed jobs uploads `server-junit-shard-N-a<attempt>` again, so a shard can have several reports (one per
+attempt). The newest one is kept whole; of each older one only the failed or errored cases are kept. The failure of
+attempt 1 stays in the merged report (a test that failed, then passed on the rerun, reads as flaky) and the tests that
+only passed twice are not counted twice.
 """
 
 from __future__ import annotations
 
+import re
 import sys
 import xml.etree.ElementTree as ET
 
+_ATTEMPT = re.compile(r"^(?P<shard>.*?)-a(?P<attempt>\d+)$")
+
+
+def _shard_attempt(path: str) -> tuple[str, int]:
+    """`shards/server-junit-shard-4-a2/junit.xml` -> ("shards/server-junit-shard-4", 2); no attempt suffix -> (path, 1)."""
+    folder = path.rsplit("/", 1)[0] if "/" in path else ""
+    m = _ATTEMPT.match(folder)
+    return (m["shard"], int(m["attempt"])) if m else (path, 1)
+
+
+def _failures_only(suite: ET.Element) -> ET.Element:
+    kept = ET.Element(suite.tag, suite.attrib)
+    kept.extend(c for c in suite.iter("testcase") if c.find("failure") is not None or c.find("error") is not None)
+    return kept
+
 
 def merge(paths: list[str]) -> ET.ElementTree:
+    newest: dict[str, int] = {}
+    for path in paths:
+        shard, attempt = _shard_attempt(path)
+        newest[shard] = max(newest.get(shard, 0), attempt)
     root = ET.Element("testsuites")
     for path in paths:
+        shard, attempt = _shard_attempt(path)
         parsed = ET.parse(path).getroot()
         suites = [parsed] if parsed.tag == "testsuite" else list(parsed.iter("testsuite"))
-        root.extend(suites)
+        root.extend(suites if attempt == newest[shard] else [_failures_only(s) for s in suites])
     return ET.ElementTree(root)
 
 

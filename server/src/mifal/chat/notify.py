@@ -33,6 +33,7 @@ STORE_KEY = "chat_attention"
 SWITCHES = {
     "question": "notify_question", "environment": "notify_environment", "run_failed": "notify_run_failed",
     "merge_failed": "notify_merge_failed", "needs_review": "notify_needs_review",
+    "base_red": "notify_base_red",
 }
 BURST_MAX = 5  # more new items than this within BURST_WINDOW_S become one summary message
 BURST_WINDOW_S = 60.0
@@ -44,9 +45,9 @@ SUMMARY_LINES = 15
 MAX_ANSWER = 8000  # AnswerReviewRequest.note
 HANDLED = "Nothing to do: this was already handled"
 RESOLVED_NOTE = "Handled: this no longer waits for you."
-_EMOJI = {"question": "❓", "environment": "🛠", "run_failed": "❌", "merge_failed": "⚠️", "needs_review": "👀"}
+_EMOJI = {"question": "❓", "environment": "🛠", "run_failed": "❌", "merge_failed": "⚠️", "needs_review": "👀", "base_red": "🚦"}
 _LABEL = {"question": "Question", "environment": "Environment problem", "run_failed": "Run failed",
-          "merge_failed": "Merge failed", "needs_review": "Needs review"}
+          "merge_failed": "Merge failed", "needs_review": "Needs review", "base_red": "Main is red"}
 
 
 def _cut(text: str, limit: int) -> str:
@@ -84,7 +85,8 @@ def _entry(item: AttentionItem, head: str = "") -> dict[str, Any]:
 
 
 def _head(item: AttentionItem) -> str:
-    return f"{_EMOJI[item.kind]} {_LABEL[item.kind]} · #{item.issue_number} {_cut(item.title, 80)}".strip()
+    ref = f"#{item.issue_number} " if item.issue_number is not None else ""
+    return f"{_EMOJI[item.kind]} {_LABEL[item.kind]} · {ref}{_cut(item.title, 80)}".strip()
 
 
 def _buttons(item: AttentionItem, pr_url: str | None) -> tuple[tuple[Button, ...], ...]:
@@ -99,6 +101,8 @@ def _buttons(item: AttentionItem, pr_url: str | None) -> tuple[tuple[Button, ...
         return ((b("🔁 Retry", "r"),),)
     if item.kind == "merge_failed":
         return ((b("🔗 Retry merge", "m"),),)
+    if item.kind == "base_red":
+        return ((b("🔁 Re-run failed jobs", "b"), b("➡️ Merge anyway", "o")),)
     row = [b("👀 Mark reviewed", "v")]
     if pr_url:
         row.append(Button("🔎 Open PR", url=pr_url))
@@ -145,7 +149,8 @@ def build_message(hub: Hub, item: AttentionItem) -> Reply:
 def summary_reply(items: list[AttentionItem]) -> Reply:
     lines = [f"📬 {len(items)} items need you", ""]
     for i in items[:SUMMARY_LINES]:
-        lines.append(f"#{i.issue_number} {_cut(i.title, 60)} - {_LABEL[i.kind].lower()}")
+        ref = f"#{i.issue_number} " if i.issue_number is not None else ""
+        lines.append(f"{ref}{_cut(i.title, 60)} - {_LABEL[i.kind].lower()}")
     if len(items) > SUMMARY_LINES:
         lines.append(f"... and {len(items) - SUMMARY_LINES} more")
     return Reply("\n".join(lines))
@@ -309,6 +314,8 @@ async def handle_callback(ctl: ChatController, msg: IncomingMessage, kind: str, 
         set_setting(engine, _pending_key(msg), {"id": item.id, "text": None})
         return _titled(item, "Send your answer as your next message. Send /menu to cancel.")
     ctx = hub.get(item.repo)
+    if item.kind == "base_red":
+        return Reply(await _base_red_act(ctx, act))
     number = item.issue_number
     if number is None:
         return Reply(HANDLED)
@@ -324,6 +331,29 @@ async def handle_callback(ctl: ChatController, msg: IncomingMessage, kind: str, 
     except (HTTPException, WorkflowInactive) as exc:
         return _titled(item, f"Not done: {getattr(exc, 'detail', None) or exc}")
     return Reply(HANDLED)
+
+
+async def _base_red_act(ctx: Any, act: str) -> str:
+    """The two buttons of a red `main`: the same calls as the board's "Re-run failed jobs" and "Merge anyway"."""
+    from .. import base_health
+
+    github = ctx.runtime.ports.github if ctx.runtime is not None else None
+    if github is None:
+        return f"{ctx.id}: not connected to GitHub."
+    try:
+        if act == "b":
+            health = await asyncio.to_thread(base_health.rerun_now, github, ctx.engine)
+            return f"Re-running the failed jobs of main at {health.short_sha}."
+        if act == "o":
+            health = await asyncio.to_thread(base_health.read, github)
+            await asyncio.to_thread(base_health.override, ctx.engine, health.sha)
+            ctx.bus.board()
+            return f"Merging goes on although main is red at {health.short_sha}."
+    except base_health.NotRed as exc:
+        return f"Not done: {exc}"
+    except GitHubError as exc:
+        return f"Not done: GitHub: {exc}"
+    return HANDLED
 
 
 async def _answer(ctx: Any, number: int, req: AnswerReviewRequest) -> str:
