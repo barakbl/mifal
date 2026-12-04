@@ -147,7 +147,7 @@ const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, tick
     )
   }
 
-  const expandable = availableTabs(step).length > 0 || !!step.error || step.node_type === 'research' || step.node_type === 'review' || !!step.repair || (step.node_type === 'check' && (!!step.baseline || step.status === 'skipped'))
+  const expandable = availableTabs(step).length > 0 || step.node_type === 'findings_check' || !!step.error || step.node_type === 'research' || step.node_type === 'review' || !!step.repair || (step.node_type === 'check' && (!!step.baseline || step.status === 'skipped'))
   const skipped = step.status === 'skipped'
   const panelId = `panel-${step.id}`
   return (

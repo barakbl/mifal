@@ -103,6 +103,9 @@ the next round is that node's next one. Outcomes are set by code:
   (lowercase, punctuation dropped, whitespace collapsed, first 120 characters).
 - `open_at_delivery`: no later round settled it and the run succeeded (the should-fix items listed on the PR).
 - `not_reached`: no later round settled it and the run failed, was cancelled or interrupted before a fix round.
+- `duplicate_of`: a failed join merged it into another reviewer's finding (the `duplicate_of` column holds
+  `step_id:ordinal` of the one kept); `not_confirmed`: the "Check findings" step did not confirm it (issue #252). Both
+  only apply to blocking and should-fix findings and override the outcomes above.
 - no outcome (empty) while the run is still active.
 - `nice_to_have`: the state of its follow-up: `follow_up` (pending), `ticket` or `closed`. Closing a follow-up, linking
   it to a ticket, or a linked ticket closing on GitHub updates the finding. A suggestion a review loop repeats is
@@ -248,6 +251,20 @@ wait). Pause state persists in `settings.runtime_paused`.
    PR lists the remaining should-fix items under "Open review findings" (the End step's summary ends with
    "· N should-fix items open"). Any blocking finding, in the first review or in the re-review, keeps the retry loop
    (`max_retries`). Off: every reviewer runs every round and should-fix items loop until the retries run out.
+   **Duplicates and the check step (issue #252).** When a join fails, findings of *different* reviewers that name the
+   same file (lines within 3 of each other, or both without a line) and have a similar summary (the better of a
+   character ratio and a word overlap, at least 0.6; 0.8 when neither names a file) become one finding in code
+   (`runtime/finding_merge.py`, no agent). It lists every reviewer and keeps the highest severity and that finding's text;
+   one reviewer's own findings never merge. The merged list is stored as the join step's `findings.json`. If the join
+   has `check_blocking_findings` on (default) and a blocking finding is left, one synthetic step, "Check findings"
+   (role `checker`, node type `findings_check`, read-only tools, caps of 20 turns, 3 minutes and $0.50), checks each
+   blocking finding against the code and answers `confirmed`, `not_confirmed` or `unclear` (a missing answer counts as
+   `unclear`). `confirmed` and `unclear` stay blocking. `not_confirmed` findings leave the fix brief and the blocking
+   count; their reasons are in the step's `findings_check.json`, shown on the run page. When no blocking finding is left
+   the rule above applies to the should-fix findings; when nothing blocking or should-fix is left the join passes
+   ("N blocking findings not confirmed"). If the check step fails or times out, every finding stays as the reviewers
+   gave it. The fix brief lists each finding with its reviewers and the checker's note. The step's cost counts in the run
+   and shows in the dashboard under the role `checker`. "Rerun reviews" is unchanged: no merge, no check.
    The fix brief says "Fix every blocking and should-fix finding. Do not act on nice-to-have items: they are saved as
    follow-ups." and lists no nice-to-have findings.
 4. **Agent** outcome is always `done`. An agent error or limit fails the run (`step_error` / `limit:<name>`).

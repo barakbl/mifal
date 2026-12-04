@@ -138,6 +138,8 @@ def research_agent_dir(index: int) -> str:
 
 #: files the API may serve raw from a step folder (plus blobs/<n>.txt)
 BRAIN_JSON = "brain.json"  # which brain notes the step was shown, opened and cited (docs/brain.md §11)
+FINDINGS_JSON = "findings.json"  # a failed join: the merged findings and the checker's answers (finding_merge)
+FINDINGS_CHECK_JSON = "findings_check.json"  # a Check findings step: FindingsCheckReport
 SMOKE_JSON = "smoke.json"  # SmokeReport of a smoke step (docs/smoke.md)
 SERVABLE_STEP_FILES = {PROMPT_MD, OUTPUT_MD, DIFF_PATCH, STDOUT_LOG, STDERR_LOG, SMOKE_JSON}
 #: smoke artifacts (binary): artifacts/<pass>/<check>/screenshot.png | trace.zip | har.json

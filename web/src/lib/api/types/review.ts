@@ -73,6 +73,19 @@ export interface ResearchAgentRecord {
   sources: number
 }
 
+export type CheckStatus = 'confirmed' | 'not_confirmed' | 'unclear'
+export interface FindingCheck { status: CheckStatus; reason: string; looked_at: string[] }
+/** one merged finding as the "Check findings" step saw it */
+export interface FindingsCheckGroup {
+  id: number
+  severity: FindingSeverity
+  summary: string
+  file: string | null
+  line: number | null
+  reviewers: string[]
+  check: FindingCheck
+}
+export interface FindingsCheckReport { findings: FindingsCheckGroup[]; error: string | null }
 export interface Finding {
   severity: FindingSeverity
   summary: string
@@ -80,13 +93,17 @@ export interface Finding {
   line: number | null
   fix: string | null
   reviewer: string | null
+  /** every reviewer that reported it once the join merged duplicates */
+  reviewers?: string[]
+  /** the checker's answer for a blocking finding */
+  check?: FindingCheck | null
   /** what backs the claim: `path:line`, `cmd → result` or a `tr:<id>` reference */
   evidence?: string[]
   /** what happened to the finding (set by the step detail API; absent while the run may still act on it) */
   outcome?: FindingOutcome | null
   outcome_at?: string | null
 }
-export type FindingOutcome = 'fixed' | 'raised_again' | 'open_at_delivery' | 'not_reached' | 'follow_up' | 'ticket' | 'closed'
+export type FindingOutcome = 'fixed' | 'raised_again' | 'open_at_delivery' | 'not_reached' | 'follow_up' | 'ticket' | 'closed' | 'duplicate_of' | 'not_confirmed'
 export interface VerdictOutput {
   verdict: Verdict
   summary: string

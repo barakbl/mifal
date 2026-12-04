@@ -298,4 +298,25 @@ describe('inspector: join review loop switch', () => {
     await user.click(screen.getByTestId('inspector-lean-review-rounds'))
     expect(store.getState().graph.nodes.find((n) => n.id === id)).toMatchObject({ lean_review_rounds: true })
   })
+
+  it('has a second switch, on by default (also for a stored node without the key), that toggles check_blocking_findings', async () => {
+    const user = userEvent.setup()
+    const store = createEditorStore(phase5Graph())
+    const id = store.getState().addNode('join', { x: 0, y: 0 }, { select: true })
+    store.getState().selectNode(id)
+    renderApp(
+      <EditorStoreContext.Provider value={store}>
+        <ViewContext.Provider value={{ readOnly: false, version: null, diff: null, compare: { baseVersion: null, on: false, loading: false, toggle: () => {} } }}>
+          <ReactFlowProvider><InspectorBody /></ReactFlowProvider>
+        </ViewContext.Provider>
+      </EditorStoreContext.Provider>,
+      { path: '/r/widgets/workflows/dev', route: '/r/:repo/workflows/:id' },
+    )
+    const sw = await screen.findByRole('switch', { name: /Check blocking findings before a fix round/ })
+    expect(sw).toBeChecked()
+    await user.click(sw)
+    expect(store.getState().graph.nodes.find((n) => n.id === id)).toMatchObject({ check_blocking_findings: false })
+    await user.click(screen.getByTestId('inspector-check-findings'))
+    expect(store.getState().graph.nodes.find((n) => n.id === id)).toMatchObject({ check_blocking_findings: true })
+  })
 })

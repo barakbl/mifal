@@ -14,6 +14,7 @@ import { DiffView } from './DiffView'
 import { useStepDetail, useStepFile } from './hooks'
 import { onDiffFocus, pendingDiffFocus } from './lib/diffFocus'
 import { availableTabs, defaultTab, reasonTitle, stepIdFromHash, type StepTab } from './lib/model'
+import { FindingsCheckView } from './FindingsCheckView'
 import { RepairView } from './RepairView'
 import { SmokeView } from './SmokeView'
 import { PlannerView, ResearchView, ReviewStepView } from './StepSections'
@@ -62,7 +63,7 @@ export const StepDetailPanel = memo(function StepDetailPanel({ ticket, seq, step
   const d0 = q.data
   // structured sections replace the raw Output tab (the same text, rendered with more context)
   const isRepair = step.node_type === 'repair'
-  const structured = step.node_type === 'research' || step.node_type === 'review' || isRepair || !!d0?.planner
+  const structured = step.node_type === 'findings_check' || step.node_type === 'research' || step.node_type === 'review' || isRepair || !!d0?.planner
   // the repair view shows its own diagnosis and script diff
   const tabs = availableTabs(step).filter((t) => !(structured && t === 'output') && !(isRepair && t === 'diff'))
   const loc = useLocation()
@@ -116,6 +117,7 @@ export const StepDetailPanel = memo(function StepDetailPanel({ ticket, seq, step
       )}
       {step.node_type === 'check' && <CheckStepInfo step={step} base={base} />}
       {isRepair && <RepairView ticket={ticket} seq={seq} step={step} diffStats={d?.diff_files ?? null} />}
+      {d?.findings_check && <FindingsCheckView report={d.findings_check} />}
       {step.node_type === 'review' && <ReviewStepView ticket={ticket} seq={seq} step={step} detail={d} />}
       {step.node_type === 'research' && <ResearchView ticket={ticket} seq={seq} step={step} items={d?.research} loading={q.isPending} />}
       {d?.planner && <PlannerView planner={d.planner} />}

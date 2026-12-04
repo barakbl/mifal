@@ -153,14 +153,14 @@ describe('VerdictView', () => {
     expect(within(screen.getByTestId('verdict-claims')).getByText('Retry is bounded: read http.py')).toBeInTheDocument()
   })
   it('shows what happened to each finding next to it, and nothing for one without an outcome', () => {
-    const outcomes = ['fixed', 'raised_again', 'open_at_delivery', 'not_reached', 'follow_up', 'ticket', 'closed'] as const
-    const labels = ['Fixed', 'Raised again', 'Open at delivery', 'Not reached', 'Follow-up', 'Ticket', 'Closed']
+    const outcomes = ['fixed', 'raised_again', 'open_at_delivery', 'not_reached', 'follow_up', 'ticket', 'closed', 'duplicate_of', 'not_confirmed'] as const
+    const labels = ['Fixed', 'Raised again', 'Open at delivery', 'Not reached', 'Follow-up', 'Ticket', 'Closed', 'Duplicate', 'Not confirmed']
     const findings = outcomes.map((outcome) => ({ ...verdict.findings[0], summary: `finding ${outcome}`, outcome }))
     renderWithProviders(<VerdictView verdict={{ ...verdict, findings: [...findings, { ...verdict.findings[1], outcome: null }] }} />)
     const chips = screen.getAllByTestId('finding-outcome')
     expect(chips.map((c) => c.textContent)).toEqual(labels)
     expect(within(screen.getAllByTestId('finding')[0]).getByTestId('finding-outcome')).toHaveTextContent('Fixed')
-    expect(within(screen.getAllByTestId('finding')[7]).queryByTestId('finding-outcome')).not.toBeInTheDocument()
+    expect(within(screen.getAllByTestId('finding')[9]).queryByTestId('finding-outcome')).not.toBeInTheDocument()
   })
   it('handles an approval without findings', () => {
     renderWithProviders(<VerdictView verdict={{ verdict: 'approve', summary: 'LGTM', findings: [] }} />)

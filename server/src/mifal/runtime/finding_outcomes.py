@@ -29,7 +29,7 @@ from sqlmodel import Session, col, select
 from ..db import FindingRow, FollowUp, utcnow
 from ..schemas import RunRecord, StepRecord
 from . import states
-from .paths import DIFF_PATCH, VERDICT_JSON, RuntimePaths
+from .paths import DIFF_PATCH, FINDINGS_JSON, VERDICT_JSON, RuntimePaths
 
 log = logging.getLogger("mifal.finding_outcomes")
 
@@ -152,9 +152,38 @@ def compute(
                     "node_id": step.node_id, "reviewer": step.node_name, "ordinal": ordinal, "severity": severity,
                     "summary": summary, "file": str(f.get("file") or "") or None,
                     "line": line if isinstance(line, int) else None, "outcome": outcome,
-                    "follow_up_id": follow_up_id, "workflow_id": record.workflow_id,
+                    "follow_up_id": follow_up_id, "workflow_id": record.workflow_id, "duplicate_of": None,
                 })
+    _apply_join_decisions(record, paths, steps, rows)
     return rows
+
+
+def _apply_join_decisions(record: RunRecord, paths: RuntimePaths, steps: list[StepRecord], rows: list[dict[str, Any]]) -> None:
+    """What a failed join decided (its `findings.json`): a finding merged into another gets outcome `duplicate_of`,
+    one the checker did not confirm gets `not_confirmed`. Blocking and should-fix findings only; runs without the
+    file keep their computed outcomes."""
+    by_key = {(r["step_id"], r["ordinal"]): r for r in rows}
+    for s in steps:
+        if s.node_type != "join":
+            continue
+        raw = _read_text(paths.step_dir(record.ticket, record.seq, s.id) / FINDINGS_JSON)
+        try:
+            groups = json.loads(raw).get("groups") if raw else None
+        except (ValueError, AttributeError):
+            groups = None
+        for g in groups if isinstance(groups, list) else []:
+            members = [tuple(m) for m in g.get("members") or [] if isinstance(m, list) and len(m) == 2]
+            if not members:
+                continue
+            check = (g.get("finding") or {}).get("check") or {}
+            primary = by_key.get(members[0])  # type: ignore[arg-type]
+            if primary is not None and check.get("status") == "not_confirmed" and primary["severity"] != "nice_to_have":
+                primary["outcome"] = "not_confirmed"
+            for m in members[1:]:
+                row = by_key.get(m)  # type: ignore[arg-type]
+                if row is not None and row["severity"] != "nice_to_have":
+                    row["outcome"] = "duplicate_of"
+                    row["duplicate_of"] = f"{members[0][0]}:{members[0][1]}"
 
 
 def _follow_up_map(session: Session, record: RunRecord) -> dict[tuple[str, str], tuple[int, str]]:

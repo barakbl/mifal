@@ -6,7 +6,7 @@ One module per feature; import every name from `mifal.schemas`, not the submodul
 from .agents import (
     AgentDetail, AgentSummary, CLAUDE_MD_SECTIONS, EnvVarNote, ExplorerOutput, Finding,
     KnowledgeDestination, LEARNING_KINDS, LEARNING_TRIGGERS, LearningDraft, LearningKind, LearningTrigger, MAX_PLANNER_QUESTIONS, MemoryType,
-    Overlap, OverlapKind, PlannerNext, PlannerOutput, RepairFix, RepairOutput, ResearchFinding,
+    Overlap, OverlapKind, PlannerNext, PlannerOutput, CheckStatus, FindingCheck, FindingCheckAnswer, FindingsCheckGroup, FindingsCheckOutput, FindingsCheckReport, RepairFix, RepairOutput, ResearchFinding,
     ResearchItem, ResearchSource, RetroLearning, RetroOutput, Risk, ToggleDecision, VerdictOutput,
 )
 from .attention import (
@@ -167,6 +167,7 @@ __all__ = [
     "ProdSetupSettings", "ProdStatus", "ProdVerifyMode", "ProdVerifyModeBody", "ProdVerifyNode",
     "ProdVerifySettings", "ProfileStatus", "PublishRequest", "PutSkillRulesRequest",
     "REPO_ID_PATTERN", "REPO_ID_RE", "RESEARCH_DEFAULT_MODEL", "ROLE_OUTCOMES", "RepairFix",
+    "CheckStatus", "FindingCheck", "FindingCheckAnswer", "FindingsCheckGroup", "FindingsCheckOutput", "FindingsCheckReport",
     "RepairOutput", "RepairRecord", "ReplacedPr", "RepoConflict", "RepoCounts", "RepoId",
     "RepoList", "RepoProfile", "RepoProfileView", "RepoSettings", "RepoSettingsView", "Weekday", "RepoState",
     "RepoSummary", "ResearchAgentRecord", "ResearchFinding", "ResearchItem", "ResearchNode",

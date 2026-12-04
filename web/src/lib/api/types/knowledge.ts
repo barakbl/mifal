@@ -6,7 +6,7 @@ import type { NodeType } from './workflow'
 
 export type CheckKind = 'test' | 'lint' | 'typecheck' | 'build'
 export const CHECK_KINDS: CheckKind[] = ['test', 'lint', 'typecheck', 'build']
-export type StepNodeType = NodeType | 'repair'
+export type StepNodeType = NodeType | 'repair' | 'findings_check'
 /** synthetic target of setup (install) problems */
 export const SETUP_TARGET = '__setup__'
 export type FailureCategory = 'code' | 'environment'

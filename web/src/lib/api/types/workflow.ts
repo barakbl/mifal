@@ -33,6 +33,7 @@ export const ROLE_OUTCOMES: Record<AgentRole, Outcome[]> = {
   /** phase 6: synthetic steps only, never on a node */
   repairer: ['done'],
   retro: ['done'],
+  checker: ['done'],
   librarian: ['done'],
   orchestrator: ['done'],
 }
@@ -82,6 +83,8 @@ export interface JoinNode extends BaseNode {
   type: 'join'
   /** issue #213: keep approvals across fix rounds and take one fix round when nothing is blocking (absent = on) */
   lean_review_rounds?: boolean
+  /** issue #252: one read-only step checks each blocking finding before a fix round (absent = on) */
+  check_blocking_findings?: boolean
 }
 export interface EndNode extends BaseNode {
   type: 'end'

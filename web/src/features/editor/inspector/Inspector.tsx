@@ -680,22 +680,38 @@ function ProdVerifyFields({ node, patch, idPrefix }: {
   )
 }
 
-function JoinSettings({ node, patch, idPrefix }: { node: Extract<WorkflowNode, { type: 'join' }>; patch: (p: { lean_review_rounds?: boolean }) => void; idPrefix: string }) {
+function JoinSettings({ node, patch, idPrefix }: { node: Extract<WorkflowNode, { type: 'join' }>; patch: (p: { lean_review_rounds?: boolean; check_blocking_findings?: boolean }) => void; idPrefix: string }) {
   const { readOnly } = useView()
   return (
-    <div className="flex items-start gap-3 rounded-lg border bg-card p-3">
-      <div className="min-w-0 flex-1">
-        <label id={`${idPrefix}-lean-label`} className="text-sm font-medium">Keep approvals, one fix round</label>
-        <p className="mt-0.5 text-xs text-muted-foreground">In a fix round only reviewers that asked for changes run again, and a round with no blocking finding is fixed once, then delivered.</p>
+    <div className="grid gap-2">
+      <div className="flex items-start gap-3 rounded-lg border bg-card p-3">
+        <div className="min-w-0 flex-1">
+          <label id={`${idPrefix}-lean-label`} className="text-sm font-medium">Keep approvals, one fix round</label>
+          <p className="mt-0.5 text-xs text-muted-foreground">In a fix round only reviewers that asked for changes run again, and a round with no blocking finding is fixed once, then delivered.</p>
+        </div>
+        <Switch
+          data-testid="inspector-lean-review-rounds"
+          aria-labelledby={`${idPrefix}-lean-label`}
+          checked={node.lean_review_rounds ?? true}
+          disabled={readOnly}
+          onCheckedChange={(v) => patch({ lean_review_rounds: v })}
+          className="mt-0.5"
+        />
       </div>
-      <Switch
-        data-testid="inspector-lean-review-rounds"
-        aria-labelledby={`${idPrefix}-lean-label`}
-        checked={node.lean_review_rounds ?? true}
-        disabled={readOnly}
-        onCheckedChange={(v) => patch({ lean_review_rounds: v })}
-        className="mt-0.5"
-      />
+      <div className="flex items-start gap-3 rounded-lg border bg-card p-3">
+        <div className="min-w-0 flex-1">
+          <label id={`${idPrefix}-check-label`} className="text-sm font-medium">Check blocking findings before a fix round</label>
+          <p className="mt-0.5 text-xs text-muted-foreground">One short read-only step checks each blocking finding against the code. A finding it cannot confirm is not sent to the Coder. Duplicate findings are always merged.</p>
+        </div>
+        <Switch
+          data-testid="inspector-check-findings"
+          aria-labelledby={`${idPrefix}-check-label`}
+          checked={node.check_blocking_findings ?? true}
+          disabled={readOnly}
+          onCheckedChange={(v) => patch({ check_blocking_findings: v })}
+          className="mt-0.5"
+        />
+      </div>
     </div>
   )
 }

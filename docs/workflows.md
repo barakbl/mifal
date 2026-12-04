@@ -231,6 +231,17 @@ as approved; it runs again when the fix touched a file under its own `paths`), a
 finding gets one fix round and then delivers with the open should-fix items listed on the PR. A blocking finding keeps
 the retry loop. Off, the loop is as before: every reviewer runs every round. See `docs/phase2.md` (§ join).
 
+## Join setting: check blocking findings (`check_blocking_findings`, issue #252)
+
+A join node has a second setting, `check_blocking_findings` (default `true`, also for workflow files saved without it;
+the switch "Check blocking findings before a fix round" on the join's panel). When a join fails with at least one
+blocking finding, one read-only agent step, "Check findings" (role `checker`; tools Read, Grep, Glob; small turn,
+time and cost caps), reads the code and answers `confirmed`, `not_confirmed` (with a reason and the paths it looked at)
+or `unclear` for each blocking finding. A `not_confirmed` finding is not sent to the Coder and does not count as
+blocking; it stays on the run page, in the check step's detail, as "Not confirmed: <reason>". Off, the step does not
+run. Merging duplicate findings from different reviewers is not part of this setting: it is always on. See
+`docs/phase2.md` (§ join).
+
 ## Run an agent node only when some paths change (`paths`, issue #25)
 
 An agent node may set `paths: ["web/**"]` (optional list of git pathspec globs; the editor's node panel calls it "Run
