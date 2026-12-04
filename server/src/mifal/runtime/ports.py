@@ -137,6 +137,15 @@ class GhCheck(BaseModel):
     completed_at: str = ""  # ISO time the run finished (or the status last changed); "" while it is pending or unknown
 
 
+class GhWorkflowRun(BaseModel):
+    """One finished run of a workflow file (the nightly flake hunt)."""
+
+    id: int
+    head_sha: str
+    url: str = ""
+    conclusion: str = ""  # success | failure | cancelled | ...
+
+
 class GhReview(BaseModel):
     id: int
     author: str | None = None
@@ -272,6 +281,11 @@ class GitHub(Protocol):
         the newest `limit` runs); None when none does (the test map, docs/ci.md)."""
         ...
 
+    def list_workflow_runs(self, workflow: str, limit: int = 5) -> list[GhWorkflowRun]:
+        """The newest finished runs of the workflow file `workflow` (e.g. `flake-hunt.yml`), newest first, whatever the
+        event or branch (the nightly flake hunt, docs/flaky-tests.md)."""
+        ...
+
     def failed_job_log(self, run_id: int) -> str:
         """The log of the run's failed jobs, joined; "" when there is none."""
         ...
@@ -324,6 +338,7 @@ class FakeGitHubState(BaseModel):
     checks: dict[str, list[GhCheck]] = Field(default_factory=dict)  # head sha -> CI checks
     run_reports: dict[str, str] = Field(default_factory=dict)  # "<run id>/<artifact>" -> report text
     branch_reports: dict[str, tuple[str, str]] = Field(default_factory=dict)  # "<branch>/<artifact>" -> (sha, text)
+    workflow_runs: dict[str, list[GhWorkflowRun]] = Field(default_factory=dict)  # workflow file -> finished runs, newest first
     run_logs: dict[str, str] = Field(default_factory=dict)  # str(run id) -> failed jobs' log
     reruns: list[int] = Field(default_factory=list)  # run ids passed to rerun_failed_jobs
     rerun_error: str | None = None  # the next rerun_failed_jobs raises GitHubError(this), once

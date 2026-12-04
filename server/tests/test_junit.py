@@ -47,3 +47,20 @@ def test_file_of_and_excerpt():
     assert junit.file_of("src/a.test.ts > does it") == "src/a.test.ts"
     out = junit.excerpt("x" * 5000 + "end")
     assert len(out.encode()) <= junit.EXCERPT_CAP and out.endswith("end")
+
+
+def test_the_retried_attempt_text_keeps_the_last_attempt_and_its_tail_and_skips_bad_lines():
+    import json
+
+    lines = [
+        json.dumps({"nodeid": "tests/a.py::t", "when": "call", "longrepr": "first"}),
+        "not json",
+        json.dumps({"nodeid": "tests/a.py::t", "when": "call", "longrepr": "\x1b[31mred\x1b[0m " + "x" * 5000 + "END"}),
+        json.dumps({"nodeid": "tests/a.py::empty", "when": "call", "longrepr": "  "}),
+        json.dumps(["list"]),
+        json.dumps({"nodeid": 1, "longrepr": "x"}),
+    ]
+    out = junit.parse_rerun_text("\n".join(lines))
+    assert list(out) == ["tests/a.py::t"]
+    assert len(out["tests/a.py::t"]) == 4000 and out["tests/a.py::t"].endswith("END")
+    assert junit.parse_rerun_text(None) == {} and junit.parse_rerun_text(b"") == {}

@@ -113,3 +113,22 @@ describe('QuarantineBanner', () => {
     expect(screen.queryByTestId('quarantine-banner')).toBeNull()
   })
 })
+
+describe('FlakeBudgetBanner', () => {
+  const renderWith = (budget: { pushes: number; retried: number; share: number; active: number; banner: boolean }) =>
+    renderApp(<BoardBanners runtime={RUNTIME} flakeBudget={budget} />, { path: '/r/widgets/w/default', route: '/r/:repo/w/:workflow' })
+
+  it('says how many main pushes needed a retry and how many tests are active, and links to the registry', async () => {
+    renderWith({ pushes: 40, retried: 3, share: 0.075, active: 6, banner: true })
+    const banner = await screen.findByTestId('flake-budget-banner')
+    expect(banner).toHaveTextContent('7.5% of main pushes in 7 days needed a retry')
+    expect(banner).toHaveTextContent('6 active tests')
+    expect(screen.getByRole('link', { name: 'Flaky tests' })).toHaveAttribute('href', '/r/widgets/logs')
+  })
+
+  it('shows nothing inside the budget', async () => {
+    renderWith({ pushes: 40, retried: 0, share: 0, active: 1, banner: false })
+    await screen.findByTestId('verify-banner')
+    expect(screen.queryByTestId('flake-budget-banner')).toBeNull()
+  })
+})

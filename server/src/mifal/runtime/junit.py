@@ -128,3 +128,28 @@ def parse_times(xml: str | bytes) -> list[CaseTime]:
             seconds = 0.0
         times[tid] = seconds if seconds == seconds else 0.0  # NaN -> 0; dict keeps first-seen order
     return [CaseTime(t, s) for t, s in times.items()]
+
+
+RERUN_TEXT_CAP = 4000
+
+
+def parse_rerun_text(text: str | bytes | None) -> dict[str, str]:
+    """The failure text of the retried attempts, from the `rerun-text.jsonl` file `tests/conftest.py` writes next to the
+    JUnit report: one `{nodeid, when, longrepr}` object per line. Per test id the last attempt's text, cut to its last
+    4,000 characters. A line that is not such an object is skipped."""
+    import json
+
+    if isinstance(text, bytes):
+        text = text.decode("utf-8", errors="replace")
+    out: dict[str, str] = {}
+    for line in (text or "").splitlines():
+        try:
+            obj = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(obj, dict) or not isinstance(obj.get("nodeid"), str) or not isinstance(obj.get("longrepr"), str):
+            continue
+        body = _ANSI.sub("", obj["longrepr"]).strip()
+        if body:
+            out[obj["nodeid"]] = body[-RERUN_TEXT_CAP:]
+    return out

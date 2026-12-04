@@ -12,6 +12,7 @@ commit. mifal reads that result to pause merging while `main` is red (`docs/merg
 | `changes` | which of `server/` and `web/` a pull request touches (`git diff` against the base). A change to `ci.yml` or `scripts/` counts as both; anything but a pull request runs everything | |
 | `server (1)`..`server (4)` | one fourth of the server test files each (`pytest --shard I/N`, `-n auto`, one in-job retry, `-m "not quarantine"`); artifact `server-junit-shard-I-a<attempt>` (the attempt is in the name so a rerun of the failed jobs keeps the failing report) Shard 1 also checks that every test is in exactly one shard (`scripts/check_shards.py`) and runs the quarantined tests as a non-blocking step (artifact `quarantine-junit`). Skipped when no `server/**` file changed; then the quarantine step is skipped too and no `quarantine-junit` is uploaded | `cd server && env -u MIFAL_BIND_HOST uv run pytest -q -n auto --shard 2/4` (omit `--shard` for everything) |
 | `web (1)`, `web (2)` | vitest, half of the test files each (`--shard=I/2`). Skipped when no `web/**` file changed | `cd web && npm test` |
+| `stability` | pull requests only: each added or changed `server/tests/test_*.py` runs 10 times with `--reruns 0` and once with `-p chaos --chaos-delay 0.3` (`scripts/stability.py`); artifact `stability-report`. `continue-on-error`, not in `test`'s `needs`, so it never blocks. mifal comments once per head when a test fails (`docs/flaky-tests.md`) | `cd server && python3 ../scripts/stability.py --runner "uv run pytest" --base origin/main` |
 | `test` | the aggregate, always runs: merges the shard reports into the one artifact `server-junit` (`scripts/merge_junit.py`; retried cases are kept, and of an older attempt of a shard only its failed cases) and fails when any job it needs failed or was cancelled. A job skipped by a path filter passes | |
 
 Shards split the test **files** by a stable hash of the file name (`server/tests/shard.py`), so no durations file has
@@ -260,3 +261,14 @@ The merge stage runs up to 40 targeted test files on the Mac after each rebase (
 stage skips the local Tests and Fix after rebase steps, pushes the rebased head and waits for the required checks on it.
 Red CI after such a rebase is rerun once (flakes) and then goes back to the Coder with the failing tests and the base
 commits that came in (docs/merge-stage.md, "Red CI"). Use it when CI runs the whole suite on every push.
+
+## Nightly flake hunt and making the stability job required
+
+`.github/workflows/flake-hunt.yml` (schedule and `workflow_dispatch` only) runs the suite three times without retries;
+see `docs/flaky-tests.md`. Server tests also upload `server-rerun-text-shard-N` (merged by `test` into `server-rerun-text`): the failure
+text of the retried attempts.
+
+**Making `stability` required.** It starts non-required. After a week in which it reported nothing for a test that was
+actually stable (read the PR comments `mifal:stability`), add it to the `needs` of the `test` job in `ci.yml` and remove
+its `continue-on-error`; nothing else changes, because `test` is the required check. Keep its `if`: a skipped job passes
+the gate.

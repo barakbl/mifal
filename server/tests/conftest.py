@@ -57,6 +57,10 @@ from mifal.initialize import seed_repo
 from shard import parse_shard, shard_of
 
 
+#: the retried-attempt text and the leak check (tests/flakeguard.py; docs/flaky-tests.md)
+pytest_plugins = ["flakeguard"]
+
+
 def _remove_scratch() -> None:
     for path in _SCRATCH:
         shutil.rmtree(path, ignore_errors=True)

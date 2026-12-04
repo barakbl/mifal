@@ -82,6 +82,12 @@ function Stage({ ticket, seq, stage, testsProgress }: { ticket: string; seq: num
           {stage.test_time.slow.length > 0 && <> · new slow tests: <span className="font-mono">{stage.test_time.slow.join(', ')}</span></>}
         </p>
       )}
+      {stage.stability && stage.stability.tests.length > 0 && (
+        <p data-testid="merge-stability" className="mt-1.5 text-xs text-status-warn-text break-words">
+          <span className="font-medium">Not stable</span>
+          {' '}(failed when run {stage.stability.runs} times without a retry; the merge is not blocked): <span className="font-mono">{stage.stability.tests.join(', ')}</span>
+        </p>
+      )}
       {stage.status === 'failed' && stage.summary && <p data-testid="merge-summary" className="mt-1.5 text-xs font-medium text-status-fail-text break-words">{stage.summary}</p>}
       {stage.status === 'failed' && stage.detail && (
         <pre data-testid="merge-detail" className="mt-1.5 max-h-60 overflow-auto rounded-md bg-status-fail/8 p-2 font-mono text-xs whitespace-pre-wrap break-words text-status-fail-text">{stage.detail}</pre>

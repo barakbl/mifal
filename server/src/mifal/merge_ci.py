@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 
-from . import flaky, merge_store, quarantine_edit, test_time
+from . import flaky, merge_store, quarantine_edit, stability, test_time
 from . import merge_manager as mm
 from .runtime import junit, targeted_tests
 from .runtime.ports import GhCheck, GhPr, GitError, GitHubError
@@ -33,6 +33,8 @@ log = logging.getLogger("mifal.merge")
 
 TEST_REPORT = "server-junit"  # the CI artifacts (.github/workflows/ci.yml)
 QUARANTINE_REPORT = "quarantine-junit"
+STABILITY_REPORT = "stability-report"  # the stability job of a pull request (scripts/stability.py)
+RERUN_TEXT = "server-rerun-text"  # the failure text of the retried attempts (tests/conftest.py)
 RERUN_LIMIT = 1  # per PR head
 FEEDBACK_LIMIT = 1
 _RUN_ID = re.compile(r"/actions/runs/(\d+)")
@@ -120,6 +122,12 @@ class CiRecovery:
                     results = junit.parse_junit(report)
                 except ValueError as exc:
                     log.warning("merge: the JUnit report of run %s is unreadable: %s", scan.run_id, exc)
+            retried: dict[str, str] = {}
+            if results is not None and any(r.flaky for r in results):
+                try:
+                    retried = junit.parse_rerun_text(await asyncio.to_thread(self.hub.run_report, scan.run_id, RERUN_TEXT))
+                except Exception:  # noqa: BLE001 - the text is a bonus: a flake is recorded without it
+                    log.exception("merge: could not read the retried-attempt text of run %s", scan.run_id)
             if results is not None:
                 scan.source = "junit"
                 for r in results:
@@ -145,9 +153,11 @@ class CiRecovery:
                 st["failed"] = failed_now
             _save_state(self.engine, self.number, st)
             for test_id, source, both in flakes:
-                await self._flake(test_id, head, scan.run_url, source, both, str((st.get("excerpts") or {}).get(test_id, "")))
+                text_of = str((st.get("excerpts") or {}).get(test_id, "")) or retried.get(test_id, "")
+                await self._flake(test_id, head, scan.run_url, source, both, text_of)
             await self._quarantine_results(scan.run_id, head)
             await self._test_time(head, report)
+            await self._stability(scan.run_id, head)
         except GitHubError as exc:
             log.warning("merge: could not read the CI report of %s: %s", head[:7], exc)
         except Exception:  # noqa: BLE001 - the registry must never turn a red or green run into a crashed stage
@@ -179,6 +189,24 @@ class CiRecovery:
         except Exception:  # noqa: BLE001 - the test-time warning never fails or blocks the stage
             log.exception("merge: could not compare the test times of %s", head[:7])
 
+    async def _stability(self, run_id: int, head: str) -> None:
+        """The stability job's report: a changed test that failed in any of its repeated runs. One comment per head and
+        `stage.stability` for the run page. A warning only; never raises."""
+        try:
+            raw = await asyncio.to_thread(self.hub.run_report, run_id, STABILITY_REPORT)
+            report = stability.parse(raw)
+            if report is None or not report.unstable:
+                return
+            self.s.stability = stability.summary(report)
+            st = _state(self.engine, self.number, head)
+            if st.get("warned_stability"):
+                return
+            st["warned_stability"] = True
+            _save_state(self.engine, self.number, st)  # before the comment: a failed post is not retried into a duplicate
+            await self._comment(self.s.req.pr, stability.comment_body(report, head))
+        except Exception:  # noqa: BLE001 - the stability warning never fails or blocks the stage
+            log.exception("merge: could not read the stability report of %s", head[:7])
+
     async def _quarantine_results(self, run_id: int, head: str) -> None:
         """The quarantine step's report (shard 1 of the `server` job) feeds the streak of each quarantined test (20 passes: ready to leave)."""
         if not await asyncio.to_thread(flaky.quarantined_ids, self.engine):
@@ -203,7 +231,7 @@ class CiRecovery:
         test_id = flaky.clean_id(test_id)
         rec = await asyncio.to_thread(
             flaky.record_flake, self.engine, test_id, pr=self.s.req.pr, head=head, run_url=run_url, source=source,
-            both_attempts_failed=both)
+            both_attempts_failed=both, excerpt=excerpt)
         if not rec.added:
             return
         if rec.new:
@@ -211,7 +239,8 @@ class CiRecovery:
         if await asyncio.to_thread(flaky.claim_fix_ticket, self.engine, test_id):
             await self._open_fix_ticket(test_id, excerpt)
         elif rec.row.fix_ticket and not rec.new:
-            await self._comment(rec.row.fix_ticket, f"`{test_id}` flaked again ({source}) on PR #{self.s.req.pr}, "
+            where = f"on PR #{self.s.req.pr}, " if self.s.req.pr else "on main, "
+            await self._comment(rec.row.fix_ticket, f"`{test_id}` flaked again ({source}) {where}"
                                                     f"`{head[:7]}`" + (f": {run_url}" if run_url else "") + ".")
         fresh = await asyncio.to_thread(flaky.get, self.engine, test_id)
         if fresh is not None and flaky.quarantine_due(fresh):

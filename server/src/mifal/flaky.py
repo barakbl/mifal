@@ -20,6 +20,7 @@ DEADLINE = timedelta(days=7)  # a test may stay quarantined this long before the
 FLAKES_FOR_TICKET = 2
 RELEASE_PASSES = 20  # quarantine runs in a row that pass: ready to leave quarantine
 MAX_OCCURRENCES = 10
+EXCERPT_CAP = 4000  # the failure text kept on one occurrence
 def clean_id(test_id: str) -> str:
     """A test id comes from a CI report: no backticks or line breaks (they would break out of the markdown), capped."""
     return " ".join(test_id.replace("`", "'").split())[:300]
@@ -65,7 +66,7 @@ class Recorded:
 
 def record_flake(
     engine: Engine, test_id: str, *, pr: int | None, head: str, run_url: str, source: str,
-    both_attempts_failed: bool = False, now: datetime | None = None, run: str = "", step: str = "", how: str = "",
+    both_attempts_failed: bool = False, now: datetime | None = None, run: str = "", step: str = "", how: str = "", excerpt: str = "",
 ) -> Recorded:
     """Record that `test_id` failed and then passed on `head` (the commit). Idempotent per (head, source). `source`: `retry`
     (the in-job retry), `rerun` (a whole-job rerun of the same head) or `quarantine-job` from CI; `check` (a local test
@@ -84,7 +85,8 @@ def record_flake(
             return Recorded(row, added=False, new=False)
         occ.append({"pr": pr, "head": head, "run_url": run_url, "date": now.isoformat(), "source": source,
                     "both_attempts_failed": both_attempts_failed, "run": run, "step": step,
-                    "how": how or source})
+                    "how": how or source,
+                    "excerpt": excerpt[-EXCERPT_CAP:]})
         row.occurrences_json = json.dumps(occ[-MAX_OCCURRENCES:])
         row.count += 1
         row.last_seen = now
@@ -107,7 +109,7 @@ def known_flaky(engine: Engine, test_ids: list[str], now: datetime | None = None
 
 
 SOURCE_TEXT = {"retry": "a CI retry", "rerun": "a CI rerun", "quarantine-job": "the CI quarantine job",
-               "check": "a local check", "repair": "a repair step"}
+               "check": "a local check", "repair": "a repair step", "nightly": "the nightly flake hunt"}
 
 
 def get(engine: Engine, test_id: str) -> FlakyTest | None:

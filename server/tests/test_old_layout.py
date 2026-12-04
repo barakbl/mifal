@@ -75,6 +75,7 @@ def test_hub_add_refuses_an_old_layout_and_registers_nothing(tmp_path):
     assert hub.summaries().repos == []
     assert snapshot(root / ".mifal") == before  # not seeded, not migrated
     assert not (root / ".mifal" / "mifal.db").exists()
+    asyncio.run(hub.stop())  # its worker threads end with it
 
 
 def test_a_registered_repo_with_an_old_layout_reports_it_as_its_state(tmp_path):

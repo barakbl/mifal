@@ -144,6 +144,13 @@ class MergeStageCi(BaseModel):
     triage: str = ""  # "reran the failed jobs (1 of 1)", "sent back to the Coder", "failed on tests this PR does not touch"
 
 
+class MergeStageStability(BaseModel):
+    """Changed tests that failed the PR's stability job (scripts/stability.py): the run page shows "Not stable: ..."."""
+
+    tests: list[str] = Field(default_factory=list)
+    runs: int = 0
+
+
 class MergeStageTestTime(BaseModel):
     """The test time a PR adds (#256): what the run page and the card show as "Adds 34 s of tests"."""
 
@@ -170,6 +177,7 @@ class MergeStageRecord(BaseModel):
     resolve_dirs: list[str] = Field(default_factory=list)  # `merge/resolve-<k>`, relative to the ticket directory
     ci: MergeStageCi | None = None
     test_time: MergeStageTestTime | None = None
+    stability: MergeStageStability | None = None
     waiting: bool = False  # timed out with the checks still running: the card shows Waiting for CI, not Merge failed
     cause: str | None = None  # "github": GitHub did not answer (the tick retries it once)
     summary: str | None = None  # the one-line summary of a failed stage (merge_summary.py)

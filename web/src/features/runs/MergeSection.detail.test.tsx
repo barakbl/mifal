@@ -36,4 +36,17 @@ describe('MergeSection failure text', () => {
     rerender(<QueryClientProvider client={new QueryClient()}><MergeSection ticket="7" seq={1} stages={[base as unknown as MergeStageRecord]} /></QueryClientProvider>)
     expect(screen.queryByTestId('merge-test-time')).toBeNull()
   })
+
+  it('names the changed tests that failed the stability job', () => {
+    const base = {
+      n: 1, status: 'succeeded', pr: 5, head: 'abcdef012', category: null, cost_usd: 0, started_at: null, finished_at: null,
+      run_seq: 1, steps: [], resolve_dirs: [], tokens: { input: 0, output: 0, cache_read: 0, cache_write: 0 }, detail: '',
+    }
+    const stage = { ...base, stability: { tests: ['tests/test_a.py::test_racy'], runs: 10 } } as unknown as MergeStageRecord
+    render(<QueryClientProvider client={new QueryClient()}><MergeSection ticket="7" seq={1} stages={[stage]} /></QueryClientProvider>)
+    const line = screen.getByTestId('merge-stability')
+    expect(line).toHaveTextContent('Not stable')
+    expect(line).toHaveTextContent('tests/test_a.py::test_racy')
+    expect(line).toHaveTextContent('10 times')
+  })
 })

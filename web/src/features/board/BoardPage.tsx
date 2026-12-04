@@ -422,7 +422,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
         ) : (
           <BoardCtx.Provider value={ctxValue}>
             <BoardToolbar board={board} summary={summary} onSendBack={(n) => { const c = cardsByNumber.get(n); if (c && !sendBackBlock(c)) setSendingBack(n) }} />
-            <BoardBanners runtime={board.runtime} quarantineOverdue={board.quarantine_overdue ?? 0} baseHealth={board.base_health} disk={board.disk} workflow={workflow} />
+            <BoardBanners runtime={board.runtime} quarantineOverdue={board.quarantine_overdue ?? 0} baseHealth={board.base_health} disk={board.disk} flakeBudget={board.flake_budget} workflow={workflow} />
             {board.merge_enabled && <MergeQueueStrip cards={board.cards} turnSeconds={board.merge_turn_seconds} mobile={isMobile} />}
             {board.deploys_paused && <DeploysPausedBanner />}
             {needsWorkflow ? (

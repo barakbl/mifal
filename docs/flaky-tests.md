@@ -67,8 +67,8 @@ recognised by this comparison; it counts as a base failure only if it happened t
 ### The registry
 
 The `flaky_tests` table of the repo DB (`flaky.py`): test id, first and last seen, count, state, the quarantine time, the
-fix ticket, and the last 10 occurrences (PR, head, CI run URL, date, how it was seen: `retry`, `rerun` or
-`quarantine-job` in CI; `check` or `repair` on the laptop, with the run `<ticket>/<seq>` and the step). States: `active`, `quarantined`, `fixed`. `GET /api/repos/<repo>/flaky-tests` serves it, and the
+fix ticket, and the last 10 occurrences (PR, head, CI run URL, date, the failure text, how it was seen: `retry`, `rerun` or
+`quarantine-job` in CI; `nightly` from the flake hunt; `check` or `repair` on the laptop, with the run `<ticket>/<seq>` and the step). States: `active`, `quarantined`, `fixed`. `GET /api/repos/<repo>/flaky-tests` serves it, and the
 **Flaky tests** panel on the repo's Logs page lists it: test, state, count, last seen, days in quarantine, fix ticket.
 The panel also shows **Seen in** for each test: CI, Local check or Repair. The panel is hidden while the registry is empty.
 
@@ -127,3 +127,76 @@ branch, because the fix ticket may be running and its worktree is not touched; t
 
 Per PR head: one whole-job rerun and one automatic feedback run to the Coder. The board's merge rules have a switch,
 **Fix red CI automatically** (`auto_ci_recovery`, on by default), that turns both off; recording flakes stays on.
+
+## Finding a flake before it merges
+
+The in-job retry hides most flakes (27% of CI runs held one), so a flake used to be found after it merged, by a red run.
+These pieces find it earlier. None is required, and none changes what the required `test` check says, except the per-test
+timeout and the leak check, which are part of the normal suite.
+
+### The failure text of a retried attempt
+
+The JUnit entry of a retried attempt is a bare `<testcase>`, so a test that failed and then passed left no message.
+`server/tests/flakeguard.py` (loaded by `conftest.py`) appends `{nodeid, when, longrepr}` (the last 4,000 characters) of
+every report with outcome `rerun` to `rerun-text.jsonl` next to the JUnit report (`--rerun-text FILE` overrides; no
+`--junitxml`, no file). Each `server (N)` shard uploads it as `server-rerun-text-shard-N`, `test` merges them into
+`server-rerun-text`, and the merge stage (`merge_ci.scan`, `runtime/junit.py` `parse_rerun_text`) puts the text of each retried test on its
+registry occurrence (`excerpt`). The Flaky tests panel shows it under the test, in a collapsed "Failure text".
+
+### Hunting a race: `-p chaos`
+
+`server/tests/chaos.py` is a pytest plugin that makes timing worse on purpose: with `--chaos-delay S` it sleeps a random
+0..S seconds before a started thread begins to run and at one event-loop turn in twenty. A test that depends on "that
+thread is surely done by now" breaks the way a loaded CI runner breaks it. The header prints the seed; `--chaos-seed N`
+replays the delays. Off (the default) it does nothing.
+
+```
+cd server && PYTHONPATH=tests uv run pytest -p chaos --chaos-delay 0.3 tests/test_x.py
+```
+
+`PYTHONPATH=tests` is needed because `-p` loads the plugin before pytest puts `tests/` on the path. It works with
+`-n auto`. A thread whose class overrides `run` is not delayed.
+
+### Nightly flake hunt
+
+`.github/workflows/flake-hunt.yml` runs on a schedule (02:17 UTC) and by hand (`workflow_dispatch`), never for a pull
+request, so it cannot fail one. The whole suite runs three times with `--reruns 0`: plain, with `-p chaos --chaos-delay 0.3`, and in
+random order (`-p randomly`, `pytest-randomly`; the seed is printed in the log: rerun with `-p randomly --randomly-seed=N`).
+The normal runs keep random order off (`addopts = -p no:randomly`). Artifacts: `flake-hunt-plain`, `flake-hunt-chaos`,
+`flake-hunt-random` (the JUnit reports) and `flake-hunt-rerun-text-<mode>` (empty with no retries).
+
+mifal reads each finished run (`flake_hunt.py`, from the merge loop, at most every 30 minutes): every test that failed in a
+pass becomes an occurrence with `source: "nightly"` and its failure text (`[chaos] ...`), and counts towards the fix ticket
+like a retry in a PR. A test that is red on every pass is more likely a broken test than a flake; it is also red on `main`.
+
+### Stability of changed tests on a PR
+
+The `stability` job of `ci.yml` (pull requests only, `continue-on-error`, not in the `test` gate) runs every added or
+changed `server/tests/test_*.py` 10 times with `--reruns 0` and once with the chaos delay (`scripts/stability.py`) and
+uploads `stability-report`. When a test failed in any run, mifal posts one comment per PR head (`<!-- mifal:stability:... -->`,
+like the test-time warning) and the run's Merge section shows "Not stable: ...". The merge is not blocked. When the job has been quiet
+for a week, make it required: `docs/ci.md`, "Making the stability job required".
+
+### No leaks between tests, and a timeout
+
+- An autouse fixture and a teardown hook (`flakeguard.py`) fail a test that leaves an `asyncio` task, or a thread named
+  `mifal-*` / `run-*`, running, with its name. The check runs after the test's own fixtures are torn down; a thread that is
+  stopping gets 2 s. `@pytest.mark.leaks_ok` opts a test out.
+- `pytest-timeout`: a test that runs over 120 s fails with the stack of every thread (the `signal` method; `thread` would
+  kill the xdist worker). `@pytest.mark.timeout(N)` raises the limit of the rare test that needs more. Before, a hung test ended the whole check
+  ("Timed out after 600s", "Check printed no valid JSON result").
+- `ResourceWarning` for an unclosed SQLite connection is not an error yet: the unclosed connections that remain are listed in
+  the ticket (#384) and `filterwarnings = error::ResourceWarning` goes in once they are fixed.
+
+### Flake budget
+
+The board shows a banner above 2% or above 5 tests: the share of `main` pushes in the last 7 days whose CI run held a retried
+test (counted once per push from the `server-junit` report that `base_health.record_test_times` already reads,
+`flake_budget.py`), and the number of active flaky tests (a flake in the last 7 days, not quarantined or fixed). The banner links
+to the Flaky tests panel.
+
+### Rules for new tests
+
+No `time.sleep` to wait for something, no assertion on elapsed seconds outside `perf`/`timing`, no hand-written run under a
+live runtime (use `run_to_idle`), a fake clock for anything timed, no task or thread left running. They are in `CLAUDE.md`, in the
+Coder's rules and in the reviewer's brief (`seeds/agents`).
