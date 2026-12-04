@@ -5,7 +5,7 @@ The board's Merge button (and the minute tick) only start it, `merge_manager.run
 1. **Rebase** when the PR conflicts or is behind: `git rebase origin/<base>` in the task's worktree. While files are
    conflicted the Coder resolves them (a few rounds); if it cannot, the rebase is aborted and the stage fails.
 2. **Tests**, only after a rebase: the PR's own test files, the ones the base commits brought, and the direct importers of
-   conflicted or shared files (`targeted_tests.select_after_rebase`, at most 40), not the whole suite. A failure fails the stage and blocks the merge. When the rebase brought new commits from the base, the
+   conflicted or shared files (`targeted_tests.select_after_rebase`, at most 20), not the whole suite. A failure fails the stage and blocks the merge. When the rebase brought new commits from the base, the
    Coder first gets up to `MAX_TEST_FIX_ROUNDS` rounds to fix it (the merged code wins; the review mark is withdrawn).
 3. **Push** the rebased branch with `--force-with-lease`. The review mark moves to the new head when it held on the old.
 4. **Checks and merge**: waits until the PR is mergeable on GitHub (its required checks passed on the head commit),

@@ -64,8 +64,8 @@ covers the PR and the merge. The stage lives in `server/src/mifal/merge_stage.py
       commits: the tests that import it **directly** (one level, no transitive closure) and the test file with the
       matching name (`foo.py` and `test_foo.py`, `foo.ts` and `foo.test.ts`).
 
-   At most 40 files: everything from rules 1 and 2, then rule 3 in name order up to 40. When rule 3 is cut the step says
-   "Ran 40 of 63 mapped test files; CI runs the rest". The step's text gives the count per rule ("12 test file(s): 3 from
+   At most 20 files: everything from rules 1 and 2, then rule 3 in name order up to 20. When rule 3 is cut the step says
+   "Ran 20 of 63 mapped test files; CI runs the rest". The step's text gives the count per rule ("12 test file(s): 3 from
    this PR's own tests, 8 from the base commits, 1 mapped from conflicted or shared files"). If nothing is selected the
    step is skipped with "No test files changed or mapped; CI decides". The selection runs the repo profile's `test`
    command narrowed to those files (pytest, vitest, jest or `npm test`, per `cd` part of the command); if the command

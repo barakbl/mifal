@@ -202,7 +202,7 @@ the whole suite, as before) or `near_change`. GitHub CI runs the full suite befo
 **Run tests** step runs only what the change can affect, and says so in its summary (also on the run page and in the PR's
 `## Checks` table): "Ran 23 test files near the change; CI runs the full suite".
 
-- **Selection** (`targeted_tests.select_near_change`), from `MIFAL_CHANGED_FILES` (committed or not), at most 40 files:
+- **Selection** (`targeted_tests.select_near_change`), from `MIFAL_CHANGED_FILES` (committed or not), at most 20 files:
   the test files the change adds or edits, and the test files that failed in the previous attempt of this check in the run
   (always kept), then for each changed source file the tests that import it directly (one level) and the tests with the
   matching name (fills the rest, in name order).
