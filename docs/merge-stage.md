@@ -230,8 +230,8 @@ steps use the same wording; the comment names the PR that moved main.
   latest line (`BoardCard.merge_detail`), for example the failed test output.
 - A failed stage also comments on the issue ("mifal could not merge PR #N ... Resolve it by hand, then press Retry merge on the card (or Start merging) on the
   board"). That comment is the notification.
-- The stage record per task is in the `settings` table (`merge_stage`: status, PR head, steps, detail, category, cost,
-  and `n`). It is only the board's **latest stage** view: a retry overwrites it.
+- The stage record per task is in the `merge_stages` table (see "Where the merge state lives"): status, PR head, steps,
+  detail, category, cost and `n`. The board shows the task's **latest stage**; every stage keeps its row.
   A stage that was running when the server stopped is marked failed on the next start (`interrupt_stages`), with `category: "error"` and `cause: "restart"`.
   The minute tick retries such a stage **once per PR head** (`auto_retried_head`); the new stage's first step is
   "Retry after restart". A second interruption on the same head waits for a person (Retry merge on the card). Start-up
@@ -462,7 +462,43 @@ medium threshold above the high one).
   so the rebased commit is the verified one. Before merging, the merge manager compares the PR head with the run's
   `verified_sha`. A different head is not merged: the stage ends as `sha_mismatch` ("Commit mismatch", red on the card)
   with the detail "PR head X does not match the verified commit Y; manual intervention needed." One comment on the
-  issue asks a person to re-run the task or merge by hand (once per head commit, `merge_sha_notified`); the stage adds
+  issue asks a person to re-run the task or merge by hand (once per head commit, the `merge_notices` table); the stage adds
   no second comment. The failed merge is the refusal plus that comment; mifal posts no commit status to GitHub. The
   merge call also sends the head as `sha`, so GitHub refuses (HTTP 409, reported the same way) if the head moves during
   the merge. Runs from before this field have no `verified_sha` and merge as before.
+
+## Where the merge state lives
+
+The merge state is in the repo database, in tables keyed by ticket, run and commit (`server/src/mifal/merge_store.py`
+is the only module that reads or writes them). Each write is one row, so two stages writing at the same time do not
+lose each other's rows.
+
+| Table | Key | What |
+|---|---|---|
+| `merge_marks` | ticket, run, PR, head commit | The person's review mark, who and when. A mark on commit A does not hold on commit B. A clean rebase moves the mark to the new head; a rebase where the Coder resolved conflicts withdraws it. |
+| `merge_stages` | ticket, `n` | One row per merge stage, kept as history: run, PR, head, status, category, cause, summary, detail, start and end, the file `merge/stages/<n>.json`, and the live record the card shows. A stage that is queued and has no file yet has `n` 0. |
+| `merge_outcomes` | ticket, run, PR, head | The latest decision: merging, needs review, merge failed, merged, ... with its detail. |
+| `merge_ci_recovery` | ticket, head | The rerun and the feedback run CI recovery used on that head. |
+| `merge_notices` | ticket, head | The mismatch notice was posted for that head (once per head). |
+
+**A new run starts clean.** The card shows only the outcomes of the task's current run (a `merged` one stays). Marks
+and CI recovery belong to a commit, so a new run or a new head does not inherit them. A new run also clears the card's
+latest-stage view; the stage rows stay as history.
+
+**Migration.** Releases before #247 kept this in five JSON values of the `settings` table: `merge_reviewed`,
+`merge_state`, `merge_stage`, `merge_sha_notified` and `ci_recovery`. At start-up, before interrupted stages are
+handled, the engine copies them into the tables and deletes the keys. It first writes
+`merge-state-backup-<UTC time>.json` in the repo's mifal folder, with the raw values. If that file cannot be written,
+nothing is changed. With none of the keys left it does nothing, so it runs once. A stage that was `running` when the
+server stopped is failed with cause `restart` as usual.
+
+**Restore (downgrade).** Only for the release before #247, which reads the blobs:
+
+1. Stop the service (unload the `com.mifal.ui` launchd job, or stop `mifal`).
+2. For each key in the backup file, write it back into the database, as the JSON text of its value:
+   `INSERT OR REPLACE INTO settings (key, value_json) VALUES ('merge_state', '<JSON, quotes doubled>');` (with `sqlite3`).
+   The backup is `{"<key>": <value>, ...}`.
+3. Empty the new tables, or the next start of a newer release has both:
+   `DELETE FROM merge_marks; DELETE FROM merge_stages; DELETE FROM merge_outcomes; DELETE FROM merge_ci_recovery; DELETE FROM merge_notices;`
+4. Start the older release. What happened after the migration (new marks, stages and outcomes) is lost: the older
+   release has nowhere to keep the history.

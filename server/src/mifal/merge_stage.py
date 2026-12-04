@@ -42,7 +42,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import disk, features, flaky, merge_ci, merge_summary, risk_diff
+from . import disk, features, flaky, merge_ci, merge_store, merge_summary, risk_diff
 from . import merge_manager as mm
 from . import profile as repo_profile
 from .runtime import targeted_tests, testmap
@@ -219,7 +219,7 @@ class MergeStage:
     def _save(self, status: str = "running", detail: str = "", category: str | None = None) -> None:
         previous = mm.stage_records(self.engine).get(self.req.number, {})
         if self.n is None:
-            self.n = mm.next_stage_number(self.rt.paths, str(self.req.number))
+            self.n = mm.next_stage_number(self.rt.paths, str(self.req.number), self.engine)
         record = {
             **previous, "status": status, "pr": self.req.pr, "head": self.req.head, "detail": detail or
             previous.get("detail", ""), "category": category, "steps": self.steps, "cost_usd": round(self.cost_usd, 4),
@@ -308,10 +308,7 @@ class MergeStage:
         self.rt.bus.board(self.req.workflow_id)
 
     def _forget_state(self) -> None:
-        with mm._store_lock:
-            states = {str(k): v for k, v in mm.merge_states(self.engine).items()}
-            states.pop(str(self.req.number), None)
-            mm.set_setting(self.engine, mm.STATE_KEY, states)
+        merge_store.forget_outcome(self.engine, self.req.number)
 
     # ---- rebase ----------------------------------------------------------------------------
 
@@ -555,9 +552,9 @@ class MergeStage:
         if fixed is not None or rounds > 0:  # the Coder wrote part of this head: score the diff of the new head again
             await self._rescore_diff(base, new_head)
         if mark_held and rounds == 0 and fixed is None:  # the person reviewed these commits; replaying them only moves them onto the base
-            mm._write_mark(self.engine, self.req.number, {"pr": pr.number, "sha": new_head, "run": self.req.run_seq})
+            merge_store.move_mark(self.engine, self.req.number, pr.number, self.req.run_seq, new_head)
         elif mark_held:  # the Coder wrote part of this head: a person has not seen it
-            mm._write_mark(self.engine, self.req.number, None)
+            merge_store.clear_mark(self.engine, self.req.number)
             self._step("Review", "running", "The Coder resolved conflicts, so the review mark was withdrawn." if rounds
                        else "The Coder changed code after the rebase; review it again.")
         self._step(f"Push{suffix}", "succeeded", f"Pushed {new_head[:7]}.")
@@ -1095,7 +1092,7 @@ class MergeStage:
                 note = f" Retried and passed (recorded as flaky): {', '.join(flaked[:3])}." if flaked else ""
                 self._step("Checks", "succeeded", f"{self._accepted_text(outcome)}{note}")
                 self._step("Merge", "succeeded", outcome.detail)
-                mm._write_mark(self.engine, req.number, None)
+                merge_store.clear_mark(self.engine, req.number)
                 await asyncio.to_thread(mm._announce, hub, outcome)
                 await self._succeed(outcome, merged_here=True)
                 return

@@ -347,8 +347,10 @@ def test_a_task_without_a_pr_cannot_be_marked(live):
 
 def test_old_list_marks_count_as_unreviewed(live):
     pr = seed(live, 44, "medium")
+    from mifal import merge_store
     from mifal.settings import set_setting
-    set_setting(ctx_of(live).engine, merge_manager.REVIEWED_KEY, [44])
+    set_setting(ctx_of(live).engine, "merge_reviewed", [44])  # the shape of the oldest releases
+    merge_store.migrate_blobs(ctx_of(live).engine, ctx_of(live).project.mifal_dir)  # the next start moves it
     assert reviewed_flag(live, 44) is False
     assert merge(live, 44) == {44: "needs_review"} and state_of(live, pr) == "open"
 

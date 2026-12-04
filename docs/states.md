@@ -56,7 +56,7 @@ The sets differ on purpose or by history. This ticket changed none of them; each
 
 `ticket_state()` returns the coarse state of a ticket from its issue state, its latest run, its PR and its merge state:
 `backlog`, `ready`, `waiting_blocker`, `waiting_slot`, `running`, `waiting_owner`, `failed`, `cancelled`, `needs_review`, `merging`, `merge_failed`, `merged`, `closed`.
-It takes plain values, not rows. Callers:
+It takes plain values, not rows. Its merge state is read from the merge tables through `merge_store.py` (`merge_outcomes` for the task's current run, `merge_stages` for the latest stage, `merge_marks` for the review mark); a new run does not see the outcome of an earlier one. Callers:
 
 * the home page counts (`Hub._counts`), which maps each state to a counter;
 * the sub-ticket chip on the board (`board._stack_state`), which maps a state to its chip;

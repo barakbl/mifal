@@ -367,6 +367,9 @@ class Runtime:
                 self._lock_info = info
                 from .. import merge_manager  # local: merge_manager -> board -> this module
 
+                from .. import merge_store  # local: like merge_manager
+
+                await asyncio.to_thread(merge_store.migrate_blobs, self.engine, self.project.mifal_dir)  # the old blobs, once
                 interrupted = merge_manager.interrupt_stages(self.engine, self.paths)  # stages that died with the last server
                 if interrupted:
                     await asyncio.to_thread(self._abort_interrupted_rebases, interrupted)

@@ -13,10 +13,10 @@ def test_create_tables_removes_the_old_conflict_rows_and_keeps_the_rest(tmp_path
     create_tables(engine)
     set_setting(engine, "merge_conflict", {"5": {"pr": 9, "run": 2}})
     set_setting(engine, "merge_conflict_tries", {"5": "abc"})
-    set_setting(engine, "merge_state", {"5": "conflict"})
+    set_setting(engine, "risk_rules", {"5": "conflict"})
     create_tables(engine)  # the next start
     with Session(engine) as s:
-        assert sorted(r.key for r in s.exec(select(SettingRow)).all()) == ["merge_state"]
-    assert get_setting(engine, "merge_state") == {"5": "conflict"}
+        assert sorted(r.key for r in s.exec(select(SettingRow)).all()) == ["risk_rules"]
+    assert get_setting(engine, "risk_rules") == {"5": "conflict"}
     create_tables(engine)  # nothing left to delete: harmless
-    assert get_setting(engine, "merge_state") == {"5": "conflict"}
+    assert get_setting(engine, "risk_rules") == {"5": "conflict"}

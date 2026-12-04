@@ -311,10 +311,11 @@ class Stacker:
     def _move_review_mark(self, rec: RunRecord, pr: Any, new_head: str) -> None:
         """A person's review mark follows a clean rebase (the same commits, replayed), like the merge stage does."""
         from .. import merge_manager as mm
+        from .. import merge_store
 
         mark = mm.review_marks(self.rt.engine).get(int(rec.ticket))
         if mm._mark_holds(mark, pr, rec.seq):
-            mm._write_mark(self.rt.engine, int(rec.ticket), {"pr": pr.number, "sha": new_head, "run": rec.seq})
+            merge_store.move_mark(self.rt.engine, int(rec.ticket), pr.number, rec.seq, new_head)
 
     # ---- restack -----------------------------------------------------------------------------
 
