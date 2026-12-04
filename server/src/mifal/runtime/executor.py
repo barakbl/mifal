@@ -2765,7 +2765,7 @@ class RunExecutor:
         self._diff_snap = None  # HEAD moved (or the agent committed on its own): read it again
         after, own = sha, False
         if before is not None:
-            head = await self._git(git.rev_parse, "HEAD", self.worktree)
+            head = sha or await self._git(git.rev_parse, "HEAD", self.worktree)  # a leftover commit is HEAD
             if head != before:
                 if not await self._git(git.is_ancestor, before, head, self.worktree):
                     self._event(
