@@ -13,7 +13,7 @@ import { api, qk } from '@/lib/api/client'
 import type { BaseHealth, DiskBanner as DiskBannerInfo, RuntimeStatus, SetupNeed } from '@/lib/api/types'
 import { repoPath, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
-import { useOverrideBaseHealth } from './merge'
+import { useOverrideBaseHealth, useRerunBaseHealth } from './merge'
 
 export const SETUP_COPY: Record<SetupNeed, string> = {
   no_active_workflow: 'No workflow is active yet.',
@@ -132,7 +132,18 @@ export function QuarantineBanner({ overdue }: { overdue: number }) {
 export function BaseRedBanner({ health, workflow }: { health: BaseHealth | null | undefined; workflow: string }) {
   const [confirm, setConfirm] = useState(false)
   const override = useOverrideBaseHealth(workflow)
-  if (!health || !health.paused) return null
+  const rerun = useRerunBaseHealth(workflow)
+  if (!health) return null
+  if (!health.paused && health.note) {
+    return (
+      <div data-testid="base-red-note">
+        <Banner tone="warn" icon={<TriangleAlertIcon className="size-4" />}>
+          <strong className="font-medium break-words">{health.note}</strong>
+        </Banner>
+      </div>
+    )
+  }
+  if (!health.paused) return null
   const what = health.checks_failed.length ? health.checks_failed.map((n) => `\`${n}\``).join(', ') : 'CI'
   const branch = health.branch || 'main'
   return (
@@ -146,6 +157,11 @@ export function BaseRedBanner({ health, workflow }: { health: BaseHealth | null 
               <a href={health.run_url} target="_blank" rel="noopener noreferrer" className="text-sm font-medium underline underline-offset-4" data-testid="base-red-run">
                 View run on GitHub
               </a>
+            )}
+            {health.settled && (
+              <Button size="sm" variant="outline" className="max-md:h-9" disabled={rerun.isPending} onClick={() => rerun.mutate()} data-testid="base-red-rerun">
+                Re-run failed jobs
+              </Button>
             )}
             <Button size="sm" variant="outline" className="max-md:h-9" disabled={override.isPending} onClick={() => setConfirm(true)} data-testid="base-red-override">
               Merge anyway

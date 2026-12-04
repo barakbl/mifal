@@ -380,7 +380,7 @@ class GhCliGitHub:
         if not re.fullmatch(r"[A-Za-z0-9._/-]{1,200}", branch):
             return None
         raw = self._get(self._repo_path(
-            f"actions/runs?branch={branch}&event=push&status=success&per_page={max(1, min(limit, 30))}"))
+            f"actions/runs?branch={branch}&status=success&per_page={max(1, min(limit, 30))}"))
         for run in (raw or {}).get("workflow_runs") or []:
             if not isinstance(run, dict) or not run.get("id") or not run.get("head_sha"):
                 continue

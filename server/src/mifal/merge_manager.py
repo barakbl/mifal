@@ -584,7 +584,8 @@ def _decide(
         accepted = gate[2]
     from . import base_health  # imports this module
 
-    if (red := base_health.paused(gh, engine, rules)) is not None:  # the last gate: every path that merges comes here
+    red = base_health.paused(gh, engine, rules)  # the last gate: every path that merges comes here
+    if red is not None and red.branch == pr.base:  # only a PR into the red branch waits
         return out("base_red", f"Paused: main is red ({red.short_sha})"), False
     verified = _verified_sha(project, engine, number, run_seq) if project is not None else None
     if verified is None:
@@ -941,7 +942,7 @@ def _start_turn(
     """When no PR of the line holds the turn, the next turn goes to the eligible card with the lowest `merge_pos`
     (read fresh). A stacked card is skipped and keeps its place; a card of another board that this run did not look at
     ends the pick (its own board's run decides it); red `main` starts no turn."""
-    if red is not None or runtime.line_holder(base) is not None:
+    if (red is not None and red.branch == base) or runtime.line_holder(base) is not None:
         return
     active = {m.id for m in runtime.active_workflows()}
     for row in line_rows(engine, base):
@@ -987,7 +988,7 @@ def _label_line(engine: Engine, runtime: Any, cands: dict[int, _Candidate], outc
         outcome = outcomes.get(number)
         if outcome is None or not c.eligible or number not in view or outcome.outcome != "merging":
             continue
-        if red is not None:
+        if red is not None and c.base == red.branch:
             outcomes[number] = MergeOutcome(number=number, pr=outcome.pr, outcome="base_red",
                                             detail=f"Paused: main is red ({red.short_sha})")
         elif view[number]["pos"] > 1 or runtime.line_holder(view[number]["base"]) not in (None, number):

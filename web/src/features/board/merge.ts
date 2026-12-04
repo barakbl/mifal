@@ -73,6 +73,20 @@ export function useOverrideBaseHealth(workflow: string) {
   })
 }
 
+/** "Re-run failed jobs" on the red-main banner: one more rerun of the red base commit, past the automatic limit. */
+export function useRerunBaseHealth(workflow: string) {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.rerunBaseHealth(repo, workflow),
+    onSuccess: () => toast.success('Re-running the failed jobs of main'),
+    onError: (e: Error) => toast.error('Could not re-run the failed jobs', { description: e.message }),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: qk.workflowBoard(repo, workflow) })
+    },
+  })
+}
+
 /** A task whose merge failed: its card offers Retry merge. */
 export function canRetryMerge(card: Pick<BoardCard, 'merge_state'>): boolean {
   return card.merge_state === 'merge_failed' || card.merge_state === 'sha_mismatch'

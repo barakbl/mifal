@@ -4,6 +4,7 @@ and "Merge anyway" (fake GitHub; nothing touches the real ~/.mifal)."""
 from __future__ import annotations
 
 import pytest
+from sqlmodel import Session
 from api_helpers import R, ctx_of
 from test_api_integration import live  # noqa: F401  (fixture)
 from test_merge_manager import (  # noqa: F401  (fixtures and helpers)
@@ -11,7 +12,8 @@ from test_merge_manager import (  # noqa: F401  (fixtures and helpers)
     state_of, wait_for_stages,
 )
 
-from mifal import base_health
+from mifal import base_health, flaky
+from mifal.db import IssueRow
 from mifal.runtime.ports import GhCheck, GitHubError
 from mifal.schemas import MergeRules
 
@@ -103,14 +105,14 @@ def test_a_waiting_stage_waits_with_the_reason_and_merges_when_main_is_green(liv
     assert state_of(live, pr) == "merged"
 
 
-def test_one_rerun_per_base_commit_and_it_is_logged(live, caplog):
+def test_the_rerun_limit_and_it_is_logged(live, caplog):
     set_base(live, "failure")
-    rules = MergeRules(auto_ci_recovery=True)
+    rules = MergeRules(auto_ci_recovery=True, base_rerun_limit=1)
     with caplog.at_level("INFO", logger="mifal.merge"):
         for _ in range(3):
             assert base_health.evaluate(fake(live), ctx_of(live).engine, rules).paused is True
     assert fake(live)._state.reruns == [77]
-    assert "reran the failed jobs once" in caplog.text
+    assert "reran the failed jobs (1)" in caplog.text
 
 
 def test_no_rerun_when_auto_ci_recovery_is_off(live):
@@ -182,3 +184,157 @@ def test_github_errors_never_pause(live, monkeypatch):
 
 def test_board_has_no_base_health_before_it_was_read(live):
     assert health(live) is None
+
+
+# ---- reruns of a completed run only, flakes on main, red main that stays red (#379) --------------------
+
+TEST_ID = "tests/test_x.py::test_race"
+REPORT = ('<testsuites><testsuite><testcase classname="tests.test_x" name="test_race"><failure message="assert 6 == 4"/>'
+          '</testcase><testcase classname="tests.test_x" name="test_ok"/></testsuite></testsuites>')
+
+
+def set_checks(live, *states: tuple[str, str], sha: str | None = None) -> str:
+    sha = sha or base_sha(live)
+    fake(live).set_checks(sha, [GhCheck(name=n, state=st, url=URL) for n, st in states])
+    return sha
+
+
+def with_report(live, text: str = REPORT) -> None:
+    fake(live)._state.run_reports["77/server-junit"] = text
+
+
+def stored(live, sha: str) -> dict:
+    return base_health._load(ctx_of(live).engine)["commits"].get(sha, {})
+
+
+def base_red_items(live) -> list[dict]:
+    return [i for i in live.get("/api/attention").json()["items"] if i["kind"] == "base_red"]
+
+
+def test_replay_of_4_dec_a_pending_run_is_not_rerun_then_green_is_a_recorded_flake(live):
+    engine, hub = ctx_of(live).engine, fake(live)
+    rules = MergeRules()
+    with_report(live)
+    sha = set_checks(live, ("server (4)", "failure"), ("server (2)", "pending"), ("test", "pending"))
+    h = base_health.evaluate(hub, engine, rules)
+    assert h.paused and hub._state.reruns == [] and not stored(live, sha).get("reruns")  # the run is still going
+    set_checks(live, ("server (4)", "failure"), ("server (2)", "success"), ("test", "failure"))
+    assert base_health.evaluate(hub, engine, rules).paused
+    assert hub._state.reruns == [77] and stored(live, sha)["reruns"] == 1  # exactly one accepted rerun
+    assert stored(live, sha)["failed"] == [TEST_ID]
+    set_checks(live, ("server (4)", "pending"), ("server (2)", "success"), ("test", "pending"))
+    assert base_health.evaluate(hub, engine, rules).paused  # our rerun runs: still red until it ends
+    set_checks(live, ("server (4)", "success"), ("server (2)", "success"), ("test", "success"))
+    assert not base_health.evaluate(hub, engine, rules).paused
+    assert hub._state.reruns == [77]
+    row = flaky.get(engine, TEST_ID)
+    assert row is not None and flaky.occurrences(row)[0]["source"] == "main" and flaky.occurrences(row)[0]["how"] == "rerun"
+    base_health.evaluate(hub, engine, rules)  # a second green tick records nothing more
+    assert flaky.get(engine, TEST_ID).count == 1
+
+
+def test_a_403_already_running_is_not_counted_and_tried_again(live):
+    engine, hub = ctx_of(live).engine, fake(live)
+    with_report(live)
+    sha = set_base(live, "failure")
+    hub._state.rerun_error = "HTTP 403 for POST .../rerun-failed-jobs: This workflow is already running"
+    assert base_health.evaluate(hub, engine, MergeRules()).paused
+    assert hub._state.reruns == [] and not stored(live, sha).get("reruns") and not stored(live, sha).get("errors")
+    assert base_health.evaluate(hub, engine, MergeRules()).paused
+    assert hub._state.reruns == [77] and stored(live, sha)["reruns"] == 1
+
+
+def test_another_error_is_tried_at_most_three_times_then_reported(live):
+    engine, hub = ctx_of(live).engine, fake(live)
+    sha = set_base(live, "failure")
+    calls = []
+
+    def boom(run_id):
+        calls.append(run_id)
+        raise GitHubError("HTTP 500 boom")
+
+    hub.rerun_failed_jobs = boom
+    for _ in range(5):
+        h = base_health.evaluate(hub, engine, MergeRules())
+    assert len(calls) == 3 and stored(live, sha)["errors"] == 3
+    assert h.paused and h.settled  # given up: a person is told
+    assert len(base_red_items(live)) == 1
+
+
+def test_red_after_the_limit_with_an_unknown_test_stays_paused_and_tells_the_owner_once(live):
+    engine, hub = ctx_of(live).engine, fake(live)
+    with_report(live)
+    sha = set_base(live, "failure")
+    rules = MergeRules(base_rerun_limit=2)
+    base_health.evaluate(hub, engine, rules)  # rerun 1: the read is stale, nobody is told yet
+    assert base_red_items(live) == []
+    base_health.evaluate(hub, engine, rules)  # rerun 2
+    assert hub._state.reruns == [77, 77] and base_red_items(live) == []
+    h = base_health.evaluate(hub, engine, rules)  # red and complete after both: a person acts
+    assert h.paused and h.settled and h.failed_tests == [TEST_ID]
+    items = base_red_items(live)
+    assert len(items) == 1 and items[0]["action"] == "rerun_base" and items[0]["issue_number"] is None
+    assert items[0]["summary"] == f"main is red at {sha[:7]}: {TEST_ID}; merging is paused"
+    assert hub._state.reruns == [77, 77]
+    assert [i["id"] for i in base_red_items(live)] == [items[0]["id"]]  # the same id: Telegram sends it once
+
+
+def test_red_after_the_reruns_with_only_known_flaky_tests_lifts_the_pause_and_says_why(live):
+    engine, hub = ctx_of(live).engine, fake(live)
+    with_report(live)
+    flaky.record_flake(engine, TEST_ID, pr=3, head="old", run_url="u", source="retry")
+    with Session(engine) as s:
+        s.add(IssueRow(number=900, title="Fix flaky race", state="open", queue_pos=5.0, low_priority=True))
+        s.commit()
+    flaky.set_fix_ticket(engine, TEST_ID, 900)
+    sha = set_base(live, "failure")
+    rules = MergeRules(base_rerun_limit=0)
+    h = base_health.evaluate(hub, engine, rules)
+    assert not h.paused and h.overridden and "known flaky" in h.note and TEST_ID in h.note
+    assert hub._state.reruns == []
+    assert health(live)["note"] == h.note and health(live)["paused"] is False
+    with Session(engine) as s:
+        ticket = s.get(IssueRow, 900)
+        assert ticket.queue_pos < 5.0 and ticket.low_priority is False  # top of Ready
+    assert base_red_items(live) == []
+    assert stored(live, sha)["lifted"] is True
+
+
+def test_auto_ci_recovery_off_never_reruns_but_the_owner_is_told(live):
+    engine, hub = ctx_of(live).engine, fake(live)
+    with_report(live)
+    set_base(live, "failure")
+    h = base_health.evaluate(hub, engine, MergeRules(auto_ci_recovery=False))
+    assert h.paused and h.settled and hub._state.reruns == []
+    assert len(base_red_items(live)) == 1
+
+
+def test_the_failing_tests_come_from_the_log_when_there_is_no_report(live):
+    engine, hub = ctx_of(live).engine, fake(live)
+    hub._state.run_logs["77"] = "FAILED tests/test_b.py::test_bad - assert 1 == 2\n"
+    sha = set_base(live, "failure")
+    base_health.evaluate(hub, engine, MergeRules())
+    assert stored(live, sha)["failed"] == ["tests/test_b.py::test_bad"]
+
+
+def test_a_pr_into_another_base_is_not_paused_by_a_red_default_branch(live):
+    pr = seed(live, 650, "low")
+    fake(live).update_pr_base(pr, "release")
+    set_base(live, "failure")
+    assert merge_started(live, 650) != {650: "base_red"}
+    other = seed(live, 651, "low")  # into main: paused
+    assert merge_started(live, 651) == {651: "base_red"}
+    assert state_of(live, other) == "open"
+
+
+def test_rerun_now_goes_past_the_limit_and_refuses_when_main_is_not_red(live):
+    engine, hub = ctx_of(live).engine, fake(live)
+    set_base(live, "success")
+    with pytest.raises(base_health.NotRed):
+        base_health.rerun_now(hub, engine)
+    set_base(live, "failure")
+    base_health.rerun_now(hub, engine)
+    assert hub._state.reruns == [77]
+    r = live.post(f"{R}/workflows/default/base-health/rerun")
+    assert r.status_code == 200, r.text
+    assert hub._state.reruns == [77, 77]

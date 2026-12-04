@@ -1,7 +1,7 @@
 import type { AttentionItem, AttentionKind } from '@/lib/api/types'
 
 /** Every kind, in the order the inbox shows them: what blocks a run first, brain, production and setup last. */
-export const KINDS: AttentionKind[] = ['question', 'environment', 'merge_failed', 'run_failed', 'needs_review', 'brain', 'prod', 'setup']
+export const KINDS: AttentionKind[] = ['question', 'environment', 'merge_failed', 'run_failed', 'needs_review', 'brain', 'prod', 'setup', 'base_red']
 
 export const KIND_LABEL: Record<AttentionKind, string> = {
   question: 'Question',
@@ -12,10 +12,11 @@ export const KIND_LABEL: Record<AttentionKind, string> = {
   brain: 'Knowledge',
   prod: 'Production',
   setup: 'Setup',
+  base_red: 'Main is red',
 }
 
 /** Questions and environment problems are one group (both block a run), so they interleave by wait. */
-const GROUP: Record<AttentionKind, number> = { question: 0, environment: 0, merge_failed: 1, run_failed: 2, needs_review: 3, brain: 4, prod: 5, setup: 6 }
+const GROUP: Record<AttentionKind, number> = { question: 0, environment: 0, merge_failed: 1, run_failed: 2, needs_review: 3, brain: 4, prod: 5, setup: 6, base_red: 1 }
 
 function since(i: AttentionItem): number {
   const t = i.since ? Date.parse(i.since) : NaN

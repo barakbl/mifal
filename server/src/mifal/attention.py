@@ -300,11 +300,28 @@ def _setup_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
     return out
 
 
+def _base_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
+    """Red `main` that nothing is going to fix by itself: the run is complete and the reruns are used (or off). Local
+    state only (the board's snapshot of the base)."""
+    from . import base_health
+
+    health = base_health.snapshot(ctx.engine)
+    if health is None or health.state != "red" or not health.paused or not health.settled:
+        return []
+    what = ", ".join(health.failed_tests[:5]) or ", ".join(health.checks_failed) or "a check"
+    return [AttentionItem(
+        id=_id("base_red", ctx.id, health.sha), kind="base_red", repo=ctx.id, repo_name=name, action="rerun_base",
+        title=f"main is red at {health.short_sha}", link=repo_link(ctx.id, ""),
+        summary=f"main is red at {health.short_sha}: {what}; merging is paused",
+    )]
+
+
 def build_repo(hub: Hub, ctx: RepoContext, name: str, github: str | None) -> list[AttentionItem]:
     """One open repo's items. A broken source is logged and skipped: it must not hide the others."""
     out: list[AttentionItem] = []
     for label, fn in (("tickets", lambda: _ticket_items(ctx, name)), ("prod", lambda: _prod_items(ctx, name)),
-                      ("setup", lambda: _setup_items(ctx, name))):
+                      ("setup", lambda: _setup_items(ctx, name)),
+                      ("base", lambda: _base_items(ctx, name))):
         try:
             out.extend(fn())
         except Exception:

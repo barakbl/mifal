@@ -47,6 +47,9 @@ class MergeRules(BaseModel):
     #: a PR that adds more than this many seconds to the suite's test time gets one warning comment per head and "Adds N s
     #: of tests" on the run page; the merge is never blocked (docs/ci.md)
     test_time_budget_s: int = Field(20, ge=1, le=3600)
+    #: red `main` (docs/merge-stage.md, "Red main"): how often the failed jobs of one base commit are rerun once its run
+    #: has completed. 0 = never
+    base_rerun_limit: int = Field(2, ge=0, le=3)
 
     @field_validator("required_checks")
     @classmethod
@@ -83,6 +86,12 @@ class BaseHealth(BaseModel):
     checks_failed: list[str] = Field(default_factory=list)
     run_id: int | None = None
     run_url: str = ""
+    #: the failing test ids read from the run's report (empty: unknown, or a check without tests)
+    failed_tests: list[str] = Field(default_factory=list)
+    #: why merging goes on although the base is red (every failing test is known flaky), or other plain text for the board
+    note: str = ""
+    #: red, its run complete and no rerun is coming (used up, refused or `auto_ci_recovery` off): a person has to act
+    settled: bool = False
 
 
 class BaseHealthOverride(BaseModel):

@@ -65,7 +65,7 @@ class Recorded:
 
 def record_flake(
     engine: Engine, test_id: str, *, pr: int | None, head: str, run_url: str, source: str,
-    both_attempts_failed: bool = False, now: datetime | None = None, run: str = "", step: str = "",
+    both_attempts_failed: bool = False, now: datetime | None = None, run: str = "", step: str = "", how: str = "",
 ) -> Recorded:
     """Record that `test_id` failed and then passed on `head` (the commit). Idempotent per (head, source). `source`: `retry`
     (the in-job retry), `rerun` (a whole-job rerun of the same head) or `quarantine-job` from CI; `check` (a local test
@@ -83,7 +83,8 @@ def record_flake(
         if any(o.get("head") == head and o.get("source") == source for o in occ):
             return Recorded(row, added=False, new=False)
         occ.append({"pr": pr, "head": head, "run_url": run_url, "date": now.isoformat(), "source": source,
-                    "both_attempts_failed": both_attempts_failed, "run": run, "step": step})
+                    "both_attempts_failed": both_attempts_failed, "run": run, "step": step,
+                    "how": how or source})
         row.occurrences_json = json.dumps(occ[-MAX_OCCURRENCES:])
         row.count += 1
         row.last_seen = now
@@ -208,8 +209,17 @@ def overdue_count(engine: Engine, now: datetime | None = None) -> int:
 
 def escalate_overdue(engine: Engine, now: datetime | None = None) -> list[int]:
     """The fix ticket of a test quarantined for over 7 days moves to the top of Ready (once). Returns the tickets."""
+    return _promote(engine, [r for r in overdue(engine, now) if not r.escalated and r.fix_ticket], mark=True)
+
+
+def promote_fix_tickets(engine: Engine, test_ids: list[str]) -> list[int]:
+    """The fix tickets of these tests move to the top of Ready (red `main` with only known flaky tests). Returns them."""
+    rows = [r for tid in test_ids if (r := get(engine, clean_id(tid))) is not None and r.fix_ticket]
+    return _promote(engine, rows, mark=False)
+
+
+def _promote(engine: Engine, late: list[FlakyTest], *, mark: bool) -> list[int]:
     moved: list[int] = []
-    late = [r for r in overdue(engine, now) if not r.escalated and r.fix_ticket]
     if not late:
         return moved
     with Session(engine) as s:
@@ -222,7 +232,8 @@ def escalate_overdue(engine: Engine, now: datetime | None = None) -> list[int]:
             ticket.low_priority = False
             top -= 1.0
             ticket.queue_pos = top
-            live.escalated = True
+            if mark:
+                live.escalated = True
             s.add(ticket)
             s.add(live)
             moved.append(int(row.fix_ticket or 0))

@@ -16,6 +16,7 @@ const KIND_LOOK: Record<AttentionKind, { icon: LucideIcon; cls: string }> = {
   brain: { icon: BookOpenIcon, cls: 'text-foreground' },
   prod: { icon: PackageIcon, cls: 'text-status-fail-text' },
   setup: { icon: SettingsIcon, cls: 'text-status-warn-text' },
+  base_red: { icon: CircleAlertIcon, cls: 'text-status-fail-text' },
 }
 
 const ACTION_LABEL: Record<AttentionAction, string> = {
@@ -27,6 +28,7 @@ const ACTION_LABEL: Record<AttentionAction, string> = {
   approve_brain: 'Review changes',
   fix_deploy: 'Open run',
   fix_setup: 'Open settings',
+  rerun_base: 'Open board',
 }
 
 export function actionLabel(item: AttentionItem): string {

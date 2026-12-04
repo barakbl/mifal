@@ -51,6 +51,7 @@ export const CHAT_NOTIFY = [
   ['notify_run_failed', 'Failed runs'],
   ['notify_merge_failed', 'Failed merges'],
   ['notify_needs_review', 'PRs that need review'],
+  ['notify_base_red', 'Red main'],
 ] as const
 
 export type FormValues = Record<string, string>

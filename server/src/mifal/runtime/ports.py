@@ -268,7 +268,7 @@ class GitHub(Protocol):
         ...
 
     def latest_run_report(self, branch: str, artifact: str, limit: int = 10) -> tuple[str, str] | None:
-        """`(head_sha, text)` of artifact `artifact` from the newest successful push run on `branch` that has it (looks at
+        """`(head_sha, text)` of artifact `artifact` from the newest successful run (push or nightly) on `branch` that has it (looks at
         the newest `limit` runs); None when none does (the test map, docs/ci.md)."""
         ...
 

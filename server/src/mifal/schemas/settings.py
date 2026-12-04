@@ -96,6 +96,7 @@ class ChatSettings(BaseModel):
     notify_run_failed: bool = True
     notify_merge_failed: bool = True
     notify_needs_review: bool = True
+    notify_base_red: bool = True
 
 
 class ChatServiceStatus(BaseModel):
