@@ -132,7 +132,7 @@ def test_worker_env_for_a_check_and_for_an_agent(monkeypatch):
 
 
 def test_lint_and_typecheck_skip_the_slots_and_test_and_build_keep_them():
-    assert UNSLOTTED_KINDS == {"lint", "typecheck"}
+    assert UNSLOTTED_KINDS == {"lint", "typecheck", "ci"}
 
 
 def test_a_cheap_check_runs_while_every_slot_is_held(tmp_path, monkeypatch):
