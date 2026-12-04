@@ -57,7 +57,8 @@ def test_suggest_repo_id():
     assert len(suggest_repo_id("x" * 80, set())) <= 40
 
 
-def test_inspect_and_complete(tmp_path, home):
+def test_inspect_and_complete(tmp_path, home, monkeypatch):
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.resolve().parent))  # a scratch dir inside a checkout is not that repo
     repo = mk_repo(tmp_path / "dev" / "Blog")
     (repo / "sub").mkdir()
     (tmp_path / "dev" / "plain").mkdir()
