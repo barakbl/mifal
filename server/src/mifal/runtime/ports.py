@@ -605,6 +605,12 @@ class CheckRequest:
     on_acquired: Callable[[float], None] | None = None
     #: False for cheap checks (lint, typecheck): they run without taking a slot
     use_slot: bool = True
+    #: #303: the file the test runner reports progress to (`MIFAL_PROGRESS_FILE`), read every 2 s while the script runs;
+    #: `on_progress(content)` gets the sanitised content (None: nothing readable). `on_queue(ahead)` is the slot queue
+    #: (None: the slot is held). Errors in either never change the result.
+    progress_file: Path | None = None
+    on_progress: Callable[[dict[str, Any] | None], None] | None = None
+    on_queue: Callable[[int | None], None] | None = None
 
 
 @runtime_checkable

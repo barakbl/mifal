@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { buildRun, buildSteps, at, T0 } from './fixtures'
 import { StepProgress } from './StepProgress'
 import { Timeline } from './Timeline'
+import type { StepProgressData } from '@/lib/api/types'
 import { renderWithProviders } from './testUtils'
 
 const started = at(0)
@@ -61,5 +62,70 @@ describe('Timeline progress bar', () => {
   it('shows no bar once the test check finished', () => {
     renderWithProviders(<Timeline detail={runningTests('test', 'succeeded')} {...props} />)
     expect(screen.queryByRole('progressbar')).toBeNull()
+  })
+})
+
+const counts = (over: Partial<StepProgressData> = {}): StepProgressData => ({
+  state: 'running', ahead: null, phase: 'server tests', total: 2314, done: 812, failed: 1, current: 'tests/test_engine_run.py::test_x',
+  failures: ['tests/test_a.py::test_one'], updated_at: at(1), has_counts: true, running_since: at(0), last_move_at: at(0), ...over,
+})
+
+describe('StepProgress with live counts', () => {
+  it('shows tests done and failed, the phase, the time beside it and the first failed names', () => {
+    render(<StepProgress startedAt={at(-600)} now={T0 + 240_000} estimateMs={540_000} progress={counts()} />)
+    const bar = screen.getByRole('progressbar')
+    expect(bar).toHaveAccessibleName('Run tests progress')
+    expect(bar).toHaveAttribute('aria-valuenow', '812')
+    expect(bar).toHaveAttribute('aria-valuemax', '2314')
+    expect(bar).toHaveAttribute('aria-valuetext', '812 of 2,314, 1 failed')
+    expect(screen.getByText('812 / 2,314 · 1 failed')).toBeInTheDocument()
+    expect(screen.getByText('server tests')).toBeInTheDocument()
+    expect(screen.getByText('4m of about 9m')).toBeInTheDocument() // counted from the slot, not from the step start
+    expect(screen.getByTestId('progress-failures')).toHaveTextContent('tests/test_a.py::test_one')
+    expect(screen.queryByTestId('progress-stalled')).toBeNull()
+  })
+
+  it('without a total the bar is indeterminate and says how many are done', () => {
+    render(<StepProgress startedAt={at(0)} now={T0 + 10_000} estimateMs={null} progress={counts({ total: null, failed: 0, failures: [] })} />)
+    expect(screen.getByRole('progressbar')).not.toHaveAttribute('aria-valuenow')
+    expect(screen.getByText('812 done')).toBeInTheDocument()
+  })
+
+  it('says it waits for a check slot, with the number ahead, instead of an empty bar', () => {
+    const waiting = counts({ state: 'waiting', ahead: 2, has_counts: false, running_since: null })
+    render(<StepProgress startedAt={at(0)} now={T0 + 90_000} estimateMs={60_000} progress={waiting} />)
+    expect(screen.getByText('Waiting for a check slot · 2 ahead')).toBeInTheDocument()
+    expect(screen.queryByText(/longer than usual/)).toBeNull()
+  })
+
+  it('keeps the time bar without counts, counted from the slot', () => {
+    const none = counts({ has_counts: false, total: null, done: 0, failed: 0, failures: [], current: null, phase: null, running_since: at(60) })
+    render(<StepProgress startedAt={at(0)} now={T0 + 90_000} estimateMs={60_000} progress={none} />)
+    expect(screen.getByText('~50%')).toBeInTheDocument()
+  })
+
+  it('shows an amber hint when no test finished for 5 minutes, only as a hint', () => {
+    render(<StepProgress startedAt={at(0)} now={T0 + 7 * 60_000} estimateMs={null} progress={counts({ last_move_at: at(60) })} />)
+    expect(screen.getByTestId('progress-stalled')).toHaveTextContent('No progress for 6 minutes')
+    expect(screen.getByTestId('progress-stalled')).toHaveClass('text-status-warn-text')
+  })
+
+  it('compact: one line with the counts', () => {
+    render(<StepProgress compact startedAt={at(0)} now={T0} estimateMs={null} progress={counts()} />)
+    expect(screen.getByText('812 / 2,314 · 1 failed')).toBeInTheDocument()
+    expect(screen.queryByTestId('progress-failures')).toBeNull()
+  })
+})
+
+describe('Timeline with live counts', () => {
+  it('uses the counts of the run detail and shows none once the step finished', () => {
+    const props = { expanded: new Set<string>(), onToggle: () => {} }
+    const base = runningTests('test')
+    const id = base.record.steps[base.record.steps.length - 1].id
+    renderWithProviders(<Timeline detail={{ ...base, step_progress: { [id]: counts() } }} {...props} />)
+    expect(screen.getByText('812 / 2,314 · 1 failed')).toBeInTheDocument()
+    const done = runningTests('test', 'succeeded')
+    renderWithProviders(<Timeline detail={{ ...done, step_progress: { [done.record.steps[done.record.steps.length - 1].id]: counts() } }} {...props} />)
+    expect(screen.getAllByText('812 / 2,314 · 1 failed')).toHaveLength(1)
   })
 })

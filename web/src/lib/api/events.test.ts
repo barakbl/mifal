@@ -2,9 +2,22 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { QueryClient, QueryObserver } from '@tanstack/react-query'
 import { applyServerEvent } from './events'
 import { qk } from './client'
+import { runKey, stepKey, useStepProgressStore } from './stepProgress'
 
 describe('applyServerEvent', () => {
   afterEach(() => vi.useRealTimers())
+
+  it('a progress event only updates the in-memory store: no query is invalidated', async () => {
+    vi.useFakeTimers()
+    const qc = new QueryClient()
+    const spy = vi.spyOn(qc, 'invalidateQueries').mockResolvedValue()
+    const progress = { state: 'running' as const, ahead: null, phase: 'server tests', total: 10, done: 4, failed: 1, current: null, failures: ['t::a'], updated_at: null, has_counts: true, running_since: null, last_move_at: null }
+    applyServerEvent(qc, { type: 'progress', repo: 'a', ticket: '7', seq: 1, step: '02-run-tests', progress })
+    await vi.advanceTimersByTimeAsync(500)
+    expect(spy).not.toHaveBeenCalled()
+    expect(useStepProgressStore.getState().byKey[stepKey('a', '7', 1, '02-run-tests')]).toEqual(progress)
+    expect(useStepProgressStore.getState().byKey[runKey('a', '7', 1)]).toEqual(progress)
+  })
 
   it('coalesces bursts into one invalidation per query key', async () => {
     vi.useFakeTimers()

@@ -46,7 +46,7 @@ from . import disk, features, flaky, merge_ci, merge_store, merge_summary, risk_
 from . import merge_manager as mm
 from . import profile as repo_profile
 from .runtime import targeted_tests, testmap
-from .runtime.checks_runner import run_shell
+from .runtime.checks_runner import run_shell, start_progress, stop_progress
 from .runtime.ports import AgentRequest, GhPr, GitError, GitHubError, GitHubRateLimited
 from .runtime.roles import denied_tools_for, step_limits, tools_for
 from .runtime.runindex import now_iso
@@ -63,7 +63,9 @@ RERUN_GRACE_S = 60.0  # after a rerun GitHub may still show the old failure for 
 RESOLVE_STEP = "Resolve conflict (Coder)"  # the Coder rounds of a rebase, one step for all of them
 FIX_STEP = "Fix after rebase (Coder)"  # the Coder rounds after the targeted tests failed on a rebased branch
 TESTS_IN_CI = "Not run here: the full suite runs in GitHub (`merge_tests: ci`)"
-MAX_TEST_FIX_ROUNDS = 2 # Coder rounds over one failing test run after a rebase that brought in new base commits
+MAX_TEST_FIX_ROUNDS = 2  # Coder rounds over one failing test run after a rebase that brought in new base commits
+#: the step id of the Tests step in `RunDetail.step_progress` and the `progress` events of the merge stage
+MERGE_TESTS_STEP = "merge-tests"
 _TESTS_TAIL_CAP = 4000  # the failing output the fix brief carries
 _CRITERIA_CAP = 1500
 _SHARED_DIFF_CAP = 12000
@@ -189,6 +191,7 @@ class MergeStage:
         self.n: int | None = None  # the number of this stage's file `merge/stages/<n>.json`, taken on the first save
         self.started_at = now_iso()
         self.resolve_dirs: list[str] = []
+        self._progress: tuple[Path, Any] | None = None  # #303: the Tests step's progress file and its callback
         self.pushed_at: float | None = None
         self.pushed_head: str | None = None  # the commit this stage pushed: the only head it may merge afterwards
         # every head this stage started with or pushed: a lagging GitHub may still show any of them for PUSH_GRACE_S
@@ -274,6 +277,9 @@ class MergeStage:
             await self._fail(StageFailed("error", f"{type(exc).__name__}: {exc}"))
         finally:
             self._release_turn()
+            from .runtime import progress
+
+            progress.finish(self.project.root, str(self.req.number), self.req.run_seq, MERGE_TESTS_STEP)
 
     async def _run(self) -> None:
         if self.hub is None:
@@ -892,13 +898,14 @@ class MergeStage:
         profile = repo_profile.load_profile(self.project)
         command = profile.commands.get("test") if profile is not None else None
         quarantined = sorted(await asyncio.to_thread(flaky.quarantined_ids, self.engine))
-        commands = targeted_tests.build_commands(command.command, tests, quarantined) if command is not None else []
+        commands = targeted_tests.build_commands(command.command, tests, quarantined, progress=True) if command is not None else []
         skipped = targeted_tests.quarantined_in(quarantined, tests)
         if not commands:
             why = "no test command for this repo" if command is None else "the test command cannot be narrowed"
             self._step(f"Tests{suffix}", "skipped", f"Not run: {why}. The full suite runs in GitHub.")
             return
-        from .runtime.executor import load_allowed_env
+        from .runtime import progress
+        from .runtime.executor import load_allowed_env, redactor_for
         from .runtime.check_slots import check_env, check_slot, load_snapshot, slots_dir
 
         allowed = load_allowed_env(self.project)
@@ -909,6 +916,13 @@ class MergeStage:
                "MIFAL_PROJECT": str(self.project.root), "MIFAL_WORKTREE": str(wt)}
         timeout_s = settings.limits.check_timeout_s
         running = f"{counts}: {{}}.{limit_note}"
+        # #303: live counts of this Tests step, shown like a test check's (in memory, `progress` events)
+        progress_file = self.rt.paths.root / "merge" / str(self.req.number) / progress.PROGRESS_FILE
+        progress_file.parent.mkdir(parents=True, exist_ok=True)
+        tracker = progress.begin(self.project.root, str(self.req.number), self.req.run_seq, MERGE_TESTS_STEP,
+                                 self.rt.bus, redactor_for(allowed))
+        env = {**env, **progress.plugin_env(env, progress_file, wt)}
+        self._progress = (progress_file, tracker.on_progress)
 
         def waiting() -> None:
             self._step(f"Tests{suffix}", "running", "Waiting for another check to finish.")
@@ -920,7 +934,7 @@ class MergeStage:
                 entry.update(slot_wait_ms=int(waited_s * 1000), load_start=load)
 
         # no git lock is held here, so waiting for a slot blocks nothing; the timeout starts once the slot is held
-        async with check_slot(slots_dir(self.project.home), slots, waiting, acquired):
+        async with check_slot(slots_dir(self.project.home), slots, waiting, acquired, tracker.on_queue):
             failed = await self._run_test_commands(commands, wt, env, timeout_s, running, suffix, bool(skipped))
             if failed is not None and rerun:
                 # a failure in the turn: rerun the failed tests once; a pass is a flake, not a failure
@@ -1003,7 +1017,14 @@ class MergeStage:
             env = {**env, **temp_env}
             for cmd in commands:
                 self._step(f"Tests{suffix}", "running", running.format(_cap(cmd.command, 160)))
-                result = await run_shell(cmd.command, cwd=wt / cmd.cwd if cmd.cwd else wt, env=env, timeout_s=timeout_s)
+                pfile, on_progress = self._progress or (None, None)
+                if pfile is not None:
+                    pfile.unlink(missing_ok=True)  # the file of the earlier command or run
+                poller = start_progress(pfile, on_progress)
+                try:
+                    result = await run_shell(cmd.command, cwd=wt / cmd.cwd if cmd.cwd else wt, env=env, timeout_s=timeout_s)
+                finally:
+                    await stop_progress(poller, pfile, on_progress)
                 if result.timed_out:
                     raise StageFailed("tests", f"The tests timed out after {timeout_s}s: {cmd.command}")
                 if result.exit_code == 5 and quarantined_skipped:  # pytest: every test of the files is quarantined

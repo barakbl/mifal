@@ -8,6 +8,7 @@ import asyncio
 import logging
 import re
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
 
@@ -17,6 +18,7 @@ from ..schemas import CheckRunResult
 from ..util import atomic_write, utc_now_iso
 from .base_compare import JUNIT_ENV, JUNIT_FILE, failed_ids
 from .check_slots import check_env, slots_dir
+from . import progress
 from .paths import RuntimePaths
 from .ports import CheckRequest, Ports
 from .redact import Redactor
@@ -24,6 +26,8 @@ from .redact import Redactor
 log = logging.getLogger("mifal.baseline")
 
 KEEP_FILES = 20
+#: the `progress` events of a baseline run carry this as their ticket, the commit (12 characters) as their step
+BASELINE_TICKET = "baseline"
 _SHA_RE = re.compile(r"^[0-9a-fA-F]{4,64}$")
 
 
@@ -44,7 +48,9 @@ class BaselineFile(BaseModel):
 class BaselineService:
     """One per Runtime (`Runtime.baseline`). Computations are serialised per repo; results are cached on disk."""
 
-    def __init__(self, project: Project, ports: Ports, paths: RuntimePaths, redactor: Redactor | None = None) -> None:
+    def __init__(self, project: Project, ports: Ports, paths: RuntimePaths, redactor: Redactor | None = None, bus: Any = None,
+    ) -> None:
+        self.bus = bus  # #303: live progress of a baseline run
         self.project = project
         self.ports = ports
         self.paths = paths
@@ -164,11 +170,23 @@ class BaselineService:
         run_env = {k: v for k, v in env.items() if k not in ("MIFAL_BASE_SHA", "MIFAL_CHANGED_FILES", "MIFAL_SELECTED_TESTS")}
         (step_dir / JUNIT_FILE).unlink(missing_ok=True)  # a report of an earlier run of this script
         run_env[JUNIT_ENV] = str(step_dir / JUNIT_FILE)
-        with disk.bounded_pytest_temp(step_dir, run_env) as temp_env:  # #359: gone when the baseline run ends
-            result = await self.ports.checks.run(CheckRequest(
-                script=script, cwd=self.worktree, step_dir=step_dir, timeout_s=timeout_s,
-                env={**run_env, **check_env(run_env, check_slots=slots), **temp_env},
-                slots_dir=slots_dir(self.project.home), max_parallel=slots, use_slot=use_slot))
+        request = CheckRequest(
+            script=script, cwd=self.worktree, step_dir=step_dir, timeout_s=timeout_s,
+            env={**run_env, **check_env(run_env, check_slots=slots)},
+            slots_dir=slots_dir(self.project.home), max_parallel=slots, use_slot=use_slot)
+        tracker: progress.Tracker | None = None
+        if use_slot:  # a test run (lint and typecheck take no slot): live counts, key `baseline/<sha12>`
+            tracker = progress.begin(self.project.root, BASELINE_TICKET, 0, base_sha[:12], self.bus, self.redactor)
+            request.env.update(progress.plugin_env(request.env, step_dir / progress.PROGRESS_FILE, self.worktree))
+            request.progress_file, request.on_progress, request.on_queue = (
+                step_dir / progress.PROGRESS_FILE, tracker.on_progress, tracker.on_queue)
+        try:
+            with disk.bounded_pytest_temp(step_dir, run_env) as temp_env:  # #359: gone when the baseline run ends
+                request.env.update(temp_env)
+                result = await self.ports.checks.run(request)
+        finally:
+            if tracker is not None:
+                progress.finish(self.project.root, BASELINE_TICKET, 0, base_sha[:12])
 
         if result.error and result.error.startswith("timeout"):
             return None

@@ -3,10 +3,12 @@ import { CircleAlertIcon, CircleCheckIcon, CircleDashedIcon, LoaderCircleIcon, M
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { api } from '@/lib/api/client'
-import type { MergeStageRecord, MergeStageStep } from '@/lib/api/types'
-import { formatCost, formatDuration, formatTokens } from '@/lib/format-run'
+import { useStepProgress } from '@/lib/api/stepProgress'
+import type { MergeStageRecord, MergeStageStep, StepProgressData } from '@/lib/api/types'
+import { formatCost, formatDuration, formatTokens, useNow } from '@/lib/format-run'
 import { useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
+import { StepProgress } from './StepProgress'
 
 const STEP_ICON: Record<MergeStageStep['status'], LucideIcon> = {
   running: LoaderCircleIcon, succeeded: CircleCheckIcon, failed: CircleAlertIcon, skipped: MinusCircleIcon,
@@ -50,7 +52,19 @@ function ConflictTrace({ ticket, seq, stage, round, kind = 'resolve' }: { ticket
   )
 }
 
-function Stage({ ticket, seq, stage }: { ticket: string; seq: number; stage: MergeStageRecord }) {
+/** #303: counts of the merge stage's Tests step, like a test check's (only while the stage runs its tests). */
+function MergeTestsProgress({ ticket, seq, step, seed }: { ticket: string; seq: number; step: MergeStageStep; seed?: StepProgressData | null }) {
+  const progress = useStepProgress(ticket, seq, 'merge-tests', seed)
+  const now = useNow(true)
+  if (!progress) return null
+  return (
+    <div className="order-last w-full pl-[22px]">
+      <StepProgress compact label="Merge tests" startedAt={step.started_at} now={now} estimateMs={null} progress={progress} />
+    </div>
+  )
+}
+
+function Stage({ ticket, seq, stage, testsProgress }: { ticket: string; seq: number; stage: MergeStageRecord; testsProgress?: StepProgressData | null }) {
   const tone = stage.status === 'failed' ? 'text-status-fail-text' : stage.status === 'succeeded' ? 'text-status-ok-text' : 'text-status-active-text'
   const t = stage.tokens
   return (
@@ -81,6 +95,7 @@ function Stage({ ticket, seq, stage }: { ticket: string; seq: number; stage: Mer
               <span className="min-w-0 flex-1 font-medium sm:w-44 sm:flex-none sm:shrink-0">{s.name}</span>
               <span className="order-last w-full min-w-0 break-words pl-[22px] text-muted-foreground sm:order-none sm:w-auto sm:flex-1 sm:pl-0">{s.detail}</span>
               <span className="shrink-0 tabular-nums text-muted-foreground" title={`${clock(s.started_at)} – ${clock(s.finished_at)}`}>{span(s.started_at, s.finished_at)}</span>
+              {stage.status === 'running' && s.status === 'running' && /^Tests\b/.test(s.name) && <MergeTestsProgress ticket={ticket} seq={seq} step={s} seed={testsProgress} />}
             </li>
           )
         })}
@@ -100,12 +115,12 @@ function Stage({ ticket, seq, stage }: { ticket: string; seq: number; stage: Mer
 }
 
 /** The merge stages of the run's PR, oldest first: failed and retried ones too (docs/merge-stage.md). */
-export function MergeSection({ ticket, seq, stages }: { ticket: string; seq: number; stages: MergeStageRecord[] }) {
+export function MergeSection({ ticket, seq, stages, testsProgress }: { ticket: string; seq: number; stages: MergeStageRecord[]; testsProgress?: StepProgressData | null }) {
   return (
     <section id="merge" aria-label="Merge" data-testid="merge-section" className="scroll-mt-20 space-y-2">
       <h2 className="text-sm font-semibold">Merge</h2>
       <ol className="space-y-2">
-        {stages.map((st) => <Stage key={st.n} ticket={ticket} seq={seq} stage={st} />)}
+        {stages.map((st) => <Stage key={st.n} ticket={ticket} seq={seq} stage={st} testsProgress={testsProgress} />)}
       </ol>
     </section>
   )

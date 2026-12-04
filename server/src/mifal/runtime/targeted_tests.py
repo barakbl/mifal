@@ -347,7 +347,23 @@ def quarantined_in(quarantined: list[str], tests: list[str]) -> list[str]:
                                                               for t in tests))
 
 
-def build_commands(base_command: str, tests: list[str], quarantined: list[str] | None = None) -> list[ShellCommand]:
+def _with_reporter(cmd: str) -> str:
+    """#303: a vitest or jest command named in the command text also writes live progress (`MIFAL_PROGRESS_FILE`) through
+    mifal's reporter. Unchanged when the command picks its own reporter or the runner is hidden behind a script."""
+    from .progress import JEST_REPORTER, VITEST_REPORTER
+
+    if re.search(r"--reporters?\b", cmd):
+        return cmd
+    if re.search(r"\bvitest\b", cmd):
+        return f"{cmd} --reporter=default --reporter={shlex.quote(str(VITEST_REPORTER))}"
+    if re.search(r"\bjest\b", cmd):
+        return f"{cmd} --reporters=default --reporters={shlex.quote(str(JEST_REPORTER))}"
+    return cmd
+
+
+def build_commands(
+    base_command: str, tests: list[str], quarantined: list[str] | None = None, *, progress: bool = False,
+) -> list[ShellCommand]:
     """The repo's test command narrowed to `tests`: one command per part of it whose runner is known (pytest, vitest,
     jest, `npm test`) and that has tests under its directory. [] when nothing can be narrowed. A quarantined pytest test
     (docs/flaky-tests.md) is deselected."""
@@ -370,6 +386,8 @@ def build_commands(base_command: str, tests: list[str], quarantined: list[str] |
             cmd = f"{cmd} -- {quoted}"
         else:
             cmd = f"{cmd} {quoted}"
+        if progress and kind == "js":
+            cmd = _with_reporter(cmd)
         out.append(ShellCommand(cwd=cwd, command=cmd))
     return out
 

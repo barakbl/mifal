@@ -61,6 +61,7 @@ from .merge import (
     MergeRule, MergeRules, MergeRunResult, MergeStageCi, MergeStageRecord, MergeStageStep, MergeStageTestTime,
     ReviewedRequest,
 )
+from .progress import StepProgressData
 from .risk import (
     DiffFile, DiffReason, DiffRisk, EffectiveRisk, MAX_GLOB_LENGTH, MAX_RISK_RULES, RiskMode, RiskPathRule, RiskPreview,
     RiskPreviewItem, RiskPreviewRequest, RiskRules, default_risk_paths,
@@ -184,7 +185,7 @@ __all__ = [
     "RunSummary", "RuntimeLimits", "RuntimeLimitsOverride", "RuntimeSettings", "RuntimeState",
     "RuntimeStatus", "SEND_BACK_NOTE_MAX", "SETUP_TARGET", "SKILL_CHAT_TYPES", "SKILL_DOES",
     "SKILL_EXTRA_TOOLS", "SKILL_ICON_PATTERN", "SKILL_ID_PATTERN", "SKILL_LABEL_MAX",
-    "STEP_ID_PATTERN", "SendBackRequest", "ServerEvent", "SetActiveVersionRequest", "SetupRecord",
+    "STEP_ID_PATTERN", "SendBackRequest", "ServerEvent", "SetActiveVersionRequest", "SetupRecord", "StepProgressData",
     "SkillCandidate", "SkillChatType", "SkillDetail", "SkillDoes", "SkillExtraTool", "SkillFile",
     "SkillFileDiff", "SkillHubResult", "SkillHubSearchResponse", "SkillImportFailure",
     "SkillImportPreview", "SkillImportRequest", "SkillImportResult", "SkillRule", "SkillRuleEntry",

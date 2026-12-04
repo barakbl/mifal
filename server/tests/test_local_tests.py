@@ -577,3 +577,17 @@ def test_the_import_rule_is_the_fallback_for_a_source_the_map_does_not_list(tmp_
 
 def test_a_web_change_with_no_python_selection_keeps_todays_logic(tmp_path):
     assert mapped_plan(tmp_path, ["web/src/a.ts"]) is None
+
+
+def test_a_test_check_gets_the_progress_file_the_plugin_and_the_callbacks(tmp_path):
+    """#303: `MIFAL_PROGRESS_FILE` and the pytest plugin come through the env; the runner reads the file and the slot queue reports."""
+    async def main() -> None:
+        h = make(tmp_path, [coder(("server/src/app/mod.py", "X = 2\n"))])
+        await run(h)
+        (call, *_) = check_calls(h)
+        assert call.progress_file is not None and call.progress_file.name == "progress.json"
+        assert call.env["MIFAL_PROGRESS_FILE"] == str(call.progress_file)
+        assert call.env["PYTEST_ADDOPTS"].endswith("-p mifal_progress")
+        assert call.on_progress is not None and call.on_queue is not None
+
+    asyncio.run(main())

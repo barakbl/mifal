@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from .agents import FindingsCheckReport, Overlap, PlannerOutput, RepairOutput, ResearchItem, Risk, VerdictOutput
 from .checks import CheckRunResult, CheckSource, FailureCategory, StepFailureCategory
+from .progress import StepProgressData
 from .common import AgentRole, BoardColumn, Effort, ProdVerifyMode, ProfileStatus, ReviewKind, RunKind, RunStatus, RuntimeState, StepStatus, TokenUsage, ValidationIssue, Verdict, WorkflowId
 from .merge import MergeStageRecord
 from .risk import DiffRisk, EffectiveRisk
@@ -565,6 +566,8 @@ class RunDetail(BaseModel):
     run_dir: str  # relative to the project root, for "copy path"
     #: node id -> typical duration (ms) of a running test check, from earlier runs (drives the progress bar)
     step_estimates: dict[str, int] = Field(default_factory=dict)
+    #: #303: step id -> live progress of a running test step (and "merge-tests" of the merge stage's Tests step)
+    step_progress: dict[str, StepProgressData] = Field(default_factory=dict)
     #: the merge stages of this run's PR, oldest first (failed and retried ones too)
     merge_stages: list[MergeStageRecord] = Field(default_factory=list)
     #: the run story: three or four sentences built from the record, each linking to a step (empty for an old record)
@@ -622,7 +625,7 @@ class DoctorReport(BaseModel):
 
 
 class ServerEvent(BaseModel):
-    type: Literal["board", "run", "step", "trace", "runtime", "repos", "workflows", "types", "knowledge", "profile", "brain", "update", "features", "attention"]
+    type: Literal["board", "run", "step", "trace", "runtime", "repos", "workflows", "types", "knowledge", "profile", "brain", "update", "features", "attention", "progress"]
     #: phase 4: `board` events: the workflow whose board changed (None = every board of the repo)
     workflow: str | None = None
     #: phase 3: the repo id the event belongs to (None only for the global `repos` event)
@@ -633,6 +636,7 @@ class ServerEvent(BaseModel):
     offset: int | None = None
     agent: int | None = None  # phase 5: `trace` of a research sub-agent
     light: bool | None = None  # `runtime` heartbeat: only the sync time changed
+    progress: StepProgressData | None = None  # #303: `progress` of a running test step (never stored)
 
 
 class ExpectedCard(BaseModel):

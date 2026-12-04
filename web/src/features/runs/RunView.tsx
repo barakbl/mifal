@@ -173,7 +173,7 @@ function RunViewInner({ ticket, seq, onSelectSeq }: RunViewProps) {
         </TabsContent>
       </Tabs>
       {detail.merge_stages && detail.merge_stages.length > 0 ? (
-        <MergeSection ticket={ticket} seq={seq} stages={detail.merge_stages} />
+        <MergeSection ticket={ticket} seq={seq} stages={detail.merge_stages} testsProgress={detail.step_progress?.['merge-tests']} />
       ) : stages.some((s) => s.id === 'merge') && (
         <section id="merge" data-testid="merge-shell" className="scroll-mt-4 rounded-lg border border-dashed px-4 py-3 text-sm text-muted-foreground">
           Waiting for the merge manager. Merge steps appear here once it starts.

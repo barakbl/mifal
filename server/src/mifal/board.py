@@ -24,6 +24,7 @@ from .runtime.engine import (  # noqa: F401 - re-exported for the HTTP layer
     WorkflowInactive,
 )
 from .risk_diff import effective_risk, row_diff_risk
+from .runtime import progress as progress_mod
 from .runtime.labels import trigger_label
 from .runtime.runindex import is_review_run, is_withdrawn_feedback, run_duration_ms
 from .runtime.status_comment import review_comment_url
@@ -46,6 +47,7 @@ from .schemas import (
     RuntimeStatus,
     StackHold,
     StackRef,
+    StepProgressData,
     StepRecord,
     SubTicket,
     WorkflowGraph,
@@ -711,6 +713,9 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
         subs = build_sub_tickets(issues, latest, issue.number, runtime) if is_umbrella else []
         ready_since[issue.number] = issue.ready_since
         run_stack = _card_run(row, record, column_by_id[column_id], graph) if row is not None else None
+        if run_stack is not None and record is not None and is_executing(record.status):
+            live = progress_mod.for_run(project.root, record)
+            run_stack.progress = StepProgressData.model_validate(next(iter(live.values()))) if live else None
         cards.append(
             BoardCard(
                 blocked_by=blockers,

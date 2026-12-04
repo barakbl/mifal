@@ -276,3 +276,23 @@ export interface TraceEntry {
   /** related entries as `kind:id` references (a tool_result points at its tool_use) */
   refs?: string[] | null
 }
+
+/** #303: the live state of a running test step (in memory on the server, sent as `progress` events, never stored) */
+export interface StepProgressData {
+  state: 'waiting' | 'running'
+  /** waiting: checks of this mifal waiting before this one */
+  ahead: number | null
+  phase: string | null
+  total: number | null
+  done: number
+  failed: number
+  current: string | null
+  failures: string[]
+  updated_at: string | null
+  /** false: the runner reports no counts; show the time bar */
+  has_counts: boolean
+  /** when the check slot was taken (the wait is left out of the time) */
+  running_since: string | null
+  /** when `done` or `failed` last changed */
+  last_move_at: string | null
+}

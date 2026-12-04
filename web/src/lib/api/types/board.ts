@@ -2,7 +2,7 @@ import type { CheckResult } from './agents'
 import type { BaseHealth, MergeOutcomeKind } from './merge'
 import type { ProdVerifyMode, VerifyInfo } from './prod'
 import type { EffectiveRisk, ReviewKind, Risk } from './review'
-import type { IssueRef, PrRef, RunError, RunKind, RunStatus, StackHold, StepStatus, SubTicket, Verdict } from './runs'
+import type { IssueRef, PrRef, RunError, RunKind, RunStatus, StackHold, StepProgressData, StepStatus, SubTicket, Verdict } from './runs'
 import type { RuntimeStatus } from './runtime'
 import type { NodeType } from './workflow'
 
@@ -87,6 +87,8 @@ export interface CardRun {
   /** stacked umbrellas: the sub-ticket this run is stacked on, and the hold while its blocker failed */
   stack_on?: number | null
   stack_hold?: StackHold | null
+  /** #303: live state of the running test step */
+  progress?: StepProgressData | null
 }
 
 /** An open issue blocking another one (GitHub "blocked by"; may live in another repo). */

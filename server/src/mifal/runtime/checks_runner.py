@@ -9,8 +9,10 @@ import os
 import re
 import signal
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from pydantic import ValidationError
 
@@ -18,6 +20,8 @@ from ..schemas import CheckResult, CheckRunResult
 from .check_slots import check_slot
 from .childenv import child_environ
 from .paths import STDERR_LOG, STDOUT_LOG
+from .progress import POLL_S as PROGRESS_POLL_S
+from .progress import read_file as read_progress
 from .ports import CheckRequest
 from .redact import Redactor, allowed_values
 
@@ -39,12 +43,15 @@ class ScriptCheckRunner:
         self._redactor = redactor or Redactor()
 
     async def run(self, req: CheckRequest) -> CheckRunResult:
-        async with check_slot(req.slots_dir if req.use_slot else None, req.max_parallel, req.on_wait, req.on_acquired):
+        async with check_slot(req.slots_dir if req.use_slot else None, req.max_parallel, req.on_wait, req.on_acquired, req.on_queue):
             return await self._run(req)
 
     async def _run(self, req: CheckRequest) -> CheckRunResult:
         started = time.monotonic()
         env = child_environ(req.env)
+        if req.progress_file is not None:  # a file of an earlier attempt must not read as this run's progress
+            with contextlib.suppress(OSError):
+                req.progress_file.unlink(missing_ok=True)
         try:
             proc = await asyncio.create_subprocess_exec(
                 str(req.script), cwd=str(req.cwd), env=env, stdin=asyncio.subprocess.DEVNULL,
@@ -58,6 +65,7 @@ class ScriptCheckRunner:
         timed_out = False
         out_task = asyncio.create_task(_read_capped(proc.stdout))
         err_task = asyncio.create_task(_read_capped(proc.stderr))
+        poller = start_progress(req.progress_file, req.on_progress)
         try:
             try:
                 await asyncio.wait_for(wait_exited(proc), timeout=req.timeout_s)
@@ -77,6 +85,7 @@ class ScriptCheckRunner:
             for t in (out_task, err_task):
                 if not t.done():
                     t.cancel()
+            await stop_progress(poller, req.progress_file, req.on_progress)
 
         self._write_logs(req.step_dir, stdout, stderr, req.env)
         if timed_out:
@@ -116,6 +125,41 @@ class ScriptCheckRunner:
             status=status, summary=summary, exit_code=exit_code, duration_ms=_ms(started), error=error,  # type: ignore[arg-type]
             category=category,  # type: ignore[arg-type]
         )
+
+
+def _report(path: Path | None, cb: Callable[[dict[str, Any] | None], None] | None) -> None:
+    """One read of the progress file, handed to `cb`. Nothing here ever raises: progress is only a hint."""
+    if path is None or cb is None:
+        return
+    try:
+        cb(read_progress(path))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def start_progress(
+    path: Path | None, cb: Callable[[dict[str, Any] | None], None] | None,
+) -> asyncio.Task[None] | None:
+    if path is None or cb is None:
+        return None
+
+    async def loop() -> None:
+        while True:
+            await asyncio.sleep(PROGRESS_POLL_S)
+            _report(path, cb)
+
+    return asyncio.create_task(loop())
+
+
+async def stop_progress(
+    task: asyncio.Task[None] | None, path: Path | None, cb: Callable[[dict[str, Any] | None], None] | None,
+) -> None:
+    if task is None:
+        return
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError, Exception):
+        await task
+    _report(path, cb)  # the last state
 
 
 def _passed_values(env: dict[str, str]) -> list[str]:

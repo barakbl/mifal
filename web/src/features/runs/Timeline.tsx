@@ -3,7 +3,8 @@ import { ChevronRightIcon, ExternalLinkIcon, GitForkIcon } from 'lucide-react'
 import { STEP_META } from '@/features/editor/lib/node-meta'
 import { StatusDot, StatusIcon, STATUS_META } from '@/components/run-status'
 import { Badge } from '@/components/ui/badge'
-import type { PrRef, ResearchAgentRecord, RunDetail, StepRecord } from '@/lib/api/types'
+import { useStepProgress } from '@/lib/api/stepProgress'
+import type { PrRef, ResearchAgentRecord, RunDetail, StepProgressData, StepRecord } from '@/lib/api/types'
 import { elapsedMs, formatCost, formatCacheTokens, formatDuration, useNow } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
 import { CheckSourceChip, FailureCategoryBadge } from './CheckInfo'
@@ -104,9 +105,17 @@ interface RowProps {
   pr: PrRef | null
   base: string | null
   estimateMs: number | null
+  /** #303: the live state of this step from the run detail (the event stream keeps it fresh) */
+  progressSeed?: StepProgressData | null
 }
 
-const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, ticket, seq, pr, base, estimateMs }: RowProps) {
+/** The progress block of a running test check: counts from the event stream, the time bar when there are none. */
+export function LiveStepProgress({ ticket, seq, step, now, estimateMs, seed }: { ticket: string; seq: number; step: StepRecord; now: number | null; estimateMs: number | null; seed?: StepProgressData | null }) {
+  const progress = useStepProgress(ticket, seq, step.id, seed)
+  return <StepProgress label={step.node_name} startedAt={step.started_at} now={now} estimateMs={estimateMs} progress={progress} />
+}
+
+const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, ticket, seq, pr, base, estimateMs, progressSeed }: RowProps) {
   const { step } = row
   const meta = STEP_META[step.node_type]
   const Icon = meta.icon
@@ -197,7 +206,7 @@ const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, tick
         </button>
         {step.node_type === 'check' && step.check_kind === 'test' && step.status === 'running' && (
           <div className="px-3 pb-2">
-            <StepProgress label={step.node_name} startedAt={step.started_at} now={now} estimateMs={estimateMs} />
+            <LiveStepProgress ticket={ticket} seq={seq} step={step} now={now} estimateMs={estimateMs} seed={progressSeed} />
           </div>
         )}
         {expanded && expandable && (
@@ -248,6 +257,7 @@ export function Timeline({ detail, expanded, onToggle }: TimelineProps) {
       pr={r.pr}
       base={r.base_branch}
       estimateMs={detail.step_estimates?.[row.step.node_id] ?? null}
+      progressSeed={detail.step_progress?.[row.step.id] ?? null}
     />
   )
   return (

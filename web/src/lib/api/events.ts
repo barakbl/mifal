@@ -5,6 +5,7 @@ import { useEffect } from 'react'
 import { useQueryClient, type Query, type QueryClient } from '@tanstack/react-query'
 import { create } from 'zustand'
 import { EVENTS_URL, qk } from './client'
+import { putStepProgress } from './stepProgress'
 import type { ServerEvent } from './types'
 
 type TraceEvent = Extract<ServerEvent, { type: 'trace' }>
@@ -90,6 +91,10 @@ export function applyServerEvent(qc: QueryClient, e: ServerEvent) {
   }
   if (e.type === 'update') {
     queue(qc, qk.update)
+    return
+  }
+  if (e.type === 'progress') {
+    putStepProgress(e.repo, e.ticket, e.seq, e.step, e.progress) // in memory only: no query is refetched
     return
   }
   const repo = e.repo

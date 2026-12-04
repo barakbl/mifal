@@ -3,12 +3,14 @@ import { BanIcon, CheckIcon, CircleHelpIcon, HourglassIcon, RepeatIcon, External
 import { StatusDot } from '@/components/run-status'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { useRunProgress } from '@/lib/api/stepProgress'
 import type { BoardCard, BoardColumn, BranchStatus } from '@/lib/api/types'
 import { elapsedMs, formatCost, formatDuration, formatRelative, useNow } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
 import { RiskBadge } from '@/features/review/RiskBadge'
 import { formatWaiting, reviewBadgeText } from '@/features/review/lib'
 import { CardMenu } from './CardMenu'
+import { StepProgress } from '@/features/runs/StepProgress'
 import { MergeStep } from './MergeStep'
 import { CardVerifyBlock } from './prodVerify'
 import { PendingSpinner } from './PendingSpinner'
@@ -165,6 +167,14 @@ interface IssueCardViewProps {
 }
 
 /** Presentational card (used in columns and in the drag overlay). */
+/** #303: the running test step of a card, one line (counts, or the wait for a check slot). Nothing without a live test step. */
+function CardProgress({ run }: { run: NonNullable<BoardCard['run']> }) {
+  const progress = useRunProgress(run.ticket, run.seq, run.progress)
+  const now = useNow(true, 5000)
+  if (!progress) return null
+  return <StepProgress compact label="Tests" startedAt={run.started_at} now={now} estimateMs={null} progress={progress} />
+}
+
 export const IssueCardView = memo(function IssueCardView({ card, column, dragging, overlay, dragRef, dragProps, style }: IssueCardViewProps) {
   const ctx = useBoardCtx()
   const run = card.run
@@ -331,6 +341,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
             <span className="tabular-nums">{formatCost(run.cost_usd)}</span>
           </span>
         )}
+        {run && running && run.progress && <CardProgress run={run} />}
         {run && running && run.research && (
           <span
             data-testid={`research-${card.number}`}
