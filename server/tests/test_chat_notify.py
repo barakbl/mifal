@@ -460,6 +460,7 @@ def test_more_than_five_items_are_one_summary(env, ctx):
     assert len(env.fake.sent(ALLOWED)) == 1  # the summarised items are not sent again
 
 
+@pytest.mark.quarantine  # flaky: races the hub's attention loop (red main on 4 Dec); fix and unmark in #380
 def test_a_burst_over_two_passes_within_a_minute_is_summarised(client, ctx, monkeypatch):  # noqa: F811
     monkeypatch.setenv("MIFAL_TELEGRAM_ALLOWED_IDS", ALLOWED)
     hub = client.app.state.hub

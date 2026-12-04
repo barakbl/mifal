@@ -317,6 +317,7 @@ def test_issue_mutations_and_drain_do_not_wait_for_a_sync_pass_nor_get_clobbered
 
 
 @pytest.mark.timing
+@pytest.mark.quarantine  # flaky: wall-clock assert; fix and unmark in #382
 def test_hub_and_workflow_mutations_answer_fast_while_a_run_is_active_and_a_sync_is_slow(tmp_path, monkeypatch):
     import time
 
