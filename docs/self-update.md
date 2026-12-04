@@ -27,7 +27,7 @@ checkout it runs from, rebuilds what changed and restarts. A plain update never 
 - **A plain update does not interrupt runs.** Applying pauses every repo's runtime (no new launches), then waits until the server is idle:
   no run is `running` and no merge stage is running (a stage rebases, waits for CI and merges; a restart would drop it)
   ("update waits for 1 running run and 1 merge"). Runs waiting at a User review step are persisted and don't count.
-  **Update now** restarts anyway (interrupted runs are recovered on start, as after Ctrl+C). If any step fails, the
+  **Update now** restarts anyway (interrupted runs are recovered on start, as after Ctrl+C; a stacker restack or retarget, and a merge stage's rebase, cut off between the rebase and the push recover by themselves: the next tick or stage drops the unpushed local rebase and redoes the step). If any step fails, the
   runtimes are resumed and the error is shown.
 - **Rebuild only what changed** between the old and new commit:
   - `web/package-lock.json` → `npm ci` in `web/`.

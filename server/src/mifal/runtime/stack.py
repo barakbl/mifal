@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 from typing import TYPE_CHECKING, Any
 
 from sqlmodel import Session, select
@@ -244,9 +245,50 @@ class Stacker:
         self.rt.bus.run(rec.ticket, rec.seq)
         self.rt.bus.board()
 
-    async def _prepare_worktree(self, rec: RunRecord, base_ref: str, *, remote: bool) -> str | None:
+    # The proof that unpushed local commits are the stacker's own unfinished rebase: `<ticket dir>/stack-step.json`
+    # holds the step (restack or retarget), the PR head it started from (`before`), the target `base` and every local
+    # head the step made (`shas`). A restart in the middle leaves it behind; `_prepare_worktree` reads it back.
+    def _step_path(self, ticket: str) -> Any:
+        return self.rt.paths.ticket_dir(ticket) / "stack-step.json"
+
+    def _load_step(self, ticket: str) -> dict[str, Any] | None:
+        try:
+            data = json.loads(self._step_path(ticket).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return data if isinstance(data, dict) else None
+
+    def _write_step(self, ticket: str, data: dict[str, Any]) -> None:
+        path = self._step_path(ticket)
+        tmp = path.with_name(".stack-step.json.tmp")
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+            os.replace(tmp, path)
+        except OSError as exc:
+            log.warning("stack: could not write %s: %s", path, exc)
+
+    def _add_step_sha(self, ticket: str, sha: str) -> None:
+        data = self._load_step(ticket)
+        if data is not None and sha not in (data.get("shas") or []):
+            data["shas"] = [*(data.get("shas") or []), sha]
+            self._write_step(ticket, data)
+
+    def _clear_step(self, ticket: str) -> None:
+        try:
+            self._step_path(ticket).unlink(missing_ok=True)
+        except OSError as exc:
+            log.warning("stack: could not remove %s: %s", self._step_path(ticket), exc)
+
+    async def _prepare_worktree(
+        self, rec: RunRecord, base_ref: str, *, remote: bool, kind: str = "restack",
+    ) -> str | None:
         """The ticket's worktree on its branch, clean and in step with the PR branch. Returns the head sha, or None
-        when the local branch differs from GitHub (someone pushed: do not rewrite it). Call under the git lock."""
+        when the local branch differs from GitHub (someone pushed: do not rewrite it). Call under the git lock.
+
+        Records the step first (`stack-step.json`). A local branch that differs from GitHub is dropped (and the step
+        redone) only when it is the unfinished rebase of an earlier step the record proves: GitHub still has the
+        recorded head and the local head is one the step made."""
         git = self.rt.ports.git
         assert git is not None and rec.branch is not None
         wt = self.rt.paths.worktree(rec.ticket)
@@ -261,8 +303,30 @@ class Stacker:
             except GitError as exc:
                 log.info("stack: could not fast-forward %s: %s", rec.branch, exc)
         local = await asyncio.to_thread(git.rev_parse, "HEAD", wt)
-        if remote and local != await asyncio.to_thread(git.rev_parse, f"origin/{rec.branch}"):
-            return None
+        if not remote:
+            return local
+        head = await asyncio.to_thread(git.rev_parse, f"origin/{rec.branch}")
+        if local != head:
+            earlier = self._load_step(rec.ticket)
+            if not (
+                earlier and earlier.get("branch") == rec.branch and earlier.get("before") == head
+                and isinstance(earlier.get("shas"), list) and local in earlier["shas"]
+            ):
+                return None
+            keep = getattr(git, "keep_ref", None)
+            if keep is not None:
+                try:
+                    await asyncio.to_thread(keep, f"refs/mifal/replaced/{rec.ticket}-{local[:7]}", local)
+                except GitError as exc:
+                    log.warning("stack: could not keep %s: %s", local, exc)
+            await asyncio.to_thread(git.reset_hard, wt, head)
+            word = "retarget" if earlier.get("kind") == "retarget" else "restack"
+            self._event(rec, "info", f"Restarted {word}: dropped the unfinished local rebase {local[:7]}",
+                        dropped=local, head=head)
+            local = head
+        self._write_step(rec.ticket, {
+            "kind": kind, "run": rec.seq, "branch": rec.branch, "before": head, "base": base_ref, "shas": [],
+        })
         return local
 
     def _slot(self, rec: RunRecord) -> Any:
@@ -351,7 +415,7 @@ class Stacker:
                 head = await asyncio.to_thread(git.rev_parse, f"origin/{blocker_branch}")
                 if head == old or (rec.ticket, head) in self._failed:
                     return False
-            mine = False
+            mine = stepped = False
             try:
                 async with self._slot(rec):
                     if rec.ticket in self._working:  # (no await before the guard is set: a slot wait is not "busy")
@@ -364,7 +428,8 @@ class Stacker:
                         head = await asyncio.to_thread(git.rev_parse, f"origin/{blocker_branch}")
                         if head == old or (rec.ticket, head) in self._failed or not self._idle(rec, own=True):
                             return False  # (the slot wait can take minutes: a run may have started meanwhile)
-                        local = await self._prepare_worktree(rec, f"origin/{blocker_branch}", remote=True)
+                        local = await self._prepare_worktree(rec, f"origin/{blocker_branch}", remote=True, kind="restack")
+                        stepped = local is not None
                         if local is None:
                             self._failed.add((rec.ticket, head))
                             self._event(rec, "error", f"Not restacked: {rec.branch} differs from the PR on GitHub; resolve by hand")
@@ -380,6 +445,8 @@ class Stacker:
                             conflicts = conflicted
                             raise _Conflict
                         rebased = await asyncio.to_thread(git.rev_parse, "HEAD", wt)
+                        if rebased != local:
+                            self._add_step_sha(rec.ticket, rebased)
                     failure = await self._targeted_failure(rec, f"origin/{blocker_branch}")  # no git lock
                     async with rt.git(holder):  # lock B: re-check, then reset or push
                         if failure is not None:
@@ -398,7 +465,12 @@ class Stacker:
                         new_head = rebased
                         if new_head != local:
                             await asyncio.to_thread(git.push, wt, rec.branch, True)  # the lease: a push since the fetch wins
+            except asyncio.CancelledError:
+                stepped = False  # stopped in the middle (a restart): keep the record for the next start
+                raise
             finally:
+                if stepped:
+                    self._clear_step(rec.ticket)  # finished: pushed, failed or dropped
                 if mine:
                     self._working.discard(rec.ticket)
         except _Conflict:
@@ -449,7 +521,7 @@ class Stacker:
         wt = rt.paths.worktree(rec.ticket)
         holder = f"retarget of #{rec.ticket}"
         try:
-            mine = False
+            mine = stepped = False
             try:
                 async with self._slot(rec):
                     if rec.ticket in self._working:  # (no await before the guard is set: a slot wait is not "busy")
@@ -463,10 +535,11 @@ class Stacker:
                             return False
                         await asyncio.to_thread(git.fetch, base)
                         remote = await asyncio.to_thread(git.remote_branch_exists, rec.branch)
-                        local = await self._prepare_worktree(rec, f"origin/{base}", remote=remote)
+                        local = await self._prepare_worktree(rec, f"origin/{base}", remote=remote, kind="retarget")
                         if local is None:
                             self._event(rec, "error", f"Not retargeted: {rec.branch} differs from the PR on GitHub; resolve by hand")
                             return False
+                        stepped = remote
                         main_sha = await asyncio.to_thread(git.rev_parse, f"origin/{base}")
                         if (rec.ticket, main_sha) in self._failed and not force:
                             return False
@@ -489,6 +562,8 @@ class Stacker:
                                 raise _RetargetFix("conflicts in " + ", ".join(conflicted[:10]), conflicted)
                             tested = True
                         rebased = await asyncio.to_thread(git.rev_parse, "HEAD", wt)
+                        if rebased != local:
+                            self._add_step_sha(rec.ticket, rebased)
                     if tested:
                         failure = await self._targeted_failure(rec, f"origin/{base}")  # no git lock
                     async with rt.git(holder):  # lock B: re-check, then reset or push
@@ -512,7 +587,12 @@ class Stacker:
                         if remote and new_head != local:
                             await asyncio.to_thread(git.push, wt, rec.branch, True)
                         new_base_sha = await asyncio.to_thread(git.merge_base, f"origin/{base}", "HEAD", wt)
+            except asyncio.CancelledError:
+                stepped = False  # stopped in the middle (a restart): keep the record for the next start
+                raise
             finally:
+                if stepped:
+                    self._clear_step(rec.ticket)  # finished: pushed, failed or dropped
                 if mine:
                     self._working.discard(rec.ticket)
             if rec.pr is not None and pr_before is not None and pr_before.state == "open" and pr_before.base != base:

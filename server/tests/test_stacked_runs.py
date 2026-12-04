@@ -844,3 +844,124 @@ def test_a_run_started_from_a_record_whose_base_is_gone_starts_on_the_base_branc
         await h.rt.stop()
 
     asyncio.run(main())
+
+
+# -- a restart in the middle of a restack or retarget (#354) ------------------------------------
+
+
+def _die_after_rebase(monkeypatch):
+    """The process dies after the rebase, before the push: the tests step is cancelled and nothing cleans up."""
+    from mifal.runtime.stack import Stacker
+
+    async def killed(self, rec, base_ref):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(Stacker, "_targeted_failure", killed)
+    return monkeypatch
+
+
+async def _interrupted(h: Harness, monkeypatch, kind: str, b: int) -> tuple[str, str]:
+    """Run `kind` on #b until the kill; returns (local head left in the worktree, remote head)."""
+    _die_after_rebase(monkeypatch)
+    call = h.rt.stack.retarget if kind == "retarget" else h.rt.stack.restack
+    try:
+        await call(h.record(b))
+    except asyncio.CancelledError:
+        pass
+    monkeypatch.undo()
+    wt = h.paths.worktree(str(b))
+    local, pushed = git(wt, "rev-parse", "HEAD"), remote(h, "rev-parse", f"mifal/issue-{b}")
+    assert local != pushed and (h.paths.ticket_dir(str(b)) / "stack-step.json").exists()
+    return local, pushed
+
+
+async def _prepare_step(h: Harness, kind: str) -> Clone:
+    a = 2
+    clone = Clone(h)
+    if kind == "retarget":
+        clone.squash_merge(h, f"mifal/issue-{a}", pr_of(h, a).number)
+    else:
+        clone.push_commit(f"mifal/issue-{a}", "extra-a.txt", "a fix\n")
+    return clone
+
+
+def _step_file(h: Harness, b: int):
+    return h.paths.ticket_dir(str(b)) / "stack-step.json"
+
+
+def _done(h: Harness, kind: str, b: int) -> bool:
+    return h.record(b).stack_on is None if kind == "retarget" else bool(stack_events(h, b, "stack.restacked"))
+
+
+def test_an_interrupted_retarget_or_restack_recovers_on_the_next_tick_and_pushes(tmp_path, monkeypatch):
+    async def main(kind: str):
+        h = await stacked_pair(tmp_path / kind)
+        b = 3
+        await _prepare_step(h, kind)
+        local, pushed = await _interrupted(h, monkeypatch, kind, b)
+        await h.rt.stop()
+        h.rt = h.make_runtime()  # a new server
+        await h.rt.start()
+        await h.rt.stack.tick()
+        assert _done(h, kind, b)
+        assert remote(h, "rev-parse", f"mifal/issue-{b}") != pushed  # the rebase was redone and pushed
+        assert not _step_file(h, b).exists()
+        word = "retarget" if kind == "retarget" else "restack"
+        messages = [e["message"] for seq in h.paths.list_seqs(str(b)) for e in h.events(b, seq)]
+        assert f"Restarted {word}: dropped the unfinished local rebase {local[:7]}" in messages
+        assert git(h.paths.worktree(str(b)), "rev-parse", f"refs/mifal/replaced/{b}-{local[:7]}") == local
+        await h.rt.stop()
+
+    for kind in ("retarget", "restack"):
+        asyncio.run(main(kind))
+
+
+def test_a_branch_that_differs_because_of_a_foreign_push_or_a_coder_commit_is_still_refused(tmp_path, monkeypatch):
+    async def main(kind: str, how: str):
+        h = await stacked_pair(tmp_path / f"{kind}-{how}")
+        b = 3
+        clone = await _prepare_step(h, kind)
+        local, pushed = await _interrupted(h, monkeypatch, kind, b)
+        wt = h.paths.worktree(str(b))
+        if how == "push":
+            foreign = clone.push_commit(f"mifal/issue-{b}", "theirs.txt", "someone's work\n")
+            expected_remote, expected_local = foreign, local
+        else:  # a Coder commit on top of the unfinished rebase
+            (wt / "mine.txt").write_text("unpushed work\n")
+            git(wt, "add", "-A")
+            git(wt, "-c", "user.email=c@example.com", "-c", "user.name=Coder", "commit", "-q", "-m", "coder")
+            expected_remote, expected_local = pushed, git(wt, "rev-parse", "HEAD")
+        await h.rt.stack.tick()
+        assert not _done(h, kind, b)
+        assert remote(h, "rev-parse", f"mifal/issue-{b}") == expected_remote  # nothing pushed
+        assert git(wt, "rev-parse", "HEAD") == expected_local  # nothing dropped
+        errors = [e["message"] for seq in h.paths.list_seqs(str(b)) for e in h.events(b, seq) if e["type"] == "error"]
+        assert any("differs from the PR on GitHub; resolve by hand" in m for m in errors)
+        await h.rt.stop()
+
+    for kind in ("retarget", "restack"):
+        for how in ("push", "commit"):
+            asyncio.run(main(kind, how))
+
+
+def test_the_step_record_is_cleared_when_a_step_succeeds_or_fails(tmp_path, monkeypatch):
+    from mifal.runtime.stack import Stacker
+
+    async def main(kind: str, fail: bool):
+        h = await stacked_pair(tmp_path / f"{kind}-{fail}")
+        b = 3
+        await _prepare_step(h, kind)
+        if fail:
+            async def failing(self, rec, base_ref):
+                return "boom"
+
+            monkeypatch.setattr(Stacker, "_targeted_failure", failing)
+        call = h.rt.stack.retarget if kind == "retarget" else h.rt.stack.restack
+        assert await call(h.record(b)) is not fail
+        assert not _step_file(h, b).exists()
+        monkeypatch.undo()
+        await h.rt.stop()
+
+    for kind in ("retarget", "restack"):
+        for fail in (False, True):
+            asyncio.run(main(kind, fail))
