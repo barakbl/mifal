@@ -167,7 +167,7 @@ jobs:
     # To make it required, see docs/ci.md.
     name: stability
     needs: changes
-    if: github.event_name == 'pull_request' && needs.changes.outputs.server == 'true' && vars.CI_SKIP_TESTS != '1'
+    if: github.event_name == 'pull_request' && needs.changes.outputs.server == 'true'
     runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 15
     continue-on-error: true

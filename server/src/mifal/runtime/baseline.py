@@ -216,11 +216,12 @@ class BaselineService:
             script_hash=script_hash, install_fingerprint=self._install_fingerprint(), result=result,
             ran_at=utc_now_iso(), flaked=flaked, confirmed_red=red,
         ))
-        self._notify(base_sha, flaked, result.failed_tests if red else [])
+        # only a test run speaks for the red ids of the commit: a clean lint or typecheck must not clear them
+        self._notify(base_sha, flaked, result.failed_tests if red else [], clears_red=use_slot)
         return result
 
-    def _notify(self, base_sha: str, flaked: list[str], red: list[str]) -> None:
-        for cb, ids, always in ((self.on_flakes, flaked, False), (self.on_red, red, True)):  # `on_red([])` clears the commit
+    def _notify(self, base_sha: str, flaked: list[str], red: list[str], clears_red: bool = True) -> None:
+        for cb, ids, always in ((self.on_flakes, flaked, False), (self.on_red, red, clears_red)):  # `on_red([])` clears the commit
             if cb is not None and (ids or always):
                 try:
                     cb(base_sha, list(ids))
