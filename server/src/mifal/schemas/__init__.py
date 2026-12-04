@@ -88,7 +88,7 @@ from .runs import (
 )
 from .settings import (
     ChatServiceStatus, ChatSettings, ChatStatus, DEFAULT_AUTO_TAKE_AUTHORS,
-    DEFAULT_REPO_MAX_CONCURRENT, GlobalSettings, PHASE2_DEFAULTS, RepoSettings, RepoSettingsView, Weekday,
+    DEFAULT_REPO_MAX_CONCURRENT, DEFAULT_TEST_MAP_GLOBAL_FILES, GlobalSettings, PHASE2_DEFAULTS, RepoSettings, RepoSettingsView, Weekday,
     RuntimeLimits, RuntimeLimitsOverride, RuntimeSettings, UpdateCommit, UpdateState,
 )
 from .skills import (
@@ -138,7 +138,7 @@ __all__ = [
     "CreateIssueRequest", "CreateIssuesRequest", "CreateWorkflowContent", "CreateWorkflowCopy",
     "CreateWorkflowEmpty", "CreateWorkflowImport", "CreateWorkflowRequest",
     "CreateWorkflowTemplate", "CreateWorkflowTypeRequest", "CreatedIssue", "CreatedIssues",
-    "DEFAULT_AUTO_TAKE_AUTHORS", "DEFAULT_REPO_MAX_CONCURRENT", "DashAttention", "DashBreakdownRow",
+    "DEFAULT_AUTO_TAKE_AUTHORS", "DEFAULT_REPO_MAX_CONCURRENT", "DEFAULT_TEST_MAP_GLOBAL_FILES", "DashAttention", "DashBreakdownRow",
     "DashBreakdowns", "DashDay", "DashFailureReason", "DashKpiWindow", "DashKpis", "DashLane",
     "DashLive", "DashPr", "DashReviewer", "DashRun", "DashStep", "DashWorkflow", "DashboardResponse",
     "DetectedCommand", "DiffFileStat", "DoctorCheck", "DoctorReport", "DraftChatMessage",
