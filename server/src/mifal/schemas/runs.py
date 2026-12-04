@@ -425,6 +425,8 @@ class RunRecord(BaseModel):
     repairs: dict[str, int] = Field(default_factory=dict)  # target (check node id | SETUP_TARGET) -> repairs run
     #: check node id -> the failed step that got its one automatic rerun after a flake verdict (at most one per check)
     flake_reruns: dict[str, str] = Field(default_factory=dict)
+    #: main shas already merged into the branch because its failing tests pass on main (#370): once per sha per run
+    main_merges: list[str] = Field(default_factory=list)
     retro: RetroRecord | None = None
     #: `verify` runs only
     verify: VerifyInfo | None = None

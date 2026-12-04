@@ -373,6 +373,18 @@ comparison is by test id.
   - On continue, `_finish_answered` re-activates `target` instead of traversing edges. Setup re-runs, forced, when
     the target is `__setup__`.
   - "Close: nothing to do" and Return to backlog work as before.
+  - An answer with a note goes to the Coder (a fix round carrying the note); its edges run the check again. An
+    answer without a note only reruns the check (#370).
+
+### Stale branch (#370)
+
+Before the baseline, a failing test check asks whether the branch is behind `origin/<base>` and whether every
+failing test passes on current main (the same check on main's sha, cached per commit). If so the failure is a stale
+branch, not the ticket or the environment: mifal merges main into the branch (the run's `base_sha` moves to main)
+and reruns the check, with no Repair step and no question. A conflicting merge becomes a "merge main and resolve the
+conflicts" task for the Coder on the check's fail edge, naming the conflicted files, the main commits and the failing
+tests. Once per main sha per run (`RunRecord.main_merges`). Failures that also fail on main keep the baseline and
+environment path.
 
 ### Repeated environment problems (#244)
 
