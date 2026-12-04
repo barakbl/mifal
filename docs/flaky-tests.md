@@ -39,7 +39,7 @@ A red GitHub check on a task's PR used to need a person. Four layers now deal wi
 test is one that **failed and then passed on the same commit**. A test that fails on two different commits is not a
 flake: it may be a real breakage.
 
-1. **Retry once inside the CI job.** Each `server (N)` shard runs `pytest -n auto --reruns 1 --reruns-delay 1 -m "not quarantine"
+1. **Retry once inside the CI job.** Each `server (N)` shard runs `pytest -n auto --reruns 1 --reruns-delay 0 -m "not quarantine"
    --junitxml=junit.xml` and uploads `junit.xml` as `server-junit-shard-N`; the `test` job merges the shard reports into the artifact `server-junit` (`.github/workflows/ci.yml`). Server tests
    only: web tests (vitest) do not retry. Local runs and mifal's Tests step do not retry either, so flakes still show up
    there. A retry is never hidden: pytest-rerunfailures writes one `<testcase>` per attempt, so a test that appears twice

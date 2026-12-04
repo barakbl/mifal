@@ -264,6 +264,7 @@ class Runtime:
         self._requests_in_flight = 0
         self._executors: dict[tuple[str, int], RunExecutor] = {}
         self._wake = asyncio.Event()
+        self._run_finished = asyncio.Event()  # set by _run_done: wakes run_until_idle at once
         #: one sync pass at a time (sync_now). Issue mutations never wait for it (a pass can take a minute of GitHub
         #: calls on a real repo); they mark the issue instead, and the pass leaves marked issues alone (`issue_guard`).
         self._sync_lock = asyncio.Lock()
@@ -1529,6 +1530,7 @@ class Runtime:
             self.slots.release(self.repo_key)
         self._executors.pop(key, None)
         self._wake.set()
+        self._run_finished.set()
         self.bus.runtime()
         self.stack.kick()  # the run pushed (restack what is stacked on it), or ended (pause what it blocks)
 
@@ -1672,7 +1674,11 @@ class Runtime:
         while self.index.active() or self._run_tasks or self._requests_in_flight:
             if time.monotonic() > deadline:
                 raise TimeoutError("runs are still queued or running")
-            await asyncio.sleep(0.05)
+            self._run_finished.clear()
+            try:  # a finished run wakes us; the other conditions have no signal, so poll at the old rate too
+                await asyncio.wait_for(self._run_finished.wait(), 0.05)
+            except TimeoutError:
+                pass
 
     def _active_run(self, number: int) -> RunRecord | None:
         if (review := self.index.active_review(number)) is not None:

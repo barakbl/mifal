@@ -110,7 +110,7 @@ jobs:
         # One retry inside the job (docs/flaky-tests.md). A test that failed and then passed is a flake: mifal reads
         # the merged JUnit report, records it and never hides it. On the TEST_MAP_EVENT run the same command also records
         # per-test coverage (`--cov-context=test`) for the test map: one run, not two (docs/ci.md, "Test map").
-        run: env -u MIFAL_BIND_HOST uv run pytest -q -n auto --reruns 1 --reruns-delay 1 -m "not quarantine" --shard ${{ matrix.shard }}/4 --junitxml=junit.xml ${{ github.event_name == env.TEST_MAP_EVENT && '--cov --cov-context=test --cov-report=' || '' }}
+        run: env -u MIFAL_BIND_HOST uv run pytest -q -n auto --reruns 1 --reruns-delay 0 -m "not quarantine" --shard ${{ matrix.shard }}/4 --junitxml=junit.xml ${{ github.event_name == env.TEST_MAP_EVENT && '--cov --cov-context=test --cov-report=' || '' }}
         working-directory: server
         env:
           COVERAGE_FILE: .coverage.shard-${{ matrix.shard }}
@@ -137,7 +137,7 @@ jobs:
         # Not blocking: the results only feed mifal's flaky-test registry. Exit code 5 = no test is quarantined.
         if: matrix.shard == 1
         continue-on-error: true
-        run: env -u MIFAL_BIND_HOST uv run pytest -q -m quarantine --reruns 1 --reruns-delay 1 --junitxml=quarantine.xml || [ $? -eq 5 ]
+        run: env -u MIFAL_BIND_HOST uv run pytest -q -m quarantine --reruns 1 --reruns-delay 0 --junitxml=quarantine.xml || [ $? -eq 5 ]
         working-directory: server
       - name: Upload the quarantine report
         if: always() && matrix.shard == 1

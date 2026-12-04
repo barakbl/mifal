@@ -199,7 +199,7 @@ class Harness:
         return [f"{s.index:02d}-{s.node_name}" for s in rec.steps]
 
 
-async def wait_for(pred, timeout: float = 30.0, interval: float = 0.02):
+async def wait_for(pred, timeout: float = 30.0, interval: float = 0.005):
     """Poll `pred()` until truthy; returns its value or raises TimeoutError.
 
     The default is generous on purpose: under `pytest -n N` a loaded machine can starve the event loop for seconds,

@@ -84,7 +84,7 @@ def wait_for_stages(live, timeout: float = 30.0) -> None:
             records = merge_manager.stage_records(ctx_of(live).engine)
             seen = {n: {k: records.get(n, {}).get(k) for k in ("status", "detail")} for n in list(rt._stages)}
             raise AssertionError(f"the merge stages did not finish in {timeout}s; still running: {seen}")
-        time.sleep(0.05)
+        time.sleep(0.01)
 
 
 def state_of(live, pr: int) -> str:

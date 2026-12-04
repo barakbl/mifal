@@ -6,6 +6,7 @@ from __future__ import annotations
 import importlib.util
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -50,8 +51,9 @@ def test_parse_shard():
 
 
 def test_shards_are_disjoint_and_together_the_full_collection():
-    full = collect()
-    shards = [collect("--shard", f"{i}/3") for i in (1, 2, 3)]
+    with ThreadPoolExecutor(4) as pool:  # the four collections are independent subprocesses: run them side by side
+        jobs = [pool.submit(collect)] + [pool.submit(collect, "--shard", f"{i}/3") for i in (1, 2, 3)]
+        full, *shards = [j.result() for j in jobs]
     assert sum(len(s) for s in shards) == len(full)  # no overlap
     assert set().union(*shards) == full
 

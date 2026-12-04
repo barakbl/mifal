@@ -70,7 +70,7 @@ def test_followers_start_after_the_leaders_first_response(tmp_path):
 def test_followers_start_at_the_timeout(tmp_path):
     async def main():
         names = reviewer_names(h := Harness(tmp_path, responses=[]))
-        h.agents._rules.insert(0, {"match": {"node": names[0]}, "delay_s": 6.0})  # first response after 2 s
+        h.agents._rules.insert(0, {"match": {"node": names[0]}, "delay_s": 1.5})  # the leader answers long after the 0.3 s timeout
         spy = Spy(h.agents)
         h.ports.agents = spy
         h.rt.stagger_timeout_s = 0.3
