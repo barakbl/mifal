@@ -505,7 +505,7 @@ def test_ci_shards_server_tests_and_runs_quarantined_ones_in_shard_one():
     assert server["strategy"]["matrix"]["shard"] == [1, 2, 3, 4]
     steps = {s.get("name"): s for s in server["steps"]}
     run = steps["Server tests"]["run"]
-    assert "--reruns 1" in run and "--reruns-delay 1" in run and "-n auto" in run
+    assert "--reruns 1" in run and "--reruns-delay 0" in run and "-n auto" in run
     assert '-m "not quarantine"' in run and "--shard ${{ matrix.shard }}/4" in run and "--junitxml" in run
     assert "actions/upload-artifact" in steps["Upload the JUnit report"]["uses"]
     quarantine = steps["Quarantined server tests"]

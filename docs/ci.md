@@ -139,7 +139,13 @@ without changing what a test checks:
 - **Not done yet:** fake clocks for the remaining real waits (`time.sleep` in `test_prod_verify_run`,
   `test_phase5_runtime`), a prepared repo per module for `test_stacked_runs` / `test_env_problem_ticket` (13 `git`
   processes per test come from product code), and shards balanced by recorded duration.
-
+- **Measured (ticket 385).** `scripts/test_speed.py -- --reruns 0` on a busy Mac (other mifal runs active, load 8 to 10, so
+  not the idle figure): 1,505 s wall, 46,862 `git` processes (13.5 per test), 3,464 passed. The baseline of the issue
+  (idle Mac, 4 Dec) was 581 s wall, so the two are not comparable and the cut itself is not shown; an idle re-run is
+  still needed. The 5-minute target is not shown to be met. Gap by file (slowest calls in that run): `test_stacked_runs`
+  (12 to 27 s per test, 31 tests, 300 s alone), `test_env_problem_ticket` (14 to 18 s), `test_umbrellas`,
+  `test_local_tests`, `test_brain_acceptance`, `test_phase6_acceptance`, `test_engine_slots`. Most of it is `git` started
+  by product code.
 - **Load-tolerant timing tests.** Tests that assert a wall-clock limit carry `@pytest.mark.timing` and take their upper
   bound from `server/tests/timing.py` (`limit(seconds)`), which multiplies it by `MIFAL_TEST_TIME_FACTOR` (default 1).
   On a loaded machine run `MIFAL_TEST_TIME_FACTOR=3 pytest ...`, or skip them with `-m "not timing"`. Lower bounds
