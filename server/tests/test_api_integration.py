@@ -39,7 +39,7 @@ def wait_for(fn, timeout: float = 30.0):
         value = fn()
         if value:
             return value
-        time.sleep(0.1)
+        time.sleep(0.02)
     raise AssertionError("timed out")
 
 

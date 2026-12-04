@@ -132,6 +132,14 @@ without changing what a test checks:
 - **RAM disk, opt-in (macOS).** `scripts/ramdisk.sh create [size_mb]` mounts `/Volumes/mifal-ram` (default 4 GB; `destroy`
   ejects it). `export MIFAL_TEST_TMP=/Volumes/mifal-ram` makes `TMPDIR` (and so every `tmp_path` and scratch folder) land
   there. Unset, nothing changes (CI, Linux); a path that is not a folder stops the run.
+- **Waiting by event, not by sleeping.** `Runtime.run_until_idle` wakes when a run finishes (`_run_finished`) and polls
+  every 50 ms only for the conditions that have no signal; the `wait_for` test helpers poll every 5 to 20 ms. CI retries
+  use `--reruns-delay 0`. `test_shards_are_disjoint...` runs its four collections side by side, and
+  `test_followers_start_at_the_timeout` uses a 1.5 s leader delay instead of 6 s.
+- **Not done yet:** fake clocks for the remaining real waits (`time.sleep` in `test_prod_verify_run`,
+  `test_phase5_runtime`), a prepared repo per module for `test_stacked_runs` / `test_env_problem_ticket` (13 `git`
+  processes per test come from product code), and shards balanced by recorded duration.
+
 - **Load-tolerant timing tests.** Tests that assert a wall-clock limit carry `@pytest.mark.timing` and take their upper
   bound from `server/tests/timing.py` (`limit(seconds)`), which multiplies it by `MIFAL_TEST_TIME_FACTOR` (default 1).
   On a loaded machine run `MIFAL_TEST_TIME_FACTOR=3 pytest ...`, or skip them with `-m "not timing"`. Lower bounds
