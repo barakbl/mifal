@@ -9,7 +9,7 @@ import { useNow } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
 import { inTurn, lineCards, stepText, waitingText } from './mergeLine'
 import { PendingSpinner } from './PendingSpinner'
-import { MERGE_OUTCOME, MERGE_TONE, mergeCandidates, useMergeRules, useRunMerge, useSaveMergeRules } from './merge'
+import { MERGE_OUTCOME, MERGE_TONE, canSendBackFromMerge, mergeCandidates, useMergeRules, useRunMerge, useSaveMergeRules } from './merge'
 
 const MIN_WAIT = 5
 const MAX_WAIT = 240
@@ -131,7 +131,7 @@ function AuthorList({ authors, onChange }: { authors: string[]; onChange: (autho
 const CANT_MERGE: MergeOutcomeKind[] = ['checks', 'blocked', 'behind', 'draft', 'conflict', 'needs_review', 'unknown', 'error', 'sha_mismatch', 'merge_failed', 'base_red']
 
 /** The merge queue as the board sees it: the line in order, then the PRs that can't merge yet and why. */
-function QueueList({ cards }: { cards: BoardCard[] }) {
+function QueueList({ cards, onSendBack }: { cards: BoardCard[]; onSendBack?: (n: number) => void }) {
   const now = useNow(true, 30_000)
   const line = lineCards(cards)
   const stuck = cards.filter((c) => c.merge_line_pos == null && c.merge_state && CANT_MERGE.includes(c.merge_state) && c.state !== 'closed')
@@ -165,6 +165,14 @@ function QueueList({ cards }: { cards: BoardCard[] }) {
                   <span className="font-mono font-medium">#{c.number}</span>
                   <span className="min-w-0 flex-1 truncate">{c.title}</span>
                   <span className="text-muted-foreground">{MERGE_OUTCOME[c.merge_state as MergeOutcomeKind].label}</span>
+                  {onSendBack && canSendBackFromMerge(c) && (
+                    <Button
+                      variant="outline" size="sm" className="max-md:h-11" data-testid={`cant-merge-send-back-${c.number}`}
+                      aria-label={`Send #${c.number} back to the Coder`} onClick={() => onSendBack(c.number)}
+                    >
+                      Send back
+                    </Button>
+                  )}
                 </span>
                 {(c.merge_summary ?? c.merge_detail) && <span className="line-clamp-2 break-words text-muted-foreground">{c.merge_summary ?? c.merge_detail}</span>}
               </li>
@@ -205,8 +213,8 @@ function Outcomes({ result, titles }: { result: MergeRunResult; titles: Map<numb
 
 /** Per-board merge rules (what each risk level does) and the "Merge pull requests now" action with its outcomes. */
 export function MergeDialog({
-  open, onOpenChange, workflow, cards,
-}: { open: boolean; onOpenChange: (open: boolean) => void; workflow: string; cards?: BoardCard[] }) {
+  open, onOpenChange, workflow, cards, onSendBack,
+}: { open: boolean; onOpenChange: (open: boolean) => void; workflow: string; cards?: BoardCard[]; onSendBack?: (n: number) => void }) {
   const rules = useMergeRules(workflow, open)
   const save = useSaveMergeRules(workflow)
   const run = useRunMerge(workflow)
@@ -401,7 +409,7 @@ export function MergeDialog({
 
         <div role="status" aria-live="polite">
           {run.isPending && <span className="sr-only">Merging…</span>}
-          {cards && <QueueList cards={cards} />}
+          {cards && <QueueList cards={cards} onSendBack={onSendBack ? (n) => { onOpenChange(false); onSendBack(n) } : undefined} />}
           {result && <Outcomes result={result} titles={titles} />}
         </div>
 

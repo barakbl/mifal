@@ -28,7 +28,7 @@ function LiveIndicator() {
   )
 }
 
-export function BoardToolbar({ board, summary }: { board: Board; summary?: WorkflowSummary }) {
+export function BoardToolbar({ board, summary, onSendBack }: { board: Board; summary?: WorkflowSummary; onSendBack?: (n: number) => void }) {
   const sync = useSyncNow()
   const [newOpen, setNewOpen] = useState(false)
   const [mergeOpen, setMergeOpen] = useState(false)
@@ -103,7 +103,7 @@ export function BoardToolbar({ board, summary }: { board: Board; summary?: Workf
         {sync.isPending ? <LoaderCircleIcon className="animate-spin" /> : <RefreshCwIcon />}
         <span className="max-md:sr-only">Sync</span>
       </Button>
-      {workflow && board.merge_enabled && <MergeDialog open={mergeOpen} onOpenChange={setMergeOpen} workflow={workflow} cards={board.cards} />}
+      {workflow && board.merge_enabled && <MergeDialog open={mergeOpen} onOpenChange={setMergeOpen} workflow={workflow} cards={board.cards} onSendBack={onSendBack} />}
       <NewTicketDialog open={newOpen} onOpenChange={setNewOpen} workflow={workflow ?? null} />
     </div>
   )

@@ -78,6 +78,11 @@ export function canRetryMerge(card: Pick<BoardCard, 'merge_state'>): boolean {
   return card.merge_state === 'merge_failed' || card.merge_state === 'sha_mismatch'
 }
 
+/** A task that can't merge (failed merge or conflict with main): its card offers Send back. */
+export function canSendBackFromMerge(card: Pick<BoardCard, 'merge_state'>): boolean {
+  return canRetryMerge(card) || card.merge_state === 'conflict'
+}
+
 export const MERGE_OUTCOME: Record<MergeOutcomeKind, { label: string; tone: 'ok' | 'warn' | 'fail' | 'muted' | 'info' }> = {
   merged: { label: 'Merged', tone: 'ok' },
   needs_review: { label: 'Needs review', tone: 'warn' },
