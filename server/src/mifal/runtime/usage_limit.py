@@ -101,7 +101,9 @@ class UsageLimit:
     def hit(self, reset: datetime | None = None) -> datetime:
         """An agent call was refused. `reset` is the parsed reset time (None: none to read). Returns when to resume."""
         now = self.now()
-        if reset is None:
+        if reset is None and self.active():
+            reset = now  # a call that was already running reports the same window: reuse it, no back-off step
+        elif reset is None:
             wait = min(FIRST_WAIT_S * 2 ** self._blind_hits, MAX_WAIT_S)
             self._blind_hits += 1
             reset = now + timedelta(seconds=wait - RESUME_DELAY_S)
