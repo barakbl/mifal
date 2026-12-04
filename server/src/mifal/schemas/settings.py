@@ -53,6 +53,9 @@ class RuntimeSettings(BaseModel):
     local_tests: Literal["everything", "near_change"] = "everything"
     #: the merge stage's Tests step after a rebase (docs/merge-stage.md): targeted tests on this Mac, or only GitHub CI
     merge_tests: Literal["local", "ci"] = "local"
+    #: the Run tests check skips the test files the Coder already ran cleanly on exactly this code (#395,
+    #: docs/repo-knowledge.md); only in effect when CI runs the full suite
+    reuse_agent_tests: bool = True
     #: which brain notes wait for the owner's approval (docs/brain.md): everything, or only decisions, conventions and
     #: architecture (test-howto, environment and flaky-test notes with valid evidence merge by themselves)
     brain_approval: Literal["everything", "decisions"] = "everything"
@@ -234,6 +237,8 @@ class RepoSettings(BaseModel):
     #: "Local tests" (docs/repo-knowledge.md); None = the default, everything
     local_tests: Literal["everything", "near_change"] | None = None
     merge_tests: Literal["local", "ci"] | None = None
+    #: "Reusing the Coder's tests" (docs/repo-knowledge.md); None = the default, on
+    reuse_agent_tests: bool | None = None
     #: "Ask me to approve" for brain notes (docs/brain.md); None = the default, everything
     brain_approval: Literal["everything", "decisions"] | None = None
     #: days to keep the worktree of a finished run; None = the default, 3

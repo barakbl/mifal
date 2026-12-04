@@ -464,6 +464,10 @@ class Git(Protocol):
         """Files that differ between `base` and the worktree: committed, staged, unstaged, deleted and new files."""
         ...
 
+    def tree_hash(self, worktree: Path) -> str:
+        """The tree hash of the worktree as it is now, uncommitted and new files included (the real index is untouched)."""
+        ...
+
     def unmerged_files(self, worktree: Path) -> list[str]:
         """Files with an unresolved merge conflict in the worktree's index ([] = none)."""
         ...

@@ -130,8 +130,9 @@ TEST_SCOPE_RULE = (
 )
 #: issue #218: added to the Coder's rules only when a `test` check follows the Coder in the workflow
 COMPLETE_TESTS_RULE = (
-    "Run only the tests for the code you changed, in the foreground, and wait for them to finish. Do not run the "
-    "whole suite, and do not leave tests running in the background: the Run tests step runs the full suite after you."
+    "Before you finish, run the test files for what you changed (and the ones that import it) with pytest in the "
+    "worktree, in the foreground, and wait for them to finish; mifal reuses a clean pass on the final code instead of "
+    "running them again. Do not run the whole suite (CI runs it), and do not leave tests running in the background."
 )
 RANK_RULE = (
     "Rank every `nice_to_have` so the team can pick the best follow-ups first: set `impact`, `effort` and "

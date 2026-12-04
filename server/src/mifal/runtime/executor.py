@@ -67,6 +67,7 @@ from ..schemas import (
     SetupRecord,
     StackHold,
     StartNode,
+    ReusedTest,
     StepRecord,
     StepReview,
     StepStatus,
@@ -78,6 +79,7 @@ from ..schemas import (
 )
 from .. import brain, brain_index, brain_pack
 from . import (
+    agent_tests,
     brain_usage,
     finding_merge,
     finding_outcomes,
@@ -1571,17 +1573,26 @@ class RunExecutor:
             log.warning("could not load the repo profile: %s", exc)
             return None
 
-    def _agent_env(self) -> dict[str, str]:
-        """Allow-listed env + the Bash timeouts that match this repo (§1, §5)."""
+    def _agent_env(self, role: str | None = None) -> dict[str, str]:
+        """Allow-listed env + the Bash timeouts that match this repo (§1, §5). The Coder and Repair also get the pytest
+        plugin that records their test sessions with the tree they ran on (#395), when the check can reuse them."""
         limits = self.record.limits
         try:
             default_ms, max_ms = repo_profile.bash_timeouts(self._profile(), limits)
         except Exception:  # noqa: BLE001
             default_ms, max_ms = 300_000, min(max(limits.agent_timeout_s * 1000, 600_000), 3_600_000)
-        return {
+        env = {
             **self._allowed, **worker_env(self._allowed),
             "BASH_DEFAULT_TIMEOUT_MS": str(default_ms), "BASH_MAX_TIMEOUT_MS": str(max_ms),
         }
+        if role in ("coder", "repairer") and self._reuses_agent_tests():
+            env.update(agent_tests.plugin_env(env, self.run_dir / agent_tests.DIR_NAME, self.worktree))
+        return env
+
+    def _reuses_agent_tests(self) -> bool:
+        """The repo setting `reuse_agent_tests` is on and the Run tests check narrows its tests (`local_tests:
+        near_change`, no own `MIFAL_TEST_CMD`). Whether CI runs the full suite is decided when the check plans."""
+        return self.env.settings.reuse_agent_tests and self._narrows_tests()
 
     def _read_dirs(self) -> list[Path]:
         """Read-only roots besides the worktree: the repo's Claude Code memory and Claude Code's temp dirs (§5)."""
@@ -1768,6 +1779,7 @@ class RunExecutor:
         mapped = await self._plan_mapped(step, files) if step is not None and step.check_kind == "test" else None
         if mapped is not None:
             assert step is not None
+            mapped = await self._apply_reuse(step, mapped, env, step_dir)
             self._local_plans[step.id] = mapped
             if mapped.mode == "mapped":
                 listing = step_dir / "selected-tests.txt"
@@ -1776,6 +1788,7 @@ class RunExecutor:
                 env["MIFAL_SELECTED_TESTS"] = str(listing)
         elif step is not None and step.check_kind == "test" and self._narrows_tests():
             plan = await self._plan_local_tests(step, files)
+            plan = await self._apply_reuse(step, plan, env, step_dir)
             self._local_plans[step.id] = plan
             if plan.env_cmd is not None:
                 env["MIFAL_TEST_CMD"] = plan.env_cmd
@@ -1792,6 +1805,55 @@ class RunExecutor:
             else:
                 self._rerun_ids.pop(step.node_id, None)
         return env
+
+    async def _apply_reuse(self, step: StepRecord, plan: local_tests.LocalPlan, env: dict[str, str],
+                           step_dir: Path) -> local_tests.LocalPlan:
+        """#395: drop from a narrowed or mapped selection the test files a Coder or Repair pytest session already passed
+        on exactly the code being checked (the worktree's tree hash now), and record them in `step.reused_tests`. With
+        nothing left the plan becomes `none` (the step passes without starting a test). Never raises: a failure here
+        means the whole selection runs, as without reuse. Not for the baseline, the merge stage or a rerun after a flake."""
+        if (plan.mode not in ("narrowed", "mapped") or not plan.tests or not self._reuses_agent_tests()
+                or step.node_name.endswith(RERUN_SUFFIX)):
+            return plan
+        from .. import flaky
+
+        git = self.env.ports.git
+        try:
+            sessions = await asyncio.to_thread(agent_tests.load_sessions, self.run_dir / agent_tests.DIR_NAME)
+            if not sessions or git is None:
+                return plan
+            tree = await asyncio.to_thread(git.tree_hash, self.worktree)
+            quarantined = sorted(await asyncio.to_thread(flaky.quarantined_ids, self.env.engine))
+            reused = agent_tests.reusable(sessions, tree, list(plan.tests), quarantined)
+            if not reused:
+                return plan
+            done = {x.file for x in reused}
+            rest = [t for t in plan.tests if t not in done]
+            n, k, short = len(plan.tests), len(done), tree[:7]
+            note = f"Ran {len(rest)} of {n} selected: {k} already passed in the Coder's run on this code (`{short}`); " \
+                   "CI runs the full suite"
+            if not rest:
+                new = local_tests.LocalPlan("none", note=note)
+            elif plan.mode == "mapped":
+                listing = step_dir / "selected-tests.txt"
+                listing.parent.mkdir(parents=True, exist_ok=True)
+                listing.write_text("".join(f"{t}\n" for t in rest), encoding="utf-8")
+                new = replace(plan, tests=rest, note=note)
+            else:
+                base_command = self._local_inputs.get(step.id, ("", []))[0]
+                cmds = targeted_tests.build_commands(base_command, rest, quarantined, progress=True) if base_command else []
+                if not cmds:
+                    return plan
+                cmd = " && ".join(f"(cd {shlex.quote(c.cwd)} && {c.command})" if c.cwd else c.command for c in cmds)
+                new = replace(plan, env_cmd=cmd, tests=rest, note=note)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("reusing the agent's tests for %s failed: %s", step.id, exc)
+            return plan
+        step.reused_tests = [ReusedTest(file=x.file, session=x.session, tree=x.tree) for x in reused]
+        sessions_txt = ", ".join(str(i) for i in sorted({x.session for x in reused}))
+        self._event("info", f"{step.node_name}: {k} of {n} selected test files already passed on this code "
+                    f"(agent session {sessions_txt})", step=step.id)
+        return new
 
     async def _rerun_command(self, node_id: str) -> str | None:
         """`MIFAL_TEST_CMD` that reruns only the known flaky tests of `node_id`; None runs the whole check (the repo sets
@@ -2012,7 +2074,7 @@ class RunExecutor:
                 max_turns=max_turns, timeout_s=timeout_s, max_budget_usd=min(self._remaining_budget(step), cap_budget),
                 output_schema=schema, ticket=r.ticket, attempt=step.attempt, effort=effort,
                 disallowed_tools=disallowed if disallowed is not None else denied_tools_for(role),
-                env=self._agent_env(), read_dirs=self._read_dirs(),
+                env=self._agent_env(role), read_dirs=self._read_dirs(),
             )
             gate = self._gates.get(step.id) if agent is None else None
             if gate is None:

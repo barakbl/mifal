@@ -88,7 +88,7 @@ from .runs import (
     ERROR_REASONS, ExpectedCard, ExploreResult, FeedbackRef, FindingCounts, IssueRef, JoinState,
     PrRef, RepairRecord, ResearchAgentRecord, RetroRecord, RetryRequest, ReviewDepth, RunDetail,
     RunError, RunEvent, RunRecord, RunRef, RunSummary, ServerEvent, SetupRecord,
-    StepDetail, StepFiles, StepRecord, StepReview, StorySentence, VerifyInfo, Handoff, RoundNotes, TestChange, WhereToLook,
+    ReusedTest, StepDetail, StepFiles, StepRecord, StepReview, StorySentence, VerifyInfo, Handoff, RoundNotes, TestChange, WhereToLook,
     _ISSUE_URL, pr_url_from_issue,
 )
 from .runtime import RuntimeStatus
@@ -194,7 +194,7 @@ __all__ = [
     "SkillUpdateStatus", "SkillUsageBucket", "SkillUsageItem", "SkillUsageReport",
     "SkillVersionView", "SkillView", "SmokeCardView", "SmokeLastRun", "SmokeRunView",
     "SmokeRunning", "SplitTask", "StackHold", "StackRef", "StackState", "StartNode", "StepDetail", "StorySentence",
-    "StepFailureCategory", "StepFiles", "StepNodeType", "StepRecord", "StepReview", "StepStatus",
+    "ReusedTest", "StepFailureCategory", "StepFiles", "StepNodeType", "StepRecord", "StepReview", "StepStatus",
     "SubTicket", "TICKET_PATTERN", "TYPE_ID_PATTERN", "ToggleDecision", "ToggleMode",
     "TogglesSetupReveal", "TogglesSetupRevealRequest", "TogglesSetupStateName",
     "TogglesSetupTicket", "TogglesSetupView", "TokenUsage", "TraceEntry", "TraceKind", "TracePage",

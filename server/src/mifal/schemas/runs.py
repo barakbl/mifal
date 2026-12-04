@@ -220,6 +220,16 @@ class ReviewDepth(BaseModel):
     shallow: bool = False
 
 
+class ReusedTest(BaseModel):
+    """A test file the Run tests check did not run because an agent session already passed it on this exact code (#395)."""
+
+    file: str
+    #: the agent session (`agent-tests/<n>.json` in the run folder)
+    session: int
+    #: the tree hash of the code it passed on
+    tree: str
+
+
 class StepRecord(BaseModel):
     schema_version: Literal[1] = 1
     id: str  # "04-coder"
@@ -242,6 +252,8 @@ class StepRecord(BaseModel):
     base_failed_tests: list[str] = Field(default_factory=list)
     #: the failing tests of this check that are known flaky (#243): it is rerun once with no Repair step
     flaky_known: list[str] = Field(default_factory=list)
+    #: the test files this check skipped because the Coder's pytest run passed them on this exact code (#395)
+    reused_tests: list[ReusedTest] = Field(default_factory=list)
     repair: RepairRecord | None = None
     role: AgentRole | None = None
     model: str | None = None

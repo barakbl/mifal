@@ -79,10 +79,27 @@ export function TestSplit({ step, base }: { step: StepRecord; base: string | nul
   )
 }
 
+/** The test files the check did not run because the Coder already passed them on this exact code (#395). */
+export function ReusedTests({ step }: { step: StepRecord }) {
+  const reused = step.reused_tests ?? []
+  if (!reused.length) return null
+  const tree = reused[0].tree.slice(0, 7)
+  return (
+    <div data-testid="reused-tests" className="space-y-1 text-xs">
+      <p className="font-medium text-muted-foreground">
+        Already passed in the Coder&apos;s run on this code (<code className="font-mono">{tree}</code>) ({reused.length})
+      </p>
+      <ul className="list-disc break-all pl-4 font-mono text-[11px] text-muted-foreground">
+        {reused.map((t) => <li key={t.file}>{t.file} <span className="font-sans">(session {t.session})</span></li>)}
+      </ul>
+    </div>
+  )
+}
+
 /** Block shown at the top of a check step's detail panel. */
 export function CheckStepInfo({ step, base }: { step: StepRecord; base: string | null }) {
   const source = checkSourceText(step)
-  if (!source && !step.failure_category && !step.baseline && step.status !== 'skipped') return null
+  if (!source && !step.failure_category && !step.baseline && step.status !== 'skipped' && !step.reused_tests?.length) return null
   return (
     <div className="space-y-1.5" data-testid="check-info">
       {(source || step.failure_category === 'environment' || step.failure_category === 'preexisting') && (
@@ -98,6 +115,7 @@ export function CheckStepInfo({ step, base }: { step: StepRecord; base: string |
       )}
       {step.baseline && <BaselineLine baseline={step.baseline} base={base} />}
       <TestSplit step={step} base={base} />
+      <ReusedTests step={step} />
     </div>
   )
 }

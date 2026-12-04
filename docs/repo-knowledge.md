@@ -255,6 +255,27 @@ the whole suite, as before) or `near_change`. GitHub CI runs the full suite befo
 - **A failure only CI finds** (a test outside the selection depends on the change) goes back to the Coder through CI
   recovery (docs/merge-stage.md), as before.
 
+### Reusing the Coder's tests (#395)
+
+With `local_tests: near_change` and CI running the full suite, the Run tests check does not repeat what the Coder
+already ran on the same code. In the Coder's and Repair's sessions mifal adds a small pytest plugin
+(`runtime/agent_tests_plugin/mifal_agent_tests.py`, loaded with `-p` through `PYTEST_ADDOPTS`; the repo needs no change).
+For every pytest session the agent starts in the worktree it writes `<run dir>/agent-tests/<n>.json`: the **tree hash**
+of the worktree at the start and at the end (`git add -A` into a temporary index, then `git write-tree`, so uncommitted
+changes count and the real index is untouched), the command, and per test file the passed, failed, skipped, errored and
+deselected counts. A session whose tree changed while it ran is `unstable`. The plugin writes nothing outside that folder
+and fails open: if it errors, pytest runs as usual and nothing is recorded.
+
+When the check plans its tests it computes the worktree's tree hash now, keeps the sessions whose start and end tree equal
+it, and drops from the selection (near the change, capped at 20, or the test map's) every file that passed fully in such
+a session: no failure, no error, nothing deselected, not a `-k` / node-id / `-x` run. The rest runs. With nothing left the
+step passes without starting a test: `Ran 0 of 12 selected: 12 already passed in the Coder's run on this code (`abc1234`);
+CI runs the full suite`. The files and the session numbers are in `step.json` (`reused_tests`) and on the run page. A
+failure in an agent session is never reused (and does not fail the check): the check runs that file itself. Not reused:
+the baseline, the merge stage's Tests, a repo without full CI, a session on a different tree, a file with a quarantined
+test, a rerun after a flake. Turn it off with `reuse_agent_tests: false` in the repo settings (default on). Vitest runs are
+not recorded yet (pytest only).
+
 ## 4. Worktree setup (S1)
 
 - After `ensure_worktree` at run start and at continue, the executor calls `_ensure_setup()`.
