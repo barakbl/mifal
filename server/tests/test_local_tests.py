@@ -587,7 +587,7 @@ def test_a_test_check_gets_the_progress_file_the_plugin_and_the_callbacks(tmp_pa
         (call, *_) = check_calls(h)
         assert call.progress_file is not None and call.progress_file.name == "progress.json"
         assert call.env["MIFAL_PROGRESS_FILE"] == str(call.progress_file)
-        assert call.env["PYTEST_ADDOPTS"].endswith("-p mifal_progress")
+        assert "-p mifal_progress" in call.env["PYTEST_ADDOPTS"]  # the bounded basetemp option may follow it
         assert call.on_progress is not None and call.on_queue is not None
 
     asyncio.run(main())
