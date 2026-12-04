@@ -541,3 +541,39 @@ def test_nothing_is_sent_when_no_service_runs(client, ctx):  # noqa: F811
     _question(ctx)
     client.portal.call(hub.chat.on_attention, hub.attention())
     assert get_setting(home_engine(hub.home), STORE_KEY) is None
+
+
+# ---- the Claude usage limit (#398): one start message, one end message ------------------------------------
+
+
+def _limit_on(env, minutes: int = 30) -> None:
+    from datetime import datetime, timedelta, timezone
+
+    env.hub.usage_limit.hit(datetime.now(timezone.utc) + timedelta(minutes=minutes))
+
+
+def test_the_usage_limit_is_one_attention_item_with_its_time(env, ctx):
+    assert [i for i in env.hub.attention().items if i.kind == "usage_limit"] == []
+    _limit_on(env)
+    _limit_on(env)  # a second hit in the same window
+    found = [i for i in env.hub.attention().items if i.kind == "usage_limit"]
+    assert len(found) == 1 and found[0].summary.startswith("mifal paused until ") and found[0].summary.endswith("Claude usage limit")
+    assert found[0].issue_number is None
+
+
+def test_one_start_and_one_end_message_per_limit_window(env, ctx):
+    _limit_on(env)
+    env.push()
+    env.push()
+    start = env.fake.sent(ALLOWED)
+    assert len(start) == 1 and "Claude usage limit" in start[0]["text"] and "paused until" in start[0]["text"]
+    assert "reply_markup" not in start[0] or env.buttons(start[0]) == []
+    env.hub.usage_limit.until = None  # the window is over
+    env.push()
+    assert len(env.fake.sent(ALLOWED)) == 1  # one pass: a source may be briefly unreadable
+    env.push()
+    sent = env.fake.sent(ALLOWED)
+    assert len(sent) == 2 and "resumed" in sent[1]["text"]
+    env.push()
+    env.push()
+    assert len(env.fake.sent(ALLOWED)) == 2  # the end is told once

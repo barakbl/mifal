@@ -178,8 +178,8 @@ def _ticket_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
         run_link = repo_link(ctx.id, f"/runs/{run.ticket}/{run.seq}")
         board_link = repo_link(ctx.id, f"/w/{wf}" if wf else "")
         if status == "waiting":
-            if run.status != "waiting":
-                continue  # a continuing run after an answer: nothing waits for the owner now
+            if run.status != "waiting" or run.wait_reason == "usage_limit":
+                continue  # a continuing run after an answer, or paused by the Claude limit: nothing waits for the owner now
             out.append(_question(index, run, base, run_link))
         elif is_failed_or_interrupted(status):
             what = "failed" if status == "failed" else "was interrupted and not resumed"
@@ -362,8 +362,28 @@ def build(hub: Hub, repo: str | None = None) -> AttentionList:
         except Exception:
             github = row.github
         items.extend(build_repo(hub, ctx, row.name, github))
+    limit = _usage_limit_item(hub, items, repo)
+    if limit is not None:
+        items.append(limit)
     items.sort(key=_sort_key)
     return AttentionList(items=items, counts=count(items))
+
+
+def _usage_limit_item(hub: Hub, items: list[AttentionItem], repo: str | None) -> AttentionItem | None:
+    """The Claude usage limit (#398) is one item for the account, on the first open repo (the list is per repo)."""
+    from .runtime.usage_limit import clock_text
+
+    limit = getattr(hub, "usage_limit", None)
+    if limit is None or not limit.active() or limit.until is None or limit.since is None:
+        return None
+    rows = [r for r in hub._rows() if (repo is None or r.id == repo) and hub._state_of(r)[0] == "ok"]  # noqa: SLF001
+    if not rows:
+        return None
+    return AttentionItem(
+        id=_id("usage_limit", limit.since.isoformat()), kind="usage_limit", repo=rows[0].id, repo_name=rows[0].name,
+        since=limit.since.isoformat(), summary=f"mifal paused until {clock_text(limit.until)}: Claude usage limit",
+        action="wait", link=repo_link(rows[0].id),
+    )
 
 
 def count(items: list[AttentionItem]) -> AttentionCounts:

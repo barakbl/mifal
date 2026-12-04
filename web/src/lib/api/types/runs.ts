@@ -170,6 +170,9 @@ export interface RunRecord {
   risk?: Risk | null
   risk_effective?: EffectiveRisk | null
   waiting_step?: string | null
+  /** #398: `usage_limit` = paused for the Claude usage limit, resumes at `wait_until` */
+  wait_reason?: 'usage_limit' | null
+  wait_until?: string | null
   /** phase 5: finished waits at User reviews and the start of the current wait; duration_ms excludes both */
   waited_ms?: number
   waiting_since?: string | null
@@ -200,6 +203,7 @@ export type RunEventType =
   | 'label.added' | 'label.removed' | 'comment.created' | 'comment.updated' | 'pr.opened' | 'pr.replied'
   | 'git.commit' | 'git.push' | 'limit.hit' | 'error' | 'info'
   | 'stack.restacked' | 'stack.retargeted' | 'stack.paused' | 'stack.resumed'
+  | 'usage_limit.hit' | 'usage_limit.paused' | 'usage_limit.resumed'
   | 'label.request' | 'label.reverted'
 /** stacked umbrellas: why a stacked run is paused ("Blocker #N failed") */
 export interface StackHold { blocker: number; reason: string; since: string }

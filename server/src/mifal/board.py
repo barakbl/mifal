@@ -86,7 +86,7 @@ def _stack_state(issue: IssueRow, run: RunRow | None, open_blocked: bool) -> str
     state = ticket_state(
         issue_state=issue.state, run_status=run.status if run else None, started=bool(run and run.started_at),
         kind=run.kind if run else "issue", pr_number=run.pr_number if run else None,
-        pr_state=run.pr_state if run else None, open_blocked=open_blocked,
+        pr_state=run.pr_state if run else None, open_blocked=open_blocked, wait_reason=run.wait_reason if run else None,
     )
     if state == "closed":
         return "closed_not_planned"
@@ -264,7 +264,9 @@ def _waiting_step(record: RunRecord) -> StepRecord | None:
 
 def is_review_card(record: RunRecord | None, status: str) -> bool:
     """Waiting run, or a queued continuation (started, waiting step answered)."""
-    return is_review_run(status, record.started_at if record is not None else None)
+    return is_review_run(
+        status, record.started_at if record is not None else None, record.wait_reason if record is not None else None,
+    )
 
 
 def _review_column(node_ids: list[str]) -> BoardColumn:
@@ -660,13 +662,17 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
                     record = runtime.index.load(row.ticket, row.seq)
                 except (FileNotFoundError, ValueError):
                     record = None
-            if row is not None and is_review_run(row.status, record.started_at if record else row.started_at):
+            if row is not None and is_review_run(
+                row.status, record.started_at if record else row.started_at, row.wait_reason,
+            ):
                 if "review" not in column_by_id:
                     # the run waits at a review node of its own snapshot, which the active version no longer has
                     review = _review_column([])
                     columns.insert(next(i for i, c in enumerate(columns) if c.id == "done"), review)
                     column_by_id["review"] = review
                 column_id = "review"
+            elif row is not None and row.status == "waiting" and row.wait_reason == "usage_limit":
+                column_id = "ready"  # paused for the Claude usage limit: the engine resumes it, the owner has nothing to do
             elif row is not None and is_live(row.status):
                 column_id = "ready" if row.status == "queued" else None
                 if column_id is None and record is not None:

@@ -92,3 +92,11 @@ Every combination of issue state, latest run status, started, PR and merge state
 | `open` | `succeeded` | any | any | `-` | **needs_review** |
 | `open` | `failed` | any | any | any | **failed** |
 | `open` | `cancelled` | any | any | any | **cancelled** |
+
+## The `usage_limit` wait (#398)
+
+A `waiting` run with `wait_reason == "usage_limit"` (and no `waiting_step`) was paused because the account's Claude
+usage limit refused an agent call. It does not wait for the owner: no question and no attention item is made for it,
+and `ticket_state()` reports `waiting_slot`. The step it stopped at is marked cancelled with the summary "Paused:
+Claude usage limit, resumes at HH:MM"; no retry or fix round is counted. `wait_until` holds the resume time (reset
+time + 1 minute); the engine resumes the run itself at that time (see `workflows.md`).

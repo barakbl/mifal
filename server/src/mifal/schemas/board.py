@@ -10,7 +10,8 @@ from .common import BoardColumn, MAX_BATCH_TASKS, MAX_NEW_ISSUE_BODY, MAX_NEW_IS
 from .merge import BaseHealth, MergeOutcomeKind
 from .progress import StepProgressData
 from .risk import EffectiveRisk
-from .runs import ExpectedCard, PrRef, RunError, RunSummary, RuntimeStatus
+from .runs import ExpectedCard, PrRef, RunError, RunSummary
+from .runtime import RuntimeStatus
 from .stack import StackHold, SubTicket
 from .workflow import WorkflowGraph, WorkflowMeta, WorkflowVersionInfo
 

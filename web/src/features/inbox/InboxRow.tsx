@@ -1,4 +1,4 @@
-import { BookOpenIcon, CheckIcon, CircleAlertIcon, CircleHelpIcon, GitPullRequestArrowIcon, HourglassIcon, LoaderCircleIcon, PackageIcon, SettingsIcon, WrenchIcon, type LucideIcon } from 'lucide-react'
+import { BookOpenIcon, CheckIcon, CircleAlertIcon, CircleHelpIcon, GitPullRequestArrowIcon, HourglassIcon, LoaderCircleIcon, PackageIcon, PauseIcon, SettingsIcon, WrenchIcon, type LucideIcon } from 'lucide-react'
 import { Link } from 'react-router'
 import { Button } from '@/components/ui/button'
 import type { AttentionAction, AttentionItem, AttentionKind } from '@/lib/api/types'
@@ -17,6 +17,7 @@ const KIND_LOOK: Record<AttentionKind, { icon: LucideIcon; cls: string }> = {
   prod: { icon: PackageIcon, cls: 'text-status-fail-text' },
   setup: { icon: SettingsIcon, cls: 'text-status-warn-text' },
   base_red: { icon: CircleAlertIcon, cls: 'text-status-fail-text' },
+  usage_limit: { icon: PauseIcon, cls: 'text-status-warn-text' },
 }
 
 const ACTION_LABEL: Record<AttentionAction, string> = {
@@ -29,6 +30,7 @@ const ACTION_LABEL: Record<AttentionAction, string> = {
   fix_deploy: 'Open run',
   fix_setup: 'Open settings',
   rerun_base: 'Open board',
+  wait: 'Open board',
 }
 
 export function actionLabel(item: AttentionItem): string {

@@ -11,6 +11,7 @@ import tempfile
 import time
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
@@ -21,6 +22,7 @@ from claude_agent_sdk import (
     CLINotFoundError,
     HookMatcher,
     Message,
+    RateLimitEvent,
     ResultMessage,
     SystemMessage,
     TextBlock,
@@ -32,6 +34,7 @@ from claude_agent_sdk import (
 
 from ..schemas import TokenUsage, TraceEntry, TraceResultData
 from .childenv import masked_markers
+from . import usage_limit
 from .ports import AgentRequest, AgentResult, TraceSink
 from .roles import DENIED_TOOLS
 
@@ -436,7 +439,10 @@ def result_from_message(rm: ResultMessage, text: str, model: str | None) -> Agen
     if rm.subtype == "error_max_budget_usd":
         return AgentResult(status="limit", limit="run_cost", structured=structured, **common)
     if rm.is_error or rm.subtype.startswith("error"):
-        return AgentResult(status="error", error=_result_error(rm), structured=structured, **common)
+        error = _result_error(rm)
+        if usage_limit.is_usage_limit(error, rm.api_error_status):
+            return AgentResult(status="usage_limited", error=error, structured=structured, **common)
+        return AgentResult(status="error", error=error, structured=structured, **common)
     return AgentResult(status="ok", structured=structured, **common)
 
 
@@ -497,6 +503,8 @@ def _brain_plugins() -> list[Any]:
 
 @dataclass
 class _State:
+    #: a rate-limit event with status "rejected": when the limit resets (the SDK's own reading of the header)
+    reset_at: datetime | None = None
     last_text: str = ""
     model: str | None = None
     billing: Literal["api", "subscription"] | None = None
@@ -548,6 +556,9 @@ class SdkAgentRunner:
             async for msg in client.receive_response():
                 if isinstance(msg, SystemMessage) and msg.subtype == "init":
                     state.billing = billing_from_key_source((msg.data or {}).get("apiKeySource")) or state.billing
+                if isinstance(msg, RateLimitEvent) and msg.rate_limit_info.status == "rejected":
+                    at = msg.rate_limit_info.resets_at
+                    state.reset_at = datetime.fromtimestamp(at, timezone.utc) if at else state.reset_at
                 if isinstance(msg, AssistantMessage):
                     state.model = msg.model or state.model
                     texts = [b.text for b in msg.content if isinstance(b, TextBlock)]
@@ -592,7 +603,10 @@ class SdkAgentRunner:
         if rm is None:
             return self._fail("The Claude process ended without a result.", on_trace, started, state)
         result = result_from_message(rm, state.last_text, state.model)
-        if result.status == "limit":
+        if result.status == "usage_limited":
+            result.limit_until = state.reset_at or usage_limit.parse_reset(result.error, datetime.now(timezone.utc))
+            on_trace(TraceEntry(seq=0, ts="", kind="error", text=result.error))
+        elif result.status == "limit":
             what = "turn limit" if result.limit == "agent_turns" else "cost budget"
             on_trace(TraceEntry(seq=0, ts="", kind="limit", text=f"Agent hit its {what}", data={"limit": result.limit}))
             result.error = f"Agent hit its {what}"
@@ -604,6 +618,12 @@ class SdkAgentRunner:
 
     def _fail(self, message: str, on_trace: TraceSink, started: float, state: _State) -> AgentResult:
         on_trace(TraceEntry(seq=0, ts="", kind="error", text=message))
+        if usage_limit.is_usage_limit(message):  # the SDK or CLI raised the limit instead of returning a result
+            return AgentResult(
+                status="usage_limited", error=message, text=state.last_text, model=state.model,
+                duration_ms=int((time.monotonic() - started) * 1000), billing=state.billing,
+                limit_until=state.reset_at or usage_limit.parse_reset(message, datetime.now(timezone.utc)),
+            )
         return AgentResult(
             status="error", error=message, text=state.last_text, model=state.model,
             duration_ms=int((time.monotonic() - started) * 1000), billing=state.billing,

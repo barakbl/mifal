@@ -51,6 +51,7 @@ export interface ChatSettings {
   notify_merge_failed: boolean
   notify_needs_review: boolean
   notify_base_red: boolean
+  notify_usage_limit: boolean
 }
 
 export type ChatServiceState = 'disabled' | 'running' | 'missing_token' | 'error'

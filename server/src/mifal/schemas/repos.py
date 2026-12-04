@@ -9,7 +9,8 @@ from .agents import EnvVarNote
 from .board import WorkflowCounts
 from .checks import CommandStatus
 from .common import ProfileStatus, RepoId
-from .runs import PrRef, RunRef, RunSummary, RuntimeStatus
+from .runs import PrRef, RunRef, RunSummary
+from .runtime import RuntimeStatus
 from .workflow import CheckKind
 
 
