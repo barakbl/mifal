@@ -1285,6 +1285,10 @@ def test_the_tests_step_waits_for_a_check_slot_and_runs_once_it_is_free(live, st
     free = check_slots._try_slot(directory, limit)  # the stage gave its slot back
     assert free is not None
     os.close(free)
+    # #351: the wait for the slot and the machine's load are on the step, for "Where the time goes"
+    tests_step = next(s for s in stage(live, 311)["steps"] if s["name"] == "Tests")
+    assert tests_step["slot_wait_ms"] >= 20 and tests_step["cpus"] == (os.cpu_count() or None)
+    assert "load_start" in tests_step and "load_end" in tests_step
 
 
 def diff_risk_of(live, number: int):

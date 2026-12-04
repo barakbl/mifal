@@ -44,6 +44,9 @@ from .common import (
     STEP_ID_PATTERN, StepStatus, TICKET_PATTERN, TYPE_ID_PATTERN, TokenUsage, TypeId,
     ValidationIssue, Verdict, WORKFLOW_ID_PATTERN, WORKFLOW_ID_RE, WorkflowId,
 )
+from .time_report import (
+    PhaseStat, Throughput, ThroughputDay, TicketTime, TimePhaseInfo, TimeReport,
+)
 from .dashboard import (
     DashAttention, DashBreakdownRow, DashBreakdowns, DashDay, DashFailureReason, DashKpiWindow,
     DashKpis, DashLane, DashLive, DashPr, DashReviewer, DashRun, DashStep, DashWorkflow, DashboardResponse,
@@ -138,6 +141,7 @@ __all__ = [
     "CreateIssueRequest", "CreateIssuesRequest", "CreateWorkflowContent", "CreateWorkflowCopy",
     "CreateWorkflowEmpty", "CreateWorkflowImport", "CreateWorkflowRequest",
     "CreateWorkflowTemplate", "CreateWorkflowTypeRequest", "CreatedIssue", "CreatedIssues",
+    "PhaseStat", "Throughput", "ThroughputDay", "TicketTime", "TimePhaseInfo", "TimeReport",
     "DEFAULT_AUTO_TAKE_AUTHORS", "DEFAULT_REPO_MAX_CONCURRENT", "DEFAULT_TEST_MAP_GLOBAL_FILES", "DashAttention", "DashBreakdownRow",
     "DashBreakdowns", "DashDay", "DashFailureReason", "DashKpiWindow", "DashKpis", "DashLane",
     "DashLive", "DashPr", "DashReviewer", "DashRun", "DashStep", "DashWorkflow", "DashboardResponse",

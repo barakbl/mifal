@@ -45,11 +45,31 @@ app.add_typer(brain_app, name="brain")
 issue_app = typer.Typer(help="Watch and drive the run behind a board card (talks to a running `mifal ui`).", no_args_is_help=True)
 app.add_typer(issue_app, name="issue")
 
+report_app = typer.Typer(help="Reports on how the factory spends its time.", no_args_is_help=True)
+app.add_typer(report_app, name="report")
+
 HomeOpt = Annotated[
     Optional[Path],
     typer.Option("--home", help="mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal)."),
 ]
 RepoOpt = Annotated[Optional[list[str]], typer.Option("--repo", "-r", help="Repo id (repeatable; default: all).")]
+
+
+@report_app.command("time")
+def report_time(
+    repo: RepoOpt = None,
+    last: Annotated[int, typer.Option("--last", min=1, max=200, help="How many of the last merged tickets.")] = 20,
+    home: HomeOpt = None,
+) -> None:
+    """Where the time goes: per merged ticket, the time in each phase, with totals, medians and throughput."""
+    from . import time_report
+
+    hub = Hub(_open_home(home), mode="headless", start_runtime=False)
+    unknown = [r for r in repo or [] if r not in hub.ids()]
+    if unknown:
+        typer.echo(f"Unknown repo: {', '.join(unknown)}", err=True)
+        raise typer.Exit(2)
+    typer.echo(time_report.render_table(time_report.build(hub, repo or [], last)))
 
 
 @app.callback()

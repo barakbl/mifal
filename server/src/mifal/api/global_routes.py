@@ -18,11 +18,13 @@ from .. import home as home_mod
 from .. import hub as hub_mod
 from .. import templates as templates_mod
 from .. import dashboard as dashboard_mod
+from .. import time_report as time_report_mod
 from .. import features
 from .. import skills as skills_mod
 from ..runtime.ports import GitHubError
 from ..self_update import SelfUpdater
 from ..schemas import (
+    TimeReport,
     ApplySkillUpdateRequest,
     CheckSkillUpdatesRequest,
     RollbackSkillRequest,
@@ -77,6 +79,16 @@ router = APIRouter(prefix="/api")
 @router.get("/health")
 def health() -> Health:
     return Health(version=__version__)
+
+
+@router.get("/time-report")
+def get_time_report(
+    request: Request,
+    repo: Annotated[list[str] | None, Query()] = None,
+    last: Annotated[int, Query(ge=1, le=time_report_mod.MAX_LAST)] = time_report_mod.DEFAULT_LAST,
+) -> TimeReport:
+    """Where the time of the last N merged tickets went: phases per ticket, totals, medians, throughput (#351)."""
+    return time_report_mod.build(get_hub(request), repo or [], last)
 
 
 @router.get("/dashboard", response_model_by_alias=True)

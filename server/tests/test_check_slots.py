@@ -177,3 +177,39 @@ def test_time_factor_env_scales_with_load(monkeypatch):
     monkeypatch.setenv("MIFAL_TEST_TIME_FACTOR", "1")
     assert time_factor_env({}, load=500.0, cpu_count=10) == {}
     assert check_env({"MIFAL_TEST_TIME_FACTOR": "2"}, check_slots=2).get("MIFAL_TEST_TIME_FACTOR") is None
+
+
+def test_on_acquired_reports_the_wait(tmp_path, monkeypatch):
+    monkeypatch.setattr(check_slots, "POLL_S", 0.01)
+    waited: list[float] = []
+
+    async def main() -> None:
+        async def second() -> None:
+            async with check_slot(tmp_path, 1, on_acquired=waited.append):
+                pass
+
+        async with check_slot(tmp_path, 1, on_acquired=waited.append):
+            task = asyncio.create_task(second())
+            await asyncio.sleep(0.1)
+        await task
+
+    asyncio.run(main())
+    assert waited[0] < 0.05 and waited[1] >= 0.09
+    seen: list[float] = []
+
+    async def unlimited() -> None:
+        async with check_slot(None, 0, on_acquired=seen.append):
+            pass
+
+    asyncio.run(unlimited())
+    assert seen == [0.0]
+
+
+def test_load_snapshot_tolerates_a_platform_without_load(monkeypatch):
+    def boom() -> tuple[float, float, float]:
+        raise OSError("no load average")
+
+    monkeypatch.setattr(os, "getloadavg", boom)
+    assert check_slots.load_snapshot()[0] is None
+    monkeypatch.setattr(os, "getloadavg", lambda: (3.456, 1.0, 1.0))
+    assert check_slots.load_snapshot()[0] == 3.46

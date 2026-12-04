@@ -98,6 +98,8 @@ class BaselineRef(BaseModel):
     summary: str = ""
     category: FailureCategory | None = None
     failed_tests: list[str] | None = None  # the base's failing test ids, when known
+    #: #351: time spent getting the base result (the run itself, or waiting for another run's); None = not recorded
+    duration_ms: int | None = None
 
 
 class RepairRecord(BaseModel):
@@ -275,6 +277,12 @@ class StepRecord(BaseModel):
     reviewed_sha: str | None = None
     #: #249: a Coder step's handover; None = it gave none (or a broken block)
     handoff: Handoff | None = None
+    #: #351: a check step's wait for a machine-wide check slot, the 1-minute load average when the slot was held and when
+    #: the check ended, and the CPU count; None = not recorded (steps from before, steps that are not checks)
+    slot_wait_ms: int | None = None
+    load_start: float | None = None
+    load_end: float | None = None
+    cpus: int | None = None
 
 
 class Handoff(BaseModel):
