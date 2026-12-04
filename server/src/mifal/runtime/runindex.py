@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from sqlalchemy import Engine, func, or_
 from sqlmodel import Session, col, delete, select
 
-from .states import LISTED_ACTIVE, LIVE, QUEUED_OR_RUNNING
+from .states import FAILED_OR_CANCELLED, LISTED_ACTIVE, LIVE, QUEUED_OR_RUNNING, is_failed_or_cancelled
 from ..config import Project
 from ..db import RunRow, utcnow
 from ..ids import entry_id
@@ -70,8 +70,8 @@ def is_review_run(status: str, started_at: object) -> bool:
 
 
 def is_withdrawn_feedback(kind: str, status: str, started_at: object) -> bool:
-    """A feedback run cancelled before it started: it never changed the ticket, so it is not its latest run."""
-    return kind == "feedback" and status == "cancelled" and not started_at
+    """A feedback run cancelled, or failed, before it started: it never changed the ticket, so it is not its latest run."""
+    return kind == "feedback" and is_failed_or_cancelled(status) and not started_at
 
 
 def _iso_dt(ts: str | None) -> datetime | None:
@@ -291,7 +291,7 @@ class RunIndex:
         started (`is_withdrawn_feedback`): the issue is as it was before that run."""
         q = select(RunRow).where(RunRow.ticket == str(number), col(RunRow.kind).not_in(("review", "verify")))
         q = q.where(or_(
-            RunRow.kind != "feedback", RunRow.status != "cancelled",
+            RunRow.kind != "feedback", col(RunRow.status).not_in(FAILED_OR_CANCELLED),
             col(RunRow.started_at).is_not(None) & (RunRow.started_at != ""),
         ))
         q = q.order_by(col(RunRow.seq).desc()).limit(1)

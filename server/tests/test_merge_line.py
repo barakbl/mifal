@@ -166,6 +166,43 @@ def test_a_stacked_card_waits_in_place_while_the_next_one_goes(live):
     assert positions(live) == [650]  # it kept its place
 
 
+def test_a_stacked_card_whose_base_merged_is_not_stacked_on_it_any_more(live):
+    occupy(live)
+    seed(live, 652, "low")
+    base_pr = seed(live, 653, "low")  # the base: its PR merged
+    with Session(ctx_of(live).engine) as s:
+        run = s.exec(select(RunRow).where(RunRow.ticket == "652")).one()
+        run.stack_on = 653
+        s.add(run)
+        base = s.exec(select(RunRow).where(RunRow.ticket == "653")).one()
+        base.pr_state = "merged"
+        s.add(base)
+        s.commit()
+    fake(live).merge_pr(base_pr)
+    merge_started(live)
+    detail = board_card(live, 652)["merge_detail"]
+    assert detail == "#653 merged: moving onto main" and "stacked" not in detail
+
+
+def test_a_retarget_conflict_with_no_fix_is_cant_merge_and_the_card_behind_moves_up(live):
+    occupy(live)
+    seed(live, 654, "low")
+    seed(live, 655, "low")
+    with Session(ctx_of(live).engine) as s:  # the stack was cleared by the stacker; no Fix could start
+        run = s.exec(select(RunRow).where(RunRow.ticket == "654")).one()
+        run.stack_on = None
+        s.add(run)
+        s.commit()
+        seq = run.seq
+    merge_manager.remember_retarget_conflict(
+        ctx_of(live).engine, 654, seq, "Can't merge: moving onto main conflicts in f.txt")
+    out = merge_started(live)
+    assert out[654] == "conflict" and out[655] == "train"
+    card = board_card(live, 654)
+    assert card["merge_group"] == "blocked" and card["merge_detail"] == "Can't merge: moving onto main conflicts in f.txt"
+    assert positions(live) == [655]  # it left the line: the card behind is first
+
+
 def test_a_hand_made_pr_is_never_in_a_line(live):
     seed(live, 660, "low")
     hand = fake(live).create_pr("someone/branch", "main", "By hand", "").number

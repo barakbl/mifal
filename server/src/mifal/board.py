@@ -459,9 +459,11 @@ def _verify_phase(vrecord: Any, verify_turns: dict[int, Any], number: int) -> st
     return "deploy" if getattr(vrecord, "verify", None) is None or vrecord.verify.phase == "deploy" else "verify"
 
 
-def _line_text(entry: dict[str, Any] | None, run: Any) -> str | None:
+def _line_text(entry: dict[str, Any] | None, run: Any, base_merged: bool = False) -> str | None:
     """What a card that waits in the merge line shows: its place, or the stack it waits for."""
     if run is not None and getattr(run, "stack_hold", None) is None and getattr(run, "stack_on", None) is not None:
+        if base_merged:  # the base is merged: not "stacked" any more, only its move onto main is left
+            return f"#{run.stack_on} merged: moving onto main"
         return f"after #{run.stack_on}, stacked"
     if run is not None and getattr(run, "stack_hold", None) is not None:
         return f"{run.stack_hold.reason}: the stack is paused."
@@ -470,11 +472,27 @@ def _line_text(entry: dict[str, Any] | None, run: Any) -> str | None:
     return f"In line, #{entry['pos']}" + (f", after #{entry['after']}" if entry["after"] else "")
 
 
-def _merge_detail(stage: dict[str, Any] | None, state: str | None, line_text: str | None = None) -> str | None:
+def _stack_base_merged(run: Any, latest: dict[int, RunRow]) -> bool:
+    base = latest.get(run.stack_on) if run is not None and getattr(run, "stack_on", None) is not None else None
+    return base is not None and base.pr_state == "merged"
+
+
+def _retarget_note(note: dict[str, Any] | None, run: Any) -> str | None:
+    """The stacker's "moving onto main conflicts" text, while it belongs to the card's current run."""
+    if note is None or run is None or note.get("run") != run.seq:
+        return None
+    return str(note["detail"]) if note.get("detail") else None
+
+
+def _merge_detail(
+    stage: dict[str, Any] | None, state: str | None, line_text: str | None = None, retarget_note: str | None = None,
+) -> str | None:
     """The merge stage's latest line, while it runs or after it failed: what the card shows next to its badge. A PR
     waiting in the merge line shows its place."""
     if state == "train":
         return line_text or "waiting in the merge line"
+    if state == "conflict" and retarget_note:
+        return retarget_note  # "Can't merge: moving onto main conflicts in ..."
     waiting = state == "pending" and stage is not None and stage.get("waiting") is True
     if stage is None or (state not in ("merging", "merge_failed") and not waiting):
         return None
@@ -594,7 +612,8 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
             feedback_pending.add(n)
 
     from .merge_manager import (  # it imports this module
-        enabled, line_view, mark_matches_run, merge_states, review_marks, stage_records, turn_history,
+        enabled, line_view, mark_matches_run, merge_states, retarget_conflicts, review_marks, stage_records,
+        turn_history,
     )
 
     deploys_paused = prod_verify.deploys_paused(project)
@@ -604,6 +623,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
     marks = review_marks(engine) if merge_on else {}
     merge_state = merge_states(engine) if merge_on else {}
     stages = stage_records(engine) if merge_on else {}
+    retargets = retarget_conflicts(engine) if merge_on else {}
     line = line_view(engine, runtime) if merge_on else {}
     snapshot = base_health.snapshot(engine) if merge_on else None
     line_paused = bool(snapshot and snapshot.paused)
@@ -716,7 +736,10 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
                 merge_group=group,  # type: ignore[arg-type]
                 merge_gate=(MERGE_GATE_REASON.get(card_state or "") or _merge_summary(card_stage, card_state))
                 if group == "blocked" else None,
-                merge_detail=_merge_detail(card_stage, card_state, _line_text(line.get(issue.number), run_stack)),
+                merge_detail=_merge_detail(
+                    card_stage, card_state,
+                    _line_text(line.get(issue.number), run_stack, _stack_base_merged(run_stack, latest)),
+                    _retarget_note(retargets.get(issue.number), run_stack)),
                 **(_merge_line_fields(card_stage, line.get(issue.number), line_paused,
                                       bool(card_stage) and runtime_active(issue.number),
                                       _verify_phase(vrecord, verify_turns, issue.number)) if mine else {}),

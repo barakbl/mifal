@@ -69,6 +69,13 @@ describe('Retry merge on the card', () => {
     expect(runAction).toHaveBeenCalledWith('send_back', 7)
   })
 
+  it('offers Send back to Coder, but no Retry merge, on a conflict card', async () => {
+    const runAction = renderCard(card(7, 'done', { run: finished(), merge_state: 'conflict', merge_detail: "Can't merge: moving onto main conflicts in a.py" }))
+    expect(screen.queryByTestId('retry-merge-7')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByTestId('send-back-7'))
+    expect(runAction).toHaveBeenCalledWith('send_back', 7)
+  })
+
   it('disables Send back to Coder with the reason when the PR is closed', () => {
     renderCard(card(7, 'done', { run: finished(), merge_state: 'merge_failed', state: 'closed' }))
     expect(screen.getByTestId('send-back-7')).toBeDisabled()

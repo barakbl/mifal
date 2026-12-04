@@ -12,7 +12,7 @@ import { CardMenu } from './CardMenu'
 import { MergeStep } from './MergeStep'
 import { CardVerifyBlock } from './prodVerify'
 import { PendingSpinner } from './PendingSpinner'
-import { MERGE_OUTCOME, MERGE_TONE, canRetryMerge, isMergeBusy } from './merge'
+import { MERGE_OUTCOME, MERGE_TONE, canRetryMerge, canSendBackFromMerge, isMergeBusy } from './merge'
 import { useBoardCtx } from './context'
 import { StackBadge, StackSection } from './stack'
 import { blockerLabel, canMarkReviewed, failReason, isDraggable, isMifalLabel, sendBackBlock } from './lib'
@@ -307,6 +307,11 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
             {card.merge_gate}
           </span>
         )}
+        {card.merge_group === 'blocked' && card.merge_state === 'conflict' && card.merge_detail && !mergeFailed && (
+          <span data-testid={`merge-conflict-detail-${card.number}`} className="line-clamp-2 text-[12px] leading-[1.35] break-words text-muted-foreground">
+            {card.merge_detail}
+          </span>
+        )}
         {card.merge_state === 'pending' && card.merge_detail && (
           <span data-testid={`merge-wait-${card.number}`} className="line-clamp-2 text-[12px] leading-[1.35] break-words text-status-warn">
             {card.merge_detail}
@@ -437,7 +442,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
 
       {!overlay && <CardMenu card={card} column={column} className="absolute top-1.5 right-1.5" />}
 
-      {!overlay && (isDone && run?.pr || isFailed || (isReview && review && !review.answered) || (ctx.merge && canRetryMerge(card))) && (
+      {!overlay && (isDone && run?.pr || isFailed || (isReview && review && !review.answered) || (ctx.merge && canSendBackFromMerge(card))) && (
         <div className="flex flex-wrap items-center gap-2 px-3 pb-3 max-md:pb-3.5">
           {isDone && run?.pr && (
             <a
@@ -465,7 +470,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
               <GitMergeIcon /> Retry merge
             </Button>
           )}
-          {ctx.merge && canRetryMerge(card) && (
+          {ctx.merge && canSendBackFromMerge(card) && (
             <>
               <Button
                 variant="outline" size="sm" className="max-md:h-11" data-testid={`send-back-${card.number}`}
