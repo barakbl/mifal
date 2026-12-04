@@ -220,7 +220,11 @@ class Runtime:
     def __init__(
         self, project: Project, engine: Engine, bus: Bus, *, mode: Literal["ui", "headless"] = "ui",
         ports: Ports | None = None, slots: RunSlots | None = None, repo_id: str | None = None,
+        loops: bool = True,
     ) -> None:
+        #: False: `start` takes the lock and recovers, but runs no background loop or backfill (frozen tests drive
+        #: `sync_now` / `tick` themselves)
+        self._loops_on = loops
         self.project = project
         self.engine = engine
         self.bus = bus
@@ -377,6 +381,11 @@ class Runtime:
                 await asyncio.to_thread(self.index.reindex)
                 recover_interrupted(self.paths, self.index)
                 self.recovery.reset_stale_markers()  # a manual recovery action the last server died in
+                if not self._loops_on:
+                    log.info("runtime started without loops (%s) for %s", self.mode, self.project.root)
+                    self.bus.runtime()
+                    self.bus.board()
+                    return
                 self._loops = [
                     asyncio.create_task(self._sync_loop()),
                     asyncio.create_task(self._scheduler_loop()),
@@ -1205,11 +1214,15 @@ class Runtime:
 
     # ---- scheduler ------------------------------------------------------------------------
 
+    async def tick(self) -> None:
+        """One scheduler step: take the control requests from disk, then start what can start."""
+        await self._consume_requests()
+        self._schedule()
+
     async def _scheduler_loop(self) -> None:
         while True:
             try:
-                await self._consume_requests()
-                self._schedule()
+                await self.tick()
             except Exception:
                 log.exception("scheduler tick failed")
             try:

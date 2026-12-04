@@ -268,7 +268,10 @@ class Hub:
         only: set[str] | None = None,
         bus: EventBus | None = None,
         updater: SelfUpdater | None = None,
+        background: bool = True,
     ) -> None:
+        #: False (tests): `start` runs no loop of its own and the default runtimes run none either
+        self.background = background
         self.home = home
         self.mode = mode
         self.bus = bus or EventBus()
@@ -346,7 +349,8 @@ class Hub:
                 from .runtime.engine import Runtime
 
                 ctx.runtime = Runtime(
-                    ctx.project, ctx.engine, ctx.bus, mode=self.mode, slots=self.slots, repo_id=ctx.id
+                    ctx.project, ctx.engine, ctx.bus, mode=self.mode, slots=self.slots, repo_id=ctx.id,
+                    loops=self.background,
                 )
             if ctx.runtime is not None:  # a closed issue usually means a merged PR: look for a self-update
                 ctx.runtime.on_issue_closed = lambda: self.updater.issue_closed(ctx.project.root)  # type: ignore[attr-defined]
@@ -515,17 +519,19 @@ class Hub:
                 self._states[row.id] = state
                 if state[0] == "ok" and row.id not in self._contexts:  # `add` before `start` already opened it
                     await self._activate(row)
-        if self._health_task is None:
-            self._health_task = asyncio.create_task(self._health_loop(), name="mifal-hub-health")
-        if self._profile_task is None:
-            self._profile_task = asyncio.create_task(self._profile_loop(), name="mifal-hub-profile")
-        if self._toggles_task is None:
-            self._toggles_task = asyncio.create_task(self._toggles_loop(), name="mifal-hub-toggles")
-        if self._attention_task is None:
-            self._attention_task = asyncio.create_task(self._attention_loop(), name="mifal-hub-attention")
+        if self.background:
+            if self._health_task is None:
+                self._health_task = asyncio.create_task(self._health_loop(), name="mifal-hub-health")
+            if self._profile_task is None:
+                self._profile_task = asyncio.create_task(self._profile_loop(), name="mifal-hub-profile")
+            if self._toggles_task is None:
+                self._toggles_task = asyncio.create_task(self._toggles_loop(), name="mifal-hub-toggles")
+            if self._attention_task is None:
+                self._attention_task = asyncio.create_task(self._attention_loop(), name="mifal-hub-attention")
         self.bus.repos()
         await self.updater.finish_restart()
-        self.updater.start()
+        if self.background:
+            self.updater.start()
         if self.mode == "ui":
             await self.chat.reload()
 

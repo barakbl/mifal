@@ -20,7 +20,7 @@ def live(tmp_path, web_dist, monkeypatch):
     monkeypatch.setenv("MIFAL_RUNTIME", "1")
     monkeypatch.setenv("MIFAL_POLL_INTERVAL_S", "5")
     root = make_git_repo(tmp_path / "repo", origin=True)
-    with app_client(load_project(root), web_dist) as c:
+    with app_client(load_project(root), web_dist, background=True) as c:
         ctx = ctx_of(c)
         state = FakeGitHubState(issues=[
             GhIssueDetail(number=3, title="Add a thing", body="please", url="https://github.com/acme/widgets/issues/3", labels=[]),

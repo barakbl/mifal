@@ -510,3 +510,26 @@ def test_summary_workflows_are_per_active_workflow(tmp_path, home):
     assert (by["default"].backlog, by["default"].running) == (2, 0)
     assert (by["second"].backlog, by["second"].running) == (1, 1)  # filter_labels: only #2 has "bug"
     assert (summary.counts.backlog, summary.counts.running) == (2, 1)  # unclaimed issues count once
+
+
+@pytest.mark.parametrize("background", [True, False])
+def test_background_off_starts_no_loops(tmp_path, home, monkeypatch, background):
+    monkeypatch.setenv("MIFAL_FAKE", "1")
+    repo = mk_repo(tmp_path / "dev" / "blog")
+
+    async def go():
+        hub = make_hub(home, start_runtime=True, background=background)
+        await hub.add(AddRepoRequest(path=str(repo), explore=False))
+        await hub.start()
+        try:
+            hub_tasks = {t.get_name() for t in asyncio.all_tasks() if t.get_name().startswith("mifal-hub-")}
+            runtime = hub.get(next(iter(hub.ids()))).runtime
+            return hub_tasks, list(runtime._loops)
+        finally:
+            await hub.stop()
+
+    hub_tasks, loops = asyncio.run(go())
+    if background:
+        assert {"mifal-hub-health", "mifal-hub-attention"} <= hub_tasks and loops
+    else:
+        assert hub_tasks == set() and loops == []
