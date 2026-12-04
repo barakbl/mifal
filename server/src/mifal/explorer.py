@@ -17,6 +17,8 @@ import signal
 import stat
 import subprocess
 import time
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from importlib import resources
 from pathlib import Path
@@ -31,6 +33,7 @@ from .agents import parse_frontmatter
 from .checks import scan_checks
 from .config import Project
 from .runtime.checks_runner import wait_exited
+from .runtime.check_slots import UNSLOTTED_KINDS
 from .runtime.childenv import child_environ
 from .runtime.paths import EXPLORE_TICKET, RuntimePaths, slugify
 from .schemas import (
@@ -303,10 +306,74 @@ _RUN_AND_VERIFY = (
 )
 
 
-def explorer_brief(project: Project, mode: ExploreMode = "full", previous: RepoProfile | None = None) -> "Brief":
+SAMPLE_NOTE = "verified on a sample; CI runs the full suite"
+
+_RUN_AND_VERIFY_SAMPLE = (
+    "## Run and verify\n\n"
+    "You work in a throwaway checkout of the base branch (your working directory). Do not only read: actually "
+    "run things. GitHub CI runs the full test suite on every pull request, so here you only show that each "
+    "command still starts and works.\n\n"
+    "1. Run the install command first, then `lint`, `typecheck` and `build` in full, exactly as you will write "
+    "them in the output. Verify `test` on a sample only: the same command and flags with 2 or 3 test files per "
+    "part (one server file, one web file), for example `cd server && ... pytest -q -n 2 tests/test_a.py "
+    "tests/test_b.py`. Never run the whole test suite.{sample}\n"
+    "2. Report the full test command in the output, not the sample one, and put \"" + SAMPLE_NOTE + "\" in its "
+    "`note`.\n"
+    "3. Iterate until each command works, or you can show it is broken on the base branch. A failing command "
+    "is still a finding: report it with a `note` saying why it fails.\n"
+    "4. Commands must run from the repository root, non-interactively, without watch mode.\n"
+    "5. Prefer the exact commands CI runs (`.github/workflows`).\n"
+    "6. Never run anything that talks to live services, deploys, or touches production data. Heed the "
+    "warnings in the README and CLAUDE.md. Use the repo's test config or a harmless env value instead.\n"
+    "7. Long commands: use Monitor or TaskOutput rather than sleeping. Report the rough duration in `note`.\n"
+    "8. Report the names (never the values) of environment variables the commands need, in `env`.\n"
+)
+
+
+def _run_and_verify(ci_full: bool, sample: list[str] | None) -> str:
+    if not ci_full:
+        return _RUN_AND_VERIFY
+    named = (" A good sample: " + ", ".join(f"`{t}`" for t in sample) + ".") if sample else ""
+    return _RUN_AND_VERIFY_SAMPLE.replace("{sample}", named)
+
+
+def sample_tests(root: Path, command: str, per_part: int = 2) -> list[str]:
+    """A few small test files (repo-relative) per part of the test `command`, to show it starts and works without
+    running the suite. The smallest files, so the sample is quick and the same on every call. [] when the command cannot
+    be narrowed or no part has a test file."""
+    from .runtime import targeted_tests as tt
+
+    try:
+        segments = tt._segments(command)
+        files = tt._walk(root)
+    except Exception:  # noqa: BLE001 - no sample means the full command runs, as before
+        return []
+    out: list[str] = []
+    for cwd, cmd in segments:
+        kind = tt._runner(cmd)
+        if kind is None:
+            continue
+        prefix = f"{cwd}/" if cwd else ""
+        exts = (".py",) if kind == "pytest" else tt._JS_EXTS
+        mine = [f for f in files if f.startswith(prefix) and f.endswith(exts) and tt.is_test_file(f)]
+        sized: list[tuple[int, str]] = []
+        for f in mine:
+            try:
+                sized.append(((root / f).stat().st_size, f))
+            except OSError:
+                continue
+        out += [f for _, f in sorted(sized)[:per_part]]
+    return out
+
+
+def explorer_brief(
+    project: Project, mode: ExploreMode = "full", previous: RepoProfile | None = None, *, ci_full: bool = False,
+    sample: list[str] | None = None,
+) -> "Brief":
     """System prompt = explorer agent body; prompt = cheap repo facts + task + output contract.
 
-    `mode="verify"` re-checks the commands of `previous` (the existing profile) instead of exploring from scratch."""
+    `mode="verify"` re-checks the commands of `previous` (the existing profile) instead of exploring from scratch.
+    `ci_full` (re-verify of a repo whose CI runs the full suite on pull requests): `test` is verified on a sample."""
     from .brain import Vault
     from .runtime.brief import Brief
 
@@ -336,7 +403,7 @@ def explorer_brief(project: Project, mode: ExploreMode = "full", previous: RepoP
             "these commands in your working directory. Fix the ones that no longer work, add commands that "
             "now exist and drop commands that are gone. Do not rewrite `summary_md` beyond one short "
             "sentence on what changed.\n\n"
-            f"### Previous profile\n\n{prev}\n\n" + _RUN_AND_VERIFY
+            f"### Previous profile\n\n{prev}\n\n" + _run_and_verify(ci_full and mode == "verify", sample)
         )
     else:
         task = (
@@ -656,16 +723,34 @@ async def run_install(command: str, cwd: Path, env: dict[str, str], timeout_s: i
     return proc.returncode, buf.decode("utf-8", errors="replace"), error
 
 
+@dataclass
+class SlotConfig:
+    """The machine-wide check slots of the verify step (the same ones the Run tests step takes)."""
+
+    directory: Path | None
+    limit: int
+    on_wait: Callable[[str], None] | None = None
+    on_acquired: Callable[[float], None] | None = None
+
+
 async def verify(
     project: Project, out: ExplorerOutput, worktree: Path, ports: "Ports", env: dict[str, str], step_dir: Path,
-    timeout_s: int, *, mode: ExploreMode = "full",
+    timeout_s: int, *, mode: ExploreMode = "full", test_sample: list[str] | None = None,
+    quarantined: list[str] | None = None, slots: "SlotConfig | None" = None,
+    done: dict[str, VerifiedCommand] | None = None, on_result: Callable[[list[VerifiedCommand]], None] | None = None,
 ) -> list[VerifiedCommand]:
     """Run the install command, then every detected command through the *exact* check script `materialize` will
     write (rendered into `step_dir/scripts/`). Returns one `VerifiedCommand` per command (install first); also
     written to `step_dir/verify.json`. Pass `mode="verify"` so check paths match what a verify-mode materialize writes.
 
-    A failed install skips the commands (`status="skipped"`). Never raises for command failures."""
+    A failed install skips the commands (`status="skipped"`). Never raises for command failures.
+
+    `test_sample` (CI runs the full suite): the `test` check runs with `MIFAL_TEST_CMD` narrowed to these files, and its
+    note says so; the reported command stays the full one. `slots`: the machine-wide check slots, taken by every
+    command but lint and typecheck. `done`: results of an interrupted earlier attempt (kind -> result) that are kept
+    instead of run again; `on_result(results)` is called after each command so the caller can save the progress."""
     from .runtime.ports import CheckRequest
+    from .runtime import targeted_tests as tt
 
     from .runtime.redact import Redactor, allowed_values
 
@@ -676,7 +761,16 @@ async def verify(
 
     results: list[VerifiedCommand] = []
     install_ok = True
-    if out.install and out.install.command.strip():
+    done = done or {}
+
+    def progress() -> None:
+        if on_result is not None:
+            on_result(list(results))
+
+    if out.install and out.install.command.strip() and (d := done.get("install")) is not None:
+        results.append(d)
+        install_ok = d.status == "pass"
+    elif out.install and out.install.command.strip():
         started = time.monotonic()
         code, output, error = await run_install(out.install.command.strip(), worktree, env, timeout_s)
         output = redact(output)
@@ -688,6 +782,7 @@ async def verify(
             duration_ms=int((time.monotonic() - started) * 1000), output_tail=_tail(output.strip()),
             confidence=out.install.confidence, note=out.install.note or (error or ""),
         ))
+        progress()
 
     repo = repo_name(project)
     kinds = [k for k in _COMMAND_KINDS if (c := out.commands.get(k)) and c.command.strip()]  # type: ignore[call-overload]
@@ -701,13 +796,31 @@ async def verify(
         if not install_ok:
             results.append(base.model_copy(update={"status": "skipped", "note": det.note or "Skipped: install failed"}))
             continue
+        if (d := done.get(kind)) is not None and d.status in ("pass", "fail") and d.command == command:
+            results.append(d.model_copy(update={"check_path": rel}))  # finished before the restart
+            progress()
+            continue
+        check_env = dict(env)
+        if kind == "test" and test_sample:
+            narrowed = tt.build_commands(command, test_sample, quarantined or [])
+            if narrowed:
+                check_env["MIFAL_TEST_CMD"] = tt.join_commands(narrowed)
+                note = det.note.replace(SAMPLE_NOTE, "").strip(" ;·.")
+                sampled = f"verified on {len(test_sample)} test files; CI runs the full suite"
+                base = base.model_copy(update={"note": f"{note} · {sampled}" if note else sampled})
         script = scripts / Path(rel).name
         atomic_write(script, check_script(kind, command, repo))
         script.chmod(script.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
         check_dir = step_dir / "checks" / kind
         check_dir.mkdir(parents=True, exist_ok=True)
-        res = await ports.checks.run(CheckRequest(
-            script=script, cwd=worktree, step_dir=check_dir, timeout_s=timeout_s, env=dict(env)))
+        request = CheckRequest(
+            script=script, cwd=worktree, step_dir=check_dir, timeout_s=timeout_s, env=check_env)
+        if slots is not None:
+            request.slots_dir, request.max_parallel = slots.directory, slots.limit
+            request.use_slot = kind not in UNSLOTTED_KINDS
+            request.on_wait = (lambda k=kind: slots.on_wait(k)) if slots.on_wait else None
+            request.on_acquired = slots.on_acquired
+        res = await ports.checks.run(request)
         m = _EXIT_CODE_RE.search(res.summary)
         exit_code = int(m.group(1)) if m else (127 if res.category == "environment" else res.exit_code)
         if res.status == "pass":
@@ -719,6 +832,7 @@ async def verify(
             "status": status, "exit_code": exit_code, "duration_ms": res.duration_ms or None,
             "output_tail": _tail(output.strip()),
         }))
+        progress()
 
     atomic_write(step_dir / "verify.json", json.dumps([r.model_dump(mode="json") for r in results], indent=2) + "\n")
     return results

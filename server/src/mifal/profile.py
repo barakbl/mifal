@@ -133,6 +133,32 @@ def setup_fingerprint(git: Git, ref: str, globs: list[str]) -> str:
     return fingerprint(git.ls_tree(ref, globs))
 
 
+#: lockfiles: a change of their versions never changes how the repo installs, tests or builds
+LOCKFILE_NAMES: frozenset[str] = frozenset({
+    "uv.lock", "poetry.lock", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lockb", "Cargo.lock", "go.sum",
+    "Gemfile.lock",
+})
+CI_ONLY_NOTE = "Setup changed (CI flags only): no re-verify needed"
+
+
+def is_ci_or_lock_file(path: str) -> bool:
+    return path.startswith(".github/workflows/") or path.rsplit("/", 1)[-1] in LOCKFILE_NAMES
+
+
+def setup_change_is_ci_only(git: Git, old_ref: str | None, new_ref: str, globs: list[str]) -> bool:
+    """True when the setup files that differ between `old_ref` and `new_ref` are all CI workflow files or lockfiles
+    (and at least one differs): the profile's commands do not change with them (#404). False for anything unknown."""
+    if not old_ref:
+        return False
+    try:
+        old = dict(git.ls_tree(old_ref, globs))
+        new = dict(git.ls_tree(new_ref, globs))
+    except Exception:  # noqa: BLE001 - unknown refs: re-verify
+        return False
+    changed = [p for p in {*old, *new} if old.get(p) != new.get(p)]
+    return bool(changed) and all(is_ci_or_lock_file(p) for p in changed)
+
+
 def script_hash(path: Path) -> str:
     """sha256 hex of a check script's bytes ("" when unreadable)."""
     try:

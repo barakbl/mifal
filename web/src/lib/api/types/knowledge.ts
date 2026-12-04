@@ -57,6 +57,9 @@ export interface RepoProfile {
   commands: Partial<Record<CheckKind, VerifiedCommand>>
   env: EnvVarNote[]
   explore_run: RunRef | null
+  /** a setup change that needed no re-verify (CI flags or lockfile versions only), until the next verify */
+  setup_note: string
+  setup_note_at: string | null
 }
 export interface RepoProfileView {
   profile: RepoProfile | null
