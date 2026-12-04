@@ -80,7 +80,6 @@ Every combination of issue state, latest run status, started, PR and merge state
 | `closed` | `succeeded` | any | `open` | any | **merged** |
 | `closed` | any | any | any | any | **closed** |
 | `open` | `none` | any | any | any | **backlog** |
-| `open` | `waiting` (reason `usage_limit`) | any | any | any | **waiting_slot** |
 | `open` | `waiting` | any | any | any | **waiting_owner** |
 | `open` | `queued` | `yes` | any | any | **waiting_owner** |
 | `open` | `queued` | `no` | any | any | **waiting_slot** |
