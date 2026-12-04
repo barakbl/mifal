@@ -323,7 +323,7 @@ def brain_note(row: FlakyTest) -> tuple[str, str]:
     title = f"Flaky test {row.test_id}"
     body = (f"The test `{row.test_id}` is flaky: it failed and then passed on the same commit in CI. mifal records it in "
             "its flaky-test registry. A failure of this test on a PR may not be the PR's fault; a rerun of the CI job "
-            "may pass. After two flakes in a week a fix ticket opens, and a test that fails often is quarantined "
+            "may pass. After three flakes in a week a fix ticket opens, and a test that fails often is quarantined "
             "(`@pytest.mark.quarantine`, run apart from the required `test` job). Do not delete or skip it: fix the "
             "cause. See `docs/flaky-tests.md`.")
     return title, body

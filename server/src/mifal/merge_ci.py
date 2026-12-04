@@ -3,7 +3,7 @@
 `merge_stage.MergeStage` calls `CiRecovery` when the required GitHub checks end:
 
 - `scan`: read the JUnit report of the run (the log of the failed jobs when there is none), record every flake in the
-  registry (`flaky.py`) and act on it: a fix ticket after two flakes, a quarantine after two failures of both attempts.
+  registry (`flaky.py`) and act on it: a fix ticket after three flakes in a week, a quarantine after two failures of both attempts.
   It runs on green runs too, because a retry that passed is still a flake.
 - `on_failed`: the checks failed. No test failed, or every failing test is known flaky or outside the PR: rerun the failed
   jobs once per head. A test failed even after its in-job retry and is not known flaky: the Coder fixes it when the PR
@@ -147,9 +147,9 @@ class CiRecovery:
                     scan.source, text = "log", log_text
                     failed_now = {i: 2 if "::" in i else 1 for i in ids}  # a pytest `FAILED` line is after the retry
             scan.failed = list(failed_now)
-            retried = [f for f in flakes if f[1] == "retry"]
-            if flaky.overloaded(len(retried)):  # an overloaded run: one event, no flake per test (#383)
-                log.warning("merge: overloaded run %s: %d tests retried; no flake recorded for them", scan.run_id, len(retried))
+            retry_flakes = [f for f in flakes if f[1] == "retry"]
+            if flaky.overloaded(len(retry_flakes)):  # an overloaded run: one event, no flake per test (#383)
+                log.warning("merge: overloaded run %s: %d tests retried; no flake recorded for them", scan.run_id, len(retry_flakes))
                 flakes = [f for f in flakes if f[1] != "retry"]
             scan.flaked = [f[0] for f in flakes]
             scan.excerpt = junit.excerpt(text) if text else ""

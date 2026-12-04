@@ -96,6 +96,9 @@ class StubBaseline:
     def seed(self, base_sha, check_path, script_hash, result):
         pass
 
+    def red_ids(self, base_sha):
+        return []
+
 
 def harness(tmp_path: Path, plan: dict[str, list[str]] | None = None, baseline: Any = "none", **kw: Any) -> Harness:
     h = Harness(tmp_path, checks=Checks(plan), **kw)  # type: ignore[arg-type]

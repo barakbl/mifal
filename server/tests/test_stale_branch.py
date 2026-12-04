@@ -116,7 +116,8 @@ def test_failures_that_also_fail_on_main_are_not_a_stale_branch(tmp_path):
         await h.run_to_idle()
         rec = h.record(n)
         assert rec.main_merges == []
-        assert len(steps(rec, "Coder")) == 2  # today's path: back to the Coder
+        # #383: ids that fail on the base too pass the Tests step as `preexisting`: no second Coder run
+        assert len(steps(rec, "Coder")) == 1 and steps(rec, "Run tests")[0].failure_category == "preexisting"
         await h.rt.stop()
 
     run(main())
