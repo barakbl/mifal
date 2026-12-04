@@ -91,7 +91,8 @@ async def check_slot(
                     shown = ahead
                     _safe(on_queue, ahead)
                 await asyncio.sleep(POLL_S)
-                fd = _try_slot(directory, limit)
+                if _waiters.index(token) == 0:  # first in line only: the queue the user sees is the real order
+                    fd = _try_slot(directory, limit)
         finally:
             _waiters.remove(token)
         _safe(on_queue, None)
