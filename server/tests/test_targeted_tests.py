@@ -90,6 +90,10 @@ def test_perf_tests_are_deselected_and_merged_into_the_commands_own_marker_filte
     assert build_commands('pytest -q -m "not quarantine" -n auto', ["tests/a.py"])[0].command == (
         "pytest -q -m '(not quarantine) and not perf' -n auto tests/a.py")
     assert build_commands("pytest -q -m slow", ["tests/a.py"])[0].command == "pytest -q -m '(slow) and not perf' tests/a.py"
+    # python's own `-m pytest` is not a marker expression
+    assert build_commands("python -m pytest -q", ["tests/a.py"])[0].command == 'python -m pytest -q tests/a.py -m "not perf"'
+    assert build_commands("uv run python -m pytest -m slow", ["tests/a.py"])[0].command == (
+        "uv run python -m pytest -m '(slow) and not perf' tests/a.py")
     assert build_commands('pytest -q -m "not quarantine and not perf"', ["tests/a.py"])[0].command == (
         'pytest -q -m "not quarantine and not perf" tests/a.py')
 
