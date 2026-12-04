@@ -64,8 +64,9 @@ def test_repos_and_repo_selection_persist(live, chat):
 def test_status_lists_counts_and_one_issue(live, chat):
     chat("/repo test")
     live.post(f"{R}/sync")
-    out = chat("/status")
-    assert out.startswith("test") and "Backlog 2" in out
+    # the issues load in the background: wait for them
+    out = wait_for_sync(lambda: "Backlog 2" in (o := chat("/status")) and o)
+    assert out.startswith("test")
     assert "no runs" in chat("/status 3")
     assert "not an issue number" in chat("/status abc")
 
