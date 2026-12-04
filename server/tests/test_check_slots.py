@@ -164,3 +164,16 @@ def test_a_cheap_check_runs_while_every_slot_is_held(tmp_path, monkeypatch):
             assert (await blocked).status == "pass"
 
     asyncio.run(main())
+
+
+def test_time_factor_env_scales_with_load(monkeypatch):
+    from mifal.runtime.check_slots import check_env, time_factor_env
+
+    monkeypatch.delenv("MIFAL_TEST_TIME_FACTOR", raising=False)
+    assert time_factor_env({}, load=3.0, cpu_count=10) == {}
+    assert time_factor_env({}, load=25.0, cpu_count=10) == {"MIFAL_TEST_TIME_FACTOR": "3"}
+    assert time_factor_env({}, load=500.0, cpu_count=10) == {"MIFAL_TEST_TIME_FACTOR": "6"}
+    assert time_factor_env({"MIFAL_TEST_TIME_FACTOR": "2"}, load=500.0, cpu_count=10) == {}
+    monkeypatch.setenv("MIFAL_TEST_TIME_FACTOR", "1")
+    assert time_factor_env({}, load=500.0, cpu_count=10) == {}
+    assert check_env({"MIFAL_TEST_TIME_FACTOR": "2"}, check_slots=2).get("MIFAL_TEST_TIME_FACTOR") is None

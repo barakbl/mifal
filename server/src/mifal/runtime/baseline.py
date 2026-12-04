@@ -15,7 +15,7 @@ from ..config import Project
 from ..schemas import CheckRunResult
 from ..util import atomic_write, utc_now_iso
 from .base_compare import JUNIT_ENV, JUNIT_FILE, failed_ids
-from .check_slots import slots_dir, worker_env
+from .check_slots import check_env, slots_dir
 from .paths import RuntimePaths
 from .ports import CheckRequest, Ports
 from .redact import Redactor
@@ -165,7 +165,7 @@ class BaselineService:
         run_env[JUNIT_ENV] = str(step_dir / JUNIT_FILE)
         result = await self.ports.checks.run(CheckRequest(
             script=script, cwd=self.worktree, step_dir=step_dir, timeout_s=timeout_s,
-            env={**run_env, **worker_env(run_env, check_slots=slots)},
+            env={**run_env, **check_env(run_env, check_slots=slots)},
             slots_dir=slots_dir(self.project.home), max_parallel=slots, use_slot=use_slot))
 
         if result.error and result.error.startswith("timeout"):

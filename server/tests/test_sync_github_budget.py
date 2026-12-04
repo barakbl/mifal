@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import pytest
+from timing import limit
+
 import asyncio
 from datetime import datetime, timedelta, timezone
 
@@ -79,6 +82,7 @@ def test_a_used_up_rate_limit_pauses_syncing_until_the_reset(tmp_path):
     run(main())
 
 
+@pytest.mark.timing
 def test_a_rate_limit_without_a_reset_time_backs_off_a_minute(tmp_path):
     async def main():
         h = Harness(tmp_path)
@@ -92,7 +96,7 @@ def test_a_rate_limit_without_a_reset_time_backs_off_a_minute(tmp_path):
         await h.rt.sync_now()
         paused = h.rt._sync_paused_until
         assert paused is not None
-        assert before + engine_mod.RATE_LIMIT_BACKOFF <= paused <= datetime.now(timezone.utc) + engine_mod.RATE_LIMIT_BACKOFF + timedelta(seconds=6)
+        assert before + engine_mod.RATE_LIMIT_BACKOFF <= paused <= datetime.now(timezone.utc) + engine_mod.RATE_LIMIT_BACKOFF + timedelta(seconds=6 * limit(1))
         await h.rt.stop()
 
     run(main())

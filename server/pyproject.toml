@@ -37,7 +37,11 @@ packages = ["src/mifal"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# keep the files of the last failed run only (a green run leaves no base temp folder behind)
+tmp_path_retention_policy = "failed"
+tmp_path_retention_count = 1
 markers = [
+    "timing: asserts a wall-clock limit; limits scale with MIFAL_TEST_TIME_FACTOR, `-m 'not timing'` skips them",
     "quarantine: a flaky test that still fails after its in-job retry; CI runs it apart (docs/flaky-tests.md)",
 ]
 

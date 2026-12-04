@@ -1,24 +1,49 @@
 from __future__ import annotations
 
+import atexit
 import os
+import shutil
 import tempfile
 from pathlib import Path
+
+# Opt-in RAM disk (docs/ci.md, "Test speed"): MIFAL_TEST_TMP names an existing folder (scripts/ramdisk.sh makes one);
+# every temp dir below and every `tmp_path` of the run lands in it. Unset (CI, Linux) changes nothing.
+_RAM_TMP = os.environ.get("MIFAL_TEST_TMP")
+if _RAM_TMP:
+    if not os.path.isdir(_RAM_TMP):
+        raise SystemExit(f"MIFAL_TEST_TMP={_RAM_TMP} is not a folder (macOS: scripts/ramdisk.sh create)")
+    os.environ["TMPDIR"] = _RAM_TMP
+    tempfile.tempdir = None  # forget a cached default so mkdtemp reads TMPDIR
+
+#: scratch dirs made at import (one set per process, xdist workers included); removed when the session ends
+_SCRATCH: list[str] = []
+
+
+def _scratch(prefix: str) -> str:
+    path = tempfile.mkdtemp(prefix=prefix)
+    _SCRATCH.append(path)
+    return path
+
+
+# No `hooks/*.sample` and no templates in any repo a test (or product code under test) creates: an empty template dir
+# for every `git init` / `git clone`, inherited by every child process. Saves ~15 files per repo.
+os.environ["GIT_TEMPLATE_DIR"] = _scratch("mifal-test-gittpl-")
 
 # Hard guard: before anything from mifal is imported, MIFAL_HOME must point at a scratch dir, so no test (or broken
 # import) can ever reach the real ~/.mifal. The autouse fixture below still gives every test its own home.
 if not os.environ.get("MIFAL_HOME"):
-    os.environ["MIFAL_HOME"] = tempfile.mkdtemp(prefix="mifal-test-home-")
+    os.environ["MIFAL_HOME"] = _scratch("mifal-test-home-")
 # Same for the Claude config dir (memory notes, docs/repo-knowledge.md §9): even a test that undoes the fixture's
 # monkeypatch, or code that runs at import, never reaches the real ~/.claude.
 if not os.environ.get("MIFAL_CLAUDE_DIR"):
-    os.environ["MIFAL_CLAUDE_DIR"] = tempfile.mkdtemp(prefix="mifal-test-claude-")
+    os.environ["MIFAL_CLAUDE_DIR"] = _scratch("mifal-test-claude-")
 
 # Typer forces a colour terminal under GITHUB_ACTIONS/FORCE_COLOR: help text then carries ANSI codes and the CLI
 # tests can't match plain option names. Read once, when typer.rich_utils is imported, so set it before mifal is.
 os.environ["_TYPER_FORCE_DISABLE_TERMINAL"] = "1"
 
 if not os.environ.get("MIFAL_BRAIN_DIR"):
-    os.environ["MIFAL_BRAIN_DIR"] = tempfile.mkdtemp(prefix="mifal-test-brain-")
+    os.environ["MIFAL_BRAIN_DIR"] = _scratch("mifal-test-brain-")
 
 import pytest
 import repo_template
@@ -30,6 +55,16 @@ from mifal import home as home_mod
 from mifal.config import Project, load_project
 from mifal.initialize import seed_repo
 from shard import parse_shard, shard_of
+
+
+def _remove_scratch() -> None:
+    for path in _SCRATCH:
+        shutil.rmtree(path, ignore_errors=True)
+    _SCRATCH.clear()
+
+
+atexit.register(_remove_scratch)  # a worker that dies without a session end
+atexit.register(repo_template.cleanup)
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -71,7 +106,13 @@ def _import_every_module() -> None:
 
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     """No test may have written into the git repo templates (tests/repo_template.py)."""
-    repo_template.assert_untouched()
+    try:
+        repo_template.assert_untouched()
+    except AssertionError:
+        atexit.unregister(repo_template.cleanup)  # keep the modified template for debugging
+        raise
+    repo_template.cleanup()
+    _remove_scratch()
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from timing import limit
+
 import asyncio
 import time
 from datetime import datetime, timezone
@@ -415,6 +417,7 @@ def test_bad_input_is_422(client):
     assert client.get("/api/dashboard", params={"from": "2026-06-08T00:00:00Z", "to": "2026-06-09T00:00:00Z"}).status_code == 200
 
 
+@pytest.mark.timing
 def test_thirty_days_across_repos_is_fast(client, two):
     a, b = two
     now = datetime.now(timezone.utc)
@@ -435,7 +438,7 @@ def test_thirty_days_across_repos_is_fast(client, two):
                                              "to": now.isoformat(), "limit": 20})
     elapsed = time.perf_counter() - began
     assert r.status_code == 200 and r.json()["truncated"] is True
-    assert elapsed < 1.0, elapsed  # the spec is 300 ms on a real machine; keep slack for a loaded CI box
+    assert elapsed < limit(1.0), elapsed  # the spec is 300 ms on a real machine; keep slack for a loaded CI box
 
 
 def _stage(n: int, status: str, start: str, end: str | None, cost: float = 0.0, pr: int = 7, run_seq: int = 1) -> dict:

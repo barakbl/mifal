@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from timing import limit
+
 import asyncio
 import json
 import threading
@@ -273,6 +275,7 @@ class SlowList:
         return getattr(self.inner, name)
 
 
+@pytest.mark.timing
 def test_issue_mutations_and_drain_do_not_wait_for_a_sync_pass_nor_get_clobbered_by_it(tmp_path):
     async def main():
         import time
@@ -295,7 +298,7 @@ def test_issue_mutations_and_drain_do_not_wait_for_a_sync_pass_nor_get_clobbered
         await h.rt.move_issue(a, MoveIssueRequest(to="ready", workflow="other"))
         await h.rt.claim_issue(b, "spare")
         await h.rt.set_active_version("default", None)
-        assert time.monotonic() - t0 < 1.0, "mutations waited for the sync pass"
+        assert time.monotonic() - t0 < limit(1.0), "mutations waited for the sync pass"
         assert not sync.done()
         await sync
         with Session(h.engine) as s:
@@ -313,6 +316,7 @@ def test_issue_mutations_and_drain_do_not_wait_for_a_sync_pass_nor_get_clobbered
     run(main())
 
 
+@pytest.mark.timing
 def test_hub_and_workflow_mutations_answer_fast_while_a_run_is_active_and_a_sync_is_slow(tmp_path, monkeypatch):
     import time
 
@@ -351,15 +355,16 @@ def test_hub_and_workflow_mutations_answer_fast_while_a_run_is_active_and_a_sync
             return r, time.monotonic() - t
 
         r, d = timed("POST", "/api/repos", json={"path": str(other), "id": "other", "explore": False})
-        assert r.status_code == 201 and d < 1.5, d
+        assert r.status_code == 201 and d < limit(1.5), d
         r, d = timed("PATCH", "/api/repos/other", json={"id": "other2"})
-        assert r.status_code == 200 and d < 1.5, d
+        assert r.status_code == 200 and d < limit(1.5), d
         r, d = timed("PUT", "/api/repos/main/workflows/spare/active", json={"version": None})
-        assert r.status_code == 200 and d < 1.5, d
+        assert r.status_code == 200 and d < limit(1.5), d
         r, d = timed("POST", f"/api/repos/main/issues/{n + 100}/claim", json={"workflow": "default"})
-        assert d < 1.5, d  # an unknown issue: answered (404/502) without waiting for the slow sync pass
+        assert d < limit(1.5), d  # an unknown issue: answered (404/502) without waiting for the slow sync pass
 
 
+@pytest.mark.timing
 def test_registry_operations_do_not_queue_behind_busy_runtime_threads(tmp_path, monkeypatch):
     """Runs park threads in `asyncio.to_thread` (git, gh, a fake GitHub's file lock). Even with every default thread
     taken, adding / renaming a repo answers at once: the hub has its own threads (and a larger default pool)."""
@@ -384,7 +389,7 @@ def test_registry_operations_do_not_queue_behind_busy_runtime_threads(tmp_path, 
             t = time.monotonic()
             await asyncio.wait_for(hub.add(AddRepoRequest(path=str(root), explore=False)), 5)
             await asyncio.wait_for(hub.update("r", UpdateRepoRequest(id="r2")), 5)
-            assert time.monotonic() - t < 3
+            assert time.monotonic() - t < limit(3)
         finally:
             release.set()
             await asyncio.gather(*parked)
