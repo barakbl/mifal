@@ -235,7 +235,7 @@ def test_feedback_pending_and_ordering(project, engine, runtime):
 
 
 #: 4 measured, with slack; far below 300 issues, so a query per issue fails it
-STATEMENT_BOUND = 10
+STATEMENT_BOUND = 6
 
 
 def test_board_with_many_issues_runs_a_bounded_number_of_statements(project, engine, runtime):
