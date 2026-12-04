@@ -36,7 +36,7 @@ export function profile(over: Partial<RepoProfile> = {}): RepoProfile {
     schema_version: 1, status: 'verified', verified_at: '2026-11-22T09:00:00Z', base_branch: 'main', base_sha: 'abcdef1234567890', setup_files: [],
     setup_fingerprint: 'x', install: cmd('install'), commands: { test: cmd('test'), lint: cmd('lint', { status: 'fail', exit_code: 1, output_tail: 'E501 line too long' }) },
     env: [{ name: 'DATABASE_URL', purpose: 'db', required_for: ['test'], secret: true }, { name: 'DEBUG', purpose: '', required_for: ['agents'], secret: false }],
-    explore_run: null, ...over,
+    explore_run: null, setup_note: '', setup_note_at: null, ...over,
   }
 }
 

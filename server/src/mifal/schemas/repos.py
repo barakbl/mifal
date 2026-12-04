@@ -39,6 +39,9 @@ class RepoProfile(BaseModel):
     commands: dict[CheckKind, VerifiedCommand] = Field(default_factory=dict)
     env: list[EnvVarNote] = Field(default_factory=list)
     explore_run: RunRef | None = None  # the explore run that verified it
+    #: #404: a setup change that needed no re-verify (CI flags or lockfile versions only), until the next verify
+    setup_note: str = ""
+    setup_note_at: str | None = None
 
 
 class RepoProfileView(BaseModel):

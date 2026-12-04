@@ -230,6 +230,11 @@ function ProfileBody({ view }: { view: RepoProfileView }) {
           </p>
         </div>
       )}
+      {!view.stale && p.setup_note && (
+        <p data-testid="profile-setup-note" role="status" className="px-4 py-2.5 text-sm text-muted-foreground sm:px-5">
+          {p.setup_note}
+        </p>
+      )}
       <ul aria-label="Commands" className="divide-y">
         {commandRows(p).map((row) => <CommandLine key={row.key} row={row} />)}
       </ul>

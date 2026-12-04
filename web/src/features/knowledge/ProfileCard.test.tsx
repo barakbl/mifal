@@ -66,6 +66,12 @@ describe('ProfileCard', () => {
     await waitFor(() => expect(m.explore).toHaveBeenLastCalledWith('widgets', { mode: 'full' }))
   })
 
+  it('a setup change that needed no re-verify shows its note', async () => {
+    m.getProfile.mockResolvedValue(profileView({ profile: profile({ setup_note: 'Setup changed (CI flags only): no re-verify needed' }) }))
+    renderCard()
+    expect(await screen.findByTestId('profile-setup-note')).toHaveTextContent('Setup changed (CI flags only): no re-verify needed')
+  })
+
   it('verifying: a Checking… badge linking to the explore run, actions disabled', async () => {
     m.getProfile.mockResolvedValue(profileView({ verifying: true, explore_run: { ticket: 'explore', seq: 7, from_step: null } }))
     renderCard()

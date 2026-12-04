@@ -226,6 +226,8 @@ BASELINE_JSON = "baseline.json"
 #: issue #218: only these check kinds get their baseline prefetched; `test` and `build` run theirs on first failure
 CHEAP_BASELINE_KINDS = frozenset({"lint", "typecheck"})
 VERIFY_JSON = "verify.json"
+VERIFY_PROGRESS_JSON = "verify-progress.json"  # the commands finished so far: a resumed verify step keeps them
+EXPLORE_CI_JSON = "ci.json"  # whether the re-verify runs `test` on a sample (CI runs the full suite)
 _TAIL_CHARS = 3000
 PROMPT_SEPARATOR = "\n\n---\n\n"
 _PLANNER_OUTCOMES: dict[str, Outcome] = {"code": "done", "research": "research", "ask": "ask", "deep": "deep"}
@@ -1903,13 +1905,13 @@ class RunExecutor:
             return None
         return " && ".join(f"(cd {shlex.quote(c.cwd)} && {c.command})" if c.cwd else c.command for c in cmds)
 
-    def _ci_covers_tests(self) -> tuple[bool, str]:
+    def _ci_covers_tests(self, worktree: Path | None = None) -> tuple[bool, str]:
         """Whether GitHub runs the full suite on a pull request and the board's merge waits for it (#302). One place,
         so the rule is easy to change: a workflow file that runs on `pull_request`, the merge manager on, and the
         board's merge rules wait for checks (the merge stage waits for the required checks on the exact commit)."""
         from .. import merge_manager
 
-        wf_dir = self.worktree / ".github" / "workflows"
+        wf_dir = (worktree or self.worktree) / ".github" / "workflows"
         has_ci = False
         for f in sorted((*wf_dir.glob("*.yml"), *wf_dir.glob("*.yaml"))) if wf_dir.is_dir() else []:
             try:
@@ -3601,6 +3603,59 @@ class RunExecutor:
         except Exception as exc:  # noqa: BLE001 - best effort
             log.info("could not remove the explore worktree: %s", exc)
 
+    def _write_explore_ci(self, step_dir: Path, mode: str, cwd: Path) -> tuple[bool, list[str]]:
+        """A re-verify of a repo whose CI runs the full suite on pull requests verifies `test` on a sample (#404).
+        The decision is saved in the explore step, so the verify step follows the same one."""
+        ci_full, sample = False, []
+        if mode == "verify":
+            ci_full, _why = self._ci_covers_tests(cwd)
+            prof = self._profile()
+            test = prof.commands.get("test") if prof is not None else None
+            if ci_full and test is not None:
+                sample = explorer.sample_tests(cwd, test.command)
+        atomic_write(step_dir / EXPLORE_CI_JSON, json.dumps({"ci_full": ci_full, "sample": sample}))
+        return ci_full, sample
+
+    def _explore_ci_full(self) -> bool:
+        r = self.record
+        prev = next((s for s in r.steps if s.node_id == EXPLORE_NODE and s.status == "succeeded"), None)
+        if prev is None:
+            return False
+        try:
+            raw = json.loads((self.paths.step_dir(r.ticket, r.seq, prev.id) / EXPLORE_CI_JSON).read_text(encoding="utf-8"))
+            return bool(raw.get("ci_full"))
+        except (OSError, ValueError, AttributeError):
+            return False
+
+    def _interrupted_step_file(self, step: StepRecord, name: str) -> Path | None:
+        """`name` in the latest earlier interrupted step of the same node: what a restart left behind."""
+        r = self.record
+        earlier = [s for s in r.steps if s.node_id == step.node_id and s.id != step.id and s.index < step.index
+                   and s.status == "interrupted"]
+        for s in sorted(earlier, key=lambda s: s.index, reverse=True):
+            f = self.paths.step_dir(r.ticket, r.seq, s.id) / name
+            if f.is_file():
+                return f
+        return None
+
+    def _interrupted_explorer_output(self, step: StepRecord) -> ExplorerOutput | None:
+        f = self._interrupted_step_file(step, "explorer.json")
+        if f is None:
+            return None
+        try:
+            return ExplorerOutput.model_validate_json(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+
+    def _interrupted_verify_progress(self, step: StepRecord) -> dict[str, VerifiedCommand]:
+        f = self._interrupted_step_file(step, VERIFY_PROGRESS_JSON)
+        if f is None:
+            return {}
+        try:
+            return {v["kind"]: VerifiedCommand.model_validate(v) for v in json.loads(f.read_text(encoding="utf-8"))}
+        except (OSError, ValueError, KeyError, TypeError):
+            return {}
+
     def _explore_output(self) -> ExplorerOutput:
         previous = next(s for s in self.record.steps if s.node_id == EXPLORE_NODE and s.status == "succeeded")
         raw = (self.paths.step_dir(self.record.ticket, self.record.seq, previous.id) / "explorer.json").read_text(encoding="utf-8")
@@ -3615,7 +3670,15 @@ class RunExecutor:
             step.role = "explorer"
             step.model = (meta.model if meta else None) or self.env.settings.default_model
             cwd = await self._prepare_explore_worktree()
-            brief = explorer.explorer_brief(self.env.project, mode, self._profile())
+            if (kept := self._interrupted_explorer_output(step)) is not None:  # the agent finished before the restart
+                self.redactor.write_text(step_dir / OUTPUT_MD, kept.summary_md)
+                self.redactor.write_text(step_dir / "explorer.json", kept.model_dump_json(indent=1))
+                step.files.output = OUTPUT_MD
+                step.summary = first_line_summary(kept.summary_md)
+                self._write_explore_ci(step_dir, mode, cwd)
+                return "done"
+            ci_full, sample = self._write_explore_ci(step_dir, mode, cwd)
+            brief = explorer.explorer_brief(self.env.project, mode, self._profile(), ci_full=ci_full, sample=sample)
             brief = Brief(system_prompt=f"{brief.system_prompt}\n\n{runtime_rules_text(self.env.project)}\n- {STRUCTURED_RULE}\n", prompt=brief.prompt)
             result, out = await self._call_agent(
                 step, brief=brief, role="explorer", meta=meta, cwd=cwd, schema=EXPLORER_SCHEMA, parse=_parse_explorer,
@@ -3659,9 +3722,33 @@ class RunExecutor:
         out = self._explore_output()
         step.role = None
         worktree = self.explore_worktree if self.env.ports.git is not None else self.env.project.root
+        from .. import flaky
+
+        sample: list[str] = []
+        test = out.commands.get("test")
+        if test is not None and test.command.strip() and self._explore_ci_full():
+            sample = explorer.sample_tests(worktree, test.command.strip())
+        quarantined = sorted(await asyncio.to_thread(flaky.quarantined_ids, self.env.engine)) if sample else []
+
+        def on_acquired(waited_s: float) -> None:
+            self._slot_acquired(step, waited_s)
+
+        def save_progress(results: list[VerifiedCommand]) -> None:
+            self.redactor.write_text(
+                step_dir / VERIFY_PROGRESS_JSON, json.dumps([v.model_dump(mode="json") for v in results], indent=1))
+
+        slots = explorer.SlotConfig(
+            slots_dir(self.env.project.home), self.env.settings.max_concurrent_checks,
+            on_wait=lambda kind: self._event("info", f"{step.node_name}: {kind} is waiting for another check to finish",
+                                             step=step.id),
+            on_acquired=on_acquired,
+        )
         call = explorer.verify(
-            self.env.project, out, worktree, self.env.ports, dict(self._allowed), step_dir, r.limits.check_timeout_s,
-            mode=r.explore_mode or "full",
+            self.env.project, out, worktree, self.env.ports,
+            {**self._allowed, **check_env(self._allowed, check_slots=self.env.settings.max_concurrent_checks)},
+            step_dir, r.limits.check_timeout_s, mode=r.explore_mode or "full", test_sample=sample,
+            quarantined=quarantined, slots=slots, done=self._interrupted_verify_progress(step),
+            on_result=save_progress,
         )
         verified: list[VerifiedCommand] = await call if inspect.isawaitable(call) else call
         self.redactor.write_text(
@@ -3671,6 +3758,8 @@ class RunExecutor:
         step.summary = f"{counts['pass']} of {len(verified)} commands pass" + (
             f" · {counts['fail'] + counts['error']} broken" if counts["fail"] + counts["error"] else ""
         )
+        if sample and any(v.kind == "test" and "CI runs the full suite" in v.note for v in verified):
+            step.summary += f" · verified on {len(sample)} test files; CI runs the full suite"
         return "done"
 
     def _load_verified(self) -> list[VerifiedCommand]:

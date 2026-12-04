@@ -1994,6 +1994,15 @@ class Runtime:
             )
             if now == prof.setup_fingerprint:
                 return None
+            if await asyncio.to_thread(
+                repo_profile.setup_change_is_ci_only, git, prof.base_sha, f"origin/{base}", repo_profile.setup_globs(prof)
+            ):  # #404: CI flags or lockfile versions only: record it, no run
+                repo_profile.save_profile(self.project, prof.model_copy(update={
+                    "setup_fingerprint": now, "setup_note": repo_profile.CI_ONLY_NOTE, "setup_note_at": now_iso(),
+                }))
+                self.bus.profile()
+                log.info("setup files changed on %s (CI flags or lockfiles only): no re-verify needed", base)
+                return None
             if not self._claim_reverify(now):
                 return None
             log.info("setup files changed on %s: re-verifying how the repo runs", base)

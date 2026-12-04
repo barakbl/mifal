@@ -155,6 +155,23 @@ The explore run has three steps, all in `executor._run_explore_step` (S1):
 - With no profile, or a bootstrapped one that was never verified (empty fingerprint), it never auto-runs; only a
   manual Re-verify does. The board and Knowledge page show a "Verify how this repo runs" banner.
 
+**Re-verify with full CI (#404):** when the repo has CI on pull requests and the board's merge waits for it (the
+same rule as the Run tests step), a re-verify shows that each command still starts and works. It does not run the
+suite.
+
+- The explorer's prompt asks for `test` on a sample (the same command with 2 or 3 test files per part), and for the full
+  command in the profile with "verified on a sample; CI runs the full suite" in its `note`. Lint, typecheck and build run
+  in full.
+- The Verify step narrows `MIFAL_TEST_CMD` to the same kind of sample (`explorer.sample_tests`, the smallest test files per
+  part, through `targeted_tests.build_commands`). Its summary says "verified on N test files; CI runs the full suite".
+  The profile keeps the full command.
+- Every Verify command except lint and typecheck takes a machine-wide check slot, like the Run tests step.
+- A restart resumes the run at its interrupted step. The Verify step saves `verify-progress.json` and does not run the
+  commands that had finished. The explorer agent is one call and starts again, unless its output was already saved.
+- An automatic re-verify is skipped when the only setup files that changed are `.github/workflows/*` or lockfiles. The
+  profile takes the new fingerprint and `setup_note` ("Setup changed (CI flags only): no re-verify needed"), which the
+  repo page shows until the next verify. A manual Re-verify always runs.
+
 ## 3. Checks by role (S2, S1, W2)
 
 - **`CheckNode` gains `check_kind: CheckKind | None`.**
