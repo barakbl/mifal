@@ -34,7 +34,7 @@ _DOC_SUFFIXES = (".md", ".mdx", ".rst", ".txt")
 @dataclass(frozen=True)
 class LocalPlan:
     mode: Mode
-    #: the `MIFAL_TEST_CMD` to set (narrowed only; a mapped plan sets `MIFAL_SELECTED_TESTS` from `tests` instead)
+    #: the `MIFAL_TEST_CMD` to set (narrowed; a mapped plan gets it from the executor, next to `MIFAL_SELECTED_TESTS`)
     env_cmd: str | None = None
     tests: list[str] = field(default_factory=list)
     #: why everything runs (everything only)

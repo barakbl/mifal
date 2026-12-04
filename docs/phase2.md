@@ -524,8 +524,10 @@ wins, per variable), and the two variables below:
 - `MIFAL_SELECTED_TESTS`: for a `test` check, when the toggle `mifal-255-test-map-selection` is on and the test map picks
   the tests (docs/ci.md, "Test map"), the path of a file (`<step dir>/selected-tests.txt`) with one repo-relative test
   file per line. It is not set when everything should run. The Python tests only: web tests are not part of the
-  selection. A script that ignores it runs everything, as before; the shipped `run-tests.sh` passes the files to the
-  `pytest` command it detects itself. An explicit `MIFAL_TEST_CMD` or `MIFAL_SELECTED_TESTS` in the repo's env wins.
+  selection. mifal also sets `MIFAL_TEST_CMD` to the repo's test command narrowed to these files (plus the JS tests
+  near a web change), so a script that only honours `MIFAL_TEST_CMD` runs the selection too (before, the explorer's
+  `mifal-test.sh` ignored the file and ran everything); the shipped `run-tests.sh` passes the files to the `pytest`
+  command it detects itself. An explicit `MIFAL_TEST_CMD` or `MIFAL_SELECTED_TESTS` in the repo's env wins.
 
 - `MIFAL_PROGRESS_FILE` (issue #303): for a `test` check, the path of `<step dir>/progress.json`, where a test runner can
   report live progress. mifal reads it every 2 seconds while the script runs (and once more when it ends). One JSON
