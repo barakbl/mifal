@@ -853,7 +853,15 @@ class RunExecutor:
                 if review.target == SETUP_TARGET:
                     self._force_setup = True
                 elif review.target:
-                    r.frontier.append(Activation(node_id=review.target, parents=[step.id]))
+                    note = review.note.strip()
+                    found = self._fail_coder(review.target) if note else None
+                    if found is not None:  # a note is for the Coder: a fix round; its edges run the check again
+                        coder, _edge = found
+                        self._node_change[coder.id] = (
+                            f"A person answered the environment problem on {review.target} with this note:\n\n{note}")
+                        r.frontier.append(Activation(node_id=coder.id, parents=[step.id]))
+                    else:
+                        r.frontier.append(Activation(node_id=review.target, parents=[step.id]))
                     self._save()
                 continue
             await self._traverse(step, "answered")
@@ -2738,6 +2746,8 @@ class RunExecutor:
     async def _analyse_failure(self, step: StepRecord, result: CheckRunResult, check_path: str, script: Path) -> bool:
         """Environment, already failing on the base commit, or code (docs/repo-knowledge.md §6). True when a test check
         fails only on tests that also fail on the base: the step passes (toggle `mifal-242-base-compare-tests`)."""
+        if await self._stale_branch(step, result, check_path, script):
+            return False  # the branch is behind main and its failures pass there: merged, or handed to the Coder
         category = classify_failure(result)
         ref, base = await self._baseline(step, check_path, script)
         base_env = base is not None and base.status == "fail" and classify_failure(base) == "environment"
@@ -2805,6 +2815,133 @@ class RunExecutor:
         r = self.record
         return f"`{r.base_branch or 'the base branch'}` (`{(r.base_sha or '')[:7]}`)"
 
+    async def _check_inputs(self, step: StepRecord, script: Path) -> tuple[str, dict[str, str]] | None:
+        """The digest and env the same check runs with on another commit; None when the narrowed command selects no
+        test that exists there."""
+        digest = await asyncio.to_thread(repo_profile.script_hash, script)
+        plan = self._local_plans.get(step.id)
+        env: Mapping[str, str] = self._allowed
+        if plan is not None and plan.env_cmd:  # the narrowed command, cached apart from the full suite
+            cmd = await self._baseline_command(step, plan)
+            if cmd is None:
+                return None
+            env = {**self._allowed, "MIFAL_TEST_CMD": cmd}
+            digest = f"{digest}:{hashlib.sha1(cmd.encode()).hexdigest()[:8]}"
+        return digest, dict(env)
+
+    async def _check_on(
+        self, sha: str, step: StepRecord, check_path: str, inputs: tuple[str, dict[str, str]],
+    ) -> CheckRunResult | None:
+        """The same check on commit `sha` (cached per commit by the baseline service)."""
+        svc = self.env.baseline
+        if svc is None:
+            return None
+        digest, env = inputs
+        return await asyncio.wait_for(
+            svc.get(
+                sha, check_path, digest, env=env, timeout_s=self.record.limits.check_timeout_s,
+                use_slot=step.check_kind not in UNSLOTTED_KINDS,
+            ),
+            timeout=self.record.limits.check_timeout_s,
+        )
+
+    def _fail_coder(self, node_id: str) -> tuple[AgentNode, Any] | None:
+        """The Coder that the fail edge of check `node_id` leads to, with that edge."""
+        if self.graph is None:
+            return None
+        for e in self.graph.out.get(node_id, []):
+            node = self.graph.nodes.get(e.target)
+            if e.outcome == "fail" and isinstance(node, AgentNode) and self._role_of(node) == "coder":
+                return node, e
+        return None
+
+    async def _stale_branch(self, step: StepRecord, result: CheckRunResult, check_path: str, script: Path) -> bool:
+        """A test check fails on tests that pass on current main, and the branch is behind main (#370): the failures
+        come from a stale branch. Merge main in and run the check again; a conflict goes to the Coder as a task.
+        True when that is queued. Once per main sha per run; never raises."""
+        r, git, svc = self.record, self.env.ports.git, self.env.baseline
+        base = r.base_branch
+        run_ids = result.failed_tests
+        if (git is None or svc is None or not base or step.check_kind != "test" or not run_ids
+                or r.stack_on is not None or r.kind not in ("issue", "feedback") or not self.worktree.exists()):
+            return False
+        try:
+            async with self.env.git_lock:
+                await asyncio.to_thread(git.fetch, base)
+                main_sha = await asyncio.to_thread(git.rev_parse, f"origin/{base}")
+                if main_sha in r.main_merges:
+                    return False
+                behind = await asyncio.to_thread(git.behind_commits, f"origin/{base}", "HEAD", self.worktree)
+        except GitError as exc:
+            log.info("stale-branch check of %s skipped: %s", step.node_name, exc)
+            return False
+        if not behind:
+            return False
+        try:
+            inputs = await self._check_inputs(step, script)
+            main = await self._check_on(main_sha, step, check_path, inputs) if inputs is not None else None
+        except Exception as exc:  # noqa: BLE001 - no answer from main: the usual analysis decides
+            log.info("main's result for %s unavailable: %s", step.node_name, exc)
+            return False
+        if main is None or main.status not in ("pass", "fail"):
+            return False
+        if main.status == "fail":
+            main_ids = usable_base_ids(main, classify_failure(main))
+            if not main_ids or any(i in set(main_ids) for i in run_ids):
+                return False  # some of the failures are main's too: the baseline path handles them
+        r.main_merges.append(main_sha)  # one try per main sha, whatever happens next
+        try:
+            async with self.env.git_lock:
+                conflicted = await asyncio.to_thread(git.merge_in, self.worktree, f"origin/{base}")
+        except GitError as exc:
+            self._event("warning", f"Could not merge {base} into the branch: {exc}", step=step.id)
+            self._save()
+            return False
+        step.summary = (f"{len(run_ids)} failing test{'s' if len(run_ids) != 1 else ''} pass on {base}; "
+                        f"the branch is {len(behind)} commit{'s' if len(behind) != 1 else ''} behind it")
+        if not conflicted:
+            r.base_sha = main_sha  # the diff of the run starts at the new base: main's changes are not this branch's
+            self._diff_snap = None
+            self._event("info", f"{step.node_name}: the failing tests pass on {base}. Merged {base} "
+                                f"({main_sha[:7]}) into the branch; running the check again", step=step.id)
+            r.frontier.append(Activation(node_id=step.node_id, parents=[step.id]))
+            self._flaky_reruns.add(step.id)  # queued here: the fail edge is not followed
+            self._save()
+            return True
+        found = self._fail_coder(step.node_id)
+        if found is None:
+            self._event("warning", f"Merging {base} conflicts in {len(conflicted)} file(s) and no Coder follows "
+                                   f"{step.node_name}", step=step.id)
+            await asyncio.to_thread(git.reset_hard, self.worktree, "HEAD")
+            return False
+        coder, edge = found
+        self._conflict_files = list(conflicted)
+        r.base_sha = main_sha
+        self._diff_snap = None
+        self._node_change[coder.id] = self._merge_main_task(base, behind, conflicted, run_ids)
+        self._event("info", f"{step.node_name}: the failing tests pass on {base}, but merging it conflicts in "
+                            f"{len(conflicted)} file(s): the Coder resolves them", step=step.id)
+        r.frontier.append(Activation(node_id=coder.id, via_edge=edge.id, parents=[step.id]))
+        self._flaky_reruns.add(step.id)
+        self._save()
+        return True
+
+    @staticmethod
+    def _merge_main_task(
+        base: str, behind: list[tuple[str, str]], conflicted: list[str], failing: list[str],
+    ) -> str:
+        """The Coder's task for a stale branch whose merge of main conflicts."""
+        commits = "\n".join(f"- `{sha[:7]}` {subject}" for sha, subject in behind[:15]) +(f"\n- … and {len(behind) - 15} more" if len(behind) > 15 else "")
+        names = "\n".join(f"- `{f}`" for f in conflicted)
+        tests = "\n".join(f"- `{t}`" for t in failing[:20])
+        return (
+            f"**Merge main and resolve the conflicts.** The tests below fail on this branch but pass on current "
+            f"`{base}`: the branch is behind it. mifal started `git merge origin/{base}` in the worktree and it "
+            f"conflicts. Resolve the conflict markers in these files, keep what main fixed, run the tests and "
+            f"commit the merge (do not rebase or reset).\n\nConflicted files:\n{names}\n\n"
+            f"Commits on `{base}` that the branch does not have:\n{commits}\n\nFailing tests:\n{tests}"
+        )
+
     async def _baseline(self, step: StepRecord, check_path: str, script: Path) -> tuple[BaselineRef | None, CheckRunResult | None]:
         """The same check on the base commit (cached per commit); the ref is recorded on the step, None = no service."""
         r, svc = self.record, self.env.baseline
@@ -2813,23 +2950,11 @@ class RunExecutor:
         base: CheckRunResult | None = None
         t0 = time.monotonic()
         try:
-            digest = await asyncio.to_thread(repo_profile.script_hash, script)
-            plan = self._local_plans.get(step.id)
-            base_env: Mapping[str, str] = self._allowed
-            if plan is not None and plan.env_cmd:  # the narrowed command, cached apart from the full suite
-                cmd = await self._baseline_command(step, plan)
-                if cmd is None:  # no selected test exists on the base commit: nothing to compare with
-                    step.baseline = BaselineRef(base_sha=r.base_sha, status="unavailable")
-                    return step.baseline, None
-                base_env = {**self._allowed, "MIFAL_TEST_CMD": cmd}
-                digest = f"{digest}:{hashlib.sha1(cmd.encode()).hexdigest()[:8]}"
-            base = await asyncio.wait_for(
-                svc.get(
-                    r.base_sha, check_path, digest, env=dict(base_env), timeout_s=r.limits.check_timeout_s,
-                    use_slot=step.check_kind not in UNSLOTTED_KINDS,
-                ),
-                timeout=r.limits.check_timeout_s,
-            )
+            inputs = await self._check_inputs(step, script)
+            if inputs is None:  # no selected test exists on the base commit: nothing to compare with
+                step.baseline = BaselineRef(base_sha=r.base_sha, status="unavailable")
+                return step.baseline, None
+            base = await self._check_on(r.base_sha, step, check_path, inputs)
         except Exception as exc:  # noqa: BLE001 - unavailable: the heuristics decide alone
             log.info("baseline of %s unavailable: %s", step.node_name, exc)
         if base is None:

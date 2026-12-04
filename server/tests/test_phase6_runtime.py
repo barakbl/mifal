@@ -617,7 +617,8 @@ def test_repair_without_a_fix_asks_the_person_who_retries(tmp_path):
         await h.rt.run_until_idle(30)
         rec = h.record(n)
         assert rec.status == "succeeded", rec.error
-        assert len(steps(rec, "Run tests")) == 3 and len(steps(rec, "Coder")) == 1
+        # the note starts a Coder round (#370); its edge runs the check again
+        assert len(steps(rec, "Run tests")) == 3 and len(steps(rec, "Coder")) == 2
         assert "mifal:needs-input" not in h.gh.labels_of(n)
         await h.rt.stop()
 
