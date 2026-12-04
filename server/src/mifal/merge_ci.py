@@ -8,7 +8,7 @@
 - `on_failed`: the checks failed. No test failed: rerun the failed jobs once per head. A test failed even after its in-job
   retry: the Coder fixes it when the PR touches it (one feedback run per head), otherwise a person decides.
 
-Per PR head there is one whole-job rerun and one feedback run (`ci_recovery` setting), and the board's
+Per PR head there is one whole-job rerun and one feedback run (`merge_ci_recovery` table), and the board's
 `auto_ci_recovery` rule turns both off."""
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 
-from . import flaky, quarantine_edit, test_time
+from . import flaky, merge_store, quarantine_edit, test_time
 from . import merge_manager as mm
 from .runtime import junit, targeted_tests
 from .runtime.ports import GhCheck, GhPr, GitError, GitHubError
@@ -35,7 +35,6 @@ TEST_REPORT = "server-junit"  # the CI artifacts (.github/workflows/ci.yml)
 QUARANTINE_REPORT = "quarantine-junit"
 RERUN_LIMIT = 1  # per PR head
 FEEDBACK_LIMIT = 1
-STATE_KEY = "ci_recovery"  # {str(issue): {head, rerun, feedback, failed: {test id: attempts}, commented}}
 _RUN_ID = re.compile(r"/actions/runs/(\d+)")
 
 
@@ -68,11 +67,7 @@ def run_id_of(checks: list[GhCheck]) -> tuple[int | None, str]:
 
 
 def _state(engine: Any, number: int, head: str) -> dict[str, Any]:
-    raw = mm.get_setting(engine, STATE_KEY, {})
-    st = raw.get(str(number)) if isinstance(raw, dict) else None
-    if not isinstance(st, dict) or st.get("head") != head:
-        return {"head": head, "rerun": 0, "feedback": 0, "failed": {}, "commented": False, "warned_time": False}
-    return st
+    return merge_store.ci_state(engine, number, head)
 
 
 def rerun_available(engine: Any, number: int, head: str) -> bool:
@@ -87,11 +82,7 @@ def _already_running(exc: GitHubError) -> bool:
 
 
 def _save_state(engine: Any, number: int, st: dict[str, Any]) -> None:
-    with mm._store_lock:
-        raw = mm.get_setting(engine, STATE_KEY, {})
-        data: dict[str, Any] = dict(raw) if isinstance(raw, dict) else {}
-        data[str(number)] = st
-        mm.set_setting(engine, STATE_KEY, data)
+    merge_store.save_ci_state(engine, number, st)
 
 
 def is_mapped(test_id: str, selected: list[str]) -> bool:

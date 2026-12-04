@@ -11,11 +11,20 @@ Decisions were settled in a grilling session (2026-11-18); this document is the 
 | Side | File | What |
 |---|---|---|
 | server | `server/src/mifal/schemas/` (package) | API + file models (pydantic) |
-| server | `server/src/mifal/db.py` | SQLite tables (index/cache only; files are the truth) |
+| server | `server/src/mifal/db.py` | SQLite tables: an index of files, or the owner of the data (see below) |
 | server | `server/src/mifal/runtime/ports.py` | Adapter protocols + data classes (GitHub, Git, AgentRunner, CheckRunner) |
 | server | `server/src/mifal/runtime/paths.py` | Every runtime file path |
 | server | `server/src/mifal/runtime/bus.py` | In-process event bus feeding SSE |
 | web | `web/src/lib/api/types.ts` (section "phase 2") | Mirrors the `schemas/` package |
+
+**Which tables own their data.** The repo database (`mifal.db` in the repo's mifal folder) is not only a cache. The
+tables of the runs and their steps (`runs` and the like) are an **index of files** (`run.json` and the step folders):
+`reindex` rebuilds them. These tables are the **owner** of their data, and deleting `mifal.db` loses it: `settings` (the
+merge and risk rules, and the other keys), the local-only columns of `issues` (queue order, `ready_since`, ...), and the
+merge state, which is keyed by ticket, run and commit: `merge_marks` (review marks), `merge_stages` (one row per merge
+stage; the stage files are a copy), `merge_outcomes` (the latest decision per PR head), `merge_ci_recovery` and
+`merge_notices`. Before #247 the merge state lived in five JSON values of `settings`; start-up moves them (see
+`docs/merge-stage.md`, "Where the merge state lives").
 | web | `web/src/lib/api/client.ts` | Typed fetch functions + query keys |
 
 ---

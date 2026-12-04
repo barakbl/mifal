@@ -4,8 +4,8 @@ Per board (workflow) rules map the planner's risk level to `auto` (merge without
 after a person marked the task reviewed). Nothing merges from here: a PR that passes the gates gets a merge stage
 (`merge_stage.py`, one item per task covering the PR and the merge). The stage rebases a conflicting branch, runs only
 the tests mapped to the PR's files, force-pushes, waits for the required GitHub checks and then calls `_decide` once
-more to merge. Rules, review marks, the last outcome per task and the stage records live in the repo's `settings`
-table (no migration).
+more to merge. Rules live in the repo's `settings` table; review marks, outcomes, stage records, CI recovery and
+mismatch notices live in their own tables (`merge_store.py`), keyed by ticket, run and commit.
 
 Trust boundary: the risk level comes from the planner agent, which reads the issue text, so a crafted issue can talk
 its way to `low`. The repo's risk rules score the diff too (`risk_diff.py`); in `enforce` mode the merge rules use the
@@ -31,6 +31,7 @@ from sqlalchemy import Engine
 from sqlmodel import Session, col, select
 
 from . import board as board_mod
+from . import merge_store
 from . import merge_summary
 from . import prod_verify
 from .config import Project
@@ -48,10 +49,6 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("mifal.merge")
 
-REVIEWED_KEY = "merge_reviewed"  # {str(issue): {"pr": int, "sha": str, "run": int}}
-STATE_KEY = "merge_state"  # {str(issue): outcome}
-STAGE_KEY = "merge_stage"  # {str(issue): stage record}: the latest merge stage of a task, see `merge_stage.py`
-MISMATCH_NOTICE_KEY = "merge_sha_notified"  # {str(issue): head sha}: the PR head a mismatch notice was posted for
 _RETRIES = 3  # GitHub answers `mergeable: null` while it computes it
 _RETRY_DELAY_S = 1.0
 _OK_STATES = {"clean", "has_hooks"}
@@ -61,7 +58,8 @@ _CHECKS_IDLE_S = 10 * 60.0  # ... and how long it waits with no check running an
 #: one merge run at a time per repo (keyed by the repo root)
 _run_locks: dict[str, threading.Lock] = {}
 _run_locks_guard = threading.Lock()
-#: marks and states are read-modify-write JSON values: one writer at a time (every writer is in this process)
+#: the other settings values (`merge_ci_seen`, `merge_turn_history`, `base_health`) and the line are read-modify-write:
+#: one writer at a time (every writer is in this process). The merge tables (`merge_store.py`) need no lock.
 _store_lock = threading.Lock()
 
 
@@ -229,16 +227,8 @@ def set_rules(engine: Engine, workflow_id: str, rules: MergeRules) -> MergeRules
 
 
 def review_marks(engine: Engine) -> dict[int, dict[str, Any]]:
-    """Issue number -> {"pr", "sha", "run"}. Any other shape (such as a bare list of numbers) carries no commit, so it
-    reads as no mark: the safe side, the task needs marking again."""
-    raw = get_setting(engine, REVIEWED_KEY, {})
-    if not isinstance(raw, dict):
-        return {}
-    out: dict[int, dict[str, Any]] = {}
-    for k, v in raw.items():
-        if str(k).isdigit() and isinstance(v, dict) and isinstance(v.get("pr"), int) and isinstance(v.get("run"), int):
-            out[int(k)] = {"pr": v["pr"], "sha": str(v.get("sha") or ""), "run": v["run"]}
-    return out
+    """Issue number -> {"pr", "sha", "run"}."""
+    return merge_store.review_marks(engine)
 
 
 def mark_matches_run(mark: dict[str, Any] | None, pr_number: int | None, run_seq: int | None) -> bool:
@@ -247,13 +237,10 @@ def mark_matches_run(mark: dict[str, Any] | None, pr_number: int | None, run_seq
 
 
 def _write_mark(engine: Engine, number: int, mark: dict[str, Any] | None) -> None:
-    with _store_lock:
-        marks: dict[str, Any] = {str(k): v for k, v in review_marks(engine).items()}
-        if mark is None:
-            marks.pop(str(number), None)
-        else:
-            marks[str(number)] = mark
-        set_setting(engine, REVIEWED_KEY, marks)
+    if mark is None:
+        merge_store.clear_mark(engine, number)
+    else:
+        merge_store.write_mark(engine, number, mark["pr"], mark["run"], mark["sha"])
 
 
 def latest_run(engine: Engine, number: int, workflow_id: str) -> RunRow | None:
@@ -268,7 +255,7 @@ def mark_reviewed(engine: Engine, gh: GitHub | None, number: int, workflow_id: s
     """Blocking when `on` (reads the PR's head commit from GitHub). Raises NothingToReview, MergeUnavailable and
     GitHubError."""
     if not on:
-        _write_mark(engine, number, None)
+        merge_store.clear_mark(engine, number)
         return
     run_row = latest_run(engine, number, workflow_id)
     if run_row is None or run_row.pr_number is None:
@@ -278,82 +265,55 @@ def mark_reviewed(engine: Engine, gh: GitHub | None, number: int, workflow_id: s
     pr = gh.get_pr(run_row.pr_number)
     if pr.state != "open":
         raise NothingToReview(f"PR #{pr.number} of #{number} is {pr.state}, so there is nothing to review")
-    _write_mark(engine, number, {"pr": pr.number, "sha": pr.head_sha, "run": run_row.seq})
+    merge_store.write_mark(engine, number, pr.number, run_row.seq, pr.head_sha)
 
 
 # ---- last outcome per task -----------------------------------------------------------------------
 
 
 def merge_states(engine: Engine) -> dict[int, str]:
-    raw = get_setting(engine, STATE_KEY, {})
-    if not isinstance(raw, dict):
-        return {}
-    return {int(k): v for k, v in raw.items() if str(k).isdigit() and isinstance(v, str)}
+    """Issue number -> the latest outcome of the task's current run (a merged PR stays merged)."""
+    return merge_store.merge_states(engine)
 
 
 def _remember(engine: Engine, outcomes: list[MergeOutcome]) -> None:
-    if not outcomes:
-        return
-    with _store_lock:
-        states: dict[str, Any] = {str(k): v for k, v in merge_states(engine).items()}
-        for o in outcomes:
-            states[str(o.number)] = o.outcome
-        set_setting(engine, STATE_KEY, states)
+    merge_store.remember_outcomes(engine, outcomes)
 
 
 def clear_merge_state(engine: Engine, number: int) -> None:
     """A new run starts for the task: drop the card's merge state and stage record of the earlier PR.
-    A merged PR stays merged. The stage files (`merge/stages/<n>.json`) stay: they belong to the run that made them."""
-    with _store_lock:
-        states: dict[str, Any] = {str(k): v for k, v in merge_states(engine).items()}
-        if states.get(str(number)) == "merged":
-            return
-        if states.pop(str(number), None) is not None:
-            set_setting(engine, STATE_KEY, states)
-        records: dict[str, Any] = {str(k): v for k, v in stage_records(engine).items()}
-        if records.pop(str(number), None) is not None:
-            set_setting(engine, STAGE_KEY, records)
+    A merged PR stays merged. The stage rows and files (`merge/stages/<n>.json`) stay as history."""
+    merge_store.clear_merge_state(engine, number)
 
 
-def remember_outcomes(engine: Engine, outcomes: list[MergeOutcome]) -> None:
+def remember_outcomes(engine: Engine, outcomes: list[MergeOutcome], head: str = "") -> None:
     """Replace the stored outcome of these tasks (the merge stage reports `merged` or `merge_failed` this way)."""
-    _remember(engine, outcomes)
+    merge_store.remember_outcomes(engine, outcomes, head)
 
 
 # ---- merge stage records -------------------------------------------------------------------------
 
 
 def stage_records(engine: Engine) -> dict[int, dict[str, Any]]:
-    """Issue number -> the task's latest merge stage: {"status": running|succeeded|failed, "pr", "head" (the PR head it
-    started on), "detail", "category" (conflict|tests|checks|timeout|error), "steps": [{"name", "status", "detail",
-    "started_at", "finished_at"}], "started_at", "finished_at", "n" (its file `merge/stages/<n>.json`, which keeps every
-    stage; this record is only the board's latest-stage view)}."""
-    raw = get_setting(engine, STAGE_KEY, {})
-    if not isinstance(raw, dict):
-        return {}
-    return {int(k): v for k, v in raw.items() if str(k).isdigit() and isinstance(v, dict)}
+    """Issue number -> the task's latest merge stage, see `merge_store.stage_records`."""
+    return merge_store.stage_records(engine)
 
 
 def write_stage(engine: Engine, number: int, record: dict[str, Any] | None) -> None:
-    with _store_lock:
-        records: dict[str, Any] = {str(k): v for k, v in stage_records(engine).items()}
-        if record is None:
-            records.pop(str(number), None)
-        else:
-            records[str(number)] = record
-        set_setting(engine, STAGE_KEY, records)
+    merge_store.write_stage(engine, number, record)
 
 
-def next_stage_number(paths: RuntimePaths, ticket: str) -> int:
-    """The number of the next stage file of this ticket: one more than the highest existing."""
+def next_stage_number(paths: RuntimePaths, ticket: str, engine: Engine | None = None) -> int:
+    """The number of the next stage of this ticket: one more than the highest, in the rows and on disk."""
     d = paths.merge_stages_dir(ticket)
     nums = [int(p.stem) for p in d.glob("*.json") if p.stem.isdigit()] if d.is_dir() else []
-    return max(nums, default=0) + 1
+    on_disk = max(nums, default=0)
+    return merge_store.next_stage_number(engine, int(ticket), on_disk) if engine is not None else on_disk + 1
 
 
 def write_stage_file(paths: RuntimePaths, ticket: str, n: int, record: dict[str, Any]) -> None:
     """Save the full record of stage `n` as `merge/stages/<n>.json` (atomic: tmp + replace). A failure to write is
-    logged, never raised: the board's record in the settings is the source of the card."""
+    logged, never raised: the stage's row in `merge_stages` is the source of the card."""
     d = paths.merge_stages_dir(ticket)
     target = d / f"{n}.json"
     tmp = d / f".{n}.json.tmp"
@@ -385,9 +345,7 @@ def interrupt_stages(engine: Engine, paths: RuntimePaths | None = None) -> list[
     """A stage that was running when the server stopped is over: mark it failed so the card offers a retry. With
     `paths` the stage's file under the ticket is closed the same way."""
     changed: list[int] = []
-    for number, rec in stage_records(engine).items():
-        if rec.get("status") != "running":
-            continue
+    for number, rec in merge_store.running_stages(engine):
         detail = "The merge was interrupted by a restart; merge again."
         closed_at = now_iso()
         steps = [({**s, "status": "failed", "finished_at": closed_at} if s.get("status") == "running" else s)
@@ -576,7 +534,7 @@ def _decide(
         mark = review_marks(engine).get(number)
         if not _mark_holds(mark, pr, run_seq):
             if mark is not None:  # stale: new commits, a new run or a new PR since the review
-                _write_mark(engine, number, None)
+                merge_store.clear_mark(engine, number)
                 return out("needs_review", "The PR changed after it was marked reviewed; review it again."), False
             if replaced is not None:
                 return out("needs_review", f"PR #{replaced.pr} was replaced by run {run_seq}: review before merging"), False
@@ -663,14 +621,7 @@ def _mismatch(
         detail = "The PR head moved while merging; manual intervention needed."
     else:
         detail = f"PR head {pr.head_sha[:7]} does not match the verified commit {verified[:7]}; manual intervention needed."
-    with _store_lock:
-        raw = get_setting(engine, MISMATCH_NOTICE_KEY, {})
-        seen: dict[str, Any] = dict(raw) if isinstance(raw, dict) else {}
-        fresh = seen.get(str(number)) != pr.head_sha
-        if fresh:
-            seen[str(number)] = pr.head_sha
-            set_setting(engine, MISMATCH_NOTICE_KEY, seen)
-    if fresh:
+    if merge_store.note_mismatch(engine, number, pr.head_sha):
         try:
             gh.create_comment(number, f"mifal did not merge PR #{pr.number}. {detail} Re-run the task so the new head is "
                                       "checked, or merge it yourself on GitHub.")
