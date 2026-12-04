@@ -1,9 +1,9 @@
 // Attention list (#238, docs/attention.md): everything that waits for the owner
 export type AttentionKind =
-  | 'question' | 'environment' | 'merge_failed' | 'run_failed' | 'needs_review' | 'brain' | 'prod' | 'setup' | 'base_red'
+  | 'question' | 'environment' | 'merge_failed' | 'run_failed' | 'needs_review' | 'brain' | 'prod' | 'setup' | 'base_red' | 'usage_limit'
 export type AttentionAction =
   | 'answer' | 'fix_environment' | 'retry_merge' | 'retry_run' | 'mark_reviewed' | 'approve_brain' | 'fix_deploy'
-  | 'fix_setup' | 'rerun_base'
+  | 'fix_setup' | 'rerun_base' | 'wait'
 
 export interface AttentionItem {
   /** stable while the cause lasts; a new cause is a new id */

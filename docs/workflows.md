@@ -377,6 +377,27 @@ Behind the same toggle (`mifal-167-umbrellas`); with it off every field below is
 
 The web (`web/src/features/board/stack.tsx`, `features/runs/StackStrip.tsx`) draws the tree on the umbrella card and preview, the "on #N" badge on a stacked run's card (in place of "Blocked by"), the slot hint (`waiting_for_slot`, linked to the repo's concurrency setting), the paused panel (retry blocker, rebase onto main, cancel stack with a confirmation) and the run page's stack strip. The preview of an umbrella that is not started shows "Start stack".
 
+## The Claude usage limit (issue #398)
+
+The Claude account has a usage limit (the 5-hour limit, HTTP 429) shared with the owner's own Claude Code sessions.
+The agent runner turns that error into a distinct result, `usage_limited`, carrying the reset time: read from the
+SDK's rate-limit event, else from the message ("resets 7:20pm (Asia/Jerusalem)" is the next 19:20 in that time zone,
+rolling to tomorrow when it is past). With no time to read, mifal waits 30 minutes, doubling on each further hit up
+to 2 hours (a good agent call starts the back-off over).
+
+- **Pause, don't fail.** The run goes to `waiting` with `wait_reason: usage_limit` and frees its slot. The step is not
+  failed and no retry or fix round is used (`docs/states.md`).
+- **Engine-wide.** `UsageLimit` is one object per hub. While it is in effect no run that has not started is launched
+  in any repo (queued runs stay queued), and a started run pauses when it reaches an agent step. Check steps (tests,
+  lint) of started runs still run.
+- **Resume by itself.** One minute after the reset time every paused run resumes the same step: the agent session
+  cannot be resumed (`AgentRequest` has no session field), so the step starts again. If the first resumed call is
+  limited again the run pauses again with the new time, never sooner than 10 minutes after the last resume.
+- **One message.** One attention item and one Telegram message when the limit starts and one when it ends
+  (`chat.notify_usage_limit`, `docs/chat.md`), not one per run. The board and the run page show one banner.
+- **No `pause_agents_below_pct`.** The SDK reports a rate-limit event only with a status and a reset time, not a
+  remaining share of the limit, so mifal cannot stop below a share and the optional setting is left out.
+
 ## Reviewer web access and the data reviewer
 
 An agent node has `allow_curl` (default `false`; workflows saved before it existed load unchanged). It is honoured

@@ -131,6 +131,8 @@ class RunRow(SQLModel, table=True):
     #: stacked umbrellas: the sub-ticket this run is stacked on, and whether the stack is paused
     stack_on: int | None = None
     stack_held: bool = False
+    #: #398: `usage_limit` for a run paused by the Claude usage limit
+    wait_reason: str | None = None
     updated_at: datetime = Field(default_factory=utcnow)
 
 

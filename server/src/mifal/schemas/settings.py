@@ -97,6 +97,8 @@ class ChatSettings(BaseModel):
     notify_merge_failed: bool = True
     notify_needs_review: bool = True
     notify_base_red: bool = True
+    #: #398: the Claude usage limit started (and ended): one message for the account, not one per run
+    notify_usage_limit: bool = True
 
 
 class ChatServiceStatus(BaseModel):

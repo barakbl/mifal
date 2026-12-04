@@ -103,8 +103,11 @@ code as the app's buttons:
   "handled"), its message is edited to "Handled: this no longer waits for you." and loses its buttons. Pressing an old
   button answers "Nothing to do: this was already handled". A refusal (merge manager off, run not waiting...) is
   reported in plain words.
+- **Claude usage limit (#398).** When the account's limit pauses the runs, one message goes out ("mifal paused until
+  19:20: Claude usage limit"), not one per run, and one more when the limit is over ("mifal resumed"). The message has
+  no buttons; the attention item belongs to the account and disappears when the limit ends.
 - **Switches.** Global Settings → Chat has one switch per kind (`chat.notify_question`, `notify_environment`,
-  `notify_run_failed`, `notify_merge_failed`, `notify_needs_review`), all on by default; they matter when a chat
+  `notify_run_failed`, `notify_merge_failed`, `notify_needs_review`, `notify_usage_limit`), all on by default; they matter when a chat
   service runs. An item of a kind that is off is not remembered, so it is pushed when you turn the kind on if it still
   waits.
 - **Limits.** At most one message per item. When more than 5 new items are found within a minute they are sent as one

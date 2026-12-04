@@ -573,7 +573,7 @@ class AgentRequest:
 
 @dataclass
 class AgentResult:
-    status: Literal["ok", "error", "limit", "cancelled"]
+    status: Literal["ok", "error", "limit", "cancelled", "usage_limited"]
     text: str = ""
     structured: dict[str, Any] | None = None
     limit: str | None = None  # "agent_timeout" | "agent_turns" | "run_cost"
@@ -585,6 +585,8 @@ class AgentResult:
     duration_ms: int = 0
     model: str | None = None
     billing: Literal["api", "subscription"] | None = None  # how Claude billed this step (None = unknown)
+    #: `usage_limited` (#398): the account's usage limit refused the call; when it resets (None: no time to read)
+    limit_until: datetime | None = None
 
 
 #: called for every trace entry, in order. The sink (runtime.trace.TraceWriter) assigns `seq`/`ts` if unset,

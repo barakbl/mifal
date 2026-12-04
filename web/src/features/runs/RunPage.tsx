@@ -1,5 +1,7 @@
 // Full-page run view at /r/:repo/runs/:ticket/:seq.
 import { useCallback } from 'react'
+import { UsageLimitBanner } from '@/features/board/Banners'
+import { useRuntime } from '@/hooks/use-runtime'
 import { Link, useNavigate, useParams } from 'react-router'
 import { SiteHeader } from '@/components/site-header'
 import {
@@ -33,6 +35,7 @@ export default function RunPage() {
   const valid = TICKET_RE.test(ticket) && Number.isInteger(seq) && seq > 0
   const onSelectSeq = useCallback((s: number) => navigate(repoPath(repo, `/runs/${ticket}/${s}`)), [navigate, repo, ticket])
   const run = useRun(ticket, seq, valid)
+  const runtime = useRuntime()
   const label = ticket === 'explore' ? 'Explorer' : `#${ticket}`
   const issueTitle = run.data?.record.issue?.title
   usePageTitle(valid ? [issueTitle ? `${label} ${clip(issueTitle)}` : label, runTitleState(run.data?.record)] : ['Not found'])
@@ -50,6 +53,7 @@ export default function RunPage() {
             <BreadcrumbItem><BreadcrumbPage>Run {seq}</BreadcrumbPage></BreadcrumbItem>
           </BreadcrumbList>
         </Breadcrumb>
+        <div className="mb-4 empty:hidden"><UsageLimitBanner runtime={runtime.data} /></div>
         <RunView ticket={ticket} seq={seq} onSelectSeq={onSelectSeq} />
       </main>
     </div>

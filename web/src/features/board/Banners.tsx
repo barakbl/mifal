@@ -241,6 +241,23 @@ export function BoardBanners({ runtime, quarantineOverdue = 0, baseHealth, disk,
   )
 }
 
+/** "Claude usage limit reached; mifal resumes at 19:21 (3 runs waiting)": no agent step starts until then (#398). */
+export function UsageLimitBanner({ runtime }: { runtime: Pick<RuntimeStatus, 'usage_limit_until' | 'usage_limit_waiting'> | undefined }) {
+  const until = runtime?.usage_limit_until
+  if (!until) return null
+  const at = new Date(until)
+  const time = Number.isNaN(at.getTime()) ? until : at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+  const n = runtime?.usage_limit_waiting ?? 0
+  return (
+    <div data-testid="usage-limit-banner">
+      <Banner tone="warn" icon={<PauseIcon className="size-4" />}>
+        <strong className="font-medium break-words">Claude usage limit reached; mifal resumes at {time} ({n} {n === 1 ? 'run' : 'runs'} waiting)</strong>{' '}
+        <span className="text-muted-foreground">Checks still run; agents start again by themselves.</span>
+      </Banner>
+    </div>
+  )
+}
+
 function RuntimeBanners({ runtime }: { runtime: RuntimeStatus }) {
   const repo = useRepoId()
   const pause = usePauseResume()
@@ -248,9 +265,10 @@ function RuntimeBanners({ runtime }: { runtime: RuntimeStatus }) {
   const paused = runtime.state === 'paused'
   // the server pauses syncing until GitHub's quota refills (runtime/engine.py sync_now): a wait, not a failure
   const rateLimited = !!runtime.sync_error && /^GitHub's API rate limit/.test(runtime.sync_error)
-  if (!paused && !runtime.sync_error && needs.length === 0) return null
+  if (!paused && !runtime.sync_error && needs.length === 0 && !runtime.usage_limit_until) return null
   return (
     <div className="flex flex-col gap-2" data-testid="board-banners">
+      <UsageLimitBanner runtime={runtime} />
       {paused && (
         <Banner
           tone="warn"

@@ -66,6 +66,9 @@ export interface RuntimeStatus {
   /** #359: free GB on the repo volume and the limit below which nothing starts */
   disk_free_gb?: number | null
   disk_min_gb?: number | null
+  /** #398: the Claude usage limit is in effect: when mifal resumes (ISO time) and how many runs wait for it */
+  usage_limit_until?: string | null
+  usage_limit_waiting?: number
 }
 
 

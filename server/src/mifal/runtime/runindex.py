@@ -115,6 +115,7 @@ def summarize(record: RunRecord) -> RunSummary:
         risk=record.risk, risk_diff=record.risk_diff, risk_effective=effective_risk(record.risk, record.risk_diff),
         waiting_step=record.waiting_step, waited_ms=record.waited_ms, verify=record.verify,
         stack_on=record.stack_on, stack_hold=record.stack_hold,
+        wait_reason=record.wait_reason, wait_until=record.wait_until,
     )
 
 
@@ -134,7 +135,7 @@ def _row(record: RunRecord) -> RunRow:
         billing=record.billing, workflow_version=record.workflow_version,
         pr_state=record.pr.state if record.pr else None, pr_merged_at=record.pr.merged_at if record.pr else None,
         feedback_kind=record.feedback.kind if record.feedback else None, waited_ms=record.waited_ms,
-        stack_on=record.stack_on, stack_held=record.stack_hold is not None,
+        stack_on=record.stack_on, stack_held=record.stack_hold is not None, wait_reason=record.wait_reason,
         updated_at=utcnow(),
     )
 

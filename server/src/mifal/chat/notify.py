@@ -33,7 +33,7 @@ STORE_KEY = "chat_attention"
 SWITCHES = {
     "question": "notify_question", "environment": "notify_environment", "run_failed": "notify_run_failed",
     "merge_failed": "notify_merge_failed", "needs_review": "notify_needs_review",
-    "base_red": "notify_base_red",
+    "base_red": "notify_base_red", "usage_limit": "notify_usage_limit",
 }
 BURST_MAX = 5  # more new items than this within BURST_WINDOW_S become one summary message
 BURST_WINDOW_S = 60.0
@@ -45,9 +45,10 @@ SUMMARY_LINES = 15
 MAX_ANSWER = 8000  # AnswerReviewRequest.note
 HANDLED = "Nothing to do: this was already handled"
 RESOLVED_NOTE = "Handled: this no longer waits for you."
-_EMOJI = {"question": "❓", "environment": "🛠", "run_failed": "❌", "merge_failed": "⚠️", "needs_review": "👀", "base_red": "🚦"}
+_EMOJI = {"question": "❓", "environment": "🛠", "run_failed": "❌", "merge_failed": "⚠️", "needs_review": "👀", "base_red": "🚦", "usage_limit": "⏸"}
 _LABEL = {"question": "Question", "environment": "Environment problem", "run_failed": "Run failed",
-          "merge_failed": "Merge failed", "needs_review": "Needs review", "base_red": "Main is red"}
+          "merge_failed": "Merge failed", "needs_review": "Needs review", "base_red": "Main is red", "usage_limit": "Claude usage limit"}
+ENDED_NOTE = "mifal resumed: the Claude usage limit is over."
 
 
 def _cut(text: str, limit: int) -> str:
@@ -85,6 +86,8 @@ def _entry(item: AttentionItem, head: str = "") -> dict[str, Any]:
 
 
 def _head(item: AttentionItem) -> str:
+    if item.issue_number is None:  # an item of the account, not of a ticket (the usage limit)
+        return f"{_EMOJI[item.kind]} {_LABEL[item.kind]}"
     ref = f"#{item.issue_number} " if item.issue_number is not None else ""
     return f"{_EMOJI[item.kind]} {_LABEL[item.kind]} · {ref}{_cut(item.title, 80)}".strip()
 
@@ -93,6 +96,8 @@ def _buttons(item: AttentionItem, pr_url: str | None) -> tuple[tuple[Button, ...
     def b(label: str, act: str) -> Button:
         return Button(label, f"i:{item.id}:{act}")
 
+    if item.kind == "usage_limit":
+        return ()
     if item.kind == "question":
         return ((b("✍️ Answer", "a"),),)
     if item.kind == "environment":
@@ -202,6 +207,9 @@ class Notifier:
             if e["missing"] < ABSENT_PASSES:
                 continue
             e["state"], e["at"] = "resolved", time.time()
+            if e.get("kind") == "usage_limit":  # the limit is over: a message of its own (an edit does not notify)
+                await self._send_ended(e, services)
+                continue
             for name, chat_id, mid in e.get("msgs", []):
                 svc = services.get(name)
                 if svc is None or not mid:
@@ -210,6 +218,17 @@ class Notifier:
                     await svc.edit_notification(chat_id, mid, f"{e.get('head', '')}\n\n{RESOLVED_NOTE}".strip())
                 except Exception as exc:  # noqa: BLE001 - the message keeps its buttons; a press says "handled"
                     log.warning("chat %s: could not edit a message: %s", name, type(exc).__name__)
+
+    async def _send_ended(self, e: dict[str, Any], services: dict[str, ChatService]) -> None:
+        """The end of a Claude usage limit: one message to the chats that got the start message."""
+        for name, chat_id, _mid in e.get("msgs", []):
+            svc = services.get(name)
+            if svc is None:
+                continue
+            try:
+                await svc.send_notification(chat_id, Reply(f"▶️ {ENDED_NOTE}"))
+            except Exception as exc:  # noqa: BLE001 - one unreachable chat must not stop the others
+                log.warning("chat %s: could not notify %s: %s", name, chat_id, type(exc).__name__)
 
     async def _deliver(self, e: dict[str, Any], reply: Reply, services: dict[str, ChatService],
                        chats: list[tuple[str, str]]) -> None:

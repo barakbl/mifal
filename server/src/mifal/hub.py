@@ -40,6 +40,7 @@ from .runtime.paths import RuntimePaths
 from .runtime.requests import lock_is_alive, read_lock
 from .runtime.runindex import RunIndex, is_review_run
 from .runtime.slots import RunSlots
+from .runtime.usage_limit import UsageLimit
 from .runtime.states import is_failed_ticket, is_queued_or_running, ticket_state
 from .self_update import SelfUpdater
 from .schemas import (
@@ -279,6 +280,8 @@ class Hub:
         self.only = only
         self.runtime_factory = runtime_factory
         self.slots = RunSlots(self._total_slots)
+        #: #398: the account's Claude usage limit, one for every repo (the agents share the account)
+        self.usage_limit = UsageLimit()
         self._contexts: dict[str, RepoContext] = {}
         self._states: dict[str, tuple[RepoState, str | None]] = {}
         self._lock = asyncio.Lock()
@@ -352,6 +355,8 @@ class Hub:
                     ctx.project, ctx.engine, ctx.bus, mode=self.mode, slots=self.slots, repo_id=ctx.id,
                     loops=self.background,
                 )
+            if ctx.runtime is not None and hasattr(ctx.runtime, "usage_limit"):
+                ctx.runtime.usage_limit = self.usage_limit  # type: ignore[union-attr]
             if ctx.runtime is not None:  # a closed issue usually means a merged PR: look for a self-update
                 ctx.runtime.on_issue_closed = lambda: self.updater.issue_closed(ctx.project.root)  # type: ignore[attr-defined]
                 ctx.runtime.on_verify_event = lambda event, record: self.chat.notify_verify(ctx.id, event, record)  # type: ignore[attr-defined]
@@ -731,7 +736,7 @@ class Hub:
             run_rows = s.exec(
                 select(
                     RunRow.issue_number, RunRow.seq, RunRow.status, RunRow.pr_number, RunRow.workflow_id,
-                    RunRow.started_at, RunRow.risk_json, RunRow.risk_diff_json,
+                    RunRow.started_at, RunRow.risk_json, RunRow.risk_diff_json, RunRow.wait_reason,
                 ).where(
                     col(RunRow.issue_number).is_not(None), RunRow.kind != "verify"  # after the merge: not a task state
                 )
@@ -739,14 +744,14 @@ class Hub:
         # latest run per (issue, workflow); like the board, a claimed issue only counts runs of its own workflow
         # (or pre-workflow runs, workflow None): a run from before it was moved here is not this board's history
         latest_by: dict[tuple[int, str | None], tuple[int, str, int | None, str | None]] = {}
-        for number, seq, status, pr, wid, started_at, risk_json, risk_diff_json in run_rows:
+        for number, seq, status, pr, wid, started_at, risk_json, risk_diff_json, wait_reason in run_rows:
             if number is None:
                 continue
             key = (number, wid)
             if is_review_run(status, started_at):  # the board's Review column rule (waiting or continuing)
                 status = "waiting"
             if key not in latest_by or seq > latest_by[key][0]:
-                latest_by[key] = (seq, status, pr, risk_json, risk_diff_json)
+                latest_by[key] = (seq, status, pr, risk_json, risk_diff_json, wait_reason)
 
         def latest_of(number: int, claim: str) -> tuple[int, str, int | None, str | None] | None:
             runs = [r for r in (latest_by.get((number, claim)), latest_by.get((number, None))) if r is not None]
@@ -778,7 +783,7 @@ class Hub:
                 continue
             facts: dict[str, Any] = dict(  # a closed issue is counted by its run like an open one (closed_is_final)
                 issue_state=state, run_status=run[1] if run else None, pr_number=run[2] if run else None,
-                trigger=triggers[claim] in labels, closed_is_final=False,
+                trigger=triggers[claim] in labels, closed_is_final=False, wait_reason=run[5] if run else None,
             )
             ticket = ticket_state(**facts)
             if ticket == "needs_review":  # a succeeded run with an open PR: the merge view says which bucket

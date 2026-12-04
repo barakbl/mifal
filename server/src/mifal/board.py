@@ -86,7 +86,7 @@ def _stack_state(issue: IssueRow, run: RunRow | None, open_blocked: bool) -> str
     state = ticket_state(
         issue_state=issue.state, run_status=run.status if run else None, started=bool(run and run.started_at),
         kind=run.kind if run else "issue", pr_number=run.pr_number if run else None,
-        pr_state=run.pr_state if run else None, open_blocked=open_blocked,
+        pr_state=run.pr_state if run else None, open_blocked=open_blocked, wait_reason=run.wait_reason if run else None,
     )
     if state == "closed":
         return "closed_not_planned"

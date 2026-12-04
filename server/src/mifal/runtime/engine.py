@@ -115,6 +115,7 @@ from .requests import (
 )
 from .issue_watch import overlap_choice, ticket_changed_choice
 from .runindex import (
+    _iso_dt,
     RunIndex,
     append_event,
     end_wait,
@@ -126,6 +127,7 @@ from .runindex import (
     summarize,
 )
 from .slots import RunSlots
+from .usage_limit import UsageLimit, clock_text
 from .stack import Stacker, stackable_blocker
 from .status_comment import StatusComment
 from . import umbrella as umbrella_mod
@@ -221,7 +223,7 @@ class Runtime:
     def __init__(
         self, project: Project, engine: Engine, bus: Bus, *, mode: Literal["ui", "headless"] = "ui",
         ports: Ports | None = None, slots: RunSlots | None = None, repo_id: str | None = None,
-        loops: bool = True,
+        loops: bool = True, usage_limit: UsageLimit | None = None,
     ) -> None:
         #: False: `start` takes the lock and recovers, but runs no background loop or backfill (frozen tests drive
         #: `sync_now` / `tick` themselves)
@@ -233,7 +235,10 @@ class Runtime:
         #: global run cap shared with the other repos of a hub; standalone runtimes get an unlimited private one
         self.slots = slots or RunSlots(lambda: 10**6)
         self.repo_key = repo_id or str(project.root)
+        #: #398: the account's Claude usage limit, shared with the other repos of a hub (a private one when standalone)
+        self.usage_limit = usage_limit or UsageLimit()
         self._unsubscribe_slots: Any = None
+        self._unsubscribe_limit: Any = None
         self.paths = RuntimePaths(project)
         self.index = RunIndex(project, engine)
         self._ports = ports
@@ -359,6 +364,7 @@ class Runtime:
         self._loop = asyncio.get_running_loop()
         self._last_change_at = self.idle_clock()  # a fresh boot counts as busy for the first 10 minutes
         self._unsubscribe_slots = self.slots.subscribe(self._wake.set)
+        self._unsubscribe_limit = self.usage_limit.subscribe(self._wake.set)
         _ = self.ports
         if self._repo is None and self.ports.git is not None:
             # cheap local guess so status() names the repo before the first sync confirms it via GitHub
@@ -446,6 +452,9 @@ class Runtime:
         if self._unsubscribe_slots is not None:
             self._unsubscribe_slots()
             self._unsubscribe_slots = None
+        if self._unsubscribe_limit is not None:
+            self._unsubscribe_limit()
+            self._unsubscribe_limit = None
         tasks = [*self._loops, *self._run_tasks.values()]
         in_flight = list(self._executors.values())  # `_run_done` empties the dict as the tasks finish
         for t in tasks:
@@ -519,6 +528,8 @@ class Runtime:
         return RuntimeStatus(
             github_calls_1h=calls, github_not_modified_pct=notmod, github_remaining=remaining,
             disk_free_gb=round(disk.free_gb(self.project.root), 1), disk_min_gb=settings.min_free_disk_gb,
+            usage_limit_until=self.usage_limit.until.isoformat() if self.usage_limit.active() and self.usage_limit.until else None,
+            usage_limit_waiting=sum(1 for w in self.index.waiting() if w.wait_reason == "usage_limit"),
             state=state, external_owner=self._external.describe() if self._external else None,
             active_workflows=[m.id for m in active], repo=settings.repo or self._repo,
             running=running, queued=queued,
@@ -1235,7 +1246,50 @@ class Runtime:
     async def tick(self) -> None:
         """One scheduler step: take the control requests from disk, then start what can start."""
         await self._consume_requests()
+        await self._usage_limit_tick()
         self._schedule()
+
+    async def _usage_limit_tick(self) -> None:
+        """The Claude usage limit (#398): when its window is over, the first runtime to see it ends it (one end message
+        for the account), and every runtime resumes its own paused runs, each on the step it stopped at. A run that
+        was paused before a restart waits for its own `wait_until` (the shared state is gone, the record is not)."""
+        limit = self.usage_limit
+        if limit.due() and limit.end():
+            log.info("Claude usage limit is over: resuming the paused runs")
+        if limit.active():
+            return
+        now = limit.now()
+        for rec in self.index.waiting():
+            if rec.wait_reason != "usage_limit":
+                continue
+            until = _iso_dt(rec.wait_until)
+            if until is not None and now < until:
+                continue
+            await self._resume_usage_paused(rec)
+
+    async def _resume_usage_paused(self, rec: RunRecord) -> None:
+        """Continue a run the usage limit paused, the way a stack resume does: the paused record ends, a resumed run
+        starts at the step that was stopped (the agent starts it again: a session cannot be resumed)."""
+        fresh = self.index.load(rec.ticket, rec.seq)
+        end_wait(fresh)
+        fresh.wait_reason, fresh.wait_until = None, None
+        fresh.status, fresh.finished_at = "cancelled", now_iso()
+        append_event(self.paths, fresh.ticket, fresh.seq, "usage_limit.resumed", "The Claude usage limit is over: resumed")
+        save_record(self.paths, fresh)
+        self.index.upsert(fresh)
+        try:
+            detail = await self._fresh_issue(int(fresh.ticket))
+            async with self.issue_guard(int(fresh.ticket)):
+                self.create_run("issue", fresh.ticket, detail, resume=fresh)
+        except (ValueError, LookupError, WorkflowInactive) as exc:  # stopped between two steps: nothing to resume from
+            log.warning("usage limit: could not resume #%s: %s", fresh.ticket, exc)
+            fresh.status = "failed"
+            fresh.error = RunError(reason="usage_limit", message=f"Could not resume after the Claude usage limit: {exc}")
+            save_record(self.paths, fresh)
+            self.index.upsert(fresh)
+        self.bus.run(fresh.ticket, fresh.seq)
+        self.bus.board()
+        self._wake.set()
 
     async def _scheduler_loop(self) -> None:
         while True:
@@ -1290,6 +1344,7 @@ class Runtime:
         with Session(self.engine) as s:
             rows = {r.number: r for r in s.exec(select(IssueRow)).all()}
         active = self.index.active()
+        limited = self.usage_limit.active()  # #398: no run starts that would call an agent; started runs pause at theirs
         deploys_paused = any(r.kind == "verify" for r in active) and prod_verify.deploys_paused(self.project)
         verify_busy = any(r.kind == "verify" and (r.ticket, r.seq) in self._run_tasks for r in active)
         stacking: dict[tuple[str, int], int] = {}  # fresh runs that start now on top of their one open blocker
@@ -1308,6 +1363,7 @@ class Runtime:
         candidates = [
             r for r in active
             if (r.ticket, r.seq) not in self._run_tasks and not gated(r)
+            and not (limited and r.kind != "verify" and not r.started_at)
             and not (r.kind != "verify" and r.ticket.isdigit() and self.merge_stage_active(int(r.ticket)))  # the stage owns the worktree
             and not (r.kind == "verify" and deploys_paused and not any(s.status == "succeeded" and s.node_id == "deploy" for s in r.steps))
         ]
@@ -1555,6 +1611,7 @@ class Runtime:
         """End a run that has no executor (still queued, or recovered but never launched); files and index only."""
         record.status = status  # type: ignore[assignment]
         record.error = RunError(reason=reason, message=message)
+        record.wait_reason, record.wait_until = None, None
         if reason != "stack_paused":
             record.stack_hold = None  # an ended run is no longer paused (a pause itself sets the hold afterwards)
         end_wait(record)
@@ -2062,7 +2119,7 @@ class Runtime:
             comment_debounce_s=self.comment_debounce_s, watch_interval_s=self.watch_interval_s,
             issue_check_s=self.issue_check_s, stagger_timeout_s=self.stagger_timeout_s, issue_clock=self.issue_clock, git_lock=self._git_lock, baseline=self.baseline, reverify=self.maybe_reverify,
             background=self._background, notify=self._notify_verify,
-            recover=self.recovery.on_failure,
+            recover=self.recovery.on_failure, usage_limit=self.usage_limit,
         )
 
     def _claim_reverify(self, target: str) -> bool:

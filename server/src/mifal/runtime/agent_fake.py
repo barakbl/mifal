@@ -14,6 +14,8 @@ Script format (YAML)::
         error: "simulated failure"
       - match: {node: Planner, issue: 11}
         limit: agent_timeout
+      - match: {issue: 12, node: Coder}
+        usage_limit: "You've hit your 5-hour limit · resets 7:20pm (Asia/Jerusalem) (HTTP 429)"   # #398: pauses the run
 
 Phase 5: planner default is structured; issue-text markers steer it: `[fake:research]` (3 research questions once,
 when `research` is in the schema's `next` enum), `[fake:ask]` (2 questions until an answer is in the brief),
@@ -41,6 +43,7 @@ import asyncio
 import json
 import re
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -62,6 +65,7 @@ from ..schemas import (
     TraceResultData,
     VerdictOutput,
 )
+from . import usage_limit
 from .ports import AgentRequest, AgentResult, TraceSink
 from .roles import render_verdict_md
 
@@ -88,6 +92,7 @@ class _Plan:
     error: str | None
     limit: str | None
     billing: str = "api"
+    usage_limit: str | None = None
 
 
 class FakeAgentRunner:
@@ -139,6 +144,12 @@ class FakeAgentRunner:
         if failure:
             on_trace(TraceEntry(seq=0, ts="", kind="error", text=failure))
             return AgentResult(status="error", error=failure, **common)
+        if plan.usage_limit:  # the account's Claude usage limit (#398): the run pauses instead of failing
+            on_trace(TraceEntry(seq=0, ts="", kind="error", text=plan.usage_limit))
+            return AgentResult(
+                status="usage_limited", error=plan.usage_limit,
+                limit_until=usage_limit.parse_reset(plan.usage_limit, datetime.now(timezone.utc)), **common,
+            )
         if plan.limit:
             on_trace(TraceEntry(seq=0, ts="", kind="limit", text=f"Simulated limit: {plan.limit}",
                                 data={"limit": plan.limit}))
@@ -178,6 +189,7 @@ class FakeAgentRunner:
             tool_calls=tool_calls, delay_s=float(merged["delay_s"]), cost_usd=float(merged["cost_usd"]),
             turns=int(merged["turns"]), error=merged.get("error") or base.error, limit=limit,
             billing="subscription" if merged.get("billing") == "subscription" else "api",
+            usage_limit=str(merged["usage_limit"]) if merged.get("usage_limit") else None,
         )
 
 

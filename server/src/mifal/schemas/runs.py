@@ -416,6 +416,9 @@ class RunRecord(BaseModel):
     #: phase 5: the latest planner risk of the run; the User review step the run is parked at (status waiting)
     risk: Risk | None = None
     waiting_step: str | None = None
+    #: #398: why a `waiting` run with no `waiting_step` waits: `usage_limit` = the account's Claude limit, resumes at `wait_until`
+    wait_reason: Literal["usage_limit"] | None = None
+    wait_until: str | None = None
     #: phase 5: time spent parked at User reviews (finished waits) and the start of the current wait;
     #: `duration_ms` excludes both (working time only)
     waited_ms: int = 0
@@ -472,7 +475,7 @@ class RunEvent(BaseModel):
         "run.waiting", "run.continued", "review.answered", "setup.finished",
         "label.added", "label.removed", "comment.created", "comment.updated", "pr.opened",
         "pr.replied", "git.commit", "git.push", "limit.hit", "error", "info",
-        "stack.restacked", "stack.retargeted", "stack.paused", "stack.resumed", "label.request",
+        "stack.restacked", "stack.retargeted", "stack.paused", "stack.resumed", "usage_limit.hit", "usage_limit.paused", "usage_limit.resumed", "label.request",
         "label.reverted",
     ]
     message: str
@@ -503,6 +506,8 @@ class RunSummary(BaseModel):
     risk_diff: DiffRisk | None = None  # risk from the diff
     risk_effective: EffectiveRisk | None = None  # the stricter of the Planner's and the diff's, with the reason
     waiting_step: str | None = None  # phase 5
+    wait_reason: Literal["usage_limit"] | None = None  # #398: paused for the Claude usage limit
+    wait_until: str | None = None  # #398: when the limit's pause ends (ISO time)
     waited_ms: int = 0  # phase 5: finished waits at User reviews (excluded from duration_ms)
     verify: VerifyInfo | None = None  # `verify` runs: the release and prod link
     stack_on: int | None = None  # stacked umbrellas: the sub-ticket this run is stacked on
@@ -547,6 +552,9 @@ class RuntimeStatus(BaseModel):
     #: #359: free GB on the repo's volume and the limit below which nothing starts
     disk_free_gb: float | None = None
     disk_min_gb: int | None = None
+    #: #398: the Claude usage limit is in effect: when mifal resumes (ISO time) and how many runs wait for it
+    usage_limit_until: str | None = None
+    usage_limit_waiting: int = 0
 
 
 class StorySentence(BaseModel):

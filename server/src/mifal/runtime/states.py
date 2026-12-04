@@ -156,6 +156,7 @@ def ticket_state(
     trigger: bool = False,
     open_blocked: bool = False,
     closed_is_final: bool = True,
+    wait_reason: str | None = None,
 ) -> TicketState:
     """The coarse state of a ticket from its issue state, latest run and merge state (docs/states.md).
 
@@ -166,6 +167,7 @@ def ticket_state(
 
     A closed issue ends the ticket (`closed`, or `merged` when its PR merged) unless `closed_is_final` is False:
     the home page counts a closed issue by its run like an open one and skips one that never ran.
+    A run paused by the Claude usage limit (`wait_reason == "usage_limit"`) waits for the engine, not for the owner: `waiting_slot`.
     A waiting run, or a queued continuation (`started`), is `waiting_owner`. A queued run that never started is
     `waiting_blocker` or `waiting_slot` when it is an issue run, and `running` for any other kind. A succeeded run
     with an open PR is in the merge state; with no PR (or a closed issue) it is `merged`, meaning done."""
@@ -179,6 +181,8 @@ def ticket_state(
     if closed and closed_is_final:
         merged = pr_state == "merged" or (pr_state in (None, "", "open") and run_status == "succeeded" and pr_number is not None)
         return "merged" if merged else "closed"
+    if run_status == "waiting" and wait_reason == "usage_limit":
+        return "waiting_slot"
     if run_status == "waiting" or (run_status == "queued" and started):
         return "waiting_owner"
     if run_status == "queued":

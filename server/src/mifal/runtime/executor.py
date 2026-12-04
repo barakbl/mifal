@@ -192,6 +192,7 @@ from .roles import (
     step_limits,
     tools_for,
 )
+from .usage_limit import UsageLimit, clock_text
 from .runindex import (
     RunIndex,
     append_event,
@@ -380,6 +381,8 @@ class ExecEnv:
     notify: Callable[[str, RunRecord], None] | None = None
     #: the failure policy of a failed verify run (`VerifyRecovery.on_failure`): prod is made safe, one fix run starts
     recover: Callable[[RunRecord], Awaitable[None]] | None = None
+    #: #398: the hub-wide Claude usage limit (None: the executor does not look at it)
+    usage_limit: UsageLimit | None = None
 
     @property
     def paths(self) -> RuntimePaths:
@@ -528,6 +531,9 @@ class RunExecutor:
         self._force_setup = False
         #: stacked umbrellas: set when the blocker failed; the run then ends `waiting` instead of cancelled
         self._stack_pause: StackHold | None = None
+        #: #398: the Claude usage limit paused the run: when it resumes, and the failure a research agent met meanwhile
+        self._usage_until: datetime | None = None
+        self._usage_failure: RunFailure | None = None
 
     # ---- small helpers ---------------------------------------------------------------------
 
@@ -1304,7 +1310,10 @@ class RunExecutor:
         except RunFailure as f:
             f.step = f.step or step.id
             if step.status == "running":
-                self._finish_step(step, "failed", RunError(reason=f.reason, message=f.message, step=step.id))
+                if f.reason == "usage_limit":  # paused, not failed: the step starts again when the limit is over
+                    self._finish_step(step, "cancelled")
+                else:
+                    self._finish_step(step, "failed", RunError(reason=f.reason, message=f.message, step=step.id))
             raise
         except Exception as exc:
             log.exception("step %s of run %s/%s crashed", step.id, self.record.ticket, self.record.seq)
@@ -1987,6 +1996,8 @@ class RunExecutor:
         writer = TraceWriter(step_dir, self.redactor, on_line)
 
         async def once(note: str) -> AgentResult:
+            if self.env.usage_limit is not None and self.env.usage_limit.active():  # #398: no new agent work meanwhile
+                raise self._usage_paused(step, self.env.usage_limit.until)
             prompt = brief.prompt + note
             self.redactor.write_text(step_dir / PROMPT_MD, brief.system_prompt + PROMPT_SEPARATOR + prompt)
             # announce the prompt and the live trace before the agent starts, so the run view can follow it
@@ -2054,6 +2065,13 @@ class RunExecutor:
             if self._abort is not None:
                 raise asyncio.CancelledError
             raise RunFailure("step_error", result.error or "The agent was cancelled", step.id)
+        if result.status == "usage_limited":
+            limit = self.env.usage_limit
+            until = limit.hit(result.limit_until) if limit is not None else result.limit_until
+            self._event("usage_limit.hit", result.error or "Claude usage limit", until=until.isoformat() if until else None)
+            raise self._usage_paused(step, until)
+        if result.status == "ok" and self.env.usage_limit is not None:
+            self.env.usage_limit.ok()
         if result.status == "limit":
             reason = result.limit or "agent_timeout"
             self._event("limit.hit", result.error or f"Hit limit {reason}", limit=reason)
@@ -2063,6 +2081,12 @@ class RunExecutor:
         if schema and parsed is None and invalid_message:
             raise RunFailure("invalid_output", invalid_message, step.id)
         return result, parsed
+
+    def _usage_paused(self, step: StepRecord, until: datetime | None) -> RunFailure:
+        """The pause for the Claude usage limit (#398): no retry or fix round is used; `_finish` parks the run."""
+        self._usage_until = until
+        step.summary = "Paused: Claude usage limit" + (f", resumes at {clock_text(until)}" if until else "")
+        return RunFailure("usage_limit", step.summary, step.id)
 
     def _record_brain(
         self, step: StepRecord, step_dir: Path, shown: BrainShown, text: str, agent: ResearchAgentRecord | None,
@@ -2503,6 +2527,8 @@ class RunExecutor:
         step_dir = self.paths.step_dir(r.ticket, r.seq, step.id)
         self._save(step)
         outcomes = await asyncio.gather(*(self._research_one(step, node, meta, a, questions) for a in step.agents))
+        if self._usage_failure is not None:
+            raise self._usage_failure
         items = [ResearchItem(index=a.index, question=a.question, finding=f) for a, f in zip(step.agents, outcomes)]
         self.redactor.write_text(step_dir / OUTPUT_MD, render_research_md(items))
         self.redactor.write_text(step_dir / RESEARCH_JSON, json.dumps([i.model_dump(mode="json") for i in items], indent=1))
@@ -2554,7 +2580,10 @@ class RunExecutor:
             agent.status = "cancelled"
             raise
         except RunFailure as f:
-            agent.status, agent.error = "failed", f.message
+            if f.reason == "usage_limit":  # the research step pauses with the run (`_run_research` raises it)
+                agent.status, self._usage_failure = "cancelled", self._usage_failure or f
+            else:
+                agent.status, agent.error = "failed", f.message
         except Exception as exc:  # one broken agent must not take the swarm down
             log.exception("research agent %s of step %s crashed", agent.index, step.id)
             agent.status, agent.error = "failed", f"{type(exc).__name__}: {exc}"
@@ -3208,7 +3237,7 @@ class RunExecutor:
                 invalid_message=REPAIR_INVALID, brain_shown=self._brain_shown(vars(brief_ctx), brief_ctx.failure_notes),
             )
         except RunFailure as f:
-            if f.reason == "limit:run_cost":
+            if f.reason in ("limit:run_cost", "usage_limit"):
                 raise
             error = f
             step.error = RunError(reason=f.reason, message=f.message, step=step.id)
@@ -3495,7 +3524,7 @@ class RunExecutor:
             )
             answers = {a.id: a for a in out.answers} if out is not None else {}
         except RunFailure as f:
-            if f.reason == "limit:run_cost":
+            if f.reason in ("limit:run_cost", "usage_limit"):
                 raise
             error = f
             step.error = RunError(reason=f.reason, message=f.message, step=step.id)
@@ -3822,6 +3851,9 @@ class RunExecutor:
         if failure is not None and failure.reason == "stack_paused" and self._stack_pause is not None:
             await self._finish_paused(failure)
             return
+        if failure is not None and failure.reason == "usage_limit":
+            await self._finish_usage_paused(failure)
+            return
         if failure is not None and failure.reason != "cancelled" and disk.is_enospc(failure.message):
             # #359: a full disk is the machine's fault, not the code's: the engine resumes the run once when space is back
             failure = RunFailure("disk_full", failure.message, failure.step)
@@ -3879,6 +3911,24 @@ class RunExecutor:
         r.frontier = []
         r.waiting_since = r.waiting_since or now_iso()
         self._event("stack.paused", failure.message, blocker=self._stack_pause.blocker if self._stack_pause else None)
+        self._save()
+        if self.comment is not None:
+            await self.comment.flush()
+
+
+    async def _finish_usage_paused(self, failure: RunFailure) -> None:
+        """The Claude usage limit (#398): park the run as `waiting` (reason `usage_limit`). The step is not failed, no
+        retry or repair is counted, labels stay as they are and no retro is scheduled; the engine resumes the run
+        one minute after the limit resets."""
+        r = self.record
+        r.error = RunError(reason=failure.reason, message=failure.message, step=failure.step)
+        r.waiting_step = None
+        r.status = "waiting"
+        r.wait_reason = "usage_limit"
+        r.wait_until = self._usage_until.isoformat() if self._usage_until else None
+        r.frontier = []
+        r.waiting_since = r.waiting_since or now_iso()
+        self._event("usage_limit.paused", failure.message, until=r.wait_until)
         self._save()
         if self.comment is not None:
             await self.comment.flush()
