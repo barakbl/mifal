@@ -14,7 +14,7 @@ from .attention import (
 )
 from .board import (
     BatchItem, BlockerRef, Board, BoardCard, BranchStatus, CardReview, CardRun, CardVerify,
-    CreateIssueRequest, CreateIssuesRequest, CreatedIssue, CreatedIssues, DiskBanner, IssueComment, IssueDetail,
+    CreateIssueRequest, CreateIssuesRequest, CreatedIssue, CreatedIssues, DiskBanner, FlakeBudget, IssueComment, IssueDetail,
     MoveIssueRequest, NewTask, ToggleMode, UpdateIssueRequest, WorkflowCounts, WorkflowDetail,
     WorkflowSummary,
 )
@@ -58,7 +58,7 @@ from .followups import (
 )
 from .merge import (
     BaseHealth, BaseHealthOverride, MergeMethod, MergeOutcome, MergeOutcomeKind, MergeRequest,
-    MergeRule, MergeRules, MergeRunResult, MergeStageCi, MergeStageRecord, MergeStageStep, MergeStageTestTime,
+    MergeRule, MergeRules, MergeRunResult, MergeStageCi, MergeStageRecord, MergeStageStep, MergeStageStability, MergeStageTestTime,
     ReviewedRequest,
 )
 from .progress import StepProgressData
@@ -131,7 +131,7 @@ __all__ = [
     "AgentDetail", "AgentNode", "AgentRole", "AgentSummary", "AnswerReviewRequest",
     "AttentionAction", "AttentionCounts", "AttentionItem", "AttentionKind", "AttentionList",
     "ApplySkillUpdateRequest", "ApproveSkillRequest", "BRANCH_PATTERN", "BUILTIN_TYPES",
-    "BaseHealth", "BaseHealthOverride", "BaselineRef", "BatchItem", "BlockerRef", "Board", "DiskBanner",
+    "BaseHealth", "BaseHealthOverride", "BaselineRef", "BatchItem", "BlockerRef", "Board", "DiskBanner", "FlakeBudget",
     "BoardCard", "BoardColumn", "BoardElement", "BoardOp", "BoardPayload", "BrainApproveRequest", "BrainAutoMerged",
     "BrainChange", "BrainNote", "BrainNoteType", "BrainPending", "BrainPendingNote", "BrainRetiredNote",
     "BrainRawEntry", "BrainRawKind", "BrainRefusal", "BrainRefusalCode", "BrainRemoveRequest", "BrainSearchHit", "BrainView", "BranchStatus", "CHECK_KINDS",
@@ -163,7 +163,7 @@ __all__ = [
     "LEARNING_KINDS", "LEARNING_TRIGGERS", "LearningKind", "LearningStats", "LearningTrigger", "LinkFollowUpsRequest", "MAX_BATCH_TASKS",
     "MAX_NEW_ISSUE_BODY", "MAX_NEW_ISSUE_TITLE", "MAX_PLANNER_QUESTIONS", "MAX_SKILL_BUDGET_USD",
     "MODEL_PATTERN", "MemoryType", "MergeMethod", "MergeOutcome", "MergeOutcomeKind",
-    "MergeRequest", "MergeRule", "MergeRules", "MergeRunResult", "MergeStageCi", "MergeStageTestTime", "MergeStageRecord",
+    "MergeRequest", "MergeRule", "MergeRules", "MergeRunResult", "MergeStageCi", "MergeStageStability", "MergeStageTestTime", "MergeStageRecord",
     "MergeStageStep", "MoveIssueRequest", "NODE_NAME_PATTERN", "NODE_OUTCOMES", "NewTask",
     "NodeType", "OpenTicketAction", "Outcome", "Overlap", "OverlapKind", "PHASE2_DEFAULTS",
     "PROD_RELEASE_PATTERN", "PROD_SHA_PATTERN", "PathCompletion", "PathEntry", "PathInspection",

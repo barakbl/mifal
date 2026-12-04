@@ -619,7 +619,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
     )
 
     deploys_paused = prod_verify.deploys_paused(project)
-    from . import base_health  # imports merge_manager, which imports this module
+    from . import base_health, flake_budget  # import merge_manager, which imports this module
 
     merge_on = enabled(project)  # off: no marks or merge badges, whatever an earlier merge run left
     marks = review_marks(engine) if merge_on else {}
@@ -789,6 +789,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
         prod_verify_mode=mode,
         deploys_paused=deploys_paused,
         quarantine_overdue=flaky.overdue_count(engine),
+        flake_budget=flake_budget.compute(engine),
         base_health=snapshot,
         disk=_disk_banner(project),
         merge_turn_seconds=[float(h["seconds"]) for h in turn_history(engine) if isinstance(h.get("seconds"), (int, float))]

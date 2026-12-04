@@ -18,6 +18,7 @@ from ..runtime.ports import (
     GhBlocker,
     GhSubIssue,
     GhCheck,
+    GhWorkflowRun,
     GhComment,
     GhIssue,
     GhIssueDetail,
@@ -388,6 +389,17 @@ class GhCliGitHub:
             if text is not None:
                 return str(run["head_sha"]), text
         return None
+
+    def list_workflow_runs(self, workflow: str, limit: int = 5) -> list[GhWorkflowRun]:
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,100}\.ya?ml", workflow):
+            return []
+        raw = self._get(self._repo_path(f"actions/workflows/{workflow}/runs?status=completed&per_page={max(1, min(limit, 30))}"))
+        out: list[GhWorkflowRun] = []
+        for run in (raw or {}).get("workflow_runs") or []:
+            if isinstance(run, dict) and run.get("id") and run.get("head_sha"):
+                out.append(GhWorkflowRun(id=int(run["id"]), head_sha=str(run["head_sha"]), url=str(run.get("html_url") or ""),
+                                         conclusion=str(run.get("conclusion") or "")))
+        return out
 
     def failed_job_log(self, run_id: int) -> str:
         raw = self._get(self._repo_path(f"actions/runs/{run_id}/jobs?filter=latest&per_page={_PER_PAGE}"))

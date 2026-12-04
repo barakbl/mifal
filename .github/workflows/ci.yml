@@ -127,6 +127,15 @@ jobs:
           if-no-files-found: ignore
           # the attempt is in the name: a rerun of the failed jobs must not delete the failing report
           overwrite: true
+      - name: Upload the failure text of the retried attempts
+        # tests/flakeguard.py writes it next to junit.xml: the JUnit entry of a retried attempt has no text
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: server-rerun-text-shard-${{ matrix.shard }}
+          path: server/rerun-text.jsonl
+          if-no-files-found: ignore
+          overwrite: true
       - name: Upload the coverage data
         # upload-artifact v4 skips dotfiles unless asked
         if: always() && github.event_name == env.TEST_MAP_EVENT
@@ -151,6 +160,62 @@ jobs:
           path: server/quarantine.xml
           if-no-files-found: ignore
           overwrite: true  # a rerun of failed jobs uploads the same names again
+
+  stability:
+    # Each added or changed server test file, 10 times in a row without the retry (and once with the chaos delay): a new
+    # flaky test is found before it merges. Never required (docs/flaky-tests.md, "Stability of changed tests"); mifal reads
+    # the `stability-report` artifact and comments on the PR. To make it required, see docs/ci.md.
+    name: stability
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.server == 'true' && vars.CI_SKIP_TESTS != '1'
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 25
+    continue-on-error: true
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: server/uv.lock
+      - name: Configure git identity
+        run: |
+          echo "GIT_CONFIG_GLOBAL=$RUNNER_TEMP/gitconfig" >> "$GITHUB_ENV"
+          git config --file "$RUNNER_TEMP/gitconfig" user.name "ci"
+          git config --file "$RUNNER_TEMP/gitconfig" user.email "ci@example.invalid"
+      - name: Install server dependencies
+        run: uv sync --frozen
+        working-directory: server
+      - name: Run the changed tests repeatedly
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: env -u MIFAL_BIND_HOST python3 ../scripts/stability.py --runner "uv run pytest" --base "origin/$BASE_REF" --runs 10 --chaos-delay 0.3 --out ../stability.json
+        working-directory: server
+      - name: Upload the stability report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stability-report
+          path: stability.json
+          if-no-files-found: ignore
+          overwrite: true
+      - name: Comment on the PR when a changed test is not stable
+        # The job can outlive the required checks, so mifal may merge before it reads the report: the warning comes from
+        # here. A fork's token is read-only, so the step is skipped there.
+        if: always() && github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          uv run --frozen python -m mifal.stability ../stability.json "$HEAD_SHA" > ../stability-comment.md
+          if [ -s ../stability-comment.md ]; then gh pr comment "$PR" --body-file ../stability-comment.md; fi
+        working-directory: server
 
   web:
     name: web (${{ matrix.shard }})
@@ -203,6 +268,26 @@ jobs:
           path: out/junit.xml
           if-no-files-found: ignore
           overwrite: true  # a rerun of failed jobs uploads the same names again
+      - name: Merge the failure text of the retried attempts
+        continue-on-error: true  # a bonus for the flaky-test registry: it never fails the required check
+        uses: actions/download-artifact@v4
+        with:
+          pattern: server-rerun-text-shard-*
+          path: rerun-text
+      - name: Concatenate the retried-attempt text
+        continue-on-error: true
+        run: |
+          mkdir -p out
+          find rerun-text -name 'rerun-text.jsonl' -type f 2>/dev/null | sort | xargs -r cat > out/rerun-text.jsonl
+          [ -s out/rerun-text.jsonl ] || rm -f out/rerun-text.jsonl
+      - name: Upload the merged retried-attempt text
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: server-rerun-text
+          path: out/rerun-text.jsonl
+          if-no-files-found: ignore
+          overwrite: true
       - name: Download the coverage data
         # The test map is a bonus: no step below may fail the required check.
         if: github.event_name == env.TEST_MAP_EVENT && needs.server.result == 'success'

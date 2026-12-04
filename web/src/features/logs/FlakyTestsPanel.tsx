@@ -26,13 +26,25 @@ function quarantine(t: FlakyTest): string {
   return t.days_quarantined === 1 ? '1 day' : `${t.days_quarantined} days`
 }
 
-const SOURCE_LABEL: Record<string, string> = { check: 'Local check', repair: 'Repair' }
+const SOURCE_LABEL: Record<string, string> = { check: 'Local check', repair: 'Repair', nightly: 'Nightly' }
 
 /** Where the occurrences came from, newest first, each place once: CI (a retry, a rerun or the quarantine job), a local
  * check, or a Repair step. */
 function seenIn(t: FlakyTest): string {
   const labels = t.occurrences.map((o) => SOURCE_LABEL[o.source] ?? 'CI')
   return [...new Set(labels)].join(', ') || '—'
+}
+
+/** The failure text of the newest occurrence that kept one (a retried test that passed on its retry still has it). */
+function FailureText({ t }: { t: FlakyTest }) {
+  const occ = t.occurrences.find((o) => o.excerpt)
+  if (!occ) return null
+  return (
+    <details data-testid="flaky-excerpt" className="mt-1 font-sans">
+      <summary className="cursor-pointer text-xs text-muted-foreground max-md:min-h-11 max-md:leading-[2.75rem]">Failure text</summary>
+      <pre className="mt-1 max-h-64 overflow-auto rounded-md bg-muted p-2 text-xs break-words whitespace-pre-wrap">{occ.excerpt}</pre>
+    </details>
+  )
 }
 
 function State({ t }: { t: FlakyTest }) {
@@ -94,7 +106,7 @@ export function FlakyTestsPanel() {
           <tbody className="divide-y">
             {rows.map((t) => (
               <tr key={t.test_id} data-testid="flaky-row">
-                <td className="max-w-[28rem] px-4 py-2 font-mono text-xs break-all">{t.test_id}</td>
+                <td className="max-w-[28rem] px-4 py-2 font-mono text-xs break-all">{t.test_id}<FailureText t={t} /></td>
                 <td className="px-3 py-2"><State t={t} /></td>
                 <td className="px-3 py-2 text-right tabular-nums">{t.count}</td>
                 <td className="px-3 py-2 whitespace-nowrap" data-testid="flaky-source">{seenIn(t)}</td>
@@ -111,6 +123,7 @@ export function FlakyTestsPanel() {
           <li key={t.test_id} data-testid="flaky-card" className="flex flex-col gap-1.5 px-3 py-3">
             <span className="font-mono text-xs break-all">{t.test_id}</span>
             <State t={t} />
+            <FailureText t={t} />
             <span className="text-xs text-muted-foreground">
               {t.count}× · seen in {seenIn(t)} · last seen {day(t.last_seen)} · in quarantine {quarantine(t)} · fix ticket <Ticket t={t} repo={repo} />
             </span>

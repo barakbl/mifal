@@ -87,6 +87,13 @@ export interface MergeStageRecord {
   ci?: MergeStageCi | null
   /** the test time the PR adds, when it is over the budget or has a new slow test */
   test_time?: MergeStageTestTime | null
+  /** changed tests that failed the PR's stability job (repeated runs without the retry) */
+  stability?: MergeStageStability | null
+}
+
+export interface MergeStageStability {
+  tests: string[]
+  runs: number
 }
 
 export interface MergeStageTestTime {
@@ -119,6 +126,8 @@ export interface FlakyOccurrence {
   /** Local sources: the run (`<ticket>/<seq>`) and the step. */
   run?: string
   step?: string
+  /** The failure text of the failed attempt (at most 4,000 characters); empty when none was kept. */
+  excerpt?: string
 }
 /** One row of the flaky-test registry (docs/flaky-tests.md). */
 export interface FlakyTest {

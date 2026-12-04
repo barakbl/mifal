@@ -37,7 +37,18 @@ def mk_repo(root: Path, remote: str | None = "git@github.com:o/r.git") -> Path:
 @pytest.fixture
 def home(tmp_path, monkeypatch):
     monkeypatch.setenv("MIFAL_HOME", str(tmp_path / "home"))
+    hubs: list[Hub] = []
+    init = Hub.__init__
+
+    def track(self, *args, **kwargs):
+        init(self, *args, **kwargs)
+        hubs.append(self)
+
+    monkeypatch.setattr(Hub, "__init__", track)
     yield open_home()
+    for hub in hubs:  # a hub the test never stopped keeps its `mifal-hub` threads: no thread may outlive the test
+        if hub._pool is not None:
+            hub._pool.shutdown(wait=True)
     dispose_home_engines()
 
 

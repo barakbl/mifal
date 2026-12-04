@@ -86,6 +86,46 @@ def test_a_retry_flake_is_recorded_from_a_green_job(live, waits):
     assert flaky.get(engine(live), "tests/test_a.py::test_one") is None  # a test that never retried is not a flake
 
 
+def test_a_retried_test_keeps_the_failure_text_of_its_first_attempt(live, waits):
+    import json
+
+    pr = running(live, 71, 710)
+    text = json.dumps({"nodeid": TEST_RACE, "when": "call", "longrepr": "assert 1 == 2\nthe race lost"}) + "\n"
+    fake(live).set_run_report(710, merge_ci.RERUN_TEXT, text + "not json\n")
+    start(live, 71)
+    green(live, pr)
+    wait_for_stages(live)
+
+    occ = flaky.occurrences(flaky.get(engine(live), TEST_RACE))[0]
+    assert occ["excerpt"] == "assert 1 == 2\nthe race lost"
+
+
+def test_a_retried_test_without_the_text_file_is_still_recorded(live, waits):
+    pr = running(live, 72, 720)
+    start(live, 72)
+    green(live, pr)
+    wait_for_stages(live)
+
+    assert flaky.occurrences(flaky.get(engine(live), TEST_RACE))[0]["excerpt"] == ""
+
+
+def test_a_changed_test_that_failed_the_stability_job_gets_a_line_in_the_stage(live, waits):
+    import json
+
+    pr = running(live, 73, 730)
+    report = {"files": ["tests/test_new.py"], "runs": 10, "chaos_delay": 0.3, "failures": [
+        {"nodeid": "tests/test_new.py::test_racy", "run": 3, "mode": "plain", "text": "assert 0"},
+        {"nodeid": "tests/test_new.py::test_racy", "run": 1, "mode": "chaos", "text": "assert 0"}]}
+    fake(live).set_run_report(730, merge_ci.STABILITY_REPORT, json.dumps(report))
+    start(live, 73)
+    green(live, pr)
+    wait_for_stages(live)
+
+    assert not [c for c in fake(live).pr_comment_bodies(pr) if "mifal:stability:" in c]  # the job comments itself (ci.yml)
+    assert stage_of(live, 73)["stability"] == {"tests": ["tests/test_new.py::test_racy"], "runs": 10}
+    assert fake(live).get_pr(pr).state == "merged"  # a warning only
+
+
 def test_two_flakes_in_a_week_open_one_low_priority_fix_ticket_and_a_third_adds_a_comment(live, waits):
     for number, run in ((81, 801), (82, 802), (83, 803)):
         pr = running(live, number, run)

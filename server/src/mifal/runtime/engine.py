@@ -973,6 +973,7 @@ class Runtime:
             started = self.idle_clock()
             with repo_context(self.repo_key):
                 await self.flaky_tick()
+                await self._flake_hunt_tick()
                 await self._follow_up_triage_tick()
                 await self._merge_tick()
             await self._nap(started, self.merge_delay, self._merge_kick)
@@ -1043,6 +1044,21 @@ class Runtime:
         from .. import followup_triage
 
         await followup_triage.tick(self)
+
+    async def _flake_hunt_tick(self) -> None:
+        """Read the nightly flake hunt (docs/flaky-tests.md) at most every 30 minutes. Never raises (except cancellation)."""
+        now = time.monotonic()
+        if now - getattr(self, "_flake_hunt_at", float("-inf")) < 1800:
+            return
+        self._flake_hunt_at = now
+        try:
+            from .. import flake_hunt
+
+            await flake_hunt.ingest(self)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - the hunt is a bonus: a GitHub error or a bad report never stops the merge loop
+            log.exception("flake hunt tick failed")
 
     async def flaky_tick(self) -> list[int]:
         """The fix ticket of a test quarantined for over 7 days moves to the top of Ready (docs/flaky-tests.md). Never

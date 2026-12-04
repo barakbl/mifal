@@ -46,6 +46,15 @@ describe('FlakyTestsPanel', () => {
     expect(screen.getAllByTestId('flaky-card')).toHaveLength(2) // the narrow-screen list carries the same rows
   })
 
+  it('shows the failure text kept for a retried test and labels the nightly hunt', async () => {
+    const occ = { pr: null, head: 'abc', run_url: '', date: '2026-11-26T10:00:00Z', source: 'nightly', both_attempts_failed: true, excerpt: 'assert 1 == 2' }
+    m.listFlakyTests.mockResolvedValue([row({ occurrences: [occ] })])
+    renderPanel()
+    const rows = await screen.findAllByTestId('flaky-row')
+    expect(rows[0]).toHaveTextContent('Nightly')
+    expect(rows[0]).toHaveTextContent('assert 1 == 2')
+  })
+
   it('shows where the occurrences came from: CI, a local check or a repair', async () => {
     const occ = (source: string) => ({ pr: null, head: 'abc', run_url: '', date: '2026-11-26T10:00:00Z', source, both_attempts_failed: false })
     m.listFlakyTests.mockResolvedValue([

@@ -85,10 +85,11 @@ class FlakyOccurrence(BaseModel):
     head: str = ""
     run_url: str = ""
     date: str = ""
-    source: str = ""  # retry | rerun | quarantine-job (CI) | check (a local check) | repair (a Repair step's flake verdict)
+    source: str = ""  # retry | rerun | quarantine-job (CI) | check (a local check) | repair (a Repair step's flake verdict) | nightly (the nightly flake hunt)
     run: str = ""  # local sources: "<ticket>/<seq>"
     step: str = ""
     both_attempts_failed: bool = False
+    excerpt: str = ""  # the failure text of the failed attempt (at most 4,000 characters)
 
 
 class FlakyTestView(BaseModel):

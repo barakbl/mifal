@@ -10,7 +10,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { usePauseResume } from '@/hooks/use-runtime'
 import { api, qk } from '@/lib/api/client'
-import type { BaseHealth, DiskBanner as DiskBannerInfo, RuntimeStatus, SetupNeed } from '@/lib/api/types'
+import type { BaseHealth, DiskBanner as DiskBannerInfo, FlakeBudget, RuntimeStatus, SetupNeed } from '@/lib/api/types'
 import { repoPath, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { useOverrideBaseHealth, useRerunBaseHealth } from './merge'
@@ -127,6 +127,25 @@ export function QuarantineBanner({ overdue }: { overdue: number }) {
   )
 }
 
+/** "Flaky tests: 3% of main pushes in 7 days needed a retry · 6 active": the flake budget (2% of pushes, 5 tests) is spent. */
+export function FlakeBudgetBanner({ budget }: { budget: FlakeBudget | null | undefined }) {
+  const repo = useRepoId()
+  if (!budget || !budget.banner) return null
+  const percent = Math.round(budget.share * 1000) / 10
+  return (
+    <div data-testid="flake-budget-banner" className="flex flex-col gap-2">
+      <Banner
+        tone="warn"
+        icon={<TriangleAlertIcon className="size-4" />}
+        action={<Link to={repoPath(repo, '/logs')} className="text-sm font-medium underline underline-offset-4">Flaky tests</Link>}
+      >
+        <strong className="font-medium">Flaky tests: {percent}% of main pushes in 7 days needed a retry.</strong>{' '}
+        <span className="text-muted-foreground">{budget.active} active {budget.active === 1 ? 'test' : 'tests'}; the budget is 2% and 5 tests.</span>
+      </Banner>
+    </div>
+  )
+}
+
 /** "Merging is paused: `test` failed on main (abc1234)": the base branch is red, so the merge manager merges nothing. The
  * text is always visible (no hover); "Merge anyway" lifts the pause for this commit only, after a confirmation. */
 export function BaseRedBanner({ health, workflow }: { health: BaseHealth | null | undefined; workflow: string }) {
@@ -206,8 +225,9 @@ export function DiskBanner({ disk }: { disk: DiskBannerInfo | null | undefined }
 }
 
 /** Paused, sync error, setup, verify and quarantine banners above the board. `no_active_workflow` is handled by onboarding. */
-export function BoardBanners({ runtime, quarantineOverdue = 0, baseHealth, disk, workflow = 'default' }: {
-  runtime: RuntimeStatus; quarantineOverdue?: number; baseHealth?: BaseHealth | null; disk?: DiskBannerInfo | null; workflow?: string
+export function BoardBanners({ runtime, quarantineOverdue = 0, baseHealth, disk, flakeBudget, workflow = 'default' }: {
+  runtime: RuntimeStatus; quarantineOverdue?: number; baseHealth?: BaseHealth | null; disk?: DiskBannerInfo | null
+  flakeBudget?: FlakeBudget | null; workflow?: string
 }) {
   return (
     <>
@@ -216,6 +236,7 @@ export function BoardBanners({ runtime, quarantineOverdue = 0, baseHealth, disk,
       <DiskBanner disk={disk} />
       <BaseRedBanner health={baseHealth} workflow={workflow} />
       <QuarantineBanner overdue={quarantineOverdue} />
+      <FlakeBudgetBanner budget={flakeBudget} />
     </>
   )
 }

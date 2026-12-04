@@ -20,6 +20,7 @@ from ..runtime.ports import (
     GhBlocker,
     GhSubIssue,
     GhCheck,
+    GhWorkflowRun,
     GhComment,
     GhIssue,
     GhIssueDetail,
@@ -460,6 +461,15 @@ class FakeGitHub:
         """Test helper: seed the newest push run of `branch` with an artifact (the test map)."""
         with self._mutate() as s:
             s.branch_reports[f"{branch}/{artifact}"] = (sha, text)
+
+    def list_workflow_runs(self, workflow: str, limit: int = 5) -> list[GhWorkflowRun]:
+        with self._locked():
+            return [r.model_copy() for r in self._state.workflow_runs.get(workflow, [])[:limit]]
+
+    def set_workflow_runs(self, workflow: str, runs: list[GhWorkflowRun]) -> None:
+        """Test helper: seed the finished runs of a workflow file, newest first."""
+        with self._mutate() as s:
+            s.workflow_runs[workflow] = list(runs)
 
     def failed_job_log(self, run_id: int) -> str:
         with self._locked():

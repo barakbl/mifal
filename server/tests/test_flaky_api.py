@@ -28,6 +28,19 @@ def test_the_registry_is_listed_quarantined_first(live):
     assert one["fix_ticket"] is None and one["occurrences"][0]["pr"] == 5
 
 
+def test_the_failure_text_of_a_retried_attempt_is_listed_and_capped(live):
+    engine = ctx_of(live).engine
+    flaky.record_flake(engine, "tests/a.py::one", pr=5, head="abc", run_url="", source="retry", excerpt="x" * 9000 + "END")
+    flaky.record_flake(engine, "tests/a.py::two", pr=5, head="abc", run_url="", source="nightly")
+
+    rows = {r["test_id"]: r for r in live.get(f"{R}/flaky-tests").json()}
+
+    text = rows["tests/a.py::one"]["occurrences"][0]["excerpt"]
+    assert len(text) == flaky.EXCERPT_CAP and text.endswith("END")
+    assert rows["tests/a.py::two"]["occurrences"][0]["excerpt"] == ""
+    assert rows["tests/a.py::two"]["occurrences"][0]["source"] == "nightly"
+
+
 def test_the_board_counts_tests_quarantined_for_over_a_week(live):
     engine = ctx_of(live).engine
     board = lambda: live.get(f"{R}/workflows/default/board").json()  # noqa: E731
