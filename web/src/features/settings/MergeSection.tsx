@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDownIcon, ArrowUpIcon, LoaderCircleIcon, PlusIcon, Trash2Icon } from 'lucide-react'
 import { toast } from 'sonner'
@@ -184,7 +184,7 @@ function Preview({ repo, rules, valid }: { repo: string; rules: RiskRules; valid
   )
 }
 
-export function MergeSection({ repo }: { repo: string }) {
+export function MergeSection({ repo, children }: { repo: string; children?: ReactNode }) {
   const qc = useQueryClient()
   const saved = useQuery({ queryKey: qk.riskRules(repo), queryFn: () => api.getRiskRules(repo) })
   const [draft, setDraft] = useState<RiskRules | null>(null)
@@ -226,6 +226,7 @@ export function MergeSection({ repo }: { repo: string }) {
 
   return (
     <SectionCard id="merge" title="Merge" description="Score each PR’s risk from its diff. The effective level is the stricter of the Planner’s level and the diff’s.">
+      {children}
       <div className="space-y-2 px-4 py-4 sm:px-5">
         <p className="text-sm font-medium" id="risk-mode-label">Mode</p>
         <div role="radiogroup" aria-labelledby="risk-mode-label" className="grid gap-2 sm:grid-cols-3">

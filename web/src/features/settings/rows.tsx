@@ -390,6 +390,38 @@ export function LocalTestsRow({ values, set }: { values: FormValues; set: (k: st
   )
 }
 
+const MERGE_TESTS_HELP =
+  'After the merge stage rebases a PR: run the targeted tests on this Mac, or push and let GitHub CI run the full suite. With CI only, a red run goes back to the Coder.'
+
+/** Per-repo "Tests after a rebase": Inherit (on this Mac) / On this Mac (targeted) / In GitHub CI only. */
+export function MergeTestsRow({ values, set }: { values: FormValues; set: (k: string, v: string) => void }) {
+  const f = useFieldIds()
+  const value = values.merge_tests ?? INHERIT
+  const items = [
+    { value: INHERIT, label: 'Default (on this Mac)' },
+    { value: 'local', label: 'On this Mac (targeted)' },
+    { value: 'ci', label: 'In GitHub CI only' },
+  ]
+  const overridden = value !== INHERIT
+  return (
+    <SettingRow label="Tests after a rebase" htmlFor={f.id} descId={f.descId} testId="row-merge-tests" badge={<OverrideBadge overridden={overridden} />} help={MERGE_TESTS_HELP}>
+      <div className="flex items-center gap-1.5">
+        <div className="min-w-0 flex-1">
+          <Select value={value} items={items} onValueChange={(v) => set('merge_tests', v as string)}>
+            <SelectTrigger id={f.id} data-testid="settings-merge-tests" aria-describedby={describedBy(f.descId, true, false)} className={cn('w-full', controlCls)}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent alignItemWithTrigger={false}>
+              {items.map((m) => <SelectItem key={m.value} value={m.value} className="min-h-11 md:min-h-0">{m.label}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
+        {overridden && <ResetButton label="tests after a rebase" onClick={() => set('merge_tests', INHERIT)} />}
+      </div>
+    </SettingRow>
+  )
+}
+
 const BRAIN_APPROVAL_HELP =
   'Which brain notes wait for you. “Decisions, conventions and architecture” merges test how-to, environment and flaky-test notes by itself when their evidence checks out; you can remove them within 7 days on the Knowledge page. Decisions, conventions, architecture and changes to a hub still wait for you.'
 

@@ -363,14 +363,29 @@ class CiRecovery:
                          f"No test failed ({scan.job or 'a required check'}); the failed jobs run again.")
             return "rerun"
         ids = ", ".join(scan.failed[:10])
-        selected = await self._selected(pr)
-        mapped = [t for t in scan.failed if is_mapped(t, selected)]
+        rebased = self.s.rebase_context  # `merge_tests: ci`: the tests only ran in GitHub, so every failure is sent back
+        if rebased is not None:
+            mapped = list(scan.failed)
+        else:
+            selected = await self._selected(pr)
+            mapped = [t for t in scan.failed if is_mapped(t, selected)]
         if mapped and auto and st["feedback"] < FEEDBACK_LIMIT:
             text = (f"Failing tests (they failed again after the job's retry; CI run: {scan.run_url or 'unknown'}):\n"
                     + "\n".join(f"- `{flaky.clean_id(t)}`" for t in scan.failed[:30]) + f"\n\n```\n{scan.excerpt}\n```")
+            if rebased is not None:
+                context = await self.s._merged_context(rebased["merged"], rebased["old_base"], rebased["new_base"],
+                                                       rebased["base"])
+                text += ("\n\nThe merge stage rebased this branch onto the base and did not run the tests here; they ran "
+                         "only in GitHub, so these failures may come from commits that merged meanwhile.\n\n" + context
+                         + "\nThe merged code wins where both sides did the same thing: adapt this branch to it, and never "
+                           "weaken or delete the merged tests.")
             st["feedback"] += 1
             _save_state(self.engine, self.number, st)
             if await self.s.rt.start_checks_feedback_run(self.number, self.s.req.pr, text):
+                if rebased is not None:
+                    self.s.ci["triage"] = "sent back to the Coder (after the rebase)"
+                    raise CiFailure("checks_feedback",
+                                    f"CI failed after the rebase: sent back to the Coder. Failing tests: {ids}")
                 self.s.ci["triage"] = "sent back to the Coder"
                 raise CiFailure("checks_feedback", f"CI failed: sent back to the Coder. Failing tests: {ids}")
             self.s.ci["triage"] = "could not start a Coder run"

@@ -102,7 +102,7 @@ describe('RepoSettingsPage', () => {
     expect(body).toEqual({
       repo: null, base_branch: null, max_concurrent: null, default_model: null, default_effort: null,
       limits: { ...none, agent_timeout_s: 2700 }, default_workflow: null, env_allow: [], learn_from_runs: null, stack_umbrellas: null, follow_up_cleanup: null, follow_up_cleanup_day: null,
-      labels_locked: null, local_tests: null, brain_approval: null, worktree_keep_days: null, idle_poll_interval_s: null,
+      labels_locked: null, local_tests: null, merge_tests: null, brain_approval: null, worktree_keep_days: null, idle_poll_interval_s: null,
     })
   })
 

@@ -143,6 +143,7 @@ export interface RepoSettings {
   labels_locked?: boolean | null
   /** "Local tests": null = inherit (everything) */
   local_tests?: 'everything' | 'near_change' | null
+  merge_tests?: 'local' | 'ci' | null
   /** "Ask me to approve" for brain notes: null = inherit (everything) */
   brain_approval?: 'everything' | 'decisions' | null
   /** null = inherit (3 days) */
