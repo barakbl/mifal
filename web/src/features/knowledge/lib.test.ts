@@ -51,4 +51,12 @@ describe('note list sort and filter', () => {
     expect(titles(filterNotes([a, b, c], 'b', false))).toBe('B')
     expect(titles(filterNotes([a, b, c], '', false))).toBe('ABC')
   })
+
+  it('filters by kind, and the kind is part of the text match', () => {
+    const k = [{ ...a, kind: 'decision' }, { ...b, kind: 'environment' }, { ...c, kind: '' }]
+    expect(titles(filterNotes(k, '', false, 'environment'))).toBe('B')
+    expect(titles(filterNotes(k, '', false, ''))).toBe('ABC')
+    expect(titles(filterNotes(k, 'decision', false))).toBe('A')
+    expect(titles(filterNotes(k, '', true, 'environment'))).toBe('')
+  })
 })

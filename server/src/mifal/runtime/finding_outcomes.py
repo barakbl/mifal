@@ -28,13 +28,13 @@ from sqlmodel import Session, col, select
 
 from ..db import FindingRow, FollowUp, utcnow
 from ..schemas import RunRecord, StepRecord
+from . import states
 from .paths import DIFF_PATCH, VERDICT_JSON, RuntimePaths
 
 log = logging.getLogger("mifal.finding_outcomes")
 
 FOLLOW_UP_MAX = 2000  # the same cap `RunExecutor._save_follow_ups` puts on a follow-up summary
 SUMMARY_KEY_MAX = 120
-_ENDED_NOT_DELIVERED = ("failed", "cancelled", "interrupted")
 _FOLLOW_UP_OUTCOME = {"pending": "follow_up", "ticket": "ticket", "closed": "closed"}
 _DIFF_FILE = re.compile(r"^diff --git a/(?:.+?) b/(.+)$", re.MULTILINE)
 
@@ -91,7 +91,7 @@ def _read_findings(path: Path) -> list[dict[str, Any]] | None:
 def _end_outcome(status: str) -> str | None:
     if status == "succeeded":
         return "open_at_delivery"
-    if status in _ENDED_NOT_DELIVERED:
+    if states.is_failed_or_cancelled(status) or states.is_cancelled_or_interrupted(status):
         return "not_reached"
     return None  # queued / running / waiting: the run may still act on it
 

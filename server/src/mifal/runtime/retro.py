@@ -41,6 +41,9 @@ _CAP_SUMMARY = 1200
 _CAP_TAIL = 1500
 _CAP_LEARNINGS = 2500
 _CAP_TITLES = 150
+#: the retro sees every note title of the repo up to this many; above it the nearest to the run are kept
+MAX_KNOWN_TITLES = 150
+_WORD_RE = re.compile(r"[a-z0-9]{3,}")
 _LEARNINGS_RE = re.compile(r"^#{1,6}\s*Learnings\s*$", re.IGNORECASE | re.MULTILINE)
 _NEXT_HEADING_RE = re.compile(r"^#{1,6}\s", re.MULTILINE)
 
@@ -51,17 +54,27 @@ SYSTEM_PROMPT = (
     "You are the retro of a software factory. You read the log of one finished run and propose a few reusable "
     "facts about WORKING IN THIS REPOSITORY that a future agent would want to know before starting.\n\n"
     "Rules:\n"
-    "- Reusable, repo-level facts only: how to install, run, test, set up, and traps to avoid. Never task details, "
-    "never what the issue was about, never code you would write.\n"
+    "- Reusable, repo-level facts only. Never task details, never what the issue was about, never code you would write.\n"
+    "- Every learning has a `kind`. Ask yourself for the first three first:\n"
+    "  - `decision`: a choice and its reason (\"events go through the bus, not direct calls, so the UI refreshes\").\n"
+    "  - `convention`: a rule the code follows (\"every schema is exported from schemas/__init__.py\").\n"
+    "  - `architecture`: how parts fit together (\"the runner calls the executor, which writes the run record\").\n"
+    "  - `environment`: how the machine, a tool or the sandbox must be set up (\"run pytest with MIFAL_BIND_HOST unset\"). "
+    "Only when it will matter again.\n"
+    "  - `flaky-test`: a test that fails at random and how (\"test_parallel_reviewers_overlap fails under load\").\n"
+    "  - `test-howto`: how to set up one test, fixture or fake. Only when it is not obvious from the neighbouring tests.\n"
     "- At most 5 learnings; zero is a fine answer. Skip anything in the list of already known titles.\n"
     "- Each learning has a short title, a body in Markdown (a few lines), and a destination: `memory` for anything "
     "private (hosts, deploy steps, personal config, the existence of secrets), `claude_md` otherwise.\n"
     "- Never include secret values, tokens or passwords.\n"
-    "- Every learning has a `trigger`: `failure` (a check or command failed), `repair` (a Repair step fixed "
-    "something), `answer` (a person answered a question or a review) or `observation` (none of these).\n"
+    "- Every learning has a `trigger`: `failure` (a check step of this run failed: only then), `repair` (a Repair step "
+    "ran), `answer` (a person answered a question or a review) or `observation` (none of these). An error the Coder hit "
+    "while writing its own code or tests is an `observation`, not a `failure`. A `failure` or `repair` needs an "
+    "evidence item that points at the failed check or the Repair step.\n"
     "- Every learning has 1 to 3 `evidence` items, each one of: `path:line` in the repo, `` `command` → result `` "
     "of a command the run ran, or an id of this run (`tr:<id>` trace entry, `ev:<id>` event, or a step id such as "
-    "`04-coder` from the Steps list). The runtime checks each item; a learning whose evidence is not found is "
+    "`04-coder` from the Steps list). At least one item must be a `path:line` or a command with its result: a step id "
+    "or a trace id alone is dropped. The runtime checks each item; a learning whose evidence is not found is "
     "dropped. A fact without evidence is not a learning: leave it out.\n"
     "- When an `observation` restates one of the open candidates listed in the brief, set `same_as` to that "
     "candidate's id instead of proposing it as new.\n"
@@ -143,6 +156,31 @@ def _answer_lines(record: RunRecord) -> list[str]:
     return out
 
 
+def _words(text: str) -> set[str]:
+    return set(_WORD_RE.findall(text.lower()))
+
+
+def _run_text(record: RunRecord) -> str:
+    """The words that say what the run was about: the issue title, the steps and what they said (summaries mention
+    the files they touched), and the files the run changed (the diff risk's file list)."""
+    parts = [record.issue.title if record.issue else ""]
+    for s in record.steps:
+        parts += [s.node_name, s.summary]
+    if record.risk_diff is not None:
+        parts += [f.path for f in record.risk_diff.files]
+    return " ".join(parts)
+
+
+def rank_titles(titles: list[str], run_text: str, limit: int = MAX_KNOWN_TITLES) -> list[str]:
+    """All the titles when there are at most `limit`; otherwise the `limit` nearest to the run (most words shared
+    with `run_text`), ties in the original order, shown in the original order."""
+    if len(titles) <= limit:
+        return list(titles)
+    run_words = _words(run_text)
+    scored = sorted(range(len(titles)), key=lambda i: (-len(_words(titles[i]) & run_words), i))
+    return [titles[i] for i in sorted(scored[:limit])]
+
+
 def build_retro_brief(
     record: RunRecord, run_dir: Path, existing_titles: list[str], candidates: list[dict[str, Any]] | None = None,
 ) -> Brief:
@@ -168,8 +206,10 @@ def build_retro_brief(
             "as an `observation` with `same_as` set to the id.\n"
             + "\n".join(f"- {c['id']}: {str(c.get('title', ''))[:_CAP_TITLES]}" for c in candidates[:40])
         )
-    titles = [f"- {t[:_CAP_TITLES]}" for t in existing_titles[:80]]
-    parts.append("## Already known titles (do not repeat)\n" + ("\n".join(titles) or "(none)"))
+    shown = rank_titles(existing_titles, _run_text(record))
+    titles = [f"- {t[:_CAP_TITLES]}" for t in shown]
+    cut = f" ({len(shown)} of {len(existing_titles)} shown, the nearest to this run)" if len(shown) < len(existing_titles) else ""
+    parts.append(f"## Already known titles (do not repeat){cut}\n" + ("\n".join(titles) or "(none)"))
     parts.append("Propose the learnings now.")
     return Brief(system_prompt=SYSTEM_PROMPT, prompt="\n\n".join(parts))
 
@@ -257,7 +297,7 @@ def _gated_parts(gated: learning_gate.Gated) -> list[str]:
     if gated.qualified:
         parts.append("## Proposed learnings\n" + "\n\n".join(
             f"### {q.learning.title} ({q.learning.destination})\n"
-            f"Trigger: {q.trigger}. Seen in {q.runs} run{'s' if q.runs != 1 else ''}.\n"
+            f"Kind: {q.kind or q.learning.kind}. Trigger: {q.trigger}. Seen in {q.runs} run{'s' if q.runs != 1 else ''}.\n"
             f"Evidence: {'; '.join(q.evidence)}\n\n{q.learning.body_md}" for q in gated.qualified))
     if gated.dropped:
         parts.append("## Dropped learnings\n" + "\n".join(f"- {t} - dropped: evidence not found" for t in gated.dropped))

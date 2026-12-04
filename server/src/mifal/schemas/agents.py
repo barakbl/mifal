@@ -128,13 +128,18 @@ class RepairOutput(BaseModel):
 
 
 LearningTrigger = Literal["failure", "repair", "answer", "observation"]
+LearningKind = Literal["decision", "convention", "architecture", "environment", "flaky-test", "test-howto"]
+LEARNING_KINDS: tuple[str, ...] = ("decision", "convention", "architecture", "environment", "flaky-test", "test-howto")
+LEARNING_TRIGGERS: tuple[str, ...] = ("failure", "repair", "answer", "observation")
 
 
 class RetroLearning(LearningDraft):
     """A retro learning (docs/brain.md §3): what produced the fact, and 1-3 evidence items the runtime checks."""
 
     trigger: LearningTrigger
-    #: `path:line`, `` `command` → result ``, or `tr:<id>` / `ev:<id>` / a step id of the run
+    #: what kind of fact it is; required, an unknown kind fails validation
+    kind: LearningKind
+    #: `path:line` or `` `command` → result `` (at least one of them); `tr:<id>` / `ev:<id>` / a step id may be added
     evidence: list[str] = Field(..., min_length=1, max_length=3)
     #: an `observation` that restates an open candidate of the brain: that candidate's id
     same_as: str | None = Field(None, max_length=80)

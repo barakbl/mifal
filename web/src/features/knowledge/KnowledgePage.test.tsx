@@ -289,6 +289,38 @@ describe('Knowledge page: the notes', () => {
     })
   })
 
+  describe('kind', () => {
+    const kinds = [
+      bnote({ id: 'a', title: 'Alpha', kind: 'decision' }),
+      bnote({ id: 'b', title: 'Bravo', kind: 'test-howto' }),
+      bnote({ id: 'c', title: 'Charlie', kind: '' }),
+    ]
+    const order = () => within(screen.getByRole('list', { name: 'Notes' })).getAllByRole('listitem').map((li) => li.getAttribute('data-testid'))
+
+    it('shows the kind of each note, and of a pending note', async () => {
+      renderPage(view([pnote({ kind: 'convention' })], { notes: kinds }))
+      expect(within(await screen.findByTestId('note-a')).getByTestId('note-kind')).toHaveTextContent('Decision')
+      expect(within(screen.getByTestId('note-b')).getByTestId('note-kind')).toHaveTextContent('Test how-to')
+      expect(within(screen.getByTestId('note-c')).queryByTestId('note-kind')).toBeNull()
+      expect(screen.getByTestId('pending-kind')).toHaveTextContent('Convention')
+    })
+
+    it('filters by kind and "All kinds" brings the list back', async () => {
+      const user = userEvent.setup()
+      renderPage(view([], { notes: kinds }))
+      const select = await screen.findByTestId('note-kind-filter')
+      expect(select).toHaveAccessibleName('Filter by kind')
+      expect(select.className).toMatch(/max-md:h-11/)
+      expect(order()).toEqual(['note-a', 'note-b', 'note-c'])
+      await user.selectOptions(select, 'test-howto')
+      expect(order()).toEqual(['note-b'])
+      await user.selectOptions(select, 'flaky-test')
+      expect(screen.getByText('No note has that kind.')).toBeInTheDocument()
+      await user.selectOptions(select, '')
+      expect(order()).toEqual(['note-a', 'note-b', 'note-c'])
+    })
+  })
+
   it('promotes team notes to CLAUDE.md through one pull request', async () => {
     const user = userEvent.setup()
     m.openClaudeMdPr.mockResolvedValue({ pr: { number: 7, url: 'u' }, items: ['Ship rules'] })

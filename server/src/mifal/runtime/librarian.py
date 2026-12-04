@@ -54,6 +54,12 @@ SYSTEM_PROMPT = (
     "entries into linked notes. Your working directory IS the vault: edit files there.\n\n"
     "Rules:\n"
     "- Follow BRAIN.md (conventions, frontmatter: type, repos, sources, verified, updated, team).\n"
+    "- Every new or changed note has a `kind` in its frontmatter, exactly one of: `decision` (a choice and its reason: "
+    "\"we use X because Y\"), `convention` (a rule the code follows), `architecture` (how parts fit together), "
+    "`environment` (setup of the machine, tools, sandbox), `flaky-test` (a test that fails at random) or `test-howto` "
+    "(how to set up one test, fixture or fake). Copy it from the digest's learning; when it has none, pick the closest.\n"
+    "- `trigger` in the frontmatter is exactly one of `failure`, `repair`, `answer`, `observation`: never free text. "
+    "A note that is refused for a bad `trigger` or `kind` is not written.\n"
     "- Every new or changed note must have `why` (why it was added) and `solves` (what problem it solves for the "
     "reader) in its frontmatter. Write each as one or two plain sentences for a non-technical reviewer, with no "
     "internal jargon.\n"
@@ -84,6 +90,22 @@ SYSTEM_PROMPT = (
     "- Notes about rejected earlier notes (feedback entries) tell you what the user did not want: respect them.\n"
     "Finish with a short summary of what you changed."
 )
+
+
+KINDS_SYSTEM_PROMPT = (
+    "You are the librarian of a knowledge vault (an Obsidian-style folder of markdown notes). Your working directory "
+    "IS the vault. This is a one-time pass: give every listed note a `kind`.\n\n"
+    "Rules:\n"
+    "- Add `kind: <value>` to the frontmatter of each listed note, exactly one of: `decision` (a choice and its "
+    "reason), `convention` (a rule the code follows), `architecture` (how parts fit together), `environment` (setup of "
+    "the machine, tools, sandbox), `flaky-test` (a test that fails at random) or `test-howto` (how to set up one test, "
+    "fixture or fake).\n"
+    "- Change nothing else: not the body, not other frontmatter fields, not index.md, not _hub.md, not log.md. If a "
+    "note has `trigger` set to free text, replace it with the closest of `failure`, `repair`, `answer`, `observation`.\n"
+    "- Read each note before you decide. You have no shell: use Read, Glob, Grep, Edit and Write (one call per file).\n"
+    "Finish with a short summary."
+)
+KINDS_MAX_NOTES = 150
 
 
 @dataclass
@@ -131,6 +153,16 @@ def _redactor(env: ExecEnv) -> Redactor:
         return Redactor(extra_values=allowed_values(envvars.allowed_env(env.project)))
     except Exception:  # noqa: BLE001
         return Redactor()
+
+
+def build_kinds_brief(repo: str, notes: list[Any]) -> str:
+    """The one-time pass: every note of the repo without a `kind` (id, title, summary)."""
+    lines = [f"- {n.path} - {n.title}: {n.summary}"[:300] for n in notes[:KINDS_MAX_NOTES]]
+    more = f"\n({len(notes) - KINDS_MAX_NOTES} more notes wait for the next pass.)" if len(notes) > KINDS_MAX_NOTES else ""
+    return (
+        f"# Give every note of {repo} a kind\n\nRepo: {repo}\n\n## Notes without a kind\n" + "\n".join(lines) + more
+        + "\n\nAdd `kind` to each one now."
+    )
 
 
 def build_brief(
@@ -222,9 +254,9 @@ def _read_memo(vault: Vault) -> dict[str, Any]:
         return {}
 
 
-def _remember_lint(vault: Vault, repo: str, problems: list[str]) -> None:
+def _remember_lint(vault: Vault, repo: str, problems: list[str], key: str | None = None) -> None:
     memo = _read_memo(vault)
-    memo[repo] = {"problems": sorted(problems), "at": time.time()}
+    memo[key or repo] = {"problems": sorted(problems), "at": time.time()}
     try:
         _memo_path(vault).parent.mkdir(parents=True, exist_ok=True)
         _memo_path(vault).write_text(json.dumps(memo, indent=1), encoding="utf-8")
@@ -232,11 +264,26 @@ def _remember_lint(vault: Vault, repo: str, problems: list[str]) -> None:
         log.info("librarian: cannot write the lint memo: %s", exc)
 
 
+def _kinds_key(repo: str) -> str:
+    return f"{repo}#kinds"
+
+
 def plan(
     vault: Vault, repo: str, mode: str, repo_root: Path | None = None,
 ) -> tuple[list[BrainRawEntry], list[str], str | None]:
     """What a run would do: (waiting entries, lint problems, skip reason or None). `repo_root` (toggle
     `mifal-153-brain-evidence`): the repo's checkout, so lint checks the notes' evidence against its main branch."""
+    if mode == "kinds":
+        missing = brain_index.notes_without_kind(vault, repo)
+        if not missing:
+            return [], [], "Nothing new: every note of this repo already has a kind."
+        if vault.pending(repo).notes:  # the pass reads the merged vault: wait for the open diff to be approved
+            return [], [], "Nothing new: a pending change is waiting for approval; the kind pass runs after it."
+        found = [f"{n.path} has no kind" for n in missing]
+        last = _read_memo(vault).get(_kinds_key(repo)) or {}
+        if last.get("problems") == sorted(found) and time.time() - float(last.get("at") or 0) < LINT_RETRY_S:
+            return [], found, "Nothing new: the kind pass already tried these notes."
+        return [], found, None
     entries = vault.waiting(repo)
     problems: list[str] = []
     if mode == "lint":
@@ -290,14 +337,19 @@ async def _run_locked(env: ExecEnv, vault: Vault, repo: str, mode: str) -> Libra
     run_dir = env.project.root / ".mifal" / "runtime" / "librarian" / utc_now_iso().replace(":", "")
     run_dir.mkdir(parents=True, exist_ok=True)
     red = _redactor(env)
-    prompt = build_brief(vault, repo, entries, problems, expired)
-    red.write_text(run_dir / PROMPT_MD, SYSTEM_PROMPT + "\n\n---\n\n" + prompt)
+    kinds = mode == "kinds"
+    system = KINDS_SYSTEM_PROMPT if kinds else SYSTEM_PROMPT
+    if kinds:
+        prompt = build_kinds_brief(repo, await asyncio.to_thread(brain_index.notes_without_kind, vault, repo))
+    else:
+        prompt = build_brief(vault, repo, entries, problems, expired)
+    red.write_text(run_dir / PROMPT_MD, system + "\n\n---\n\n" + prompt)
     writer = TraceWriter(run_dir, red)
     try:
         for attempt in (1, 2):
             req = AgentRequest(
                 step_dir=run_dir, cwd=wt, role="librarian", agent_file=None, node_name="Librarian",
-                system_prompt=SYSTEM_PROMPT, prompt=prompt, model=env.settings.default_model,
+                system_prompt=system, prompt=prompt, model=env.settings.default_model,
                 tools=list(LIBRARIAN_TOOLS), max_turns=LIBRARIAN_MAX_TURNS, timeout_s=LIBRARIAN_TIMEOUT_S,
                 max_budget_usd=LIBRARIAN_BUDGET_USD, read_dirs=[vault.path / "raw"], effort="low",
                 attempt=attempt, ticket=f"brain-{repo}",
@@ -307,9 +359,19 @@ async def _run_locked(env: ExecEnv, vault: Vault, repo: str, mode: str) -> Libra
                 raise RuntimeError(result.error or f"The librarian ended with status {result.status}")
             red.write_text(run_dir / OUTPUT_MD, result.text)
             strays = await asyncio.to_thread(brain.stray_notes, vault, wt, repo)
-            hub_over = _hub_words(wt, repo) > HUB_MAX_WORDS
-            if not hub_over and not strays:
+            hub_over = _hub_words(wt, repo) > HUB_MAX_WORDS and not kinds
+            bad = await asyncio.to_thread(brain.invalid_frontmatter, vault, wt, repo)
+            if not hub_over and not strays and not bad:
                 break
+            if bad:
+                if attempt == 2:
+                    await asyncio.to_thread(brain.revert_files, vault, wt, [b.split(":", 1)[0] for b in bad])
+                    raise RuntimeError("librarian output refused: " + "; ".join(bad[:5]))
+                prompt += (
+                    "\n\nThese notes have a bad frontmatter value. Fix each one now (`trigger` is exactly one of "
+                    "failure, repair, answer, observation; `kind` is exactly one of "
+                    + ", ".join(brain.NOTE_KINDS) + "):\n" + "\n".join(f"- {b}" for b in bad)
+                )
             if hub_over:
                 prompt += f"\n\nThe _hub.md you wrote is over {HUB_MAX_WORDS} words. Shorten it now."
             if strays:
@@ -326,7 +388,7 @@ async def _run_locked(env: ExecEnv, vault: Vault, repo: str, mode: str) -> Libra
     await asyncio.to_thread(_redact_changed, vault, wt, red)
     committed = await asyncio.to_thread(vault.commit_pending, f"Librarian: {repo} ({len(entries)} raw entries)")
     if problems:  # the agent finished: remember what it was asked to fix (a failed run is retried)
-        await asyncio.to_thread(_remember_lint, vault, repo, problems)
+        await asyncio.to_thread(_remember_lint, vault, repo, problems, _kinds_key(repo) if kinds else None)
     if committed:
         await asyncio.to_thread(vault.mark_ingested, [e.id for e in entries])
         return LibrarianResult("updated")

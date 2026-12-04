@@ -372,6 +372,118 @@ def test_librarian_that_writes_nothing_keeps_entries_waiting(vault: Vault, tmp_p
     assert len(vault.waiting(REPO)) == 1 and not vault.has_pending()
 
 
+# ---- librarian output: `trigger` and `kind` are values, not text; the one-time kind pass -------------------------
+
+
+class _BadTrigger(FakeAgentRunner):
+    """Writes one note whose `trigger` is free text; with `fix_on` set, writes it right on that attempt."""
+
+    def __init__(self, fix_on: int | None = None) -> None:
+        super().__init__()
+        self.fix_on = fix_on
+        self.prompts: list[str] = []
+
+    async def run(self, req, on_trace):  # type: ignore[no-untyped-def]
+        from mifal.runtime.ports import AgentResult
+
+        self.prompts.append(req.prompt)
+        trigger = "failure" if self.fix_on == req.attempt else "the coder tripped over it"
+        note = req.cwd / "repos" / REPO / "gotchas" / "x.md"
+        note.parent.mkdir(parents=True, exist_ok=True)
+        note.write_text(
+            f"---\ntype: gotcha\nkind: convention\nrepos: [{REPO}]\ntrigger: {trigger}\n---\n\n# X\n\nBody.\n", encoding="utf-8",
+        )
+        return AgentResult(status="ok", text="done")
+
+
+def test_free_text_in_trigger_is_retried_once_then_accepted_when_fixed(vault: Vault, tmp_path: Path) -> None:
+    vault.write_raw("run", "x", "learned", repo=REPO, stem="rx")
+    runner = _BadTrigger(fix_on=2)
+    res = asyncio.run(librarian.run_librarian(make_env(tmp_path, runner), REPO))  # type: ignore[arg-type]
+    assert res.status == "updated" and len(runner.prompts) == 2
+    assert "`trigger` must be exactly one of" in runner.prompts[1] and "the coder tripped" in runner.prompts[1]
+    (note,) = [n for n in vault.pending().notes if n.path.endswith("gotchas/x.md")]
+    assert note.trigger == "failure" and note.kind == "convention"
+
+
+def test_free_text_in_trigger_twice_is_refused_and_nothing_is_pending(vault: Vault, tmp_path: Path) -> None:
+    vault.write_raw("run", "x", "learned", repo=REPO, stem="rx")
+    runner = _BadTrigger()
+    res = asyncio.run(librarian.run_librarian(make_env(tmp_path, runner), REPO))  # type: ignore[arg-type]
+    assert res.status == "failed" and "refused" in res.detail and len(runner.prompts) == 2
+    assert not any(n.path.endswith("gotchas/x.md") for n in vault.pending().notes)
+    assert len(vault.waiting(REPO)) == 1  # not ingested: it is tried again
+
+
+def test_invalid_frontmatter_names_a_bad_trigger_and_a_bad_kind(vault: Vault) -> None:
+    wt = vault.ensure_pending()
+    d = wt / "repos" / REPO / "gotchas"
+    d.mkdir(parents=True)
+    (d / "a.md").write_text("---\ntrigger: it broke\nkind: trivia\n---\n# A\n")
+    (d / "b.md").write_text("---\ntrigger: observation\nkind: flaky-test\n---\n# B\n")
+    (d / "c.md").write_text("---\ntype: gotcha\nkind: convention\n---\n# C (no trigger: allowed here)\n")
+    (d / "d.md").write_text("---\ntype: gotcha\n---\n# D (no kind)\n")
+    (wt / "repos" / REPO / "_hub.md").write_text("---\ntype: hub\n---\n# Hub (no kind: allowed)\n")
+    problems = brain.invalid_frontmatter(vault, wt, REPO)
+    assert len(problems) == 3
+    assert "`trigger`" in problems[0] and "gotchas/a.md" in problems[1] and "`kind`" in problems[1]
+    assert "gotchas/d.md" in problems[2] and "missing" in problems[2]
+
+
+def test_the_kind_pass_gives_every_note_a_kind_through_the_pending_diff(vault: Vault, tmp_path: Path) -> None:
+    for name in ("one", "two", "three"):
+        vault.write_main(
+            f"repos/{REPO}/gotchas/{name}.md",
+            brain.make_note({"type": "gotcha", "repos": [REPO]}, f"# {name}\n\nA fact.\n"), f"add {name}",
+        )
+    vault.write_main(
+        f"repos/{REPO}/gotchas/done.md",
+        brain.make_note({"type": "gotcha", "repos": [REPO], "kind": "decision"}, "# done\n\nA fact.\n"), "add done",
+    )
+    brain_index.rebuild(vault)
+    assert {n.title for n in brain_index.notes_without_kind(vault, REPO)} == {"one", "two", "three"}
+    env = make_env(tmp_path)
+    res = asyncio.run(librarian.run_librarian(env, REPO, "kinds"))  # type: ignore[arg-type]
+    assert res.status == "updated"
+    pend = vault.pending()
+    assert {n.title: n.kind for n in pend.notes} == {"one": "convention", "two": "convention", "three": "convention"}
+    vault.approve(BrainApproveRequest(accepted=[n.id for n in pend.notes], reasons={}))
+    brain_index.rebuild(vault)
+    assert brain_index.notes_without_kind(vault, REPO) == []
+    assert {n.kind for n in brain_index.list_notes(vault, REPO) if n.title == "done"} == {"decision"}
+    # nothing lacks a kind any more: no agent run
+    class Boom(FakeAgentRunner):
+        async def run(self, req, on_trace):  # type: ignore[no-untyped-def]
+            raise AssertionError("no agent must run")
+
+    again = asyncio.run(librarian.run_librarian(make_env(tmp_path, Boom()), REPO, "kinds"))  # type: ignore[arg-type]
+    assert again.status == "skipped"
+
+
+def test_the_index_carries_the_kind_and_rebuilds_an_old_index(vault: Vault) -> None:
+    import sqlite3
+
+    vault.write_main(
+        f"repos/{REPO}/conventions/c.md", brain.make_note({"type": "convention", "kind": "convention"}, "# C\n\nRule.\n"), "add c",
+    )
+    brain_index.rebuild(vault)
+    assert [(n.title, n.kind) for n in brain_index.list_notes(vault, REPO) if n.title == "C"] == [("C", "convention")]
+    # an index from before notes had a kind: a column is missing, the next read rebuilds it
+    db = vault.path / brain_index.DB_NAME
+    con = sqlite3.connect(db)
+    con.execute("ALTER TABLE notes DROP COLUMN kind")
+    con.commit()
+    con.close()
+    assert [n.kind for n in brain_index.list_notes(vault, REPO) if n.title == "C"] == ["convention"]
+
+
+def test_lint_flags_a_note_without_a_kind_only_when_gating(vault: Vault, tmp_path: Path) -> None:
+    vault.write_main(f"repos/{REPO}/gotchas/n.md", brain.make_note({"type": "gotcha"}, "# N\n\nFact.\n"), "add n")
+    brain_index.rebuild(vault)
+    assert not [p for p in brain_index.lint(vault) if "no kind" in p]
+    assert [p for p in brain_index.lint(vault, tmp_path, REPO) if "gotchas/n.md has no kind" in p]
+
+
 # ---- links between notes that share a file name (every repo has _hub and how-to-run) ------------------------------
 
 OTHER = "other/repo"
@@ -563,3 +675,24 @@ def test_pending_reads_every_note_diff_with_one_git_process(vault: Vault) -> Non
     vault.ensure()
     vault.ensure()
     assert vault.git_calls == before  # the vault already has its first commit: nothing to read
+
+
+def test_the_kind_pass_waits_for_a_pending_diff_and_does_not_repeat(vault: Vault) -> None:
+    vault.write_main(
+        f"repos/{REPO}/gotchas/one.md", brain.make_note({"type": "gotcha", "repos": [REPO]}, "# one\n\nA fact.\n"), "add one",
+    )
+    brain_index.rebuild(vault)
+    assert librarian.plan(vault, REPO, "kinds")[2] is None
+    librarian._remember_lint(vault, REPO, [f"repos/{REPO}/gotchas/one.md has no kind"], librarian._kinds_key(REPO))
+    assert "already tried" in (librarian.plan(vault, REPO, "kinds")[2] or "")
+    # a different missing set runs again
+    vault.write_main(
+        f"repos/{REPO}/gotchas/two.md", brain.make_note({"type": "gotcha", "repos": [REPO]}, "# two\n\nA fact.\n"), "add two",
+    )
+    brain_index.rebuild(vault)
+    assert librarian.plan(vault, REPO, "kinds")[2] is None
+    # an open pending diff holds the pass back
+    wt = vault.ensure_pending()
+    (wt / "repos" / REPO / "gotchas" / "three.md").write_text("---\ntype: gotcha\nkind: decision\n---\n# three\n")
+    vault.commit_pending("pending")
+    assert "pending change" in (librarian.plan(vault, REPO, "kinds")[2] or "")

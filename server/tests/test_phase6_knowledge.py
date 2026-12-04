@@ -285,8 +285,8 @@ def _executor(project, tmp_path, structured, *, status: str = "succeeded", agent
 async def test_retro_writes_raw_digest_and_cost(project, tmp_path) -> None:
     ex, events = _executor(project, tmp_path, {"learnings": [
         {"title": "Use uv run", "body_md": "Run `uv run pytest`.", "destination": "claude_md", "section": "Testing",
-         "trigger": "failure", "evidence": ["01-tests"]},
-        {"title": "Deploy box", "body_md": "ssh prod", "destination": "memory", "trigger": "failure", "evidence": ["01-tests"]},
+         "trigger": "failure", "kind": "convention", "evidence": ["01-tests"]},
+        {"title": "Deploy box", "body_md": "ssh prod", "destination": "memory", "trigger": "failure", "kind": "convention", "evidence": ["01-tests"]},
     ]})
     task = retro.schedule(ex)
     assert task is not None and ex.record.retro is not None and ex.record.retro.status in ("running", "succeeded")
@@ -339,7 +339,7 @@ async def test_retro_keeps_what_others_saved_on_the_run_while_it_ran(project, tm
 
 @aio
 async def test_retro_dedupes_against_brain_notes_and_claude_md_headings(project, tmp_path) -> None:
-    ex, _ = _executor(project, tmp_path, {"learnings": [{"title": "use uv run", "body_md": "b", "trigger": "failure", "evidence": ["01-tests"]}]})
+    ex, _ = _executor(project, tmp_path, {"learnings": [{"title": "use uv run", "body_md": "b", "trigger": "failure", "kind": "convention", "evidence": ["01-tests"]}]})
     ex.env.settings.repo = REPO
     merge_notes(brain.Vault(brain.brain_dir("")), {
         f"repos/{REPO}/gotchas/use-uv.md": team_note(REPO, "Use uv run", "x"),
@@ -401,8 +401,8 @@ def test_retro_brief_collects_learnings_sections(project, tmp_path) -> None:
     (sd / "output.md").write_text("Done.\n\n## Learnings\n- Tests need REDIS\n- Use port 6380\n\n## Next\nignored")
     brief = retro.build_retro_brief(rec, ex.paths.run_dir("9", 1), ["Known one"])
     assert "Tests need REDIS" in brief.prompt and "ignored" not in brief.prompt and "- Known one" in brief.prompt
-    assert retro.parse_retro({"learnings": [{"title": "t", "body_md": "b", "trigger": "failure", "evidence": ["x"]}] * 7}) is not None  # truncated to 5
-    assert len(retro.parse_retro({"learnings": [{"title": "t", "body_md": "b", "trigger": "failure", "evidence": ["x"]}] * 7}).learnings) == 5
+    assert retro.parse_retro({"learnings": [{"title": "t", "body_md": "b", "trigger": "failure", "kind": "convention", "evidence": ["x"]}] * 7}) is not None  # truncated to 5
+    assert len(retro.parse_retro({"learnings": [{"title": "t", "body_md": "b", "trigger": "failure", "kind": "convention", "evidence": ["x"]}] * 7}).learnings) == 5
     assert retro.parse_retro(None) is None and retro.parse_retro({"learnings": [{"x": 1}]}).learnings == []
 
 

@@ -28,13 +28,13 @@ _SPECIAL = {"index.md", "log.md", "BRAIN.md"}
 
 _SCHEMA = """
 CREATE TABLE notes(id TEXT PRIMARY KEY, path TEXT, title TEXT, type TEXT, repos TEXT, sources TEXT,
-  verified TEXT, updated TEXT, team INTEGER, summary TEXT, body TEXT, paths TEXT);
+  verified TEXT, updated TEXT, team INTEGER, summary TEXT, body TEXT, paths TEXT, kind TEXT);
 CREATE TABLE links(src TEXT, dst TEXT);
 CREATE TABLE note_sources(note TEXT, raw_id TEXT);
 CREATE VIRTUAL TABLE fts USING fts5(id UNINDEXED, title, body, tokenize='porter unicode61');
-PRAGMA user_version = 2;
+PRAGMA user_version = 3;
 """
-SCHEMA_VERSION = 2  # bump with the schema: an older `.index.db` is derived data and is rebuilt
+SCHEMA_VERSION = 3  # bump with the schema: an older `.index.db` is derived data and is rebuilt
 
 
 def _db(vault: Vault) -> Path:
@@ -113,11 +113,12 @@ def rebuild(vault: Vault) -> None:
                 repos = [str(s) for s in (meta.get("repos") or [])] if isinstance(meta.get("repos"), list) else []
                 title = _title_of(body, rel)
                 con.execute(
-                    "INSERT INTO notes VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "INSERT INTO notes VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (nid, rel, title, str(meta.get("type") or "note"), json.dumps(repos), json.dumps(sources),
                      str(meta["verified"]) if meta.get("verified") else None,
                      str(meta["updated"]) if meta.get("updated") else None,
-                     1 if meta.get("team") is True else 0, _summary(body), body, json.dumps(paths_of(meta))),
+                     1 if meta.get("team") is True else 0, _summary(body), body, json.dumps(paths_of(meta)),
+                     str(meta.get("kind") or "").strip()),
                 )
                 con.execute("INSERT INTO fts(id, title, body) VALUES(?,?,?)", (nid, title, body))
                 con.executemany("INSERT INTO note_sources VALUES(?,?)", [(nid, s) for s in sources])
@@ -140,6 +141,15 @@ def _connect(vault: Vault) -> sqlite3.Connection:
         rebuild(vault)
         con = sqlite3.connect(_db(vault))
     con.row_factory = sqlite3.Row
+    try:
+        has_kind = any(r["name"] == "kind" for r in con.execute("PRAGMA table_info(notes)"))
+    except sqlite3.Error:
+        has_kind = False
+    if not has_kind:  # an index from before notes had a kind
+        con.close()
+        rebuild(vault)
+        con = sqlite3.connect(_db(vault))
+        con.row_factory = sqlite3.Row
     return con
 
 
@@ -165,7 +175,7 @@ def list_notes(vault: Vault, repo: str | None = None) -> list[BrainNote]:
             n = back.get(r["id"], 0)
             special = r["path"] in _SPECIAL or r["path"].endswith("/_hub.md")
             out.append(BrainNote(
-                id=r["id"], path=r["path"], title=r["title"], type=r["type"], repos=repos,
+                id=r["id"], path=r["path"], title=r["title"], type=r["type"], kind=r["kind"] or "", repos=repos,
                 sources=json.loads(r["sources"]), verified=r["verified"], updated=r["updated"], team=bool(r["team"]),
                 summary=r["summary"], backlinks=n, orphan=(n == 0 and not special), stale=_is_stale(r["verified"]),
                 obsidian_url=vault.obsidian_url(r["path"]),
@@ -330,12 +340,21 @@ def verify_evidence(vault: Vault, repo_root: Path, repo: str, bump: bool = False
     return problems
 
 
+_KIND_PATH_RE = re.compile(r"^repos/[^/]+/[^/]+/(gotchas|conventions|decisions)/[^/]+\.md$")
+
+
+def notes_without_kind(vault: Vault, repo: str) -> list[BrainNote]:
+    """The classifiable notes of `repo` (gotchas, conventions, decisions) that have no `kind` yet."""
+    return [n for n in list_notes(vault, repo) if not n.kind and _KIND_PATH_RE.match(n.path)]
+
+
 def lint(vault: Vault, repo_root: Path | None = None, repo: str | None = None, bump: bool = False) -> list[str]:
     """Problems found in the merged vault: index.md mismatches, broken links, orphans, an over-long hub.
 
     With `repo_root` and `repo` (toggle `mifal-153-brain-evidence`) also notes of `repo` that cite code gone from the
     repo's main branch ("cites missing code"); `bump` sets `verified` on the notes whose evidence still holds."""
     problems: list[str] = []
+    gated = repo_root is not None and bool(repo)
     cites = verify_evidence(vault, repo_root, repo, bump) if repo_root is not None and repo else []
     con = _connect(vault)
     try:
@@ -375,6 +394,8 @@ def lint(vault: Vault, repo_root: Path | None = None, repo: str | None = None, b
                 problems.append(f"{r['path']} has no backlinks (orphan)")
             if r["path"].endswith("/_hub.md") and word_count(r["body"]) > HUB_MAX_WORDS + 50:
                 problems.append(f"{r['path']} is over the {HUB_MAX_WORDS}-word briefing cap")
+            if gated and not (r["kind"] or "").strip() and _KIND_PATH_RE.match(r["path"]):
+                problems.append(f"{r['path']} has no kind (decision, convention, architecture, environment, flaky-test or test-howto)")
             if _is_stale(r["verified"]):
                 problems.append(f"{r['path']} was last verified {r['verified']} (stale)")
     finally:
