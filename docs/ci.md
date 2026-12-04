@@ -184,17 +184,20 @@ falls back to the import rule (`targeted_tests`); files outside `server/` (web, 
 data is per file, so the step says test files: "Ran 212 of 2,005 test files, selected by the map of abc1234; CI runs the
 full suite".
 
-**Everything runs instead**, and the step says why ("Ran everything: `conftest.py` changed"), when:
+**The map never runs everything locally** (#386): it is only used when CI runs the full suite before a merge, so what it
+cannot place is left to CI.
 
-- the map's commit is not an ancestor of the run's base (the newest stored map that is one is used), is more than 50
-  commits behind it, or is more than 3 days older than it;
-- a changed file affects every test: `conftest.py`, a helper under `tests/` that is not a test, a lockfile,
-  `pyproject.toml`, `package.json` and the web configuration, a seed file (`**/seeds/**`), CI configuration (`.github/`).
-  The map's part of the list is the repo setting `test_map_global_files` in `config.yaml` under `runtime:` (globs; a
-  name without `/` matches at any depth; empty = the defaults `conftest.py`, `pyproject.toml`, `uv.lock`, `*.lock`,
-  `package-lock.json`, `**/seeds/**`, `.github/**`);
-- a changed source file is in no test's list and the import rule finds no test for it;
-- the selection is more than 60% of the test files.
+- A changed file that affects every test is not a reason to run everything here. A helper module under `tests/` that is
+  not a test adds the test files that import it. A config, lockfile, seed or CI file (`conftest.py`, `pyproject.toml`,
+  lockfiles, `package.json` and the web configuration, `**/seeds/**`, `.github/`; the map's part of the list is the repo
+  setting `test_map_global_files` in `config.yaml` under `runtime:`, globs, a name without `/` matching at any depth,
+  empty = the defaults `conftest.py`, `pyproject.toml`, `uv.lock`, `*.lock`, `package-lock.json`, `**/seeds/**`,
+  `.github/**`) runs nothing extra; when nothing else changed the step is skipped with "`<file>` changed: not run here;
+  CI runs the full suite".
+- A map that is not an ancestor of the run's base, more than 50 commits behind it or more than 3 days older than it, and
+  a changed source file in no test's list, hand over to the import rule (`local_tests`, below); when it finds no test,
+  nothing runs here.
+- Everything still runs when the selection is more than 60% of the test files.
 
 With no map at all the step behaves as it did before (the repo setting `local_tests` decides). The map is never used
 when the board's merge rules neither require checks nor wait for them: nothing would run the rest. The check script gets
