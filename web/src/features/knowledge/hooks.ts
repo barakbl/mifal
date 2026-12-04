@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api, HttpError, qk } from '@/lib/api/client'
-import type { BrainApproveRequest } from '@/lib/api/types'
+import type { BrainApproveRequest, BrainRefusal } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
 
 export function useProfile() {
@@ -40,6 +40,15 @@ export function useBrainActions() {
     onError: (e) => toast.error('Could not discard', { description: errMsg(e) }),
     onSettled: settle,
   })
+  const removeMerged = useMutation({
+    mutationFn: (v: { id: string; refusal: BrainRefusal }) => api.removeAutoMerged(repo, v.id, v.refusal),
+    onSuccess: () => toast.success('Note removed', { description: 'Your reason is kept for the librarian.' }),
+    onError: (e) => {
+      if (e instanceof HttpError && e.status === 409) toast.error('The note changed after it merged', { description: 'Edit or remove it by hand in the vault.' })
+      else toast.error('Could not remove the note', { description: errMsg(e) })
+    },
+    onSettled: settle,
+  })
   const update = useMutation({
     mutationFn: () => api.updateBrain(repo),
     onSuccess: (r) => {
@@ -68,7 +77,7 @@ export function useBrainActions() {
     onError: (e) => toast.error('Could not open the pull request', { description: errMsg(e) }),
     onSettled: settle,
   })
-  return { approve, reject, update, promote }
+  return { approve, reject, removeMerged, update, promote }
 }
 
 /** Re-verify (profile only) or explore again (full run). */

@@ -81,10 +81,37 @@ class BrainPending(BaseModel):
     error: str | None = None
 
 
+BrainRefusalCode = Literal["wrong", "trivial", "duplicate", "out_of_date", "other"]
+
+
+class BrainRefusal(BaseModel):
+    """Why the owner did not want a note: one of five codes, and a line of text for `other`."""
+
+    code: BrainRefusalCode = "other"
+    text: str = Field("", max_length=300)
+
+
 class BrainApproveRequest(BaseModel):
     accepted: list[str] = Field(default_factory=list, max_length=500)  # BrainPendingNote.id
-    #: rejected note id → why (saved to raw/feedback/)
+    #: rejected note id → why (older callers; kept as a refusal with the code `other`)
     reasons: dict[str, str] = Field(default_factory=dict)
+    #: unticked note id → the reason picked (saved to raw/feedback/)
+    refusals: dict[str, BrainRefusal] = Field(default_factory=dict)
+
+
+class BrainAutoMerged(BaseModel):
+    """A note that merged without approval (setting "Decisions, conventions and architecture"), listed for 7 days."""
+
+    id: str
+    path: str
+    title: str
+    kind: str = ""
+    merged_at: str
+
+
+class BrainRemoveRequest(BaseModel):
+    id: str = Field(max_length=300)
+    refusal: BrainRefusal = Field(default_factory=BrainRefusal)
 
 
 class BrainSearchHit(BaseModel):
@@ -114,3 +141,7 @@ class BrainView(BaseModel):
     lint: list[str] = Field(default_factory=list)
     #: toggle `mifal-153-brain-evidence`: None while it is off
     learning_stats: LearningStats | None = None
+    #: the repo's "Ask me to approve" setting
+    approval: Literal["everything", "decisions"] = "everything"
+    #: notes that merged without approval in the last 7 days (each can be removed)
+    auto_merged: list[BrainAutoMerged] = Field(default_factory=list)

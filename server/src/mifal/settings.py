@@ -75,6 +75,7 @@ def effective_settings(global_: GlobalSettings, repo: RepoSettings, *, umbrellas
         stack_umbrellas=repo.stack_umbrellas if repo.stack_umbrellas is not None else True,
         labels_locked=bool(repo.labels_locked),
         local_tests=repo.local_tests or "everything",
+        brain_approval=repo.brain_approval or "everything",
         worktree_keep_days=repo.worktree_keep_days if repo.worktree_keep_days is not None else 3,
         shared_files=list(dict.fromkeys(repo.shared_files)),
         test_map_global_files=list(dict.fromkeys(repo.test_map_global_files or DEFAULT_TEST_MAP_GLOBAL_FILES)),

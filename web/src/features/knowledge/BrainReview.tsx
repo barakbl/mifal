@@ -1,12 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { AlertTriangleIcon, ArrowDownIcon, ArrowUpIcon, CheckIcon, ExternalLinkIcon, LoaderCircleIcon, BotIcon, SparklesIcon, UnlinkIcon, ClockIcon, GitPullRequestIcon } from 'lucide-react'
 import { ABOVE_TAB_BAR } from '@/components/mobile-tab-bar'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import type { BrainNote, BrainPendingNote, BrainView, LearningStats } from '@/lib/api/types'
+import type { BrainAutoMerged, BrainNote, BrainPendingNote, BrainRefusal, BrainView, LearningStats } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { formatRelative } from '@/lib/format-run'
 import { useBrain, useBrainActions } from './hooks'
+import { ReasonPicker, refusalReady } from './ReasonPicker'
 import { NOTE_KINDS, NOTE_SORT_LABEL, filterNotes, kindLabel, sortNotes, type NoteSortDir, type NoteSortKey } from './lib'
 
 const CHANGE_LABEL = { added: 'New', modified: 'Changed', deleted: 'Removed' } as const
@@ -112,23 +113,16 @@ function Provenance({ note }: { note: BrainPendingNote }) {
 }
 
 function PendingCard({ note, accepted, reason, showProvenance, onToggle, onReason }: {
-  note: BrainPendingNote; accepted: boolean; reason: string; showProvenance: boolean; onToggle: () => void; onReason: (v: string) => void
+  note: BrainPendingNote; accepted: boolean; reason: BrainRefusal | undefined; showProvenance: boolean; onToggle: () => void; onReason: (v: BrainRefusal) => void
 }) {
   const id = `pending-${note.id.replace(/[^a-z0-9]+/gi, '-')}`
   const reasonId = `${id}-reason`
-  const reasonRef = useRef<HTMLTextAreaElement>(null)
-  const focusReason = useRef(false)
-  // unticking by hand moves focus to the reason, so keyboard and screen-reader users land on the new field
-  useEffect(() => {
-    if (!accepted && focusReason.current) reasonRef.current?.focus()
-    focusReason.current = false
-  }, [accepted])
   return (
     <li data-testid={`pending-${note.id}`} className={cn('rounded-xl border bg-card p-4 shadow-[var(--shadow-card)] transition-colors', !accepted && 'border-dashed bg-card/60')}>
       <div className="flex items-start gap-3">
         <input
           id={id} type="checkbox" checked={accepted}
-          onChange={() => { focusReason.current = accepted; onToggle() }}
+          onChange={onToggle}
           aria-controls={accepted ? undefined : reasonId}
           aria-label={`Accept ${note.title}`} data-testid="note-check"
           className="mt-1 size-5 shrink-0 cursor-pointer accent-foreground max-md:size-6"
@@ -159,20 +153,10 @@ function PendingCard({ note, accepted, reason, showProvenance, onToggle, onReaso
             <summary className="cursor-pointer text-xs font-medium text-muted-foreground select-none hover:text-foreground">Show changes</summary>
             <div className="mt-2"><DiffView diff={note.diff} /></div>
           </details>
-          {accepted && reason.trim() !== '' && (
+          {accepted && reason && (
             <p className="mt-2 text-xs text-muted-foreground" data-testid="reason-kept">Your reason is kept if you untick it again.</p>
           )}
-          {!accepted && (
-            <label className="mt-3 block text-xs font-medium">
-              Why not? <span className="font-normal text-muted-foreground">The librarian reads this next time.</span>
-              <textarea
-                id={reasonId} ref={reasonRef}
-                value={reason} onChange={(e) => onReason(e.target.value)} rows={2} maxLength={500}
-                data-testid="note-reason" placeholder="Optional reason"
-                className="mt-1 block w-full resize-y rounded-lg border bg-background px-3 py-2 text-sm font-normal outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              />
-            </label>
-          )}
+          {!accepted && <ReasonPicker id={reasonId} value={reason} onChange={onReason} />}
         </div>
       </div>
     </li>
@@ -183,7 +167,7 @@ function Pending({ view }: { view: BrainView }) {
   const { approve, reject } = useBrainActions()
   const notes = view.pending.notes
   const [rejected, setRejected] = useState<Set<string>>(new Set())
-  const [reasons, setReasons] = useState<Record<string, string>>({})
+  const [reasons, setReasons] = useState<Record<string, BrainRefusal>>({})
   const accepted = notes.filter((n) => !rejected.has(n.id))
   const busy = approve.isPending || reject.isPending
   const [confirmDiscard, setConfirmDiscard] = useState(false)
@@ -191,9 +175,13 @@ function Pending({ view }: { view: BrainView }) {
 
   const toggle = (id: string) =>
     setRejected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
+  const missing = [...rejected].filter((id) => !refusalReady(reasons[id])).length
   const submit = () =>
     approve.mutate(
-      { accepted: accepted.map((n) => n.id), reasons: Object.fromEntries([...rejected].filter((id) => reasons[id]?.trim()).map((id) => [id, reasons[id].trim()])) },
+      {
+        accepted: accepted.map((n) => n.id),
+        refusals: Object.fromEntries([...rejected].map((id) => [id, { code: reasons[id].code, text: reasons[id].text.trim() }])),
+      },
       { onSuccess: () => { setRejected(new Set()); setReasons({}) } },
     )
 
@@ -201,7 +189,7 @@ function Pending({ view }: { view: BrainView }) {
     <div data-testid="brain-pending" className="space-y-3">
       <ul className="space-y-3" aria-label="Pending notes">
         {notes.map((n) => (
-          <PendingCard key={n.id} note={n} showProvenance={view.learning_stats != null} accepted={!rejected.has(n.id)} reason={reasons[n.id] ?? ''} onToggle={() => toggle(n.id)} onReason={(v) => setReasons((r) => ({ ...r, [n.id]: v }))} />
+          <PendingCard key={n.id} note={n} showProvenance={view.learning_stats != null} accepted={!rejected.has(n.id)} reason={reasons[n.id]} onToggle={() => toggle(n.id)} onReason={(v) => setReasons((r) => ({ ...r, [n.id]: v }))} />
         ))}
       </ul>
       <div data-testid="approve-bar" className={cn('sticky bottom-3 z-10 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border bg-card/95 px-4 py-3 shadow-lg backdrop-blur', ABOVE_TAB_BAR)}>
@@ -227,20 +215,77 @@ function Pending({ view }: { view: BrainView }) {
                 {accepted.length} of {notes.length} {noun(notes.length)} will be merged
                 {rejected.size > 0 && <span className="font-normal text-muted-foreground">, {rejected.size} dropped</span>}
               </p>
-              {accepted.length === 0 && (
+              {accepted.length === 0 ? (
                 <p className="text-xs text-muted-foreground" data-testid="approve-hint">Tick at least one note, or discard them all.</p>
+              ) : missing > 0 && (
+                <p className="text-xs text-muted-foreground" data-testid="approve-hint">Pick a reason for each unticked note.</p>
               )}
             </div>
             <Button type="button" variant="ghost" className="text-muted-foreground max-md:h-11 max-md:order-last max-md:basis-full" disabled={busy} onClick={() => setConfirmDiscard(true)} data-testid="discard-all">
               Discard all…
             </Button>
-            <Button type="button" className="max-md:h-11 max-md:flex-1" disabled={busy || accepted.length === 0} onClick={submit} data-testid="approve">
+            <Button type="button" className="max-md:h-11 max-md:flex-1" disabled={busy || accepted.length === 0 || missing > 0} onClick={submit} data-testid="approve">
               {approve.isPending ? <LoaderCircleIcon className="animate-spin" /> : <CheckIcon />} Merge {accepted.length} {noun(accepted.length)}
             </Button>
           </>
         )}
       </div>
     </div>
+  )
+}
+
+function MergedRow({ note }: { note: BrainAutoMerged }) {
+  const { removeMerged } = useBrainActions()
+  const [asking, setAsking] = useState(false)
+  const [reason, setReason] = useState<BrainRefusal | undefined>()
+  const id = `merged-${note.id.replace(/[^a-z0-9]+/gi, '-')}`
+  return (
+    <li data-testid={`merged-${note.id}`} className="px-4 py-3">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="min-w-0 flex-1 basis-56">
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium">
+            <span className="break-words">{note.title}</span>
+            {note.kind && <Badge testId="merged-kind">{kindLabel(note.kind)}</Badge>}
+          </p>
+          <p className="mt-0.5 text-xs text-muted-foreground">merged {formatRelative(note.merged_at)}</p>
+        </div>
+        {!asking && (
+          <Button type="button" size="sm" variant="outline" className="max-md:h-11" onClick={() => setAsking(true)} data-testid="merged-remove" aria-label={`Remove ${note.title}`}>
+            Remove
+          </Button>
+        )}
+      </div>
+      {asking && (
+        <div>
+          <ReasonPicker id={id} value={reason} onChange={setReason} label="Why remove it?" />
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button type="button" variant="outline" className="max-md:h-11 max-md:flex-1" disabled={removeMerged.isPending} onClick={() => { setAsking(false); setReason(undefined) }} data-testid="merged-cancel">
+              Keep it
+            </Button>
+            <Button
+              type="button" variant="destructive" className="max-md:h-11 max-md:flex-1" data-testid="merged-confirm"
+              disabled={removeMerged.isPending || !refusalReady(reason)}
+              onClick={() => reason && removeMerged.mutate({ id: note.id, refusal: { code: reason.code, text: reason.text.trim() } })}
+            >
+              {removeMerged.isPending && <LoaderCircleIcon className="animate-spin" />} Remove note
+            </Button>
+          </div>
+        </div>
+      )}
+    </li>
+  )
+}
+
+/** Notes that merged without approval (setting "Decisions, conventions and architecture"), for 7 days, each removable. */
+function MergedWithoutApproval({ notes }: { notes: BrainAutoMerged[] }) {
+  return (
+    <section aria-labelledby="merged-title" data-testid="brain-merged">
+      <h3 id="merged-title" className="text-sm font-semibold">Merged without approval <span className="font-normal text-muted-foreground">({notes.length}, last 7 days)</span></h3>
+      <p className="mt-0.5 mb-3 text-xs text-muted-foreground">These notes were live as soon as the librarian finished. Remove one that should not be there.</p>
+      <ul className="divide-y rounded-xl border bg-card shadow-[var(--shadow-card)]" aria-label="Merged without approval">
+        {notes.map((n) => <MergedRow key={n.id} note={n} />)}
+      </ul>
+    </section>
   )
 }
 
@@ -388,6 +433,11 @@ function BrainBody({ view }: { view: BrainView }) {
         <div className="min-w-0 flex-1 basis-64">
           <h2 id="brain-title" className="text-base font-semibold tracking-tight">Brain</h2>
           <p className="mt-0.5 text-sm text-muted-foreground">What agents learned, compiled into notes. Agents read a note only after you approve it, and approved notes are live right away.</p>
+          {view.approval === 'decisions' && (
+            <p className="mt-0.5 text-xs text-muted-foreground" data-testid="approval-mode">
+              Only decisions, conventions and architecture wait for you; other notes merge by themselves. Change it in the repo settings.
+            </p>
+          )}
         </div>
         <Button
           type="button"
@@ -421,6 +471,8 @@ function BrainBody({ view }: { view: BrainView }) {
           </p>
         )
       )}
+
+      {(view.auto_merged ?? []).length > 0 && <MergedWithoutApproval notes={view.auto_merged ?? []} />}
 
       <Notes view={view} />
 

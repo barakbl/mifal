@@ -13,7 +13,7 @@ import type {
   ActiveSkill, ApproveSkillRequest, Skill, SkillChatType, SkillDetail, SkillRule, SkillRuleEntry, SkillHubSearch, SkillImportPreview, SkillImportRequest, SkillImportResult, SkillSource, SkillUpdatePreview, SkillUpdateStatus, SkillUsageReport, UpdateSkillRequest,
   WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo,
   DashboardParams, DashboardResponse, TimeReport,
-  BrainApproveRequest, BrainView, EntryHit, EnvCandidate, ExploreRequest, KnowledgePrResult, LogsParams, LogsView, RepoProfileView,
+  BrainApproveRequest, BrainRefusal, BrainView, EntryHit, EnvCandidate, ExploreRequest, KnowledgePrResult, LogsParams, LogsView, RepoProfileView,
   CleanupTicket, FeaturesView, FeatureToggle, HistoryEntry, TestersView, Tester, ToggleState, ToggleView, TogglesView,
 } from './types'
 
@@ -317,6 +317,8 @@ export const api = {
   getBrain: (repo: string) => req<BrainView>('GET', r(repo, '/brain')),
   approveBrain: (repo: string, body: BrainApproveRequest) => req<BrainView>('POST', r(repo, '/brain/approve'), body),
   rejectBrain: (repo: string) => req<BrainView>('POST', r(repo, '/brain/reject'), { accepted: [], reasons: {} }),
+  removeAutoMerged: (repo: string, id: string, refusal: BrainRefusal) =>
+    req<BrainView>('POST', r(repo, '/brain/auto-merged/remove'), { id, refusal }),
   updateBrain: (repo: string) => req<{ started: boolean; reason?: string | null }>('POST', r(repo, '/brain/update')),
   /** 409 nothing_approved (no team notes CLAUDE.md lacks); 502 git/GitHub failure */
   openClaudeMdPr: (repo: string) => req<KnowledgePrResult>('POST', r(repo, '/knowledge/claude-md/pr')),

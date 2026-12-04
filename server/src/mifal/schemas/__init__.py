@@ -19,8 +19,9 @@ from .board import (
     WorkflowSummary,
 )
 from .brain import (
-    BrainApproveRequest, BrainChange, BrainNote, BrainNoteType, BrainPending, BrainPendingNote,
-    BrainRawEntry, BrainRawKind, BrainSearchHit, BrainView, LearningStats,
+    BrainApproveRequest, BrainAutoMerged, BrainChange, BrainNote, BrainNoteType, BrainPending, BrainPendingNote,
+    BrainRawEntry, BrainRawKind, BrainRefusal, BrainRefusalCode, BrainRemoveRequest, BrainSearchHit, BrainView,
+    LearningStats,
 )
 from .chat import (
     BoardElement, BoardOp, BoardPayload, ChatQuestion, ChatQuestionOption, ChatSkillRef,
@@ -130,9 +131,9 @@ __all__ = [
     "AttentionAction", "AttentionCounts", "AttentionItem", "AttentionKind", "AttentionList",
     "ApplySkillUpdateRequest", "ApproveSkillRequest", "BRANCH_PATTERN", "BUILTIN_TYPES",
     "BaseHealth", "BaseHealthOverride", "BaselineRef", "BatchItem", "BlockerRef", "Board",
-    "BoardCard", "BoardColumn", "BoardElement", "BoardOp", "BoardPayload", "BrainApproveRequest",
+    "BoardCard", "BoardColumn", "BoardElement", "BoardOp", "BoardPayload", "BrainApproveRequest", "BrainAutoMerged",
     "BrainChange", "BrainNote", "BrainNoteType", "BrainPending", "BrainPendingNote",
-    "BrainRawEntry", "BrainRawKind", "BrainSearchHit", "BrainView", "BranchStatus", "CHECK_KINDS",
+    "BrainRawEntry", "BrainRawKind", "BrainRefusal", "BrainRefusalCode", "BrainRemoveRequest", "BrainSearchHit", "BrainView", "BranchStatus", "CHECK_KINDS",
     "CLAIM_LABEL_PREFIX", "CLAUDE_MD_SECTIONS", "CardReview", "CardRun", "CardVerify",
     "ChatQuestion", "ChatQuestionOption", "ChatServiceStatus", "ChatSettings", "ChatSkillRef",
     "ChatStatus", "CheckDetail", "CheckKind", "CheckNode", "CheckResult", "CheckRunResult",

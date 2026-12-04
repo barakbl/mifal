@@ -288,18 +288,15 @@ def main_branch(repo_root: Path) -> str | None:
     return None
 
 
-def verify_evidence(vault: Vault, repo_root: Path, repo: str, bump: bool = False) -> list[str]:
-    """Check the evidence of every note of `repo` against the repo's main branch (docs/brain.md §7).
-
-    A cited file or symbol that is gone is reported as "<path> cites missing code: <item>". A note whose cited code
-    all still exists gets `verified` set to today when `bump` (the 90-day stale flag means "nothing confirmed this")."""
+def _gone_checker(repo_root: Path):
+    """`gone(path, symbol)` for the repo's main branch (None when it has none): is the cited file, or the symbol in
+    it, missing? One rev-parse and one ls-tree for the checker; a symbol's file is read once per commit (cached), so
+    the page's lint stays cheap while main has not moved."""
     from .runtime.learning_gate import _git, file_at
 
     rev = main_branch(repo_root)
     if rev is None:
-        return []
-    # one rev-parse and one ls-tree for the whole call; a symbol's file is read once per commit (cached), so the
-    # page's lint stays cheap while main has not moved
+        return None
     sha = (_git(repo_root, "rev-parse", rev) or "").strip()
     listing = _git(repo_root, "ls-tree", "-r", "--name-only", sha) if sha else None
     files = set(listing.splitlines()) if listing is not None else None
@@ -319,6 +316,35 @@ def verify_evidence(vault: Vault, repo_root: Path, repo: str, bump: bool = False
                 _SYMBOL_CACHE.clear()
             _SYMBOL_CACHE[key] = result
         return result
+
+    return gone
+
+
+def note_evidence_ok(text: str, repo_root: Path | None) -> bool:
+    """Does a note's evidence check out (the bar of an automatic merge)? It has evidence, at least one item backs a
+    claim (`learning_gate.supports`) and every cited file or symbol is still on the repo's main branch."""
+    from .runtime.learning_gate import supports
+
+    if repo_root is None:
+        return False
+    meta, body = split_frontmatter(text)
+    items = evidence_of(meta, body)
+    if not items or not any(supports(i) for i in items):
+        return False
+    gone = _gone_checker(repo_root)
+    if gone is None:
+        return False
+    return not any(gone(path, symbol) for _item, path, symbol in _code_items(items))
+
+
+def verify_evidence(vault: Vault, repo_root: Path, repo: str, bump: bool = False) -> list[str]:
+    """Check the evidence of every note of `repo` against the repo's main branch (docs/brain.md §7).
+
+    A cited file or symbol that is gone is reported as "<path> cites missing code: <item>". A note whose cited code
+    all still exists gets `verified` set to today when `bump` (the 90-day stale flag means "nothing confirmed this")."""
+    gone = _gone_checker(repo_root)
+    if gone is None:
+        return []
 
     today = date.today().isoformat()
     problems: list[str] = []

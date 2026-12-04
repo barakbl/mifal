@@ -183,6 +183,7 @@ def rank_titles(titles: list[str], run_text: str, limit: int = MAX_KNOWN_TITLES)
 
 def build_retro_brief(
     record: RunRecord, run_dir: Path, existing_titles: list[str], candidates: list[dict[str, Any]] | None = None,
+    refusals: list[str] | None = None,
 ) -> Brief:
     steps, fails, learn = _step_lines(record, run_dir)
     title = record.issue.title if record.issue else "(no issue)"
@@ -205,6 +206,10 @@ def build_retro_brief(
             "## Open candidates (id: title)\nObservations seen once. If this run saw the same fact again, propose it "
             "as an `observation` with `same_as` set to the id.\n"
             + "\n".join(f"- {c['id']}: {str(c.get('title', ''))[:_CAP_TITLES]}" for c in candidates[:40])
+        )
+    if refusals:
+        parts.append(
+            "## The owner did not want these (do not propose them again)\n" + "\n".join(f"- {r[:_CAP_TITLES]}" for r in refusals[:10])
         )
     shown = rank_titles(existing_titles, _run_text(record))
     titles = [f"- {t[:_CAP_TITLES]}" for t in shown]
@@ -446,7 +451,10 @@ async def run_retro(executor: RunExecutor) -> None:
         vault = librarian.vault_of(env)
         repo = librarian.repo_name(env)
         candidates = _open_candidates(vault, repo) if gating and repo else []
-        brief = build_retro_brief(r, paths.run_dir(r.ticket, r.seq), existing_titles(env, vault, repo), candidates)
+        refusals = vault.recent_refusals(repo) if repo else []
+        brief = build_retro_brief(
+            r, paths.run_dir(r.ticket, r.seq), existing_titles(env, vault, repo), candidates, refusals,
+        )
         redactor.write_text(retro_dir / PROMPT_MD, brief.system_prompt + "\n\n---\n\n" + brief.prompt)
         writer = TraceWriter(retro_dir, redactor)
         req = AgentRequest(

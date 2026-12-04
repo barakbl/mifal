@@ -27,7 +27,7 @@ question, a new run, a new head). A ticket appears at most once per kind.
 | `merge_failed` | the PR's merge state is `merge_failed` or `sha_mismatch` (a state of an earlier run is ignored); the summary is the stage's one-line summary | the stage's `finished_at` | `retry_merge` | the board |
 | `run_failed` | the ticket's latest run `failed`, or was `interrupted` and not resumed; nothing when a newer run exists (queued or running) | the run's `finished_at` | `retry_run` | the run |
 | `needs_review` | a finished run with an open PR that will not merge without the owner (below) | the run's `finished_at` | `mark_reviewed` | the board |
-| `brain` | the repo has brain changes or raw entries waiting for approval (one item per repo; the count is in the summary) | none | `approve_brain` | Knowledge |
+| `brain` | the repo has brain changes or raw entries waiting for approval (one item per repo; the count is in the summary). Notes that merged without approval (docs/brain.md, "Ask me to approve") are not counted | none | `approve_brain` | Knowledge |
 | `prod` | the last release in the release log (`runtime/prod/releases.json`) failed, or the latest verify run failed. The deploy script is never run | the release time | `fix_deploy` | Settings, or the verify run |
 | `setup` | the folder is missing, the runtime needs setup, the sync stopped on an error, or the profile was never verified | none | `fix_setup` | Settings |
 
