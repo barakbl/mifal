@@ -560,6 +560,15 @@ def test_no_selection_when_ci_does_not_cover_the_suite_or_there_is_no_map(tmp_pa
                        unusable="the test map (ddddddd) is 51 commits behind the base") is None
 
 
+def test_a_map_selection_above_the_share_limit_hands_over_to_the_import_rule(tmp_path):
+    """#386: a core change that nearly every test runs through (here 2 of 3 test files, above 60%) must not run the
+    whole suite locally; `plan_local_tests` then selects near the change, capped."""
+    changed = ["server/src/app/mod.py", "server/src/app/other.py"]
+    assert mapped_plan(tmp_path, changed) is None
+    p = local_tests.plan_local_tests(tmp_path, changed, [], BOTH, [], True)
+    assert p.mode == "narrowed" and p.tests == ["server/tests/test_mod.py", "server/tests/test_uses_other.py"]
+
+
 def test_the_import_rule_is_the_fallback_for_a_source_the_map_does_not_list(tmp_path):
     write(tmp_path, {"server/src/app/third.py": "T = 1\n", "server/tests/test_third.py": "from app import third\n"})
     p = mapped_plan(tmp_path, ["server/src/app/third.py"])

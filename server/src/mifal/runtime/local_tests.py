@@ -162,9 +162,10 @@ def plan_mapped_tests(
     rest = [f for f in changed if f not in shared]
     sel = testmap.select(tm, rest, previous_failed, existing, lambda f: False, import_fallback)
     if sel.everything:
-        if "is in no test's list" in sel.everything:
-            return None  # an unmapped source: the import rule of `plan_local_tests` decides, never everything
-        return _everything(sel.everything)
+        # an unmapped source, or a selection above `testmap.MAX_SHARE` (a change to core code that nearly every test
+        # runs through): the map has no useful say. The import rule of `plan_local_tests` decides, capped like any
+        # selection; never everything, CI runs the full suite (#386)
+        return None
     if helper_tests:
         picked = sorted(set(sel.tests) | helper_tests)
         if len(picked) > tt.MAX_AFTER_REBASE:
