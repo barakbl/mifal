@@ -29,6 +29,7 @@ export interface RuntimeSettings {
   labels_locked?: boolean
   local_tests?: 'everything' | 'near_change'
   merge_tests?: 'local' | 'ci'
+  reuse_agent_tests?: boolean
   /** days the worktree of a finished run is kept before the cleanup removes it */
   worktree_keep_days?: number
   shared_files?: string[]

@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 from collections import Counter
 from pathlib import Path
@@ -327,6 +328,36 @@ class GitCli:
         tracked = self._run(["diff", "--name-only", "-z", base], cwd=worktree).stdout
         new = self._run(["ls-files", "--others", "--exclude-standard", "-z"], cwd=worktree).stdout
         return sorted({f for f in (tracked + "\0" + new).split("\0") if f})
+
+    def tree_hash(self, worktree: Path) -> str:
+        """The tree hash of the worktree as it is now, uncommitted and new files included (#395): `git add -A` into a
+        temporary copy of the index, then `git write-tree`. The real index is never touched. The same recipe as the
+        pytest plugin that records the agent's test sessions, so the two hashes compare."""
+        index = self._run(["rev-parse", "--git-path", "index"], cwd=worktree).stdout.strip()
+        real = Path(index) if Path(index).is_absolute() else worktree / index
+        fd, tmp = tempfile.mkstemp(prefix="mifal-index-")
+        os.close(fd)
+        try:
+            if real.is_file():
+                shutil.copyfile(real, tmp)
+            else:
+                os.remove(tmp)
+            env = {**self._env(), "GIT_INDEX_FILE": tmp}
+            with self._count_lock:
+                self.count += 2
+                self.counts["add"] += 1
+                self.counts["write-tree"] += 1
+            for args in (["add", "-A"], ["write-tree"]):
+                proc = subprocess.run([self._git, *args], cwd=worktree, capture_output=True, text=True,
+                                      timeout=self._timeout, env=env)
+                if proc.returncode != 0:
+                    raise GitError(f"`git {' '.join(args)}` failed ({proc.returncode}): {proc.stderr.strip()[-300:]}")
+            return proc.stdout.strip()
+        finally:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
 
     def unmerged_files(self, worktree: Path) -> list[str]:
         out = self._run(["diff", "--name-only", "--diff-filter=U", "-z"], cwd=worktree).stdout

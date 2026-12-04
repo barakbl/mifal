@@ -15,3 +15,16 @@ describe('merge_tests in the repo form', () => {
     expect(fromRepoForm(toRepoForm(base), base).merge_tests).toBeNull()
   })
 })
+
+describe('reuse_agent_tests in the repo form', () => {
+  const base = { limits: {} } as RepoSettings
+
+  it('keeps an off value set in config.yaml on save', () => {
+    const off = { ...base, reuse_agent_tests: false } as RepoSettings
+    expect(fromRepoForm(toRepoForm(off), off).reuse_agent_tests).toBe(false)
+  })
+
+  it('leaves it unset when the repo never set it', () => {
+    expect(fromRepoForm(toRepoForm(base), base).reuse_agent_tests).toBeUndefined()
+  })
+})

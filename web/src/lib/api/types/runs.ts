@@ -94,6 +94,8 @@ export interface StepRecord {
   /** test check compared with the base test by test (#242): new failures / ones the base already has */
   new_failed_tests?: string[]
   base_failed_tests?: string[]
+  /** test files this check skipped because the Coder's pytest run passed them on this exact code (#395) */
+  reused_tests?: { file: string; session: number; tree: string }[]
   repair?: RepairRecord | null
   role: AgentRole | null
   model: string | null
