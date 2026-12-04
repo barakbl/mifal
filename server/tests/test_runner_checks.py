@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from timing import capped, limit
+
 import asyncio
 import os
 import textwrap
@@ -91,6 +93,7 @@ def test_env_cwd_and_redacted_logs(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert "tok-abcdefgh" not in out and "secret=«redacted»" in out
 
 
+@pytest.mark.timing
 def test_timeout_kills_process_group(tmp_path: Path) -> None:
     pidfile = tmp_path / "child.pid"
     s = script(tmp_path, f"""
@@ -101,7 +104,7 @@ def test_timeout_kills_process_group(tmp_path: Path) -> None:
     """)
     t = time.monotonic()
     res = run(req(tmp_path, s, timeout_s=1))
-    assert time.monotonic() - t < 10
+    assert time.monotonic() - t < limit(10)
     assert (res.status, res.error, res.summary) == ("fail", "timeout after 1s", "Timed out after 1s")
     pid = int(pidfile.read_text())
     time.sleep(0.2)
@@ -131,6 +134,7 @@ def test_cancellation_kills_group(tmp_path: Path) -> None:
         os.kill(pid, 0)
 
 
+@pytest.mark.timing
 def test_lingering_background_child_does_not_hang(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from mifal.runtime import checks_runner
     monkeypatch.setattr(checks_runner, "_DRAIN_TIMEOUT_S", 0.5)
@@ -140,9 +144,10 @@ def test_lingering_background_child_does_not_hang(tmp_path: Path, monkeypatch: p
     """)
     t = time.monotonic()
     res = run(req(tmp_path, s))
-    assert res.status == "pass" and time.monotonic() - t < 45  # the child lives 60 s
+    assert res.status == "pass" and time.monotonic() - t < capped(45, 58)  # the child lives 60 s
 
 
+@pytest.mark.timing
 def test_lingering_background_child_does_not_hang_shell_or_install(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -153,13 +158,13 @@ def test_lingering_background_child_does_not_hang_shell_or_install(
     t = time.monotonic()
     res = asyncio.run(run_shell("sleep 60 & echo ready", cwd=tmp_path, env={}, timeout_s=20))
     assert res.exit_code == 0 and not res.timed_out and "ready" in res.output
-    assert time.monotonic() - t < 45  # the child lives 60 s
+    assert time.monotonic() - t < capped(45, 58)  # the child lives 60 s
 
     from mifal.explorer import run_install
     t = time.monotonic()
     code, output, error = asyncio.run(run_install("sleep 60 & echo installed", tmp_path, {}, 20))
     assert code == 0 and error is None and "installed" in output
-    assert time.monotonic() - t < 45  # the child lives 60 s
+    assert time.monotonic() - t < capped(45, 58)  # the child lives 60 s
 
 
 def test_log_cap_keeps_tail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

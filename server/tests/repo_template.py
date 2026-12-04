@@ -30,7 +30,7 @@ def _build(origin: bool) -> Path:
     base = Path(tempfile.mkdtemp(prefix="mifal-test-template-")).resolve()
     proj = base / "proj"
     proj.mkdir()
-    _git("init", "-b", "main", cwd=proj)
+    _git("init", "--template=", "-b", "main", cwd=proj)
     _git("config", "user.email", "t@example.com", cwd=proj)
     _git("config", "user.name", "Test", cwd=proj)
     (proj / "README.md").write_text("# demo\n")
@@ -38,7 +38,7 @@ def _build(origin: bool) -> Path:
     _git("add", "-A", cwd=proj)
     _git("commit", "-m", "init", cwd=proj)
     if origin:
-        _git("clone", "--bare", str(proj), str(base / "origin.git"), cwd=base)
+        _git("clone", "--template=", "--bare", str(proj), str(base / "origin.git"), cwd=base)
         _git("remote", "add", "origin", str(base / "origin.git"), cwd=proj)
         _git("fetch", "origin", cwd=proj)
         _git("branch", "--set-upstream-to=origin/main", "main", cwd=proj)
@@ -73,6 +73,14 @@ def copy_repo(root: Path, bare: Path | None) -> bool:
                               (bare / "config", base / "proj", root)):
             cfg.write_text(cfg.read_text().replace(str(old), str(new)))
     return True
+
+
+def cleanup() -> None:
+    """Remove every template folder (their path is per process; nothing else uses them)."""
+    for base in _template.values():
+        shutil.rmtree(base, ignore_errors=True)
+    _template.clear()
+    _files_at_build.clear()
 
 
 def assert_untouched() -> None:

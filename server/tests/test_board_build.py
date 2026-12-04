@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from timing import limit
+
 import json
 from datetime import datetime, timezone
 
@@ -145,6 +147,7 @@ def test_latest_run_wins(project, engine, runtime):
     assert card.column == "done" and card.run.seq == 2
 
 
+@pytest.mark.timing
 def test_running_card_details(project, engine, runtime):
     factory = save_workflow(project, engine, activate=True)
     add_issue(engine, 30)
@@ -158,7 +161,7 @@ def test_running_card_details(project, engine, runtime):
     run = cards_by_number(build_board(project, engine, runtime, "default"))[30].run
     assert run.current == ["Coder"]
     assert run.attempt_label == "try 2/4"
-    assert 41_000 <= run.duration_ms <= 60_000  # live elapsed
+    assert 41_000 <= run.duration_ms <= limit(60_000)  # live elapsed
     assert run.cost_usd == 0.3 and run.branches == []
 
 
@@ -222,6 +225,7 @@ def test_feedback_pending_and_ordering(project, engine, runtime):
     assert backlog == [82, 81]
 
 
+@pytest.mark.timing
 def test_board_with_many_issues_is_fast(project, engine, runtime):
     import time
 
@@ -229,7 +233,7 @@ def test_board_with_many_issues_is_fast(project, engine, runtime):
         add_issue(engine, n, labels=["bug"])
     t = time.perf_counter()
     board = build_board(project, engine, runtime, "default")
-    assert len(board.cards) == 300 and time.perf_counter() - t < 1.0
+    assert len(board.cards) == 300 and time.perf_counter() - t < limit(1.0)
 
 
 def test_two_workflows_have_separate_boards(project, engine, runtime):
