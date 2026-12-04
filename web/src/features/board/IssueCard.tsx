@@ -307,6 +307,11 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
             {card.merge_gate}
           </span>
         )}
+        {card.merge_group === 'blocked' && card.merge_state === 'conflict' && card.merge_detail && !mergeFailed && (
+          <span data-testid={`merge-conflict-detail-${card.number}`} className="line-clamp-2 text-[12px] leading-[1.35] break-words text-muted-foreground">
+            {card.merge_detail}
+          </span>
+        )}
         {card.merge_state === 'pending' && card.merge_detail && (
           <span data-testid={`merge-wait-${card.number}`} className="line-clamp-2 text-[12px] leading-[1.35] break-words text-status-warn">
             {card.merge_detail}
