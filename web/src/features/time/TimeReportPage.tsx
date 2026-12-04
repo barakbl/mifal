@@ -78,10 +78,15 @@ function Legend({ phases }: { phases: PhaseStat[] }) {
 
 function TicketBar({ t, max, labels }: { t: TicketTime; max: number; labels: Map<string, string> }) {
   const ids = Object.keys(t.phases)
+  const top = [...ids]
+    .sort((a, b) => t.phases[b] - t.phases[a])
+    .slice(0, 5)
+    .map((id) => `${labels.get(id) ?? id} ${fmtMs(t.phases[id])}`)
+    .join(', ')
   return (
     <div
       role="img"
-      aria-label={`${t.title}: ${fmtMs(t.total_ms)} in total`}
+      aria-label={`${t.title}: ${fmtMs(t.total_ms)} in total; ${top}`}
       className="flex h-5 overflow-hidden rounded-md bg-muted"
       style={{ width: `${Math.max(4, (t.total_ms / max) * 100)}%` }}
     >

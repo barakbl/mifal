@@ -211,7 +211,9 @@ def _ticket_time(ctx: RepoContext, row: RunRow, title: str, url: str | None) -> 
         steps = [s for s in data.get("steps") or [] if isinstance(s, dict)]
         if kind != "issue" or data.get("feedback"):
             if started is not None and ended is not None:  # the whole working time of a round after the first delivery
-                acc.add("feedback", started, ended)
+                # the finished waits sit inside the span and are counted as needs-input, so take them out here
+                waited_s = (_num(data.get("waited_ms")) or 0) / 1000
+                acc.add("feedback", started, max(started, ended - waited_s))
                 for s in steps:
                     if s.get("node_type") == "check" and _loaded(s):
                         acc.loaded.add("feedback")
