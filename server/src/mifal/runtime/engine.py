@@ -1881,7 +1881,7 @@ class Runtime:
         Returns what it started."""
         if self._external is not None or not self._started:
             return []
-        from .. import brain
+        from .. import brain, brain_recheck
         from . import librarian
 
         started: list[str] = []
@@ -1906,6 +1906,15 @@ class Runtime:
                 waiting = await asyncio.to_thread(vault.waiting, repo, ("session",))
                 if waiting and librarian.schedule(env, repo, "ingest"):
                     started.append("sweep")
+            if has_notes:  # re-check queue (docs/brain.md §13): the pass limits itself to one run an hour
+                try:
+                    await asyncio.to_thread(brain_recheck.queue_no_evidence, self.engine, vault, repo)
+                    if await asyncio.to_thread(brain_recheck.open_note_ids, self.engine) and librarian.schedule(env, repo, "recheck"):
+                        started.append("recheck")
+                    if brain.claim(marker, "unused:daily", BRAIN_SWEEP_S) and librarian.schedule(env, repo, "unused"):
+                        started.append("unused")
+                except Exception as exc:  # noqa: BLE001 - the upkeep above is done; the next call tries again
+                    log.info("brain re-check scheduling failed: %s", exc)
         except Exception as exc:  # noqa: BLE001 - best effort; the next profile check tries again
             log.info("brain upkeep failed: %s", exc)
         return started

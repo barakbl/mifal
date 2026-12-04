@@ -32,7 +32,7 @@ def _walk(root: Path) -> list[Path]:
     out = []
     for p in sorted(root.rglob("*.md")):
         rel = p.relative_to(root)
-        if rel.parts[0] in _SKIP_DIRS or is_special(rel.as_posix()):
+        if rel.parts[0] in _SKIP_DIRS or is_special(rel.as_posix()) or brain.is_retired(rel.as_posix()):
             continue
         out.append(p)
     return out

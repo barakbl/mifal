@@ -15,7 +15,7 @@ vi.mock('@/lib/api/client', async (orig) => {
   return {
     ...mod,
     api: {
-      listRepos: vi.fn(), getBrain: vi.fn(), approveBrain: vi.fn(), rejectBrain: vi.fn(), removeAutoMerged: vi.fn(), updateBrain: vi.fn(),
+      listRepos: vi.fn(), getBrain: vi.fn(), approveBrain: vi.fn(), rejectBrain: vi.fn(), removeAutoMerged: vi.fn(), updateBrain: vi.fn(), getRetiredNotes: vi.fn(), restoreNote: vi.fn(),
       getProfile: vi.fn(), listEnvCandidates: vi.fn(), openClaudeMdPr: vi.fn(), explore: vi.fn(),
     },
   }
@@ -384,5 +384,58 @@ describe('Knowledge page: the notes', () => {
   it('lists lint problems', async () => {
     renderPage(view([], { notes, lint: ['[[x]] is not in index.md'] }))
     expect(await screen.findByTestId('brain-lint')).toHaveTextContent('1 problem found by lint')
+  })
+})
+
+describe('Knowledge page: re-check and retired notes (docs/brain.md §13)', () => {
+  const retired = {
+    id: 'repos/acme/widgets/retired/old', path: 'repos/acme/widgets/retired/old.md', title: 'An old how-to', kind: 'test-howto',
+    retired: '2026-12-01', reason: 'No step opened it in 30 days.', restore_to: 'repos/acme/widgets/gotchas/old.md',
+  }
+
+  it('says when a note was confirmed, or that its re-check is pending', async () => {
+    renderPage(view([], { notes: [
+      bnote({ id: 'a', title: 'Alpha', last_confirmed: '2026-12-01', confirmed_commit: 'abc1234' }),
+      bnote({ id: 'b', title: 'Bravo', recheck_pending: true, last_confirmed: '2026-11-01' }),
+      bnote({ id: 'c', title: 'Charlie' }),
+    ] }))
+    expect(within(await screen.findByTestId('note-a')).getByTestId('note-recheck')).toHaveTextContent('Confirmed on 2026-12-01')
+    expect(within(screen.getByTestId('note-b')).getByTestId('note-recheck')).toHaveTextContent('Re-check pending')
+    expect(within(screen.getByTestId('note-c')).queryByTestId('note-recheck')).toBeNull()
+  })
+
+  it('lists the retired notes under the Retired filter, and Restore brings one back', async () => {
+    const user = userEvent.setup()
+    m.getRetiredNotes.mockResolvedValue([retired])
+    m.restoreNote.mockResolvedValue([])
+    renderPage(view([], { notes: [bnote({ id: 'a', title: 'Alpha' })] }))
+    await user.click(await screen.findByTestId('show-retired'))
+    const row = await screen.findByTestId(`retired-${retired.id}`)
+    expect(row).toHaveTextContent('An old how-to')
+    expect(row).toHaveTextContent('Retired on 2026-12-01')
+    expect(screen.queryByTestId('note-a')).toBeNull()
+    await user.click(within(row).getByTestId('restore-note'))
+    await waitFor(() => expect(m.restoreNote).toHaveBeenCalledWith('widgets', retired.id))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Note restored', expect.anything()))
+  })
+
+  it('says so when nothing is retired, and goes back to the notes', async () => {
+    const user = userEvent.setup()
+    m.getRetiredNotes.mockResolvedValue([])
+    renderPage(view([], { notes: [bnote({ id: 'a', title: 'Alpha' })] }))
+    await user.click(await screen.findByTestId('show-retired'))
+    expect(await screen.findByTestId('empty-retired')).toBeInTheDocument()
+    await user.click(screen.getByTestId('show-retired'))
+    expect(await screen.findByTestId('note-a')).toBeInTheDocument()
+  })
+
+  it('explains a restore that fails because the old name is taken', async () => {
+    const user = userEvent.setup()
+    m.getRetiredNotes.mockResolvedValue([retired])
+    m.restoreNote.mockRejectedValue(new HttpError(409, 'cannot restore', null))
+    renderPage(view([], { notes: [] }))
+    await user.click(await screen.findByTestId('show-retired'))
+    await user.click(await screen.findByTestId('restore-note'))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Could not restore the note', { description: 'A note already has its old name.' }))
   })
 })

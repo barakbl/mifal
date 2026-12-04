@@ -446,6 +446,16 @@ def _librarian_default(req: AgentRequest) -> _Base:
     """Compile each raw entry of the brief into one note, then rewrite the hub (above the generated marker) and the repo's log.md in `req.cwd`."""
     m = _LIB_REPO_RE.search(req.prompt)
     repo = m.group(1) if m else "fake/repo"
+    if "## Notes to re-check" in req.prompt:  # the re-check pass: `RECHECK:rewrite` / `RECHECK:retire` in a note's text
+        lines = []
+        for nid in re.findall(r"^### NOTE (\S+)$", req.prompt, flags=re.MULTILINE):
+            f = req.cwd / f"{nid}.md"
+            text = f.read_text(encoding="utf-8") if f.is_file() else ""
+            answer = "rewrite" if "RECHECK:rewrite" in text else "retire" if "RECHECK:retire" in text else "confirmed"
+            if answer == "rewrite":
+                f.write_text(text.replace("RECHECK:rewrite", "Rewritten by the fake re-check."), encoding="utf-8")
+            lines.append(json.dumps({"note": nid, "answer": answer, "why": f"Fake re-check: {answer}."}))
+        return _Base(text="\n".join(lines), tool_calls=[])
     if "## Notes without a kind" in req.prompt:  # the one-time pass: add `kind` to each listed note, nothing else
         paths = re.findall(r"^- (\S+\.md) - ", req.prompt, flags=re.MULTILINE)
         for rel in paths:

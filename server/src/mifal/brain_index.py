@@ -12,7 +12,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from .brain import (
-    HUB_MAX_WORDS, Vault, _repo_of_path, _title_of, is_repo_log, is_special, make_note, split_frontmatter,
+    HUB_MAX_WORDS, Vault, _repo_of_path, _title_of, is_repo_log, is_retired, is_special, make_note, split_frontmatter,
     split_generated, word_count,
 )
 from .schemas import BrainNote, BrainSearchHit
@@ -31,13 +31,14 @@ _SPECIAL = {"index.md", "log.md", "BRAIN.md"}
 
 _SCHEMA = """
 CREATE TABLE notes(id TEXT PRIMARY KEY, path TEXT, title TEXT, type TEXT, repos TEXT, sources TEXT,
-  verified TEXT, updated TEXT, team INTEGER, summary TEXT, body TEXT, paths TEXT, kind TEXT);
+  verified TEXT, updated TEXT, team INTEGER, summary TEXT, body TEXT, paths TEXT, kind TEXT,
+  last_confirmed TEXT, confirmed_commit TEXT);
 CREATE TABLE links(src TEXT, dst TEXT);
 CREATE TABLE note_sources(note TEXT, raw_id TEXT);
 CREATE VIRTUAL TABLE fts USING fts5(id UNINDEXED, title, body, tokenize='porter unicode61');
-PRAGMA user_version = 3;
+PRAGMA user_version = 4;
 """
-SCHEMA_VERSION = 3  # bump with the schema: an older `.index.db` is derived data and is rebuilt
+SCHEMA_VERSION = 4  # bump with the schema: an older `.index.db` is derived data and is rebuilt
 
 
 def _db(vault: Vault) -> Path:
@@ -48,7 +49,8 @@ def note_files(vault: Vault) -> list[Path]:
     out = []
     for p in sorted(vault.path.rglob("*.md")):
         rel = p.relative_to(vault.path)
-        if rel.parts[0] in _SKIP_DIRS or is_repo_log(rel.as_posix()):  # a repo's log.md is history, not a note
+        if rel.parts[0] in _SKIP_DIRS or is_repo_log(rel.as_posix()) or is_retired(rel.as_posix()):
+            # a repo's log.md is history, not a note; a retired note stays in git only
             continue
         out.append(p)
     return out
@@ -116,12 +118,13 @@ def rebuild(vault: Vault) -> None:
                 repos = [str(s) for s in (meta.get("repos") or [])] if isinstance(meta.get("repos"), list) else []
                 title = _title_of(body, rel)
                 con.execute(
-                    "INSERT INTO notes VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "INSERT INTO notes VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (nid, rel, title, str(meta.get("type") or "note"), json.dumps(repos), json.dumps(sources),
                      str(meta["verified"]) if meta.get("verified") else None,
                      str(meta["updated"]) if meta.get("updated") else None,
                      1 if meta.get("team") is True else 0, _summary(body), body, json.dumps(paths_of(meta)),
-                     str(meta.get("kind") or "").strip()),
+                     str(meta.get("kind") or "").strip(), str(meta.get("last_confirmed") or "")[:10],
+                     str(meta.get("confirmed_commit") or "")),
                 )
                 con.execute("INSERT INTO fts(id, title, body) VALUES(?,?,?)", (nid, title, body))
                 con.executemany("INSERT INTO note_sources VALUES(?,?)", [(nid, s) for s in sources])
@@ -179,7 +182,8 @@ def list_notes(vault: Vault, repo: str | None = None) -> list[BrainNote]:
             out.append(BrainNote(
                 id=r["id"], path=r["path"], title=r["title"], type=r["type"], kind=r["kind"] or "", repos=repos,
                 sources=json.loads(r["sources"]), verified=r["verified"], updated=r["updated"], team=bool(r["team"]),
-                summary=r["summary"], backlinks=n, orphan=False, stale=_is_stale(r["verified"]),
+                summary=r["summary"], last_confirmed=r["last_confirmed"] or None,
+                confirmed_commit=r["confirmed_commit"] or None, backlinks=n, orphan=False, stale=_is_stale(r["verified"]),
                 obsidian_url=vault.obsidian_url(r["path"]),
             ))
         return out

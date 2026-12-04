@@ -428,6 +428,22 @@ class BrainNoteUse(SQLModel, table=True):
     last_used: datetime | None = None  # the last step that opened, cited or inlined the note
 
 
+class BrainRecheck(SQLModel, table=True):
+    """A brain note waiting to be re-checked against the code (docs/brain.md §13). One open row (`done_at` empty) per
+    note: a later merge adds its files to it. Rows stay after the answer, so a note is queued once for a reason."""
+
+    __tablename__ = "brain_recheck"
+
+    id: int | None = Field(default=None, primary_key=True)
+    note_id: str = Field(index=True)  # vault-relative path without `.md`
+    reason: str = "paths"  # paths | evidence | command | no-evidence
+    pr: int | None = None  # the merged PR that queued it
+    files: str = "[]"  # JSON list: the files of the PR(s) that matched
+    queued_at: datetime = Field(default_factory=utcnow)
+    done_at: datetime | None = None
+    answer: str = ""  # confirmed | rewrite | retire
+
+
 #: tables of a repo's .mifal/mifal.db
 class EnvOccurrence(SQLModel, table=True):
     """One environment problem of a run (docs/repo-knowledge.md §6, "Repeated environment problems")."""
@@ -463,7 +479,7 @@ class EnvProblemTicket(SQLModel, table=True):
 
 REPO_TABLES = [
     Check.__table__, CheckRun.__table__, IssueRow.__table__, RunRow.__table__, SettingRow.__table__,
-    HandledReview.__table__, FollowUp.__table__, FindingRow.__table__, FlakyTest.__table__, BrainNoteUse.__table__,
+    HandledReview.__table__, FollowUp.__table__, FindingRow.__table__, FlakyTest.__table__, BrainNoteUse.__table__, BrainRecheck.__table__,
     EnvOccurrence.__table__, EnvProblemTicket.__table__, TestFileTime.__table__, TestCaseTime.__table__,
 ]
 #: tables of ~/.mifal/mifal.db (`settings` keys there: global_settings, last_repo)

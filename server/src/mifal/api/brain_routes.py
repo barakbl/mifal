@@ -8,7 +8,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from .. import brain, brain_index
+from .. import brain, brain_index, brain_recheck
 from ..hub import RepoContext
 from ..runtime import brain_usage, learning_gate, librarian
 from ..runtime.paths import RuntimePaths
@@ -17,6 +17,7 @@ from ..schemas import (
     BrainNote,
     BrainPending,
     BrainRemoveRequest,
+    BrainRetiredNote,
     BrainSearchHit,
     BrainView,
 )
@@ -53,8 +54,15 @@ def _with_use(ctx: RepoContext, notes: list[BrainNote]) -> list[BrainNote]:
     except Exception as exc:  # noqa: BLE001 - the list works without counters
         log.warning("could not read the brain counters: %s", exc)
         return notes
+    try:
+        queued = brain_recheck.open_note_ids(ctx.engine)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("could not read the re-check queue: %s", exc)
+        queued = set()
     out = []
     for n in notes:
+        if n.id in queued:
+            n = n.model_copy(update={"recheck_pending": True})
         u = use.get(n.id)
         if u is not None:
             n = n.model_copy(update={
@@ -115,6 +123,33 @@ async def search(request: Request, q: Annotated[str, Query(min_length=1, max_len
     if not (vault.path / ".git").exists():
         return []
     return await asyncio.to_thread(brain_index.search, vault, q, repo)
+
+
+@router.get("/retired")
+async def get_retired(request: Request) -> list[BrainRetiredNote]:
+    """The notes moved to `retired/` (docs/brain.md §13), newest first."""
+    ctx = ctx_of(request)
+    vault, repo = vault_of(ctx), repo_name(ctx)
+    if not repo or not (vault.path / ".git").exists():
+        return []
+    return await asyncio.to_thread(brain_recheck.list_retired, vault, repo)
+
+
+@router.post("/restore")
+async def restore_note(body: BrainRemoveRequest, request: Request) -> list[BrainRetiredNote]:
+    """Bring a retired note back to its folder and the index. Answers with the notes still retired."""
+    ctx = ctx_of(request)
+    vault, repo = vault_of(ctx), repo_name(ctx)
+    if not repo or not body.id.startswith(f"repos/{repo}/"):
+        raise ApiError(404, f"{body.id} is not a retired note of this repo", "not_found")
+    try:
+        await asyncio.to_thread(brain_recheck.restore, vault, body.id)
+    except brain.BrainNotFound as exc:
+        raise ApiError(404, str(exc), "not_found") from exc
+    except brain.BrainError as exc:
+        raise ApiError(409, str(exc), "restore_failed") from exc
+    _changed(ctx)
+    return await asyncio.to_thread(brain_recheck.list_retired, vault, repo)
 
 
 @router.post("/approve")

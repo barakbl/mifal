@@ -619,7 +619,11 @@ def _decide(
             return _mismatch(gh, engine, out, number, pr, verified or "", moved=True), False
         return out("error", str(exc)[:300]), False
     if project is not None:
-        _record_pr(project, engine, number, pr.model_copy(update={"state": "merged", "merged_at": now_iso()}), bus)
+        merged_pr = pr.model_copy(update={"state": "merged", "merged_at": now_iso()})
+        _record_pr(project, engine, number, merged_pr, bus)
+        from . import brain_recheck  # queue the brain notes this merge touches (docs/brain.md §13); never raises
+
+        brain_recheck.on_merged(project, engine, gh, merged_pr)
     done = out("merged", f"Merged with {rules.method}.")
     done.checks = accepted
     return done, True
