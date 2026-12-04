@@ -171,6 +171,9 @@ jobs:
     runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 25
     continue-on-error: true
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -188,7 +191,9 @@ jobs:
         run: uv sync --frozen
         working-directory: server
       - name: Run the changed tests repeatedly
-        run: env -u MIFAL_BIND_HOST python3 ../scripts/stability.py --runner "uv run pytest" --base "origin/${{ github.base_ref }}" --runs 10 --chaos-delay 0.3 --out ../stability.json
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: env -u MIFAL_BIND_HOST python3 ../scripts/stability.py --runner "uv run pytest" --base "origin/$BASE_REF" --runs 10 --chaos-delay 0.3 --out ../stability.json
         working-directory: server
       - name: Upload the stability report
         if: always()
@@ -198,6 +203,19 @@ jobs:
           path: stability.json
           if-no-files-found: ignore
           overwrite: true
+      - name: Comment on the PR when a changed test is not stable
+        # The job can outlive the required checks, so mifal may merge before it reads the report: the warning comes from
+        # here. A fork's token is read-only, so the step is skipped there.
+        if: always() && github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          uv run --frozen python -m mifal.stability ../stability.json "$HEAD_SHA" > ../stability-comment.md
+          if [ -s ../stability-comment.md ]; then gh pr comment "$PR" --body-file ../stability-comment.md; fi
+        working-directory: server
 
   web:
     name: web (${{ matrix.shard }})

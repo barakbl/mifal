@@ -92,3 +92,19 @@ def test_a_missing_or_clean_report_is_nothing() -> None:
     assert stability.parse(None) is None and stability.parse("nope") is None and stability.parse("[]") is None
     clean = stability.parse(json.dumps({"files": ["a"], "runs": 10, "failures": []}))
     assert clean is not None and not clean.unstable
+
+
+def test_main_prints_the_comment_only_for_an_unstable_report(tmp_path, capsys):
+    import json
+
+    bad = tmp_path / "bad.json"
+    bad.write_text(json.dumps({"runs": 10, "failures": [{"nodeid": "tests/t.py::test_x", "run": 2, "mode": "plain", "text": "a ``` b"}]}))
+    assert stability.main([str(bad), "abcdef1234"]) == 0
+    out = capsys.readouterr().out
+    assert "mifal:stability:abcdef1" in out and "tests/t.py::test_x" in out and "```\n" in out and "a ``` b" not in out
+
+    ok = tmp_path / "ok.json"
+    ok.write_text(json.dumps({"runs": 10, "failures": []}))
+    assert stability.main([str(ok), "abcdef1234"]) == 0
+    assert stability.main([str(tmp_path / "missing.json"), "abcdef1234"]) == 0
+    assert capsys.readouterr().out == ""

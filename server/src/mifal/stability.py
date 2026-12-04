@@ -6,7 +6,9 @@ No I/O."""
 from __future__ import annotations
 
 import json
+import sys
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from . import flaky
@@ -63,7 +65,7 @@ def comment_body(report: Report, head: str) -> str:
              + (f", and once with a random delay of up to {report.chaos_delay:g} s (`-p chaos`)." if report.chaos_delay else "."), ""]
     for tid, where in list(report.failures.items())[:TOP]:
         lines.append(f"- `{tid}`: failed in {len(where)} run{'s' if len(where) != 1 else ''} ({', '.join(where[:4])})")
-        text = report.text.get(tid, "").strip()
+        text = report.text.get(tid, "").replace("`", "'").strip()
         if text:
             lines += ["  <details><summary>first failure</summary>", "", "  ```", *("  " + ln for ln in text.splitlines()[-12:]),
                       "  ```", "  </details>"]
@@ -71,3 +73,24 @@ def comment_body(report: Report, head: str) -> str:
                   "usual causes and how to reproduce one (`-p chaos --chaos-delay 0.3`). This is a warning only: the merge is "
                   "not blocked."]
     return "\n".join(lines)
+
+
+def main(argv: list[str]) -> int:
+    """`python -m mifal.stability REPORT.json HEAD_SHA`: print the PR comment for the report (nothing when every changed
+    test was stable or the report is missing). The `stability` job posts it itself, so the warning does not depend on
+    mifal reading the artifact before the required checks conclude."""
+    if len(argv) != 2:
+        print("usage: python -m mifal.stability REPORT.json HEAD_SHA", file=sys.stderr)
+        return 2
+    try:
+        raw = Path(argv[0]).read_text(encoding="utf-8")
+    except OSError:
+        return 0
+    report = parse(raw)
+    if report is not None and report.unstable:
+        print(comment_body(report, argv[1]))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

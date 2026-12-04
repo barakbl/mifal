@@ -109,7 +109,7 @@ def test_a_retried_test_without_the_text_file_is_still_recorded(live, waits):
     assert flaky.occurrences(flaky.get(engine(live), TEST_RACE))[0]["excerpt"] == ""
 
 
-def test_a_changed_test_that_failed_the_stability_job_gets_one_comment_and_a_line_in_the_stage(live, waits):
+def test_a_changed_test_that_failed_the_stability_job_gets_a_line_in_the_stage(live, waits):
     import json
 
     pr = running(live, 73, 730)
@@ -121,8 +121,7 @@ def test_a_changed_test_that_failed_the_stability_job_gets_one_comment_and_a_lin
     green(live, pr)
     wait_for_stages(live)
 
-    comments = [c for c in fake(live).pr_comment_bodies(pr) if "mifal:stability:" in c]
-    assert len(comments) == 1 and "tests/test_new.py::test_racy" in comments[0] and "not stable" in comments[0]
+    assert not [c for c in fake(live).pr_comment_bodies(pr) if "mifal:stability:" in c]  # the job comments itself (ci.yml)
     assert stage_of(live, 73)["stability"] == {"tests": ["tests/test_new.py::test_racy"], "runs": 10}
     assert fake(live).get_pr(pr).state == "merged"  # a warning only
 

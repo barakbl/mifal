@@ -190,20 +190,15 @@ class CiRecovery:
             log.exception("merge: could not compare the test times of %s", head[:7])
 
     async def _stability(self, run_id: int, head: str) -> None:
-        """The stability job's report: a changed test that failed in any of its repeated runs. One comment per head and
-        `stage.stability` for the run page. A warning only; never raises."""
+        """The stability job's report: a changed test that failed in any of its repeated runs, as `stage.stability` for the
+        run page. The PR comment is posted by the job itself (ci.yml), because the job can outlive the required checks and
+        this scan runs once, when they conclude. A warning only; never raises."""
         try:
             raw = await asyncio.to_thread(self.hub.run_report, run_id, STABILITY_REPORT)
             report = stability.parse(raw)
             if report is None or not report.unstable:
                 return
             self.s.stability = stability.summary(report)
-            st = _state(self.engine, self.number, head)
-            if st.get("warned_stability"):
-                return
-            st["warned_stability"] = True
-            _save_state(self.engine, self.number, st)  # before the comment: a failed post is not retried into a duplicate
-            await self._comment(self.s.req.pr, stability.comment_body(report, head))
         except Exception:  # noqa: BLE001 - the stability warning never fails or blocks the stage
             log.exception("merge: could not read the stability report of %s", head[:7])
 
