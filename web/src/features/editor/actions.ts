@@ -3,6 +3,7 @@ import { useReactFlow } from '@xyflow/react'
 import { toast } from 'sonner'
 import type { NodeType, Position } from '@/lib/api/types'
 import { useEditorStoreApi } from './lib/context'
+import { suggestName } from './model/ids'
 import { useIsMobile, useReducedMotion } from './lib/hooks'
 import { useEditorUi } from './lib/ui-store'
 import {
@@ -58,6 +59,15 @@ export function useEditorActions() {
         const pos = freeSpot({ x: c.x - NODE_WIDTH / 2, y: c.y - nodeHeightFor(type) / 2 }, type)
         const id = st().addNode(type, pos)
         if (live.current.isMobile) ui().set({ inspectorOpen: true })
+        return id
+      },
+      /** Adds the GitHub CI check (#393): a check node of kind `ci`, which waits for the PR's checks. */
+      addCiNode(center?: Position): string | null {
+        const id = a.addNode('check', center)
+        if (id) {
+          const others = st().graph.nodes.filter((n) => n.id !== id).map((n) => n.name)
+          st().updateNode(id, { check_kind: 'ci', check_id: null, name: suggestName('GitHub CI', others) })
+        }
         return id
       },
       deleteSelection() {

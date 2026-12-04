@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
-  ClipboardPaste, Copy, CopyPlus, Cable, Trash2, LayoutDashboard, Maximize, MousePointer2,
+  ClipboardPaste, Copy, CopyPlus, Cable, GitPullRequestArrow, Trash2, LayoutDashboard, Maximize, MousePointer2,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useEditorActions } from '../actions'
@@ -93,6 +93,9 @@ export function CanvasContextMenu() {
         run: () => actions.addNode(t, flow),
         separatorBefore: t === 'start' || t === 'prod_verify',
       })
+      if (t === 'check') {
+        items.push({ label: 'Add GitHub CI', icon: GitPullRequestArrow, iconClass: m.text, run: () => actions.addCiNode(flow) })
+      }
     }
     items.push(
       { label: 'Paste', icon: ClipboardPaste, shortcut: `${MOD_LABEL}V`, run: () => void actions.paste(), separatorBefore: true },

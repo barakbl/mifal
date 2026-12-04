@@ -235,6 +235,41 @@ settings to deploy and smoke-test the merged commit; see `docs/prod.md` for the 
 **Pause all deploys** switch. The columns appear on a board once its mode is not Off. A new built-in node type breaks the
 fixed-list tests (the `dev` template now has 18 nodes). Existing workflows are not rewritten: add the node from the palette.
 
+## The GitHub CI node (`check_kind: ci`, issue #393)
+
+A check node of kind `ci` ("GitHub CI" in the editor's palette) makes the full GitHub CI part of the run. Since #390 the Run
+tests step runs only the tests near the change, so CI can find a failure the run did not see. The node:
+
+1. **Pushes** the branch (`--force-with-lease`) and opens the pull request **as a draft** when there is none (the same title
+   and body as Done; Done marks it ready for review and updates the body).
+2. **Waits** for the repo's `required_checks` (else the PR's checks) on the pushed commit, polling like the merge stage. The
+   step reads "Waiting for CI on `abc1234`: 3 of 8 done", and the board card "Waiting for CI, 3 of 8". It holds no CPU slot.
+3. **Green** is `pass`. **Red** reads the CI report (`server-junit`, else the failed jobs' log). When every failing test is
+   known flaky, or no test failed (setup, timeout, runner), the failed jobs run **once** per commit, and green after that is
+   `pass` (the flakes are recorded, source `pr`; see `flaky-tests.md`). Anything else is `fail`, with the failing tests and
+   their messages in the step's result, so the Coder gets them like a failed Run tests ("CI failed on `abc1234`: ...").
+4. A commit that arrives on the PR while it waits, or CI that does not start (or finish) within `wait_max_min`, is `fail`
+   with that reason.
+
+Settings: `wait_max_min` (minutes, default the board's `checks_max_wait_min` rule) and `rerun_flaky` (default on). Outcomes:
+`pass` and `fail`. The step counts toward the run's fix rounds through its `fail` edge (`max_retries`), like Run tests; when
+they run out the run fails.
+
+The `dev` workflow of a repo **with CI on pull requests** (a `.github/workflows` file that runs on `pull_request`) is:
+
+```
+Run tests --pass--> 5 reviews ------------> All reviews --pass--> Done
+     |                                          ^   |
+     +--pass--> GitHub CI --pass--------------+   +--fail--> Coder
+                    |
+                    +--fail--> Coder
+```
+
+CI runs next to the reviewers, and the join waits for it like for a reviewer. A repo without CI keeps today's graph.
+Existing repos get the node as a **new version** of their default workflow the first time mifal starts on them with CI
+(`profile.migrate_ci_node`; once, so a node a person removes stays removed; drafts and old versions are not touched).
+
+
 ## Join setting: keep approvals, one fix round (`lean_review_rounds`, issue #213)
 
 A join node has one setting, `lean_review_rounds` (default `true`, also for workflow files saved without it; the

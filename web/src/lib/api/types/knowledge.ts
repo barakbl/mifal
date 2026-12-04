@@ -4,7 +4,9 @@ import type { NodeType } from './workflow'
 // Phase 6: repo knowledge, verified checks, environment repair (docs/repo-knowledge.md)
 // =============================================================================================
 
-export type CheckKind = 'test' | 'lint' | 'typecheck' | 'build'
+/** 'ci' is the GitHub CI step (#393): it waits for GitHub's checks and has no command in the repo profile */
+export type CheckKind = 'test' | 'lint' | 'typecheck' | 'build' | 'ci'
+/** the kinds that run a command of the repo's profile */
 export const CHECK_KINDS: CheckKind[] = ['test', 'lint', 'typecheck', 'build']
 export type StepNodeType = NodeType | 'repair' | 'findings_check'
 /** synthetic target of setup (install) problems */

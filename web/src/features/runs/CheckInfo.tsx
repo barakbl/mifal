@@ -96,8 +96,37 @@ export function ReusedTests({ step }: { step: StepRecord }) {
   )
 }
 
+/** The GitHub CI step (#393): where it waits, whether the failed jobs were re-run, and the known flaky tests it saw. */
+function CiStepInfo({ step }: { step: StepRecord }) {
+  const [done = 0, total = 0] = step.ci_checks ?? []
+  const flaky = step.ci_flaky ?? []
+  return (
+    <div className="space-y-1.5" data-testid="check-info">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <CheckSourceChip step={step} />
+        {step.ci_reran && (
+          <span data-testid="ci-reran" className="inline-flex h-[18px] items-center rounded-full bg-status-warn/12 px-1.5 text-[10.5px] font-medium text-status-warn-text">
+            Re-ran the failed jobs
+          </span>
+        )}
+      </div>
+      {step.status === 'running' && (
+        <p data-testid="ci-waiting" className="rounded-md bg-muted/60 px-2.5 py-1.5 text-xs text-muted-foreground">
+          {total > 0 ? `Waiting for CI, ${done} of ${total}` : 'Waiting for CI to start'}
+        </p>
+      )}
+      {flaky.length > 0 && (
+        <p data-testid="ci-flaky" className="rounded-md bg-muted/60 px-2.5 py-1.5 text-xs text-muted-foreground">
+          Known flaky: <span className="font-mono">{flaky.join(', ')}</span>
+        </p>
+      )}
+    </div>
+  )
+}
+
 /** Block shown at the top of a check step's detail panel. */
 export function CheckStepInfo({ step, base }: { step: StepRecord; base: string | null }) {
+  if (step.check_kind === 'ci') return <CiStepInfo step={step} />
   const source = checkSourceText(step)
   if (!source && !step.failure_category && !step.baseline && step.status !== 'skipped' && !step.reused_tests?.length) return null
   return (

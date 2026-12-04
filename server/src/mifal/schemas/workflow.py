@@ -39,9 +39,10 @@ ROLE_OUTCOMES: dict[str, list[str]] = {
 
 
 #: phase 6 (docs/repo-knowledge.md): what a check node runs, by role
-CheckKind = Literal["test", "lint", "typecheck", "build"]
+CheckKind = Literal["test", "lint", "typecheck", "build", "ci"]
 
 
+#: the kinds that run a command of the repo's profile; `ci` waits for GitHub instead (#393)
 CHECK_KINDS: tuple[str, ...] = ("test", "lint", "typecheck", "build")
 
 
@@ -88,6 +89,10 @@ class CheckNode(_BaseNode):
     check_id: int | None = None
     #: phase 6: run the repo's check of this kind (profile → generic seed); wins over `check_id` when set
     check_kind: CheckKind | None = None
+    #: `ci` only (#393): minutes to wait for the checks; None = the board's `checks_max_wait_min`
+    wait_max_min: int | None = Field(None, ge=1, le=240)
+    #: `ci` only: re-run the failed jobs once when only known flaky tests (or no test) failed
+    rerun_flaky: bool = True
 
 
 class JoinNode(_BaseNode):

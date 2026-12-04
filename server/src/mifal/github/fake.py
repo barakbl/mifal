@@ -289,15 +289,24 @@ class FakeGitHub:
             matches = [p for p in self._state.prs if p.head == head]
             return max(matches, key=lambda p: p.number).model_copy() if matches else None
 
-    def create_pr(self, head: str, base: str, title: str, body: str) -> GhPr:
+    def create_pr(self, head: str, base: str, title: str, body: str, draft: bool = False) -> GhPr:
         with self._mutate(f"create_pr {head} -> {base}") as s:
             if any(p.head == head and p.state == "open" for p in s.prs):
                 raise GitHubError(f"GitHub returned HTTP 422 for POST pulls: a pull request for {head} already exists")
             number = self._next_number(s)
             pr = GhPr(number=number, url=self._url(s, "pull", number), state="open", head=head, base=base,
-                      title=title, body=body, head_sha=f"fake{number:04d}a", updated_at=self._pr_stamp())
+                      title=title, body=body, head_sha=f"fake{number:04d}a", updated_at=self._pr_stamp(), draft=draft)
             s.prs.append(pr)
             return pr.model_copy()
+
+    def mark_pr_ready(self, number: int) -> None:
+        with self._mutate(f"mark_pr_ready {number}") as s:
+            for p in s.prs:
+                if p.number == number:
+                    p.draft = False
+                    p.updated_at = self._pr_stamp()
+                    return
+            raise GitHubError(f"GitHub returned HTTP 404 for pull request #{number}: Not Found")
 
     def update_pr_base(self, number: int, base: str) -> None:
         with self._mutate(f"update_pr_base {number} -> {base}") as s:

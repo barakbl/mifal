@@ -99,6 +99,15 @@ the question names the known flaky tests. One rerun per check per run, the same 
 Local occurrences count towards the fix ticket (2 within 7 days), which opens at the next CI flake of that test. They
 never count towards the quarantine, which keeps needing two CI runs that failed both attempts.
 
+### The GitHub CI node's re-run (#393)
+
+The run's **GitHub CI** node reads a red CI like the merge stage does (`merge_ci.read_report`) and uses the same registry
+(`flaky.known_flaky`) and re-run limit (`merge_ci.RERUN_LIMIT`: once per head). When every failing test is known flaky, or no
+test failed, the failed jobs are re-run once, never while a check is still pending (GitHub's 403 "already running" is tried
+again on the next poll and is not counted). Green after the re-run is `pass` and the tests that failed first are recorded
+with `source: "pr"`; still red is `fail` and goes to the Coder. The node's `rerun_flaky` setting turns the re-run off.
+
+
 ### Fix tickets
 
 When a test flakes **2 or more times within 7 days** and has no open fix ticket, mifal opens "Fix flaky test `<id>`": the

@@ -315,6 +315,12 @@ def _row_risk(row: RunRow) -> Risk | None:
         return None
 
 
+def _ci_line(step: StepRecord) -> str:
+    done, total = (step.ci_checks + [0, 0])[:2]
+    text = f"Waiting for CI, {done} of {total}" if total else "Waiting for CI to start"
+    return text + (" · re-ran the failed jobs" if step.ci_reran else "")
+
+
 def _card_run(
     row: RunRow, record: RunRecord | None, column: BoardColumn | None, graph: WorkflowGraph | None
 ) -> CardRun:
@@ -340,6 +346,7 @@ def _card_run(
         waited_ms=record.waited_ms,
         cost_usd=record.cost_usd,
         attempt_label=attempt,
+        ci=next((_ci_line(s) for s in current_steps if s.check_kind == "ci" and s.status == "running"), None),
         branches=_branches(record, column, graph) if column is not None and column.kind == "group" else [],
         error=record.error,
         pr=record.pr,

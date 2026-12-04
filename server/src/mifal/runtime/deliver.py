@@ -379,8 +379,51 @@ async def _score_diff(env: DeliverEnv, record: RunRecord, worktree: Path, head: 
     env.emit("info", f"Diff risk {record.risk_diff.level} ({rules.mode})", level=record.risk_diff.level)
 
 
-async def deliver(env: DeliverEnv, record: RunRecord, issue_title: str) -> Delivered:
-    """Raises RunFailure (`no_changes`, `git_error`, `github_error`)."""
+def note_replaced(env: DeliverEnv, record: RunRecord, number: int, previous: str, head: str) -> None:
+    """The push replaced the PR's head with a commit that does not build on it: never merged on risk alone."""
+    kept = record.replaced.ref if record.replaced is not None and record.replaced.old_head == previous else None
+    record.replaced = ReplacedPr(pr=number, old_head=previous, new_head=head, ref=kept)
+    env.emit(
+        "warning", f"PR #{number} was replaced by run {record.seq}: its head {previous[:7]} is not in "
+        f"the new head {head[:7]}", pr=number,
+    )
+
+
+async def push_branch(env: DeliverEnv, worktree: Path, branch: str) -> tuple[str | None, str]:
+    """Push the worktree's branch (force with lease). Returns (the remote head it may replace, the pushed commit).
+    Shared by Done and the `ci` step. Raises RunFailure."""
+    assert env.git is not None
+    git = env.git
+    previous: str | None = None  # None: the branch is new
+    try:
+        await _call(git.fetch, branch)
+        previous = await _call(git.rev_parse, f"origin/{branch}")
+    except RunFailure:
+        previous = None
+    await _call(git.push, worktree, branch, True)
+    env.emit("git.push", f"Pushed {branch}", branch=branch)
+    head = await _call(git.rev_parse, "HEAD", worktree)
+    env.emit("info", f"Verified commit {head[:7]}", sha=head)
+    return previous, head
+
+
+async def open_pr(env: DeliverEnv, record: RunRecord, issue_title: str, branch: str, draft: bool = False) -> Delivered:
+    """Open the run's PR (the title and body are the same for a draft and for Done). Raises RunFailure."""
+    assert env.github is not None and record.issue is not None and record.base_branch is not None
+    n = record.issue.number
+    # stacked umbrellas: `base_branch` is the blocker's branch, so the PR opens on top of the blocker's PR
+    body = pr_body(env, record, record.stack_pr if record.stack_on is not None else None)
+    if draft:
+        created = await _call(env.github.create_pr, branch, record.base_branch, f"{issue_title} (#{n})", body, True)
+    else:
+        created = await _call(env.github.create_pr, branch, record.base_branch, f"{issue_title} (#{n})", body)
+    env.emit("pr.opened", f"Opened {'draft ' if draft else ''}PR #{created.number}", pr=created.number, url=created.url)
+    return Delivered(PrRef(number=created.number, url=created.url), f"opened PR #{created.number}", "")
+
+
+async def deliver(env: DeliverEnv, record: RunRecord, issue_title: str, pushed_head: str | None = None) -> Delivered:
+    """Raises RunFailure (`no_changes`, `git_error`, `github_error`). `pushed_head`: the commit a passed `ci` step already
+    pushed; when HEAD is still that commit nothing is pushed and the draft PR is marked ready."""
     if env.git is None or env.github is None:
         raise RunFailure("git_error" if env.git is None else "github_error", "Cannot deliver without a git repository and a GitHub repo")
     git, gh = env.git, env.github
@@ -395,16 +438,13 @@ async def deliver(env: DeliverEnv, record: RunRecord, issue_title: str) -> Deliv
         env.emit("git.commit", f"Committed leftover changes {sha[:7]}", sha=sha)
     if not await _call(git.has_diff, worktree, record.base_sha):
         raise RunFailure("no_changes", f"The branch has no changes compared to {record.base_branch}")
+    head_now = await _call(git.rev_parse, "HEAD", worktree)
     previous: str | None = None  # the remote head this push may replace (None: the branch is new)
-    try:
-        await _call(git.fetch, branch)
-        previous = await _call(git.rev_parse, f"origin/{branch}")
-    except RunFailure:
-        previous = None
-    await _call(git.push, worktree, branch, True)
-    env.emit("git.push", f"Pushed {branch}", branch=branch)
-    head = await _call(git.rev_parse, "HEAD", worktree)
-    env.emit("info", f"Verified commit {head[:7]}", sha=head)
+    if pushed_head is not None and pushed_head == head_now and record.kind != "feedback":
+        head = head_now  # the `ci` step pushed this very commit (#393): nothing to push again
+        env.emit("info", f"Commit {head[:7]} is already pushed and checked by CI")
+    else:
+        previous, head = await push_branch(env, worktree, branch)
 
     if record.kind == "feedback" and not (record.feedback is not None and record.feedback.kind == "verify"):
         # (a Prod verify fix run is not a reply: the PR it fixes is merged, so it opens a new one)
@@ -420,6 +460,18 @@ async def deliver(env: DeliverEnv, record: RunRecord, issue_title: str) -> Deliv
     existing = await _call(gh.find_pr, branch)
     if existing is not None and existing.state == "open":
         env.emit("info", f"Reusing open PR #{existing.number}")
+        if existing.draft:  # opened by the `ci` step: ready for review now, with the body of the finished run
+            try:
+                await _call(gh.mark_pr_ready, existing.number)
+                env.emit("info", f"Marked PR #{existing.number} ready for review", pr=existing.number)
+            except RunFailure as exc:  # CI passed: the PR stays a draft for a person to mark ready
+                env.emit("warning", f"Could not mark PR #{existing.number} ready for review (it stays a draft): {exc}")
+            fresh = pr_body(env, record, record.stack_pr if record.stack_on is not None else None)
+            try:
+                await _call(gh.update_pr_body, existing.number, fresh)
+                existing = existing.model_copy(update={"body": fresh})
+            except RunFailure as exc:
+                env.emit("warning", f"Could not update the body of PR #{existing.number}: {exc}")
         if record.where_to_look is not None:
             # a later round may change the lists: only the marked block is replaced, the person's edits stay
             body = replace_block(existing.body, render_markdown(record.where_to_look))
@@ -429,19 +481,10 @@ async def deliver(env: DeliverEnv, record: RunRecord, issue_title: str) -> Deliv
                 except RunFailure as exc:
                     env.emit("warning", f"Could not refresh the Where to look block of PR #{existing.number}: {exc}")
         if previous is not None and previous != head and not await _call(git.is_ancestor, previous, head, worktree):
-            # the push replaced the PR's head with a commit that does not build on it: never merged on risk alone
-            kept = record.replaced.ref if record.replaced is not None and record.replaced.old_head == previous else None
-            record.replaced = ReplacedPr(pr=existing.number, old_head=previous, new_head=head, ref=kept)
-            env.emit(
-                "warning", f"PR #{existing.number} was replaced by run {record.seq}: its head {previous[:7]} is not in "
-                f"the new head {head[:7]}", pr=existing.number,
-            )
+            note_replaced(env, record, existing.number, previous, head)
         return Delivered(PrRef(number=existing.number, url=existing.url), f"updated PR #{existing.number}", head)
-    # stacked umbrellas: `base_branch` is the blocker's branch, so the PR opens on top of the blocker's PR
-    created = await _call(gh.create_pr, branch, record.base_branch, f"{issue_title} (#{n})",
-                          pr_body(env, record, record.stack_pr if record.stack_on is not None else None))
-    env.emit("pr.opened", f"Opened PR #{created.number}", pr=created.number, url=created.url)
-    return Delivered(PrRef(number=created.number, url=created.url), f"opened PR #{created.number}", head)
+    created = await open_pr(env, record, issue_title, branch)
+    return Delivered(created.pr, created.summary, head)
 
 
 COMMENT_LIMIT = 60_000

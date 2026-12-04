@@ -88,6 +88,11 @@ export interface StepRecord {
   check_path: string | null
   /** phase 6 */
   check_kind?: CheckKind | null
+  /** #393 GitHub CI step: the pushed commit and the PR head GitHub reported; [checks done, total]; re-ran; known flaky failures */
+  ci_heads?: string[]
+  ci_checks?: number[]
+  ci_reran?: boolean
+  ci_flaky?: string[]
   check_source?: CheckSource | null
   failure_category?: StepFailureCategory | null
   baseline?: BaselineRef | null

@@ -624,6 +624,34 @@ def _replaced_head(project: Project, engine: Engine, number: int, run_seq: int) 
         return None
 
 
+def ci_passed_on(project: Project, engine: Engine, number: int, run_seq: int, head: str) -> bool:
+    """The run's latest `ci` step passed on this PR head (#393): its checks were green when the run went on to Done."""
+    try:
+        steps = [x for x in RunIndex(project, engine).load(str(number), run_seq).steps if x.check_kind == "ci"]
+    except (OSError, ValueError) as exc:
+        log.warning("merge: could not read the CI step of #%s run %s: %s", number, run_seq, exc)
+        return False
+    last = max(steps, key=lambda x: x.index, default=None)
+    return last is not None and last.outcome == "pass" and head in last.ci_heads
+
+
+def _rerunning_after_ci(
+    hub: GitHub, project: Project, engine: Engine, number: int, pr: int, run_seq: int, outcome: MergeOutcome,
+) -> MergeOutcome:
+    """A head whose `ci` step passed is never "Checks not passing" while its checks are being re-run (#393): a red
+    check that is still pending again is waiting, not failing. A head that is simply red keeps today's outcome."""
+    if outcome.outcome != "checks":
+        return outcome
+    head = hub.get_pr(pr).head_sha
+    if not head or not ci_passed_on(project, engine, number, run_seq, head):
+        return outcome
+    running = [c for c in counted(hub.list_checks(head)) if c.state == "pending"]
+    if not running:
+        return outcome
+    return MergeOutcome(number=number, pr=pr, outcome="pending",
+                        detail=f"Waiting for CI: {_names(running)} {'is' if len(running) == 1 else 'are'} running again.")
+
+
 def _verified_sha(project: Project, engine: Engine, number: int, run_seq: int) -> str | None:
     """The commit the run delivered (its checks and reviews ran on it), or None for a run from before it was stored."""
     try:
@@ -896,6 +924,8 @@ def run(
                 else:
                     outcome, _ = _decide(hub, engine, rules, card.number, card_run.pr.number, card_run.seq, level,
                                          card.author, project, bus, stage=True, seen=seen)
+                    if outcome is not None and outcome.outcome == "checks":
+                        outcome = _rerunning_after_ci(hub, project, engine, card.number, card_run.pr.number, card_run.seq, outcome)
                     if only is not None and outcome is not None and outcome.outcome == "checks":
                         outcome = _retry_red_ci(hub, engine, rules, card.number, card_run.pr.number, outcome)
             except GitHubError as exc:

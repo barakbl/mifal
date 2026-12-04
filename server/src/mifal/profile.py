@@ -48,6 +48,8 @@ OLD_SEED_HASHES: dict[str, set[str]] = {
 }
 KINDS: tuple[str, ...] = ("test", "lint", "typecheck", "build")
 REBIND_NOTE = "Checks follow the repo profile"
+CI_NODE_MARKER = "ci-node"  # .mifal/.migrations/ci-node (#393): the GitHub CI step was added once; a removed one stays removed
+CI_NODE_NOTE = "Added the GitHub CI step"
 
 log = logging.getLogger("mifal.profile")
 
@@ -418,4 +420,56 @@ def migrate_phase6(project: Project, store: WorkflowStore, engine: Engine) -> li
     marker.parent.mkdir(parents=True, exist_ok=True)
     atomic_write(marker.parent / ".gitignore", "*\n")
     atomic_write(marker, utc_now_iso() + "\n")
+    return notes
+
+
+def has_pr_ci(root: Path) -> bool:
+    """The repo has a GitHub workflow file that runs on `pull_request` (one place for the rule: the `ci` step of the dev
+    workflow, the seeded default workflow and `RunExecutor._ci_covers_tests` all ask it)."""
+    wf_dir = root / ".github" / "workflows"
+    if not wf_dir.is_dir():
+        return False
+    for f in sorted((*wf_dir.glob("*.yml"), *wf_dir.glob("*.yaml"))):
+        try:
+            if "pull_request" in f.read_text(encoding="utf-8", errors="replace"):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def migrate_ci_node(project: Project, store: WorkflowStore) -> list[str]:
+    """A repo with CI on pull requests gets the "GitHub CI" step in its dev workflows as a new version (#393). Only a
+    graph with the dev template's shape changes (`templates.add_ci_node`); drafts and old versions stay as they are. Runs
+    until a workflow was changed, then never again (a person who removes the step keeps it removed)."""
+    marker = project.mifal_dir / ".migrations" / CI_NODE_MARKER
+    if marker.exists() or not has_pr_ci(project.root):
+        return []
+    from .templates import add_ci_node
+
+    notes: list[str] = []
+    for wf_id in store.ids():
+        try:
+            meta = store.meta(wf_id)
+            base = store.active(wf_id) if meta.active_version else None
+            base = base or store.latest(wf_id)
+            if base is None:
+                continue
+            graph = add_ci_node(base.graph)
+            if graph is None:
+                continue
+            draft = store.draft(wf_id)
+            new = store.publish(wf_id, graph, note=CI_NODE_NOTE)  # publishing clears the editor draft: keep it
+            if draft is not None:
+                store.put_draft(wf_id, draft[0])
+            was_active = meta.active_version == base.version
+            if was_active:
+                store.set_active(wf_id, new.version)
+            notes.append(f"{meta.name}: v{new.version} {'(active) ' if was_active else ''}waits for GitHub CI before Done")
+        except Exception as exc:  # noqa: BLE001 - one broken workflow must not block the others
+            log.warning("ci node migration: could not change %s: %s", wf_id, exc)
+    if notes:
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(marker.parent / ".gitignore", "*\n")
+        atomic_write(marker, utc_now_iso() + "\n")
     return notes

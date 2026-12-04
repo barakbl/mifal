@@ -73,6 +73,8 @@ export interface CardRun {
   duration_ms: number | null
   cost_usd: number
   attempt_label: string | null
+  /** #393: "Waiting for CI, 3 of 8" while a GitHub CI step runs */
+  ci?: string | null
   branches: BranchStatus[]
   error: RunError | null
   pr: PrRef | null

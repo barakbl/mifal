@@ -378,6 +378,14 @@ reads the JUnit report of the run (artifact `server-junit`) and falls back to th
 - Flakes are recorded whatever the outcome, green runs included ("Retried and passed (recorded as flaky)" on the Checks
   step).
 
+### What the GitHub CI node leaves to the stage
+
+A run that has a GitHub CI node enters the line with its checks already green (docs/ci.md, "CI is part of the run"). The
+stage still has its own CI recovery, for CI that turns red after **its** rebase (main moved). The merge manager follows one
+extra rule: a card whose last run's CI step passed on the PR head is not shown as "Checks not passing" while that head's
+checks are being run again (a re-run); a head that is simply red keeps the outcome it has today.
+
+
 ## Red main: merging pauses
 
 CI also runs on every push to `main` (`docs/ci.md`). mifal reads the checks on the head commit of the base branch (the

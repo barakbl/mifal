@@ -45,6 +45,7 @@ class CardRun(BaseModel):
     duration_ms: int | None = None
     cost_usd: float = 0.0
     attempt_label: str | None = None  # "try 2/3"
+    ci: str | None = None  # #393: "Waiting for CI, 3 of 8" while a GitHub CI step runs
     branches: list[BranchStatus] = Field(default_factory=list)
     error: RunError | None = None
     pr: PrRef | None = None

@@ -157,6 +157,7 @@ class GhCliGitHub:
             body=d.get("body") or "",
             mergeable=d.get("mergeable"),
             mergeable_state=d.get("mergeable_state") or "",
+            draft=bool(d.get("draft")),
         )
 
     # ------------------------------------------------------------------ GitHub protocol
@@ -291,9 +292,22 @@ class GhCliGitHub:
         prs.sort(key=lambda d: (d.get("created_at") or "", d["number"]), reverse=True)
         return self._pr(prs[0])
 
-    def create_pr(self, head: str, base: str, title: str, body: str) -> GhPr:
-        data = self._run("POST", self._repo_path("pulls"), {"head": head, "base": base, "title": title, "body": body})
+    def create_pr(self, head: str, base: str, title: str, body: str, draft: bool = False) -> GhPr:
+        payload: dict[str, Any] = {"head": head, "base": base, "title": title, "body": body}
+        if draft:
+            payload["draft"] = True
+        data = self._run("POST", self._repo_path("pulls"), payload)
         return self._pr(data)
+
+    def mark_pr_ready(self, number: int) -> None:
+        # the REST API cannot undraft a PR: GraphQL's markPullRequestReadyForReview takes the PR's node id
+        node_id = (self._get(self._repo_path(f"pulls/{number}")) or {}).get("node_id")
+        if not node_id:
+            raise GitHubError(f"GitHub did not return the node id of pull request #{number}")
+        query = "mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { id } } }"
+        out = self._run("POST", "graphql", {"query": query, "variables": {"id": node_id}})
+        if isinstance(out, dict) and out.get("errors"):  # GraphQL answers 200 with an `errors` list
+            raise GitHubError(f"GitHub refused to mark pull request #{number} ready: {out['errors']}")
 
     def get_pr(self, number: int) -> GhPr:
         return self._pr(self._get(self._repo_path(f"pulls/{number}")))

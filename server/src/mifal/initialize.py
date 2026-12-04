@@ -17,7 +17,8 @@ from .checks import scan_checks
 from .config import Project
 from .db import create_tables, make_engine
 from .schemas import WorkflowMeta
-from .templates import ensure_template_files, load_template
+from .profile import has_pr_ci
+from .templates import add_ci_node, ensure_template_files, load_template
 from .util import atomic_write, iso
 from .workflows import WorkflowStore
 
@@ -92,6 +93,8 @@ def seed_repo(project: Project) -> list[str]:
         if not store.exists("default") and not store.ids():
             template = load_template("dev", ids)
             assert template is not None
+            if has_pr_ci(project.root):  # #393: a repo with CI on pull requests waits for it before Done
+                template = add_ci_node(template) or template
             meta = WorkflowMeta(
                 id="default", name="Development", description="Plan, code, check and review GitHub issues",
                 type="dev", created_at=iso(datetime.now(timezone.utc)),

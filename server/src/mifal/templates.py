@@ -11,7 +11,7 @@ from mifal import yamlio
 
 from .agents import InvalidAgentFile, safe_agent_path
 from .config import Project
-from .schemas import WorkflowGraph, WorkflowTemplateInfo
+from .schemas import CheckNode, Position, WorkflowEdge, WorkflowGraph, WorkflowTemplateInfo
 
 _ROOT = ("seeds", "templates")
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
@@ -119,3 +119,35 @@ def ensure_template_files(project: Project, graph: WorkflowGraph) -> list[str]:
         dest.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
         written.append(name)
     return written
+
+
+CI_NODE_ID = "n_ci"
+
+
+def add_ci_node(graph: WorkflowGraph) -> WorkflowGraph | None:
+    """The graph with the "GitHub CI" step of the dev template (#393): Run tests --pass--> GitHub CI (next to the
+    reviewers), --pass--> the join, --fail--> the Coder. None when nothing changes: the graph has a CI step already, or
+    it does not have the dev template's `n_tests`, `n_join` and `n_code` (a hand-made graph is left alone)."""
+    ids = {n.id: n for n in graph.nodes}
+    if any(isinstance(n, CheckNode) and n.check_kind == "ci" for n in graph.nodes) or CI_NODE_ID in ids:
+        return None
+    tests, join, code = ids.get("n_tests"), ids.get("n_join"), ids.get("n_code")
+    if not (isinstance(tests, CheckNode) and join is not None and join.type == "join" and code is not None):
+        return None
+    if not any(e.source == "n_tests" and e.outcome == "pass" and e.target != "n_join" for e in graph.edges):
+        return None  # no reviewers fan out from Run tests: nothing to run next to
+    below = max((n.position.y for n in graph.nodes if n.type == "agent" and n.position.x == tests.position.x + 448), default=None)
+    y = (below + 192) if below is not None else tests.position.y + 880
+    out = graph.model_copy(deep=True)
+    out.nodes.append(CheckNode(
+        id=CI_NODE_ID, type="check", name="GitHub CI", position=Position(x=tests.position.x + 448, y=y), check_kind="ci",
+    ))
+    taken = {e.id for e in out.edges}
+    for edge_id, src, dst, outcome, label, retries in (
+        ("e_tests_ci", "n_tests", CI_NODE_ID, "pass", None, None),
+        ("e_ci_join", CI_NODE_ID, "n_join", "pass", None, None),
+        ("e_ci_code", CI_NODE_ID, "n_code", "fail", "mifal:fixing", 3),
+    ):
+        if edge_id not in taken:
+            out.edges.append(WorkflowEdge(id=edge_id, source=src, target=dst, outcome=outcome, label=label, max_retries=retries))
+    return out

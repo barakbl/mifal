@@ -93,6 +93,72 @@ def is_mapped(test_id: str, selected: list[str]) -> bool:
     return any(s == fp or s.endswith("/" + fp) or fp.endswith("/" + s) for s in selected)
 
 
+@dataclass
+class ReportRead:
+    scan: CiScan
+    failed_now: dict[str, int] = field(default_factory=dict)  # test id -> attempts, the ones that failed even after the retry
+    flakes: list[tuple[str, str, bool]] = field(default_factory=list)  # (test id, source, both attempts failed)
+    excerpts: dict[str, str] = field(default_factory=dict)
+    report: str | None = None
+    retried: dict[str, str] = field(default_factory=dict)  # test id -> failure text of its retried attempt
+    unreadable: bool = False  # GitHub could not be read (set by callers that catch the error)
+
+
+async def read_report(hub: Any, head: str, prior_failed: dict[str, Any] | None = None) -> ReportRead:
+    """Read the CI run of `head`: the failing tests (the JUnit report; the failed jobs' log when there is none), the tests
+    that failed and then passed, and an excerpt. Shared by the merge stage's `CiRecovery.scan` and the `ci` step of a run
+    (#393). `prior_failed`: the tests that failed on this head before (one that passes now is a rerun's flake).
+    Raises `GitHubError` when GitHub cannot be read."""
+    prior = prior_failed or {}
+    scan = CiScan()
+    checks = mm.counted(await asyncio.to_thread(hub.list_checks, head))
+    scan.run_id, scan.run_url = run_id_of(checks)
+    scan.job = ", ".join(c.name for c in checks if c.state == "failure")
+    out = ReportRead(scan)
+    if scan.run_id is None:
+        return out
+    report = await asyncio.to_thread(hub.run_report, scan.run_id, TEST_REPORT)
+    out.report = report
+    text = ""
+    results = None
+    if report is not None:
+        try:
+            results = junit.parse_junit(report)
+        except ValueError as exc:
+            log.warning("merge: the JUnit report of run %s is unreadable: %s", scan.run_id, exc)
+    if results is not None and any(r.flaky for r in results):
+        try:
+            out.retried = junit.parse_rerun_text(await asyncio.to_thread(hub.run_report, scan.run_id, RERUN_TEXT))
+        except Exception:  # noqa: BLE001 - the text is a bonus: a flake is recorded without it
+            log.exception("merge: could not read the retried-attempt text of run %s", scan.run_id)
+    if results is not None:
+        scan.source = "junit"
+        for r in results:
+            if r.failed:
+                out.failed_now[r.nodeid] = r.attempts
+            elif r.nodeid in prior:  # failed on this commit before, passes now: a rerun of the same head
+                out.flakes.append((r.nodeid, "rerun", int(prior[r.nodeid]) >= 2))
+            elif r.flaky:
+                out.flakes.append((r.nodeid, "retry", False))
+        if out.failed_now:
+            text = junit.failure_text(report or "", list(out.failed_now))
+            out.excerpts = {t: junit.excerpt(junit.failure_text(report or "", [t]), 600) for t in out.failed_now}
+    elif scan.job:  # no usable report: the failed jobs' log says which tests failed
+        log_text = await asyncio.to_thread(hub.failed_job_log, scan.run_id)
+        ids = junit.parse_log(log_text)
+        if ids:
+            scan.source, text = "log", log_text
+            out.failed_now = {i: 2 if "::" in i else 1 for i in ids}  # a pytest `FAILED` line is after the retry
+    scan.failed = list(out.failed_now)
+    retry_flakes = [f for f in out.flakes if f[1] == "retry"]
+    if flaky.overloaded(len(retry_flakes)):  # an overloaded run: one event, no flake per test (#383)
+        log.warning("merge: overloaded run %s: %d tests retried; no flake recorded for them", scan.run_id, len(retry_flakes))
+        out.flakes = [f for f in out.flakes if f[1] != "retry"]
+    scan.flaked = [f[0] for f in out.flakes]
+    scan.excerpt = junit.excerpt(text) if text else ""
+    return out
+
+
 class CiRecovery:
     def __init__(self, stage: "MergeStage") -> None:
         self.s = stage
@@ -106,53 +172,13 @@ class CiRecovery:
         """Read the run of `head`, record its flakes (and quarantine results). Never raises: a missing report is `none`."""
         scan = CiScan()
         try:
-            checks = mm.counted(await asyncio.to_thread(self.hub.list_checks, head))
-            scan.run_id, scan.run_url = run_id_of(checks)
-            scan.job = ", ".join(c.name for c in checks if c.state == "failure")
+            st = _state(self.engine, self.number, head)
+            read = await read_report(self.hub, head, st["failed"])
+            scan, failed_now, flakes, report, retried = read.scan, read.failed_now, read.flakes, read.report, read.retried
+            if read.excerpts:
+                st["excerpts"] = read.excerpts
             if scan.run_id is None:
                 return scan
-            report = await asyncio.to_thread(self.hub.run_report, scan.run_id, TEST_REPORT)
-            st = _state(self.engine, self.number, head)
-            failed_now: dict[str, int] = {}
-            flakes: list[tuple[str, str, bool]] = []  # (test id, source, both attempts failed)
-            text = ""
-            results = None
-            if report is not None:
-                try:
-                    results = junit.parse_junit(report)
-                except ValueError as exc:
-                    log.warning("merge: the JUnit report of run %s is unreadable: %s", scan.run_id, exc)
-            retried: dict[str, str] = {}
-            if results is not None and any(r.flaky for r in results):
-                try:
-                    retried = junit.parse_rerun_text(await asyncio.to_thread(self.hub.run_report, scan.run_id, RERUN_TEXT))
-                except Exception:  # noqa: BLE001 - the text is a bonus: a flake is recorded without it
-                    log.exception("merge: could not read the retried-attempt text of run %s", scan.run_id)
-            if results is not None:
-                scan.source = "junit"
-                for r in results:
-                    if r.failed:
-                        failed_now[r.nodeid] = r.attempts
-                    elif r.nodeid in st["failed"]:  # failed on this commit before, passes now: a rerun of the same head
-                        flakes.append((r.nodeid, "rerun", int(st["failed"][r.nodeid]) >= 2))
-                    elif r.flaky:
-                        flakes.append((r.nodeid, "retry", False))
-                if failed_now:
-                    text = junit.failure_text(report or "", list(failed_now))
-                    st["excerpts"] = {t: junit.excerpt(junit.failure_text(report or "", [t]), 600) for t in failed_now}
-            elif scan.job:  # no usable report: the failed jobs' log says which tests failed
-                log_text = await asyncio.to_thread(self.hub.failed_job_log, scan.run_id)
-                ids = junit.parse_log(log_text)
-                if ids:
-                    scan.source, text = "log", log_text
-                    failed_now = {i: 2 if "::" in i else 1 for i in ids}  # a pytest `FAILED` line is after the retry
-            scan.failed = list(failed_now)
-            retry_flakes = [f for f in flakes if f[1] == "retry"]
-            if flaky.overloaded(len(retry_flakes)):  # an overloaded run: one event, no flake per test (#383)
-                log.warning("merge: overloaded run %s: %d tests retried; no flake recorded for them", scan.run_id, len(retry_flakes))
-                flakes = [f for f in flakes if f[1] != "retry"]
-            scan.flaked = [f[0] for f in flakes]
-            scan.excerpt = junit.excerpt(text) if text else ""
             if scan.source != "none":  # a missing report must not erase what failed on this head before
                 st["failed"] = failed_now
             _save_state(self.engine, self.number, st)

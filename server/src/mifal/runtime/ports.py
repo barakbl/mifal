@@ -120,6 +120,8 @@ class GhPr(BaseModel):
     body: str = ""
     #: the commit the PR's branch points at (a review mark is tied to it)
     head_sha: str = ""
+    #: a draft PR (the `ci` step opens it so; Done marks it ready)
+    draft: bool = False
     #: GitHub's `updated_at`; it changes when the PR gets a review, comment or push ("" = the adapter does not say)
     updated_at: str = ""
     #: only set by `get_pr`: None = GitHub is still computing it
@@ -238,7 +240,11 @@ class GitHub(Protocol):
         """Most recent PR (any state) whose head branch is `head`."""
         ...
 
-    def create_pr(self, head: str, base: str, title: str, body: str) -> GhPr: ...
+    def create_pr(self, head: str, base: str, title: str, body: str, draft: bool = False) -> GhPr: ...
+
+    def mark_pr_ready(self, number: int) -> None:
+        """Take a draft PR out of draft (the Done step after the `ci` step opened it as a draft, #393)."""
+        ...
 
     def list_prs(self, head_prefix: str = "mifal/issue-", state: str = "all", limit: int = 100) -> list[GhPr]: ...
 

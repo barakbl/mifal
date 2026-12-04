@@ -77,6 +77,10 @@ export interface CheckNode extends BaseNode {
   check_id: number | null
   /** phase 6: run the repo's check of this kind (profile → generic seed); wins over check_id when set */
   check_kind?: CheckKind | null
+  /** GitHub CI only (#393): minutes to wait for the checks; null/absent = the board's `checks_max_wait_min` */
+  wait_max_min?: number | null
+  /** GitHub CI only: re-run the failed jobs once when only known flaky tests (or no test) failed (absent = on) */
+  rerun_flaky?: boolean
 }
 /** Waits for every incoming branch. pass = all approved, fail = any requested changes. */
 export interface JoinNode extends BaseNode {
