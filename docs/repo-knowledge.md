@@ -210,6 +210,9 @@ the whole suite, as before) or `near_change`. GitHub CI runs the full suite befo
   command>, tests, quarantined)`. A part of the command with no selected tests does not run (no `web/` change: no `npm
   test`; a `web/`-only change: no pytest). An explicit `MIFAL_TEST_CMD` in the repo env wins. Nothing in `.mifal/checks/`
   changes.
+- **Big output:** the seed and generated scripts keep only the last 20,000 bytes of the output and hand it to python3 in a
+  file, not as an argument (a few MB made python3 fail with "Argument list too long"). For an old script that still does,
+  the runner's message names that cause and the result is `code`, never `environment`.
 - **Everything runs instead** (the step says "Ran everything: <reason>") when: a file changed that affects every test
   (`conftest.py`, a non-test file under `tests/`, `test/` or `__tests__/`, a lockfile, `pyproject.toml`, `package.json`,
   `setup.cfg`, `pytest.ini`, `tox.ini`, vite/vitest/jest/tsconfig config, anything under `.github/`); the repo has no
