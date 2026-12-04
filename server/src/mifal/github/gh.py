@@ -39,6 +39,19 @@ def _login(user: Any) -> str | None:
     return user.get("login") if isinstance(user, dict) else None
 
 
+#: GitHub's `author_association` values of people who may steer mifal: the repo owner, org members and collaborators.
+#: Comments and reviews by anyone else (on a public repo, any GitHub user) are dropped as they are read, so they never
+#: reach an agent's prompt, answer a waiting run, count as a node claim or start a feedback run (docs/workflows.md §Who can steer mifal on GitHub).
+TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
+
+
+def _trusted(d: dict[str, Any]) -> bool:
+    """True for a comment or review by the owner, a member or a collaborator. GitHub always sends
+    `author_association`; a payload without it (another GitHub-compatible host) is kept as before."""
+    association = d.get("author_association")
+    return association is None or str(association).upper() in TRUSTED_ASSOCIATIONS
+
+
 class GhCliGitHub:
     """`ports.GitHub` over the GitHub REST API (`github/transport.py`). `repo` is `owner/name`."""
 
@@ -228,7 +241,7 @@ class GhCliGitHub:
         if len(raw) < _PER_PAGE and last_page > 1:
             previous = self._get(f"{base}&page={last_page - 1}") or []
             raw = previous + raw
-        return [self._comment(d) for d in raw[-_PER_PAGE:]]
+        return [self._comment(d) for d in raw[-_PER_PAGE:] if _trusted(d)]
 
     def ensure_labels(self, labels: list[LabelSpec]) -> None:
         existing = {d["name"].lower() for d in self._get(self._repo_path(f"labels?per_page={_PER_PAGE}"), paginate=True)}
@@ -401,6 +414,7 @@ class GhCliGitHub:
                 submitted_at=d.get("submitted_at") or "",
             )
             for d in raw
+            if _trusted(d)
         ]
 
     def list_review_comments(self, pr_number: int, review_id: int) -> list[GhReviewComment]:
@@ -417,6 +431,7 @@ class GhCliGitHub:
                 body=d.get("body") or "",
             )
             for d in raw
+            if _trusted(d)
         ]
 
     # ------------------------------------------------------------------ skills library: repository contents
