@@ -390,6 +390,45 @@ def test_automatic_feedback_off_leaves_a_mapped_failure_to_a_person(live, waits,
     assert feedback_calls == [] and stage_of(live, 103)["category"] == "checks"
 
 
+def test_merge_tests_ci_sends_red_ci_after_a_rebase_back_to_the_coder_with_the_rebase_note(
+        live, waits, feedback_calls, monkeypatch):
+    from mifal.schemas import RepoSettings
+    from mifal.settings import save_repo_settings
+
+    save_repo_settings(ctx_of(live).project, RepoSettings(merge_tests="ci"))
+    pr = pr_touching_feature(live, 104, 1040, DOUBLE_FAIL)  # the failing test is one the PR does not touch
+    root = ctx_of(live).project.root
+    (root / "landed.txt").write_text("landed\n")  # main moved: the stage rebases
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "another PR merged (#497)")
+    git(root, "push", "-q", "origin", "main")
+    with fake(live)._mutate() as s:
+        s.pr_checks[str(pr)] = "behind"
+    git_port = ctx_of(live).runtime.ports.git
+    original_push = git_port.push
+
+    def push(worktree, branch, force_with_lease=True):  # GitHub shows the pushed head and a mergeable PR again
+        original_push(worktree, branch, force_with_lease)
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=worktree, check=True, capture_output=True, text=True)
+        with fake(live)._mutate() as s:
+            s.pr_checks.pop(str(pr), None)
+        fake(live).set_head_sha(pr, head.stdout.strip())
+        fake(live).set_checks(head.stdout.strip(), [GhCheck(name="test", state="failure", url=url(1040))])
+
+    monkeypatch.setattr(git_port, "push", push)
+    start(live, 104)
+    red(live, pr)
+    wait_for_stages(live)
+
+    rec = stage_of(live, 104)
+    assert rec["status"] == "failed" and rec["category"] == "checks_feedback"
+    assert "after the rebase" in rec["detail"] and rec["ci"]["triage"] == "sent back to the Coder (after the rebase)"
+    assert [(n, p) for n, p, _ in feedback_calls] == [(104, pr)]
+    text = feedback_calls[0][2]
+    assert BAD in text and "rebased" in text and "merged code wins" in text and "#497" in text
+    assert next(s for s in rec["steps"] if s["name"] == "Tests")["status"] == "skipped"
+
+
 # ---- quarantine --------------------------------------------------------------------------------------------------
 
 

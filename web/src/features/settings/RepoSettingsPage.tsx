@@ -26,7 +26,7 @@ import { FormSkeleton, LoadError, PageHeader, SaveBar, SectionCard, SectionNav, 
 import { EnvSection } from './EnvSection'
 import { MergeSection } from './MergeSection'
 import { ProductionSection } from './ProductionSection'
-import { BrainApprovalRow, EffortRow, FollowUpCleanupRow, LabelsLockedRow, LearnRow, LocalTestsRow, ModelRow, NumRow, StackUmbrellasRow, TextRow } from './rows'
+import { BrainApprovalRow, EffortRow, FollowUpCleanupRow, LabelsLockedRow, LearnRow, LocalTestsRow, MergeTestsRow, ModelRow, NumRow, StackUmbrellasRow, TextRow } from './rows'
 import { usePageTitle } from '@/hooks/use-page-title'
 
 const SECTIONS = [
@@ -330,7 +330,9 @@ function OverridesForm({ repo, summary, view, onRemove }: { repo: string; summar
 
           <EnvSection repo={repo} values={values} set={set} errors={errors} />
 
-          <MergeSection repo={repo} />
+          <MergeSection repo={repo}>
+            <MergeTestsRow values={values} set={set} />
+          </MergeSection>
           <ProductionSection repo={repo} />
 
           <DoctorPanel id="health" title="Health" description="What mifal needs to run this repo." queryKey={qk.doctor(repo)} queryFn={() => api.getDoctor(repo)} />

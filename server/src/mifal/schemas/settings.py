@@ -51,6 +51,8 @@ class RuntimeSettings(BaseModel):
     labels_locked: bool = False
     #: what a local test check runs (docs/repo-knowledge.md, "Local tests"): everything, or the tests near the change
     local_tests: Literal["everything", "near_change"] = "everything"
+    #: the merge stage's Tests step after a rebase (docs/merge-stage.md): targeted tests on this Mac, or only GitHub CI
+    merge_tests: Literal["local", "ci"] = "local"
     #: which brain notes wait for the owner's approval (docs/brain.md): everything, or only decisions, conventions and
     #: architecture (test-howto, environment and flaky-test notes with valid evidence merge by themselves)
     brain_approval: Literal["everything", "decisions"] = "everything"
@@ -228,6 +230,7 @@ class RepoSettings(BaseModel):
     labels_locked: bool | None = None
     #: "Local tests" (docs/repo-knowledge.md); None = the default, everything
     local_tests: Literal["everything", "near_change"] | None = None
+    merge_tests: Literal["local", "ci"] | None = None
     #: "Ask me to approve" for brain notes (docs/brain.md); None = the default, everything
     brain_approval: Literal["everything", "decisions"] | None = None
     #: days to keep the worktree of a finished run; None = the default, 3

@@ -62,7 +62,8 @@ _DETAIL_CAP = 700
 RERUN_GRACE_S = 60.0  # after a rerun GitHub may still show the old failure for a while: that is not a second failure
 RESOLVE_STEP = "Resolve conflict (Coder)"  # the Coder rounds of a rebase, one step for all of them
 FIX_STEP = "Fix after rebase (Coder)"  # the Coder rounds after the targeted tests failed on a rebased branch
-MAX_TEST_FIX_ROUNDS = 2  # Coder rounds over one failing test run after a rebase that brought in new base commits
+TESTS_IN_CI = "Not run here: the full suite runs in GitHub (`merge_tests: ci`)"
+MAX_TEST_FIX_ROUNDS = 2 # Coder rounds over one failing test run after a rebase that brought in new base commits
 _TESTS_TAIL_CAP = 4000  # the failing output the fix brief carries
 _CRITERIA_CAP = 1500
 _SHARED_DIFF_CAP = 12000
@@ -204,6 +205,7 @@ class MergeStage:
         self.moved_by: str | None = None  # who moved main the last time ("#184" or a short sha)
         self._rebase_inputs: tuple[str, str, list[str]] | None = None  # old base, new base, files that conflicted
         self._own_from = self._own_branch = ""  # what the current rebase started from (see _record_own)
+        self.rebase_context: dict[str, Any] | None = None  # `merge_tests: ci`: what the rebase brought in (for red CI)
         self.rebasing = False  # a rebase is in progress in the worktree (to abort it when cancelled)
         self.ci: dict[str, Any] | None = None  # the failing tests of the CI run: ids, job, run URL, log excerpt, triage
         self.test_time: dict[str, Any] | None = None  # the test time the PR adds over the budget (merge_ci._test_time)
@@ -524,14 +526,22 @@ class MergeStage:
         self._step(rebase_step, "succeeded", f"{dropped}Rebased onto {base} as {rebased[:7]}.")
         fixed: list[str] | None = None  # the files the Coder changed to make the tests pass again
         merged: list[tuple[str, int, str]] = []
+        ci_only = load_settings(self.project).merge_tests == "ci"
+        self.rebase_context = None
         try:
-            try:
-                await self._run_targeted_tests(base, suffix)
-            except StageFailed as failure:
-                if failure.category != "tests" or old_base == new_base:
-                    raise
-                merged = await self._merged_since(old_base, new_base)
-                fixed = await self._fix_after_rebase(failure, base, suffix, old_base, new_base, merged)
+            if ci_only:  # the full suite runs in GitHub after the push; red CI goes back to the Coder (merge_ci)
+                self._step(f"Tests{suffix}", "skipped", TESTS_IN_CI)
+                if old_base != new_base:
+                    merged = await self._merged_since(old_base, new_base)
+                self.rebase_context = {"merged": merged, "old_base": old_base, "new_base": new_base, "base": base}
+            else:
+                try:
+                    await self._run_targeted_tests(base, suffix)
+                except StageFailed as failure:
+                    if failure.category != "tests" or old_base == new_base:
+                        raise
+                    merged = await self._merged_since(old_base, new_base)
+                    fixed = await self._fix_after_rebase(failure, base, suffix, old_base, new_base, merged)
             self._step(f"Push{suffix}", "running", f"Pushing {branch}.")
             await self._git(git.push, wt, branch, True)  # the lease: a push from anyone else since the fetch wins
         except StageFailed:

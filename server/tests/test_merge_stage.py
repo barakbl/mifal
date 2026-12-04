@@ -140,6 +140,37 @@ def test_a_conflict_is_rebased_tested_force_pushed_and_merged(live, stage_env):
     assert board_card(live, 301)["merge_state"] == "merged"
 
 
+def test_merge_tests_ci_skips_the_tests_step_after_a_rebase_and_merges_the_pushed_head(live, stage_env):
+    from mifal.schemas import RepoSettings
+    from mifal.settings import save_repo_settings
+
+    ran, _, pushes = stage_env
+    save_repo_settings(ctx_of(live).project, RepoSettings(merge_tests="ci"))
+    pr = conflicting_pr(live, 360)
+    root = ctx_of(live).project.root
+    set_resolver(live, Resolver("# demo\nfrom main\nfrom the branch\n"))
+
+    assert merge(live, 360) == {360: "merged"}
+
+    assert ran == []  # no test command runs
+    rec = stage(live, 360)
+    assert [s["name"] for s in rec["steps"]] == ["Rebase", "Resolve conflict (Coder)", "Tests", "Push", "Checks", "Merge"]
+    tests_step = next(s for s in rec["steps"] if s["name"] == "Tests")
+    assert tests_step["status"] == "skipped" and tests_step["detail"] == merge_stage.TESTS_IN_CI
+    assert pushes == [("mifal/issue-360", True)]
+    git(root, "fetch", "-q", "origin")
+    assert state_of(live, pr) == "merged"
+    assert fake(live).get_pr(pr).head_sha == git(root, "rev-parse", "origin/mifal/issue-360")
+
+
+def test_an_invalid_merge_tests_value_is_rejected_and_a_valid_one_saves(live):
+    resp = live.put(f"{R}/settings", json={"merge_tests": "bogus"})
+    assert resp.status_code == 422
+    ok = live.put(f"{R}/settings", json={"merge_tests": "ci"})
+    assert ok.status_code == 200
+    assert live.get(f"{R}/settings").json()["overrides"]["merge_tests"] == "ci"
+
+
 def test_an_unresolved_conflict_fails_the_stage_and_aborts_the_rebase(live, stage_env, monkeypatch):
     ran, _, pushes = stage_env
     monkeypatch.setattr(merge_stage, "MAX_RESOLVE_ROUNDS", 2)

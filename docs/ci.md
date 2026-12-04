@@ -240,3 +240,11 @@ and keep the `push` run plain:** set `TEST_MAP_EVENT: schedule` in `.github/work
   come mostly from product code the tests exercise, not from the helpers (which already copy the template); cutting
   them (plumbing instead of porcelain, fewer calls in `test_stacked_runs`, `test_env_problem_ticket`) is deferred. Run
   `scripts/test_speed.py` on `main` and on a branch on an idle machine, with and without `MIFAL_TEST_TMP`, to compare.
+
+## Tests after a rebase (`merge_tests`)
+
+The merge stage runs up to 40 targeted test files on the Mac after each rebase (`merge_tests: local`, the default). With
+`merge_tests: ci` the repo setting (Repo settings → Merge, "Tests after a rebase") makes GitHub CI the full gate: the
+stage skips the local Tests and Fix after rebase steps, pushes the rebased head and waits for the required checks on it.
+Red CI after such a rebase is rerun once (flakes) and then goes back to the Coder with the failing tests and the base
+commits that came in (docs/merge-stage.md, "Red CI"). Use it when CI runs the whole suite on every push.

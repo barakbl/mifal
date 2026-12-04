@@ -56,7 +56,16 @@ covers the PR and the merge. The stage lives in `server/src/mifal/merge_stage.py
    about 30 seconds says so and names the holder: "Waiting for the git lock (restack of #333), 35s." Its step reads
    "Rebasing ..." only once the rebase can start. While a restack or retarget of this very PR runs its tests in the
    PR's worktree, the stage waits for it: "Waiting for the restack of this PR's tests (#333)."
-2. **Targeted tests**, only after a rebase. `runtime/targeted_tests.py` (`select_after_rebase`) picks the test files
+2. **Targeted tests**, only after a rebase, and only with the repo setting `merge_tests: local` (the default). With
+   `merge_tests: ci` ("Tests after a rebase: in GitHub CI only", Repo settings → Merge) the stage skips this step and
+   the **Fix after rebase** rounds: the steps row shows Tests as skipped ("Not run here: the full suite runs in GitHub
+   (`merge_tests: ci`)") and the stage goes rebase → resolve conflict → push → checks → merge. The merge still only
+   merges the commit the stage pushed, and the required checks must pass on it. When CI is red on it, the failed jobs
+   are rerun once as under "Red CI" below; a test that still fails goes back to the Coder (every failing test, not only
+   those the PR touches) with the failing test ids, the base commits the rebase brought in and the note that the merged
+   code wins; the card reads "CI failed after the rebase: sent back to the Coder" and the turn is freed.
+   What follows describes `local`.
+   Targeted tests: `runtime/targeted_tests.py` (`select_after_rebase`) picks the test files
    from three rules, for Python and for the web side (`*.test.ts` / `*.test.tsx`):
    1. the test files the PR itself adds or changes (`git diff origin/<base>...HEAD`, so the Coder's fix commits count);
    2. the test files added or changed by the base commits the rebase brought in (old merge base to the new base);
